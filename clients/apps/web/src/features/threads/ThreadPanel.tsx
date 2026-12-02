@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
+  useChatClient,
   useConversation,
   useConversationName,
   useM3Gate,
@@ -11,6 +12,9 @@ import {
 import type { TimelineEntry } from '../../data/index.ts';
 import { Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
 import { threadPanelMessages } from './panel/messages.ts';
+
+/** Frames the panel looks for its drawn replies (about five seconds). */
+const DRAWN_TRIES = 300;
 
 export interface ThreadPanelProps {
   readonly conversationId: string;
@@ -64,6 +68,8 @@ export default function ThreadPanel({
   const closed = useM3Gate() === 'closed';
   const thread = useThread(conversationId, rootId);
   const heading = useRef<HTMLHeadingElement>(null);
+  const client = useChatClient();
+  const scroller = useRef<HTMLDivElement>(null);
 
   // Opening the panel (or another thread, or the same one again) takes the focus to its heading.
   // The list is a lazy part with a boundary of its own, so its loading does not hide the panel and
@@ -111,6 +117,31 @@ export default function ThreadPanel({
   useEffect(() => {
     if (targetKey === undefined && below && loaded && hasOlder && !loading && !failed) loadOlder();
   }, [targetKey, below, loaded, hasOlder, loading, failed, loadOlder]);
+
+  // The replies drawn here count as seen on this device (P20 (hc)): their Activity items lose the
+  // "passed unseen" mark, and a read report passing them later sets none. Only rows on the page
+  // count (the list is a lazy part): looked for once a frame until it has drawn, for a few seconds.
+  useEffect(() => {
+    const replies = new Map<string, string>();
+    for (const entry of thread.entries)
+      if (entry.kind === 'message') replies.set(entry.message.seq.toString(), entry.message.id);
+    if (replies.size === 0) return;
+    let frame = 0;
+    let tries = DRAWN_TRIES;
+    const look = (): void => {
+      const drawn: string[] = [];
+      for (const row of scroller.current?.querySelectorAll<HTMLElement>('[data-seq]') ?? []) {
+        const id = replies.get(row.dataset.seq ?? '');
+        if (id !== undefined) drawn.push(id);
+      }
+      if (drawn.length > 0) client.noteRepliesSeen(drawn);
+      else if ((tries -= 1) > 0) frame = requestAnimationFrame(look);
+    };
+    look();
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [thread.entries, client]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -190,7 +221,9 @@ export default function ThreadPanel({
           </Banner>
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">{body}</div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto py-2">
+        {body}
+      </div>
       {composer}
     </div>
   );

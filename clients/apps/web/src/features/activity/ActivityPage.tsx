@@ -5,10 +5,12 @@ import { memo, useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
   useActivity,
+  useChatClient,
   useConversation,
   useConversationName,
   useDirectoryCache,
   useM3Gate,
+  useSelfId,
   useUserName,
 } from '../../data/index.ts';
 import type { ListItemProps } from '../../ui/index.ts';
@@ -57,9 +59,14 @@ function ActivityList() {
   const t = useT(activityMessages);
   const closed = useM3Gate() === 'closed';
   const activity = useActivity();
-  // An item whose message is deleted (or whose delete waits in the queue) is not listed (P20 (gm)):
-  // the engine's log keeps it, the list leaves it out.
-  const items = useMemo(() => activity.items.filter(isShown), [activity.items]);
+  const self = useSelfId();
+  // An item whose message is deleted (or whose delete waits in the queue) is not listed (P20 (gm)),
+  // nor a mention whose message no longer mentions the user or everyone (P20 (hc) (3)): the
+  // engine's log keeps them, the list leaves them out.
+  const items = useMemo(
+    () => activity.items.filter((view) => isShown(view, self)),
+    [activity.items, self],
+  );
   const [activeKey, setActiveKey] = useState<string>();
   const found =
     activeKey === undefined ? -1 : items.findIndex((view) => view.item.messageId === activeKey);
@@ -119,18 +126,29 @@ function ActivityList() {
   );
 }
 
-/** Whether an item is listed: its message is not deleted, and no delete of it waits. */
-function isShown(view: ActivityView): boolean {
+/**
+ * Whether an item is listed: its message is not deleted, no delete of it waits, and a mention's
+ * message (as shown, an own edit in the queue included) still mentions the user or everyone. A
+ * message not held is listed; a reply to the user's message is not a mention.
+ */
+function isShown(view: ActivityView, self: string | null): boolean {
   const message = view.message;
-  return message?.stored?.deletedAt === undefined && message?.pending.includes('delete') !== true;
+  if (message?.stored === undefined) return true;
+  if (message.stored.deletedAt !== undefined || message.pending.includes('delete')) return false;
+  if (view.item.kind === 'threadReply') return true;
+  const mentions = message.displayMentions;
+  return (
+    mentions?.everyone === true || (self !== null && mentions?.userIds.includes(self) === true)
+  );
 }
 
 const ICONS = { mention: AtSign, everyone: Megaphone, threadReply: MessageSquareReply } as const;
 
 /**
  * One item: who and where, the message's line as it is now (edited), when; bold while the
- * message is above the conversation's read cursor. Re-renders only when its item, its message or
- * its conversation's row changes.
+ * message is above the conversation's read cursor, or while it carries the "passed unseen" mark
+ * (P20 (hc): this device read past the reply before the thread panel drew it; opening the item
+ * removes the mark). Re-renders only when its item, its message or its conversation's row changes.
  */
 const ActivityRow = memo(function ActivityRow({
   view,
@@ -145,11 +163,13 @@ const ActivityRow = memo(function ActivityRow({
   const words = useT(textMessages);
   const format = useFormatters();
   const directory = useDirectoryCache();
+  const client = useChatClient();
   const { item, message } = view;
   const conversation = useConversation(item.conversationId);
   const where = useConversationName(conversation);
   const who = useUserName(item.senderId);
-  const unread = conversation !== undefined && item.seq > conversation.lastReadSeq;
+  const unread =
+    item.unseen === true || (conversation !== undefined && item.seq > conversation.lastReadSeq);
   const Icon = ICONS[item.kind];
   const title =
     item.kind === 'mention'
@@ -181,6 +201,9 @@ const ActivityRow = memo(function ActivityRow({
           ...(item.parentId === undefined ? {} : { thread: item.parentId }),
         }}
         onKeyDown={onKeyDown}
+        onClick={() => {
+          client.noteRepliesSeen([item.messageId]);
+        }}
         className="flex gap-3 rounded-md px-2 py-2 text-fg outline-none focus-inset hover:bg-hover focus-visible:outline-solid"
       >
         <span className="flex shrink-0 pt-0.5 text-accent-fg [&_svg]:size-(--yk-size-icon-md)">

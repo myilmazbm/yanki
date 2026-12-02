@@ -1,13 +1,24 @@
-import type { MessageView } from '@yanki/core';
+import type { ChatState, MessageView } from '@yanki/core';
 import { MessageSquareText } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
+import { useChatSelector } from '../../data/index.ts';
 import { useFormatters, useT } from '../../ui/index.ts';
 import { threadMessages } from './messages.ts';
+
+/** What the root's button adds for a reply passed unseen, by the Activity item's kind. */
+const UNSEEN = {
+  mention: 'unseenMention',
+  everyone: 'unseenEveryone',
+  threadReply: 'unseenReply',
+} as const;
 
 /**
  * A root's thread summary under it ("Thread (T1)"): how many replies and when the last came, as
  * the button that opens the thread in the side pane. The count is the engine's derived summary;
  * when it is stale (replies the device may not have) the panel reads the thread's page on opening.
+ * While a reply of the thread carries the Activity item's "passed unseen" mark (P20 (hc): this
+ * device read past it before the thread panel drew it) the button says what is waiting there; it
+ * reads that from the store's small set of roots, not from the message view.
  */
 export const ThreadSummary = memo(function ThreadSummary({
   view,
@@ -21,6 +32,13 @@ export const ThreadSummary = memo(function ThreadSummary({
 }) {
   const t = useT(threadMessages);
   const format = useFormatters();
+  const id = view.id;
+  const unseen = useChatSelector(
+    useCallback(
+      (state: ChatState) => (id === undefined ? undefined : state.unseenThreads?.get(id)),
+      [id],
+    ),
+  );
   const thread = view.thread;
   if (thread === undefined || thread.replyCount === 0) return null;
   const last = thread.lastReplyAt;
@@ -33,6 +51,9 @@ export const ThreadSummary = memo(function ThreadSummary({
     >
       <MessageSquareText aria-hidden />
       <span>{t('replies', { count: thread.replyCount })}</span>
+      {unseen === undefined ? null : (
+        <span className="rounded-sm border border-accent px-1 text-xs">{t(UNSEEN[unseen])}</span>
+      )}
       {last === undefined ? null : (
         <span className="font-normal text-fg-muted">
           {t('lastReply', { time: format.time(last) })}
