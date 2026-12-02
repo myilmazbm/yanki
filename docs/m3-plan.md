@@ -1151,9 +1151,9 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   takım kurarken bunu söyleyen bir not çıkar (engel değil; aynı adlı takım (au)'da serbesttir). Sunucu kuralı (takım içinde
   kanal adının tekliği) sözleşme değişikliğidir, M4 listesine yazılır.
   (ga) **Kusur: ağ dönünce istemci süren geri çekilmenin bitmesini bekler** (30 sn'ye kadar; çekirdek ağ işaretini hiç
-  kullanmıyor). Karar, çekirdekte: ağ işareti `WsClient`'a verilir; ağ yokken deneme yapılmaz ve sayaç tırmanmaz; ağ dönünce
-  bekleyen deneme [0, 2 sn) içinde düzgün rastgele bir ana alınır (denetimsiz kopuşun penceresi), başarısız olursa geri çekilme
-  kaldığı yerden sürer. `docs/protocol.md` "Yeniden bağlanma ve resume" bölümüne bir cümle girer.
+  kullanmıyor). Karar, çekirdekte: ağ işareti `WsClient`'a verilir; işaret ağ yok derken yalnız azami aralıkla denenir (işaret
+  yanılabilir) ve sayaç tırmanmaz; ağ dönünce bekleyen deneme [0, 2 sn) içinde düzgün rastgele bir ana alınır (denetimsiz
+  kopuşun penceresi), başarısız olursa geri çekilme kaldığı yerden sürer. `docs/protocol.md` "Yeniden bağlanma ve resume" bölümüne bir cümle girer.
   (gb) *Arama arayüzü.* Thread yanıtına düşen sonuç o thread'i açar ve yanıtı gösterir (etkinlik görünümü gibi). Atlanan
   mesaj yalnız renkle işaretlenmez: `aria-current`, etikette kısa bir metin, renk dışı bir işaret; atlama kullanıcının kendi
   gezinmesinden geliyorsa odak o satıra geçer. Kesilen parçacık sözcük sınırından başlar ve biter, "…" taşır (yalnız
