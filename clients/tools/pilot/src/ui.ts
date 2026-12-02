@@ -55,9 +55,13 @@ export async function rail(
   await page.getByRole('link', { name: t.shell(entry), exact: true }).click();
 }
 
-/** Types like a person (a key at a time, a little faster for long texts). */
+/**
+ * Types like a person (a key at a time, a little faster for long texts). The step's time grows
+ * with the text: the library's own 30 s would cut a long text in the middle.
+ */
 export async function typeInto(field: Locator, text: string): Promise<void> {
-  await field.pressSequentially(text, { delay: text.length > 60 ? 8 : 35 });
+  const delay = text.length > 60 ? 8 : 35;
+  await field.pressSequentially(text, { delay, timeout: STEP_MS + text.length * (delay + 40) });
 }
 
 /** Writes `body` in the open conversation and sends it with Enter; the row shows up. */
