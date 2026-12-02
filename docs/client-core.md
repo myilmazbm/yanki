@@ -856,14 +856,19 @@ okunmaz. İmleç binlerce `seq` gerideyse istek sayısı yaklaşık `uzaklık / 
 yerleşmemiştir (`loaded` `false`, ekran yükleniyor gösterir). En yeni mesaja kadar böyle bir mesaj yoksa (okunmamışın
 hepsi yanıt, kullanıcının kendi mesajı ya da silinmiş satır) pencere en yeni mesajlarda açılır; bu tek durumdur. Sunucu
 okunamazsa (ağ gitti) pencere cihazın tuttuğu en yeni mesajlarda açılır ve orada görülen hiçbir şey okuma imlecini
-taşımaz: arada gösterilmeyen mesajlar vardır. Bu tutma kullanıcının istediği bir sonraki yerleştirmeyle (en yeniye dönüş,
-bir atlama) kalkar; konuşmanın bir sonraki açılışı ilk okunmamışı yeniden arar.
+taşımaz: arada gösterilmeyen mesajlar vardır. Bağlantı yeniden açılınca arama yeniden yapılır ve pencere bulduğu yere
+yerleşir; tutma ayrıca bir atlamayla, en yeniye uzanmayan bir pencereden en yeniye dönüşle (sondaki pencerede "en yeniye"
+yeniden yerleştirmez) ve konuşmanın bir sonraki açılışıyla kalkar. Tutma sürerken görülenler sonradan da imleci taşımaz.
+Kullanıcının kendi kök mesajı imleci sunucuda her zamanki gibi taşır (protokol). Canlı pencerede `W`'nin üstünde delik
+varsa (`lastSeq > W`) arama `W`'den sonraki sayfayla önce deliği doldurur, sonra `W`'nin üstünde bir kök seçer ya da
+"yok" der; `W`'yi yükseltmeyen bir doldurma aramayı "bilinmiyor" olarak bitirir.
 
 Okuma raporu görülen en yüksek kökün `seq`'idir; okuyucu konuşmanın sonundaysa kesintisiz su işareti `W`'dir (protokol:
 ana görünüm sondayken `MarkRead{seq: W}`, yanıtlar da okunmuş sayılır). "Sonunda" üç koşuldur: pencere en yeni mesaja
 uzanır, en yeni satırı görüldü (ekranda bütünüyle, sayfa okunabilirken) ve satırları görünümün şimdiki `messagesVersion`'ında
 okunmuştur (bekleyen yeniden okuma yok: `W`'nin altında satırlara girmemiş bir kök kalmaz). `W` görünümdedir
-(`ConversationView.seqWatermark`). İmleç `W`'ye ulaşınca motor bahsetme sayacını sıfırlar (T4), en yeni `seq`'i yanıt
+(`ConversationView.seqWatermark`). Rapor, ekranın yeni bir bildirimini beklemeden her yeniden okumanın sonunda da
+denenir: sondaki okuyucuya pencere dışındaki bir köke yanıt gelince satırlar değişmez ama imleç yeni `W`'ye gider. İmleç `W`'ye ulaşınca motor bahsetme sayacını sıfırlar (T4), en yeni `seq`'i yanıt
 olan konuşmada da. Thread paneli imleci taşımaz.
 
 ## Sonra
