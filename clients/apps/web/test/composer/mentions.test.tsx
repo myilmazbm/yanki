@@ -1,6 +1,6 @@
 // Mentions in the writing field (T4, K6): the token and the typed list sent as the protocol says,
 // who is offered "everyone", a reply sent with its parent, nothing offered below feature level 3.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test } from 'vitest';
 import { Composer } from '../../src/features/composer/index.ts';
@@ -130,6 +130,29 @@ test('punctuation or an apostrophe typed at once after a pick takes the place of
   expect(chat.sendsWith).toEqual([
     [`<@${ALI}>. <@${ALI}>'a <@${ALI}> .`, undefined, { userIds: [ALI], everyone: false }],
   ]);
+});
+
+test('a dead-key apostrophe (a composition) right after a pick takes the place of its space', async () => {
+  const chat = new FakeChat();
+  chat.patch({ type: 'group', title: 'Ekip' });
+  chat.members = [{ userId: ALI, role: 'member' }];
+  render(<Composer conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+  const user = userEvent.setup();
+  await user.click(field());
+  await user.keyboard('@name');
+  await screen.findByRole('option', { name: /Name a1/ });
+  await user.keyboard('{Enter}');
+  expect(field().value).toBe('@Name a1 ');
+  // Chromium on Windows: the composition's last input still says isComposing, then it ends.
+  fireEvent.compositionStart(field());
+  fireEvent.input(field(), {
+    target: { value: "@Name a1 '" },
+    inputType: 'insertCompositionText',
+    isComposing: true,
+  });
+  fireEvent.compositionEnd(field());
+  expect(field().value).toBe("@Name a1'");
+  expect(field().selectionStart).toBe("@Name a1'".length);
 });
 
 test('a restored draft keeps its picks and labels; token-shaped text typed by the user stays text', async () => {

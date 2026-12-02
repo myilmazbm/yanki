@@ -1,7 +1,13 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageMentions } from '@yanki/core';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, RefObject, SyntheticEvent } from 'react';
+import type {
+  ChangeEvent,
+  CompositionEvent,
+  KeyboardEvent,
+  RefObject,
+  SyntheticEvent,
+} from 'react';
 import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
 import { useT } from '../../ui/index.ts';
 import { composerMessages } from './messages.ts';
@@ -59,6 +65,8 @@ export interface MentionField {
     readonly value: string;
     readonly onChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
     readonly onSelect: (event: SyntheticEvent<HTMLTextAreaElement>) => void;
+    readonly onCompositionStart: (event: CompositionEvent<HTMLTextAreaElement>) => void;
+    readonly onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => void;
     readonly 'aria-autocomplete': 'list';
     readonly 'aria-expanded': boolean;
     readonly 'aria-controls'?: string;
@@ -121,6 +129,10 @@ export function useMentionField(
   // pick's text, before the browser handles another key: a later step (a timer) would move the
   // caret back over what the user typed in between.
   const pendingCaret = useRef<number | undefined>(undefined);
+  // What a pick left (its text and the index of its space) when a composition began right after
+  // it: a dead-key apostrophe (US-International and similar layouts) arrives as a composition,
+  // and the committed composition is judged like a typed key when it ends (P20 fl).
+  const compositionBase = useRef<{ text: string; space: number } | undefined>(undefined);
 
   useLayoutEffect(() => {
     const caret = pendingCaret.current;
@@ -156,7 +168,8 @@ export function useMentionField(
   const onChange = (event: ChangeEvent<HTMLTextAreaElement>): void => {
     const { value, selectionStart } = event.target;
     const native = event.nativeEvent as Partial<InputEvent>;
-    // Only a key typed (not a paste, a drop or a composition) takes the place of a pick's space.
+    // Only a key typed (not a paste or a drop) takes the place of a pick's space; a composition
+    // is judged when it ends (onCompositionEnd).
     const typed =
       native.isComposing !== true &&
       (native.inputType === undefined || native.inputType === 'insertText');
@@ -171,6 +184,24 @@ export function useMentionField(
       pendingCaret.current = dropped.caret;
       return { text: dropped.text, picked: previous.picked, caret: dropped.caret };
     });
+  };
+
+  const onCompositionStart = (): void => {
+    compositionBase.current =
+      state.space !== undefined && state.caret === state.space + 1
+        ? { text: state.text, space: state.space }
+        : undefined;
+  };
+
+  const onCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>): void => {
+    const base = compositionBase.current;
+    compositionBase.current = undefined;
+    if (base === undefined) return;
+    const { value, selectionStart } = event.currentTarget;
+    const dropped = dropPickSpace(base.text, base.space, value, selectionStart);
+    if (dropped === undefined) return;
+    pendingCaret.current = dropped.caret;
+    setState((previous) => ({ text: dropped.text, picked: previous.picked, caret: dropped.caret }));
   };
 
   const onSelect = (event: SyntheticEvent<HTMLTextAreaElement>): void => {
@@ -242,6 +273,8 @@ export function useMentionField(
       value: state.text,
       onChange,
       onSelect,
+      onCompositionStart,
+      onCompositionEnd,
       'aria-autocomplete': 'list',
       'aria-expanded': open,
       ...(open ? { 'aria-controls': listId } : {}),
