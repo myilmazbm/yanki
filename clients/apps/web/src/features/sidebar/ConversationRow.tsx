@@ -5,6 +5,7 @@ import { memo, useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
   NamePlaceholder,
+  useConnectionState,
   useConversation,
   useConversationName,
   useDirectoryCache,
@@ -157,7 +158,8 @@ export const RowBody = memo(function RowBody({ id }: { readonly id: string }) {
 });
 
 /**
- * The last message's short form: an own pending or failed send of the main timeline first, then
+ * The last message's short form: an own pending or failed send of the main timeline first (named
+ * as its bubble names it: queued while the connection is not open, on its way while it is), then
  * the newest message of the main timeline held, as its view shows it (an own edit or delete still
  * in the queue shows at once; thread replies are not the conversation's last line, like they are
  * not counted as unread).
@@ -178,7 +180,11 @@ function Preview({ view }: { readonly view: ConversationView }) {
   };
   if (pending !== undefined) {
     const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
-    return <>{t(pending.state === 'failed' ? 'previewFailed' : 'previewPending', { text })}</>;
+    return pending.state === 'failed' ? (
+      <>{t('previewFailed', { text })}</>
+    ) : (
+      <Queued text={text} />
+    );
   }
   if (last?.stored === undefined)
     return view.lastMessageAt === undefined ? <>{t('previewNone')}</> : null;
@@ -187,6 +193,16 @@ function Preview({ view }: { readonly view: ConversationView }) {
   return (
     <LastMessage view={last} group={view.type !== undefined && view.type !== 'dm'} names={names} />
   );
+}
+
+/**
+ * An own send not stored yet, named as its bubble names it: "queued" while the connection is not
+ * open, "sending" while it is (only a row with such a send follows the connection state).
+ */
+function Queued({ text }: { readonly text: string }) {
+  const t = useT(sidebarMessages);
+  const online = useConnectionState() === 'online';
+  return <>{t(online ? 'previewPending' : 'previewQueued', { text })}</>;
 }
 
 function LastMessage({

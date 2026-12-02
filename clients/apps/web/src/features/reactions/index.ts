@@ -4,3 +4,5 @@
 // stay out of the first load.
 export { ReactionBar } from './ReactionBar.tsx';
 export { ReactionDetail } from './ReactionDetail.tsx';
+/** The idle preload of the picker and the detail dialog (`shell/conversationParts.ts`). */
+export { preloadReactionParts } from './parts.ts';

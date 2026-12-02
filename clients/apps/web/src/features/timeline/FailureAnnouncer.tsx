@@ -1,11 +1,15 @@
-import { lazy, Suspense, useCallback, useState } from 'react';
+import { Suspense, useCallback, useState } from 'react';
 import { useOperationFailureListener } from '../../data/index.ts';
 import type { FailureNote } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
+import { failureAnnouncementsPart } from './parts.ts';
 
-/** The announcing half and the texts load at the first refusal (out of the first load). */
-const FailureAnnouncements = lazy(() =>
-  import('./FailureNote.tsx').then((module) => ({ default: module.FailureAnnouncements })),
-);
+/**
+ * The announcing half and the texts load at the first refusal, or on idle (out of the first
+ * load). It has no place on screen: when it cannot be loaded its boundary draws nothing (the row
+ * still shows the note) and tries again when the connection is back.
+ */
+const FailureAnnouncements = failureAnnouncementsPart.Component;
 
 /** The latest refusals kept for announcing (a burst is told in order). */
 const KEPT = 10;
@@ -23,8 +27,10 @@ export function OperationFailureAnnouncer() {
   useOperationFailureListener(listener);
   if (notes.length === 0) return null;
   return (
-    <Suspense fallback={null}>
-      <FailureAnnouncements notes={notes} />
-    </Suspense>
+    <PartBoundary quiet>
+      <Suspense fallback={null}>
+        <FailureAnnouncements notes={notes} />
+      </Suspense>
+    </PartBoundary>
   );
 }

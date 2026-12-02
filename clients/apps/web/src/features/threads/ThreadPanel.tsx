@@ -15,6 +15,11 @@ import { threadPanelMessages } from './panel/messages.ts';
 export interface ThreadPanelProps {
   readonly conversationId: string;
   readonly rootId: string;
+  /**
+   * Counts the user's actions that opened a thread: each one, also for the thread already open,
+   * takes the focus to the panel's heading (P20 (gk)).
+   */
+  readonly focusRequest?: number;
   readonly onClose: () => void;
   /** Draws the root and the replies (the shell gives the timeline's message list). */
   readonly renderList: (entries: readonly TimelineEntry[], label: string) => ReactNode;
@@ -33,6 +38,7 @@ export interface ThreadPanelProps {
 export default function ThreadPanel({
   conversationId,
   rootId,
+  focusRequest = 0,
   onClose,
   renderList,
   composer,
@@ -45,10 +51,12 @@ export default function ThreadPanel({
   const thread = useThread(conversationId, rootId);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  // Opening the panel (or another thread) takes the focus to its heading.
+  // Opening the panel (or another thread, or the same one again) takes the focus to its heading.
+  // The list is a lazy part with a boundary of its own, so its loading does not hide the panel and
+  // the focus stays (Escape closes the panel from the first open of a page).
   useEffect(() => {
     heading.current?.focus();
-  }, [rootId]);
+  }, [rootId, focusRequest]);
 
   const { root } = thread;
   const rootEntry = useMemo<TimelineEntry | undefined>(

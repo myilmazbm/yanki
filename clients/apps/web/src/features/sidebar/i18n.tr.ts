@@ -40,5 +40,6 @@ export default defineCatalog({
   previewNone: 'Henüz mesaj yok',
   yesterday: 'Dün',
   previewPending: 'Gönderiliyor: {text}',
+  previewQueued: 'Sırada: {text}',
   previewFailed: 'Gönderilemedi: {text}',
 });

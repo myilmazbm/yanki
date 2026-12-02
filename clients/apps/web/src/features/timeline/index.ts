@@ -14,6 +14,8 @@ export { parseSeq } from './target.ts';
 // announcement of refused changes. The list the thread panel draws its messages with
 // (`MessageList.tsx`) loads with the panel: not exported here, so it stays out of the first load.
 export { OperationFailureAnnouncer } from './FailureAnnouncer.tsx';
+/** The idle preload of a row's actions, its dialog and the failure note (`shell/conversationParts.ts`). */
+export { preloadTimelineParts } from './parts.ts';
 export { MessageSlotsContext } from './slots.ts';
 export type {
   EditorProps,

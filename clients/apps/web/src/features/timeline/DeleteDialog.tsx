@@ -1,7 +1,8 @@
 import type { StoredMessage } from '@yanki/core';
-import { useChatClient, useFailureLog, useOutdated } from '../../data/index.ts';
+import { useChatClient, useConnectionState, useFailureLog, useOutdated } from '../../data/index.ts';
 import { announce, Button, Dialog, DialogClose, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';
+import { timelineMessages } from './messages.ts';
 
 /**
  * Deleting asks first (K5). The sender deletes their own message; a moderator (a channel's owner
@@ -22,7 +23,9 @@ export function DeleteDialog({
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const t = useT(timelineActionMessages);
+  const tRow = useT(timelineMessages);
   const client = useChatClient();
+  const online = useConnectionState() === 'online';
   const failures = useFailureLog();
   const outdated = useOutdated();
   const confirm = (): void => {
@@ -31,7 +34,10 @@ export function DeleteDialog({
     failures.forget(message.conversationId, ref, message.clientMsgId);
     client.deleteMessage(message.conversationId, ref).then(
       () => {
-        announce(t(moderator ? 'removedAnnounce' : 'deletedAnnounce'));
+        // Queued while not connected: said as the row's stub says it (P20 (gm)).
+        announce(
+          online ? t(moderator ? 'removedAnnounce' : 'deletedAnnounce') : tRow('deletingOffline'),
+        );
       },
       () => {
         announce(t(outdated ? 'notQueuedOutdated' : 'notQueued'), 'assertive');

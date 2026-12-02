@@ -48,5 +48,7 @@ export default defineCatalog({
   errorOther: 'sunucu mesajı kabul etmedi',
   saving: 'Kaydediliyor',
   savingOffline: 'Bağlantı gelince kaydedilecek',
+  deleting: 'Siliniyor',
+  deletingOffline: 'Bağlantı gelince silinecek',
   mentionsYou: 'sizi anıyor',
 });

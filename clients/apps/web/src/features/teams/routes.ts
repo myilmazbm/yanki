@@ -1,5 +1,19 @@
 import { createRoute } from '@tanstack/react-router';
 import { appRoute } from '../../router/roots.ts';
+import { SectionError } from '../../shell/PartBoundary.tsx';
+
+/** The Teams section's code (also fetched on idle: its tree works from the local store). */
+function load() {
+  return import('./teams.lazy.ts');
+}
+
+/** Fetches the section's code ahead of its first opening (`shell/conversationParts.ts`). */
+export function preloadTeamsSection(): Promise<boolean> {
+  return load().then(
+    () => true,
+    () => false,
+  );
+}
 
 /**
  * `/teams`: the Teams section (K4): the caller's teams with their channels in the list pane, a
@@ -7,17 +21,21 @@ import { appRoute } from '../../router/roots.ts';
  * opened from here shows in this section's main pane beside the tree (K3), on
  * `/teams/channel/<id>`, the shell's second route of the one conversation screen
  * (`shell/conversationRoute.ts`); a jump to a message stays on `/chat/<id>?seq=`.
+ * A section whose code cannot be loaded shows a note in its area and loads when the connection is
+ * back (`SectionError`); the rail and the shell stay.
  */
 export const teamsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: 'teams',
-}).lazy(() => import('./teams.lazy.ts').then((module) => module.Route));
+  errorComponent: SectionError,
+}).lazy(() => load().then((module) => module.Route));
 
 /** `/teams` with no team open. */
 export const teamsIndexRoute = createRoute({
   getParentRoute: () => teamsRoute,
   path: '/',
-}).lazy(() => import('./teams.lazy.ts').then((module) => module.IndexRoute));
+  errorComponent: SectionError,
+}).lazy(() => load().then((module) => module.IndexRoute));
 
 /** What a team's page shows: its channels (the browser), its members. */
 export type TeamTab = 'channels' | 'members';
@@ -43,4 +61,5 @@ export const teamRoute = createRoute({
   getParentRoute: () => teamsRoute,
   path: '$teamId',
   validateSearch: validateTeamSearch,
-}).lazy(() => import('./teams.lazy.ts').then((module) => module.TeamRoute));
+  errorComponent: SectionError,
+}).lazy(() => load().then((module) => module.TeamRoute));

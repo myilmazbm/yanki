@@ -1,13 +1,14 @@
 import { FEATURE_LEVEL_M3 } from '@yanki/core';
 import type { MessageView, StoredMessage } from '@yanki/core';
 import { Link, MessageSquareReply, MoreHorizontal, Pencil, Trash2, Users } from 'lucide-react';
-import { use, useState } from 'react';
+import { Suspense, use, useState } from 'react';
 import {
   formatMessageLink,
   useConversation,
   useFeatureLevel,
   useMessageLimits,
 } from '../../data/index.ts';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
@@ -84,12 +85,18 @@ export function MessageActions({
       className="flex items-center gap-0.5 rounded-md border border-line bg-raised p-0.5 shadow-popover"
     >
       {m3 && !deleted && known && !archived && ReactButton !== undefined ? (
-        <ReactButton
-          conversationId={conversationId}
-          view={view}
-          tabIndex={tabIndex}
-          onOpenChange={handlers.onOpenChange}
-        />
+        // The control is a lazy part of its own (the shell's slot): a failed load leaves its note
+        // here, the other actions stay.
+        <PartBoundary className="w-max max-w-72 px-1">
+          <Suspense fallback={null}>
+            <ReactButton
+              conversationId={conversationId}
+              view={view}
+              tabIndex={tabIndex}
+              onOpenChange={handlers.onOpenChange}
+            />
+          </Suspense>
+        </PartBoundary>
       ) : null}
       {m3 && root && openThread !== undefined ? (
         <IconButton

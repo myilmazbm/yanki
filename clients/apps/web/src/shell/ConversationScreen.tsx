@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Composer } from '../features/composer/index.ts';
 import { ReactionBar, ReactionDetail } from '../features/reactions/index.ts';
@@ -11,29 +11,28 @@ import {
   TypingIndicator,
 } from '../features/timeline/index.ts';
 import type { MessageSlots } from '../features/timeline/index.ts';
+import { useConnectionState } from '../data/index.ts';
 import type { TimelineEntry } from '../data/index.ts';
 import { Spinner, useT } from '../ui/index.ts';
+import {
+  messageEditorPart,
+  messageListPart,
+  preloadConversationParts,
+  reactButtonPart,
+  threadPanelPart,
+} from './conversationParts.ts';
 import { shellMessages } from './messages.ts';
+import { PartBoundary } from './PartBoundary.tsx';
 
-/** The thread panel loads when a thread is first opened (out of the first load). */
-const ThreadPanel = lazy(() => import('../features/threads/ThreadPanel.tsx'));
-/** A row's "add a reaction" and its editor load with its actions, when first used. */
-const ReactButton = lazy(() =>
-  import('../features/reactions/ReactButton.tsx').then((module) => ({
-    default: module.ReactButton,
-  })),
-);
-/** The thread panel's message list loads with it. */
-const MessageList = lazy(() =>
-  import('../features/timeline/MessageList.tsx').then((module) => ({
-    default: module.MessageList,
-  })),
-);
-const MessageEditor = lazy(() =>
-  import('../features/composer/MessageEditor.tsx').then((module) => ({
-    default: module.MessageEditor,
-  })),
-);
+/**
+ * The thread panel and its message list load when a thread is first opened; a row's "add a
+ * reaction" with its actions and its editor when first used; all of them on idle once a
+ * conversation is open (`conversationParts.ts`). Each is drawn inside a boundary of its own.
+ */
+const ThreadPanel = threadPanelPart.Component;
+const ReactButton = reactButtonPart.Component;
+const MessageList = messageListPart.Component;
+const MessageEditor = messageEditorPart.Component;
 
 /** The parts of a row inside the thread panel: no thread summary and no "reply in thread". */
 const THREAD_SLOTS: MessageSlots = {
@@ -68,6 +67,10 @@ export function ConversationScreen({
   readonly onCloseThread: () => void;
 }) {
   const t = useT(shellMessages);
+  const online = useConnectionState() === 'online';
+  // Every action that opens a thread, also the one already open, takes the focus to the panel's
+  // heading (P20 (gk)): a count the panel follows.
+  const [threadFocus, setThreadFocus] = useState(0);
   // The rows read the slots: one value per screen, the route's latest callback behind it.
   const open = useRef(onOpenThread);
   useEffect(() => {
@@ -78,11 +81,17 @@ export function ConversationScreen({
       ...THREAD_SLOTS,
       ThreadSummary,
       openThread: (rootId: string) => {
+        setThreadFocus((count) => count + 1);
         open.current(rootId);
       },
     }),
     [],
   );
+  // The parts behind the actions load on idle once the conversation is drawn and the connection
+  // is open (once per page), so an action taken after the network is cut does not need them.
+  useEffect(() => {
+    if (online) preloadConversationParts();
+  }, [online]);
   return (
     <MessageSlotsContext value={slots}>
       <OperationFailureAnnouncer />
@@ -104,24 +113,21 @@ export function ConversationScreen({
             aria-label={t('threadPane')}
             className="flex w-(--yk-layout-panel) shrink-0 flex-col border-s border-line bg-surface"
           >
-            <Suspense
-              fallback={
-                <div className="flex justify-center p-6">
-                  <Spinner label={t('threadLoading')} />
-                </div>
-              }
-            >
-              <MessageSlotsContext value={THREAD_SLOTS}>
-                <ThreadPanel
-                  key={`${conversationId}:${threadId}`}
-                  conversationId={conversationId}
-                  rootId={threadId}
-                  onClose={onCloseThread}
-                  renderList={renderList}
-                  composer={<Composer conversationId={conversationId} parentId={threadId} />}
-                />
-              </MessageSlotsContext>
-            </Suspense>
+            <PartBoundary className="p-4">
+              <Suspense fallback={<ThreadLoading label={t('threadLoading')} />}>
+                <MessageSlotsContext value={THREAD_SLOTS}>
+                  <ThreadPanel
+                    key={`${conversationId}:${threadId}`}
+                    conversationId={conversationId}
+                    rootId={threadId}
+                    focusRequest={threadFocus}
+                    onClose={onCloseThread}
+                    renderList={renderList}
+                    composer={<Composer conversationId={conversationId} parentId={threadId} />}
+                  />
+                </MessageSlotsContext>
+              </Suspense>
+            </PartBoundary>
           </aside>
         )}
       </div>
@@ -129,6 +135,29 @@ export function ConversationScreen({
   );
 }
 
+function ThreadLoading({ label }: { readonly label: string }) {
+  return (
+    <div className="flex justify-center p-6">
+      <Spinner label={label} />
+    </div>
+  );
+}
+
+/**
+ * The panel's list is a lazy part of its own: while it loads (or after it failed) the panel stays
+ * with its heading, which holds the focus (P20 (gk)); it does not hide the panel.
+ */
 function renderList(entries: readonly TimelineEntry[], label: string): ReactNode {
-  return <MessageList entries={entries} label={label} />;
+  return (
+    <PartBoundary className="px-4 py-2">
+      <Suspense fallback={<ThreadListLoading />}>
+        <MessageList entries={entries} label={label} />
+      </Suspense>
+    </PartBoundary>
+  );
+}
+
+function ThreadListLoading() {
+  const t = useT(shellMessages);
+  return <ThreadLoading label={t('threadLoading')} />;
 }

@@ -1,8 +1,13 @@
 import type { MessageView } from '@yanki/core';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
+import { reactionDetailDialogPart } from './parts.ts';
 
-/** The dialog and its paged read load when first opened (out of the first load). */
-const ReactionDetailDialog = lazy(() => import('./ReactionDetailDialog.tsx'));
+/**
+ * The dialog and its paged read load when first opened, or on idle (out of the first load); when
+ * they cannot be loaded the boundary's note stands under the message instead.
+ */
+const ReactionDetailDialog = reactionDetailDialogPart.Component;
 
 /**
  * Who reacted with which emoji, from a message's menu (see `ReactionDetailDialog`). The caller
@@ -15,8 +20,10 @@ export function ReactionDetail(props: {
   readonly onOpenChange: (open: boolean) => void;
 }) {
   return (
-    <Suspense fallback={null}>
-      <ReactionDetailDialog {...props} />
-    </Suspense>
+    <PartBoundary className="mt-1 px-2">
+      <Suspense fallback={null}>
+        <ReactionDetailDialog {...props} />
+      </Suspense>
+    </PartBoundary>
   );
 }

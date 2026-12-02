@@ -20,6 +20,8 @@ export default defineCatalog({
   opening: '{product} açılıyor',
   chunkFailed: 'Uygulamanın bir parçası yüklenemedi; yeni bir sürüm yayımlanmış olabilir.',
   reload: 'Sayfayı yeniden yükle',
+  partFailed: 'Bu bölüm yüklenemedi. Bağlantı gelince yeniden denenecek.',
+  appPartFailed: 'Uygulama yüklenemedi. Bağlantı gelince yeniden denenecek.',
   routeError: 'Bir şeyler ters gitti.',
   serverUnreachable: 'Sunucuya ulaşılamıyor.',
   retry: 'Yeniden dene',

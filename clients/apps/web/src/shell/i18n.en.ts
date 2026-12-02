@@ -21,6 +21,8 @@ export default {
   opening: 'Opening {product}',
   chunkFailed: 'A part of the app could not be loaded; a new version may have been published.',
   reload: 'Reload the page',
+  partFailed: 'This part could not be loaded. It will be tried again when the connection is back.',
+  appPartFailed: 'The app could not be loaded. It will be tried again when the connection is back.',
   routeError: 'Something went wrong.',
   serverUnreachable: 'The server cannot be reached.',
   retry: 'Try again',

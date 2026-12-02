@@ -1,11 +1,14 @@
 import { Banner, Button, useT } from '../ui/index.ts';
-import { useChunkFailure } from './chunks.ts';
+import { useVersionChanged } from './chunks.ts';
 import { shellMessages } from './messages.ts';
 
-/** Offers a reload after a lazy chunk failed to load. */
+/**
+ * Offers a reload once a lazy part that failed to load proved that a new version was published
+ * (`chunks.ts`); a part the network did not bring never shows it.
+ */
 export function ReloadPrompt() {
   const t = useT(shellMessages);
-  if (!useChunkFailure()) return null;
+  if (!useVersionChanged()) return null;
   return (
     <Banner
       tone="warning"
