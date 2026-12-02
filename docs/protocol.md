@@ -1503,7 +1503,7 @@ Yanıt:
 
 - `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; nasıl seçildiği K9 kutusundadır;
   Markdown çizilmez); istemci onu düz
-  metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla çizebilir ve biçim işaretlerini (kalın, eğik, üstü çizili, kod,
+  metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla ve `<@everyone>`'ı herkese seslenme sözcüğüyle çizebilir ve biçim işaretlerini (kalın, eğik, üstü çizili, kod,
   alıntı ve liste işaretleri, bağlantının adresi) göstermeyebilir; pencerenin kestiği yarım işaret de gösterilmez. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
   end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
 - **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`

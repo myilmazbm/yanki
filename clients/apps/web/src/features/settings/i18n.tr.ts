@@ -38,7 +38,6 @@ export default defineCatalog({
   notifyHiddenBody: 'Yeni bir mesajınız var.',
   notifySender: '{name}: {text}',
   notifyUser: 'Kullanıcı',
-  notifyEveryone: 'kanal',
   notifyGroup: 'Grup',
   notifyGeneral: 'Genel',
 });

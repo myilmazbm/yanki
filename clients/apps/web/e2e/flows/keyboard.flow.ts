@@ -1,5 +1,6 @@
 // Flows 11 and 12 (flows.md): one person uses the keyboard only: the skip link, the list's arrow
-// keys, the writing field and sending; and "go to a chat" (Ctrl+K). The other person uses the mouse.
+// keys, the writing field and sending; and "go to a chat" (Ctrl+K, and Ctrl+G from the writing
+// field). The other person uses the mouse.
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { composer, messageRows, send, startDirectChat, textsOf } from './chat.ts';
@@ -65,7 +66,9 @@ test('keyboard only: the skip link, the list, writing and sending', async ({ pai
   await expect(messageRows(dora.page, t, 'Evet, yalnız klavyeyle.')).toHaveCount(0);
 });
 
-test('keyboard only: "go to a chat" (Ctrl+K), type, Enter', async ({ pair }) => {
+test('keyboard only: "go to a chat" (Ctrl+K, Ctrl+G from the field), type, Enter', async ({
+  pair,
+}) => {
   const [ada, can] = await pair(PEOPLE.jump);
   const t = textsOf(ada);
   await startDirectChat(can.page, t, ada.displayName);
@@ -85,4 +88,11 @@ test('keyboard only: "go to a chat" (Ctrl+K), type, Enter', async ({ pair }) => 
   await page.keyboard.press('Enter');
   await expect(jump).toBeHidden();
   await expect(messageRows(page, t, 'buraya atla')).toBeVisible();
+
+  // From the message field Ctrl+K is the field's; Ctrl+G opens the dialog there too (P20 (ha) 3).
+  await composer(page, t).focus();
+  await page.keyboard.press('Control+G');
+  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(jump).toBeHidden();
 });

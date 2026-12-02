@@ -19,7 +19,6 @@ export default {
   sendReply: 'Send reply',
   threadsUnavailable: 'Threads become available once the server is updated.',
   tooManyMentions: 'A message can mention at most {max} people.',
-  everyone: '@channel',
   everyoneDetail: 'Mentions everyone in the conversation',
   someone: 'User',
   mentionListLabel: 'People to mention',

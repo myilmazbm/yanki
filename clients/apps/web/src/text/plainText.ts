@@ -13,7 +13,11 @@ import type { Block, Inline, MentionList } from './format.ts';
  * string.
  */
 
-/** The names a mention is shown with: a user's display name, and the catalog's word for everyone. */
+/**
+ * The names a mention is shown with. A person mention is shown as "@" and `user`'s name (the name
+ * without its "@"); a mention of everyone as `everyone` exactly, which is the shared word of
+ * `textMessages` ("@kanal" / "@channel") and so carries its own "@": nothing is put before it.
+ */
 export interface MentionNames {
   readonly user: (userId: string) => string;
   readonly everyone: string;
@@ -46,7 +50,7 @@ export function plainText(
           parts.push(`@${names.user(node.userId)}`);
           break;
         case 'everyone':
-          parts.push(`@${names.everyone}`);
+          parts.push(names.everyone);
           break;
       }
     }

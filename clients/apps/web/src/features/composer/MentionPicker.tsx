@@ -10,6 +10,7 @@ import {
   useSelfId,
 } from '../../data/index.ts';
 import { cx, Spinner, useLocale, useT } from '../../ui/index.ts';
+import { textMessages } from '../../text/messages.ts';
 import { composerMessages } from './messages.ts';
 import type { MentionChoice, PickerProps } from './useMentionField.ts';
 
@@ -85,6 +86,7 @@ export default function MentionPicker({
   onActiveChange,
 }: PickerProps) {
   const t = useT(composerMessages);
+  const words = useT(textMessages);
   const locale = useLocale();
   const client = useChatClient();
   const directory = useDirectoryCache();
@@ -153,7 +155,7 @@ export default function MentionPicker({
       conversation?.type !== undefined &&
       conversation.type !== 'dm' &&
       (members.ids.size <= limits.everyoneMaxMembers || role === 'owner' || role === 'admin');
-    const everyoneName = t('everyone');
+    const everyoneName = words('everyone');
     if (everyoneAllowed && matches(folded, foldName(everyoneName.replace(/^@/, '')), undefined))
       suggestions.push({ id: 'everyone', name: everyoneName, detail: t('everyoneDetail') });
     const candidates = new Map<string, DirectoryUser>();

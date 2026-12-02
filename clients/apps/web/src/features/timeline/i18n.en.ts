@@ -28,7 +28,6 @@ export default {
   jumpNotFound: 'This message was not found or was deleted.',
   jumpOffline:
     'This message cannot be loaded now: there is no connection or the server did not answer.',
-  everyone: '@channel',
   someone: 'Someone',
   jumpShown: 'Showing the message you looked for.',
   deleted: 'This message was deleted.',

@@ -15,6 +15,7 @@ import {
 import type { DirectoryLookup } from '../../data/index.ts';
 import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
 import type { SessionState } from '../../platform/lifecycle.ts';
+import { textMessages } from '../../text/messages.ts';
 import { plainText } from '../../text/plainText.ts';
 import { useFormatters, useT } from '../../ui/index.ts';
 import type settingsCatalog from './i18n.tr.ts';
@@ -80,6 +81,8 @@ export function describe(
   message: StoredMessage,
   lookup: (userId: string) => DirectoryLookup,
   t: T,
+  /** The shared word of a mention of everyone (`textMessages`, "@" included). */
+  everyone: string,
   content: NotifyContent,
   /** The name of a channel's team when the team list holds it: the title carries it (P20 (fz)). */
   teamName?: string,
@@ -111,7 +114,7 @@ export function describe(
   const text = plainText(
     message.body,
     message.mentions,
-    { user: (id) => nameOf(lookup(id), t), everyone: t('notifyEveryone') },
+    { user: (id) => nameOf(lookup(id), t), everyone },
     MAX_BODY,
   );
   return {
@@ -125,15 +128,16 @@ function useMessageNotifications(): void {
   const directory = useDirectoryCache();
   const router = useRouter();
   const t = useT(settingsMessages);
+  const everyone = useT(textMessages)('everyone');
   const readable = usePageReadable();
   const { conversationId: open } = useParams({ strict: false });
   const conversations = useChatSelector(allConversations);
 
   // What the notifier reads at the moment it decides, not when it was made.
-  const live = useRef({ readable, open, t });
+  const live = useRef({ readable, open, t, everyone });
   useEffect(() => {
-    live.current = { readable, open, t };
-  }, [readable, open, t]);
+    live.current = { readable, open, t, everyone };
+  }, [readable, open, t, everyone]);
 
   // One notifier per running client (a new session is a new client with its own baseline). It
   // lives in effects only: it reads refs when it decides, never while rendering.
@@ -172,6 +176,7 @@ function useMessageNotifications(): void {
           message,
           (id) => directory.get(id),
           live.current.t,
+          live.current.everyone,
           content,
           team,
         );

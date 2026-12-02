@@ -10,6 +10,7 @@ import type {
 } from 'react';
 import { useDirectoryCache, useFeatureLevel } from '../../data/index.ts';
 import { useT } from '../../ui/index.ts';
+import { textMessages } from '../../text/messages.ts';
 import { composerMessages } from './messages.ts';
 import {
   dropPickSpace,
@@ -99,6 +100,7 @@ export function useMentionField(
     { readonly draft: string } | { readonly body: string; readonly mentions: MessageMentions },
 ): MentionField {
   const t = useT(composerMessages);
+  const words = useT(textMessages);
   const directory = useDirectoryCache();
   const enabled = useFeatureLevel() >= FEATURE_LEVEL_M3;
   const listId = useId();
@@ -117,7 +119,7 @@ export function useMentionField(
         ? fromDraft(initial.draft)
         : fromWire(initial.body, initial.mentions, (id) =>
             id === 'everyone'
-              ? t('everyone')
+              ? words('everyone')
               : `@${directory.get(id)?.displayName ?? t('someone')}`,
           );
     return { text: read.text, picked: read.picked, caret: read.text.length };

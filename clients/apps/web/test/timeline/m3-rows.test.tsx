@@ -33,6 +33,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/**
+ * What a screen reader reads of a row's status line, found by its visible phrase: the text of
+ * the line without what is hidden from it (`aria-hidden`), a label standing for its content.
+ */
+function spokenStatus(row: string, phrase: RegExp): string {
+  const line = within(rowOf(row)).getByText(phrase).closest('p');
+  if (line === null) throw new Error('no status line');
+  if (line.closest('[aria-hidden="true"]') !== null) return '';
+  const spoken = (node: Node): string => {
+    if (!(node instanceof Element)) return node.textContent ?? '';
+    if (node.getAttribute('aria-hidden') === 'true') return '';
+    const label = node.getAttribute('aria-label');
+    if (label !== null) return label;
+    return Array.from(node.childNodes, spoken).join('');
+  };
+  return spoken(line);
+}
+
 /** How often each message's reaction summary rendered (a row renders it with itself). */
 const renders = new Map<string, number>();
 function CountedReactions(props: ReactionsPartProps) {
@@ -167,6 +185,9 @@ test('edit in place and delete through the actions; pending shown until the stat
   patchView(chat, 1, { displayBody: 'yeni metin', pending: ['edit'] });
   await screen.findByText('yeni metin');
   expect(within(rowOf('yeni metin')).getByText(/^Saving$|^Kaydediliyor$/)).toBeDefined();
+  expect(spokenStatus('yeni metin', /^Saving$|^Kaydediliyor$/)).toMatch(
+    /^(Kaydediliyor, Gönderildi|Saving, Sent)$/,
+  );
   chat.viewPatches.delete(message(1).id);
   act(() => {
     chat.stored = chat.stored.map((m) =>
@@ -178,6 +199,10 @@ test('edit in place and delete through the actions; pending shown until the stat
     expect(within(rowOf('yeni metin')).queryByText(/^Saving$|^Kaydediliyor$/)).toBeNull();
   });
   expect(within(rowOf('yeni metin')).getByText(/^edited$|^düzenlendi$/)).toBeDefined();
+  // Two phrases to a screen reader, apart (P20 (ha) 6); the eye sees "edited" and a check mark.
+  expect(spokenStatus('yeni metin', /^edited$|^düzenlendi$/)).toMatch(
+    /^(düzenlendi, Gönderildi|edited, Sent)$/,
+  );
 
   // Delete asks first.
   await openMenu(user, rowOf('yeni metin'));

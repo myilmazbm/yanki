@@ -1,7 +1,7 @@
 import type { Team, TeamMember } from '@yanki/core';
 import { MoreHorizontal, UserPlus } from 'lucide-react';
 import { useState } from 'react';
-import { useChatClient, useSelfId, useUserName } from '../../data/index.ts';
+import { useChatClient, useConnectionState, useSelfId, useUserName } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
 import {
   announce,
@@ -16,7 +16,7 @@ import {
 } from '../../ui/index.ts';
 import { AddPeopleDialog, ConfirmDialog } from './dialogs.tsx';
 import { teamsMessages } from './messages.ts';
-import { problemText } from './problems.ts';
+import { loadProblemText } from './problems.ts';
 import { canManageTeam } from './rules.ts';
 
 /** The server's member page (`limit` 1–1,000). */
@@ -35,7 +35,9 @@ export function TeamMembers({ team }: { readonly team: Team }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
   const self = useSelfId();
+  const online = useConnectionState() === 'online';
   const owner = canManageTeam(team.role);
+  // Read again by itself when the connection returns after a read that failed without it.
   const members = usePaged<TeamMember>(
     `members:${team.id}`,
     (page) => client.teamsApi.members(team.id, page),
@@ -75,7 +77,7 @@ export function TeamMembers({ team }: { readonly team: Team }) {
             </Button>
           }
         >
-          {problemText(t, 'load', members.error)}
+          {loadProblemText(t, members.error, online, 'membersLoadOffline')}
         </Banner>
       ) : null}
       <ul aria-label={t('membersOf', { name: team.name })} className="flex flex-col gap-0.5">

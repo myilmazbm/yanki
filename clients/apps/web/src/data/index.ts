@@ -87,6 +87,7 @@ export type { MessageLink } from './messageLink.ts';
 // directory, `./people/UserPicker.tsx` (`UserPicker`, `useUserSearch`), and a list endpoint read
 // page by page, `./paged.ts` (`usePaged`).
 export { useConnectionState } from '../platform/connection.ts';
+export { isHttpAnswer, useRetryOnReconnect } from './reconnect.ts';
 export { useSession } from '../platform/session.ts';
 export {
   nameWithTeam,

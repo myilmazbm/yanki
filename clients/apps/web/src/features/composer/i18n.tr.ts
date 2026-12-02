@@ -18,7 +18,6 @@ export default defineCatalog({
   sendReply: 'Yanıtı gönder',
   threadsUnavailable: 'Yanıt dizileri sunucu güncellenince kullanılabilir.',
   tooManyMentions: 'Bir mesajda en çok {max} kişiden bahsedilebilir.',
-  everyone: '@kanal',
   everyoneDetail: 'Konuşmadaki herkese seslenir',
   someone: 'Kullanıcı',
   mentionListLabel: 'Bahsedilecek kişiler',

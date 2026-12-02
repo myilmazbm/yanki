@@ -13,6 +13,7 @@ import {
 } from '../../data/index.ts';
 import type { ListItemProps } from '../../ui/index.ts';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
+import { textMessages } from '../../text/messages.ts';
 import { plainText } from '../../text/plainText.ts';
 import {
   Banner,
@@ -141,6 +142,7 @@ const ActivityRow = memo(function ActivityRow({
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
   const t = useT(activityMessages);
+  const words = useT(textMessages);
   const format = useFormatters();
   const directory = useDirectoryCache();
   const { item, message } = view;
@@ -164,7 +166,7 @@ const ActivityRow = memo(function ActivityRow({
           message.displayMentions,
           {
             user: (userId) => directory.get(userId)?.displayName ?? t('someone'),
-            everyone: t('everyoneWord'),
+            everyone: words('everyone'),
           },
           PREVIEW_LENGTH,
         );
