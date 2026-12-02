@@ -33,9 +33,14 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
   bahsetme) bir kez daha yapar. Bir yazma işi (gönderme, yanıt, bahsetme, düzenleme, silme) satırı "artık bir şey
   beklemiyor" dediğinde biter (gönderildi, kaydedildi, silindi): bağlantıyı bekleyen bir gönderim ("Bağlantı gelince
   gönderilecek", listede "Sırada: …") ya da silme ("Bağlantı gelince silinecek") ne bitmiş ne başarısız sayılır; günlükte
-  `queued` olur ve sohbeti açıldıkça yeniden bakılır (`settled`). Bağlantı açıkken 45 sn yolda kalan iş başarısızdır;
+  `queued` olur ve sohbeti açıldıkça yeniden bakılır (`settled`). Silinen mesajın kalıntısı satırın kalıcı anahtarıyla
+  bulunur; ekranda değilse silme `unseen` olur (görülmedi, asla bitmiş sayılmaz) ve aynı biçimde yeniden bakılır.
+  Bağlantı açıkken 45 sn yolda kalan iş başarısızdır;
   sunucunun reddettiği gönderim `refused` olur (kişinin adımı tuttu, ürün hayır dedi). Bağlantı kesintisinde yazılan mesaj
-  ya da silinen kendi mesajı bağlantı dönünce satırıyla yargılanır (`offline-write`). Takılan ekranda Escape'e basar, üst üste üç başarısızlıkta sayfayı yeniler, altıda
+  ya da silinen kendi mesajı bağlantı dönünce satırıyla yargılanır (`offline-write`). İstemci durdurulurken (`stop`,
+  `upgrade`, makine ayrıldığı için duraklama) hiçbir iş yargılanmaz ve yeniden yapılmaz: hâlâ bekleyen yazma `unjudged`
+  olur, tarayıcısı kapanırken kesilen iş `"stopping":true` ile yazılır; ikisi de başarısızlık sayılmaz (kayıp varsa ürünün
+  denetimi bulur). Takılan ekranda Escape'e basar, üst üste üç başarısızlıkta sayfayı yeniler, altıda
   tarayıcıyı yeniden açar, liste "Gönderilemedi" gösterirse o sohbeti açar.
   Sayıyı güzelleştirmek için hiçbir şey arayüzün dışından yapılmaz; sayan ürünün kendi kayıp denetimidir.
 - **Üst katman: ajan kullanıcılar.** On koltuk: aynı düğümün on kullanıcısı daha, her biri düzeneğin açık tuttuğu bir
@@ -83,6 +88,12 @@ tarayıcı profilleri, günlük, kanıt. Klasör dışında kalan tek şey Local
 | Bir günün satırını şimdi oku (biten gün için kesin, bugün için geçici) | `node <klasör>\pilot.mjs report --day 2026-12-02` |
 | Bir koltuğa komut | `node <klasör>\pilot.mjs seat <n> <komut> …` (`AGENT.md`) |
 | Kaldır (durdur, örneği ve klasörü sil) | `node <klasör>\pilot.mjs remove --yes` |
+
+`status`'un `queued` sütunu bir istemci sürecinin bellekte tuttuğu, henüz yargılanmamış yazmalardır; diske yazılmaz (gövde
+diske girmez), her `upgrade` ya da `resume` ile 0'dan başlar ve öncesinde bekleyen yazmaları artık izlemez. Bu yüzden
+yükseltmeden sonraki 0 hiçbir şeyin sırada kalmadığını kanıtlamaz. Sırada bir şey kalıp kalmadığını söyleyenler:
+koltukların sohbet listelerinde "Sırada: …" önizlemesi kalmaması (koltukta `look`), günlükteki
+`settled` ve `offline-write` satırları, günün satırının kayıp denetimi.
 
 Hafta boş bir çalışma klasörüyle başlar: günlüğün ilk günü pilotun 1. günüdür (taban). Önceki bir koşunun klasörü varsa önce
 `remove --yes` ile kaldırılır.
