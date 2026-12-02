@@ -1670,7 +1670,10 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   M3 ondan önce kapanamaz; kayıtlı yeniden alım belli bir gecede değil, iki satır tanıda payla geçtiğinde alınır.
   (4) `ResumeReplayTests`'in bir testi (başlamış bir yeniden oynatmanın sayfa okuması, sırada bekleyen HTTP okumasının
   önüne geçer) bütün proje koşusunda iki kez düştü, tek başına geçiyor. Dalga dakikası bu sıraya yaslanır: `m3-admission-order`
-  paketi yarışın testte mi kabul sırasında mı olduğunu bulur ve düzeltir. (5) İndeks canlı beslemeyle 502.772.766 belgeye
+  paketi yarışın testte mi kabul sırasında mı olduğunu bulur ve düzeltir. *Sonuç (aynı gece birleşti):* kabul sırası
+  doğrudur ve değişmedi; yarış testteydi (iki beklemenin hangisinin önce bittiğini `Task.WhenAny`'den okuyordu, iş
+  parçacığı havuzu bu sırayı sabitlemez). Test artık sayfa okuması yuvayı tutarken kuyruğu okur; yük altında eski gövde
+  3.000 turda 2.940 kez yanlış sırayı gördü, yenisi 5.000 turda 0; kabulü bozan değişiklik testi düşürüyor. (5) İndeks canlı beslemeyle 502.772.766 belgeye
   çıktı; kayıt her koşunun başındaki sayıyı yazar. (6) Ağır kullanıcının on altı sözcüklü sorgusu tolerans almayınca da
   100 ms'yi aşar (katı yürüyüş yaklaşık 140 ms): (gq) (1)'deki kabul sürer.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
