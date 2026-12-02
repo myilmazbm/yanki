@@ -15,6 +15,22 @@ export interface SettleOptions {
 
 export const HEADING_SETTLE: SettleOptions = { quietMs: 1_000, limitMs: 4_000, stepMs: 250 };
 
+/** How the app writes a channel's team after its name ("sevkiyat · Lojistik O5", P20 (fz)). */
+const TEAM_SEPARATOR = ' · ';
+
+/**
+ * The clause a load's answer adds when a conversation's heading reads without a team. Staying the
+ * same for the quiet time does not prove the team list has come: on a loaded server it may answer
+ * after the wait, and the bare name holds until then. A direct chat or a group never shows a team,
+ * so the clause says what to expect if it is a channel. Empty for other pages and for a name that
+ * already carries its team.
+ */
+export function bareTitleNote(heading: string, address: string): string {
+  if (heading === '' || heading.includes(TEAM_SEPARATOR)) return '';
+  if (!/^chat\/[^/?#]+/.test(address)) return '';
+  return ' (if this is a channel, its title gains its team once the app has the team list: look again in a moment)';
+}
+
 export interface Settled {
   /** The text as it last read. */
   readonly text: string;

@@ -6,7 +6,7 @@ import { sayCandidate, twoPlacesNote } from '../src/answers.ts';
 import type { Candidate } from '../src/answers.ts';
 import { afterList, chatListNote, undrawnRows } from '../src/screen.ts';
 import type { ListFacts } from '../src/screen.ts';
-import { settledText } from '../src/settle.ts';
+import { bareTitleNote, settledText } from '../src/settle.ts';
 
 describe("the chat list's undrawn rows", () => {
   // As measured on the live list (2026-12-02): drawn rows 56.3 px apart, 13 drawn; the virtual list
@@ -133,5 +133,13 @@ describe('a heading read after a load', () => {
     expect(got.settled).toBe(false);
     // Bounded: the limit and at most one more step and read.
     expect(c.now()).toBeLessThanOrEqual(4_000 + 250 + 100);
+  });
+
+  it('that settled without a team says a channel may still gain it', () => {
+    // The team list answered after the quiet time: the bare name held and counted as settled.
+    expect(bareTitleNote('sevkiyat', 'chat/0193-a')).toContain('gains its team');
+    expect(bareTitleNote('sevkiyat · Lojistik O5', 'chat/0193-a')).toBe('');
+    expect(bareTitleNote('Lojistik O5', 'teams/0193-b')).toBe('');
+    expect(bareTitleNote('', 'chat/0193-a')).toBe('');
   });
 });

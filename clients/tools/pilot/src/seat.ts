@@ -56,7 +56,7 @@ import {
 } from './answers.ts';
 import { afterList, chatListNote, cutScreen, undrawnRows } from './screen.ts';
 import type { ListFacts, Undrawn } from './screen.ts';
-import { settledText } from './settle.ts';
+import { bareTitleNote, settledText } from './settle.ts';
 import {
   PersonNotOffered,
   STEP_MS,
@@ -597,7 +597,8 @@ export class Seat extends Person {
   /**
    * The open page as an answer names it: its heading and its address. After a load (`settle`)
    * the heading is read once it stops changing, a few seconds at most: a channel's heading shows
-   * its bare name until the team list arrives (P20 (fz), (hc) (4)).
+   * its bare name until the team list arrives (P20 (fz), (hc) (4)). A conversation's heading that
+   * settled without a team says that a channel's team may still follow (the list can come late).
    */
   async #where(settle = false): Promise<string> {
     if (!this.hasPage) return 'no tab';
@@ -622,6 +623,7 @@ export class Seat extends Person {
     // Read after the wait: the app may redirect its start address meanwhile.
     const url = new URL(this.page.url());
     const address = `${url.pathname.replace(/^\//, '')}${url.search}`;
+    if (settle && still === '') still = bareTitleNote(heading, address);
     return heading === ''
       ? `the page ${address || '/'}${still}`
       : `"${excerpt(heading)}" (${address})${still}`;
