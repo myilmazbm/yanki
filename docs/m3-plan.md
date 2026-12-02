@@ -1528,6 +1528,47 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   yeniden alımda kalırsa satır, tarayıcının başlangıç bekleyişi ayrılmış hâliyle sahibin önüne gelir. (4) Araca test betiği
   eklenmesi (bağımlılık yok) kabul edilir. İlk yük 247,1 kB (kapı 250): kalan pay 2,9 kB'dir, sonraki web paketi ilk yüke
   ekleme yapacaksa önce yer açar.
+  (hc) **Beşinci ajan oturumunun ayıklaması (2026-12-02 akşamı; on koltuk, 24 bulgu, 39 yanıt, bir "yapamadım").** Oturumun
+  biçimi değişti: günün olguları kurulumda bir kez yazıldı, bir kesme saati eski oturumların kalıntısını ayırdı, ekranı soran
+  her iş yanıtını ekran satırlarıyla verdi (kusur olmasa da kanıt). Kayıp ya da yanlış yere düşen mesaj yok; hiçbir ekran
+  silinen metni, yanlış göndereni ya da yanlış konuşmayı göstermedi. *Koltukların bilerek denediği ve tutanlar:* ilk
+  okunmamışta açılış ve sayının okudukça düşmesi (beş koltuk; açılıştaki ilk düşüş ilk ekranın satırlarıdır), mesaj ve yanıt
+  alanından Control+G (taslak yerinde kalır), kendi adresine giden bağlantı, bağlantısız tepkinin metni ve ağ dönünce
+  kaydı, grup ayrıntılarının, takımın üyeler sekmesinin ve kanal ayrıntılarının kendiliğinden yeniden okuması, yanıt
+  isabetinde yalnız yanıtın işaretlenmesi, yanıt sayısının iki yerde uyuşması, herkese seslenme sözcüğü (parçacıkta,
+  etkinlikte, önizlemede, İngilizcede; "@@" yok). *Denenmeden kalanlar:* uzun konuşmada eski mesaja atlama, bağlantısızken
+  açılan okunmamış konuşmada imlecin tutulması, üstü düğmeyle örtülü yanıt sayısına tıklama, aynı adlı kanal bildirimi,
+  mesajsız konuşmanın sekme yeniden açılınca yeri. *Kararlar:* (1) **Hiç çizilmemiş bir yanıttaki bahsetme sessizce okundu
+  olmamalı.** Kanal sonuna kadar okununca imleç W'ye gider ((ha) (2), protokol) ve açılmamış bir konudaki "@ad" sorusunun
+  bütün işaretleri (satırın sayısı, etkinlikteki "okunmadı") 150 ms içinde söner; ana akışta yalnız "1 yanıt" kalır. Bu, (ha)
+  (1)'de kusur saydığımız şeyin (görülmemiş bahsetmenin okundu sayılması) yanıtlar üzerinden gelen hâlidir. İmleç kuralı
+  değişmez (tek imleç; imleci yanıtın altında tutmak okunmuş kökleri okunmamış sayardı). Değişen etkinlik görünümüdür: bu
+  cihazın okundu bildirimi, konu panelinde hiç çizilmemiş ve etkinlikte öğesi olan bir yanıtın (bahsetme, herkese seslenme,
+  kullanıcının mesajına yanıt) üzerinden geçerse o öğe "görülmeden geçildi" diye işaretlenir ve yanıt konu panelinde
+  çizilene ya da öğe açılana kadar "okunmadı" kalır; kökün yanıt düğmesi de yanıtlarda kullanıcıdan bahsedildiğini söyler.
+  İşaret cihaza özeldir ve tele girmez; satırdaki sayı sunucunun sayısıdır ve söner (satır ile etkinlik bu durumda bilerek
+  ayrışır). Kök düğmesindeki işaret zaman çizelgesinin satır kurma yoluna iş eklemeden yapılamıyorsa yapılmaz. Çekirdeğin
+  bütçesi bu iş için 34,5 kB'ye çıkabilir ((ha)'daki gerekçeyle aynı sınıf); ilk yük kapısı 250 kB'dir. `m3-web-seen`.
+  (2) **Aramada rakam içeren terim yazım hoşgörüsü almaz.** "4712" araması "471"i buldu ve işaretledi; kutu K9 "harf" der,
+  rakamı hiç kararlaştırmamıştı ve kod uzunluğa bakıyordu. Numara kurumda kimliktir (fatura, sevkiyat, kayıt): yanlış numara
+  döndürmek, bugünün yakın eşleşmesini dünün tam eşleşmesinin üstüne koymak yanlış mesaja götürür; yanlış yazılan numara
+  sonuç vermez, kullanıcı yeniden yazar. Ayrıca hoşgörü alternatifleri yalnız hoşgörüyle bulunan sonuçta işaretlenir (tam
+  eşleşen sonuçta "471" işaretlenmez). Yalnız sorgu ve parçacık değişir, dizin biçimi değişmez; sorgu yolu iş kaybeder, iş
+  kazanmaz, kayıtlı ölçüsü bu gecenin yeniden alımıdır. `m3-search-numbers`. (3) *Küçük web düzeltmeleri (`m3-web-fixes11`):*
+  "Sohbete git" her açılışta boş açılır; yalnız herkese seslenen mesajın satır etiketi "herkese sesleniyor"dur, "sizden
+  bahsediyor" kişiye özel kalır; düzenlenmiş kendi mesajının durumu yardımcı teknolojiye tek ifadeyle gider ("düzenlendi,
+  Gönderildi"); açık kanalın başlığına ayrıntı düğmesi gelir (takım sayfasındaki iletişim kutusunu açar, kapatınca sohbete
+  döner); sohbet listesinin satırları toplam içindeki yerini söyler; grup ayrıntıları yalnız sunucudan yanıt gelmeyen hatada
+  kendiliğinden yeniden okur ((ha) notundaki borç). Düzenlemeyle bahsetmesi kaldırılan mesajın etkinlik satırı da
+  listelenmez (silmedeki kuralın aynısı; `m3-web-seen`). (4) *Düzenek (`m3-pilot-rig7`):* `look` sohbet listesinin yalnız
+  görünen satırları çizdiğini ve altta kaç satır kaldığını söyler (iki oturum üst üste "satır kayboldu" bildirildi; satır
+  eksik değildi); aynı adlı iki denetimi bulunduğu bölgeyle ayırır; yeniden yüklemede başlığın oturmasını bekler; AGENT.md'ye
+  üç cümle (çok satırlı mesaj ağaçta tek paragraf okunur; takımın kanalları sayfa açıkken iki yerde listelenir; liste
+  görünen satırları çizer). (5) *Değişmeyenler:* okundu sayılan satır ekranda bütünüyle görünendir (ağaçta olup kenarda
+  kesilen satır sayılmaz); düzenlenen mesajın eski metni gösterilmez; iletişim kutusu açıkken Control+G bir şey açmaz;
+  birebir sohbetteki arama satırının sözü. (6) *Sonraki oturum* denenmeden kalanlara harcanır, her işin ön koşulu işin içine
+  yazılır; koltuklar arası denetim iki tarafta da "yaptım / gördüm" yazışmasıyla kapanır; haiku koltuklarına işleri bitince
+  yapacakları ikinci bir liste verilir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
