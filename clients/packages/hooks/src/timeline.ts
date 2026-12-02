@@ -9,6 +9,8 @@ import type {
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useChatClient } from './context.js';
 import { normalizeId, sameItems } from './equality.js';
+import { keptTimelinesOf } from './keptTimelines.js';
+import type { KeptTimelines } from './keptTimelines.js';
 
 /**
  * One row of the main timeline (thread roots and plain messages; a thread reply is never a row,
@@ -186,6 +188,24 @@ class Superseded extends Error {
   override readonly name = 'Superseded';
 }
 
+// The keeping of stopped windows (keptTimelines.ts), defined inside the class so that it reads the
+// window's private state; not part of the package's surface.
+/** Keeps a window just stopped for a revisit, when it shows exactly what the store holds. */
+let keepStopped: (kept: KeptTimelines<TimelineWindow>, timeline: TimelineWindow) => void;
+/** The kept window of this conversation and these options, placed at its newest messages. */
+let takeLatest: (
+  kept: KeptTimelines<TimelineWindow>,
+  conversationId: string,
+  pageSize: number,
+  maxEntries: number,
+) => TimelineWindow | undefined;
+/** A window in use again is no longer kept (React runs an effect's cleanup and setup again). */
+let unkeep: (kept: KeptTimelines<TimelineWindow>, timeline: TimelineWindow) => void;
+
+function keptKey(conversationId: string, pageSize: number, maxEntries: number): string {
+  return `${conversationId}/${String(pageSize)}/${String(maxEntries)}`;
+}
+
 /**
  * The window behind {@link useTimeline}, outside React. It reads the message views of one
  * conversation's main timeline through `ChatClient.messageViews` (`roots: true`), only from the
@@ -233,6 +253,13 @@ export class TimelineWindow {
   private running = false;
   private unsubscribe: (() => void) | null = null;
   private readable = true;
+  /**
+   * The `messagesVersion` the rows were last wholly read at (a placement or a re-read that
+   * finished): equal to `version` with nothing queued, the rows show exactly the store.
+   */
+  private readVersion = -2;
+  /** `version` when the running placement began. */
+  private placingAt = -2;
   private seen = -1n;
   /** The highest `seq` seen since the window was last placed (ends a jump at the newest row). */
   private seenHere = -1n;
@@ -273,6 +300,7 @@ export class TimelineWindow {
   /** Starts following the store (again after {@link TimelineWindow.stop}). */
   start(): void {
     if (this.running) return;
+    const current = this.current();
     this.running = true;
     this.generation += 1;
     this.refreshQueued = false;
@@ -286,7 +314,9 @@ export class TimelineWindow {
     for (const entry of this.outbox) this.knownSends.add(entry.clientMsgId);
     this.version = view?.messagesVersion ?? -1;
     if (this.loaded) {
-      this.queueRefresh();
+      // A window that already shows what the store holds (a kept one, or React's second run of
+      // the effect) is not read again; any other reads the store again.
+      if (!current) this.queueRefresh();
     } else {
       const start = this.initial;
       this.enqueue((generation) => this.place(generation, start));
@@ -298,6 +328,61 @@ export class TimelineWindow {
     this.generation += 1;
     this.unsubscribe?.();
     this.unsubscribe = null;
+  }
+
+  /**
+   * The rows show exactly what the store holds for this conversation now: wholly read at its
+   * current `messagesVersion` and outbox, and no re-read queued or a send waiting for one.
+   */
+  private current(): boolean {
+    if (!this.loaded || this.refreshQueued || this.changedWhilePlacing) return false;
+    if (this.keptPending.length > 0 || this.readVersion !== this.version) return false;
+    const view = this.client.store.conversation(this.conversationId);
+    return view?.messagesVersion === this.version && sameItems(view.outbox, this.outbox);
+  }
+
+  /**
+   * Places a stopped window at the newest messages from its own rows, as a placement from the
+   * store would place it: the newest page of the live window, the list at its end. Returns `false`
+   * when its rows cannot give exactly that (they do not reach the newest message, a row of that
+   * page lies outside the live window, or the page is short while older messages may exist).
+   */
+  private reopenAtLatest(): boolean {
+    if (this.running || !this.current() || !this.tail) return false;
+    const live: Held = { from: this.ranges().frontier + 1n, to: null };
+    const whole = this.rows.length <= this.pageSize;
+    const rows = whole ? this.rows : this.rows.slice(-this.pageSize);
+    if (!rows.every((view) => inRange(view, live))) return false;
+    if (rows.length < this.pageSize && (!this.atBottom || this.hasOlder)) return false;
+    this.loadingOlder = false;
+    this.loadingNewer = false;
+    this.seen = -1n;
+    this.placingAt = this.version;
+    this.commitPlacement(
+      rows,
+      { tail: true, bottom: whole && this.atBottom, hasOlder: !whole || this.hasOlder },
+      undefined,
+    );
+    return true;
+  }
+
+  static {
+    keepStopped = (kept, timeline) => {
+      if (timeline.running || !timeline.tail || !timeline.current()) return;
+      kept.put(
+        keptKey(timeline.conversationId, timeline.pageSize, timeline.maxEntries),
+        timeline.conversationId,
+        timeline,
+        { version: timeline.version, outbox: timeline.outbox },
+      );
+    };
+    takeLatest = (kept, conversationId, pageSize, maxEntries) => {
+      const timeline = kept.take(keptKey(conversationId, pageSize, maxEntries));
+      return timeline?.reopenAtLatest() === true ? timeline : undefined;
+    };
+    unkeep = (kept, timeline) => {
+      kept.drop(keptKey(timeline.conversationId, timeline.pageSize, timeline.maxEntries), timeline);
+    };
   }
 
   readonly loadOlder = (): void => {
@@ -511,6 +596,7 @@ export class TimelineWindow {
   // ---- Placement ------------------------------------------------------------------------------
 
   private async place(generation: number, start: TimelineStart): Promise<void> {
+    this.placingAt = this.version;
     try {
       if (start.at === 'seq') {
         await this.placeAtSeq(generation, start.seq);
@@ -697,6 +783,7 @@ export class TimelineWindow {
     this.jump = jump;
     this.seenHere = -1n;
     this.loaded = true;
+    this.readVersion = this.placingAt;
     this.trim(place.key === undefined ? 'top' : 'both');
     this.rebuild();
     if (this.changedWhilePlacing) {
@@ -850,6 +937,7 @@ export class TimelineWindow {
   }
 
   private async refresh(generation: number): Promise<void> {
+    const at = this.version;
     try {
       let low = this.rows[0]?.seq;
       if (low === undefined) {
@@ -886,6 +974,7 @@ export class TimelineWindow {
         this.trim('both');
       }
       this.keptPending = [];
+      this.readVersion = at;
       this.rebuild();
     } catch (error) {
       if (!(error instanceof Superseded)) throw error;
@@ -1092,6 +1181,11 @@ function sameMentions(
 /**
  * The timeline window of one conversation (see {@link TimelineSnapshot} for the contract a
  * virtualized list relies on). Another conversation id starts a new window, at `options.start`.
+ *
+ * The windows of the conversations opened last stay in memory when the hook lets them go
+ * (`keptTimelines.ts`, at most 50 per client): one that opens at the newest
+ * messages again, while nothing of its conversation changed, is placed there from its own rows
+ * and has them in its first snapshot. A kept window holds no subscription and does no work.
  */
 export function useTimeline(conversationId: string, options: TimelineOptions = {}): Timeline {
   const client = useChatClient();
@@ -1099,19 +1193,27 @@ export function useTimeline(conversationId: string, options: TimelineOptions = {
   const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
   const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const readable = options.readable ?? true;
-  const start = options.start;
+  const start = options.start ?? LATEST;
   const timeline = useMemo(
-    () => new TimelineWindow(client, id, pageSize, start ?? LATEST, maxEntries),
+    () =>
+      // A conversation opened a moment ago, unchanged since, opens from its kept window (its rows
+      // are in the first commit); anything else is placed from the store.
+      (start.at === 'latest'
+        ? takeLatest(keptTimelinesOf(client), id, pageSize, maxEntries)
+        : undefined) ?? new TimelineWindow(client, id, pageSize, start, maxEntries),
     // `start` is read when the window is created only (see TimelineOptions).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [client, id, pageSize, maxEntries],
   );
   useEffect(() => {
+    const kept = keptTimelinesOf<TimelineWindow>(client);
+    unkeep(kept, timeline);
     timeline.start();
     return () => {
       timeline.stop();
+      keepStopped(kept, timeline);
     };
-  }, [timeline]);
+  }, [client, timeline]);
   useEffect(() => {
     timeline.setReadable(readable);
   }, [timeline, readable]);
