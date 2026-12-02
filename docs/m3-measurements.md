@@ -1927,3 +1927,28 @@ metnine göre altı sorguluk karışım: `bir` terimi, `in`/`from`/`recent` süz
 - Arama: 12.286 istek, hepsi 200; p50 9,4, p99 24,3, en çok 77 ms (bu verinin sorguları 500M'ninkilerden çok ucuzdur; kapsam
   okumasının planı burada olağan bir kullanıcı için derlenmişti). Yanındaki madde 3'ün yükü geçti: fan-out ack p99 3,05 ms,
   sohbet 5,81 ms.
+
+### 7.9 50M: yeniden kurma ve düğüm öldürme tatbikatları (2026-12-02, 00:59–02:31 UTC)
+
+**Yeniden kurma** (d50-rebuild): madde 3'ün yükü (72 dk) ve saniyede 20 sorgu (68 dk, sonda açık) sürerken, istemcinin ilk
+dakikasında (01:04:11 UTC) arama süreci 0'ın dizininde ürünün `yanki search rebuild`'i (sınırsız tarama, 16-31). Sonuç: tarama
+62.359.871 belge 4.524 sn'de (13.800 belge/sn), yetişmeyle birlikte 4.764 sn (79,4 dk); yeni kuşak 65.346.774 belgeyle `current`
+oldu (02:23:35), çalışan süreç onu ısıttı (02:23:41, 30 kesim) ve 02:24:32'de değiştirdi (olay 3609, eski → yeni kuşak). Sorgular
+boyunca: 83.613 istek, **hepsi 200 (sorgu hatası 0)**, p50 10,9, p99 31,0, en çok 147 ms. Sonda (1.881–1.882 örnek) p99: yeni 670,
+düzenleme 663 / 667, silme 661 ms. Yanındaki madde 3'ün yükü geçti: fan-out ack p99 8,38, sohbet 10,86 ms. Yeniden kurma, sorgu
+istemcisinin 68 dakikasından uzun sürdü: yer değiştirme anı sorgu trafiği altında değildi. Yeni kuşağın sorgu verdiği, hemen
+ardından alınan öldürme tatbikatının (aşağıda) 4.943 başarılı isteğidir (süreç 0 yeni kuşakla). Geçerlilik: `vmmem` 1,01–1,36
+(01:34:56–01:35:11 ardışık dört örnek; tatbikat bir kayıt kümesi değildir, liste olarak yazılır).
+**500M için hesap:** bu hızla (yük ve sorgular altında 13.800 belge/sn) 500M'lik tarama ~36.200 sn ≈ 10,1 saat; bölüm 5.4'ün sorgusuz
+hızıyla (55,9M / 3.511 sn = 15.900 belge/sn) ~8,7 saat; ürünün uygulama yolunun ölçülen en yüksek hızıyla (500M'lik kurma,
+22.300 belge/sn) ~6,2 saat. Ölçüm değil, hesaptır.
+
+**Düğüm öldürme** (d50-kill, 02:25–02:31 UTC; yük yok): saniyede 20 sorgu, iki arama süreci (0'ı yeni kuşakla); istemcinin
+120. saniyesinde (02:27:04) arama süreci 1 `Stop-Process -Force`. Öldürmeden önce 1.219 istek, p99 22,6 ms. **İlk 5 sn:** 100 istek,
+hata 0, p99 1.020 ms. **5. saniyeden sonra:** 3.625 istek, **başarısız 0** (satır tutar), p99 21,4 ms, en çok 1.021 ms. İlk 20 sn'nin
+yavaş istekleri: 22 tane, her biri 1.008–1.021 ms, öldürmenin hemen ardından (0,1–0,5 sn) ve 7,7–8,2 sn'de; ölü sürece yönelen
+isteğin ürünün 1 sn'lik geri çekilmesinden sonra öteki sürece gitmesidir (küçük ölçekteki davranışın aynısı; liderin izleme
+listesinde).
+
+**P20 (bo)** (silinen metin temizliğinin maliyeti): yapılamadı; bu gece ayrı ölçülmedi. Tatbikatlarda silme sondası (koşu başına
+~260–1.900 silme) sorgu ve yükün sınırlarını etkilemedi; bu, maliyetin kendisi değildir.
