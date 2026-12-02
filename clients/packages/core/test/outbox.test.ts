@@ -1,4 +1,5 @@
 import type { ClientFrameJson } from '@yanki/protocol/v1';
+import { ErrorCode } from '@yanki/protocol/v1';
 import type { FakeClock, MemoryServer } from '@yanki/test-utils';
 import { createFakeClock, flush, startMemoryServer } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +9,8 @@ import { seededRandom } from './helpers.js';
 
 const USER = '0190f0a1-0000-7000-8000-00000000a11c';
 const C1 = '0190f0a1-0000-7000-8000-0000000000c1';
+const PEER = '0190f0a1-0000-7000-8000-00000000b0b0';
+const OTHER = '0190f0a1-0000-7000-8000-00000000c0c0';
 
 /** The server's cursors of the group when set; otherwise both are the committed count. */
 interface SyncRow {
@@ -314,6 +317,86 @@ describe('outbox', () => {
     await s.clock.advanceAsync(1);
     await s.settle();
     expect(reads).toEqual(['3', '3']);
+    s.client().stop();
+  });
+
+  it('sends the current presence set again after a refusal, unless a newer request came', async () => {
+    const s = await setup(() => 'ack');
+    const sets: string[][] = [];
+    let refuse = 2;
+    s.server.onRequest('presenceSubscribe', (frame: ClientFrameJson) => {
+      sets.push(frame.presenceSubscribe?.userIds ?? []);
+      if (refuse === 0) return { ack: {} };
+      refuse -= 1;
+      return { error: { code: 'ERROR_CODE_RATE_LIMITED', retryAfterMs: 2_000 } };
+    });
+    await expect(s.client().subscribePresence([PEER])).rejects.toMatchObject({
+      code: ErrorCode.RATE_LIMITED,
+    });
+    // Two refusals in a row: each waits the time its refusal named, then sends the set again.
+    await s.clock.advanceAsync(1_999);
+    await s.settle();
+    expect(sets).toEqual([[PEER]]);
+    await s.clock.advanceAsync(1);
+    await s.settle();
+    expect(sets).toEqual([[PEER], [PEER]]);
+    await s.clock.advanceAsync(2_000);
+    await s.settle();
+    expect(sets).toEqual([[PEER], [PEER], [PEER]]);
+    // Accepted: nothing more goes.
+    await s.clock.advanceAsync(10_000);
+    await s.settle();
+    expect(sets).toHaveLength(3);
+    // A refused set that a newer request replaces is not sent again (the set became empty).
+    refuse = 1;
+    await s
+      .client()
+      .subscribePresence([PEER, OTHER])
+      .catch(() => undefined);
+    await s.client().subscribePresence([]);
+    await s.clock.advanceAsync(10_000);
+    await s.settle();
+    expect(sets.slice(3)).toEqual([[PEER, OTHER], []]);
+    s.client().stop();
+  });
+
+  it('forgets presence while the connection is not open and fills it from the next snapshot', async () => {
+    const s = await setup(() => 'ack');
+    let refuse = false;
+    s.server.onRequest('presenceSubscribe', (frame: ClientFrameJson, connection) => {
+      if (refuse) {
+        refuse = false;
+        return { error: { code: 'ERROR_CODE_RATE_LIMITED', retryAfterMs: 1_500 } };
+      }
+      const ids = frame.presenceSubscribe?.userIds ?? [];
+      queueMicrotask(() => {
+        connection.send({
+          presenceUpdate: {
+            entries: ids.map((userId) => ({ userId, status: 'PRESENCE_STATUS_ONLINE' })),
+          },
+        });
+      });
+      return { ack: {} };
+    });
+    await s.client().subscribePresence([PEER]);
+    await s.settle();
+    expect(s.client().store.getState().presence.get(PEER)).toBe(true);
+    // The link drops: the last value heard is no longer shown.
+    refuse = true;
+    s.server.dropConnection();
+    await s.settle();
+    expect(s.client().store.getState().connection).not.toBe('open');
+    expect(s.client().store.getState().presence.size).toBe(0);
+    // Back again: the re-send after Welcome is refused once and goes again after retryAfterMs.
+    for (let i = 0; i < 100 && s.client().ws.state !== 'open'; i += 1) {
+      await s.clock.advanceAsync(100);
+      await s.settle();
+    }
+    await s.settle();
+    expect(s.client().store.getState().presence.get(PEER)).toBeUndefined();
+    await s.clock.advanceAsync(1_500);
+    await s.settle();
+    expect(s.client().store.getState().presence.get(PEER)).toBe(true);
     s.client().stop();
   });
 

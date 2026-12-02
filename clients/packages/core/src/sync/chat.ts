@@ -367,6 +367,8 @@ function transientReadFailure(error: unknown): boolean {
   );
 }
 const TYPING_INTERVAL_MS = 3_000;
+/** The wait before a refused `Focus` or `PresenceSubscribe` goes again when the refusal names none. */
+const SET_RETRY_FALLBACK_MS = 1_000;
 /** The WebSocket close code of a refused or ended session (docs/protocol.md "Oturumun sona ermesi"). */
 const AUTH_CLOSE_CODE = 1008;
 /** Recent messages searched for a send's `clientMsgId` once it is acknowledged. */
@@ -508,23 +510,72 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   let stopped = false;
   let authRefused = false;
 
-  function requestFocus(ids: readonly string[]): Promise<void> {
-    return ws
-      .request({ case: 'focus', value: create(FocusSchema, { conversationIds: [...ids] }) })
-      .then(() => {
-        focusAcked.clear();
-        for (const id of ids) focusAcked.add(id);
+  /**
+   * A request that replaces a connection-scoped set (`Focus`, `PresenceSubscribe`). When one is
+   * refused with `RATE_LIMITED` and no newer one was made since, the then-current set is sent once
+   * more after `retryAfterMs` (the error table's RATE_LIMITED; P20 fj): the server kept its old
+   * set, and nothing else would correct it. A newer request (the app's, the re-send after
+   * `Welcome`) replaces a pending retry; a retry that falls while no connection is open waits for
+   * the `Welcome` re-send. The caller's promise still rejects.
+   */
+  function replacingRequest(
+    current: () => readonly string[] | null,
+    send: (ids: readonly string[]) => Promise<void>,
+  ): { request: (ids: readonly string[]) => Promise<void>; cancel: () => void } {
+    const retry = new OneShotTimer(timers);
+    let generation = 0;
+    const request = (ids: readonly string[]): Promise<void> => {
+      retry.clear();
+      generation += 1;
+      const mine = generation;
+      return send(ids).catch((error: unknown) => {
+        if (
+          !stopped &&
+          mine === generation &&
+          isYankiWsError(error) &&
+          error.reason === 'protocol' &&
+          error.code === ErrorCode.RATE_LIMITED
+        ) {
+          retry.arm(error.retryAfterMs ?? SET_RETRY_FALLBACK_MS, () => {
+            const ids = current();
+            if (stopped || ws.state !== 'open' || ids === null) return;
+            request(ids).catch(() => undefined);
+          });
+        }
+        throw error;
       });
+    };
+    return {
+      request,
+      cancel: () => {
+        retry.clear();
+      },
+    };
   }
 
-  function requestPresence(ids: readonly string[]): Promise<void> {
-    return ws
-      .request({
-        case: 'presenceSubscribe',
-        value: create(PresenceSubscribeSchema, { userIds: [...ids] }),
-      })
-      .then(() => undefined);
-  }
+  const focusRequests = replacingRequest(
+    () => focusSet,
+    (ids) =>
+      ws
+        .request({ case: 'focus', value: create(FocusSchema, { conversationIds: [...ids] }) })
+        .then(() => {
+          focusAcked.clear();
+          for (const id of ids) focusAcked.add(id);
+        }),
+  );
+  const requestFocus = focusRequests.request;
+
+  const presenceRequests = replacingRequest(
+    () => presenceSet,
+    (ids) =>
+      ws
+        .request({
+          case: 'presenceSubscribe',
+          value: create(PresenceSubscribeSchema, { userIds: [...ids] }),
+        })
+        .then(() => undefined),
+  );
+  const requestPresence = presenceRequests.request;
 
   function flushRead(conversationId: string): void {
     const state = reads.get(conversationId);
@@ -599,6 +650,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     store.dispose();
     for (const state of reads.values()) state.timer.clear();
     reads.clear();
+    focusRequests.cancel();
+    presenceRequests.cancel();
   }
 
   /** The session behind the connection ended (T13, K11 d): stop and tell the app why. */
@@ -658,6 +711,9 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     if (previous === 'open' && state !== 'open') {
       engine.handleDisconnect();
       focusAcked.clear();
+      // The next `Welcome` sends both sets again; a retry for the old connection is moot.
+      focusRequests.cancel();
+      presenceRequests.cancel();
     }
     if (state === 'closed' && authRefused && !stopped) void endSession();
   });

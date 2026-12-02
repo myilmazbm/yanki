@@ -400,7 +400,8 @@ M2'den kalan kurallar:
 durumu, konuşma görünümleri (okunmamış sayısı, `mentionCount` ve `everyoneMention` istemci formülleriyle; bekleyen gönderimler,
 `messagesVersion`, kanal alanları, takım sahibine göre `effectiveRole`, kopuk aralıklar), takım ağacı (`teams`: Genel önce,
 sonra katlanmış başlık), etkin özellik düzeyi ve sınırlar, `activityVersion`, typing (5 sn ömür, kullanıcının mesajı gelince
-kalkar) ve presence. Mesajlar store'da tutulmaz; `messagesVersion` artınca (mesaj, yerel bilgi ya da kuyruk değişince)
+kalkar) ve presence (istemcinin kendi bağlantısı açık değilken presence bilinmez sayılır ve boştur; yeniden bağlanınca
+gönderilen aboneliğin ilk `PresenceUpdate`'i onu yeniden doldurur). Mesajlar store'da tutulmaz; `messagesVersion` artınca (mesaj, yerel bilgi ya da kuyruk değişince)
 `messageViews()`, `threadViews()`, `timelineViews()` ile okunur. Zustand bağlaması web uygulamasındadır.
 
 `createChatApi` sohbet HTTP uçlarını `HttpFetch` dikişi üzerinden çağırır (`sync`, `history`,
@@ -410,7 +411,8 @@ mesajlar `ChatMessage` şemasıyla ayrıştırılır, hata gövdeleri `YankiApiE
 
 `createChatClient` bunları bağlar ve bağlantıya bağlı durumu her yeniden bağlanmada kurar: odak
 kümesi (`focus`), presence aboneliği, `MarkRead` (konuşma başına saniyede en çok bir), `Typing`
-(3 sn'de bir, yalnız odak `Ack`'inden sonra).
+(3 sn'de bir, yalnız odak `Ack`'inden sonra). `RATE_LIMITED` ile reddedilen bir `Focus` ya da `PresenceSubscribe`, arada daha
+yeni bir istek yapılmadıysa `retryAfterMs` sonra o anki kümeyle bir kez daha gönderilir.
 
 ## Platform bağlama
 
