@@ -1419,6 +1419,10 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   her sekiz komutta okunmamış birebirlere ve bahsetmelere yanıt. 29 "yapamadım" satırının 2'si ürün (ikisi de karar
   verilmiş davranış), 6'sı düzenek, 10'u senaryo, 11'i koltuğun kendi süresi. *İzleme:* okundu imleci yalnız sayfa okunur
   durumdayken ilerler; başsız koltuk sayfasında etkinlik öğesinin okunmamış kalması sonraki oturumda bakılır.
+  `m3-pilot-rig5` aynı gün birleşti ((6)'nın tamamı; canlı kanıtta 50 bahsetmeli etkinlik listesi kesilerek ama okunarak
+  geldi). *Karar:* sığmayan bölme sonundan kesilir; bir konuşmanın ana bölmesinde bu, en yeni mesajların ve yazma alanının
+  kesilmesi demektir. Sanal liste ana bölmeyi kısa tuttuğu için hiçbir oturumda görülmedi, talimat ne kaybolduğunu söyler;
+  bir oturumda görülürse ana bölmenin ve konu panelinin başı ve sonu tutulur. Kısa üst şerit (bağlantı durumu) her zaman kalır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
