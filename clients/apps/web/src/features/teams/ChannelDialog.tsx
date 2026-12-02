@@ -3,7 +3,13 @@ import type { Channel, ConversationMember, Team } from '@yanki/core';
 import { MoreHorizontal, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useChatClient, useConversation, useSelfId, useUserName } from '../../data/index.ts';
+import {
+  nameWithTeam,
+  useChatClient,
+  useConversation,
+  useSelfId,
+  useUserName,
+} from '../../data/index.ts';
 import {
   announce,
   Avatar,
@@ -131,7 +137,8 @@ export function ChannelDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={t('channelDetailsTitle', { name })}
+      // The page behind the dialog names the team, but the open dialog hides it (P20 (fz)).
+      title={nameWithTeam(t('channelDetailsTitle', { name }), team.name)}
       size="md"
     >
       <div className="flex flex-col gap-4">

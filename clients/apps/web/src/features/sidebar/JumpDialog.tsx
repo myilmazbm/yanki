@@ -4,11 +4,13 @@ import { useChatSelector, useDirectoryUser } from '@yanki/hooks';
 import { foldForMatch } from '@yanki/i18n';
 import { useEffect, useId, useState } from 'react';
 import {
+  ConversationTitleText,
   NamePlaceholder,
-  useConversationNamer,
+  useConversationTitler,
   useDirectoryCache,
   useUserName,
 } from '../../data/index.ts';
+import type { ConversationTitle } from '../../data/index.ts';
 import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
 import { sidebarMessages } from './messages.ts';
 
@@ -19,7 +21,8 @@ const allConversations = (state: ChatState): readonly ConversationView[] => stat
 
 /**
  * "Go to a chat" (Ctrl+K): a name field over the conversations this device knows, matched by the
- * folded name (`isik` finds `Işık`). Matches keep the list's order (newest activity first), those
+ * folded name (`isik` finds `Işık`); a channel by its name and its team's (P20 (fz): "Genel ·
+ * Operasyon", so `operasyon` finds that team's channels). Matches keep the list's order (newest activity first), those
  * where a word starts with the text first. Arrow keys move, Enter opens, Escape closes. Names of
  * direct conversations come from the directory cache; the ones it does not hold are asked for
  * once when the dialog opens. A name not known yet is the quiet placeholder of the list (P20 (cn))
@@ -36,7 +39,7 @@ export function JumpDialog({
   const locale = useLocale();
   const navigate = useNavigate();
   const directory = useDirectoryCache();
-  const conversationName = useConversationNamer();
+  const conversationTitle = useConversationTitler();
   const conversations = useChatSelector(allConversations);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -65,18 +68,18 @@ export function JumpDialog({
     // The other person's name not answered yet (`undefined`) or not known (`null`), or the
     // conversation's kind not known yet (no `/sync` row): no name to match, as in the list.
     if (view.type === undefined || (view.type === 'dm' && typeof peer?.displayName !== 'string')) {
-      if (needle === '') starts.push({ id: view.id, name: '', unnamed: true, peerId });
+      if (needle === '') starts.push({ id: view.id, title: UNNAMED, unnamed: true, peerId });
       continue;
     }
-    const name = conversationName(view, peer?.displayName ?? '');
+    const title = conversationTitle(view, peer?.displayName ?? '');
     if (needle === '') {
-      starts.push({ id: view.id, name });
+      starts.push({ id: view.id, title });
       continue;
     }
-    const folded = foldForMatch(name, locale);
+    const folded = foldForMatch(title.full, locale);
     if (folded.startsWith(needle) || folded.includes(` ${needle}`))
-      starts.push({ id: view.id, name });
-    else if (folded.includes(needle)) contains.push({ id: view.id, name });
+      starts.push({ id: view.id, title });
+    else if (folded.includes(needle)) contains.push({ id: view.id, title });
   }
   const matches = [...starts, ...contains].slice(0, MAX_RESULTS);
   const active = Math.min(activeIndex, Math.max(0, matches.length - 1));
@@ -166,7 +169,7 @@ export function JumpDialog({
               }}
             >
               {match.unnamed !== true ? (
-                match.name
+                <ConversationTitleText title={match.title} />
               ) : match.peerId === undefined ? (
                 <NamePlaceholder />
               ) : (
@@ -180,9 +183,11 @@ export function JumpDialog({
   );
 }
 
+const UNNAMED: ConversationTitle = { name: '', team: undefined, full: '' };
+
 interface Match {
   readonly id: string;
-  readonly name: string;
+  readonly title: ConversationTitle;
   /** No name to show yet: the other person's (`peerId`) has not arrived, or the kind is unknown. */
   readonly unnamed?: boolean;
   readonly peerId?: string | undefined;

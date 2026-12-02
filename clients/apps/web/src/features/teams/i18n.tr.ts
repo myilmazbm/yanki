@@ -20,7 +20,7 @@ export default defineCatalog({
   private: 'Özel',
   public: 'Açık',
   archived: 'Arşivlendi',
-  mentions: { other: '{count} anılma' },
+  mentions: { other: '{count} bahsetme' },
   unread: { other: '{count} okunmamış mesaj' },
   channelSettings: '{name} kanalının ayrıntıları',
   details: 'Ayrıntılar',
@@ -68,6 +68,16 @@ export default defineCatalog({
   createChannel: 'Kanal oluştur',
   createChannelTitle: 'Yeni kanal',
   channelCreated: '{name} kanalı oluşturuldu.',
+  channelExists:
+    'Bu takımda "{name}" adlı bir kanal zaten var. İkincisi açılmaz; var olanı kullanın.',
+  goToChannel: 'Kanala git',
+  teamExists: {
+    one: '"{name}" adlı bir takımınız zaten var:',
+    other: '"{name}" adlı {count} takımınız zaten var:',
+  },
+  teamExistsHint:
+    'Yine de oluşturabilirsiniz; takımlar karışmasın diye farklı bir ad ya da açıklama verin.',
+  teamNoDescription: 'açıklaması yok',
   channelName: 'Kanalın adı',
   channelTopic: 'Konu',
   visibility: 'Görünürlük',

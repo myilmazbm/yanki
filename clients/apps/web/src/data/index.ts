@@ -9,7 +9,9 @@
  *   (a new message re-renders the list and that one row);
  * - one conversation: `useConversation(id)`, or `useConversationStatus(id)` where its absence
  *   matters (a link: "not found" only once the list is synchronised); its name:
- *   `useConversationName(view)`; its last line: `useLastMessage(id)` (the message view: an own
+ *   `useConversationName(view)` (a channel outside its team's tree with its team's name, P20 (fz);
+ *   `{ inTeam: true }` inside the tree), drawn with `ConversationTitleText` from
+ *   `useConversationTitle(view)`; its last line: `useLastMessage(id)` (the message view: an own
  *   edit or delete in the queue shows at once); its timeline: `useTimeline(id, { readable, start })`
  *   (`TimelineSnapshot` has the contract a virtualized list relies on), with `usePageReadable()`
  *   for `readable`;
@@ -87,11 +89,18 @@ export type { MessageLink } from './messageLink.ts';
 export { useConnectionState } from '../platform/connection.ts';
 export { useSession } from '../platform/session.ts';
 export {
+  nameWithTeam,
+  TEAM_SEPARATOR,
   useConversationName,
   useConversationNamer,
+  useConversationTitle,
+  useConversationTitler,
   usePageReadable,
+  useTeamName,
   useUserName,
 } from './hooks.ts';
+export type { ConversationTitle, NameOptions } from './hooks.ts';
+export { ConversationTitleText } from './ConversationTitle.tsx';
 export { NamePlaceholder } from './NamePlaceholder.tsx';
 export { useM3Gate } from './featureGate.ts';
 export type { M3Gate } from './featureGate.ts';

@@ -226,7 +226,8 @@ function ChannelRow({
   const t = useT(teamsMessages);
   const navigate = useNavigate();
   const view = useConversation(channelId);
-  const name = useConversationName(view);
+  // Inside its team's tree a channel's name stands alone (P20 (fz)).
+  const name = useConversationName(view, { inTeam: true });
   const unread = view === undefined || view.muted === true ? 0 : Number(view.unread);
   const mentions = view?.mentionCount ?? 0;
   return (
