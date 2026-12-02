@@ -18,8 +18,10 @@ import type { Block, Inline } from '../../text/format.ts';
  * token's half. Text that only looks like a mark (`5 * 3`, `a_b`, an escaped `\*`, `10:30)`)
  * stays. The start is cut only when the window rule says it can be (K9 box: a window starts
  * {@link LEAD} units before its first highlight, or earlier); a snippet whose first highlight is
- * nearer its start, or that has none, begins where the body begins. The end of a snippet of
- * 198 to 200 units cannot be told from a whole body's end and is read as cut.
+ * nearer its start, or that has none, begins where the body begins. Likewise the end is cut only
+ * when the window can reach past it: a first highlight more than {@link LEAD} units in means the
+ * window was moved earlier to fill its 200 units, so it ends where the body ends. Otherwise the end
+ * of a snippet of 198 to 200 units cannot be told from a whole body's end and is read as cut.
  *
  * Pure: snippet and ranges in, pieces out. Nothing here is HTML: the page prints every piece as
  * text.
@@ -80,11 +82,15 @@ export function snippetPieces(
   // one unit later), means the window began at the body's start: only its end can be cut.
   const firstHighlight = Math.min(...highlights.map((range) => range.start));
   const cutStart = cut && highlights.length > 0 && firstHighlight >= LEAD - 1;
+  // A first highlight further in than LEAD: the window was moved earlier to fill its length (K9
+  // box), so it ends at the body's end. At exactly LEAD it may have been (a pair moved its start one
+  // later), or the body may go on: read as cut.
+  const cutEnd = cut && (highlights.length === 0 || firstHighlight <= LEAD);
   let source = mark(text, highlights);
   if (cut) source = trimCutEdges(source, cutStart);
   const userIds = [...new Set(Array.from(source.matchAll(MENTION), ([, userId]) => userId ?? ''))];
   const units = flatten(parseBody(source, { userIds }));
-  return pieces(cut ? dropCutDelimiters(units, cutStart) : units, cut, cutStart);
+  return pieces(cut ? dropCutDelimiters(units, cutStart) : units, cutStart, cutEnd);
 }
 
 // ---- Before parsing ----------------------------------------------------------------------------
@@ -314,7 +320,11 @@ function hasText(shown: readonly Unit[], index: number, direction: -1 | 1): bool
 
 // ---- Pieces --------------------------------------------------------------------------------------
 
-function pieces(units: readonly Unit[], cut: boolean, cutStart: boolean): readonly SnippetPiece[] {
+function pieces(
+  units: readonly Unit[],
+  cutStart: boolean,
+  cutEnd: boolean,
+): readonly SnippetPiece[] {
   const out: { text: string; highlight: boolean; mention?: string }[] = [];
   let highlight = false;
   for (const unit of units) {
@@ -343,7 +353,7 @@ function pieces(units: readonly Unit[], cut: boolean, cutStart: boolean): readon
   const kept = out.filter((piece) => piece.mention !== undefined || piece.text !== '');
   // A cut window starts and ends at a word, with "…" at the cut end (P20 (gb); client side only).
   if (cutStart) wordStart(kept);
-  if (cut) wordEnd(kept);
+  if (cutEnd) wordEnd(kept);
   return kept;
 }
 
