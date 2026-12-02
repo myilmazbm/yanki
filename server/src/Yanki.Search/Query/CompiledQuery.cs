@@ -1,3 +1,4 @@
+using Lucene.Net.Index;
 using Lucene.Net.Util;
 using Yanki.Core.Configuration;
 using Yanki.Core.Search;
@@ -12,6 +13,7 @@ namespace Yanki.Search.Query;
 internal sealed class CompiledQuery
 {
     private readonly IReadOnlyList<string>[] _typo;
+    private readonly Dictionary<string, long> _counts = new(StringComparer.Ordinal);
 
     private CompiledQuery(QueryText text, ScopeFilter scopes, HashSet<(long, long)>? senders, BytesRef[]? senderTerms, long afterTicks, long beforeTicks, int limit, SearchCursor? cursor, IReadOnlyList<string>[] typo, bool typoMode)
     {
@@ -68,6 +70,29 @@ internal sealed class CompiledQuery
     /// walk need not look them up in every segment; null when none.
     /// </summary>
     public IReadOnlyDictionary<string, long>? TermFrequencies { get; private init; }
+
+    /// <summary>
+    /// Documents holding <paramref name="term"/> in <paramref name="field"/> in the whole index (deleted ones included):
+    /// looked up in every segment once per query and kept (a rare term's lookup costs tens of microseconds per segment on
+    /// a large index), or taken from <see cref="TermFrequencies"/>. One query, one thread.
+    /// </summary>
+    public long DocumentCount(IndexReader reader, string field, BytesRef term)
+    {
+        string text = term.Utf8ToString();
+        if (field == IndexFields.Stem && TermFrequencies is not null && TermFrequencies.TryGetValue(text, out long known))
+        {
+            return known;
+        }
+
+        string key = field + ":" + text;
+        if (!_counts.TryGetValue(key, out long count))
+        {
+            count = reader.DocFreq(new Term(field, term));
+            _counts[key] = count;
+        }
+
+        return count;
+    }
 
     /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause (and their counts when known).</summary>
     public CompiledQuery WithTypo(IReadOnlyList<string>[] typo, IReadOnlyDictionary<string, long>? frequencies = null) =>

@@ -7,7 +7,7 @@ using Yanki.Search.Index;
 namespace Yanki.Search.Tests;
 
 /// <summary>
-/// Index format 3 and the serving index (P20 (dz), (ee), (ef), (eg), (er), (es)): one live document per seq with
+/// Index format 3 and 4 (the sender term, m3-search-speed) and the serving index (P20 (dz), (ee), (ef), (eg), (er), (es)): one live document per seq with
 /// placeholders for deleted messages, refreshes apart from applies with what is searchable published after them, time
 /// summaries off the query path, the warm-up's limit, and the refusal of an index of an older format.
 /// </summary>

@@ -23,14 +23,14 @@ internal sealed record Requirement(string Field, BytesRef[] Terms);
 /// </summary>
 internal sealed class Requirements
 {
-    private readonly IReadOnlyDictionary<string, long>? _frequencies;
+    private readonly CompiledQuery _query;
     private Requirement[] _items;
     private long[]? _counts;
 
-    private Requirements(Requirement[] items, IReadOnlyDictionary<string, long>? frequencies)
+    private Requirements(Requirement[] items, CompiledQuery query)
     {
         _items = items;
-        _frequencies = frequencies;
+        _query = query;
     }
 
     /// <summary>The requirements; rarest first once <see cref="LeadCount"/> has run.</summary>
@@ -54,7 +54,7 @@ internal sealed class Requirements
     /// Documents of the rarest requirement in the whole index (deleted ones included), the term form's leading postings;
     /// the live documents when there is none. Orders <see cref="Items"/> rarest first, which the walk's segments follow
     /// (a segment's own counts would cost a dictionary lookup per term and segment). A typo alternative's count comes from
-    /// the expansion that found it; a stem's is looked up.
+    /// the expansion that found it; a stem's is looked up once per query (<see cref="CompiledQuery.DocumentCount"/>).
     /// </summary>
     public long LeadCount(IndexReader reader)
     {
@@ -67,9 +67,7 @@ internal sealed class Requirements
                 long sum = 0;
                 foreach (BytesRef term in item.Terms)
                 {
-                    sum += item.Field == IndexFields.Stem && _frequencies is not null && _frequencies.TryGetValue(term.Utf8ToString(), out long known)
-                        ? known
-                        : reader.DocFreq(new Term(item.Field, term));
+                    sum += _query.DocumentCount(reader, item.Field, term);
                 }
 
                 counts[i] = sum;
@@ -134,7 +132,7 @@ internal sealed class Requirements
             items.Add(new Requirement(IndexFields.Sender, senders));
         }
 
-        return new Requirements([.. items], query.TermFrequencies);
+        return new Requirements([.. items], query);
     }
 }
 
