@@ -33,7 +33,10 @@ import {
   pickWord,
   QUOTE_THE_PICK,
   fullNamesAsk,
+  isLonePick,
+  lonePickAsk,
   singleWordNames,
+  teamPick,
   pieces,
   rowTitle,
   sameControl,
@@ -1074,7 +1077,7 @@ export class Seat extends Person {
             .map((text) => text.replace(/\s+/g, ' ').trim())
             .filter((text) => text !== '' && text !== t.teams('browseChannels'));
           lines.push(
-            `  ${pickWord(index + 1)} ${team.href.replace(/^\//, '')}${shown.length === 0 ? '' : ` · channels you are in: ${shown.join(', ')}`}`,
+            `  ${teamPick(name, index + 1)} ${team.href.replace(/^\//, '')}${shown.length === 0 ? '' : ` · channels you are in: ${shown.join(', ')}`}`,
           );
         }
         throw new SeatError(
@@ -1517,6 +1520,7 @@ export class Seat extends Person {
       case 'new-channel': {
         if (first === undefined || second === undefined)
           throw new SeatError('new-channel <team name> <channel name> [public|private]');
+        if (isLonePick(second)) throw new SeatError(lonePickAsk('new-channel', first, second));
         const team = await this.#team(first);
         try {
           await this.#step(`create the channel "${second}"`, () =>
@@ -1543,6 +1547,8 @@ export class Seat extends Person {
         if (first === undefined || args.length < 2)
           throw new SeatError('add-people <"team name"> "<full name>" "<full name>" ...');
         const people = args.slice(1);
+        if (isLonePick(people[0]))
+          throw new SeatError(lonePickAsk('add-people', first, people[0] ?? ''));
         const single = singleWordNames(people);
         if (single.length > 0)
           throw new SeatError(

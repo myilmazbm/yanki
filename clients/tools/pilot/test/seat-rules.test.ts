@@ -10,6 +10,8 @@ import {
   clickMiss,
   familyPattern,
   fullNamesAsk,
+  isLonePick,
+  lonePickAsk,
   namedAs,
   ownAddress,
   pageLocale,
@@ -17,6 +19,7 @@ import {
   pickWord,
   sameControl,
   singleWordNames,
+  teamPick,
   waitSeconds,
 } from '../src/match.ts';
 import { SEAT_COMMANDS } from '../src/seat.ts';
@@ -140,6 +143,15 @@ describe('a pick among several ("#n")', () => {
     expect(ask).toContain('comment');
     expect(commentedOut(ask)).toBe(false);
     for (const line of SEAT_COMMANDS) expect(commentedOut(line), line).toBe(false);
+  });
+
+  it("of a team is shown inside the team name's quotes, the form add-people takes", () => {
+    expect(teamPick('Satış O3', 2)).toBe('"Satış O3 #2"');
+    expect(commentedOut(`add-people ${teamPick('Satış O3', 2)} "Ad Soyad"`)).toBe(false);
+    // `add-people "Satış O3" "#2" "Ad Soyad"`: the number as a word of its own is refused with the form.
+    expect(isLonePick('#2')).toBe(true);
+    expect(isLonePick('Ad Soyad')).toBe(false);
+    expect(lonePickAsk('add-people', 'Satış O3', '#2')).toContain('add-people "Satış O3 #2"');
   });
 
   it('is taught quoted in AGENT.md', () => {

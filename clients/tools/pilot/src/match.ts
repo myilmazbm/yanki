@@ -124,6 +124,24 @@ export function pickWord(n: number | 'n'): string {
 export const QUOTE_THE_PICK =
   'the number goes in quotes as shown: without them the shell takes it for a comment and drops it, and the seat gets the command without it';
 
+/**
+ * A team picked among several of the same name, in the form `add-people` and `new-channel` take
+ * it: the number inside the team name's quotes ("Satış O3 #2"), not a word of its own.
+ */
+export function teamPick(name: string, n: number | 'n'): string {
+  return `"${name} #${String(n)}"`;
+}
+
+/** A word that is only a pick ("#2"): after a team name it belongs inside the name's quotes. */
+export function isLonePick(word: string | undefined): boolean {
+  return word !== undefined && /^#\d+$/.test(word.trim());
+}
+
+/** The refusal of a team command whose pick follows the team name as a word of its own. */
+export function lonePickAsk(command: string, team: string, word: string): string {
+  return `"${word.trim()}" follows the team name as a word of its own; nothing was done. The number goes inside the team name's quotes: ${command} ${teamPick(team, Number(word.trim().slice(1)))} ...`;
+}
+
 /** The refusal that lists several candidates and asks for a number. */
 export function pickAsk(command: string): string {
   return `Pick one with ${command} ${pickWord('n')}, n from the list below (${QUOTE_THE_PICK})`;
