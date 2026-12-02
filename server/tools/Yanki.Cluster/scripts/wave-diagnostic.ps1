@@ -2,6 +2,12 @@
 # at 12 min of steady state, SQL confined by a job object, and two plan-cache/wait snapshots of the cluster's own LocalDB
 # instance (8 s before the wave and 150 s after it) with their delta. Not a recorded run.
 #
+# Beside the delta the script keeps: a per-second processor sample of the whole run (sample-cpu.ps1 beside this script,
+# cpu.jsonl), the spread of one execution's cost per plan-cache entry and the cached plans of the eight entries that used
+# the most CPU (entries.txt, plans\), and Query Store's runtime stats of the run's intervals (query-store.txt). The
+# plan-cache delta loses the executions of an entry that was recompiled or evicted between the two snapshots; Query Store
+# keeps counting across both, so where they differ Query Store is the one to read.
+#
 # -ClusterExe names the yanki-cluster.exe of the build under test (its sibling yanki.exe and yanki-wsload are used); the
 # generator must carry the waveSplit report (b5debf8, on M2's closing build cherry-picked with Ticks.Of replaced by
 # Stopwatch arithmetic). The cluster must exist (yanki-cluster up) and YANKILOAD_RUN_SECRET must be set.
@@ -14,6 +20,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $desc = Get-Content (Join-Path $Root 'cluster.json') -Raw | ConvertFrom-Json
+# Only the LocalDB instance this cluster created is confined and read; a shared or named instance is never touched.
+if (-not $desc.database.createdInstance -or -not $desc.database.localDbInstance) { throw 'the cluster did not create its LocalDB instance: nothing is confined' }
 $instance = "(localdb)\$($desc.database.localDbInstance)"
 $database = $desc.database.name
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -46,7 +54,8 @@ public static class WaveJob {
 }
 '@
 $mask = [Convert]::ToUInt64($SqlMask.Replace('0x', ''), 16)
-if ([uint64](Get-Process -Id $sqlPid).ProcessorAffinity -ne $mask) {
+# ProcessorAffinity is an IntPtr, which PowerShell does not convert to uint64 directly: it goes through int64.
+if ([uint64][int64](Get-Process -Id $sqlPid).ProcessorAffinity -ne $mask) {
     $r = [WaveJob]::Confine($sqlPid, $mask)
     if ($r -ne 'ok') { throw "job confinement failed: $r" }
 }
@@ -69,11 +78,15 @@ FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handl
 SELECT wait_type, waiting_tasks_count, wait_time_ms FROM sys.dm_os_wait_stats WHERE wait_time_ms > 0;
 "@
 
+$stop = Join-Path $Out 'sampler.stop'
+$sampler = Start-Process pwsh -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'sample-cpu.ps1'), '-Out', (Join-Path $Out 'cpu.jsonl'),
+    '-StopFile', $stop, '-Seconds', '3600') -NoNewWindow -PassThru
 $runsBefore = @(Get-ChildItem (Join-Path $Root 'runs') -Directory -Filter 'load*' -ErrorAction SilentlyContinue | ForEach-Object Name)
 $a = @('load', '--name', $desc.name, '--root', $Root, '--duration', '20m', '--min-steady', '20m',
        '--report', (Join-Path $Out 'load-report.json'), '--wsload:reconnect-at', '12m')
 if ($Search) { $a += '--search' }
 "$([DateTime]::UtcNow.ToString('o')) yanki-cluster $($a -join ' ')" | Out-File (Join-Path $Out 'driver.log')
+$loadStart = [DateTime]::UtcNow
 $p = Start-Process -FilePath $ClusterExe -ArgumentList ($a | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -NoNewWindow -PassThru `
     -RedirectStandardOutput (Join-Path $Out 'out.txt') -RedirectStandardError (Join-Path $Out 'err.txt')
 
@@ -92,8 +105,64 @@ foreach ($t in 'before', 'after') {
     "$([DateTime]::UtcNow.ToString('o')) snapshot $t" | Out-File (Join-Path $Out 'driver.log') -Append
     if ($t -eq 'before') { Start-Sleep -Seconds 150 }
 }
+$afterSnapshot = [DateTime]::UtcNow
+
+# Per plan-cache entry (not per hash) the spread of one execution's cost, and the cached plans of the entries that used the
+# most CPU, so the plan that ran is known and not only its average.
+$entries = @"
+SET NOCOUNT ON;
+SELECT TOP (25) CONVERT(varchar(64), qs.query_hash, 1) AS qh, CONVERT(varchar(130), qs.plan_handle, 1) AS ph, qs.statement_start_offset AS so,
+       qs.creation_time, qs.plan_generation_num AS gen, qs.execution_count AS ex, qs.total_worker_time / qs.execution_count AS avg_wk,
+       qs.min_worker_time AS min_wk, qs.max_worker_time AS max_wk, qs.last_worker_time AS last_wk,
+       qs.total_logical_reads / qs.execution_count AS avg_lr, qs.min_logical_reads AS min_lr, qs.max_logical_reads AS max_lr,
+       qs.last_logical_reads AS last_lr,
+       LEFT(REPLACE(REPLACE(SUBSTRING(st.text, qs.statement_start_offset / 2 + 1, 400), CHAR(13), ' '), CHAR(10), ' '), 200) AS txt
+FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+ORDER BY qs.total_worker_time DESC;
+"@
+sqlcmd -S $instance -d $database -E -C -W -s '|' -Q $entries | Out-File (Join-Path $Out 'entries.txt')
+$planDir = Join-Path $Out 'plans'
+New-Item -ItemType Directory -Force $planDir | Out-Null
+$k = 0
+foreach ($line in Get-Content (Join-Path $Out 'entries.txt')) {
+    $c = $line.Split('|')
+    if ($c.Count -lt 3 -or $c[1] -notlike '0x*' -or $c[2] -notmatch '^\d+$') { continue }
+    $k++
+    if ($k -gt 8) { break }
+    $pq = "SET NOCOUNT ON; SELECT CONVERT(nvarchar(max), qp.query_plan) FROM sys.dm_exec_text_query_plan($($c[1]), $($c[2]), -1) AS qp;"
+    sqlcmd -S $instance -d $database -E -C -h -1 -y 0 -Q $pq | Out-File (Join-Path $planDir ("{0:D2}-{1}.sqlplan" -f $k, $c[0]))
+}
+
+# Query Store per plan over the intervals that overlap [load start, second snapshot]. Its rows cover whole intervals (their
+# length is written first; the database's setting is read, not changed), so they include the ramp and the warm-up.
+$from = $loadStart.ToString('yyyy-MM-ddTHH:mm:ss')
+$to = $afterSnapshot.ToString('yyyy-MM-ddTHH:mm:ss')
+$qsQuery = @"
+SET NOCOUNT ON;
+EXEC sys.sp_query_store_flush_db;
+SELECT actual_state_desc, interval_length_minutes FROM sys.database_query_store_options;
+SELECT TOP (30) q.query_id, p.plan_id, SUM(rs.count_executions) AS ex,
+  CAST(SUM(rs.avg_cpu_time * rs.count_executions) / 1e6 AS decimal(10,2)) AS cpu_s,
+  CAST(SUM(rs.avg_cpu_time * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) / 1000 AS decimal(10,3)) AS cpu_ms_per_ex,
+  CAST(MAX(rs.max_cpu_time) / 1000.0 AS decimal(10,1)) AS max_cpu_ms,
+  CAST(SUM(rs.avg_logical_io_reads * rs.count_executions) / NULLIF(SUM(rs.count_executions), 0) AS decimal(12,1)) AS reads_per_ex,
+  MAX(rs.max_logical_io_reads) AS max_reads, MIN(rs.min_logical_io_reads) AS min_reads,
+  LEFT(REPLACE(REPLACE(qt.query_sql_text, CHAR(13), ' '), CHAR(10), ' '), 150) AS txt
+FROM sys.query_store_runtime_stats AS rs
+JOIN sys.query_store_runtime_stats_interval AS i ON i.runtime_stats_interval_id = rs.runtime_stats_interval_id
+JOIN sys.query_store_plan AS p ON p.plan_id = rs.plan_id
+JOIN sys.query_store_query AS q ON q.query_id = p.query_id
+JOIN sys.query_store_query_text AS qt ON qt.query_text_id = q.query_text_id
+WHERE i.end_time > '$from' AND i.start_time < '$to'
+GROUP BY q.query_id, p.plan_id, qt.query_sql_text
+ORDER BY SUM(rs.avg_cpu_time * rs.count_executions) DESC;
+"@
+sqlcmd -I -S $instance -d $database -E -C -W -s '|' -Q $qsQuery | Out-File (Join-Path $Out 'query-store.txt')
+
 $p.WaitForExit()
 "$([DateTime]::UtcNow.ToString('o')) load exit $($p.ExitCode)" | Out-File (Join-Path $Out 'driver.log') -Append
+New-Item -ItemType File $stop -Force | Out-Null
+$sampler.WaitForExit(15000) | Out-Null
 Write-Affinity (Join-Path $Out 'sql-affinity-end.txt')
 
 # Delta of the two snapshots: statements by elapsed time, then waits.
