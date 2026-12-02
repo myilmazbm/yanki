@@ -1,5 +1,6 @@
 import type {
   ChatClient,
+  ConversationView,
   MessageQuery,
   MessageView,
   OutboxEntry,
@@ -48,7 +49,10 @@ export type TimelineEntry =
 /** Where a timeline opens (`useTimeline`'s `start`). */
 export type TimelineStart =
   | { readonly at: 'latest' }
-  /** At the first message above the read cursor `after` (its surroundings, not paged there). */
+  /**
+   * At the first unread root of another user above the read cursor `after` (its surroundings, not
+   * paged there), however far the search reads; at the newest messages only when there is none.
+   */
   | { readonly at: 'unread'; readonly after: bigint }
   /** A jump to the message with this `seq` (P19 (f)); see {@link Timeline.jumpTo}. */
   | { readonly at: 'seq'; readonly seq: bigint };
@@ -138,7 +142,10 @@ export interface Timeline extends TimelineSnapshot {
   /**
    * The user saw the message with this `seq` (it was on screen while the page was readable). The
    * highest seen `seq` moves the read cursor (`ChatClient.markRead`, at most once a second); while
-   * the timeline is not readable it is held and sent once it is.
+   * the timeline is not readable it is held and sent once it is. Once the newest row was seen and
+   * the window reaches the newest message, the cursor goes to the conversation's contiguous
+   * watermark `W` instead (`ConversationView.seqWatermark`: the replies above the newest root count
+   * as read, docs/protocol.md).
    */
   readonly markSeen: (seq: bigint) => void;
   /** The absolute indices of the rows on screen (the list's rendered range). */
@@ -174,6 +181,8 @@ const DEFAULT_MAX_ENTRIES = 200;
 const UNREAD_CONTEXT = 10;
 /** Server pages read in a row when they bring no message of the main timeline (only replies). */
 const MAX_EMPTY_FETCHES = 5;
+/** `seq` per server page while looking for the first unread message (the history page's most). */
+const UNREAD_SEARCH_PAGE = 100;
 
 const EMPTY_ENTRIES: readonly TimelineEntry[] = Object.freeze([]);
 const LATEST: TimelineStart = { at: 'latest' };
@@ -272,6 +281,12 @@ export class TimelineWindow {
   private seen = -1n;
   /** The highest `seq` seen since the window was last placed (ends a jump at the newest row). */
   private seenHere = -1n;
+  /**
+   * Nothing seen moves the read cursor: the window opened at the newest messages because the
+   * search for the first unread could not finish ({@link placeUnreadUnknown}). Lifted by the next
+   * placement the user asks for ({@link replan}).
+   */
+  private holdRead = false;
   private initial: TimelineStart;
   /** `Timeline.listState`: the screen's, kept and dropped with the window. */
   private readonly listState: { current: unknown } = { current: undefined };
@@ -370,6 +385,7 @@ export class TimelineWindow {
     this.loadingOlder = false;
     this.loadingNewer = false;
     this.seen = -1n;
+    this.holdRead = false;
     this.placingAt = this.version;
     this.commitPlacement(
       rows,
@@ -449,7 +465,7 @@ export class TimelineWindow {
   }
 
   private flushSeen(): void {
-    if (!this.running || !this.readable || this.seen < 0n) return;
+    if (!this.running || !this.readable || this.seen < 0n || this.holdRead) return;
     // A jump moves neither the read cursor nor the unread count (P19 (f)) ...
     if (this.jump?.state === 'loading') return;
     if (this.jump?.state === 'shown') {
@@ -461,8 +477,24 @@ export class TimelineWindow {
       this.rebuild();
     }
     const view = this.client.store.conversation(this.conversationId);
-    if (view !== undefined && this.seen <= view.lastReadSeq) return;
-    this.client.markRead(this.conversationId, this.seen);
+    const seq = this.readTo(view);
+    if (view !== undefined && seq <= view.lastReadSeq) return;
+    this.client.markRead(this.conversationId, seq);
+  }
+
+  /**
+   * The read report: the highest `seq` seen, or the conversation's contiguous watermark `W` once
+   * the reader is at its end (docs/protocol.md "Okundu (M3 değişikliği)": `MarkRead{seq: W}`, the
+   * replies count as read): the window reaches the newest message, its newest row was seen, and
+   * its rows were read at the view's version, so no root at or below `W` is missing from them.
+   */
+  private readTo(view: ConversationView | undefined): bigint {
+    const watermark = view?.seqWatermark;
+    if (view === undefined || watermark === undefined || watermark <= this.seen) return this.seen;
+    if (!this.tail || this.refreshQueued || this.readVersion !== view.messagesVersion)
+      return this.seen;
+    const newest = this.rows.at(-1)?.seq;
+    return newest !== undefined && this.seenHere >= newest ? watermark : this.seen;
   }
 
   private onStore(): void {
@@ -499,6 +531,7 @@ export class TimelineWindow {
 
   /** Places the window anew: everything queued or running for the previous placement is dropped. */
   private replan(start: TimelineStart): void {
+    this.holdRead = false;
     this.generation += 1;
     this.refreshQueued = false;
     this.loadingOlder = false;
@@ -615,8 +648,7 @@ export class TimelineWindow {
       if (start.at === 'seq') {
         await this.placeAtSeq(generation, start.seq);
       } else if (start.at === 'unread') {
-        if (!(await this.placeAtUnread(generation, start.after)))
-          await this.placeLatest(generation);
+        await this.placeAtUnread(generation, start.after);
       } else {
         await this.placeLatest(generation);
       }
@@ -647,33 +679,106 @@ export class TimelineWindow {
   }
 
   /**
-   * Opens at the first message above the read cursor, with a few read ones above it. Returns
-   * `false` when there is none (only own messages or replies are unread): the newest then.
+   * Opens at the first unread root of another user that is not deleted (docs/m3-plan.md (bw),
+   * P20 (ha) 1), with a few rows above it. The search reads on from the read cursor however far
+   * that message lies: the rows the device holds first, then the server's history page by page
+   * (`loadAround`, newer pages of {@link UNREAD_SEARCH_PAGE} `seq`), every step moving strictly
+   * upwards; the window stays unplaced meanwhile (`loaded` is `false`: the loading state). Only
+   * when there is no such message up to the newest one (everything unread is replies, the user's
+   * own or deleted rows) does it open at the newest messages. When the server cannot be read, it
+   * opens at the newest messages the device holds and moves no read cursor ({@link holdRead}).
    */
-  private async placeAtUnread(generation: number, after: bigint): Promise<boolean> {
-    let range = this.heldAt(after + 1n);
-    if (range === undefined) {
-      // Far behind and not on the device: read its surroundings (a detached range).
-      try {
-        await this.client.loadAround(this.conversationId, after + 1n);
-      } catch {
-        return false;
+  private async placeAtUnread(generation: number, after: bigint): Promise<void> {
+    // Nothing visible lies below the visibility floor (a member added without the history).
+    const { visibleFrom } = this.ranges();
+    let cursor = after + 1n < visibleFrom ? visibleFrom - 1n : after;
+    let range = this.heldAt(cursor + 1n);
+    for (;;) {
+      if (range === undefined) {
+        // Not on the device: its surroundings are read (a detached range, or the live window).
+        const around = await this.searchPage(generation, cursor + 1n, 'around');
+        range = around === undefined ? undefined : this.heldAt(cursor + 1n);
+        if (range === undefined) return this.placeUnreadUnknown(generation);
       }
-      this.check(generation);
-      range = this.heldAt(after + 1n);
-      if (range === undefined) return false;
+      const above = await this.readAbove(cursor, range, this.pageSize, generation);
+      const first = above.rows.find((view) => this.unreadOfOther(view));
+      if (first?.seq !== undefined) {
+        await this.placeAtFirstUnread(generation, first, first.seq, range);
+        return;
+      }
+      const last = above.rows.at(-1)?.seq;
+      if (!above.edge && last !== undefined) {
+        cursor = last;
+        continue;
+      }
+      // None up to the newest message: the only case that opens there.
+      if (range.to === null) {
+        await this.placeLatest(generation);
+        return;
+      }
+      // The range is read to its end: the server's next page above it.
+      const top = range.to;
+      if (top > cursor) cursor = top;
+      const newer = await this.searchPage(generation, top, 'newer');
+      if (newer === undefined) return this.placeUnreadUnknown(generation);
+      const grown = this.heldAt(top);
+      if (grown !== undefined && (grown.to === null || grown.to > top)) {
+        range = grown;
+        continue;
+      }
+      // Nothing visible up to the next held range (the live window last); a page that moved
+      // nothing although more is said to exist ends the search rather than read it again.
+      range = newer.hasNewer ? undefined : this.heldAbove(range);
+      if (range === undefined) return this.placeUnreadUnknown(generation);
     }
-    const [above, below] = await Promise.all([
-      this.readAbove(after, range, this.pageSize, generation),
-      this.readBelow(after + 1n, range, UNREAD_CONTEXT, generation),
+  }
+
+  /** One server page of the search for the first unread; `undefined` when it could not be read. */
+  private async searchPage(
+    generation: number,
+    seq: bigint,
+    direction: 'around' | 'newer',
+  ): Promise<{ hasNewer: boolean } | undefined> {
+    let load: { hasNewer: boolean } | undefined;
+    try {
+      load = await this.client.loadAround(
+        this.conversationId,
+        seq,
+        direction,
+        direction === 'around' ? this.pageSize : UNREAD_SEARCH_PAGE,
+      );
+    } catch {
+      load = undefined;
+    }
+    this.check(generation);
+    return load;
+  }
+
+  /** A root of another user, not deleted: what a conversation with unread messages opens at. */
+  private unreadOfOther(view: MessageView): boolean {
+    const message = view.stored;
+    return (
+      message !== undefined &&
+      message.senderId !== this.selfId() &&
+      message.deletedAt === undefined &&
+      !view.pending.includes('delete')
+    );
+  }
+
+  private async placeAtFirstUnread(
+    generation: number,
+    first: MessageView,
+    seq: bigint,
+    range: Held,
+  ): Promise<void> {
+    const [below, above] = await Promise.all([
+      this.readBelow(seq, range, UNREAD_CONTEXT, generation),
+      this.readAbove(seq - 1n, range, this.pageSize, generation),
     ]);
-    const first = above.rows.find((view) => view.stored?.senderId !== this.selfId());
-    if (first === undefined) return false;
-    const tail = range.to === null && above.edge;
     this.commitPlacement(
       [...below.rows, ...above.rows],
       {
-        tail,
+        tail: range.to === null && above.edge,
         bottom: below.edge,
         hasOlder: !below.edge || this.canFetchBelow(range),
         key: this.keyOf(first),
@@ -681,7 +786,17 @@ export class TimelineWindow {
       },
       undefined,
     );
-    return true;
+  }
+
+  /**
+   * The search for the first unread could not finish (offline, or the server refused): the newest
+   * messages the device holds are shown, and nothing seen there moves the read cursor, since what
+   * lies between it and them was not shown. The next placement the user asks for (back to the
+   * newest, a jump) or the next open lifts it.
+   */
+  private async placeUnreadUnknown(generation: number): Promise<void> {
+    this.holdRead = true;
+    await this.placeLatest(generation);
   }
 
   private async placeAtSeq(generation: number, seq: bigint): Promise<void> {
