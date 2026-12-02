@@ -37,6 +37,8 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     private readonly UserBudgetRegistry _budgets;
     private readonly InboundRequestProcessor _processor;
     private readonly ResumeReplayer _replayer;
+    private readonly Lazy<CatchUpAdmission> _admission;
+    private CatchUpAdmission? _ownAdmission;
     private readonly ConcurrentDictionary<Guid, InboundConnection> _connections = new();
     private readonly long _typingInterval;
     private int _noDeliveryLogged;
@@ -64,7 +66,10 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         _hellos = new SemaphoreSlim(_options.HelloMaxConcurrent, _options.HelloMaxConcurrent);
         _budgets = new UserBudgetRegistry(_options, timeProvider);
         _processor = new InboundRequestProcessor(_options, _chat, _services, timeProvider, metrics, realtimeMetrics, logger);
-        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.DeliveryMetrics, metrics, timeProvider, logger);
+        // The node's catch-up admission is a singleton shared with /sync and /changes (InboundRegistration); a host that
+        // registered none (the unit harness) gets one of the handler's own.
+        _admission = new Lazy<CatchUpAdmission>(() => _services.CatchUpAdmission ?? (_ownAdmission = new CatchUpAdmission(_options, metrics)));
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.Memberships, () => _services.DeliveryMetrics, () => _admission.Value, metrics, timeProvider, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
     }
 
@@ -72,6 +77,9 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     internal int ConnectionCount => _connections.Count;
 
     internal UserBudgetRegistry Budgets => _budgets;
+
+    /// <summary>The catch-up admission the replays pass (tests).</summary>
+    internal CatchUpAdmission CatchUpAdmission => _admission.Value;
 
     public async ValueTask<IDisposable> EnterHandshakeAsync(CancellationToken cancellationToken)
     {
@@ -205,7 +213,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     public void Dispose()
     {
         _hellos.Dispose();
-        _replayer.Dispose();
+        _ownAdmission?.Dispose();
         foreach (InboundConnection state in _connections.Values)
         {
             state.TryRelease();

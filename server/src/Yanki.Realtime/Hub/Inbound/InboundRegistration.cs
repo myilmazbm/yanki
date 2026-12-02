@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Hosting;
+using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Contracts;
 
 namespace Yanki.Realtime.Hub.Inbound;
@@ -12,9 +15,10 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// </summary>
 /// <remarks>
 /// Register every frozen contract with <c>TryAdd*</c>: a test or another module that registered it
-/// earlier (the realtime test host's <c>configureServices</c> runs first) must win. The pipeline has no
-/// hosted service. It resolves the contracts of other packages (<c>IHubDelivery</c>, <c>IChatCommands</c>,
-/// <c>IAuthz</c>, <c>IPresenceDirectory</c>, <c>IDeliveryReader</c>) on first use, see
+/// earlier (the realtime test host's <c>configureServices</c> runs first) must win. The pipeline's only
+/// hosted service is the start-up warning about a removed setting on api nodes (<see cref="RemovedSettingWarning"/>). It
+/// resolves the contracts of other packages (<c>IHubDelivery</c>, <c>IChatCommands</c>, <c>IAuthz</c>,
+/// <c>IPresenceDirectory</c>, <c>IDeliveryReader</c>) on first use, see
 /// <see cref="InboundServices"/>. <see cref="IReplayPausePoints"/> is a test hook and is never registered here.
 /// </remarks>
 internal static class InboundRegistration
@@ -26,6 +30,13 @@ internal static class InboundRegistration
 
         services.AddMetrics();
         services.TryAddSingleton<InboundMetrics>();
+
+        // M3 (m3-wave): the node's one catch-up admission (resume reads, /sync, /changes); disposed with the host, which
+        // ends every waiter.
+        services.TryAddSingleton(static sp => new CatchUpAdmission(
+            sp.GetRequiredService<IOptions<RealtimeOptions>>().Value,
+            sp.GetRequiredService<InboundMetrics>()));
+        services.AddHostedServiceForRole<RemovedSettingWarning>(NodeRole.Api);
         services.TryAddSingleton<IInboundFrameHandler, InboundFrameHandler>();
         return services;
     }

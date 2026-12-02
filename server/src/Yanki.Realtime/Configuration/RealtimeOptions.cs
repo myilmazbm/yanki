@@ -185,9 +185,26 @@ public sealed class RealtimeOptions
     [Range(1, 100_000)]
     public int ReplayLiveBufferCapacity { get; set; } = 256;
 
-    /// <summary>Replay SQL reads running at once on this node; a slot is held for one page read only (docs/protocol.md "Akış denetimi").</summary>
+    /// <summary>
+    /// M3 (m3-wave): catch-up reads running at once on this node: the resume's SQL reads (a slot is held for one read
+    /// only, never while the replay waits for the outbound queue, docs/protocol.md "Akış denetimi"), <c>GET /api/v1/sync</c>
+    /// and <c>GET /api/v1/conversations/{id}/changes</c>. The rest wait in arrival order without a connection or a thread
+    /// (<see cref="Hub.Inbound.CatchUpAdmission"/>); the write path never passes here. Every node has its own bound and all
+    /// of them share one SQL Server: size it against SQL's processors and the number of api nodes (docs/configuration.md).
+    /// </summary>
     [Range(1, 1_024)]
-    public int ReplayMaxConcurrentReads { get; set; } = 32;
+    public int CatchUpMaxConcurrentReads { get; set; } = 16;
+
+    /// <summary>
+    /// M3 (m3-wave): HTTP catch-up reads (<c>/sync</c>, <c>/changes</c>) that may wait for the admission at once on this
+    /// node; one more is answered <c>429</c> with <c>Retry-After</c>. Memory protection, not a rate: a wave's reads wait
+    /// rather than reach it. Resume reads are not counted: one connection waits with at most one.
+    /// </summary>
+    [Range(1, 1_000_000)]
+    public int CatchUpMaxQueuedReads { get; set; } = 10_000;
+
+    /// <summary>M3 (m3-wave): <c>retryAfterMs</c> of an HTTP catch-up read refused because the admission's queue is full.</summary>
+    public static readonly TimeSpan CatchUpQueueFullRetryAfter = TimeSpan.FromSeconds(1);
 
     /// <summary>Hello authentications running at once on this node; further Hellos wait (they are only delayed).</summary>
     [Range(1, 4_096)]

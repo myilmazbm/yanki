@@ -20,9 +20,11 @@ internal sealed class InboundServices(IServiceProvider services)
     private readonly Lazy<IHubDelivery?> _delivery = new(services.GetService<IHubDelivery>);
     private readonly Lazy<IChatCommands> _commands = new(services.GetRequiredService<IChatCommands>);
     private readonly Lazy<IAuthz> _authz = new(services.GetRequiredService<IAuthz>);
+    private readonly Lazy<IConversationMembership?> _memberships = new(services.GetService<IConversationMembership>);
     private readonly Lazy<IPresenceDirectory> _presence = new(services.GetRequiredService<IPresenceDirectory>);
     private readonly Lazy<IDeliveryReader> _reader = new(services.GetRequiredService<IDeliveryReader>);
     private readonly Lazy<IReplayPausePoints?> _pause = new(services.GetService<IReplayPausePoints>);
+    private readonly Lazy<CatchUpAdmission?> _admission = new(services.GetService<CatchUpAdmission>);
     private readonly Lazy<NodeFeatureLevel> _featureLevel = new(() => services.GetService<NodeFeatureLevel>() ?? new NodeFeatureLevel(NodeFeatureLevel.Current));
     private readonly Lazy<DeliveryMetrics?> _deliveryMetrics = new(services.GetService<DeliveryMetrics>);
     private readonly Lazy<bool> _lossAudit = new(() => services.GetService<ILossAuditRecorder>()?.Enabled ?? false);
@@ -36,9 +38,18 @@ internal sealed class InboundServices(IServiceProvider services)
 
     public IPresenceDirectory Presence => _presence.Value;
 
+    /// <summary>
+    /// M3 (m3-wave): the member-list cache the authorization reads, used only to tell whether a check of the over-budget
+    /// path will load from SQL (<see cref="IConversationMembership.TryGetCached"/>); null on a host that registered none.
+    /// </summary>
+    public IConversationMembership? Memberships => _memberships.Value;
+
     public IDeliveryReader Reader => _reader.Value;
 
     public IReplayPausePoints? PausePoints => _pause.Value;
+
+    /// <summary>M3 (m3-wave): the node's catch-up admission, shared with the HTTP catch-up reads; null on a host that registered none.</summary>
+    public CatchUpAdmission? CatchUpAdmission => _admission.Value;
 
     /// <summary>
     /// M3 (P1, P19 b): the level this node announces in <c>Welcome</c>; <see cref="NodeFeatureLevel.Current"/> when the

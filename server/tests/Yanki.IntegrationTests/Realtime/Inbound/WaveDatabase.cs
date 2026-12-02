@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
+using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Data;
 using Yanki.Data.Chat;
@@ -11,8 +12,9 @@ namespace Yanki.IntegrationTests.Realtime.Inbound;
 /// <summary>
 /// A throw-away database for the reconnect wave measurement: the product schema (migrations through
 /// <see cref="YankiDatabaseFixture"/>), bulk-loaded group conversations, and the product's replay reader
-/// (<see cref="SqlDeliveryReader"/>) on a connection pool of the given size, behind a counter of round trips
-/// and open connections.
+/// (<see cref="SqlDeliveryReader"/>), its <c>/sync</c> and <c>/changes</c> reads (<see cref="SqlConversationReader"/>)
+/// and its message writer on one connection pool of the given size, the reads behind one counter of round trips and
+/// open connections.
 /// </summary>
 internal sealed class WaveDatabase : IAsyncDisposable
 {
@@ -22,15 +24,20 @@ internal sealed class WaveDatabase : IAsyncDisposable
     {
         _fixture = fixture;
         var connectionString = new SqlConnectionStringBuilder(fixture.ConnectionString) { MaxPoolSize = maxPoolSize }.ConnectionString;
-        Reader = new WaveReplayReader(new SqlDeliveryReader(new SqlConnectionSource(Options.Create(new DatabaseOptions
+        var source = new SqlConnectionSource(Options.Create(new DatabaseOptions
         {
             ConnectionString = connectionString,
             CommandTimeoutSeconds = 60,
-        }))));
+        }));
+        Reader = new WaveReplayReader(new SqlDeliveryReader(source), new SqlConversationReader(source));
+        Writer = new SqlChatMessageWriter(source, Yanki.Core.Ids.UuidV7.Shared, TimeProvider.System);
     }
 
-    /// <summary>The product's replay reader on this database, counted.</summary>
+    /// <summary>The product's catch-up reads on this database (replay, <c>/sync</c>, <c>/changes</c>), counted together.</summary>
     public WaveReplayReader Reader { get; }
+
+    /// <summary>The product's message writer (the send path) on the same pool, not counted.</summary>
+    public SqlChatMessageWriter Writer { get; }
 
     public static async Task<WaveDatabase> CreateAsync(int maxPoolSize)
     {
@@ -124,13 +131,18 @@ internal sealed class WaveDatabase : IAsyncDisposable
     }
 }
 
-/// <summary>The product's replay reader, counting its round trips, failures and the most reads open at once.</summary>
-internal sealed class WaveReplayReader(IDeliveryReader inner) : IDeliveryReader
+/// <summary>
+/// The product's replay reader, counting its round trips, failures and the most reads open at once; the
+/// <c>/sync</c> and <c>/changes</c> reads count in the same "open at once" (they are the same catch-up admission's).
+/// </summary>
+internal sealed class WaveReplayReader(IDeliveryReader inner, IConversationReader http) : IDeliveryReader
 {
     private int _open;
     private int _peakOpen;
     private long _roundTrips;
     private int _failures;
+    private int _syncReads;
+    private int _changesReads;
 
     /// <summary>Reads that failed (SQL error or pool timeout).</summary>
     public int Failures => Volatile.Read(ref _failures);
@@ -138,10 +150,49 @@ internal sealed class WaveReplayReader(IDeliveryReader inner) : IDeliveryReader
     /// <summary>SQL round trips made so far.</summary>
     public long RoundTrips => Interlocked.Read(ref _roundTrips);
 
-    /// <summary>The most replay reads (each holds one SQL connection) open at once.</summary>
+    /// <summary>The most catch-up reads (each holds one SQL connection) open at once.</summary>
     public int PeakOpenConnections => Volatile.Read(ref _peakOpen);
 
+    /// <summary><c>/sync</c> reads made so far.</summary>
+    public int SyncReads => Volatile.Read(ref _syncReads);
+
+    /// <summary><c>/changes</c> reads made so far.</summary>
+    public int ChangesReads => Volatile.Read(ref _changesReads);
+
+    /// <summary>The read of <c>GET /api/v1/sync</c>, counted.</summary>
+    public Task<IReadOnlyList<SyncConversationRecord>> ReadSyncAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _syncReads);
+        return CountAsync(() => http.ReadSyncAsync(userId, cancellationToken));
+    }
+
+    /// <summary>The read of <c>GET /api/v1/conversations/{id}/changes</c>, counted.</summary>
+    public Task<ChangesPage?> ReadChangesAsync(Guid conversationId, Guid userId, long sinceRev, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _changesReads);
+        return CountAsync(() => http.ReadChangesAsync(conversationId, userId, sinceRev, 100, cancellationToken));
+    }
+
     public async Task<IReadOnlyList<ReplayReadResult>> ReadReplayAsync(Guid userId, IReadOnlyList<ReplayRead> reads, CancellationToken cancellationToken)
+    {
+        Opened();
+        try
+        {
+            Interlocked.Increment(ref _roundTrips);
+            return await inner.ReadReplayAsync(userId, reads, cancellationToken);
+        }
+        catch (DataUnavailableException)
+        {
+            Interlocked.Increment(ref _failures);
+            throw;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _open);
+        }
+    }
+
+    private int Opened()
     {
         int open = Interlocked.Increment(ref _open);
         int peak;
@@ -149,10 +200,15 @@ internal sealed class WaveReplayReader(IDeliveryReader inner) : IDeliveryReader
         {
         }
 
+        return open;
+    }
+
+    private async Task<T> CountAsync<T>(Func<Task<T>> read)
+    {
+        Opened();
         try
         {
-            Interlocked.Increment(ref _roundTrips);
-            return await inner.ReadReplayAsync(userId, reads, cancellationToken);
+            return await read();
         }
         catch (DataUnavailableException)
         {

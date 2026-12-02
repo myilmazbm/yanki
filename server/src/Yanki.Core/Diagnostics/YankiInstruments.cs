@@ -131,8 +131,23 @@ public static class YankiInstruments
         /// <summary>Histogram, <c>{roundtrip}</c>: SQL round trips from Hello to <c>ReplayComplete</c> (T8 budget: 3).</summary>
         public const string ReplayRoundTrips = "yanki.realtime.inbound.replay_round_trips";
 
-        /// <summary>Histogram, <c>ms</c>: time a Hello or a replay page waited for the node's concurrency limit.</summary>
+        /// <summary>Histogram, <c>ms</c>: time a Hello waited for the node's concurrency limit (until m3-wave also the replay reads; they are <see cref="CatchUpWait"/> now).</summary>
         public const string ConcurrencyWait = "yanki.realtime.inbound.concurrency_wait";
+
+        /// <summary>
+        /// M3 (m3-wave), histogram, <c>ms</c>: time an admitted catch-up read waited for the node's catch-up admission (0 when
+        /// it found a free slot). Tag <see cref="Tags.Kind"/>: <c>resume</c>, <c>sync</c>, <c>changes</c>.
+        /// </summary>
+        public const string CatchUpWait = "yanki.realtime.inbound.catch_up_wait";
+
+        /// <summary>M3 (m3-wave), histogram, <c>{read}</c>: catch-up reads running on the node when one is admitted, itself included.</summary>
+        public const string CatchUpInFlight = "yanki.realtime.inbound.catch_up_in_flight";
+
+        /// <summary>M3 (m3-wave), histogram, <c>{read}</c>: catch-up reads waiting when one starts to wait, itself included.</summary>
+        public const string CatchUpQueued = "yanki.realtime.inbound.catch_up_queued";
+
+        /// <summary>M3 (m3-wave), counter, <c>{request}</c>: HTTP catch-up reads answered <c>429</c> because the queue was full. Tag <see cref="Tags.Kind"/>: <c>sync</c>, <c>changes</c>.</summary>
+        public const string CatchUpRejected = "yanki.realtime.inbound.catch_up_rejected";
     }
 
     /// <summary>Instruments of <see cref="Meters.Cluster"/> owned by m2-mesh.</summary>

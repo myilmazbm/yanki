@@ -31,6 +31,7 @@ public sealed class RoleGatingTests : IDisposable
     {
         ["RealtimeSweepService"] = NodeRole.Api,
         ["RealtimeDrainService"] = NodeRole.Api,
+        ["RemovedSettingWarning"] = NodeRole.Api,
         ["SessionEndPoller"] = NodeRole.Api,
         ["SessionActivityWriter"] = NodeRole.Api,
         ["SessionSweeper"] = NodeRole.Worker,

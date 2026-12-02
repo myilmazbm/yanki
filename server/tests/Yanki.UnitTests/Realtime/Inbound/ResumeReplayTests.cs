@@ -1,6 +1,7 @@
 using Yanki.Core.Data;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.UnitTests.Realtime.Inbound;
 
@@ -153,7 +154,7 @@ public sealed class ResumeReplayTests
     [Fact]
     public async Task ReplayIsFlowControlledAndAStuckClientHoldsNoReadSlot()
     {
-        using var harness = new InboundHarness(o => o.ReplayMaxConcurrentReads = 1);
+        using var harness = new InboundHarness(o => o.CatchUpMaxConcurrentReads = 1);
         Guid big = harness.Reader.AddConversation([Bob, Alice], messages: 450);
         var hello = new Hello { ProtoVersion = 1 };
         hello.Since.Add(big.ToString(), 0);
@@ -180,6 +181,39 @@ public sealed class ResumeReplayTests
         Assert.Equal(Enumerable.Range(1, 450).Select(i => (long)i), stuck.Frames.Skip(1).SkipLast(1).Select(f => f.MessageAppended.Message.Seq));
         Assert.True(stuck.PeakQueued <= 128);
         Assert.Equal(0, stuck.Overflows);
+    }
+
+    [Fact]
+    public async Task AFailedOrCancelledReplayReadGivesItsCatchUpSlotBack()
+    {
+        using var harness = new InboundHarness(o => o.CatchUpMaxConcurrentReads = 1);
+        Guid c = harness.Reader.AddConversation([Bob, Alice], messages: 3);
+        var hello = new Hello { ProtoVersion = 1 };
+        hello.Since.Add(c.ToString(), 1);
+        CatchUpAdmission admission = harness.Handler.CatchUpAdmission;
+
+        // The only slot is held by a read that blocks; a second connection's read waits behind it and is closed.
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        harness.Reader.BeforeRead = _ => Interlocked.Increment(ref calls) == 1 ? release.Task : Task.CompletedTask;
+        FakeConnection blocked = await harness.ConnectAsync(Bob, hello);
+        await WaitUntilAsync(() => admission.InFlight == 1);
+        FakeConnection waiting = await harness.ConnectAsync(Alice, hello);
+        await WaitUntilAsync(() => admission.Queued == 1);
+        harness.Handler.OnClosed(waiting);
+        await WaitUntilAsync(() => admission.Queued == 0);
+        Assert.Equal(1, admission.InFlight);
+
+        // The blocked read fails: its replay ends with a ReplayComplete and the slot goes back.
+        release.SetException(new InvalidOperationException("read failed"));
+        await blocked.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        await WaitUntilAsync(() => admission.InFlight == 0);
+
+        // The node's one slot serves the next resume.
+        FakeConnection next = await harness.ConnectAsync(Alice, hello);
+        List<ServerFrame> frames = await next.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
+        Assert.Equal(1 + 2 + 1, frames.Count);
+        Assert.Equal((0, 0), (admission.InFlight, admission.Queued));
     }
 
     [Fact]

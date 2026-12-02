@@ -23,4 +23,8 @@ internal static partial class InboundLog
     [LoggerMessage(EventId = 2105, Level = LogLevel.Warning,
         Message = "No live delivery (IHubDelivery) is registered: connections get Welcome but no live events and no resume replay.")]
     public static partial void NoLiveDelivery(ILogger logger);
+
+    [LoggerMessage(EventId = 2111, Level = LogLevel.Warning,
+        Message = "Yanki:Realtime:ReplayMaxConcurrentReads is set but no longer read; the catch-up bound is Yanki:Realtime:CatchUpMaxConcurrentReads (now {Bound}), which also covers /sync and /changes.")]
+    public static partial void RemovedReplayReadBound(ILogger logger, int bound);
 }

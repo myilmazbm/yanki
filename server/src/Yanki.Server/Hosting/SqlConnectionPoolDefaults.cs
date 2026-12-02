@@ -10,8 +10,9 @@ namespace Yanki.Server.Hosting;
 /// </summary>
 /// <remarks>
 /// <para><c>Max Pool Size</c> = <see cref="DefaultMaxPoolSize"/> on every node (SqlClient's own default is
-/// 100). The size bounds the node's concurrent SQL users at a reconnect wave (plan T8): the replay read limit
-/// (<c>ReplayMaxConcurrentReads</c>, 32) plus sends, <c>/sync</c>, HTTP and background work. The Hello's session
+/// 100). The size bounds the node's concurrent SQL users at a reconnect wave (plan T8): the catch-up admission
+/// (<c>CatchUpMaxConcurrentReads</c>, 16: resume reads, <c>/sync</c> and <c>/changes</c>) plus sends, history, other HTTP
+/// and background work. The Hello's session
 /// lookups no longer draw from this pool: they are batched on the session-check pool, a handful of connections
 /// per node (<c>SqlConnectionSource.OpenSessionCheckAsync</c>, m2-stab defect 2). An idle pooled connection costs the
 /// server a session, not a worker.</para>
