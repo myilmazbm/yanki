@@ -69,7 +69,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         // The node's catch-up admission is a singleton shared with /sync and /changes (InboundRegistration); a host that
         // registered none (the unit harness) gets one of the handler's own.
         _admission = new Lazy<CatchUpAdmission>(() => _services.CatchUpAdmission ?? (_ownAdmission = new CatchUpAdmission(_options, metrics)));
-        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.DeliveryMetrics, () => _admission.Value, metrics, timeProvider, logger);
+        _replayer = new ResumeReplayer(_options, () => _services.Reader, () => _services.Authz, () => _services.Memberships, () => _services.DeliveryMetrics, () => _admission.Value, metrics, timeProvider, logger);
         _typingInterval = (long)(_options.TypingMinIntervalMs * (double)timeProvider.TimestampFrequency / 1000);
     }
 

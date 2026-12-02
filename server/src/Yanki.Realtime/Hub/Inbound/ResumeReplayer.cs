@@ -34,6 +34,7 @@ internal sealed class ResumeReplayer(
     RealtimeOptions options,
     Func<IDeliveryReader> reader,
     Func<IAuthz> authz,
+    Func<IConversationMembership?> memberships,
     Func<DeliveryMetrics?> resyncMetrics,
     Func<CatchUpAdmission> admission,
     InboundMetrics metrics,
@@ -194,9 +195,10 @@ internal sealed class ResumeReplayer(
             connection.Enqueue(ServerFrames.ReplayComplete(cursors));
             metrics.ReplayFinished(Stopwatch.GetElapsedTime(started), roundTrips);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || admission().IsStopping)
         {
-            // The connection closed; the gate drops what it holds.
+            // The connection closed, or the node stopped the admission while a read waited (its connection is closing
+            // too); the gate drops what it holds.
         }
         catch (Exception ex)
         {
@@ -222,9 +224,10 @@ internal sealed class ResumeReplayer(
     /// The per-user replay budget was empty (docs/protocol.md "Kullanıcı başına oynatma bütçesi"): nothing is
     /// replayed and no gate was closed. The cached conversation authorization (<see cref="IAuthz"/>, plan T4)
     /// decides which conversations are the caller's, so a client that keeps reconnecting past its budget runs
-    /// no replay read. The checks pass the catch-up admission as one read (a cache miss loads a member list from
-    /// SQL). They get one <c>ResyncRequired</c> (keys are already in canonical string order), then the empty
-    /// <c>ReplayComplete</c>.
+    /// no replay read. A check whose member list is cached (<see cref="IConversationMembership.TryGetCached"/>) reads
+    /// nothing and passes no admission; each other check loads one member list from SQL and passes the catch-up
+    /// admission as one read, its slot held for that load only. They get one <c>ResyncRequired</c> (keys are already in
+    /// canonical string order), then the empty <c>ReplayComplete</c>.
     /// </summary>
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A replay runs detached from the read loop; a failure must end in a defined answer to the client, never in an unobserved task.")]
@@ -233,15 +236,27 @@ internal sealed class ResumeReplayer(
         try
         {
             IAuthz decide = authz();
+            IConversationMembership? cached = memberships();
             var listed = new List<string>(request.Keys.Count);
-            using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
+            foreach (Guid c in request.Keys)
             {
-                foreach (Guid c in request.Keys)
+                bool allowed;
+                if (cached?.TryGetCached(c) is not null)
                 {
-                    if (await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken))
+                    // A cache hit: no SQL, so no admission (it would only wait behind the wave for nothing).
+                    allowed = await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken);
+                }
+                else
+                {
+                    using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
                     {
-                        listed.Add(c.ToString("D"));
+                        allowed = await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken);
                     }
+                }
+
+                if (allowed)
+                {
+                    listed.Add(c.ToString("D"));
                 }
             }
 
@@ -251,7 +266,7 @@ internal sealed class ResumeReplayer(
                 resyncMetrics()?.Resync(DeliveryMetrics.Values.ReplayBudget);
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || admission().IsStopping)
         {
             return;
         }

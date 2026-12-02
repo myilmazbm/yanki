@@ -7,7 +7,6 @@ using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Operations;
 using Yanki.Identity;
-using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.Server.Endpoints.Chat;
@@ -310,10 +309,10 @@ public static class ChatEndpoints
         try
         {
             // M3 (m3-wave): the catch-up admission; its slot covers the SQL read only, not the JSON of the answer.
-            (bool admitted, IDisposable? slot) = await services.AdmitCatchUpAsync(CatchUpKind.Sync, cancellationToken);
-            if (!admitted)
+            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Sync, cancellationToken);
+            if (refused is not null)
             {
-                return ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter);
+                return refused;
             }
 
             IReadOnlyList<SyncConversationRecord> rows;
@@ -418,10 +417,10 @@ public static class ChatEndpoints
         try
         {
             // M3 (m3-wave): after the answers that read nothing (400, a malformed id's 404), the catch-up admission.
-            (bool admitted, IDisposable? slot) = await services.AdmitCatchUpAsync(CatchUpKind.Changes, cancellationToken);
-            if (!admitted)
+            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Changes, cancellationToken);
+            if (refused is not null)
             {
-                return ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter);
+                return refused;
             }
 
             ChangesPage? page;

@@ -384,11 +384,12 @@ başarısız olursa (üyelik bilinmediği için hiçbir konuşma adı verilmez) 
 `ReplayComplete` gider; sayfa okuması başarısız olursa kalan konuşmalar `ResyncRequired{[C]}` alır.
 Oynatma bütçesi boş olan Hello'da kapı kapanmaz; çağıranın konuşmalarını önbellekli yetkilendirme
 (`IAuthz`, `ConversationAction.Read`, T4) belirler ve `ResyncRequired`'da listeler: oynatma okuması yapılmaz,
-yalnız önbellekte olmayan üye listeleri SQL'den yüklenir ve bu denetimler yakalama kabulünden tek okuma olarak geçer.
+yalnız önbellekte olmayan üye listeleri SQL'den yüklenir; her yükleme yakalama kabulünden bir okuma olarak geçer, önbellekten
+yanıtlanan denetim kabule hiç girmez.
 Hello'ların eşzamanlılığı `HelloMaxConcurrent` ile sınırlıdır (fazlası yalnız bekler).
 
 **Yakalama kabulü (M3, `m3-wave`; `CatchUpAdmission`).** Yeniden bağlanan istemcinin yetişme işi düğüm başına tek bir
-kabulden geçer: resume'un SQL okumaları (plan okuması, sayfa okumaları, bütçe dışı Hello'nun yetki denetimleri),
+kabulden geçer: resume'un SQL okumaları (plan okuması, sayfa okumaları, bütçe dışı Hello'nun önbellekte olmayan üye listesi yüklemeleri),
 `GET /api/v1/sync` ve `GET /api/v1/conversations/{id}/changes`. Düğümde aynı anda en çok
 `Yanki:Realtime:CatchUpMaxConcurrentReads` tanesi çalışır; gerisi geliş sırasıyla bekler. Bekleyen okuma havuzdan bağlantı
 almaz (bağlantıyı kabul edildikten sonra açar) ve iş parçacığı tutmaz (bağlı listede bir `TaskCompletionSource`); biten

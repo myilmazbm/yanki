@@ -4,6 +4,7 @@ using Yanki.Core.Chat;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Operations;
+using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.Server.Endpoints.Chat;
@@ -36,19 +37,32 @@ public sealed class ChatEndpointServices(
     public CatchUpAdmission? CatchUp { get; } = catchUp;
 
     /// <summary>
-    /// Waits for a catch-up slot for <c>/sync</c> or <c>/changes</c>. <c>Admitted</c> false: the admission's queue is full
-    /// (answer <c>429</c>); otherwise dispose <c>Slot</c> (null without an admission) as soon as the SQL read ended, before
-    /// the response is written. Waiting holds no connection and no thread; the request's token ends it.
+    /// Waits for a catch-up slot for <c>/sync</c> or <c>/changes</c>. <c>Refused</c> set: answer it as is (<c>429</c> when
+    /// the admission's queue is full, <c>503</c> when the node stopped the admission while the request waited); otherwise
+    /// dispose <c>Slot</c> (null without an admission) as soon as the SQL read ended, before the response is written.
+    /// Waiting holds no connection and no thread; the request's token ends it.
     /// </summary>
-    internal async ValueTask<(bool Admitted, IDisposable? Slot)> AdmitCatchUpAsync(CatchUpKind kind, CancellationToken cancellationToken)
+    internal async ValueTask<(ProblemHttpResult? Refused, IDisposable? Slot)> AdmitCatchUpAsync(HttpContext context, CatchUpKind kind, CancellationToken cancellationToken)
     {
         if (CatchUp is null)
         {
-            return (true, null);
+            return (null, null);
         }
 
-        IDisposable? slot = await CatchUp.EnterAsync(kind, cancellationToken);
-        return (slot is not null, slot);
+        IDisposable? slot;
+        try
+        {
+            slot = await CatchUp.EnterAsync(kind, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && CatchUp.IsStopping)
+        {
+            // The node stops: a transient answer the client retries (elsewhere), not an unhandled exception.
+            return (ChatProblems.Unavailable(), null);
+        }
+
+        return slot is null
+            ? (ChatProblems.RateLimited(context, RealtimeOptions.CatchUpQueueFullRetryAfter), null)
+            : (null, slot);
     }
 
     /// <summary>M3: the per-user HTTP buckets of the chat routes (reaction detail, loss audit).</summary>

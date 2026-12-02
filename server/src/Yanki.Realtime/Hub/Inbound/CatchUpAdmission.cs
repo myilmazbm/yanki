@@ -77,9 +77,25 @@ public sealed class CatchUpAdmission : IDisposable
     }
 
     /// <summary>
+    /// True once the node stopped the admission (<see cref="Dispose"/>). The <see cref="OperationCanceledException"/> a
+    /// waiter gets then is not tied to its caller's token: callers check this to treat it as a stop, not as a failure.
+    /// </summary>
+    public bool IsStopping
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _disposed;
+            }
+        }
+    }
+
+    /// <summary>
     /// Waits for a slot. Returns the slot (dispose it when the read ended, also when it failed), or null when
     /// <paramref name="kind"/> is an HTTP read and the queue is full. Throws <see cref="OperationCanceledException"/>
-    /// when <paramref name="cancellationToken"/> ends the wait or the node stops; a cancelled waiter holds nothing.
+    /// when <paramref name="cancellationToken"/> ends the wait or the node stops (<see cref="IsStopping"/>); a cancelled
+    /// waiter holds nothing.
     /// </summary>
     public ValueTask<IDisposable?> EnterAsync(CatchUpKind kind, CancellationToken cancellationToken)
     {

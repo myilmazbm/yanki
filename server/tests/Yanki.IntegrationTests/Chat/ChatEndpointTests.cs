@@ -345,6 +345,36 @@ public sealed class ChatEndpointTests(ChatHostFixture host) : IClassFixture<Chat
         Assert.Equal((0, 0), (admission.InFlight, admission.Queued));
     }
 
+    [Fact]
+    public async Task A_catch_up_read_waiting_when_the_node_stops_the_admission_is_answered_503()
+    {
+        var store = new InMemoryChatStore();
+        using var factory = new YankiApplicationFactory();
+        using WebApplicationFactory<Yanki.Server.Program> limited = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                ChatHostFixture.UseStore(services, store);
+                ChatHostFixture.UseHeaderSessions(services);
+                services.Configure<RealtimeOptions>(static o => o.CatchUpMaxConcurrentReads = 1);
+            }));
+        Guid alice = store.AddUser();
+        using HttpClient client = limited.CreateClient();
+        client.DefaultRequestHeaders.Add(AdminHostFixture.SessionHeader, $"{alice:D};0");
+        CatchUpAdmission admission = limited.Services.GetRequiredService<CatchUpAdmission>();
+
+        IDisposable held = (await admission.EnterAsync(CatchUpKind.Resume, CancellationToken.None))!;
+        Task<ChatHttpAnswer> waiting = ChatHttpAnswer.SendAsync(client, "GET", "/api/v1/sync");
+        while (admission.Queued == 0)
+        {
+            await Task.Delay(5);
+        }
+
+        // The stop's cancellation is not the request's: the route answers a transient 503, not an unhandled 500.
+        admission.Dispose();
+        Assert.Equal(503, (await waiting.WaitAsync(TimeSpan.FromSeconds(10))).Status);
+        held.Dispose();
+    }
+
     private sealed class SendHelper(ChatHostFixture host)
     {
         public async Task<SendOutcome> SendAsync(Guid sender, Guid conversation, string? metadata = null)

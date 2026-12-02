@@ -20,6 +20,7 @@ internal sealed class InboundServices(IServiceProvider services)
     private readonly Lazy<IHubDelivery?> _delivery = new(services.GetService<IHubDelivery>);
     private readonly Lazy<IChatCommands> _commands = new(services.GetRequiredService<IChatCommands>);
     private readonly Lazy<IAuthz> _authz = new(services.GetRequiredService<IAuthz>);
+    private readonly Lazy<IConversationMembership?> _memberships = new(services.GetService<IConversationMembership>);
     private readonly Lazy<IPresenceDirectory> _presence = new(services.GetRequiredService<IPresenceDirectory>);
     private readonly Lazy<IDeliveryReader> _reader = new(services.GetRequiredService<IDeliveryReader>);
     private readonly Lazy<IReplayPausePoints?> _pause = new(services.GetService<IReplayPausePoints>);
@@ -36,6 +37,12 @@ internal sealed class InboundServices(IServiceProvider services)
     public IAuthz Authz => _authz.Value;
 
     public IPresenceDirectory Presence => _presence.Value;
+
+    /// <summary>
+    /// M3 (m3-wave): the member-list cache the authorization reads, used only to tell whether a check of the over-budget
+    /// path will load from SQL (<see cref="IConversationMembership.TryGetCached"/>); null on a host that registered none.
+    /// </summary>
+    public IConversationMembership? Memberships => _memberships.Value;
 
     public IDeliveryReader Reader => _reader.Value;
 
