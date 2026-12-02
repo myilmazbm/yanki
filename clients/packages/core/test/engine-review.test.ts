@@ -586,7 +586,7 @@ describe('a 429 of /sync or of a fill (docs/protocol.md "Akış denetimi")', () 
     void t.engine.reconcile();
     for (let i = 0; i < 20; i += 1) await t.settle(500);
     expect(t.at.sync.length).toBeGreaterThanOrEqual(2);
-    expect(t.at.sync[1]! - t.at.sync[0]!).toBeGreaterThanOrEqual(5_000);
+    expect((t.at.sync[1] ?? 0) - (t.at.sync[0] ?? 0)).toBeGreaterThanOrEqual(5_000);
     t.engine.dispose();
   });
 
@@ -596,7 +596,7 @@ describe('a 429 of /sync or of a fill (docs/protocol.md "Akış denetimi")', () 
     // No ReplayComplete comes: the fill starts when the replay gate (30 s) gives up.
     for (let i = 0; i < 90; i += 1) await t.settle(500);
     expect(t.at.changes).toHaveLength(2);
-    expect(t.at.changes[1]! - t.at.changes[0]!).toBeGreaterThanOrEqual(5_000);
+    expect((t.at.changes[1] ?? 0) - (t.at.changes[0] ?? 0)).toBeGreaterThanOrEqual(5_000);
     expect(t.engine.conversation(CONV)?.revWatermark).toBe(3n);
     t.engine.dispose();
   });
