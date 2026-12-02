@@ -1,4 +1,8 @@
+using Lucene.Net.Index;
+using Lucene.Net.Store;
 using Yanki.Core.Search;
+using Yanki.Search.Index;
+using Yanki.Search.Query;
 
 namespace Yanki.Search.Tests;
 
@@ -75,5 +79,54 @@ public sealed class TypoToleranceTests
         SearchHitRecord hit = Assert.Single(both.Hits);
         Assert.Equal(mixed.MessageId, hit.MessageId);
         Assert.Equal(["Ankara", "istanbul"], hit.Highlights.Select(h => hit.Snippet[h.Start..h.End]));
+    }
+
+    /// <summary>
+    /// P20 (hd) (1): with more terms that would expand than <see cref="QueryPolicy.TypoMaxTerms"/>, none does; quoted,
+    /// short, digit and phrase terms do not count. A typo cursor an older build gave such a query continues with the
+    /// strict results after it, none repeated. The cases sit at the limit and one over it, whatever its value.
+    /// </summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Expandable_terms_over_the_limit_get_no_tolerance(int overLimit, bool tolerant)
+    {
+        int expandable = QueryPolicy.Default.TypoMaxTerms + overLimit;
+        string[] words = ["kalem", "defter", "kitap", "lamba", "perde", "dolap", "sandalye", "bardak"];
+        Assert.True(expandable - 1 <= words.Length, "the test needs a word for every expandable term but the typo");
+        string others = "\"masa\" su 4712 ön-ek"; // four clauses that never expand
+        string query = $"{others} {string.Join(' ', words[..(expandable - 1)])} istanbl";
+        string body = $"{string.Join(' ', words)} su 4712 masa ön-ek";
+        await using TestIndex index = await TestIndex.OpenAsync();
+        Guid conversation = Guid.NewGuid();
+        var day = new DateTime(2026, 12, 2, 8, 0, 0, DateTimeKind.Utc);
+        SearchDocument newest = TestIndex.Doc(conversation, 1, $"{body} istanbl", day);
+        SearchDocument typo = TestIndex.Doc(conversation, 2, $"{body} istanbul", day.AddDays(-1));
+        SearchDocument oldest = TestIndex.Doc(conversation, 3, $"{body} istanbl", day.AddDays(-2));
+        await index.ApplyAsync([newest, typo, oldest]);
+        SearchScope[] scopes = [TestIndex.Scope(conversation)];
+
+        SearchIndexPage first = await index.SearchAsync(query, scopes);
+        (long high, long low) = IndexFields.Split(newest.MessageId);
+        var request = new SearchIndexQuery(query, scopes, [], null, null, 50, ReadOnlyMemory<byte>.Empty);
+        byte[] oldCursor = new SearchCursor(new ResultKey(day.Ticks, MatchClass.Exact, high, low), Typo: true).Encode(request);
+        SearchIndexPage next = await index.SearchAsync(query, scopes, cursor: oldCursor);
+
+        Guid[] expected = tolerant ? [newest.MessageId, typo.MessageId, oldest.MessageId] : [newest.MessageId, oldest.MessageId];
+        Assert.Equal(expected, first.Hits.Select(h => h.MessageId));
+        Assert.Equal(expected[1..], next.Hits.Select(h => h.MessageId));
+        Assert.True(next.NextCursor.IsEmpty);
+        bool marked = first.Hits.Concat(next.Hits).Any(h => h.Highlights.Any(r => h.Snippet[r.Start..r.End] == "istanbul"));
+        Assert.Equal(tolerant, marked);
+
+        // The term dictionary is not walked at all over the limit.
+        await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
+        using DirectoryReader reader = DirectoryReader.Open(FSDirectory.Open(index.Path));
+        Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(request, out CompiledQuery? compiled));
+        Assert.Equal(expandable, TypoExpansion.Expanding(compiled!.Text.Clauses, QueryPolicy.Default));
+        var work = new QueryWork(CancellationToken.None);
+        IReadOnlyList<string>[] alternatives = TypoExpansion.Expand(reader, compiled, QueryPolicy.Default, work);
+        Assert.Equal(tolerant, work.Seeks > 0);
+        Assert.Equal(tolerant, alternatives.Any(a => a.Count > 0));
     }
 }

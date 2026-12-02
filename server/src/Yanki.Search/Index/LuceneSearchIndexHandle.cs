@@ -571,6 +571,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     {
         if (compiled.Cursor?.Typo == true)
         {
+            // A typo cursor of a query with more expandable terms than the policy allows (one an older build gave) expands
+            // to nothing: the list stays typo-tolerant in name and continues with the strict results after the cursor.
             var frequencies = new Dictionary<string, long>(StringComparer.Ordinal);
             compiled = compiled.WithTypo(TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe), frequencies), frequencies);
         }
@@ -581,7 +583,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             // K9: typo tolerance only when results are few. The typo-tolerant list holds every strict result too
             // (each clause keeps its exact and stem forms), so the first page is simply replaced. The strict walk
             // collected fewer than a page, so it ran to the end and its results are all the strict ones: the typo walk
-            // starts from them and looks only for documents that need an alternative (m3-search-speed).
+            // starts from them and looks only for documents that need an alternative (m3-search-speed). A query with more
+            // expandable terms than TypoMaxTerms gets no alternative (P20 (hd) (1)), so its strict page stands.
             var frequencies = new Dictionary<string, long>(StringComparer.Ordinal);
             IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe), frequencies);
             if (typo.Any(t => t.Count > 0))

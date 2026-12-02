@@ -10,7 +10,8 @@ namespace Yanki.Search.Query;
 /// The typo-tolerant alternatives of a query (K9: tolerance only when results are few; P10: the server chooses it and
 /// a term's expansion is bounded). Each single-token clause whose stem is long enough expands to the most frequent
 /// stems of the index within one edit (two for long stems), with the same first letter; phrases, quoted words and a stem
-/// that holds a digit do not expand (P20 (hc) (2): a number is an identifier, "4712" must not find "471").
+/// that holds a digit do not expand (P20 (hc) (2): a number is an identifier, "4712" must not find "471"); a query with
+/// more expandable terms than <see cref="QueryPolicy.TypoMaxTerms"/> does not expand at all (P20 (hd) (1)).
 /// The bounds are <see cref="QueryPolicy"/>'s and are the K9 box's of docs/protocol.md. Decided (P20 (y)): candidates
 /// and their frequency ranking come from the whole index, conversations the caller cannot read included, so that real
 /// words win over other people's typos; every result still passes the authorization filter, so the choice reveals at
@@ -20,15 +21,18 @@ namespace Yanki.Search.Query;
 internal static class TypoExpansion
 {
     /// <summary>
-    /// The alternatives per clause; all empty when nothing expands. Checks <paramref name="work"/>'s cancellation per clause
-    /// and per candidate term (at most 256 a clause). <paramref name="frequencies"/>, when given, receives each chosen
-    /// alternative's index-wide document count.
+    /// The alternatives per clause; all empty when nothing expands, and also when more than
+    /// <see cref="QueryPolicy.TypoMaxTerms"/> clauses would (P20 (hd) (1): a long query is a sentence, its words are meant;
+    /// the term dictionary is then not opened). Checks <paramref name="work"/>'s cancellation per clause and per candidate
+    /// term (at most 256 a clause). <paramref name="frequencies"/>, when given, receives each chosen alternative's
+    /// index-wide document count.
     /// </summary>
     public static IReadOnlyList<string>[] Expand(IndexReader reader, CompiledQuery query, QueryPolicy policy, QueryWork work, IDictionary<string, long>? frequencies = null)
     {
         IReadOnlyList<QueryClause> clauses = query.Text.Clauses;
         var result = new IReadOnlyList<string>[clauses.Count];
-        Terms? terms = clauses.Any(c => Expands(c, policy)) ? MultiFields.GetTerms(reader, IndexFields.Stem) : null;
+        int expanding = Expanding(clauses, policy);
+        Terms? terms = expanding > 0 && expanding <= policy.TypoMaxTerms ? MultiFields.GetTerms(reader, IndexFields.Stem) : null;
         for (int i = 0; i < result.Length; i++)
         {
             work.Check();
@@ -39,6 +43,25 @@ internal static class TypoExpansion
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// How many of <paramref name="clauses"/> <see cref="Expands"/> accepts: the count the limit of
+    /// <see cref="QueryPolicy.TypoMaxTerms"/> is taken on (quoted, phrase, short and digit terms do not count; a word written
+    /// twice counts twice, as it is two clauses).
+    /// </summary>
+    internal static int Expanding(IReadOnlyList<QueryClause> clauses, QueryPolicy policy)
+    {
+        int count = 0;
+        foreach (QueryClause clause in clauses)
+        {
+            if (Expands(clause, policy))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     /// <summary>

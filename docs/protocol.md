@@ -1544,7 +1544,8 @@ Yanıt:
 >   gelsin diye); sonuçlar yine yalnız çağıranın kapsamından gelir. Toleranslı liste katı sonuçların hepsini de içerir ve ilk
 >   sayfanın yerine geçer; sonraki sayfaları imleçle toleranslı sürer ve seçenekler her sayfada yeniden hesaplanır (bu yüzden
 >   sayfalar arasında değişebilir). Öbekte ve tırnaklı sözcükte tolerans yoktur. Kökünde rakam bulunan terim (`4712`, `f5101`,
->   `v2beta`) bir kimliktir ve toleransa hiç genişlemez: yalnız tam biçimiyle ya da köküyle eşleşir.
+>   `v2beta`) bir kimliktir ve toleransa hiç genişlemez: yalnız tam biçimiyle ya da köküyle eşleşir. Toleransa genişleyebilecek
+>   terimi sekizden çok olan sorguda yazım toleransı hiç denenmez (rakamlı, kısa ve tırnaklı terim ile öbek sayılmaz).
 > - **Sıra** (K9 (a)). Önce `createdAt`'in **UTC günü** yeniden eskiye (istek saat dilimi taşımaz: UTC+3'te yerel 00.00–03.00 bir
 >   önceki günle sıralanır); aynı gün içinde önce bütün terimleri tam biçimiyle eşleşenler, sonra kökle eşleşenler, sonra yazım
 >   toleransıyla eşleşenler; bunların içinde `createdAt` yeniden eskiye; son eşitlikte mesaj kimliği (sabit bir toplam sıra).
