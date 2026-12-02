@@ -1207,6 +1207,29 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   oturumu kapatma koruması da çalışmıyordu); zaman çizelgesinin kendi düğmelerine tıklanır; kopyalanan bağlantı tam adresiyle
   yazılır; bulunamayan mesajın yanıtı doğru yönü söyler; `wait` komutu eklenir. Paketler: (gk) ve (gm)'nin ilk cümlesi
   `m3-web-fixes7`'nin ilk mühendisine eklendi; geri kalanı `m3-web-fixes8` (fixes7 birleşince); `m3-pilot-rig3` hemen.
+  (gp) **`m3-sql-plans` birleşti (2026-12-02): (fu)'daki kusur sınıfı kapandı.** Erişim yolu artık deyimin metnindedir (döngü
+  birleştirmesi ve arama ipucu; yalnız göçlerin kurduğu indeksler; veritabanı ayarı, plan kılavuzu ya da yeniden derleme yok):
+  kapsam okuması, `/sync` ve takım listesi, resume okuması ve `/changes`, tepki verenler listesi, kanal listesi. Çarpık nüfuslu
+  test her birini iki derleme sırasında sınar; ipucu kaldırılınca test kalır (`/changes` dışında: orada plan zaten doğruyu
+  seçiyor, test gerilemeyi yakalar). Resume okumasının asıl kusuru M2'de de vardı: `rev` akışı konuşmanın tamamını okuyup
+  sıralıyordu (bekleyen `rev`'i olan bir sayfa 121–131 bin okuma, 0,4–1,5 sn); şimdi süzgeçli `rev` indeksinde arar.
+  *Tanı çifti* (paketin düzeni: üreteç 0–7, SQL 8–15, düğüm 16–23; 15.000 istemci, 5.000'i 12. dakikada yeniden bağlanır):
+  SQL'in ≥ %90 dolu saniyeleri 16 → 0; resume okuması çağrı başına 14,2 ms ve 2.062 okuma → 1,08 ms ve 407; `/sync` 4,18 →
+  1,98 ms; dalga dakikasında onay p99'u 4.833 ve 3.775 ms → 34–38 ms; `ResyncRequired` 538 → 0. *Arama tanısı* (500M, yüksüz):
+  kapsam okuması 35,0 → 1,83 ms, uçtan uca ortanca 46,6 → 9,9 ms; kalan p99 (317 ms) yürüyüşündür (`m3-search-speed`).
+  *Ağır uç, karar:* 20.001 üyelikte sabitlenen kapsam okuması 23–28 ms ve 64 bin okuma, `/sync` 50–55 ms'dir; birleştirme
+  planı bu veride daha ucuzdu (16,6 ve 41,6 ms), ama yalnız bu kullanıcıların üyelikleri anahtar aralığının ilk %22'sinde
+  bittiği için: yayılmış üyelikte tablonun tamamını tarar (yaklaşık 50 ms). Kabul edilir: maliyet çağıranın kendi üyeliğini
+  izler, tablonun boyunu değil; görevdeki "bugünkünden düşük kalmalı" cümlesi şanslı planla kıyaslıyordu. Sınır üstü çağırana
+  önce sayım (iki deyim) yapılmaz. DM eşinin üye satırına taşınması (şema değişikliği; `/sync` okumalarının yaklaşık yarısı)
+  M7'nin izleme listesine girer. *Saptanamayan:* M2'nin dalgasının `rev` akışına neden seyrek düştüğü (sayaçları yeniden
+  derlemeyle silinmişti). *İzleme:* konu tablosu boşken birleştirmesi satır başına tarar (istatistiğe bağlıdır, çağırana
+  değil); yeniden alımda bakılır. Elle çalıştırana not: süzgeçli indeks ipucu `QUOTED_IDENTIFIER ON` ister (`sqlcmd -I`).
+  *`m3-wave`:* deyimler dalgayı M2'nin düzeyine indirdi, o düzey sınırın (30 ms) kıyısındadır; (fs)'deki karar değişmez,
+  giriş sınırı kurulur. Görev yalnız giriş sınırı olarak yeniden yazıldı: önce dalga dakikasında kalan gecikmenin nereden
+  geldiği ayrılır (düğümün işlemcisi, SQL, kilit), sınır ona göre konur. Geçmiş sayfaları girişten geçmez (kullanıcının
+  kendi kaydırmasıdır; sunucu boşluk doldurmayı ondan ayıramaz). Bekleyen bir HTTP okuması sırasını bekler; sıra dolarsa
+  yanıt protokolün var olan `429` + `Retry-After`'ıdır, tel değişmez.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
