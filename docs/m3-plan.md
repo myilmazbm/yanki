@@ -1064,6 +1064,72 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   onu beklemeden başlar ve birleşince yükseltilir.
   Paketler: `m3-search-followups` (iki mühendis sırayla: indeks ve düğüm, sonra sorgu), `m3-search-stem`, `m3-web-fixes5`.
   `m3-measure`'ın arama adımı ilk ikisinin birleşmesini bekler.
+  *Çıkış ölçümünün gecesi (2026-12-01/02; sayılar ve koşullar `docs/m3-measurements.md` bölüm 5–7'dedir):*
+  (fo) *Geri dönüş satırı (§1.3 madde 7, "bellekten ≤ 50 ms").* Kayıtlı küme 56,9 ms verdi. Tanı (kayıt 6.3a) sürenin
+  makineden değil sayfanın kendi işinden geldiğini gösterdi: kısıtsız, işlemcilerin iki ayrı yarısına kısıtlı ve ana iş
+  parçacığı meşgulken her koşu 55–67 ms'dir. (fg)'deki 26–30 ms aynı şeyi ölçmüyordu. Karar: tek paket (`m3-web-switch2`);
+  sessiz yeniden ölçümde hâlâ 50 ms'nin üstündeyse satır adlandırılmış istisna olarak kapanır, ikinci paket açılmaz.
+  (fp) *Sahibin arka plandaki yazılımı.* Ölçüm sırasında makinede sahibin bir çevre birimi yazılımı çalışıyordu. Ona
+  dokunulmaz (kısıtlanmaz, yeniden başlatılmaz; yalnız sahip kapatır). Kural: bir kümenin bütün koşularında aynı düzeyde süren
+  yük koşuyu düşürmez, kayıt yükü yazar. Sahip yazılımı 2026-12-01 gecesi kendisi kapattı: sürecin koşu sırasında bittiği
+  koşu tutulur ve listelenir; önceki koşular yeniden alınmaz.
+  (fq) *Geçerlilik kuralına ekler (kayıt 4.2).* Atılan bir koşunun sayıları mutlak bir sınırın tutulduğuna kanıt olabilir
+  (karşılaştırmada kullanılmaz, bir kaçırmayı mazur göstermez). Çekirdeğin `System` sürecinin örnekleri listelenir, koşuyu
+  düşürmez. Bir satır üç geçerli koşuyla "sağlandı" sayılır; "sağlanmadı" demek için ürün kaynaklı kaçıran bir geçerli koşu
+  ve geçerli ya da atılmış öteki bütün denemelerin aynı biçimde kaçırması yeter; yalnız atılmış koşular hiçbir yönde karar
+  vermez. Liderin oturumu kayıtlı koşu pencerelerinde araç çalıştırmaz (bir koşuyu o düşürdü); pencereler ayırma dosyasına
+  yazılır.
+  (fr) *Sıcak yol, temel küme (madde 3): sağlandı* (üç geçerli koşu; en kötü p99: yayılımlı gönderimin onayı 8,82 ms, sohbet
+  onayı 11,21 ms, canlı teslim 11,45 ms). Yeniden kurma sürerken alınan koşu sanal makine kuralıyla atıldı, sınırı bozulma
+  altında tuttu (5,93 ve 8,62 ms); yaklaşık 56M satırın yeniden kurulması 60 dk sürdü, hız sınırı (`RebuildRowsPerSecond`)
+  gerekmedi (P20 (ac)).
+  (fs) **Sıcak yol, `rev` kümesi: sağlanmadı; ürün kaynaklı, yalnız yeniden bağlanma dalgasında** (kayıt 5.5–5.7). Sürekli ve
+  patlama evreleri 5–9 ms'de tutar. 15.000 istemcinin 5.000'inin birden yeniden bağlandığı dakikada gönderim onayının p99'u
+  herkes için 2–4 sn'ye çıkar (iki geçerli koşu: 3.885 ve 3.013 ms; üçüncüsü atıldı, aynı biçimde). Neden: yakalama okumaları
+  (resume okuması ve `/sync`) SQL'in işlemcilerini yaklaşık 17 sn doyurur; gönderimin kendi deyimleri değişmedi, sıra bekler.
+  Aynı dalga M2'nin kapanış yapısında geçer (SQL doymaz, `ResyncRequired` 0). Resume okuması M3'te çağrı başına 13,2 ms ve
+  2.088 okuma, M2'de 0,89 ms ve 389 okumadır: fark deyimin planında aranır ((fu)). Yakalama okumalarının düğüm genelinde bir
+  sınırı da yoktur (`/sync`, `/changes`, geçmiş sayfaları; yalnız resume okuması 32 ile sınırlı). Karar: önce deyimler
+  (`m3-sql-plans`), sonra yakalama okumalarına düğüm genelinde sabit, yapılandırılabilir bir giriş sınırı (`m3-wave`: bekleyen
+  iş havuz bağlantısı ve iş parçacığı tutmaz, sıra adildir, iptal edilebilir, ölçülür; deyimler tek başına yetse de kurulur;
+  kendini ayarlayan sınır yapılmaz; gönderim yolu değişmez). M2'nin yapısı da dalga dakikasında sınırın kıyısındadır (aynı
+  tanıda 23–35 ms): payı giriş sınırı vermelidir. Sonra küme sessiz makinede yeniden alınır.
+  (ft) **Arama satırı (madde 4): sağlanmadı; ürün kaynaklı** (kayıt 7.6–7.7). 500M'de 20 sorgu/sn: p99 369 ms, ortanca 62 ms,
+  13.335 isteğin 95'i 2 sn'lik zaman aşımında (bir geçerli koşu; atılan iki koşu 383 ve 399 ms). İki ayrı neden vardır.
+  (1) Her sorgunun önündeki sabit 50 ms indeks değil, yetki (kapsam) okumasıdır: önbellekteki planı 20.001 üyeliği olan sınır
+  üstü kullanıcı için derlenmiş, herkese `conversations` tablosunun tamamını taratır (çağrı başına 45,5 ms işlemci, 10.668
+  okuma) ve yanındaki gönderimleri de 40–49 ms'ye çıkarır. Planın sıradan bir kullanıcı için derlendiği 50M koşusunda arama
+  p99'u 24 ms, yanındaki yük 3,1 ve 5,8 ms'dir (kayıt 7.8). (2) Yürüyüşün kuyruğu gerçektir: yüksüz tanıda yürüyüşün p50'si
+  5,6 ms, p99'u 216 ms'dir; on altı terimli sorgu ve `from` süzgeçli sık terim zaman aşımına varır. Karar: (1) `m3-sql-plans`;
+  (2) `m3-search-speed`: çok koşullu sorgunun değerlendirilmesi, biçim seçimi, `from` ve tarih süzgeçlerinin yürüyüşe
+  katılması ve sabitler mühendisindir. Bir süzgecin kendi kayıt listesine ihtiyacı çıkarsa indeks biçimi bir alan büyüyebilir
+  (yeni biçim numarası, var olan yeniden kurma yolu); bir alandan ötesi tasarım değişikliğidir ve lidere gelir. Bütçeyle
+  kesilmiş eksik yanıt protokol değişikliğidir, yapılmaz; sonuçlar, sıra ve imleç değişmez. Görünürlük satırları sağlandı
+  (yeni, düzenlenen ve silinen mesaj p99 0,64–0,98 sn; sınır 2 sn). Biçim seçiminin sabitleri yeniden uyduruldu ve korundu
+  (1.322 çift yürüyüşte %97,1 doğru seçim, kayıp p99 11,5 ms; iki konuşma sabitini ikiye katlamak %97,9 ve 4,6 ms verir:
+  adaydır, `m3-search-speed`'indir). 500M'de arama süreci 35–45 sn'de hazırdır.
+  (fu) *Plan kusuru bir sınıftır.* Kullanıcıya ya da konuşmaya göre parametreli bir okumanın önbellekteki planı, onu ilk
+  derleten çağıranın büyüklüğüne göre seçilir ve herkese uygulanır: kapsam okumasında kanıtlandı, resume okuması ve `/sync`
+  için açıktır. Karar: bu okumaların her biri, kim derletirse derletsin maliyeti çağıranın kendi üyeliğini izleyen bir plan
+  alır (ipucu, deyimin biçimi ya da iki deyim; veritabanı ya da örnek ayarı, plan kılavuzu ve her çağrıda yeniden derleme
+  değil); `Yanki.Data`'daki aynı türden bütün deyimler gözden geçirilir; çarpık nüfuslu bir test (önce ağır, sonra sıradan
+  kullanıcı ve tersi) mantıksal okumaya sınır koyar. Paket `m3-sql-plans`'tır; bir indeks gerekirse göçü lider yazar.
+  (fv) *Sıra ve makine.* Ölçüm bitince pilot haftası başlar (işlemci 24–31'e bağlı; makineyi ayıran dosya pilotun durdurma
+  dosyasıdır, kayıtlı bir ölçüm sürerken pilot kendiliğinden durur). `m3-sql-plans`, `m3-search-speed`, `m3-web-fixes6` ve
+  `m3-web-switch2` birlikte çalışır (dosyaları ayrıktır); `m3-sql-plans` birleşince `m3-wave` başlar. Yük koşan paketler ölçüm
+  düzeneğini sırayla kullanır (işlemci 0–23, bir "yük koşuyor" dosyası). Sonra sessiz makinede yeniden alınır: `rev` kümesi,
+  arama satırı (indeks biçimi değiştiyse 500M yeniden kurulur, yaklaşık 6 saat), web geçiş satırları. Ölçüm kaydı ve
+  araçları (`wp/m3-measure`) bir bağımsız inceleme ve bir düzeltme turundan sonra birleşir.
+  (fw) *Madde 4'ün öteki satırları (kayıt 7.6, 7.8, 7.9).* **Görünürlük: sağlandı.** Yük altında geçerli iki koşu (500M ve
+  50M) ve bozulma altında iki koşu, hepsi 1 sn'nin altında (sınır 2 sn); arama satırının yeniden alımı sondayı yine taşır.
+  **Yeniden kurma tatbikatı: sağlandı.** 62,4M belge, yük ve saniyede 20 sorgu altında 79,4 dk (13.800 belge/sn); eski indeks
+  hizmet verdi (83.613 sorgu, hata 0, p99 31 ms), yer değiştirme doğrulandı (olay 3609; yeni kuşak ardından gelen tatbikatın
+  sorgularını yanıtladı). Yer değiştirme anı sorgu trafiğinin dışında kaldı (sorgu penceresi 68 dk idi): o anın trafik altındaki
+  kanıtı (bp)'deki küçük ölçekli testtir; yeniden alım gecesinde pencere kurmadan uzun tutulur. 500M için hesap 6,2–10,1 saat
+  (ölçüm değil). **Düğüm öldürme: sağlandı.** Öldürmeden 5 sn sonra 3.625 istekte başarısız 0; ilk 5 sn'de hata 0, p99 1.020 ms
+  (ölü sürece yönelen isteğin 1 sn'lik geri çekilmesi, (fi); 7,7–8,2 sn'de de görülür, izleme listesinde). *Ölçülmedi:* silinen
+  metin temizliğinin 500M'deki süresi ((bo)); yeniden alım gecesine eklenir, ölçülemezse M3'ün açık kaydı olarak yazılır.
+  Ölçümün veritabanları ve 500M'lik indeks paketlerin düzeneği olarak durur; `m3-measure` birleşince kaldırılır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
