@@ -1,6 +1,6 @@
-import type { MessageView, StoredMessage } from '@yanki/core';
+import type { ChatClient, MessageView, StoredMessage } from '@yanki/core';
 import { AlertCircle, Check, Clock } from 'lucide-react';
-import { createContext, memo, Suspense, use, useId, useState } from 'react';
+import { createContext, memo, Suspense, use, useEffect, useId, useState } from 'react';
 import type { FocusEvent } from 'react';
 import type { ListItemProps } from '../../ui/index.ts';
 import { announce, Avatar, Button, cx, useFormatters, useT } from '../../ui/index.ts';
@@ -463,8 +463,6 @@ function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boo
         <QueuedSend
           conversationId={send.conversationId}
           clientMsgId={send.clientMsgId}
-          // Absent counts as sent (the storage contract): a delete then waits behind it.
-          transmitted={send.transmitted !== false}
           offline={offline}
         />
       )}
@@ -478,21 +476,36 @@ function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boo
  * whose frame never left is removed and never sent (the row goes); one whose frame may have left
  * gets a delete queued behind it, and the row says so until the message arrives deleted. A queued
  * send is not edited.
+ *
+ * Which of the two happened is read from the client after the delete, not from the row's props:
+ * the frame may leave between the draw and the click (a reconnect's `Welcome`). The given-up state
+ * is read from the operation queue too (a queued delete on this send), so a row drawn again (the
+ * list scrolled, the conversation switched, a reload) still says it.
  */
 function QueuedSend({
   conversationId,
   clientMsgId,
-  transmitted,
   offline,
 }: {
   conversationId: string;
   clientMsgId: string;
-  transmitted: boolean;
   offline: boolean;
 }) {
   const t = useT(timelineMessages);
   const client = useChatClient();
   const [givenUp, setGivenUp] = useState(false);
+  useEffect(() => {
+    let live = true;
+    deleteQueued(client, conversationId, clientMsgId).then(
+      (queued) => {
+        if (live && queued) setGivenUp(true);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, conversationId, clientMsgId]);
   if (givenUp)
     return (
       <p className="flex items-center gap-1 text-xs text-fg-muted">
@@ -514,8 +527,16 @@ function QueuedSend({
             setGivenUp(true);
             client.deleteMessage(conversationId, { clientMsgId }).then(
               () => {
-                // Removed before it left: nothing will be sent. Otherwise a delete waits.
-                announce(t(transmitted ? 'deletingOffline' : 'giveUpDone'));
+                // Gone: removed before it left, nothing will be sent. Still there (or unknown):
+                // the frame had left and a delete waits behind it.
+                client.messageView(conversationId, { clientMsgId }).then(
+                  (view) => {
+                    announce(t(view === undefined ? 'giveUpDone' : 'deletingOffline'));
+                  },
+                  () => {
+                    announce(t('deletingOffline'));
+                  },
+                );
               },
               () => {
                 setGivenUp(false);
@@ -529,6 +550,16 @@ function QueuedSend({
       ) : null}
     </div>
   );
+}
+
+/** A delete of the send `clientMsgId` waits in the operation queue (the user gave it up). */
+async function deleteQueued(
+  client: ChatClient,
+  conversationId: string,
+  clientMsgId: string,
+): Promise<boolean> {
+  const view = await client.messageView(conversationId, { clientMsgId });
+  return view?.pending.includes('delete') === true;
 }
 
 function FailedSend({ clientMsgId, error }: { clientMsgId: string; error: string | undefined }) {
