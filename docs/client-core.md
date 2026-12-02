@@ -91,6 +91,7 @@ client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmay�
 | `backoff` | `{500, 30000, 2, 0.2}` | `initialMs`, `maxMs`, `factor`, `jitter`. |
 | `retryOnAuthFailure` | `false` | `Error{UNAUTHENTICATED}` + 1008 veya çerçevesiz 1008 sonrası yeniden denemeye devam edilsin mi. `Error{HELLO_REQUIRED}` + 1008 buna bağlı değildir, her zaman backoff ile yeniden denenir. |
 | `dedupeCapacity` | `2048` | Yerleşik `id` LRU kapasitesi. |
+| `network` | yok | Platformun ağ işareti (`NetworkMonitor`; web'de `navigator.onLine` ve `online`/`offline` olayları). Yoksa istemci işaretsiz davranır. Kuralı: "Canlılık" ve "Yeniden bağlanma, resume ve kapanış kodları". `ChatClientOptions.ws.network` ile verilir. |
 
 ### `WsClient`
 
@@ -179,6 +180,10 @@ stateDiagram-v2
   yayınlanır, soket `1000 / "pong-timeout"` ile kapatılır ve geri çekilmeyle yeniden bağlanılır.
   Kurulmuş bir `Pong` süresi sonraki `Ping`'lerle **yeniden kurulmaz**; böylece
   `heartbeatIntervalMs < pongTimeoutMs` olduğunda da ölü bağlantı fark edilir.
+- Ağ işareti değiştiğinde istemci açık bağlantıyı beklemeden yoklar: bir `Ping` daha gönderir ve
+  `Pong`'u 3 sn içinde gelmezse bağlantıyı ölü sayar (`heartbeat` hatası; kapanmayı beklemeden
+  denetimsiz kopuşun yolu: ilk deneme `[0, 2 sn)` içinde). Bu yoklama sürerken gelen ikinci bir
+  değişiklik yeni yoklama açmaz.
 - WebSocket protokol ping/pong'u tarayıcı/çalışma zamanı tarafından otomatik yanıtlanır; istemci
   kodu ona dokunmaz.
 
@@ -187,6 +192,12 @@ stateDiagram-v2
 Geri çekilme: `500 ms → ×2 → 30 s`, ±%20 jitter, `random()` ile üretilir. Sayaç **yalnızca**
 başarılı bir `Welcome` ile sıfırlanır — soket açılması yeterli değildir, çünkü hasta bir düğüm
 bağlantıyı kabul edip el sıkışmayı bitirmeyebilir.
+
+Ağ işareti (`network`) verildiyse: işaret ağ yok derken yalnız azami aralıkla (`maxMs`, jitter'ıyla)
+denenir ve sayaç ilerlemez (işaret yanılabilir, deneme durmaz); işaret ağın döndüğünü söylediğinde
+bekleyen deneme `[0, 2 sn)` içinde düzgün rastgele bir ana alınır (daha yakın bir anı varsa o
+kalır); bu deneme başarısız olursa geri çekilme kaldığı yerden sürer. İşaret ağ yok demeye
+başladığında kurulu olan deneme anını korur.
 
 Drain: sunucu açık bağlantılara `Reconnect{delayMs, reason:"draining"}` gönderir (`delayMs` bir
 üst sınırdır, herkese aynı değer; sunucu yaklaşık 2 sn sonra 1001 ile kapatır). Çerçeve **`open`

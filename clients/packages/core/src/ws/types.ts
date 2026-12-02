@@ -2,6 +2,7 @@ import type { Ack, ResyncRequired, ServerFrame, Welcome } from '@yanki/protocol/
 import type { YankiWsError } from '../errors.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
+import type { NetworkMonitor } from '../platform/Platform.js';
 import type { TimerHost } from '../time.js';
 import type { BackoffOptions } from './backoff.js';
 import type { ClientFrameBody } from './codec.js';
@@ -137,6 +138,14 @@ export interface WsClientOptions {
   retryOnAuthFailure?: boolean;
   /** LRU capacity of the built-in `id` de-duplicator. Default 2048. */
   dedupeCapacity?: number;
+  /**
+   * The platform's network signal, when the host has one (docs/protocol.md "Yeniden bağlanma ve
+   * resume"). While it says there is no network, reconnect attempts are made only at the backoff's
+   * maximum interval and the backoff does not climb; when it says the network is back, a pending
+   * attempt moves to a uniform moment in [0, 2 s). While open, every change of the signal probes
+   * the link with one more `Ping`. Without it the client behaves as it always did.
+   */
+  network?: NetworkMonitor;
 }
 
 /** Per-call overrides for {@link WsClient.request}. */
@@ -210,6 +219,7 @@ export interface ResolvedWsClientOptions {
   backoff: BackoffOptions;
   retryOnAuthFailure: boolean;
   dedupeCapacity: number;
+  network: NetworkMonitor | undefined;
 }
 
 /** Re-exported so callers can name the resolved `Ack` type without a protocol import. */
