@@ -38,7 +38,7 @@ internal sealed class InboundMetrics : IDisposable
         _catchUpWait = _meter.CreateHistogram<double>(YankiInstruments.Inbound.CatchUpWait, "ms", "Time an admitted catch-up read waited for the node's catch-up admission, by kind.");
         _catchUpInFlight = _meter.CreateHistogram<int>(YankiInstruments.Inbound.CatchUpInFlight, "{read}", "Catch-up reads running when one is admitted, itself included.");
         _catchUpQueued = _meter.CreateHistogram<int>(YankiInstruments.Inbound.CatchUpQueued, "{read}", "Catch-up reads waiting when one starts to wait, itself included.");
-        _catchUpRejected = _meter.CreateCounter<long>(YankiInstruments.Inbound.CatchUpRejected, "{request}", "HTTP catch-up reads answered 429 because the admission's queue was full, by kind.");
+        _catchUpRejected = _meter.CreateCounter<long>(YankiInstruments.Inbound.CatchUpRejected, "{request}", "HTTP catch-up reads answered 429 because the admission's queue was full or the user had 16 waiting or running, by kind.");
     }
 
     /// <summary>The <c>kind</c> tag value of a catch-up read (a closed set).</summary>

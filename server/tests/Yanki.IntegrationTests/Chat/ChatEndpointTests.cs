@@ -317,7 +317,7 @@ public sealed class ChatEndpointTests(ChatHostFixture host) : IClassFixture<Chat
         CatchUpAdmission admission = limited.Services.GetRequiredService<CatchUpAdmission>();
 
         // The node's only slot is taken (a resume read, say): /sync waits for it, holding nothing.
-        IDisposable held = (await admission.EnterAsync(CatchUpKind.Resume, CancellationToken.None))!;
+        IDisposable held = await admission.EnterResumeAsync(started: false, CancellationToken.None);
         Task<ChatHttpAnswer> waiting = ChatHttpAnswer.SendAsync(client, "GET", "/api/v1/sync");
         while (admission.Queued == 0)
         {
@@ -362,7 +362,7 @@ public sealed class ChatEndpointTests(ChatHostFixture host) : IClassFixture<Chat
         client.DefaultRequestHeaders.Add(AdminHostFixture.SessionHeader, $"{alice:D};0");
         CatchUpAdmission admission = limited.Services.GetRequiredService<CatchUpAdmission>();
 
-        IDisposable held = (await admission.EnterAsync(CatchUpKind.Resume, CancellationToken.None))!;
+        IDisposable held = await admission.EnterResumeAsync(started: false, CancellationToken.None);
         Task<ChatHttpAnswer> waiting = ChatHttpAnswer.SendAsync(client, "GET", "/api/v1/sync");
         while (admission.Queued == 0)
         {

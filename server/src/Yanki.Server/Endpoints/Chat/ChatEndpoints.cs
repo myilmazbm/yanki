@@ -53,7 +53,7 @@ public static class ChatEndpoints
         group.MapGet("/sync", GetSyncAsync)
             .WithName("ChatSync")
             .WithSummary("Every current membership of the caller with its counters.")
-            .Problems();
+            .Problems(StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/conversations/{id}/messages", GetMessagesAsync)
             .WithName("ChatGetMessages")
@@ -63,7 +63,7 @@ public static class ChatEndpoints
         group.MapGet("/conversations/{id}/changes", GetChangesAsync)
             .WithName("ChatGetChanges")
             .WithSummary("Messages changed after a rev, with the authoritative rev range.")
-            .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound);
+            .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/conversations/{id}/members", GetMembersAsync)
             .WithName("ChatGetMembers")
@@ -309,7 +309,7 @@ public static class ChatEndpoints
         try
         {
             // M3 (m3-wave): the catch-up admission; its slot covers the SQL read only, not the JSON of the answer.
-            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Sync, cancellationToken);
+            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Sync, principal.UserId, cancellationToken);
             if (refused is not null)
             {
                 return refused;
@@ -417,7 +417,7 @@ public static class ChatEndpoints
         try
         {
             // M3 (m3-wave): after the answers that read nothing (400, a malformed id's 404), the catch-up admission.
-            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Changes, cancellationToken);
+            (ProblemHttpResult? refused, IDisposable? slot) = await services.AdmitCatchUpAsync(context, CatchUpKind.Changes, principal.UserId, cancellationToken);
             if (refused is not null)
             {
                 return refused;

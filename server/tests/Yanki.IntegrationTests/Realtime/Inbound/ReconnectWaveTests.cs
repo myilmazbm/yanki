@@ -89,7 +89,7 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
         int warmHttp = reader.SyncReads + reader.ChangesReads;
 
         // The admission is full before the wave starts: every catch-up read of the wave queues behind it.
-        IDisposable?[] held = await Task.WhenAll(Enumerable.Range(0, maxReads).Select(_ => admission.EnterAsync(CatchUpKind.Resume, cts.Token).AsTask()));
+        IDisposable?[] held = await Task.WhenAll(Enumerable.Range(0, maxReads).Select(_ => admission.EnterResumeAsync(started: false, cts.Token).AsTask()));
         var wave = Stopwatch.StartNew();
         Task<WaveConnection>[] reconnecting = [.. users.Take(connections).Select(u => Task.Run(async () =>
         {
@@ -149,13 +149,13 @@ public sealed class ReconnectWaveTests(ITestOutputHelper output)
     /// <summary>A reconnecting client's two HTTP catch-up reads, admitted as the routes admit them.</summary>
     private static async Task HttpCatchUpAsync(CatchUpAdmission admission, WaveReplayReader reader, Guid user, Guid conversation, CancellationToken cancellationToken)
     {
-        using (IDisposable? slot = await admission.EnterAsync(CatchUpKind.Sync, cancellationToken))
+        using (IDisposable? slot = await admission.EnterHttpAsync(CatchUpKind.Sync, user, cancellationToken))
         {
             Assert.NotNull(slot);
             Assert.NotEmpty(await reader.ReadSyncAsync(user, cancellationToken));
         }
 
-        using (IDisposable? slot = await admission.EnterAsync(CatchUpKind.Changes, cancellationToken))
+        using (IDisposable? slot = await admission.EnterHttpAsync(CatchUpKind.Changes, user, cancellationToken))
         {
             Assert.NotNull(slot);
             Assert.NotNull(await reader.ReadChangesAsync(conversation, user, 0, cancellationToken));

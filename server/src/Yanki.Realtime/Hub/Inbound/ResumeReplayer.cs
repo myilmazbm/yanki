@@ -23,7 +23,8 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// queue below half its capacity), so the replay never reaches the drop-everything overflow. Every SQL read of a
 /// replay passes the node's catch-up admission (<see cref="CatchUpAdmission"/>, shared with <c>/sync</c> and
 /// <c>/changes</c>); its slot is held for one read only, never while waiting for the queue: a client that does not
-/// read cannot hold up anyone else's resume. A read that waits for a slot is only delayed: it waits as long as its
+/// read cannot hold up anyone else's resume. Every read after the plan read is admitted ahead of the first reads that
+/// wait. A read that waits for a slot is only delayed: it waits as long as its
 /// connection lives and is never turned into <c>ResyncRequired</c>.</para>
 /// <para>Caps: the plan applies <c>ReplayMaxFramesPerConversation</c> and <c>ReplayMaxFramesPerHello</c> to its
 /// estimate. The page read can return more rows than estimated (messages written between the two reads);
@@ -64,7 +65,7 @@ internal sealed class ResumeReplayer(
             IReadOnlyList<ReplayReadResult> bounds;
             try
             {
-                bounds = await ReadAsync(userId, [.. request.Keys.Select(c => BoundsRead(request, c))], cancellationToken);
+                bounds = await ReadAsync(userId, [.. request.Keys.Select(c => BoundsRead(request, c))], started: false, cancellationToken);
                 roundTrips++;
             }
             catch (DataUnavailableException ex)
@@ -132,6 +133,7 @@ internal sealed class ResumeReplayer(
                     pages = await ReadAsync(
                         userId,
                         [.. plan.Replays.Skip(upToDate).Select(p => new ReplayRead(p.ConversationId, p.AfterSeq, null, p.AfterRev, null, options.ReplayPageSize))],
+                        started: true,
                         cancellationToken);
                     roundTrips++;
                 }
@@ -238,6 +240,7 @@ internal sealed class ResumeReplayer(
             IAuthz decide = authz();
             IConversationMembership? cached = memberships();
             var listed = new List<string>(request.Keys.Count);
+            bool started = false;
             foreach (Guid c in request.Keys)
             {
                 bool allowed;
@@ -248,10 +251,13 @@ internal sealed class ResumeReplayer(
                 }
                 else
                 {
-                    using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
+                    // The first load waits with the first reads; every later one is a started replay's (it goes first).
+                    using (await admission().EnterResumeAsync(started, cancellationToken))
                     {
                         allowed = await decide.IsAllowedAsync(principal, ConversationAction.Read, c, cancellationToken);
                     }
+
+                    started = true;
                 }
 
                 if (allowed)
@@ -341,7 +347,7 @@ internal sealed class ResumeReplayer(
                 changedDone ? null : changed.Count > 0 ? changed[^1].Rev : planned.AfterRev,
                 changedDone ? null : page.ThroughRev,
                 options.ReplayPageSize);
-            IReadOnlyList<ReplayReadResult> more = await ReadAsync(userId, [next], cancellationToken);
+            IReadOnlyList<ReplayReadResult> more = await ReadAsync(userId, [next], started: true, cancellationToken);
             reads++;
             if (more.Count == 0)
             {
@@ -401,11 +407,13 @@ internal sealed class ResumeReplayer(
         return ConversationOutcome.Streamed;
     }
 
-    private async Task<IReadOnlyList<ReplayReadResult>> ReadAsync(Guid userId, IReadOnlyList<ReplayRead> reads, CancellationToken cancellationToken)
+    // started: false for the plan read; true for the page and continuation reads, which are admitted before the first
+    // reads that wait (the replay's gates are closed and its live events pile up meanwhile).
+    private async Task<IReadOnlyList<ReplayReadResult>> ReadAsync(Guid userId, IReadOnlyList<ReplayRead> reads, bool started, CancellationToken cancellationToken)
     {
         // A resume read always gets a slot (it is never refused, only delayed); the slot goes back when the read ends,
         // also when it failed or was cancelled.
-        using (await admission().EnterAsync(CatchUpKind.Resume, cancellationToken))
+        using (await admission().EnterResumeAsync(started, cancellationToken))
         {
             return await reader().ReadReplayAsync(userId, reads, cancellationToken);
         }
