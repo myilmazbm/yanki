@@ -547,6 +547,37 @@ Her okuma tek ifadedir; RCSI altında satırlar, sayaçlar, üyelik ve görünü
   aralık, 200 ısınma + 2.000 ölçülen istek, sıralı: p50 1,0 ms, p99 2,6 ms, en çok 16 ms (satırları okuyan ifade; özetin SHA-256'sı
   çağıranda). Başka hiçbir yol `messages` üzerinde sayım ya da toplama yapmaz.
 
+### Erişim yolları (M3, `docs/m3-plan.md` P20 (fu))
+
+Önbellekteki bir plan, onu ilk derleten çağıranın parametresine göre seçilir ve sonra herkese uygulanır. Satır sayısı çağırana
+göre binlerce kat değişen okumalarda bu, binlerce üyeliği olan bir kullanıcı için derlenmiş bir taramanın birkaç düzine üyeliği
+olan herkese ödetilmesi demektir (çıkış ölçümünde arama kapsamı okuması: çağrı başına 45 ms işlemci, 10.668 okuma). Aşağıdaki
+okumaların erişim yolu bu yüzden ifadenin metninde sabittir; ipucu her derlemede geçerlidir, veritabanı ya da örnek ayarı, plan
+kılavuzu ya da her çağrıda yeniden derleme gerekmez:
+
+| Okuma | Sabitlenen yol | Neden |
+|---|---|---|
+| Arama kapsamı (`SqlSearchScopeReader`, `in` olmadan) | `IX_conversation_members_user_id` araması, `conversations`'a iç içe döngüyle kümelenmiş arama (`INNER LOOP JOIN`, `FORCESEEK`) | Ağır kullanıcı için derlenen birleştirme (merge join) bütün `conversations`'ı tarıyordu |
+| `/sync` (`SqlConversationReader`) ve aynı birleştirmeleri kullanan tek satırlık `/sync` satırları | Aynı üye indeksi araması; `conversations`, `dm_pairs` (yalnız DM için) ve `teams` (yalnız takım kanalı için) kümelenmiş aramalarla iç içe döngü | Ağır kullanıcı için derlenen plan `conversations`'ı ve `dm_pairs`'i tarıyordu; `teams` küçükken derlenen plan `teams`'i hash join ya da satır başına taramayla okuyordu |
+| Kullanıcının takımları (`SqlTeamStore.ListTeamsAsync`) | `IX_team_members_user_id` araması, `teams`'e kümelenmiş arama | `/sync` ile aynı biçim (kullanıcının üye satırları ve üst tabloları) |
+| Oynatma (`SqlDeliveryReader.ReadReplayAsync`) | İstek listesi `conversations` ve üye anahtarına iç içe döngüyle; `seq` akışı kümelenmiş anahtarda aralık; `rev` akışı filtreli `IX_messages_conversation_id_rev` üzerinde aralık (`FORCESEEK`, döndürülen satır başına bir anahtar araması) | Optimize edici `rev` akışını her derlemede konuşmanın bütün mesajlarını kümelenmiş anahtar boyunca okuyup `rev`'e göre sıralayarak çalıştırıyordu (4,4M mesajlı bir kanalda tek satır için 121.000 okuma) |
+
+Bu ipuçları yalnız göçlerin kurduğu indekslere dayanır: kümelenmiş anahtarlar, `IX_conversation_members_user_id`,
+`IX_team_members_user_id` ve filtreli `IX_messages_conversation_id_rev` (`M2Chat`; adı ipucunda geçer, `ChatSql.RevIndex`).
+Filtreli indeksi kullanan her okuma `rev IS NOT NULL`'u açıkça yazar ve `QUOTED_IDENTIFIER ON` ile koşar (SqlClient'ın
+varsayılanı; `sqlcmd`'nin varsayılanı değildir: elle tanı yapan `-I` vermelidir, yoksa filtreli indeks kullanılamaz ve ipuçlu
+ifade 1934 hatası verir). Birleştirme ipucu metindeki birleştirme sırasını da sabitler; yazılan sıra istenen sıradır (çağıranın
+satırları ya da istek listesi sürer).
+
+Ağır bir çağıranın maliyeti artık kendi üyelik sayısıyla doğrusal büyür (yaklaşık üyelik başına üç-dört okuma), tablonun
+büyüklüğüyle değil. Gözden geçirilip sabitlenmeyen okumalar tek bir konuşmaya (ya da takıma) bağlıdır ve her derlemede aynı
+anahtar önekinde arar: geçmiş ve ileti dizisi sayfaları (`TOP` ile kümelenmiş anahtar ya da `(parent_id, seq)` aralığı),
+`/changes` (filtreli `rev` indeksi; küçük ve büyük konuşma için derlenip öteki için koşturulduğunda 20–50 okuma), üye listesi,
+kayıp denetimi özeti, takım üye listeleri (takımın birincil anahtar öneki; maliyet takımın büyüklüğüdür, sınıfında belgelidir),
+kanal listesi (`IX_conversations_team_id`, en çok 1.000 satır). Yönetici okumaları zaten `OPTION (RECOMPILE)`'dır. Çarpık
+nüfuslu test: `PlanStabilityTests` (önce ağır, sonra sıradan çağıran ve tersi; ikinci çağrının mantıksal okuması bir taramanın
+tutturamayacağı sınırın altında kalır).
+
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
 SQL Server `uniqueidentifier` değerlerini **son bayt grubundan** başlayarak karşılaştırır. Buna göre:
