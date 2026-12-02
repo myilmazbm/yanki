@@ -14,7 +14,6 @@ export default {
   everyone: '{name} mentioned everyone: {where}',
   replied: '{name} replied in a thread: {where}',
   notHeld: 'The message is no longer kept on this device.',
-  deleted: 'This message was deleted.',
   someone: 'Someone',
   everyoneWord: '@channel',
   unread: 'unread',

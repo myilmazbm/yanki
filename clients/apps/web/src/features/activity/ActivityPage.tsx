@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ActivityView } from '@yanki/core';
 import { AtSign, Bell, Megaphone, MessageSquareReply } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
   useActivity,
@@ -56,7 +56,9 @@ function ActivityList() {
   const t = useT(activityMessages);
   const closed = useM3Gate() === 'closed';
   const activity = useActivity();
-  const { items } = activity;
+  // An item whose message is deleted (or whose delete waits in the queue) is not listed (P20 (gm)):
+  // the engine's log keeps it, the list leaves it out.
+  const items = useMemo(() => activity.items.filter(isShown), [activity.items]);
   const [activeKey, setActiveKey] = useState<string>();
   const found =
     activeKey === undefined ? -1 : items.findIndex((view) => view.item.messageId === activeKey);
@@ -82,7 +84,7 @@ function ActivityList() {
       )}
       {!activity.loaded ? (
         <Spinner size="sm" label={t('loading')} className="m-4" />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !activity.hasMore ? (
         <p className="p-4 text-sm text-fg-muted">{t('empty')}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -116,10 +118,16 @@ function ActivityList() {
   );
 }
 
+/** Whether an item is listed: its message is not deleted, and no delete of it waits. */
+function isShown(view: ActivityView): boolean {
+  const message = view.message;
+  return message?.stored?.deletedAt === undefined && message?.pending.includes('delete') !== true;
+}
+
 const ICONS = { mention: AtSign, everyone: Megaphone, threadReply: MessageSquareReply } as const;
 
 /**
- * One item: who and where, the message's line as it is now (edited, deleted), when; bold while the
+ * One item: who and where, the message's line as it is now (edited), when; bold while the
  * message is above the conversation's read cursor. Re-renders only when its item, its message or
  * its conversation's row changes.
  */
@@ -151,17 +159,15 @@ const ActivityRow = memo(function ActivityRow({
   const line =
     message === undefined || stored === undefined
       ? t('notHeld')
-      : stored.deletedAt !== undefined || message.pending.includes('delete')
-        ? t('deleted')
-        : plainText(
-            message.displayBody,
-            message.displayMentions,
-            {
-              user: (userId) => directory.get(userId)?.displayName ?? t('someone'),
-              everyone: t('everyoneWord'),
-            },
-            PREVIEW_LENGTH,
-          );
+      : plainText(
+          message.displayBody,
+          message.displayMentions,
+          {
+            user: (userId) => directory.get(userId)?.displayName ?? t('someone'),
+            everyone: t('everyoneWord'),
+          },
+          PREVIEW_LENGTH,
+        );
   return (
     <li>
       <Link
