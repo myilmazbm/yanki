@@ -48,7 +48,11 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// before it. The constants come from 3,274 paired walks on the 500M index (the measurement's query mix, 100 ordinary
 /// and 20 heavy users, each query walked in both forms back to back; m3-search-speed): a least-squares fit of each form's
 /// time on its work, then the lead posting tripled and the conversation form halved, which made the rule pick the faster
-/// form in 96.8 % of the pairs (fitted alone 91.8 %, the constants before 91.1 %).
+/// form in 96.8 % of the pairs (fitted alone 91.8 %, the constants before 91.1 %). Checked out of sample: fitted on half
+/// the users and scored on the other half, the hand factors gave 97.1 % and 96.5 % (the plain fit 92.0 % and 91.6 %);
+/// on a second paired run with 100 other ordinary users and 4 segments side by side (the default on 8 processors), these
+/// constants picked the faster form in 97.4 % of 3,277 pairs, the loss over all pairs p99 5.8 ms (the plain fit 93.3 %,
+/// 28.6 ms).
 /// </summary>
 internal static class FormSelection
 {
