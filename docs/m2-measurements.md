@@ -345,7 +345,9 @@ koyuyordu (`ProcessorAffinity`); SQL Server bunu yaklaşık bir dakika içinde g
 örnekleyicisiyle görüldü: süreç ilk dakikadan sonra bütün mantıksal işlemcilerdeydi). Madde 3'ün ve madde 4'ün kayıtlı
 kümelerinde SQL de aynı araçla maskelendiği için kendi çekirdeklerine bağlı değildi; bu bölümlerde yazılan SQL maskesi
 (`0xF000` ve varsayılan düzenin SQL maskesi) koşunun durumunu anlatmaz. Sayılar ölçüldüğü gibi durur; yanlış olan yalnız düzenin
-tarifidir. Araç artık SQL'i SQL Server'ın içinden bağlar ve çizelgeleyicilerini koşu sonunda okur.
+tarifidir. Araç artık SQL sürecini yakınlık sınırı olan bir iş nesnesine koyar ve süreç maskesini ile SQL Server'ın kendi
+görüşünü koşunun başında ve sonunda geri okur (SQL Server'ın içinden bağlama LocalDB'de etkisiz kaldı: `m3-measurements.md` 4.1,
+`load-tools.md` "SQL'in işlemci sınırı").
 
 ### Sonuçlar
 
