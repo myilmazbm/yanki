@@ -32,7 +32,8 @@ export interface CutScreen {
   readonly cut: boolean;
 }
 
-const NODE = /^(\s*)- ([a-z]+)(?:\s+("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'))?/;
+// A line whose name holds a colon is written in single quotes as a whole (`- 'link "a: b"':`).
+const NODE = /^(\s*)- '?([a-z]+)(?:\s+("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'))?/;
 
 function indent(line: string): number {
   return line.length - line.trimStart().length;
@@ -196,10 +197,27 @@ export function cutScreen(
   if (tree.length <= limit) return { text: tree, cut: false };
   const lines = tree.split('\n');
   const parts = screenParts(tree, chatListNames);
-  // The lines the answer adds (the summary, a mark per part) come out of the same limit.
+  // The lines the answer adds (the summary, a mark per part) come out of the same limit: first a
+  // generous guess, then what the guess left over goes to the parts once more.
   const reserve = 200 + parts.reduce((sum, part) => sum + part.label.length * 2 + 120, 0);
-  const budget = Math.max(0, limit - reserve);
-  const given = shares(parts, budget);
+  let budget = Math.max(0, limit - reserve);
+  let text = render(lines, parts, shares(parts, budget), limit);
+  for (let tries = 0; tries < 2 && text.length < limit - 1; tries += 1) {
+    const wider = render(lines, parts, shares(parts, budget + limit - text.length), limit);
+    if (wider.length > limit) break;
+    budget += limit - text.length;
+    text = wider;
+  }
+  return { text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`, cut: true };
+}
+
+/** The cut screen for the given shares: the parts, their marks and the summary line. */
+function render(
+  lines: readonly string[],
+  parts: readonly Part[],
+  given: readonly number[],
+  limit: number,
+): string {
   const keep = new Map<number, string>();
   const marks = new Map<number, string>();
   const whole: string[] = [];
@@ -261,6 +279,5 @@ export function cutScreen(
     out.length === 0 ? '' : `; left out: ${out.join(', ')}`,
     ')',
   ].join('');
-  const text = `${summary}\n${printed.join('\n')}`;
-  return { text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`, cut: true };
+  return `${summary}\n${printed.join('\n')}`;
 }
