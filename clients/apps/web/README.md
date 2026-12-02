@@ -72,7 +72,11 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   bu düğmeyi gösterir (P20 (gm), `docs/client-core.md`). "Konuşmanın başı" yalnız ilk satır çizilmişken okunur (P20 (gj)).
   Az önce açılan konuşmaya dönüşte pencere bellekten gelir (`m3-web-switch2`) ve liste ayrılırken ölçtüğü satır boylarıyla
   kurulur (`features/timeline/keptList.ts`, `m3-web-switch3`): en yeni satırlar ilk boyanan karede yerindedir. Satırlar,
-  genişlik, yazı boyu, tema ya da dil değiştiyse liste ilk açılıştaki gibi ölçer.
+  genişlik, yazı boyu, tema ya da dil değiştiyse liste ilk açılıştaki gibi ölçer. İlk açılış, atlama ve en yenilere dönüş
+  de gizli evresizdir (`features/timeline/measuredOpen.ts`, `m3-web-open`): açıldığı yerin çevresindeki satırlar bir kez
+  boyanmadan çizilip ölçülür, liste bu boylarla kurulur ve ilk karede yerindedir (en yeni mesaj altta, ilk okunmamış üstte,
+  atlama hedefi ortada). Ana zaman çizelgesi bir satırı "aranan mesaj" diye yalnız istenen mesajın kendisiyse işaretler:
+  yanıta atlamada kök işaretsiz ortalanır, işaret ve odak konu panelindeki yanıttadır (P20 (gy) 5).
 - **Mesaj biçiminin tek ayrıştırıcısı** `src/text/format.ts`'tir: zaman çizelgesi düğümlerini çizer, liste satırı ve
   bildirim metni (`src/text/plainText.ts`) ile arama parçacığı (`features/search/snippet.ts`) aynı düğümlerden türetilir;
   mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
