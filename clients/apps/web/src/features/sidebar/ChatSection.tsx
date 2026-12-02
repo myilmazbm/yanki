@@ -1,13 +1,12 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { useOptionalChatClient } from '@yanki/hooks';
 import { MessagesSquare, Search, SquarePen } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { useConversationIds } from '../../data/index.ts';
 import { GroupDetailsProvider } from '../../shell/groupDetails.tsx';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { IconButton, Spinner, useT } from '../../ui/index.ts';
 import { ConversationList } from './ConversationList.tsx';
-import { JumpDialog } from './JumpDialog.tsx';
+import { requestJump } from './JumpShortcut.tsx';
 import { sidebarMessages } from './messages.ts';
 
 /**
@@ -35,44 +34,10 @@ export function ChatSection() {
   );
 }
 
-/**
- * Ctrl+K (Cmd+K on a Mac) opens "Go to a chat" anywhere in the section, except while typing: in a
- * text field (the writing field among them) the key is left to the field, which may bind it.
- */
-function useJumpShortcut(open: () => void): void {
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'k' && event.key !== 'K') return;
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      if (event.defaultPrevented || isEditable(event.target)) return;
-      event.preventDefault();
-      open();
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
-  if (!(target instanceof HTMLInputElement)) return false;
-  return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file'].includes(
-    target.type,
-  );
-}
-
 function ChatList() {
   const t = useT(sidebarMessages);
   const navigate = useNavigate();
   const ids = useConversationIds();
-  const [jumping, setJumping] = useState(false);
-  useJumpShortcut(() => {
-    setJumping(true);
-  });
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-12 shrink-0 items-center gap-1 px-3">
@@ -82,9 +47,8 @@ function ChatList() {
           aria-keyshortcuts="Control+K"
           icon={<Search aria-hidden />}
           size="sm"
-          onClick={() => {
-            setJumping(true);
-          }}
+          // The dialog and its shortcut (Ctrl+K, every section) are a shell gate's.
+          onClick={requestJump}
         />
         <IconButton
           label={t('newChat')}
@@ -105,7 +69,6 @@ function ChatList() {
       ) : (
         <ConversationList label={t('listLabel')} />
       )}
-      <JumpDialog open={jumping} onOpenChange={setJumping} />
     </div>
   );
 }
