@@ -554,7 +554,10 @@ export function createChatStoreInternal(
     }),
   ];
   onOutbox();
-  refresh(engine.conversations().map((c) => c.id));
+  const initial = engine.conversations().map((c) => c.id);
+  refresh(initial);
+  // An engine already open when the store is made: what it holds is the load (no-op otherwise).
+  learned.arrived(initial);
   publish({});
 
   return {
@@ -590,13 +593,14 @@ const LEARNED_KEY = 'yanki.store.learned';
  * A conversation already there at that sync has no time and keeps its place below the ones with
  * messages. "Arrived" is a conversation the store had no view of: the engine's load at open is not
  * one (the engine sets its user before it announces that load, so the first change seen with a
- * user is the load). The record (`{baseline, at}`) is read after that load, when the store is
- * open; a store that opens empty (new, or cleared for another user) does not read it and starts
- * over: its next sync is a first one. An arrival or a first sync before the record is read is not
- * counted (the read is local, the sync needs the network). The record is written whole when
- * something is added (a few entries: a conversation leaves it at the next write after its first
- * message or after it is gone); a failed write is not retried, the order is a convenience and
- * nothing else depends on it.
+ * user is the load). A store that opens holding conversations has had its first sync; one that
+ * opens empty (new, or cleared for another user) has not, and its next sync is the first. The
+ * record (`conversationId → time`) is read after the load, and only when a loaded conversation has
+ * no message (it is the only one the record can place): the read is an IndexedDB transaction that
+ * costs the cold start about 40 ms when it races the first reads. An arrival before it is read is
+ * not counted. The record is written whole when a time is added (a few entries: a conversation
+ * leaves it at the next write after its first message or after it is gone); a failed write is not
+ * retried, the order is a convenience and nothing else depends on it.
  */
 function createLearnedTimes(
   kv: KvStore | undefined,
@@ -611,17 +615,11 @@ function createLearnedTimes(
   let ready = false;
   let loaded = false;
 
-  const save = (): void => {
-    if (kv === undefined || !ready) return;
-    for (const id of times.keys()) if (!empty(id)) times.delete(id);
-    const text = JSON.stringify({ baseline, at: Object.fromEntries(times) });
-    kv.set(LEARNED_KEY, text).catch(() => undefined);
-  };
-
-  /** The store is open; `held`: it holds conversations, so its record is its own. */
-  const open = (held: boolean): void => {
+  /** The store is open and holds `ids`. */
+  const open = (ids: readonly string[]): void => {
     loaded = true;
-    if (kv === undefined || !held) {
+    baseline = ids.length > 0;
+    if (kv === undefined || !ids.some(empty)) {
       ready = true;
       return;
     }
@@ -630,12 +628,8 @@ function createLearnedTimes(
       .catch(() => undefined)
       .then((text) => {
         try {
-          const record = JSON.parse(text ?? 'null') as {
-            baseline?: unknown;
-            at?: Record<string, unknown>;
-          } | null;
-          baseline = record?.baseline === true;
-          for (const [id, at] of Object.entries(record?.at ?? {}))
+          const record = JSON.parse(text ?? '{}') as Record<string, unknown>;
+          for (const [id, at] of Object.entries(record))
             if (typeof at === 'number') times.set(id, at);
         } catch {
           // A damaged record: the device starts without one.
@@ -644,7 +638,6 @@ function createLearnedTimes(
         if (times.size > 0) settled();
       });
   };
-  if (user() !== null) open(true);
 
   return {
     at: (id: string): number | undefined => times.get(id),
@@ -653,20 +646,20 @@ function createLearnedTimes(
     arrived(ids: readonly string[]): void {
       if (!loaded) {
         // The engine's load at open: what the device held already.
-        if (user() !== null) open(ids.length > 0);
+        if (user() !== null) open(ids);
         return;
       }
       if (!ready || !baseline || ids.length === 0) return;
       const at = now();
       for (const id of ids) times.set(id, at);
-      save();
+      if (kv === undefined) return;
+      for (const id of times.keys()) if (!empty(id)) times.delete(id);
+      kv.set(LEARNED_KEY, JSON.stringify(Object.fromEntries(times))).catch(() => undefined);
     },
 
     /** A `/sync` was applied: from now on an arrival is new to the device. */
     synced(): void {
-      if (!ready || baseline) return;
       baseline = true;
-      save();
     },
 
     /** The engine dropped every conversation (another user): the next sync is a first one. */
