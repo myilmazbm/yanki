@@ -86,7 +86,9 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         ORDER BY m.seq;
         """;
 
-    // Changed messages along the filtered (conversation_id, rev) index; visibility by the message's seq.
+    // Changed messages along the filtered (conversation_id, rev) index; visibility by the message's seq. The index is
+    // pinned like the replay's rev stream (P20 (fu), docs/data-model.md "Erişim yolları"): a compile that picked the
+    // clustered key and a sort by rev would walk a large conversation's every message for each call.
     private const string ChangesSql = $"""
         SET NOCOUNT ON;
         SELECT s.last_rev, s.visible_from_seq, {ChatSql.MessageColumns}, mr.emojis
@@ -95,7 +97,7 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
               JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user_id
               WHERE c.id = @conversation_id) AS s
         OUTER APPLY (SELECT TOP (@take) m.*
-                     FROM dbo.messages AS m
+                     FROM dbo.messages AS m WITH (FORCESEEK ({ChatSql.RevIndex} (conversation_id, rev)))
                      WHERE m.conversation_id = @conversation_id
                        AND m.rev IS NOT NULL
                        AND m.rev > @since_rev

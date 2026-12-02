@@ -79,4 +79,25 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
             population.Ordinary, [new ReplayRead(population.Big, SkewedPlanPopulation.BigMessages, null, 1, null, 500)], Ct);
         Assert.Equal(SkewedPlanPopulation.BigMessages, Assert.Single(Assert.Single(big).Changed).Seq);
     }
+
+    [RequiresSqlServerFact]
+    public async Task Changes_page_seeks_the_rev_index_in_a_large_conversation()
+    {
+        IConversationReader reader = population.Fixture.Resolve<IConversationReader>();
+        const string Statement = "%SELECT s.last_rev, s.visible_from_seq%";
+
+        // The same shape as the replay's rev stream: one changed row above since_rev in the large and in the small one.
+        Task Read(Guid conversation) => reader.ReadChangesAsync(conversation, population.Ordinary, 1, 50, Ct);
+
+        await population.AssertBothOrdersAsync(
+            Statement,
+            () => Read(population.Big),
+            () => Read(population.Small),
+            heavyRows: 1,
+            ordinaryRows: 1);
+
+        ChangesPage? big = await reader.ReadChangesAsync(population.Big, population.Ordinary, 1, 50, Ct);
+        Assert.NotNull(big);
+        Assert.Equal(SkewedPlanPopulation.BigMessages, Assert.Single(big.Changes).Seq);
+    }
 }
