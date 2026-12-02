@@ -13,6 +13,20 @@ namespace Yanki.Search.Query;
 /// stops a second way, by counting (<see cref="ScopeCounter"/>, P20 (dz)). Provisional by design (P18 (g)): the window
 /// sizes and the single-pass threshold sit in <see cref="QueryPolicy"/>, the form choice in <see cref="FormSelection"/>.
 /// </summary>
+/// <remarks>
+/// <para><b>Which documents are looked at</b> (m3-search-speed). A document is offered to the scan's checks only when it
+/// satisfies the query's <see cref="Requirements"/>: it holds every clause's stem (or a typo alternative, or for a quoted
+/// word its exact form) and, with <c>from</c>, one of the senders. The term form reads them as a leapfrog
+/// <see cref="Conjunction"/> led by the rarest requirement; the conversation form reads a window's visible documents of
+/// the scopes (counting them) and keeps those the conjunction holds. Every result satisfies every requirement, and every
+/// offered document passes the same checks as before (the scopes and the visibility rule, the placeholder, the time and
+/// sender filters, the clause matcher, the cursor), so the set a window offers is a superset of its results and the
+/// collected top is the same as when every document was offered.</para>
+/// <para><b>Windows.</b> The conversation form collects a window's scope postings when it reads the window, not the whole
+/// segment first, so a page that fills in the newest window of a segment stops there however many visible documents the
+/// segment holds. Counting reads only what it has read: a scope's count completes only once every seq of its range was
+/// seen, wherever the walk stopped before.</para>
+/// </remarks>
 internal sealed class QueryWalk
 {
     private readonly IndexReader _reader;
@@ -23,6 +37,7 @@ internal sealed class QueryWalk
     private readonly TopResults _top;
     private readonly ResultKey? _cursor;
     private readonly long _upper;
+    private readonly Requirements _requirements;
 
     private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work)
     {
@@ -34,6 +49,7 @@ internal sealed class QueryWalk
         _top = new TopResults(query.Limit + 1);
         _cursor = query.Cursor?.After;
         _upper = query.UpperTicks;
+        _requirements = Requirements.Of(query);
     }
 
     /// <summary>
@@ -86,7 +102,7 @@ internal sealed class QueryWalk
                 if (counter is not null)
                 {
                     _work.Segments++;
-                    _ = counter.Collect(context.AtomicReader, _work);
+                    _ = counter.Enter(context.AtomicReader, _work)?.Collect(0, context.AtomicReader.MaxDoc, _work);
                 }
 
                 continue;
@@ -100,19 +116,34 @@ internal sealed class QueryWalk
     {
         AtomicReader leaf = context.AtomicReader;
         _work.Segments++;
-        ICandidates? candidates = counter is not null
-            ? counter.Collect(leaf, _work)
-            : TermCandidates.Create(leaf, _query, _work);
-        if (candidates is null)
+        var requirements = SegmentRequirements.Create(leaf, _requirements, _work);
+        ScopeCounter.SegmentScopes? scopes = null;
+        long count;
+        if (counter is null)
         {
-            return;
+            if (requirements.Impossible)
+            {
+                return;
+            }
+
+            count = requirements.LeadCount;
+        }
+        else
+        {
+            scopes = counter.Enter(leaf, _work);
+            if (scopes is null)
+            {
+                return;
+            }
+
+            count = scopes.Count;
         }
 
-        var scan = new LeafScan(this, leaf, context.Ord);
+        var scan = new LeafScan(this, leaf, context.Ord, requirements, scopes);
         int maxDoc = leaf.MaxDoc;
-        if (candidates.Count <= _policy.SinglePass)
+        if (count <= _policy.SinglePass)
         {
-            scan.Range(candidates, 0, maxDoc);
+            scan.Window(0, maxDoc);
             return;
         }
 
@@ -122,8 +153,8 @@ internal sealed class QueryWalk
         {
             _work.Check();
             int start = (int)(Math.Max(0, end - window) / LeafTimeInfo.Block * LeafTimeInfo.Block);
-            scan.Range(candidates, start, end);
-            if (start == 0)
+            scan.Window(start, end);
+            if (start == 0 || counter is { Done: true })
             {
                 break;
             }
@@ -139,12 +170,14 @@ internal sealed class QueryWalk
         }
     }
 
-    /// <summary>Offers one segment's candidates of a doc id range: the filters, the access check, the text, the cursor.</summary>
+    /// <summary>Offers one segment's documents of a doc id range: the filters, the access check, the text, the cursor.</summary>
     private sealed class LeafScan
     {
         private readonly QueryWalk _walk;
         private readonly AtomicReader _leaf;
         private readonly int _ord;
+        private readonly SegmentRequirements _requirements;
+        private readonly ScopeCounter.SegmentScopes? _scopes;
         private readonly IBits? _live;
         private readonly NumericDocValues _ticks;
         private readonly NumericDocValues _convHigh;
@@ -155,12 +188,15 @@ internal sealed class QueryWalk
         private readonly NumericDocValues _idHigh;
         private readonly NumericDocValues _idLow;
         private readonly NumericDocValues _placeholder;
+        private ClauseMatcher? _matcher;
 
-        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord)
+        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord, SegmentRequirements requirements, ScopeCounter.SegmentScopes? scopes)
         {
             _walk = walk;
             _leaf = leaf;
             _ord = ord;
+            _requirements = requirements;
+            _scopes = scopes;
             _live = leaf.LiveDocs;
             _ticks = LeafValues.Required(leaf, IndexFields.Ticks);
             _convHigh = LeafValues.Required(leaf, IndexFields.ConversationHigh);
@@ -175,60 +211,132 @@ internal sealed class QueryWalk
             _placeholder = IndexFields.PlaceholderMarks(leaf);
         }
 
-        public void Range(ICandidates candidates, int from, int to)
+        /// <summary>Reads the window [<paramref name="from"/>, <paramref name="to"/>) and offers its candidates.</summary>
+        public void Window(int from, int to)
+        {
+            QueryWork work = _walk._work;
+            _matcher = null; // forward-only iterators: a window before the last one needs new ones
+            if (_scopes is not null)
+            {
+                // The conversation form: the window's visible documents of the scopes (counted), then those the
+                // requirements hold, by leapfrog over the two ascending lists.
+                List<int> candidates = _scopes.Collect(from, to, work);
+                if (candidates.Count == 0 || _requirements.Impossible)
+                {
+                    return;
+                }
+
+                Conjunction? required = _requirements.Open(work, leads: false);
+                if (required is null)
+                {
+                    foreach (int doc in candidates)
+                    {
+                        Offer(doc);
+                    }
+
+                    return;
+                }
+
+                int i = 0;
+                while (i < candidates.Count)
+                {
+                    int doc = candidates[i];
+                    int at = required.DocID < doc ? required.Advance(doc) : required.DocID;
+                    if (at == doc)
+                    {
+                        Offer(doc);
+                        i++;
+                    }
+                    else if (at == DocIdSetIterator.NO_MORE_DOCS)
+                    {
+                        return;
+                    }
+                    else
+                    {
+                        i = Next(candidates, i + 1, at);
+                    }
+                }
+
+                return;
+            }
+
+            Conjunction? conjunction = _requirements.Open(work, leads: true);
+            if (conjunction is null)
+            {
+                for (int doc = from; doc < to; doc++)
+                {
+                    work.Postings++;
+                    work.Step();
+                    Offer(doc);
+                }
+
+                return;
+            }
+
+            for (int doc = conjunction.Advance(from); doc < to; doc = conjunction.NextDoc())
+            {
+                Offer(doc);
+            }
+        }
+
+        /// <summary>The first index at or after <paramref name="i"/> whose doc id is at least <paramref name="target"/>.</summary>
+        private static int Next(List<int> sorted, int i, int target)
+        {
+            int index = sorted.BinarySearch(i, sorted.Count - i, target, null);
+            return index < 0 ? ~index : index;
+        }
+
+        private void Offer(int doc)
         {
             CompiledQuery query = _walk._query;
             TopResults top = _walk._top;
             QueryWork work = _walk._work;
-            var matcher = new ClauseMatcher(_leaf, query);
-            foreach (int doc in candidates.Range(from, to))
+            work.Candidates++;
+            work.Step();
+            if (_live is not null && !_live.Get(doc))
             {
-                work.Candidates++;
-                work.Step();
-                if (_live is not null && !_live.Get(doc))
-                {
-                    continue;
-                }
-
-                long t = _ticks.Get(doc);
-                if (t < query.AfterTicks || t > _walk._upper || top.Beats(ResultKey.BestAt(t)))
-                {
-                    continue;
-                }
-
-                // The authorization check and the visibility rule (T10, P20 (ea)): every form's candidates pass it, so no
-                // form can return a document outside the scopes, below a frontier or above an effective last.
-                if (!query.Scopes.Allows(_convHigh.Get(doc), _convLow.Get(doc), _seq.Get(doc)))
-                {
-                    continue;
-                }
-
-                // A deleted message's placeholder is never a result, whatever the query's shape (it has no text, but a
-                // query without text would otherwise accept it).
-                if (_placeholder.Get(doc) != 0)
-                {
-                    continue;
-                }
-
-                if (query.Senders is not null && !query.Senders.Contains((_senderHigh.Get(doc), _senderLow.Get(doc))))
-                {
-                    continue;
-                }
-
-                int matchClass = matcher.Match(doc);
-                if (matchClass == MatchClass.None)
-                {
-                    continue;
-                }
-
-                var key = new ResultKey(t, matchClass, _idHigh.Get(doc), _idLow.Get(doc));
-                if (_walk._cursor is ResultKey cursor && ResultKey.Compare(key, cursor) <= 0)
-                {
-                    continue;
-                }
-
-                top.Offer(new Collected(key, _ord, doc));
+                return;
             }
+
+            long t = _ticks.Get(doc);
+            if (t < query.AfterTicks || t > _walk._upper || top.Beats(ResultKey.BestAt(t)))
+            {
+                return;
+            }
+
+            // The authorization check and the visibility rule (T10, P20 (ea)): every form's candidates pass it, so no
+            // form can return a document outside the scopes, below a frontier or above an effective last.
+            if (!query.Scopes.Allows(_convHigh.Get(doc), _convLow.Get(doc), _seq.Get(doc)))
+            {
+                return;
+            }
+
+            // A deleted message's placeholder is never a result, whatever the query's shape (it has no text, but a
+            // query without text would otherwise accept it).
+            if (_placeholder.Get(doc) != 0)
+            {
+                return;
+            }
+
+            if (query.Senders is not null && !query.Senders.Contains((_senderHigh.Get(doc), _senderLow.Get(doc))))
+            {
+                return;
+            }
+
+            _matcher ??= new ClauseMatcher(_leaf, query);
+            int matchClass = _matcher.Match(doc);
+            if (matchClass == MatchClass.None)
+            {
+                return;
+            }
+
+            var key = new ResultKey(t, matchClass, _idHigh.Get(doc), _idLow.Get(doc));
+            if (_walk._cursor is ResultKey cursor && ResultKey.Compare(key, cursor) <= 0)
+            {
+                return;
+            }
+
+            top.Offer(new Collected(key, _ord, doc));
         }
     }
 }
@@ -257,6 +365,12 @@ internal sealed class QueryWork(CancellationToken cancellationToken, Action? pro
     /// <summary>Candidates checked (offered to the access check, the filters and the text).</summary>
     public long Candidates { get; set; }
 
+    /// <summary>
+    /// Moves of the requirements' iterators that do not lead the walk: the followers of the term form's conjunction, and
+    /// the whole conjunction in the conversation form (m3-search-speed).
+    /// </summary>
+    public long Advances { get; set; }
+
     /// <summary>One unit of work; checks the token every <see cref="CheckEvery"/> units.</summary>
     public void Step()
     {
@@ -282,145 +396,29 @@ internal static class LeafValues
         leaf.GetNumericDocValues(field) ?? throw new InvalidOperationException($"The index segment has no '{field}' doc values.");
 }
 
-/// <summary>A segment's candidate documents for one form, readable range by range in ascending doc id order.</summary>
-internal interface ICandidates
-{
-    /// <summary>About how many candidates the segment has (decides between one forward pass and backward windows).</summary>
-    long Count { get; }
-
-    /// <summary>The candidates in [<paramref name="from"/>, <paramref name="to"/>), ascending.</summary>
-    IEnumerable<int> Range(int from, int to);
-}
-
-/// <summary>Term-driven: the rarest clause's stem postings (typo alternatives included), or every document without text.</summary>
-internal sealed class TermCandidates : ICandidates
-{
-    private readonly AtomicReader _leaf;
-    private readonly string[]? _driving;
-    private readonly QueryWork _work;
-
-    private TermCandidates(AtomicReader leaf, string[]? driving, long count, QueryWork work)
-    {
-        _leaf = leaf;
-        _driving = driving;
-        _work = work;
-        Count = count;
-    }
-
-    public long Count { get; }
-
-    public static TermCandidates? Create(AtomicReader leaf, CompiledQuery query, QueryWork work)
-    {
-        if (query.Text.IsEmpty)
-        {
-            return new TermCandidates(leaf, null, leaf.MaxDoc, work);
-        }
-
-        var lookup = new TermLookup(leaf, IndexFields.Stem);
-        string[]? best = null;
-        long bestCount = long.MaxValue;
-        foreach (string[] stems in DrivingChoices(query))
-        {
-            work.Seeks += stems.Length;
-            long count = stems.Sum(s => (long)lookup.DocFreq(s));
-            if (count < bestCount)
-            {
-                best = stems;
-                bestCount = count;
-            }
-        }
-
-        return bestCount == 0 || best is null ? null : new TermCandidates(leaf, best, bestCount, work);
-    }
-
-    /// <summary>
-    /// The stems each clause could drive with: a single token its stem and typo alternatives (a superset of its exact
-    /// matches), a phrase each of its stems.
-    /// </summary>
-    internal static IEnumerable<string[]> DrivingChoices(CompiledQuery query)
-    {
-        for (int i = 0; i < query.Text.Clauses.Count; i++)
-        {
-            QueryClause clause = query.Text.Clauses[i];
-            if (clause.IsPhrase)
-            {
-                foreach (QueryToken token in clause.Tokens)
-                {
-                    yield return [token.Stem];
-                }
-            }
-            else
-            {
-                yield return [clause.Tokens[0].Stem, .. query.TypoAlternatives(i)];
-            }
-        }
-    }
-
-    public IEnumerable<int> Range(int from, int to)
-    {
-        if (_driving is null)
-        {
-            for (int doc = from; doc < to; doc++)
-            {
-                _work.Postings++;
-                yield return doc;
-            }
-
-            yield break;
-        }
-
-        var lookup = new TermLookup(_leaf, IndexFields.Stem);
-        _work.Seeks += _driving.Length;
-        DocIdSetIterator? docs = DocUnion.Of(_driving.Select(lookup.Docs));
-        if (docs is null)
-        {
-            yield break;
-        }
-
-        for (int doc = docs.Advance(from); doc < to; doc = docs.NextDoc())
-        {
-            _work.Postings++;
-            yield return doc;
-        }
-    }
-}
-
-/// <summary>A segment's candidates collected beforehand, ascending (the conversation-driven form's).</summary>
-internal sealed class SortedCandidates(List<int> docs) : ICandidates
-{
-    public long Count => docs.Count;
-
-    public IEnumerable<int> Range(int from, int to)
-    {
-        int i = docs.BinarySearch(from);
-        for (i = i < 0 ? ~i : i; i < docs.Count && docs[i] < to; i++)
-        {
-            yield return docs[i];
-        }
-    }
-}
-
 /// <summary>
 /// The conversation-driven form (P20 (dz); the measured form, <c>server/tools/Yanki.SearchBench/QueryEngine.cs</c>
-/// <c>ConversationDriven</c>): per segment, newest first, each scope still open is looked up in the segment's
-/// conversation terms and its postings are read from the segment's end backwards in growing windows; every document the
-/// scope's visibility rule admits (<see cref="ScopeFilter.Visible"/>: its seq range less the node's open gaps) is a
-/// candidate and, for a countable scope, counts its seq once. A gap seq is neither a candidate nor counted: the target
-/// (<see cref="ScopeFilter.CountOf"/>) leaves it out. A scope whose count is complete has had every seq of its range read, so it is not looked up again in
-/// older segments; the walk ends when no scope is open.
+/// <c>ConversationDriven</c>): per segment, newest first, each scope still open is looked up once in the segment's
+/// conversation terms (<see cref="Enter"/>), and the walk's backward windows read its postings window by window
+/// (<see cref="SegmentScopes.Collect"/>); every document the scope's visibility rule admits (<see cref="ScopeFilter.Visible"/>:
+/// its seq range less the node's open gaps) is a candidate and, for a countable scope, counts its seq once. A gap seq is
+/// neither a candidate nor counted: the target (<see cref="ScopeFilter.CountOf"/>) leaves it out. A scope whose count is
+/// complete has had every seq of its range read, so it is not read again in older windows or segments; the walk ends
+/// when no scope is open.
 /// </summary>
 /// <remarks>
 /// <para><b>Exact whatever the order.</b> Nothing here assumes that doc id order is seq order: an edit or a deletion
 /// re-adds a document at the newest end, the feed may deliver two rows of a conversation out of seq order. The count is
 /// of distinct seqs (a bit per seq of the range), so it completes only once every seq of the range has been seen, in
-/// whatever order; a document outside the visible range is never counted. When the index lacks a seq of the range (the
-/// invariant is broken), the scope's count never completes and it is read to the end of every visited segment, as an
-/// uncountable scope is: slower, never wrong. Two live documents with the same seq count once: both are candidates when
-/// read, but the count may complete before the second is read. That needs a fault (the index then disagrees with SQL,
-/// which holds one message per seq), or a seq placeholder beside a real row: a placeholder the repair wrote for a seq SQL
-/// had no row for (<see cref="IndexFields.SeqPlaceholder"/>) cannot meet a real row later, because SQL never gains
-/// a row with an old seq (the seq is taken under the conversation's lock in the transaction that inserts the row, and
-/// the repair reads after a later seq of the conversation was committed).</para>
+/// whatever order and whatever part of a segment the walk read before it stopped; a document outside the visible range
+/// is never counted. When the index lacks a seq of the range (the invariant is broken), the scope's count never
+/// completes and it is read to the end of every visited segment, as an uncountable scope is: slower, never wrong. Two
+/// live documents with the same seq count once: both are candidates when read, but the count may complete before the
+/// second is read. That needs a fault (the index then disagrees with SQL, which holds one message per seq), or a seq
+/// placeholder beside a real row: a placeholder the repair wrote for a seq SQL had no row for
+/// (<see cref="IndexFields.SeqPlaceholder"/>) cannot meet a real row later, because SQL never gains a row with an old seq
+/// (the seq is taken under the conversation's lock in the transaction that inserts the row, and the repair reads after a
+/// later seq of the conversation was committed).</para>
 /// <para><b>Memory.</b> The seq bits come from one pooled array, at most <see cref="MaxWords"/> words for a query
 /// (16.7 million seqs): a scope that does not fit is read like an uncountable one. The conversation form is chosen for
 /// few visible documents, so the budget is far above what a chosen query needs.</para>
@@ -429,9 +427,6 @@ internal sealed class ScopeCounter : IDisposable
 {
     /// <summary>Most 64-bit words of seq bits one query uses (2 MiB).</summary>
     public const int MaxWords = 1 << 18;
-
-    /// <summary>Below this many postings of a scope in a segment, they are read forward once instead of in windows.</summary>
-    private const int SmallConversation = 256;
 
     private readonly ScopeFilter _scopes;
     private readonly long[] _remaining;
@@ -482,42 +477,31 @@ internal sealed class ScopeCounter : IDisposable
     /// <summary>Every scope has had its whole range read: no older segment can hold a visible document.</summary>
     public bool Done => _open.Count == 0;
 
-    /// <summary>Collects one segment's candidates of the open scopes; null when it has none.</summary>
-    public SortedCandidates? Collect(AtomicReader leaf, QueryWork work)
+    /// <summary>Looks the open scopes up in one segment; null when none of them has a document there.</summary>
+    public SegmentScopes? Enter(AtomicReader leaf, QueryWork work)
     {
-        _candidates.Clear();
         Terms? terms = leaf.GetTerms(IndexFields.Conversation);
         if (terms is null)
         {
             return null;
         }
 
-        NumericDocValues seq = LeafValues.Required(leaf, IndexFields.Seq);
         TermsEnum termsEnum = terms.GetEnumerator();
         BytesRef[] sorted = _scopes.SortedTerms;
-        int[] order = _scopes.SortedOrder;
-        IBits? live = leaf.LiveDocs;
-        DocsEnum? reuse = null;
-        int kept = 0;
-        for (int i = 0; i < _open.Count; i++)
+        var present = new List<(int Position, TermState State)>();
+        long count = 0;
+        foreach (int p in _open)
         {
-            int p = _open[i];
             work.Check();
             work.Seeks++;
-            if (!termsEnum.SeekExact(sorted[p]) || !Read(termsEnum, order[p], seq, live, leaf.MaxDoc, ref reuse, work))
+            if (termsEnum.SeekExact(sorted[p]))
             {
-                _open[kept++] = p;
+                present.Add((p, termsEnum.GetTermState()));
+                count += termsEnum.DocFreq;
             }
         }
 
-        _open.RemoveRange(kept, _open.Count - kept);
-        if (_candidates.Count == 0)
-        {
-            return null;
-        }
-
-        _candidates.Sort();
-        return new SortedCandidates(_candidates);
+        return present.Count == 0 ? null : new SegmentScopes(this, leaf, termsEnum, present, count);
     }
 
     public void Dispose()
@@ -529,66 +513,108 @@ internal sealed class ScopeCounter : IDisposable
         }
     }
 
-    /// <summary>Reads one scope's postings of the segment; true when its count is complete.</summary>
-    private bool Read(TermsEnum termsEnum, int scope, NumericDocValues seq, IBits? live, int maxDoc, ref DocsEnum? reuse, QueryWork work)
+    /// <summary>The open scopes of one segment (<see cref="Enter"/>), read window by window.</summary>
+    internal sealed class SegmentScopes
     {
-        long from = _scopes.CountFrom(scope);
-        long last = _scopes.LastOf(scope);
-        SearchableSeqs? gaps = _scopes.GapsOf(scope);
-        if (_remaining[scope] < 0)
-        {
-            reuse = termsEnum.Docs(live, reuse, DocsFlags.NONE);
-            for (int doc = reuse.NextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = reuse.NextDoc())
-            {
-                work.Postings++;
-                work.Step();
-                long q = seq.Get(doc);
-                if (q >= from && q <= last && gaps?.InGap(q) != true)
-                {
-                    _candidates.Add(doc);
-                }
-            }
+        private readonly ScopeCounter _counter;
+        private readonly AtomicReader _leaf;
+        private readonly TermsEnum _terms;
+        private readonly List<(int Position, TermState State)> _present;
+        private readonly NumericDocValues _seq;
+        private DocsEnum? _reuse;
 
-            return false;
+        public SegmentScopes(ScopeCounter counter, AtomicReader leaf, TermsEnum terms, List<(int Position, TermState State)> present, long count)
+        {
+            _counter = counter;
+            _leaf = leaf;
+            _terms = terms;
+            _present = present;
+            _seq = LeafValues.Required(leaf, IndexFields.Seq);
+            Count = count;
         }
 
-        int docFreq = termsEnum.DocFreq;
-        int end = maxDoc;
-        long window = docFreq <= SmallConversation ? end : Math.Max(LeafTimeInfo.Block * 4L, (long)end / docFreq * 64);
-        long[] bits = _bits!;
-        int offset = _offset[scope];
-        while (end > 0)
+        /// <summary>Postings of the scopes in the segment (deleted documents included).</summary>
+        public long Count { get; }
+
+        /// <summary>
+        /// The visible documents of the still open scopes in [<paramref name="from"/>, <paramref name="to"/>), ascending,
+        /// counted; a scope whose count completes is closed for this and every older window and segment. The list is
+        /// reused by the next call.
+        /// </summary>
+        public List<int> Collect(int from, int to, QueryWork work)
         {
-            int start = (int)Math.Max(0, end - window);
-            reuse = termsEnum.Docs(live, reuse, DocsFlags.NONE);
-            for (int doc = start == 0 ? reuse.NextDoc() : reuse.Advance(start); doc < end; doc = reuse.NextDoc())
+            ScopeCounter counter = _counter;
+            List<int> candidates = counter._candidates;
+            candidates.Clear();
+            int[] order = counter._scopes.SortedOrder;
+            BytesRef[] sorted = counter._scopes.SortedTerms;
+            IBits? live = _leaf.LiveDocs;
+            bool closed = false;
+            foreach ((int p, TermState state) in _present)
             {
-                work.Postings++;
-                work.Step();
-                long q = seq.Get(doc);
-                if (q < from || q > last || gaps?.InGap(q) == true)
+                int scope = order[p];
+                if (counter._remaining[scope] == 0)
                 {
-                    continue; // Not visible: neither a candidate nor counted (a gap seq is left out of the target).
+                    continue;
                 }
 
-                long bit = q - from;
-                ref long word = ref bits[offset + (int)(bit >> 6)];
-                long mask = 1L << (int)(bit & 63);
-                _candidates.Add(doc);
-                if ((word & mask) != 0)
+                work.Check();
+                _terms.SeekExact(sorted[p], state);
+                _reuse = _terms.Docs(live, _reuse, DocsFlags.NONE);
+                if (counter.Read(_reuse, scope, _seq, from, to, work))
                 {
-                    continue; // A second live document of one seq (a fault): a candidate, not counted again.
-                }
-
-                word |= mask;
-                if (--_remaining[scope] == 0)
-                {
-                    return true;
+                    closed = true;
                 }
             }
 
-            end = start;
-            window = Math.Min(2 * window, int.MaxValue);
+            if (closed)
+            {
+                counter._open.RemoveAll(p => counter._remaining[order[p]] == 0);
+            }
+
+            candidates.Sort();
+            return candidates;
+        }
+    }
+
+    /// <summary>Reads one scope's postings in [<paramref name="from"/>, <paramref name="to"/>); true when its count completes.</summary>
+    private bool Read(DocsEnum docs, int scope, NumericDocValues seq, int from, int to, QueryWork work)
+    {
+        long first = _scopes.CountFrom(scope);
+        long last = _scopes.LastOf(scope);
+        SearchableSeqs? gaps = _scopes.GapsOf(scope);
+        bool counted = _remaining[scope] > 0;
+        long[]? bits = _bits;
+        int offset = _offset[scope];
+        for (int doc = from == 0 ? docs.NextDoc() : docs.Advance(from); doc < to; doc = docs.NextDoc())
+        {
+            work.Postings++;
+            work.Step();
+            long q = seq.Get(doc);
+            if (q < first || q > last || gaps?.InGap(q) == true)
+            {
+                continue; // Not visible: neither a candidate nor counted (a gap seq is left out of the target).
+            }
+
+            _candidates.Add(doc);
+            if (!counted)
+            {
+                continue; // Not counted: read to the end of every visited segment.
+            }
+
+            long bit = q - first;
+            ref long word = ref bits![offset + (int)(bit >> 6)];
+            long mask = 1L << (int)(bit & 63);
+            if ((word & mask) != 0)
+            {
+                continue; // A second live document of one seq (a fault): a candidate, not counted again.
+            }
+
+            word |= mask;
+            if (--_remaining[scope] == 0)
+            {
+                return true;
+            }
         }
 
         return false;

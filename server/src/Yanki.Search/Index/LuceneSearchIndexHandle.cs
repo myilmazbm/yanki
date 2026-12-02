@@ -34,10 +34,11 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// The index format this code writes and reads (fields and analyzer chain); stored with every commit. 2 (P20 (eg)):
     /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. 3 (P20 (er)):
     /// technical loan words among the protected roots, and a seq placeholder where a repair found no row (P20 (es)).
+    /// 4 (m3-search-speed): the sender as a term (<see cref="IndexFields.Sender"/>), so <c>from</c> can lead a walk.
     /// Every change of the stem rule or its lists changes indexed terms and raises it (a test holds the stemmer's output
     /// to the format). An index of another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
     /// </summary>
-    internal const string Format = "3";
+    internal const string Format = "4";
 
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";
@@ -606,13 +607,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken)
     {
         long started = _time.GetTimestamp();
-        long driving = reader.NumDocs;
-        if (compiled.Text.Clauses.Count > 0)
-        {
-            driving = TermCandidates.DrivingChoices(compiled)
-                .Select(stems => stems.Sum(s => (long)reader.DocFreq(new Term(IndexFields.Stem, s))))
-                .Min();
-        }
+        long driving = Requirements.Of(compiled).LeadCount(reader);
 
         int segments = reader.Leaves.Count;
         var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
@@ -629,6 +624,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             work.Segments,
             work.Seeks,
             work.Postings,
+            work.Advances,
             work.Candidates,
             hits.Count,
             elapsedMs);

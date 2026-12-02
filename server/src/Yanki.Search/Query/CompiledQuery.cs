@@ -1,3 +1,4 @@
+using Lucene.Net.Util;
 using Yanki.Core.Configuration;
 using Yanki.Core.Search;
 using Yanki.Search.Index;
@@ -12,12 +13,13 @@ internal sealed class CompiledQuery
 {
     private readonly IReadOnlyList<string>[] _typo;
 
-    private CompiledQuery(QueryText text, ScopeFilter scopes, HashSet<(long, long)>? senders, long afterTicks, long beforeTicks, int limit, SearchCursor? cursor, IReadOnlyList<string>[] typo, bool typoMode)
+    private CompiledQuery(QueryText text, ScopeFilter scopes, HashSet<(long, long)>? senders, BytesRef[]? senderTerms, long afterTicks, long beforeTicks, int limit, SearchCursor? cursor, IReadOnlyList<string>[] typo, bool typoMode)
     {
         Typo = typoMode;
         Text = text;
         Scopes = scopes;
         Senders = senders;
+        SenderTerms = senderTerms;
         AfterTicks = afterTicks;
         BeforeTicks = beforeTicks;
         Limit = limit;
@@ -33,6 +35,9 @@ internal sealed class CompiledQuery
 
     /// <summary><c>from</c> as id halves; null = any sender.</summary>
     public HashSet<(long, long)>? Senders { get; }
+
+    /// <summary><c>from</c> as <see cref="IndexFields.Sender"/> terms, each sender once; null = any sender.</summary>
+    public BytesRef[]? SenderTerms { get; }
 
     /// <summary>Smallest time accepted (<c>after ≤ createdAt</c>), UTC ticks.</summary>
     public long AfterTicks { get; }
@@ -59,7 +64,7 @@ internal sealed class CompiledQuery
     public IReadOnlyList<string> TypoAlternatives(int clause) => _typo[clause];
 
     /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause.</summary>
-    public CompiledQuery WithTypo(IReadOnlyList<string>[] typo) => new(Text, Scopes, Senders, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true);
+    public CompiledQuery WithTypo(IReadOnlyList<string>[] typo) => new(Text, Scopes, Senders, SenderTerms, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true);
 
     /// <summary>A request without published values of the node (see the other overload).</summary>
     public static SearchIndexStatus TryCompile(SearchIndexQuery query, out CompiledQuery? compiled) => TryCompile(query, [], out compiled);
@@ -98,10 +103,12 @@ internal sealed class CompiledQuery
         }
 
         HashSet<(long, long)>? senders = query.SenderIds.Count == 0 ? null : [.. query.SenderIds.Select(IndexFields.Split)];
+        BytesRef[]? senderTerms = query.SenderIds.Count == 0 ? null : [.. query.SenderIds.Distinct().Select(id => new BytesRef(IndexFields.Hex(id)))];
         compiled = new CompiledQuery(
             text,
             ScopeFilter.Create(query.Scopes, searchable),
             senders,
+            senderTerms,
             query.After is DateTime after ? IndexFields.UtcTicks(after) : long.MinValue,
             query.Before is DateTime before ? IndexFields.UtcTicks(before) : long.MaxValue,
             query.Limit,

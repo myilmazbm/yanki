@@ -19,7 +19,7 @@ public sealed class IndexFormatGuardTests
     private const string RecordedFingerprint = "e61b3e4af1fb14ff02f99d13d486bf3a73cf08be235a795814200eb338107e30";
 
     /// <summary>The index format the fingerprint was recorded with (<see cref="LuceneSearchIndexHandle.Format"/>).</summary>
-    private const string RecordedFormat = "3";
+    private const string RecordedFormat = "4";
 
     [Fact]
     public void A_changed_stem_output_comes_with_a_new_index_format()

@@ -13,10 +13,10 @@ namespace Yanki.Search.Index;
 /// being exact (<see cref="LeafTimeInfo"/>).
 /// </summary>
 /// <remarks>
-/// Index format 3 (P20 (dz), (eg), (er), (es)): every seq of a conversation the index was fed has exactly one live
+/// Index format 4 (P20 (dz), (eg), (er), (es); m3-search-speed: the <see cref="Sender"/> term): every seq of a conversation the index was fed has exactly one live
 /// document. A deleted message is a <see cref="CreatePlaceholder">placeholder</see>: the key, the conversation (term and
 /// halves), the seq, the time, the id halves and <see cref="Placeholder"/> = 1; no text field, no stored body, no parent,
-/// no sender. A seq the repair found no row for is a <see cref="SeqPlaceholder">seq placeholder</see>: the same
+/// no sender (neither term nor values). A seq the repair found no row for is a <see cref="SeqPlaceholder">seq placeholder</see>: the same
 /// fields under a key derived from the conversation and the seq, <see cref="Placeholder"/> = 2. Neither matches text or
 /// is ever a result; they are there to be counted. Text fields carry no norms (nothing scores).
 /// </remarks>
@@ -33,6 +33,13 @@ internal static class IndexFields
 
     /// <summary>The conversation id as a term (32 hex digits), walked by the filter-driven and conversation-driven forms.</summary>
     public const string Conversation = "c";
+
+    /// <summary>
+    /// The sender id as a term (32 hex digits; index format 4, m3-search-speed): <c>from</c>'s postings, so a sender filter
+    /// can lead a walk instead of being checked document by document. Documents only (no frequencies, no positions), not
+    /// stored; absent on placeholders.
+    /// </summary>
+    public const string Sender = "u";
 
     /// <summary>The raw body, stored: snippets come from it (T10).</summary>
     public const string Body = "body";
@@ -127,6 +134,7 @@ internal static class IndexFields
         {
             new StringField(Id, Hex(message.MessageId), Field.Store.NO),
             new StringField(Conversation, Hex(message.ConversationId), Field.Store.NO),
+            new StringField(Sender, Hex(message.SenderId), Field.Store.NO),
             new Field(Exact, body, TextType),
             new Field(Stem, body, TextType),
             new StoredField(Body, body),
