@@ -64,6 +64,12 @@ internal sealed class ServerFrameView
 
     public long AckSeq { get; set; }
 
+    /// <summary>The rev an Ack names (delete, edit, reaction); 0 when absent.</summary>
+    public long AckRev { get; set; }
+
+    /// <summary>The rev of a MessageChanged frame's message; 0 when absent.</summary>
+    public long Rev { get; set; }
+
     public string? ErrorCode { get; set; }
 
     public int RetryAfterMs { get; set; }
@@ -148,6 +154,41 @@ internal static class FrameCodec
             json.WriteEndObject();
         });
 
+    /// <summary>M3 <c>EditMessage</c>: the sender replaces its message's body (no mentions).</summary>
+    public static byte[] EditMessage(Guid rid, Guid conversation, Guid message, string body) =>
+        Write(json =>
+        {
+            json.WriteString("rid", rid.ToString("D"));
+            json.WriteStartObject("editMessage");
+            json.WriteString("conversationId", conversation.ToString("D"));
+            json.WriteString("messageId", message.ToString("D"));
+            json.WriteString("body", body);
+            json.WriteEndObject();
+        });
+
+    /// <summary><c>DeleteMessage</c>: the sender deletes its message (the search probe).</summary>
+    public static byte[] DeleteMessage(Guid rid, Guid conversation, Guid message) =>
+        Write(json =>
+        {
+            json.WriteString("rid", rid.ToString("D"));
+            json.WriteStartObject("deleteMessage");
+            json.WriteString("conversationId", conversation.ToString("D"));
+            json.WriteString("messageId", message.ToString("D"));
+            json.WriteEndObject();
+        });
+
+    /// <summary>M3 <c>AddReaction</c> (<paramref name="add"/>) or <c>RemoveReaction</c>.</summary>
+    public static byte[] Reaction(Guid rid, Guid conversation, Guid message, string emoji, bool add) =>
+        Write(json =>
+        {
+            json.WriteString("rid", rid.ToString("D"));
+            json.WriteStartObject(add ? "addReaction" : "removeReaction");
+            json.WriteString("conversationId", conversation.ToString("D"));
+            json.WriteString("messageId", message.ToString("D"));
+            json.WriteString("emoji", emoji);
+            json.WriteEndObject();
+        });
+
     public static byte[] Ping(long ts) =>
         Write(json =>
         {
@@ -225,6 +266,8 @@ internal static class FrameCodec
         view.Cursors.Clear();
         view.Seq = 0;
         view.AckSeq = 0;
+        view.AckRev = 0;
+        view.Rev = 0;
         view.RetryAfterMs = 0;
         view.ReconnectDelayMs = 0;
         view.ReconnectReason = null;
@@ -289,6 +332,10 @@ internal static class FrameCodec
                 case FrameKind.Ack when reader.ValueTextEquals("seq"):
                     reader.Read();
                     view.AckSeq = ReadInt64(ref reader);
+                    break;
+                case FrameKind.Ack when reader.ValueTextEquals("rev"):
+                    reader.Read();
+                    view.AckRev = ReadInt64(ref reader);
                     break;
                 case FrameKind.Error when reader.ValueTextEquals("code"):
                     reader.Read();
@@ -363,6 +410,11 @@ internal static class FrameCodec
             {
                 reader.Read();
                 view.Metadata = reader.GetString();
+            }
+            else if (reader.ValueTextEquals("rev"))
+            {
+                reader.Read();
+                view.Rev = ReadInt64(ref reader);
             }
             else
             {

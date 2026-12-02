@@ -41,6 +41,7 @@ internal static class SeedProgram
             "backup" => () => BackupAsync(database, arguments, output, error, cancellationToken),
             "restore" => () => RestoreAsync(database, arguments, output, error, cancellationToken),
             "audit" => () => AuditAsync(database, arguments, output, error, cancellationToken),
+            "index" => () => IndexFeeder.RunAsync(database, arguments, output, error, cancellationToken),
             _ => null,
         };
 

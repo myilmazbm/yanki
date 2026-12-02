@@ -1,0 +1,109 @@
+{
+ "label": "pair2-1-main",
+ "source": "sampler (not committed): busy of each logical processor every second; CPU of yanki, yanki-wsload and sqlservr and of every process at >= 0.2 lp every 5 s; otherLp = busy of logical processors 0-23 minus our processes; SQL confined to 8-11 (0xF00) by a job object",
+ "sqlAffinity": {
+  "start": "mask 0xF00; sql view {{0,f00}}",
+  "end": "mask 0xF00; sql view {{0,f00}}"
+ },
+ "windows": {
+  "preMinute": {
+   "from": "2026-12-01T11:45:10.493640",
+   "to": "2026-12-01T11:46:12.503173",
+   "seconds": 61,
+   "busy0to23MeanPct": 15.1,
+   "busy0to23MaxPct": 47.9,
+   "busy24to31MeanPct": 29.1,
+   "oursLpMean": 0.0,
+   "otherLpMean": 3.62,
+   "otherLpMax": 5.62
+  },
+  "history": {
+   "from": "2026-12-01T11:46:13.965023",
+   "to": "2026-12-01T11:52:56.104177",
+   "seconds": 403,
+   "busy0to23MeanPct": 18.9,
+   "busy0to23MaxPct": 49.8,
+   "busy24to31MeanPct": 30.0,
+   "oursLpMean": 1.05,
+   "otherLpMean": 3.47,
+   "otherLpMax": 5.77
+  },
+  "sync": {
+   "from": "2026-12-01T11:52:56.105226",
+   "to": "2026-12-01T11:59:38.911105",
+   "seconds": 402,
+   "busy0to23MeanPct": 22.6,
+   "busy0to23MaxPct": 46.5,
+   "busy24to31MeanPct": 33.8,
+   "oursLpMean": 2.58,
+   "otherLpMean": 2.83,
+   "otherLpMax": 5.06
+  },
+  "history-warmSteady": {
+   "from": "2026-12-01T11:47:45.114359",
+   "to": "2026-12-01T11:52:45.114359",
+   "seconds": 300,
+   "busy0to23MeanPct": 18.0,
+   "busy0to23MaxPct": 42.7,
+   "busy24to31MeanPct": 29.5,
+   "oursLpMean": 0.89,
+   "otherLpMean": 3.43,
+   "otherLpMax": 5.69
+  },
+  "sync-waveSteady": {
+   "from": "2026-12-01T11:54:27.007617",
+   "to": "2026-12-01T11:59:27.007617",
+   "seconds": 300,
+   "busy0to23MeanPct": 22.3,
+   "busy0to23MaxPct": 44.8,
+   "busy24to31MeanPct": 33.4,
+   "oursLpMean": 2.65,
+   "otherLpMean": 2.69,
+   "otherLpMax": 4.37
+  }
+ },
+ "foreign": {
+  "preMinute": {
+   "verdict": "DROP",
+   "strictBursts": {
+    "node/0xFFFFFFFF": [
+     1,
+     2.94
+    ]
+   },
+   "ownerDrop": [
+    "SearchIndexer 1.1 at 11:45:41.037895",
+    "SearchIndexer 1.1 at 11:45:46.025577",
+    "SearchIndexer 1.16 at 11:45:51.025454"
+   ],
+   "ownerListed": []
+  },
+  "history-warmSteady": {
+   "verdict": "DROP",
+   "strictBursts": {},
+   "ownerDrop": [
+    "SearchIndexer 1.88 at 11:47:51.015439",
+    "SearchIndexer 1.71 at 11:47:56.025198",
+    "SearchIndexer 1.49 at 11:48:01.015952",
+    "SearchIndexer 1.71 at 11:48:06.022967",
+    "SearchIndexer 1.64 at 11:48:11.035331",
+    "SearchIndexer 1.62 at 11:48:16.019191"
+   ],
+   "ownerListed": []
+  },
+  "sync-waveSteady": {
+   "verdict": "DROP",
+   "strictBursts": {
+    "node/0xFFFFFFFF": [
+     2,
+     1.31
+    ]
+   },
+   "ownerDrop": [],
+   "ownerListed": [
+    "SearchIndexer 1.42 at 11:55:11.018483",
+    "vmmem 1.07 at 11:57:11.011082"
+   ]
+  }
+ }
+}

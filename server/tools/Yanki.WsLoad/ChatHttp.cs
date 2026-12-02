@@ -21,6 +21,9 @@ internal readonly record struct HttpOutcome<T>(HttpStatusCode Status, long Elaps
     public bool TimedOut { get; init; }
 }
 
+/// <summary>A <c>/changes</c> page: how many changed messages it held and its authoritative rev range.</summary>
+internal sealed record ChangesPage(int Count, long RangeFromRev, long RangeToRev, bool HasMore);
+
 /// <summary>A history page.</summary>
 internal sealed record MessagePage(IReadOnlyList<PageMessage> Messages, long RangeFrom, long RangeTo, bool HasMore);
 
@@ -54,6 +57,59 @@ internal sealed class ChatHttp(HttpClient client, Uri baseAddress)
         (HttpStatusCode status, long elapsed, byte[]? body, int retry) =
             await GetAsync($"api/v1/conversations/{conversation:D}/messages{query}", token, startTicks, cancellationToken);
         return new(status, elapsed, status == HttpStatusCode.OK && body is not null ? ParsePage(body) : null, retry);
+    }
+
+    /// <summary><c>GET /api/v1/conversations/{id}/changes?sinceRev=…&amp;limit=…</c> (M2, docs/protocol.md).</summary>
+    public async Task<HttpOutcome<ChangesPage>> ChangesAsync(string token, Guid conversation, long sinceRev, int limit, long startTicks, CancellationToken cancellationToken)
+    {
+        string query = $"?sinceRev={sinceRev.ToString(CultureInfo.InvariantCulture)}&limit={limit.ToString(CultureInfo.InvariantCulture)}";
+        (HttpStatusCode status, long elapsed, byte[]? body, int retry) =
+            await GetAsync($"api/v1/conversations/{conversation:D}/changes{query}", token, startTicks, cancellationToken);
+        return new(status, elapsed, status == HttpStatusCode.OK && body is not null ? ParseChanges(body) : null, retry);
+    }
+
+    internal static ChangesPage ParseChanges(byte[] body)
+    {
+        int count = 0;
+        long from = 0;
+        long to = 0;
+        bool hasMore = false;
+        var reader = new Utf8JsonReader(body);
+        reader.Read();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            if (reader.ValueTextEquals("changes"))
+            {
+                reader.Read();
+                while (reader.Read() && reader.TokenType == JsonTokenType.StartObject)
+                {
+                    count++;
+                    reader.Skip();
+                }
+            }
+            else if (reader.ValueTextEquals("rangeFromRev"))
+            {
+                reader.Read();
+                from = FrameCodec.ReadInt64(ref reader);
+            }
+            else if (reader.ValueTextEquals("rangeToRev"))
+            {
+                reader.Read();
+                to = FrameCodec.ReadInt64(ref reader);
+            }
+            else if (reader.ValueTextEquals("hasMore"))
+            {
+                reader.Read();
+                hasMore = reader.GetBoolean();
+            }
+            else
+            {
+                reader.Read();
+                reader.Skip();
+            }
+        }
+
+        return new ChangesPage(count, from, to, hasMore);
     }
 
     private async Task<(HttpStatusCode, long, byte[]?, int)> GetAsync(string path, string token, long startTicks, CancellationToken cancellationToken)

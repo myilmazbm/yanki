@@ -1,0 +1,146 @@
+[
+  {
+    "name": "t10",
+    "kind": "term",
+    "q": "daha",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1.5
+  },
+  {
+    "name": "t1",
+    "kind": "term",
+    "q": "https",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1.5
+  },
+  {
+    "name": "t01",
+    "kind": "term",
+    "q": "zamani",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "t001",
+    "kind": "term",
+    "q": "kaar",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "t0001",
+    "kind": "term",
+    "q": "amlak",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "s1",
+    "kind": "stem",
+    "q": "müşteride",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "a2",
+    "kind": "and",
+    "q": "daha https",
+    "filter": "none",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "a4",
+    "kind": "and",
+    "q": "daha https bir tamam",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.5
+  },
+  {
+    "name": "a16",
+    "kind": "and",
+    "q": "bir tamam için the ile çok ama var daha evet şimdi yok and olarak gibi sonra",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.25
+  },
+  {
+    "name": "p2",
+    "kind": "phrase",
+    "q": "\"bir var\"",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.75
+  },
+  {
+    "name": "p3",
+    "kind": "phrase",
+    "q": "\"https intranet corp\"",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.5
+  },
+  {
+    "name": "f1",
+    "kind": "typo",
+    "q": "htps",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.75
+  },
+  {
+    "name": "f10",
+    "kind": "typo",
+    "q": "daa",
+    "filter": "none",
+    "pages": 1,
+    "weight": 0.5
+  },
+  {
+    "name": "t1in",
+    "kind": "filter-in",
+    "q": "https",
+    "filter": "in",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "t10from",
+    "kind": "filter-from",
+    "q": "daha",
+    "filter": "from",
+    "pages": 1,
+    "weight": 1
+  },
+  {
+    "name": "t1recent",
+    "kind": "filter-time",
+    "q": "https",
+    "filter": "recent",
+    "pages": 1,
+    "weight": 0.75
+  },
+  {
+    "name": "g2",
+    "kind": "page",
+    "q": "daha",
+    "filter": "none",
+    "pages": 2,
+    "weight": 0.5
+  },
+  {
+    "name": "g5",
+    "kind": "page",
+    "q": "daha",
+    "filter": "none",
+    "pages": 5,
+    "weight": 0.25
+  }
+]

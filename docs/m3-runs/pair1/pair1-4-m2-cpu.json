@@ -1,0 +1,83 @@
+{
+ "label": "pair1-4-m2",
+ "source": "sampler (not committed): busy of each logical processor every second; CPU of yanki, yanki-wsload and sqlservr every 5 s; otherLp = busy of logical processors 0-23 minus our processes, in logical processors; the cluster SQL process ran on all processors after its first minute (process mask not held)",
+ "windows": {
+  "preMinute": {
+   "from": "2026-12-01T09:09:50.637511",
+   "to": "2026-12-01T09:10:52.665792",
+   "seconds": 61,
+   "busy0to23MeanPct": 6.9,
+   "busy0to23MaxPct": 12.5,
+   "busy24to31MeanPct": 13.1,
+   "oursLpMean": 0,
+   "otherLpMean": 1.66,
+   "otherLpMax": 2.0
+  },
+  "load": {
+   "from": "2026-12-01T09:10:52.674400",
+   "to": "2026-12-01T09:18:38.297961",
+   "seconds": 465,
+   "busy0to23MeanPct": 51.5,
+   "busy0to23MaxPct": 74.4,
+   "busy24to31MeanPct": 33.4,
+   "oursLpMean": 10.41,
+   "otherLpMean": 1.94,
+   "otherLpMax": 6.59
+  },
+  "history": {
+   "from": "2026-12-01T09:18:39.142984",
+   "to": "2026-12-01T09:25:21.274553",
+   "seconds": 403,
+   "busy0to23MeanPct": 12.3,
+   "busy0to23MaxPct": 50.4,
+   "busy24to31MeanPct": 24.4,
+   "oursLpMean": 0.57,
+   "otherLpMean": 2.38,
+   "otherLpMax": 6.74
+  },
+  "sync": {
+   "from": "2026-12-01T09:25:21.275658",
+   "to": "2026-12-01T09:32:03.959540",
+   "seconds": 403,
+   "busy0to23MeanPct": 16.6,
+   "busy0to23MaxPct": 46.3,
+   "busy24to31MeanPct": 23.4,
+   "oursLpMean": 1.27,
+   "otherLpMean": 2.71,
+   "otherLpMax": 5.41
+  },
+  "loadSteady": {
+   "from": "2026-12-01T09:13:24.570604",
+   "to": "2026-12-01T09:18:24.570604",
+   "seconds": 300,
+   "busy0to23MeanPct": 54.2,
+   "busy0to23MaxPct": 74.4,
+   "busy24to31MeanPct": 32.7,
+   "oursLpMean": 11.35,
+   "otherLpMean": 1.66,
+   "otherLpMax": 3.9
+  },
+  "history-warmSteady": {
+   "from": "2026-12-01T09:20:10.268835",
+   "to": "2026-12-01T09:25:10.268835",
+   "seconds": 300,
+   "busy0to23MeanPct": 11.6,
+   "busy0to23MaxPct": 27.1,
+   "busy24to31MeanPct": 25.3,
+   "oursLpMean": 0.49,
+   "otherLpMean": 2.3,
+   "otherLpMax": 4.09
+  },
+  "sync-waveSteady": {
+   "from": "2026-12-01T09:26:52.404994",
+   "to": "2026-12-01T09:31:52.404994",
+   "seconds": 300,
+   "busy0to23MeanPct": 16.6,
+   "busy0to23MaxPct": 34.2,
+   "busy24to31MeanPct": 24.3,
+   "oursLpMean": 1.3,
+   "otherLpMean": 2.67,
+   "otherLpMax": 5.1
+  }
+ }
+}

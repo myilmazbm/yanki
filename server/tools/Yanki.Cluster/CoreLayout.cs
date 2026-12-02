@@ -87,6 +87,27 @@ internal static class CoreLayout
         return (new AffinityInfo { Generator = Native.Hex(generator), Sql = Native.Hex(sql), Topology = topology }, masks);
     }
 
+    /// <summary>The mask (hex) of a physical-core range <c>a-b</c> (or one core <c>a</c>).</summary>
+    public static string MaskOf(string range)
+    {
+        IReadOnlyList<ulong> cores = Native.PhysicalCores();
+        string[] parts = range.Split('-');
+        int from = int.Parse(parts[0], CultureInfo.InvariantCulture);
+        int to = parts.Length > 1 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : from;
+        if (from < 0 || to >= cores.Count || from > to)
+        {
+            throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"Core range {from}-{to} is outside 0-{cores.Count - 1}."));
+        }
+
+        ulong mask = 0;
+        for (int i = from; i <= to; i++)
+        {
+            mask |= cores[i];
+        }
+
+        return Native.Hex(mask);
+    }
+
     /// <summary>The union of every node's mask: the one-node load run gets all node cores.</summary>
     public static string? Union(IEnumerable<NodeInfo> nodes)
     {

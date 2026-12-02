@@ -188,6 +188,13 @@ internal static class ClusterCommands
             }
         }
 
+        if (instance is not null)
+        {
+            // P14 (d): Express's AUTO_CLOSE ON closed M2's cluster database between runs; a LocalDB database of this
+            // cluster stays open (a SQL instance named by YANKILOAD_CONNECTION is left as its owner set it).
+            await SqlSide.SetAutoCloseOffAsync(connection, cancellationToken);
+        }
+
         cluster = cluster with { Users = cluster.Users with { LargeChannels = LargeChannels(cluster) } };
         cluster.Write();
         await StartNodesAsync(cluster, cluster.Nodes, secret, mesh: nodes > 1, label: null, affinity: null, cancellationToken);

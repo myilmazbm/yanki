@@ -5,7 +5,7 @@ namespace Yanki.Seed;
 /// <summary>Command line of <c>yanki-seed</c>: a command, then <c>--name value</c> pairs and flags.</summary>
 internal sealed class SeedArguments
 {
-    private static readonly HashSet<string> Flags = ["--keep-indexes", "--compression", "--help"];
+    private static readonly HashSet<string> Flags = ["--keep-indexes", "--compression", "--m3-shape", "--index-only", "--help"];
 
     private readonly Dictionary<string, List<string>> _values = new(StringComparer.Ordinal);
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
@@ -30,6 +30,10 @@ internal sealed class SeedArguments
                      then run 'sessions'.
           audit      Compares a yanki-wsload ledger (--ledger <file>) with what SQL holds (loss criterion).
           plan       Prints the plan's distributions for the given plan options; needs no database.
+          index      Builds the search index of an --index-only seed with the product's own rebuild, reading
+                     generated messages (time order, RealisticText bodies) instead of 'messages':
+                     --index-dir <dir> (the node's Yanki:Search:IndexDirectory)  [--rows-per-second n]
+                     [--feed-batch n (the product's FeedBatchSize)]  [--report <file>]
 
         Plan (run; stored at the first run, a resume must pass the same values):
           --seed <n> (1)  --users <n> (1000)  --dm-min <n> (5)  --dm-max <n> (200)  --dm-alpha <x> (1.2)
@@ -37,6 +41,14 @@ internal sealed class SeedArguments
           --channels-1k <n> (1)  --channels-5k <n> (0)  --messages <n> (1000000)  --zipf <x> (0.9)
           --max-per-conversation <n> (200000)  --days <n> (180)  --tail-days <x> (2)
           --body-median <n> (40)  --body-sigma <x> (1.0)  --metadata-fraction <x> (0.03)  --unread-fraction <x> (0.2)
+          --m3-shape   M3 extreme shape: every message has an incomplete reaction summary (two reactors) and its
+                       reactions rows; two of three messages are thread replies; thread_meta for every root with replies.
+                       Not resumable past the start of the message phase.
+          --index-only The search measurement's population: everything but the messages (last_seq at the planned
+                       counts); the messages go only into the search index ('index' builds it from the same plan).
+          --heavy-users <n> (0)       Users with 10,000-20,000 memberships (evenly spaced), the last ordinals but
+                                      the over-limit ones; groups and channels only.
+          --over-limit-users <n> (0)  Users with 20,001 memberships (the search scope limit's 422).
 
         Writing (run):
           --batch-rows <n> (200000)  --tail-batch <n> (2000)  --keep-indexes  --report <file>
@@ -57,7 +69,7 @@ internal sealed class SeedArguments
     {
         if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
         {
-            error.WriteLine("A command comes first (run, sessions, report, backup, restore, audit, plan).");
+            error.WriteLine("A command comes first (run, sessions, report, backup, restore, audit, plan, index).");
             return null;
         }
 
@@ -177,5 +189,9 @@ internal sealed class SeedArguments
         BodySigma = Double("--body-sigma", 1.0),
         MetadataFraction = Double("--metadata-fraction", 0.03),
         UnreadFraction = Double("--unread-fraction", 0.2),
+        M3Shape = Has("--m3-shape"),
+        IndexOnly = Has("--index-only"),
+        HeavyUsers = Int("--heavy-users", 0),
+        OverLimitUsers = Int("--over-limit-users", 0),
     };
 }

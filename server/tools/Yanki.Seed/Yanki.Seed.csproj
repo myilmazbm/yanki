@@ -11,10 +11,19 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Yanki.Core\Yanki.Core.csproj" />
     <ProjectReference Include="..\..\src\Yanki.Data\Yanki.Data.csproj" />
+    <!-- 'index' (m3-measure): the product's search rebuild builds the index of an index-only seed. -->
+    <ProjectReference Include="..\..\src\Yanki.Search\Yanki.Search.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <!-- The search bench's message text (the corpus the search spike measured), for 'index'. -->
+  <ItemGroup>
+    <Compile Include="..\Yanki.SearchBench\RealisticText.cs" Link="Shared\RealisticText.cs" />
+    <EmbeddedResource Include="..\Yanki.SearchBench\Words\*.txt" LogicalName="Yanki.SearchBench.Words.%(Filename).txt" />
   </ItemGroup>
 
   <!-- Session tokens derived from the run secret, shared with yanki-wsload (plan T12). -->

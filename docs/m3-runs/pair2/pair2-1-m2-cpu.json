@@ -1,0 +1,97 @@
+{
+ "label": "pair2-1-m2",
+ "source": "sampler (not committed): busy of each logical processor every second; CPU of yanki, yanki-wsload and sqlservr and of every process at >= 0.2 lp every 5 s; otherLp = busy of logical processors 0-23 minus our processes; SQL confined to 8-11 (0xF00) by a job object",
+ "sqlAffinity": {
+  "start": "mask 0xF00; sql view {{0,f00}}",
+  "end": "mask 0xF00; sql view {{0,f00}}"
+ },
+ "windows": {
+  "preMinute": {
+   "from": "2026-12-01T11:30:38.388721",
+   "to": "2026-12-01T11:31:40.411021",
+   "seconds": 61,
+   "busy0to23MeanPct": 7.5,
+   "busy0to23MaxPct": 12.5,
+   "busy24to31MeanPct": 28.2,
+   "oursLpMean": 0.0,
+   "otherLpMean": 1.79,
+   "otherLpMax": 2.39
+  },
+  "history": {
+   "from": "2026-12-01T11:31:41.847194",
+   "to": "2026-12-01T11:38:24.120931",
+   "seconds": 403,
+   "busy0to23MeanPct": 15.1,
+   "busy0to23MaxPct": 66.0,
+   "busy24to31MeanPct": 31.6,
+   "oursLpMean": 0.81,
+   "otherLpMean": 2.82,
+   "otherLpMax": 6.61
+  },
+  "sync": {
+   "from": "2026-12-01T11:38:24.122076",
+   "to": "2026-12-01T11:45:06.777006",
+   "seconds": 402,
+   "busy0to23MeanPct": 20.6,
+   "busy0to23MaxPct": 53.0,
+   "busy24to31MeanPct": 32.2,
+   "oursLpMean": 2.04,
+   "otherLpMean": 2.9,
+   "otherLpMax": 8.28
+  },
+  "history-warmSteady": {
+   "from": "2026-12-01T11:33:13.063792",
+   "to": "2026-12-01T11:38:13.063792",
+   "seconds": 300,
+   "busy0to23MeanPct": 13.8,
+   "busy0to23MaxPct": 27.9,
+   "busy24to31MeanPct": 29.6,
+   "oursLpMean": 0.64,
+   "otherLpMean": 2.66,
+   "otherLpMax": 4.69
+  },
+  "sync-waveSteady": {
+   "from": "2026-12-01T11:39:55.313689",
+   "to": "2026-12-01T11:44:55.313689",
+   "seconds": 300,
+   "busy0to23MeanPct": 18.9,
+   "busy0to23MaxPct": 30.2,
+   "busy24to31MeanPct": 30.3,
+   "oursLpMean": 2.03,
+   "otherLpMean": 2.52,
+   "otherLpMax": 3.59
+  }
+ },
+ "foreign": {
+  "preMinute": {
+   "verdict": "keep",
+   "strictBursts": {},
+   "ownerDrop": [],
+   "ownerListed": []
+  },
+  "history-warmSteady": {
+   "verdict": "DROP",
+   "strictBursts": {},
+   "ownerDrop": [
+    "vmmem 3.01 at 11:37:43.974964",
+    "vmmem 2.28 at 11:37:48.973226",
+    "vmmem 2.63 at 11:37:53.981614",
+    "vmmem 1.41 at 11:37:58.974417",
+    "vmmem 1.22 at 11:38:03.972665",
+    "vmmem 2.67 at 11:38:08.993500"
+   ],
+   "ownerListed": [
+    "vmmem 1.32 at 11:37:28.975927"
+   ]
+  },
+  "sync-waveSteady": {
+   "verdict": "DROP",
+   "strictBursts": {},
+   "ownerDrop": [
+    "vmmem 1.07 at 11:41:03.977322",
+    "vmmem 1.13 at 11:41:08.972842"
+   ],
+   "ownerListed": []
+  }
+ }
+}

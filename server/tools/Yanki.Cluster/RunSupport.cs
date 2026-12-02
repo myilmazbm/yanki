@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -130,6 +129,26 @@ internal static class RunSupport
         }
     }
 
+    /// <summary>
+    /// The database's cache state when the generator starts and when it ends (P14 (d)): the record writes the run's
+    /// cache condition from here, not from memory.
+    /// </summary>
+    public static void WriteCacheState(Utf8JsonWriter json, SqlSide.CacheState before, SqlSide.CacheState after)
+    {
+        json.WriteStartObject("sqlCache");
+        foreach ((string name, SqlSide.CacheState state) in new[] { ("beforeGenerator", before), ("afterGenerator", after) })
+        {
+            json.WriteStartObject(name);
+            json.WriteString("readUtc", state.ReadUtc);
+            json.WriteBoolean("autoClose", state.AutoClose);
+            json.WriteNumber("bufferPages", state.BufferPages);
+            json.WriteNumber("cachedPlans", state.CachedPlans);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndObject();
+    }
+
     public static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The number of source addresses of a <c>--source-addresses</c> value (the report names no address).</summary>
@@ -195,10 +214,13 @@ internal static class RunSupport
             return "not applied (SQL instance not created by this cluster)";
         }
 
-        int pid = await SqlSide.ProcessIdAsync(SqlSide.ConnectionString(cluster.Database), cancellationToken);
-        using Process process = Process.GetProcessById(pid);
-        process.ProcessorAffinity = checked((IntPtr)(long)Native.ParseHex(mask));
-        return mask;
+        // The lead asked for the binding inside SQL Server (2026-12-01), but LocalDB accepts ALTER SERVER CONFIGURATION SET
+        // PROCESS AFFINITY without effect (affinity_type stays AUTO, its 8 schedulers float over the process mask) and
+        // undoes a process mask set from outside within about a minute. A job object's affinity holds: the process is
+        // confined once and read back, and a run whose mask does not hold says so in its report.
+        string connection = SqlSide.ConnectionString(cluster.Database);
+        string held = await SqlSide.ConfineAsync(connection, Native.ParseHex(mask), cancellationToken);
+        return held == mask ? mask : $"confined to {mask} but the process mask reads {held}";
     }
 
     /// <summary>The totals of a node's instrument dump the item-3 and item-4 verdicts read.</summary>

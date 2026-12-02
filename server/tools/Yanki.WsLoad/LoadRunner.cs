@@ -79,6 +79,24 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         _metrics.TrafficStartTicks = trafficStart;
         _metrics.TrafficStartUtc = _metrics.ToUtc(trafficStart);
         _metrics.SetSteady(steadyStart, steadyEnd);
+        if (options.HasRev && options.ReactBurstAt is { } burst)
+        {
+            long from = steadyStart + Ticks.Of(burst);
+            _metrics.Rev.SetBurst(from, from + Ticks.Of(options.ReactBurstWindow + RevPhase.BurstTail));
+        }
+
+        if (options.ReconnectAt is { } splitAt)
+        {
+            long from = steadyStart + Ticks.Of(splitAt);
+            Interlocked.Exchange(ref _metrics.WaveSplitFrom, from);
+            Interlocked.Exchange(ref _metrics.WaveSplitTo, from + Ticks.Of(RevPhase.WaveSpan));
+        }
+
+        if (options.HasRev && options.ReconnectAt is { } waveAt)
+        {
+            long from = steadyStart + Ticks.Of(waveAt);
+            _metrics.Rev.SetWave(from, from + Ticks.Of(RevPhase.WaveSpan));
+        }
 
         var connections = new ConnectionSampler();
         using var background = CancellationTokenSource.CreateLinkedTokenSource(run.Token);
@@ -310,6 +328,8 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
 {
     private VirtualClient[] _fanoutSenders = [];
     private VirtualClient[] _chatSenders = [];
+    private VirtualClient[] _members = [];
+    private VirtualClient[] _burstOrder = [];
     private (VirtualClient Client, Guid Conversation, long LastSeq)[] _distinct = [];
     private int _distinctNext = -1;
     private long _sequence;
@@ -333,6 +353,31 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         if (options.HasChat && _chatSenders.Length > 0)
         {
             streams.Add(new Lane(options.ChatRate, start, (intended, _) => SendChat(intended)));
+        }
+
+        if (options.HasRev && _fanoutSenders.Length > 0 && context.FanoutConversation != Guid.Empty)
+        {
+            _members = [.. context.FanoutMembers];
+            if (options.ReactionRate > 0)
+            {
+                streams.Add(new Lane(options.ReactionRate, start, (intended, _) => SendReaction(intended)));
+            }
+
+            if (options.EditRate > 0)
+            {
+                streams.Add(new Lane(options.EditRate, start, (intended, _) => SendEdit(intended)));
+            }
+
+            if (options.ReactBurstAt is { } at)
+            {
+                // Every member of the channel reacts once, at a uniformly random moment of the window.
+                long from = context.Metrics.SteadyStart + Ticks.Of(at);
+                long window = Ticks.Of(options.ReactBurstWindow);
+                long[] times = [.. Enumerable.Range(0, _members.Length).Select(_ => from + Random.Shared.NextInt64(window)).Order()];
+                _burstOrder = [.. _members];
+                Random.Shared.Shuffle(_burstOrder);
+                streams.Add(new Lane(times, (intended, k) => SendBurst(intended, k)));
+            }
         }
 
         if (options.HasHttp && clients.Length > 0)
@@ -410,6 +455,54 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         Guid[] targets = sender.ChatTargets;
         Guid target = targets[Random.Shared.Next(targets.Length)];
         Count(StreamKind.Chat, intended, sender.TrySend(StreamKind.Chat, target, intended, Interlocked.Increment(ref _sequence)));
+    }
+
+    private void SendReaction(long intended)
+    {
+        if (context.Hot.Random() is not { } target)
+        {
+            return;
+        }
+
+        VirtualClient reactor = _members[Random.Shared.Next(_members.Length)];
+        int emoji = Random.Shared.Next(ReactionState.Emojis.Length);
+        bool add = context.Reactions.Toggle(reactor.Ordinal, target.Message, emoji);
+        bool sent = reactor.TryChange(StreamKind.Reaction, context.FanoutConversation, target.Message, intended, ReactionState.Emojis[emoji], add);
+        if (!sent)
+        {
+            // Not sent: the state goes back.
+            context.Reactions.Toggle(reactor.Ordinal, target.Message, emoji);
+        }
+
+        Count(StreamKind.Reaction, intended, sent);
+    }
+
+    private void SendEdit(long intended)
+    {
+        if (context.Hot.Random() is not { } target)
+        {
+            return;
+        }
+
+        Count(StreamKind.Edit, intended, target.Sender.TryChange(StreamKind.Edit, context.FanoutConversation, target.Message, intended, null, add: false));
+    }
+
+    private void SendBurst(long intended, long k)
+    {
+        if (k == 0)
+        {
+            context.Metrics.Rev.BurstMessage = context.Hot.Newest()?.Message ?? Guid.Empty;
+        }
+
+        Guid message = context.Metrics.Rev.BurstMessage;
+        if (message == Guid.Empty)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref context.Metrics.Rev.BurstScheduled);
+        VirtualClient reactor = _burstOrder[(int)k];
+        Count(StreamKind.Reaction, intended, reactor.TryChange(StreamKind.Reaction, context.FanoutConversation, message, intended, ReactionState.BurstEmoji, add: true));
     }
 
     private void Count(StreamKind kind, long intended, bool sent)
@@ -550,21 +643,41 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         return [.. list];
     }
 
-    private sealed class Lane(double rate, long origin, Action<long, long> issue)
+    private sealed class Lane
     {
-        private readonly double _period = Stopwatch.Frequency / rate;
-        private readonly long _origin = origin;
+        private readonly double _period;
+        private readonly long _origin;
+        private readonly long[]? _times;
+
+        /// <summary>A stream at a fixed rate from <paramref name="origin"/>.</summary>
+        public Lane(double rate, long origin, Action<long, long> issue)
+        {
+            _period = Stopwatch.Frequency / rate;
+            _origin = origin;
+            Next = origin;
+            Issue = issue;
+        }
+
+        /// <summary>A stream at the given (ascending) intended times.</summary>
+        public Lane(long[] times, Action<long, long> issue)
+        {
+            _times = times;
+            Next = times.Length > 0 ? times[0] : long.MaxValue;
+            Issue = issue;
+        }
 
         public long K { get; private set; }
 
-        public long Next { get; private set; } = origin;
+        public long Next { get; private set; }
 
-        public Action<long, long> Issue { get; } = issue;
+        public Action<long, long> Issue { get; }
 
         public void Advance()
         {
             K++;
-            Next = _origin + (long)(K * _period);
+            Next = _times is { } times
+                ? K < times.Length ? times[K] : long.MaxValue
+                : _origin + (long)(K * _period);
         }
     }
 }

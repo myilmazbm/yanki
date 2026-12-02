@@ -1349,3 +1349,606 @@ doğruluk `analyze.py check`. Her komut `results/` dizininde `python ../scripts/
 ölçümü (ör. kuralın zaman girdisi, 16 baytlık anahtar, VE için iş sınırı) onu yeniden kurmadan kullanabilir; kimse kullanmayacaksa
 silinmelidir (lider kararı). 100M ve 10M indeksleri, soğuk kopyalar ve ara ikililer silindi. Düzeltme turunun 10M kurmaları
 koşudan hemen sonra silindi; araç ikilisi ve günlükleri (~5 MB) çalışma klasöründe. Arka planda süreç yok.
+
+## 3. Dalga 1'in önce/sonra çifti, M2 biçimli veri (2026-12-01, `m3-measure`)
+
+`docs/m3-plan.md` P20 (ag), (aq), (bc) ve §6'nın "Önce/sonra çifti tanıdır, hiçbir satırı kapatmaz" kuralı. M2'nin kapanış yapısı
+(`0e726ba`) ile dalga 1 sonrası `main` (`3ffa576`) aynı makinede, aynı veritabanında, sırayla. **Bu bölüm M2 biçimli veriyi
+kapsar; uç biçimli veriyle çift (her mesajda eksik tepki özeti, üçte ikisi yanıt; yalnız geçmiş ve `/sync`, 2+2, lider kararı)
+henüz koşmadı** ve sonraki bölümün işidir. Ham dosyalar `docs/m3-runs/pair1/` (koşu başına `-load`, `-history`, `-sync`,
+`-cpu`; `gate.txt` koşulardan önce yazılan geçerlilik kuralı ve gün içindeki düzeltmeleri).
+
+### 3.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Yapılar | Önce: `0e726ba` (M2'nin kapandığı commit), ayrık çalışma ağacında Release. Sonra: `main` `3ffa576`, Release; koşular derlemenin bir kopyasından (araç kodu iki yanda aynıdır, `server/tools` bu iki commit arasında değişmedi). İki yanın `yanki-cluster`'ı aynı küme tanımını okur; düğümün içerik kökü logda her başlatmada kendi derlemesini gösterir |
+| Makine | 16 çekirdek / 32 mantıksal işlemci, 127 GB bellek, NVMe; başka paketlerin derleme ve testleri koşular boyunca **24-31** mantıksal işlemcilerine sınırlıydı (liderin yardımcısıyla; 07:23 UTC'ye kadar sınırlanmamış bir derleyici sunucusu ve paylaşılan LocalDB örneği sızıyordu, aşağıda) |
+| İşlemci düzeni (lider kararı: küçük düzen, iki yanda aynı) | Üreteç 0-7 (fiziksel 0-3), düğüm 12-23 (fiziksel 6-11), SQL 8-11 (fiziksel 4-5) **olarak verildi ama tutmadı**: SQL Server dışarıdan konan süreç maskesini yaklaşık bir dakika içinde geri alır, SQL her koşuda (iki yanda da) ilk dakikasından sonra bütün işlemcilerdeydi (örnekleyici). M2'nin kaydındaki düzenle karşılaştırılamaz: mutlak sayılar tanıdır |
+| SQL | SQL Server 2025 Express LocalDB 17.0.4025.3, kümenin kendi örneği; uyumluluk 170, RCSI, `SIMPLE`; `AUTO_CLOSE OFF` (elle, tohumlamadan sonra) |
+| Veri | Yeni tohum, M2'nin üçüncü kümesinin parametreleriyle (`yanki-seed`, tohum 1; 10,9 dk; M3 şemasıyla): 15.050 kullanıcı, 2.194.962 konuşma, 4.492.963 üyelik, 50.000.000 mesaj. M3'ün göçleri yalnız boş bırakılabilir sütun ekler; M2 yapısı aynı veritabanında okur ve yazar |
+| Trafik | Koşu başına, aynı düğüm sürecinin başlatmalarında: (1) M2 madde 3'ün yükü (`yanki-cluster load`: 15.000 istemci, `load-1k-0`'a 200 msg/s, sohbet 500 msg/s, rampa 500/sn, ısınma 2 dk, **kararlı 5 dk**); (2) geçmiş 500 istek/sn (`data --phase history-warm`, 15.000 istemci, ısınma 1 dk, kararlı 5 dk); (3) `/sync` dalga hızı 625 istek/sn (`data --phase sync-wave`, aynı süreler). 16 kaynak adresi, port 20000-44999 |
+| Sıra | m2, main, m2, main, … (her biri bir öncekinin hemen ardından); 9 koşu, 08:24'te bir koşunun düzeltmesiyle sonuna bir M2 koşusu eklendi |
+| Makinenin başka yükü | Koşudan önceki dakikada 0-23'ün bizim olmayan yükü 1,6–2,7 mantıksal işlemci (masaüstü kabuğu her koşuda her işlemcide ~1,4; sürece yazılmayan kesme ve ağ zamanı); kararlı pencerelerde 1,6–3,4. Koşu başına sayılar `-cpu` dosyalarında |
+| Önbellek | Koşular arasında soğutma yok; veritabanı açık kaldı |
+
+### 3.2 Geçerlilik ve atılanlar
+
+Kural (`gate.txt`, koşulardan önce): üretecin kendi geçerliliği (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port
+tükenmesi 0, kararlı ≥ 5 dk) ve makinenin başka işinin koşunun kararlı penceresinde 0-23'e taşmaması. Önceden yazılan "başka iş
+ortalaması ≤ 0,5 mantıksal işlemci" eşiği bu makinede tutulamaz (boş makinede de ~2); yerine kararlı pencerede bizim olmayan,
+0-23'e erişen bir sürecin 5 sn'lik örnekte ≥ 1 mantıksal işlemci kullanması ya da liderin sınırlama gözcüsünün pencere içinde bir
+düzeltme yazması koşuyu atar (gün içinde yazıldı, `gate.txt`). Her evre ayrı bir üreteç koşusudur ve ayrı yargılanır.
+
+| Koşu | Atıldı mı | Neden |
+|---|---|---|
+| pair1-1-m2, pair1-1-main | atıldı (bütün evreler) | 07:24 UTC'den önce başladılar: başka paketlerin derleyici sunucusu, bir MSBuild düğümü ve paylaşılan LocalDB örneği 0-31'de koşuyordu (lider 07:23:28'de sınırladı); örnekleyicide pencere içinde 13 mantıksal işlemciye çıkan dış yük |
+| pair1-3-m2, `/sync` evresi | geçersiz | Üreteç: 32 port tükenmesi hatası (yükün aynı port aralığını hemen önce kullanması); bu koşunun yük ve geçmiş evreleri geçerli |
+| Öteki evreler | geçerli | Kararlı pencerelerde dış süreç yok. Örnekleyicinin "bütün işlemcilerde `sqlservr`" kayıtlarının büyük çoğunluğu kümenin kendi SQL sürecidir (maske tutmadı, yukarıda); paylaşılan örnek 08:04'ten sonra pencerelerde görülmedi |
+
+Geçerli evreler: yük ve geçmiş M2 yanında 4 (pair1-2, -3, -4, -5), main yanında 3 (pair1-2, -3, -4); `/sync` iki yanda 3 (M2:
+-2, -4, -5; main: -2, -3, -4). Üretecin gecikmesi p99 0,41–2,02 ms, işlemcisi 8 mantıksal işlemcinin %46,9–49,5'i (yük).
+
+### 3.3 Sonuçlar
+
+Süreler ms; "en kötü" geçerli evrelerin en kötüsüdür, parantez içinde koşu başına değerler sırayla.
+
+| Sayı | M2 (`0e726ba`) en kötü | main (`3ffa576`) en kötü | Koşular, M2 | Koşular, main |
+|---|---|---|---|---|
+| Fan-out send→ack p99 | 12,06 | 12,66 | 12,06 / 9,48 / 3,38 / 9,05 | 12,66 / 6,46 / 7,67 |
+| Sohbet send→ack p99 | 14,80 | 15,02 | 14,80 / 10,23 / 6,84 / 10,84 | 15,02 / 9,48 / 9,74 |
+| Fan-out canlı teslim p99 | 15,62 | 16,56 | 15,62 / 11,92 / 6,62 / 11,70 | 16,56 / 9,61 / 10,20 |
+| En yavaş alıcı p99 | 19,70 | 19,95 | 19,70 / 16,07 / 9,34 / 16,35 | 19,95 / 13,14 / 14,41 |
+| Geçmiş p50 / p99 (500/sn) | 0,89 / 2,70 | 0,88 / 2,54 | p99 2,19 / 2,45 / 2,70 / 2,28 | p99 2,53 / 2,15 / 2,54 |
+| `/sync` p50 / p99 (625/sn) | 1,76 / 6,03 | 2,51 / 7,54 | p50 1,64 / 1,48 / 1,76; p99 4,80 / 4,46 / 6,03 | p50 2,45 / 2,16 / 2,51; p99 7,10 / 6,60 / 7,54 |
+| `/sync` üst onda bir p99 | 7,64 | 10,04 | 6,24 / 5,76 / 7,64 | 9,42 / 8,86 / 10,04 |
+
+Ürün koşulları: her geçerli yük evresinde iki yanda da 0 `ResyncRequired`, 0 kuyruk taşması, 0 atılan çerçeve, 0 `RATE_LIMITED`,
+canlı yol dışı ilk geliş ≤ %0,01. **İki başarısız denetim** (geçerli evrelerde, ürünün davranışı): pair1-5-m2'nin yükünde ve
+pair1-4-main'in `/sync` evresinde rampadaki bir istemcinin ilk `/sync`'i **503** aldı (`connections.synced` 14.999/15.000; düğüm
+logunda olay 1091, bağlantı aşamasında SQL hatası 233 sınıf 20: M2'nin Bulgu 4'ünün ilk hatasıyla aynı biçim, M7'nin izleme
+listesindedir); pair1-5-m2'nin yükünde ayrıca 1 canlı tel çifti. İkisi de iki yapıda görüldüğü için dalga 1'e bağlanmaz;
+sayıları ölçüm satırlarına girmez.
+
+### 3.4 Karar (tanı)
+
+- **Gönderim, fan-out ve geçmiş: fark yok.** İki yanın en kötüleri 0,2–0,9 ms içindedir, koşular arası yayılım iki yanda da
+  bundan büyüktür (fan-out ack p99 M2'de 3,4–12,1, main'de 6,5–12,7). §6'nın "M2'de aynı yapının koşuları arasında görülen yayılım
+  (send→ack p99 10–36 ms)" sınırının çok içindedir; P20 (ag)'nin geçmiş sayfası şüphesi (satır başına "benim tepkim" araması) M2
+  biçimli veride görünmez (bu veride tepki özeti yoktur; uç biçim o soruyu sorar).
+- **`/sync` main'de tutarlı olarak daha yavaş:** p50 +0,7 ms (1,48–1,76'ya karşı 2,16–2,51), p99 +1,5 ms (en kötü 6,03'e karşı 7,54),
+  üst onda bir p99 +2,4 ms; her main koşusu her M2 koşusundan yavaştır. Mutlak değerler §1.3'ün `/sync` sınırının (100 ms) çok
+  altındadır ve fark gönderim yolunda değildir. Neden bu çiftte ayrıştırılmadı; ilk aday M3'ün `/sync` satırına eklediği alanlar ve
+  birleşimlerdir (`teamId`, `visibility`, sayaçlar; `docs/protocol.md` "`GET /api/v1/sync` satırının M3 alanları"), P20'nin
+  listesindeki üç şüphe değil. Uç biçimli çift `/sync`'i de ölçer.
+- Koşul: SQL her iki yanda da sınırlanmamıştı (bütün işlemcilerde); sonraki çift ve kayıtlı kümeler SQL'i SQL Server'ın içinden
+  bağlar (lider kararı, araç `201cb52`), bu yüzden iki çiftin koşulu bu noktada farklıdır.
+
+## 4. Dalga 1'in önce/sonra çifti, uç biçimli veri (2026-12-01, `m3-measure`)
+
+`docs/m3-plan.md` P20 (ag): her mesajda eksik bir tepki özeti (iki tepki veren, biri listede; `reactions`'ta iki satır), mesajların
+üçte ikisi thread yanıtı, yanıtı olan her kökün `thread_meta` satırı. Yalnız geçmiş ve `/sync` (lider kararı), iki yanda ikişer
+geçerli evre. Yapılar ve araç bölüm 3'teki gibi (`0e726ba` ve `3ffa576`'nın kopyası). Ham dosyalar `docs/m3-runs/pair2/` (koşu başına `-history`, `-sync`, `-cpu`; atılanlar dahil; `gate.txt`).
+
+### 4.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Veri | Yeni tohum `yanki-seed --m3-shape` (tohum 1, M2'nin üçüncü kümesinin parametreleri, 20,1 dk): 15.050 kullanıcı, 50.000.000 mesaj, 17.303.717 kök, 50.000.000 tepki özeti, 100.000.000 `reactions` satırı, 16.632.158 `thread_meta` satırı; `AUTO_CLOSE OFF` |
+| İşlemci düzeni | Üreteç 0-7, düğüm 12-23 (bölüm 3 ile aynı). **SQL 8-11'de bir iş nesnesiyle (job object) sınırlı** ve tuttu: koşunun başında ve sonunda süreç maskesi `0xF00`, SQL Server'ın kendi görüşü (`sys.dm_os_sys_info.process_physical_affinity`) `{{0,f00}}`. Bölüm 3'te SQL sınırsızdı: iki çiftin bu koşulu farklıdır |
+| SQL'i bağlamanın yolu | Liderin istediği "SQL Server'ın içinden bağlama" LocalDB'de **etkisizdir**: `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY CPU = …` hatasız kabul edilir, `affinity_type` `AUTO` kalır, zamanlayıcılar süreç maskesinin bütününde kalır (`cpu_count` 8, Express sınırı). Dışarıdan konan süreç maskesini SQL Server bir dakika içinde geri alır (bölüm 3). İş nesnesinin yakınlık sınırını çekirdek uygular, süreç genişletemez; süreç yaşadıkça sürer. İlk deneme (SQL bağsız) durduruldu ve atıldı. Araç `de2bb23`'ten beri SQL'i böyle sınırlar ve geri okur |
+| Oturum | Bu bölümün bütün koşuları yükseltilmiş (yönetici) oturumdan; oturum 2026-12-01T11:06:42Z'de yükseltilmiş doğrulandı. Önceki kurallar değişmedi (hizmet, kurulum, sistem ayarı yok) |
+| Makinenin başka yükü | 500M indeks kurulumu (`yanki-seed index`, ürünün yeniden kurması) 24-31'de, çift boyunca (lider onayı). Sahibin yedi laboratuvar sanal makinesi aynı ana makinede çalışıyordu (2026-11-29'dan beri; M2'nin kümeleri ve sabahki çift sırasında da açıktılar: yeni bir koşul değil, yeni görünen bir koşul); Windows Search hizmeti. Başka bir paket 12:15 UTC'den sonra durduruldu |
+
+### 4.2 Geçerlilik kuralı (koşulardan önce yazıldı, gün içindeki düzeltmesiyle)
+
+Bölüm 3.2'nin kuralı, şu eklemeyle (lider onayı, 2026-12-01, bundan sonraki bütün kümelerde de geçerli): sahibin sanal
+makinelerinin süreçleri (`vmmem`) ve Windows Search (`SearchIndexer`) için bir evre, böyle bir süreç ardışık iki 5 sn'lik örnekte
+≥ 1 mantıksal işlemci ya da tek bir örnekte ≥ 2 kullanırsa atılır; 1–2 arasındaki tek bir örnek evreyi tutar ve burada değeriyle
+yazılır. Tutulan evre tam sayılır (kaçırdığı sınır kaçırılmıştır). Öteki bütün yabancı süreçler için katı kural sürer (tek örnekte
+≥ 1). Örnekleyici 12:05 UTC'den sonra ≥ 1 kullanan yabancı sürecin komut satırını (ilk 200 karakter) ve üst sürecini de yazar.
+Kural çiftin iki yanına aynen uygulanır.
+
+**Sürekli yük kuralı** (lider, 2026-12-01 akşamı): sahibin makinesindeki bir çevre birimi üreticisinin yazılımına ait arka plan
+ajanı 16:54 UTC'den beri sürekli ~1,0 mantıksal işlemci kullanıyor (sabitlenmemiş, 32 mantıksal işlemciden biri; sahibin yazılımı,
+sınırlanmaz). Bu tek süreç için koşu, yükü her örnekte 0,8–1,3 mantıksal işlemci arasında kaldığı sürece tutulur ve tutulan her koşu
+onu ortalamasıyla listeler; 2'nin üstündeki bir örnek evreyi `vmmem`'deki gibi atar. Gerekçe: yalnız gecikmeleri artırabilir,
+onun altında tutan sınır tutmuştur. Karşılaştırılan kümeler (temel ve `rev`) aynı koşulda koşar; süreç kümenin ortasında durur ya
+da değişirse eksik olan aynı koşulda yeniden alınır.
+
+Sahip bu ajanı 2026-12-01 yaklaşık 20:50 UTC'de kapattı. Kapandığı sırada süren koşular tutulur ve kapanış anıyla listelenir; ajan
+geri gelirse onun için de katı kural geçer. Bu kurallardan biriyle atılan bir koşunun sayıları, mutlak bir sınırın tuttuğuna kanıt
+olarak yazılabilir ("bozulma altında tuttu"); karşılaştırmada ve kaçırılan bir sınırı açıklamakta hiç kullanılmaz. Çekirdeğin
+`System` sürecinin örnekleri (ölçülen süreçlerin kendi G/Ç'si, örneğin belleğe sığmayan bir indeksin okunması) listelenir ve bir
+koşuyu hiç atmaz (lider, 2026-12-01); `vmmem` kendi kuralında kalır. Bir satır yalnız üç geçerli koşuyla "tuttu" olur; geçerli,
+ürün kaynaklı bir kalışla ve geçerli ya da atılmış öteki her deneme aynı biçimde kaldığında "tutmadı" olur; atılmış koşular tek
+başına iki yönde de karar vermez (lider, 2026-12-02).
+
+**Sahibin sanal makinelerinin ritmi** (2026-12-01 akşamı, arama koşularında görülen): `vmmem` yaklaşık 20 dakikada bir, bir dakika
+kadar 1–1,7 mantıksal işlemci kullanır (23:09:31–23:10:11 ve 23:30:53–23:31:53 UTC; öncesinde 22:00:06–22:00:36'da 2,0–2,5).
+10 dakikalık bir ölçüm penceresi bu yüzden nadiren temiz çıkar. Bu makinede bir satırı yeniden alan, pencereyi bir patlamanın hemen
+ardından başlatmalı ya da sanal makinelerin sahibinden o süre için kapatılmasını istemelidir.
+
+### 4.3 Geçerlilik ve atılanlar
+
+| Koşu | Sonuç | Neden |
+|---|---|---|
+| pair2-1-m2 (SQL bağsız ilk deneme, 11:28 UTC) | durduruldu, atıldı | `ALTER SERVER CONFIGURATION` etkisiz kaldı (4.1); ham dosyası kayda alınmadı |
+| pair2-1-m2 | iki evre de atıldı | Geçmiş: `vmmem` 90 sn boyunca 1,3–3,7 mantıksal işlemci (11:37:28–11:39:00 UTC); `/sync`: `vmmem` ardışık iki örnekte 1,07 ve 1,13 (o saatte süreç kimliği yazılmıyordu, en temkinli okuma) |
+| pair2-1-main | iki evre de atıldı | Geçmiş: `SearchIndexer` ardışık 1,88 ve 1,71; `/sync`: başka bir paketin `node.exe`'si 1,31 (katı kural). Lider o paketi 12:15 UTC'de durdurdu |
+| pair2-2-m2, pair2-4-m2 (M2); pair2-2-main, pair2-3-main (main) | geçerli | 4.2'nin kuralıyla tutulan tek örnekler: `vmmem` 1,20 ve 1,08 (pair2-2-m2), 1,02 (pair2-2-main), 1,14 ve `SearchIndexer` 1,00 (pair2-3-main), 1,16 (pair2-4-m2) |
+
+Sıra m2, main, m2, main, main, m2 oldu (bir yardımcı betik hatası art arda iki main koşusu başlattı; ikincisi geçerli main koşusu
+olarak tutuldu, ardından bir M2 koşusu eklendi). Bu kurala göre atılan evre: 4 (iki koşu); sahibin sanal makineleri ve Windows
+Search bütün koşularda çalışıyordu. SQL'in süreç maskesi her koşunun başında ve sonunda `0xF00`. Üretecin gecikmesi p99 0,42–0,72 ms;
+her geçerli evrede 0 hata, bütün yanıtlar 200 (rampa dahil: bu çiftte rampada `/sync` 503'ü yok; yük evresi koşmadığı için tel
+çifti sayılmaz).
+
+### 4.4 Sonuçlar
+
+Süreler ms; "en kötü" iki geçerli evrenin en kötüsü, parantezde koşu başına değerler.
+
+| Sayı | M2 (`0e726ba`) en kötü | main (`3ffa576`) en kötü | Koşular, M2 | Koşular, main |
+|---|---|---|---|---|
+| Geçmiş p50 (500/sn) | 0,86 | 1,15 | 0,86 / 0,85 | 1,15 / 1,15 |
+| Geçmiş p99 | 2,45 | 3,71 | 2,45 / 2,18 | 2,78 / 3,71 |
+| `/sync` p50 (625/sn) | 1,59 | 2,22 | 1,51 / 1,59 | 2,22 / 2,20 |
+| `/sync` p99 | 4,84 | 6,47 | 4,84 / 4,61 | 6,47 / 6,19 |
+| `/sync` üst onda bir p99 | 6,30 | 8,32 | 6,30 / 5,92 | 8,32 / 7,62 |
+
+### 4.5 Karar (tanı)
+
+- **Geçmiş, uç biçimde main'de daha yavaş:** p50 +0,3 ms (%34), p99 +0,3–1,3 ms. M2 biçimli veride (bölüm 3) fark yoktu; uç
+  biçimde her satırın eksik tepki özeti "benim tepkim" aramasını yapar, yani P20 (ag)'nin şüphesi bu veride görünür ve ölçülür.
+  Mutlak değerler sınırın (geçmiş p99 50 ms) çok altındadır.
+- **`/sync` main'de bölüm 3'teki kadar yavaş:** p50 +0,6 ms, p99 +1,6 ms, üst onda bir +2,0 ms; uç veri farkı büyütmez (bölüm 3:
+  +0,7 / +1,5 / +2,4). İlk aday yine M3'ün `/sync` satırına eklediği alanlardır.
+- Bu çift gönderim yolunu ölçmez (lider kararı: yalnız geçmiş ve `/sync`); §6'nın durdurma kuralının (send→ack yayılımı) konusu
+  değildir. İki fark da tanıdır, bir satırı kapatmaz ve açmaz.
+
+## 5. §1.3 madde 3: sıcak yol, arama rolü çalışırken (`m3-measure`)
+
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar ve geçerlilik aynı bölümün sonuna eklenir.
+
+### 5.1 Plan
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `a5bc29d`, Release, `m3-measure` çalışma ağacında yeniden derlendi (araçlar dalın kendi commit'lerinden) |
+| Veri | Bölüm 3'ün M2 biçimli veritabanı (15.050 kullanıcı, 50M mesaj), `AUTO_CLOSE OFF` |
+| İşlemci düzeni (lider kararı) | Üreteç 0-7 (fiziksel 0-3); SQL 8-15 (fiziksel 4-7), iş nesnesiyle sınırlı, koşunun başında ve sonunda geri okunur (tutmayan koşu geçersiz); düğüm ve iki arama süreci 16-31 (fiziksel 8-15). İndeksleyicinin maliyeti bu sayılara dahildir (arama süreçleri düğümle aynı işlemcilerde). M2'nin kümeleri SQL sınırsızken koştu: mutlak sayılar M2'ninkilerle gevşek karşılaştırılır; madde 3'ün sınırı mutlaktır |
+| Arama | İki `search` rolünde süreç (`yanki-cluster search up --count 2`), her biri kendi indeks dizininde, ilk açılışta indeksi SQL'den kurar; koşu boyunca canlı beslemeyi uygular, sorgu almaz. `load --search` koşunun başında ve sonunda durumlarını yazar; biri durmuşsa koşu geçersiz |
+| Temel küme | M2 madde 3'ün yükü (`yanki-cluster load --search`): 15.000 istemci, `load-1k-0`'a 200 msg/s, sohbet 500 msg/s, ısınma 2 dk, kararlı 20 dk. Sınır: fan-out ve sohbet send→ack p99 < 30 ms, fan-out canlı teslim p99 < 150 ms. En az üç geçerli koşu, en kötüsü; altı denemede durur |
+| `rev` kümesi | Aynı yük ve aynı süreler, üstüne `load-1k-0`'da: **sürekli** saniyede 20 tepki ve 5 düzenleme (`--reaction-rate 20 --edit-rate 5`) bütün kararlı durum boyunca; **patlama** kararlı durumun 5. dakikasında kanalın 1.000 üyesinin her biri 10 sn içinde en son mesaja bir tepki (`--react-burst-at 5m`, pencere 10 sn); **dalga** kararlı durumun 12. dakikasında istemcilerin üçte biri yeniden bağlanır (`--reconnect-at 12m`). Üç durum tek koşunun evreleridir ve ayrı raporlanır (patlama [5 dk, 5 dk 30 sn), dalga [12 dk, 13 dk), kalanı sürekli); her evrenin ack p99 < 30 ms ve fan-out canlı teslim p99 < 150 ms'si ayrı denetimdir, biri kalırsa koşu kalır. `ResyncRequired` payı ve `/changes` yükü (istek, süre, değişiklik sayısı) kaydedilir. En az üç geçerli koşu |
+| Yeniden kurma sırasında | Temel kümenin koşullarında bir koşu; kararlı durumun başında arama süreçlerinden birinin dizininde `yanki search rebuild` başlar (tarama hızı sınırsız, ürünün varsayılanı). Send→ack p99 kaydedilir; sınırı aşarsa `Yanki:Search:RebuildRowsPerSecond` gerekir (P20 (ac)) |
+| Her koşuda sayılan | Rampada `/sync`'i 503 alan istemci (SQL hatası 233) ve canlı tel çifti: ayrı satırda, ölçüm satırının dışında (lider karar verir) |
+| Geçerlilik | Üretecin kendi kapısı (hız ±%1, zamanlayıcı gecikmesi p99 ≤ 5 ms, işlemci ≤ %80, port tükenmesi 0, kararlı ≥ 20 dk) ve 4.2'nin yabancı süreç kuralı. Üreteç kapısı 8 mantıksal işlemcide tutmazsa kayıttan önce lidere söylenir |
+
+### 5.2 Geçerlilik (2026-12-01, 17:40–21:40 UTC)
+
+| Koşu | Başlangıç (UTC) | Sonuç | Not |
+|---|---|---|---|
+| base-1, base-2, base-3 | 17:41, 18:06, 18:30 | geçerli | Ajan her örnekte 0,8–1,3 (ortalama 1,02); 4.2'nin kuralıyla tutulan tek örnekler: `vmmem` 1,12–1,62 (koşu başına 3–5), `SearchIndexer` 1,11 (base-3) |
+| rebuild-1 | 18:54 | atıldı (`vmmem`) | `vmmem` 19:00:05–19:00:35 arasında ardışık altı örnekte 1,03–1,17. Sayıları "bozulma altında tuttu" olarak yazılır (4.2) |
+| rev-1, rev-2 | 19:59, 20:23 | geçerli | Ajan bütün koşu boyunca 1,02; `vmmem` 1,01–1,07 tek örnekler |
+| rev-3 | 20:47 | atıldı (katı kural) | Ajan kararlı durumun ikinci dakikasında kapandı (son örneği 20:51:49, 0,39–0,50'ye inerek); 20:54:04'te bu oturumun kendi masaüstü uygulaması 1,28 (katı kural). Sayıları gözlem olarak 5.5'te |
+| wavediag-1 | 21:17 | tanı, kayıt değil | Ajan kapalı; `vmmem` 1,06–1,60 tek örnekler |
+
+Her koşunun başında ve sonunda SQL'in maskesi `0xFF00` (iş nesnesi, geri okundu); iki arama süreci her koşunun sonunda çalışıyordu,
+besleme gecikmesi sonda 160–307 ms. Üreteç: zamanlayıcı gecikmesi p99 1,25–2,39 ms, işlemci 8 mantıksal işlemcinin %38–44'ü, port
+tükenmesi 0. Her koşuda 15.000 istemcinin hepsi rampada `/sync`'i tamamladı (rampada 503 yok). Canlı tel çifti: temel ve
+yeniden kurma koşularında 0; `rev` koşularında 1, 8, 2 (hepsi dalga evresinde, M2'nin kaos kaydının izin verdiği aralıkta).
+`rev` koşularından önce iki arama sürecinin de hazır olduğu, bekleyen kuşak ve yeniden kurma olmadığı denetlendi (lider kuralı:
+`rev` temel kümenin durumundan başlar).
+
+### 5.3 Temel küme
+
+Süreler ms, send→ack ve canlı teslim p99.
+
+| Sayı | Sınır | base-1 | base-2 | base-3 | En kötü |
+|---|---|---|---|---|---|
+| Fan-out ack | < 30 | 2,18 | 8,82 | 7,93 | **8,82** |
+| Sohbet ack | < 30 | 5,22 | 11,21 | 10,49 | **11,21** |
+| Fan-out canlı teslim | < 150 | 5,37 | 11,45 | 10,58 | **11,45** |
+| Sohbet canlı teslim | – | 5,46 | 12,27 | 11,56 | 12,27 |
+| En yavaş alıcı (fan-out) | – | 7,06 | 14,67 | 14,20 | 14,67 |
+
+Kuyruk taşması, düşen çerçeve, `ResyncRequired`, `RATE_LIMITED`: üçünde de 0. **Madde 3 arama rolü çalışırken tutar.**
+
+### 5.4 Yeniden kurma sırasında (rebuild-1, atıldı; bozulma altında tuttu)
+
+`yanki search rebuild` kararlı durumun başında (18:57:32 UTC) arama süreci 0'da başladı, 19:57:35'te bitti: yaklaşık 56M satır
+60 dakikada (tarama 3.511 sn, yetişme 92 sn). Koşunun 20 dakikası boyunca: fan-out ack p99 5,93, sohbet ack 8,62, fan-out canlı
+teslim 8,74, en yavaş alıcı 11,89 ms; taşma, `ResyncRequired` ve `RATE_LIMITED` 0. Koşu 4.2'nin `vmmem` kuralıyla atıldı ve yeniden
+alınmadı (lider): bozulma yalnız gecikmeyi artırabilir, sınır onun altında tuttu. **P20 (ac): `Yanki:Search:RebuildRowsPerSecond`
+gerekmiyor**; sınırsız tarama bu düzende sıcak yolu sınırın çok altında bırakır.
+
+### 5.5 `rev` kümesi: tutmadı, ürün kaynaklı
+
+Evre başına p99 (ms). Sürekli = dalga ve patlama dışındaki kararlı durum (1.110 sn), patlama [5 dk, 5 dk 30 sn), dalga
+[12 dk, 13 dk).
+
+| Evre, sayı (sınır) | rev-1 | rev-2 | rev-3 (atıldı, gözlem) |
+|---|---|---|---|
+| Sürekli: fan-out / sohbet ack (< 30) | 6,71 / 9,02 | 5,90 / 7,54 | 5,07 / 6,84 |
+| Sürekli: tepki / düzenleme ack | 7,60 / 8,30 | 7,17 / 8,78 | 6,64 / 8,10 |
+| Sürekli: fan-out canlı teslim (< 150) / değişiklik canlı teslim | 9,23 / 10,04 | 7,99 / 9,18 | 7,40 / 8,52 |
+| Patlama: fan-out / sohbet ack | 8,58 / 8,46 | 5,04 / 5,78 | 4,50 / 5,93 |
+| Patlama: tepki ack / değişiklik canlı teslim | 24,58 / 24,02 | 6,46 / 8,17 | 7,49 / 8,54 |
+| **Dalga: fan-out / sohbet ack** | **3.885 / 2.177** | **3.013 / 2.171** | 3.754 / 3.109 |
+| Dalga: fan-out canlı teslim | 3.887 | 3.033 | 3.762 |
+| Dalga: tepki / düzenleme ack | 3.412 / 3.764 | 2.429 / 2.654 | 3.568 / 4.088 |
+| `ResyncRequired` (hepsi dalgada, hepsi kapsamlı) | 518 | 558 | 602 |
+| Kuyruk taşması / düşen çerçeve | 1 / 257 | 2 / 514 | 1 / 257 |
+| `RATE_LIMITED` (ws) | 945 | 797 | 842 |
+| Yeniden bağlanma: `ReplayComplete` p99 / en çok | 14.295 / 14.600 | 15.000 / 16.451 | 12.591 / 14.399 |
+| `/changes` okumaları: istek / mesaj / p99 | 444 / 35.606 / 4.407 | 424 / 30.804 / 2.519 | 402 / 29.201 / 4.284 |
+
+Sürekli ve patlama evreleri üç koşuda da sınırın çok altında; dalga evresi üçünde de kalır. **Karar: madde 3'ün `rev` satırı
+tutmadı, ürün kaynaklı.** Karar iki geçerli koşuya (rev-1, rev-2) dayanır: "tutmadı" için ürün kaynaklı iki geçerli kalış yeter,
+üç geçerli koşu yalnız "tuttu" için gerekir; bu gece başka `rev` koşusu alınmadı (lider). Dalgada yeniden bağlanan istemcilerin
+yetişme okumaları (önce kaldığı yerden sürdürme okuması, sonra `/sync`) SQL'in işlemcilerini yaklaşık 16–17 sn doyurur ve bütün
+istemcilerin gönderimleri onların arkasında bekler (`LCK_M_U`, zamanlayıcı yol vermeleri); aynısı `rev` trafiği olmadan da olur
+(5.6); M2'nin kapanış yapısında aynı dalga SQL'i doyurmaz ve koşu geçer (5.7).
+
+### 5.6 Dalga tanısı (wavediag-1, 21:17–21:40 UTC; tanı, kayıt değil)
+
+Temel yük ve yalnız dalga (`--wsload:reconnect-at 12m`, `rev` trafiği yok), aynı yapı ve aynı düzen. Koşu dalga yüzünden kalır:
+whole-run fan-out ack p99 100,9 ms, `ReplayComplete` en çok 18.517 ms, `RATE_LIMITED` 86.
+
+- **Gönderene göre ayrım** (üretecin `waveSplit`'i, dalganın dakikası): fan-out ack p99 dalganın kopardığı gönderenlerde 2.181,
+  ötekilerde 2.019 ms; sohbet 2.086 ve 2.601 ms. Bekleme gönderenin kendi yeniden bağlanmasından değil, ortak bir kaynaktan gelir.
+- **Üretecin dağıtımı:** kopan istemci 0–2 sn tekdüze rastgele bekleyip yeniden bağlanır; üretecin zamanlayıcı gecikmesi dalgada en
+  çok 90 ms (koşunun p99'u 1,79 ms). Dalga, üretecin kendi yayılımıyla 2 sn'ye yayılmış 5.000 bağlantıdır.
+- **SQL:** SQL'in 8 mantıksal işlemcisi 21:32:24–21:32:39 arasında 16 saniye boyunca ≥ %90 dolu (saniyelik örnek). Dalgadan 8 sn önce
+  ve 150 sn sonra alınan iki `sys.dm_exec_query_stats` / `sys.dm_os_wait_stats` görüntüsünün farkı (kümenin kendi örneğinde):
+  sürdürme okuması (`@reads` JSON'lu toplu okuma) 6.304 yürütme, yürütme başına 13,2 ms işlemci ve 2.088 mantıksal okuma (toplam
+  83 sn işlemci, iki görüntü arasındaki SQL işlemci süresinin %66'sı); `/sync` okuması 5.479 yürütme, 4,27 ms ve 2.511 okuma (23 sn);
+  gönderimin dört ifadesi birlikte 104.819 yürütme, yürütme başına 0,17 ms işlemci. Bekleme farkları: `LCK_M_U` 328 sn
+  (2.695 bekleme), `SOS_SCHEDULER_YIELD` 241 sn, `PAGEIOLATCH_SH` 228 sn (281.194 bekleme).
+- **Sunucunun sayaçları** (düğümün döküm dosyası): `ResyncRequired` nedene göre `replay_buffer` 305, `replay_plan` 172,
+  `queue_overflow` 1, `replay_abandoned` 1 (toplam 479). Tek kuyruk taşması bir bağlantının tek bir konuşmaya ait giden kuyruğudur
+  (`scope=conversation`, olay 1100 `ConversationOverflow`, 21:32:26 UTC, dalgadan 3 sn sonra): o konuşmanın 257 çerçevesi düştü ve
+  bağlantıya konuşma çapında yeniden eşitleme istendi; konuşmanın kimliği günlüğe yazılmıyor (yakalanmadı). `RATE_LIMITED`'in
+  kaynağı istek kuyruğu bütçesidir (`budget=request_queue`, 86).
+- **Yakalanmayanlar:** sunucunun dakika serileri ve SQL'in istek yuvası beklemeleri.
+- **Düzeneğin payı (olgu olarak, kararı yumuşatmaz):** SQL 8 mantıksal işlemciyle (fiziksel 4 çekirdek) sınırlıdır. Örnek LocalDB'dir
+  (SQL Server 2025 Express): arabellek havuzu Express sınırında, 1.410 MB'ta (`bufferPages` 180.424 sayfa, koşunun başında ve
+  sonunda; dalga tanılarından sonra `sys.dm_os_buffer_descriptors` 1.409 MB); veritabanının kullanılan sayfaları 18,3 GB'tır. `PAGEIOLATCH_SH`'nin 228 sn'si dalganın okumalarının bir kısmının
+  fiziksel olduğunu gösterir; Standard/Enterprise sürümlü ve belleği bol bir üretim sunucusunda bu pay küçülür, işlemci payı
+  (sürdürme okumasının yürütme başına 13 ms'si) kalır.
+
+### 5.7 Aynı dalga M2'nin kapanış yapısında (wavediag-m2, 21:47–22:11 UTC; tanı, kayıt değil)
+
+M2'nin kapanış yapısı (`0e726ba`), aynı veritabanı, aynı yük, dalga kararlı durumun 12. dakikasında, aynı gönderen ayrımı (üretece
+yalnız `waveSplit` eklendi, ürün kodu M2'nin) ve aynı iki SQL görüntüsü (dalgadan 8 sn önce ve 150 sn sonra). SQL aynı iş nesnesiyle
+`0xFF00`'da (sonda geri okundu). Farklar: M2'de arama rolü yok, arama süreçleri çalışmadı; `vmmem` 22:00:06–22:00:36'da 2,0–2,5
+mantıksal işlemci kullandı (dalgadan 2 dk önce; 4.2'ye göre atılırdı, yalnız M2'nin sayılarını kötüleştirebilir), dalganın dakikasında
+yok.
+
+| Sayı | main (wavediag-1) | M2 (wavediag-m2) |
+|---|---|---|
+| Sürdürme okuması: yürütme / yürütme başına işlemci / mantıksal okuma | 6.304 / 13,2 ms / 2.088 | 62 / 0,89 ms / 389 |
+| `/sync` okuması: yürütme / işlemci / okuma | 5.479 / 4,27 ms / 2.511 | 5.000 / 2,05 ms / 2.096 |
+| Gönderim ekleme ifadesi: yürütme / işlemci / okuma | 104.819 / 0,072 ms / 13,4 | 104.869 / 0,068 ms / 13,4 |
+| Gönderimin dört ifadesi birlikte, yürütme başına işlemci | 0,17 ms | 0,16 ms |
+| İki görüntü arasında SQL işlemci süresi | 126 sn | 29 sn |
+| SQL'in ≥ %90 dolu olduğu saniye | 16 | 0 |
+| Bekleme farkı: `LCK_M_U` / `SOS_SCHEDULER_YIELD` / `PAGEIOLATCH_SH` | 328 / 241 / 228 sn | 0 / 1,3 / 34 sn |
+| Dalganın dakikasında fan-out ack p99, kopan / öteki | 2.181 / 2.019 ms | 23,0 / 33,1 ms |
+| Dalganın dakikasında sohbet ack p99, kopan / öteki | 2.086 / 2.601 ms | 20,6 / 34,6 ms |
+| `ResyncRequired` (sunucu, nedene göre) | 479 (`replay_buffer` 305, `replay_plan` 172, `queue_overflow` 1, `replay_abandoned` 1) | 0 |
+| Kuyruk taşması / düşen çerçeve / `RATE_LIMITED` | 1 / 257 / 86 | 0 / 0 / 0 |
+| `ReplayComplete` p99 / en çok | 17.056 / 18.517 ms | 2.056 / 2.175 ms |
+| Sunucuda yeniden oynatma süresi p99 / en çok | 16.384 / 17.652 ms | 108 / 189 ms |
+| Koşunun bütünü: fan-out / sohbet ack p99 | 100,9 / 22,1 ms (kaldı) | 7,36 / 10,09 ms (geçti) |
+
+M2'nin 62'si sayım değildir: iki yapının yeniden oynatma yolu aynıdır (boş olmayan her `Hello` önce bir sınır okuması yapar) ve M2'nin
+düğümü 5.000 yeniden oynatmada 5.632 SQL gidiş-dönüşü sayar (main 4.992'de 6.555). Görüntülerde her yapıda `@reads`'li tek bir önbellek
+girdisi var (tek imza, `nvarchar(max)`; ayrı uzunluk imzası yok); M2'ninki dalgadan önceki görüntüde hiç yok ve dalganın sonunda
+62 yürütmeyle duruyor, yani girdi dalga sırasında önbellekten düşüp yeniden derlenmiş, önceki yürütmelerinin sayaçları onunla
+gitmiş (girdinin `creation_time`'ı alınmadı). M2'nin sürdürme okuması için toplam işlemci yakalanmadı; 0,89 ms / 389 okuma son 62
+yürütmenin ortalamasıdır, iki görüntü arası toplam işlemci (29 sn) düşen yürütmeleri içermez. Düğümün kendi sayaçları farkı yine
+gösterir: yeniden oynatma süresi p50 main'de 4.871 ms, M2'de 11 ms; okuma eşzamanlılık sınırında bekleme p99 main'de 11.585 ms,
+M2'de 49 ms. `/sync` okuması iki yapıda da çağrı başına tek ifade ve tek girdidir (main 5.479, M2 5.000 yürütme pencere içinde;
+main'deki 479'luk fazla, 479 `ResyncRequired`'la aynı sayıdadır; sonrasındaki `/sync` olması olası, ayrı sayılmadı).
+
+M2'de dalga SQL'i doyurmaz ve koşu geçer. Fark sürdürme okumasındadır: main'de yeniden bağlanan her istemci için yaklaşık bir kez
+(6.304 yürütme, 5.000 yeniden bağlanma) ve yürütme başına 13 ms işlemciyle koşar; M2'de aynı sayıda koşar ama SQL'i doyurmaz. `/sync` okuması main'de
+yürütme başına iki kat işlemci harcar (4.2'deki `/sync` farkıyla aynı yönde). Gönderim ifadeleri iki yapıda aynıdır; main'deki
+gönderim gecikmesi onların kendi maliyetinden değil, doymuş SQL'de beklemekten gelir.
+
+## 6. §1.3 madde 7: web bütçeleri (2026-12-01, `m3-measure`)
+
+`clients/tools/web-perf` olduğu gibi (lider kararı; betikte değişiklik yok), `--feature-level 3 --variants fix`: betiğin kendi statik
+sunucusu ve WebSocket yerine geçen sayfa içi taklit (Hello'ya düzey 3'lük Welcome, ardından ReplayComplete, sonra sessiz), yerel
+depoda 500 konuşma × 200 mesaj, 100.000 mesajlık bir konuşma ve 4.000 mesaj geride ilk okunmamışı olan 5.000 mesajlık bir konuşma;
+mesajların üçte biri thread yanıtı. **Okuma kuralları:** bu sınırlar istemci tarafı satırlarıdır; soğuk açılış sayfanın HTML'inin
+gelişinden sayılır (yeni tarayıcı sürecinin bazı koşularda istekten önce ~950 ms beklemesi tarayıcınındır, betiğin README'si);
+gerçek düğümlü yol akış takımında sınanır. Kapı doğal hızdadır, beş koşunun ortancası; 4× işlemci kısıtlaması ayrıca kaydedilir.
+Ham çıktı `docs/m3-runs/web/`.
+
+### 6.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `a5bc29d`'nin web uygulaması, betiğin yaptığı üretim derlemesi (Vite, `apps/web/e2e/rig/web-build.ts`) |
+| Tarayıcı | Kurulu Microsoft Edge 158.0.4370.45, `playwright-core` ile yeni headless, GPU bileşimi, `--disable-gpu-vsync --disable-frame-rate-limit`, 1920×1080, ölçek 1; Node 24.16.0 |
+| Makine | 16 çekirdek / 32 mantıksal işlemci, ayrık GPU; ölçüm (Node, Edge ve alt süreçleri) 0-23'e sınırlı; 500M indeks kurulumu 24-31'de sürüyordu; başka paket durdurulmuştu (bayrak); sahibin sanal makineleri açıktı (4.2'nin kuralına göre tek örnekler: `vmmem` 1,04 ve 1,09) |
+| Zaman | 12:59–13:02 UTC, 5 koşu doğal + 5 koşu 4× |
+
+### 6.2 Kanal geçişi ölçüsü (lider kararı) ve ikinci küme
+
+Lider §6'nın tanımını netleştirdi: "diskten ≤ 120 ms" satırının ölçüsü, o yerel depoyla soğuk açılıştan sonra mesajları henüz
+bellekte olmayan bir konuşmanın ilk açılışıdır (yol değişiminden görünen son, yani en yeni satırın boyanmasına); "bellekten ≤ 50 ms"
+satırınınki aynı konuşmaya ikinci geçiştir. Betiğin "konuşma geçişi" ölçüsü zaten ilkidir: her koşu yeni bir tarayıcı sürecidir ve
+ilk açılan konuşmadan sonra koşu başına beş farklı konuşmaya geçer (beş koşuda 25 farklı konuşma; uygulama konuşmaların mesajlarını
+önceden yüklemez). Betiğe (liderin istisnası) yalnız ikincisi eklendi: aynı beş konuşmaya yeniden geçiş, koşu başına ortanca
+(`clients/tools/web-perf/measure.mjs`, 17 satır; aynı komutla tekrarlanır). Ölçüm aynı koşullarda 13:06–13:09 UTC'de yeniden alındı
+(`--skip-build`, aynı derleme); kayıtlı küme budur (`docs/m3-runs/web/web-perf-2026-12-01-b.txt`), ilk küme (12:59) yanında durur ve
+aynı sonucu verir. İkinci kümede sahibin sanal makineleri 13:07:19–13:07:45'te iki sanal makine aynı anda 1,0–1,26 mantıksal işlemci
+kullandı (ilk doğal koşular); ortanca kuralı bu koşuları atmaz, burada yazılır.
+
+### 6.3 Kayıtlı küme: yeniden alım (17:35–17:38 UTC, düzeltilmiş ölçü)
+
+Liderin sözüyle: `main` `cd89230`'ün betiği (geçiş ve yeniden ziyaret yalnız gezinmeden önce DOM'da olmayan bir listenin satırını
+sayar; ilk okunmamışta açılış da; 100k açılışı, atlama, soğuk açılış, gönderim ve kaydırma değişmedi), aynı derleme (`deaddec`'in
+web uygulaması; `cd89230`'dan sonra web'de değişiklik yok), tarayıcı ve alt süreçleri **sınırsız**, makinede bizim başka hiçbir
+şeyimiz yoktu (500M kurulumu bitmişti, arama süreçleri ve SQL örnekleri durdurulmuştu), başka paket yoktu, bayrak açıktı. Yabancı
+yük: sahibin makinesindeki bir çevre birimi üreticisinin yazılımına ait arka plan ajanı koşu boyunca sürekli ~1,0 mantıksal işlemci (16:54 UTC'den beri; aşağıdaki sürekli yük kuralı); `vmmem` tek
+örnekte 1,16. **Bu küme kayıttır; 6.2'nin iki kümesinin bütün sayıları onun yerine geçmiştir.** Ham çıktı
+`docs/m3-runs/web/web-perf-2026-12-01-c.txt`.
+
+| Bütçe (§1.3 madde 7, §6) | Sınır | Doğal hız (beş koşunun ortancası, en az–en çok) | Sonuç | 4× (kayıt) |
+|---|---|---|---|---|
+| İlk yükleme paketi, gzip (`apps/web` `size`) | ≤ 250 KB | 235,12 KB | **tutuyor** | – |
+| HTML gelişi → konuşma listesinin yerel depodan ilk satırı | ≤ 500 ms | 352 (313–361) | **tutuyor** | 1.029 (1.012–1.060) |
+| Soğuk açılış → yazmaya hazır | ≤ 1,5 sn | gezinmenin başından 1.383 (409–1.390); HTML gelişinden zaman çizelgesinin ilk satırı 404 | **tutuyor** | 1.364 gezinmeden |
+| Kanal geçişi diskten: mesajları bellekte olmayan konuşmanın ilk açılışı → en yeni satır | ≤ 120 ms | 60,8 (koşu ortancaları 66,9 / 61,2 / 58,4 / 60,8 / 59,2) | **tutuyor** | 158 (155–165) |
+| Kanal geçişi bellekten: aynı konuşmaya yeniden geçiş → en yeni satır | ≤ 50 ms | **56,9** (62,0 / 56,5 / 56,9 / 56,8 / 57,6) | **tutmuyor** | 152 (150–155) |
+| 100k konuşmada 60 fps (yukarı kaydırma 6 sn, 5.000 px/sn) | 60 fps | teslim edilen 60 Hz kare %100 (100–100); p99 kare 17,9 ms; en uzun 19,6; zıplama 0 px | **tutuyor** | %96,4; zıplama 414 px |
+
+Ek sayı (satırın ölçüsü değil): 100k mesajlık konuşmanın ilk açılışı → en yeni satır 116 ms (112–122); 4×'te 261. Öteki ölçüler
+(doğal / 4×): gönderim → bekleyen satır 50 satırlık pencerede 10,1 / 53,5 ms, büyümüş pencerede 36,8 / 145 ms; `seq`'e atlama
+62,1 / 124 ms; 4.000 geride ilk okunmamışta açılış 244 / 535 ms; basılabilir tepki çipleri her koşuda 6.
+
+### 6.3a Geçiş ölçüsünün tanısı (21:10–21:15 UTC, kayıt değil)
+
+Lider isteği: tanı koşularındaki 26–30 ms ile kayıttaki 56,9 ms'nin koşulları ayrılsın. Aynı betik (`cd89230`), aynı derleme, doğal
+hız, beşer koşu; makinede bizim başka hiçbir şeyimiz ve hiçbir yabancı süreç (≥ 1 mantıksal işlemci) yoktu; sahibin arka plan
+ajanı 20:50 UTC'den beri kapalıydı, bu yüzden (a) 6.3'ün kümesinin ajansız beşinci veri noktasıdır.
+
+| Koşul | İlk açılış, ortanca (koşu ortancaları) | Yeniden ziyaret, ortanca (koşu ortancaları) |
+|---|---|---|
+| (a) sınırsız, 6.3 gibi | 61,3 (66,6 / 61,3 / 61,4 / 58,3 / 61,3) | 58,4 (59,7 / 56,7 / 59,7 / 58,0 / 58,4) |
+| (b) tarayıcı ve alt süreçleri 0-15'te bir iş nesnesinde | 57,2 (56,6 / 59,3 / 57,2 / 56,6 / 58,7) | 56,3 (55,7 / 56,3 / 57,4 / 56,0 / 57,4) |
+| (c) aynısı 16-31'de | 60,3 (61,2 / 60,3 / 60,8 / 58,1 / 58,8) | 57,9 (55,3 / 59,2 / 56,2 / 57,9 / 58,3) |
+| (d) sınırsız, her ölçülen gezinmeden hemen önce sayfanın ana iş parçacığı ~40 ms meşgul (geçici kopya, izlenen araç değişmedi) | 59,0 (58,3 / 59,8 / 59,0 / 58,1 / 60,9) | 59,0 (58,5 / 59,1 / 59,0 / 59,1 / 57,7) |
+
+Hiçbir koşul 26–30 ms vermedi: dört koşul ve iki ölçü 55–67 ms içindedir; işlemci yarısı, ana iş parçacığının boşta başlaması ve
+ajanın yükü farkı açıklamaz.
+
+### 6.4 Karar
+
+- Doğal hızda paket, liste (352 ms), yazmaya hazır (1,38 sn), diskten geçiş (60,8 ms) ve 100k'da kare bütçesi **tutuyor**.
+- **Bellekten geçiş (≤ 50 ms) tutmuyor: 56,9 ms** (beş koşunun beşi 56,5–62,0). Üründe yeniden ziyaret ilk açılışla aynı yolu
+  izler (yeni zaman çizelgesi penceresi, yerel depodan okuma; lider); iki ölçü burada 4 ms içindedir. Liderin tanı koşuları (0-15'e
+  sınırlı, başka işle) 26–30 ms verdi; bu sessiz makinede iki katıdır, fark ayrıştırılmadı. Sonrası liderin kararıdır.
+- 4× kısıtlamada liste, geçişler ve yukarı kaydırmadaki zıplama sınırların dışındadır (kayıttır, kapı değildir).
+
+## 7. §1.3 madde 4: arama (`m3-measure`)
+
+Koşulardan önce yazıldı (2026-12-01). Sonuçlar aynı bölümün sonuna eklenir.
+
+### 7.1 Veri ve indeks
+
+- **Kimlikler SQL'de, mesajlar yalnız indekste.** Express LocalDB bir veritabanını 50 GB'ta sınırlar; 500M mesaj sığmaz.
+  `yanki-seed run --index-only` (tohum 1): 50.021 kullanıcı (50.000 olağan; 20 "ağır" kullanıcı 10.000–20.000 üyelikle, eşit
+  aralıklı; 1 kullanıcı 20.001 üyelikle, kapsam sınırının 422'si için), 511.835 konuşma (399.813 DM, 100.000 grup, 12.022 kanal,
+  bunların 20'si 1.000, 2'si 5.000 üyeli), 2.573.461 üyelik; her konuşmanın `last_seq`'i planlanan mesaj sayısıdır (Zipf 0,9,
+  konuşma başına en çok 2M, 500.000.000 toplam, 365 gün). Olağan kullanıcının üyelikleri: en az 18, ortanca 43, p90 56, p99 100.
+  Sessions tohumun sırrından türetilir.
+- **İndeksi ürünün kendisi kurar.** `yanki-seed index`, ürünün `SearchRebuilder`'ını (biçim 3, yerleşik imleç, `current`,
+  besleme durumu ve yeniden kurma kaydı ürünündür) `messages` yerine üretilen mesajları okuyan bir okuyucuyla çalıştırır;
+  yakalama adımı ve sonraki canlı besleme SQL'i okur. Mesaj `i` zaman sırasındaki i'nci mesajdır: konuşması kalan mesaj sayısıyla
+  orantılı çekilir (her konuşma tam `last_seq`'inde biter), gövdesi arama ön çalışmasının `RealisticText`'i (tohum, konum),
+  göndereni konuşmanın bir üyesi, kimliği zamanın milisaniyesi ve konumla UUIDv7 düzeninde. Zaman: tohumun çapasından 365 gün
+  öncesinden bir saat öncesine eşit aralıklı.
+- Canlı mesajlar (saniyede 700, madde 3'ün yükü) ürün üzerinden SQL'e yazılır ve beslemeyle indekse girer.
+
+### 7.2 Sorgu karışımı (koşulardan önce, indeksin kendisinden)
+
+`yanki-searchbench product-mix` indeksin katlanmış alanından (`x`) belge sıklığına göre sözcük seçer ve sorguları kullanıcının
+yazdığı gibi yazar; ağırlıklar koşudan önce: tek terim %10 / %1 / %0,1 / %0,01 / %0,001 sıklıkta (1,5 / 1,5 / 1 / 1 / 1), çekimli
+sözcük (kök eşleşmesi, 1), iki terim (1), dört terim (0,5), 16 terim (0,25), iki ve üç sözcüklü öbek (0,75 / 0,5), %1'lik ve %10'luk
+sözcüğün yazım hatası (0,75 / 0,5; yazım toleranslı ikinci sorgu), `in` süzgeçli (1), `from` süzgeçli (1), son 30 gün (`after`,
+0,75), sonraki sayfalar (2. sayfa 0,5; 5. sayfa 0,25: her sayfa ayrı istek). Seçilen metinler karışım dosyasıyla birlikte buraya
+yazılır. Kullanıcılar: sorguların %10'u 20 ağır kullanıcıdan, kalanı olağan kullanıcılardan düzgün rastgele; aşırı kullanıcı
+30 sn'de bir sorar ve 422 almalıdır.
+
+Seçilen metinler (`docs/m3-runs/search/mix.json`, 2026-12-01 21:45 UTC, koşulardan önce; indeks 500.000.000 belge): %10 `daha`
+(48.825.593 belge), %1 `https` (4.998.793; bağlantı adreslerinden gelen bir sözcük), %0,1 `zamani` (499.928), %0,01 `kaar` (52.150),
+%0,001 `amlak` (5.000); çekimli `müşteride` (katlanmış biçimi 2.031.774 belgede); `daha https`; `daha https bir tamam`; 16 terim
+`bir tamam için the ile çok ama var daha evet şimdi yok and olarak gibi sonra`; öbekler `"bir var"`, `"https intranet corp"`;
+yazım hataları `htps`, `daa`; `https` + `in`; `daha` + `from`; `https` + son 30 gün; `daha` 2. ve 5. sayfa.
+
+### 7.3 Ölçüm
+
+- İstemci `yanki-wsload search`: açık döngü saniyede 20, gecikme sorgunun planlanan anından HTTP yanıtının son baytına (yetki
+  okuması ve düğümler arası atlama dahil); üreteç 0-7'de. Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
+  Rapor: bütün, sorgu başına, üyelik onda birlikleri (olağan kullanıcıların üyelik sayısına göre) ve ağır kullanıcılar ayrı satırda.
+- Aynı anda `yanki-cluster load` madde 3'ün yükü (700 msg/s) aynı api düğümüne; indeks canlı beslenir. Düzen: üreteç 0-7, SQL 8-15
+  (iş nesnesi), api düğümü ve tek arama süreci 16-31; arama süreci kendi indeks dizininde, mesh açık (`search up --mesh on`).
+- `RefreshIntervalMs` ürünün varsayılanı (500). Başka bir değer yalnız gecikme ya da p99 kalırsa ve önceden söylenerek denenir.
+- İndeks boyutu, belleğe sığan payı (indeks baytları / makinenin belleği ve arama sürecinin çalışma kümesi), disk sınıfı (NVMe) ve
+  başlangıç maliyeti (açılış, ısınma; `WarmUpLimitSeconds`'a ulaşıp ulaşmadığı, olay 3621/3622) kaydedilir.
+
+### 7.4 Seçim kuralının yeniden uydurulması (bir kez; kayıt değil, ürün sabitleri için)
+
+1. Aynı api düğümü ve arama süreci, yük yok; arama süreci `Yanki:Logging:MinimumLevel=Debug` ile (olay 3503: biçim, tahminler,
+   kesimler, aramalar, okunan posting'ler, adaylar, sonuçlar, süre).
+2. İki geçiş, aynı istemci tohumuyla (aynı kullanıcı–sorgu dizisi): `Yanki:Search:ForceFilterForm=term`, sonra `=conversation`;
+   saniyede 2 sorgu (istekler üst üste binmez; günlük satırı istemcinin isteğine zamanla eşlenir), her biri 10 dk.
+3. Uydurma: terim biçimi süre_µs = a · kapsam + b · posting (kapsam = kullanıcının üyelikleri); konuşma biçimi süre_µs =
+   c · arama + d · okunan görünür belge; negatif olmayan en küçük kareler. Hücreler: a, b, c, d (eski değerler 0,025 / 0,254 /
+   0,425 / 0,206), her uydurmanın göreli artığı.
+4. Denetim: aynı (kullanıcı, sorgu) çiftinde iki biçimin ölçülen süresi; yeni sabitlerle kuralın seçtiği biçimin daha hızlı olduğu
+   çiftlerin payı ve yanlış seçimlerde kaybedilen sürenin p99'u; eski sabitlerle aynı iki sayı.
+5. Sabitleri ürüne yazmak liderin işidir (`QueryPolicy.cs`, `FormSelection`); kayıtlı koşular yazılmış sabitlerle mi eskilerle mi
+   koştu, burada söylenir.
+
+**Sonuç (2026-12-01, 22:13–22:35 UTC, 500M indeks, tek arama süreci, yük yok).** İki geçiş: 1.338 ve 1.498 yürüyüş (olay 3503).
+Geçiş başına 1.326 istek; terim biçimine zorlanınca 154'ü, konuşma biçimine zorlanınca 19'u api düğümünün 2 sn'lik sorgu süresinde
+503 aldı. Yürüyüş yine de günlüğe yazılır, süresi 2 sn'de kesilir.
+
+- **Planlanan uydurma kullanılamaz.** İstekleri zamanla eşlemek, üst üste binen isteklerde (yavaş terim yürüyüşleri 2 sn'ye kadar
+  sürer) yürüyüşü tek isteğe bağlayamaz. Terim geçişinde tek yürüyüşle eşlenen 200'lü istek 422'dir; dışarıda kalanlar tam da yavaş
+  durumlardır. Bu örnekle uydurma: terim a = 0,852, b = 0,277 (göreli artık 0,39); konuşma c = 0,130, d = 0,839 (0,55). Denetimde
+  yeni sabitler 393 çiftin %95,4'ünde doğru biçimi seçer (kayıp p99 20,5 ms), eskiler %99,2'sinde (p99 0, en çok 38 ms).
+- **Zamandan bağımsız eşleme.** Her yürüyüş iki tahmini de (eski sabitlerle) yazar. İndeks değişmediğinde aynı (kullanıcı, sorgu,
+  sayfa) iki geçişte aynı iki sayıyı verir, yani yürüyüşler geçişler arasında bu çiftle eşlenir: 1.322 çift, yavaşlar dahil.
+  Eski kural 1.322 çiftin %97,1'inde hızlı biçimi seçer; yanlış seçimlerin kaybı p99 11,5 ms, en çok 48 ms, toplam 0,38 sn.
+  Gerçek / tahmin oranının ortancası terim biçiminde 1,6, konuşma biçiminde 14,5'tir: konuşma tahmini mutlak olarak çok düşüktür
+  ama seçimi karşılaştırma verdiği için kural çoğunlukla doğru seçer.
+- **Konuşma tahminini f katıyla ölçekleyince** (terim aynı) doğru pay ve kayıp p99: f = 0,5 → %93,8 / 19,7 ms; 1 → %97,1 /
+  11,5 ms; 2 → %97,9 / 4,6 ms; 4 → %97,0 / 9,1 ms; 9 → %97,0 / 9,9 ms. En büyük kayıp 1 ve 2'de 48 ms, 4 ve 9'da 19 ms.
+- **Öneri:** eski sabitler 500M'de yeterlidir. Konuşma sabitlerini (`SeekMicros`, `VisibleMicros`) iki katına çıkarmak kayıp
+  p99'unu 11,5 ms'den 4,6 ms'ye indirir; bu küçük bir kazançtır. **Karar (lider):** mevcut sabitler kalır; iki konuşma sabitinin iki katı
+  aday olarak kaydedilir, uygulanmaz. Kayıtlı koşular ürünün mevcut sabitleriyle koştu.
+
+### 7.5 Gecikme, düzenleme ve silme, yeniden kurma, düğüm öldürme (SQL'in tuttuğu boyutta: bölüm 3'ün 50M'lik veritabanı)
+
+- Düzen 5.1'deki gibi; iki arama süreci mesh açık (sorgu alır). Madde 3'ün yükü sürerken `yanki-wsload search` sondası: bir
+  kullanıcı bir gruba rastgele, eki olmayan bir sözcük taşıyan mesaj gönderir; Ack'ten sonra sondanın kullanıcıları (her biri kendi
+  arama bütçesinde) `q=sözcük&in=konuşma`'yı 125 ms'de bir sorar; mesaj sonuçta görünene kadar (yeni), düzenlenip eski sözcük onu
+  bulmayana kadar (düzenleme-eski) ve yeni sözcük bulana kadar (düzenleme-yeni), silinip yeni sözcük bulmayana kadar (silme).
+  Süre Ack'in gelişinden (commit ondan öncedir) değişikliği gösteren yanıta; çözünürlük 125 ms. Sınır p99 ≤ 2 sn. Ürünün kendi
+  `search.feed_lag_ms`'i (dakikalık, `metrics_1m`) yanına yazılır. Tür ve geç satır ayrımı (`yanki.search.feed_lag` `kind`, `yanki.search.feed_late_rows`) arama süreçlerinin koşu dökümünden okunur
+(lider, `main` `13688d0`: döküm artık Search ölçerini de dinler; arama adımının ve adım 2'nin yapısı bu commit'ten sonraki
+`main`'dir). Satırın ölçüsü istemci tarafındaki sondadır; döküm ve `metrics_1m` üçüncü ve ikinci görüştür; üçü ayrışırsa burada
+söylenir.
+- Yeniden kurma tatbikatı: saniyede 20 sorgu ve madde 3'ün yükü sürerken bir arama sürecinin dizininde `yanki search rebuild`
+  (ürünün komut satırı). Sorgu hatası 0, yer değiştirme doğrulanır (`current` ve olay 3609), belge sayısı, süre, hız; 500M için süre
+  hesaptır (aşağıda 500M'lik kurmanın ölçülen hızıyla birlikte).
+- Düğüm öldürme: saniyede 20 sorgu sürerken iki arama sürecinden biri `Stop-Process -Force`; satır "öldürmeden 5 sn sonrasından
+  itibaren başarısız sorgu 0" ile yargılanır; ilk 5 sn'nin hata sayısı ve p99'u yanında. Ölü sürece yönelen isteklerin ~1 sn'lik
+  beklemeleri (küçük ölçekte öldürmede ve 7–8 sn'de, süreç ~15 sn'de canlılar listesinden çıkana kadar) ürünün davranışıdır (liderin
+  izleme listesinde), satırın başarısızlığı değildir: ilk 20 sn'nin bu yavaş isteklerinin sayısı ve süreleri kaydedilir.
+- P20 (bo): silinen metin temizliğinin maliyeti; P20 (bq): başlangıç maliyeti ısınma dahil (500M'de).
+
+### 7.6 Kayıtlı koşular: 500M'de arama, madde 3'ün yükü yanında (2026-12-01, 22:38–23:51 UTC)
+
+Düzen 7.3'teki gibi: tek arama süreci (mesh açık, 16-31), api düğümü 16-31, SQL 8-15 (iş nesnesi), üreteçler 0-7; arama
+istemcisi yükün kararlı durumunun 2. dakikasında başlar (ısınma 1 dk, kararlı 10 dk, saniyede 20 sorgu, sonda açık). Seçim kuralı
+ürünün mevcut sabitleriyle. `RefreshIntervalMs` varsayılan (500).
+
+| Koşu | Geçerlilik | p50 | p90 | **p99** | En çok | 503 | Ağır kullanıcılar p99 | Üst onda bir p99 |
+|---|---|---|---|---|---|---|---|---|
+| s3-1 | geçerli (`vmmem` 1,45 ve 1,19 tek örnek; `System` 1,04 ve 1,10, listelenir) | 62 | 158 | **369** | 1.591 | 95 | 124 | 462 |
+| s3-2 | atıldı (`vmmem` 1,02–1,70, 23:09:31–23:10:11, dokuz ardışık örnek) | 62 | 158 | 383 | 2.002 | 93 | 123 | 490 |
+| s3-3 | atıldı (`vmmem` 1,03–1,25, 23:30:53–23:31:53, 13 ardışık örnek) | 61 | 164 | 399 | 2.033 | 94 | 119 | 506 |
+
+Süreler ms, uçtan uca. Her koşuda 13.335 kararlı istek. 503'ler api düğümünün 2 sn'lik sorgu süresinin dolmasıdır (ağır
+kullanıcıların payı 86–87); 20.000'den çok üyelikli kullanıcının 22 isteğinin hepsi 422. s3-1'de sorgu başına p99: tek terim ve
+sayfalar (`t10`…`t0001`, `s1`, `g`/`p` sayfaları, `f1`, `f10`) 112–175; `a2` 326; `a4` 448; `a16` 1.248 (21 × 503); `t10from`
+480 (74 × 503); `t1in` 43. "Üst onda bir": üyelik sayısına göre en üst onda birlik dilimdeki olağan kullanıcılar.
+
+**Karar: madde 4'ün arama satırı tutmadı (p99 < 100 ms), ürün kaynaklı.** Karar geçerli koşu s3-1'e dayanır (p99 369 ms, 95 zaman
+aşımı). s3-2 ve s3-3 `vmmem` kuralıyla atıldı ve gözlem olarak yazıldı (383 ve 399 ms): geçerli koşuyla aynı biçimde kalırlar;
+bir dakikalık 1–2 işlemcilik yabancı yük 3,7 katlık bir kalışı açıklayamaz (4.2'nin kuralı). Başka kayıtlı arama koşusu alınmadı
+(lider). Nedenler 7.7'nin tanılarında ayrılır.
+
+**Görünürlük (sonda, aynı koşular):** p99 ms, (yeni / düzenleme-eski / düzenleme-yeni / silme): s3-1 715 / 643 / 643 / 685;
+s3-2 715 / 640 / 639 / 652; s3-3 664 / 654 / 654 / 657. Koşu başına 259–261 örnek, hiçbiri 30 sn'de zaman aşımına uğramadı, en çok
+1.268 ms. Sınır (≤ 2 sn) hepsinde rahatça tutar. Geçerli koşu yalnız s3-1'dir; s3-2 ve s3-3 bozulma altında tuttu (4.2: atılmış
+koşu bir mutlak sınırın tuttuğuna kanıt olabilir). 4.2'ye göre "tuttu" için üç geçerli koşu gerekir: satır s3-1 ve bozulma altındaki
+iki koşuyla tutar görünür, karar liderindir.
+
+**Yanındaki madde 3 yükü** her üç koşuda kaldı: fan-out ack p99 47,2 / 49,3 / 48,7 ms, sohbet 40,5 / 42,0 / 42,1 ms (sınır 30);
+fan-out canlı teslim 47,7 / 49,8 / 49,3 ms (sınır 150, tuttu). Aynı yük arama sorgusu olmadan 500M'lik kümede ölçülmedi; bölüm 5'in
+50M'lik kümesinde (arama süreçleri yalnız besleme uygularken) sınırın çok altındaydı. Bekleme türleri 7.7'deki yüklü tanıda.
+
+**Başlangıç maliyeti (P20 (bq), 500M, 55 kesim, NVMe):** ilk açılıştan hazıra 45 sn (ısınma 42 sn: belge değerleri ve terim
+sözlükleri 38,0 sn, zaman özetleri 4,1 sn); sonraki açılışlar 35–37 sn; üç yüklü koşudan sonraki açılış 77 sn (dosya önbelleği yerinden edilmişken). `WarmUpLimitSeconds`'a
+ulaşılmadı (olay 3622 yok). Arama sürecinin çalışma kümesi ısınmadan sonra ~17,5 GB; indeks 104,0 GB; makinenin belleği 127 GB.
+
+### 7.7 Tanılar: nedenlerin ayrılması (kayıt değil)
+
+**(a) Yük olmadan, saniyede 20 sorgu** (23:54–00:05 UTC; aynı karışım ve tohum, arama süreci Debug günlüğüyle). Uçtan uca p50
+58, p99 382 ms (rapor), 86 × 503. Yürüyüşün kendi süresi (olay 3503, 8.626 yürüyüş): p50 5,6, p99 216 ms.
+
+- **Her sorgunun önünde bir SQL okuması:** arama kapsamı okuması (`SqlSearchScopeReader`, `SELECT TOP (@take) cm.conversation_id,
+  cm.visible_from_seq, c.last_seq FROM dbo.conversation_members AS cm JOIN dbo.conversations AS c … WHERE cm.user_id = @user_id`)
+  pencerede 12.544 kez koştu, yürütme başına **45,5 ms SQL işlemcisi ve 10.668 mantıksal okuma**. Olağan kullanıcının ortanca
+  üyeliği 43'tür; okuma sayısı `user_id` üzerinde arama değil tarama gibi görünür. Pencerede SQL'in 600 sn'sinin 571 sn işlemcisi.
+- **Yürüyüş dışındaki süre** (uçtan uca eksi yürüyüş, tek yürüyüşle eşlenen 200'lü istekler): sınıf başına p50 ~50 ms; `in`
+  süzgeçli `t1in`'de 5,7 ms. En açık örnek `f1`: yürüyüş p50 0,5 ms, uçtan uca p50 50 ms. Ortancanın büyük kısmı bu okumadır.
+- **Kuyruk yürüyüşün kendisidir:** çok terimli `a2`/`a4` yürüyüş p99 101–114 ms (uçtan uca p99 337–574); `a16` ve `t10from` 2 sn
+  sınırına ulaşır (503'lerin hepsi). Üst üste binen isteklerde yürüyüş zamanla eşlenemez; bu sınıflarda eşleme kısmidir.
+- Ortanca sınırın altında olduğu için 2 q/s'lik (b) alınmadı (lider kuralı).
+- **Bellek (a sırasında):** kullanılabilir 16,5–17,9 GB, bunun 14,4–14,8 GB'ı bekleme listesi; arama sürecinin çalışma kümesi
+  20,0–21,3 GB; arama sürecinin sayfa hatası 961/sn (çoğu yumuşak), sistemin diskten sayfa okuması 45/sn; `System` 0,03 mantıksal
+  işlemci. Sahibin sanal makinelerinin belleği hiçbir sürecin çalışma kümesinde görünmez; kullanılan bellekten süreçlerin
+  çalışma kümelerinin toplamı çıkınca ~70 GB kalır (sanal makineler ve çekirdek). **104 GB'lık indeksin koşu sırasında en çok ~35 GB'ı
+  (çalışma kümesi ve bekleme listesi) bellekte durabilir.** s3-1…s3-3'ün örnekleyicileri yalnız işlemciyi yazdı: onların belleği
+  yakalanmadı.
+
+**Önbellekteki planlar** (yüklü tanıdan sonra, kümenin kendi örneğinde; plan dosyaları kullanıcı kimliği taşır, depoya girmez):
+kapsam okumasının planı 22:13:29 UTC'de, ayarlama geçişinin ilk sorgusunda derlendi ve 71.549 yürütmeye hizmet etti
+(`plan_generation_num` 1). Derlendiği `@user_id` 20.001 üyelikli kapsam-sınırı kullanıcısıdır; biçim: `Top` ← `Merge Join`
+(`IX_conversation_members_user_id` araması, 20.001 satır tahmini) ⋈ `PK_conversations` kümelenmiş indeks taraması (511.835
+konuşmanın hepsi). Yani her sorgu birkaç düzine satırı birleştirmek için bütün konuşma tablosunu tarar: 45 ms ve 10.668 okuma
+buradan gelir. 14.210 üyelikli bir kullanıcı için derlenmiş ikinci bir girdi (1 yürütme) aynı biçimdedir. Aynı örnekte `/sync`
+okuması 37 üyelikli olağan bir kullanıcı için derlendi; iç içe döngüler ve aramalarla sağlıklıdır. Sürdürme okumasının ve dalga
+koşularındaki `/sync`'in planı önbellekte değildi (o örnek M2 koşusundan sonra durdurulmuştu).
+
+**Yüklü tanı** (00:06–00:29 UTC; madde 3'ün yükü ve saniyede 20 sorgu, aynı düzen, kayıt değil): arama p99 402 ms, 88 × 503;
+yanındaki yükün fan-out ack p99'u 32,8 ms, sohbetinki 27,3 ms (s3-1…s3-3'te 47–49 ve 40–42). Arama penceresinde SQL'in işlemci
+süresi 668 sn (8 işlemcinin ~%14'ü; ≥ %90 dolu saniye yok), 619 sn'si kapsam okuması (yürütme başına 49,3 ms). Gönderimin dört
+ifadesi 420.749'ar yürütme, ifade başına 0,02–0,13 ms. Yükün beklemeleri (iki görüntü arası): `WRITELOG` 79 sn / 421.848 (ortalama
+0,19 ms, işlem başına günlük yazımı), `LCK_M_U` 45,8 sn / 5.660 (ortalama 8 ms), `PAGELATCH_EX` 22,4 sn / 20.808, `SOS_SCHEDULER_YIELD`
+17,1 sn, `PAGEIOLATCH_EX` 1,5 sn. Yük olmadan (a) aynı beklemeler 1 sn'nin altındadır. Bellek: kullanılabilir 12,7–16,7 GB (bekleme
+listesi 12,6–14,6 GB), arama sürecinin çalışma kümesi 21,0–21,6 GB.
+
+### 7.8 50M: görünürlük gecikmesi madde 3'ün yükü altında (d50-lag, 2026-12-02 00:34–00:58 UTC)
+
+Bölüm 3'ün veritabanı (15.050 kullanıcı, ~62M mesaj), iki arama süreci mesh açık (16-31, her biri kendi 18 GB'lık indeksinde),
+düzen 5.1'deki gibi. Madde 3'ün yükü (`load --search`, 20 dk) ve kararlı durumunun 2. dakikasından saniyede 20 sorgu (bu verinin
+metnine göre altı sorguluk karışım: `bir` terimi, `in`/`from`/`recent` süzgeçleri, üç sayfa, `"bir de"` öbeği; kapsam sınırının
+üstünde kullanıcı yok) ve sonda (yedi üyeli bir grup). Geçerli: `vmmem` 1,00–1,14 tek örnekler.
+
+- **Sonda** (p50 / p99 / en çok ms, 292–293 örnek, zaman aşımı yok): yeni 304 / 984 / 1.178; düzenleme-eski 285 / 653 / 659;
+  düzenleme-yeni 515 / 660 / 893; silme 407 / 656 / 662. **Sınır (≤ 2 sn) tutar.**
+- **Ürünün kendi görüşü:** `metrics_1m`'de `search.feed_lag_ms` dakikalık p99'un en kötüsü 1.088 ms, en çok 1.144 ms, p50 ortalaması
+  8,5 ms (iki süreç aynı). Döküm, türe göre (iki süreç aynı): `new` 4.787 parti p50 8,7 / p99 14,7 ms, en çok 82–166 ms; `recheck`
+  64–79 parti p50 1.117 / p99 1.180 ms (55–63 geç satır); `settle` 925 geç satır (sürecin açılışındaki yetişmeden; gecikmesi
+  ~2,7 saattir, ölçüm değildir). Sondanın yeni mesajdaki ~1 sn'lik kuyruğu geç satırların yeniden denetimidir (`recheck`). Üç görüş
+  uyuşur.
+- Arama: 12.286 istek, hepsi 200; p50 9,4, p99 24,3, en çok 77 ms (bu verinin sorguları 500M'ninkilerden çok ucuzdur; kapsam
+  okumasının planı burada olağan bir kullanıcı için derlenmişti). Yanındaki madde 3'ün yükü geçti: fan-out ack p99 3,05 ms,
+  sohbet 5,81 ms.
+
+### 7.9 50M: yeniden kurma ve düğüm öldürme tatbikatları (2026-12-02, 00:59–02:31 UTC)
+
+**Yeniden kurma** (d50-rebuild): madde 3'ün yükü (72 dk) ve saniyede 20 sorgu (68 dk, sonda açık) sürerken, istemcinin ilk
+dakikasında (01:04:11 UTC) arama süreci 0'ın dizininde ürünün `yanki search rebuild`'i (sınırsız tarama, 16-31). Sonuç: tarama
+62.359.871 belge 4.524 sn'de (13.800 belge/sn), yetişmeyle birlikte 4.764 sn (79,4 dk); yeni kuşak 65.346.774 belgeyle `current`
+oldu (02:23:35), çalışan süreç onu ısıttı (02:23:41, 30 kesim) ve 02:24:32'de değiştirdi (olay 3609, eski → yeni kuşak). Sorgular
+boyunca: 83.613 istek, **hepsi 200 (sorgu hatası 0)**, p50 10,9, p99 31,0, en çok 147 ms. Sonda (1.881–1.882 örnek) p99: yeni 670,
+düzenleme 663 / 667, silme 661 ms. Yanındaki madde 3'ün yükü geçti: fan-out ack p99 8,38, sohbet 10,86 ms. Yeniden kurma, sorgu
+istemcisinin 68 dakikasından uzun sürdü: yer değiştirme anı sorgu trafiği altında değildi. Yeni kuşağın sorgu verdiği, hemen
+ardından alınan öldürme tatbikatının (aşağıda) 4.943 başarılı isteğidir (süreç 0 yeni kuşakla). Geçerlilik: `vmmem` 1,01–1,36
+(01:34:56–01:35:11 ardışık dört örnek; tatbikat bir kayıt kümesi değildir, liste olarak yazılır).
+**500M için hesap:** bu hızla (yük ve sorgular altında 13.800 belge/sn) 500M'lik tarama ~36.200 sn ≈ 10,1 saat; bölüm 5.4'ün sorgusuz
+hızıyla (55,9M / 3.511 sn = 15.900 belge/sn) ~8,7 saat; ürünün uygulama yolunun ölçülen en yüksek hızıyla (500M'lik kurma,
+22.300 belge/sn) ~6,2 saat. Ölçüm değil, hesaptır.
+
+**Düğüm öldürme** (d50-kill, 02:25–02:31 UTC; yük yok): saniyede 20 sorgu, iki arama süreci (0'ı yeni kuşakla); istemcinin
+120. saniyesinde (02:27:04) arama süreci 1 `Stop-Process -Force`. Öldürmeden önce 1.219 istek, p99 22,6 ms. **İlk 5 sn:** 100 istek,
+hata 0, p99 1.020 ms. **5. saniyeden sonra:** 3.625 istek, **başarısız 0** (satır tutar), p99 21,4 ms, en çok 1.021 ms. İlk 20 sn'nin
+yavaş istekleri: 22 tane, her biri 1.008–1.021 ms, öldürmenin hemen ardından (0,1–0,5 sn) ve 7,7–8,2 sn'de; ölü sürece yönelen
+isteğin ürünün 1 sn'lik geri çekilmesinden sonra öteki sürece gitmesidir (küçük ölçekteki davranışın aynısı; liderin izleme
+listesinde).
+
+**P20 (bo)** (silinen metin temizliğinin maliyeti): yapılamadı; bu gece ayrı ölçülmedi. Tatbikatlarda silme sondası (koşu başına
+~260–1.900 silme) sorgu ve yükün sınırlarını etkilemedi; bu, maliyetin kendisi değildir.

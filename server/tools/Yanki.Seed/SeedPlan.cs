@@ -67,6 +67,7 @@ internal sealed class SeedPlan
         var members = new List<int>();
         ulong seed = p.Seed;
         int clamped5k = 0;
+        int regular = p.RegularUsers;
 
         void Add(ConversationType type, string? title, IEnumerable<int> who)
         {
@@ -80,45 +81,45 @@ internal sealed class SeedPlan
 
         for (int i = 0; i < p.Channels5k; i++)
         {
-            int size = Math.Min(5_000, p.Users);
+            int size = Math.Min(5_000, regular);
             if (size < 5_000)
             {
                 clamped5k = size;
             }
 
-            Add(ConversationType.Channel, $"load-5k-{i}", Sample(SplitMix.For(seed, 1, i), p.Users, size));
+            Add(ConversationType.Channel, $"load-5k-{i}", Sample(SplitMix.For(seed, 1, i), regular, size));
         }
 
         for (int i = 0; i < p.Channels1k; i++)
         {
-            Add(ConversationType.Channel, $"load-1k-{i}", Sample(SplitMix.For(seed, 2, i), p.Users, Math.Min(1_000, p.Users)));
+            Add(ConversationType.Channel, $"load-1k-{i}", Sample(SplitMix.For(seed, 2, i), regular, Math.Min(1_000, regular)));
         }
 
         for (int i = 0; i < p.Channels; i++)
         {
             SplitMix rng = SplitMix.For(seed, 3, i);
-            int size = (int)Math.Min(p.Users, rng.NextBoundedPareto(20, p.ChannelMax, 1.2));
-            Add(ConversationType.Channel, $"load-ch-{i}", Sample(rng, p.Users, size));
+            int size = (int)Math.Min(regular, rng.NextBoundedPareto(20, p.ChannelMax, 1.2));
+            Add(ConversationType.Channel, $"load-ch-{i}", Sample(rng, regular, size));
         }
 
         for (int i = 0; i < p.Groups; i++)
         {
             SplitMix rng = SplitMix.For(seed, 4, i);
-            int size = (int)Math.Min(p.Users, rng.NextBoundedPareto(3, p.GroupMax, 1.5));
-            Add(ConversationType.Group, $"load-group-{i}", Sample(rng, p.Users, size));
+            int size = (int)Math.Min(regular, rng.NextBoundedPareto(3, p.GroupMax, 1.5));
+            Add(ConversationType.Group, $"load-group-{i}", Sample(rng, regular, size));
         }
 
         // DMs: every user asks for a bounded-Pareto number of partners and picks half of them (the other half
         // arrive from the partners' own picks); a pair exists once.
         var pairs = new HashSet<long>();
-        for (int user = 0; user < p.Users; user++)
+        for (int user = 0; user < regular; user++)
         {
             SplitMix rng = SplitMix.For(seed, 5, user);
-            int degree = (int)Math.Min(p.Users - 1, rng.NextBoundedPareto(Math.Max(p.DmMin, 0.5), Math.Max(p.DmMax, 1), p.DmAlpha));
+            int degree = (int)Math.Min(regular - 1, rng.NextBoundedPareto(Math.Max(p.DmMin, 0.5), Math.Max(p.DmMax, 1), p.DmAlpha));
             int picks = (degree + 1) / 2;
             for (int k = 0; k < picks; k++)
             {
-                int other = rng.NextInt(p.Users - 1);
+                int other = rng.NextInt(regular - 1);
                 if (other >= user)
                 {
                     other++;
@@ -126,7 +127,7 @@ internal sealed class SeedPlan
 
                 int a = Math.Min(user, other);
                 int b = Math.Max(user, other);
-                if (pairs.Add(((long)a * p.Users) + b))
+                if (pairs.Add(((long)a * regular) + b))
                 {
                     Add(ConversationType.Dm, null, [a, b]);
                 }
@@ -134,8 +135,58 @@ internal sealed class SeedPlan
         }
 
         int count = types.Count;
+        int[] memberOffsets = [.. offsets];
+        int[] memberList = [.. members];
+        if (p.Users > regular)
+        {
+            (memberOffsets, memberList) = AddHeavy(p, types, memberOffsets, memberList);
+        }
+
         (int[] bulk, int[] tail) = SpreadMessages(p, count);
-        return new SeedPlan(p, [.. types], [.. titles], [.. offsets], [.. members], bulk, tail, clamped5k);
+        return new SeedPlan(p, [.. types], [.. titles], memberOffsets, memberList, bulk, tail, clamped5k);
+    }
+
+    /// <summary>
+    /// The heavy and over-limit users' memberships: each draws its count of distinct groups and channels uniformly
+    /// (a partial Fisher-Yates shuffle). Their ordinals are above every regular user's, so appending keeps each
+    /// conversation's member list sorted.
+    /// </summary>
+    private static (int[] Offsets, int[] Members) AddHeavy(SeedParameters p, List<ConversationType> types, int[] offsets, int[] members)
+    {
+        int count = types.Count;
+        int[] candidates = [.. Enumerable.Range(0, count).Where(c => types[c] != ConversationType.Dm)];
+        var extra = new List<int>[count];
+        for (int user = p.RegularUsers; user < p.Users; user++)
+        {
+            int take = p.HeavyMemberships(user);
+            SplitMix rng = SplitMix.For(p.Seed, 9, user);
+            for (int k = 0; k < take; k++)
+            {
+                int j = k + rng.NextInt(candidates.Length - k);
+                (candidates[k], candidates[j]) = (candidates[j], candidates[k]);
+                int c = candidates[k];
+                (extra[c] ??= []).Add(user);
+            }
+        }
+
+        int[] newOffsets = new int[count + 1];
+        var newMembers = new int[members.Length + extra.Sum(list => list?.Count ?? 0)];
+        int at = 0;
+        for (int c = 0; c < count; c++)
+        {
+            newOffsets[c] = at;
+            int length = offsets[c + 1] - offsets[c];
+            Array.Copy(members, offsets[c], newMembers, at, length);
+            at += length;
+            if (extra[c] is { } added)
+            {
+                added.CopyTo(newMembers, at);
+                at += added.Count;
+            }
+        }
+
+        newOffsets[count] = at;
+        return (newOffsets, newMembers);
     }
 
     /// <summary>
