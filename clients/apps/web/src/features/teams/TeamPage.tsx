@@ -11,6 +11,7 @@ import {
   useUserName,
 } from '../../data/index.ts';
 import { usePaged } from '../../data/paged.ts';
+import { useCloseChannelDetails } from '../../shell/channelDetails.ts';
 import { announce, Banner, Button, cx, Spinner, useT } from '../../ui/index.ts';
 import { ChannelDialog } from './ChannelDialog.tsx';
 import { ConfirmDialog, CreateChannelDialog, EditTeamDialog } from './dialogs.tsx';
@@ -75,6 +76,7 @@ function TeamScreen({ team }: { readonly team: Team }) {
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveText, setLeaveText] = useState('');
+  const closeDetails = useCloseChannelDetails();
 
   async function prepareLeave() {
     setLeaveText(owner ? await lastOwnerText() : t('leaveTeamBody', { name: team.name }));
@@ -167,9 +169,24 @@ function TeamScreen({ team }: { readonly team: Team }) {
               void navigate({
                 to: '/teams/$teamId',
                 params: { teamId: team.id },
-                search: channelId === undefined ? {} : { channel: channelId },
-                replace: channelId === undefined,
+                search: { channel: channelId },
               });
+            }}
+            onCloseSettings={(stay) => {
+              const { channel, back } = search;
+              // Opened from the channel's open conversation (its header): back there, unless the
+              // user is no longer in the channel.
+              if (channel !== undefined && back !== undefined) {
+                const channelId = normalizeId(channel);
+                closeDetails({
+                  teamId: team.id,
+                  channelId,
+                  back,
+                  member: !stay && client.store.conversation(channelId) !== undefined,
+                });
+                return;
+              }
+              void navigate({ to: '/teams/$teamId', params: { teamId: team.id }, replace: true });
             }}
           />
         ) : (
@@ -206,10 +223,13 @@ function ChannelBrowser({
   team,
   openChannelId,
   onOpenSettings,
+  onCloseSettings,
 }: {
   readonly team: Team;
   readonly openChannelId: string | undefined;
-  readonly onOpenSettings: (channelId: string | undefined) => void;
+  readonly onOpenSettings: (channelId: string) => void;
+  /** `stay`: onto the team page whatever opened the dialog (the user left, or no such channel). */
+  readonly onCloseSettings: (stay: boolean) => void;
 }) {
   const t = useT(teamsMessages);
   const client = useChatClient();
@@ -293,7 +313,7 @@ function ChannelBrowser({
         <Banner
           tone="info"
           onDismiss={() => {
-            onOpenSettings(undefined);
+            onCloseSettings(true);
           }}
         >
           {t('channelNotFound')}
@@ -308,13 +328,13 @@ function ChannelBrowser({
           known={items}
           open
           onOpenChange={(open) => {
-            if (!open) onOpenSettings(undefined);
+            if (!open) onCloseSettings(false);
           }}
           onChanged={(next) => {
             channels.replace((item) => item.id === next.id, next);
           }}
           onLeft={() => {
-            onOpenSettings(undefined);
+            onCloseSettings(true);
             refresh();
           }}
         />

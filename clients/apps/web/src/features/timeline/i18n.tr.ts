@@ -58,4 +58,5 @@ export default defineCatalog({
   jumpTarget: 'aranan mesaj',
   mentionLabel: 'bahsetme:',
   groupDetails: 'Grup ayrıntıları',
+  channelDetails: 'Kanal ayrıntıları',
 });

@@ -166,6 +166,12 @@ export class FakeChat {
     this.publish({});
   }
 
+  /** The store drops a conversation (the user left it, here or elsewhere). */
+  drop(id: string): void {
+    this.views.delete(id);
+    this.publish({});
+  }
+
   patch(id: string, patch: Partial<ConversationView>): void {
     const current = this.views.get(id);
     if (current === undefined) throw new Error(`no view ${id}`);

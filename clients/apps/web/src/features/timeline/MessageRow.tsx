@@ -174,9 +174,7 @@ export const MessageRow = memo(function MessageRow({
       >
         <span id={labelId} className="sr-only">
           {t('messageFrom', { name, time })}
-          {mention === null
-            ? ''
-            : `, ${t(mention === 'you' ? 'mentionsYou' : 'mentionsEveryone')}`}
+          {mention === null ? '' : `, ${t(mention === 'you' ? 'mentionsYou' : 'mentionsEveryone')}`}
           {highlighted ? `, ${t('jumpTarget')}` : ''}
         </span>
         <div className="flex w-(--yk-size-avatar-md) shrink-0 justify-center">

@@ -64,4 +64,5 @@ export default {
   jumpTarget: 'the message you opened',
   mentionLabel: 'mention:',
   groupDetails: 'Group details',
+  channelDetails: 'Channel details',
 } satisfies TranslationOf<typeof tr>;
