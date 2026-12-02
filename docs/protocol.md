@@ -1543,7 +1543,8 @@ Yanıt:
 >   indeksin tamamından seçilir (çağıranın okuyamadığı konuşmalar dahil: başkalarının yazım hataları yerine gerçek sözcükler
 >   gelsin diye); sonuçlar yine yalnız çağıranın kapsamından gelir. Toleranslı liste katı sonuçların hepsini de içerir ve ilk
 >   sayfanın yerine geçer; sonraki sayfaları imleçle toleranslı sürer ve seçenekler her sayfada yeniden hesaplanır (bu yüzden
->   sayfalar arasında değişebilir). Öbekte ve tırnaklı sözcükte tolerans yoktur.
+>   sayfalar arasında değişebilir). Öbekte ve tırnaklı sözcükte tolerans yoktur. Kökünde rakam bulunan terim (`4712`, `f5101`,
+>   `v2beta`) bir kimliktir ve toleransa hiç genişlemez: yalnız tam biçimiyle ya da köküyle eşleşir.
 > - **Sıra** (K9 (a)). Önce `createdAt`'in **UTC günü** yeniden eskiye (istek saat dilimi taşımaz: UTC+3'te yerel 00.00–03.00 bir
 >   önceki günle sıralanır); aynı gün içinde önce bütün terimleri tam biçimiyle eşleşenler, sonra kökle eşleşenler, sonra yazım
 >   toleransıyla eşleşenler; bunların içinde `createdAt` yeniden eskiye; son eşitlikte mesaj kimliği (sabit bir toplam sıra).
@@ -1554,7 +1555,8 @@ Yanıt:
 > - **`snippet`.** Gövde en çok 200 UTF-16 birimiyse gövdenin tamamıdır. Daha uzunsa 200 birimlik bir penceredir: ilk vurgudan 40
 >   birim önce başlar (vurgu yoksa gövdenin başında), gövdenin sonu pencereye sığmıyorsa pencere 200 birimi doldurmak için daha
 >   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
->   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim).
+>   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim). Toleranslı seçenek yalnız yazım toleransıyla
+>   eşleşmiş sonuçta vurgulanır; tam biçimiyle ya da köküyle eşleşen sonuç sorgunun yalnız kendi sözcüklerini ve köklerini vurgular.
 
 ### Kayıp denetimi özeti (T12)
 
