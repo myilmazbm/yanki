@@ -42,4 +42,5 @@ export default {
   previewPending: 'Sending: {text}',
   previewQueued: 'Queued: {text}',
   previewFailed: 'Not sent: {text}',
+  groupDetails: 'Group details',
 } satisfies TranslationOf<typeof tr>;
