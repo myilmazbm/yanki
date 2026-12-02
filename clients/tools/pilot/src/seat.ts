@@ -46,8 +46,17 @@ import {
   withoutHidden,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
-import { THREAD_STEPS, notDrawnAnswer, timeoutAnswer, timeoutKind } from './answers.ts';
-import { cutScreen } from './screen.ts';
+import {
+  THREAD_STEPS,
+  notDrawnAnswer,
+  sayCandidate,
+  timeoutAnswer,
+  timeoutKind,
+  twoPlacesNote,
+} from './answers.ts';
+import { afterList, chatListNote, cutScreen, undrawnRows } from './screen.ts';
+import type { ListFacts, Undrawn } from './screen.ts';
+import { settledText } from './settle.ts';
 import {
   PersonNotOffered,
   STEP_MS,
@@ -209,8 +218,17 @@ export const SEAT_COMMANDS = [
   `wait <seconds>   (does nothing for 1 to ${String(WAIT_MAX_S)} s, then shows the screen)`,
 ];
 
-/** What `click` tells an element by: its label or text, its address, the named box around it. */
-function elementFacts(element: Element): { name: string; href: string; context: string } {
+/**
+ * What `click` tells an element by: its label or text, its address, the named box around it and
+ * the landmarks it sits in (outermost first: `main`, `region "Kanallar"`), so that the same
+ * control in two places reads apart (P20 (hc) (4)). Runs in the page.
+ */
+function elementFacts(element: Element): {
+  name: string;
+  href: string;
+  context: string;
+  landmarks: string[];
+} {
   const label = element.getAttribute('aria-label');
   const text = element instanceof HTMLElement ? element.innerText : '';
   let box = element.parentElement;
@@ -223,7 +241,47 @@ function elementFacts(element: Element): { name: string; href: string; context: 
     }
     box = box.parentElement;
   }
-  return { name: label ?? text, href: element.getAttribute('href') ?? '', context };
+  // A landmark's accessible name: its label, else the texts it is labelled by, shortened.
+  const nameOf = (landmark: Element): string => {
+    const own = landmark.getAttribute('aria-label')?.trim() ?? '';
+    const by = (landmark.getAttribute('aria-labelledby') ?? '')
+      .split(/\s+/)
+      .map((id) => (id === '' ? '' : (document.getElementById(id)?.textContent ?? '')))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const name = own === '' ? by : own;
+    return name.length <= 60 ? name : `${name.slice(0, 59)}…`;
+  };
+  const roles = new Set([
+    'main',
+    'navigation',
+    'complementary',
+    'region',
+    'form',
+    'search',
+    'banner',
+    'contentinfo',
+    'dialog',
+    'alertdialog',
+  ]);
+  const implicit: Record<string, string> = {
+    MAIN: 'main',
+    NAV: 'navigation',
+    ASIDE: 'complementary',
+    SECTION: 'region',
+    FORM: 'form',
+  };
+  const landmarks: string[] = [];
+  for (let up = element.parentElement; up !== null; up = up.parentElement) {
+    const role = up.getAttribute('role') ?? implicit[up.tagName] ?? '';
+    if (!roles.has(role)) continue;
+    const name = nameOf(up);
+    // A section or a form is a landmark only with a name.
+    if ((role === 'region' || role === 'form') && name === '') continue;
+    landmarks.unshift(name === '' ? role : `${role} "${name}"`);
+  }
+  return { name: label ?? text, href: element.getAttribute('href') ?? '', context, landmarks };
 }
 
 /** An answer meant for the agent: a sentence that says what was looked for and not found. */
@@ -475,12 +533,20 @@ export class Seat extends Person {
         .catch(() => '');
       if (tree.trim() !== '') trees.push(tree);
     }
+    // The chat list draws only the rows in view: a line after it says how many it holds besides
+    // and how to reach them, so that the next row below is not taken for a missing one.
+    const note = trees.length === 0 ? null : chatListNote(await this.#undrawn());
     // A long screen keeps what a person looks at (a dialog, the main pane, the section's list
     // pane, the side panel) and cuts the navigation and the chat list first (P20 (gy) 6).
-    const tree =
+    const cut =
       trees.length === 0
         ? '(the screen could not be read)'
-        : cutScreen(trees.join('\n'), LOOK_LIMIT, CHAT_LIST).text;
+        : cutScreen(
+            trees.join('\n'),
+            LOOK_LIMIT - (note === null ? 0 : note.length + 16),
+            CHAT_LIST,
+          ).text;
+    const tree = note === null ? cut : afterList(cut, CHAT_LIST, note);
     const said =
       announced.length === 0
         ? ''
@@ -528,22 +594,37 @@ export class Seat extends Person {
       : 'an empty tab (the app is not loaded in it)';
   }
 
-  /** The open page as an answer names it: its heading and its address. */
-  async #where(): Promise<string> {
+  /**
+   * The open page as an answer names it: its heading and its address. After a load (`settle`)
+   * the heading is read once it stops changing, a few seconds at most: a channel's heading shows
+   * its bare name until the team list arrives (P20 (fz), (hc) (4)).
+   */
+  async #where(settle = false): Promise<string> {
     if (!this.hasPage) return 'no tab';
     const foreign = await this.#foreign();
     if (foreign !== null) return foreign;
+    const read = (timeout: number) =>
+      this.page
+        .getByRole('main')
+        .getByRole('heading')
+        .first()
+        .innerText({ timeout })
+        .then((text) => text.trim())
+        .catch(() => '');
+    let heading: string;
+    let still = '';
+    if (settle) {
+      const settled = await settledText(() => read(1_000));
+      heading = settled.text;
+      if (!settled.settled)
+        still = ' (the heading was still changing when the seat read it: look again in a moment)';
+    } else heading = await read(3_000);
+    // Read after the wait: the app may redirect its start address meanwhile.
     const url = new URL(this.page.url());
     const address = `${url.pathname.replace(/^\//, '')}${url.search}`;
-    const heading = await this.page
-      .getByRole('main')
-      .getByRole('heading')
-      .first()
-      .innerText({ timeout: 3_000 })
-      .catch(() => '');
-    return heading.trim() === ''
-      ? `the page ${address || '/'}`
-      : `"${excerpt(heading)}" (${address})`;
+    return heading === ''
+      ? `the page ${address || '/'}${still}`
+      : `"${excerpt(heading)}" (${address})${still}`;
   }
 
   // ---- the chat list ----------------------------------------------------------------------
@@ -643,21 +724,91 @@ export class Seat extends Person {
   /**
    * Every row of the chat list, not only those drawn: the list is wheeled from its top to its end
    * the way a person reads it, a little under a screen at a time, and the rows are gathered in
-   * the list's order.
+   * the list's order. The list is wheeled back to its top afterwards: a list left at its end
+   * made the next `look` show only its last rows (P20 (hc) (4)).
    */
   async #allRows(): Promise<FoundRow[]> {
     let box = await this.#listToTop();
     const seen = new Map<string, FoundRow>();
+    let moved = false;
     for (let tries = 0; tries < 150; tries += 1) {
       for (const row of await this.#listRows()) if (!seen.has(row.href)) seen.set(row.href, row);
       if (box === null || box.top >= box.max - 1) break;
       const from = box.top;
       await this.page.mouse.move(box.x, box.y);
       await this.page.mouse.wheel(0, Math.max(100, Math.floor(box.height * 0.7)));
+      moved = true;
       box = await this.#listBox();
       if (box !== null && box.top <= from) break;
     }
+    if (moved) await this.#listToTop();
     return [...seen.values()];
+  }
+
+  /**
+   * The rows the chat list holds and does not draw, from the rows' own position in the whole
+   * when the page gives it, else from the list's scroll box; null when the list is not on the
+   * screen or cannot be read (no line is printed then).
+   */
+  async #undrawn(): Promise<Undrawn | null> {
+    const list = chatList(this.page, this.t);
+    if (!(await isShown(list))) return null;
+    const facts = await list
+      .first()
+      .evaluate(
+        async (element): Promise<ListFacts> => {
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          const items = Array.from(element.children).filter(
+            (child) => child.getAttribute('role') === 'listitem',
+          );
+          const positions = Array.from(
+            element.querySelectorAll('[aria-posinset][aria-setsize]'),
+          ).map((row) => ({
+            pos: Number(row.getAttribute('aria-posinset')),
+            size: Number(row.getAttribute('aria-setsize')),
+          }));
+          // The list's own scroll box: the nearest box that may scroll, whether or not it does.
+          let scroller: Element | null = element;
+          while (scroller !== null) {
+            const overflow = getComputedStyle(scroller).overflowY;
+            if (overflow === 'auto' || overflow === 'scroll') break;
+            scroller = scroller.parentElement;
+          }
+          const first = items[0]?.getBoundingClientRect();
+          const last = items.at(-1)?.getBoundingClientRect();
+          if (
+            scroller === null ||
+            first === undefined ||
+            last === undefined ||
+            scroller.scrollHeight <= scroller.clientHeight
+          )
+            return {
+              drawn: items.length,
+              positions,
+              scrolls: false,
+              abovePx: 0,
+              belowPx: 0,
+              pitch: 0,
+            };
+          // The scroll content's top, on the screen.
+          const origin =
+            scroller.getBoundingClientRect().top + scroller.clientTop - scroller.scrollTop;
+          return {
+            drawn: items.length,
+            positions,
+            scrolls: true,
+            abovePx: first.top - origin,
+            belowPx: scroller.scrollHeight - (last.bottom - origin),
+            pitch: items.length > 1 ? (last.top - first.top) / (items.length - 1) : first.height,
+          };
+        },
+        undefined,
+        { timeout: 5_000 },
+      )
+      .catch(() => null);
+    return facts === null ? null : undrawnRows(facts);
   }
 
   /** Brings the row with `href` into the list's drawn part (it may be further down). */
@@ -1222,7 +1373,7 @@ export class Seat extends Person {
       found.map(async ({ locator, handle, role: kind }) => {
         const facts = await handle
           .evaluate(elementFacts)
-          .catch(() => ({ name: '', href: '', context: '' }));
+          .catch(() => ({ name: '', href: '', context: '', landmarks: [] as string[] }));
         // The accessible name, as a screen reader gets it (not the drawn badge's digits), when
         // the locator still finds the pinned element; else the element's own label or text.
         const snapshot = await locator.ariaSnapshot({ timeout: 2_000 }).catch(() => '');
@@ -1236,19 +1387,20 @@ export class Seat extends Person {
           raw: facts,
           href: facts.href.replace(/^\//, ''),
           context: facts.context,
+          landmarks: facts.landmarks,
         };
       }),
     );
+    // Where each one sits is said only when the name matched several things.
     const say = (index: number): string => {
       const one = described[index];
-      if (one === undefined) return '';
-      return `${one.role} "${one.name}"${one.context === '' ? '' : ` in "${one.context}"`}${one.href === '' ? '' : ` (${one.href})`}`;
+      return one === undefined ? '' : sayCandidate(one, found.length > 1);
     };
     let index = 0;
     if (found.length > 1) {
       if (pick === null || pick < 1 || pick > found.length)
         throw new SeatError(
-          `${String(found.length)} things on the screen are named "${name}"; nothing was clicked. ${pickAsk(`click "${name}"${role === '' ? '' : ` ${role}`}`)}; it counts every match on the screen, in the screen's order (the list on the left before the main pane):\n${described.map((_, each) => `  ${pickWord(each + 1)} ${say(each)}`).join('\n')}`,
+          `${String(found.length)} things on the screen are named "${name}"; nothing was clicked. ${pickAsk(`click "${name}"${role === '' ? '' : ` ${role}`}`)}; it counts every match on the screen, in the screen's order (the list on the left before the main pane).${twoPlacesNote(described)}\n${described.map((_, each) => `  ${pickWord(each + 1)} ${say(each)}`).join('\n')}`,
         );
       index = pick - 1;
     }
@@ -1260,7 +1412,8 @@ export class Seat extends Person {
     if (
       now?.name !== shown.raw.name ||
       now.href !== shown.raw.href ||
-      now.context !== shown.raw.context
+      now.context !== shown.raw.context ||
+      now.landmarks.join(' › ') !== shown.raw.landmarks.join(' › ')
     )
       throw new SeatError(
         `${say(index)} changed or left the screen while the command looked; nothing was clicked (run it again)`,
@@ -1693,7 +1846,7 @@ export class Seat extends Person {
         await this.page
           .waitForURL((url) => url.pathname !== '/', { timeout: 3_000 })
           .catch(() => undefined);
-        return `reloaded: ${await this.#where()}`;
+        return `reloaded: ${await this.#where(true)}`;
       case 'close-tab':
         if (!this.browserRunning || !this.hasPage) return 'no tab was open; nothing was closed';
         await this.closeTab();
@@ -1702,7 +1855,7 @@ export class Seat extends Person {
         if (!this.browserRunning) {
           await this.close();
           await this.#step('start the browser', () => this.#load(() => this.launch()));
-          return `the browser had ended; started it with one tab: ${await this.#where()}`;
+          return `the browser had ended; started it with one tab: ${await this.#where(true)}`;
         }
         if (this.hasPage)
           return `a tab is already open: ${await this.#where()}; nothing was opened`;
@@ -1714,7 +1867,7 @@ export class Seat extends Person {
           return `opened a tab, but the app did not load in it (${reason(error)}): ${await this.#where()}`;
         }
         this.page.setDefaultTimeout(STEP_MS);
-        return `opened a tab on the start page: ${await this.#where()}`;
+        return `opened a tab on the start page: ${await this.#where(true)}`;
       case 'open-link': {
         const target = new URL(first ?? '', this.env.baseUrl);
         if (
@@ -1729,7 +1882,7 @@ export class Seat extends Person {
         await this.#step(`open ${target.pathname}`, () =>
           this.#load(() => this.page.goto(target.href, { timeout: 60_000 })),
         );
-        return `opened ${await this.#where()}`;
+        return `opened ${await this.#where(true)}`;
       }
       case 'wait': {
         const seconds = waitSeconds(first);
