@@ -195,7 +195,11 @@ test('a give-up whose frame had already left says the delete waits, also when th
     await waitFor(() => {
       expect(document.querySelector('[data-announcer="polite"]')?.textContent).toMatch(waits);
     });
-    const row = () => screen.getByText('yanlış kişiye').closest('article') as HTMLElement;
+    const row = (): HTMLElement => {
+      const article = screen.getByText('yanlış kişiye').closest('article');
+      if (article === null) throw new Error('the queued row has no article');
+      return article;
+    };
     expect(within(row()).getByText(waits)).toBeDefined();
 
     // Drawn again (a switch, a scroll, a reload): the queued delete is read, not forgotten.
