@@ -57,7 +57,7 @@ gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi
 | `new-team <takım adı> [açıklama]`                      | Takım kurar (sahibi sen olursun). Önce bak: aşağıda "Kurmadan önce".                                                                       |
 | `new-channel <takım> <kanal adı> [public\|private]`    | Takımda kanal açar. Takım adıyla ya da `teams/<id>` adresiyle verilir; aynı adlı birkaç takımın varsa `"Operasyon O1 #2"`.                 |
 | `add-people <takım> <Ad Soyad> …`                      | Takıma kişi ekler (takım `new-channel`'daki gibi verilir).                                                                                 |
-| `scroll <up\|down>`                                    | Açık listeyi kaydırır (eski mesajlar yukarıda).                                                                                            |
+| `scroll <up\|down> [chats]`                            | Açık sohbeti kaydırır (eski mesajlar yukarıda); `chats` ile sol taraftaki sohbet listesini kaydırır.                                       |
 | `click <erişilebilir ad> [rol] [#n]`                   | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                   |
 | `fill <alan etiketi> <metin>`                          | Bu etiketli alanın içeriğini bu metinle değiştirir (gönderMEZ; gerekirse `press Enter`). `fill "Mesaj yaz" ""` yazma alanını boşaltır.     |
 | `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E, Control+V. |
@@ -71,10 +71,11 @@ düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıla
 ### Sohbet açmak
 
 `open` yalnız sohbetin **adına** bakar (satırda görünen başlık); son mesajın önizlemesine, saate, okunmamış sayısına
-bakmaz. Adı tam olarak verdiğin şey olan sohbet, adında bu geçen sohbetlerden önce gelir; büyük-küçük harf fark etmez.
-Birden çok sohbet eşleşirse (ör. birkaç takımın "Genel"i) **hiçbirini açmaz**: adaylarını adresi, saati ve son mesajıyla
-sıralar. Birini `open "Genel" #2` ile seç (numaralar listenin o anki sırasıdır; mesaj gelince sıra değişir) ya da
-adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
+bakmaz. Ekrana sığmayanlar dahil listenin **tamamına** bakar (listeyi bunun için kendisi kaydırır). Adı tam olarak
+verdiğin şey olan sohbet, adında bu geçen sohbetlerden önce gelir; büyük-küçük harf fark etmez. Birden çok sohbet
+eşleşirse (ör. birkaç takımın "Genel"i) **hiçbirini açmaz**: adaylarını adresi, saati ve son mesajıyla sıralar. Birini
+`open "Genel" #2` ile seç (numaralar listenin o anki sırasıdır; mesaj gelince sıra değişir; adın kendisi "Sprint #2"
+gibi `#` ile bitiyorsa önce o ad aranır) ya da adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
 Kanal satırında takımın adı da görünüyorsa (`Genel · Operasyon O1`) ikisini birlikte yazabilirsin.
 
 ### Mesaj seçmek
