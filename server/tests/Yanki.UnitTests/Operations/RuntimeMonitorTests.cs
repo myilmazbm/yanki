@@ -1,0 +1,61 @@
+using System.Text.Json;
+using Yanki.Core.Diagnostics;
+
+namespace Yanki.UnitTests.Operations;
+
+/// <summary>
+/// The monitor's collection log (m3-gc): each suspension for a collection becomes one row that says what the collection
+/// was and where its pause went, from the runtime's own events.
+/// </summary>
+public sealed class RuntimeMonitorTests
+{
+    [Fact]
+    public async Task A_collection_becomes_a_row_with_its_generation_its_pause_and_its_parts()
+    {
+        using var monitor = new RuntimeMonitor();
+        var keep = new List<byte[]>();
+        long first = GC.CollectionCount(0);
+        for (int i = 0; i < 3; i++)
+        {
+            keep.AddRange(Enumerable.Range(0, 1_000).Select(static _ => new byte[1_000]));
+            GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+        }
+
+        // The runtime's events reach the listener a little after the fact.
+        JsonElement[] rows = [];
+        for (int attempt = 0; attempt < 100 && rows.Length == 0; attempt++)
+        {
+            await Task.Delay(50);
+            rows = [.. Log(monitor).EnumerateArray().Where(r => r[0].GetInt64() >= first && r[4].GetString() == "Induced" && r[5].GetString() == "blocking")];
+        }
+
+        Assert.NotEmpty(rows);
+        Assert.True(keep.Count > 0);
+        foreach (JsonElement row in rows)
+        {
+            Assert.InRange(row[3].GetInt32(), 0, 2);
+            double pause = row[8].GetDouble();
+            Assert.True(pause > 0);
+            // The parts the events give lie inside the pause.
+            Assert.InRange(row[9].GetDouble(), 0, pause);
+            Assert.InRange(row[10].GetDouble(), 0, pause);
+            Assert.Equal(10, row[13].GetArrayLength());
+            Assert.Equal(5, row[17].GetArrayLength());
+            Assert.True(row[17][0].GetDouble() >= 0, "generation 0's size after the collection");
+        }
+    }
+
+    private static JsonElement Log(RuntimeMonitor monitor)
+    {
+        using var stream = new MemoryStream();
+        using (var json = new Utf8JsonWriter(stream))
+        {
+            json.WriteStartObject();
+            monitor.WriteTo(json);
+            json.WriteEndObject();
+        }
+
+        using JsonDocument document = JsonDocument.Parse(stream.ToArray());
+        return document.RootElement.GetProperty("gc").GetProperty("collectionLog").GetProperty("rows").Clone();
+    }
+}

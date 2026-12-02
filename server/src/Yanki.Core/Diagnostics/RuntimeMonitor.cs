@@ -24,6 +24,11 @@ namespace Yanki.Core.Diagnostics;
 /// they are <see cref="SettleDelay"/> old (the runtime's events arrive a little after the fact), so that a caller can log
 /// one line per pause; at most <c>MaxKept</c> wait to be taken (a process that never takes them, such as the load
 /// generator, keeps the first ones and counts the rest). Thread-safe.</para>
+/// <para>Each suspension is also kept as one row of a collection log (at most
+/// <see cref="RuntimeMonitorOptions.CollectionLogMax"/>): what the collection was (generation, reason, kind, heaps, the
+/// generation-0 budget), where its pause went (suspending the threads, marking by kind of root as the slowest heap saw it,
+/// what came after the mark, restarting) and what it found (generation sizes before and after, promoted bytes, pinned
+/// objects, handles), from the same informational GC events and <see cref="GC.GetGCMemoryInfo(GCKind)"/>.</para>
 /// </remarks>
 public sealed class RuntimeMonitor : IDisposable
 {
@@ -31,6 +36,7 @@ public sealed class RuntimeMonitor : IDisposable
     public static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(2);
 
     private const int MaxKept = 5_000;
+    private const int Generations = 5;
     private const int LongestKept = 20;
 
     private static readonly double[] PauseBucketsMs = [1, 5, 10, 50, 100, 500, 1_000];
@@ -54,8 +60,10 @@ public sealed class RuntimeMonitor : IDisposable
     private readonly List<GcPause> _longest = [];
     private readonly long[] _pauseBuckets = new long[PauseBucketsMs.Length + 1];
     private readonly List<Sample> _timeline = [];
+    private readonly List<CollectionRow> _collectionLog = [];
     private readonly List<Pause> _pending = [];
     private long _dedicatedDropped;
+    private long _collectionLogDropped;
     private long _pendingDropped;
     private long _poolDropped;
     private long _gcPauseCount;
@@ -78,6 +86,7 @@ public sealed class RuntimeMonitor : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.DetectorIntervalMs, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.PauseThresholdMs, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(_options.TimelineIntervalSeconds, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(_options.CollectionLogMax, 0);
         _time = timeProvider ?? TimeProvider.System;
         _startTicks = _time.GetTimestamp();
         _startUtc = _time.GetUtcNow();
@@ -199,6 +208,7 @@ public sealed class RuntimeMonitor : IDisposable
             }
 
             json.WriteEndArray();
+            WriteCollectionLog(json);
             json.WriteStartObject("memory");
             json.WriteNumber("heapMb", Mb(info.HeapSizeBytes));
             json.WriteNumber("committedMb", Mb(info.TotalCommittedBytes));
@@ -276,6 +286,82 @@ public sealed class RuntimeMonitor : IDisposable
         json.WriteString("type", pause.Type);
         json.WriteBoolean("blocking", pause.Blocking);
         json.WriteEndObject();
+    }
+
+    // Under _gate.
+    private void WriteCollectionLog(Utf8JsonWriter json)
+    {
+        json.WriteStartObject("collectionLog");
+        json.WriteNumber("kept", _collectionLog.Count);
+        json.WriteNumber("notKept", _collectionLogDropped);
+        json.WriteStartArray("markKinds");
+        foreach (string kind in GcListener.MarkKindNames)
+        {
+            json.WriteStringValue(kind);
+        }
+
+        json.WriteEndArray();
+        json.WriteString("columns", "gcIndex, utc, atSeconds, generation, reason, type, heaps, gen0BudgetMb, pauseMs, suspendMs, markMs, afterMarkMs, restartMs, markMsByKind[], markPromotedMbByKind[], sizeBeforeMb[gen0..4], sizeAfterMb[gen0..4], promotedMb[gen0..4], pinnedObjects, handles, compacted, mechanisms, pauseMode, memoryPressure");
+        json.WriteString("note", "one row per suspension; markMsByKind is the slowest heap's time per kind of root (the time between its mark events), markMs the slowest heap's whole mark, afterMarkMs from the last mark event to the collection's end (plan, relocate or compact, sweep); -1 or empty where the events did not say; gcIndex -1: a suspension for something else");
+        json.WriteStartArray("rows");
+        foreach (CollectionRow row in _collectionLog)
+        {
+            json.WriteStartArray();
+            json.WriteNumberValue(row.Index);
+            json.WriteStringValue(row.Utc);
+            json.WriteNumberValue(Math.Round(row.AtSeconds, 3));
+            json.WriteNumberValue(row.Generation);
+            json.WriteStringValue(row.Reason);
+            json.WriteStringValue(row.Type);
+            json.WriteNumberValue(row.Heaps);
+            json.WriteNumberValue(row.Gen0Budget < 0 ? -1 : Math.Round(row.Gen0Budget / (1024.0 * 1024.0), 2));
+            json.WriteNumberValue(Math.Round(row.PauseMs, 3));
+            json.WriteNumberValue(Math.Round(row.SuspendMs, 3));
+            json.WriteNumberValue(Math.Round(row.MarkMs, 3));
+            json.WriteNumberValue(Math.Round(row.AfterMarkMs, 3));
+            json.WriteNumberValue(Math.Round(row.RestartMs, 3));
+            WriteValues(json, row.MarkMsByKind, 1, 3);
+            WriteValues(json, row.MarkBytesByKind, 1024.0 * 1024.0, 2);
+            WriteValues(json, row.SizeBefore, 1024.0 * 1024.0, 2);
+            WriteValues(json, row.SizeAfter, 1024.0 * 1024.0, 2);
+            WriteValues(json, row.Promoted, 1024.0 * 1024.0, 2);
+            json.WriteNumberValue(row.Pinned);
+            json.WriteNumberValue(row.Handles);
+            json.WriteBooleanValue(row.Compacted);
+            json.WriteNumberValue(row.Mechanisms);
+            json.WriteNumberValue(row.PauseMode);
+            json.WriteNumberValue(row.MemoryPressure);
+            json.WriteEndArray();
+        }
+
+        json.WriteEndArray();
+        json.WriteEndObject();
+    }
+
+    private static void WriteValues(Utf8JsonWriter json, double[] values, double divisor, int digits)
+    {
+        json.WriteStartArray();
+        foreach (double value in values)
+        {
+            json.WriteNumberValue(value < 0 ? -1 : Math.Round(value / divisor, digits));
+        }
+
+        json.WriteEndArray();
+    }
+
+    private void RecordCollection(CollectionRow row)
+    {
+        lock (_gate)
+        {
+            if (_collectionLog.Count < _options.CollectionLogMax)
+            {
+                _collectionLog.Add(row);
+            }
+            else
+            {
+                _collectionLogDropped++;
+            }
+        }
     }
 
     private void WriteLateness(Utf8JsonWriter json, string name, List<Lateness> list, double max, long dropped)
@@ -504,6 +590,32 @@ public sealed class RuntimeMonitor : IDisposable
 
     private sealed record GcPause(long StartTicks, DateTime Utc, double AtSeconds, double DurationMs, long Index, int Generation, string Reason, string Type, bool Blocking);
 
+    private sealed record CollectionRow(
+        long Index,
+        DateTime Utc,
+        double AtSeconds,
+        int Generation,
+        string Reason,
+        string Type,
+        long Heaps,
+        long Gen0Budget,
+        double PauseMs,
+        double SuspendMs,
+        double MarkMs,
+        double AfterMarkMs,
+        double RestartMs,
+        double[] MarkMsByKind,
+        double[] MarkBytesByKind,
+        double[] SizeBefore,
+        double[] SizeAfter,
+        double[] Promoted,
+        long Pinned,
+        long Handles,
+        bool Compacted,
+        long Mechanisms,
+        long PauseMode,
+        long MemoryPressure);
+
     /// <summary>The runtime's GC events (provider <c>Microsoft-Windows-DotNETRuntime</c>, keyword GC, informational).</summary>
     private sealed class GcListener : EventListener
     {
@@ -523,6 +635,23 @@ public sealed class RuntimeMonitor : IDisposable
         private bool _gcInSuspension;
         private long _backgroundIndex = -1;
 
+        // The suspension being described for the collection log; all on the listener's one dispatch thread.
+        private readonly Dictionary<long, (long Last, double[] Ms)> _markByHeap = [];
+        private readonly double[] _markBytes = new double[MarkKindNames.Count];
+        private long _suspendEndTicks;
+        private long _gcStartTicks;
+        private long _gcEndTicks;
+        private long _restartBeginTicks;
+        private long _heaps = -1;
+        private long _gen0Budget = -1;
+        private long _mechanisms = -1;
+        private long _pauseMode = -1;
+        private long _memoryPressure = -1;
+        private double[]? _sizeAfter;
+        private double[]? _promoted;
+        private long _pinned = -1;
+        private long _handles = -1;
+
         public GcListener(RuntimeMonitor owner)
         {
             lock (_gate)
@@ -536,6 +665,10 @@ public sealed class RuntimeMonitor : IDisposable
                 _early.Clear();
             }
         }
+
+        /// <summary>The runtime's kinds of mark root (GCMarkWithType's Type), by number.</summary>
+        public static IReadOnlyList<string> MarkKindNames { get; } =
+            ["stack", "finalizeQueue", "handles", "olderGenerations", "sizedRef", "overflow", "dependentHandles", "newFinalizeQueue", "steal", "background"];
 
         public bool Enabled { get; private set; }
 
@@ -573,6 +706,41 @@ public sealed class RuntimeMonitor : IDisposable
                     _suspendTicks = owner.ToTicks(eventData.TimeStamp);
                     _suspendUtc = eventData.TimeStamp.ToUniversalTime();
                     _gcInSuspension = false;
+                    ResetDetail();
+                    break;
+                case 8: // GCSuspendEEEnd_V1
+                    _suspendEndTicks = owner.ToTicks(eventData.TimeStamp);
+                    break;
+                case 7: // GCRestartEEBegin_V1
+                    _restartBeginTicks = owner.ToTicks(eventData.TimeStamp);
+                    break;
+                case 202: // GCMarkWithType
+                    if (_gcStartTicks != 0 && _gcEndTicks == 0)
+                    {
+                        Mark(owner.ToTicks(eventData.TimeStamp), Long(eventData, "HeapNum"), Long(eventData, "Type"), Long(eventData, "Bytes"));
+                    }
+
+                    break;
+                case 205: // GCGlobalHeapHistory
+                    if (_suspendTicks != 0)
+                    {
+                        _gen0Budget = Long(eventData, "FinalYoungestDesired");
+                        _heaps = Long(eventData, "NumHeaps");
+                        _mechanisms = Long(eventData, "GlobalMechanisms");
+                        _pauseMode = Long(eventData, "PauseMode");
+                        _memoryPressure = Long(eventData, "MemoryPressure");
+                    }
+
+                    break;
+                case 4: // GCHeapStats_V2
+                    if (_suspendTicks != 0)
+                    {
+                        _sizeAfter = [.. Enumerable.Range(0, Generations).Select(g => (double)Long(eventData, string.Create(CultureInfo.InvariantCulture, $"GenerationSize{g}")))];
+                        _promoted = [.. Enumerable.Range(0, Generations).Select(g => (double)Long(eventData, string.Create(CultureInfo.InvariantCulture, $"TotalPromotedSize{g}")))];
+                        _pinned = Long(eventData, "PinnedObjectCount");
+                        _handles = Long(eventData, "GCHandleCount");
+                    }
+
                     break;
                 case 1: // GCStart_V2
                     _gcIndex = Convert.ToInt64(Payload(eventData, "Count"), CultureInfo.InvariantCulture);
@@ -580,6 +748,7 @@ public sealed class RuntimeMonitor : IDisposable
                     _gcReason = Convert.ToUInt32(Payload(eventData, "Reason"), CultureInfo.InvariantCulture);
                     _gcType = Convert.ToUInt32(Payload(eventData, "Type"), CultureInfo.InvariantCulture);
                     _gcInSuspension = _suspendTicks != 0;
+                    _gcStartTicks = owner.ToTicks(eventData.TimeStamp);
                     if (_gcType == 1)
                     {
                         _backgroundIndex = _gcIndex;
@@ -587,6 +756,11 @@ public sealed class RuntimeMonitor : IDisposable
 
                     break;
                 case 2: // GCEnd_V1
+                    if (_gcStartTicks != 0 && _gcEndTicks == 0)
+                    {
+                        _gcEndTicks = owner.ToTicks(eventData.TimeStamp);
+                    }
+
                     if (Convert.ToInt64(Payload(eventData, "Count"), CultureInfo.InvariantCulture) == _backgroundIndex)
                     {
                         _backgroundIndex = -1;
@@ -603,14 +777,135 @@ public sealed class RuntimeMonitor : IDisposable
                             : _backgroundIndex >= 0
                                 ? new GcPause(_suspendTicks, _suspendUtc, owner.Seconds(_suspendTicks), ms, _backgroundIndex, 2, "BackgroundGCSuspension", "background", false)
                                 : new GcPause(_suspendTicks, _suspendUtc, owner.Seconds(_suspendTicks), ms, -1, -1, "NotForGC", "suspension", true);
-                        _suspendTicks = 0;
                         owner.RecordGcPause(pause);
+                        if (owner._options.CollectionLogMax > 0)
+                        {
+                            owner.RecordCollection(Describe(pause, end));
+                        }
+
+                        _suspendTicks = 0;
                     }
 
                     break;
                 default:
                     break;
             }
+        }
+
+        private void ResetDetail()
+        {
+            _markByHeap.Clear();
+            Array.Clear(_markBytes);
+            _suspendEndTicks = 0;
+            _gcStartTicks = 0;
+            _gcEndTicks = 0;
+            _restartBeginTicks = 0;
+            _heaps = -1;
+            _gen0Budget = -1;
+            _mechanisms = -1;
+            _pauseMode = -1;
+            _memoryPressure = -1;
+            _sizeAfter = null;
+            _promoted = null;
+            _pinned = -1;
+            _handles = -1;
+        }
+
+        // A heap's mark event closes the time since its previous one (or since the collection started) for that kind.
+        private void Mark(long at, long heap, long kind, long bytes)
+        {
+            if (kind < 0 || kind >= MarkKindNames.Count)
+            {
+                return;
+            }
+
+            (long last, double[] ms) = _markByHeap.TryGetValue(heap, out (long Last, double[] Ms) known) ? known : (_gcStartTicks, new double[MarkKindNames.Count]);
+            ms[kind] += Math.Max(0, Ms(at - last));
+            _markByHeap[heap] = (at, ms);
+            _markBytes[kind] += Math.Max(0, bytes);
+        }
+
+        private CollectionRow Describe(GcPause pause, long restartEnd)
+        {
+            double[] markMs = new double[MarkKindNames.Count];
+            double markTotal = -1;
+            long lastMark = 0;
+            foreach ((long last, double[] ms) in _markByHeap.Values)
+            {
+                for (int k = 0; k < markMs.Length; k++)
+                {
+                    markMs[k] = Math.Max(markMs[k], ms[k]);
+                }
+
+                markTotal = Math.Max(markTotal, Ms(last - _gcStartTicks));
+                lastMark = Math.Max(lastMark, last);
+            }
+
+            double[] sizeBefore = [.. Enumerable.Repeat(-1.0, Generations)];
+            bool compacted = false;
+            if (pause.Index >= 0)
+            {
+                // The runtime's own account of its last collection of each kind, when one is still this one (the events
+                // arrive a little late, so a later collection may have replaced it: the row then says -1).
+                GCMemoryInfo info = default;
+                foreach (GCKind kind in (ReadOnlySpan<GCKind>)[GCKind.Any, GCKind.Ephemeral, GCKind.FullBlocking, GCKind.Background])
+                {
+                    info = GC.GetGCMemoryInfo(kind);
+                    if (info.Index == pause.Index)
+                    {
+                        break;
+                    }
+                }
+
+                if (info.Index == pause.Index)
+                {
+                    ReadOnlySpan<GCGenerationInfo> generations = info.GenerationInfo;
+                    for (int g = 0; g < Math.Min(Generations, generations.Length); g++)
+                    {
+                        sizeBefore[g] = generations[g].SizeBeforeBytes;
+                    }
+
+                    compacted = info.Compacted;
+                }
+            }
+
+            bool marked = _markByHeap.Count > 0;
+            return new CollectionRow(
+                pause.Index,
+                pause.Utc,
+                pause.AtSeconds,
+                pause.Generation,
+                pause.Reason,
+                pause.Type,
+                _heaps,
+                _gen0Budget,
+                pause.DurationMs,
+                _suspendEndTicks != 0 ? Math.Max(0, Ms(_suspendEndTicks - _suspendTicks)) : -1,
+                marked ? markTotal : -1,
+                marked && _gcEndTicks != 0 ? Math.Max(0, Ms(_gcEndTicks - lastMark)) : -1,
+                _restartBeginTicks != 0 ? Math.Max(0, Ms(restartEnd - _restartBeginTicks)) : -1,
+                marked ? markMs : [],
+                marked ? [.. _markBytes] : [],
+                sizeBefore,
+                _sizeAfter ?? [],
+                _promoted ?? [],
+                _pinned,
+                _handles,
+                compacted,
+                _mechanisms,
+                _pauseMode,
+                _memoryPressure);
+        }
+
+        private static long Long(EventWrittenEventArgs e, string name)
+        {
+            int index = e.PayloadNames?.IndexOf(name) ?? -1;
+            if (index < 0 || e.Payload is not { } payload || index >= payload.Count || payload[index] is not IConvertible value)
+            {
+                return -1;
+            }
+
+            return Convert.ToInt64(value, CultureInfo.InvariantCulture);
         }
 
         private static object? Payload(EventWrittenEventArgs e, string name)
@@ -709,4 +1004,10 @@ public sealed record RuntimeMonitorOptions
 
     /// <summary>One timeline row per this many seconds (each the largest one-second sample in it).</summary>
     public int TimelineIntervalSeconds { get; init; } = 10;
+
+    /// <summary>
+    /// Most suspensions kept as rows of the collection log (the first ones; the rest are counted); 0: no log. The default
+    /// holds a node's whole load run and about an hour of the search process's collections.
+    /// </summary>
+    public int CollectionLogMax { get; init; } = 20_000;
 }
