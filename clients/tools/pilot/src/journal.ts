@@ -30,6 +30,14 @@ export type EventKind =
   | 'failed-send-left'
   /** A send first seen failed ("Gönderilemedi") on a person's screen, resolved later or not. */
   | 'failed-send-seen'
+  /**
+   * A write done offline in a scripted network break (a send, a delete), judged by its row once
+   * the connection was back: `outcome` done, queued, refused, unseen (a delete's stub not on the
+   * screen) or unjudged (the client was told to stop before it could be judged).
+   */
+  | 'offline-write'
+  /** A write the app still held for the connection when its action ended, judged later. */
+  | 'settled'
   /** A seat left offline too long was given its network back by the supervisor. */
   | 'seat-restored'
   /** An uncaught error in a page or a browser that ended. */

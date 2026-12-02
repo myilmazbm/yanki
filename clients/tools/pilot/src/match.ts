@@ -269,23 +269,65 @@ export function snapshotName(snapshot: string): string | null {
 
 /** One message on the screen. */
 export interface ShownMessage {
-  /** "Ozan Pilotoğlu, 05:36", the row's own label. */
+  /**
+   * "Ozan Pilotoğlu, 05:36", the row's own label, without the word the jump's target carries
+   * (", aranan mesaj"): the same message reads alike in the timeline and in the thread pane.
+   */
   readonly label: string;
-  /** The message's text (its body, not the label, the state or the reactions). */
+  /**
+   * The message's text as drawn (its body, not the label, the state or the reactions), without
+   * the hidden word a screen reader hears before a mention ("bahsetme: ").
+   */
   readonly body: string;
+  /** The text as a screen reader hears it, hidden words included, when it differs from `body`. */
+  readonly spoken?: string;
   readonly pane: 'timeline' | 'thread';
   /** The thread pane's first message: the thread's root, which the timeline shows too. */
   readonly root?: boolean;
+  /** The message a search hit, a link or an activity item opened, marked as such on the screen. */
+  readonly jumpTarget?: boolean;
 }
 
-/** The messages whose text contains the fragment (case and white space do not count). */
+/**
+ * A text without the hidden pieces a screen reader hears (each removed once, in order): the
+ * drawn text of a message whose mentions carry "bahsetme: " for the screen reader.
+ */
+export function withoutHidden(text: string, hidden: readonly string[]): string {
+  let rest = text;
+  for (const piece of hidden) {
+    const word = piece.trim();
+    if (word === '') continue;
+    // The browser may set a visually hidden word on a line of its own: any white space after it.
+    rest = rest.replace(new RegExp(`${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '');
+  }
+  return rest;
+}
+
+/** A row's label without a word it carries at its end (", aranan mesaj" in either language). */
+export function labelWithout(label: string, words: readonly string[]): string {
+  let text = label.replace(/\s+/g, ' ').trim();
+  for (const word of words) {
+    const tail = `, ${word}`;
+    if (word !== '' && text.endsWith(tail)) text = text.slice(0, -tail.length);
+  }
+  return text;
+}
+
+/**
+ * The messages whose text contains the fragment (case and white space do not count): the text as
+ * drawn, or as a screen reader hears it (an agent may copy "bahsetme: @Ad Soyad" from the screen).
+ */
 export function messagesContaining<T extends ShownMessage>(
   fragment: string,
   rows: readonly T[],
 ): T[] {
   const wanted = fold(fragment);
   if (wanted === '') return [];
-  return rows.filter((row) => fold(row.body).includes(wanted));
+  return rows.filter(
+    (row) =>
+      fold(row.body).includes(wanted) ||
+      (row.spoken !== undefined && fold(row.spoken).includes(wanted)),
+  );
 }
 
 /**
@@ -317,7 +359,39 @@ export function excerpt(text: string, length = 60): string {
 
 export function describeMessage(row: ShownMessage): string {
   const where = row.pane === 'thread' ? ' in the thread pane' : '';
-  return `${row.label}${where}: "${excerpt(row.body)}"`;
+  const marked = row.jumpTarget === true ? ' (marked as the message you opened)' : '';
+  return `${row.label}${where}${marked}: "${excerpt(row.body)}"`;
+}
+
+/** The app's words for the state of an own write (a send, an edit, a delete), in one language. */
+export interface StateWords {
+  /** On its way while the connection is open: "Gönderiliyor", "Kaydediliyor", "Siliniyor". */
+  readonly onItsWay: readonly string[];
+  /** Waiting for the connection: "Bağlantı gelince gönderilecek / kaydedilecek / silinecek". */
+  readonly queued: readonly string[];
+  /** A send the server did not take: "Gönderilemedi". */
+  readonly failed: string;
+}
+
+/**
+ * - `settled`: the row says nothing is waiting (sent, saved, deleted);
+ * - `on-its-way`: the app sent it and waits for the server, with the connection open;
+ * - `queued`: the app holds it until the connection is back (neither done nor failed);
+ * - `failed`: the server did not take a send.
+ */
+export type WriteState = 'settled' | 'on-its-way' | 'queued' | 'failed';
+
+/**
+ * What a row's text (its own words, the body taken out) says about an own write. A failure wins,
+ * then waiting for the connection, then being on its way.
+ */
+export function writeState(text: string, words: StateWords): WriteState {
+  const folded = fold(text);
+  const has = (word: string) => word !== '' && folded.includes(fold(word));
+  if (has(words.failed)) return 'failed';
+  if (words.queued.some(has)) return 'queued';
+  if (words.onItsWay.some(has)) return 'on-its-way';
+  return 'settled';
 }
 
 /** One piece of a text to write: plain text, a line break (Shift+Enter) or a mention. */
@@ -360,4 +434,31 @@ export function expectedText(list: readonly Piece[]): string {
 export function holdsText(value: string, expected: string): boolean {
   const squeeze = (text: string) => text.replace(/\s+/g, '');
   return squeeze(value) === squeeze(expected);
+}
+
+/**
+ * A failure as the journal keeps it: Playwright's first line, the step its call log says it waited
+ * for (the locator) and the log's last line (what stood in the way), at most 600 characters. No
+ * message body: the quoted text of a locator that matches by text or description (`getByText`,
+ * `hasText`, `description`, the `internal:` selector forms, an `aka` suggestion) and an element's
+ * own text are cut out.
+ */
+export function shortError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const lines = text.split('\n').map((line) => line.trim());
+  const waited = lines.find((line) => line.startsWith('- waiting for'));
+  const last = lines.length > 2 ? lines.at(-1) : undefined;
+  const redact = (line: string) =>
+    line
+      .replace(
+        /(getByText\(|has(?:Not)?Text:\s*|description:\s*)(['"/])(?:\.|(?!\2).)*\2[a-z]*/g,
+        '$1…',
+      )
+      .replace(/(internal:(?:has-)?text=|description=)"(?:\.|[^"])*"[is]?/g, '$1…')
+      .replace(/>[^<]+</g, '>…<');
+  return [lines[0] ?? '', waited, last]
+    .filter((line): line is string => line !== undefined && line !== '')
+    .map(redact)
+    .join(' | ')
+    .slice(0, 600);
 }

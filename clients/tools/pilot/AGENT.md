@@ -37,7 +37,16 @@ Altında ekranın erişilebilirlik ağacı (ekran okuyucunun duyduğu): `navigat
 
 Bir mesaj `article` olarak görünür: gönderen ve saat, metin, sonra durumu: **"Gönderiliyor"** (yolda), **"Bağlantı gelince
 gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi: <neden>"** (yanında "Yeniden gönder" ve
-"Sil" düğmeleri), **"düzenlendi"**, **"Bu mesaj silindi."**. Bunlar uygulamanın o an gösterdiğidir; uydurma.
+"Sil" düğmeleri), **"Kaydediliyor"** / **"Bağlantı gelince kaydedilecek"** (düzenleme yolda / sırada), **"düzenlendi"**,
+**"Bu mesaj silindi."** (silme yoldaysa altında **"Siliniyor"**, bağlantı yoksa **"Bağlantı gelince silinecek"**). Sohbet
+listesinde sırada bekleyen gönderim **"Sırada: …"**, yoldaki **"Gönderiliyor: …"**, gönderilemeyen **"Gönderilemedi: …"**
+diye görünür. Bunlar uygulamanın o an gösterdiğidir; uydurma.
+
+Ekran okuyucu bir bahsetmeyi **"bahsetme: @Ad Soyad"** diye duyar (`@kanal` için de "bahsetme: @kanal"); ekranda yalnız
+"@Ad Soyad" görünür. Arama sonucundan, bağlantıdan ya da etkinlikten açtığın mesajın adında **", aranan mesaj"** vardır.
+Bir bölüm yüklenemezse yerinde **"Bu bölüm yüklenemedi. Bağlantı gelince yeniden denenecek."** ve **"Yeniden dene"**
+düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görünür; uygulamanın tamamı yüklenemezse
+"Uygulama yüklenemedi. …". Bağlantı dönünce uygulama kendisi de yeniden dener; beklemek istemezsen `click "Yeniden dene"`.
 
 ## Komutlar
 
@@ -81,7 +90,25 @@ verdiğin şey olan sohbet, adında bu geçen sohbetlerden önce gelir; büyük-
 eşleşirse (ör. birkaç takımın "Genel"i) **hiçbirini açmaz**: adaylarını adresi, saati ve son mesajıyla sıralar. Birini
 `open "Genel" #2` ile seç (numaralar listenin o anki sırasıdır; mesaj gelince sıra değişir; adın kendisi "Sprint #2"
 gibi `#` ile bitiyorsa önce o ad aranır) ya da adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
-Kanal satırında takımın adı da görünüyorsa (`Genel · Operasyon O1`) ikisini birlikte yazabilirsin.
+Sohbet listesinde, başlıkta ve arama ekranında bir kanal takımıyla birlikte adlandırılır: **`Genel · Operasyon O1`**
+(yalnız takımlar bölümündeki ağaçta ve takım sayfasında çıplak adıyla durur; sayfa yeni açıldığında takım listesi gelene
+kadar bir an çıplak ad görünebilir). Kanalı açmak için:
+
+- **Takımıyla birlikte ad her zaman çalışır:** `open "Genel · Operasyon O1"`; noktayı yazmak zorunda değilsin
+  (`open "Genel Operasyon O1"` ya da `open "Genel / Operasyon O1"` aynıdır).
+- **Çıplak ad yalnız tekse çalışır:** `open Duyurular` listede tek bir "Duyurular" varsa onu açar. İki takımın da
+  "Genel"i varsa `open Genel` hiçbirini açmaz, ikisini takımlarıyla sıralar; takımıyla birlikte adı ver.
+- **Birebir aynı okunan satırlar numarayla seçilmez:** takım listesi gelmeden iki kanal da çıplak "Genel" görünürse
+  `open Genel #2` de reddedilir (hangisinin açılacağı ekranda belli olmaz); biraz sonra yeniden bak ya da sıralanan
+  adreslerden birini `open-link chat/<id>` ile aç.
+- Yanıt açılan sohbetin başlığını takımıyla yazar (`opened "Genel · Operasyon O1" (chat/…)`): kastettiğin takım değilse
+  dur.
+
+### Arama
+
+`search <sözcükler>` sonuç sayısını yazar; `result <n>` n'inci sonucu açar. Sonuç bir thread yanıtıysa sohbet açılır,
+yanıtın thread'i yan panelde açılır ve yanıt orada işaretlenir; yanıt bunu söyler ("the hit is a reply: its thread is open
+in the side pane"). Açılan mesaj odağı alır ve adında ", aranan mesaj" vardır.
 
 ### Mesaj seçmek
 
@@ -92,7 +119,8 @@ görünenin yukarısındaki ve aşağısındaki mesajlar çizilmez; aradığın 
 teşekkürler" "Ozan, teşekkürler"i bulmaz). Ekranda birkaç mesaj eşleşirse kural en yenisini alır; thread paneli açıksa
 paneldekini (ekranda en alttaki). `thread` ve `reply` önce ana akıştaki en yeniye bakar. Yanıt dokunduğu mesajı
 (gönderen, saat, metnin başı) ve kaç başka mesajın eşleştiğini yazar: başkasını kastettiysen yalnız o mesajda olan daha
-uzun bir parça ver.
+uzun bir parça ver. Bahsetmeli bir mesajı ekranda gördüğün gibi ("@Ad Soyad yarın") ya da ekran okuyucunun duyduğu gibi
+("bahsetme: @Ad Soyad") verebilirsin; ikisi de bulur.
 
 ### Yazmak
 
@@ -115,6 +143,18 @@ seçersin. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görün
 mesajlara git", yeni mesaj gelince "3 yeni mesaj"; `click "En yeni mesajlara git"` ikisini de bulur. Bir şey bulunamazsa
 yanıt nedenini yazar (ör. ekranda yok, gizli, sayı ya da durum değişmiş olabilir: yeniden `look`).
 
+### Grup ayrıntıları
+
+Bir grubun üyeleri, kişi ekleme ve gruptan ayrılma "Grup ayrıntıları" penceresindedir. İki yoldan açılır:
+
+- Grup açıkken başlıktaki düğme: `click "Grup ayrıntıları"`.
+- Sohbet listesindeki satırın menüsünden: `click "<grup adı> sohbetinin seçenekleri"`, sonra `click "Grup ayrıntıları"`
+  (menünün ilk öğesi).
+
+Pencerenin adı "Grup ayrıntıları: <grup adı>"dır; içinde üyeler, **"Kişi ekle"** ve **"Gruptan ayrıl"** vardır. Kişi
+eklemek için `click "Kişi ekle"`, sonra `fill "Eklenecek kişileri arayın" <Ad Soyad>`, listeden kişiyi `click`, sonra
+`click Ekle`. Gruptan ayrılmak geri alınamaz (geri dönmek için bir üyenin seni eklemesi gerekir): işin söylemedikçe ayrılma.
+
 ### Sekme
 
 `close-tab` sekmeyi kapatır. Sonra `open-tab` (ya da başka herhangi bir komut) yeni bir sekmeyi uygulamanın başlangıç
@@ -126,7 +166,9 @@ yalnız bunu söyler.
 Bir takım, kanal ya da grup kurmadan önce var mı diye bak: `section takımlar` ve `look` (takımların ve içinde olduğun
 kanallar), takım sayfasında "Bütün kanallar" (içinde olmadığın açık kanallar da orada, "Katıl" düğmesiyle). İşin başkasının
 kuracağını söylüyorsa onu bekle ya da ona sor. Aynı adla ikinci bir takım ya da kanal kurma: arkadaşların başka bir yere
-yazar ve mesajlar kaybolmuş sanılır.
+yazar ve mesajlar kaybolmuş sanılır. Uygulama bir takımda aynı adla ikinci kanalı kurmaz: `new-channel` bunu söyler ve
+pencereyi açık bırakır; içindeki "Kanala git" (ya da "Katıl") var olanı açar, Escape kapatır. Aynı adlı bir takım kurarken
+uygulama var olanları gösterir ama engellemez.
 
 ## Kurallar
 

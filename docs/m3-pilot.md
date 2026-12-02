@@ -30,7 +30,17 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
   durdurup sürdürmeden etkilenmez). Sunucunun reddettiği bir düzenleme, silme ya da tepkinin notunu kapatır ve işi yeniden
   yapmaz: ürün mesajı sunucudaki hâline döndürür ve bunu çözülmemiş hata saymaz (`docs/pilot.md` §6.2). Düzeneğin kendi
   adımı arayüzde tutmazsa (bir düğme beklenen sürede çıkmadı) yazma işini (gönderme, yanıt, tepki, düzenleme, silme,
-  bahsetme) bir kez daha yapar. Takılan ekranda Escape'e basar, üst üste üç başarısızlıkta sayfayı yeniler, altıda
+  bahsetme) bir kez daha yapar. Bir yazma işi (gönderme, yanıt, bahsetme, düzenleme, silme) satırı "artık bir şey
+  beklemiyor" dediğinde biter (gönderildi, kaydedildi, silindi): bağlantıyı bekleyen bir gönderim ("Bağlantı gelince
+  gönderilecek", listede "Sırada: …") ya da silme ("Bağlantı gelince silinecek") ne bitmiş ne başarısız sayılır; günlükte
+  `queued` olur ve sohbeti açıldıkça yeniden bakılır (`settled`). Silinen mesajın kalıntısı satırın kalıcı anahtarıyla
+  bulunur; ekranda değilse silme `unseen` olur (görülmedi, asla bitmiş sayılmaz) ve aynı biçimde yeniden bakılır.
+  Bağlantı açıkken 45 sn yolda kalan iş başarısızdır;
+  sunucunun reddettiği gönderim `refused` olur (kişinin adımı tuttu, ürün hayır dedi). Bağlantı kesintisinde yazılan mesaj
+  ya da silinen kendi mesajı bağlantı dönünce satırıyla yargılanır (`offline-write`). İstemci durdurulurken (`stop`,
+  `upgrade`, makine ayrıldığı için duraklama) hiçbir iş yargılanmaz ve yeniden yapılmaz: hâlâ bekleyen yazma `unjudged`
+  olur, tarayıcısı kapanırken kesilen iş `"stopping":true` ile yazılır; ikisi de başarısızlık sayılmaz (kayıp varsa ürünün
+  denetimi bulur). Takılan ekranda Escape'e basar, üst üste üç başarısızlıkta sayfayı yeniler, altıda
   tarayıcıyı yeniden açar, liste "Gönderilemedi" gösterirse o sohbeti açar.
   Sayıyı güzelleştirmek için hiçbir şey arayüzün dışından yapılmaz; sayan ürünün kendi kayıp denetimidir.
 - **Üst katman: ajan kullanıcılar.** On koltuk: aynı düğümün on kullanıcısı daha, her biri düzeneğin açık tuttuğu bir
@@ -79,12 +89,20 @@ tarayıcı profilleri, günlük, kanıt. Klasör dışında kalan tek şey Local
 | Bir koltuğa komut | `node <klasör>\pilot.mjs seat <n> <komut> …` (`AGENT.md`) |
 | Kaldır (durdur, örneği ve klasörü sil) | `node <klasör>\pilot.mjs remove --yes` |
 
+`status`'un `queued` sütunu bir istemci sürecinin bellekte tuttuğu, henüz yargılanmamış yazmalardır; diske yazılmaz (gövde
+diske girmez), her `upgrade` ya da `resume` ile 0'dan başlar ve öncesinde bekleyen yazmaları artık izlemez. Bu yüzden
+yükseltmeden sonraki 0 hiçbir şeyin sırada kalmadığını kanıtlamaz. Sırada bir şey kalıp kalmadığını söyleyenler:
+koltukların sohbet listelerinde "Sırada: …" önizlemesi kalmaması (koltukta `look`), günlükteki
+`settled` ve `offline-write` satırları, günün satırının kayıp denetimi.
+
 Hafta boş bir çalışma klasörüyle başlar: günlüğün ilk günü pilotun 1. günüdür (taban). Önceki bir koşunun klasörü varsa önce
 `remove --yes` ile kaldırılır.
 
 `start` ve `upgrade` checkout'tan çalışır (`pnpm install` yapılmış olmalı); ötekiler çalışma klasöründeki derlemeden
 çalışır ve checkout'a ihtiyaç duymaz. `start` seçenekleri: `--clients 20 --seats 10` (varsayılan). `start`, `resume`
-ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır:
+ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır (bir de yalnız `start`'ın aldığı `--tour`: her betikli
+istemci önce her iş türünü bir kez sırayla yapar, sonra rastgele seçer; kanıt koşuları içindir, hafta onsuz koşar;
+`pilot.json`'a yazılır, her başlatmada yeniden başlar):
 
 - `--confine 24-31`: süreçler (gözetmen, düğüm, tarayıcılar) bu mantıksal işlemcilere bağlanır ve LocalDB örneğinin
   zamanlayıcıları SQL Server'ın içinden aynı işlemcilere bağlanır (`ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`,

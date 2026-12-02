@@ -301,6 +301,7 @@ class Supervisor {
             person,
             environment(person),
             watched.filter((other) => other.ordinal !== person.ordinal).map((other) => other.name),
+            this.#pilot.tour === true,
           ),
       );
     this.#clients.forEach((client, index) => {

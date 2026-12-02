@@ -78,6 +78,11 @@ export interface PilotState {
   readonly people: readonly PilotPerson[];
   readonly currentBuild: string;
   readonly builds: readonly { id: string; at: string }[];
+  /**
+   * Set by `start --tour` (a proof's pilot, never the week's): each scripted client goes through
+   * every action kind once, in order, before it chooses at random.
+   */
+  readonly tour?: boolean;
 }
 
 export interface SupervisorState {

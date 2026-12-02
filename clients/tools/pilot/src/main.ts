@@ -1,6 +1,6 @@
 // The pilot's commands from the checkout (docs/m3-pilot.md):
 //
-//   node clients/tools/pilot/src/main.ts start   --work <folder> [--clients 20] [--seats 10] [--confine 24-31] [--pause-file <file>]
+//   node clients/tools/pilot/src/main.ts start   --work <folder> [--clients 20] [--seats 10] [--confine 24-31] [--pause-file <file>] [--tour]
 //   node clients/tools/pilot/src/main.ts upgrade --work <folder> [--confine 24-31] [--pause-file <file>]
 //   node clients/tools/pilot/src/main.ts publish --work <folder>
 //   node clients/tools/pilot/src/main.ts <resume|stop|status|report|seat|remove> ...   (the same as node <folder>\pilot.mjs ...)
@@ -152,6 +152,7 @@ async function main(argv: readonly string[]): Promise<number> {
       confine: { type: 'string' },
       'pause-file': { type: 'string' },
       'allow-elevated': { type: 'boolean', default: false },
+      tour: { type: 'boolean', default: false },
     },
   });
   const p = paths(workFolder(values.work));
@@ -178,6 +179,7 @@ async function main(argv: readonly string[]): Promise<number> {
       values.clients,
       '--seats',
       values.seats,
+      ...(values.tour ? ['--tour'] : []),
       ...(values['allow-elevated'] ? ['--allow-elevated'] : []),
     ],
     p.work,
