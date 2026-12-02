@@ -45,6 +45,13 @@ export interface ConversationView {
    * cursor, which gives the same count.
    */
   unread: bigint;
+  /**
+   * The contiguous watermark `W` (every `seq` above the history frontier up to it is held). The
+   * main view at the end of the conversation reads to it: `markRead(W)` counts the replies above
+   * the newest root as read (docs/protocol.md "Okundu (M3 değişikliği)"). Optional for test
+   * doubles; always set by the store.
+   */
+  seqWatermark?: bigint;
   lastMessageAt?: number;
   /**
    * Local time this device learned of the conversation, while it has no message: present only for
@@ -351,6 +358,7 @@ export function createChatStoreInternal(
       lastSeq: c.lastSeq,
       lastReadSeq: c.lastReadSeq,
       unread: upper > excluded ? upper - excluded : 0n,
+      seqWatermark: c.seqWatermark,
       membersStale: c.membersStale,
       messagesVersion: versions.get(c.id) ?? 0,
       outbox: outboxByConversation.get(c.id) ?? [],
