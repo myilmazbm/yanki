@@ -1,9 +1,15 @@
 # Samples processor load (per logical processor, 1 s) and the CPU of the run's processes (5 s) until -StopFile
 # exists or -Seconds pass. Writes one JSON line per sample to -Out. Locale-free (NtQuerySystemInformation).
-# Used by wave-diagnostic.ps1; the pair runs of docs/m3-measurements.md section 4 read the same samples.
+# Used by wave-diagnostic.ps1. The pair runs of docs/m3-measurements.md sections 3 and 4 and the runs of sections 5 and 7
+# were sampled by an earlier, untracked copy with the same per-second and per-process lines, which told the run's own
+# processes from foreign ones by their processor mask (not by name) and had no -Watch, -Pids or -PidFile.
+#
+# "Ours" are the run's own processes: by default every process named in -Names; with -Pids or -PidFile only those process
+# ids (the file is read again every 5 s, so a node or generator started later can be added), so that another package's
+# yanki or the shared LocalDB instance's sqlservr is not counted as ours. Each 5 s line says which rule was used (oursBy).
 #
 # Every 5 s the line also names the processes at >= 0.2 logical processors (name, pid, mask; no paths). With -NameForeign
-# a process that is not one of -Names, runs at >= 1 logical processor and can reach -Watch also gets the first 200
+# a process that is not ours, runs at >= 1 logical processor and can reach -Watch also gets the first 200
 # characters of its command line and its parent, so a disturbance can be named exactly. A command line can carry a user's
 # folder or an argument that should not leave the machine: the output stays in the run's folder and is not committed.
 param(
@@ -12,6 +18,8 @@ param(
     [int] $Seconds = 3600,
     [string[]] $Names = @('yanki', 'yanki-wsload', 'sqlservr'),
     [string] $Watch = '',                                  # the processors on which foreign work is judged (empty: all)
+    [int[]] $Pids = @(),                                   # the run's own process ids (in place of -Names)
+    [string] $PidFile = '',                                # more of them, one per line, read every 5 s
     [switch] $NameForeign
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +54,16 @@ $writer = [System.IO.StreamWriter]::new($Out, $true)
 $writer.AutoFlush = $true
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $tick = 0
+# The run's own process ids, or $null when "ours" goes by -Names.
+function Get-Ours {
+    if (-not $Pids -and -not $PidFile) { return $null }
+    $set = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($id in $Pids) { [void]$set.Add($id) }
+    if ($PidFile -and (Test-Path $PidFile)) {
+        try { foreach ($l in Get-Content $PidFile) { $v = 0; if ([int]::TryParse($l.Trim(), [ref]$v)) { [void]$set.Add($v) } } } catch { }
+    }
+    return , $set
+}
 try {
     while ($clock.Elapsed.TotalSeconds -lt $Seconds -and -not ($StopFile -and (Test-Path $StopFile))) {
         Start-Sleep -Milliseconds (1000 - ($clock.ElapsedMilliseconds % 1000))
@@ -61,7 +79,9 @@ try {
         $tick++
         if ($tick % 5 -eq 0) {
             $procs = @()
-            foreach ($p in Get-Process -Name $Names -ErrorAction SilentlyContinue) {
+            $ours = Get-Ours
+            $mine = if ($null -ne $ours) { @(if ($ours.Count -gt 0) { Get-Process -Id @($ours) -ErrorAction SilentlyContinue }) } else { Get-Process -Name $Names -ErrorAction SilentlyContinue }
+            foreach ($p in $mine) {
                 try {
                     $cpu = $p.TotalProcessorTime.TotalSeconds
                     $key = "$($p.Id)"
@@ -74,6 +94,7 @@ try {
                 } catch { }
             }
             $line.procs = $procs
+            $line.oursBy = if ($null -ne $ours) { 'pids' } else { 'names' }
             # Every process's CPU over the last 5 s: the largest ones, to name what else ran (names only, no paths).
             $top = @()
             $now5 = @{}
@@ -86,7 +107,8 @@ try {
                         $lp = ($now5[$k][1] - $script:allPrev[$k][1]) / 5.0
                         if ($lp -ge 0.2) {
                             $entry = [ordered]@{ name = $now5[$k][0]; pid = [int]$k; lp = [math]::Round($lp, 2); mask = ('0x{0:X}' -f $now5[$k][2]) }
-                            if ($NameForeign -and $lp -ge 1.0 -and $Names -notcontains $now5[$k][0] -and
+                            $foreign = if ($null -ne $ours) { -not $ours.Contains([int]$k) } else { $Names -notcontains $now5[$k][0] }
+                            if ($NameForeign -and $lp -ge 1.0 -and $foreign -and
                                 ($now5[$k][2] -band $watchMask) -ne 0) {
                                 try {
                                     $w = Get-CimInstance Win32_Process -Filter "ProcessId=$k"

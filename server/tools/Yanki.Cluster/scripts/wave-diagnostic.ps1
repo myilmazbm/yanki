@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory)] [string] $ClusterExe,
     [Parameter(Mandatory)] [string] $Root,          # the cluster folder (holds cluster.json)
     [Parameter(Mandatory)] [string] $Out,           # a new folder for this run's files
-    [string] $SqlMask = '0xFF00',                   # logical processors of SQL Server
+    [string] $SqlMask = '',                         # SQL Server's mask; empty: the cluster's own (affinity.sql), any other value is refused
     [switch] $Search                                # load --search (main's build with search processes up)
 )
 $ErrorActionPreference = 'Stop'
@@ -23,6 +23,14 @@ $desc = Get-Content (Join-Path $Root 'cluster.json') -Raw | ConvertFrom-Json
 # Only the LocalDB instance this cluster created is confined and read; a shared or named instance is never touched.
 if (-not $desc.database.createdInstance -or -not $desc.database.localDbInstance) { throw 'the cluster did not create its LocalDB instance: nothing is confined' }
 $instance = "(localdb)\$($desc.database.localDbInstance)"
+# The mask is the cluster's own: `load` confines SQL Server to affinity.sql again, and a nested job cannot widen its parent,
+# so a second, different mask here would leave SQL on neither. To change it, recreate the cluster's SQL side with another
+# --sql-cores and restart its instance (sqllocaldb stop/start): a job that already holds the process cannot be widened.
+if (-not $desc.affinity.sql) { throw 'the cluster states no SQL mask (up --sql-cores): nothing to confine to' }
+$clusterMask = [Convert]::ToUInt64(([string]$desc.affinity.sql).Replace('0x', ''), 16)
+if ($SqlMask -and [Convert]::ToUInt64($SqlMask.Replace('0x', ''), 16) -ne $clusterMask) {
+    throw "-SqlMask $SqlMask is not the cluster's own SQL mask ($($desc.affinity.sql))"
+}
 $database = $desc.database.name
 New-Item -ItemType Directory -Force $Out | Out-Null
 
@@ -53,18 +61,22 @@ public static class WaveJob {
   }
 }
 '@
-$mask = [Convert]::ToUInt64($SqlMask.Replace('0x', ''), 16)
+$mask = $clusterMask
 # ProcessorAffinity is an IntPtr, which PowerShell does not convert to uint64 directly: it goes through int64.
 if ([uint64][int64](Get-Process -Id $sqlPid).ProcessorAffinity -ne $mask) {
     $r = [WaveJob]::Confine($sqlPid, $mask)
     if ($r -ne 'ok') { throw "job confinement failed: $r" }
 }
+# Writes the read-back and returns whether it is the mask (the process mask and SQL Server's own view), as load checks it.
 function Write-Affinity([string] $file) {
-    $m = '0x{0:X}' -f [int64](Get-Process -Id $sqlPid).ProcessorAffinity
+    $held = [uint64][int64](Get-Process -Id $sqlPid).ProcessorAffinity
+    $m = '0x{0:X}' -f $held
     $v = (sqlcmd -S $instance -E -C -h -1 -W -Q 'SET NOCOUNT ON; SELECT process_physical_affinity FROM sys.dm_os_sys_info;').Trim()
-    "pid $sqlPid process mask $m; sql view $v" | Out-File $file
+    $ok = $held -eq $mask -and $v -eq ('{{0,' + ('{0:x}' -f $mask) + '}}')
+    "pid $sqlPid process mask $m; sql view $v; $(if ($ok) { 'holds' } else { "INVALID: not 0x{0:X}" -f $mask })" | Out-File $file
+    return $ok
 }
-Write-Affinity (Join-Path $Out 'sql-affinity-start.txt')
+if (-not (Write-Affinity (Join-Path $Out 'sql-affinity-start.txt'))) { throw "SQL Server's mask does not hold at the start: see $Out\sql-affinity-start.txt" }
 
 # Per query hash: executions, elapsed, CPU (worker) and logical reads; then the wait totals. creation_time and
 # plan_generation_num show an entry that was evicted or recompiled between the snapshots (its counters restart).
@@ -79,8 +91,12 @@ SELECT wait_type, waiting_tasks_count, wait_time_ms FROM sys.dm_os_wait_stats WH
 "@
 
 $stop = Join-Path $Out 'sampler.stop'
+# The sampler counts as ours only the process ids in ours.pids (SQL now; the load, its nodes and generator once the ramp is
+# seen), so another package's yanki or the shared LocalDB's sqlservr shows as foreign work, not as this run's.
+$pidFile = Join-Path $Out 'ours.pids'
+"$sqlPid" | Out-File $pidFile
 $sampler = Start-Process pwsh -ArgumentList @('-NoProfile', '-File', (Join-Path $PSScriptRoot 'sample-cpu.ps1'), '-Out', (Join-Path $Out 'cpu.jsonl'),
-    '-StopFile', $stop, '-Seconds', '3600') -NoNewWindow -PassThru
+    '-StopFile', $stop, '-Seconds', '3600', '-PidFile', $pidFile) -NoNewWindow -PassThru
 $runsBefore = @(Get-ChildItem (Join-Path $Root 'runs') -Directory -Filter 'load*' -ErrorAction SilentlyContinue | ForEach-Object Name)
 $a = @('load', '--name', $desc.name, '--root', $Root, '--duration', '20m', '--min-steady', '20m',
        '--report', (Join-Path $Out 'load-report.json'), '--wsload:reconnect-at', '12m')
@@ -99,6 +115,16 @@ while (-not $log) {
     else { Start-Sleep -Seconds 1 }
 }
 "$([DateTime]::UtcNow.ToString('o')) ramp seen in $($log.Name)" | Out-File (Join-Path $Out 'driver.log') -Append
+# Ours from here: SQL, the load process and every process under it (nodes, generator), and the cluster's running nodes.
+$children = @{}
+foreach ($w in Get-CimInstance Win32_Process) { $children[[int]$w.ParentProcessId] += @([int]$w.ProcessId) }
+$ours = [System.Collections.Generic.HashSet[int]]::new()
+$queue = [System.Collections.Generic.Queue[int]]::new()
+[void]$ours.Add($sqlPid); $queue.Enqueue($p.Id)
+while ($queue.Count -gt 0) { $id = $queue.Dequeue(); if ($ours.Add($id)) { foreach ($c in @($children[$id])) { if ($c) { $queue.Enqueue($c) } } } }
+$now = Get-Content (Join-Path $Root 'cluster.json') -Raw | ConvertFrom-Json
+foreach ($n in @($now.nodes) + @($now.searchNodes)) { if ($n -and $n.pid -gt 0) { [void]$ours.Add([int]$n.pid) } }
+@($ours) | Out-File $pidFile
 Start-Sleep -Seconds 833
 foreach ($t in 'before', 'after') {
     sqlcmd -S $instance -d $database -E -C -W -s '|' -Q $query | Out-File (Join-Path $Out "$t.txt")
@@ -163,7 +189,8 @@ $p.WaitForExit()
 "$([DateTime]::UtcNow.ToString('o')) load exit $($p.ExitCode)" | Out-File (Join-Path $Out 'driver.log') -Append
 New-Item -ItemType File $stop -Force | Out-Null
 $sampler.WaitForExit(15000) | Out-Null
-Write-Affinity (Join-Path $Out 'sql-affinity-end.txt')
+$heldAtEnd = Write-Affinity (Join-Path $Out 'sql-affinity-end.txt')
+if (-not $heldAtEnd) { "$([DateTime]::UtcNow.ToString('o')) INVALID: SQL Server's mask did not hold at the end (sql-affinity-end.txt)" | Out-File (Join-Path $Out 'driver.log') -Append }
 
 # Delta of the two snapshots: statements by elapsed time, then waits.
 function Read-Snapshot([string] $file) {
@@ -198,3 +225,4 @@ $rows | Sort-Object ElapsedS -Descending | Select-Object -First 15 | Format-List
 $waits = foreach ($k in $wa.Keys) { [pscustomobject]@{ Wait = $k; Seconds = [math]::Round(($wa[$k].Ms - ($wb[$k] ? $wb[$k].Ms : 0)) / 1000, 1); Count = $wa[$k].N - ($wb[$k] ? $wb[$k].N : 0) } }
 $waits | Sort-Object Seconds -Descending | Select-Object -First 12 | Format-Table | Out-File (Join-Path $Out 'delta.txt') -Append
 "delta: $(Join-Path $Out 'delta.txt'); report: $(Join-Path $Out 'load-report.json') (generator.waveSplit, server.*)"
+if (-not $heldAtEnd) { throw "SQL Server's mask did not hold at the end: the run is invalid (see $Out\sql-affinity-end.txt)" }
