@@ -99,11 +99,6 @@ export function GroupDetailsDialog({
       }}
       title={t('groupTitle', { name })}
       size="md"
-      footer={
-        <DialogClose>
-          <Button>{t('groupClose')}</Button>
-        </DialogClose>
-      }
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap gap-2">

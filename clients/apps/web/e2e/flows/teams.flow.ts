@@ -127,7 +127,10 @@ test('private channel: invitation, name and topic, archive, notify level', async
 
   // Can's notify level: only mentions, kept by the server.
   await can.page.getByRole('link', { name: t.shell('navChat'), exact: true }).click();
-  await can.page.getByRole('button', { name: t.sidebar('options', { name: 'bütçe' }) }).click();
+  // Outside the team's tree a channel carries its team's name (P20 (fz)).
+  await can.page
+    .getByRole('button', { name: t.sidebar('options', { name: `bütçe · ${team}` }) })
+    .click();
   await can.page.getByRole('menuitemradio', { name: t.sidebar('notifyMentions') }).click();
   await expect
     .poll(async () => {

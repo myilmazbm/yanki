@@ -63,5 +63,15 @@ export const PEOPLE_O = {
   freshPage: 58,
 } as const;
 
-// 58 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 59): a new flow raises
+/**
+ * Names, search results and group details (B15–B17): one person with two teams, a pair for a
+ * search hit in a reply, and a group's three people (its owner, a member, the one added).
+ */
+export const PEOPLE_N = {
+  names: 59,
+  replyHit: [60, 61],
+  group: [62, 63, 64],
+} as const;
+
+// 64 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 65): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

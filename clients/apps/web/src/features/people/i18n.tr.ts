@@ -33,8 +33,7 @@ export default defineCatalog({
 
   // A group's details (P20 (ge)).
   groupDetails: 'Grup ayrıntıları',
-  groupTitle: '{name} grubu',
-  groupClose: 'Kapat',
+  groupTitle: 'Grup ayrıntıları: {name}',
   groupMembers: 'Üyeler',
   groupMemberCount: { other: '{count} üye' },
   groupMembersOf: '{name} grubunun üyeleri',

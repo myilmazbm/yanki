@@ -37,8 +37,7 @@ export default {
   startNotFound: 'One of the selected people can no longer be found.',
 
   groupDetails: 'Group details',
-  groupTitle: 'Group {name}',
-  groupClose: 'Close',
+  groupTitle: 'Group details: {name}',
   groupMembers: 'Members',
   groupMemberCount: { one: '{count} member', other: '{count} members' },
   groupMembersOf: 'Members of {name}',
