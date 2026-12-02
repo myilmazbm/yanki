@@ -65,6 +65,8 @@ export function ConversationHeader({ conversationId }: { conversationId: string 
           label={t('channelDetails')}
           icon={<Users aria-hidden />}
           size="sm"
+          // The team page puts the focus back here when the details close onto this conversation.
+          data-channel-details={conversationId}
           onClick={() => {
             openChannelDetails(teamId, conversationId);
           }}

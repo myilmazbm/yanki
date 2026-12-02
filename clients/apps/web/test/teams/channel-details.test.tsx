@@ -130,8 +130,12 @@ test('the header opens the channel details; closing comes back to the conversati
   await waitFor(() => {
     expect(router.state.location.pathname).toBe(`/chat/${OPEN}`);
   });
-  // A step back, not a new entry: the history holds the conversation once.
+  // A step back, not a new entry: the history holds the conversation once. The focus is back on
+  // the header's button, not on the page's body.
   expect(router.history.canGoBack()).toBe(false);
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: tl('channelDetails') }));
+  });
 
   // The browser's Back while the dialog is open ends at the same place.
   await openFromHeader(user);
@@ -142,6 +146,9 @@ test('the header opens the channel details; closing comes back to the conversati
     expect(router.state.location.pathname).toBe(`/chat/${OPEN}`);
   });
   expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: tl('channelDetails') }));
+  });
 
   // From the Teams section's route of the conversation: back to that route.
   await act(() => router.navigate({ to: `/teams/channel/${OPEN}` as never }));
@@ -159,6 +166,9 @@ test('after a reload of the details, closing replaces the entry with the convers
   await user.keyboard('{Escape}');
   await waitFor(() => {
     expect(router.state.location.pathname).toBe(`/chat/${OPEN}`);
+  });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: tl('channelDetails') }));
   });
 });
 

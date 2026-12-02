@@ -77,6 +77,24 @@ function TeamScreen({ team }: { readonly team: Team }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveText, setLeaveText] = useState('');
   const router = useRouter();
+  // Details opened from a conversation's header: when they go (closed, or the browser's Back), the
+  // header's button the dialog came from was unmounted with it, so the dialog's own focus return
+  // finds nothing and leaves the focus on the body. The conversation's header button takes it,
+  // two tasks later: after the dialog's own return, which Radix defers by one task.
+  const returnTo =
+    search.back === undefined || search.channel === undefined
+      ? undefined
+      : normalizeId(search.channel);
+  useEffect(() => {
+    if (returnTo === undefined) return;
+    return () => {
+      setTimeout(() => {
+        setTimeout(() => {
+          document.querySelector<HTMLElement>(`[data-channel-details="${returnTo}"]`)?.focus();
+        });
+      });
+    };
+  }, [returnTo]);
 
   async function prepareLeave() {
     setLeaveText(owner ? await lastOwnerText() : t('leaveTeamBody', { name: team.name }));
