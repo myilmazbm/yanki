@@ -14,7 +14,10 @@ node <pilot klasörü>\pilot.mjs seat <n> <komut> [argümanlar...]
 ```
 
 Argümanlarda boşluk varsa tırnak içine al: `seat 21 write "Toplantı 10'da, unutmayın"`. Adresleri baştaki `/` olmadan
-ver (`open-link chat/<id>`): Git Bash `/` ile başlayan bir argümanı Windows yoluna çevirir.
+ver (`open-link chat/<id>`): Git Bash `/` ile başlayan bir argümanı Windows yoluna çevirir. Birkaç adaydan birini seçen
+numarayı da **tırnak içinde** ver: `"#2"`. Kabuk (Git Bash da PowerShell de) boşluktan sonra **#** ile başlayan bir sözcüğü
+yorumun başı sayar ve satırın kalanıyla birlikte atar; tırnaksız numara düzeneğe hiç ulaşmaz, komut numarasız çalışır ve
+yine "birini seç" diye reddedilir.
 
 ## Ne görürsün
 
@@ -35,12 +38,30 @@ Altında ekranın erişilebilirlik ağacı (ekran okuyucunun duyduğu): `navigat
 `article` (bir mesaj), `dialog`, `status` gibi roller ve adları. Tek tırnaklı bir addaki `''` tek bir kesme işaretidir
 (`'Selin''in notu'` = Selin'in notu).
 
+Ekranın bölümleri ağaçta sırayla durur: `banner` (üst çubuk), `navigation "Ana gezinme"` (sol şerit), bölümün listesi
+(`region "Sohbetler"`, `region "Etkinlik"`, `region "Takımlar ve kanallar"`, ayarların listesi), `main` (ana bölme; aramada
+sonuçlar da buradadır), açıksa `complementary "Yanıt dizisi"` (thread paneli) ve açıksa `dialog`. **Ekran uzunsa** (16.000
+karakterden uzun) düzenek onu keser ve ilk satırda söyler: `(the screen is longer than 16,000 characters, so it is cut;
+whole: …; cut at its end: …; left out: …)`. Kesilen ekran önce senin baktığını tutar: pencere, ana bölme, bölümün listesi
+ve thread paneli; kısa üst çubuğu (bağlantı durumu, yeniden yükleme çağrısı) da bütün tutar; önce sol şeridi ve sohbet
+listesini atar. Çok uzun bir bölüm atılmaz, **sonundan** kesilir; kesildiği yerde
+`(... region "Etkinlik" cut here: 12,345 more characters not shown)`, hiç sığmayan bölümün yerinde `(… left out: …)`
+satırı vardır. Yani bir liste kesik görünüyorsa liste vardır ve devamı vardır: boş sanma. Bir sohbette ana bölme ya da
+thread paneli kesilirse görünmeyen son kısım en yeni mesajlar ve yazma alanıdır: mesaj eksik sanma. Devamını görmek için
+o listeyi kısalt (ör. sohbeti ya da etkinlik öğesini aç, pencereyi kapat) ya da `click` ve `open` ile adıyla hedefle; ikisi de
+ekranın tamamına bakar, kesilen kısma da.
+
 Bir mesaj `article` olarak görünür: gönderen ve saat, metin, sonra durumu: **"Gönderiliyor"** (yolda), **"Bağlantı gelince
-gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi: <neden>"** (yanında "Yeniden gönder" ve
-"Sil" düğmeleri), **"Kaydediliyor"** / **"Bağlantı gelince kaydedilecek"** (düzenleme yolda / sırada), **"düzenlendi"**,
+gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi: <neden>"** (yanında "Yeniden gönder" ve "Sil"
+düğmeleri), **"Kaydediliyor"** / **"Bağlantı gelince kaydedilecek"** (düzenleme yolda / sırada), **"düzenlendi"**,
 **"Bu mesaj silindi."** (silme yoldaysa altında **"Siliniyor"**, bağlantı yoksa **"Bağlantı gelince silinecek"**). Sohbet
 listesinde sırada bekleyen gönderim **"Sırada: …"**, yoldaki **"Gönderiliyor: …"**, gönderilemeyen **"Gönderilemedi: …"**
 diye görünür. Bunlar uygulamanın o an gösterdiğidir; uydurma.
+
+Sırada bekleyen bir gönderimden ("Bağlantı gelince gönderilecek") vazgeçebilirsin: yanındaki **"Vazgeç"** düğmesi onu
+kuyruktan çıkarır, mesaj hiç gönderilmez (`click Vazgeç`; sırada birkaç mesaj varsa ret listesinden tırnaklı numarayla,
+`click Vazgeç "#2"`). Sıradaki mesaj düzenlenemez. Hiçbir komut bir gönderimi başarısız kılmaz: "Gönderilemedi" ancak
+uygulama gerçekten gönderemezse görünür; onu görmek için bir şey deneme.
 
 Ekran okuyucu bir bahsetmeyi **"bahsetme: @Ad Soyad"** diye duyar (`@kanal` için de "bahsetme: @kanal"); ekranda yalnız
 "@Ad Soyad" görünür. Arama sonucundan, bağlantıdan ya da etkinlikten açtığın mesajın adında **", aranan mesaj"** vardır.
@@ -54,7 +75,7 @@ düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görü
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `look`                                                 | Hiçbir şey yapmaz, ekranı gösterir.                                                                                                                               |
 | `section <sohbet\|takımlar\|etkinlik\|arama\|ayarlar>` | Sol şeritteki bölümü açar.                                                                                                                                        |
-| `open <sohbet adı> [#n]`                               | Sohbet listesinden adı bu olan sohbeti açar (aşağıda "Sohbet açmak").                                                                                             |
+| `open <sohbet adı> ["#n"]`                             | Sohbet listesinden adı bu olan sohbeti açar (aşağıda "Sohbet açmak").                                                                                             |
 | `write <metin>`                                        | Açık sohbete tek bir mesaj yazar ve Enter'la gönderir. `@[Ad Soyad]` bahsetmedir; `\n` yeni satırdır (aşağıda "Yazmak").                                          |
 | `thread <mesaj parçası>`                               | O mesajın thread'ini yan panelde açar.                                                                                                                            |
 | `reply <mesaj parçası> <metin>`                        | O mesaja thread'de yanıt yazar (yazma kuralları `write` ile aynı).                                                                                                |
@@ -66,12 +87,12 @@ düğmesi (grup ayrıntılarında ve thread panelinde bir de **"Kapat"**) görü
 | `search <sözcükler>`                                   | Mesajlarda arar; yanıt ekrandaki sonuç sayısını yazar. Bütün argümanlar aranan sözcüklerdir.                                                                      |
 | `result <n>`                                           | Son aramanın n'inci sonucunu açar (1'den başlar); önce `search`. Ör. `search fatura`, sonra `result 2`.                                                           |
 | `new-chat <Ad Soyad>`                                  | O kişiyle sohbet açar.                                                                                                                                            |
-| `new-group <grup adı> <Ad Soyad> <Ad Soyad> …`         | Grup kurar.                                                                                                                                                       |
+| `new-group <grup adı> "<Ad Soyad>" "<Ad Soyad>" …`     | Grup kurar. Her tam adı ayrı tırnakla ver: `new-group "Sevkiyat ekibi" "Tuğba Pilotoğlu" "Ozan Pilotoğlu"` (aşağıda "Kişi adları").                               |
 | `new-team <takım adı> [açıklama]`                      | Takım kurar (sahibi sen olursun). Önce bak: aşağıda "Kurmadan önce".                                                                                              |
 | `new-channel <takım> <kanal adı> [public\|private]`    | Takımda kanal açar. Takım adıyla ya da `teams/<id>` adresiyle verilir; aynı adlı birkaç takımın varsa `"Operasyon O1 #2"`.                                        |
-| `add-people <takım> <Ad Soyad> …`                      | Takıma kişi ekler (takım `new-channel`'daki gibi verilir).                                                                                                        |
+| `add-people <takım> "<Ad Soyad>" …`                    | Takıma kişi ekler (takım `new-channel`'daki gibi verilir): `add-people "Satış O3" "Tuğba Pilotoğlu" "Ozan Pilotoğlu"`.                                            |
 | `scroll <up\|down> [chats]`                            | Açık sohbeti kaydırır (eski mesajlar yukarıda); `chats` ile sol taraftaki sohbet listesini kaydırır.                                                              |
-| `click <erişilebilir ad> [rol] [#n]`                   | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                                          |
+| `click <erişilebilir ad> [rol] ["#n"]`                 | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                                          |
 | `fill <alan etiketi> <metin>`                          | Bu etiketli alanın içeriğini bu metinle değiştirir (gönderMEZ; gerekirse `press Enter`). `fill "Mesaj yaz" ""` yazma alanını boşaltır.                            |
 | `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E, Control+V.                        |
 | `offline` / `online`                                   | Ağı keser / geri verir (trende tünele girmek gibi). 15 dakikadan uzun kesik kalırsa düzenek geri verir.                                                           |
@@ -88,8 +109,8 @@ düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıla
 bakmaz. Ekrana sığmayanlar dahil listenin **tamamına** bakar (listeyi bunun için kendisi kaydırır). Adı tam olarak
 verdiğin şey olan sohbet, adında bu geçen sohbetlerden önce gelir; büyük-küçük harf fark etmez. Birden çok sohbet
 eşleşirse (ör. birkaç takımın "Genel"i) **hiçbirini açmaz**: adaylarını adresi, saati ve son mesajıyla sıralar. Birini
-`open "Genel" #2` ile seç (numaralar listenin o anki sırasıdır; mesaj gelince sıra değişir; adın kendisi "Sprint #2"
-gibi `#` ile bitiyorsa önce o ad aranır) ya da adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
+`open "Genel" "#2"` ile seç (numaralar listenin o anki sırasıdır; mesaj gelince sıra değişir; adın kendisi "Sprint #2"
+gibi **#** ile bitiyorsa önce o ad aranır) ya da adresini `open-link chat/<id>` ile aç. Yanıt açtığı sohbetin başlığını ve adresini yazar; kastettiğin değilse dur.
 Sohbet listesinde, başlıkta ve arama ekranında bir kanal takımıyla birlikte adlandırılır: **`Genel · Operasyon O1`**
 (yalnız takımlar bölümündeki ağaçta ve takım sayfasında çıplak adıyla durur; sayfa yeni açıldığında takım listesi gelene
 kadar bir an çıplak ad görünebilir). Kanalı açmak için:
@@ -99,7 +120,7 @@ kadar bir an çıplak ad görünebilir). Kanalı açmak için:
 - **Çıplak ad yalnız tekse çalışır:** `open Duyurular` listede tek bir "Duyurular" varsa onu açar. İki takımın da
   "Genel"i varsa `open Genel` hiçbirini açmaz, ikisini takımlarıyla sıralar; takımıyla birlikte adı ver.
 - **Birebir aynı okunan satırlar numarayla seçilmez:** takım listesi gelmeden iki kanal da çıplak "Genel" görünürse
-  `open Genel #2` de reddedilir (hangisinin açılacağı ekranda belli olmaz); biraz sonra yeniden bak ya da sıralanan
+  `open Genel "#2"` de reddedilir (hangisinin açılacağı ekranda belli olmaz); biraz sonra yeniden bak ya da sıralanan
   adreslerden birini `open-link chat/<id>` ile aç.
 - Yanıt açılan sohbetin başlığını takımıyla yazar (`opened "Genel · Operasyon O1" (chat/…)`): kastettiğin takım değilse
   dur.
@@ -137,12 +158,23 @@ uzun bir parça ver. Bahsetmeli bir mesajı ekranda gördüğün gibi ("@Ad Soya
 
 `click` önce adı tam bu olanı, sonra adı bu olup içindeki sayı değişmiş olanı ("Genel 4 okunmamış mesaj" artık "Genel 9
 okunmamış mesaj" ise), sonra adında bu geçeni arar. Sayıyı yazmak zorunda değilsin: `click Genel` da olur. Birden çok
-şey eşleşirse **hiçbirine tıklamaz**; adaylarını bulundukları yerle ("Operasyon O1 kanalları") listeler, `#n` ile birini
-seçersin. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
+şey eşleşirse **hiçbirine tıklamaz**; adaylarını bulundukları yerle ("Operasyon O1 kanalları") numaralı listeler, birini
+tırnaklı numarayla seçersin: `click "duyurular kanalının ayrıntıları" "#2"`. Numara **o reddin kendi listesindeki**
+numaradır ve ekranın tamamını sayar, soldaki takım ağacı ve sohbet listesi de dahil (ekranın sırasıyla: sol liste ana
+bölmeden önce gelir). Bu yüzden komutu önce numarasız çalıştır, listeden numarayı al, sonra numarayla çalıştır ve `ok:`
+satırının adını verdiği şeyin kastettiğin olduğuna bak. Numarayı tahmin etme. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
 `delete` var. Sohbetin en yeni mesajlarına götüren düğme, sohbet yukarı kaydırılmışken görünür ve adı değişir: "En yeni
 mesajlara git", yeni mesaj gelince "3 yeni mesaj" ya da (sayı bilinmiyorsa) "Yeni mesajlar var"; `click "En yeni
 mesajlara git"` hepsini bulur. Bir mesajdaki bağlantı uygulamanın kendi adresiyse aynı sekmede açılır. Bir şey bulunamazsa
 yanıt nedenini yazar (ör. ekranda yok, gizli, sayı ya da durum değişmiş olabilir: yeniden `look`).
+
+### Kişi adları
+
+`new-chat`, `new-group` ve `add-people` kişiyi **tam adıyla** bulur (kişi aramasında adın başıyla). `new-group` ve
+`add-people` birden çok ad aldığı için her tam adı **ayrı tırnakla** ver: `add-people "Satış O3" "Tuğba Pilotoğlu" "Ozan
+Pilotoğlu"`. Tırnaksız yazarsan kabuk adları sözcüklere böler; düzenek tek sözcüklü bir adı hemen reddeder ve hiçbir şey
+yapmaz. Arama bir kişiyi önermezse yanıt bunu ve aramanın ne dediğini ("Kimse bulunamadı.") yazar; kimse eklenmez ve
+düzenek pencereyi bir insanın yapacağı gibi Escape ile kapatır (`new-group`'ta "Yeni sohbet" sayfasından çıkar).
 
 ### Grup ayrıntıları
 
@@ -179,9 +211,9 @@ uygulama var olanları gösterir ama engellemez.
   dokunma; `stop`, `resume`, `remove` gibi komutları çalıştırma (pilotu yöneten sen değilsin).
 - Oturumu kapatma: pilotta oturum açma sayfası yoktur, koltuk bir daha giremez (`click` bunu reddeder).
 - Gerçek kişisel veri, parola ya da gizli bilgi yazma; konuşmalar uydurma bir iş günüdür.
-- Bir şey ters giderse bir kullanıcının yapacağını yap (yeniden dene, sayfayı yenile) ve not et. Gördüğün her
-  "Gönderilemedi" mesajını raporuna yaz (ne zaman, hangi sohbette, ekrandaki neden) ve onu bir kullanıcının yapacağı gibi
-  çöz: çoğu kişi önce "Yeniden gönder"e basar.
+- Bir şey ters giderse bir kullanıcının yapacağını yap (yeniden dene, sayfayı yenile) ve not et. Bir "Gönderilemedi"
+  görürsen raporuna yaz (ne zaman, hangi sohbette, ekrandaki neden) ve onu bir kullanıcının yapacağı gibi çöz: çoğu kişi
+  önce "Yeniden gönder"e basar.
 
 ## Ne raporlarsın
 

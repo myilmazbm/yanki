@@ -29,6 +29,14 @@ import {
   namePatterns,
   namedAs,
   ownAddress,
+  pickAsk,
+  pickWord,
+  QUOTE_THE_PICK,
+  fullNamesAsk,
+  isLonePick,
+  lonePickAsk,
+  singleWordNames,
+  teamPick,
   pieces,
   rowTitle,
   sameControl,
@@ -38,8 +46,11 @@ import {
   withoutHidden,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
+import { cutScreen } from './screen.ts';
 import {
+  PersonNotOffered,
   STEP_MS,
+  addTeamMembersDialog,
   addToTeam,
   chatList,
   composer,
@@ -59,6 +70,8 @@ import {
 } from './ui.ts';
 
 const LOOK_LIMIT = 16_000;
+/** How long the people search may take to offer a person named in add-people or new-group. */
+const OFFER_MS = 8_000;
 const COMMAND_MS = 90_000;
 /** How long a mention list may take to offer a person. */
 const MENTION_MS = 5_000;
@@ -146,6 +159,9 @@ const ROW_ACTIONS = BOTH.flatMap((t) => [
 
 const COPY_LINK = BOTH.map((t) => t.actions('copyLink'));
 
+/** The chat list's pane, in either language: the first part a long screen cuts. */
+const CHAT_LIST = BOTH.map((t) => t.sidebar('listLabel'));
+
 const LANGUAGE_NAMES = { tr: 'Turkish', en: 'English' } as const;
 
 const SECTIONS = {
@@ -165,7 +181,7 @@ const SECTIONS = {
 export const SEAT_COMMANDS = [
   'look',
   'section <sohbet|takımlar|etkinlik|arama|ayarlar>   (or chat, teams, activity, search, settings)',
-  'open <chat title or part of it> [#n]   (titles only; #n picks one of several)',
+  'open <chat title or part of it> ["#n"]   (titles only; "#n", in quotes, picks one of several)',
   'write <text>   (@[Full Name] is a mention picked from the list; \\n or a line break is a new line)',
   'thread <part of a message>',
   'reply <part of a message> <text>',
@@ -177,12 +193,12 @@ export const SEAT_COMMANDS = [
   'search <words>',
   'result <n>   (opens the n-th result of the last search, from 1)',
   'new-chat <full name>',
-  'new-group <group name> <full name> <full name> ...',
+  'new-group <group name> "<full name>" "<full name>" ...   (each full name in its own quotes)',
   'new-team <team name> [description]',
-  'new-channel <team name [#n] | teams/<id>> <channel name> [public|private]',
-  'add-people <team name [#n] | teams/<id>> <full name> ...',
+  'new-channel <"team name" | "team name #n" | teams/<id>> <channel name> [public|private]',
+  'add-people <"team name" | "team name #n" | teams/<id>> "<full name>" "<full name>" ...',
   'scroll <up|down> [chats]   (the open conversation; with chats, the chat list)',
-  'click <accessible name> [button|link|menuitem|tab|option|checkbox|radio|switch|...] [#n]',
+  'click <accessible name> [button|link|menuitem|tab|option|checkbox|radio|switch|...] ["#n"]',
   'fill <field label> <text>',
   'press <key>   (Enter, Escape, Tab, arrows, PageUp/PageDown, Control+K, Control+E, Control+V, ...)',
   'offline | online   (the network goes or comes back)',
@@ -210,6 +226,15 @@ function elementFacts(element: Element): { name: string; href: string; context: 
 
 /** An answer meant for the agent: a sentence that says what was looked for and not found. */
 class SeatError extends Error {}
+
+/** A person the people search did not offer, said in a sentence. */
+function notOffered(error: PersonNotOffered): string {
+  const said =
+    error.says === ''
+      ? `it offered no one within ${String(OFFER_MS / 1000)} s`
+      : `it says "${error.says}"`;
+  return `nobody named "${error.person}" is offered by the people search (${said}); it finds a person by the start of the full name`;
+}
 
 /** A Playwright failure said in a sentence (no library text reaches an answer). */
 function reason(error: unknown): string {
@@ -387,7 +412,8 @@ export class Seat extends Person {
     try {
       return await work();
     } catch (error) {
-      if (error instanceof SeatError) throw error;
+      // A person not offered is answered by the command, which leaves the dialog first.
+      if (error instanceof SeatError || error instanceof PersonNotOffered) throw error;
       throw new SeatError(`could not ${what}: ${reason(error)}`);
     }
   }
@@ -416,23 +442,12 @@ export class Seat extends Person {
         .catch(() => '');
       if (tree.trim() !== '') trees.push(tree);
     }
-    let tree = trees.length === 0 ? '(the screen could not be read)' : trees.join('\n');
-    if (tree.length > LOOK_LIMIT) {
-      // The main area and anything over it first; the rest is cut.
-      const kept = [
-        await page
-          .getByRole('dialog')
-          .first()
-          .ariaSnapshot({ timeout: 2_000 })
-          .catch(() => ''),
-        await page
-          .getByRole('main')
-          .first()
-          .ariaSnapshot({ timeout: 5_000 })
-          .catch(() => ''),
-      ].filter((part) => part !== '');
-      tree = `${kept.join('\n')}\n`.slice(0, LOOK_LIMIT) + '\n(... the rest of the screen cut)';
-    }
+    // A long screen keeps what a person looks at (a dialog, the main pane, the section's list
+    // pane, the side panel) and cuts the navigation and the chat list first (P20 (gy) 6).
+    const tree =
+      trees.length === 0
+        ? '(the screen could not be read)'
+        : cutScreen(trees.join('\n'), LOOK_LIMIT, CHAT_LIST).text;
     const said =
       announced.length === 0
         ? ''
@@ -648,7 +663,7 @@ export class Seat extends Person {
       const listing = matches
         .map(
           (row, index) =>
-            `  #${String(index + 1)} "${row.title}" · ${row.href.replace(/^\//, '')}${row.time === '' ? '' : ` · ${row.time}`}${row.preview === '' ? '' : ` · last: "${excerpt(row.preview, 50)}"`}`,
+            `  ${pickWord(index + 1)} "${row.title}" · ${row.href.replace(/^\//, '')}${row.time === '' ? '' : ` · ${row.time}`}${row.preview === '' ? '' : ` · last: "${excerpt(row.preview, 50)}"`}`,
         )
         .join('\n');
       // Channels of different teams that share a name ("Genel · Operasyon", "Genel · Satış"):
@@ -666,7 +681,7 @@ export class Seat extends Person {
           : ` Some of them read exactly alike, so a number cannot say which one you get: a channel's title gains its team once the app has the team list (look again in a moment), otherwise open-link the address listed.`;
       const byNumber =
         alike === ''
-          ? `Pick one with open "${fragment}" #n (the numbers follow the list's order now; it moves when messages arrive)${byTitle}, or open-link its address:`
+          ? `${pickAsk(`open "${fragment}"`)}; the numbers follow the list's order now, which moves when messages arrive${byTitle}, or open-link its address:`
           : alike.trim();
       if (pick === null || pick < 1 || pick > matches.length)
         throw new SeatError(
@@ -678,7 +693,7 @@ export class Seat extends Person {
         matches.some((row) => row !== picked && foldTitle(row.title) === foldTitle(picked.title))
       )
         throw new SeatError(
-          `#${String(pick)} "${picked.title}" reads exactly like another chat of the list; none was opened.${alike}\n${listing}`,
+          `${pickWord(pick)} "${picked.title}" reads exactly like another chat of the list; none was opened.${alike}\n${listing}`,
         );
       chosen = picked;
     }
@@ -694,7 +709,7 @@ export class Seat extends Person {
     );
     const how =
       matches.length > 1
-        ? ` (#${String(pick)} of ${String(matches.length)} matching chats)`
+        ? ` (${pickWord(pick ?? 1)} of ${String(matches.length)} matching chats)`
         : tier === 'partial'
           ? ` (the one chat of ${String(rows.length)} in the list whose title contains "${fragment}")`
           : '';
@@ -1062,11 +1077,11 @@ export class Seat extends Person {
             .map((text) => text.replace(/\s+/g, ' ').trim())
             .filter((text) => text !== '' && text !== t.teams('browseChannels'));
           lines.push(
-            `  #${String(index + 1)} ${team.href.replace(/^\//, '')}${shown.length === 0 ? '' : ` · channels you are in: ${shown.join(', ')}`}`,
+            `  ${teamPick(name, index + 1)} ${team.href.replace(/^\//, '')}${shown.length === 0 ? '' : ` · channels you are in: ${shown.join(', ')}`}`,
           );
         }
         throw new SeatError(
-          `${String(named.length)} of your teams are named "${name}"; nothing was done. Name one as "${name} #n" or by its address (teams/<id>); the team page (open-link) shows its description, owner and members:\n${lines.join('\n')}`,
+          `${String(named.length)} of your teams are named "${name}"; nothing was done. Name one as "${name} #n", the number inside the name's quotes (${QUOTE_THE_PICK}), or by its address (teams/<id>); the team page (open-link) shows its description, owner and members:\n${lines.join('\n')}`,
         );
       }
       chosen = named.length > 1 ? named[(pick ?? 1) - 1] : named[0];
@@ -1206,7 +1221,7 @@ export class Seat extends Person {
     if (found.length > 1) {
       if (pick === null || pick < 1 || pick > found.length)
         throw new SeatError(
-          `${String(found.length)} things on the screen are named "${name}"; nothing was clicked. Pick one with click "${name}"${role === '' ? '' : ` ${role}`} #n:\n${described.map((_, each) => `  #${String(each + 1)} ${say(each)}`).join('\n')}`,
+          `${String(found.length)} things on the screen are named "${name}"; nothing was clicked. ${pickAsk(`click "${name}"${role === '' ? '' : ` ${role}`}`)}; it counts every match on the screen, in the screen's order (the list on the left before the main pane):\n${described.map((_, each) => `  ${pickWord(each + 1)} ${say(each)}`).join('\n')}`,
         );
       index = pick - 1;
     }
@@ -1239,7 +1254,7 @@ export class Seat extends Person {
     await this.#step(`click ${say(index)}`, () => target.handle.click({ timeout: STEP_MS }));
     await new Promise((resolve) => setTimeout(resolve, 500));
     const parts = [`clicked ${say(index)}`];
-    if (found.length > 1) parts.push(`(#${String(index + 1)} of ${String(found.length)})`);
+    if (found.length > 1) parts.push(`(${pickWord(index + 1)} of ${String(found.length)})`);
     if (copying) parts.push(`; ${await this.#copied(held)}`);
     if (page.url() !== before) parts.push(`; now on ${await this.#where()}`);
     return parts.join(' ').replace(' ;', ';');
@@ -1463,13 +1478,39 @@ export class Seat extends Person {
         await this.#step(`start a chat with ${name}`, () => startChat(this.page, t, [name]));
         return `opened the chat with ${name}: ${await this.#where()}`;
       }
-      case 'new-group':
+      case 'new-group': {
         if (args.length < 3)
-          throw new SeatError('new-group <group name> <full name> <full name> ...');
-        await this.#step(`create the group "${first ?? ''}"`, () =>
-          startChat(this.page, t, args.slice(1), first),
-        );
+          throw new SeatError('new-group <group name> "<full name>" "<full name>" ...');
+        const people = args.slice(1);
+        const single = singleWordNames(people);
+        if (single.length > 0)
+          throw new SeatError(
+            fullNamesAsk('new-group "<group name>" "Ad Soyad" "Ad Soyad"', single),
+          );
+        try {
+          await this.#step(`create the group "${first ?? ''}"`, () =>
+            startChat(this.page, t, people, first, OFFER_MS),
+          );
+        } catch (error) {
+          if (!(error instanceof PersonNotOffered)) throw error;
+          // As a person leaves it: Escape empties the search, the back button leaves the page,
+          // and the people picked so far are not kept for a group nobody created.
+          const page = this.page;
+          await page.keyboard.press('Escape').catch(() => undefined);
+          await page
+            .getByRole('button', { name: t.people('back') })
+            .first()
+            .click({ timeout: 5_000 })
+            .catch(() => undefined);
+          const left = !(await isShown(
+            page.getByRole('combobox', { name: t.people('searchLabel') }),
+          ));
+          throw new SeatError(
+            `${notOffered(error)}; no group was created and ${left ? `the New chat page was left with "${t.people('back')}"` : 'the New chat page is still open with the people picked so far'}`,
+          );
+        }
         return `created the group: ${await this.#where()}`;
+      }
       case 'new-team':
         if (first === undefined) throw new SeatError('new-team <team name> [description]');
         await this.#step(`create the team "${first}"`, () =>
@@ -1479,6 +1520,7 @@ export class Seat extends Person {
       case 'new-channel': {
         if (first === undefined || second === undefined)
           throw new SeatError('new-channel <team name> <channel name> [public|private]');
+        if (isLonePick(second)) throw new SeatError(lonePickAsk('new-channel', first, second));
         const team = await this.#team(first);
         try {
           await this.#step(`create the channel "${second}"`, () =>
@@ -1503,12 +1545,32 @@ export class Seat extends Person {
       }
       case 'add-people': {
         if (first === undefined || args.length < 2)
-          throw new SeatError('add-people <team name> <full name> ...');
+          throw new SeatError('add-people <"team name"> "<full name>" "<full name>" ...');
+        const people = args.slice(1);
+        if (isLonePick(people[0]))
+          throw new SeatError(lonePickAsk('add-people', first, people[0] ?? ''));
+        const single = singleWordNames(people);
+        if (single.length > 0)
+          throw new SeatError(
+            fullNamesAsk('add-people "<team name>" "Ad Soyad" "Ad Soyad"', single),
+          );
         const team = await this.#team(first);
-        await this.#step(`add ${args.slice(1).join(', ')}`, () =>
-          addToTeam(this.page, t, team.name, args.slice(1)),
-        );
-        return `added ${args.slice(1).join(', ')} to "${team.name}" (${team.where})`;
+        try {
+          await this.#step(`add ${people.join(', ')}`, () =>
+            addToTeam(this.page, t, team.name, people, OFFER_MS),
+          );
+        } catch (error) {
+          if (!(error instanceof PersonNotOffered)) throw error;
+          // As a person leaves it: Escape empties the search, a second one closes the dialog.
+          const dialog = addTeamMembersDialog(this.page, t, team.name);
+          for (let tries = 0; tries < 3 && (await isShown(dialog)); tries += 1)
+            await this.page.keyboard.press('Escape');
+          const open = await isShown(dialog);
+          throw new SeatError(
+            `${notOffered(error)}; nobody was added to "${team.name}" (${t.teams('add')} was not pressed) and ${open ? 'the dialog is still open (press Escape closes it)' : 'the dialog was closed with Escape'}`,
+          );
+        }
+        return `added ${people.join(', ')} to "${team.name}" (${team.where})`;
       }
       case 'scroll': {
         const down = first === 'down';

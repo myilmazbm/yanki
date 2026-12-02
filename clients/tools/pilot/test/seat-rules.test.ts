@@ -2,18 +2,27 @@
 // and its sign-out guard holds in both, click finds the timeline's button for the newest messages
 // under any of its names and says why when it finds nothing, a copied link is printed whole and
 // only when it is the pilot's own address, and wait is bounded.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { texts } from '../../../apps/web/e2e/flows/text.ts';
 import {
   activatesControl,
   clickMiss,
   familyPattern,
+  fullNamesAsk,
+  isLonePick,
+  lonePickAsk,
   namedAs,
   ownAddress,
   pageLocale,
+  pickAsk,
+  pickWord,
   sameControl,
+  singleWordNames,
+  teamPick,
   waitSeconds,
 } from '../src/match.ts';
+import { SEAT_COMMANDS } from '../src/seat.ts';
 
 const both = [texts('tr'), texts('en')];
 
@@ -107,5 +116,70 @@ describe('wait', () => {
     expect(waitSeconds('60')).toBe(60);
     for (const given of [undefined, '', '0', '61', '600', '1.5', '-5', '30s'])
       expect(waitSeconds(given)).toBe(null);
+  });
+});
+
+/**
+ * The words a shell drops: a # that starts a word outside quotes begins a comment (Git Bash and
+ * PowerShell alike), so `click "Katıl" #2` reaches the seat as `click "Katıl"`.
+ */
+function commentedOut(command: string): boolean {
+  let quote: string | null = null;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '#' && (index === 0 || /\s/.test(command[index - 1] ?? ''))) return true;
+  }
+  return false;
+}
+
+describe('a pick among several ("#n")', () => {
+  it('is shown quoted in every answer that asks for one, with the reason', () => {
+    expect(pickWord(2)).toBe('"#2"');
+    const ask = pickAsk('click "Katıl" button');
+    expect(ask).toContain('click "Katıl" button "#n"');
+    expect(ask).toContain('comment');
+    expect(commentedOut(ask)).toBe(false);
+    for (const line of SEAT_COMMANDS) expect(commentedOut(line), line).toBe(false);
+  });
+
+  it("of a team is shown inside the team name's quotes, the form add-people takes", () => {
+    expect(teamPick('Satış O3', 2)).toBe('"Satış O3 #2"');
+    expect(commentedOut(`add-people ${teamPick('Satış O3', 2)} "Ad Soyad"`)).toBe(false);
+    // `add-people "Satış O3" "#2" "Ad Soyad"`: the number as a word of its own is refused with the form.
+    expect(isLonePick('#2')).toBe(true);
+    expect(isLonePick('Ad Soyad')).toBe(false);
+    expect(lonePickAsk('add-people', 'Satış O3', '#2')).toContain('add-people "Satış O3 #2"');
+  });
+
+  it('is taught quoted in AGENT.md', () => {
+    const agent = readFileSync(new URL('../AGENT.md', import.meta.url), 'utf8');
+    // The code spans of the text, the fenced block left out.
+    const spans = [...agent.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`]+)`/g)].map(
+      (match) => match[1] ?? '',
+    );
+    expect(spans.some((span) => span.includes('"#2"'))).toBe(true);
+    for (const span of spans) expect(commentedOut(span), span).toBe(false);
+    expect(commentedOut('open Genel #2')).toBe(true);
+  });
+});
+
+describe('names of people', () => {
+  it('refuses a single word where a full name belongs, and says to quote each name', () => {
+    // `add-people "Satış O3" Tuğba Pilotoğlu Ozan Pilotoğlu`, as the shell hands it over.
+    expect(singleWordNames(['Tuğba', 'Pilotoğlu', 'Ozan', 'Pilotoğlu'])).toEqual([
+      'Tuğba',
+      'Pilotoğlu',
+      'Ozan',
+      'Pilotoğlu',
+    ]);
+    expect(singleWordNames(['Tuğba Pilotoğlu', ' Ozan  Pilotoğlu '])).toEqual([]);
+    expect(singleWordNames(['Tuğba Pilotoğlu', 'Ozan'])).toEqual(['Ozan']);
+    const ask = fullNamesAsk('add-people "<team name>" "Ad Soyad" "Ad Soyad"', ['Ozan']);
+    expect(ask).toContain('"Ozan" is a single word');
+    expect(ask).toContain('nothing was done');
+    expect(ask).toContain('in its own quotes');
   });
 });
