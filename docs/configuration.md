@@ -317,7 +317,8 @@ Nasıl uygulandıkları `docs/realtime.md` "İstek kuyruğu" ve "Kovalar"dadır;
 Yeniden bağlanan istemcilerin yetişme okumaları (resume'un SQL okumaları, `GET /api/v1/sync`,
 `GET /api/v1/conversations/{id}/changes`) düğüm başına tek bir kabulden geçer; yazma yolu (gönderim, düzenleme, tepki, silme,
 okundu imleci) ve geçmiş sayfaları geçmez. Nasıl çalıştığı: `docs/realtime.md` "Yakalama kabulü". M2'nin
-`ReplayMaxConcurrentReads` anahtarı bu kabulün içine alındı ve kaldırıldı (yazılmışsa yok sayılır).
+`ReplayMaxConcurrentReads` anahtarı bu kabulün içine alındı ve kaldırıldı: yazılmışsa okunmaz ve düğüm başlarken bir uyarı
+yazar (olay 2111, yeni anahtarın adı ve değeriyle); ayarlanmış bir değer `CatchUpMaxConcurrentReads`'e elle taşınır.
 
 | Anahtar | Tür | Varsayılan | Aralık | Açıklama |
 |---|---|---|---|---|
