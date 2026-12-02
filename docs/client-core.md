@@ -787,11 +787,15 @@ yeniden seçer.
 
 Pencere yalnız konuşma en yeni mesajlarda açılacaksa (`start` `latest`: okunmamışta ya da bir `seq`'te açılış her zaman
 depodan yerleştirilir) ve önbellekten alındığı anda deponun hâli hâlâ aynıysa kullanılır. Kullanılırken kendi satırlarından
-en yeni mesajlara yeniden yerleştirilir, depodan yerleştirmenin vereceği hâlin aynısıyla: canlı pencerenin en yeni sayfası
+en yeni mesajlara yeniden yerleştirilir, depodan yerleştirmenin vereceği satırlarla: canlı pencerenin en yeni sayfası
 (`pageSize`), atlama ve vurgu yok, liste sonda açılır, görülen `seq` sıfırlanır. Sayfa kısa kalıyor ve altında mesaj
-olabiliyorsa ya da sayfanın bir satırı canlı pencerenin dışındaysa pencere kullanılmaz. Kullanılan pencere ilk anlık
-görüntüsünde satırlarıyla gelir, depoyu yeniden okumaz; başladıktan sonra her pencere gibi depoyu izler. Ekran açıldığı anda
-(önbellekten alındıktan sonra, aboneliği kurulmadan önce) bir değişiklik gelirse pencere başlarken onu yeniden okur. Thread
+olabiliyorsa ya da sayfanın bir satırı canlı pencerenin dışındaysa pencere kullanılmaz. Bir fark kalır: geçmişin başını
+sunucudan zaten öğrenmiş kısa bir konuşmada pencere kendi `hasOlder`'ını (`false`) korur, ilk anlık görüntü geçmişin başını
+hemen gösterir; ilk açılış bunu kısa bir yükleme başlığından sonra gösterir. Kullanılan pencere ilk anlık görüntüsünde
+satırlarıyla gelir, depoyu yeniden okumaz; başladıktan sonra her pencere gibi depoyu izler. Pencere işleme (render) sırasında
+önbellekten alınır, aboneliği ise efektte kurulur: arada (React geçişi bunları birkaç WebSocket çerçevesi ayırabilir) bir
+değişiklik gelirse ilk işleme alındığı andaki satırları gösterir ve pencere başlarken değişikliği yeniden okur (bir işleme
+sonra). Bugünkü yerleştirmenin okuması ile aboneliği arasındaki yarışla (`changedWhilePlacing`) aynı türdendir. Thread
 panelinin penceresi tutulmaz. Ölçüsü `clients/tools/web-perf` (`--split` geçişin dökümünü verir).
 
 ## Sonra

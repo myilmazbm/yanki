@@ -343,7 +343,9 @@ export class TimelineWindow {
 
   /**
    * Places a stopped window at the newest messages from its own rows, as a placement from the
-   * store would place it: the newest page of the live window, the list at its end. Returns `false`
+   * store would place it: the newest page of the live window, the list at its end (one difference:
+   * a whole short window keeps its own `hasOlder`, so a history start the server already reported
+   * shows at once, where a first open shows the loading header first). Returns `false`
    * when its rows cannot give exactly that (they do not reach the newest message, a row of that
    * page lies outside the live window, or the page is short while older messages may exist).
    */
