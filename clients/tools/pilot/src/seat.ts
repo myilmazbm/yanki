@@ -409,7 +409,8 @@ export class Seat extends Person {
     try {
       return await work();
     } catch (error) {
-      if (error instanceof SeatError) throw error;
+      // A person not offered is answered by the command, which leaves the dialog first.
+      if (error instanceof SeatError || error instanceof PersonNotOffered) throw error;
       throw new SeatError(`could not ${what}: ${reason(error)}`);
     }
   }
