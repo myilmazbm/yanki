@@ -1,0 +1,266 @@
+// How `look` cuts a screen whose accessibility tree is longer than its answer may be (P20 (gy) 6).
+// The tree is the page's ARIA snapshot (YAML-like: `- role "name":` lines, children indented by
+// two spaces). It is split into the screen's parts, each landmark a person looks at for itself: a
+// dialog, the main pane, the section's list pane beside it (the activity list, the team tree, the
+// settings list), the side panel (the thread), then the banner, the navigation rail and the chat
+// list, which go first. The kept parts share the limit; a part too long for its share is cut at
+// its end, never dropped, and the answer says which parts were cut and by how much. Nothing here
+// touches a page.
+
+/** What a part of the screen is, in the order in which it is kept. */
+export type PartKind = 'dialog' | 'main' | 'pane' | 'aside' | 'banner' | 'other' | 'rail' | 'chats';
+
+/** The parts a person looks at: they share the limit before anything else gets a character. */
+const KEPT: readonly PartKind[] = ['dialog', 'main', 'pane', 'aside'];
+/** The rest, given what the kept parts leave, in this order. */
+const SPARE: readonly PartKind[] = ['banner', 'other', 'rail', 'chats'];
+
+interface Part {
+  readonly kind: PartKind;
+  /** The part's role and name as the tree gives them (`region "Etkinlik"`). */
+  readonly label: string;
+  /** Its line numbers in the tree, in order (a dialog or a panel inside it is a part of its own). */
+  readonly lines: number[];
+  /** Its length in characters, line breaks included. */
+  readonly size: number;
+}
+
+export interface CutScreen {
+  /** The tree as the answer prints it, at most `limit` characters. */
+  readonly text: string;
+  /** Whether anything was cut. */
+  readonly cut: boolean;
+}
+
+const NODE = /^(\s*)- ([a-z]+)(?:\s+("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'))?/;
+
+function indent(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** A tree line that opens a node (`- role ...`), with its depth, role and quoted name. */
+function node(line: string): { depth: number; role: string; name: string } | null {
+  const match = NODE.exec(line);
+  if (match === null) return null;
+  return { depth: match[1]?.length ?? 0, role: match[2] ?? '', name: match[3] ?? '' };
+}
+
+/** The name as written, without its quotes (`"Etkinlik"` → Etkinlik). */
+function unquote(name: string): string {
+  if (name.startsWith('"')) return name.slice(1, -1).replace(/\\(.)/g, '$1');
+  if (name.startsWith("'")) return name.slice(1, -1).replaceAll("''", "'");
+  return name;
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** The end (exclusive) of the node that starts at `start`: the next line at its depth or above. */
+function subtreeEnd(lines: readonly string[], start: number): number {
+  const depth = indent(lines[start] ?? '');
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end] ?? '';
+    if (line.trim() !== '' && indent(line) <= depth && line.trimStart().startsWith('- ')) break;
+    end += 1;
+  }
+  return end;
+}
+
+/**
+ * The parts of the screen. Each top-level node is one part; a dialog or a side panel anywhere
+ * inside another part is carved out as a part of its own (the thread panel lives inside `main`).
+ */
+export function screenParts(tree: string, chatListNames: readonly string[]): Part[] {
+  const lines = tree.split('\n');
+  const owner = new Array<number>(lines.length).fill(-1);
+  const found: { kind: PartKind; label: string }[] = [];
+  const chats = new Set(chatListNames.map((name) => name.trim().toLocaleLowerCase('tr-TR')));
+  const kindOf = (role: string, name: string, top: boolean): PartKind | null => {
+    if (role === 'dialog' || role === 'alertdialog') return 'dialog';
+    if (role === 'complementary') return 'aside';
+    if (!top) return null;
+    if (role === 'main') return 'main';
+    if (role === 'banner') return 'banner';
+    if (role === 'navigation') return 'rail';
+    if (role === 'region')
+      return chats.has(unquote(name).trim().toLocaleLowerCase('tr-TR')) ? 'chats' : 'pane';
+    return 'other';
+  };
+  // Outer nodes first, so that a carved dialog or panel takes its lines from the part around it.
+  const claim = (start: number, end: number, part: number) => {
+    for (let index = start; index < end; index += 1) owner[index] = part;
+  };
+  let index = 0;
+  let outer = -1;
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    const head = node(line);
+    if (head === null || indent(line) !== 0) {
+      // A stray line at the top (a continuation of a value): it belongs to the part before it.
+      if (outer === -1) {
+        found.push({ kind: 'other', label: 'text' });
+        outer = found.length - 1;
+      }
+      owner[index] = outer;
+      index += 1;
+      continue;
+    }
+    const end = subtreeEnd(lines, index);
+    const kind = kindOf(head.role, head.name, true) ?? 'other';
+    found.push({
+      kind,
+      label: clip(`${head.role}${head.name === '' ? '' : ` ${head.name}`}`, 70),
+    });
+    outer = found.length - 1;
+    claim(index, end, outer);
+    // Dialogs and panels inside it, outermost only.
+    let inner = index + 1;
+    while (inner < end) {
+      const innerHead = node(lines[inner] ?? '');
+      const innerKind = innerHead === null ? null : kindOf(innerHead.role, innerHead.name, false);
+      if (innerHead !== null && innerKind !== null) {
+        const innerEnd = subtreeEnd(lines, inner);
+        found.push({
+          kind: innerKind,
+          label: clip(`${innerHead.role}${innerHead.name === '' ? '' : ` ${innerHead.name}`}`, 70),
+        });
+        claim(inner, innerEnd, found.length - 1);
+        inner = innerEnd;
+      } else inner += 1;
+    }
+    index = end;
+  }
+  return found.map((part, number) => {
+    const own: number[] = [];
+    for (let line = 0; line < lines.length; line += 1) if (owner[line] === number) own.push(line);
+    return {
+      kind: part.kind,
+      label: part.label,
+      lines: own,
+      size: own.reduce((sum, line) => sum + (lines[line] ?? '').length + 1, 0),
+    };
+  });
+}
+
+/**
+ * How many characters each part gets. The kept parts first share the budget evenly (a part
+ * shorter than its share keeps all of it and leaves the rest), then what is left goes to them in
+ * their order (dialog, main, list pane, panel); the banner, the rail and the chat list get only
+ * what the kept parts leave, in that order.
+ */
+export function shares(parts: readonly Pick<Part, 'kind' | 'size'>[], budget: number): number[] {
+  const given = parts.map(() => 0);
+  const rank = (kinds: readonly PartKind[]) =>
+    parts
+      .map((part, index) => ({ part, index }))
+      .filter(({ part }) => kinds.includes(part.kind))
+      .sort((a, b) => kinds.indexOf(a.part.kind) - kinds.indexOf(b.part.kind) || a.index - b.index);
+  let left = budget;
+  const kept = rank(KEPT);
+  // Even shares, again and again: what a short part does not need goes to the longer ones.
+  let open = kept.filter(({ part }) => part.size > 0);
+  while (open.length > 0 && left > 0) {
+    const share = Math.floor(left / open.length);
+    if (share === 0) break;
+    for (const { part, index } of open) {
+      const take = Math.min(share, part.size - (given[index] ?? 0));
+      given[index] = (given[index] ?? 0) + take;
+      left -= take;
+    }
+    open = open.filter(({ part, index }) => (given[index] ?? 0) < part.size);
+  }
+  for (const { part, index } of [...kept, ...rank(SPARE)]) {
+    const take = Math.min(left, part.size - (given[index] ?? 0));
+    given[index] = (given[index] ?? 0) + take;
+    left -= take;
+  }
+  return given;
+}
+
+function count(size: number): string {
+  return size.toLocaleString('en-US');
+}
+
+/**
+ * The screen as `look` prints it: whole when it fits in `limit`; else each part kept up to its
+ * share (whole lines from its start; the first line itself cut when it alone is too long), a
+ * line where a part was cut or left out, and a first line that says what was cut and by how much.
+ */
+export function cutScreen(
+  tree: string,
+  limit: number,
+  chatListNames: readonly string[],
+): CutScreen {
+  if (tree.length <= limit) return { text: tree, cut: false };
+  const lines = tree.split('\n');
+  const parts = screenParts(tree, chatListNames);
+  // The lines the answer adds (the summary, a mark per part) come out of the same limit.
+  const reserve = 200 + parts.reduce((sum, part) => sum + part.label.length * 2 + 120, 0);
+  const budget = Math.max(0, limit - reserve);
+  const given = shares(parts, budget);
+  const keep = new Map<number, string>();
+  const marks = new Map<number, string>();
+  const whole: string[] = [];
+  const cut: string[] = [];
+  const out: string[] = [];
+  parts.forEach((part, number) => {
+    const share = given[number] ?? 0;
+    const first = part.lines[0];
+    if (first === undefined) return;
+    const depth = indent(lines[first] ?? '');
+    const pad = ' '.repeat(depth + 2);
+    if (share >= part.size) {
+      for (const line of part.lines) keep.set(line, lines[line] ?? '');
+      whole.push(part.label);
+      return;
+    }
+    if (share === 0) {
+      marks.set(
+        first,
+        `${' '.repeat(depth)}- (${part.label} left out: ${count(part.size)} characters)`,
+      );
+      out.push(`${part.label} (${count(part.size)} characters)`);
+      return;
+    }
+    let used = 0;
+    let last = first;
+    for (const line of part.lines) {
+      const text = lines[line] ?? '';
+      if (used + text.length + 1 > share) {
+        // The part's first line alone is longer than its share: its start is kept.
+        if (used === 0) {
+          keep.set(line, `${text.slice(0, Math.max(0, share - 2))}…`);
+          used = share;
+          last = line;
+        }
+        break;
+      }
+      keep.set(line, text);
+      used += text.length + 1;
+      last = line;
+    }
+    marks.set(
+      last,
+      `${pad}- (... ${part.label} cut here: ${count(part.size - used)} more characters not shown)`,
+    );
+    cut.push(`${part.label} (${count(used)} of ${count(part.size)} characters shown)`);
+  });
+  const printed: string[] = [];
+  lines.forEach((_, line) => {
+    const kept = keep.get(line);
+    if (kept !== undefined) printed.push(kept);
+    const mark = marks.get(line);
+    if (mark !== undefined) printed.push(mark);
+  });
+  const summary = [
+    `(the screen is longer than ${count(limit)} characters, so it is cut`,
+    whole.length === 0 ? '' : `; whole: ${whole.join(', ')}`,
+    cut.length === 0 ? '' : `; cut at its end: ${cut.join(', ')}`,
+    out.length === 0 ? '' : `; left out: ${out.join(', ')}`,
+    ')',
+  ].join('');
+  const text = `${summary}\n${printed.join('\n')}`;
+  return { text: text.length <= limit ? text : `${text.slice(0, limit - 1)}…`, cut: true };
+}
