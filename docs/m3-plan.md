@@ -1484,6 +1484,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   elde olmayan yanıtları sayabilir ((bw), protokol); konu panelinde okumak imleci ilerletmez; birebirde silme gönderenindir.
   *Sonraki oturum:* kurulum notu yalnız başarısız adımlardan; koltuklara "bugün dört oturum çalıştınız" ve bir kesme saati;
   günün olguları (saatler, tutarlar) kurulumda bir kez yazılır; koltuklar arası her denetim iki koltuğun da işidir.
+  `m3-web-read` aynı gün birleşti ((1) ve (2)). İlk okunmamış arayışı artık imleçten yukarı, önce cihazdaki satırlarda sonra
+  sunucunun geçmişinde (100'lük sayfalarla) sürer ve başkasından, silinmemiş ilk kök mesajda açar; böyle bir kök gerçekten yoksa
+  en yenide açar, yalnız o zaman. Arayış bitirilemezse (ağ yok) cihazdaki en yeni satırlar gösterilir ve **imleç tutulur**:
+  orada görülen hiçbir şey okundu sayılmaz; bağlantı dönünce arayış yeniden yapılır. Canlı penceredeki boşluk önce doldurulur.
+  Sonda, en yeni satır görüldüyse ve pencere güncelse okundu bildirimi W'dir (yanıt geldiğinde de). Beş test `main`'de
+  kaldığını, düzeltmeyle geçtiğini gösterdi; inceleme turu üç ek durumu (yanıt sondayken gelirse, tutma hiç kalkmıyorsa,
+  canlı boşluk) buldu ve düzeltti. Çekirdeğin yüzeyi tek isteğe bağlı alanla büyüdü (`ConversationView.seqWatermark`, +7
+  bayt); bütçe yükseltilmedi. *Kararlar:* (a) Tutma sırasında ekranda ayrı bir not yoktur ve bağlantı dönünce pencere
+  kendiliğinden ilk okunmamışa taşınır: kabul edilir (açılışın yapması gereken yerleştirmedir); pilotta rahatsız ederse not ve
+  düğme eklenir. (b) Kullanıcının kendi kök gönderimi tutma sırasında da imleci sunucuda ilerletir: protokolün kuralıdır,
+  değişmez. (c) Uzak geride kalan okunmamış için arayışın bedeli yaklaşık (uzaklık / 100 + 2) istektir, toplam sınırı yoktur:
+  kabul edilir, her adım yukarı ilerler ve döngüye giremez.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
