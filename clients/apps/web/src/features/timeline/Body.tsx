@@ -124,7 +124,8 @@ const mentionClass = 'rounded-sm px-0.5 font-semibold';
  */
 function MentionWord() {
   const t = useT(timelineMessages);
-  return <span className="sr-only">{`${t('mentionLabel')} `}</span>;
+  // Out of a selection and its copy: the word is for screen readers, never on the clipboard.
+  return <span className="sr-only select-none">{`${t('mentionLabel')} `}</span>;
 }
 
 function Mention({ userId }: { userId: string }) {
