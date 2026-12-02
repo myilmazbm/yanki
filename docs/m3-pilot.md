@@ -39,7 +39,11 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
   yazı, tuş); sayfada betik çalıştıran, depoyu okuyan ya da API çağıran komut yoktur. Her komut önce ne yaptığını söyler
   (neyi açtığını başlığı ve adresiyle, hangi mesaja dokunduğunu, kaç adayın eşleştiğini; birden çok sohbet, takım ya da
   düğme eşleşirse hiçbirine dokunmaz, adayları sıralar), sonra ekranın sonraki hâlini erişilebilirlik ağacı olarak döner
-  (ekran okuyucunun duyduğu metin; mesaj durumları dahil; gizli duyuru bölgesi ayrı satırda, "son duyuru" olarak). `open`
+  (ekran okuyucunun duyduğu metin; mesaj durumları dahil; gizli duyuru bölgesi ayrı satırda, "son duyuru" olarak).
+  Koltuk sayfanın dilini (`<html lang>`) izler: ayarlardan İngilizceye geçilirse komutlar da, oturumu kapatmayı reddeden
+  koruma da çalışmayı sürdürür. Kopyalanan mesaj bağlantısı, ürünün kopyaladığı gibi tam adresiyle yazılır (yalnız
+  pilotun kendi sunucusunun adresiyse). `wait <saniye>` (en çok 60) her ajana, kabuğu ne izin verirse versin, aynı
+  bekleme yolunu verir. `open`
   yalnız sohbet başlığına bakar; yazma komutları tek bir mesajı ya hep ya hiç gönderir (yazma alanı başarısızlıkta
   komuttan önceki gibi boş kalır). Sahip yeri belirleyince
   birkaç gerçek kişi de katılır; kayıp denetimi hepsi için aynıdır. Bir ajanın 15 dakikadan uzun çevrimdışı bıraktığı

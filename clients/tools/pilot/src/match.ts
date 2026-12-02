@@ -21,7 +21,7 @@ export function foldTitle(text: string): string {
 }
 
 const TIME = [
-  /^\d{1,2}[:.]\d{2}$/, // 14:05
+  /^\d{1,2}[:.]\d{2}(\s?[ap]\.?m\.?)?$/, // 14:05, 7:25 AM (\s takes the narrow no-break space)
   /^\d{1,2}[./-]\d{1,2}([./-]\d{2,4})?$/, // 28.11.2026, 28.11
   /^\d{1,2} \p{L}+( \d{4})?$/u, // 28 Kas 2026
   /^(dün|yesterday)$/,
@@ -29,7 +29,7 @@ const TIME = [
   /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/,
 ];
 
-/** The list's time of a last message ("14:05", "Dün", a weekday, a date). */
+/** The list's time of a last message ("14:05", "7:25 AM", "Dün", a weekday, a date). */
 export function looksLikeListTime(text: string): boolean {
   const folded = text.trim().toLocaleLowerCase('tr-TR');
   return TIME.some((pattern) => pattern.test(folded));
@@ -147,6 +147,108 @@ export function namePatterns(name: string): RegExp[] {
   patterns.push(new RegExp(plain, 'i'));
   if (counted !== plain) patterns.push(new RegExp(counted, 'i'));
   return patterns;
+}
+
+/** A name with every number standing alone as `#` ("3 yeni mesaj" and "5 yeni mesaj" alike). */
+function shape(name: string): string {
+  return fold(name).replace(/(?<![\p{L}\d])\d+(?![\p{L}\d])/gu, '#');
+}
+
+/**
+ * Whether `name` is one of the names a control takes (the timeline's button for the newest
+ * messages reads "En yeni mesajlara git", or "3 yeni mesaj" once new messages arrived): the whole
+ * name, case aside, any count.
+ */
+export function sameControl(name: string, family: readonly string[]): boolean {
+  const wanted = shape(name);
+  return wanted !== '' && family.some((member) => shape(member) === wanted);
+}
+
+/** One pattern that takes any of a control's names as the whole accessible name, any count. */
+export function familyPattern(family: readonly string[]): RegExp {
+  const wholes = family.map((member) => {
+    const whole = namePatterns(member).filter((pattern) => pattern.source.startsWith('^'));
+    return (whole.at(-1) ?? new RegExp('(?!)')).source;
+  });
+  return new RegExp([...new Set(wholes)].map((source) => `(?:${source})`).join('|'), 'i');
+}
+
+/** An accessible name that is exactly one of `names` (a label in either language). */
+export function exactly(names: readonly string[]): RegExp {
+  return new RegExp(`^\\s*(?:${[...new Set(names)].map(escape).join('|')})\\s*$`);
+}
+
+/** Whether one of an element's texts (its label, its text) is one of `names`, case aside. */
+export function namedAs(texts: readonly string[], names: readonly string[]): boolean {
+  const wanted = new Set(names.map(fold).filter((name) => name !== ''));
+  return texts.some((text) => wanted.has(fold(text)));
+}
+
+/**
+ * Whether a `press` key activates the focused control: Space, and Enter with or without a
+ * modifier (a menu item takes Enter whatever the modifier; a button takes Shift+Enter too).
+ */
+export function activatesControl(key: string): boolean {
+  return key === 'Space' || key.endsWith('Enter');
+}
+
+/** What `click` found nothing for, and what the screen showed about it. */
+export interface ClickMiss {
+  readonly name: string;
+  /** Elements with that name that are on the page but not shown. */
+  readonly hidden: number;
+  /** The name is one of a message's own buttons ("Diğer işlemler", "Tepki ekle", ...). */
+  readonly rowAction: boolean;
+  /**
+   * The name is the timeline's button for the newest messages: its two names in the page's
+   * language (no new message, some new messages); null for any other name.
+   */
+  readonly newest: readonly [string, string] | null;
+}
+
+/** The answer when `click` found nothing: the reason the screen gives, not a guess. */
+export function clickMiss(miss: ClickMiss): string {
+  const none = `nothing clickable named "${miss.name}" is on the screen now`;
+  if (miss.newest !== null)
+    return `${none}: the timeline's button for the newest messages ("${miss.newest[0]}", or "${miss.newest[1]}" once new messages arrived) shows only while the open conversation is scrolled away from its newest messages; it is not shown, so the conversation is at its newest messages (or none is open)`;
+  if (miss.rowAction)
+    return `${none}: a message's own buttons show only with the message (use react, thread, menu, edit or delete)`;
+  if (miss.hidden > 0)
+    return `${none}: ${miss.hidden === 1 ? 'one thing with that name is' : `${String(miss.hidden)} things with that name are`} on the page but hidden (in a closed panel or menu, or under a dialog)`;
+  return `${none} (look again: a name that carries a count or a state can change between look and click; click follows a changed count, not changed words)`;
+}
+
+/**
+ * A copied text as an answer prints it: the whole address, only when it is one of the pilot's own
+ * server (`origin`), rebuilt from that origin so that nothing else (a user name, another host) can
+ * be printed; null for anything else.
+ */
+export function ownAddress(text: string, origin: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  if (url.origin !== origin || url.username !== '' || url.password !== '') return null;
+  return `${origin}${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The language a page states (`<html lang>`) as the rig's catalogs know it; null otherwise. */
+export function pageLocale(lang: string | null | undefined): 'tr' | 'en' | null {
+  const primary = (lang ?? '').trim().split('-')[0]?.toLowerCase();
+  return primary === 'tr' || primary === 'en' ? primary : null;
+}
+
+/** `wait`'s longest time, in seconds: well inside a command's own time. */
+export const WAIT_MAX_S = 60;
+
+/** `wait <seconds>`: a whole number from 1 to {@link WAIT_MAX_S}; null for anything else. */
+export function waitSeconds(given: string | undefined): number | null {
+  const text = (given ?? '').trim();
+  if (!/^\d{1,3}$/.test(text)) return null;
+  const seconds = Number(text);
+  return seconds >= 1 && seconds <= WAIT_MAX_S ? seconds : null;
 }
 
 /** The accessible name on the first line of an element's aria snapshot (`- link "Genel":`). */

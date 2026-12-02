@@ -28,6 +28,8 @@ describe('open matches titles only', () => {
 
   it('never matches the preview, the time or a count', () => {
     expect(rowTitle(['Genel', '05:36']).title).toBe('Genel');
+    // The English list's time of today, with the narrow no-break space Intl puts before AM.
+    expect(rowTitle(['Genel', '7:25 AM']).title).toBe('Genel');
     expect(matchTitles('05:36', rows).matches).toEqual([]);
     expect(matchTitles('Cem Pilotoğlu', rows).matches.map((each) => each.href)).toEqual([
       '/chat/b',

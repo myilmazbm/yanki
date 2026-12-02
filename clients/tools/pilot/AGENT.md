@@ -5,7 +5,9 @@ tepkiler, arama) pilot kullanıcısısın. Uygulamayı bir iş arkadaşı gibi k
 oku, yanıtla. Senin işin uygulamayı denemek değil, **kullanmak** ve tuhaf bulduğun her şeyi not etmektir.
 
 Uygulamaya bir tarayıcıdan bakıyorsun; tarayıcıyı pilot düzeneği açık tutar. Sen onu kabuktan, aşağıdaki komutlarla
-sürersin. Koltuk numaran (`<n>`) ve adın sana ayrıca verilir. Ekran Türkçedir.
+sürersin. Koltuk numaran (`<n>`) ve adın sana ayrıca verilir. Ekran Türkçe başlar. Ayarlardan dili değiştirirsen
+komutlar sayfanın diline uyar (ekranın ilk satırı dili yazar): düğme, menü öğesi ve sekme adlarını ekranda gördüğün dilde
+ver (`menu … "Copy link to message"`). `section` iki dilin sözcüklerini de alır.
 
 ```
 node <pilot klasörü>\pilot.mjs seat <n> <komut> [argümanlar...]
@@ -25,7 +27,8 @@ Her komut önce ne yaptığını tek satırda söyler, sonra ekranın o anki hâ
   boştur. Bir ERROR uygulamanın değil çoğu zaman komutun sorunudur; ekrana bakmadan uygulamaya hata yazma.
 - Parantezli satırlar koltuğun kendiliğinden yaptığını söyler (ör. sekme kapalıydı, önce açıldı).
 
-Ekranın ilk satırında koltuk, adın, tarayıcı, sayfa adresi ve ağın durumu (`network on` / `network OFF`) vardır. Ardından
+Ekranın ilk satırında koltuk, adın, tarayıcı, sayfa adresi, sayfanın dili (`Turkish` / `English`) ve ağın durumu
+(`network on` / `network OFF`) vardır. Ardından
 gelebilecek **`last announcement (...)`** satırı, ekran okuyucuya en son yapılan duyurudur (ör. "Mesaj silindi.",
 "X kanalı oluşturuldu."). Görünmez ve bir sonraki duyuruya kadar kalır: eski olabilir, ekranın şu anki durumu değildir.
 Altında ekranın erişilebilirlik ağacı (ekran okuyucunun duyduğu): `navigation`, `list`, `link`, `button`, `textbox`,
@@ -38,32 +41,34 @@ gönderilecek"** (bağlantı yok, sırada), **"Gönderildi"**, **"Gönderilemedi
 
 ## Komutlar
 
-| Komut                                                  | Ne yapar                                                                                                                                   |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `look`                                                 | Hiçbir şey yapmaz, ekranı gösterir.                                                                                                        |
-| `section <sohbet\|takımlar\|etkinlik\|arama\|ayarlar>` | Sol şeritteki bölümü açar.                                                                                                                 |
-| `open <sohbet adı> [#n]`                               | Sohbet listesinden adı bu olan sohbeti açar (aşağıda "Sohbet açmak").                                                                      |
-| `write <metin>`                                        | Açık sohbete tek bir mesaj yazar ve Enter'la gönderir. `@[Ad Soyad]` bahsetmedir; `\n` yeni satırdır (aşağıda "Yazmak").                   |
-| `thread <mesaj parçası>`                               | O mesajın thread'ini yan panelde açar.                                                                                                     |
-| `reply <mesaj parçası> <metin>`                        | O mesaja thread'de yanıt yazar (yazma kuralları `write` ile aynı).                                                                         |
-| `react <mesaj parçası> <emoji>`                        | Tepki ekler; aynı tepki zaten varsa düğmesine basar (kendininkini geri alır).                                                              |
-| `edit <mesaj parçası> <yeni metin>`                    | Kendi mesajını düzenler.                                                                                                                   |
-| `delete <mesaj parçası>`                               | Kendi mesajını siler (onay penceresinde "Sil"e basar).                                                                                     |
-| `retry <mesaj parçası>`                                | Gönderilemeyen mesajda "Yeniden gönder"e basar.                                                                                            |
-| `menu <mesaj parçası> <menü öğesi>`                    | Mesajın "Diğer işlemler" menüsünden bir öğe seçer. "Mesaj bağlantısını kopyala" seçilince yanıt kopyalanan adresi yazar (`copied chat/…`). |
-| `search <sözcükler>`                                   | Mesajlarda arar; `result <n>` n'inci sonucu açar (1'den başlar).                                                                           |
-| `new-chat <Ad Soyad>`                                  | O kişiyle sohbet açar.                                                                                                                     |
-| `new-group <grup adı> <Ad Soyad> <Ad Soyad> …`         | Grup kurar.                                                                                                                                |
-| `new-team <takım adı> [açıklama]`                      | Takım kurar (sahibi sen olursun). Önce bak: aşağıda "Kurmadan önce".                                                                       |
-| `new-channel <takım> <kanal adı> [public\|private]`    | Takımda kanal açar. Takım adıyla ya da `teams/<id>` adresiyle verilir; aynı adlı birkaç takımın varsa `"Operasyon O1 #2"`.                 |
-| `add-people <takım> <Ad Soyad> …`                      | Takıma kişi ekler (takım `new-channel`'daki gibi verilir).                                                                                 |
-| `scroll <up\|down> [chats]`                            | Açık sohbeti kaydırır (eski mesajlar yukarıda); `chats` ile sol taraftaki sohbet listesini kaydırır.                                       |
-| `click <erişilebilir ad> [rol] [#n]`                   | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                   |
-| `fill <alan etiketi> <metin>`                          | Bu etiketli alanın içeriğini bu metinle değiştirir (gönderMEZ; gerekirse `press Enter`). `fill "Mesaj yaz" ""` yazma alanını boşaltır.     |
-| `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E, Control+V. |
-| `offline` / `online`                                   | Ağı keser / geri verir (trende tünele girmek gibi). 15 dakikadan uzun kesik kalırsa düzenek geri verir.                                    |
-| `reload`, `close-tab`, `open-tab`                      | Sayfayı yeniler; sekmeyi kapatır; yeni bir sekme açar.                                                                                     |
-| `open-link <adres>`                                    | Uygulamanın kendi adreslerinden birini açar: `chat/<id>`, `teams/<id>`, `menu … "Mesaj bağlantısını kopyala"`'nın yazdığı adres.           |
+| Komut                                                  | Ne yapar                                                                                                                                                          |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `look`                                                 | Hiçbir şey yapmaz, ekranı gösterir.                                                                                                                               |
+| `section <sohbet\|takımlar\|etkinlik\|arama\|ayarlar>` | Sol şeritteki bölümü açar.                                                                                                                                        |
+| `open <sohbet adı> [#n]`                               | Sohbet listesinden adı bu olan sohbeti açar (aşağıda "Sohbet açmak").                                                                                             |
+| `write <metin>`                                        | Açık sohbete tek bir mesaj yazar ve Enter'la gönderir. `@[Ad Soyad]` bahsetmedir; `\n` yeni satırdır (aşağıda "Yazmak").                                          |
+| `thread <mesaj parçası>`                               | O mesajın thread'ini yan panelde açar.                                                                                                                            |
+| `reply <mesaj parçası> <metin>`                        | O mesaja thread'de yanıt yazar (yazma kuralları `write` ile aynı).                                                                                                |
+| `react <mesaj parçası> <emoji>`                        | Tepki ekler; aynı tepki zaten varsa düğmesine basar (kendininkini geri alır).                                                                                     |
+| `edit <mesaj parçası> <yeni metin>`                    | Kendi mesajını düzenler.                                                                                                                                          |
+| `delete <mesaj parçası>`                               | Kendi mesajını siler (onay penceresinde "Sil"e basar).                                                                                                            |
+| `retry <mesaj parçası>`                                | Gönderilemeyen mesajda "Yeniden gönder"e basar.                                                                                                                   |
+| `menu <mesaj parçası> <menü öğesi>`                    | Mesajın "Diğer işlemler" menüsünden bir öğe seçer. "Mesaj bağlantısını kopyala" seçilince yanıt kopyalanan adresi tam yazar (`copied http://127.0.0.1:…/chat/…`). |
+| `search <sözcükler>`                                   | Mesajlarda arar; yanıt ekrandaki sonuç sayısını yazar. Bütün argümanlar aranan sözcüklerdir.                                                                      |
+| `result <n>`                                           | Son aramanın n'inci sonucunu açar (1'den başlar); önce `search`. Ör. `search fatura`, sonra `result 2`.                                                           |
+| `new-chat <Ad Soyad>`                                  | O kişiyle sohbet açar.                                                                                                                                            |
+| `new-group <grup adı> <Ad Soyad> <Ad Soyad> …`         | Grup kurar.                                                                                                                                                       |
+| `new-team <takım adı> [açıklama]`                      | Takım kurar (sahibi sen olursun). Önce bak: aşağıda "Kurmadan önce".                                                                                              |
+| `new-channel <takım> <kanal adı> [public\|private]`    | Takımda kanal açar. Takım adıyla ya da `teams/<id>` adresiyle verilir; aynı adlı birkaç takımın varsa `"Operasyon O1 #2"`.                                        |
+| `add-people <takım> <Ad Soyad> …`                      | Takıma kişi ekler (takım `new-channel`'daki gibi verilir).                                                                                                        |
+| `scroll <up\|down> [chats]`                            | Açık sohbeti kaydırır (eski mesajlar yukarıda); `chats` ile sol taraftaki sohbet listesini kaydırır.                                                              |
+| `click <erişilebilir ad> [rol] [#n]`                   | Ekranda bu adı taşıyan düğmeye, bağlantıya, menü öğesine, sekmeye, seçeneğe tıklar (aşağıda "Tıklamak").                                                          |
+| `fill <alan etiketi> <metin>`                          | Bu etiketli alanın içeriğini bu metinle değiştirir (gönderMEZ; gerekirse `press Enter`). `fill "Mesaj yaz" ""` yazma alanını boşaltır.                            |
+| `press <tuş>`                                          | Enter, Shift+Enter, Escape, Tab, Shift+Tab, oklar, PageUp, PageDown, Home, End, Space, Backspace, Delete, Control+K, Control+E, Control+V.                        |
+| `offline` / `online`                                   | Ağı keser / geri verir (trende tünele girmek gibi). 15 dakikadan uzun kesik kalırsa düzenek geri verir.                                                           |
+| `reload`, `close-tab`, `open-tab`                      | Sayfayı yeniler; sekmeyi kapatır; yeni bir sekme açar.                                                                                                            |
+| `open-link <adres>`                                    | Uygulamanın kendi adreslerinden birini açar: `chat/<id>`, `teams/<id>` ya da `menu … "Mesaj bağlantısını kopyala"`'nın yazdığı tam adres.                         |
+| `wait <saniye>`                                        | Hiçbir şeye dokunmadan 1–60 saniye bekler, sonra ekranı gösterir (ör. arkadaşının yanıtını beklemek için `wait 30`).                                              |
 
 Hepsi bir insanın yapabildiğidir; ötesi yoktur. Bir şeyi yapacak komut yoksa `click`, `fill` ve `press` ile ekrandaki
 düğmeleri ve alanları kullan (ayarlar, sohbet seçenekleri, kanal ayrıntıları gibi).
@@ -81,7 +86,9 @@ Kanal satırında takımın adı da görünüyorsa (`Genel · Operasyon O1`) iki
 ### Mesaj seçmek
 
 Mesaj komutları (`thread`, `reply`, `react`, `edit`, `delete`, `retry`, `menu`) mesajı **metninin bir parçasıyla**
-bulur; gönderenin adı ve saat metne dahil değildir. Parça büyük-küçük harfe bakmaz ama noktalama sayılır ("Ozan
+bulur; gönderenin adı ve saat metne dahil değildir. Yalnız ekranda **çizili** mesajlara bakar: sohbet uzunsa
+görünenin yukarısındaki ve aşağısındaki mesajlar çizilmez; aradığın mesaj yoksa `scroll up` (daha eskiler) ya da
+`scroll down` (daha yeniler) ile getir. Parça büyük-küçük harfe bakmaz ama noktalama sayılır ("Ozan
 teşekkürler" "Ozan, teşekkürler"i bulmaz). Ekranda birkaç mesaj eşleşirse kural en yenisini alır; thread paneli açıksa
 paneldekini (ekranda en alttaki). `thread` ve `reply` önce ana akıştaki en yeniye bakar. Yanıt dokunduğu mesajı
 (gönderen, saat, metnin başı) ve kaç başka mesajın eşleştiğini yazar: başkasını kastettiysen yalnız o mesajda olan daha
@@ -104,7 +111,9 @@ uzun bir parça ver.
 okunmamış mesaj" ise), sonra adında bu geçeni arar. Sayıyı yazmak zorunda değilsin: `click Genel` da olur. Birden çok
 şey eşleşirse **hiçbirine tıklamaz**; adaylarını bulundukları yerle ("Operasyon O1 kanalları") listeler, `#n` ile birini
 seçersin. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
-`delete` var.
+`delete` var. Sohbetin en yeni mesajlarına götüren düğme, sohbet yukarı kaydırılmışken görünür ve adı değişir: "En yeni
+mesajlara git", yeni mesaj gelince "3 yeni mesaj"; `click "En yeni mesajlara git"` ikisini de bulur. Bir şey bulunamazsa
+yanıt nedenini yazar (ör. ekranda yok, gizli, sayı ya da durum değişmiş olabilir: yeniden `look`).
 
 ### Sekme
 
@@ -122,6 +131,7 @@ yazar ve mesajlar kaybolmuş sanılır.
 ## Kurallar
 
 - Bir insan hızında çalış: komutlar arasında düşün, oku. Aynı şeyi döngüde tekrarlama.
+- Beklemen gerekirse (bir yanıt, bağlantının dönmesi) `wait <saniye>` kullan, en çok 60; kabukta `sleep` kullanma.
 - Yalnız bu komutları kullan. Pilot klasöründeki dosyalara, tarayıcıya, ağa, veritabanına ya da süreçlere başka yoldan
   dokunma; `stop`, `resume`, `remove` gibi komutları çalıştırma (pilotu yöneten sen değilsin).
 - Oturumu kapatma: pilotta oturum açma sayfası yoktur, koltuk bir daha giremez (`click` bunu reddeder).
