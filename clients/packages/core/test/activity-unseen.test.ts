@@ -96,7 +96,7 @@ async function opened(storage: MemoryStorage) {
   await settle();
   const marked = async (): Promise<boolean> =>
     (await storage.listActivity({ limit: 10 }))[0]?.unseen === true;
-  return { engine, settle, marked };
+  return { engine, settle, marked, storage };
 }
 
 describe('Activity "passed unseen" (P20 (hc))', () => {
@@ -252,6 +252,74 @@ describe('Activity "passed unseen" (P20 (hc))', () => {
     await t.settle();
     expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
     expect(await t.marked()).toBe(true);
+    t.engine.dispose();
+  });
+
+  it("marks the log's replies an own send passed before the log was read, once it is", async () => {
+    const storage = await seeded();
+    const listActivity = storage.listActivity.bind(storage);
+    let answer = (): void => undefined;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    // The engine's read of the log's replies (not the open's one-item read) is slow.
+    storage.listActivity = async (query) => {
+      if (query.limit !== 1) await held;
+      return listActivity(query);
+    };
+    const t = await opened(storage);
+    // The send's write does not wait for the read.
+    await t.engine.applySendAck(entry, create(AckSchema, { id: OWN_ROOT, seq: 4n }));
+    expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(4n);
+    expect((await listActivity({ limit: 10 }))[0]?.unseen).not.toBe(true);
+    answer();
+    await t.settle();
+    expect(await t.marked()).toBe(true);
+    t.engine.dispose();
+  });
+
+  it('marks a reply stored in the same write as the own root that passes it', async () => {
+    // A mention reply (seq 4) and this device's own root (seq 5) come in one batch of frames:
+    // the reply's item is decided in the write that moves the cursor over it.
+    const NEW_REPLY = id(6n);
+    const frame = (seq: bigint, extra: Record<string, unknown>) =>
+      create(ServerFrameSchema, {
+        body: {
+          case: 'messageAppended',
+          value: {
+            message: {
+              conversationId: CONV,
+              seq,
+              metadata: '',
+              createdAt: timestampFromMs(1_725_540_000_000 + Number(seq)),
+              ...extra,
+            },
+          },
+        },
+      });
+    const t = await opened(await seeded());
+    await t.engine.writeOutbox({ put: [entry] });
+    t.engine.resume();
+    await t.engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    // The older reply was drawn (only the new one is in question); its op, queued first, holds
+    // the queue while both frames are queued behind it, so they are applied in one write.
+    t.engine.noteRepliesSeen([REPLY]);
+    t.engine.handleFrame(
+      frame(4n, {
+        id: NEW_REPLY,
+        senderId: PEER,
+        clientMsgId: id(6_000n),
+        body: 'reply',
+        parentId: ROOT,
+        mentions: { userIds: [USER], everyone: false },
+      }),
+    );
+    t.engine.handleFrame(
+      frame(5n, { id: id(7n), senderId: USER, clientMsgId: entry.clientMsgId, body: 'own root' }),
+    );
+    await t.settle();
+    expect(t.engine.conversation(CONV)?.lastReadSeq).toBe(5n);
+    const items = await t.storage.listActivity({ limit: 10 });
+    expect(items.find((item) => item.messageId === NEW_REPLY)?.unseen).toBe(true);
+    expect(items.find((item) => item.messageId === REPLY)?.unseen).not.toBe(true);
     t.engine.dispose();
   });
 
