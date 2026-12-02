@@ -231,10 +231,13 @@ public sealed class ResumeReplayTests
         Task<IDisposable?> earlier = admission.EnterHttpAsync(CatchUpKind.Changes, carol, CancellationToken.None).AsTask();
         var queuedHttp = new TaskCompletionSource<Task<IDisposable?>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var pageRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int queuedAtPageRead = -1;
         harness.Reader.BeforeRead = _ =>
         {
             if (harness.Reader.Calls == 2)
             {
+                // The page read holds the only slot: whoever is still queued now was not admitted before it.
+                queuedAtPageRead = admission.Queued;
                 pageRead.TrySetResult();
             }
 
@@ -260,7 +263,13 @@ public sealed class ResumeReplayTests
         // The page read is a started replay's: it is admitted before the HTTP read that queued before it.
         await WaitUntilAsync(() => admission.Queued == 2);
         between!.Dispose();
-        Assert.Same(pageRead.Task, await Task.WhenAny(pageRead.Task, later));
+
+        // Which of the two awaits resumes first says nothing about the order of admission (both complete through the
+        // thread pool, the later one often first): the page read must have run while the HTTP read still waited. Had
+        // the HTTP read been admitted first, the page read would wait behind its slot, which is held until the end.
+        await Task.WhenAny(pageRead.Task, later);
+        Assert.True(pageRead.Task.IsCompleted, "the HTTP read was admitted before the page read");
+        Assert.Equal(1, queuedAtPageRead);
         await connection.UntilAsync(f => f.BodyCase == ServerFrame.BodyOneofCase.ReplayComplete);
         (await later)!.Dispose();
         Assert.Equal((0, 0), (admission.InFlight, admission.Queued));
