@@ -184,6 +184,14 @@ export function namedAs(texts: readonly string[], names: readonly string[]): boo
   return texts.some((text) => wanted.has(fold(text)));
 }
 
+/**
+ * Whether a `press` key activates the focused control: Space, and Enter with or without a
+ * modifier (a menu item takes Enter whatever the modifier; a button takes Shift+Enter too).
+ */
+export function activatesControl(key: string): boolean {
+  return key === 'Space' || key.endsWith('Enter');
+}
+
 /** What `click` found nothing for, and what the screen showed about it. */
 export interface ClickMiss {
   readonly name: string;

@@ -12,6 +12,7 @@ import type { ElementHandle, Locator } from 'playwright-core';
 import { CATALOGS, Person, appNavigation } from './person.ts';
 import {
   WAIT_MAX_S,
+  activatesControl,
   clickMiss,
   describeMessage,
   distinctMessages,
@@ -1472,8 +1473,9 @@ export class Seat extends Person {
       case 'press': {
         const key = first ?? '';
         if (!KEYS.has(key)) throw new SeatError(`press takes one of ${[...KEYS].join(', ')}`);
-        // Enter or Space on a focused sign-out button is the same refused action as clicking it.
-        if (key === 'Enter' || key === 'Space') {
+        // A key that activates the focused control (Enter with or without a modifier, Space) on a
+        // sign-out button or menu item is the same refused action as clicking it.
+        if (activatesControl(key)) {
           const focused = this.page.locator(':focus');
           const label =
             (await focused.count()) === 0

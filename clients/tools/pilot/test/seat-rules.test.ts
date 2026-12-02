@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { texts } from '../../../apps/web/e2e/flows/text.ts';
 import {
+  activatesControl,
   clickMiss,
   familyPattern,
   namedAs,
@@ -31,6 +32,9 @@ describe('the page language', () => {
     expect(namedAs(['', '  SIGN   OUT '], signOut)).toBe(true);
     // A text that only contains the words is not the button.
     expect(namedAs([texts('tr').settings('signOutHint')], signOut)).toBe(false);
+    // press checks every key that activates the focused control: a menu item takes Shift+Enter.
+    for (const key of ['Enter', 'Shift+Enter', 'Space']) expect(activatesControl(key)).toBe(true);
+    for (const key of ['Escape', 'Tab', 'ArrowDown']) expect(activatesControl(key)).toBe(false);
   });
 });
 
