@@ -508,14 +508,15 @@ function TimelineList({
           {...LIST_SETTINGS.list}
         />
       </RowNavigation>
-      {atBottom && !hasNewer ? null : (
-        <LatestButton
-          conversationId={timeline.conversationId}
-          unseen={unseen}
-          hasNewer={hasNewer}
-          onClick={goToLatest}
-        />
-      )}
+      {/* Mounted also at the newest messages, where it draws nothing: it keeps the unread count
+          the reader was last there with. */}
+      <LatestButton
+        conversationId={timeline.conversationId}
+        unseen={unseen}
+        atNewest={atBottom && !hasNewer}
+        hasNewer={hasNewer}
+        onClick={goToLatest}
+      />
     </div>
   );
 }
@@ -530,24 +531,35 @@ function TimelineList({
 function LatestButton({
   conversationId,
   unseen,
+  atNewest,
   hasNewer,
   onClick,
 }: {
   readonly conversationId: string;
   readonly unseen: number;
+  readonly atNewest: boolean;
   readonly hasNewer: boolean;
   readonly onClick: () => void;
 }) {
   const t = useT(timelineMessages);
   const unread = useConversation(conversationId)?.unread ?? 0n;
-  // The unread count when the window stopped reaching the newest message, lowered as the reader
-  // reads on: a count above it is a message that arrived since.
+  // The unread count the reader was last at the newest messages with, lowered as they read on:
+  // a count above it is a message that arrived since. Not taken while scrolled up: the messages
+  // the engine stores before the window learns that it no longer reaches the newest one (a
+  // skipped gap) count as arrived.
   const [base, setBase] = useState(unread);
-  if (hasNewer ? unread < base : unread !== base) setBase(unread);
-  const arrived = hasNewer && unread > base;
+  if (atNewest ? unread !== base : unread < base) setBase(unread);
+  // Once seen, the arrival holds until the window reaches the newest message: a row read after
+  // it lowers the count again, but the new message is still not seen.
+  const [latched, setLatched] = useState(false);
+  const rising = hasNewer && unread > base;
+  if (rising && !latched) setLatched(true);
+  else if (!hasNewer && latched) setLatched(false);
+  const arrived = hasNewer && (latched || rising);
   useEffect(() => {
     if (arrived) announce(t('newMessagesUnknown'));
   }, [arrived, t]);
+  if (atNewest) return null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
       <Button

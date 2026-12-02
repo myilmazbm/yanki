@@ -356,8 +356,53 @@ test('a window that does not reach the newest message says that new messages cam
     chat.add(message(1001));
     chat.patch({ unread: 1n });
   });
+  await button(/^(New messages|Yeni mesajlar var)$/);
+  // A row read after it lowers the count again: the new message is still not seen.
+  act(() => {
+    chat.patch({ unread: 0n });
+  });
   const latest = await button(/^(New messages|Yeni mesajlar var)$/);
   expect(screen.queryByText('message 1001')).toBeNull();
   await userEvent.click(latest);
   await screen.findByText('message 1001');
+});
+
+test('messages stored before the window learns that it no longer reaches the newest one count as new', async () => {
+  // The reader is scrolled up in a window that reaches the newest message (a jump's target near
+  // the start); the engine then skips a gap: the unread count grows at once, the window learns
+  // only on its next read that it no longer reaches the newest message.
+  const chat = new FakeChat();
+  chat.add(...messages(1, 40));
+  chat.patch({ lastReadSeq: 40n, unread: 0n });
+  const Providers = providers(chat);
+  render(
+    <Providers>
+      <VirtuosoMockContext value={{ viewportHeight: 400, itemHeight: 40 }}>
+        <ConversationTimeline conversationId={CONVERSATION} targetSeq={5n} />
+      </VirtuosoMockContext>
+    </Providers>,
+  );
+  await screen.findByText('message 5');
+  const button = (name: RegExp) => screen.findByRole('button', { name, hidden: true });
+  // jsdom does not scroll: the scroller says where it is, and the list hears it leave the end.
+  const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller]');
+  if (scroller === null) throw new Error('no scroller');
+  Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1600 });
+  Object.defineProperty(scroller, 'offsetHeight', { configurable: true, value: 400 });
+  const scrollTo = (top: number) => {
+    act(() => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+  };
+  scrollTo(1200);
+  scrollTo(0);
+  await button(/^(Go to the newest messages|En yeni mesajlara git)$/);
+  act(() => {
+    chat.frontier = 1000n;
+    chat.add(...messages(1001, 1050));
+    chat.patch({ unread: 50n });
+  });
+  await button(/^(New messages|Yeni mesajlar var)$/);
+  expect(screen.queryByText('message 1050')).toBeNull();
 });
