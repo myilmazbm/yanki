@@ -1153,7 +1153,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (ga) **Kusur: ağ dönünce istemci süren geri çekilmenin bitmesini bekler** (30 sn'ye kadar; çekirdek ağ işaretini hiç
   kullanmıyor). Karar, çekirdekte: ağ işareti `WsClient`'a verilir; işaret ağ yok derken yalnız azami aralıkla denenir (işaret
   yanılabilir) ve sayaç tırmanmaz; ağ dönünce bekleyen deneme [0, 2 sn) içinde düzgün rastgele bir ana alınır (denetimsiz
-  kopuşun penceresi), başarısız olursa geri çekilme kaldığı yerden sürer. `docs/protocol.md` "Yeniden bağlanma ve resume" bölümüne bir cümle girer.
+  kopuşun penceresi), başarısız olursa geri çekilme kaldığı yerden sürer. İşaret değişince açık bağlantı beklemeden yoklanır
+  (bir `Ping` daha; `Pong` 3 sn içinde gelmezse bağlantı ölü sayılır): `m3-web-fixes6`'nın incelemesi, tarayıcının fark
+  ettiği bir kesintide soketin 35 sn'ye kadar "açık" kaldığını ve o sürede başkalarının presence işaretinin ekranda durduğunu
+  gösterdi ((fk)'nin kapatmadığı kısım). Aynı incelemeden: reddedilen ya da yanıtsız kalan `Focus` ve `PresenceSubscribe`,
+  okundu imlecindeki gibi her geçici hatada yeniden gönderilir (yalnız `RATE_LIMITED`'de değil). `docs/protocol.md` "Yeniden bağlanma ve resume" bölümüne bir cümle girer.
   (gb) *Arama arayüzü.* Thread yanıtına düşen sonuç o thread'i açar ve yanıtı gösterir (etkinlik görünümü gibi). Atlanan
   mesaj yalnız renkle işaretlenmez: `aria-current`, etikette kısa bir metin, renk dışı bir işaret; atlama kullanıcının kendi
   gezinmesinden geliyorsa odak o satıra geçer. Kesilen parçacık sözcük sınırından başlar ve biter, "…" taşır (yalnız
