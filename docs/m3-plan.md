@@ -1675,7 +1675,18 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   parçacığı havuzu bu sırayı sabitlemez). Test artık sayfa okuması yuvayı tutarken kuyruğu okur; yük altında eski gövde
   3.000 turda 2.940 kez yanlış sırayı gördü, yenisi 5.000 turda 0; kabulü bozan değişiklik testi düşürüyor. (5) İndeks canlı beslemeyle 502.772.766 belgeye
   çıktı; kayıt her koşunun başındaki sayıyı yazar. (6) Ağır kullanıcının on altı sözcüklü sorgusu tolerans almayınca da
-  100 ms'yi aşar (katı yürüyüş yaklaşık 140 ms): (gq) (1)'deki kabul sürer.
+  100 ms'yi aşar (katı yürüyüş yaklaşık 140 ms): (gq) (1)'deki kabul sürer. (7) **`m3-web-fixes12` birleşti (2026-12-03).**
+  Bu cihazın kendi kök mesajı (`Ack`'i ya da girdisi hâlâ giden kutusundayken gelen kendi olayı) imleci ilerletince geçtiği
+  yanıtlara okuma raporuyla aynı "görülmeden geçildi" işaretini koyar; aynı yazımda saklanan yanıt da işaretlenir ve onay
+  yolu günlük okumasını beklemez (inceleme bulguları, düzeltildi). İşaretlenecek bir şey yokken onay, bellekteki en çok
+  500 öğe üzerinde bir döngü öder (1–2 µs; tanı). Başlığın açtığı kanal ayrıntılarında kanaldan ayrılınca ya da "kanalı
+  aç" denince geçmişte bayat giriş kalmaz; ayrıntı girişi durumunu tarayıcının geçmiş girdisinde taşır (yeniden yüklemede
+  kalır). Boyut: ilk yükleme 247,86 kB (sınır 250), `createChatClient` 34,82 kB (bütçe 35,0'a çıktı). *Lider kararları:*
+  (a) `Ack`'i yeniden bağlanmada kaybolan gönderimde imleci `/sync` satırı ilerletir, işaret konmaz: seyrek, kabul
+  (`docs/client-core.md`'de bir cümle). (b) Ayrılmadan ya da "kanalı aç"tan sonra İleri eski ayrıntı girişini yeniden
+  açabilir; kapatınca takım sayfasına düşer, yer kaybolmaz: kabul (madde yalnız Geri'yi söylüyordu). (c) Okuma raporu
+  günlük okumasını hâlâ bekler (gönderim yolunda değil): dokunulmadı. `e2e/flows.md` B1'e iki Geri denetimi oturum 6'nın
+  görev listesiyle birlikte yazılır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
