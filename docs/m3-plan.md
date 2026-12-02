@@ -1599,6 +1599,43 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   Etki alanı dışındaki ya da adresi intranet bölgesinde saymayan istemcide gerçek kullanıcı da bu pencereyi görebilir.
   `lab-signin.md` §1'e madde eklendi; sessiz denemenin ne zaman yapılacağı (her açılışta, yönetici ayarıyla, yalnız
   düğmeyle) pilotun yeri konuşulurken sahibin önüne gelir. M3'ün kapsamı değişmez.
+  (hd) **`m3-web-seen` ve `m3-index4` birleşti (2026-12-02 gecesi); arama satırı için bir kural.**
+  *`m3-web-seen`* ((hc) (1) ve (3)'ün son maddesi). Bu cihazın okundu bildirimi, konu panelinin hiç çizmediği ve etkinlik
+  satırı olan bir yanıtın üzerinden geçerse satır "görülmeden geçildi" işareti alır: işaret cihazda satırla birlikte
+  saklanır (yeniden yüklemede kalır), kabloya çıkmaz, başka cihazdan öğrenilen imleç işaret koymaz. Panel yanıtı çizince,
+  satır Etkinlik'ten açılınca ya da yanıt silinince / artık bahsetmiyorsa kalkar. Kökün yanıt düğmesi üç biçimde söyler
+  ("yanıtlarda sizden bahsediliyor", "yanıtlarda herkese seslenildi", "görmediğiniz yanıt var"). Düzenlemeyle bahsetmesi
+  kalkan mesajın satırı listeden düşer. İmleç kuralı, `MarkRead`, sunucu ve protokol aynıdır. İnceleme altı bulgu verdi,
+  dördü düzeltildi (okuma bildirimindeki ek iş tek okumaya indi ve 500 satırlık dolu bir günlükle ölçüldü: gerileme yok;
+  işaret ile "görüldü" arasındaki yarış; panelin geç çizilen satırları; kullanıcı değişince eski okuma). Çekirdek 34,49 kB
+  (bütçe 34,5), ilk yüke payı +0,24 kB. *Kararlar:* (a) Kullanıcının kendi kök mesajı da imleci ilerletir (bu cihazın
+  `Ack`'i) ve bugün işaret koymaz: aynı kusurdur, işaret konur; sonraki web paketine yazılır ve çekirdek bütçesi o pakette
+  35,0 kB olur (asıl kapı ilk yükün 250 kB'ıdır). (b) Kullanıcının kendi konusuna gelen her yanıt da işaret alır: yazıldığı
+  gibi kalır; gürültü yaparsa pilot gösterir ve o zaman bahsetme ile herkese seslenmeyle sınırlanır (altıncı oturumda
+  görev). (c) Düzenlemeyle geri gelen bahsetme işareti geri getirmez; "görüldü" belleği oturumluktur: kabul edilir.
+  *`m3-index4`.* 500M belgelik indeks biçim 4 ile yeni klasöre kuruldu (8 işlemcide 7 sa 15 dk, 19.154 belge/sn; 105,4 GB,
+  49 parça); yeni yürüyüş eskisine karşı 2.760 sayfada sınandı, fark 0; eski indeks `index-format3` adıyla yanında durur.
+  Yük aracının arama raporu artık her isteği kendi süresiyle yüzdeliğe sayar ((gs) (2)); yalnız 200'lerin sayısı
+  `only200` altında yanındadır. *Tanı* (hiçbir satırı kapatmaz; api düğümü ve arama süreci aynı 8 işlemcide, 20 sorgu/sn,
+  1 + 10 dk, 13.335 istek, 200 olmayan 0): yüksüz p99 77,7 ve 74,4 ms; canlı yükle 100,6 ve 105,8 ms (sınır 100). Bağımsız
+  denetçi bütün satırları ham dosyalardan yeniden hesapladı (fark yok) ve üç şeyi düzeltti: (i) p99 sayımla belirlenir:
+  134. en yavaş istektir, yani 100 ms'yi en çok 133 istek aşabilir; on altı terimli sınıf ile sıradan kullanıcının dört
+  terimli sınıfı tek başına 95–98 yer tutar (ağır kullanıcının 16'sı, sıradan kullanıcının 62–65'i, dört terimlide 17);
+  yük altında öteki sınıflardan 40–65 istek eklenir. (ii) Bu eklenenlerin nedeni yalnız işlemci paylaşımı değildir: api
+  düğümünde yük altında 105–123 ms'lik engelleyici 1. kuşak GC duraklamaları ölçüldü (o anda yoldaki ucuz istekler 90–134
+  ms sürdü), yetki okumasının en kötüsü de 44'ten 128 ms'ye çıkıyor. (iii) Kaydın düzenindeki 8 yan yana okuma beklenen
+  payı vermez: yan yana okuma 6.683 sayfanın 8'inde devreye girdi. Denetçinin öngörüsü: üç koşunun en kötüsü 100 ms'nin
+  iki yanından birine düşer. *Kararlar:* (1) (gq) (2)'nin ilk adayı uygulanır: **toleransa genişleyecek terimi sekizden
+  çok olan sorguda yazım toleransı hiç denenmez** (K9 kutusu bir cümle alır). Uzun sorgu bir cümledir, kullanıcı o
+  sözcükleri arar; her terimi dokuz seçeneğe açan ikinci yürüyüşün bedeli büyük, faydası azdır. Sekiz ürüne göre seçildi,
+  ölçümün karışımına göre değil (karışımda 4 ve 16 terimli sınıflar var; 5 ile 15 arasındaki her sınır aynı ölçümü
+  verir); dört terimli sorgu toleransını korur. Paket `m3-search-terms`; kayıtlı yeniden alım ondan sonra, tek yapıyla
+  alınır (bir gecede bir kayıt; yazı tura bir kayıtlı küme harcanmaz). (2) GC duraklamaları bu gece ayrı paket olmaz:
+  yeniden alım her koşuda api düğümünün en uzun duraklamalarını ve dalga dakikasına düşenleri yazar; bir satırı onlar
+  belirlerse aday bir GC ayarıdır ve ölçümle seçilir. (3) Yeni indeks, SQL'de duran ve önceki yük koşularının yazdığı
+  3,7M mesajı içermez (tohum aracı yalnız üretilmiş akışı tarar; ürünün yeniden kurması SQL'den okur, etkilenmez) ve
+  tanının canlı beslemesiyle 501,8M belgeye çıktı: ikisi de ölçümün koşuludur, kayda yazılır. (4) Ağır kullanıcıda on
+  altı terimli sorgu 330–430 ms'dir: (gq) (1)'deki kabul sürer.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
