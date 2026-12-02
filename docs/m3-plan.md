@@ -1500,6 +1500,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   kayıyor, ekran dışında, bekledi), ondan metin kopyalamaz. *Kararlar:* örtülü tıklamanın canlı kanıtı alınamadı (25 denemenin
   hepsi tuttu); yanıtlar testlerle sabittir, beşinci oturumda izlenir. Düzeneğin Control+G cümlesi web paketiyle birlikte
   yayına girer: pilot, `m3-web-fixes10` birleşmeden bu düzeneğe yükseltilmez.
+  `m3-web-fixes10` aynı gün birleşti ((3)–(6)); pilot 16:05 UTC'de bu yapıya yükseltildi. Herkese seslenme sözcüğü tek
+  katalogdadır (`src/text`), altı yerin hepsi oradan okur; arama parçacığı tam `<@everyone>`'ı düz sözcükle çizer, kaçışlı ya
+  da kod içindeki belirteç kaynak metni kalır. İlk yük 245,9 kB (kapı 250; bu paket +0,33). *Kararlar:* (a) Üye listeleri
+  yalnız sunucudan yanıt gelmeyen hatada kendiliğinden yeniden okur; sunucunun reddettiği liste (403, 500) "Yeniden dene"yi
+  tutar. Grup iletişim kutusu her hatada yeniden deniyor; sonraki web paketinde aynı kurala çekilir. (b) Control+G, istemci
+  hazır olmadan (açılış anında) etkin değildir: kabul edilir. (c) Control+G katmanların (iletişim kutusu, menü, liste)
+  içinde bir şey açmaz ama tarayıcıya da bırakılmaz.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
