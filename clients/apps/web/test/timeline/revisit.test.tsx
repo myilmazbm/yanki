@@ -1,0 +1,131 @@
+// A revisit (m3-web-switch3): the list of a conversation opened a moment ago mounts from the sizes
+// it measured when the conversation was left, is placed at its end in its first resize
+// observation and draws the newest rows there at once; when those sizes may no longer be true it
+// measures as a first open does. jsdom has no layout: the resize observations are driven by hand,
+// the list's width is a stub.
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { ConversationTimeline } from '../../src/features/timeline/index.ts';
+import {
+  CONVERSATION,
+  FakeChat,
+  loadParts,
+  message,
+  OTHER_CONVERSATION,
+  providers,
+} from './chat.tsx';
+
+beforeAll(loadParts);
+
+/** Resize observers that report only when a test says so (jsdom has none). */
+class HandDrivenResizeObserver {
+  static readonly all = new Set<HandDrivenResizeObserver>();
+  private readonly targets = new Set<Element>();
+  constructor(private readonly callback: ResizeObserverCallback) {
+    HandDrivenResizeObserver.all.add(this);
+  }
+  observe(target: Element): void {
+    this.targets.add(target);
+  }
+  unobserve(target: Element): void {
+    this.targets.delete(target);
+  }
+  disconnect(): void {
+    this.targets.clear();
+    HandDrivenResizeObserver.all.delete(this);
+  }
+  /** The timeline's own observer (of the list's scroller) reports once. */
+  static reportScroller(): void {
+    for (const observer of [...HandDrivenResizeObserver.all])
+      for (const target of observer.targets)
+        if (target.matches('[data-virtuoso-scroller]'))
+          observer.callback([], observer);
+  }
+}
+
+let width = 900;
+
+beforeEach(() => {
+  HTMLElement.prototype.scrollBy = () => undefined;
+  HTMLElement.prototype.scrollTo = () => undefined;
+  vi.stubGlobal('ResizeObserver', HandDrivenResizeObserver);
+  width = 900;
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => width);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  HandDrivenResizeObserver.all.clear();
+});
+
+function twoConversations(): FakeChat {
+  const chat = new FakeChat();
+  chat.add(...Array.from({ length: 30 }, (_, index) => message(index + 1)));
+  chat.add(
+    ...Array.from({ length: 5 }, (_, index) =>
+      message(index + 1, {
+        conversationId: OTHER_CONVERSATION,
+        id: `0193a2b4-0000-7000-9000-1${String(index + 1).padStart(11, '0')}`,
+        body: `other ${String(index + 1)}`,
+      }),
+    ),
+  );
+  return chat;
+}
+
+const keptBoxes = () => document.querySelectorAll('[data-kept-size]').length;
+const newestRow = () => document.querySelector('[data-seq="30"]');
+
+/** Opens the conversation, lets the list report its box, goes to the other one. */
+async function openAndLeave(chat: FakeChat) {
+  const view = render(<ConversationTimeline conversationId={CONVERSATION} />, {
+    wrapper: providers(chat),
+  });
+  await screen.findByText('message 30');
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+  });
+  view.rerender(<ConversationTimeline conversationId={OTHER_CONVERSATION} />);
+  await screen.findByText('other 5');
+  return view;
+}
+
+test('a revisit mounts from the kept sizes and draws the newest rows in the step that places it', async () => {
+  const chat = twoConversations();
+  const view = await openAndLeave(chat);
+
+  view.rerender(<ConversationTimeline conversationId={CONVERSATION} />);
+  // Mounted from the kept sizes: rows stand as boxes of their kept size until the list is placed.
+  expect(keptBoxes()).toBeGreaterThan(0);
+  expect(newestRow()).toBeNull();
+  // The first observation places the list and draws the rows, before it returns (no frame between).
+  act(() => {
+    HandDrivenResizeObserver.reportScroller();
+  });
+  expect(keptBoxes()).toBe(0);
+  expect(newestRow()).not.toBeNull();
+});
+
+test('after a change of the list width the kept sizes are not used: the list measures as a first open', async () => {
+  const chat = twoConversations();
+  const view = await openAndLeave(chat);
+
+  width = 700;
+  view.rerender(<ConversationTimeline conversationId={CONVERSATION} />);
+  expect(keptBoxes()).toBe(0);
+  expect(await screen.findByText('message 30')).not.toBeNull();
+});
+
+test('rows that changed while away are not drawn from the kept sizes', async () => {
+  const chat = twoConversations();
+  const view = await openAndLeave(chat);
+
+  // A message arrived: the hooks drop the kept window, its sizes go with it.
+  act(() => {
+    chat.add(message(31));
+  });
+  view.rerender(<ConversationTimeline conversationId={CONVERSATION} />);
+  expect(keptBoxes()).toBe(0);
+  expect(await screen.findByText('message 31')).not.toBeNull();
+});

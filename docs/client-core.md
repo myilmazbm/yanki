@@ -28,92 +28,104 @@ karşılığını, genel API'yi ve test/entegrasyon rehberini anlatır.
 Uygulamanın kullandığı giriş `createChatClient`'tır:
 
 ```ts
-import { createChatClient } from '@yanki/core';
+import { createChatClient } from "@yanki/core";
 
 const chat = createChatClient({
-  endpoints: ['wss://node1.corp.example/ws', 'wss://node2.corp.example/ws'], // yapılandırmadan
-  baseUrl: 'https://yanki.corp.example',
+  endpoints: ["wss://node1.corp.example/ws", "wss://node2.corp.example/ws"], // yapılandırmadan
+  baseUrl: "https://yanki.corp.example",
   fetch: globalThis.fetch,
   getToken: () => auth.getToken(),
   deviceId,
   userId: session.userId, // zorunlu: başka kullanıcının deposu yüklenmeden temizlenir
-  client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
+  client: {
+    platform: "web",
+    appVersion: "0.1.0",
+    os: "Windows 11",
+    locale: "tr-TR",
+  },
   storage, // MemoryStorage ya da @yanki/storage-idb
 });
 chat.store.subscribe(() => render(chat.store.getState()));
 await chat.start(); // depoyu açar, outbox'ı sürdürür, bağlanır
-await chat.send(conversationId, 'Merhaba'); // kalıcı olunca clientMsgId ile çözülür
+await chat.send(conversationId, "Merhaba"); // kalıcı olunca clientMsgId ile çözülür
 ```
 
 Yalnız WebSocket katmanı gerektiğinde:
 
 ```ts
-import { createWsClient } from '@yanki/core';
+import { createWsClient } from "@yanki/core";
 
 const client = createWsClient({
-  endpoints: ['wss://node1.corp.example/ws'],
+  endpoints: ["wss://node1.corp.example/ws"],
   getToken: async () => session.accessToken, // her bağlantı denemesinde yeniden okunur
   deviceId, // kurulum başına sabit UUID
-  client: { platform: 'web', appVersion: '0.1.0', os: 'Windows 11', locale: 'tr-TR' },
+  client: {
+    platform: "web",
+    appVersion: "0.1.0",
+    os: "Windows 11",
+    locale: "tr-TR",
+  },
   getResume: () => engine.resume(), // since + sinceRev; anahtar birleşimi en çok 50
 });
 
-client.on('open', () => ui.setConnected(true));
-client.on('stateChange', (state) => ui.setConnectionState(state));
-client.on('resyncRequired', (resync) => void sync.backfill(resync));
-client.on('error', (error) => log.warn('ws', { reason: error.reason, code: error.code }));
+client.on("open", () => ui.setConnected(true));
+client.on("stateChange", (state) => ui.setConnectionState(state));
+client.on("resyncRequired", (resync) => void sync.backfill(resync));
+client.on("error", (error) =>
+  log.warn("ws", { reason: error.reason, code: error.code }),
+);
 
 client.connect();
 // ...
-client.close('logout'); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmayı devre dışı bırakır
+client.close("logout"); // Bye gönderir, 1000 ile kapatır, yeniden bağlanmayı devre dışı bırakır
 ```
 
 ## Genel API
 
 ### `createWsClient(options): WsClient`
 
-| Seçenek | Varsayılan | Anlamı |
-| --- | --- | --- |
-| `endpoints` | — | Uç listesi: bir ya da daha çok `ws://` / `wss://` URL'i (sunucuda yol `/ws`, sorgu parametresi yok). İlk bağlantı listeden rastgele bir uçla başlar, her sonraki deneme sıradaki uca gider. |
-| `url` | — | Tek uçlu liste (`endpoints` yerine). |
-| `getToken()` | — | `Hello.token`. **Her** denemede çağrılır; yenilenen token otomatik kullanılır. |
-| `deviceId` | — | Kurulum başına sabit UUID. |
-| `client` | — | `{ platform, appVersion, os, locale }` → `Hello.client`. |
-| `protoVersion` | `1` | Konuşulan protokol ana sürümü. |
-| `webSocketFactory` | global `WebSocket` | Taşıma dikişi. |
-| `timers` | `setTimeout`/`Date.now` | Saat dikişi. |
-| `random` | `Math.random` | `[0,1)` düzgün dağılım; jitter, `rid` ve `Reconnect` penceresi buradan. |
-| `getResume()` | `{}` | `{ since, sinceRev }`: konuşma başına bitişik su işaretleri. Her `Hello`'da eşzamanlı okunur; iki haritanın anahtar birleşimi 50'de kesilir. Sync motoru sağlar. |
-| `getSince()` | `{}` | Yalnız `since` (`getResume` yoksa). |
-| `logger` | no-op | `debug/info/warn/error`. |
-| `requestTimeoutMs` | `15000` | `request()` zaman aşımı; aynı zamanda `Welcome` bekleme süresi. |
-| `pongTimeoutMs` | `10000` | `Pong` gelmezse bağlantı ölü sayılır. |
-| `backoff` | `{500, 30000, 2, 0.2}` | `initialMs`, `maxMs`, `factor`, `jitter`. |
-| `retryOnAuthFailure` | `false` | `Error{UNAUTHENTICATED}` + 1008 veya çerçevesiz 1008 sonrası yeniden denemeye devam edilsin mi. `Error{HELLO_REQUIRED}` + 1008 buna bağlı değildir, her zaman backoff ile yeniden denenir. |
-| `dedupeCapacity` | `2048` | Yerleşik `id` LRU kapasitesi. |
-| `network` | yok | Platformun ağ işareti (`NetworkMonitor`; web'de `navigator.onLine` ve `online`/`offline` olayları). Yoksa istemci işaretsiz davranır. Kuralı: "Canlılık" ve "Yeniden bağlanma, resume ve kapanış kodları". `ChatClientOptions.ws.network` ile verilir. |
+| Seçenek              | Varsayılan              | Anlamı                                                                                                                                                                                                                                                 |
+| -------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `endpoints`          | —                       | Uç listesi: bir ya da daha çok `ws://` / `wss://` URL'i (sunucuda yol `/ws`, sorgu parametresi yok). İlk bağlantı listeden rastgele bir uçla başlar, her sonraki deneme sıradaki uca gider.                                                            |
+| `url`                | —                       | Tek uçlu liste (`endpoints` yerine).                                                                                                                                                                                                                   |
+| `getToken()`         | —                       | `Hello.token`. **Her** denemede çağrılır; yenilenen token otomatik kullanılır.                                                                                                                                                                         |
+| `deviceId`           | —                       | Kurulum başına sabit UUID.                                                                                                                                                                                                                             |
+| `client`             | —                       | `{ platform, appVersion, os, locale }` → `Hello.client`.                                                                                                                                                                                               |
+| `protoVersion`       | `1`                     | Konuşulan protokol ana sürümü.                                                                                                                                                                                                                         |
+| `webSocketFactory`   | global `WebSocket`      | Taşıma dikişi.                                                                                                                                                                                                                                         |
+| `timers`             | `setTimeout`/`Date.now` | Saat dikişi.                                                                                                                                                                                                                                           |
+| `random`             | `Math.random`           | `[0,1)` düzgün dağılım; jitter, `rid` ve `Reconnect` penceresi buradan.                                                                                                                                                                                |
+| `getResume()`        | `{}`                    | `{ since, sinceRev }`: konuşma başına bitişik su işaretleri. Her `Hello`'da eşzamanlı okunur; iki haritanın anahtar birleşimi 50'de kesilir. Sync motoru sağlar.                                                                                       |
+| `getSince()`         | `{}`                    | Yalnız `since` (`getResume` yoksa).                                                                                                                                                                                                                    |
+| `logger`             | no-op                   | `debug/info/warn/error`.                                                                                                                                                                                                                               |
+| `requestTimeoutMs`   | `15000`                 | `request()` zaman aşımı; aynı zamanda `Welcome` bekleme süresi.                                                                                                                                                                                        |
+| `pongTimeoutMs`      | `10000`                 | `Pong` gelmezse bağlantı ölü sayılır.                                                                                                                                                                                                                  |
+| `backoff`            | `{500, 30000, 2, 0.2}`  | `initialMs`, `maxMs`, `factor`, `jitter`.                                                                                                                                                                                                              |
+| `retryOnAuthFailure` | `false`                 | `Error{UNAUTHENTICATED}` + 1008 veya çerçevesiz 1008 sonrası yeniden denemeye devam edilsin mi. `Error{HELLO_REQUIRED}` + 1008 buna bağlı değildir, her zaman backoff ile yeniden denenir.                                                             |
+| `dedupeCapacity`     | `2048`                  | Yerleşik `id` LRU kapasitesi.                                                                                                                                                                                                                          |
+| `network`            | yok                     | Platformun ağ işareti (`NetworkMonitor`; web'de `navigator.onLine` ve `online`/`offline` olayları). Yoksa istemci işaretsiz davranır. Kuralı: "Canlılık" ve "Yeniden bağlanma, resume ve kapanış kodları". `ChatClientOptions.ws.network` ile verilir. |
 
 ### `WsClient`
 
-| Üye | Açıklama |
-| --- | --- |
-| `state` | `'idle' \| 'connecting' \| 'authenticating' \| 'open' \| 'reconnecting' \| 'closed'` |
-| `rttMs` | Son RTT örneği (ms) ya da `null`. |
-| `welcome` | Açık oturumun `Welcome`'ı ya da `null`. |
-| `endpoint` | Şu anki (ya da son) denemenin ucu. |
-| `connect()` | Bağlanmaya başlar; `close()` sonrası yeniden bağlanmayı tekrar etkinleştirir. Planlanmış bir yeniden bağlanma sırasında (bir `reconnectScheduled` dinleyicisinin içinden bile) zamanlayıcıyı iptal edip hemen dener. |
-| `close(reason?)` | `Bye` gönderir, 1000 ile kapatır, yeniden bağlanmayı kapatır. |
-| `send(body)` | Boş `rid` ile ateşle-unut. Oturum açık değilse `YankiWsError` fırlatır. |
-| `request(body, opts?)` | UUIDv7 `rid` atar, eşleşen `Ack` ile çözülür. |
-| `on/once/off/listenerCount` | Tipli olay aboneliği; `on` abonelikten çıkma fonksiyonu döndürür. |
+| Üye                         | Açıklama                                                                                                                                                                                                             |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`                     | `'idle' \| 'connecting' \| 'authenticating' \| 'open' \| 'reconnecting' \| 'closed'`                                                                                                                                 |
+| `rttMs`                     | Son RTT örneği (ms) ya da `null`.                                                                                                                                                                                    |
+| `welcome`                   | Açık oturumun `Welcome`'ı ya da `null`.                                                                                                                                                                              |
+| `endpoint`                  | Şu anki (ya da son) denemenin ucu.                                                                                                                                                                                   |
+| `connect()`                 | Bağlanmaya başlar; `close()` sonrası yeniden bağlanmayı tekrar etkinleştirir. Planlanmış bir yeniden bağlanma sırasında (bir `reconnectScheduled` dinleyicisinin içinden bile) zamanlayıcıyı iptal edip hemen dener. |
+| `close(reason?)`            | `Bye` gönderir, 1000 ile kapatır, yeniden bağlanmayı kapatır.                                                                                                                                                        |
+| `send(body)`                | Boş `rid` ile ateşle-unut. Oturum açık değilse `YankiWsError` fırlatır.                                                                                                                                              |
+| `request(body, opts?)`      | UUIDv7 `rid` atar, eşleşen `Ack` ile çözülür.                                                                                                                                                                        |
+| `on/once/off/listenerCount` | Tipli olay aboneliği; `on` abonelikten çıkma fonksiyonu döndürür.                                                                                                                                                    |
 
 `body`, üretilmiş `ClientFrame['body']` birleşiminin dolu yarısıdır:
 
 ```ts
-import { create } from '@bufbuild/protobuf';
-import { PingSchema } from '@yanki/protocol/v1';
+import { create } from "@bufbuild/protobuf";
+import { PingSchema } from "@yanki/protocol/v1";
 
-client.send({ case: 'ping', value: create(PingSchema, { ts: 1n }) });
+client.send({ case: "ping", value: create(PingSchema, { ts: 1n }) });
 ```
 
 > Yanıt bekleyen gövdeler (`SendMessage`, `DeleteMessage`, `MarkRead`, M3'te `EditMessage`, `AddReaction`, `RemoveReaction`)
@@ -121,17 +133,17 @@ client.send({ case: 'ping', value: create(PingSchema, { ts: 1n }) });
 
 ### Olaylar
 
-| Olay | Yük | Ne zaman |
-| --- | --- | --- |
-| `welcome` | `Welcome` | El sıkışma tamamlandı (hemen `open`'dan önce). |
-| `open` | — | Oturum kullanılabilir (`state === 'open'`). |
-| `frame` | `ServerFrame` | Tekilleştirmeden geçen her sunucu çerçevesi. |
-| `stateChange` | `(state, previous)` | Her geçişte. |
-| `error` | `YankiWsError` | Belirli bir isteğe ait olmayan her hata. |
-| `resyncRequired` | `ResyncRequired` | Sunucu boşluğu dolduramadı → `GET /api/v1/sync`. |
-| `reconnectScheduled` | `{ attempt, delayMs, reason, closeCode }` | Yeniden bağlanma zamanlayıcısı kuruldu. `reason`: `close` · `transport` · `server-reconnect` · `token`; `attempt` sunucu güdümlü yeniden bağlanmada `0`'dır. |
-| `evicted` | `string` (`Reconnect.reason`) | Sunucu bu bağlantıyı düşürdü, çünkü aynı kullanıcının daha yeni bir bağlantısı canlı (`Reconnect{reason:"too_many_connections"}`). İstemci `closed`'dır ve **yeniden denemez**; uygulama karar verir ("başka cihazda oturum açıldı"). |
-| `rtt` | `number` | Yeni RTT örneği. |
+| Olay                 | Yük                                       | Ne zaman                                                                                                                                                                                                                              |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `welcome`            | `Welcome`                                 | El sıkışma tamamlandı (hemen `open`'dan önce).                                                                                                                                                                                        |
+| `open`               | —                                         | Oturum kullanılabilir (`state === 'open'`).                                                                                                                                                                                           |
+| `frame`              | `ServerFrame`                             | Tekilleştirmeden geçen her sunucu çerçevesi.                                                                                                                                                                                          |
+| `stateChange`        | `(state, previous)`                       | Her geçişte.                                                                                                                                                                                                                          |
+| `error`              | `YankiWsError`                            | Belirli bir isteğe ait olmayan her hata.                                                                                                                                                                                              |
+| `resyncRequired`     | `ResyncRequired`                          | Sunucu boşluğu dolduramadı → `GET /api/v1/sync`.                                                                                                                                                                                      |
+| `reconnectScheduled` | `{ attempt, delayMs, reason, closeCode }` | Yeniden bağlanma zamanlayıcısı kuruldu. `reason`: `close` · `transport` · `server-reconnect` · `token`; `attempt` sunucu güdümlü yeniden bağlanmada `0`'dır.                                                                          |
+| `evicted`            | `string` (`Reconnect.reason`)             | Sunucu bu bağlantıyı düşürdü, çünkü aynı kullanıcının daha yeni bir bağlantısı canlı (`Reconnect{reason:"too_many_connections"}`). İstemci `closed`'dır ve **yeniden denemez**; uygulama karar verir ("başka cihazda oturum açıldı"). |
+| `rtt`                | `number`                                  | Yeni RTT örneği.                                                                                                                                                                                                                      |
 
 ### `YankiWsError`
 
@@ -435,11 +447,11 @@ daha gönderilir: ret `retryAfterMs` taşıyorsa o kadar sonra, taşımıyorsa 1
 
 `@yanki/core` hiçbir platform API'sine dokunmaz. Bir hostu bağlamak üç şey ister:
 
-| Dikiş | Web | Tauri | React Native |
-| --- | --- | --- | --- |
+| Dikiş              | Web                             | Tauri                                 | React Native                |
+| ------------------ | ------------------------------- | ------------------------------------- | --------------------------- |
 | `WebSocketFactory` | global `WebSocket` (varsayılan) | webview'ın `WebSocket`'i (varsayılan) | RN `WebSocket` (varsayılan) |
-| `TimerHost` | varsayılan | varsayılan | varsayılan |
-| `Storage` | IndexedDB | SQLite eklentisi | op-sqlite / expo-sqlite |
+| `TimerHost`        | varsayılan                      | varsayılan                            | varsayılan                  |
+| `Storage`          | IndexedDB                       | SQLite eklentisi                      | op-sqlite / expo-sqlite     |
 
 `platform/Platform.ts` bunları tek bir arayüzde toplar (`info`, `deviceId`, `storage`, `timers`,
 `logger`, `createWebSocket`, isteğe bağlı `network` ve `notifications`).
@@ -504,14 +516,14 @@ koşar. `MemoryStorage` başvuru uygulamasıdır; IndexedDB bağdaştırıcısı
 halde Turborepo görev grafiğinde döngü oluşurdu); `WebSocketLike`/`TimerHost` yapısal olarak
 aynalanır ve `packages/core/test/contracts.test.ts` iki tanımı derleme zamanında birbirine sabitler.
 
-| Araç | Ne için |
-| --- | --- |
-| `createFakeClock()` | Sanal `TimerHost`. Vitest'in global sahte zamanlayıcıları yerine bu kullanılır: gerçek soket G/Ç'si çalışmaya devam ederken saatler süren geri çekilme mikrosaniyede geçer. |
-| `startMemoryServer()` | Süreç içi taşıma + betiklenebilir protokol. Varsayılan tercih: port yok, G/Ç yok, tam belirlenimci. |
-| `startMockServer()` | Aynı protokol, gerçek `ws` soketleri ve gerçek port (varsayılan yol `/ws`). Gerçek `WebSocket`/kapanış kodlarını doğrulayan bir avuç test için. |
-| `loadWsFixtures()` / `replayFixture()` | `api/fixtures/ws/*.json` altın akış koşucusu. |
-| `startFakeChatServer()` | Durum tutan sahte sohbet sunucusu: başvuru sunucusu (seq, rev, üyelik, oynatma, HTTP) süreç içi soketlerin ve bir `fetch`'in arkasında. Canlı yolda kayıp, tekrar (yarısı yeni olay kimliğiyle) ve sıra bozulması, ani kopma ve HTTP 503 enjekte eder; bir bağlantının içindeki yanıtlar ve oynatma hiç bozulmaz (TCP). `actor(userId)` başka bir kullanıcıyı, `truth(userId)` sunucunun o kullanıcı için tuttuğunu verir. |
-| `welcomeFrame`, `pongFrame`, `ackFrame`, `errorFrame`, `reconnectFrame`, `resyncRequiredFrame` | Çerçeve fabrikaları (proto3 JSON). |
+| Araç                                                                                           | Ne için                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createFakeClock()`                                                                            | Sanal `TimerHost`. Vitest'in global sahte zamanlayıcıları yerine bu kullanılır: gerçek soket G/Ç'si çalışmaya devam ederken saatler süren geri çekilme mikrosaniyede geçer.                                                                                                                                                                                                                                                |
+| `startMemoryServer()`                                                                          | Süreç içi taşıma + betiklenebilir protokol. Varsayılan tercih: port yok, G/Ç yok, tam belirlenimci.                                                                                                                                                                                                                                                                                                                        |
+| `startMockServer()`                                                                            | Aynı protokol, gerçek `ws` soketleri ve gerçek port (varsayılan yol `/ws`). Gerçek `WebSocket`/kapanış kodlarını doğrulayan bir avuç test için.                                                                                                                                                                                                                                                                            |
+| `loadWsFixtures()` / `replayFixture()`                                                         | `api/fixtures/ws/*.json` altın akış koşucusu.                                                                                                                                                                                                                                                                                                                                                                              |
+| `startFakeChatServer()`                                                                        | Durum tutan sahte sohbet sunucusu: başvuru sunucusu (seq, rev, üyelik, oynatma, HTTP) süreç içi soketlerin ve bir `fetch`'in arkasında. Canlı yolda kayıp, tekrar (yarısı yeni olay kimliğiyle) ve sıra bozulması, ani kopma ve HTTP 503 enjekte eder; bir bağlantının içindeki yanıtlar ve oynatma hiç bozulmaz (TCP). `actor(userId)` başka bir kullanıcıyı, `truth(userId)` sunucunun o kullanıcı için tuttuğunu verir. |
+| `welcomeFrame`, `pongFrame`, `ackFrame`, `errorFrame`, `reconnectFrame`, `resyncRequiredFrame` | Çerçeve fabrikaları (proto3 JSON).                                                                                                                                                                                                                                                                                                                                                                                         |
 
 Sahte sunucu düğmeleri: `autoWelcome`, `autoPong`, `autoAck`, `authenticate`, `protoVersion`,
 `heartbeatIntervalMs`, `welcome`, `echoHelloRid`; çalışma zamanında `expectFrame(matcher)`,
@@ -527,7 +539,10 @@ oynatılır: `autoWelcome: false` + `onRequest('hello', (_f, c) => { c.sendRecon
 ```ts
 const clock = createFakeClock();
 const server = startMemoryServer();
-const client = createWsClient({ /* … */ webSocketFactory: server.webSocketFactory, timers: clock });
+const client = createWsClient({
+  /* … */ webSocketFactory: server.webSocketFactory,
+  timers: clock,
+});
 
 client.connect();
 await flush();
@@ -657,12 +672,12 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 
 `pnpm size` çıktısı (esbuild, esm/es2022, minify):
 
-| Giriş | ham | gzip | brotli | bütçe (gzip) |
-| --- | --- | --- | --- | --- |
+| Giriş                                          | ham       | gzip         | brotli   | bütçe (gzip)                                                                              |
+| ---------------------------------------------- | --------- | ------------ | -------- | ----------------------------------------------------------------------------------------- |
 | yalnızca `createChatClient`, yalnızca çekirdek | 102,82 kB | **31,64 kB** | 27,87 kB | 34 kB (M2 motoru için 25 kB'ydi; M3 motoru birleşince yükseltildi, `docs/m3-plan.md` P20) |
-| yalnızca `createWsClient`, yalnızca çekirdek | 16,01 kB | 5,33 kB | 4,79 kB | 15 kB |
-| tüm genel API, yalnızca çekirdek | 119,13 kB | 36,81 kB | 32,02 kB | — |
-| tüm genel API, bağımlılıklar dahil | 322,06 kB | 79,54 kB | 63,78 kB | — |
+| yalnızca `createWsClient`, yalnızca çekirdek   | 16,01 kB  | 5,33 kB      | 4,79 kB  | 15 kB                                                                                     |
+| tüm genel API, yalnızca çekirdek               | 119,13 kB | 36,81 kB     | 32,02 kB | —                                                                                         |
+| tüm genel API, bağımlılıklar dahil             | 322,06 kB | 79,54 kB     | 63,78 kB | —                                                                                         |
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -723,13 +738,13 @@ protokolün "Kayıp denetimi özeti (T12)" bölümü bunu yazar: yetişmişken �
 `/sync`'ten sonra yeniden karşılaştırılır. Bu `/sync` olağan bir uzlaştırmadır, denetimin günlük özet bütçesine (P19 (d))
 girmez.
 
-| Yüzey | Yer | Dolduran |
-|---|---|---|
-| Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy`; kopuk aralıklar (`StoredConversation.detachedRanges`, `DetachedRange`, `MAX_DETACHED_RANGES`, `WriteBatch.deleteMessageSpans`); Etkinlik günlüğü (`StoredActivity`, `ACTIVITY_LOG_LIMIT`, `WriteBatch.putActivity/deleteActivity`, `listActivity`) | `src/storage/Storage.ts` | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi) |
-| HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te | `src/api/**` | `m3-client-model` |
-| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion` | `src/{sync,outbox,store}/**` | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
-| Özellik düzeyi kapısı (uygulanmış, P19 (g), P20 (ct)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)` (son `Welcome`'ın düzeyi cihazda saklanır), `featureLevelKnown`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel` | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts` | — |
-| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b) | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | — |
+| Yüzey                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Yer                                                                                                                  | Dolduran                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Depolama sözleşmesi v2: `STORAGE_SCHEMA_VERSION`, mesaj ve konuşmanın M3 alanları, `StoredMessageLocal` (thread tabanı, "benim tepkim", görülen `rev`), `StoredOperation`, `MessageQuery.roots`, `listThread`, `getMessageLocals`, `listOperations`, `destroy`; kopuk aralıklar (`StoredConversation.detachedRanges`, `DetachedRange`, `MAX_DETACHED_RANGES`, `WriteBatch.deleteMessageSpans`); Etkinlik günlüğü (`StoredActivity`, `ACTIVITY_LOG_LIMIT`, `WriteBatch.putActivity/deleteActivity`, `listActivity`) | `src/storage/Storage.ts`                                                                                             | `m3-client-model` (`MemoryStorage`, `IdbStorage`, uygunluk paketi)                                              |
+| HTTP modülleri: `ChatApi.thread/reactionUsers/auditDigest`, `TeamsApi`, `DirectoryApi`, `SearchApi` + `parseSearchInput`, `OpsApi`, `AdminApi`; ayrıştırılmış tipler `src/api/types.ts`'te                                                                                                                                                                                                                                                                                                                         | `src/api/**`                                                                                                         | `m3-client-model`                                                                                               |
+| `ChatClient`'ın M3 yöntemleri ve olayları (`sessionEnded`, `operationFailed`), `MessageView`, `TeamView`, işlem kuyruğu, kayıp denetimi koşusu, `CLIENT_FEATURE_LEVEL`; `loadAround`, `timelineViews` (`TimelineItem`), `ConversationView.detachedRanges`; `activityViews` (`ActivityView`), `ChatState.activityVersion`                                                                                                                                                                                           | `src/{sync,outbox,store}/**`                                                                                         | `m3-client-engine` (kullanan: `loadAround` ve zaman çizelgesi `m3-web-chat`, Etkinlik ekranı `m3-web-features`) |
+| Özellik düzeyi kapısı (uygulanmış, P19 (g), P20 (ct)): `ChatState.featureLevel` = `effectiveFeatureLevel(Welcome, desteklenen)` (son `Welcome`'ın düzeyi cihazda saklanır), `featureLevelKnown`, `gateFeatureLevel`, `YankiFeatureLevelError`, `ChatClientOptions.supportedFeatureLevel`                                                                                                                                                                                                                           | `src/sync/featureLevel.ts`, `src/store/store.ts`, `src/sync/chat.ts`                                                 | —                                                                                                               |
+| Tek evli yardımcılar (uygulanmış): `auditDigest` (ortak vektörler), `foldName` (sunucunun `NameFolding`'i), `STANDARD_EMOJI` + `isStandardEmoji` (`api/emoji` ile aynı listeden üretilir, `@yanki/protocol` `pnpm gen`), `messageLimitsFrom` (`Welcome.limits` → `ChatState.limits`), `isM3Send`, `AuthClient.checkSession` (401'in nedeni, P18 b)                                                                                                                                                                 | `src/sync/lossAudit.ts`, `src/text/{foldName,emoji}.ts`, `src/outbox/{validate,operations}.ts`, `src/auth/client.ts` | —                                                                                                               |
 
 Web veri katmanının yaşam döngüsüne bağlanması: motor `createChatClient({ storage, … })`, `start()`, `shutdown()` ile
 başlar ve durur; bağlantı durumu `client.ws.state` ve `client.ws.on('stateChange')`'dir (ya da `ChatState.connection`);
@@ -816,6 +831,16 @@ satırlarıyla gelir, depoyu yeniden okumaz; başladıktan sonra her pencere gib
 değişiklik gelirse ilk işleme alındığı andaki satırları gösterir ve pencere başlarken değişikliği yeniden okur (bir işleme
 sonra). Bugünkü yerleştirmenin okuması ile aboneliği arasındaki yarışla (`changedWhilePlacing`) aynı türdendir. Thread
 panelinin penceresi tutulmaz. Ölçüsü `clients/tools/web-perf` (`--split` geçişin dökümünü verir).
+
+**Ekranın pencereye bıraktığı durum** (`Timeline.listState`, `m3-web-switch3`). Pencere ekran için tek bir kutu taşır; içini
+kancalar okumaz, pencereyle birlikte tutulur ve atılır: tutulan pencereyi yeniden kullanan geri dönüş kutuyu bulur, öteki her
+açılış yeni ve boş bir kutu alır. Web uygulaması konuşmadan ayrılırken sanal listenin ölçtüğü satır boylarını oraya koyar
+(`apps/web/src/features/timeline/keptList.ts`): satırlar (aynı girdi nesneleri, ya da geri dönüşün yeni sayfası onların en
+yeni kısmıysa o kısım), satırın boyunu değiştiren öteki girdiler (okunmamış ayracı, atlama hedefinin işareti, M3 parçaları,
+kuyruktaki gönderimin çevrimdışı hâli, hata notu), sayfanın görünüşü (belge kökünün öznitelikleri: tema, dil; yakınlaştırma)
+ve listenin kutusu (genişliği, yazı boyu) o anki gibiyse liste bu boylarla kurulur, ilk gözleminde sonuna yerleştirilir ve
+satırları orada, o kare boyanmadan çizer. Biri farklıysa liste ilk açılıştaki gibi ölçer. Kutu bir kez okunur (geri dönüş onu
+boşaltır, ayrılış yeniden doldurur); pencere başına birkaç yüz bayttır.
 
 **Açık pencerenin altında kalan satırlar** (P20 (gm)). Konuşma açıkken motor büyük bir boşluğu atlarsa (uzun uyku ya da uzun
 çevrimdışılık; en yeni sayfa su işaretinin çok üstünden başlar, `H` onun altına çıkar) ya da görünürlük sınırı yükselirse

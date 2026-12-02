@@ -70,6 +70,9 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   mesajda, sayfa sayfa yüklenmeden açılır. Pencere en yeni mesaja ulaşmıyorken gelen mesajlar "Yeni mesajlar var"
   düğmesiyle söylenir; motor açık konuşmada büyük bir boşluğu atlarsa pencere en yenilere yerleşir ya da okuyucu yukarıdaysa
   bu düğmeyi gösterir (P20 (gm), `docs/client-core.md`). "Konuşmanın başı" yalnız ilk satır çizilmişken okunur (P20 (gj)).
+  Az önce açılan konuşmaya dönüşte pencere bellekten gelir (`m3-web-switch2`) ve liste ayrılırken ölçtüğü satır boylarıyla
+  kurulur (`features/timeline/keptList.ts`, `m3-web-switch3`): en yeni satırlar ilk boyanan karede yerindedir. Satırlar,
+  genişlik, yazı boyu, tema ya da dil değiştiyse liste ilk açılıştaki gibi ölçer.
 - **Mesaj biçiminin tek ayrıştırıcısı** `src/text/format.ts`'tir: zaman çizelgesi düğümlerini çizer, liste satırı ve
   bildirim metni (`src/text/plainText.ts`) ile arama parçacığı (`features/search/snippet.ts`) aynı düğümlerden türetilir;
   mention belirteci her yerde tek kuralla okunur. Blok kuralı (tembel devam yoktur, P20 (gl)) yalnız burada vardır: yazma
