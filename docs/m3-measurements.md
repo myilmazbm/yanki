@@ -1723,7 +1723,7 @@ ajanı 20:50 UTC'den beri kapalıydı, bu yüzden (a) 6.3'ün kümesinin ajansı
 | (a) sınırsız, 6.3 gibi | 61,3 (66,6 / 61,3 / 61,4 / 58,3 / 61,3) | 58,4 (59,7 / 56,7 / 59,7 / 58,0 / 58,4) |
 | (b) tarayıcı ve alt süreçleri 0-15'te bir iş nesnesinde | 57,2 (56,6 / 59,3 / 57,2 / 56,6 / 58,7) | 56,3 (55,7 / 56,3 / 57,4 / 56,0 / 57,4) |
 | (c) aynısı 16-31'de | 60,3 (61,2 / 60,3 / 60,8 / 58,1 / 58,8) | 57,9 (55,3 / 59,2 / 56,2 / 57,9 / 58,3) |
-| (d) sınırsız, her ölçülen gezinmeden hemen önce sayfanın ana iş parçacığı ~40 ms meşgul (geçici kopya, izlenen araç değişmedi) | 59,0 (58,3 / 59,8 / 59,0 / 58,1 / 60,9) | 59,0 (58,5 / 59,1 / 59,0 / 59,1 / 57,7) |
+| (d) sınırsız, her ölçülen gezinmeden hemen önce sayfanın ana iş parçacığı ~40 ms meşgul (geçici kopya, izlenen araç değişmedi: `measure.mjs`'in iki `window.__perf.open` çağrısı, ilk açılış ve yeniden ziyaret, önce 40 ms'lik bir `performance.now()` bekleme döngüsü çalıştıran bir işleve sarıldı; kopya depoya alınmadı) | 59,0 (58,3 / 59,8 / 59,0 / 58,1 / 60,9) | 59,0 (58,5 / 59,1 / 59,0 / 59,1 / 57,7) |
 
 Hiçbir koşul 26–30 ms vermedi: dört koşul ve iki ölçü 55–67 ms içindedir; işlemci yarısı, ana iş parçacığının boşta başlaması ve
 ajanın yükü farkı açıklamaz.

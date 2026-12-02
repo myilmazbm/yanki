@@ -515,6 +515,14 @@ numaraları) ya da `--affinity none`. SQL maskesi yalnız kümenin kendi oluştu
 her koşunun başında uygulanır; paylaşılan bir örneğe dokunulmaz. Maskeler çekirdek ayırmaz: makinedeki başka iş yine orada koşar;
 rapor bunu yazar. Tek düğümlü `load` koşusu düğümlere ayrılan bütün çekirdekleri alır.
 
+**Maske süreç başladıktan sonra konur** (koşu kuranın bilmesi gereken). Araç düğümün, arama sürecinin ve üretecin maskesini
+`Process.Start`'tan hemen sonra `ProcessorAffinity` ile verir, süreç oluşturulurken değil. İçerideki .NET çalışma zamanı işlemci
+sayısını (`Environment.ProcessorCount`; iş parçacığı havuzu, sunucu çöp toplayıcısının yığın sayısı, arama yürüyüşünün yan yana
+sayısı ondan türer) açılışında bir kez okur; o okuma maskeden önce olursa makinenin bütün mantıksal işlemcilerini sayar ve koşu
+boyunca öyle kalır. Bu bir yarıştır, araç onu kapatmaz; M3'ün kayıtlı kümeleri bu düzenle alındı. Bir koşunun ne gördüğü raporda
+okunur: üreteç `generator.runtime.processorCount` ve `gc.configuration.HeapCount`, düğüm `server.runtime.gcHeaps`, her düğümün ve
+arama sürecinin dökümü `processorCount`; maskeninkinden büyükse o süreç bütün makineyi saymıştır.
+
 **Küme tanımı** (`<klasör>\cluster.json`, `yanki-cluster/1`; klasör `%LOCALAPPDATA%\yanki-e2e\<ad>`, `--name`, `--root`). Sır
 taşımaz; yerel yol taşıdığı için rapor değil çalışma dosyasıdır. İçinde: veritabanı adı, LocalDB örneği ve `up`'ın neyi oluşturduğu
 (yalnız onlar silinir), bağlantı dizesinin ortam değişkeni adı; `secrets` türetme kuralları: kullanıcı `k`'nın oturum belirteci
@@ -748,7 +756,11 @@ koşunun başında ve sonunda `search_nodes` satırlarını (hazır, belge, besl
 (`search`) ve koşu sonunda biri durmuşsa koşuyu geçersiz sayar.
 
 `search up --mesh on` arama süreçlerini sorgu alır yapar (arama adımı): api düğümü ve arama süreçleri mesh açık başlar ve
-birbirlerinin sertifikalarına izin verir (`SearchMesh`, küme tanımında kalır; `--mesh off` geri alır).
+birbirlerinin sertifikalarına izin verir (`SearchMesh`, küme tanımında kalır; `--mesh off` geri alır). Api düğümü arama
+süreçlerine yalnız mesh açık ve onların sertifikaları izin listesindeyken başlamışsa ulaşır: `search up --mesh on` arama süreçleri
+hazır olduktan sonra duran api düğümlerini başlatır; çalışan bir api düğümü başlangıcının ayarlarıyla kalır, araç onu adıyla yazar
+ve `stop` ile `start` gerekir (`m3-tools`'tan önce duran düğüm de başlatılmıyordu, arama adımında `search up --mesh on`'dan sonra
+`start 0` koşuldu).
 
 **SQL'in işlemci sınırı** (`--sql-cores`, `de2bb23`'ten beri): LocalDB `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`'yi hatasız
 kabul eder ama uygulamaz (`affinity_type` `AUTO` kalır) ve dışarıdan konan süreç maskesini bir dakika içinde geri alır. Araç SQL
@@ -799,8 +811,21 @@ göre: girdi sayısı, yürütme, süre, işlemci, mantıksal okuma, `creation_t
 görüntülerini alır, farkını `delta.txt`'ye yazar. `InBefore = False` ya da sonraki görüntüde yeni bir `creation_time` girdinin
 iki görüntü arasında önbellekten düştüğünü ya da yeniden derlendiğini gösterir: o satırın yürütme sayısı bir sayım değildir
 (5.7'deki M2'nin 62'si). Eski bir yapının aracı küme tanımındaki sonraki alanları (`role`, `searchNodes`, …) düşürerek yazar;
-`cluster.json` koşudan önce kopyalanır ve sonra geri konur. SQL'in doluluğu saniyelik işlemci örneklerinden (8-15) okunur; betik
-onu almaz.
+`cluster.json` koşudan önce kopyalanır ve sonra geri konur.
+
+Betik ayrıca (`m3-sql-plans`'ın tanısından, `m3-tools`'ta izlenen betiğe alındı): koşu boyunca yanındaki `sample-cpu.ps1` ile
+saniyelik mantıksal işlemci doluluğunu ve beş saniyede bir koşunun süreçlerinin işlemcisini `cpu.jsonl`'e yazar (SQL'in doluluğu
+oradan, maskesinin işlemcilerinden okunur); ikinci görüntüden sonra plan önbelleğinin girdi başına (karma başına değil) bir
+yürütmenin maliyet yayılımını (`entries.txt`: ortalama, en az, en çok, son işlemci ve okuma) ve en çok işlemci kullanan sekiz
+girdinin önbellekteki planını (`plans\`) yazar; Query Store'un yükün başından ikinci görüntüye kadarki aralıklarla örtüşen
+çalışma istatistiklerini plan başına `query-store.txt`'ye yazar (önce Query Store'un durumu ve aralık uzunluğu; ayar okunur,
+değiştirilmez; satırlar bütün aralıkları kapsadığı için rampayı ve ısınmayı da içerir). **İki görüntünün farkı yeniden derlenen ya
+da önbellekten düşen bir girdinin yürütmelerini kaybeder; Query Store ikisinde de saymayı sürdürür, ikisi ayrıştığında okunacak
+olan Query Store'dur.** `sample-cpu.ps1 -NameForeign -Watch <maske>` ayrıca bizim olmayan, bir mantıksal işlemciyi aşan ve
+maskeye uzanan bir sürecin komut satırının ilk 200 karakterini ve üst sürecini yazar; komut satırı kullanıcı klasörü ya da
+paylaşılmaması gereken bir argüman taşıyabilir, çıktı koşu klasöründe kalır ve depoya girmez. Betiğin ilk sürümündeki maske
+karşılaştırması (`[uint64]` ile `ProcessorAffinity`, bir `IntPtr`) PowerShell'de hata veriyordu; `[uint64][int64]` ile
+düzeltildi.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
