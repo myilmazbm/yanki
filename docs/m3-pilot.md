@@ -55,9 +55,13 @@ ikisi gerçek pilotla birlikte M4'ün başına adlandırılmış istisna olarak 
   pilotun kendi sunucusunun adresiyse). `wait <saniye>` (en çok 60) her ajana, kabuğu ne izin verirse versin, aynı
   bekleme yolunu verir. `open`
   yalnız sohbet başlığına bakar; yazma komutları tek bir mesajı ya hep ya hiç gönderir (yazma alanı başarısızlıkta
-  komuttan önceki gibi boş kalır). Sahip yeri belirleyince
-  birkaç gerçek kişi de katılır; kayıp denetimi hepsi için aynıdır. Bir ajanın 15 dakikadan uzun çevrimdışı bıraktığı
-  koltuğa gözetmen ağı geri verir ve bunu günlüğe ve satırın kesintilerine yazar (çevrimdışı kalan koltuk ertesi günün
+  komuttan önceki gibi boş kalır) ve yanıtları mesajın gittiği sohbeti başlığı ve adresiyle yazar. Süresi dolan bir adım
+  hangi adım olduğunu ve neyin engel olduğunu söyler (üstünü sohbetin yüzen "yeni mesaj" düğmesi ya da başka bir şey
+  örttü, hedef kaydı, görünmedi) ve ne yapılacağını; kitaplığın kaydı yalnız sınıflandırılır, yanıta bir sözcüğü
+  aktarılmaz (mesaj metni ve ad taşır). `thread` tıklamayı ve panelin açılmasını ayrı adımlar olarak adlandırır;
+  çizili olmayan bir mesaj için yanıt, thread yanıtının yalnız kendi thread'inde çizildiğini de söyler. Sahip yeri
+  belirleyince birkaç gerçek kişi de katılır; kayıp denetimi hepsi için aynıdır. Bir ajanın 15 dakikadan uzun
+  çevrimdışı bıraktığı koltuğa gözetmen ağı geri verir ve bunu günlüğe ve satırın kesintilerine yazar (çevrimdışı kalan koltuk ertesi günün
   denetimini yapamaz; o, düzeneğin nedeniyle düşen bir gün olurdu).
 - **Hafta** yedi UTC gününün trafiğidir (gün 1–7; Türkiye saatiyle 03:00'ten 03:00'e) ve **gün 2–8'in satırlarıyla**
   yargılanır. Ürün her oturumu UTC gününde bir kez, son denetiminden beri değişenlerle denetler: D gününün satırı D'nin ilk
