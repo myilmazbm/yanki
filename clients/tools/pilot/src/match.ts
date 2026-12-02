@@ -295,8 +295,10 @@ export interface ShownMessage {
 export function withoutHidden(text: string, hidden: readonly string[]): string {
   let rest = text;
   for (const piece of hidden) {
-    const at = piece.trim() === '' ? -1 : rest.indexOf(piece);
-    if (at >= 0) rest = `${rest.slice(0, at)}${rest.slice(at + piece.length)}`;
+    const word = piece.trim();
+    if (word === '') continue;
+    // The browser may set a visually hidden word on a line of its own: any white space after it.
+    rest = rest.replace(new RegExp(`${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '');
   }
   return rest;
 }

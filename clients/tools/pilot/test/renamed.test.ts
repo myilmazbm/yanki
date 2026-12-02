@@ -47,6 +47,11 @@ describe('a message as a seat reads it', () => {
     const rows: ShownMessage[] = [{ label: 'Siz, 05:40', body, spoken, pane: 'timeline' }];
     expect(messagesContaining('@Arda Pilotoğlu yarın', rows)).toHaveLength(1);
     expect(messagesContaining('bahsetme: @Arda', rows)).toHaveLength(1);
+    // The browser's innerText sets the visually hidden word on a line of its own.
+    const split = `Plan:\n${t.timeline('mentionLabel')}\n@Arda Pilotoğlu yarın`;
+    expect(withoutHidden(split, [`${t.timeline('mentionLabel')} `])).toBe(
+      'Plan:\n@Arda Pilotoğlu yarın',
+    );
   });
 
   it("counts the jump target's thread root once, its label marked only in the timeline", () => {

@@ -126,8 +126,19 @@ function between(low: number, high: number): number {
 
 function short(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  // Playwright's messages carry a call log after the first line: keep the first line only.
-  return (text.split('\n')[0] ?? '').slice(0, 300);
+  // Playwright's messages carry a call log after the first line: keep the first line, the step
+  // the log says it waited for (the locator) and its last line (what stood in the way).
+  const lines = text.split('\n').map((line) => line.trim());
+  const waited = lines.find((line) => line.startsWith('- waiting for'));
+  const last = lines.length > 2 ? lines.at(-1) : undefined;
+  // No message body in the journal: a locator's description and an element's text are cut out.
+  const redact = (line: string) =>
+    line.replace(/description: (['"/]).*?\1[a-z]*/g, 'description: …').replace(/>[^<]+</g, '>…<');
+  return [lines[0] ?? '', waited, last]
+    .filter((line): line is string => line !== undefined && line !== '')
+    .map(redact)
+    .join(' | ')
+    .slice(0, 600);
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
