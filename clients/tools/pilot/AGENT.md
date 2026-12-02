@@ -140,7 +140,8 @@ okunmamış mesaj" ise), sonra adında bu geçeni arar. Sayıyı yazmak zorunda 
 şey eşleşirse **hiçbirine tıklamaz**; adaylarını bulundukları yerle ("Operasyon O1 kanalları") listeler, `#n` ile birini
 seçersin. Bir mesajın kendi düğmeleri yalnız mesajın üstündeyken görünür: onlar için `react`, `thread`, `menu`, `edit`,
 `delete` var. Sohbetin en yeni mesajlarına götüren düğme, sohbet yukarı kaydırılmışken görünür ve adı değişir: "En yeni
-mesajlara git", yeni mesaj gelince "3 yeni mesaj"; `click "En yeni mesajlara git"` ikisini de bulur. Bir şey bulunamazsa
+mesajlara git", yeni mesaj gelince "3 yeni mesaj" ya da (sayı bilinmiyorsa) "Yeni mesajlar var"; `click "En yeni
+mesajlara git"` hepsini bulur. Bir mesajdaki bağlantı uygulamanın kendi adresiyse aynı sekmede açılır. Bir şey bulunamazsa
 yanıt nedenini yazar (ör. ekranda yok, gizli, sayı ya da durum değişmiş olabilir: yeniden `look`).
 
 ### Grup ayrıntıları

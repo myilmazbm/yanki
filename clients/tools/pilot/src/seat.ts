@@ -129,6 +129,8 @@ const NEWEST = BOTH.flatMap((t) => [
   t.timeline('newMessagesButton', { count: 0 }),
   t.timeline('newMessagesButton', { count: 1 }),
   t.timeline('newMessagesButton', { count: 2 }),
+  // "Yeni mesajlar var": the window does not reach the newest message, so the count is not known.
+  t.timeline('newMessagesUnknown'),
   t.timeline('jumpToLatest'),
 ]);
 

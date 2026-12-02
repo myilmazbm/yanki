@@ -43,12 +43,19 @@ describe("the timeline's button for the newest messages", () => {
     t.timeline('newMessagesButton', { count: 0 }),
     t.timeline('newMessagesButton', { count: 1 }),
     t.timeline('newMessagesButton', { count: 2 }),
+    t.timeline('newMessagesUnknown'),
     t.timeline('jumpToLatest'),
   ]);
 
   it('is found under any of its names, whatever the count', () => {
-    for (const name of ['En yeni mesajlara git', '3 yeni mesaj', 'go to the newest messages'])
+    for (const name of [
+      'En yeni mesajlara git',
+      '3 yeni mesaj',
+      'Yeni mesajlar var',
+      'go to the newest messages',
+    ])
       expect(sameControl(name, family)).toBe(true);
+    expect(familyPattern(family).test('Yeni mesajlar var')).toBe(true);
     expect(sameControl('12 new messages', family)).toBe(true);
     const pattern = familyPattern(family);
     expect(pattern.test('7 yeni mesaj')).toBe(true);
