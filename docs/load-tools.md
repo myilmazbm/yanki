@@ -786,9 +786,11 @@ parçacığı; geliştirme makinesinde boşta ~32.000, yükte ~21.000 belge/sn).
 
 **Arama trafiği** (`yanki-wsload search --url <api http> --ws <api ws> --users <tsv> --mix <json> --out <rapor>`): açık döngü
 `GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Raporun
-p50/p90/p99/en çok değerleri **yalnız 200 dönen isteklerin** dağılımıdır: api düğümünün 2 sn'lik 503'ü, başarısız ya da zaman
-aşımına uğrayan istek (durum 0) yüzdeliklere girmez, yanında `failed` ve `statuses` olarak sayılır; `--raw` satırları hepsini
-süresiyle taşır. Bir satırı bu yüzdelikle yargılayan, 200 olmayanların payını yanında okur. Kullanıcı
+p50/p90/p99/en çok değerleri **her isteğin** dağılımıdır, ne yanıtladıysa (P20 (gs), karar 2; `m3-index4`'ten beri): api
+düğümünün 2 sn'lik 503'ü kendi süresiyle, hiç yanıtlanmayan istek (durum 0) bırakıldığı anın süresiyle girer; 200 olmayanlar
+yanında `failed` ve `statuses` olarak da sayılır. Yalnız 200 dönenlerin yüzdelikleri (eski kural, bölüm 7'nin kaydı bununla
+alındı) aynı satırda `only200` altında kalır; bütün, sorgu başına, onda birlik ve ağır kullanıcı satırlarında aynıdır. `--raw`
+satırları hepsini süresiyle taşır. Kullanıcı
 dosyası SQL'den (sıra, kimlik, üyelik sayısı, kullanıcının bir konuşması, o konuşmanın başka bir üyesi); karışım dosyası ad, tür,
 `q`, süzgeç (`none`, `in`, `from`, `recent`), sayfa, ağırlık. 20.000'den çok üyelikli kullanıcı 30 sn'de bir sorar, 422 beklenir.
 Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [--probe-timeout 30s]`): yeni, düzenlenmiş ve silinmiş

@@ -1789,7 +1789,9 @@ yazım hataları `htps`, `daa`; `https` + `in`; `daha` + `from`; `https` + son 3
 - İstemci `yanki-wsload search`: açık döngü saniyede 20, gecikme sorgunun planlanan anından HTTP yanıtının son baytına (yetki
   okuması ve düğümler arası atlama dahil); üreteç 0-7'de. Raporun yüzdelikleri yalnız 200 dönen isteklerindir: 503, başarısız ve
   zaman aşımına uğrayan istekler yüzdeliğe girmez, yanında `failed` ve `statuses` olarak sayılır (`m3-tools`'ta okuyucunun
-  bulgusu üzerine yazıldı; aşağıdaki sayılar ve yargılar bu kuralla alındı ve değişmedi). Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
+  bulgusu üzerine yazıldı; aşağıdaki sayılar ve yargılar bu kuralla alındı ve değişmedi). Yeniden alımdan itibaren yüzdelikler
+  her isteği kendi süresiyle sayar (P20 (gs), karar 2; 200'lerin yüzdelikleri raporda `only200` altında); aşağıdaki sayılar eski
+  kuralla alındı. Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
   Rapor: bütün, sorgu başına, üyelik onda birlikleri (olağan kullanıcıların üyelik sayısına göre) ve ağır kullanıcılar ayrı satırda.
 - Aynı anda `yanki-cluster load` madde 3'ün yükü (700 msg/s) aynı api düğümüne; indeks canlı beslenir. Düzen: üreteç 0-7, SQL 8-15
   (iş nesnesi), api düğümü ve tek arama süreci 16-31; arama süreci kendi indeks dizininde, mesh açık (`search up --mesh on`).
