@@ -294,24 +294,28 @@ function TimelineList({
     shown.current.inputs = inputs;
     shown.current.entries = entries;
   });
-  // The box the rows were last laid out in: read in a resize observer's callback, where the
-  // layout is clean (the list's box, and its rows' box, which changes when a row's size does).
+  // The box the rows were last laid out in, kept by a resize observer of the list's box and of
+  // its header (whose height follows the text size), so it is read only when one of them changes
+  // size, never in the frames of a scroll.
   //
   // A list mounted from kept sizes draws each row first as a box of its kept size, and is placed
   // at its end in the first callback after the list learned its own height (its observer is
-  // older and runs just before in the same step); only then are the rows drawn, where they will
-  // be shown. All before that frame is painted. Drawing the rows at the top first would cost as
-  // much again, and a row whose size was not kept would change the list's height under the
-  // placement.
+  // older and runs just before in the same step; the rows' box is observed too until then); only
+  // then are the rows drawn, where they will be shown. All before that frame is painted. Drawing
+  // the rows at the top first would cost as much again, and a row whose size was not kept would
+  // change the list's height under the placement.
   const [placing, setPlacing] = useState(restoring !== undefined);
   const placingNow = useRef(placing);
   useLayoutEffect(() => {
     const element = scrollerIn(frame.current);
     if (element === null || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      shown.current.box = boxOf(element);
+    const feed = element.querySelector('[role="feed"]');
+    const observer = new ResizeObserver((observed) => {
+      const own = observed.find((entry) => entry.target === element)?.borderBoxSize.at(0);
+      shown.current.box = boxOf(element, own?.inlineSize);
       if (!placingNow.current || element.querySelector('[data-kept-size]') === null) return;
       placingNow.current = false;
+      if (feed !== null) observer.unobserve(feed);
       element.scrollTop = element.scrollHeight - element.clientHeight;
       // The list reads its position from the scroll event and draws for it at once (it renders
       // synchronously there); the browser's own event would come only in the next frame.
@@ -321,8 +325,9 @@ function TimelineList({
       });
     });
     observer.observe(element);
-    const feed = element.querySelector('[role="feed"]');
-    if (feed !== null) observer.observe(feed);
+    const header = element.querySelector('[data-history-header]');
+    if (header !== null) observer.observe(header);
+    if (feed !== null && placingNow.current) observer.observe(feed);
     return () => {
       observer.disconnect();
     };
@@ -837,7 +842,10 @@ function HistoryHeader({ context }: { context: ListContext }) {
   const { timeline, topDrawn } = context;
   // One height in every state: a header that grows or shrinks would move the rows below it.
   return (
-    <div className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted">
+    <div
+      data-history-header=""
+      className="flex h-(--yk-size-control-lg) items-center justify-center gap-2 px-4 text-xs text-fg-muted"
+    >
       {timeline.olderFailed ? (
         <>
           <span>{t('historyFailed')}</span>

@@ -48,11 +48,11 @@ export function pageLook(): string {
 
 /**
  * The list's box: its width and its text size (what wraps the rows). The width with its scroll
- * bar: a list mounting from kept sizes has no scroll bar yet (no height), and gets it back with
- * them. Read where the layout is clean (a resize observer's callback) or where one is due anyway.
+ * bar (`offsetWidth`, or the observed border box): a list mounting from kept sizes has no scroll
+ * bar yet (no height), and gets it back with them.
  */
-export function boxOf(scroller: HTMLElement): string {
-  return `${String(scroller.offsetWidth)}|${getComputedStyle(scroller).fontSize}`;
+export function boxOf(scroller: HTMLElement, width: number = scroller.offsetWidth): string {
+  return `${String(Math.round(width))}|${getComputedStyle(scroller).fontSize}`;
 }
 
 /** What a list mounts from on a revisit: for its placement `epoch`, if its box is `box`. */
