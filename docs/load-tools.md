@@ -759,14 +759,17 @@ koşunun başında ve sonunda `search_nodes` satırlarını (hazır, belge, besl
 birbirlerinin sertifikalarına izin verir (`SearchMesh`, küme tanımında kalır; `--mesh off` geri alır). Api düğümü arama
 süreçlerine yalnız mesh açık ve onların sertifikaları izin listesindeyken başlamışsa ulaşır: `search up --mesh on` arama süreçleri
 hazır olduktan sonra duran api düğümlerini başlatır; çalışan bir api düğümü başlangıcının ayarlarıyla kalır, araç onu adıyla yazar
-ve `stop` ile `start` gerekir (`m3-tools`'tan önce duran düğüm de başlatılmıyordu, arama adımında `search up --mesh on`'dan sonra
+ve `stop` ile `start` gerekir. Araç çalışan bir api düğümünü mesh kapalı başlamışsa ya da bu `search up` arama süreci eklediyse veya
+`SearchMesh`'i değiştirdiyse adıyla yazar (eklenen sürecin sertifikası çalışan düğümün izin listesinde yoktur) (`m3-tools`'tan önce duran düğüm de başlatılmıyordu, arama adımında `search up --mesh on`'dan sonra
 `start 0` koşuldu).
 
 **SQL'in işlemci sınırı** (`--sql-cores`, `de2bb23`'ten beri): LocalDB `ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`'yi hatasız
 kabul eder ama uygulamaz (`affinity_type` `AUTO` kalır) ve dışarıdan konan süreç maskesini bir dakika içinde geri alır. Araç SQL
 sürecini yakınlık sınırı olan kendi iş nesnesine (job object) koyar: sınırı çekirdek uygular, süreç yaşadıkça sürer. `load`
 koşunun sonunda süreç maskesini ve SQL Server'ın kendi görüşünü (`process_physical_affinity`) okur, tutmayan koşu geçersizdir
-(`sqlAffinityAtEnd`).
+(`sqlAffinityAtEnd`). İş nesnesi süreci ilk sınırlamadan sonra bırakmaz ve iç içe bir iş üstündekinden geniş olamaz: var olan bir
+kümenin SQL maskesi değişecekse (`cluster.json`'da `affinity.sql`) önce kümenin kendi örneği `sqllocaldb stop <örnek>` ve
+`sqllocaldb start <örnek>` ile yeniden başlatılır; yoksa yeni maske eskisiyle kesişen işlemcilerde kalır ya da hiç tutmaz.
 
 **Arama ölçümünün nüfusu ve indeksi** (`yanki-seed`): `--index-only` her şeyi yazar ama mesajları yazmaz (konuşmaların `last_seq`'i
 planlanan sayıdır); `--heavy-users n` son sıralara 10.000–20.000 (eşit aralıklı, ikisi dahil) üyelikli kullanıcılar, `--over-limit-users n`
@@ -778,7 +781,10 @@ milisaniye + konum, UUIDv7 düzeninde), yakalama ve sonraki besleme SQL'i okur. 
 parçacığı; geliştirme makinesinde boşta ~32.000, yükte ~21.000 belge/sn).
 
 **Arama trafiği** (`yanki-wsload search --url <api http> --ws <api ws> --users <tsv> --mix <json> --out <rapor>`): açık döngü
-`GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Kullanıcı
+`GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Raporun
+p50/p90/p99/en çok değerleri **yalnız 200 dönen isteklerin** dağılımıdır: api düğümünün 2 sn'lik 503'ü, başarısız ya da zaman
+aşımına uğrayan istek (durum 0) yüzdeliklere girmez, yanında `failed` ve `statuses` olarak sayılır; `--raw` satırları hepsini
+süresiyle taşır. Bir satırı bu yüzdelikle yargılayan, 200 olmayanların payını yanında okur. Kullanıcı
 dosyası SQL'den (sıra, kimlik, üyelik sayısı, kullanıcının bir konuşması, o konuşmanın başka bir üyesi); karışım dosyası ad, tür,
 `q`, süzgeç (`none`, `in`, `from`, `recent`), sayfa, ağırlık. 20.000'den çok üyelikli kullanıcı 30 sn'de bir sorar, 422 beklenir.
 Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [--probe-timeout 30s]`): yeni, düzenlenmiş ve silinmiş
@@ -805,7 +811,9 @@ pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe $c
 pwsh -File server\tools\Yanki.Cluster\scripts\wave-diagnostic.ps1 -ClusterExe <o ağacın yanki-cluster.exe'si> -Root <küme klasörü> -Out <yeni klasör>
 ```
 
-Betik SQL sürecini iş nesnesiyle `0xFF00`'a sınırlar ve geri okur, `load`'u dalgayla (`--wsload:reconnect-at 12m`) başlatır,
+Betik SQL sürecini iş nesnesiyle kümenin kendi SQL maskesine (`affinity.sql`; `load` da ona sınırlar) sınırlar; farklı bir
+`-SqlMask` reddedilir. Maskeyi başta ve sonda geri okur (süreç maskesi ve SQL Server'ın görüşü): başta tutmazsa koşu başlamaz,
+sonda tutmazsa `driver.log`'a `INVALID` yazılır ve betik hatayla biter. Betik `load`'u dalgayla (`--wsload:reconnect-at 12m`) başlatır,
 üretecin `ramp:` satırından 833 sn sonra (dalgadan 8 sn önce) ve 150 sn daha sonra `sys.dm_exec_query_stats` (sorgu karmasına
 göre: girdi sayısı, yürütme, süre, işlemci, mantıksal okuma, `creation_time`, `plan_generation_num`) ve `sys.dm_os_wait_stats`
 görüntülerini alır, farkını `delta.txt`'ye yazar. `InBefore = False` ya da sonraki görüntüde yeni bir `creation_time` girdinin
@@ -821,7 +829,12 @@ girdinin önbellekteki planını (`plans\`) yazar; Query Store'un yükün başı
 çalışma istatistiklerini plan başına `query-store.txt`'ye yazar (önce Query Store'un durumu ve aralık uzunluğu; ayar okunur,
 değiştirilmez; satırlar bütün aralıkları kapsadığı için rampayı ve ısınmayı da içerir). **İki görüntünün farkı yeniden derlenen ya
 da önbellekten düşen bir girdinin yürütmelerini kaybeder; Query Store ikisinde de saymayı sürdürür, ikisi ayrıştığında okunacak
-olan Query Store'dur.** `sample-cpu.ps1 -NameForeign -Watch <maske>` ayrıca bizim olmayan, bir mantıksal işlemciyi aşan ve
+olan Query Store'dur.** Örnekleyici "bizim" süreçleri varsayılan olarak adla sayar (`yanki`, `yanki-wsload`, `sqlservr`); başka
+bir paketin `yanki`'si ya da paylaşılan LocalDB örneğinin `sqlservr`'ı da böylece bizim sayılır. `-Pids` ve `-PidFile` (beş
+saniyede bir yeniden okunur) verilince yalnız o süreç kimlikleri bizimdir; dalga tanısı SQL'in, `load`'un ve altındaki süreçlerin,
+kümenin çalışan düğümlerinin kimliklerini `ours.pids`'e yazar ve örnekleyiciye verir (satırın `oursBy` alanı hangisinin
+kullanıldığını söyler). `m3-measurements.md` bölüm 3–5 ve 7'nin koşularını izlenmeyen eski bir kopya örnekledi; o kopya bizim süreçleri işlemci
+maskesiyle ayırıyordu. `sample-cpu.ps1 -NameForeign -Watch <maske>` ayrıca bizim olmayan, bir mantıksal işlemciyi aşan ve
 maskeye uzanan bir sürecin komut satırının ilk 200 karakterini ve üst sürecini yazar; komut satırı kullanıcı klasörü ya da
 paylaşılmaması gereken bir argüman taşıyabilir, çıktı koşu klasöründe kalır ve depoya girmez. Betiğin ilk sürümündeki maske
 karşılaştırması (`[uint64]` ile `ProcessorAffinity`, bir `IntPtr`) PowerShell'de hata veriyordu; `[uint64][int64]` ile

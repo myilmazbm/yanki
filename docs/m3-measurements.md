@@ -1449,6 +1449,14 @@ yazılır. Tutulan evre tam sayılır (kaçırdığı sınır kaçırılmıştı
 ≥ 1). Örnekleyici 12:05 UTC'den sonra ≥ 1 kullanan yabancı sürecin komut satırını (ilk 200 karakter) ve üst sürecini de yazar.
 Kural çiftin iki yanına aynen uygulanır.
 
+**Hangi denetimi kim uyguladı** (`m3-tools`, okuyucunun bulgusu üzerine eklendi; hiçbir yargıyı değiştirmez): üretecin kapısı (hız
+±%1, zamanlayıcı gecikmesi, işlemci, port tükenmesi, kararlı süre) `yanki-wsload`'un kendisince uygulanır ve raporda
+`invalidReasons` olarak durur; SQL maskesinin koşu sonunda tutması ve (bölüm 5'te) arama süreçlerinin sonda çalışıyor olması
+`yanki-cluster load`'un denetimidir. Bölüm 3.2'nin ve bu bölümün yabancı süreç kuralı, `vmmem` ve `SearchIndexer` istisnaları,
+aşağıdaki sürekli yük kuralı ve `System` kuralı hiçbir araçta yoktur: örnekleyicinin (`sample-cpu.ps1`'in izlenmeyen eski
+kopyası; bizim süreçleri işlemci maskesiyle ayırıyordu) satırlarına depoya alınmamış bir yargı betiği ve elle okuma ile uygulandı.
+Ham örnek satırları ve o betik depoda değildir; bölüm 3 ve 4'te pencere özetleri (`-cpu.json`) ve `gate.txt` vardır.
+
 **Sürekli yük kuralı** (lider, 2026-12-01 akşamı): sahibin makinesindeki bir çevre birimi üreticisinin yazılımına ait arka plan
 ajanı 16:54 UTC'den beri sürekli ~1,0 mantıksal işlemci kullanıyor (sabitlenmemiş, 32 mantıksal işlemciden biri; sahibin yazılımı,
 sınırlanmaz). Bu tek süreç için koşu, yükü her örnekte 0,8–1,3 mantıksal işlemci arasında kaldığı sürece tutulur ve tutulan her koşu
@@ -1775,7 +1783,9 @@ yazım hataları `htps`, `daa`; `https` + `in`; `daha` + `from`; `https` + son 3
 ### 7.3 Ölçüm
 
 - İstemci `yanki-wsload search`: açık döngü saniyede 20, gecikme sorgunun planlanan anından HTTP yanıtının son baytına (yetki
-  okuması ve düğümler arası atlama dahil); üreteç 0-7'de. Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
+  okuması ve düğümler arası atlama dahil); üreteç 0-7'de. Raporun yüzdelikleri yalnız 200 dönen isteklerindir: 503, başarısız ve
+  zaman aşımına uğrayan istekler yüzdeliğe girmez, yanında `failed` ve `statuses` olarak sayılır (`m3-tools`'ta okuyucunun
+  bulgusu üzerine yazıldı; aşağıdaki sayılar ve yargılar bu kuralla alındı ve değişmedi). Isınma 1 dk, kararlı 10 dk; en az üç geçerli koşu, en kötüsü.
   Rapor: bütün, sorgu başına, üyelik onda birlikleri (olağan kullanıcıların üyelik sayısına göre) ve ağır kullanıcılar ayrı satırda.
 - Aynı anda `yanki-cluster load` madde 3'ün yükü (700 msg/s) aynı api düğümüne; indeks canlı beslenir. Düzen: üreteç 0-7, SQL 8-15
   (iş nesnesi), api düğümü ve tek arama süreci 16-31; arama süreci kendi indeks dizininde, mesh açık (`search up --mesh on`).
