@@ -38,8 +38,9 @@ internal sealed class QueryWalk
     private readonly ResultKey? _cursor;
     private readonly long _upper;
     private readonly Requirements _requirements;
+    private readonly Requirements[]? _alternatives;
 
-    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work)
+    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict)
     {
         _reader = reader;
         _query = query;
@@ -50,15 +51,41 @@ internal sealed class QueryWalk
         _cursor = query.Cursor?.After;
         _upper = query.UpperTicks;
         _requirements = Requirements.Of(query);
+        if (strict is not null)
+        {
+            if (!query.Typo || query.Cursor is not null || strict.Count > query.Limit)
+            {
+                throw new ArgumentException("Known strict results seed only the first page of a typo-tolerant list, from a strict walk that ran to the end.", nameof(strict));
+            }
+
+            _alternatives = Requirements.AlternativesOnly(query);
+            foreach (Collected known in strict)
+            {
+                _top.Offer(known);
+            }
+        }
     }
 
     /// <summary>
     /// Runs the walk and returns up to <c>Limit + 1</c> results in order (one more than a page: whether a next page
     /// exists). Its work is added to <paramref name="work"/>, which also carries the cancellation.
     /// </summary>
-    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work)
+    /// <param name="reader">The reader.</param>
+    /// <param name="query">The query.</param>
+    /// <param name="form">The filter form.</param>
+    /// <param name="policy">The windows.</param>
+    /// <param name="work">The work counters and the cancellation.</param>
+    /// <param name="strict">
+    /// For the first page of a typo-tolerant list (K9: asked only when the strict list had fewer results than a page):
+    /// the strict walk's results on the same reader, which are then all its results, since a walk that collects fewer
+    /// than a page never stops early. They are the list's results of the exact and stemmed classes (a document whose
+    /// every clause matches exactly or by stem gets the same class in both lists), so the walk only looks for the
+    /// others, the documents matching some clause only by a typo alternative: in the term form it reads, per clause with
+    /// alternatives, the conjunction led by those alternatives instead of the clause's stem.
+    /// </param>
+    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null)
     {
-        var walk = new QueryWalk(reader, query, form, policy, work);
+        var walk = new QueryWalk(reader, query, form, policy, work, strict);
         walk.Execute();
         return walk._top.Items;
     }
@@ -118,6 +145,7 @@ internal sealed class QueryWalk
         _work.Segments++;
         var requirements = SegmentRequirements.Create(leaf, _requirements, _work);
         ScopeCounter.SegmentScopes? scopes = null;
+        SegmentRequirements[]? alternatives = null;
         long count;
         if (counter is null)
         {
@@ -127,6 +155,16 @@ internal sealed class QueryWalk
             }
 
             count = requirements.LeadCount;
+            if (_alternatives is not null)
+            {
+                alternatives = [.. _alternatives.Select(a => SegmentRequirements.Create(leaf, a, _work)).Where(a => !a.Impossible)];
+                if (alternatives.Length == 0)
+                {
+                    return;
+                }
+
+                count = alternatives.Sum(a => a.LeadCount);
+            }
         }
         else
         {
@@ -139,7 +177,7 @@ internal sealed class QueryWalk
             count = scopes.Count;
         }
 
-        var scan = new LeafScan(this, leaf, context.Ord, requirements, scopes);
+        var scan = new LeafScan(this, leaf, context.Ord, requirements, scopes, alternatives);
         int maxDoc = leaf.MaxDoc;
         if (count <= _policy.SinglePass)
         {
@@ -178,6 +216,8 @@ internal sealed class QueryWalk
         private readonly int _ord;
         private readonly SegmentRequirements _requirements;
         private readonly ScopeCounter.SegmentScopes? _scopes;
+        private readonly SegmentRequirements[]? _alternatives;
+        private readonly List<int> _union = [];
         private readonly IBits? _live;
         private readonly NumericDocValues _ticks;
         private readonly NumericDocValues _convHigh;
@@ -190,13 +230,14 @@ internal sealed class QueryWalk
         private readonly NumericDocValues _placeholder;
         private ClauseMatcher? _matcher;
 
-        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord, SegmentRequirements requirements, ScopeCounter.SegmentScopes? scopes)
+        public LeafScan(QueryWalk walk, AtomicReader leaf, int ord, SegmentRequirements requirements, ScopeCounter.SegmentScopes? scopes, SegmentRequirements[]? alternatives)
         {
             _walk = walk;
             _leaf = leaf;
             _ord = ord;
             _requirements = requirements;
             _scopes = scopes;
+            _alternatives = alternatives;
             _live = leaf.LiveDocs;
             _ticks = LeafValues.Required(leaf, IndexFields.Ticks);
             _convHigh = LeafValues.Required(leaf, IndexFields.ConversationHigh);
@@ -254,6 +295,34 @@ internal sealed class QueryWalk
                     else
                     {
                         i = Next(candidates, i + 1, at);
+                    }
+                }
+
+                return;
+            }
+
+            if (_alternatives is not null)
+            {
+                // The typo-tolerant list's documents outside the known strict ones: the union of the conjunctions led
+                // by each clause's alternatives, ascending and each document once.
+                _union.Clear();
+                foreach (SegmentRequirements alternative in _alternatives)
+                {
+                    Conjunction led = alternative.Open(work, leads: true)!;
+                    for (int doc = led.Next(from, to); doc < to; doc = led.Next(doc + 1, to))
+                    {
+                        _union.Add(doc);
+                    }
+                }
+
+                _union.Sort();
+                int last = -1;
+                foreach (int doc in _union)
+                {
+                    if (doc != last)
+                    {
+                        Offer(doc);
+                        last = doc;
                     }
                 }
 
@@ -326,6 +395,12 @@ internal sealed class QueryWalk
             _matcher ??= new ClauseMatcher(_leaf, query);
             int matchClass = _matcher.Match(doc);
             if (matchClass == MatchClass.None)
+            {
+                return;
+            }
+
+            // With the strict results known and collected, only the typo class is looked for.
+            if (_walk._alternatives is not null && matchClass != MatchClass.Typo)
             {
                 return;
             }

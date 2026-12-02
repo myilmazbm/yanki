@@ -578,12 +578,14 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         if (_policy.TypoEnabled && !compiled.Typo && compiled.Cursor is null && compiled.Text.Clauses.Count > 0 && hits.Count < compiled.Limit)
         {
             // K9: typo tolerance only when results are few. The typo-tolerant list holds every strict result too
-            // (each clause keeps its exact and stem forms), so the first page is simply replaced.
+            // (each clause keeps its exact and stem forms), so the first page is simply replaced. The strict walk
+            // collected fewer than a page, so it ran to the end and its results are all the strict ones: the typo walk
+            // starts from them and looks only for documents that need an alternative (m3-search-speed).
             IReadOnlyList<string>[] typo = TypoExpansion.Expand(reader, compiled, _policy, new QueryWork(cancellationToken, _policy.CancellationProbe));
             if (typo.Any(t => t.Count > 0))
             {
                 compiled = compiled.WithTypo(typo);
-                hits = Walk(reader, compiled, cancellationToken);
+                hits = Walk(reader, compiled, cancellationToken, strict: hits);
             }
         }
 
@@ -604,16 +606,18 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// One walk: the form (P20 (eb): the rule, or the forced form), the walk, and its log line (the form, both
     /// estimates and the work; no text, no id).
     /// </summary>
-    private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken)
+    private IReadOnlyList<Collected> Walk(DirectoryReader reader, CompiledQuery compiled, CancellationToken cancellationToken, IReadOnlyList<Collected>? strict = null)
     {
         long started = _time.GetTimestamp();
-        long driving = Requirements.Of(compiled).LeadCount(reader);
+        long driving = strict is null
+            ? Requirements.Of(compiled).LeadCount(reader)
+            : Requirements.AlternativesOnly(compiled).Sum(r => r.LeadCount(reader));
 
         int segments = reader.Leaves.Count;
         var shape = new QueryShape(reader.NumDocs, driving, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1);
         FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
         var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work, strict);
         double elapsedMs = _time.GetElapsedTime(started).TotalMilliseconds;
         SearchIndexLog.Walked(
             _logger,

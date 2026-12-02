@@ -56,7 +56,17 @@ internal sealed class Requirements
     }
 
     /// <summary>The requirements of <paramref name="query"/> (its typo alternatives included when it runs typo-tolerant).</summary>
-    public static Requirements Of(CompiledQuery query)
+    public static Requirements Of(CompiledQuery query) => Of(query, onlyAlternatives: -1);
+
+    /// <summary>
+    /// For a typo-tolerant list whose strict results are all known (<see cref="QueryWalk.Run"/>'s <c>strict</c>): per
+    /// clause with alternatives, its requirements with that clause's stem left out (its alternatives only). A result of the
+    /// list that is not a strict result matches some clause only by a typo alternative, so it satisfies one of them.
+    /// </summary>
+    public static Requirements[] AlternativesOnly(CompiledQuery query) =>
+        [.. Enumerable.Range(0, query.Text.Clauses.Count).Where(i => query.TypoAlternatives(i).Count > 0).Select(i => Of(query, i))];
+
+    private static Requirements Of(CompiledQuery query, int onlyAlternatives)
     {
         var stems = new List<BytesRef[]>();
         var exact = new List<BytesRef[]>();
@@ -75,6 +85,10 @@ internal sealed class Requirements
             else if (clause.Quoted)
             {
                 exact.Add([new BytesRef(clause.Tokens[0].Exact)]);
+            }
+            else if (i == onlyAlternatives)
+            {
+                stems.Add([.. query.TypoAlternatives(i).Select(t => new BytesRef(t))]);
             }
             else
             {

@@ -45,6 +45,7 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
         int pages = 0;
         int nonEmpty = 0;
         int typoLists = 0;
+        int seededPages = 0;
         for (int n = 0; n < 400; n++)
         {
             SearchIndexQuery query = corpus.Query(random);
@@ -75,6 +76,23 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
                             expected.SequenceEqual(actual),
                             $"query {n} '{query.Text}' ({query.Scopes.Count} scopes, {query.SenderIds.Count} senders, after {query.After}, before {query.Before}, limit {query.Limit}), {form}, typo {typo}, page {p}: " +
                             $"expected {expected.Count} [{string.Join(", ", expected.Take(3))}], got {actual.Count} [{string.Join(", ", actual.Take(3))}]");
+
+                        // The first page of a typo-tolerant list as the node asks it: after a strict walk that found
+                        // fewer than a page, starting from its results.
+                        if (typo && p == 0)
+                        {
+                            Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, searchable, out CompiledQuery? first));
+                            IReadOnlyList<Collected> strictHits = QueryWalk.Run(reader, first!, form, policy, new QueryWork(CancellationToken.None));
+                            if (strictHits.Count < query.Limit)
+                            {
+                                IReadOnlyList<Collected> seeded = QueryWalk.Run(reader, compiled!, form, policy, new QueryWork(CancellationToken.None), strictHits);
+                                seededPages++;
+                                Assert.True(
+                                    expected.SequenceEqual(seeded),
+                                    $"query {n} '{query.Text}', {form}, typo list from {strictHits.Count} strict results: expected {expected.Count}, got {seeded.Count}");
+                            }
+                        }
+
                         if (expected.Count <= query.Limit)
                         {
                             break;
@@ -86,9 +104,10 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
             }
         }
 
-        output.WriteLine($"{pages} pages compared, {nonEmpty} with results; {typoLists} of 400 queries have typo alternatives");
+        output.WriteLine($"{pages} pages compared, {nonEmpty} with results; {typoLists} of 400 queries have typo alternatives, {seededPages} typo first pages from known strict results");
         Assert.True(nonEmpty > pages / 3, $"only {nonEmpty} of {pages} pages had results");
         Assert.True(typoLists > 40, $"only {typoLists} queries had typo alternatives");
+        Assert.True(seededPages > 20, $"only {seededPages} typo first pages started from known strict results");
     }
 
     private sealed class Corpus
