@@ -1,6 +1,6 @@
 // Two channels of one name in one team are made hard (P20 (gy) 1; the server rule is M4's): the
 // create dialog reads the team's list again on submit, a rename runs the same check, and a channel
-// that turns out to have an older namesake is told to its creator in place.
+// that turns out to have a namesake is told to its creator in place.
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Channel, ChatClient, Page, Team } from '@yanki/core';
@@ -13,11 +13,13 @@ import { FakeChat, view } from '../nav/fake-chat.ts';
 import { renderAt } from './render.tsx';
 
 const t = createTranslator(teamsMessages, 'tr');
-const TEAM = '0193a2b4-0000-7000-8000-0000000000f1';
-const GENERAL = '0193a2b4-0000-7000-8000-0000000000f2';
-const MINE = '0193a2b4-0000-7000-8000-0000000000f3';
-const OLDER = '0193a2b4-0000-7000-8000-0000000000f4';
-const CREATED = '0193a2b4-0000-7000-8000-0000000000f9';
+// Shaped as the server makes them (SequentialGuid: random first half, growing last group), so their
+// order as strings says nothing about which came first. CREATED sorts before OTHER on purpose.
+const TEAM = 'c41e7a02-93d5-4b8f-a1e6-3d2c00000001';
+const GENERAL = '5a9f0c3e-17b2-4e64-9d80-3d2c00000002';
+const MINE = '8e2d4b61-a05c-4f13-b7e9-3d2c00000003';
+const OTHER = 'f07b3c19-6e8a-4d25-8c41-3d2c00000004';
+const CREATED = '2b6c8d40-f1e3-4a97-95d2-3d2c00000009';
 
 beforeEach(() => {
   window.scrollTo = () => undefined;
@@ -74,7 +76,7 @@ const general = channel(GENERAL, undefined, { isMember: true });
 test('a channel made by someone else after the dialog opened is found on submit; nothing is created', async () => {
   const user = userEvent.setup();
   // The page reads the list without it; the submit's read sees Ayşe's channel of a minute ago.
-  const { chat, calls } = teamClient([[general], [general, channel(OLDER, 'Duyurular')]]);
+  const { chat, calls } = teamClient([[general], [general, channel(OTHER, 'Duyurular')]]);
   renderAt(chat, 'teams/$teamId', `/teams/${TEAM}`, TeamPage, validateTeamSearch);
   await user.click(await screen.findByRole('button', { name: t('createChannel') }));
   const dialog = await screen.findByRole('dialog', { name: t('createChannelTitle') });
@@ -90,13 +92,14 @@ test('a channel made by someone else after the dialog opened is found on submit;
   expect(calls).toEqual([]);
 });
 
-test('a channel created beside an older namesake is told to its creator, with the way to the older one', async () => {
+test('a channel created beside a namesake is told to its creator, with the way to the other one', async () => {
   const user = userEvent.setup();
-  // Both submit reads saw no namesake; the read after the create shows the older one.
+  // Both submit reads saw no namesake; the read after the create shows the other one (its id sorts
+  // after the created one's: no order of ids decides who is told).
   const { chat, calls } = teamClient([
     [general],
     [general],
-    [general, channel(OLDER, 'DUYURULAR'), channel(CREATED, 'duyurular', { isMember: true })],
+    [general, channel(OTHER, 'DUYURULAR'), channel(CREATED, 'duyurular', { isMember: true })],
   ]);
   renderAt(chat, 'teams/$teamId', `/teams/${TEAM}`, TeamPage, validateTeamSearch);
   await user.click(await screen.findByRole('button', { name: t('createChannel') }));
@@ -113,7 +116,7 @@ test('a channel created beside an older namesake is told to its creator, with th
 test("a rename runs the same check: the channel's own name in another case passes, another channel's is refused", async () => {
   const user = userEvent.setup();
   const mine = channel(MINE, 'İşler', { isMember: true });
-  const sevkiyat = channel(OLDER, 'SEVKİYAT');
+  const sevkiyat = channel(OTHER, 'SEVKİYAT');
   // The page knows both; the save's read finds a channel made since under the second name tried.
   const { chat, calls } = teamClient([
     [general, mine, sevkiyat],

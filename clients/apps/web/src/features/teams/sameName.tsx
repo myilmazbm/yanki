@@ -6,7 +6,7 @@ import { useChatClient, useChatSelector } from '../../data/index.ts';
 import { announce, Banner, Button, useT } from '../../ui/index.ts';
 import { teamsMessages } from './messages.ts';
 import { problemText } from './problems.ts';
-import { canJoinChannel, foldTitle } from './rules.ts';
+import { canJoinChannel, sameNamedChannel } from './rules.ts';
 
 /**
  * The client-side narrowing of same-named channels in one team (P20 (fz), (gy) 1; the server rule
@@ -104,24 +104,22 @@ export function useChannelName(): (channel: Channel) => string {
 }
 
 /**
- * Another channel of the team created before the channel `createdId` (titled `title`) under the
- * same folded name, from a list read after the create. Conversation ids are UUIDv7 (time ordered),
- * so "before" is the id's order: of two same-named channels only the creator of the newer one is
- * told (the older one was there first).
+ * Another channel of the team under the folded name `title` of the channel `createdId`, from a
+ * list read after the create. Which of two such channels came first is not decided: channel ids
+ * are not time ordered (the server's sequential GUIDs grow only in their last group), so every
+ * creator who finds a namesake after the create is told.
  */
-export function olderNamesake(
+export function otherNamesake(
   createdId: string,
   title: string,
   channels: readonly Channel[],
   generalName: string,
 ): Channel | undefined {
-  const wanted = foldTitle(title);
-  if (wanted === '') return undefined;
   const id = normalizeId(createdId);
-  return channels.find(
-    (channel) =>
-      normalizeId(channel.id) < id &&
-      foldTitle(channel.general ? generalName : (channel.title ?? '')) === wanted,
+  return sameNamedChannel(
+    title,
+    channels.filter((channel) => normalizeId(channel.id) !== id),
+    generalName,
   );
 }
 

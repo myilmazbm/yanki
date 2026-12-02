@@ -73,7 +73,7 @@ export default {
   nameCheckFailed:
     "The team's channel list could not be read, so the name was not checked; nothing changed. Try again.",
   channelCreatedNamesake:
-    'The channel "{name}" was created, but this team has an older channel with the same name: someone opened it shortly before. Use the older one, or rename the new one, so the two are not mixed up.',
+    'The channel "{name}" was created, but this team has another channel with the same name: someone may have opened it at the same time. Pick one of them, or rename one, so the two are not mixed up.',
   openNewChannel: 'Open the new channel',
   close: 'Close',
   teamExists: {

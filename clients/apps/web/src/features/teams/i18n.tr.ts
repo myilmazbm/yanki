@@ -74,7 +74,7 @@ export default defineCatalog({
   nameCheckFailed:
     'Takımın kanal listesi okunamadığı için ad denetlenemedi; hiçbir şey değişmedi. Yeniden deneyin.',
   channelCreatedNamesake:
-    '"{name}" kanalı oluşturuldu, ama bu takımda aynı adlı daha eski bir kanal var: biri ondan az önce açmış. İki kanal karışmasın diye eskisini kullanın ya da yenisinin adını değiştirin.',
+    '"{name}" kanalı oluşturuldu, ama bu takımda aynı adlı başka bir kanal var: biri aynı anda açmış olabilir. İki kanal karışmasın diye birini seçin ya da birinin adını değiştirin.',
   openNewChannel: 'Yeni kanalı aç',
   close: 'Kapat',
   teamExists: {

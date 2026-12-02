@@ -29,7 +29,7 @@ import type { TeamAction } from './problems.ts';
 import { sameNamedChannel, sameNamedTeams } from './rules.ts';
 import {
   NameCheckFailed,
-  olderNamesake,
+  otherNamesake,
   readTeamChannels,
   SameNamedChannelBanner,
   useChannelName,
@@ -326,7 +326,7 @@ export function EditTeamDialog({
 interface CreatedNamesake {
   readonly id: string;
   readonly name: string;
-  readonly older: Channel;
+  readonly other: Channel;
 }
 
 /**
@@ -334,9 +334,9 @@ interface CreatedNamesake {
  * team already shows under the same name (folded) is offered instead and no second one is made
  * (P20 (fz), (gy) 1): while typing against what the client knows (`known` is the team page's
  * list, joined with the channels of the tree), and on submit against the team's list read again
- * then; a failed read creates nothing. When the list read after the create shows an older channel
+ * then; a failed read creates nothing. When the list read after the create shows another channel
  * of the same name (made by someone else meanwhile), the dialog stays and says so, with the way to
- * the older one.
+ * that one; both creators of such a pair are told (which came first is not known).
  */
 export function CreateChannelDialog({
   team,
@@ -411,10 +411,10 @@ export function CreateChannelDialog({
     // Someone else may have made the same name between the read and the create: read once more.
     // A failure here only skips the notice (the channel is made).
     const after = await readTeamChannels(client, teamId).catch(() => []);
-    const older = olderNamesake(id, trimmed, after, t('general'));
-    if (older !== undefined) {
+    const other = otherNamesake(id, trimmed, after, t('general'));
+    if (other !== undefined) {
       setFresh(after);
-      setNamesake({ id, name: trimmed, older });
+      setNamesake({ id, name: trimmed, other });
       announce(t('channelCreatedNamesake', { name: trimmed }), 'assertive');
       return;
     }
@@ -505,7 +505,7 @@ export function CreateChannelDialog({
       ) : (
         <SameNamedChannelBanner
           team={team}
-          channel={namesake.older}
+          channel={namesake.other}
           text={t('channelCreatedNamesake', { name: namesake.name })}
           onLeave={() => {
             close(false);
