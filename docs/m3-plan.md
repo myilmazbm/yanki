@@ -1385,6 +1385,40 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   iki üç ölçüm karesinden sonra çizmesidir. `m3-web-switch3` bunu dener: saklanan pencere listenin kendi durum görüntüsünü
   taşır ve liste ondan kurulur; hedef iki kare (≤ 40 ms). Dürüst bir denemeden sonra satır 50 ms'nin üstünde kalırsa
   adlandırılmış istisna olarak kayda geçer ((fo)). Web satırının sessiz yeniden alımı düzey 3'te ve bu paketten sonradır.
+  (gy) **Pilotun üçüncü ajan oturumu (2026-12-02, 12:53–13:06 UTC; `m3-web-fixes7` ve `m3-pilot-rig4` içeren yapıyla).** On
+  koltuk, 57 bulgu, "Gönderilemedi" 0. Dört okuyucu ve bir eleştirmen koda karşı ayıkladı: **kayıp ya da yanlış yerde
+  gösterilen mesaj yok.** "Benim adıma yazılmış" görünen mesajların hepsi aynı kullanıcının sabahki oturumlarındandır;
+  etkinlikte görünüp sohbette bulunamayan bahsetme yerindedir (koltuk, (gj)'de düzeltilen "Konuşmanın başı" yanılgısını
+  okudu). Üç koltuğun "boş" gördüğü etkinlik bölümü boş değildi: düzeneğin `look` komutu uzun ekranı keserken liste bölmesini
+  atıyordu. Control+K'nın takım sayfasında açılmaması `m3-web-fixes8`'de düzelmişti (o yapıda yoktu). *Kararlar:* (1) **Bir
+  takımda aynı adlı iki kanal:** iki koltuk aynı saniyede "duyurular" açtı, ikisi de var. Denetim yalnız istemcidedir ve bir
+  dakikaya kadar eski bir listeye bakar; yeniden adlandırma hiç denetlemez. Sunucu kuralı M4 listesinde kalır ((fz)); nedeni
+  artık yazılıdır: kural, çağıranın göremediği özel bir kanalın varlığını sızdırmamalıdır (yalnız çağıranın gördüğü kanallara
+  karşı denetlenir) ve var olan çiftlere ne olacağı kararlaştırılmalıdır. M3'te istemci daraltılır: oluşturma gönderilirken
+  liste yeniden okunur, yeniden adlandırma aynı denetimi yapar, çift oluştuysa oluşturana yerinde söylenir. (2) **Aynı adlı
+  takımlar** takım sayfası dışında ayırt edilemez; oturumun senaryosu bunu bilerek kurdurdu. M3'te değişmez (çare yeniden
+  adlandırmaktır, not yalnız oluşturanın kendi takımlarına bakar); gerçek kullanıcılarda görülürse ilk aday, adlar çakıştığında
+  istemcinin eklediği bir niteleyicidir. İzleme listesinde. (3) **Sırada bekleyen gönderimden vazgeçilebilir:** motor ve
+  protokol bunu zaten yapıyor (işlem kuyruğunun 3. kuralı), yalnız düğmesi yoktu; "Vazgeç" eklenir. Sıradaki gönderimi
+  düzenleme sunulmaz. (4) **Mesajı olmayan konuşma listenin dibine düşüyor** (yeni kurulan takımın Genel'i, yeni kanal ve
+  grup): bu istemcinin ilk eşitlemesinden sonra öğrendiği mesajsız konuşma, öğrenildiği ana göre sıralanır (yerelde tutulur,
+  tele gitmez). Sözleşmeye katılma zamanı eklemek (`/sync` sıcak yoldur) M4 listesindedir. (5) Küçük düzeltmeler: bağlantısız
+  açılan grup ayrıntıları bağlantı dönünce kendiliğinden yüklenir; bağlantısız tepki "Bağlantı gelince kaydedilecek" der;
+  bahsetme listesinin boş metni kapsamını söyler ("Bu sohbette eşleşen kişi yok."); birebir sohbetteki arama sonucu kişinin
+  adını iki kez yazmaz ("birebir sohbette", kendi mesajında "{ad} ile birebir sohbette"); bildirim anahtarının erişilebilir
+  adı kısa etiketidir. Yanıt isabetinde yalnız yanıt işaretlenir, kök işaretlenmez ((gb)'nin tekili); bu,
+  `m3-web-switch3` birleşince yapılır (aynı dosya). (1)–(5) `m3-web-fixes9`. (6) **Düzenek (`m3-pilot-rig5`):** kesilen ekran
+  iletişim kutusunu, ana bölmeyi, liste bölmesini ve yan paneli tutar, gezinmeyi ve sohbet listesini önce keser ve neyi
+  kestiğini söyler; `#n` her yerde tırnaklı öğretilir (tırnaksızı kabuk yorum sayıp atıyordu); tek sözcüklü kişi adı
+  reddedilir. Gönderimi başarısız kılan bir komut eklenmez; senaryodan o işler çıkar. (7) *Karar verilenler, değişmez:*
+  katılınmamış açık kanal yalnız takım sayfasında sunulur (K4 (b)); kanala eklenen üyeye ayrıca haber verilmez (sistem
+  mesajları kapsam dışı); gruptan ayrılanın aramasında grubun mesajları çıkmaz; "paletleri" sorgusunun "paketi"yi işaretlemesi
+  (gb)'nin yazım hoşgörüsüdür; bağlantısız tam sayfa yüklemesi tarayıcının kendi hata sayfasını gösterir (M3'te çevrimdışı
+  kabuk yok). (8) *Sonraki oturumun senaryosu:* ortak yapı (takımlar, kanallar, gruplar) oturumdan önce kurulur, her adın tek
+  sahibi olur; koltukların tepki vereceği girdiler baştan yazılmış olur; koltuklar arası en çok bir gidiş-dönüş, yedeğiyle;
+  her sekiz komutta okunmamış birebirlere ve bahsetmelere yanıt. 29 "yapamadım" satırının 2'si ürün (ikisi de karar
+  verilmiş davranış), 6'sı düzenek, 10'u senaryo, 11'i koltuğun kendi süresi. *İzleme:* okundu imleci yalnız sayfa okunur
+  durumdayken ilerler; başsız koltuk sayfasında etkinlik öğesinin okunmamış kalması sonraki oturumda bakılır.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
