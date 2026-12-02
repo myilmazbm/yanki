@@ -1909,3 +1909,21 @@ ifadesi 420.749'ar yürütme, ifade başına 0,02–0,13 ms. Yükün beklemeleri
 0,19 ms, işlem başına günlük yazımı), `LCK_M_U` 45,8 sn / 5.660 (ortalama 8 ms), `PAGELATCH_EX` 22,4 sn / 20.808, `SOS_SCHEDULER_YIELD`
 17,1 sn, `PAGEIOLATCH_EX` 1,5 sn. Yük olmadan (a) aynı beklemeler 1 sn'nin altındadır. Bellek: kullanılabilir 12,7–16,7 GB (bekleme
 listesi 12,6–14,6 GB), arama sürecinin çalışma kümesi 21,0–21,6 GB.
+
+### 7.8 50M: görünürlük gecikmesi madde 3'ün yükü altında (d50-lag, 2026-12-02 00:34–00:58 UTC)
+
+Bölüm 3'ün veritabanı (15.050 kullanıcı, ~62M mesaj), iki arama süreci mesh açık (16-31, her biri kendi 18 GB'lık indeksinde),
+düzen 5.1'deki gibi. Madde 3'ün yükü (`load --search`, 20 dk) ve kararlı durumunun 2. dakikasından saniyede 20 sorgu (bu verinin
+metnine göre altı sorguluk karışım: `bir` terimi, `in`/`from`/`recent` süzgeçleri, üç sayfa, `"bir de"` öbeği; kapsam sınırının
+üstünde kullanıcı yok) ve sonda (yedi üyeli bir grup). Geçerli: `vmmem` 1,00–1,14 tek örnekler.
+
+- **Sonda** (p50 / p99 / en çok ms, 292–293 örnek, zaman aşımı yok): yeni 304 / 984 / 1.178; düzenleme-eski 285 / 653 / 659;
+  düzenleme-yeni 515 / 660 / 893; silme 407 / 656 / 662. **Sınır (≤ 2 sn) tutar.**
+- **Ürünün kendi görüşü:** `metrics_1m`'de `search.feed_lag_ms` dakikalık p99'un en kötüsü 1.088 ms, en çok 1.144 ms, p50 ortalaması
+  8,5 ms (iki süreç aynı). Döküm, türe göre (iki süreç aynı): `new` 4.787 parti p50 8,7 / p99 14,7 ms, en çok 82–166 ms; `recheck`
+  64–79 parti p50 1.117 / p99 1.180 ms (55–63 geç satır); `settle` 925 geç satır (sürecin açılışındaki yetişmeden; gecikmesi
+  ~2,7 saattir, ölçüm değildir). Sondanın yeni mesajdaki ~1 sn'lik kuyruğu geç satırların yeniden denetimidir (`recheck`). Üç görüş
+  uyuşur.
+- Arama: 12.286 istek, hepsi 200; p50 9,4, p99 24,3, en çok 77 ms (bu verinin sorguları 500M'ninkilerden çok ucuzdur; kapsam
+  okumasının planı burada olağan bir kullanıcı için derlenmişti). Yanındaki madde 3'ün yükü geçti: fan-out ack p99 3,05 ms,
+  sohbet 5,81 ms.
