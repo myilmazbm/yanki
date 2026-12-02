@@ -10,7 +10,9 @@
  * autolinks and bare `http(s)://` addresses, bullet and ordered lists, block quotes and backslash
  * escapes. Every other structure (headings, thematic breaks, tables, images, raw HTML, reference
  * links, indented code, entities, e-mail and non-http autolinks) stays its source text. Every line
- * break inside a paragraph is a hard break. A link whose destination's scheme is not `http`,
+ * break inside a paragraph is a hard break, and there is no lazy continuation: a line with no list
+ * marker that is not indented to the item's content ends the list, a line without `>` ends the
+ * quote (both the chat habit, P20 (gl)). A link whose destination's scheme is not `http`,
  * `https` or `mailto` is not built: its text is shown. A mention token is a mention only when the
  * message's typed list names it (`<@id>` in `userIds`, `<@everyone>` with `everyone`).
  */
@@ -167,14 +169,6 @@ function matchListItem(line: string): ListMarker | undefined {
   };
 }
 
-/** Whether `line` starts a block that ends a paragraph (lazy continuation stops there). */
-function interrupts(line: string): boolean {
-  if (matchFence(line) !== undefined || QUOTE.test(line)) return true;
-  const item = matchListItem(line);
-  // An ordered item interrupts a paragraph only when it starts at 1, and no empty item does.
-  return item !== undefined && !item.empty && (!item.ordered || item.start === 1);
-}
-
 function parseBlocks(lines: readonly string[], mentions: Mentions, depth: number): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] | null = null;
@@ -212,19 +206,11 @@ function parseBlocks(lines: readonly string[], mentions: Mentions, depth: number
     if (depth < MAX_DEPTH && QUOTE.test(line)) {
       flush();
       const inner: string[] = [];
-      let open = false;
       while (index < lines.length) {
         const current = lines[index] ?? '';
-        if (QUOTE.test(current)) {
-          const stripped = current.replace(/^ {0,3}>[ \t]?/, '');
-          inner.push(stripped);
-          open = !isBlank(stripped) && matchFence(stripped) === undefined;
-        } else if (open && !isBlank(current) && !interrupts(current)) {
-          // Lazy continuation of the quote's paragraph.
-          inner.push(current);
-        } else {
-          break;
-        }
+        // No lazy continuation (P20 (gl)): a line without `>` ends the quote.
+        if (!QUOTE.test(current)) break;
+        inner.push(current.replace(/^ {0,3}>[ \t]?/, ''));
         index += 1;
       }
       blocks.push({ t: 'quote', c: parseBlocks(inner, mentions, depth + 1) });
@@ -273,23 +259,17 @@ function parseList(
   let item: string[] = [first.first];
   let marker = first;
   let index = start + 1;
-  let lastBlank = first.empty;
-  let paragraphOpen = !first.empty;
   while (index < lines.length) {
     const line = lines[index] ?? '';
     if (isBlank(line)) {
       // An item that starts empty ends at a blank line before any content.
       if (item.length === 1 && marker.empty) break;
       item.push('');
-      lastBlank = true;
-      paragraphOpen = false;
       index += 1;
       continue;
     }
     if (indentOf(line) >= marker.contentIndent) {
       item.push(stripIndent(line, marker.contentIndent));
-      lastBlank = false;
-      paragraphOpen = true;
       index += 1;
       continue;
     }
@@ -298,17 +278,11 @@ function parseList(
       items.push(item);
       item = [next.first];
       marker = next;
-      lastBlank = next.empty;
-      paragraphOpen = !next.empty;
       index += 1;
       continue;
     }
-    if (paragraphOpen && !lastBlank && !interrupts(line) && next === undefined) {
-      // Lazy continuation of the item's paragraph.
-      item.push(line);
-      index += 1;
-      continue;
-    }
+    // No lazy continuation (P20 (gl)): a line that is not indented to the item's content and is no
+    // marker of this list ends it, so a closing line typed right after the items stands alone.
     break;
   }
   items.push(item);
