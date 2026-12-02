@@ -1,6 +1,7 @@
 // A member list that failed while the connection was gone reads again by itself when it returns,
-// and says so meanwhile (P20 (ha) 5, the group dialog's rule); one the server refused keeps its
-// "Try again". A list read page by page repeats only the page that failed.
+// and says so meanwhile (P20 (ha) 5, the group dialog's waiting text); one the server refused keeps
+// its "Try again" (the group dialog still retries that too: open for the lead). A list read page by
+// page repeats only the page that failed.
 import { act, cleanup, renderHook, screen, waitFor } from '@testing-library/react';
 import { YankiApiError } from '@yanki/core';
 import type { ChatClient, Page, PageQuery, Team, TeamMember } from '@yanki/core';

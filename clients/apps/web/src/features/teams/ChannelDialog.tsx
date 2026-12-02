@@ -583,7 +583,8 @@ function ChannelMemberRow({
 /**
  * The channel's member list (the M2 route; members only), read when the dialog opens, after a
  * change, and again when the connection returns after a read that failed without an answer of the
- * server (the dialog may have opened offline; P20 (ha) 5, the group dialog's rule).
+ * server (the dialog may have opened offline; P20 (ha) 5). The group dialog retries any failure;
+ * which of the two rules holds is open for the lead.
  */
 function useChannelMembers(channelId: string, enabled: boolean) {
   const client = useChatClient();

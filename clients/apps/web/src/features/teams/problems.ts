@@ -52,8 +52,9 @@ export function problemText(t: TeamsTranslate, action: TeamAction, error: unknow
 /**
  * A list that could not be read (the team's members or channels, a channel's members). While the
  * connection is gone and the server gave no answer, the list waits and says so: it is read again
- * by itself when the connection returns (P20 (ha) 5, the group dialog's rule and text). Otherwise
- * the failure in the screen's words, with "Try again".
+ * by itself when the connection returns (P20 (ha) 5, the group dialog's waiting text; the group
+ * dialog also retries a failure that got an answer, which rule holds is open for the lead).
+ * Otherwise the failure in the screen's words, with "Try again".
  */
 export function loadProblemText(
   t: TeamsTranslate,
