@@ -51,3 +51,8 @@ export const PEOPLE_R = {
 export const PEOPLE_L = {
   lossAudit: [53, 54],
 } as const;
+
+/** The revisit of a conversation opened a moment ago (B13; one person, a team of their own). */
+export const PEOPLE_S = {
+  revisit: 55,
+} as const;

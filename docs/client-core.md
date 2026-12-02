@@ -768,6 +768,32 @@ tutulan bir thread'e yanıt, yalnız konuşma sessize alınmamış ve bildirim d
 (`WriteBatch.putActivity`); sınır yazmanın sonunda uygulanır. Depolama `m3-client-model`, motor `m3-client-engine`, ekran
 `m3-web-features`.
 
+## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
+
+`useTimeline`'ın penceresi (`TimelineWindow`) çekirdeğin dışında, kancalardadır; mesajları `messageViews()` ile yerel depodan
+okur ve `messagesVersion` artınca yeniden okur. Plan-v1 §6'nın "bellekten kanal geçişi" satırı için son açılan konuşmaların
+pencereleri bellekte kalır (`hooks/src/keptTimelines.ts`, `m3-web-switch2`): istemci başına en çok 50 pencere, en uzun süredir
+kullanılmayan önce gider. Kanca bir pencereyi bıraktığında (başka konuşma, ekran kapanır) pencere yalnız deponun şu anki
+hâlini gösteriyorsa tutulur: satırları konuşmanın şimdiki `messagesVersion`'ında baştan sona okunmuş, kuyruğu (`outbox`)
+okunduğu andakiyle aynı, bekleyen bir yeniden okuma ya da onay bekleyen gönderim yok, pencere en yeni mesaja uzanıyor (bir
+atlamada ya da kopuk aralıkta, aşağıda bırakılmış satırlarla kalmamış).
+
+Tutulan pencere aboneliği olmayan, iş yapmayan bir nesnedir. Önbelleğin kendisi bir şey tuttuğu sürece depoya tek bir dinleyici
+bağlar ve konuşması değişen pencereyi atar: `messagesVersion` ya da kuyruk değişti (yeni, düzenlenen, silinen mesaj, tepki,
+thread özeti, delik doldurma, gönderimin onayı ya da hatası), konuşma depodan çıktı (ayrılma, silinme, motorun `reset`'i) ya da
+deponun kullanıcısı değişti. İstemci değişince (oturum kapatma, başka hesap) önbellek onunla gider; okunamayan konuşma depodan
+çıktığı için önbellekten de çıkar. Okunmamış sayısı ve okuma imleci pencerenin içinde değildir: açılış yerini ekran her açılışta
+yeniden seçer.
+
+Pencere yalnız konuşma en yeni mesajlarda açılacaksa (`start` `latest`: okunmamışta ya da bir `seq`'te açılış her zaman
+depodan yerleştirilir) ve önbellekten alındığı anda deponun hâli hâlâ aynıysa kullanılır. Kullanılırken kendi satırlarından
+en yeni mesajlara yeniden yerleştirilir, depodan yerleştirmenin vereceği hâlin aynısıyla: canlı pencerenin en yeni sayfası
+(`pageSize`), atlama ve vurgu yok, liste sonda açılır, görülen `seq` sıfırlanır. Sayfa kısa kalıyor ve altında mesaj
+olabiliyorsa ya da sayfanın bir satırı canlı pencerenin dışındaysa pencere kullanılmaz. Kullanılan pencere ilk anlık
+görüntüsünde satırlarıyla gelir, depoyu yeniden okumaz; başladıktan sonra her pencere gibi depoyu izler. Ekran açıldığı anda
+(önbellekten alındıktan sonra, aboneliği kurulmadan önce) bir değişiklik gelirse pencere başlarken onu yeniden okur. Thread
+panelinin penceresi tutulmaz. Ölçüsü `clients/tools/web-perf` (`--split` geçişin dökümünü verir).
+
 ## Sonra
 
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.
