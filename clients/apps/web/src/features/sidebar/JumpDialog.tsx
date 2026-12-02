@@ -20,8 +20,8 @@ const MAX_RESULTS = 50;
 const allConversations = (state: ChatState): readonly ConversationView[] => state.conversations;
 
 /**
- * "Go to a chat" (Ctrl+K): a name field over the conversations this device knows, matched by the
- * folded name (`isik` finds `Işık`); a channel by its name and its team's (P20 (fz): "Genel ·
+ * "Go to a chat" (Ctrl+G, or Ctrl+K outside text fields; the hint at its foot says so): a name
+ * field over the conversations this device knows, matched by the folded name (`isik` finds `Işık`); a channel by its name and its team's (P20 (fz): "Genel ·
  * Operasyon", so `operasyon` finds that team's channels). Matches keep the list's order (newest activity first), those
  * where a word starts with the text first. Arrow keys move, Enter opens, Escape closes. Names of
  * direct conversations come from the directory cache; the ones it does not hold are asked for
@@ -178,6 +178,7 @@ export function JumpDialog({
             </li>
           ))}
         </ul>
+        <p className="text-sm text-fg-muted">{t('jumpShortcut')}</p>
       </div>
     </Dialog>
   );

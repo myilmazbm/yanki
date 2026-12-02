@@ -6,7 +6,7 @@ import { GroupDetailsProvider } from '../../shell/groupDetails.tsx';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { IconButton, Spinner, useT } from '../../ui/index.ts';
 import { ConversationList } from './ConversationList.tsx';
-import { requestJump } from './JumpShortcut.tsx';
+import { JUMP_SHORTCUTS, requestJump } from './JumpShortcut.tsx';
 import { sidebarMessages } from './messages.ts';
 
 /**
@@ -44,10 +44,10 @@ function ChatList() {
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{t('listTitle')}</h2>
         <IconButton
           label={t('jumpTo')}
-          aria-keyshortcuts="Control+K"
+          aria-keyshortcuts={JUMP_SHORTCUTS}
           icon={<Search aria-hidden />}
           size="sm"
-          // The dialog and its shortcut (Ctrl+K, every section) are a shell gate's.
+          // The dialog and its shortcuts (Ctrl+K, Ctrl+G; every section) are a shell gate's.
           onClick={requestJump}
         />
         <IconButton
