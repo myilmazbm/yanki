@@ -1,13 +1,16 @@
 using System.Data;
+using System.Data.SqlTypes;
 using System.Globalization;
 using Microsoft.Data.SqlClient;
 
 namespace Yanki.IntegrationTests.Data;
 
 /// <summary>
-/// One user in thousands of groups and teams, many users in a few: the distribution that makes the optimizer pick a
-/// scan when it compiles for the heavy one. Plus a channel of <see cref="BigMessages"/> messages and a small group,
-/// each with two changed messages at the top (revs 1 and 2). The fixture of <see cref="PlanStabilityTests"/>.
+/// One user in thousands of groups, DMs, teams and team channels, many users in a few: the distribution that makes the
+/// optimizer pick a scan when it compiles for the heavy one. The DMs and channels give every join of the /sync read
+/// (<c>dm_pairs</c>, <c>teams</c>) rows to find, and <c>dm_pairs</c> enough rows that scanning it shows. Plus a channel
+/// of <see cref="BigMessages"/> messages and a small group, each with two changed messages at the top (revs 1 and 2).
+/// The fixture of <see cref="PlanStabilityTests"/>.
 /// </summary>
 public sealed class SkewedPlanPopulation : IAsyncLifetime
 {
@@ -17,9 +20,24 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     public const int Teams = 10_000;
     public const int HeavyTeams = 8_000;
     public const int OrdinaryTeams = 2;
+    public const int HeavyDms = 4_000;
+    public const int OrdinaryDms = 3;
+    public const int Channels = 6_000;
+    public const int HeavyChannels = 3_000;
+    public const int OrdinaryChannels = 2;
     public const int BigMessages = 30_000;
     public const int SmallMessages = 3;
+
+    /// <summary>The heavy user's conversation memberships: groups, DMs, channels and the two changed conversations.</summary>
+    public const int HeavyMemberships = HeavyGroups + HeavyDms + HeavyChannels + 2;
+
+    /// <summary>The ordinary user's conversation memberships, counted the same way.</summary>
+    public const int OrdinaryMemberships = OrdinaryGroups + OrdinaryDms + OrdinaryChannels + 2;
+
     private const int OrdinaryUsers = 200;
+
+    // Each DM partner also has a DM with the next PartnerChain partners: dm_pairs rows nobody of the tests reads.
+    private const int PartnerChain = 4;
 
     private static readonly CancellationToken Ct = CancellationToken.None;
 
@@ -115,6 +133,14 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
 
         Ordinary = users[1];
 
+        // The heavy user's DM partners (users[OrdinaryUsers + 1 ..]): one DM each with the heavy user.
+        var partners = new Guid[HeavyDms];
+        for (int i = 0; i < HeavyDms; i++)
+        {
+            partners[i] = Guid.CreateVersion7();
+            users.Add(partners[i]);
+        }
+
         using DataTable userTable = Table(
             ("id", typeof(Guid)), ("identity_source_id", typeof(Guid)), ("home_domain", typeof(string)), ("user_name", typeof(string)),
             ("display_name", typeof(string)), ("state", typeof(byte)), ("is_org_admin", typeof(bool)), ("is_bot", typeof(bool)),
@@ -127,7 +153,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         using DataTable conversationTable = Table(
             ("id", typeof(Guid)), ("type", typeof(byte)), ("home_domain", typeof(string)), ("title", typeof(string)), ("last_seq", typeof(long)),
             ("last_message_at", typeof(DateTime)), ("archived", typeof(bool)), ("created_at", typeof(DateTime)), ("updated_at", typeof(DateTime)),
-            ("last_rev", typeof(long)), ("members_rev", typeof(long)));
+            ("last_rev", typeof(long)), ("members_rev", typeof(long)), ("team_id", typeof(Guid)));
         using DataTable memberTable = Table(
             ("conversation_id", typeof(Guid)), ("user_id", typeof(Guid)), ("role", typeof(byte)), ("last_read_seq", typeof(long)),
             ("mention_count", typeof(int)), ("muted", typeof(bool)), ("notify_level", typeof(byte)), ("joined_at", typeof(DateTime)),
@@ -138,14 +164,14 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         for (int i = 0; i < Groups; i++)
         {
             groups[i] = Guid.CreateVersion7();
-            conversationTable.Rows.Add(groups[i], (byte)1, "corp.example", $"group {i}", 1L, now, false, now, now, 0L, 1L);
+            conversationTable.Rows.Add(groups[i], (byte)1, "corp.example", $"group {i}", 1L, now, false, now, now, 0L, 1L, DBNull.Value);
             if (i % 5 < 3)
             {
                 memberTable.Rows.Add(groups[i], Heavy, (byte)0, 0L, 0, false, (byte)0, now, 1L);
             }
         }
 
-        for (int k = 1; k < users.Count; k++)
+        for (int k = 1; k <= OrdinaryUsers; k++)
         {
             for (int j = 0; j < OrdinaryGroups; j++)
             {
@@ -155,7 +181,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
 
         foreach ((Guid id, int count) in new[] { (Big, BigMessages), (Small, SmallMessages) })
         {
-            conversationTable.Rows.Add(id, (byte)1, "corp.example", "changed", (long)count, now, false, now, now, 2L, 1L);
+            conversationTable.Rows.Add(id, (byte)1, "corp.example", "changed", (long)count, now, false, now, now, 2L, 1L, DBNull.Value);
             memberTable.Rows.Add(id, Ordinary, (byte)0, 0L, 0, false, (byte)0, now, 1L);
             memberTable.Rows.Add(id, Heavy, (byte)0, 0L, 0, false, (byte)0, now, 1L);
         }
@@ -187,7 +213,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             }
         }
 
-        for (int k = 1; k < users.Count; k++)
+        for (int k = 1; k <= OrdinaryUsers; k++)
         {
             for (int j = 0; j < OrdinaryTeams; j++)
             {
@@ -195,12 +221,63 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             }
         }
 
+        // DMs: the heavy user with every partner, each partner with the next PartnerChain partners, ordinary user k with
+        // OrdinaryDms partners. dm_pairs keeps user_a below user_b in SQL Server's uniqueidentifier order.
+        using DataTable dmTable = Table(("conversation_id", typeof(Guid)), ("user_a", typeof(Guid)), ("user_b", typeof(Guid)), ("created_at", typeof(DateTime)));
+        void AddDm(Guid one, Guid other)
+        {
+            Guid id = Guid.CreateVersion7();
+            conversationTable.Rows.Add(id, (byte)0, "corp.example", DBNull.Value, 1L, now, false, now, now, 0L, 1L, DBNull.Value);
+            memberTable.Rows.Add(id, one, (byte)0, 0L, 0, false, (byte)0, now, 1L);
+            memberTable.Rows.Add(id, other, (byte)0, 0L, 0, false, (byte)0, now, 1L);
+            bool oneFirst = new SqlGuid(one).CompareTo(new SqlGuid(other)) < 0;
+            dmTable.Rows.Add(id, oneFirst ? one : other, oneFirst ? other : one, now);
+        }
+
+        for (int i = 0; i < HeavyDms; i++)
+        {
+            AddDm(Heavy, partners[i]);
+            for (int j = 1; j <= PartnerChain && i + j < HeavyDms; j++)
+            {
+                AddDm(partners[i], partners[i + j]);
+            }
+        }
+
+        for (int k = 1; k <= OrdinaryUsers; k++)
+        {
+            for (int j = 0; j < OrdinaryDms; j++)
+            {
+                AddDm(users[k], partners[((k * OrdinaryDms) + j) % HeavyDms]);
+            }
+        }
+
+        // Team channels: channel i in team i % Teams; the heavy user in every other one, ordinary user k in OrdinaryChannels.
+        var channels = new Guid[Channels];
+        for (int i = 0; i < Channels; i++)
+        {
+            channels[i] = Guid.CreateVersion7();
+            conversationTable.Rows.Add(channels[i], (byte)2, "corp.example", $"channel {i}", 1L, now, false, now, now, 0L, 1L, teams[i % Teams]);
+            if (i % 2 == 0)
+            {
+                memberTable.Rows.Add(channels[i], Heavy, (byte)0, 0L, 0, false, (byte)0, now, 1L);
+            }
+        }
+
+        for (int k = 1; k <= OrdinaryUsers; k++)
+        {
+            for (int j = 0; j < OrdinaryChannels; j++)
+            {
+                memberTable.Rows.Add(channels[((k * 2) + 1 + (j * 2 * OrdinaryUsers)) % Channels], users[k], (byte)0, 0L, 0, false, (byte)0, now, 1L);
+            }
+        }
+
         await using var connection = new SqlConnection(Fixture.ConnectionString);
         await connection.OpenAsync(Ct);
         foreach ((string table, DataTable rows) in new[]
         {
-            ("dbo.users", userTable), ("dbo.conversations", conversationTable), ("dbo.conversation_members", memberTable),
-            ("dbo.messages", messageTable), ("dbo.teams", teamTable), ("dbo.team_members", teamMemberTable),
+            ("dbo.users", userTable), ("dbo.teams", teamTable), ("dbo.conversations", conversationTable),
+            ("dbo.conversation_members", memberTable), ("dbo.dm_pairs", dmTable), ("dbo.messages", messageTable),
+            ("dbo.team_members", teamMemberTable),
         })
         {
             using var copy = new SqlBulkCopy(connection) { DestinationTableName = table, BulkCopyTimeout = 600, BatchSize = 50_000 };

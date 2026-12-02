@@ -26,8 +26,8 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
             Statement,
             () => reader.ReadScopesAsync(population.Heavy, null, SearchOptions.MaxScopes, Ct),
             () => reader.ReadScopesAsync(population.Ordinary, null, SearchOptions.MaxScopes, Ct),
-            SkewedPlanPopulation.HeavyGroups + 2,
-            SkewedPlanPopulation.OrdinaryGroups + 2);
+            SkewedPlanPopulation.HeavyMemberships,
+            SkewedPlanPopulation.OrdinaryMemberships);
     }
 
     [RequiresSqlServerFact]
@@ -40,8 +40,8 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
             Statement,
             () => reader.ReadSyncAsync(population.Heavy, Ct),
             () => reader.ReadSyncAsync(population.Ordinary, Ct),
-            SkewedPlanPopulation.HeavyGroups + 2,
-            SkewedPlanPopulation.OrdinaryGroups + 2);
+            SkewedPlanPopulation.HeavyMemberships,
+            SkewedPlanPopulation.OrdinaryMemberships);
     }
 
     [RequiresSqlServerFact]
