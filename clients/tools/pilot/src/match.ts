@@ -124,6 +124,22 @@ export function namePatterns(name: string): RegExp[] {
   return patterns;
 }
 
+/** The accessible name on the first line of an element's aria snapshot (`- link "Genel":`). */
+export function snapshotName(snapshot: string): string | null {
+  const first = snapshot.split('\n')[0] ?? '';
+  const double = /^- [\w-]+ "((?:[^"\\]|\\.)*)"/.exec(first);
+  if (double?.[1] !== undefined) {
+    try {
+      return JSON.parse(`"${double[1]}"`) as string;
+    } catch {
+      return double[1];
+    }
+  }
+  const single = /^- [\w-]+ '((?:[^']|'')*)'/.exec(first);
+  if (single?.[1] !== undefined) return single[1].replaceAll("''", "'");
+  return null;
+}
+
 /** One message on the screen. */
 export interface ShownMessage {
   /** "Ozan Pilotoğlu, 05:36", the row's own label. */

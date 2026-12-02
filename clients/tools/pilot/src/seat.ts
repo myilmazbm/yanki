@@ -22,6 +22,7 @@ import {
   namePatterns,
   pieces,
   rowTitle,
+  snapshotName,
   splitPick,
 } from './match.ts';
 import type { Piece, ShownMessage } from './match.ts';
@@ -213,8 +214,11 @@ export class Seat extends Person {
           await this.launch();
           notes.push('the browser had ended: the seat opened it again, on the start page');
         } else if (!this.hasPage) {
-          await this.reopenTab();
-          notes.push('no tab was open: the seat opened one first, on the start page');
+          const opened = await this.reopenTab().then(
+            () => '',
+            (error: unknown) => ` (the app did not load in it: ${reason(error)})`,
+          );
+          notes.push(`no tab was open: the seat opened one first, on the start page${opened}`);
         }
       }
       if (this.hasPage) this.page.setDefaultTimeout(STEP_MS);
@@ -300,7 +304,7 @@ export class Seat extends Person {
     const url = new URL(page.url());
     const head =
       `seat ${String(this.ordinal)} · ${this.name} · ${this.browser} · ` +
-      `${url.pathname}${url.search} · network ${this.isCut ? 'OFF' : 'on'}`;
+      `${this.#foreign() ?? `${url.pathname}${url.search}`} · network ${this.isCut ? 'OFF' : 'on'}`;
     // The app's live regions are visually hidden and keep their last text until the next
     // announcement: printed apart, as what was announced last, never as part of the screen.
     const announcer = page.locator('[data-announcer]');
@@ -341,9 +345,25 @@ export class Seat extends Person {
     return `${head}\n${said}${tree}`;
   }
 
+  /** Read anew each time (a failed step may have left a tab open). */
+  #tabOpen(): boolean {
+    return this.hasPage;
+  }
+
+  /** A tab that does not show the app: the browser's own error page, or an empty tab. */
+  #foreign(): string | null {
+    const url = new URL(this.page.url());
+    if (url.origin === new URL(this.env.baseUrl).origin) return null;
+    return /error/i.test(url.protocol)
+      ? "the browser's own error page (the app is not loaded in the tab)"
+      : 'an empty tab (the app is not loaded in it)';
+  }
+
   /** The open page as an answer names it: its heading and its address. */
   async #where(): Promise<string> {
     if (!this.hasPage) return 'no tab';
+    const foreign = this.#foreign();
+    if (foreign !== null) return foreign;
     const url = new URL(this.page.url());
     const address = `${url.pathname.replace(/^\//, '')}${url.search}`;
     const heading = await this.page
@@ -502,7 +522,8 @@ export class Seat extends Person {
     const pool = roots && inTimeline.length > 0 ? inTimeline : matching;
     const message = pool.at(-1);
     if (message === undefined) throw new SeatError('no message was picked');
-    const others = matching.length - 1;
+    // A thread's first message shows twice while its pane is open: once in each place.
+    const others = new Set(matching.map((row) => `${row.label}\n${row.body}`)).size - 1;
     const rule = roots
       ? "the main timeline's newest"
       : "the newest (the thread pane's when it is open)";
@@ -809,9 +830,11 @@ export class Seat extends Person {
             return { name: label ?? text, href: element.getAttribute('href') ?? '', context };
           })
           .catch(() => ({ name: '', href: '', context: '' }));
+        // The accessible name, as a screen reader gets it (not the drawn badge's digits).
+        const spoken = snapshotName(await locator.ariaSnapshot({ timeout: 2_000 }).catch(() => ''));
         return {
           role: kind,
-          name: excerpt(facts.name, 70),
+          name: excerpt(spoken ?? facts.name, 70),
           href: facts.href.replace(/^\//, ''),
           context: facts.context,
         };
@@ -969,9 +992,15 @@ export class Seat extends Person {
           await editor.press('Enter');
           await gone(editor, 5_000);
         } catch (error) {
-          // Escape leaves the edit: the message stays as it was.
-          await editor.press('Escape', { timeout: 2_000 }).catch(() => undefined);
-          throw new SeatError(`${reason(error)}; the edit was left and the message is unchanged`);
+          // Escape leaves the edit and the message stays as it was; an open mention list takes
+          // the first Escape.
+          for (let tries = 0; tries < 3 && (await isShown(editor)); tries += 1)
+            await editor.press('Escape', { timeout: 2_000 }).catch(() => undefined);
+          throw new SeatError(
+            (await isShown(editor))
+              ? `${reason(error)}; the edit field is still open (press Escape leaves it)`
+              : `${reason(error)}; the edit was left and the message is unchanged`,
+          );
         }
         return `edited ${describeMessage(message)}; new text: "${excerpt(expectedText(list))}"${others}`;
       }
@@ -1009,6 +1038,14 @@ export class Seat extends Person {
         const words = rest(0);
         if (words.trim() === '') throw new SeatError('search for what? give the words');
         const results = await this.#step('search', () => search(this.page, t, words));
+        // The region shows before its answer: wait for results or for "nothing found".
+        await results
+          .getByRole('link')
+          .first()
+          .or(results.getByText(t.search('noResultsTitle')))
+          .first()
+          .waitFor({ timeout: 10_000 })
+          .catch(() => undefined);
         const count = await results.getByRole('link').count();
         return `searched for "${words}": ${plural(count, 'result', 'results')} on the screen`;
       }
@@ -1132,6 +1169,14 @@ export class Seat extends Person {
         return 'the network is back';
       case 'reload':
         await this.#step('reload the page', () => this.page.reload({ timeout: 60_000 }));
+        // The app redirects its start address itself: the answer names where it landed.
+        await this.page
+          .getByRole('navigation', { name: t.shell('navLabel') })
+          .waitFor({ timeout: 10_000 })
+          .catch(() => undefined);
+        await this.page
+          .waitForURL((url) => url.pathname !== '/', { timeout: 3_000 })
+          .catch(() => undefined);
         return `reloaded: ${await this.#where()}`;
       case 'close-tab':
         if (!this.browserRunning || !this.hasPage) return 'no tab was open; nothing was closed';
@@ -1145,7 +1190,13 @@ export class Seat extends Person {
         }
         if (this.hasPage)
           return `a tab is already open: ${await this.#where()}; nothing was opened`;
-        await this.#step('open a tab', () => this.reopenTab());
+        try {
+          await this.reopenTab();
+        } catch (error) {
+          // The tab is there and the app did not load in it (the network is off, say).
+          if (!this.#tabOpen()) throw new SeatError(`could not open a tab: ${reason(error)}`);
+          return `opened a tab, but the app did not load in it (${reason(error)}): ${await this.#where()}`;
+        }
         this.page.setDefaultTimeout(STEP_MS);
         return `opened a tab on the start page: ${await this.#where()}`;
       case 'open-link': {
