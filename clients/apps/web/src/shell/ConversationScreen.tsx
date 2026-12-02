@@ -124,7 +124,8 @@ export function ConversationScreen({
             aria-label={t('threadPane')}
             className="flex w-(--yk-layout-panel) shrink-0 flex-col border-s border-line bg-surface"
           >
-            <PartBoundary className="p-4">
+            {/* The panel's own close control and Escape come with its code: the note offers one. */}
+            <PartBoundary className="p-4" onDismiss={onCloseThread}>
               <Suspense fallback={<ThreadLoading label={t('threadLoading')} />}>
                 <MessageSlotsContext value={THREAD_SLOTS}>
                   <ThreadPanel

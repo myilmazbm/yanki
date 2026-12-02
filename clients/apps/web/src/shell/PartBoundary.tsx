@@ -11,14 +11,17 @@ import { shellMessages } from './messages.ts';
 
 /**
  * The one line a feature whose code could not be loaded shows in its place: it says so, that it is
- * tried again when the connection is back, and offers to try now.
+ * tried again when the connection is back, and offers to try now (and to close the note, where
+ * `onDismiss` is given: a note that stands in for a dialog or a pane).
  */
 export function PartNote({
   className,
   onRetry,
+  onDismiss,
 }: {
   readonly className?: string | undefined;
   readonly onRetry: () => void;
+  readonly onDismiss?: (() => void) | undefined;
 }) {
   const t = useT(shellMessages);
   return (
@@ -30,12 +33,18 @@ export function PartNote({
       <Button size="sm" variant="secondary" onClick={onRetry}>
         {t('retry')}
       </Button>
+      {onDismiss === undefined ? null : (
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          {t('dismiss')}
+        </Button>
+      )}
     </div>
   );
 }
 
 interface CatcherProps {
   readonly online: boolean;
+  readonly onFailed?: (() => void) | undefined;
   readonly fallback: (retry: () => void) => ReactNode;
   readonly children: ReactNode;
 }
@@ -59,6 +68,7 @@ class PartCatcher extends Component<CatcherProps, CatcherState> {
 
   override componentDidCatch(error: unknown): void {
     if (!isChunkLoadError(error)) return;
+    this.props.onFailed?.();
     void judgeChunkFailure(error).then((verdict) => {
       this.setState((state) =>
         state.failure?.error === error ? { failure: { error, verdict } } : state,
@@ -88,28 +98,36 @@ class PartCatcher extends Component<CatcherProps, CatcherState> {
  * The boundary of one lazy part (an action's code, a dialog, a picker, the thread panel): when the
  * part cannot be loaded, its place shows {@link PartNote} (with `keep` above it: what the place
  * showed before the part, such as the message under its editor), or nothing when `quiet`; the
- * rest of the screen stays.
+ * rest of the screen stays. `onFailed` runs once a load fails: a dialog's site closes the dialog
+ * there, so the retry (on the note or when the connection is back) only loads the code and never
+ * opens a dialog the user asked for minutes ago; the next open shows it. `onDismiss` gives the
+ * note a close control (a note that floats, or that stands in for a pane).
  */
 export function PartBoundary({
   className,
   keep,
   quiet = false,
+  onFailed,
+  onDismiss,
   children,
 }: {
   readonly className?: string | undefined;
   readonly keep?: ReactNode;
   readonly quiet?: boolean;
+  readonly onFailed?: (() => void) | undefined;
+  readonly onDismiss?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const online = useConnectionState() === 'online';
   return (
     <PartCatcher
       online={online}
+      onFailed={onFailed}
       fallback={(retry) =>
         quiet ? null : (
           <>
             {keep}
-            <PartNote className={className} onRetry={retry} />
+            <PartNote className={className} onRetry={retry} onDismiss={onDismiss} />
           </>
         )
       }

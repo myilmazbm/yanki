@@ -25,6 +25,7 @@ export default defineCatalog({
   routeError: 'Bir şeyler ters gitti.',
   serverUnreachable: 'Sunucuya ulaşılamıyor.',
   retry: 'Yeniden dene',
+  dismiss: 'Kapat',
   notFound: 'Bu sayfa bulunamadı.',
   goHome: 'Ana sayfaya dön',
   adminTitle: 'Yönetim paneli',

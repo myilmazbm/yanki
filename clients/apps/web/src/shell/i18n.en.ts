@@ -26,6 +26,7 @@ export default {
   routeError: 'Something went wrong.',
   serverUnreachable: 'The server cannot be reached.',
   retry: 'Try again',
+  dismiss: 'Close',
   notFound: 'This page was not found.',
   goHome: 'Go to the start page',
   adminTitle: 'Administration',

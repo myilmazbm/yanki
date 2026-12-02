@@ -416,7 +416,9 @@ function RowDialogs({
   // A row whose dialogs were never opened carries no boundary (the timeline is a hot path).
   if (!used.delete && !used.reactions) return null;
   return (
-    <PartBoundary className="mt-1 px-2">
+    // A dialog whose code cannot be loaded closes (the note stands under the message): a retry
+    // then only loads the code, and the dialog opens at the next ask, never by itself.
+    <PartBoundary className="mt-1 px-2" onFailed={onClose}>
       <Suspense fallback={null}>
         {used.delete ? (
           <DeleteDialog

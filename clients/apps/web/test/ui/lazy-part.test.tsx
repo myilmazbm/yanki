@@ -4,7 +4,7 @@
 // the feature are not the boundary's: they go on to the route's boundary as before.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { createTranslator } from '@yanki/i18n';
-import { Component, Suspense } from 'react';
+import { Component, Suspense, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { registerConnectionSource } from '../../src/platform/connection.ts';
@@ -134,4 +134,43 @@ test('a part that is gone after an upgrade, and a bug of a feature, go on to the
   await screenWith(Broken);
   await screen.findByText('route error');
   expect(screen.queryByText(t('partFailed'))).toBeNull();
+});
+
+test('a dialog whose code failed closes: the retry loads it and never opens it by itself', async () => {
+  undo.push(setChunkProbe(probe({ online: () => false })));
+  let calls = 0;
+  const part = lazyPart('Dialog', () => {
+    calls += 1;
+    return calls === 1
+      ? Promise.reject(chunkError())
+      : Promise.resolve(({ open }: { open: boolean }) => <p>{open ? 'dialog open' : 'closed'}</p>);
+  });
+  const Dialog = part.Component;
+  const dismissed = vi.fn();
+  function Site() {
+    const [open, setOpen] = useState(true);
+    return (
+      <PartBoundary
+        onFailed={() => {
+          setOpen(false);
+        }}
+        onDismiss={dismissed}
+      >
+        <Suspense fallback={null}>
+          <Dialog open={open} />
+        </Suspense>
+      </PartBoundary>
+    );
+  }
+  await screenWith(Site);
+  await screen.findByText(t('partFailed'));
+  // A note that stands in for a dialog or a pane can be closed.
+  screen.getByRole('button', { name: t('dismiss') }).click();
+  expect(dismissed).toHaveBeenCalledTimes(1);
+
+  await setConnection('offline');
+  await setConnection('online');
+  await screen.findByText('closed');
+  expect(calls).toBe(2);
+  expect(screen.queryByText('dialog open')).toBeNull();
 });

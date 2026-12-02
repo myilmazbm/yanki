@@ -19,8 +19,14 @@ export function ReactionDetail(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
+  // A failed load closes the dialog: the retry then loads the code without opening it by itself.
   return (
-    <PartBoundary className="mt-1 px-2">
+    <PartBoundary
+      className="mt-1 px-2"
+      onFailed={() => {
+        props.onOpenChange(false);
+      }}
+    >
       <Suspense fallback={null}>
         <ReactionDetailDialog {...props} />
       </Suspense>
