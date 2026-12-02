@@ -10,6 +10,7 @@ pnpm --filter @yanki/web-perf measure                          # aynısı, clien
 node clients/tools/web-perf/measure.mjs                       # 5 koşu × (doğal, 4×) × (fix, spike-c)
 node clients/tools/web-perf/measure.mjs --runs 1 --modes native --variants fix
 node clients/tools/web-perf/measure.mjs --skip-build --profile  # kaydırırken ana iş parçacığının profili
+node clients/tools/web-perf/measure.mjs --split --runs 3 --modes native --variants fix  # geçişin dökümü (tanı)
 ```
 
 ## Ne yapar
@@ -189,3 +190,33 @@ Yargı: doğal hızda satırlar ağırlaşmış olarak bir insanın fark edeceğ
 yukarı kaydırma önceyle aynı aralıkta; atlamadaki 4 ms koşular arası oynamanın içindedir: düzey 0'da da önce 25, sonra 30 ms),
 bu yüzden profil çıkarılmadı. Düzey 3'te atlamanın düzey 0'a göre uzun olması (25'e karşı 63 ms) pakette değil, "önce"de de
 vardır. 4× değerleri kayıttır (kapı doğal hızdadır). Ham sonuçlar ve günlükler paketin geçici klasöründe kaldı.
+
+## Geçişin dökümü (`--split`, `m3-web-switch2`)
+
+`--split` soğuk açılıştan sonra yalnız beş ilk açılışı ve aynı beşe geri dönüşü koşar. Her açılış için yol değişiminden
+boyamaya kadar olan aynı aralıkta (`probe.js`, `openSplit`): her DOM değişikliği partisi (bir React işlemesinin değişiklikleri
+tek gözlemci çağrısında gelir), bir yükleme göstergesinin görünüşü, yeni listenin ve ilk satırının DOM'a girişi, her
+IndexedDB okumasının başlangıcı ve yanıtı; aynı anda alınan tarayıcı izinden ana iş parçacığının betik, stil, yerleşim,
+boyama, çöp toplama ve boş süresi. Sonda 20 konuşma daha açılır ve çöp toplamadan sonra her birinin bıraktığı JS yığını
+yazılır (bellekte tutulan pencerenin ağırlığı). Ek gözlemci biraz maliyet katar: dökümün toplamı kayıt satırı değildir.
+
+İlk ölçüm (2026-12-02, paylaşılan makine, yük dosyası yokken; doğal hız, Edge 158, 1920×1080; üç koşu × beş açılış,
+ortanca; tanıdır). "Önce" `e54c662`, "sonra" son açılan pencerelerin bellekte tutulması:
+
+|                                           | ilk açılış, önce | geri dönüş, önce | ilk açılış, sonra | geri dönüş, sonra |
+| ----------------------------------------- | ---------------- | ---------------- | ----------------- | ----------------- |
+| ilk DOM işlemesi, ms                      | 4,2              | 3,8              | 4,0               | 3,9               |
+| yükleme göstergesi, ms                    | 4,3              | 3,8              | 4,1               | yok               |
+| yeni liste DOM'da, ms                     | 13,4             | 11,8             | 13,2              | 4,6               |
+| ilk satır DOM'da, ms                      | 27,8             | 23,4             | 24,9              | 16,6              |
+| boyandı, ms                               | 36,0             | 31,6             | 32,8              | 23,6              |
+| IndexedDB okuması (sayı)                  | 103              | 103              | 103               | 51                |
+| ana iş parçacığı: betik / stil / yerleşim | 18,0 / 2,7 / 4,8 | 16,9 / 2,6 / 3,7 | 17,0 / 2,5 / 4,5  | 13,7 / 2,1 / 3,4  |
+| ana iş parçacığı: boyama / boş            | 3,2 / 1,5        | 3,2 / 1,4        | 3,0 / 1,4         | 2,3 / 0,5         |
+| konuşma başına kalan JS yığını, kB        | 81               |                  | 133               |                   |
+
+Önce geri dönüş ilk açılışın işini yineler: yükleme göstergesi, depodan yerleştirme (51 okuma), satırlı işleme. Sonra
+satırlar ilk işlemededir; yeni listeyle ilk satır arasındaki ~12 ms sanal listenin görünür alanı ölçüp satırları ikinci
+işlemede çizmesidir. Geri dönüşteki 51 okuma pencerenin değil, listenin önceden istediği eski sayfanındır (ekranın
+gösterdiği satırlar pencerenin üst 25 satırına değer; ilk açılışta da olur, satırlar çizildikten sonra başlar). Tutulan
+pencere başına yaklaşık 52 kB (50 satır): 50 pencere ~2,6 MB; en çok 200 satırlık bir pencereyle üst sınır ~10 MB.
