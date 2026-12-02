@@ -600,4 +600,62 @@ describe('a 429 of /sync or of a fill (docs/protocol.md "Akış denetimi")', () 
     expect(t.engine.conversation(CONV)?.revWatermark).toBe(3n);
     t.engine.dispose();
   });
+
+  it('a fill that waited for a fill slot does not start inside the floor another fill set', async () => {
+    const clock = createFakeClock();
+    const other = '0190f5b4-0000-7000-8000-0000000000c2';
+    const changesAt: number[] = [];
+    const api = {
+      sync: (): Promise<SyncResult> =>
+        Promise.resolve({
+          conversations: [
+            { ...row(0n), lastRev: 3n },
+            { ...row(0n), id: other, lastRev: 3n },
+          ],
+          serverTime: 0,
+        }),
+      history: () => Promise.resolve({ messages: [], rangeFrom: 1n, rangeTo: 0n, hasMore: false }),
+      changes: (_id: string, sinceRev: bigint) => {
+        changesAt.push(clock.now());
+        if (changesAt.length === 1) {
+          // The 429 comes 100 ms later, while the second fill waits for the slot.
+          return new Promise((_resolve, reject) => {
+            clock.setTimeout(() => {
+              reject(rateLimited());
+            }, 100);
+          });
+        }
+        return Promise.resolve({
+          changes: [],
+          rangeFromRev: sinceRev + 1n,
+          rangeToRev: 3n,
+          hasMore: false,
+        });
+      },
+    } as unknown as ChatApi;
+    // One fill slot: the second fill waits for it while the first gets the 429.
+    const engine = new SyncEngine({
+      storage: new MemoryStorage(),
+      api,
+      timers: clock,
+      random: () => 0,
+      tuning: { maxConcurrentFills: 1 },
+    });
+    await engine.open(USER);
+    await engine.applySync(
+      { conversations: [row(0n), { ...row(0n), id: other }], serverTime: 0 },
+      new Map(),
+    );
+    engine.resume();
+    await engine.handleOpen(create(WelcomeSchema, { userId: USER }));
+    for (let i = 0; i < 90; i += 1) {
+      for (let j = 0; j < 10; j += 1) await flush();
+      await clock.advanceAsync(500);
+    }
+    expect(changesAt.length).toBeGreaterThanOrEqual(3);
+    for (const at of changesAt.slice(1)) {
+      expect(at - (changesAt[0] ?? 0)).toBeGreaterThanOrEqual(100 + 5_000);
+    }
+    engine.dispose();
+  });
 });

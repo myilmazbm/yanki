@@ -484,7 +484,8 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   private syncScope: Set<string> | 'full' = new Set();
   private syncFailures = 0;
   /**
-   * After a `429` of `/sync` or of a fill, neither runs before this time (`timers.now()`): the
+   * After a `429` of `/sync` or of a fill, neither starts before this time (`timers.now()`; the
+   * later pages of a fill that already runs are not held back): the
    * answer's `retryAfterMs` is a floor under the engine's own backoff (docs/protocol.md
    * "Akış denetimi"; the server's catch-up admission counts both routes of a user together).
    */
@@ -2228,12 +2229,21 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
   async fillNow(id: string): Promise<void> {
     const c = this.mirror.get(id);
     if (c === undefined || !this.hasHole(c)) return;
-    const wait = this.catchUpNotBefore - this.timers.now();
-    if (wait > 0) {
-      await new Promise<void>((resolve) => this.timers.setTimeout(resolve, wait));
-      if (this.isDisposed()) return;
+    for (;;) {
+      const wait = this.catchUpNotBefore - this.timers.now();
+      if (wait > 0) {
+        await new Promise<void>((resolve) => this.timers.setTimeout(resolve, wait));
+        if (this.isDisposed()) return;
+      }
+      await this.acquireFill();
+      if (this.isDisposed()) {
+        this.releaseFill();
+        return;
+      }
+      // A 429 that set the floor while this waited for a fill slot sends it back to wait.
+      if (this.timers.now() >= this.catchUpNotBefore) break;
+      this.releaseFill();
     }
-    await this.acquireFill();
     try {
       await this.fillSeq(id);
       await this.fillRev(id);
@@ -2297,6 +2307,13 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     }
     state.running = true;
     await this.acquireFill();
+    if (this.isDisposed() || this.timers.now() < this.catchUpNotBefore) {
+      // Another fill's 429 set the floor while this one waited for a fill slot: give the slot back.
+      this.releaseFill();
+      state.running = false;
+      if (!this.isDisposed() && this.fills.get(id) === state) this.armFill(id, state, 0);
+      return;
+    }
     let retry = false;
     // The committed row is replaced, never mutated, so this keeps the watermarks of before.
     const before = this.mirror.get(id);
