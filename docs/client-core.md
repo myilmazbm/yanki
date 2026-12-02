@@ -847,6 +847,25 @@ uzanıyorduysa, liste son satırı gösteriyorken (ya da henüz ne gösterdiğin
 yerleştirilir: okuyucu zaten en yenideydi. Yukarı kaydırmış okuyucu yerini korur; pencere artık en yeniye uzanmaz
 (`hasNewer`), liste "Yeni mesajlar var" düğmesini gösterir ve `loadNewer` pencereyi en yeni mesajlara yerleştirir.
 
+**Okundu: açılış yeri ve okuma raporu** (P20 (ha) (1) ve (2), `m3-web-read`). Okunmamışı olan konuşma (`start`
+`unread`) başkasının silinmemiş ilk okunmamış kök mesajında açılır ((bw)), o mesaj ne kadar gerideyse de. Arama okuma
+imlecinden (görünürlük sınırının altından değil) yukarı yürür: önce cihazda tutulan satırlar, sonra sunucunun geçmişi
+sayfa sayfa (`loadAround`: önce imlecin çevresi, sonra 100'er `seq`'lik yeni sayfalar; geçmiş sayfası yanıtları da
+sayar). Her adım ya yukarı ilerler ya da aramayı bitirir: aralık büyümüyor ve sunucu "daha var" diyorsa aynı sayfa yeniden
+okunmaz. İmleç binlerce `seq` gerideyse istek sayısı yaklaşık `uzaklık / 100 + 2`'dir. Arama sürerken pencere
+yerleşmemiştir (`loaded` `false`, ekran yükleniyor gösterir). En yeni mesaja kadar böyle bir mesaj yoksa (okunmamışın
+hepsi yanıt, kullanıcının kendi mesajı ya da silinmiş satır) pencere en yeni mesajlarda açılır; bu tek durumdur. Sunucu
+okunamazsa (ağ gitti) pencere cihazın tuttuğu en yeni mesajlarda açılır ve orada görülen hiçbir şey okuma imlecini
+taşımaz: arada gösterilmeyen mesajlar vardır. Bu tutma kullanıcının istediği bir sonraki yerleştirmeyle (en yeniye dönüş,
+bir atlama) kalkar; konuşmanın bir sonraki açılışı ilk okunmamışı yeniden arar.
+
+Okuma raporu görülen en yüksek kökün `seq`'idir; okuyucu konuşmanın sonundaysa kesintisiz su işareti `W`'dir (protokol:
+ana görünüm sondayken `MarkRead{seq: W}`, yanıtlar da okunmuş sayılır). "Sonunda" üç koşuldur: pencere en yeni mesaja
+uzanır, en yeni satırı görüldü (ekranda bütünüyle, sayfa okunabilirken) ve satırları görünümün şimdiki `messagesVersion`'ında
+okunmuştur (bekleyen yeniden okuma yok: `W`'nin altında satırlara girmemiş bir kök kalmaz). `W` görünümdedir
+(`ConversationView.seqWatermark`). İmleç `W`'ye ulaşınca motor bahsetme sayacını sıfırlar (T4), en yeni `seq`'i yanıt
+olan konuşmada da. Thread paneli imleci taşımaz.
+
 ## Sonra
 
 - **Ağ farkındalığı:** `Platform.network` bağlanınca çevrimdışıyken boşuna deneme yapılmaz.
