@@ -175,6 +175,14 @@ internal sealed class RevMetrics
         : ticks >= WaveFromTicks && ticks < WaveToTicks ? RevPhase.Wave
         : RevPhase.Sustained;
 
+    /// <summary>
+    /// Whether a WS error answer is a refusal of the burst phase, counted and not judged (docs/m3-plan.md P20 (hi)
+    /// decision 1): a <c>RATE_LIMITED</c> that the generator matched to its own request (<paramref name="matched"/>: the
+    /// rid was pending) whose intended moment lies in <c>[burst, burst end)</c>. Anything else stays a failure.
+    /// </summary>
+    public bool IsBurstRefusal(bool matched, string code, long intended) =>
+        matched && code == "ERROR_CODE_RATE_LIMITED" && PhaseOf(intended) == RevPhase.Burst;
+
     public void RecordDelivery(long intended, long latency, RunMetrics run)
     {
         if (run.InSteady(intended))

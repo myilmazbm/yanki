@@ -43,4 +43,27 @@ public sealed class BurstRateLimitRuleTests
         Assert.True(passed == c.Passed, $"{name}: value {c.Value}");
         Assert.Equal(passed, verdict.Passed);
     }
+
+    public static TheoryData<string, bool, string, long, bool> Placements => new()
+    {
+        // name, rid matched, code, intended (burst [1000, 2000), wave [5000, 6000)), counted in the burst
+        { "inside", true, "ERROR_CODE_RATE_LIMITED", 1500, true },
+        { "at the start", true, "ERROR_CODE_RATE_LIMITED", 1000, true },
+        { "at the end", true, "ERROR_CODE_RATE_LIMITED", 2000, false },
+        { "before", true, "ERROR_CODE_RATE_LIMITED", 999, false },
+        { "in the wave", true, "ERROR_CODE_RATE_LIMITED", 5500, false },
+        { "unknown rid", false, "ERROR_CODE_RATE_LIMITED", 1500, false },
+        { "another code", true, "ERROR_CODE_UNAVAILABLE", 1500, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(Placements))]
+    public void Only_a_matched_refusal_intended_in_the_burst_phase_is_counted(string name, bool matched, string code, long intended, bool counted)
+    {
+        var rev = new RevMetrics();
+        rev.SetBurst(1000, 2000);
+        rev.SetWave(5000, 6000);
+
+        Assert.True(counted == rev.IsBurstRefusal(matched, code, intended), name);
+    }
 }
