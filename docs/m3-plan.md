@@ -1766,6 +1766,20 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   girdi (eşik makineye bağlı, yalnız arama sürecinde görüldü); "arama düğümünü SQL Server'la aynı makineye koymayın"
   cümlesi **girmedi** (tek sunuculu `--role all` kurulumuyla çelişir; `m3-stalls` disk yerleşimi için kanıt getirirse
   o zaman yazılır). (8) Yazarın testi tek başına geçip bütün koşuda 5'te 2 kalıyordu; düzeltme turu onardı (kabul).
+  (hh) **Pilotun altıncı ajan oturumu (2026-12-03, 09:25–09:38 yerel; on koltuk, 20 bulgu, gönderilemeyen mesaj yok)
+  ve ayıklaması (dört okuyucu; kod, belgeler, günlük).** Ayrıntı `docs/m3-pilot.md` §5'te. *Doğrulananlar:* `m3-web-fixes12`'nin
+  kendi gönderim işareti ve önceki turların düzeltmeleri canlı pilotta beklendiği gibi. *Kusur, düzeltilir
+  (`m3-web-fixes13`):* menüden bir öğe seçilince ya da menüden açılan pencere kapanınca odak düğmeye programla döner ve
+  ipucu açık kalır. Aynı pakette denetlenir: arşivlenmiş sohbette "Yanıt dizisinde yanıtla"nın sunulması. *Kusur değil
+  (tasarım ya da ajan):* silinen bahsetmenin satır işareti (protokol: silme sayacı değiştirmez), yeniden yüklemeden sonra
+  üst sınır olan okunmamış sayısı ((ha)), açıkken gelen birebir mesaj, sekmesini kapatan iş arkadaşının çevrimdışı
+  görünmesi, başında duran grupta yukarı kaydırma, silinmiş mesajdaki eylemler ((fn)). *M4 listesine:* (1) sohbet listesi
+  satırının saati thread yanıtlarını sayar, önizlemesi saymaz (saat hiç kararlaştırılmamıştı): satır son etkinliği
+  adlandırmalı ("yanıt: …") ya da sıra ve saat son kök mesaja göre olmalı; ilki çekirdek sorgusu, ikincisi sözleşme
+  ister. Yalnız saati kökünkine çekmek sırayla saati ayırır, yapılmadı. (2) Görülmemiş thread bahsetmesi varken satırın
+  "Sizden bahsedildi" işaretini koruması: (hc) (1) kararı duruyor (satır ile etkinlik bilerek ayrışır), ama iki ajan
+  satırda da işaret bekledi; çekirdekte 6–10 satır, boyut bütçesinin kalanını yer. *İzlenir:* betikli istemci 15'in tek
+  okuma zaman aşımı (düzenek olası). Oturum yük bayrağı alınmadan koştu (ölçüm paketleri kod aşamasındaydı).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
