@@ -58,11 +58,12 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// walk that would read every visible document. The rule is unchanged; the walk no longer pays without limit for its
 /// mistakes (<see cref="QueryWalk"/>): a segment where some requirement has no document is not read (its scope documents
 /// go to a deferred count that reads at most <see cref="QueryPolicy.CountAhead"/> units plus as much as the walk), and once
-/// the walk has done twice the chosen form's estimate and the other form's estimate (<see cref="Units"/>; at least
-/// <see cref="QueryPolicy.RunnerAfter"/> units) the other form's scan reads every window beside it, one turn in
-/// <see cref="QueryPolicy.RunnerRatio"/> + 1, and leads once it finishes a window first.
-/// A page then costs at most about 2 (r + 1) times the cheaper form's work, plus those floors. The estimate in µs is
-/// turned into work units (<see cref="QueryWork.Units"/>) by <see cref="PostingMicros"/>.</para>
+/// the walk has done S units (<see cref="Units"/>: twice the chosen form's estimate E, or the other form's estimate when
+/// that is more, at most 4 E, at least <see cref="QueryPolicy.RunnerAfter"/>) the other form's scan reads every window
+/// beside it, one turn in <see cref="QueryPolicy.RunnerRatio"/> + 1, and leads once it finishes a window first.
+/// A page then costs at most about 2 (r + 1) times the cheaper form's work, plus S, <see cref="QueryPolicy.CountAhead"/>
+/// and a few turns per segment; S is bounded by the chosen form's estimate, not by the cheaper form's actual work.
+/// The estimate in µs is turned into work units (<see cref="QueryWork.Units"/>) by <see cref="PostingMicros"/>.</para>
 /// </summary>
 internal static class FormSelection
 {
@@ -161,8 +162,9 @@ internal static class FormSelection
 /// <param name="ParallelAfter">Work units after which a term-form walk reads its next segments side by side.</param>
 /// <param name="RunnerAfter">
 /// Walk work (<see cref="QueryWork.Units"/>) after which the other form runs beside the chosen one in every window, at
-/// least (m3-search-skew; <see cref="QueryWalk"/>): the walk starts it after twice its own form's estimate or after this
-/// many units, whichever is more. <see cref="long.MaxValue"/>: never (the chosen form alone, a diagnostic).
+/// least (m3-search-skew; <see cref="QueryWalk"/>): the walk starts it after twice its own form's estimate (or the other
+/// form's estimate, at most four times its own) or after this many units, whichever is more. <see cref="long.MaxValue"/>:
+/// never (the chosen form alone, a diagnostic).
 /// </param>
 /// <param name="RunnerChunk">Units the other form reads per turn once it runs.</param>
 /// <param name="RunnerRatio">Turns of the chosen form per turn of the other: the chosen form reads <c>RunnerRatio × RunnerChunk</c> units a turn.</param>

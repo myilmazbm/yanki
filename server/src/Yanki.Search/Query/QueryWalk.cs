@@ -40,8 +40,9 @@ namespace Yanki.Search.Query;
 /// whatever order the segments are counted in (a bit per seq), so it completes only once every visible seq has been seen
 /// in a segment or window that the walk has finished offering; a scope that never completes is read to the end of every
 /// later segment, as before.</para>
-/// <para><b>2. The other scan beside the chosen one.</b> Once the walk has done more than twice its chosen form's estimate
-/// and as much as the other form's estimate (and at least <see cref="QueryPolicy.RunnerAfter"/> units), every window is read by both scans in turns, the chosen
+/// <para><b>2. The other scan beside the chosen one.</b> Once the walk has done S units, S twice its chosen form's estimate
+/// E, or the other form's estimate when that is more, but at most 4 E, and at least <see cref="QueryPolicy.RunnerAfter"/>
+/// units, every window is read by both scans in turns, the chosen
 /// one <see cref="QueryPolicy.RunnerRatio"/> × <see cref="QueryPolicy.RunnerChunk"/> units, then the other one
 /// <see cref="QueryPolicy.RunnerChunk"/> units, until one of them has read the whole window; that one's offers cover the
 /// window, the other's partial offers are a subset. A window that the scope scan did not finish is put on the deferred
@@ -53,11 +54,15 @@ namespace Yanki.Search.Query;
 /// stop in every form), at the end, or by the count. The count of the conversation form completes at the same point or,
 /// when part of it was deferred, after the walk has done at most as much work again as the deferred part (which the
 /// conversation form had read itself). So a page costs at most twice the walk (the count's allowance) and the walk at
-/// most (r + 1) times the cheaper scan per window: about 2 (r + 1) = 10 times the term form's work and 4 (r + 1) = 20
-/// times the conversation form's, plus the start of the other scan (twice the chosen form's estimate, or the other's),
+/// most (r + 1) times the cheaper scan per window once the other scan runs: about 2 (r + 1) = 10 times the term form's
+/// work and 4 (r + 1) = 20 times the conversation form's, plus the start S (at most max(4 E, RunnerAfter)),
 /// <see cref="QueryPolicy.CountAhead"/>, a chunk per window and turn and a single pass of at most
-/// <see cref="QueryPolicy.SinglePass"/> scope documents per segment. When the rule chose right, the other scan never
-/// starts and the deferred count reads at most the allowance.</para>
+/// <see cref="QueryPolicy.SinglePass"/> scope documents per segment. S is the one term that is not a fixed floor: it is
+/// bounded by the rule's estimate of the chosen form, not by what the cheaper form actually costs, so a page whose chosen
+/// form costs far more than its estimate while the other costs far less (the term form chosen, the matches all in the
+/// caller's own newest conversations, the lead's newest postings in conversations the caller cannot see) pays up to 4 E
+/// before it switches. When the rule chose right, the other scan never starts and the deferred count reads at most the
+/// allowance.</para>
 /// <para><b>Windows.</b> The scope scan collects a window's scope postings when it reads the window, not the whole
 /// segment first, so a page that fills in the newest window of a segment stops there however many visible documents the
 /// segment holds.</para>
@@ -142,9 +147,10 @@ internal sealed class QueryWalk : IDisposable
     /// <param name="estimateMicros">The rule's estimate for <paramref name="form"/> (µs, <see cref="FormChoice"/>).</param>
     /// <param name="otherMicros">
     /// The rule's estimate for the other form. The other scan starts once the walk has done twice
-    /// <paramref name="estimateMicros"/> and once <paramref name="otherMicros"/>, in work units, and at least
-    /// <see cref="QueryPolicy.RunnerAfter"/> units: before the chosen form has cost what the other one was expected to cost
-    /// in all, switching is not expected to pay. 0 and 0: at that floor.
+    /// <paramref name="estimateMicros"/>, or <paramref name="otherMicros"/> when that is more (before the chosen form has
+    /// cost what the other one was expected to cost in all, switching is not expected to pay), but at most four times
+    /// <paramref name="estimateMicros"/>, in work units, and at least <see cref="QueryPolicy.RunnerAfter"/> units. 0 and 0:
+    /// at that floor.
     /// </param>
     public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null, Requirements? requirements = null, double estimateMicros = 0, double otherMicros = 0)
     {
@@ -157,8 +163,9 @@ internal sealed class QueryWalk : IDisposable
     public void Dispose() => _counter?.Dispose();
 
     /// <summary>
-    /// The walk units after which the other scan runs: twice the chosen form's estimate and the other form's estimate, at
-    /// least the policy's floor (an infinite estimate, a form that cannot run: never).
+    /// The walk units after which the other scan runs: twice the chosen form's estimate, or the other form's estimate when
+    /// that is more, but never more than four times the chosen form's estimate (the other estimate rests on the same
+    /// independence and can be wrong without limit); at least the policy's floor (an infinite estimate: never).
     /// </summary>
     private static long RunnerStart(QueryPolicy policy, double estimateMicros, double otherMicros)
     {
@@ -167,7 +174,8 @@ internal sealed class QueryWalk : IDisposable
             return long.MaxValue;
         }
 
-        double units = Math.Max(2 * FormSelection.Units(estimateMicros), FormSelection.Units(otherMicros));
+        double chosen = FormSelection.Units(estimateMicros);
+        double units = Math.Min(Math.Max(2 * chosen, FormSelection.Units(otherMicros)), 4 * chosen);
         return !(units > policy.RunnerAfter) ? policy.RunnerAfter : units >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)units;
     }
 
