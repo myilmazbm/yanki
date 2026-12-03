@@ -46,6 +46,38 @@ public sealed class RuntimeMonitorTests
     }
 
     [Fact]
+    public async Task A_row_says_how_short_of_memory_the_collector_found_the_machine()
+    {
+        // m3-memory: the memory load and the high-memory threshold of the collection itself, and its condemn conditions.
+        using var monitor = new RuntimeMonitor(new RuntimeMonitorOptions { CollectionLogMax = RuntimeMonitorOptions.DumpCollectionLogMax });
+        // The load and the threshold come from GC.GetGCMemoryInfo while it still describes this collection; the events
+        // arrive late, and in a parallel test run another test's collection can replace it first (the row then says -1,
+        // as documented). So up to five forced collections: one of them must carry both.
+        JsonElement row = default;
+        long seen = -1;
+        for (int round = 0; round < 5 && (row.ValueKind == JsonValueKind.Undefined || row[24].GetDouble() < 0); round++)
+        {
+            long first = GC.CollectionCount(2);
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            row = default;
+            for (int attempt = 0; attempt < 100 && row.ValueKind == JsonValueKind.Undefined; attempt++)
+            {
+                await Task.Delay(50);
+                row = Log(monitor).EnumerateArray().FirstOrDefault(r => r[0].GetInt64() >= first && r[0].GetInt64() > seen && r[3].GetInt32() == 2 && r[5].GetString() == "blocking");
+            }
+
+            Assert.NotEqual(JsonValueKind.Undefined, row.ValueKind);
+            seen = row[0].GetInt64();
+        }
+
+        double total = Gc(monitor).GetProperty("collectionLog").GetProperty("totalAvailableMemoryMb").GetDouble();
+        Assert.True(row[20].GetBoolean(), "a forced compacting collection compacted");
+        Assert.InRange(row[24].GetDouble(), 1, total);
+        Assert.InRange(row[25].GetDouble(), 1, total);
+        Assert.True(row[26].GetInt64() >= 0, "the per-heap history gave the condemn conditions");
+    }
+
+    [Fact]
     public void Without_the_option_the_report_has_no_collection_log()
     {
         // The load generator's monitor: its report must stay as it was.

@@ -28,7 +28,10 @@ namespace Yanki.Core.Diagnostics;
 /// so the load generator's report stays as it was), each suspension is also kept as one row of a collection log: what the collection was (generation, reason, kind, heaps, the
 /// generation-0 budget), where its pause went (suspending the threads, marking by kind of root as the slowest heap saw it,
 /// what came after the mark, restarting) and what it found (generation sizes before and after, promoted bytes, pinned
-/// objects, handles), from the same informational GC events and <see cref="GC.GetGCMemoryInfo(GCKind)"/>.</para>
+/// objects, handles), from the same informational GC events and <see cref="GC.GetGCMemoryInfo(GCKind)"/>. It also says how
+/// short of memory the collector found the machine (m3-memory): the memory load and the high-memory-load threshold of that
+/// collection, and the conditions that decided its generation (the runtime's condemn reasons, among them high and very
+/// high memory load).</para>
 /// </remarks>
 public sealed class RuntimeMonitor : IDisposable
 {
@@ -305,8 +308,9 @@ public sealed class RuntimeMonitor : IDisposable
         }
 
         json.WriteEndArray();
-        json.WriteString("columns", "gcIndex, utc, atSeconds, generation, reason, type, heaps, gen0BudgetMb, pauseMs, suspendMs, markMs, afterMarkMs, restartMs, markMsByKind[], markPromotedMbByKind[], sizeBeforeMb[gen0..4], sizeAfterMb[gen0..4], promotedMb[gen0..4], pinnedObjects, handles, compacted, mechanisms, pauseMode, memoryPressure");
-        json.WriteString("note", "one row per suspension; markMsByKind is the slowest heap's time per kind of root (the time between its mark events), markMs the slowest heap's whole mark, afterMarkMs from the last mark event to the collection's end (plan, relocate or compact, sweep); -1 or empty where the events did not say; gcIndex -1: a suspension for something else");
+        json.WriteNumber("totalAvailableMemoryMb", Mb(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
+        json.WriteString("columns", "gcIndex, utc, atSeconds, generation, reason, type, heaps, gen0BudgetMb, pauseMs, suspendMs, markMs, afterMarkMs, restartMs, markMsByKind[], markPromotedMbByKind[], sizeBeforeMb[gen0..4], sizeAfterMb[gen0..4], promotedMb[gen0..4], pinnedObjects, handles, compacted, mechanisms, pauseMode, memoryPressure, memoryLoadMb, highMemoryLoadThresholdMb, condemnConditions");
+        json.WriteString("note", "one row per suspension; markMsByKind is the slowest heap's time per kind of root (the time between its mark events), markMs the slowest heap's whole mark, afterMarkMs from the last mark event to the collection's end (plan, relocate or compact, sweep); compacted from the collection's mechanisms (bit 1), else from GC.GetGCMemoryInfo; memoryPressure is the memory load in percent the collection started with (GCGlobalHeapHistory); memoryLoadMb and highMemoryLoadThresholdMb from GC.GetGCMemoryInfo of that collection (the collector is short of memory at or above the threshold); condemnConditions the bits of the runtime's condemn conditions, OR over the heaps (GCPerHeapHistory CondemnReasons1; bit 2 high memory load, bit 3 very high memory load); -1 or empty where the events did not say; a background collection's rows carry -1 in memoryPressure and condemnConditions and almost always in memoryLoadMb and highMemoryLoadThresholdMb (its history events and its GC.GetGCMemoryInfo come after its suspensions have closed), so -1 there does not mean the machine had room; the ephemeral collection that starts a background one (condemn bit 15) carries memoryPressure 0; gcIndex -1: a suspension for something else");
         json.WriteStartArray("rows");
         foreach (CollectionRow row in _collectionLog)
         {
@@ -335,6 +339,9 @@ public sealed class RuntimeMonitor : IDisposable
             json.WriteNumberValue(row.Mechanisms);
             json.WriteNumberValue(row.PauseMode);
             json.WriteNumberValue(row.MemoryPressure);
+            json.WriteNumberValue(row.MemoryLoad < 0 ? -1 : Mb(row.MemoryLoad));
+            json.WriteNumberValue(row.HighMemoryLoadThreshold < 0 ? -1 : Mb(row.HighMemoryLoadThreshold));
+            json.WriteNumberValue(row.CondemnConditions);
             json.WriteEndArray();
         }
 
@@ -618,13 +625,17 @@ public sealed class RuntimeMonitor : IDisposable
         bool Compacted,
         long Mechanisms,
         long PauseMode,
-        long MemoryPressure);
+        long MemoryPressure,
+        long MemoryLoad,
+        long HighMemoryLoadThreshold,
+        long CondemnConditions);
 
     /// <summary>The runtime's GC events (provider <c>Microsoft-Windows-DotNETRuntime</c>, keyword GC, informational).</summary>
     private sealed class GcListener : EventListener
     {
         private const string RuntimeProvider = "Microsoft-Windows-DotNETRuntime";
         private const EventKeywords GcKeyword = (EventKeywords)0x1;
+        private const long CompactionMechanism = 1 << 1;
 
         // Field initializers run before the base constructor, which may already call OnEventSourceCreated.
         private readonly List<EventSource> _early = [];
@@ -655,6 +666,7 @@ public sealed class RuntimeMonitor : IDisposable
         private double[]? _promoted;
         private long _pinned = -1;
         private long _handles = -1;
+        private long _condemnConditions = -1;
 
         public GcListener(RuntimeMonitor owner)
         {
@@ -737,6 +749,17 @@ public sealed class RuntimeMonitor : IDisposable
                     }
 
                     break;
+                case 204: // GCPerHeapHistory_V3: one per heap; the conditions that decided the generation
+                    if (log && _suspendTicks != 0)
+                    {
+                        long conditions = Long(eventData, "CondemnReasons1");
+                        if (conditions >= 0)
+                        {
+                            _condemnConditions = Math.Max(0, _condemnConditions) | conditions;
+                        }
+                    }
+
+                    break;
                 case 4: // GCHeapStats_V2
                     if (log && _suspendTicks != 0)
                     {
@@ -814,6 +837,7 @@ public sealed class RuntimeMonitor : IDisposable
             _promoted = null;
             _pinned = -1;
             _handles = -1;
+            _condemnConditions = -1;
         }
 
         // A heap's mark event closes the time since its previous one (or since the collection started) for that kind.
@@ -848,6 +872,8 @@ public sealed class RuntimeMonitor : IDisposable
 
             double[] sizeBefore = [.. Enumerable.Repeat(-1.0, Generations)];
             bool compacted = false;
+            long memoryLoad = -1;
+            long threshold = -1;
             if (pause.Index >= 0)
             {
                 // The runtime's own account of its last collection of each kind, when one is still this one (the events
@@ -871,7 +897,16 @@ public sealed class RuntimeMonitor : IDisposable
                     }
 
                     compacted = info.Compacted;
+                    memoryLoad = info.MemoryLoadBytes;
+                    threshold = info.HighMemoryLoadThresholdBytes;
                 }
+            }
+
+            // The collection's own mechanisms say whether it compacted (gc_global_mechanism_p: bit 1 = compaction) also
+            // when a later collection has already replaced it in GC.GetGCMemoryInfo.
+            if (_mechanisms >= 0)
+            {
+                compacted = (_mechanisms & CompactionMechanism) != 0;
             }
 
             bool marked = _markByHeap.Count > 0;
@@ -899,7 +934,10 @@ public sealed class RuntimeMonitor : IDisposable
                 compacted,
                 _mechanisms,
                 _pauseMode,
-                _memoryPressure);
+                _memoryPressure,
+                memoryLoad,
+                threshold,
+                _condemnConditions);
         }
 
         private static long Long(EventWrittenEventArgs e, string name)
