@@ -39,8 +39,9 @@ küçülten uyarlama) **kapalı** çalışır: ayar ikili dosyanın çalışma z
 DATAS açıkken api düğümü yük altında tek yığınla kaldı ve birkaç saniyede bir 55–90 ms durdu; kapalıyken işlemci başına bir
 yığın vardır ve toplama yaklaşık yirmi kat seyrekleşir (15.000 kullanıcılık yükte duraklamanın süredeki payı %2,4'ten
 %0,13–0,17'ye indi). Bedeli bellektir: aynı yükte api düğümünün en çok ayırdığı bellek 1,6 GB'tan 2,6–2,8 GB'a, arama
-sürecininki (indeksin eşlenmiş dosyaları hariç) 0,8–0,9 GB'tan 1,5–1,6 GB'a çıkar; işlemci kullanımı değişmez. Düğümü
-boyutlarken bu pay hesaba katılır.
+sürecininki (indeksin eşlenmiş dosyaları hariç) 0,8–0,9 GB'tan 1,5–1,6 GB'a çıkar; işlemci kullanımı değişmez. Bu sayılar
+16 işlemcili bir düğümde ölçüldü: yığın sayısı ve kuşak 0 bütçesi işlemci sayısıyla büyür, roller ayrı süreçlerde
+çalışıyorsa her süreçte ayrı ayrı. Düğümü boyutlarken bu pay hesaba katılır.
 
 ---
 
