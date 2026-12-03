@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
 namespace Yanki.WsLoad;
@@ -396,12 +397,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Guid rid = Yanki.Core.Ids.UuidV7.Shared.Next();
         string metadata = FrameCodec.Metadata(context.Metrics.RunId, intended, sequence);
         byte[] payload = FrameCodec.SendMessage(rid, conversation, Yanki.Core.Ids.UuidV7.Shared.Next(), BodyText.Next(), metadata);
+        StrongBox<long>? written = context.Options.HasRev ? new StrongBox<long>() : null;
         lock (_gate)
         {
-            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation));
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written);
         }
 
-        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream, written));
     }
 
     /// <summary>
@@ -1070,11 +1072,25 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             await foreach (Outgoing item in reader.ReadAllAsync(cancellationToken))
             {
+                // One timestamp serves the lag and the rev report's ack from the write: the moment the generator itself
+                // got to the send. The mark is the send's own cell (no lock, no lookup), set before the frame leaves so
+                // the ack always finds it.
+                long now = item.Intended != 0 ? Stopwatch.GetTimestamp() : 0;
+                if (item.Written is { } mark)
+                {
+                    Volatile.Write(ref mark.Value, now);
+                }
+
                 if (item.Intended != 0 && metrics.InSteady(item.Intended))
                 {
-                    long lag = Stopwatch.GetTimestamp() - item.Intended;
+                    long lag = now - item.Intended;
                     metrics.SchedulerLag.RecordTicks(lag);
                     metrics.LagTimeline?.Add(item.Intended, lag);
+                    if (context.Options.HasRev)
+                    {
+                        metrics.Rev.SchedulerLag[metrics.Rev.PhaseOf(item.Intended)].RecordTicks(lag);
+                    }
+
                     Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
                 }
 
@@ -1334,6 +1350,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             int phase = metrics.Rev.PhaseOf(pending.Intended);
             metrics.Rev.Ack[phase][(int)pending.Stream].RecordTicks(now - pending.Intended);
+            long written = pending.Written is { } mark ? Volatile.Read(ref mark.Value) : 0;
+            if (written != 0)
+            {
+                metrics.Rev.AckFromWrite[phase][(int)pending.Stream].RecordTicks(now - written);
+            }
+
             Interlocked.Increment(ref metrics.Rev.SendsAcked[phase]);
         }
 
@@ -1559,6 +1581,13 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 StreamMetrics stream = metrics.Streams[(int)pending.Stream];
                 Interlocked.Increment(ref code == "ERROR_CODE_RATE_LIMITED" ? ref stream.RateLimited : ref stream.Errors);
             }
+
+            // P20 (hi) decision 1: a refusal of a send or change intended in the burst phase is counted by kind; only a
+            // refusal the tool can place there by its own request is (one without a known rid stays outside and fails).
+            if (context.Options.HasRev && context.Options.ReactBurstAt is not null && metrics.Rev.IsBurstRefusal(found, code, pending.Intended))
+            {
+                Interlocked.Increment(ref metrics.Rev.BurstRateLimited[(int)pending.Stream]);
+            }
         }
 
         if (code == "ERROR_CODE_RATE_LIMITED")
@@ -1710,9 +1739,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
     }
 
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default);
+    // Written (rev fan-out and chat sends only): the cell the write loop sets when it takes the frame (0 until then), for
+    // the rev report's ack from the write. Outgoing carries the same cell.
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null);
 
-    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
+    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream, StrongBox<long>? Written = null);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause

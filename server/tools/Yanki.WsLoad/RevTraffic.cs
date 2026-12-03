@@ -97,6 +97,21 @@ internal sealed class RevMetrics
     /// <summary>Per phase, a change's delivery (intended time to the MessageChanged at each recipient, any path).</summary>
     public Histogram[] ChangeDelivery { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new Histogram())];
 
+    /// <summary>
+    /// Per phase, the generator's own scheduling lag (actual write - intended moment) of every send and change intended
+    /// in it. Send→ack counts from the intended moment, so a phase in which the generator itself runs late (the reconnect
+    /// wave: thousands of reconnects on its own processors) shows it here, next to the phase's ack percentiles (reported,
+    /// not judged; m3-reconnect).
+    /// </summary>
+    public Histogram[] SchedulerLag { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new Histogram())];
+
+    /// <summary>
+    /// Per phase and stream (fan-out and chat sends only), send→ack counted from the moment the generator's write loop
+    /// took the frame instead of the intended moment: what the node and the wire took, without the generator's own lag
+    /// (reported, not judged; the judged ack stays the one from the intended moment).
+    /// </summary>
+    public Histogram[][] AckFromWrite { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new[] { new Histogram(), new Histogram() })];
+
     /// <summary>Per phase, sends acked (fan-out and chat) and changes acked, for the phase's rates.</summary>
     public long[] SendsAcked { get; } = new long[RevPhase.Count];
 
@@ -104,6 +119,13 @@ internal sealed class RevMetrics
 
     /// <summary>Per phase, the <c>ResyncRequired</c>s received (by arrival time).</summary>
     public long[] Resyncs { get; } = new long[RevPhase.Count];
+
+    /// <summary>
+    /// WS <c>RATE_LIMITED</c> answers to a send or change whose intended moment lies in the burst phase, by stream kind
+    /// (index <see cref="StreamKind"/>). The burst exceeds the channel's delivery budget by construction (docs/m3-plan.md
+    /// P20 (hi) decision 1): these are counted and reported, not judged. They are also in <see cref="RunMetrics.WsRateLimited"/>.
+    /// </summary>
+    public long[] BurstRateLimited { get; } = new long[4];
 
     /// <summary>Changes acked with a new rev, by (message id, rev).</summary>
     public ConcurrentDictionary<(Guid Message, long Rev), ChangeRecord> Changes { get; } = new();
@@ -152,6 +174,14 @@ internal sealed class RevMetrics
         ticks >= BurstFromTicks && ticks < BurstToTicks ? RevPhase.Burst
         : ticks >= WaveFromTicks && ticks < WaveToTicks ? RevPhase.Wave
         : RevPhase.Sustained;
+
+    /// <summary>
+    /// Whether a WS error answer is a refusal of the burst phase, counted and not judged (docs/m3-plan.md P20 (hi)
+    /// decision 1): a <c>RATE_LIMITED</c> that the generator matched to its own request (<paramref name="matched"/>: the
+    /// rid was pending) whose intended moment lies in <c>[burst, burst end)</c>. Anything else stays a failure.
+    /// </summary>
+    public bool IsBurstRefusal(bool matched, string code, long intended) =>
+        matched && code == "ERROR_CODE_RATE_LIMITED" && PhaseOf(intended) == RevPhase.Burst;
 
     public void RecordDelivery(long intended, long latency, RunMetrics run)
     {

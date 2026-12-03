@@ -150,6 +150,12 @@ internal sealed record RunSummary
 
     public long HttpRateLimited { get; init; }
 
+    /// <summary>
+    /// Rev scenario with a burst: the WS <c>RATE_LIMITED</c> answers (part of <see cref="WsRateLimited"/>) whose request
+    /// was intended in the burst phase, by stream kind (index <see cref="StreamKind"/>); null without a burst.
+    /// </summary>
+    public long[]? WsRateLimitedInBurst { get; init; }
+
     public IReadOnlyDictionary<string, long> ErrorCodes { get; init; } = new Dictionary<string, long>();
 
     public long HttpFillRequests { get; init; }
@@ -262,6 +268,7 @@ internal sealed record RunSummary
             ResyncConversations = Interlocked.Read(ref metrics.ResyncConversations),
             WsRateLimited = Interlocked.Read(ref metrics.WsRateLimited),
             HttpRateLimited = Interlocked.Read(ref metrics.HttpRateLimited),
+            WsRateLimitedInBurst = options.HasRev && options.ReactBurstAt is not null ? [.. Enumerable.Range(0, metrics.Rev.BurstRateLimited.Length).Select(i => Interlocked.Read(ref metrics.Rev.BurstRateLimited[i]))] : null,
             ErrorCodes = new Dictionary<string, long>(metrics.ErrorCodes),
             HttpFillRequests = Interlocked.Read(ref metrics.HttpFillRequests),
             HttpFillErrors = Interlocked.Read(ref metrics.HttpFillErrors),
