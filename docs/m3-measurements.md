@@ -1055,8 +1055,8 @@ yürüyüşün tahmine güvenme biçimidir (`QueryWalk`):
 - **Eşleşemeyen segment okunmaz.** Bir gereksinimin (bir maddenin kökü ya da yazım alternatifleri, tırnaklı sözcük, `from`)
   hiç belgesi olmayan segment, ya da bütün belgeleri sonuç olabilecek her şeyden yeni olan segment, terim sözlüğünde madde
   başına bir aramayla anlaşılır ve okunmaz. Kapsam belgeleri sonuç için gerekmez, yalnız sayım (P20 (dz)) için: segment
-  **ertelenmiş sayıma** gider. Ertelenmiş sayım segmentleri yeniden eskiye, yürüyüşün pencereleriyle okur, ama yalnız bir
-  pay içinde: önce `CountAhead` (4.096) birim, sonra yürüyüşün kendi yaptığı kadar. Sayım her `seq` için bir bittir; sırası
+  **ertelenmiş sayıma** gider. Ertelenmiş sayım segmentleri yeniden eskiye okur (kapsamların orada `SinglePass`'tan az
+  postingi varsa tek geçişte, yoksa yürüyüşün pencereleriyle), ama yalnız bir pay içinde: önce `CountAhead` (4.096) birim, sonra yürüyüşün kendi yaptığı kadar. Sayım her `seq` için bir bittir; sırası
   ne olursa olsun yalnız yürüyüşün sunmayı bitirdiği pencerelerdeki (ya da sonuç olamayan segmentlerdeki) belgeleri sayar,
   bu yüzden tamamlanan kapsamın sunulmamış görünür belgesi kalmaz.
 - **Öteki biçim yanında okur.** Yürüyüş seçilen biçimin tahmininin iki katı ve öteki biçimin tahmini kadar iş yapınca
