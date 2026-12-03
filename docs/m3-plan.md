@@ -1868,6 +1868,32 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   D:'de başkalarının küçük yazmaları var; C: o sırada yazma başına 5–17 ms'deydi). İş `m3-logdisk`: (a) arama düzeneği
   şimdi (disk sınaması, `m3search` günlüğünün taşınması, (3)'ün ılık koşuları); (b) `m3pair`, `m3-reconnect`
   birleşince (taşıma, yavaş dönemde eklemelerin hâlâ bekleyip beklemediği).
+  (hk) **`m3-logdisk-a` bitti (2026-12-03; bağımsız denetçi sayıları ham dosyalardan yeniden saydı, fark yok): arama
+  satırı ılık koşuda geçiyor; günlük E:'de.** *Disk:* günlük biçimli sınayıcı (4 KB, write-through, 714 yazma/sn, on
+  dakika, üç diskte aynı anda): E: ortanca 0,042 ms, en kötü 1,6 ms; D: en kötü 7,3 ms; C: en kötü 19,2 ms ve 1 ms'yi
+  aşan 2.435 yazma. `yanki_m3search`'ün günlüğü E:'de bizim tek klasörümüze taşındı (3.072 MB, büyüme ayarı aynı);
+  sahibin diskinde tek klasör, tek dosya. *Koşular* (`main` 73e5f53, kaydın düzeni, pilot çalışırken, bayrağın tek
+  tutuşunda: kayıt dışı ısınma W0, ardından M1 ve M2): W0 baştan sona soğuk kaldı (ortanca 3.967 sayfa/sn; 796 istek
+  100 ms'yi aştı). M1: 100 ms'yi aşan 40 (p99 74 ms), sayfa girişi ortancası 11/sn; beslemenin onay p99'u 21,8 / 24,8 ms,
+  ret yok. M2: 74 (p99 81 ms), 8/sn; 17,8 / 20,1 ms, ret yok. Sınır 133. Kayma kümesi dışında 39 ve 74 (S-B2 49, S-A2
+  51). M2'nin 74'ünden 60'ı C:'nin tek ağır döneminin üç dakikasında (yazma 153 ms'ye, okuma 23 ms'ye çıkıyor); o
+  dakikalar dışında M1 ve M2'de 28 ve 14 kalıyor. *Günlük:* E:'de yazma başına 0,045 ms; `WRITELOG` başı çeken satır 56'da
+  1. 150 ms'yi aşan eklemeler bitmedi (2.155 ve 380, en uzun 732 ms): artık C:'deki veri sayfasını bekliyorlar
+  (`PAGEIOLATCH`). `docs/operations.md`'nin paragrafına bir cümle eklendi. *Kararlar:* (1) Günlük E:'de kalır;
+  `m3pair`'in günlüğü de taşınır. Ayrı bir (b) paketi yok: taşıma, yeniden ölçümün hazırlık adımıdır, ardından kayıt dışı
+  bir rev koşusu gelir; o koşu disk imzası olmadan bir evrede kalırsa kayıt başlamaz. (2) **Arama satırı için diskin
+  kuralı, (hi) (2)'nin eşi, tek yönlü:** geçen koşu geçerlidir. Kalan koşuda *ağır dakika* aranır (C:'nin saniyelik
+  ortalama yazma gecikmesinin 100 ms'yi ya da okuma gecikmesinin 15 ms'yi aştığı en az bir saniyesi olan dakika; denetçinin
+  bulgusu: 20 ms işareti aramada ayırmıyor, M1'de içeride %0,30, dışarıda %0,28). Ağır dakikaların dışındaki isteklerin
+  p99'u 100 ms'nin altındaysa ve en az bir ağır dakika varsa koşu **atılır**; yoksa kalmış sayılır. Sekiz koşu sınırı
+  aynen. (3) (hj) (4)'ün eşiği doğrulandı: ılık 8–52, soğuk 2.845–6.153 sayfa/sn; **500 kalır**. Isınma bir tam
+  koşudur ve ölçülen koşularla bayrağın aynı tutuşundadır. (4) (hj) (3) kapandı: sınıflar tabandan kötü değil; yürüyüşün
+  payı ayrıca gösterilemedi (yürüyüşün günlük satırı `Debug` düzeyinde, kaydın düzeninde yok), iki koşuya dayanır.
+  (5) Küme araçlarında bu iki kümede kullanılmayacaklar: `down` (her biçimi; veritabanını ve klasörü siler), veritabanı
+  yokken `up`, `yanki-seed restore` (günlüğü geri koyar). (6) **Sahibe yeni soru:** kalan bekleme veri dosyalarının
+  diskinden; iki veri dosyasının (10 + 30 GB) da aynı klasöre konması izni soruldu. Yanıt gelene dek veri dosyaları
+  C:'de kalır ve (hi) (2) uygulanır. (7) İzlenir: LocalDB yeniden başlayınca `tempdb` ön boyutu tutmuyor (çalışırken
+  8 MB); `m3search` veri dosyasında 1,7 GB boş yer var (koşu başına 0,3 GB), kayıttan önce büyütülür.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz

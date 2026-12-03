@@ -321,7 +321,10 @@ denetim noktası yazma patlamalarıydı (yazma başına 25–120 ms); aynı disk
 ortanca yazması 0,2–0,4 ms'de kaldı. Günlük yazmaları ise patlamaların arkasında kuyruğa girdi ve gönderim partileri
 150 ms ile 1,3 sn arasında bekledi (dosyalar önceden büyütülmeden yapılan koşularda 6 sn'ye kadar). Denetim noktası
 ayarı bunu çözmedi: `TARGET_RECOVERY_TIME = 0` (otomatik denetim noktası) dakikada bir ~300 MB yazdı ve her dakika
-1–2 sn'lik takılmalar yarattı; 300 sn dört saniyelik patlamaları kaldırmadı. Varsayılan 60 sn'yi koruyun.
+1–2 sn'lik takılmalar yarattı; 300 sn dört saniyelik patlamaları kaldırmadı. Varsayılan 60 sn'yi koruyun. Günlük aynı
+makinede ayrı bir NVMe diske taşındığında günlük yazması 0,05 ms'de kaldı ve `WRITELOG` beklemesi kayboldu; veri
+dosyasının diski yavaşladığında geriye veri sayfası bekleyen (`PAGEIOLATCH`) gönderim partileri kaldı (150–730 ms).
+Aynı ölçüt veri dosyasının diski için de geçerlidir.
 
 ### 4.2 Üç düğümlü küme (M2)
 
