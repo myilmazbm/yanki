@@ -256,8 +256,14 @@ yapılmaz ve `skippedDisconnected` sayılır. Gerçek bir istemcinin outbox kura
 `clientMsgId` ile yineleme) üretece uygulanmaz: yanıtı 15 sn'de gelmeyen gönderim `timeouts`'a, reddedilen `errors` ya da
 `rateLimited`'a sayılır.
 
-**Doygunluk.** Zamanlayıcı gecikmesi soketin `SendAsync`'ine (HTTP'de isteğin başladığı ana) kadar ölçülür, yani istemci
-kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç işlemcisi kararlı durumun başı ve sonu arasında
+**Doygunluk.** Zamanlayıcı gecikmesi çerçevenin yazılmak üzere alındığı ana (HTTP'de isteğin başladığı ana; iş parçacığı
+havuzunda geçen süre dahil) kadar ölçülür. WS'de bu an, boşta bir bağlantıda zamanlayıcı iş parçacığının kendisidir ("Gönderimi
+zamanlayıcı yazar"): gecikme yalnız zamanlayıcının geç kalmasını içerir; meşgul bir bağlantıda sıraya giren gönderimde sırada
+ve yazma döngüsünün havuzdaki devamını beklerken geçen süreyi de içerir. Alma yönünü görmez: onayın damgası alma döngüsünün
+havuzdaki devamında atılır, tıkanan bir havuz onayı geç damgalar ve yargılanan onayı büyütür, gecikme ise temiz kalır. Eşik bu
+yüzden yalnız gönderim yönünün doygunluğunu söyler; alma yönü için raporda yalnız havuzun 10 sn'lik kuyruk çizelgesi ve duruş
+algılayıcısının havuz zamanlayıcısı (100 ms ve üstü) vardır ("Çalışma zamanı"). Alma yönünün ölçüsü ve dalganın kendi doygunluk
+denetimi karara bağlanmadı. Süreç işlemcisi kararlı durumun başı ve sonu arasında
 `TotalProcessorTime` farkıdır; payda kararlı durum süresi × ayrılan çekirdek (`--cores`, yoksa süreç işlemci maskesindeki
 çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80). Üreteç sunucu GC ile derlenir: iş istasyonu GC'sinin
 duraklamaları 15k istemcide gecikme sayılıyordu (p99 7,5 ms, `docs/m2-measurements.md` madde 3). Olay dosyası (`--events`) gecikme
