@@ -756,9 +756,9 @@ içindeki tel çiftleri sayılır (`rev.wireDuplicatesInWave`), dışındakiler 
 hızlar, ack ve teslim dağılımları, `ResyncRequired`, üretecin kendi zamanlama gecikmesi `generatorLagMs`, gönderimin yazıldığı
 andan sayılan ack `fanoutAckFromWriteMs` ve `chatAckFromWriteMs`), `streams.reaction` ve `streams.edit`. Bu üç sayı raporlanır,
 yargılanmaz: ack süresi amaçlanan andan sayıldığı için üretecin geç kaldığı bir evrede (dalga: binlerce yeniden bağlanma üretecin
-kendi işlemcilerinde) gecikmesi ack'e girer; yazmadan sayılan ack düğümün ve telin payıdır. Kayıt dalga satırını bu sayılarla birlikte
-okur (`m3-reconnect`; yargılanan ack, geçerlilik kuralı, karışım ve zamanlama değişmedi). Konsol her evre için ack p99'unu, gecikmenin
-p99'unu ve en büyüğünü, yazmadan sayılan ack p99'unu yazar.
+kendi işlemcilerinde) gecikmesi ack'e girer; yazmadan sayılan ack düğümün ve telin payıdır. Yargılanan ack, geçerlilik kuralı,
+karışım ve zamanlama değişmedi. Konsol her evre için ack p99'unu, gecikmenin p99'unu ve en büyüğünü, yazmadan sayılan ack p99'unu
+yazar.
 
 **Patlama evresindeki `RATE_LIMITED`** (`docs/m3-plan.md` P20 (hi) kararı 1). Patlama kanalın teslim bütçesini yapısı gereği aşar
 (1.004 üyeli kanalda 10 sn'de 1.004 tepki, kanalın sürekli trafiğinin üstüne; `LargeConversationDeliveriesPerSecond` / üye sayısı);
