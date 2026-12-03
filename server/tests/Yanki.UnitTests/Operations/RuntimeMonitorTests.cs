@@ -12,7 +12,7 @@ public sealed class RuntimeMonitorTests
     [Fact]
     public async Task A_collection_becomes_a_row_with_its_generation_its_pause_and_its_parts()
     {
-        using var monitor = new RuntimeMonitor();
+        using var monitor = new RuntimeMonitor(new RuntimeMonitorOptions { CollectionLogMax = RuntimeMonitorOptions.DumpCollectionLogMax });
         var keep = new List<byte[]>();
         long first = GC.CollectionCount(0);
         for (int i = 0; i < 3; i++)
@@ -45,7 +45,18 @@ public sealed class RuntimeMonitorTests
         }
     }
 
-    private static JsonElement Log(RuntimeMonitor monitor)
+    [Fact]
+    public void Without_the_option_the_report_has_no_collection_log()
+    {
+        // The load generator's monitor: its report must stay as it was.
+        using var monitor = new RuntimeMonitor();
+        GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+        Assert.False(Gc(monitor).TryGetProperty("collectionLog", out _));
+    }
+
+    private static JsonElement Log(RuntimeMonitor monitor) => Gc(monitor).GetProperty("collectionLog").GetProperty("rows");
+
+    private static JsonElement Gc(RuntimeMonitor monitor)
     {
         using var stream = new MemoryStream();
         using (var json = new Utf8JsonWriter(stream))
@@ -56,6 +67,6 @@ public sealed class RuntimeMonitorTests
         }
 
         using JsonDocument document = JsonDocument.Parse(stream.ToArray());
-        return document.RootElement.GetProperty("gc").GetProperty("collectionLog").GetProperty("rows").Clone();
+        return document.RootElement.GetProperty("gc").Clone();
     }
 }

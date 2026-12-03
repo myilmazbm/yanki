@@ -24,8 +24,8 @@ namespace Yanki.Core.Diagnostics;
 /// they are <see cref="SettleDelay"/> old (the runtime's events arrive a little after the fact), so that a caller can log
 /// one line per pause; at most <c>MaxKept</c> wait to be taken (a process that never takes them, such as the load
 /// generator, keeps the first ones and counts the rest). Thread-safe.</para>
-/// <para>Each suspension is also kept as one row of a collection log (at most
-/// <see cref="RuntimeMonitorOptions.CollectionLogMax"/>): what the collection was (generation, reason, kind, heaps, the
+/// <para>When <see cref="RuntimeMonitorOptions.CollectionLogMax"/> is above 0 (only the node's instrument dump asks for it,
+/// so the load generator's report stays as it was), each suspension is also kept as one row of a collection log: what the collection was (generation, reason, kind, heaps, the
 /// generation-0 budget), where its pause went (suspending the threads, marking by kind of root as the slowest heap saw it,
 /// what came after the mark, restarting) and what it found (generation sizes before and after, promoted bytes, pinned
 /// objects, handles), from the same informational GC events and <see cref="GC.GetGCMemoryInfo(GCKind)"/>.</para>
@@ -208,7 +208,11 @@ public sealed class RuntimeMonitor : IDisposable
             }
 
             json.WriteEndArray();
-            WriteCollectionLog(json);
+            if (_options.CollectionLogMax > 0)
+            {
+                WriteCollectionLog(json);
+            }
+
             json.WriteStartObject("memory");
             json.WriteNumber("heapMb", Mb(info.HeapSizeBytes));
             json.WriteNumber("committedMb", Mb(info.TotalCommittedBytes));
@@ -700,6 +704,7 @@ public sealed class RuntimeMonitor : IDisposable
             }
 
             Enabled = true;
+            bool log = owner._options.CollectionLogMax > 0;
             switch (eventData.EventId)
             {
                 case 9: // GCSuspendEEBegin_V1
@@ -715,14 +720,14 @@ public sealed class RuntimeMonitor : IDisposable
                     _restartBeginTicks = owner.ToTicks(eventData.TimeStamp);
                     break;
                 case 202: // GCMarkWithType
-                    if (_gcStartTicks != 0 && _gcEndTicks == 0)
+                    if (log && _gcStartTicks != 0 && _gcEndTicks == 0)
                     {
                         Mark(owner.ToTicks(eventData.TimeStamp), Long(eventData, "HeapNum"), Long(eventData, "Type"), Long(eventData, "Bytes"));
                     }
 
                     break;
                 case 205: // GCGlobalHeapHistory
-                    if (_suspendTicks != 0)
+                    if (log && _suspendTicks != 0)
                     {
                         _gen0Budget = Long(eventData, "FinalYoungestDesired");
                         _heaps = Long(eventData, "NumHeaps");
@@ -733,7 +738,7 @@ public sealed class RuntimeMonitor : IDisposable
 
                     break;
                 case 4: // GCHeapStats_V2
-                    if (_suspendTicks != 0)
+                    if (log && _suspendTicks != 0)
                     {
                         _sizeAfter = [.. Enumerable.Range(0, Generations).Select(g => (double)Long(eventData, string.Create(CultureInfo.InvariantCulture, $"GenerationSize{g}")))];
                         _promoted = [.. Enumerable.Range(0, Generations).Select(g => (double)Long(eventData, string.Create(CultureInfo.InvariantCulture, $"TotalPromotedSize{g}")))];
@@ -778,7 +783,7 @@ public sealed class RuntimeMonitor : IDisposable
                                 ? new GcPause(_suspendTicks, _suspendUtc, owner.Seconds(_suspendTicks), ms, _backgroundIndex, 2, "BackgroundGCSuspension", "background", false)
                                 : new GcPause(_suspendTicks, _suspendUtc, owner.Seconds(_suspendTicks), ms, -1, -1, "NotForGC", "suspension", true);
                         owner.RecordGcPause(pause);
-                        if (owner._options.CollectionLogMax > 0)
+                        if (log)
                         {
                             owner.RecordCollection(Describe(pause, end));
                         }
@@ -1006,8 +1011,14 @@ public sealed record RuntimeMonitorOptions
     public int TimelineIntervalSeconds { get; init; } = 10;
 
     /// <summary>
-    /// Most suspensions kept as rows of the collection log (the first ones; the rest are counted); 0: no log. The default
-    /// holds a node's whole load run and about an hour of the search process's collections.
+    /// What the node's instrument dump keeps (<see cref="CollectionLogMax"/>): a node's whole load run and about an hour of
+    /// the search process's collections.
     /// </summary>
-    public int CollectionLogMax { get; init; } = 20_000;
+    public const int DumpCollectionLogMax = 20_000;
+
+    /// <summary>
+    /// Most suspensions kept as rows of the collection log (the first ones; the rest are counted). 0, the default: no log,
+    /// and the report has no <c>collectionLog</c> (the load generator's report stays as it was).
+    /// </summary>
+    public int CollectionLogMax { get; init; }
 }
