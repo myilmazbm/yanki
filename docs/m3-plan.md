@@ -1726,6 +1726,46 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   toplamanın kart taraması bunları yürür); DATAS kapalıyken toplama yirmi kat seyrek olduğu için öncelik değil.
   (7) Paketin liste dışı dokunduğu dosyalar kabul: `LuceneSearchIndexHandle.cs` (iki yorum), `InstrumentDumpService.cs`
   (bir satır), `docs/realtime.md` (bir tablo satırı).
+  (hg) **`m3-memory` birleşti (2026-12-03): bellek varsayımım api düğümü için tutmadı; arama satırını ölçüm düzeneğinin
+  kendi metni ile biçim seçiminin bir kör noktası, gerçek zaman satırını SQL günlük yazma takılmaları belirliyor.**
+  *Ne var:* düğümün toplama günlüğü (yalnız dökümde) her toplamada toplayıcının gördüğü bellek yükünü, eşiği, kuşağı
+  belirleyen koşulları ve sıkıştırıp sıkıştırmadığını yazar. *Koşular* (aynı yapı, DATAS kapalı, kaydın düzeni; pilot
+  açık = A, durdurulmuş = B; pilot 03:18–04:47 UTC arasında durdu, günün satırında görünür): arama koşuları S-A1, S-B1,
+  S-B2, S-A2 (indeks 510,2M→512,9M), dalgalı rev koşuları W-A1, W-B1, W-A2. *Sayılar.* (a) **Api düğümü:** yedi koşunun
+  hiçbirinde engelleyici 2. kuşak yok, %96–97 bellek yükünde de; duraklamanın payı %0,09–0,14; dalga dakikasının en uzun
+  duraklaması 75–91 ms (kayıtta 449–728 ms'ydi). Her koşuda iki uzun 1. kuşak toplaması kalır (166–247 ms: biri trafiğin
+  15. saniyesinde, biri 2–8. dakikada `low_card` koşuluyla), bellek yükünden bağımsız (%80'de de). Varsayım A api
+  düğümü için **tutmadı**. Arama sürecinde yalnız S-A1'de tuttu (18 engelleyici 2. kuşak, hepsi 100 ms'nin altında).
+  (b) **Bellek ve sayfa okuma:** A'da kullanılabilir bellek ortanca 4,0–4,5 GB, B'de 12,1–12,2 GB. Diskten sayfa girişi
+  duruma değil koşu sırasına uydu (3483 / 4250 / 52 / 9 sayfa/sn): durum değişince ilk koşu soğuktur, ısınınca fark
+  kalmaz (100 ms'yi aşan istek S-B2'de 127, S-A2'de 129; a4 sınıfı 51 / 24 / 10 / 14). Varsayım B ısınmanın ötesinde
+  **gösterilmedi**. (c) **Sürüklenme (varsayım C tuttu, nedeni düzenek):** kayan 93 isteğin hepsi tek bir konuşmanın
+  (1.004 üyeli yayılım kanalı) üyelerinden gelir. Canlı yük gövdeleri rastgele harflerdir (`BodyText`), sorgu terimleri
+  tohumun sözlüğündendir: kanalın yeni iletileri hiçbir sorguyla eşleşmez. Biçim seçimi eşleşmelerin görünür belgelere
+  eşit dağıldığını varsayar (`FormSelection.Choose`, `Joint`), konuşma biçimini seçer (tahmin 80 µs) ve yürüyüş canlı
+  beslemenin 2,61M görünür belgesinin hepsini okur (sayfa başına 3,17M posting, 117 ms; terim biçimine zorlanınca
+  78 ms). İş 2026-12-02'ye göre altı kat; her koşu 10–15 ms ekler. Bu 93 isteğin 78–87'si 100 ms'yi aşar; geri kalan
+  bütün istekler 49–51'dir (sınır 133). (d) **Gönderim satırı:** S-B1 ve S-B2 geçti (onay p99 4–9 ms). Kalan koşuları
+  düşüren SQL'dir: 150 ms'yi aşan ekleme (olay 1092) S-A1 239, W-A1 108, S-B1 2, W-B1 6.300, S-B2 2, S-A2 2.268,
+  W-A2 5.070; kötü koşularda bekleme `WRITELOG` (en uzun 1,2–6,2 sn), 15–24 GB boş bellekle de, pilot durmuşken de
+  (W-B1). W-A1'de dalga dakikası onay p99 22,3 ms (sınırın altında), koşuyu yalnız 500 reddedilen gönderim düşürdü.
+  *Kararlar:* (1) **Bellek tabanı geçerlilik kuralı olmaz; pilot kayıtta durdurulmaz, duraklatılır** (önceki düzen).
+  Kullanılabilir bellek her koşuda gözlem olarak yazılır. (2) **Sahibe sorduğum soru geri alındı:** laboratuvar sanal
+  makinelerinin kapatılması istenmiyor; bu koşular 70 GB'a iki satırda da bir bedel biçemedi. (3) **GC ayarı adayları
+  kapandı** (`HighMemoryPercent`, `HeapCount`, `SustainedLowLatency` denenmez): duraklama payı %0,1, api düğümünde
+  bellek kaynaklı toplama yok. Uzun iki 1. kuşak toplaması ve `OutboundItem[]` dizileri M7'nin izleme listesine.
+  (4) **Canlı yükün metni değişmez; ürün düzeltilir** (`m3-search-skew`). Kör nokta gerçektir: görünür belgelerinin
+  çoğu sorguyla eşleşmeyen bir kullanıcı (milyonlarca iletili bir bot ya da alarm kanalının üyesi yaygın bir sözcük
+  ararsa) aynı yürüyüşü öder; maliyet eşleşmeyen görünür belge sayısıyla büyümemelidir. Sonuçlar bayt bayt aynı kalır,
+  indeks biçimi (4) değişmez. Ürün düzeltmesi yetmezse düzeneğin metni o zaman konuşulur. (5) **SQL takılmaları ve
+  reddedilen gönderimler için `m3-stalls`:** neden bulunur (günlük ve veri dosyası büyümesi, denetim noktası, aynı
+  diske yazan indeks birleştirmeleri, Defender, diskin kendisi); bizim düzeneğimizdeyse düzeltilir, makinedeyse
+  kanıtıyla bana gelir. `m3pair` ayırmam bu paketin tanı koşuları için de kalkar. (6) **Kaydın yordamına eklenenler:**
+  durum değişikliğinden sonra kayıtsız bir ısınma koşusu; her koşuda olay 1092 eklemeleri (sayı, en uzun, başı çeken
+  bekleme; `WRITELOG` dahil) ve belge sayısı rapora yazılır. (7) `docs/operations.md`'ye incelemenin düzelttiği cümle
+  girdi (eşik makineye bağlı, yalnız arama sürecinde görüldü); "arama düğümünü SQL Server'la aynı makineye koymayın"
+  cümlesi **girmedi** (tek sunuculu `--role all` kurulumuyla çelişir; `m3-stalls` disk yerleşimi için kanıt getirirse
+  o zaman yazılır). (8) Yazarın testi tek başına geçip bütün koşuda 5'te 2 kalıyordu; düzeltme turu onardı (kabul).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz

@@ -43,6 +43,12 @@ sürecininki (indeksin eşlenmiş dosyaları hariç) 0,8–0,9 GB'tan 1,5–1,6 
 16 işlemcili bir düğümde ölçüldü: yığın sayısı ve kuşak 0 bütçesi işlemci sayısıyla büyür, roller ayrı süreçlerde
 çalışıyorsa her süreçte ayrı ayrı. Düğümü boyutlarken bu pay hesaba katılır.
 
+Arama düğümü indeksi bellek eşlemeli okur; eşlenen sayfalar makinenin bellek yükünü artırır. Makinenin bellek yükü,
+belleğin boyuna bağlı bir eşiği (`System.GC.HighMemoryPercent`; varsayılan yaklaşık %90–97) geçince .NET toplayıcısı
+makineyi bellekte dar sayar ve engelleyici tam toplamalara geçebilir (ölçümde yalnız arama sürecinde görüldü, her biri
+100 ms'nin altındaydı). İndeksin sık okunan kısmına (500M belgede yaklaşık 22 GB çalışma kümesi) bu payın dışında yer
+bırakın.
+
 ---
 
 ## 2. gMSA ve SPN
