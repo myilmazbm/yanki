@@ -1894,6 +1894,39 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   diskinden; iki veri dosyasının (10 + 30 GB) da aynı klasöre konması izni soruldu. Yanıt gelene dek veri dosyaları
   C:'de kalır ve (hi) (2) uygulanır. (7) İzlenir: LocalDB yeniden başlayınca `tempdb` ön boyutu tutmuyor (çalışırken
   8 MB); `m3search` veri dosyasında 1,7 GB boş yer var (koşu başına 0,3 GB), kayıttan önce büyütülür.
+  (hl) **`m3-reconnect` birleşti (2026-12-03): aracın patlama kuralı girdi; dalga dakikası açıklanmadı, satır hâlâ
+  açık.** *Ne var:* `rateLimited.outsideBurst` (patlama evresindeki WS reddi türüne göre sayılır; evre dışındaki,
+  isteğiyle eşlenemeyen ret ve her HTTP 429 koşuyu düşürür; yerleştirme test edilmiş bir yüklem), raporda
+  `errors.wsRateLimitedInBurst`. Rev raporunda evre başına üretecin kendi gecikmesi ve yazmadan ölçülen onay
+  (raporlanır, yargılanmaz). Düğüm kodu ve varsayılanlar değişmedi. *Tanı* (gönderimleri üreteç ile düğüm arasında tek
+  tek eşleyen tanı yapısıyla beş koşu; yapı birleşmedi): dalga dakikasının en yavaş %1'inin ortalamasında üretecin
+  kendi gecikmesi üç koşuda %55–66, SQL %10–19; bir koşuda SQL %51 ile başı çekiyor, birinde üreteç %44 / SQL %34.
+  Üreteç dalganın ilk iki üç saniyesinde 8 işlemcisinin tamamını kullanıyor (iş parçacığı havuzu kuyruğu 475'e
+  çıkıyor); gecikme dalgaya girmeyen bağlantıları da aynı vuruyor. SQL'de çalıştırılabilir kuyruk 8 zamanlayıcıda
+  17'ye çıkıyor, bir gönderimin SQL aşaması 1 → 4–6 ms. p99 bir dirseğin üstünde (bir koşuda p98,5 20,9, p99 30,3,
+  p99,5 47,1). Düğümün toplamaları 41–45 ms: neden değil. Yakalama sınırı 8 ve 4'te üreteç gecikmesi değişmedi,
+  `ReplayComplete` p99 2,08 → 2,40 / 2,49 sn: **16 kalır** ((gt) (3) yerinde). *Kanıt koşuları* (ardışık altı; günlük
+  o sırada C:'deydi; dalga yayılım / sohbet onay p99): P1 geçti (22,9 / 23,4; yazmadan 10,1 / 11,9); P2 kaldı (44,4 /
+  39,7; yazmadan 37 / 33); P3 atıldı (6,9 sn'ye varan `WRITELOG` eklemeleri, 1.408 sıra reddi, 241 `UNAVAILABLE`); P4
+  kaldı (41,8 / 38,5; 4,4 sn'lik eklemelerin ardından evre dışı 1.501 ret); P5 kaldı (34,4 / 32,1; yazar "atıldı"
+  demişti, inceleme düzeltti: (hi) (2)'nin (ii) koşulu tutmuyor); P6 geçti (27,1 / 27,5). Geçerli beş koşunun ikisi
+  geçti. Kalan üçünde yazmadan ölçülen onay da sınırın üstünde, üretecin gecikmesi ise p99 8–13 ms: "neden üreteç"
+  yalnız temiz diskteki 21–30 bandı için gösterildi, **34 ms'nin üstündeki grup açıklanmadı** (inceleme F2). Yazarın
+  gözlemi: denetim noktası patlamaları dört saniyede bir 7–17 gönderimi 40–60 ms'ye çıkarıyor; 150 ms eşiğinin altında
+  kaldığı için yavaş ekleme satırı yok, gönderim başına kanıt da yok. *Kararlar:* (1) Rapor alanları kalır. (2) (hi)
+  (2)'nin (ii) koşulu **genişletilmez** (yazarın önerisi düğümün payının sınırı aştığı koşuları atardı). (3)
+  **Hatalar ve evre dışı retler:** hedeflenen anı, başını `WRITELOG` ya da sayfa mandalı çeken en az 1 sn'lik bir
+  eklemenin başlangıcı ile bitişinden 10 sn sonrası arasına düşen `UNAVAILABLE`, zaman aşımı ve evre dışı ret aynı
+  rahatsızlığın parçasıdır: koşu atılır (geçmiş sayılmaz) ve sayılarıyla yazılır. O aralıkların dışında bir tane bile
+  varsa koşu kalır. (4) **Yargılanan sayı hedeflenen andan ölçülen onaydır; değişmez** (yazmadan ölçülen onayla
+  okuma önerisi girmedi). Üretecin doyması ölçümün kusurudur, düzeneğin düzeniyle ya da aracın kendisiyle giderilir.
+  (5) **Sıradaki iş `m3-wave3`:** `m3pair`'in günlüğü E:'ye taşınır ((hk) (1); ayrı hazırlık adımı beklemeden bu
+  pakette); 34 ms üstü grubun gönderimlerinin nerede beklediği gönderim başına gösterilir (beklentim, sınanacak:
+  günlük yazması denetim noktası patlamasının arkasında 150 ms'nin altında bekliyor ve günlük taşınınca kayboluyor);
+  üreteç dalgada kendi yolundan çekilir (rev koşusunun işlemci düzeni ya da aracın kendi işi) ve kaydın rev koşuları
+  için düzen önerilir; ardışık üç kanıt koşusu, hedef 24 ms. (6) *M7 izleme listesine:* birkaç saniyelik bir takılmanın
+  ardından kanalın teslim bütçesi sıradan gönderimleri de reddediyor (P4'te 277, P3'te 142; birikmiş gönderimlerin
+  birlikte işlenmesi olası, gösterilmedi).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
