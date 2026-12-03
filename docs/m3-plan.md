@@ -1833,6 +1833,41 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   sıraya girişi, yavaş dönemlerin birleştirmelerle ilişkisi. (6) **Tohum oturumları 168 saatte doluyor:** `m3pair`'inkiler
   2026-12-10 07:15Z'ye, `m3search`'ünkiler (2026-12-03 11:20Z'de dolmuştu) 2026-12-10 12:03Z'ye yenilendi; kaydın
   yordamı her kümeden önce bitiş anına bakar.
+  (hj) **`m3-search-skew` birleşti (2026-12-03): kaymanın kendisi giderildi; arama satırının geçtiği gösterilmedi.**
+  *Ne var:* yürüyüş her dilimde önce sözlüğe bakar (posting okumadan): öncü gereksinimin orada belgesi yoksa dilim
+  okunmaz, kapsam belgeleri ertelenmiş sayıma gider (peşin 4.096 birim, sonra yürüyüşün kendi harcadığından fazla
+  değil). Yürüyüş seçtiği biçimin tahminini aşınca iki tarama her pencereyi sırayla okur (öndeki 4×64 birim, öteki 64);
+  pencereyi ilk bitiren sonrakilerde öne geçer. Seçim kuralı ve indeks biçimi (4) değişmedi; sonuçlar ve imleç eski
+  yürüyüşle aynıdır (eşdeğerlik testleri, `SkewTests`). *Mekanizma:* (A) konuşma biçimi her pencerede önce kapsam
+  postinglerini okuyordu, terimin hiç geçmediği canlı beslenen dilimlerde de: 3,97 M posting, 141–151 ms. (B) Terim
+  biçimi ~80 ms'dir, çünkü kullanıcının görebildiği pay terimin postinglerinde küçüktür; kural 991 µs tahmin etmişti
+  (V/N kanalın terimsiz milyonlarca belgesini sayıyor). *Sayılar (ılık sınayıcı, 500M, salt okunur):* kayma kümesi
+  ortancası 141–151 → 4,9–5,5 ms; denetim kümesi 2,0–2,1 ms (değişmedi); yük kipinde bütün sınıflar p99 141–143 → 58–63
+  ms, 100 ms'yi aşan 84–86 → 7–10. `t10from` p99 42,6–45,6 → 50,4–53,5 ms (n=395; ortancası aynı). *Uçtan uca iki koşu
+  (paketin ilk sürümü):* kayma kümesinden 100 ms'yi aşan yok; toplamda 218 ve 271 aşan (sınır 133), p99 128 / 122 ms.
+  İki koşu da soğuktu (indeks diskten sayfalandı: ortanca 2.845 ve 4.061 sayfa/sn; ılık koşularda 9–52). *İnceleme:*
+  sekiz bulgu, yedisi düzeltildi. Önemlileri: (F2) yeni sözlük bakışları her dilimde her gereksinime yapılıyordu, eski
+  tembel sıraya döndü; (F3/F4) terim biçimi seçilip eşleşmeler kullanıcının kendi yeni konuşmalarında toplandığında
+  öteki tarama hiç sıra almıyordu (eşleşmeyen pencere tek turda okunuyordu): `Conjunction.Next` artık turun ortasında
+  durur, ayna testinde 48.232 → 4.842 birim; (F7) zorlanan biçim yine tek başına koşar. *Kararlar:* (1) **Sınır
+  tahmine bağlı kalır.** Öteki tarama en geç seçilen biçimin tahmininin dört katında başlar; ondan sonra pencere başına
+  en çok 5 × ucuz tarama. "Tahminden bağımsız küçük sabit" hedefi tutmaz (sabit eşik, kuralın doğru seçtiği her uzun
+  yürüyüşe ikinci taramayı ekler; ölçülmedi); kabul ettim, M7 izleme listesine. (2) `t10from`'un ılık p99'undaki
+  5–8 ms'lik artış kabul (satırın yarısında). (3) **(F1) açık ve yeniden ölçümden önce kapanır.** Soğuk önceki
+  koşularda kayma kümesi dışında 100 ms'yi aşan 122 ve 72 istek vardı, bu paketin soğuk koşularında 218 ve 271 (`a4`
+  38 / 120, `a2` 15 / 28): paket sayfalama altında öteki sınıfları yavaşlatmış olabilir, F2 düzeltmesi soğuk
+  ölçülmedi. Birleşen yapı ılık ölçülür (hemen öncesinde kayıt dışı bir ısınma koşusu, arada başka koşu yok), sınıf
+  sınıf S-B2 / S-A2 ile (toplam 127 / 129, kayma kümesi 78–87) karşılaştırılır; beklenti 40–50 aşan. (4) **Arama
+  koşusunun geçerlilik kuralı: ılık olmalı.** Kayıttaki her arama koşusundan hemen önce aynı düzenekte kayıt dışı bir
+  koşu yapılır, arada başka düzenek koşmaz; her koşunun ortanca sayfa girişi yazılır; ortancası 500 sayfa/sn'yi aşan koşu
+  soğuktur ve atılır (geçti de kaldı da sayılmaz). Gerekçe: üretimde arama düğümünün indeksi kararlı durumda dosya
+  önbelleğindedir; bu makinede önbellek öteki düzeneğin indeksleri ve sahibin sanal makineleriyle paylaşılıyor. Eşik
+  (3)'ün koşularıyla doğrulanır. (5) **(hi) (4)'ün yanıtı geldi (2026-12-03): sahip izin verdi.** Kapsam: sahibin
+  D: ya da E: diskinde bizim tek bir klasörümüz, içinde iki ölçüm veritabanının günlük dosyaları (2 × 3.072 MB); ölçüm
+  bitince silinir; başka hiçbir şeyimiz oraya yazılmaz. Seçimim E: (bir dakikalık sayaç okumasında hiç yazma yoktu;
+  D:'de başkalarının küçük yazmaları var; C: o sırada yazma başına 5–17 ms'deydi). İş `m3-logdisk`: (a) arama düzeneği
+  şimdi (disk sınaması, `m3search` günlüğünün taşınması, (3)'ün ılık koşuları); (b) `m3pair`, `m3-reconnect`
+  birleşince (taşıma, yavaş dönemde eklemelerin hâlâ bekleyip beklemediği).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
