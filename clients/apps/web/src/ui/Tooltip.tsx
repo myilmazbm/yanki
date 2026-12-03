@@ -12,24 +12,14 @@ export interface TooltipProps {
 
 // Keys a person moves focus with: Tab, and the arrows, Home, End and the page keys of a toolbar or
 // a list (list-navigation.ts).
-const MOVE_KEYS = new Set([
-  'Tab',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+const MOVE_KEY = /^(Tab|Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/;
 // Time stamp of the last input when it was such a key; any other key or a pointer press clears it.
 let lastMoveKey = Number.NEGATIVE_INFINITY;
 
 function trackInput(event: Event): void {
   lastMoveKey =
     event instanceof KeyboardEvent &&
-    MOVE_KEYS.has(event.key) &&
+    MOVE_KEY.test(event.key) &&
     !event.altKey &&
     !event.ctrlKey &&
     !event.metaKey
