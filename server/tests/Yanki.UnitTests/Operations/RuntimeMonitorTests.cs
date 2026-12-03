@@ -50,17 +50,26 @@ public sealed class RuntimeMonitorTests
     {
         // m3-memory: the memory load and the high-memory threshold of the collection itself, and its condemn conditions.
         using var monitor = new RuntimeMonitor(new RuntimeMonitorOptions { CollectionLogMax = RuntimeMonitorOptions.DumpCollectionLogMax });
-        long first = GC.CollectionCount(2);
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-
+        // The load and the threshold come from GC.GetGCMemoryInfo while it still describes this collection; the events
+        // arrive late, and in a parallel test run another test's collection can replace it first (the row then says -1,
+        // as documented). So up to five forced collections: one of them must carry both.
         JsonElement row = default;
-        for (int attempt = 0; attempt < 100 && row.ValueKind == JsonValueKind.Undefined; attempt++)
+        long seen = -1;
+        for (int round = 0; round < 5 && (row.ValueKind == JsonValueKind.Undefined || row[24].GetDouble() < 0); round++)
         {
-            await Task.Delay(50);
-            row = Log(monitor).EnumerateArray().FirstOrDefault(r => r[0].GetInt64() >= first && r[3].GetInt32() == 2 && r[5].GetString() == "blocking");
+            long first = GC.CollectionCount(2);
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            row = default;
+            for (int attempt = 0; attempt < 100 && row.ValueKind == JsonValueKind.Undefined; attempt++)
+            {
+                await Task.Delay(50);
+                row = Log(monitor).EnumerateArray().FirstOrDefault(r => r[0].GetInt64() >= first && r[0].GetInt64() > seen && r[3].GetInt32() == 2 && r[5].GetString() == "blocking");
+            }
+
+            Assert.NotEqual(JsonValueKind.Undefined, row.ValueKind);
+            seen = row[0].GetInt64();
         }
 
-        Assert.NotEqual(JsonValueKind.Undefined, row.ValueKind);
         double total = Gc(monitor).GetProperty("collectionLog").GetProperty("totalAvailableMemoryMb").GetDouble();
         Assert.True(row[20].GetBoolean(), "a forced compacting collection compacted");
         Assert.InRange(row[24].GetDouble(), 1, total);
