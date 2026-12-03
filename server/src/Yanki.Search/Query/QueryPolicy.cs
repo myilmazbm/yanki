@@ -202,11 +202,15 @@ internal sealed record QueryPolicy(
     /// </summary>
     public Action? CancellationProbe { get; init; }
 
-    /// <summary>The policy for a <c>Yanki:Search:ForceFilterForm</c> value: empty (the rule), <c>term</c> or <c>conversation</c>.</summary>
+    /// <summary>
+    /// The policy for a <c>Yanki:Search:ForceFilterForm</c> value: empty (the rule), <c>term</c> or <c>conversation</c>. A
+    /// forced form runs alone, as the knob says (P20 (eb): refitting the rule measures each form by itself): the other scan
+    /// never starts beside it and every deferred segment is counted at once (m3-search-skew).
+    /// </summary>
     public static QueryPolicy ForOptions(string? forceFilterForm) => ParseForm(forceFilterForm) switch
     {
         null => Default,
-        FilterForm form => Default with { ForcedForm = form },
+        FilterForm form => Default with { ForcedForm = form, RunnerAfter = long.MaxValue, CountAhead = long.MaxValue },
     };
 
     /// <summary>The form an option value names; null for empty. Throws for any other value (the options check refuses it first).</summary>
