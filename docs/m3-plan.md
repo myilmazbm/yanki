@@ -1831,8 +1831,8 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   (5) **Ürüne dokunulmadı.** Adaylar ölçülmedi ve M7'nin izleme listesine gitti: arama commit'inin büyük dosya önbelleği
   yazmaları (bir kez, yavaş dönemin içinde, makineyi 0,6–1,6 sn dondurdu), yavaş günlük yazmasının ardında eklemelerin
   sıraya girişi, yavaş dönemlerin birleştirmelerle ilişkisi. (6) **Tohum oturumları 168 saatte doluyor:** `m3pair`'inkiler
-  2026-12-10 07:15Z'ye yenilendi, `m3search`'ünkiler 2026-12-03 11:20Z'de doldu (yenilemesi yük bayrağının boşalmasını
-  bekliyor); kaydın yordamı her kümeden önce bitiş anına bakar.
+  2026-12-10 07:15Z'ye, `m3search`'ünkiler (2026-12-03 11:20Z'de dolmuştu) 2026-12-10 12:03Z'ye yenilendi; kaydın
+  yordamı her kümeden önce bitiş anına bakar.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
