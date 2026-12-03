@@ -1785,6 +1785,54 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   pencere geri gelince) açmaz; fareyle üstüne gelmek değişmedi. Arşivlenmiş sohbette "Yanıt dizisinde yanıtla" sunulmaz
   (sunucu orada her gönderimi reddeder); yanıtı olan kök, özet düğmesiyle salt okunur açılır. İlk yük 247,86 → 248,07 kB
   (sınır 250). Kit ipucunu sınayan testler düğmeye `user.tab()` ile gider.
+  (hi) **`m3-stalls` birleşti (2026-12-03): takılmaların bizim payımız dosya büyümesiydi ve giderildi; kalanı ölçüm
+  makinesinin diski, dalga dakikasının kendi kenarı ve senaryonun kendi ürettiği reddedilen gönderimler.** *Ne var:*
+  `docs/operations.md`'de "SQL dosyaları ve disk" paragrafı (dosyaları önceden büyütün, günlüğü yazma gecikmesi tutarlı
+  bir diske koyun, denetim noktası hedefi 60 sn kalsın). Düzenekte (depoda değil): `m3pair` veritabanı 30.000 / 3.072 MB'a,
+  `m3search` 10.000 / 3.072 MB'a, iki örneğin `tempdb`'si 256 / 128 MB'a önceden büyütüldü; `SqlSide.cs` değişmedi (çıplak
+  `CREATE DATABASE` takılmayı büyütüyordu, üretmiyordu). *Bulgular.* (a) **Büyüme:** önceki yedi koşunun 1 sn'yi aşan 12
+  takılmasından 4'ü bir veri ya da günlük dosyasının büyüdüğü anda başlıyor. (b) **Disk:** C: diskinde 10 sn ile 9 dk
+  süren yavaş dönemler var (disk o sırada yalnız 10–25 MB/sn yazıyor). O dönemlerde yavaşlayan, veritabanının dört
+  saniyede bir yaptığı 18–20 MB'lık denetim noktası yazma patlamasıdır (yazma başına 25–120 ms); günlük yazmaları
+  patlamanın arkasında bekler, eklemeler `WRITELOG`'da 150 ms–1,3 sn kalır. Aynı diske 8 KB yazan ayrı sınayıcının
+  ortancası o dönemlerde de 0,2–0,4 ms'dir: disk herkesi durdurmuyor (yazarın ilk cümlesi buydu, inceleme düzeltti);
+  bütün diskin durduğu an sekiz koşuda bir kez görüldü (yazma başına 0,5–3,3 sn, bir ekleme 10 sn). Denetim noktası
+  hedefi çözmedi: 0'da dakikada bir ~300 MB ve 1–2 sn'lik takılmalar, 300 sn'de dört saniyelik patlamalar yerinde.
+  Yavaş dönemlerin büyük yazmaların (indeks birleştirmeleri) ardından gelip gelmediğine **bakılmadı**. (c) **Kanıt
+  koşuları** (ardışık üç dalgalı rev koşusu, dosyalar büyütülmüş): 150 ms'yi aşan ekleme 736 / 51 / 47 (en uzun 1,26 sn /
+  227 ms / 420 ms); sürekli evre onay p99 16,3 / 17,5 / 8,5 ms; patlama 47,2 (yavaş dönemin içinde) / 18,5 / 5,4; dalga
+  22,7 / 34,3 / 20,5. Paketin "üç temiz koşu" hedefi **tutmadı**; nedenleri aşağıdaki üç açık noktadır, kabul ettim.
+  (d) **Dalga dakikası diskten bağımsız kenarda:** altı koşuda 21–23 ms (dört kez) ya da 34 ms (iki kez; birinde yavaş
+  saniye hiç yok). Api düğümünün o dakikadaki en uzun duraklaması 77–97 ms. Nedeni tanılanmadı. (e) **Reddedilen
+  gönderimler senaryonun kendisinden:** 1.004 üyeli kanalda 10 sn'de 1.004 tepki (100/sn), kanalın zaten taşıdığı
+  ~225 değişiklik/sn'nin üstüne biner ve konuşma bütçesini aşar (`LargeConversationDeliveriesPerSecond` 250.000 / 1.004
+  = 249/sn). Her rev koşusunda ~500 ret, hepsi patlama penceresinde, hepsi 25 ms içinde yanıtlanmış; ~210–220'si kanalın
+  sıradan gönderimi. Takılmalı eski koşulardaki fazlası düğümün kendi gecikmesinden: bütçe istek işlenirken alınır,
+  bağlantının 8'lik sırası dolunca istek gelişte reddedilir (S-A1 138 konuşma + 364 sıra, W-B1 927 + 1.090).
+  *Kararlar:* (1) **Patlama evresindeki `RATE_LIMITED` sayılır, yargılanmaz.** Senaryo (§6: kanalın bütün üyeleri 10 sn'de
+  tek mesaja tepki verir) bütçeyi yapısı gereği aşıyor; sınırlayıcının reddi orada ürünün tasarlanmış yanıtıdır. Kural:
+  patlama yapılandırılmışsa, hedeflenen anı patlama evresine ([patlama, +30 sn)) düşen WS `RATE_LIMITED` türüne göre
+  sayılıp raporlanır; evrenin dışındaki her ret ve her HTTP 429 koşuyu eskisi gibi düşürür; düğümün dökümündeki
+  `request_queue` retleri koşu boyunca 0 olmalıdır (sıra reddi düğümün gecikmesidir). Kural araca girer (`m3-reconnect`).
+  Bütçe ve karışım değişmez; kayıttaki 945 / 797 / 842 olduğu gibi durur. M2'nin "aralık içindeki `RATE_LIMITED`"
+  kuralıyla aynı yapıdadır. *M7 izleme listesine:* tepkiler ve gönderimler aynı teslim bütçesini paylaşır, tepki
+  fırtınasında sıradan gönderim reddedilip `retryAfterMs` sonra yeniden denenir; aday, tek mesajın tepkilerini
+  yayılımda birleştirmek. (2) **Diskin geçerlilik kuralı tek yönlüdür.** Gecikme satırlarını geçen koşu, içinde yavaş
+  saniye olsa da geçerlidir (rahatsızlık yalnız kötüleştirir). Bir evresi kalan koşu, o evrede (i) veri dosyası
+  yazmalarının ortalaması 20 ms'yi aşan en az bir saniye varsa ve (ii) evrenin 150 ms'yi aşan eklemelerinin başını
+  `WRITELOG` ya da sayfa G/Ç mandalı çekiyorsa **atılır** (geçti de kaldı da sayılmaz; `vmmem` kuralı gibi), yoksa
+  kalmış sayılır. Atılan koşular sayılarıyla kayda yazılır. Bir küme en çok sekiz koşudur; sekizde üç geçerli koşu
+  çıkmazsa satır "bu makinede belirlenemedi" diye yazılır ve M7'nin donanımına kalır. Yazarın "yavaş saniyesi olan her
+  koşu geçersiz" kuralı girmedi (geçen P3'ü atardı). (3) **Dalga dakikası için `m3-reconnect`:** p99'u neyin belirlediği
+  bulunur (adaylarım: SQL zamanlayıcılarında yakalama okumalarının arkasında bekleyen gönderim deyimleri, kabul sınırı
+  16 = 2 × zamanlayıcı; düğümün işlemcileri; o dakikanın dört beş toplaması; üretecin kendi gecikmesi), düzeltilir,
+  ölçülür. (4) **Sahibe soru (tek, küçük):** ölçüm veritabanlarının günlük dosyalarının (iki dosya, 6 GB) sahibin
+  öteki disklerinden birine konması. Yanıt gelene dek her şey C:'de kalır ve (2) uygulanır; kayıt bu yanıtı beklemez.
+  (5) **Ürüne dokunulmadı.** Adaylar ölçülmedi ve M7'nin izleme listesine gitti: arama commit'inin büyük dosya önbelleği
+  yazmaları (bir kez, yavaş dönemin içinde, makineyi 0,6–1,6 sn dondurdu), yavaş günlük yazmasının ardında eklemelerin
+  sıraya girişi, yavaş dönemlerin birleştirmelerle ilişkisi. (6) **Tohum oturumları 168 saatte doluyor:** `m3pair`'inkiler
+  2026-12-10 07:15Z'ye yenilendi, `m3search`'ünkiler 2026-12-03 11:20Z'de doldu (yenilemesi yük bayrağının boşalmasını
+  bekliyor); kaydın yordamı her kümeden önce bitiş anına bakar.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
