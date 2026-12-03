@@ -298,17 +298,27 @@ internal sealed class Conjunction
         _leads = leads;
     }
 
+    /// <summary>Returned by <see cref="Next"/> when the work reached its stop first: the same call again goes on from there.</summary>
+    public const int Paused = -1;
+
     /// <summary>
     /// The first document at or after <paramref name="target"/> in every requirement, or a document at or after
-    /// <paramref name="limit"/> (possibly <see cref="DocIdSetIterator.NO_MORE_DOCS"/>) when there is none before it.
-    /// <paramref name="target"/> is beyond the document returned last.
+    /// <paramref name="limit"/> (possibly <see cref="DocIdSetIterator.NO_MORE_DOCS"/>) when there is none before it, or
+    /// <see cref="Paused"/> once the work has reached <paramref name="stop"/> (m3-search-skew: a window whose conjunction
+    /// matches nothing is read in turns like any other, so the scan beside it gets its turns). <paramref name="target"/>
+    /// is beyond the document returned last.
     /// </summary>
-    public int Next(int target, int limit)
+    public int Next(int target, int limit, long stop = long.MaxValue)
     {
         DocIdSetIterator lead = Iterator(0);
         int doc = lead.DocID < target ? lead.Advance(target) : lead.DocID;
         while (doc < limit)
         {
+            if (_work.Units >= stop)
+            {
+                return Paused; // The lead stays on doc, which the next call reads first.
+            }
+
             if (_leads)
             {
                 _work.Postings++;

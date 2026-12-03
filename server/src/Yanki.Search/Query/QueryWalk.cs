@@ -159,6 +159,30 @@ internal sealed class QueryWalk : IDisposable
         return walk._top.Items;
     }
 
+    /// <summary>
+    /// The rule's choice and the walk, as the search handle runs them (P20 (eb)): the requirements, the query's shape, the
+    /// form (<see cref="FormSelection.Choose"/>, or the policy's forced form) and the walk with both estimates, which set
+    /// when the other scan starts.
+    /// </summary>
+    /// <param name="reader">The reader.</param>
+    /// <param name="query">The query.</param>
+    /// <param name="policy">The policy.</param>
+    /// <param name="work">The work counters and the cancellation.</param>
+    /// <param name="strict">As for <see cref="Run"/>.</param>
+    public static (IReadOnlyList<Collected> Hits, FormChoice Choice) RunChosen(IndexReader reader, CompiledQuery query, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null)
+    {
+        Requirements requirements = Requirements.Of(query);
+        Requirements[] alternatives = strict is null ? [] : Requirements.AlternativesOnly(query);
+        long driving = strict is null ? requirements.LeadCount(reader) : alternatives.Sum(r => r.LeadCount(reader));
+        double joint = strict is null ? requirements.Joint(reader) : Math.Min(1, alternatives.Sum(r => r.Joint(reader)));
+        int segments = reader.Leaves.Count;
+        var shape = new QueryShape(reader.NumDocs, driving, joint, query.Scopes.VisibleDocuments, query.Scopes.Spread(segments), query.Scopes.Count, segments, query.Limit + 1, policy.Parallelism, policy.ParallelAfter);
+        FormChoice choice = FormSelection.Choose(shape, policy.ForcedForm);
+        bool term = choice.Form == FilterForm.TermDriven;
+        IReadOnlyList<Collected> hits = Run(reader, query, choice.Form, policy, work, strict, requirements, term ? choice.TermCost : choice.ConversationCost, term ? choice.ConversationCost : choice.TermCost);
+        return (hits, choice);
+    }
+
     /// <summary>Returns the count's pooled bits.</summary>
     public void Dispose() => _counter?.Dispose();
 
@@ -865,8 +889,13 @@ internal sealed class QueryWalk : IDisposable
                 return true;
             }
 
-            for (int doc = _conjunction.Next(_next, To); doc < To; doc = _conjunction.Next(_next, To))
+            for (int doc = _conjunction.Next(_next, To, stop); doc < To; doc = _conjunction.Next(_next, To, stop))
             {
+                if (doc == Conjunction.Paused)
+                {
+                    return false;
+                }
+
                 Offer(doc);
                 _next = doc + 1;
                 if (work.Units >= stop)
@@ -885,8 +914,13 @@ internal sealed class QueryWalk : IDisposable
                 while (_alternative < alternatives!.Length)
                 {
                     _conjunction ??= alternatives[_alternative].Open(work, leads: true)!;
-                    for (int doc = _conjunction.Next(_next, To); doc < To; doc = _conjunction.Next(_next, To))
+                    for (int doc = _conjunction.Next(_next, To, stop); doc < To; doc = _conjunction.Next(_next, To, stop))
                     {
+                        if (doc == Conjunction.Paused)
+                        {
+                            return false;
+                        }
+
                         _union.Add(doc);
                         _next = doc + 1;
                         if (work.Units >= stop)

@@ -73,6 +73,68 @@ public sealed class SkewTests(ITestOutputHelper output)
         Assert.True(eager.Units < conversation, $"the conversation form with the term scan beside it: {eager.Units} units, alone {conversation}");
     }
 
+    /// <summary>
+    /// The mirror of the skew: the rule chooses the term form (two words, a large visible share), but the words meet only
+    /// in the caller's own newest messages, while the newer messages of conversations the caller cannot see hold each word
+    /// alone, so the term form's leapfrog reads them all and the conversation form fills the page at once. Through the
+    /// rule's own choice and estimates (the other scan's start), the page is the reference's and the work stays within
+    /// the bound, the start counted at most max(4 E, RunnerAfter).
+    /// </summary>
+    [Fact]
+    public async Task The_term_form_chosen_against_the_correlation_switches_within_the_bound()
+    {
+        await using TestIndex index = await TestIndex.OpenAsync();
+        var random = new Random(20261204);
+        Guid[] mine = [.. Enumerable.Range(0, 6).Select(_ => Guid.NewGuid())];
+        Guid[] others = [.. Enumerable.Range(0, 6).Select(_ => Guid.NewGuid())];
+        var last = new Dictionary<Guid, long>();
+        int minute = 0;
+        SearchDocument Next(Guid conversation, string body)
+        {
+            long seq = last[conversation] = last.GetValueOrDefault(conversation) + 1;
+            return TestIndex.Doc(conversation, seq, body, Start.AddMinutes(minute++));
+        }
+
+        // Few segments, so that none is merged. Oldest: the caller's ordinary messages; then the caller's newest, holding
+        // both words; newest: the others' messages, a third with one word, a third with the other, a third with neither.
+        for (int batch = 0; batch < 2; batch++)
+        {
+            await index.ApplyAsync([.. Enumerable.Range(0, 6_000).Select(_ => Next(mine[random.Next(mine.Length)], "olagan mesaj"))]);
+        }
+
+        await index.ApplyAsync([.. Enumerable.Range(0, 40).Select(_ => Next(mine[random.Next(mine.Length)], "rapor hazir"))]);
+        for (int batch = 0; batch < 4; batch++)
+        {
+            await index.ApplyAsync([.. Enumerable.Range(0, 12_000).Select(i => Next(others[random.Next(others.Length)], (i % 3) switch { 0 => "rapor haftalik", 1 => "hazir degil", _ => "olagan mesaj" }))]);
+        }
+
+        await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
+        using DirectoryReader reader = DirectoryReader.Open(FSDirectory.Open(index.Path));
+        SearchScope[] scopes = [.. mine.Select(c => TestIndex.Scope(c, 1, last[c]))];
+        SearchIndexQuery query = Query(scopes, "rapor hazir", default);
+        Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, out CompiledQuery? compiled));
+        IReadOnlyList<Collected> expected = LegacyQueryWalk.Run(reader, compiled!, FilterForm.TermDriven, Alone, new QueryWork(CancellationToken.None));
+        long term = Walk(reader, query, FilterForm.TermDriven, Alone).Work.Units;
+        QueryWork conversationWork = Walk(reader, query, FilterForm.ConversationDriven, Alone).Work;
+        long conversation = conversationWork.Units;
+        output.WriteLine($"conversation alone: {conversationWork.Postings} postings, {conversationWork.Advances} advances, {conversationWork.Candidates} candidates, {conversationWork.Seeks} seeks, {conversationWork.Segments} segments, {reader.Leaves.Count} leaves");
+        Assert.True(conversation * 5 < term, $"not the mirror shape: term alone {term} units, conversation alone {conversation}");
+
+        // The product's settings, and with the floor out of the way so that the estimates set the start alone.
+        foreach (QueryPolicy policy in new[] { Product, Product with { RunnerAfter = 1, RunnerChunk = 8, CountAhead = 0 } })
+        {
+            var work = new QueryWork(CancellationToken.None);
+            (IReadOnlyList<Collected> hits, FormChoice choice) = QueryWalk.RunChosen(reader, compiled!, policy, work);
+            output.WriteLine($"RunnerAfter {policy.RunnerAfter}: form {choice.Form}, estimates term {choice.TermCost:F1} us, conversation {choice.ConversationCost:F1} us; {work.Units} units, {work.RunnerWindows} windows finished by the other scan, {work.Counted} counted; term alone {term}, conversation alone {conversation}");
+            Assert.Equal(FilterForm.TermDriven, choice.Form);
+            Assert.True(expected.Select(c => c.Key).SequenceEqual(hits.Select(c => c.Key)), $"RunnerAfter {policy.RunnerAfter}: the page differs");
+            long start = Math.Max(policy.RunnerAfter, (long)(4 * FormSelection.Units(choice.TermCost)));
+            long slack = (policy.RunnerRatio + 1L) * policy.RunnerChunk * 4 * reader.Leaves.Count;
+            Assert.True(work.Units <= (2 * (policy.RunnerRatio + 1L) * Math.Min(term, conversation)) + slack + start + policy.CountAhead, $"RunnerAfter {policy.RunnerAfter}: {work.Units} units");
+            Assert.True(work.RunnerWindows > 0, $"RunnerAfter {policy.RunnerAfter}: the walk never switched");
+        }
+    }
+
     [Fact]
     public async Task A_frontier_inside_a_skipped_segment_keeps_the_range_and_the_count_stop()
     {
