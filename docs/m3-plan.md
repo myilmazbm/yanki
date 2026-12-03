@@ -1687,6 +1687,45 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   açabilir; kapatınca takım sayfasına düşer, yer kaybolmaz: kabul (madde yalnız Geri'yi söylüyordu). (c) Okuma raporu
   günlük okumasını hâlâ bekler (gönderim yolunda değil): dokunulmadı. `e2e/flows.md` B1'e iki Geri denetimi oturum 6'nın
   görev listesiyle birlikte yazılır.
+  (hf) **`m3-gc` birleşti (2026-12-03): DATAS kapalı, gönderim satırı açıldı; arama satırını artık duraklamalar
+  belirlemiyor; ölçüm makinesinde bellek dar.** *Ne var:* `yanki.exe` her rolde sunucu GC ile ve DATAS kapalı çalışır
+  (`GarbageCollectionAdaptationMode=0`; çalışma zamanı yapılandırmasını bir test korur); sekiz sınırı sorgunun her terimini
+  sayar ((he) (1)); düğümün dökümü her toplamayı bir satır olarak tutar (`gc.collectionLog`, yalnız dökümde). *Sayılar*
+  (tanı; kaydın düzeni, `Debug` günlüksüz, 15.000 kullanıcı + 20 sorgu/sn; sekiz koşu, indeks 502,8M→508,7M belge).
+  DATAS açıkken api düğümü bütün yük boyunca **tek yığınla** kaldı: 20 dakikada yaklaşık 430 toplama, duraklamanın payı
+  %2,4, kuşak 0 toplaması yaklaşık 57 ms (33 ms tek iş parçacığıyla yaşlı kuşağın kart taraması). Kapalıyken 16 yığın,
+  yaklaşık 22 toplama, pay %0,13–0,17. Gönderim→onay p99'u 44–64 ms'den **6–20 ms**'ye indi (sayılan dört koşunun
+  üçünde yük hükmü geçti). Bedeli: api düğümünün ayırdığı bellek 1,6→2,6–2,8 GB, arama sürecininki 0,8–0,9→1,5–1,6 GB;
+  en uzun tek duraklama uzadı (117–122→176–203 ms; kararlı pencerede 173 ve 203 ms'lik engelleyici 2. kuşak, neden
+  `AllocSmall`), bir koşuda böyle bir duraklamanın ardından gelen yığılma konuşma başı sınırı tetikledi (149 reddedilen
+  gönderim, hüküm kaldı). Arama: 100 ms'yi aşan istek önce 173 / 89 / 146, sonra 57 / 143 / 149 / 161; api duraklamasına
+  denk gelen yavaş istek 86 / 64 / 79'dan 8 / 9 / 8 / 14'e indi, ama hiçbir duraklamaya denk gelmeyen yavaş istek
+  25–83'ten 130–141'e çıktı. Sıradan kullanıcının 93 ucuz isteği (t1, t10, s1, g5) ayardan bağımsız her koşuda
+  yavaşladı: ortanca 51, 65, 84, 92, 109, 119, 135, 150 ms. *İncelemenin itirazı (doğru):* koşu sırası ayarla
+  karışık (önce üç taban, sonra hep DATAS kapalı), arama satırının iyileştiği gösterilmedi; dalga dakikası ve
+  `SustainedLowLatency` ölçülmedi. *Liderin bulgusu (ham dosyalardan):* koşular boyunca makinede kullanılabilir bellek
+  ortanca 4,5–6,0 GB (en az 2,2), bekleme listesi 3,7–5,4 GB, arama sürecinin çalışma kümesi 17–23 GB; indeks 101,5 GB
+  (44 kesim). 127 GB'ın 70'i sahibin laboratuvar sanal makinelerine sabit ayrılmış, 15–20 GB'ı pilotun tarayıcılarında.
+  Pilotun kendi SQL örneği aynı saatlerde sistemden "fiziksel bellek az" bildirimi aldı ve yoklama sorgularını yaklaşık
+  160.000 kez yeniden derledi (raporun "yabancı sqlservr"i odur). %96,5 bellek yükü .NET toplayıcısının yüksek bellek
+  eşiğinin çevresindedir: engelleyici 2. kuşakların ve dalgadaki uzun duraklamaların makineden gelmesi olasıdır; indeks
+  sayfalarının diskten geri gelmesi de duraklamasız yavaş isteklerin adayıdır. İkisi de varsayımdır. *Kararlar:*
+  (1) **DATAS kapalı kalır.** "İki satır da iki koşuda doğru yöne" koşulum arama için sağlanmadı; yine de tutuyorum:
+  gönderim satırı taban yayılımının çok ötesinde iyileşti ve DATAS'ın tek yığını gecikme sınırı olan bir sunucu için
+  yanlış hedeftir. Arama satırına etkisi bilinmiyor diye kaydedilir. (2) **Sıradaki paket `m3-memory`:** aynı yapı,
+  pilot çalışırken ve durdurulmuşken (15–20 GB fark) arama koşusu ve dalgalı rev koşusu; toplama günlüğüne bellek yükü
+  ve eşik; kayan isteklerin *işi* (3503 sayaçları) süreç içi sondayla dünkü dosyalara karşı, tohum kesimleri ile canlı
+  beslemenin kesimleri ayrı; kaydın isteyeceği bellek tabanı. Paket pilotu bir kez durdurup bir kez sürdürür (liderin
+  devri, komutları görev dosyasında); `m3pair` üzerindeki ayırmam bu paketin iki üç tanı koşusu için kalkar.
+  (3) **Sahibe soru:** kayıtlı yeniden alım süresince laboratuvar sanal makinelerinin kapatılması (70 GB); karar
+  sahibindir, `m3-memory`'nin sayılarıyla sorulur. (4) Kayıtta pilotun duraklatılması yerine durdurulması `m3-memory`'nin
+  sonucuna göre kararlaştırılır. (5) Kuşak 0 bütçesi düğmeleri (`GCgen0size`, `GCgen0MaxBudget`) belgesiz ve yalnız
+  ortam değişkeniyle: denenmedi, şimdilik istenmiyor; belgeli adaylar (`System.GC.HeapCount`,
+  `System.GC.HighMemoryPercent`, `SustainedLowLatency`) `m3-memory`'den sonra. (6) Yapısal aday not edildi, dokunulmadı:
+  15.000 bağlantının `OutboundItem[]` kuyruk dizileri (2. kuşakta 216 MB; her yayılım yazısı genç başvuru koyar, genç
+  toplamanın kart taraması bunları yürür); DATAS kapalıyken toplama yirmi kat seyrek olduğu için öncelik değil.
+  (7) Paketin liste dışı dokunduğu dosyalar kabul: `LuceneSearchIndexHandle.cs` (iki yorum), `InstrumentDumpService.cs`
+  (bir satır), `docs/realtime.md` (bir tablo satırı).
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
