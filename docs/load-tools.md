@@ -256,8 +256,14 @@ yapılmaz ve `skippedDisconnected` sayılır. Gerçek bir istemcinin outbox kura
 `clientMsgId` ile yineleme) üretece uygulanmaz: yanıtı 15 sn'de gelmeyen gönderim `timeouts`'a, reddedilen `errors` ya da
 `rateLimited`'a sayılır.
 
-**Doygunluk.** Zamanlayıcı gecikmesi soketin `SendAsync`'ine (HTTP'de isteğin başladığı ana) kadar ölçülür, yani istemci
-kuyruğunda ve iş parçacığı havuzunda geçen süreyi de içerir. Süreç işlemcisi kararlı durumun başı ve sonu arasında
+**Doygunluk.** Zamanlayıcı gecikmesi çerçevenin yazılmak üzere alındığı ana (HTTP'de isteğin başladığı ana; iş parçacığı
+havuzunda geçen süre dahil) kadar ölçülür. WS'de bu an, boşta bir bağlantıda zamanlayıcı iş parçacığının kendisidir ("Gönderimi
+zamanlayıcı yazar"): gecikme yalnız zamanlayıcının geç kalmasını içerir; meşgul bir bağlantıda sıraya giren gönderimde sırada
+ve yazma döngüsünün havuzdaki devamını beklerken geçen süreyi de içerir. Alma yönünü görmez: onayın damgası alma döngüsünün
+havuzdaki devamında atılır, tıkanan bir havuz onayı geç damgalar ve yargılanan onayı büyütür, gecikme ise temiz kalır. Eşik bu
+yüzden yalnız gönderim yönünün doygunluğunu söyler; alma yönü için raporda yalnız havuzun 10 sn'lik kuyruk çizelgesi ve duruş
+algılayıcısının havuz zamanlayıcısı (100 ms ve üstü) vardır ("Çalışma zamanı"). Alma yönünün ölçüsü ve dalganın kendi doygunluk
+denetimi karara bağlanmadı. Süreç işlemcisi kararlı durumun başı ve sonu arasında
 `TotalProcessorTime` farkıdır; payda kararlı durum süresi × ayrılan çekirdek (`--cores`, yoksa süreç işlemci maskesindeki
 çekirdek sayısı). Eşikler `--max-sched-lag-ms` (5) ve `--max-cpu-percent` (80). Üreteç sunucu GC ile derlenir: iş istasyonu GC'sinin
 duraklamaları 15k istemcide gecikme sayılıyordu (p99 7,5 ms, `docs/m2-measurements.md` madde 3). Olay dosyası (`--events`) gecikme
@@ -813,6 +819,21 @@ dosyası SQL'den (sıra, kimlik, üyelik sayısı, kullanıcının bir konuşmas
 Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [--probe-timeout 30s]`): yeni, düzenlenmiş ve silinmiş
 mesajın aramada görünme gecikmesi (Ack'ten). Rapor: bütün, sorgu başına, üyelik onda birlikleri, ağır kullanıcılar, sonda;
 `--raw` istek başına satır. `yanki-searchbench product-mix --index <kuşak dizini>` ürünün indeksinden karışım dosyasını yazar.
+
+**Gönderimi zamanlayıcı yazar** (`yanki-wsload`, `m3-wave3`): açık döngünün bir gönderimi
+(fan-out, sohbet, tepki, düzenleme) bağlantıda sırada ya da yazılmakta olan bir çerçeve yoksa zamanlayıcı iş parçacığının
+kendisi tarafından yazılır (normalin üstü öncelikli iş parçacığı; boşta bir bağlantıda küçük bir çerçevenin yazması beklemeden
+biter); bağlantı meşgulse gönderim sıradakilerin arkasına girer. Bağlantı başına tek yazma ve sıranın düzeni bir kapıyla korunur;
+`Hello`, ping ve `Bye` sıradan gider. Önceden her gönderim bağlantının yazma döngüsünün iş parçacığı havuzundaki devamıyla
+yazılıyordu: yeniden bağlanma dalgasında havuz bağlantıların kendi işiyle dolunca (kuyruk 475'e çıkıyordu) dalganın ilk
+saniyelerinin gönderimleri amaçlanan andan 30–80 ms sonra çıkıyor ve bu süre yargılanan ack'e giriyordu. Gönderimin ne olduğu,
+amaçlanan anı ve gecikmenin ölçüldüğü yer (çerçevenin yazılmak üzere alındığı an) değişmedi. Bağlantının alma arabelleği 64 KB
+yerine 8 KB ile başlar (yükün en büyük çerçevesi, 50 imleçli `ReplayComplete`, ~4 KB; daha büyüğü arabelleği büyütür): havuz
+çekirdek başına birkaç dizi tutar; her bağlantı kendi 64 KB'ını taşıyor, dalganın her yeniden bağlanması yenisini ayırıyordu
+(üretecin yığını 1,9–2,0 → 1,1 GB, dalgadaki büyümesi 600–650 → 340–420 MB). Üretecin sunucu GC'sinde DATAS kapalıdır
+(`runtimeconfig.template.json`, `System.GC.DynamicAdaptationMode: 0`; düğümdeki gibi): açıkken dalganın ilk saniyelerinde
+yeniden bağlananların yeni nesnelerini taşıyan toplamalar 19–70 ms sürüyor ve gönderimin gecikmesi her birinde tam o kadar
+artıyordu (dalganın ilk 3 sn'si gecikme p99 45–68 ms); kapalıyken aynı yerde 0,6 ms, koşu boyunca toplama sayısı 385–457 → 149.
 
 **Dalganın gönderene göre ayrımı** (`yanki-wsload`, `b5debf8`): `--reconnect-at` verilen her koşuda rapor `generator.waveSplit`'i
 taşır: amaçlanan anı dalganın dakikasında (`[dalga, dalga + 60 sn)`) olan fan-out ve sohbet gönderimlerinin send→ack dağılımı,

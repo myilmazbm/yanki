@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
-using System.Threading.Channels;
 
 namespace Yanki.WsLoad;
 
@@ -36,7 +35,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private readonly ServerFrameView _view = new();
     private Guid[] _recentBySync = [];
     private Guid[] _syncIds = [];
-    private Channel<Outgoing>? _out;
+    private Outbox? _out;
     private ClientWebSocket? _socket;
     private int _endpoint = -1;
     private volatile bool _welcomed;
@@ -323,9 +322,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     private async Task RehomeAsync()
     {
         ClientWebSocket? socket = _socket;
-        Channel<Outgoing>? channel = _out;
+        Outbox? outbox = _out;
         int generation = Volatile.Read(ref _generation);
-        if (!_welcomed || socket is null || channel is null || Endpoint == Home || context.Stopping.IsCancellationRequested)
+        if (!_welcomed || socket is null || outbox is null || Endpoint == Home || context.Stopping.IsCancellationRequested)
         {
             AbandonRehome();
             return;
@@ -356,7 +355,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             _rehomeBye = true;
-            channel.Writer.TryWrite(new Outgoing(FrameCodec.Bye(), 0, null));
+            outbox.Enqueue(new Outgoing(FrameCodec.Bye(), 0, null));
             await Task.Delay(50, timeout.Token);
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "client-rehome", timeout.Token);
         }
@@ -385,11 +384,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
-    /// <summary>Queues one open-loop send; false when the client is not connected at its intended time.</summary>
+    /// <summary>
+    /// One open-loop send, written at once by the caller when the connection is idle and queued otherwise
+    /// (<see cref="Outbox.Post"/>); false when the client is not connected at its intended time.
+    /// </summary>
     public bool TrySend(StreamKind stream, Guid conversation, long intended, long sequence)
     {
-        Channel<Outgoing>? channel = _out;
-        if (!_welcomed || _rehomeClosing || channel is null)
+        Outbox? outbox = _out;
+        if (!_welcomed || _rehomeClosing || outbox is null)
         {
             return false;
         }
@@ -403,17 +405,17 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Written: written);
         }
 
-        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream, written));
+        return outbox.Post(new Outgoing(payload, intended, stream, written));
     }
 
     /// <summary>
-    /// Queues one open-loop change of the rev scenario (an edit of this client's own message, or a reaction toggled on
-    /// or off); false when the client is not connected at its intended time.
+    /// One open-loop change of the rev scenario (an edit of this client's own message, or a reaction toggled on or off),
+    /// posted like <see cref="TrySend"/>; false when the client is not connected at its intended time.
     /// </summary>
     public bool TryChange(StreamKind stream, Guid conversation, Guid message, long intended, string? emoji, bool add)
     {
-        Channel<Outgoing>? channel = _out;
-        if (!_welcomed || _rehomeClosing || channel is null)
+        Outbox? outbox = _out;
+        if (!_welcomed || _rehomeClosing || outbox is null)
         {
             return false;
         }
@@ -427,7 +429,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), message);
         }
 
-        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+        return outbox.Post(new Outgoing(payload, intended, stream));
     }
 
     /// <summary>True while a send is still waiting for its ack or error.</summary>
@@ -636,12 +638,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         _unauthenticated = false;
         _helloRefused = false;
         _serverReconnectDelayMs = -1;
-        var channel = Channel.CreateUnbounded<Outgoing>(new UnboundedChannelOptions { SingleReader = true });
         var welcome = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var connection = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        Task writer = WriteLoopAsync(socket, channel.Reader, connection.Token);
+        var outbox = new Outbox(
+            (frame, ct) => socket.SendAsync(frame, WebSocketMessageType.Text, endOfMessage: true, ct),
+            Taken,
+            connection.Token);
+        Task writer = outbox.RunAsync();
         Volatile.Write(ref _helloResume, resume.Count);
-        channel.Writer.TryWrite(new Outgoing(FrameCodec.Hello(token, $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}", resume), 0, null));
+        outbox.Enqueue(new Outgoing(FrameCodec.Hello(token, $"wsload-{Ordinal.ToString(CultureInfo.InvariantCulture)}", resume), 0, null));
         Task receiver = ReceiveLoopAsync(socket, welcome);
 
         bool welcomed;
@@ -685,7 +690,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
 
             Interlocked.Increment(ref _generation);
-            _out = channel;
+            _out = outbox;
             _welcomed = true;
             Interlocked.CompareExchange(ref _rehomeState, 0, 2);
             long kill = Interlocked.Exchange(ref _kill, 0);
@@ -709,7 +714,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 ready.TrySetResult();
             }
 
-            Task ping = PingLoopAsync(channel.Writer, _view.HeartbeatMs > 0 ? _view.HeartbeatMs : 25_000, connection.Token);
+            Task ping = PingLoopAsync(outbox, _view.HeartbeatMs > 0 ? _view.HeartbeatMs : 25_000, connection.Token);
             await receiver;
             _welcomed = false;
             _out = null;
@@ -742,7 +747,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
         }
 
-        channel.Writer.TryComplete();
+        outbox.Complete();
         await connection.CancelAsync();
         await Quietly(writer);
         await Quietly(receiver.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None));
@@ -764,7 +769,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            _out?.Writer.TryWrite(new Outgoing(FrameCodec.Bye(), 0, null));
+            _out?.Enqueue(new Outgoing(FrameCodec.Bye(), 0, null));
             await Task.Delay(50, timeout.Token);
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "client-close", timeout.Token);
         }
@@ -1065,50 +1070,45 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
     }
 
-    private async Task WriteLoopAsync(ClientWebSocket socket, ChannelReader<Outgoing> reader, CancellationToken cancellationToken)
+    /// <summary>
+    /// A frame is taken for writing (by the pacer thread inline, or by the connection's write loop). One timestamp serves
+    /// the lag and the rev report's ack from the write: the moment the generator itself got to the send. The mark is the
+    /// send's own cell (no lock, no lookup), set before the frame leaves so the ack always finds it.
+    /// </summary>
+    private void Taken(Outgoing item)
     {
-        RunMetrics metrics = context.Metrics;
-        try
+        if (item.Intended == 0)
         {
-            await foreach (Outgoing item in reader.ReadAllAsync(cancellationToken))
-            {
-                // One timestamp serves the lag and the rev report's ack from the write: the moment the generator itself
-                // got to the send. The mark is the send's own cell (no lock, no lookup), set before the frame leaves so
-                // the ack always finds it.
-                long now = item.Intended != 0 ? Stopwatch.GetTimestamp() : 0;
-                if (item.Written is { } mark)
-                {
-                    Volatile.Write(ref mark.Value, now);
-                }
-
-                if (item.Intended != 0 && metrics.InSteady(item.Intended))
-                {
-                    long lag = now - item.Intended;
-                    metrics.SchedulerLag.RecordTicks(lag);
-                    metrics.LagTimeline?.Add(item.Intended, lag);
-                    if (context.Options.HasRev)
-                    {
-                        metrics.Rev.SchedulerLag[metrics.Rev.PhaseOf(item.Intended)].RecordTicks(lag);
-                    }
-
-                    Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
-                }
-
-                await socket.SendAsync(item.Payload, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
-            }
+            return;
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
+
+        RunMetrics metrics = context.Metrics;
+        long now = Stopwatch.GetTimestamp();
+        if (item.Written is { } mark)
         {
-            // Connection gone; the receive loop reports the close.
+            Volatile.Write(ref mark.Value, now);
+        }
+
+        if (metrics.InSteady(item.Intended))
+        {
+            long lag = now - item.Intended;
+            metrics.SchedulerLag.RecordTicks(lag);
+            metrics.LagTimeline?.Add(item.Intended, lag);
+            if (context.Options.HasRev)
+            {
+                metrics.Rev.SchedulerLag[metrics.Rev.PhaseOf(item.Intended)].RecordTicks(lag);
+            }
+
+            Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
         }
     }
 
-    private static async Task PingLoopAsync(ChannelWriter<Outgoing> writer, int intervalMs, CancellationToken cancellationToken)
+    private static async Task PingLoopAsync(Outbox outbox, int intervalMs, CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            writer.TryWrite(new Outgoing(FrameCodec.Ping(Stopwatch.GetTimestamp()), 0, null));
+            outbox.Enqueue(new Outgoing(FrameCodec.Ping(Stopwatch.GetTimestamp()), 0, null));
         }
     }
 
@@ -1116,7 +1116,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Justification = "The receive loop ends on any transport fault; the client reconnects or the run counts it.")]
     private async Task ReceiveLoopAsync(ClientWebSocket socket, TaskCompletionSource<bool> welcome)
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        // 8 KB holds every frame of the load (the largest, a ReplayComplete with 50 cursors, is about 4 KB); a larger one
+        // grows the buffer below. It was 64 KB: the pool keeps only a few per core, so every connection held its own and
+        // every reconnect of the wave allocated a fresh one (m3-wave3: the generator's heap 1.9-2.0 -> 1.1 GB, its growth
+        // in the wave 600-650 -> 340-420 MB).
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(8 * 1024);
         try
         {
             int total = 0;
@@ -1739,11 +1743,9 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
     }
 
-    // Written (rev fan-out and chat sends only): the cell the write loop sets when it takes the frame (0 until then), for
+    // Written (rev fan-out and chat sends only): the cell set when the frame is taken for writing (0 until then), for
     // the rev report's ack from the write. Outgoing carries the same cell.
     private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null);
-
-    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream, StrongBox<long>? Written = null);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause
