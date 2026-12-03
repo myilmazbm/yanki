@@ -311,6 +311,18 @@ bir login/kullanıcı ile `db_datareader` ve `db_datawriter` yeterlidir.
 login'ini DBA ile ayrıca doğrulayın. Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
 `-SkipMigrate` ile kurulum sonrası) çalıştırtın.
 
+**SQL dosyaları ve disk.** `yanki migrate` veritabanını sunucunun `model` ayarlarıyla oluşturur (64 MB'lık otomatik
+büyüme). Veri ve günlük dosyasını beklenen boyuta önceden büyütün: 15.000 kullanıcılık yük testinde veri dosyası dört
+dakikada bir büyüdü ve her büyüme sürerken yeni sayfa isteyen gönderimler bekledi (büyüme 8–272 ms; disk yavaşken başlayan
+büyümeler saniyelerce süren takılmaların başına denk geldi). Gönderimin onayı günlük yazmasını bekler (`WRITELOG`):
+günlüğü yazma gecikmesi tutarlı düşük bir diske koyun. Ölçüm makinesinin NVMe diskinde, disk saniyede yalnız 10–25 MB yazarken
+bile dakikalarca süren yavaş dönemler oldu. Bu dönemlerde yavaşlayan, veritabanının dört saniyede bir yaptığı 18–20 MB'lık
+denetim noktası yazma patlamalarıydı (yazma başına 25–120 ms); aynı diske 8 KB'lık write-through yazan ayrı bir sınayıcının
+ortanca yazması 0,2–0,4 ms'de kaldı. Günlük yazmaları ise patlamaların arkasında kuyruğa girdi ve gönderim partileri
+150 ms ile 1,3 sn arasında bekledi (dosyalar önceden büyütülmeden yapılan koşularda 6 sn'ye kadar). Denetim noktası
+ayarı bunu çözmedi: `TARGET_RECOVERY_TIME = 0` (otomatik denetim noktası) dakikada bir ~300 MB yazdı ve her dakika
+1–2 sn'lik takılmalar yarattı; 300 sn dört saniyelik patlamaları kaldırmadı. Varsayılan 60 sn'yi koruyun.
+
 ### 4.2 Üç düğümlü küme (M2)
 
 Rol, düğümün hangi uçları açtığını ve hangi arka plan işlerini başlattığını belirler
