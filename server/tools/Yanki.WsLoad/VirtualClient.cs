@@ -1116,7 +1116,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         Justification = "The receive loop ends on any transport fault; the client reconnects or the run counts it.")]
     private async Task ReceiveLoopAsync(ClientWebSocket socket, TaskCompletionSource<bool> welcome)
     {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        // 8 KB holds every frame of the load (the largest, a ReplayComplete with 50 cursors, is about 4 KB); a larger one
+        // grows the buffer below. It was 64 KB: the pool keeps only a few per core, so every connection held its own and
+        // every reconnect of the wave allocated a fresh one (m3-wave3: the generator's heap 1.9-2.0 -> 1.1 GB, its growth
+        // in the wave 600-650 -> 340-420 MB).
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(8 * 1024);
         try
         {
             int total = 0;
