@@ -98,7 +98,9 @@ export function MessageActions({
           </Suspense>
         </PartBoundary>
       ) : null}
-      {m3 && root && openThread !== undefined ? (
+      {/* An archived conversation refuses a reply like any send ("Gönderim (M3)": the archive
+          step); a thread with replies stays open to read through its summary under the root. */}
+      {m3 && root && !archived && openThread !== undefined ? (
         <IconButton
           label={t('replyInThread')}
           icon={<MessageSquareReply aria-hidden />}

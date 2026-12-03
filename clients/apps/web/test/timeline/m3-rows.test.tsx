@@ -297,6 +297,9 @@ test("a channel moderator removes another person's message; a member may not; a 
   expect(screen.queryByRole('menuitem', { name: /moderator|Yönetici/ })).toBeNull();
   await user.keyboard('{Escape}');
 
+  const replyAction = { name: /^(Reply in thread|Yanıt dizisinde yanıtla)$/, hidden: true };
+  expect(within(rowOf('başkasının')).getByRole('button', replyAction)).toBeDefined();
+
   // An archived channel refuses every delete over the wire: the moderator is not offered one.
   act(() => {
     chat.patch({ role: 'admin', archived: true });
@@ -304,6 +307,11 @@ test("a channel moderator removes another person's message; a member may not; a 
   await openMenu(user, rowOf('başkasının'));
   await screen.findByRole('menuitem', { name: /link|bağlantı/ });
   expect(screen.queryByRole('menuitem', { name: /moderator|Yönetici/ })).toBeNull();
+  await user.keyboard('{Escape}');
+  // Nor a reply (refused like any send); the thread stays open to read through its summary.
+  expect(within(rowOf('başkasının')).queryByRole('button', replyAction)).toBeNull();
+  await user.click(buttonWith(rowOf('başkasının'), /2 replies|2 yanıt/));
+  expect(opened).toEqual([message(1).id, message(1).id]);
 });
 
 test('below feature level 3: no M3 action, reactions shown but not pressable', async () => {
