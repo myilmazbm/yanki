@@ -118,49 +118,50 @@ internal sealed class Outbox
         }
     }
 
+    // Runs on the pacer thread, which must not end: every exception stops at this connection (the gate is released on
+    // every path but a write still in flight, whose own continuation releases it), as a fault of the write loop used to
+    // stop at its task.
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "An unexpected fault of one connection's write must not end the pacer thread and with it the run; the receive loop reports a broken connection.")]
     private void WriteInline(Outgoing item)
     {
-        ValueTask write;
+        bool release = true;
         try
         {
             _taken(item);
             InlineWrites++;
-            write = _write(item.Payload, _token);
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
-        {
-            // Connection gone; the receive loop reports the close.
-            _gate.Release();
-            return;
-        }
+            ValueTask write = _write(item.Payload, _token);
+            if (!write.IsCompleted)
+            {
+                release = false;
+                _ = FinishAsync(write);
+                return;
+            }
 
-        if (!write.IsCompleted)
-        {
-            _ = FinishAsync(write);
-            return;
-        }
-
-        try
-        {
             write.GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
-            // Connection gone.
+            // Connection gone (or an unexpected fault of this connection only); the receive loop reports the close.
         }
         finally
         {
-            _gate.Release();
+            if (release)
+            {
+                _gate.Release();
+            }
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "Nothing awaits this task; the gate must be released whatever the write ended with.")]
     private async Task FinishAsync(ValueTask write)
     {
         try
         {
             await write;
         }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
             // Connection gone.
         }

@@ -63,6 +63,24 @@ public sealed class OutboxTests
         await loop.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Fact]
+    public void An_unexpected_fault_of_an_inline_write_stays_with_its_connection()
+    {
+        // The inline write runs on the pacer thread: a fault that escaped Post would end that thread and the whole run.
+        int calls = 0;
+        using var stop = new CancellationTokenSource();
+        var outbox = new Outbox(
+            (_, _) => ++calls == 1 ? throw new NotSupportedException("test") : ValueTask.CompletedTask,
+            _ => { },
+            stop.Token);
+
+        Assert.True(outbox.Post(new Outgoing([1], 1, StreamKind.Fanout)));
+        Assert.True(outbox.Idle);
+        Assert.True(outbox.Post(new Outgoing([2], 2, StreamKind.Fanout)));
+        Assert.Equal(2, calls);
+        Assert.Equal(2, outbox.InlineWrites);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (int i = 0; i < 500 && !condition(); i++)
