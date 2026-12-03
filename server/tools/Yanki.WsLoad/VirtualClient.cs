@@ -1559,6 +1559,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 StreamMetrics stream = metrics.Streams[(int)pending.Stream];
                 Interlocked.Increment(ref code == "ERROR_CODE_RATE_LIMITED" ? ref stream.RateLimited : ref stream.Errors);
             }
+
+            // P20 (hi) decision 1: a refusal of a send or change intended in the burst phase is counted by kind; only a
+            // refusal the tool can place there by its own request is (one without a known rid stays outside and fails).
+            if (found && code == "ERROR_CODE_RATE_LIMITED" && context.Options.HasRev && context.Options.ReactBurstAt is not null &&
+                metrics.Rev.PhaseOf(pending.Intended) == RevPhase.Burst)
+            {
+                Interlocked.Increment(ref metrics.Rev.BurstRateLimited[(int)pending.Stream]);
+            }
         }
 
         if (code == "ERROR_CODE_RATE_LIMITED")

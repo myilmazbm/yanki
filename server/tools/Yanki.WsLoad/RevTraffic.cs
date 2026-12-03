@@ -105,6 +105,13 @@ internal sealed class RevMetrics
     /// <summary>Per phase, the <c>ResyncRequired</c>s received (by arrival time).</summary>
     public long[] Resyncs { get; } = new long[RevPhase.Count];
 
+    /// <summary>
+    /// WS <c>RATE_LIMITED</c> answers to a send or change whose intended moment lies in the burst phase, by stream kind
+    /// (index <see cref="StreamKind"/>). The burst exceeds the channel's delivery budget by construction (docs/m3-plan.md
+    /// P20 (hi) decision 1): these are counted and reported, not judged. They are also in <see cref="RunMetrics.WsRateLimited"/>.
+    /// </summary>
+    public long[] BurstRateLimited { get; } = new long[4];
+
     /// <summary>Changes acked with a new rev, by (message id, rev).</summary>
     public ConcurrentDictionary<(Guid Message, long Rev), ChangeRecord> Changes { get; } = new();
 

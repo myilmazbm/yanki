@@ -163,7 +163,11 @@ internal static class LoadReport
             checks.Add(new Check("delivery.steadyOffLiveShare", share, t.MaxOffLiveShare, share <= t.MaxOffLiveShare));
         }
 
-        checks.Add(new Check("rateLimited", s.WsRateLimited + s.HttpRateLimited, 0, s.WsRateLimited + s.HttpRateLimited == 0));
+        // P20 (hi) decision 1: with a burst configured, a WS RATE_LIMITED whose request was intended in the burst phase
+        // is counted by kind (report), not judged; every other one and every HTTP 429 fails the run. The node's
+        // request_queue refusals (its own delay) are a check of the run's engineer on the dump (docs/load-tools.md).
+        long rateLimited = s.WsRateLimited - (s.WsRateLimitedInBurst?.Sum() ?? 0) + s.HttpRateLimited;
+        checks.Add(new Check(s.WsRateLimitedInBurst is null ? "rateLimited" : "rateLimited.outsideBurst", rateLimited, 0, rateLimited == 0));
         checks.Add(new Check("idMismatches", s.IdMismatches, 0, s.IdMismatches == 0));
         return new Verdict(invalid, checks);
     }
@@ -367,6 +371,19 @@ internal static class LoadReport
         json.WriteStartObject("errors");
         json.WriteNumber("wsRateLimited", s.WsRateLimited);
         json.WriteNumber("httpRateLimited", s.HttpRateLimited);
+        if (s.WsRateLimitedInBurst is { } inBurst)
+        {
+            // Counted, not judged (P20 (hi) decision 1); part of wsRateLimited.
+            json.WriteStartObject("wsRateLimitedInBurst");
+            json.WriteNumber("total", inBurst.Sum());
+            foreach ((string kind, int k) in new[] { ("fanout", 0), ("chat", 1), ("reaction", 2), ("edit", 3) })
+            {
+                json.WriteNumber(kind, inBurst[k]);
+            }
+
+            json.WriteEndObject();
+        }
+
         foreach ((string code, long count) in s.ErrorCodes.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             json.WriteNumber(code, count);
@@ -449,6 +466,11 @@ internal static class LoadReport
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
+        if (s.WsRateLimitedInBurst is { } inBurst)
+        {
+            output.WriteLine(Text(
+                $"rate limited: in the burst phase {inBurst.Sum()} (fanout {inBurst[0]}, chat {inBurst[1]}, reaction {inBurst[2]}, edit {inBurst[3]}; counted, not judged), outside it {s.WsRateLimited - inBurst.Sum()} WS + {s.HttpRateLimited} HTTP"));
+        }
         foreach (string reason in verdict.InvalidReasons)
         {
             output.WriteLine("INVALID: " + reason);

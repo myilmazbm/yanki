@@ -30,7 +30,8 @@ sayılar `docs/m2-measurements.md`'ye yazılır. Tanımlar burada bir kez yazıl
   ancak şunlarla geçerlidir" listesi böyle okunur: ürünün neden olduğu bir aşımı geçersiz sayıp koşuyu tekrarlamak kusuru tekrar
   sayısıyla gizlerdi. Dördüncü bloğun iki kararı (`docs/m2-plan.md` §4, "Üçüncü adımın sonucu ve lider kararları") listeyi tamamlar:
   - **`RATE_LIMITED` ürün koşuludur** (karar 4). WS `RATE_LIMITED` ve HTTP 429 iki araçta da geçerli koşuyu **başarısız** yapar:
-    `yanki-wsload`'da (madde 3 ve 5) başarısız denetimdir (`rateLimited`); kaosta öldürme ve yuvaya dönüş aralıklarının dışındaki WS
+    `yanki-wsload`'da (madde 3 ve 5) başarısız denetimdir (`rateLimited`; `rev` patlamasının evresindekiler sayılır, yargılanmaz:
+    `rateLimited.outsideBurst`, "Patlama evresindeki `RATE_LIMITED`"); kaosta öldürme ve yuvaya dönüş aralıklarının dışındaki WS
     `RATE_LIMITED`, her HTTP 429 ve zamanı yerleştirilemeyen her yanıt başarısızlıktır, aralıkların içindekiler aralık başına sayılır
     ve yargılanmaz ("Aralık içindeki `RATE_LIMITED`"). Nedeni üretecin kusuru olarak gösterilirse koşuyu lider sonradan geçersiz
     sayar (aracın kusuru geçersizlik nedenidir).
@@ -342,7 +343,8 @@ port tükenmesi, doygunluk, kararlı durum `--min-steady`'den (20 dk) kısa, ak�
 fan-out canlı teslim p99 < 150 ms, ack p99 < 30 ms (her akış), geçmiş p99 < 50 ms, `/sync` p99 < 100 ms, dalgada en geç
 `Welcome` ≤ 5 sn, `since` taşıyan bağlanmalarda en geç `ReplayComplete` ≤ 5 sn, en geç `/sync` ≤ 15 sn, eksik `ReplayComplete`
 ve eksik `/sync` yok ve dönmeyen istemci yok, 0 `recoverySyncFailures`, yol başına 0 `serverDuplicates`, 0 `unknown` yol, dalga ya da `--allow-resync` yoksa 0 `ResyncRequired` ve kararlı pencerede canlı yol dışı ilk gelişler ≤ %0,01 (`delivery.steadyOffLiveShare`; raporda `delivery.steadyFirstArrivals`),
-0 `RATE_LIMITED` (WS ve HTTP), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
+0 `RATE_LIMITED` (WS ve HTTP; `rev` patlaması yapılandırılmışsa patlama evresinin WS retleri sayılır, yargılanmaz: aşağıda
+"Patlama evresindeki `RATE_LIMITED`"), 0 `idMismatches`, akış başına 0 hata, 0 zaman aşımı, 0 atlanmış gönderim. Çıkış kodu: 0 geçerli
 ve hepsi geçti, 1 bir denetim kaldı, 3 geçersiz, 2 kullanım hatası. Sunucudaki kuyruk taşması sayacı üretecin ölçtüğü bir şey
 değildir; sunucunun koşu sonu dökümünden gelir (§6): koşuda düğüm `Yanki:Realtime:InstrumentDumpPath` ile başlatılır (varsayılan
 kapalı), düğüm dururken toplamları o dosyaya yazar. Döküm aynı çalışma zamanı ölçülerini (yukarıda) son öğesinde taşır ve düğüm
@@ -752,6 +754,16 @@ patlama `[t, t + pencere + 20 sn)`, dalga `[t, t + 60 sn)`, kalanı sürekli evr
 (< 30 ms) ve fan-out canlı teslim p99'u (< 150 ms) ayrı denetimdir (`rev.<evre>.…`), biri kalırsa koşu kalır. Dalga evresinin
 içindeki tel çiftleri sayılır (`rev.wireDuplicatesInWave`), dışındakiler yine başarısızdır. Rapor: `generator.rev` (evre başına
 hızlar, ack ve teslim dağılımları, `ResyncRequired`), `streams.reaction` ve `streams.edit`.
+
+**Patlama evresindeki `RATE_LIMITED`** (`docs/m3-plan.md` P20 (hi) kararı 1). Patlama kanalın teslim bütçesini yapısı gereği aşar
+(1.004 üyeli kanalda 10 sn'de 1.004 tepki, kanalın sürekli trafiğinin üstüne; `LargeConversationDeliveriesPerSecond` / üye sayısı);
+sınırlayıcının reddi orada ürünün tasarlanmış yanıtıdır. `--react-burst-at` verilmişse, isteğinin amaçlanan anı patlama evresine
+düşen ve üretecin kendi isteğine (`rid`) eşleyebildiği WS `RATE_LIMITED` türüne göre sayılır ve raporlanır, yargılanmaz
+(`errors.wsRateLimitedInBurst`: `total`, `fanout`, `chat`, `reaction`, `edit`; `wsRateLimited`'in parçasıdır). Evrenin dışındaki
+her WS `RATE_LIMITED`, bir isteğe eşlenemeyen her WS yanıtı ve her HTTP 429 koşuyu eskisi gibi başarısız yapar; denetimin adı
+saydığını söyler: `rateLimited.outsideBurst` (patlama yoksa `rateLimited`). Bütçe reddi ile sıra reddini üreteç ayıramaz (ikisi de
+aynı koddur): düğümün koşu sonu dökümündeki `request_queue` retleri (bağlantının sırası dolunca gelişte reddedilen istek, düğümün
+kendi gecikmesidir) koşu boyunca **0 olmalıdır**; bu, koşunun mühendisinin dökümde baktığı denetimdir, araç onu yargılamaz.
 
 **Arama süreçleri** (`yanki-cluster search up [--count 2] [--search-cores a-b] [--ready-timeout 4h]`, `search down`,
 `search status`): kümenin klasöründe her biri kendi indeks dizini olan `search` rolünde süreçler (mesh kapalı; SQL'den beslenir,
