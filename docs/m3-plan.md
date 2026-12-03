@@ -1927,6 +1927,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   için düzen önerilir; ardışık üç kanıt koşusu, hedef 24 ms. (6) *M7 izleme listesine:* birkaç saniyelik bir takılmanın
   ardından kanalın teslim bütçesi sıradan gönderimleri de reddediyor (P4'te 277, P3'te 142; birikmiş gönderimlerin
   birlikte işlenmesi olası, gösterilmedi).
+  (hm) **(hk) (6)'nın yanıtı geldi (2026-12-03): sahip veri dosyalarına da izin verdi.** Kapsam: iki ölçüm
+  veritabanının veri dosyaları, günlüklerin durduğu aynı klasörde; ölçüm bitince hepsi silinir; başka hiçbir şeyimiz
+  o disklere yazılmaz. `yanki_m3search`'ün veri dosyası taşındı ve 10.000 → 14.000 MB'a büyütüldü (bayrak altında, küme
+  durmuşken; veritabanı çevrimiçi, oturum sayısı aynı). `yanki_m3pair`'inkini `m3-wave3` kanıt koşularından önce taşır.
+  Sahibe söylenen 40 GB, ön boyutlarla yaklaşık 55 GB veri + 6 GB günlük oldu; sahibe bildirildi. Yeni düzende henüz
+  arama koşusu yok: `m3search`'teki ilk koşu kayıt dışıdır ve kapıdır (ısınma koşusu zaten gerekli). Beklenti,
+  sınanacak: denetim noktası patlamaları C:'den çıkınca eklemelerin sayfa beklemesi de kalkar.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
