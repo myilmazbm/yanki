@@ -1047,6 +1047,32 @@ Okunuşu:
 - Seçim kuralı silinmiş mesajı bilmez: `thin-*`'te konuşma biçimini seçtiği her hücrede gerçek iş tahmininden büyüktür. Çözümün
   biçimi (yer tutucu belge, `seq`'e dayalı duruş, istekte silinmiş sayısı) lider kararıdır (§2.9 madde 2); hiçbiri ölçülmedi.
 
+**Kural yanıldığında: yürüyüşün sınırı** (`m3-search-skew`, 2026-12-03; P20 (hg)). Ürünün bugünkü kuralı (`FormSelection`,
+sabitleri §7.4 ve `m3-search-speed`) yukarıdakinin aynı ilkesidir: iki biçimin işini tahmin eder, eşleşmelerin görünür
+belgelere ve maddelere **bağımsız** dağıldığını varsayar (`Joint`), küçüğünü seçer. Kural ve girdileri değişmedi. Değişen,
+yürüyüşün tahmine güvenme biçimidir (`QueryWalk`):
+
+- **Eşleşemeyen segment okunmaz.** Bir gereksinimin (bir maddenin kökü ya da yazım alternatifleri, tırnaklı sözcük, `from`)
+  hiç belgesi olmayan segment, ya da bütün belgeleri sonuç olabilecek her şeyden yeni olan segment, terim sözlüğünde madde
+  başına bir aramayla anlaşılır ve okunmaz. Kapsam belgeleri sonuç için gerekmez, yalnız sayım (P20 (dz)) için: segment
+  **ertelenmiş sayıma** gider. Ertelenmiş sayım segmentleri yeniden eskiye, yürüyüşün pencereleriyle okur, ama yalnız bir
+  pay içinde: önce `CountAhead` (4.096) birim, sonra yürüyüşün kendi yaptığı kadar. Sayım her `seq` için bir bittir; sırası
+  ne olursa olsun yalnız yürüyüşün sunmayı bitirdiği pencerelerdeki (ya da sonuç olamayan segmentlerdeki) belgeleri sayar,
+  bu yüzden tamamlanan kapsamın sunulmamış görünür belgesi kalmaz.
+- **Öteki biçim yanında okur.** Yürüyüş seçilen biçimin tahmininin iki katı kadar iş yapınca (en az `RunnerAfter` = 4.096
+  birim; birim: posting ya da ilerleme 1, aday 2, sözlük araması 8, `QueryWork.Units`), her pencereyi iki tarama sırayla
+  okur: öndeki 4 × 64 birim, öteki 64 birim, biri pencerenin tamamını bitirene dek. Bitirenin sunduğu belgeler pencereyi
+  kapsar, ötekinin yarım sundukları onların alt kümesidir (sonuç toplayıcı bir belgeyi bir kez alır). Öteki önce bitirirse
+  sonraki pencerelerde önde o olur: yürüyüş, metinle kapsamların tahminle çeliştiği yerde biçim değiştirir. Kapsam taraması
+  bitirmediği pencere ertelenmiş sayıma gider.
+- **Sınır** (r = 4, c = 64). Bir pencere, iki taramanın onu tek başına okuma işi A ve B ise, en çok (r + 1)(min(A, B) + c),
+  öndeki ucuz olanken (1 + 1/r) min(A, B) + c tutar. Yürüyüş her biçimin okuyacağı pencereleri okur ve zaman duruşunda,
+  sonda ya da sayımla durur; sayım ertelendiyse konuşma biçiminin durduğu yerden sonra en çok ertelenen kadar daha yürür.
+  Sayfa böylece terim biçiminin işinin en çok yaklaşık 2(r + 1) = 10, konuşma biçiminin 4(r + 1) = 20 katı, artı öteki
+  taramanın başlama eşiği, `CountAhead`, pencere ve tur başına bir parça ve segment başına en çok `SinglePass` kapsam
+  belgesidir. Kural doğru seçtiyse öteki tarama hiç başlamaz, ertelenmiş sayım payını aşmaz. Yan yana segmentlerde
+  (`ParallelAfter`) her iş parçacığı aynı turları atar, o segmentler sayılmaz.
+
 ### 2.7 Tek terimin ötesi
 
 Yukarıdaki tablonun `s*`, `x*`, `a*`, `p*`, `f*`, `g*` satırları. Biçimler yan yana, seçilmiş hücreler (500M):
