@@ -78,7 +78,7 @@ internal sealed class QueryWalk : IDisposable
     private readonly Requirements _requirements;
     private readonly Requirements[]? _alternatives;
     private readonly long _runnerAfter;
-    private readonly DeferredCount _deferred = new();
+    private readonly DeferredCount _deferred;
     private ScopeCounter? _counter;
     private bool _runner;
     private bool _scopeLeads;
@@ -98,6 +98,7 @@ internal sealed class QueryWalk : IDisposable
         _requirements = requirements ?? Requirements.Of(query);
         _ = _requirements.LeadCount(reader); // orders them rarest first
         _runnerAfter = RunnerStart(policy, estimateMicros, otherMicros);
+        _deferred = new DeferredCount(policy);
         if (strict is not null)
         {
             if (!query.Typo || query.Cursor is not null || strict.Count > query.Limit)
@@ -265,20 +266,10 @@ internal sealed class QueryWalk : IDisposable
         }
     }
 
-    /// <summary>Puts a whole segment on the deferred count, in the walk's backward windows (newest first).</summary>
+    /// <summary>Puts a whole segment on the deferred count (its windows are chosen once its scopes are looked up).</summary>
     private void Defer(AtomicReader leaf)
     {
-        var scopes = new LeafScopes(leaf, _query.Scopes);
-        int end = leaf.MaxDoc;
-        long window = Math.Max(_policy.MinWindow, end / 4_096);
-        while (end > 0)
-        {
-            int start = (int)(Math.Max(0, end - window) / LeafTimeInfo.Block * LeafTimeInfo.Block);
-            _deferred.Add(scopes, start, end);
-            end = start;
-            window = Math.Min(2 * window, int.MaxValue);
-        }
-
+        _deferred.AddSegment(new LeafScopes(leaf, _query.Scopes));
         _work.Deferred++;
     }
 
@@ -1075,9 +1066,10 @@ internal sealed class LeafScopes(AtomicReader leaf, ScopeFilter filter)
 /// whose scope documents were not counted. They are counted newest first, in turns, as the walk's allowance permits; each
 /// is looked up and read once. The count's bits make reading a document twice harmless.
 /// </summary>
-internal sealed class DeferredCount
+internal sealed class DeferredCount(QueryPolicy policy)
 {
-    private readonly Queue<(LeafScopes Scopes, int From, int To)> _regions = new();
+    private readonly List<(LeafScopes Scopes, int From, int To, bool Whole)> _regions = [];
+    private int _head;
     private LeafScopes? _current;
     private TermsEnum? _terms;
     private DocsEnum? _docs;
@@ -1085,20 +1077,33 @@ internal sealed class DeferredCount
     private bool _started;
     private int _doc;
 
-    public bool Empty => _regions.Count == 0;
+    public bool Empty => _head == _regions.Count;
 
-    public void Add(LeafScopes scopes, int from, int to) => _regions.Enqueue((scopes, from, to));
+    /// <summary>A window the walk has finished offering.</summary>
+    public void Add(LeafScopes scopes, int from, int to) => _regions.Add((scopes, from, to, false));
+
+    /// <summary>
+    /// A whole segment: once its scopes are looked up, read in one pass when they have at most
+    /// <see cref="QueryPolicy.SinglePass"/> postings there, else in the walk's backward windows (as the walk would read it).
+    /// </summary>
+    public void AddSegment(LeafScopes scopes) => _regions.Add((scopes, 0, scopes.Leaf.MaxDoc, true));
 
     /// <summary>Counts until the work reaches <paramref name="stop"/>, the regions run out or no scope is open.</summary>
     public void Run(ScopeCounter counter, ScopeFilter filter, QueryWork work, long stop)
     {
         int[] order = filter.SortedOrder;
-        while (_regions.Count > 0 && !counter.Done && work.Units < stop)
+        while (_head < _regions.Count && !counter.Done && work.Units < stop)
         {
-            (LeafScopes scopes, int from, int to) = _regions.Peek();
+            (LeafScopes scopes, int from, int to, bool whole) = _regions[_head];
             if (!scopes.Enter(counter.Open, work, stop))
             {
                 return;
+            }
+
+            if (whole)
+            {
+                Expand(scopes);
+                continue;
             }
 
             if (!ReferenceEquals(_current, scopes))
@@ -1150,10 +1155,35 @@ internal sealed class DeferredCount
                 _started = false;
             }
 
-            _regions.Dequeue();
+            _regions[_head++] = default; // Read: let its segment go.
             _entry = 0;
             _started = false;
         }
+    }
+
+    /// <summary>Replaces the whole-segment entry at the head by the windows it is read in, newest first.</summary>
+    private void Expand(LeafScopes scopes)
+    {
+        int end = scopes.Leaf.MaxDoc;
+        var windows = new List<(LeafScopes, int, int, bool)>();
+        if (scopes.Count <= policy.SinglePass)
+        {
+            windows.Add((scopes, 0, end, false));
+        }
+        else
+        {
+            long window = Math.Max(policy.MinWindow, end / 4_096);
+            while (end > 0)
+            {
+                int start = (int)(Math.Max(0, end - window) / LeafTimeInfo.Block * LeafTimeInfo.Block);
+                windows.Add((scopes, start, end, false));
+                end = start;
+                window = Math.Min(2 * window, int.MaxValue);
+            }
+        }
+
+        _regions.RemoveAt(_head);
+        _regions.InsertRange(_head, windows);
     }
 }
 
