@@ -136,8 +136,8 @@ internal static class FormSelection
 /// <param name="TypoMaxExpansions">Most index terms one query term expands to (the most frequent ones).</param>
 /// <param name="TypoMaxCandidates">Most candidate terms examined per query term.</param>
 /// <param name="TypoMaxTerms">
-/// Most query terms that may expand (<see cref="TypoExpansion.Expands"/>); a query with more is not retried typo-tolerantly
-/// at all (P20 (hd) (1)).
+/// Most clauses of the text query (every term; a quoted phrase is one, a word written twice is two, short and digit
+/// terms count) for which typo tolerance is tried; a query with more is not retried typo-tolerantly at all (P20 (he) (1)).
 /// </param>
 /// <param name="SnippetLength">Longest snippet, UTF-16 units (K9 box: 200).</param>
 /// <param name="Parallelism">

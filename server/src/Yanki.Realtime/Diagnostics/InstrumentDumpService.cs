@@ -28,7 +28,7 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
     {
         if (_path is not null)
         {
-            _runtime = new RuntimeMonitor(timeProvider: timeProvider);
+            _runtime = new RuntimeMonitor(new RuntimeMonitorOptions { CollectionLogMax = RuntimeMonitorOptions.DumpCollectionLogMax }, timeProvider);
             _dump = new YankiInstrumentDump { Runtime = _runtime };
             _pauseLog = LogPausesAsync(_runtime, _stopping.Token);
             LogStarted(logger);
