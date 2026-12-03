@@ -34,6 +34,10 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
     {
         // Small windows and an early start of the side-by-side segments, so both run on this corpus.
         var policy = QueryPolicy.Default with { MinWindow = LeafTimeInfo.Block, SinglePass = 16, Parallelism = 3, ParallelAfter = 200 };
+
+        // m3-search-skew: the other form's scan beside the chosen one from the first window (on the side-by-side threads
+        // too), in turns of a few units, and a deferred count that reads no more than the walk.
+        QueryPolicy runner = policy with { RunnerAfter = 0, RunnerChunk = 3, RunnerRatio = 2, CountAhead = 0 };
         await using TestIndex index = await TestIndex.OpenAsync(policy);
         Corpus corpus = await Corpus.BuildAsync(index, seed: 20261202);
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
@@ -72,12 +76,13 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
 
                         IReadOnlyList<Collected> expected = LegacyQueryWalk.Run(reader, compiled!, form, policy, new QueryWork(CancellationToken.None));
                         IReadOnlyList<Collected> actual = QueryWalk.Run(reader, compiled!, form, policy, new QueryWork(CancellationToken.None));
+                        IReadOnlyList<Collected> raced = QueryWalk.Run(reader, compiled!, form, runner, new QueryWork(CancellationToken.None));
                         pages++;
                         nonEmpty += expected.Count > 0 ? 1 : 0;
                         Assert.True(
-                            expected.SequenceEqual(actual),
+                            expected.SequenceEqual(actual) && expected.SequenceEqual(raced),
                             $"query {n} '{query.Text}' ({query.Scopes.Count} scopes, {query.SenderIds.Count} senders, after {query.After}, before {query.Before}, limit {query.Limit}), {form}, typo {typo}, page {p}: " +
-                            $"expected {expected.Count} [{string.Join(", ", expected.Take(3))}], got {actual.Count} [{string.Join(", ", actual.Take(3))}]");
+                            $"expected {expected.Count} [{string.Join(", ", expected.Take(3))}], got {actual.Count} [{string.Join(", ", actual.Take(3))}], with the runner {raced.Count} [{string.Join(", ", raced.Take(3))}]");
 
                         // The first page of a typo-tolerant list as the node asks it: after a strict walk that found
                         // fewer than a page, starting from its results.
@@ -88,9 +93,10 @@ public sealed class EvaluationEquivalenceTests(ITestOutputHelper output)
                             if (strictHits.Count < query.Limit)
                             {
                                 IReadOnlyList<Collected> seeded = QueryWalk.Run(reader, compiled!, form, policy, new QueryWork(CancellationToken.None), strictHits);
+                                IReadOnlyList<Collected> seededRaced = QueryWalk.Run(reader, compiled!, form, runner, new QueryWork(CancellationToken.None), strictHits);
                                 seededPages++;
                                 Assert.True(
-                                    expected.SequenceEqual(seeded),
+                                    expected.SequenceEqual(seeded) && expected.SequenceEqual(seededRaced),
                                     $"query {n} '{query.Text}', {form}, typo list from {strictHits.Count} strict results: expected {expected.Count}, got {seeded.Count}");
                             }
                         }

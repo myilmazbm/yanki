@@ -165,9 +165,37 @@ internal sealed class SegmentRequirements
     /// <summary>Documents of the leading requirement in the segment (deleted ones included); the segment's size when unconstrained.</summary>
     public long LeadCount => _parts.Length == 0 ? _leaf.MaxDoc : _parts[0].Count(_leaf, _work);
 
+    /// <summary>
+    /// Some requirement has no document in the segment: nothing in it can be a result (m3-search-skew). Looks the
+    /// requirements up in order until one is empty, a dictionary lookup per term; no posting is read. The walk asks only
+    /// where the scope scan would otherwise read many documents of the segment (<see cref="QueryWalk"/>); elsewhere it
+    /// asks <see cref="Impossible"/>, which looks up the lead alone.
+    /// </summary>
+    public bool AnyEmpty
+    {
+        get
+        {
+            foreach (Part part in _parts)
+            {
+                if (part.Count(_leaf, _work) == 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>The requirements of one segment; nothing is looked up yet.</summary>
     public static SegmentRequirements Create(AtomicReader leaf, Requirements requirements, QueryWork work) =>
         new(leaf, [.. requirements.Items.Select(r => new Part(r))], work);
+
+    /// <summary>
+    /// A copy with what was looked up so far and an order of its own, for a second conjunction over the same segment
+    /// at the same time (<see cref="Conjunction"/> reorders the requirements it reads).
+    /// </summary>
+    public SegmentRequirements Fork() => new(_leaf, [.. _parts.Select(p => p.Clone())], _work);
 
     /// <summary>
     /// The documents satisfying every requirement, from fresh iterators (a backward window calls it once); null when
@@ -196,6 +224,8 @@ internal sealed class SegmentRequirements
             Resolve(leaf, work);
             return _count;
         }
+
+        public Part Clone() => new(requirement) { _terms = _terms, _count = _count };
 
         public DocIdSetIterator Open(AtomicReader leaf, QueryWork work)
         {
@@ -268,17 +298,27 @@ internal sealed class Conjunction
         _leads = leads;
     }
 
+    /// <summary>Returned by <see cref="Next"/> when the work reached its stop first: the same call again goes on from there.</summary>
+    public const int Paused = -1;
+
     /// <summary>
     /// The first document at or after <paramref name="target"/> in every requirement, or a document at or after
-    /// <paramref name="limit"/> (possibly <see cref="DocIdSetIterator.NO_MORE_DOCS"/>) when there is none before it.
-    /// <paramref name="target"/> is beyond the document returned last.
+    /// <paramref name="limit"/> (possibly <see cref="DocIdSetIterator.NO_MORE_DOCS"/>) when there is none before it, or
+    /// <see cref="Paused"/> once the work has reached <paramref name="stop"/> (m3-search-skew: a window whose conjunction
+    /// matches nothing is read in turns like any other, so the scan beside it gets its turns). <paramref name="target"/>
+    /// is beyond the document returned last.
     /// </summary>
-    public int Next(int target, int limit)
+    public int Next(int target, int limit, long stop = long.MaxValue)
     {
         DocIdSetIterator lead = Iterator(0);
         int doc = lead.DocID < target ? lead.Advance(target) : lead.DocID;
         while (doc < limit)
         {
+            if (_work.Units >= stop)
+            {
+                return Paused; // The lead stays on doc, which the next call reads first.
+            }
+
             if (_leads)
             {
                 _work.Postings++;

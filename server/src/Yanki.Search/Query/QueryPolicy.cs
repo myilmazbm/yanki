@@ -53,6 +53,17 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// on a second paired run with 100 other ordinary users and 4 segments side by side (the default on 8 processors), these
 /// constants picked the faster form in 97.4 % of 3,277 pairs, the loss over all pairs p99 5.8 ms (the plain fit 93.3 %,
 /// 28.6 ms).
+/// <para><b>When the estimate is wrong</b> (m3-search-skew). Independence is the rule's blind spot: a caller whose
+/// visible documents are mostly a channel whose messages match nothing gets a small conversation estimate (80 µs) and a
+/// walk that would read every visible document. The rule is unchanged; the walk no longer pays without limit for its
+/// mistakes (<see cref="QueryWalk"/>): a segment where some requirement has no document is not read (its scope documents
+/// go to a deferred count that reads at most <see cref="QueryPolicy.CountAhead"/> units plus as much as the walk), and once
+/// the walk has done S units (<see cref="Units"/>: twice the chosen form's estimate E, or the other form's estimate when
+/// that is more, at most 4 E, at least <see cref="QueryPolicy.RunnerAfter"/>) the other form's scan reads every window
+/// beside it, one turn in <see cref="QueryPolicy.RunnerRatio"/> + 1, and leads once it finishes a window first.
+/// A page then costs at most about 2 (r + 1) times the cheaper form's work, plus S, <see cref="QueryPolicy.CountAhead"/>
+/// and a few turns per segment; S is bounded by the chosen form's estimate, not by the cheaper form's actual work.
+/// The estimate in µs is turned into work units (<see cref="QueryWork.Units"/>) by <see cref="PostingMicros"/>.</para>
 /// </summary>
 internal static class FormSelection
 {
@@ -105,6 +116,9 @@ internal static class FormSelection
         return new FormChoice(form, term, conversation, forced is not null);
     }
 
+    /// <summary>An estimate in work units (<see cref="QueryWork.Units"/>: a lead posting is one).</summary>
+    public static double Units(double micros) => micros / PostingMicros;
+
     /// <summary>
     /// Lead postings as wall-clock work: past the side-by-side threshold (counted in lead postings and advances, about two
     /// units a posting) the rest is shared by the threads.
@@ -146,6 +160,18 @@ internal static class FormSelection
 /// the process may use, at least 1 and at most 8.
 /// </param>
 /// <param name="ParallelAfter">Work units after which a term-form walk reads its next segments side by side.</param>
+/// <param name="RunnerAfter">
+/// Walk work (<see cref="QueryWork.Units"/>) after which the other form runs beside the chosen one in every window, at
+/// least (m3-search-skew; <see cref="QueryWalk"/>): the walk starts it after twice its own form's estimate (or the other
+/// form's estimate, at most four times its own) or after this many units, whichever is more. <see cref="long.MaxValue"/>:
+/// never (the chosen form alone, a diagnostic).
+/// </param>
+/// <param name="RunnerChunk">Units the other form reads per turn once it runs.</param>
+/// <param name="RunnerRatio">Turns of the chosen form per turn of the other: the chosen form reads <c>RunnerRatio × RunnerChunk</c> units a turn.</param>
+/// <param name="CountAhead">
+/// Units the deferred count may read before the walk has done any (m3-search-skew): after that it reads at most as much
+/// as the walk. <see cref="long.MaxValue"/>: every deferred segment is counted at once (the conversation form as before).
+/// </param>
 internal sealed record QueryPolicy(
     FilterForm? ForcedForm = null,
     int MinWindow = 4_096,
@@ -158,7 +184,11 @@ internal sealed record QueryPolicy(
     int TypoMaxTerms = 8,
     int SnippetLength = 200,
     int Parallelism = -1,
-    long ParallelAfter = 500_000)
+    long ParallelAfter = 500_000,
+    long RunnerAfter = 4_096,
+    int RunnerChunk = 64,
+    int RunnerRatio = 4,
+    long CountAhead = 4_096)
 {
     /// <summary>The product's policy.</summary>
     public static QueryPolicy Default { get; } = new();
@@ -172,11 +202,15 @@ internal sealed record QueryPolicy(
     /// </summary>
     public Action? CancellationProbe { get; init; }
 
-    /// <summary>The policy for a <c>Yanki:Search:ForceFilterForm</c> value: empty (the rule), <c>term</c> or <c>conversation</c>.</summary>
+    /// <summary>
+    /// The policy for a <c>Yanki:Search:ForceFilterForm</c> value: empty (the rule), <c>term</c> or <c>conversation</c>. A
+    /// forced form runs alone, as the knob says (P20 (eb): refitting the rule measures each form by itself): the other scan
+    /// never starts beside it and every deferred segment is counted at once (m3-search-skew).
+    /// </summary>
     public static QueryPolicy ForOptions(string? forceFilterForm) => ParseForm(forceFilterForm) switch
     {
         null => Default,
-        FilterForm form => Default with { ForcedForm = form },
+        FilterForm form => Default with { ForcedForm = form, RunnerAfter = long.MaxValue, CountAhead = long.MaxValue },
     };
 
     /// <summary>The form an option value names; null for empty. Throws for any other value (the options check refuses it first).</summary>

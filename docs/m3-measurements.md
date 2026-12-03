@@ -1047,6 +1047,63 @@ Okunuşu:
 - Seçim kuralı silinmiş mesajı bilmez: `thin-*`'te konuşma biçimini seçtiği her hücrede gerçek iş tahmininden büyüktür. Çözümün
   biçimi (yer tutucu belge, `seq`'e dayalı duruş, istekte silinmiş sayısı) lider kararıdır (§2.9 madde 2); hiçbiri ölçülmedi.
 
+**Kural yanıldığında: yürüyüşün sınırı** (`m3-search-skew`, 2026-12-03; P20 (hg)). Ürünün bugünkü kuralı (`FormSelection`,
+sabitleri §7.4 ve `m3-search-speed`) yukarıdakinin aynı ilkesidir: iki biçimin işini tahmin eder, eşleşmelerin görünür
+belgelere ve maddelere **bağımsız** dağıldığını varsayar (`Joint`), küçüğünü seçer. Kural ve girdileri değişmedi. Değişen,
+yürüyüşün tahmine güvenme biçimidir (`QueryWalk`):
+
+- **Eşleşemeyen segment okunmaz.** Bir gereksinimin (bir maddenin kökü ya da yazım alternatifleri, tırnaklı sözcük,
+  `from`) hiç belgesi olmayan segment, ya da bütün belgeleri sonuç olabilecek her şeyden yeni olan segment, okunmaz. Her
+  segmentte yalnız öndeki gereksinim sözlükte aranır (terim taraması onu zaten açar; boş bir izleyici sıçramayı pencere
+  başına bir posting'de bitirir); öteki gereksinimler, yalnız kapsam taraması öndeyken ve segmentte tek geçişten
+  (`SinglePass`) çok kapsam belgesi varken, terim başına bir aramayla ve ilk boş olanda durarak aranır. Kapsam belgeleri
+  sonuç için gerekmez, yalnız sayım (P20 (dz)) için: segment **ertelenmiş sayıma** gider. Ertelenmiş sayım segmentleri
+  yeniden eskiye okur (kapsamların orada `SinglePass`'tan az postingi varsa tek geçişte, yoksa yürüyüşün
+  pencereleriyle), ama yalnız bir pay içinde: önce `CountAhead` (4.096) birim, sonra yürüyüşün kendi yaptığı kadar.
+  Sayım her `seq` için bir bittir; sırası ne olursa olsun yalnız yürüyüşün sunmayı bitirdiği pencerelerdeki (ya da sonuç
+  olamayan segmentlerdeki) belgeleri sayar, bu yüzden tamamlanan kapsamın sunulmamış görünür belgesi kalmaz.
+- **Öteki biçim yanında okur.** Yürüyüş S birim iş yapınca (S: seçilen biçimin tahmini E'nin iki katı, öteki biçimin
+  tahmini daha büyükse o, ama en çok 4E; seçilen biçim kuralın ötekine biçtiği işi harcamadan geçiş kazandırmaz, ama
+  öteki tahmin de aynı bağımsızlık varsayımına dayanır ve sınırsız yanılabilir; en az `RunnerAfter` = 4.096 birim;
+  birim: posting ya da ilerleme 1, aday 2, sözlük araması 8, `QueryWork.Units`), her pencereyi iki tarama sırayla okur:
+  öndeki 4 × 64 birim, öteki 64 birim, biri pencerenin tamamını bitirene dek. Terim taramasının sırası, eşleşme
+  bulamadığı sıçramanın ortasında da dolar (`Conjunction.Next` durur ve aynı yerden sürer); yoksa hiçbir şeyle
+  eşleşmeyen pencere tek turda okunur, öteki tarama hiç sıra almazdı. Bitirenin sunduğu belgeler pencereyi kapsar,
+  ötekinin yarım sundukları onların alt kümesidir (sonuç toplayıcı bir belgeyi bir kez alır). Öteki önce bitirirse
+  sonraki pencerelerde önde o olur: yürüyüş, metinle kapsamların tahminle çeliştiği yerde biçim değiştirir. Kapsam
+  taraması bitirmediği pencere ertelenmiş sayıma gider.
+- **Sınır** (r = 4, c = 64). Bir pencere, iki taramanın onu tek başına okuma işi A ve B ise, en çok (r + 1)(min(A, B) +
+  c), öndeki ucuz olanken (1 + 1/r) min(A, B) + c tutar. Yürüyüş her biçimin okuyacağı pencereleri okur ve zaman
+  duruşunda, sonda ya da sayımla durur; sayım ertelendiyse konuşma biçiminin durduğu yerden sonra en çok ertelenen kadar
+  daha yürür. Sayfa böylece terim biçiminin işinin en çok yaklaşık 2(r + 1) = 10, konuşma biçiminin 4(r + 1) = 20 katı,
+  artı S (en çok max(4E, `RunnerAfter`)), `CountAhead`, pencere ve tur başına bir parça ve segment başına en çok
+  `SinglePass` kapsam belgesidir. S sabit bir taban değildir: ucuz biçimin gerçek işine değil, seçilen biçimin tahminine
+  bağlıdır. Seçilen biçim tahmininden çok pahalı, öteki çok ucuzken (terim biçimi seçilmiş, eşleşmeler yalnız arayanın
+  kendi en yeni konuşmalarında, öndeki maddenin en yeni postingleri göremediği konuşmalarda) yürüyüş geçmeden önce 4E'ye
+  dek öder; ucuz biçimin gerçek işine göre sabit bir kat, ancak S'yi sabit bir tabana indirmekle olur; o da kural doğru
+  seçtiğinde uzun yürüyüşlere öteki taramayı ve sayımı ekler (açık soru, ölçülmedi). Kural doğru seçtiyse öteki tarama
+  hiç başlamaz, ertelenmiş sayım payını aşmaz. Yan yana segmentlerde (`ParallelAfter`) her iş parçacığı aynı turları
+  atar, o segmentler sayılmaz.
+- **Ölçüm** (tanı; süreç içi sonda, işlemci 16–23, `m3search`'ün 500M'lik indeksi salt okunur: 46 segment, 513,9M canlı
+  belge; önce = 95f5df5'in yürüyüşü, üç koşu; sonra = bu bölümün anlattığı yürüyüş, iki koşu). Sürüklenen 93 istek
+  (1.004 üyeli yayılım kanalının üyeleri): sayfa ortancası 141–151 ms'den 4,9–5,5 ms'ye; okunan posting ortalaması
+  3,97M'den (tohum segmentleri 570K, canlı beslenen 3,40M) 74,4K'ya (27K ve 50K; 47K'sı ertelenmiş sayımın). Aynı
+  sınıflardan öteki kullanıcıların 93 isteği 1,97–2,13 ms'den 2,03–2,07 ms'ye. Yük kipinde (aynı 6.683 istek, saniyede
+  20) bütün sınıfların p99'u 141–143'ten 58–63 ms'ye, 100 ms'yi aşan 84–86'dan 7–10'a; p50'ler önce koşularının üst
+  ucunu en çok yaklaşık %20 aştı (`t10` 3,29–3,36 ms, önce 2,72–2,82; iki sonra koşusunun kendi farkı `t10from`'da 11,3
+  ile 13,8 ms), `t10from`'un p99'u ise 42,6–45,6'dan 50,4–53,5 ms'ye çıktı (395 isteğin en kötü dördü; terim biçimi
+  seçilmiş ve öteki taramanın sırası boşa gidiyor olabilir; ölçülmedi). Ham dosyalar ve özet paketin karalama
+  klasöründedir.
+- **Uçtan uca** (tanı; sürücüyle iki koşu, 15.000 kullanıcılık canlı yük, saniyede 20 arama; bu bölümün ilk hâliyle,
+  yukarıdaki son düzeltmelerden önce; başta 513,9M ve 514,8M belge). Sürüklenen küme ortancası 10 ms, 100 ms'yi aşanı 0
+  (önce 78–87). Çizgi yine de **geçmedi**: 100 ms'yi aşan 218 ve 271 (sınır 133), p99 128,5 ve 122,3 ms, en kötü 714 ve
+  309 ms; en büyük sınıflar `a4` 38 ve 120, `a2` 15 ve 28, `t001` 14 ve 22, `t10from` 18 ve 9. Ana makine sayfa okuyordu
+  (sayfa girişi saniyede ortanca 2.845 ve 4.061). `m3-memory`'nin aynı ölçüde soğuk önce-koşularında (3.483 ve 4.250)
+  sürüklenen küme dışında 100 ms'yi aşan 122 ve 72 idi, ılık koşularında (S-B2, S-A2) bütünü 127 ve 129; bu iki koşuda
+  218 ve 271. Kayma dışı sınıfların soğukken kötüleşip kötüleşmediği ne gösterildi ne çürütüldü: ılık ya da eski ve yeni
+  yapıyla eşli bir koşu gerekir. Gönderimden onaya çizgisi de iki koşuda geçmedi (`fanout.ack` p99 95,0 ve 78,0,
+  `chat.ack` p99 77,5 ve 60,0 ms; sınır 30).
+
 ### 2.7 Tek terimin ötesi
 
 Yukarıdaki tablonun `s*`, `x*`, `a*`, `p*`, `f*`, `g*` satırları. Biçimler yan yana, seçilmiş hücreler (500M):

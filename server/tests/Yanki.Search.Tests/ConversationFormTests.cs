@@ -46,13 +46,16 @@ public sealed class ConversationFormTests(ITestOutputHelper output)
         Assert.True(reader.Leaves.Count > 3);
 
         // The thin profile: the last two messages of each conversation are visible. Fewer than a page match, so the time
-        // stop never comes: only counting can end the walk. Without a known last seq the scopes are read to the end.
-        (IReadOnlyList<Collected> counted, QueryWork countedWork) = Walk(reader, [.. conversations.Select(c => TestIndex.Scope(c, 599, 600))]);
-        (IReadOnlyList<Collected> unknown, QueryWork unknownWork) = Walk(reader, [.. conversations.Select(c => TestIndex.Scope(c, 599, 0))]);
+        // stop never comes: only counting can end the walk. Without a known last seq the scopes are read to the end (the
+        // conversation form alone: the term scan beside it would read the word's postings too).
+        QueryPolicy alone = QueryPolicy.Default with { RunnerAfter = long.MaxValue };
+        (IReadOnlyList<Collected> counted, QueryWork countedWork) = Walk(reader, [.. conversations.Select(c => TestIndex.Scope(c, 599, 600))], policy: alone);
+        (IReadOnlyList<Collected> unknown, QueryWork unknownWork) = Walk(reader, [.. conversations.Select(c => TestIndex.Scope(c, 599, 0))], policy: alone);
 
         Assert.Equal(39, counted.Count);
         Assert.Equal(unknown.Select(c => c.Key), counted.Select(c => c.Key));
-        Assert.Equal(reader.NumDocs, unknownWork.Postings);
+        // The newest segment holds only the deleted message's placeholder, which no word can match: it is not read.
+        Assert.Equal(reader.NumDocs - 1, unknownWork.Postings);
         Assert.True(countedWork.Postings * 4 < unknownWork.Postings, $"{countedWork.Postings} postings read with counting, {unknownWork.Postings} without");
         Assert.True(countedWork.Segments < unknownWork.Segments);
     }
@@ -171,11 +174,11 @@ public sealed class ConversationFormTests(ITestOutputHelper output)
         Assert.InRange(work.Postings + work.Candidates, 1, 4 * QueryWork.CheckEvery);
     }
 
-    private static (IReadOnlyList<Collected> Hits, QueryWork Work) Walk(DirectoryReader reader, SearchScope[] scopes, DateTime? before = null, SearchableSeqs?[]? searchable = null)
+    private static (IReadOnlyList<Collected> Hits, QueryWork Work) Walk(DirectoryReader reader, SearchScope[] scopes, DateTime? before = null, SearchableSeqs?[]? searchable = null, QueryPolicy? policy = null)
     {
         var query = new SearchIndexQuery("olagan", scopes, [], null, before, 50, default);
         Assert.Equal(SearchIndexStatus.Ok, CompiledQuery.TryCompile(query, searchable ?? [], out CompiledQuery? compiled));
         var work = new QueryWork(CancellationToken.None);
-        return (QueryWalk.Run(reader, compiled!, FilterForm.ConversationDriven, QueryPolicy.Default, work), work);
+        return (QueryWalk.Run(reader, compiled!, FilterForm.ConversationDriven, policy ?? QueryPolicy.Default, work), work);
     }
 }

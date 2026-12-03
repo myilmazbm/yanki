@@ -89,7 +89,10 @@ internal sealed class TopResults(int capacity)
     /// <summary>True when nothing that could still enter is as good as <paramref name="bound"/> or better.</summary>
     public bool Beats(in ResultKey bound) => Full && ResultKey.Compare(Worst, bound) < 0;
 
-    /// <summary>Offers a result.</summary>
+    /// <summary>
+    /// Offers a result. A document already held (same segment and doc id) is not added again: the walk may offer one
+    /// document twice when two scans of a window run side by side (m3-search-skew).
+    /// </summary>
     public void Offer(in Collected item)
     {
         if (Full && ResultKey.Compare(item.Key, Worst) >= 0)
@@ -109,6 +112,14 @@ internal sealed class TopResults(int capacity)
             else
             {
                 hi = mid;
+            }
+        }
+
+        for (int same = lo; same < _items.Count && ResultKey.Compare(_items[same].Key, item.Key) == 0; same++)
+        {
+            if (_items[same].Leaf == item.Leaf && _items[same].Doc == item.Doc)
+            {
+                return;
             }
         }
 
