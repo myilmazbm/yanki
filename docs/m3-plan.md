@@ -1780,6 +1780,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   "Sizden bahsedildi" işaretini koruması: (hc) (1) kararı duruyor (satır ile etkinlik bilerek ayrışır), ama iki ajan
   satırda da işaret bekledi; çekirdekte 6–10 satır, boyut bütçesinin kalanını yer. *İzlenir:* betikli istemci 15'in tek
   okuma zaman aşımı (düzenek olası). Oturum yük bayrağı alınmadan koştu (ölçüm paketleri kod aşamasındaydı).
+  *`m3-web-fixes13` birleşti (aynı gün; inceleme bulgusuz):* ipucu odakla yalnız odağı bir tuş (Tab, oklar, Home, End,
+  sayfa tuşları) oraya taşıdığında açılır; programla dönen odak (menü, açılır pencere ya da iletişim kutusu kapanınca,
+  pencere geri gelince) açmaz; fareyle üstüne gelmek değişmedi. Arşivlenmiş sohbette "Yanıt dizisinde yanıtla" sunulmaz
+  (sunucu orada her gönderimi reddeder); yanıtı olan kök, özet düğmesiyle salt okunur açılır. İlk yük 247,86 → 248,07 kB
+  (sınır 250). Kit ipucunu sınayan testler düğmeye `user.tab()` ile gider.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
