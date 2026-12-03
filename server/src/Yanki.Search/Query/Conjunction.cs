@@ -166,8 +166,10 @@ internal sealed class SegmentRequirements
     public long LeadCount => _parts.Length == 0 ? _leaf.MaxDoc : _parts[0].Count(_leaf, _work);
 
     /// <summary>
-    /// Some requirement has no document in the segment: nothing in it can be a result (m3-search-skew). Looks every
-    /// requirement up, a dictionary lookup per term; no posting is read.
+    /// Some requirement has no document in the segment: nothing in it can be a result (m3-search-skew). Looks the
+    /// requirements up in order until one is empty, a dictionary lookup per term; no posting is read. The walk asks only
+    /// where the scope scan would otherwise read many documents of the segment (<see cref="QueryWalk"/>); elsewhere it
+    /// asks <see cref="Impossible"/>, which looks up the lead alone.
     /// </summary>
     public bool AnyEmpty
     {

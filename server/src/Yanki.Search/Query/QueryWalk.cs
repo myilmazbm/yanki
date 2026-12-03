@@ -31,8 +31,10 @@ namespace Yanki.Search.Query;
 /// millions of messages match nothing, m3-search-skew) the chosen scan can read far more than the estimate.
 /// Two things bound what such a page costs.</para>
 /// <para><b>1. Segments where nothing can match.</b> A segment in which some requirement has no document, or whose
-/// documents are all newer than anything that may still be a result, is not read at all: a dictionary lookup per
-/// requirement term says so. Its scope documents are not needed for the results, only for the count; the segment is put
+/// documents are all newer than anything that may still be a result, is not read at all. The lead requirement is looked up
+/// in every segment (the term scan opens it anyway); the others only where the scope scan leads and the segment's scope
+/// documents are more than a single pass (<see cref="SegmentRequirements.AnyEmpty"/>), since an empty follower costs the
+/// term scan one lead posting a window. Its scope documents are not needed for the results, only for the count; the segment is put
 /// on the deferred count (<see cref="DeferredCount"/>), which reads it only within an allowance:
 /// <see cref="QueryPolicy.CountAhead"/> units, then as many units as the walk itself has done. The count is exact
 /// whatever order the segments are counted in (a bit per seq), so it completes only once every visible seq has been seen
@@ -266,10 +268,13 @@ internal sealed class QueryWalk : IDisposable
         }
     }
 
-    /// <summary>Puts a whole segment on the deferred count (its windows are chosen once its scopes are looked up).</summary>
-    private void Defer(AtomicReader leaf)
+    /// <summary>
+    /// Puts a whole segment on the deferred count (its windows are chosen once its scopes are looked up; scopes the walk
+    /// has looked up already are not looked up again).
+    /// </summary>
+    private void Defer(AtomicReader leaf, LeafScopes? scopes = null)
     {
-        _deferred.AddSegment(new LeafScopes(leaf, _query.Scopes));
+        _deferred.AddSegment(scopes ?? new LeafScopes(leaf, _query.Scopes));
         _work.Deferred++;
     }
 
@@ -362,29 +367,21 @@ internal sealed class QueryWalk : IDisposable
         work.Segments++;
         var requirements = SegmentRequirements.Create(leaf, _requirements, work);
         SegmentRequirements[]? alternatives = null;
-        bool empty = requirements.AnyEmpty;
+
+        // The lead first, as before m3-search-skew: the term scan opens it anyway, and a follower without documents stops
+        // its leapfrog at the lead's first document of a window, so the other requirements are not looked up for it.
+        bool empty = requirements.Impossible;
         if (!empty && _alternatives is not null)
         {
-            alternatives = [.. _alternatives.Select(a => SegmentRequirements.Create(leaf, a, work)).Where(a => !a.AnyEmpty)];
+            alternatives = [.. _alternatives.Select(a => SegmentRequirements.Create(leaf, a, work)).Where(a => !a.Impossible)];
             empty = alternatives.Length == 0;
         }
 
-        if (empty)
+        LeafScopes? scopes = null;
+        long count = empty ? 0 : alternatives?.Sum(a => a.LeadCount) ?? requirements.LeadCount;
+        if (!empty && _form == FilterForm.ConversationDriven)
         {
-            // Nothing here can be a result: only the count may need the segment.
-            if (main)
-            {
-                Defer(leaf);
-            }
-
-            return;
-        }
-
-        var scopes = new LeafScopes(leaf, _query.Scopes);
-        long leadCount = alternatives?.Sum(a => a.LeadCount) ?? requirements.LeadCount;
-        long count = leadCount;
-        if (_form == FilterForm.ConversationDriven)
-        {
+            scopes = new LeafScopes(leaf, _query.Scopes);
             scopes.Enter(_counter!.Open, work, long.MaxValue);
             if (scopes.Present.Count == 0)
             {
@@ -393,6 +390,27 @@ internal sealed class QueryWalk : IDisposable
 
             count = scopes.Count;
         }
+
+        // The scope scan would read every visible document of the segment (more than a single pass) before its checks
+        // reject them: the other requirements are looked up too, a dictionary lookup per term, and an empty one skips the
+        // segment (m3-search-skew).
+        if (!empty && scopeLeads && count > _policy.SinglePass)
+        {
+            empty = requirements.AnyEmpty || (alternatives is not null && alternatives.All(a => a.AnyEmpty));
+        }
+
+        if (empty)
+        {
+            // Nothing here can be a result: only the count may need the segment.
+            if (main)
+            {
+                Defer(leaf, scopes);
+            }
+
+            return;
+        }
+
+        scopes ??= new LeafScopes(leaf, _query.Scopes);
 
         var checks = new LeafChecks(this, leaf, context.Ord, top, work);
         var scan = new ScopeScan(checks, scopes, requirements, main ? this : null, positions);
