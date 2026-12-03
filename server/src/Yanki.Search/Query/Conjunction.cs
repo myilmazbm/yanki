@@ -165,9 +165,35 @@ internal sealed class SegmentRequirements
     /// <summary>Documents of the leading requirement in the segment (deleted ones included); the segment's size when unconstrained.</summary>
     public long LeadCount => _parts.Length == 0 ? _leaf.MaxDoc : _parts[0].Count(_leaf, _work);
 
+    /// <summary>
+    /// Some requirement has no document in the segment: nothing in it can be a result (m3-search-skew). Looks every
+    /// requirement up, a dictionary lookup per term; no posting is read.
+    /// </summary>
+    public bool AnyEmpty
+    {
+        get
+        {
+            foreach (Part part in _parts)
+            {
+                if (part.Count(_leaf, _work) == 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>The requirements of one segment; nothing is looked up yet.</summary>
     public static SegmentRequirements Create(AtomicReader leaf, Requirements requirements, QueryWork work) =>
         new(leaf, [.. requirements.Items.Select(r => new Part(r))], work);
+
+    /// <summary>
+    /// A copy with what was looked up so far and an order of its own, for a second conjunction over the same segment
+    /// at the same time (<see cref="Conjunction"/> reorders the requirements it reads).
+    /// </summary>
+    public SegmentRequirements Fork() => new(_leaf, [.. _parts.Select(p => p.Clone())], _work);
 
     /// <summary>
     /// The documents satisfying every requirement, from fresh iterators (a backward window calls it once); null when
@@ -196,6 +222,8 @@ internal sealed class SegmentRequirements
             Resolve(leaf, work);
             return _count;
         }
+
+        public Part Clone() => new(requirement) { _terms = _terms, _count = _count };
 
         public DocIdSetIterator Open(AtomicReader leaf, QueryWork work)
         {

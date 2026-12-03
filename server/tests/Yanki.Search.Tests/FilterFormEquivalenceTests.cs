@@ -25,7 +25,7 @@ public sealed class FilterFormEquivalenceTests
         "meeting", "meetings", "kitap", "kitabı", "proje", "yarın", "release", "plan", "bütçe",
     ];
 
-    public static TheoryData<string> Selectors => ["term", "conversation", "default"];
+    public static TheoryData<string> Selectors => ["term", "conversation", "default", "term+runner", "conversation+runner"];
 
     [Theory]
     [MemberData(nameof(Selectors))]
@@ -33,11 +33,18 @@ public sealed class FilterFormEquivalenceTests
     {
         FilterForm? forced = selector switch
         {
-            "term" => FilterForm.TermDriven,
-            "conversation" => FilterForm.ConversationDriven,
+            "term" or "term+runner" => FilterForm.TermDriven,
+            "conversation" or "conversation+runner" => FilterForm.ConversationDriven,
             _ => null,
         };
         QueryPolicy policy = QueryPolicy.Default with { ForcedForm = forced, TypoEnabled = false, MinWindow = LeafTimeInfo.Block, SinglePass = 16 };
+
+        // The other scan beside the forced one from the first window, in turns of a few units, and a deferred count that
+        // reads no more than the walk (m3-search-skew): windows end with either scan, partly offered by both.
+        if (selector.EndsWith("+runner", StringComparison.Ordinal))
+        {
+            policy = policy with { RunnerAfter = 0, RunnerChunk = 3, RunnerRatio = 2, CountAhead = 0 };
+        }
         await using TestIndex index = await TestIndex.OpenAsync(policy);
         Corpus corpus = await Corpus.BuildAsync(index, seed: 20261201);
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
