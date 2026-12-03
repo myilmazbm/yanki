@@ -1073,6 +1073,12 @@ yürüyüşün tahmine güvenme biçimidir (`QueryWalk`):
   taramanın başlama eşiği, `CountAhead`, pencere ve tur başına bir parça ve segment başına en çok `SinglePass` kapsam
   belgesidir. Kural doğru seçtiyse öteki tarama hiç başlamaz, ertelenmiş sayım payını aşmaz. Yan yana segmentlerde
   (`ParallelAfter`) her iş parçacığı aynı turları atar, o segmentler sayılmaz.
+- **Ölçüm** (tanı; süreç içi sonda, işlemci 16–23, `m3search`'ün 500M'lik indeksi salt okunur: 46 segment, 513,9M canlı
+  belge; önce = 95f5df5'in yürüyüşü, üç koşu; sonra iki koşu). Sürüklenen 93 istek (1.004 üyeli yayılım kanalının üyeleri):
+  sayfa ortancası 141–151 ms'den 5,6 ms'ye; okunan posting ortalaması 3,97M'den (tohum segmentleri 570K, canlı beslenen
+  3,40M) 99,9K'ya (34K ve 69K; 59K'sı ertelenmiş sayımın). Aynı sınıflardan öteki kullanıcıların 93 isteği 1,97–2,13'ten
+  1,85–1,93 ms'ye. Yük kipinde (aynı 6.683 istek, saniyede 20) bütün sınıfların p99'u 141–143'ten 59 ms'ye, 100 ms'yi aşan
+  84–86'dan 7–10'a. Uçtan uca iki koşuda sürüklenen küme ortancası 10 ms, 100 ms'yi aşanı 0 (önce 78–87).
 
 ### 2.7 Tek terimin ötesi
 
