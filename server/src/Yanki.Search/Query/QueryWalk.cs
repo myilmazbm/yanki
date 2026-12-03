@@ -240,7 +240,8 @@ internal sealed class QueryWalk : IDisposable
 
             // A term-form walk that has already done a lot of work without filling its page is reading most of the
             // index (rare matches, or none: a conjunction of common words): its next segments are walked side by side.
-            if (_form == FilterForm.TermDriven && _policy.Parallelism > 1 && _work.Postings + _work.Advances >= _policy.ParallelAfter)
+            // The deferred count's postings are not the walk's: they do not bring the threshold nearer.
+            if (_form == FilterForm.TermDriven && _policy.Parallelism > 1 && _work.Postings - _work.Counted + _work.Advances >= _policy.ParallelAfter)
             {
                 batch.Clear();
                 for (; i < leaves.Count && batch.Count < _policy.Parallelism; i++)
