@@ -1934,6 +1934,34 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   Sahibe söylenen 40 GB, ön boyutlarla yaklaşık 55 GB veri + 6 GB günlük oldu; sahibe bildirildi. Yeni düzende henüz
   arama koşusu yok: `m3search`'teki ilk koşu kayıt dışıdır ve kapıdır (ısınma koşusu zaten gerekli). Beklenti,
   sınanacak: denetim noktası patlamaları C:'den çıkınca eklemelerin sayfa beklemesi de kalkar.
+  (hn) **`m3-wave3` birleşti (2026-12-04): dalga dakikası geçiyor; yeniden ölçüm başlar.** *Ne var:* yük üreteci
+  dalgada kendi gönderimlerini geciktirmiyor: zamanlanmış gönderimi, bağlantı boştaysa, zamanlayıcı iş parçacığı kendi
+  yazar (sıra korunur); her bağlantının alma arabelleği 64 yerine 8 KB'tan başlar; üretecin toplayıcısı da DATAS'sız
+  (bir testle sabitlendi). Düğüm kodu ve varsayılanlar değişmedi. Düzenekte `yanki_m3pair`'in günlüğü ve veri dosyası
+  E:'de (veri 44.000 MB'a büyütüldü; ana dosyada `MODIFY FILE` yolu `RECOVERY_PENDING` ile bitti, ayır-bağla ile
+  taşındı, `AUTO_CLOSE` geri kapatıldı). *Yavaş dalgalar nerede bekliyordu* (gönderim başına, üreteç–düğüm eşlemesi ve
+  SQL bekleme örnekleriyle): veri dosyası C:'deyken yavaş gönderimler SQL'de veri sayfasını bekliyordu
+  (`PAGEIOLATCH`, gönderim başına 50–330 ms; denetim noktasının C:'deki yazmaları o sırada 25–120 ms, bir koşuda 10
+  sn); günlük E:'ye geçince `WRITELOG` kalmamıştı. Yazmadan ölçülen onayı sınırı aşan dalga: veri C:'deyken 5 dalgada
+  2, veri E:'deyken 7 dalgada 0. Beklentim ((hl) 5: günlük yazması) yanlıştı; bekleyen veri sayfasıydı. *Üreteç:* dalga
+  dakikasında gecikme p99'u 17,5 ms (eski yol) → 0,55–0,57 ms (sürekli evre 0,52–0,53); ilk üç saniyedeki sıçramaların
+  her biri üretecin kendi toplama duraklamasıydı. *Kanıt* (ardışık üç tam koşu, kaydın düzeni, pilot çalışırken;
+  yayılım / sohbet onay p99, hedeflenen andan): sürekli 3,5 / 4,3 – 3,7 / 4,5; patlama 4,0 / 5,0 – 4,7 / 5,8; **dalga
+  10,7 / 14,4, 12,0 / 15,0, 10,5 / 13,4** (yazmadan 6,9–8,1 / 8,9–10,6). Ret 500–501, hepsi patlama evresinde; sıra
+  reddi 0; hata 0; 150 ms'yi aşan ekleme 1 / 0 / 1; iki diskte de yavaş saniye yok. `ReplayComplete` p99 2,02–2,11 sn,
+  `ResyncRequired` 0. Dalgada yazmadan 30 ms'yi aşan 93–121 gönderimin (%0,2–0,3) çoğu düğümün dalganın yedinci
+  saniyesindeki 70–90 ms'lik gen1 duraklamasında. *Kararlar:* (1) **Kaydın rev düzeni değişmez** (üreteç 0–7, SQL
+  8–15, düğüm ve arama süreçleri 16–31; pilot kayıtta duraklatılır). (2) **Dalga için ayrı yargılanan doygunluk
+  denetimi kurulmaz.** Geçen dalga geçerlidir (üretecin gecikmesi sayıyı yalnız büyütür); kalan bir dalgada üretecin
+  o evredeki gecikme p99'u 5 ms'yi aşıyorsa koşu düzeneğindir ve atılır. İnceleme bulgusu (F1): gecikme artık yalnız
+  gönderme yanını görür, onayın damgalandığı alma yanı ölçülmüyor; alma yanı için 100 ms'lik dilimlerde havuz
+  gecikmesi M7'nin araç listesine. (3) **Diskin kuralı dosyayı izler:** (hi) (2)'nin (i) işareti veritabanı
+  dosyalarının durduğu diskten okunur (şimdi E:); özet iki diski de yazar. (ii) genişletilmez (D3'te 150 ms'lik ekleme
+  olmadan veri diski takılması vardı; veri E:'deyken konu kalmıyor). Arama satırında (hk) (2) C: içindir, çünkü indeks
+  orada. (4) *İzlenir:* yakalama kabulünün beklemesi üç koşuda arttı (`resume` p99 32 → 70 → 160 ms; veritabanı koşu
+  başına ~0,9 M mesaj büyüyor); `tempdb` LocalDB yeniden başlayınca 8 MB'tan başlıyor ve koşuda 22 kez büyüyor: kayıtta
+  her başlatmadan sonra ön boyuta getirilir. (5) **`m3-retake` başlar:** üç küme (arama, rev, web bütçeleri) ve kayıt;
+  7.9'un iki tatbikatı kendi paketinde (`m3-drills`) ardından gelir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
