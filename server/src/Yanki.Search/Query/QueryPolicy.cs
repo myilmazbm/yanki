@@ -53,6 +53,15 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// on a second paired run with 100 other ordinary users and 4 segments side by side (the default on 8 processors), these
 /// constants picked the faster form in 97.4 % of 3,277 pairs, the loss over all pairs p99 5.8 ms (the plain fit 93.3 %,
 /// 28.6 ms).
+/// <para><b>When the estimate is wrong</b> (m3-search-skew). Independence is the rule's blind spot: a caller whose
+/// visible documents are mostly a channel whose messages match nothing gets a small conversation estimate (80 µs) and a
+/// walk that would read every visible document. The rule is unchanged; the walk no longer pays without limit for its
+/// mistakes (<see cref="QueryWalk"/>): a segment where some requirement has no document is not read (its scope documents
+/// go to a deferred count that reads at most <see cref="QueryPolicy.CountAhead"/> units plus as much as the walk), and once
+/// the walk has done twice the chosen form's estimate (<see cref="Units"/>; at least <see cref="QueryPolicy.RunnerAfter"/>
+/// units) the other form's scan reads every window beside it, one turn in <see cref="QueryPolicy.RunnerRatio"/> + 1.
+/// A page then costs at most about 2 (r + 1) times the cheaper form's work, plus those floors. The estimate in µs is
+/// turned into work units (<see cref="QueryWork.Units"/>) by <see cref="PostingMicros"/>.</para>
 /// </summary>
 internal static class FormSelection
 {

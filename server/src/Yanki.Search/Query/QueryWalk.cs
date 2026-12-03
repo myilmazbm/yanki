@@ -43,8 +43,10 @@ namespace Yanki.Search.Query;
 /// one <see cref="QueryPolicy.RunnerRatio"/> × <see cref="QueryPolicy.RunnerChunk"/> units, then the other one
 /// <see cref="QueryPolicy.RunnerChunk"/> units, until one of them has read the whole window; that one's offers cover the
 /// window, the other's partial offers are a subset. A window that the scope scan did not finish is put on the deferred
-/// count. With A and B the work each scan needs for a window alone, the window costs at most
-/// (r + 1) (min(A, B) + c), r the ratio and c the chunk.</para>
+/// count. When the other scan finishes first, it leads the next windows (it gets the long turns) until the one beside it
+/// finishes a window first: the walk changes form where the text and the scopes disagree with the estimate. With A and B
+/// the work each scan needs for a window alone, the window costs at most (r + 1) (min(A, B) + c), r the ratio and c the
+/// chunk, and (1 + 1/r) min(A, B) + c when the leading scan is the cheaper one.</para>
 /// <para><b>The bound</b> (r = 4). The walk reads the same windows as either form would until it stops: by time (the same
 /// stop in every form), at the end, or by the count. The count of the conversation form completes at the same point or,
 /// when part of it was deferred, after the walk has done at most as much work again as the deferred part (which the
@@ -79,6 +81,7 @@ internal sealed class QueryWalk : IDisposable
     private readonly DeferredCount _deferred = new();
     private ScopeCounter? _counter;
     private bool _runner;
+    private bool _scopeLeads;
     private long _countUnits;
     private long _countFrom;
 
@@ -178,7 +181,8 @@ internal sealed class QueryWalk : IDisposable
             .Select(context => (Context: context, Info: LeafTimeInfo.Of(context.AtomicReader)))
             .OrderByDescending(l => l.Info.MaxTicks)
             .ToList();
-        if (_form == FilterForm.ConversationDriven)
+        _scopeLeads = _form == FilterForm.ConversationDriven;
+        if (_scopeLeads)
         {
             _counter = new ScopeCounter(_query.Scopes);
         }
@@ -240,7 +244,7 @@ internal sealed class QueryWalk : IDisposable
                 continue;
             }
 
-            WalkLeaf(context, info, _top, _work, main: true, runner: _runner, positions: null);
+            WalkLeaf(context, info, _top, _work, main: true, runner: _runner, positions: null, scopeLeads: _scopeLeads);
         }
     }
 
@@ -309,6 +313,7 @@ internal sealed class QueryWalk : IDisposable
         }
 
         bool runner = _runner;
+        bool scopeLeads = _scopeLeads;
         int[]? positions = null;
         if (runner)
         {
@@ -320,7 +325,7 @@ internal sealed class QueryWalk : IDisposable
         try
         {
             Parallel.For(0, batch.Count, new ParallelOptions { MaxDegreeOfParallelism = _policy.Parallelism }, b =>
-                WalkLeaf(batch[b].Context, batch[b].Info, tops[b], works[b], main: false, runner, positions));
+                WalkLeaf(batch[b].Context, batch[b].Info, tops[b], works[b], main: false, runner, positions, scopeLeads));
         }
         catch (AggregateException failed) when (failed.InnerExceptions.Count > 0)
         {
@@ -354,7 +359,7 @@ internal sealed class QueryWalk : IDisposable
     /// otherwise (side by side) <paramref name="runner"/> says whether the other scan runs and <paramref name="positions"/>
     /// which scopes the scope scan looks up.
     /// </summary>
-    private void WalkLeaf(AtomicReaderContext context, LeafTimeInfo info, TopResults top, QueryWork work, bool main, bool runner, int[]? positions)
+    private void WalkLeaf(AtomicReaderContext context, LeafTimeInfo info, TopResults top, QueryWork work, bool main, bool runner, int[]? positions, bool scopeLeads)
     {
         AtomicReader leaf = context.AtomicReader;
         work.Segments++;
@@ -398,7 +403,7 @@ internal sealed class QueryWalk : IDisposable
         int maxDoc = leaf.MaxDoc;
         if (count <= _policy.SinglePass)
         {
-            Race(scan, term, 0, maxDoc, main, runner);
+            Race(scan, term, 0, maxDoc, main, runner, ref scopeLeads);
             return;
         }
 
@@ -408,7 +413,7 @@ internal sealed class QueryWalk : IDisposable
         {
             work.Check();
             int start = (int)(Math.Max(0, end - window) / LeafTimeInfo.Block * LeafTimeInfo.Block);
-            Race(scan, term, start, end, main, runner);
+            Race(scan, term, start, end, main, runner, ref scopeLeads);
             if (start == 0 || (main && _counter is { Done: true }))
             {
                 break;
@@ -430,12 +435,12 @@ internal sealed class QueryWalk : IDisposable
     /// scan runs, with both in turns until one has read all of it. A window the scope scan did not finish goes to the
     /// deferred count (on the walk's thread).
     /// </summary>
-    private void Race(ScopeScan scan, TermScan term, int from, int to, bool main, bool runner)
+    private void Race(ScopeScan scan, TermScan term, int from, int to, bool main, bool runner, ref bool scopeLeads)
     {
         scan.Begin(from, to);
         term.Begin(from, to);
-        WindowScan chosen = _form == FilterForm.ConversationDriven ? scan : term;
-        WindowScan other = _form == FilterForm.ConversationDriven ? term : scan;
+        WindowScan chosen = scopeLeads ? scan : term;
+        WindowScan other = scopeLeads ? term : scan;
         long turn = (long)_policy.RunnerRatio * _policy.RunnerChunk;
         WindowScan finished;
         while (true)
@@ -455,6 +460,15 @@ internal sealed class QueryWalk : IDisposable
             {
                 finished = other;
                 scan.Checks.Work.RunnerWindows++;
+
+                // The other scan was cheaper here: it leads the next windows (of this segment and, on the walk's
+                // thread, of the later ones) until the scan beside it finishes one first.
+                scopeLeads = !scopeLeads;
+                if (main)
+                {
+                    _scopeLeads = scopeLeads;
+                }
+
                 break;
             }
 
