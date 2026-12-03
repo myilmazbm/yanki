@@ -753,7 +753,12 @@ gelen teslim bekletilir); istemci `rev` su işaretini canlı ve oynatılan `Mess
 patlama `[t, t + pencere + 20 sn)`, dalga `[t, t + 60 sn)`, kalanı sürekli evre; her evrenin fan-out ve sohbet ack p99'u
 (< 30 ms) ve fan-out canlı teslim p99'u (< 150 ms) ayrı denetimdir (`rev.<evre>.…`), biri kalırsa koşu kalır. Dalga evresinin
 içindeki tel çiftleri sayılır (`rev.wireDuplicatesInWave`), dışındakiler yine başarısızdır. Rapor: `generator.rev` (evre başına
-hızlar, ack ve teslim dağılımları, `ResyncRequired`), `streams.reaction` ve `streams.edit`.
+hızlar, ack ve teslim dağılımları, `ResyncRequired`, üretecin kendi zamanlama gecikmesi `generatorLagMs`, gönderimin yazıldığı
+andan sayılan ack `fanoutAckFromWriteMs` ve `chatAckFromWriteMs`), `streams.reaction` ve `streams.edit`. Bu üç sayı raporlanır,
+yargılanmaz: ack süresi amaçlanan andan sayıldığı için üretecin geç kaldığı bir evrede (dalga: binlerce yeniden bağlanma üretecin
+kendi işlemcilerinde) gecikmesi ack'e girer; yazmadan sayılan ack düğümün ve telin payıdır. Kayıt dalga satırını bu sayılarla birlikte
+okur (`m3-reconnect`; yargılanan ack, geçerlilik kuralı, karışım ve zamanlama değişmedi). Konsol her evre için ack p99'unu, gecikmenin
+p99'unu ve en büyüğünü, yazmadan sayılan ack p99'unu yazar.
 
 **Patlama evresindeki `RATE_LIMITED`** (`docs/m3-plan.md` P20 (hi) kararı 1). Patlama kanalın teslim bütçesini yapısı gereği aşar
 (1.004 üyeli kanalda 10 sn'de 1.004 tepki, kanalın sürekli trafiğinin üstüne; `LargeConversationDeliveriesPerSecond` / üye sayısı);

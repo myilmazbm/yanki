@@ -466,6 +466,19 @@ internal static class LoadReport
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
+        if (s.Rev is { } rev)
+        {
+            for (int phase = 0; phase < RevPhase.Count; phase++)
+            {
+                Histogram lag = rev.SchedulerLag[phase];
+                if (lag.Count > 0)
+                {
+                    output.WriteLine(Text(
+                        $"rev {RevPhase.Names[phase]}: ack p99 fanout {rev.Ack[phase][(int)StreamKind.Fanout].PercentileMs(99):F2} ms, chat {rev.Ack[phase][(int)StreamKind.Chat].PercentileMs(99):F2} ms; generator lag p99 {lag.PercentileMs(99):F2} ms, max {lag.MaxMs:F2} ms; from the write fanout {rev.AckFromWrite[phase][(int)StreamKind.Fanout].PercentileMs(99):F2} ms, chat {rev.AckFromWrite[phase][(int)StreamKind.Chat].PercentileMs(99):F2} ms"));
+                }
+            }
+        }
+
         if (s.WsRateLimitedInBurst is { } inBurst)
         {
             output.WriteLine(Text(
@@ -531,6 +544,9 @@ internal static class LoadReport
             WriteDist(json, "reactionAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Reaction]));
             WriteDist(json, "editAckMs", Dist.Of(rev.Ack[phase][(int)StreamKind.Edit]));
             WriteDist(json, "changeLiveDeliveryMs", Dist.Of(rev.ChangeDelivery[phase]));
+            WriteDist(json, "generatorLagMs", Dist.Of(rev.SchedulerLag[phase]));
+            WriteDist(json, "fanoutAckFromWriteMs", Dist.Of(rev.AckFromWrite[phase][(int)StreamKind.Fanout]));
+            WriteDist(json, "chatAckFromWriteMs", Dist.Of(rev.AckFromWrite[phase][(int)StreamKind.Chat]));
             json.WriteNumber("resyncRequired", Interlocked.Read(ref rev.Resyncs[phase]));
             json.WriteEndObject();
         }

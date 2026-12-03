@@ -97,6 +97,21 @@ internal sealed class RevMetrics
     /// <summary>Per phase, a change's delivery (intended time to the MessageChanged at each recipient, any path).</summary>
     public Histogram[] ChangeDelivery { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new Histogram())];
 
+    /// <summary>
+    /// Per phase, the generator's own scheduling lag (actual write - intended moment) of every send and change intended
+    /// in it. Send→ack counts from the intended moment, so a phase in which the generator itself runs late (the reconnect
+    /// wave: thousands of reconnects on its own processors) shows it here, next to the phase's ack percentiles (reported,
+    /// not judged; m3-reconnect).
+    /// </summary>
+    public Histogram[] SchedulerLag { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new Histogram())];
+
+    /// <summary>
+    /// Per phase and stream (fan-out and chat sends only), send→ack counted from the moment the generator's write loop
+    /// took the frame instead of the intended moment: what the node and the wire took, without the generator's own lag
+    /// (reported, not judged; the judged ack stays the one from the intended moment).
+    /// </summary>
+    public Histogram[][] AckFromWrite { get; } = [.. Enumerable.Range(0, RevPhase.Count).Select(_ => new[] { new Histogram(), new Histogram() })];
+
     /// <summary>Per phase, sends acked (fan-out and chat) and changes acked, for the phase's rates.</summary>
     public long[] SendsAcked { get; } = new long[RevPhase.Count];
 

@@ -401,7 +401,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation));
         }
 
-        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream));
+        return channel.Writer.TryWrite(new Outgoing(payload, intended, stream, rid));
     }
 
     /// <summary>
@@ -1070,11 +1070,29 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             await foreach (Outgoing item in reader.ReadAllAsync(cancellationToken))
             {
+                if (item.Rid != Guid.Empty && context.Options.HasRev)
+                {
+                    // The rev report's ack from the write (m3-reconnect): when the generator itself got to the send.
+                    long written = Stopwatch.GetTimestamp();
+                    lock (_gate)
+                    {
+                        if (_pending.TryGetValue(item.Rid, out PendingSend pending))
+                        {
+                            _pending[item.Rid] = pending with { Written = written };
+                        }
+                    }
+                }
+
                 if (item.Intended != 0 && metrics.InSteady(item.Intended))
                 {
                     long lag = Stopwatch.GetTimestamp() - item.Intended;
                     metrics.SchedulerLag.RecordTicks(lag);
                     metrics.LagTimeline?.Add(item.Intended, lag);
+                    if (context.Options.HasRev)
+                    {
+                        metrics.Rev.SchedulerLag[metrics.Rev.PhaseOf(item.Intended)].RecordTicks(lag);
+                    }
+
                     Interlocked.Increment(ref metrics.Streams[(int)item.Stream!.Value].Sent);
                 }
 
@@ -1334,6 +1352,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             int phase = metrics.Rev.PhaseOf(pending.Intended);
             metrics.Rev.Ack[phase][(int)pending.Stream].RecordTicks(now - pending.Intended);
+            if (pending.Written != 0)
+            {
+                metrics.Rev.AckFromWrite[phase][(int)pending.Stream].RecordTicks(now - pending.Written);
+            }
+
             Interlocked.Increment(ref metrics.Rev.SendsAcked[phase]);
         }
 
@@ -1718,9 +1741,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         public void Recovered(long at) => Interlocked.CompareExchange(ref _recovered, at, 0);
     }
 
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default);
+    // Written: when the write loop took the frame (0 until then), for the rev report's ack from the write.
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, long Written = 0);
 
-    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream);
+    // Rid: the send's rid (fan-out and chat sends), else empty.
+    private readonly record struct Outgoing(byte[] Payload, long Intended, StreamKind? Stream, Guid Rid = default);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause
