@@ -39,7 +39,7 @@ namespace Yanki.Search.Query;
 /// in a segment or window that the walk has finished offering; a scope that never completes is read to the end of every
 /// later segment, as before.</para>
 /// <para><b>2. The other scan beside the chosen one.</b> Once the walk has done more than twice its chosen form's estimate
-/// (and at least <see cref="QueryPolicy.RunnerAfter"/> units), every window is read by both scans in turns, the chosen
+/// and as much as the other form's estimate (and at least <see cref="QueryPolicy.RunnerAfter"/> units), every window is read by both scans in turns, the chosen
 /// one <see cref="QueryPolicy.RunnerRatio"/> × <see cref="QueryPolicy.RunnerChunk"/> units, then the other one
 /// <see cref="QueryPolicy.RunnerChunk"/> units, until one of them has read the whole window; that one's offers cover the
 /// window, the other's partial offers are a subset. A window that the scope scan did not finish is put on the deferred
@@ -52,7 +52,7 @@ namespace Yanki.Search.Query;
 /// when part of it was deferred, after the walk has done at most as much work again as the deferred part (which the
 /// conversation form had read itself). So a page costs at most twice the walk (the count's allowance) and the walk at
 /// most (r + 1) times the cheaper scan per window: about 2 (r + 1) = 10 times the term form's work and 4 (r + 1) = 20
-/// times the conversation form's, plus the start of the other scan (twice the chosen form's estimate),
+/// times the conversation form's, plus the start of the other scan (twice the chosen form's estimate, or the other's),
 /// <see cref="QueryPolicy.CountAhead"/>, a chunk per window and turn and a single pass of at most
 /// <see cref="QueryPolicy.SinglePass"/> scope documents per segment. When the rule chose right, the other scan never
 /// starts and the deferred count reads at most the allowance.</para>
@@ -85,7 +85,7 @@ internal sealed class QueryWalk : IDisposable
     private long _countUnits;
     private long _countFrom;
 
-    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict, Requirements? requirements, double estimateMicros)
+    private QueryWalk(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict, Requirements? requirements, double estimateMicros, double otherMicros)
     {
         _reader = reader;
         _query = query;
@@ -97,7 +97,7 @@ internal sealed class QueryWalk : IDisposable
         _upper = query.UpperTicks;
         _requirements = requirements ?? Requirements.Of(query);
         _ = _requirements.LeadCount(reader); // orders them rarest first
-        _runnerAfter = RunnerStart(policy, estimateMicros);
+        _runnerAfter = RunnerStart(policy, estimateMicros, otherMicros);
         if (strict is not null)
         {
             if (!query.Typo || query.Cursor is not null || strict.Count > query.Limit)
@@ -136,13 +136,16 @@ internal sealed class QueryWalk : IDisposable
     /// alternatives, the conjunction led by those alternatives instead of the clause's stem.
     /// </param>
     /// <param name="requirements">The query's requirements when the caller has made and ordered them already (the form selection reads their counts).</param>
-    /// <param name="estimateMicros">
-    /// The rule's estimate for <paramref name="form"/> (µs, <see cref="FormChoice"/>): the other scan starts once the walk
-    /// has done twice as much (<see cref="QueryPolicy.RunnerAfter"/> units at least). 0: at that floor.
+    /// <param name="estimateMicros">The rule's estimate for <paramref name="form"/> (µs, <see cref="FormChoice"/>).</param>
+    /// <param name="otherMicros">
+    /// The rule's estimate for the other form. The other scan starts once the walk has done twice
+    /// <paramref name="estimateMicros"/> and once <paramref name="otherMicros"/>, in work units, and at least
+    /// <see cref="QueryPolicy.RunnerAfter"/> units: before the chosen form has cost what the other one was expected to cost
+    /// in all, switching is not expected to pay. 0 and 0: at that floor.
     /// </param>
-    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null, Requirements? requirements = null, double estimateMicros = 0)
+    public static IReadOnlyList<Collected> Run(IndexReader reader, CompiledQuery query, FilterForm form, QueryPolicy policy, QueryWork work, IReadOnlyList<Collected>? strict = null, Requirements? requirements = null, double estimateMicros = 0, double otherMicros = 0)
     {
-        using var walk = new QueryWalk(reader, query, form, policy, work, strict, requirements, estimateMicros);
+        using var walk = new QueryWalk(reader, query, form, policy, work, strict, requirements, estimateMicros, otherMicros);
         walk.Execute();
         return walk._top.Items;
     }
@@ -150,16 +153,19 @@ internal sealed class QueryWalk : IDisposable
     /// <summary>Returns the count's pooled bits.</summary>
     public void Dispose() => _counter?.Dispose();
 
-    /// <summary>The walk units after which the other scan runs: twice the estimate, at least the policy's floor.</summary>
-    private static long RunnerStart(QueryPolicy policy, double estimateMicros)
+    /// <summary>
+    /// The walk units after which the other scan runs: twice the chosen form's estimate and the other form's estimate, at
+    /// least the policy's floor (an infinite estimate, a form that cannot run: never).
+    /// </summary>
+    private static long RunnerStart(QueryPolicy policy, double estimateMicros, double otherMicros)
     {
         if (policy.RunnerAfter == long.MaxValue)
         {
             return long.MaxValue;
         }
 
-        double twice = 2 * FormSelection.Units(estimateMicros);
-        return !(twice > policy.RunnerAfter) ? policy.RunnerAfter : twice >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)twice;
+        double units = Math.Max(2 * FormSelection.Units(estimateMicros), FormSelection.Units(otherMicros));
+        return !(units > policy.RunnerAfter) ? policy.RunnerAfter : units >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)units;
     }
 
     /// <summary>Saturating addition of two non-negative amounts.</summary>

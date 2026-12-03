@@ -1059,7 +1059,8 @@ yürüyüşün tahmine güvenme biçimidir (`QueryWalk`):
   pay içinde: önce `CountAhead` (4.096) birim, sonra yürüyüşün kendi yaptığı kadar. Sayım her `seq` için bir bittir; sırası
   ne olursa olsun yalnız yürüyüşün sunmayı bitirdiği pencerelerdeki (ya da sonuç olamayan segmentlerdeki) belgeleri sayar,
   bu yüzden tamamlanan kapsamın sunulmamış görünür belgesi kalmaz.
-- **Öteki biçim yanında okur.** Yürüyüş seçilen biçimin tahmininin iki katı kadar iş yapınca (en az `RunnerAfter` = 4.096
+- **Öteki biçim yanında okur.** Yürüyüş seçilen biçimin tahmininin iki katı ve öteki biçimin tahmini kadar iş yapınca
+  (seçilen biçim kuralın ötekine biçtiği bütün işi harcamadan geçiş kazandırmaz; en az `RunnerAfter` = 4.096
   birim; birim: posting ya da ilerleme 1, aday 2, sözlük araması 8, `QueryWork.Units`), her pencereyi iki tarama sırayla
   okur: öndeki 4 × 64 birim, öteki 64 birim, biri pencerenin tamamını bitirene dek. Bitirenin sunduğu belgeler pencereyi
   kapsar, ötekinin yarım sundukları onların alt kümesidir (sonuç toplayıcı bir belgeyi bir kez alır). Öteki önce bitirirse

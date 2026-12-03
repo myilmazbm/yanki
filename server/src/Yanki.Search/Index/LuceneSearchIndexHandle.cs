@@ -623,7 +623,7 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         var shape = new QueryShape(reader.NumDocs, driving, joint, compiled.Scopes.VisibleDocuments, compiled.Scopes.Spread(segments), compiled.Scopes.Count, segments, compiled.Limit + 1, _policy.Parallelism, _policy.ParallelAfter);
         FormChoice choice = FormSelection.Choose(shape, _policy.ForcedForm);
         var work = new QueryWork(cancellationToken, _policy.CancellationProbe);
-        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work, strict, requirements, choice.Form == FilterForm.TermDriven ? choice.TermCost : choice.ConversationCost);
+        IReadOnlyList<Collected> hits = QueryWalk.Run(reader, compiled, choice.Form, _policy, work, strict, requirements, choice.Form == FilterForm.TermDriven ? choice.TermCost : choice.ConversationCost, choice.Form == FilterForm.TermDriven ? choice.ConversationCost : choice.TermCost);
         double elapsedMs = _time.GetElapsedTime(started).TotalMilliseconds;
         SearchIndexLog.Walked(
             _logger,

@@ -58,8 +58,9 @@ internal readonly record struct FormChoice(FilterForm Form, double TermCost, dou
 /// walk that would read every visible document. The rule is unchanged; the walk no longer pays without limit for its
 /// mistakes (<see cref="QueryWalk"/>): a segment where some requirement has no document is not read (its scope documents
 /// go to a deferred count that reads at most <see cref="QueryPolicy.CountAhead"/> units plus as much as the walk), and once
-/// the walk has done twice the chosen form's estimate (<see cref="Units"/>; at least <see cref="QueryPolicy.RunnerAfter"/>
-/// units) the other form's scan reads every window beside it, one turn in <see cref="QueryPolicy.RunnerRatio"/> + 1.
+/// the walk has done twice the chosen form's estimate and the other form's estimate (<see cref="Units"/>; at least
+/// <see cref="QueryPolicy.RunnerAfter"/> units) the other form's scan reads every window beside it, one turn in
+/// <see cref="QueryPolicy.RunnerRatio"/> + 1, and leads once it finishes a window first.
 /// A page then costs at most about 2 (r + 1) times the cheaper form's work, plus those floors. The estimate in µs is
 /// turned into work units (<see cref="QueryWork.Units"/>) by <see cref="PostingMicros"/>.</para>
 /// </summary>
