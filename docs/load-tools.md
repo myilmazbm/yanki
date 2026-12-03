@@ -814,6 +814,21 @@ Sonda (`--probe-users a,b,… --probe-conversation <id> [--probe-poll-ms 125] [-
 mesajın aramada görünme gecikmesi (Ack'ten). Rapor: bütün, sorgu başına, üyelik onda birlikleri, ağır kullanıcılar, sonda;
 `--raw` istek başına satır. `yanki-searchbench product-mix --index <kuşak dizini>` ürünün indeksinden karışım dosyasını yazar.
 
+**Gönderimi zamanlayıcı yazar** (`yanki-wsload`, `m3-wave3`): açık döngünün bir gönderimi
+(fan-out, sohbet, tepki, düzenleme) bağlantıda sırada ya da yazılmakta olan bir çerçeve yoksa zamanlayıcı iş parçacığının
+kendisi tarafından yazılır (normalin üstü öncelikli iş parçacığı; boşta bir bağlantıda küçük bir çerçevenin yazması beklemeden
+biter); bağlantı meşgulse gönderim sıradakilerin arkasına girer. Bağlantı başına tek yazma ve sıranın düzeni bir kapıyla korunur;
+`Hello`, ping ve `Bye` sıradan gider. Önceden her gönderim bağlantının yazma döngüsünün iş parçacığı havuzundaki devamıyla
+yazılıyordu: yeniden bağlanma dalgasında havuz bağlantıların kendi işiyle dolunca (kuyruk 475'e çıkıyordu) dalganın ilk
+saniyelerinin gönderimleri amaçlanan andan 30–80 ms sonra çıkıyor ve bu süre yargılanan ack'e giriyordu. Gönderimin ne olduğu,
+amaçlanan anı ve gecikmenin ölçüldüğü yer (çerçevenin yazılmak üzere alındığı an) değişmedi. Bağlantının alma arabelleği 64 KB
+yerine 8 KB ile başlar (yükün en büyük çerçevesi, 50 imleçli `ReplayComplete`, ~4 KB; daha büyüğü arabelleği büyütür): havuz
+çekirdek başına birkaç dizi tutar; her bağlantı kendi 64 KB'ını taşıyor, dalganın her yeniden bağlanması yenisini ayırıyordu
+(üretecin yığını 1,9–2,0 → 1,1 GB, dalgadaki büyümesi 600–650 → 340–420 MB). Üretecin sunucu GC'sinde DATAS kapalıdır
+(`runtimeconfig.template.json`, `System.GC.DynamicAdaptationMode: 0`; düğümdeki gibi): açıkken dalganın ilk saniyelerinde
+yeniden bağlananların yeni nesnelerini taşıyan toplamalar 19–70 ms sürüyor ve gönderimin gecikmesi her birinde tam o kadar
+artıyordu (dalganın ilk 3 sn'si gecikme p99 45–68 ms); kapalıyken aynı yerde 0,6 ms, koşu boyunca toplama sayısı 385–457 → 149.
+
 **Dalganın gönderene göre ayrımı** (`yanki-wsload`, `b5debf8`): `--reconnect-at` verilen her koşuda rapor `generator.waveSplit`'i
 taşır: amaçlanan anı dalganın dakikasında (`[dalga, dalga + 60 sn)`) olan fan-out ve sohbet gönderimlerinin send→ack dağılımı,
 gönderen dalgada koptuysa `abortedAckMs`'te, kopmadıysa `othersAckMs`'te. Tanıdır, denetim değildir.
