@@ -54,8 +54,8 @@ internal static partial class SearchIndexLog
     /// no user, no conversation.
     /// </summary>
     [LoggerMessage(EventId = YankiLogEventIds.SearchIndexFirst + 3, Level = LogLevel.Debug,
-        Message = "Search walk: form {Form} (forced: {Forced}), estimated term {TermCostMicros:F0} us, conversation {ConversationCostMicros:F0} us; {Segments} segments, {Seeks} seeks, {Postings} postings, {Advances} advances, {Candidates} candidates, {Results} results in {ElapsedMs:F2} ms.")]
-    public static partial void Walked(ILogger logger, FilterForm form, bool forced, double termCostMicros, double conversationCostMicros, long segments, long seeks, long postings, long advances, long candidates, int results, double elapsedMs);
+        Message = "Search walk: form {Form} (forced: {Forced}), estimated term {TermCostMicros:F0} us, conversation {ConversationCostMicros:F0} us; {Segments} segments, {Seeks} seeks, {Postings} postings, {Advances} advances, {Candidates} candidates ({Counted} postings by the deferred count, {Deferred} segments deferred, {RunnerWindows} windows finished by the other form's scan), {Results} results in {ElapsedMs:F2} ms.")]
+    public static partial void Walked(ILogger logger, FilterForm form, bool forced, double termCostMicros, double conversationCostMicros, long segments, long seeks, long postings, long advances, long candidates, long counted, long deferred, long runnerWindows, int results, double elapsedMs);
 
     [LoggerMessage(EventId = YankiLogEventIds.SearchIndexFirst + 4, Level = LogLevel.Warning,
         Message = "Yanki:Search:ForceFilterForm is set: every query runs in the {Form} form whatever the selection rule says (a diagnostic; leave it empty in normal operation).")]

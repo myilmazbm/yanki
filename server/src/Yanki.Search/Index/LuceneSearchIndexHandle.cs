@@ -628,6 +628,9 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         SearchIndexLog.Walked(
             _logger,
             choice.Form,
+            work.Counted,
+            work.Deferred,
+            work.RunnerWindows,
             choice.Forced,
             choice.TermCost,
             choice.ConversationCost,
