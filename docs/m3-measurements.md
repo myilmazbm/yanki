@@ -2060,7 +2060,7 @@ SQL görüntüleri, düğüm dökümleri ve istek başına satırlar kayda alın
 | Patlama evresindeki WS `RATE_LIMITED` türüne göre sayılır, yargılanmaz; evre dışı ret ve HTTP 429 koşuyu düşürür | (hi) 1, (hl) | `yanki-wsload` (`rateLimited.outsideBurst`) |
 | Düğüm dökümünde `request_queue` reddi 0 | (hi) 1 | `proof.py` (dökümden), elle okundu |
 | Diskin kuralı tek yönlü: geçen koşu geçerli; kalan evre yalnız iki işaretle atılır, işaret veritabanı dosyalarının diskinden (E:) | (hi) 2, (hn) 3 | `phasedisk.py`, `edisk.py` (raporlar); hiçbir evre kalmadığı için uygulanacak yer olmadı |
-| Hatalar ve evre dışı retler uzun eklemenin aralığında atılır | (hl) 3 | Elle; hiç hata ve evre dışı ret olmadı; altı `rev` koşusundaki birer gönderim zaman aşımı dalganın kopardığı bağlantılardadır (8.3) |
+| Hatalar ve evre dışı retler uzun eklemenin aralığında atılır | (hl) 3 | Elle; hiç hata ve evre dışı ret olmadı; altı `rev` koşusundaki birer gönderim zaman aşımı dalganın kopardığı bağlantılardadır (8.3); bunlar hata sayılmaz (lider kararı, plan P20 (ho) 6) |
 | Yargılanan onay hedeflenen andan | (hl) 4 | `yanki-wsload` |
 | Arama koşusu ılık olmalı (kararlı pencerede sayfa girişi ortancası ≤ 500/sn), tek tutuşta ısınma + ölçülenler | (hj) 4, (hk) 3 | `runs2.py` (`mem.jsonl`'den) |
 | Arama koşusunda diskin kuralı C:'nin ağır dakikası | (hk) 2 | `srch.py` (`disk.jsonl`'den) |

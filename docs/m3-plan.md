@@ -1991,7 +1991,12 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   yoğun kullanıcıların arama p99'u iki koşuda 100 ms'nin biraz üstünde (103,9 / 103,1; satır karışımın bütününe
   bakar); V5'teki 248 ms'lik gen1 duraklaması (M7 listesindeki uzun gen1 duraklamalarıyla aynı konu). (5) *Sırada:*
   kaydın düzeltme turu ve birleştirme; `m3-drills` (7.9'un iki tatbikatı); M3 kapanış denetimi (§1.3'ün bütün
-  maddeleri); pilot haftası 2026-12-10'a kadar sürer. Ölçüm bitince sahibin diskindeki klasör silinir.
+  maddeleri); pilot haftası 2026-12-10'a kadar sürer. Ölçüm bitince sahibin diskindeki klasör silinir. (6) **(hl) (3)'ün
+  açıklaması:** dalganın kendisinin kopardığı bağlantıda uçuşta kalan gönderimin zaman aşımı senaryonun kendi
+  ürünüdür, hata sayılmaz (aracın dalgalı koşudaki bağışı; M2'nin kaos kaydıyla aynı yapı). Altı koşudaki birer zaman
+  aşımının hepsi böyledir: gönderim dalga anından 50–852 ms sonra hedeflenmiş, bağlantısı 0,7–14,9 ms sonra dalgaca
+  koparılmış (olay dosyalarından gösterildi; düzeltme turu). Koparılmamış bir bağlantıdaki zaman aşımı (hl) (3)'e göre
+  yargılanır. Kayıt düzeltme turunu aldı ve birleşti.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
