@@ -39,11 +39,13 @@ public sealed class MentionVisibilitySeamTests(YankiDatabaseFixture fixture) : I
         await using RealtimeTestClient memberWs = await cluster.ConnectAsync(0, await cluster.IssueTokenAsync(member, ct), ct);
         await using RealtimeTestClient outsiderWs = await cluster.ConnectAsync(0, outsiderToken, ct);
         await using RealtimeTestClient lateBeforeWs = await cluster.ConnectAsync(0, lateToken, ct);
+        await using RealtimeTestClient returningBeforeWs = await cluster.ConnectAsync(0, returningToken, ct);
 
         // seq 1: mentions a member, a member about to leave, and two users who are not members.
         Ack first = await SendAsync(ownerWs, conversation, new Mentions { UserIds = { Id(member), Id(returning), Id(outsider), Id(late) } }, ct);
         Assert.Equal(1, first.Seq);
         Assert.Equal(1, await MentionCountAsync(conversation, returning, ct));
+        Assert.Equal(1, (await SeamCluster.NextAppendedAsync(returningBeforeWs, conversation, ct)).Message.Seq);
         await RemoveAsync(cluster, ownerToken, conversation, returning, ct);
 
         // seq 2, the last seq below the bound the added members will get: everyone, and the three non-members by name.
@@ -56,11 +58,16 @@ public sealed class MentionVisibilitySeamTests(YankiDatabaseFixture fixture) : I
         await AssertNothingDeliveredAsync(outsiderWs, conversation, ct);
         await AssertNothingDeliveredAsync(lateBeforeWs, conversation, ct);
 
-        // Not a member: no counter row, no /sync row.
+        // The removed member's connection was subscribed while it was a member: nothing of seq 2 reaches it.
+        await AssertNothingDeliveredAsync(returningBeforeWs, conversation, ct);
+
+        // Not a member (never, or no longer): no counter row, no /sync row.
         Assert.Equal(0, await MemberRowsAsync(conversation, outsider, ct));
         Assert.Equal(0, await MemberRowsAsync(conversation, late, ct));
+        Assert.Equal(0, await MemberRowsAsync(conversation, returning, ct));
         Assert.Null(await SyncRowAsync(cluster, outsiderToken, conversation, ct));
         Assert.Null(await SyncRowAsync(cluster, lateToken, conversation, ct));
+        Assert.Null(await SyncRowAsync(cluster, returningToken, conversation, ct));
 
         // Added without history: the bound is seq 3.
         await AddAsync(cluster, ownerToken, conversation, [late, returning], ct);
@@ -72,8 +79,12 @@ public sealed class MentionVisibilitySeamTests(YankiDatabaseFixture fixture) : I
             Assert.Equal(0, row.MentionCount);
             Assert.Equal(0, await MentionCountAsync(conversation, user, ct));
 
-            // The everyone mark (docs/protocol.md "Herkese seslenme göstergesi": E > lastReadSeq) stays off for seq 2. The row
-            // still names the seq of that everyone below the bound (the reader does not clamp it); the mark is what shows.
+            // The everyone mark (docs/protocol.md "Herkese seslenme göstergesi": E > lastReadSeq) stays off for seq 2.
+            // OPEN for the lead (review finding F1 of m3-close-tests): the row still names seq 2, an everyone below this
+            // member's bound (SqlConversationReader does not clamp lastEveryoneSeq to visibleFromSeq), and the protocol does
+            // not say whether it may. Either the reader returns null below the bound and this becomes Assert.Null, or
+            // "Mention ve sayaçlar (T4)" says the value is meaningful only against lastReadSeq. Until then only the mark is
+            // asserted, not the raw value.
             Assert.True(row.LastEveryoneSeq is null || row.LastEveryoneSeq <= row.LastReadSeq, $"everyone mark below the bound: {row}");
         }
 
