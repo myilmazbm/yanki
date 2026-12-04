@@ -1,0 +1,389 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using Microsoft.Data.SqlClient;
+using Yanki.IntegrationTests.Data;
+using Yanki.Protocol.V1;
+using Yanki.Testing.Realtime;
+
+namespace Yanki.IntegrationTests.Integration;
+
+/// <summary>
+/// Exit criterion §1.3 item 2, the server half, with every kind of write (docs/m3-plan.md P22 item 2): 100 actors spread
+/// over three real nodes send, edit their own messages, delete and add and remove reactions on one conversation at the
+/// same time, among requests the server must refuse. <c>seq</c> and <c>rev</c> stay gapless and monotonic per
+/// conversation, a refused request takes neither, and every node's watcher sees what docs/protocol.md promises.
+/// </summary>
+public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+{
+    private const int Actors = 100;
+
+    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(180);
+
+    /// <summary>The kinds whose overlap in time the test measures.</summary>
+    private enum Kind
+    {
+        Send = 0,
+        Edit = 1,
+        Delete = 2,
+        Reaction = 3,
+    }
+
+    /// <summary>
+    /// One actor's twelve requests in the mix. The schedule is rotated by the actor's index, so at any moment the actors
+    /// are at different steps; no step depends on another step of the mix (its targets were made in the set-up).
+    /// </summary>
+    private enum Step
+    {
+        Send1,
+        EditOwn1,
+        AddThumbsUp,
+        DeleteOwn,
+        Send2,
+        RemoveParty,
+        EditOwn2,
+        AddGrin,
+        Send3,
+        RefusedEditOfOthers,
+        RefusedSecondDelete,
+        RefusedReactionOnDeleted,
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Hundred_actors_mixing_sends_edits_deletes_and_reactions_leave_seq_and_rev_gapless()
+    {
+        using var cts = new CancellationTokenSource(Deadline);
+        CancellationToken ct = cts.Token;
+        Guid[] users = await fixture.CreateUsersAsync(Actors + 3, "mix-", ct);
+        Guid[] observers = users[Actors..];
+
+        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3);
+        string ownerToken = await cluster.IssueTokenAsync(users[0], ct);
+        Guid conversation = await cluster.CreateGroupAsync(0, ownerToken, users[1..], ct);
+        string conversationId = conversation.ToString("D");
+
+        var watcherClients = new RealtimeTestClient[3];
+        var actorClients = new RealtimeTestClient[Actors];
+        var watchers = new List<FramePump>();
+        var actors = new List<FramePump>();
+        try
+        {
+            for (int node = 0; node < 3; node++)
+            {
+                watcherClients[node] = await cluster.ConnectAsync(node, await cluster.IssueTokenAsync(observers[node], ct), ct);
+            }
+
+            actorClients[0] = await cluster.ConnectAsync(0, ownerToken, ct);
+            for (int i = 1; i < Actors; i++)
+            {
+                actorClients[i] = await cluster.ConnectAsync(i % 3, await cluster.IssueTokenAsync(users[i], ct), ct);
+            }
+
+            // The links are up (a message crossed live to every node) before anything is written.
+            long probes = await WarmUpAsync(actorClients[0], conversation, watcherClients, ct);
+            watchers.AddRange(watcherClients.Select(c => new FramePump(c)));
+            actors.AddRange(actorClients.Select(c => new FramePump(c)));
+
+            // Set-up, not counted: every actor's message to edit (S), to delete (T), and one already deleted (D); then
+            // every actor's party reaction on S of the actor two places on, which the mix removes.
+            var editable = new string[Actors];
+            var deletable = new string[Actors];
+            var deleted = new string[Actors];
+            var deletedRevs = new long[Actors];
+            await Task.WhenAll(actors.Select((actor, i) => Task.Run(
+                async () =>
+                {
+                    editable[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"s-{i}"), ct)).Id;
+                    deletable[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"t-{i}"), ct)).Id;
+                    deleted[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"d-{i}"), ct)).Id;
+                    deletedRevs[i] = AckOf(await actor.RequestAsync(Delete(conversationId, deleted[i]), ct)).Rev;
+                },
+                ct)));
+            await Task.WhenAll(actors.Select((actor, i) => Task.Run(
+                async () => AckOf(await actor.RequestAsync(React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), ct)),
+                ct)));
+            (long baseSeq, long baseRev) = await CountersAsync(conversation, ct);
+            Assert.Equal(probes + (3 * Actors), baseSeq);
+            Assert.Equal(2 * Actors, baseRev);
+
+            (Kind, ClientFrame) Request(Step step, int i) => step switch
+            {
+                Step.Send1 or Step.Send2 or Step.Send3 => (Kind.Send, Send(conversationId, "mix")),
+                Step.EditOwn1 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-1")),
+                Step.EditOwn2 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-2")),
+                Step.DeleteOwn => (Kind.Delete, Delete(conversationId, deletable[i])),
+                Step.AddThumbsUp => (Kind.Reaction, React(conversationId, editable[(i + 1) % Actors], "👍", add: true)),
+                Step.RemoveParty => (Kind.Reaction, React(conversationId, editable[(i + 2) % Actors], "🎉", add: false)),
+                Step.AddGrin => (Kind.Reaction, React(conversationId, editable[(i + 3) % Actors], "😀", add: true)),
+                Step.RefusedEditOfOthers => (Kind.Edit, Edit(conversationId, editable[(i + 1) % Actors], $"not-{i}")),
+                Step.RefusedSecondDelete => (Kind.Delete, Delete(conversationId, deleted[i])),
+                Step.RefusedReactionOnDeleted => (Kind.Reaction, React(conversationId, deleted[(i + 1) % Actors], "👍", add: true)),
+                _ => throw new ArgumentOutOfRangeException(nameof(step)),
+            };
+
+            // The mix. Every actor waits at the gate, then runs its schedule from its own rotation.
+            var ackedSeqs = new ConcurrentBag<long>();
+            var ackedRevs = new ConcurrentBag<long>();
+            var refusals = new ConcurrentBag<string>();
+            var inFlight = new int[4];
+            int mostKindsAtOnce = 0;
+            Step[] schedule = Enum.GetValues<Step>();
+            using var gate = new SemaphoreSlim(0, Actors);
+            Task[] mixing = [.. actors.Select((actor, i) => Task.Run(
+                async () =>
+                {
+                    await gate.WaitAsync(ct);
+                    for (int k = 0; k < schedule.Length; k++)
+                    {
+                        Step step = schedule[(i + k) % schedule.Length];
+                        (Kind kind, ClientFrame frame) = Request(step, i);
+                        bool counted = step is not (Step.RefusedEditOfOthers or Step.RefusedSecondDelete or Step.RefusedReactionOnDeleted);
+                        if (counted)
+                        {
+                            Interlocked.Increment(ref inFlight[(int)kind]);
+                            int kinds = 0;
+                            for (int j = 0; j < inFlight.Length; j++)
+                            {
+                                kinds += Volatile.Read(ref inFlight[j]) > 0 ? 1 : 0;
+                            }
+
+                            InterlockedMax(ref mostKindsAtOnce, kinds);
+                        }
+
+                        ServerFrame answer;
+                        try
+                        {
+                            answer = await actor.RequestAsync(frame, ct);
+                        }
+                        finally
+                        {
+                            if (counted)
+                            {
+                                Interlocked.Decrement(ref inFlight[(int)kind]);
+                            }
+                        }
+
+                        string label = string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}");
+                        switch (step)
+                        {
+                            case Step.Send1 or Step.Send2 or Step.Send3:
+                                ackedSeqs.Add(AckOf(answer, label).Seq);
+                                break;
+                            case Step.RefusedEditOfOthers:
+                                refusals.Add(ErrorOf(answer, ErrorCode.Forbidden, label));
+                                break;
+                            case Step.RefusedReactionOnDeleted:
+                                refusals.Add(ErrorOf(answer, ErrorCode.NotFound, label));
+                                break;
+                            case Step.RefusedSecondDelete:
+                                // Already deleted: the current rev, no new one (docs/protocol.md "Silme (M3)").
+                                Assert.Equal(deletedRevs[i], AckOf(answer, label).Rev);
+                                refusals.Add(label);
+                                break;
+                            default:
+                                long rev = AckOf(answer, label).Rev;
+                                Assert.True(rev > 0, label);
+                                ackedRevs.Add(rev);
+                                break;
+                        }
+                    }
+                },
+                ct))];
+            gate.Release(Actors);
+            await Task.WhenAll(mixing);
+
+            // 3 sends and 6 changes per actor; the 3 refusals per actor take nothing.
+            long[] expectedSeqs = [.. Enumerable.Range(1, 3 * Actors).Select(n => baseSeq + n)];
+            long[] expectedRevs = [.. Enumerable.Range(1, 6 * Actors).Select(n => baseRev + n)];
+            Assert.Equal(expectedSeqs, ackedSeqs.Order());
+            Assert.Equal(expectedRevs, ackedRevs.Order());
+            Assert.Equal(3 * Actors, refusals.Count);
+            Assert.Equal((expectedSeqs[^1], expectedRevs[^1]), await CountersAsync(conversation, ct));
+
+            // The four kinds were in flight together, not one kind after another.
+            Assert.Equal(4, mostKindsAtOnce);
+
+            // Every node: the appended messages in seq order (the sequencer, T2), and every change once at least, in any
+            // order (MessageChanged does not pass the sequencer, docs/protocol.md "Abonelik ve teslim"). Nothing else:
+            // a refused request made no event.
+            foreach (FramePump watcher in watchers)
+            {
+                (List<long> appended, HashSet<long> changed) = await WatchAsync(watcher, conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
+                Assert.Equal(expectedSeqs, appended);
+                Assert.Equal(expectedRevs, changed.Order());
+            }
+        }
+        finally
+        {
+            foreach (FramePump pump in watchers.Concat(actors))
+            {
+                await pump.DisposeAsync();
+            }
+
+            foreach (RealtimeTestClient? client in watcherClients.Skip(watchers.Count).Concat(actorClients.Skip(actors.Count)))
+            {
+                if (client is not null)
+                {
+                    await client.DisposeAsync();
+                }
+            }
+        }
+    }
+
+    private static ClientFrame Send(string conversationId, string body) => new()
+    {
+        SendMessage = new SendMessage { ConversationId = conversationId, ClientMsgId = Guid.NewGuid().ToString("D"), Body = body },
+    };
+
+    private static ClientFrame Edit(string conversationId, string messageId, string body) => new()
+    {
+        EditMessage = new EditMessage { ConversationId = conversationId, MessageId = messageId, Body = body },
+    };
+
+    private static ClientFrame Delete(string conversationId, string messageId) => new()
+    {
+        DeleteMessage = new DeleteMessage { ConversationId = conversationId, MessageId = messageId },
+    };
+
+    private static ClientFrame React(string conversationId, string messageId, string emoji, bool add) => add
+        ? new ClientFrame { AddReaction = new AddReaction { ConversationId = conversationId, MessageId = messageId, Emoji = emoji } }
+        : new ClientFrame { RemoveReaction = new RemoveReaction { ConversationId = conversationId, MessageId = messageId, Emoji = emoji } };
+
+    private static Ack AckOf(ServerFrame answer, string label = "set-up")
+    {
+        Assert.True(answer.BodyCase == ServerFrame.BodyOneofCase.Ack, $"{label}: {answer}");
+        return answer.Ack;
+    }
+
+    private static string ErrorOf(ServerFrame answer, ErrorCode code, string label)
+    {
+        Assert.True(answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Code == code, $"{label}: {answer}");
+        return label;
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen = Volatile.Read(ref target);
+        while (value > seen)
+        {
+            int previous = Interlocked.CompareExchange(ref target, value, seen);
+            if (previous == seen)
+            {
+                return;
+            }
+
+            seen = previous;
+        }
+    }
+
+    /// <summary>
+    /// Reads a watcher until it has every expected seq and rev above the baseline: the appended seqs in arrival order and
+    /// the set of changed revs. A <c>ResyncRequired</c> fails the test.
+    /// </summary>
+    private static async Task<(List<long> Appended, HashSet<long> Changed)> WatchAsync(
+        FramePump watcher,
+        string conversationId,
+        long baseSeq,
+        long baseRev,
+        int appendCount,
+        long[] expectedRevs,
+        CancellationToken ct)
+    {
+        var appended = new List<long>(appendCount);
+        var changed = new HashSet<long>();
+        var missing = new HashSet<long>(expectedRevs);
+        while (appended.Count < appendCount || missing.Count > 0)
+        {
+            ServerFrame frame = await watcher.NextAsync(ct);
+            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O}: {frame}");
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended
+                && frame.MessageAppended.Message.ConversationId == conversationId
+                && frame.MessageAppended.Message.Seq > baseSeq)
+            {
+                appended.Add(frame.MessageAppended.Message.Seq);
+            }
+            else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged
+                && frame.MessageChanged.Message.ConversationId == conversationId
+                && frame.MessageChanged.Message.Rev > baseRev)
+            {
+                changed.Add(frame.MessageChanged.Message.Rev);
+                missing.Remove(frame.MessageChanged.Message.Rev);
+            }
+        }
+
+        // Whatever else the server had queued for this watcher up to now (a stray event would be here).
+        ServerFrame[] rest = await DrainAsync(watcher, ct);
+        foreach (ServerFrame frame in rest)
+        {
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended && frame.MessageAppended.Message.ConversationId == conversationId)
+            {
+                appended.Add(frame.MessageAppended.Message.Seq);
+            }
+            else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged && frame.MessageChanged.Message.ConversationId == conversationId)
+            {
+                changed.Add(frame.MessageChanged.Message.Rev);
+            }
+        }
+
+        return (appended, changed);
+    }
+
+    /// <summary>A Ping barrier on a pumped connection: every frame queued before its Pong.</summary>
+    private static async Task<ServerFrame[]> DrainAsync(FramePump watcher, CancellationToken ct)
+    {
+        var ping = new ClientFrame { Ping = new Ping { Ts = Random.Shared.NextInt64(1, long.MaxValue) } };
+        long ts = ping.Ping.Ts;
+        await watcher.SendAsync(ping, ct);
+        var before = new List<ServerFrame>();
+        while (true)
+        {
+            ServerFrame frame = await watcher.NextAsync(ct);
+            if (frame.BodyCase == ServerFrame.BodyOneofCase.Pong && frame.Pong.Ts == ts)
+            {
+                return [.. before];
+            }
+
+            before.Add(frame);
+        }
+    }
+
+    private async Task<(long Seq, long Rev)> CountersAsync(Guid conversation, CancellationToken ct)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(ct);
+        await using var command = new SqlCommand("SELECT last_seq, last_rev FROM conversations WHERE id = @c;", connection);
+        command.Parameters.AddWithValue("@c", conversation);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+        Assert.True(await reader.ReadAsync(ct));
+        return (reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    /// <summary>
+    /// Sends probes from <paramref name="sender"/> until one reaches every receiver on the live path (the mesh links are
+    /// up); drains each receiver up to that probe and returns its seq.
+    /// </summary>
+    private static async Task<long> WarmUpAsync(RealtimeTestClient sender, Guid conversation, IReadOnlyList<RealtimeTestClient> receivers, CancellationToken ct)
+    {
+        while (true)
+        {
+            Ack probe = await SeamCluster.SendAsync(sender, conversation, "probe", ct);
+            bool live = true;
+            foreach (RealtimeTestClient receiver in receivers)
+            {
+                MessageAppended appended;
+                do
+                {
+                    appended = await SeamCluster.NextAppendedAsync(receiver, conversation, ct);
+                }
+                while (appended.Message.Seq < probe.Seq);
+
+                live &= appended.Path == DeliveryPath.Unspecified;
+            }
+
+            if (live)
+            {
+                return probe.Seq;
+            }
+
+            await Task.Delay(200, ct);
+        }
+    }
+}
