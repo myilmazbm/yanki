@@ -2108,6 +2108,13 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   durdurur ve yeniden başlayan süreç iş nesnesinin dışında kalır; SQL'i sınırladıktan sonra bekleyen sürücü sınırı
   yitirir (M7'nin ölçüm araçları listesine). (4) **§1.3'te açık kalan tek madde 8'dir (pilot haftası, 2026-12-10).**
   Ölçüm düzenekleri ve sahibin diskindeki dosyalar M3 kapanırken silinir.
+  *Kapanış ekleri birleşti ve son baş doğrulandı (`main` 6dae480, 2026-12-04 12:44–12:50 UTC, yerel):* kayda `rev`
+  koşularının `/changes` yükü (8.3) ve madde 3'ün temel küme cümlesi (8.5) girdi; `docs/operations.md`'ye yeniden
+  kurmanın api rolüyle işlemci paylaşması notu; `docs/m3-pilot.md`'nin durum satırı; istemcinin referans sunucusu
+  `lastEveryoneSeq` kuralını izliyor (bir testle). Doğrulama: istemci zinciri geçti, 37 akışın 37'si geçti, sunucu
+  derlemesi 0 uyarı, arama 88 / birim 667 / yük araçları 60 (bütün çözümün testleri 32afef4'te koşmuştu; o baştan beri
+  sunucu kodu değişmedi). (C) ve (D) kapandı. **Kalan: (E) pilotun günlük satırları (son satır 2026-12-10) ve (F)
+  gönderimden sonraki ilk CI koşusu.**
 
 ## 4. İş paketleri
 
