@@ -2375,11 +2375,13 @@ aralığın altına düştü; istemci süresi R0'dan sonra buna göre uzatıldı
 
 **Yer değiştirme sorgu trafiğinin içindeydi:** istemcinin başlangıcından 3 sa 16 dk sonra, bitişinden 64,5 dk önce.
 
-**Sorgular** (her istek kendi süresiyle; süreler ms):
+**Sorgular** (her istek kendi süresiyle; süreler ms; pencereler istemcinin istek satırlarından, `drills-summary.txt`'teki
+pencere sayımları; istemcinin kendi raporu `R1-search.json` yalnız ısınmadan sonrasını sayar):
 
 | Pencere | İstek | 200 olmayan / başarısız | p50 | p99 | En çok |
 |---|---|---|---|---|---|
-| Bütün koşu (06:24–10:45) | 320.749 | 0 / 0 | 15,4 | 49,3 | 374,6 |
+| Bütün koşu, 1 dk ısınma dahil (06:24–10:45; istek satırlarından) | 320.749 | 0 / 0 | 15,4 | 49,3 | 374,6 |
+| Bütün koşu, ısınmasız (`R1-search.json`'un `all`'u) | 319.513 | 0 / 0 | 15,4 | 49,4 | 304,7 |
 | Kurma boyunca (06:25:03,8 – yer değiştirme) | 240.383 | 0 / 0 | 16,9 | 52,1 | 304,7 |
 | Hazırlık (kurmanın bitişi – yer değiştirme, 111 sn) | 2.295 | 0 / 0 | 18,5 | 56,6 | 93,8 |
 | **Yer değiştirmenin dakikası** (09:40:07 – 09:41:07) | 1.229 | 0 / 0 | 17,4 | **48,6** | 79,6 |
