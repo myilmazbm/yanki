@@ -2397,8 +2397,16 @@ geçmedi. (3) Süreçlerin sayacı (`yanki.search.query_duration`, sonuç `ok`, 
 başarısız sorgu yazmadı, payını yer değiştirmeden sonra da aldı. (4) s0 09:40:38'den sonra yalnız yeni kuşağı açık tutuyordu (eski
 kapandı, klasörü silindi). Yeni kuşak ayrıca ayırt edilir: 31 kesim (eski 39).
 
-**Yanındaki yük** (bütün 4,5 saatin tek raporu; kurma penceresi ayrıca çıkarılmadı): geçti; fan-out / sohbet ack p99 16,23 / 19,21
-ms, canlı teslim p99 19,93 / 22,83 ms (8.3'ün sürekli evresi 16-31'de 3,3–3,7 / 3,8–4,6). Raporlanır, yargılanmaz (düzen farklı).
+**Yanındaki yük** (yük aracının raporu bütün 4,5 saat için tek dağılım verir): geçti; fan-out / sohbet ack p99 16,23 / 19,21
+ms, en çok 882 / 933 ms; canlı teslim p99 19,93 / 22,83 ms (8.3'ün sürekli evresi 16-31'de 3,3–3,7 / 3,8–4,6). Raporlanır,
+yargılanmaz. **Yavaş onaylar kurmanın içinde:** raporun 100 ms'yi aşan onay listesi (`slowAcks`, fan-out 932, sohbet 2.420; hepsi
+tutulmuş) zamanlarıyla pencerelere ayrıldı: kurmadan önce 37 + 96 (hepsi 06:22'de, yükün ısınma dakikalarında), **kurma boyunca
+(06:25:03,8 – yer değiştirme) 895 + 2.324** (en çok 882 / 933 ms; taramada 759 + 1.970, yetişmede 136 + 354; son yavaş onay
+09:30:06), yer değiştirmeden yükün sonuna kadarki ~73 dk'da **0 + 0**. Aynı 16-23 düzeninde Tatbikat 2'nin yükü (tek arama süreci,
+kurma yok) 2,67 / 4,07 ms'de kaldı. Farkı işlemci düzeni değil, sınırsız yeniden kurma taramasının api düğümüyle 16-23'ü paylaşması
+açıklar. Kurma penceresinin kendi p99'u ham dosyadan çıkmaz (dağılım bütün koşu için tek); bütün koşunun p99'u 30 ms'nin altında
+kaldı, kurmanın onayları en çok ~0,9 sn'ye itti. `Yanki:Search:RebuildRowsPerSecond`'un (P20 (ac), (eh)) varsayılanı bu sayıyla
+yeniden ele alınacak mı, liderin kararıdır; bu kayıt onu kapatmaz.
 
 **500M için hesap (ölçüm değil):** bu hızla (9.768 belge/sn, 8 işlemci, yük ve sorgular altında) 500M'lik tarama ~51.200 sn ≈
 14,2 saat; 7.9'un 16 işlemcili hesabı 6,2–10,1 saatti.
@@ -2448,8 +2456,8 @@ sürdü, başarısız sorgu yok.** Silmeler son kesimlerde toplu olduğu için (
 durumunun (indeksin tamamı, ~1 saat) değil, bugünkü indeksin sayısıdır.
 
 **Ölçülmeyenler.** Beslemenin parti uygulama süresi için ürünün ölçeri yok: "en uzun duruş" yukarıdaki dolaylı görüşlerdir
-(durum satırının gecikmesi, dakikalık en çok gecikme, sürecin duraklamaları), parti başına süre değildir. Tatbikat 1'in yükü
-yalnız bütün koşu için raporlandı. Her silmesi bütün geçmişe yayılmış bir 500M indeksin geçişi alınmadı. Kayıt düzeninin
+(durum satırının gecikmesi, dakikalık en çok gecikme, sürecin duraklamaları), parti başına süre değildir. Tatbikat 1'in yükünün
+p99'u yalnız bütün koşu için var (kurma penceresi yalnız 100 ms'yi aşan onayların sayısıyla ayrıldı). Her silmesi bütün geçmişe yayılmış bir 500M indeksin geçişi alınmadı. Kayıt düzeninin
 (16-31) işlemcileriyle alınmadı.
 
 **Düzenek, tatbikatlardan sonra** (12:28 UTC): iki kümenin düğümleri, arama süreçleri ve LocalDB örnekleri durmuş; iki
