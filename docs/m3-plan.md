@@ -2026,6 +2026,48 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   hata (çözülenler dahil)" sütunu eklenir: yeniden denemeyle çözülen gönderim hatası günü düşürmez ama görünür kalır; ajan
   kullanıcılar gördükleri her başarısız gönderimi bildirir ve bir insanın yapacağı gibi çözer.
 
+- **P22. M3 kapanış listesi (2026-12-04).** §1.3'ün on maddesi, yeniden ölçümün ardından dokuz bağımsız okuyucuya depodaki
+  kanıta karşı denetletildi (yalnız okuma; kanıtı bulunamayan iddia "gösterilmedi" sayıldı). Madde madde durum ve
+  kararlarım:
+  1. *Sözleşme:* düzenek yerinde (kilit 63 akış ve 4 dosya; özetler yeniden hesaplandı, fark yok; iki koşucu; CI işi
+     tanımlı). Açık: bugünkü `main`'de geçtiğinin kaydı (aşağıda D). Karar: `audit_digest_shape` ve `management_bucket`
+     de, P12'deki `resume_over_conversation_limit` gibi, yalnız sunucu koşucusunda koşan dondurulmuş akışlardır.
+  2. *Özellik testleri:* istemci yakınsaması yerinde. **Eksik:** 100 eşzamanlı aktörün gönderim, düzenleme, silme ve
+     tepkiyi birlikte yaptığı, `seq` ve `rev`'in boşluksuz ve monoton kaldığını sınayan test yok (yalnız gönderimde 100
+     aktör, yalnız tepkide 24 aktör var). `m3-close-tests`.
+  3. *Sıcak yol:* `rev` kümesi tuttu ((ho)). Temel küme bugünkü yapıda yeniden alınmadı. Karar: `rev` kümesinin geçerli
+     sürekli evreleri (V3, V5, V7: temel yükün kendisi, üstüne saniyede 20 tepki ve 5 düzenleme, iki katı veride; onay
+     p99 en çok 3,97 ms, canlı teslim en çok 4,92 ms) temel küme için de geçerlidir: sınır mutlaktır ve daha ağır yükte
+     tutan sınır tutmuştur. Ayrı temel küme alınmaz; kayda bir cümle girer.
+  4. *Arama:* 500M satırı, onda birlik dilim ve görünürlük tuttu. Açık: yeniden kurma tatbikatı (yer değiştirme sorgu
+     trafiğinin içinde; biçim 4'te süre ve hız), `m3-drills` koşuyor. Düğüm öldürme tatbikatında 7.9'un kaydı geçerli
+     kalır: o yapıdan beri arama düğümleri arasındaki yönlendirme ve devretme koduna dokunulmadı (değişenler sorgu
+     yürüyüşü, indeks alanları, yakalama kabulü, SQL erişim yolları).
+  5. *Yetki:* dokuz yolun sekizi testli. **Eksik:** bahsetme yolu (üye olmayan birinden bahsedilince sayaç, satır ve
+     teslim olmadığı; sonradan eklenen üyenin görünürlük sınırının altındaki bahsetmeleri saymadığı). `m3-close-tests`.
+  6. *Web:* akışlar, iki dil ve iki tema yerinde. (a) Bugünkü koda karşı 37 akış geçti (liderin `main` doğrulaması,
+     2026-12-03 23:36 UTC; o zamandan beri istemci ve sunucu kodu değişmedi). (b) Gerçek dizinle oturum açma
+     (Negotiate, OIDC, LDAP) uçtan uca koşulmadı: laboratuvar penceresi sahibindir. P21 (b)'nin adlı istisnası madde 6
+     ve madde 9'un "panelden gerçek dizine eşitleme" satırı için de geçerlidir: M4'ün başında. (c) Akış listesini
+     `m3-quality` birleşirken onayladım, dalga 2'den önce değil; sıra böyle kabul.
+  7. *Bütçeler:* tuttu. "Sınırı aşan ölçüm satırı" §6'nın istatistiğidir (beş koşunun ortancası); yazmaya hazır sürede
+     1.503 ms'lik tek koşu izlenir.
+  8. *Pilot:* sürüyor. 2026-12-03 satırı temiz; 2026-12-04 satırı, yeniden ölçümün duraklatması denetim penceresini
+     kapsadığı halde, sürdürüldükten sonra 30 / 30 kapsandı (geçici okuma). Kalan satırlar 2026-12-10'a kadar. Gerçek
+     kişilerle pilot, kurulum ve dizinle oturum M4'ün adlı istisnasıdır (P21).
+  9. *Admin:* on beş iddianın on üçü yerinde; kalan ikisi 6 (a) ve 6 (b).
+  10. *Kayıt:* eksikler: 8.3'e `/changes` yükü satırı; tatbikatlar; pilot satırları. (hn) ve (ho)'da geçen tanı sayıları
+     (kanıt koşuları, veri dosyası C:'deyken beslemenin onayı) kayıt sayısı değildir; paketlerin tanı koşularındandır
+     ve öyle okunur.
+  *Açık işler:* (A) `m3-drills`. (B) `m3-close-tests`: madde 2 ve 5'in iki testi; test bir kusur bulursa önce o
+  söylenir. (C) Kayda üç küçük ek (8.3'ün `/changes` satırı, 8.5'e madde 3'ün temel küme cümlesi, `docs/m3-pilot.md`'nin
+  eskimiş durum satırı), tatbikatlar birleşince. (D) Kapanış doğrulaması: kapanışın ucunda bütün sunucu testleri,
+  istemci zinciri ve akışlar bir kez koşulur; baş, sayılar ve tarih buraya yazılır. (E) Pilotun kalan satırları.
+  (F) **CI:** `origin/main` 2026-11-26'dan beri gönderilmedi. "CI reddeder" ve "CI'da kapı" diyen satırların (madde 1,
+  6, 7) işleri tanımlı, ama bugünkü `main` üzerinde koşmadılar; kanıt yerel koşulardır. Gönderim sahibin kararlarını
+  bekliyor (üç bağımlılığın lisansı, pilot yeri); sahibe soruldu: M3 yerel doğrulamayla mı kapanır, yoksa gönderim ve
+  yeşil CI kapanışın koşulu mudur.
+
 ## 4. İş paketleri
 
 Ortak kurallar M2'ninkilerdir (`docs/m2-plan.md` §4): her paket `../YANKI-wt/<id>` worktree'sinde, `wp/<id>` dalında çalışır, kendi
