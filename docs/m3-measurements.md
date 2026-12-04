@@ -2438,7 +2438,8 @@ tek arama süreci, 8.2'nin düzeni ama 16-23'te. Süreç geçişten 10 dakika ö
 | Sayı | Değer |
 |---|---|
 | **Geçiş** | 11:51:47,9 başladı (olay 3617, en eski silme 41,0 sa), 11:57:11,2 bitti (olay 3618): **323 sn** |
-| Yazılan | C: geçiş boyunca 12,7 GB yazdı (öncesi ve sonrası 3,5 MB/sn ≈ 1,1 GB): geçişin payı ~11,5 GB, ~36 MB/sn; indeks klasörü en çok +1,46 GB (112,83 → 114,29 GB), geçişten sonra 112,28 GB |
+| Yazılan (geçişin kendisi) | İndeksin commit verisinden (`drills-summary.txt`, önce / sonra): geçiş dört kesimi yeniden yazdı, `_17cz`, `_1ihc`, `_1sv9`, `_25ib` (6,53 GB, üçünde silme) → `_26fv`, `_26ka`, `_26og`, `_26sr` (5,90 GB, silme 0); **~5,9–6,5 GB, 323 sn'de ~18–20 MB/sn**, önceden verilen ~6,6 GB sınırının içinde. Ara birleştirmeler son commit'te görünmez; sayı geçişin yazdığının alt sınırıdır |
+| Yazılan (C:'nin tamamı, üst sınır) | C: geçiş boyunca 12,7 GB yazdı (öncesi ve sonrası 3,5 MB/sn ≈ 1,1 GB çıkarılınca ~11,5 GB, ~36 MB/sn). C:'de geçişle aynı anda pilot, besleme, kendiliğinden birleştirmeler ve sayfalama da yazar: bu sayı geçişin değil, o 323 sn'de C:'ye yazılan her şeyin üst sınırıdır. İndeks klasörü en çok +1,46 GB (112,83 → 114,29 GB), geçişten sonra 112,28 GB |
 | Besleme | Durum satırı (2 sn'de bir okundu) her okumada hazır; satırın gecikmesi geçişte en çok 15 ms (öncesi 32, sonrası 25). `metrics_1m`'de dakikalık en çok gecikme geçişin dakikalarında 1.108–1.143 ms, geçişsiz dakikalarda da 1.105–1.227 ms (geç satırların yeniden denetimi, 7.8). Arama sürecinin geçişteki en uzun duraklaması 119 ms'lik gen2 GC (11:55:35) |
 | Sorgular, geçiş boyunca | 7.159 istek, hepsi 200, başarısız 0; p50 11,5, **p99 96,1**, en çok 611,3 ms; 100 ms'yi aşan 63 |
 | Sorgular, geçişten önce (3,4 dk) / sonra (25,2 dk) | 4.624 / 33.202 istek, hepsi 200; p99 116,8 / 81,7 ms; en çok 364,8 / 336,3 |
@@ -2453,7 +2454,7 @@ canlı belge (önce 522.178.127; fark koşunun beslemesi), son commit'te silinmi
 323.236 ms commit verisinde. Geçişten sonraki 33.202 sorgunun hepsi 200. `index-format3` klasörü açılmadı; o klasöre yalnız
 ürünün biçim 4'lü süreci yazdı.
 
-**Kriterin cümlesi (P20 (bo)): 500M'de bir temizlik geçişi bu düzenekte 323 sn sürdü ve ~11,5 GB yazdı; besleme ve sorgular
+**Kriterin cümlesi (P20 (bo)): 500M'de bir temizlik geçişi bu düzenekte 323 sn sürdü ve ~6 GB yeniden yazdı; besleme ve sorgular
 sürdü, başarısız sorgu yok.** Silmeler son kesimlerde toplu olduğu için (üç kesim, 4,7 GB) bu, belgedeki "her kesimde silme"
 durumunun (indeksin tamamı, ~1 saat) değil, bugünkü indeksin sayısıdır.
 
