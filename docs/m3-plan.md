@@ -2082,6 +2082,12 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   olaylarını almadı (bir sınama biçiminin ~70 koşusunun 3'ünde; ağ bağlantısının kopup kopmadığı gösterilmedi).
   Tasarımda `rev` için sunucu yanında yakalama yoktur, istemci `/changes` ister; karışım testinin izleyicileri de artık
   öyle tamamlar ve kaç `rev`'in hangi yoldan geldiğini yazar (gerçek koşularda hepsi canlı geldi).
+  *Kapanış doğrulaması (D), `main` 32afef4, 2026-12-04 10:54–11:04 UTC, yerel (liderin betiği, yük bayrağı altında):*
+  istemci zinciri (biçim, üretim, tip, lint, testler) geçti; boyutlar çekirdek 34,82 / 35 kB, ilk yük 248,07 / 250 kB;
+  gerçek düğüme karşı 37 akışın 37'si geçti; sunucu derlemesi 0 uyarı; bütün çözümün testleri: sözleşme 133 geçti (10
+  atlandı: istemci koşucusunun akışları), bütünleştirme 660 (9 atlandı), arama 88, birim 667, yük araçları 60, başarısız
+  0. Madde 1'in "bugünkü `main`'de geçer", madde 6 ve 9'un "akışlar bugün geçer" satırlarının yerel kanıtı budur; CI
+  koşusu (F) ayrıca durur. Pilot aynı başın yapısına yükseltildi.
 
 ## 4. İş paketleri
 
