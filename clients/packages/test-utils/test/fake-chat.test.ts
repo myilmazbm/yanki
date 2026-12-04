@@ -9,7 +9,8 @@ import type { FakeChatChaos, FakeChatServer } from '../src/index.js';
  * `ReplayComplete`, a whole-queue overflow drops queued replies and may end a replay without
  * `ReplayComplete`, a node below feature level 3 behaves as an M2 node, an unknown error code
  * reaches the client, a write whose event would not fit one frame is refused without spending a
- * rev, and "my reaction" is judged by the rule, not by equality.
+ * rev, "my reaction" is judged by the rule, not by equality, and a `/sync` row gives no
+ * `lastEveryoneSeq` below the member's `visibleFromSeq`.
  */
 
 type Json = Record<string, unknown>;
@@ -356,5 +357,29 @@ describe('fake chat server (M3)', () => {
     }
     expect(server.truth(alice).messages.get(group)?.[0]?.rev).toBeUndefined();
     expect(actor.edit(group, id, 'b'.repeat(950))).toBe(1);
+  });
+
+  it('gives lastEveryoneSeq on a /sync row only from the member visibleFromSeq on', () => {
+    const server = startFakeChatServer();
+    const alice = server.addUser('alice');
+    const bob = server.addUser('bob');
+    const carol = server.addUser('carol');
+    const dave = server.addUser('dave');
+    const group = server.createGroup(alice, [bob]);
+    const actor = server.actor(alice);
+    actor.send(group, '@everyone', { everyone: true });
+    actor.send(group, 'later');
+    server.addMembers(alice, group, [carol]); // visibleFromSeq 3, above the mention
+    server.addMembers(alice, group, [dave], true); // visibleFromSeq 1
+    const row = (userId: string): Json | undefined =>
+      (server.httpOk(userId, 'GET', '/api/v1/sync').conversations as Json[]).find(
+        (c) => c.id === group,
+      );
+    expect(row(bob)?.lastEveryoneSeq).toBe('1');
+    expect(row(dave)?.lastEveryoneSeq).toBe('1');
+    expect(row(carol)?.visibleFromSeq).toBe('3');
+    expect(row(carol)).not.toHaveProperty('lastEveryoneSeq');
+    actor.send(group, '@everyone again', { everyone: true });
+    expect(row(carol)?.lastEveryoneSeq).toBe('3');
   });
 });

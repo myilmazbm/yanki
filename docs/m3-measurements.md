@@ -2175,6 +2175,7 @@ E:'de olduğunu da denetler); özetler `proof.py`, `phasedisk.py`, `edisk.py`, `
 | Kabul beklemesi p99 (en çok), bütün koşunun toplamı (düğüm dökümü; `sync` rampanın 15.000 `/sync`'ini içerir): `resume` / `sync` / `changes` | 150 (150) / 181 (251) / 108 (121) | 25 (44) / 181 (246) / 4 (6) | 64 (67) / 181 (241) / 49 (63) | 83 (93) / 181 (238) / 64 (67) | 35 (48) / 197 (255) / 23 (27) | 128 (129) / 181 (247) / 91 (120) | 128 (128) / 181 (249) / 117 (122) | 45 (68) / 197 (269) / 41 (46) |
 | Kabul, bütün koşunun toplamı (düğüm dökümü): kabul anında çalışan (ortalama) / beklerken bekleyen (ortalama) / reddedilen | 12,7 / 85,3 / 0 | 12,4 / 46,7 / 0 | 12,4 / 56,4 / 0 | 12,6 / 71,3 / 0 | 12,9 / 57,3 / 0 | 12,7 / 77,5 / 0 | 12,8 / 84,6 / 0 | 12,8 / 56,7 / 0 |
 | `ReplayComplete` p99 / en çok (ms) | 2.125 / 2.177 | 2.002 / 2.069 | 2.053 / 2.216 | 2.496 / 2.608 | 2.014 / 2.056 | 2.092 / 2.167 | 2.094 / 2.148 | 2.014 / 2.105 |
+| `/changes` okumaları (üretecin raporu, `rev.changesReads`; hata hepsinde 0): istek / dönen mesaj / p50 / p99 (en çok) (ms) | 111 / 9.126 / 2,2 / 101,2 (137,0) | 165 / 13.765 / 2,3 / 21,6 (69,8) | 271 / 22.066 / 2,2 / 64,2 (70,3) | 199 / 16.689 / 2,4 / 97,1 (98,3) | 211 / 16.631 / 2,5 / 33,5 (58,3) | 248 / 21.132 / 2,3 / 93,1 (124,0) | 221 / 18.181 / 2,3 / 121,2 (123,9) | 176 / 15.093 / 2,2 / 50,0 (67,5) |
 | `ResyncRequired` tam / kapsamlı / konuşma | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
 | `RATE_LIMITED` patlamada (fan-out / tepki / düzenleme / sohbet) / dışında / HTTP 429; dökümde `request_queue` | 501 (183 / 291 / 27 / 0) / 0 / 0; 0 | 501 (171 / 306 / 24 / 0) / 0 / 0; 0 | 500 (182 / 287 / 31 / 0) / 0 / 0; 0 | 500 (183 / 288 / 29 / 0) / 0 / 0; 0 | 505 (177 / 296 / 32 / 0) / 0 / 0; 0 | 556 (209 / 313 / 34 / 0) / 0 / 0; 0 | 501 (174 / 299 / 28 / 0) / 0 / 0; 0 | 501 (190 / 279 / 32 / 0) / 0 / 0; 0 |
 | Bağlantı: senkron / hedef; bağlanma, kimlik, el sıkışma hatası; çıkarılan | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 | 15000 / 15000; 0, 0, 0; 0 |
@@ -2193,6 +2194,13 @@ Kabulün `catch_up_rejected` satırı dökümlerde yok (0). Kabulün tepe değer
 yalnız toplam ve sayı olarak durur: tabloda kabul anındaki ortalamalar var; dakikalık metrikler okunmadı. Kabulün iki satırı
 dalganın değil bütün koşunun toplamıdır: `sync` beklemesinin sayısı her koşuda 20.000'dir ve bunun 15.000'i rampanın ilk
 `/sync`'leridir; p99'u rampadan ayrılmadı.
+
+**`/changes` yükü (5.1'in planı).** Üreteç `/changes`'ı yalnız yeniden bağlandıktan ya da `ResyncRequired`'dan sonraki
+`/sync`'in ardından okur (`lastRev`'i istemcinin bildiğinden yeni olan konuşmalar, sayfa başına 100); bu koşularda
+`ResyncRequired` ve sunucunun kopardığı bağlantı 0, kopan bağlantılar dalganın 5.000'idir: tablodaki satır dalgada yeniden
+bağlananların `/changes` yüküdür. Rapor istek başına süreyi verir, yükün toplam süresini vermez; "dönen mesaj" sayfaların
+taşıdığı değişmiş mesajların toplamıdır. Koşunun kendi ürettiği değişiklik sayısı ayrı alandadır (`rev.changes`: koşu başına
+33.640–33.681, hepsi canlı da geldi). İlk kaydın rev-1..2'sinde (5.5) 444 / 424 istek, p99 4.407 / 2.519 ms idi.
 
 **Gönderim zaman aşımları.** Altı koşuda birer gönderim 15 sn içinde yanıt almadı ve aracın zaman aşımı sayacına girdi
 (hata sayılmaz): V1, V2, V3, V6, V7'de sohbet, V5'te fan-out; V0 ve V4'te 0. Araç zaman aşımını dalgası olan koşuda bağışlar
@@ -2310,6 +2318,11 @@ geri dönüş 25,1 (25,1), soğuk açılış → yazmaya hazır 1.585–1.587 (a
 | Madde 4, görünürlük p99 ≤ 2 sn | **tutar** | M1, M2, M3: en kötü p99 663 ms |
 | Madde 3, `rev` (sürekli, patlama, dalga) | **tutar** (geçerliliğin birimi evre; liderin kararı, P20 (ho) (1)) | Geçerli ve geçen evreler: sürekli V3, V5, V7; patlama V1, V2, V3 (V1–V7'de geçerli); dalga V2, V3, V5. Sekiz koşunun hepsi her evrede geçti; atılan evreler bozulma altında tuttu. Koşu bütün olarak sayılsaydı (daha katı okuma) yedi kayıtlı koşunun ikisi (V3, V5) geçerli olur ve satır belirlenemezdi; V0 sekize sayıldığı için o okumanın izin verdiği bir kayıtlı koşu daha alınmadı (8.3) |
 | Madde 7, web bütçeleri | **tutar** | Beş koşunun ortancası, doğal hız (8.4) |
+
+**Madde 3'ün temel kümesi.** Temel küme bu yapıda yeniden alınmadı; liderin kararıyla (`docs/m3-plan.md` P22, madde 3) `rev`
+kümesinin geçerli sürekli evreleri (V3, V5, V7: temel yükün kendisi, üstüne saniyede 20 tepki ve 5 düzenleme, 5.3'ün 50M'lik
+verisinin yaklaşık iki katında) onun yerine geçer, çünkü sınır mutlaktır ve daha ağır yükte tutan sınır tutmuştur: fan-out /
+sohbet ack p99 3,33 / 3,94, 3,29 / 3,80, 3,42 / 3,97 ms (sınır 30), fan-out canlı teslim p99 4,86 / 4,71 / 4,92 ms (sınır 150).
 
 **Atılan ve kayıt dışı koşular.** W0 (kayıt dışı ısınma; soğuk, 125 aşan, p99 99,3); V0 (kayıt dışı; geçti; 4.2 üç evresini de
 atardı); V1, V2, V4, V6, V7'nin evreleri 8.3'ün tablosundaki nedenlerle atıldı (hepsi geçmişti: bozulma altında tuttu). Arama kümesinde atılan koşu

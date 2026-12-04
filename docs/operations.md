@@ -763,7 +763,11 @@ da listesindeki her değişiklik biçimi artırır (bir test bunu denetler). Dah
 kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
 onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma
 bitene kadar `503` döner. Yeniden kurmanın SQL'e yükü `RebuildRowsPerSecond` ile sınırlanabilir (varsayılan sınırsız; sınır süreyi
-uzatır, `ChangeRetentionHours` onu yine karşılamalıdır).
+uzatır, `ChangeRetentionHours` onu yine karşılamalıdır). Sınırsız tarama işlemcilerini `api` rolüyle paylaşınca gönderimler
+bekler: M3'ün tatbikatında (`docs/m3-measurements.md` §8.6; 112M belge, 194 dakikalık kurma) yükün ısınmasından sonra 100 ms'yi
+aşan gönderim→ack'lerin hepsi kurmanın içindeydi (fan-out 895, sohbet 2.324; en uzunu ~0,9 sn), koşunun p99'u ise sınırın
+altında kaldı (16,2 / 19,2 ms). Yeniden kurma `api` rolüyle aynı işlemcileri paylaşıyorsa `RebuildRowsPerSecond` verin ya da
+yeniden kurmayı, işlemcilerini `api` rolünün paylaşmadığı bir arama düğümünde koşturun.
 Operatörün kurdurması:
 
 ```powershell

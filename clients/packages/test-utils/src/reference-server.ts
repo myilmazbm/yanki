@@ -2310,7 +2310,11 @@ export class ReferenceServer {
     if (conversation.topic !== undefined) row.topic = conversation.topic;
     if (conversation.archived) row.archived = true;
     if (member !== undefined && member.mentionCount > 0) row.mentionCount = member.mentionCount;
-    if (conversation.lastEveryoneSeq !== undefined)
+    // Not given below the member's visibleFromSeq (docs/protocol.md "Mention ve sayaçlar (T4)", as the server's reader).
+    if (
+      conversation.lastEveryoneSeq !== undefined &&
+      conversation.lastEveryoneSeq >= (member?.visibleFromSeq ?? 1)
+    )
       row.lastEveryoneSeq = conversation.lastEveryoneSeq.toString();
     if (member?.muted === true) row.muted = true;
     if (member !== undefined && member.notifyLevel !== 'all') row.notifyLevel = member.notifyLevel;
