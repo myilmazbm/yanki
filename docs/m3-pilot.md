@@ -181,7 +181,7 @@ Kesintiler (durdurma, çökme, düğümün kendiliğinden düşüp yeniden başl
 yazılır; günü kendiliğinden başarısız yapmaz, kapsamayı bozduysa yukarıdaki maddeler yapar. "Derleme" sütunu o gün koşan
 derlemeleri (yayın zamanı ve commit) yazar.
 
-## 4. Kayıt (hafta başlayınca dolar)
+## 4. Kayıt
 
 | Gün (UTC) | Kapsadığı trafik | Sonuç | Oturum açan / beklenen | Kapsanan | Tamamlanan denetim | Uyuşmazlık | Çözülmemiş işlem hatası | Karşılaşılan kalıcı hata (çözülenler dahil) | Kesintiler | Derleme | Neden |
 |---|---|---|---|---|---|---|---|---|---|---|---|
