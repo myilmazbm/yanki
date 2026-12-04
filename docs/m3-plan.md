@@ -1962,6 +1962,36 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   başına ~0,9 M mesaj büyüyor); `tempdb` LocalDB yeniden başlayınca 8 MB'tan başlıyor ve koşuda 22 kez büyüyor: kayıtta
   her başlatmadan sonra ön boyuta getirilir. (5) **`m3-retake` başlar:** üç küme (arama, rev, web bütçeleri) ve kayıt;
   7.9'un iki tatbikatı kendi paketinde (`m3-drills`) ardından gelir.
+  (ho) **Kayıtlı yeniden ölçüm alındı (2026-12-03 23:47 – 2026-12-04 04:58 UTC, `m3-retake`; bağımsız denetçi bütün
+  sayıları ham dosyalardan yeniden hesapladı, fark çıkmadı): ilk ölçümün kaçırdığı iki satır tuttu.** Koşullar: `main`
+  83a50d7, kaydın düzeni, pilot duraklatılmış, dört veritabanı dosyası ikinci diskte. *Arama (madde 4): tuttu.* Kayıt
+  dışı ısınma koşusu soğuktu (6.037 sayfa/sn; p99 99,3 ms, 125 istek 100 ms'yi aştı). Ardından aynı tutuşta üç ılık koşu
+  (7 sayfa/sn): p99 76,3 / 75,2 / 74,6 ms; 100 ms'yi aşan 41 / 35 / 28 (sınır 133); bütün yanıtlar 200; C:'de ağır
+  dakika yok. Görünürlük p99 en kötü 663 ms (sınır 2 sn). Beslemenin onay p99'u 1,4–1,7 ms (veri dosyası C:'deyken
+  21,8–24,8). *Rev (madde 3): tuttu; birim için kararım aşağıda.* Bir kayıt dışı, yedi kayıtlı koşu; sekizinin hepsi her
+  evreyi geçti (yayılım / sohbet onay p99): sürekli 3,3–3,7 / 3,8–4,6; patlama 3,3–14,4 / 3,9–15,1; dalga 9,1–12,8 /
+  11,9–16,7 ms (sınır 30); canlı teslim 11,2–14,8 (sınır 150). Ret 500–556, hepsi patlama evresinde; sıra reddi 0; hata
+  0; altı koşuda birer gönderim zaman aşımı (araç dalgalı koşuda bağışlar). İki diskte yavaş saniye yok, `tempdb`
+  büyümedi, kabul beklemesi artmayı sürdürmedi (`resume` p99 25–150 ms, düzensiz). 4.2'nin yabancı süreç kuralı evre
+  attı: sahibin sanal makineleri sürekli evreyi dört koşuda, Defender'ın ağ denetim süreci (katı kural; dalganın ilk
+  beş saniyesinde 1,0–1,2 mantıksal işlemci) dalgayı dört koşuda. Geçerli evreler: sürekli V3, V5, V7; patlama V1–V7;
+  dalga V2, V3, V5. *Web (madde 7): tuttu.* İlk yük 248,07 kB; ilk liste satırı 373 ms; yazmaya hazır 1.405 ms (beş
+  koşunun biri 1.503; sınır 1.500); diskten geçiş 27,1 ms, bellekten 22,5 ms; 100k'da kare kaybı yok. *Kararlar:* (1)
+  **Rev satırında geçerliliğin birimi evredir.** 4.2 "bir evre atılır, tutulan evre tam sayılır" der; 4.3–4.4 evreleri
+  tek tek atıp geçerli evrelerin en kötüsünü almıştı; 5.1 her evreyi ayrı denetim sayar. Her evrenin üç geçerli ve
+  geçen örneği var; atılan her evre de geçti ("bozulma altında tuttu", 4.2). Mühendisin kayda yazdığı "koşu bütün
+  olarak geçerli olmalı" okuması daha katıdır ve kuralın metni değildir: o okumayla yedi kayıtlı koşunun ikisi (V3, V5)
+  geçerlidir ve satır belirlenemez; kayıt dışı koşu sekize sayılmasaydı bir kayıtlı koşu daha alınabilirdi, alınmadı.
+  Kayıt iki okumayı da yazar; karar evre okumasıdır, denetçinin okuması da budur. (2) Ağ denetim süreci için kural
+  eklenmez (yükünün kendi bağlantılarımızdan gelip gelmediği ölçülmedi). *M7 izleme listesine:* yeniden bağlanma
+  dalgasında sunucudaki ağ denetiminin işlemci payı (işletim notu). (3) Kayıt bir düzeltme turu alır (denetçinin
+  bulguları: karar paragrafı; V5'in patlamasında tepki onayı p99'unun 248 ms'lik bir gen1 duraklamasıyla 180 ms'ye
+  çıkması, yargılanmaz ama yazılır; zaman aşımları; kabul satırlarının koşu geneli olduğu; koşulardaki Extended Events
+  oturumu; planın ne zaman yazıldığı). (4) *İzlenir:* yazmaya hazır süre sınırın %6 altında, ilk yük 1,93 kB altında;
+  yoğun kullanıcıların arama p99'u iki koşuda 100 ms'nin biraz üstünde (103,9 / 103,1; satır karışımın bütününe
+  bakar); V5'teki 248 ms'lik gen1 duraklaması (M7 listesindeki uzun gen1 duraklamalarıyla aynı konu). (5) *Sırada:*
+  kaydın düzeltme turu ve birleştirme; `m3-drills` (7.9'un iki tatbikatı); M3 kapanış denetimi (§1.3'ün bütün
+  maddeleri); pilot haftası 2026-12-10'a kadar sürer. Ölçüm bitince sahibin diskindeki klasör silinir.
 - **P21. Pilotun adım B'si (2026-12-01, sahibin yanıtlarından sonra).** (a) *Biçim K2 (b)'dir, iki katmanlı.* Taban: 20
   betikli istemci, her biri web uygulamasının yayın derlemesini gerçek bir tarayıcıda (kurulu Edge ve Chrome, başsız) koşturur:
   gerçek `@yanki/core`, gerçek yerel depo, web veri katmanının kendi kayıp denetimi zamanlaması. İnsan hızında ve kesintisiz
