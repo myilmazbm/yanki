@@ -1,6 +1,7 @@
 # Yankı M3 pilotu: düzenek ve kayıt
 
-Durum: düzenek hazır ve kısa duman koşularından geçti (§6); hafta henüz başlamadı, tablo boştur. Ayrı bir gün dönümü
+Durum: düzenek kısa duman koşularından geçti (§6); hafta 2026-12-02'de başladı (o günün satırı taban), satırlar §4'tedir,
+son satır (gün 8'in) 2026-12-10'da yazılır. Ayrı bir gün dönümü
 denemesi yoktur: haftanın ilk gece yarısı düzeneğin de ilk gün dönümüdür; orada düzenekten kaynaklanan bir kusur çıkarsa
 düzeltilir ve hafta yeniden başlar.
 
