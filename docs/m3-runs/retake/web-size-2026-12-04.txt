@@ -1,0 +1,60 @@
+$ node scripts/measure-size.mjs
+
+@yanki/web bundle size (vite build, gzip level 9, brotli quality 11)
+
+file                                                    raw       gzip     brotli
+---------------------------------------------------------------------------------
+first load
+  assets/data-BMTI_ypq.js                          14.76 kB    5.60 kB    5.00 kB
+  assets/errors-CjMDJOLm.js                         0.55 kB    0.31 kB    0.26 kB
+  assets/failures-BV0npiKP.js                       1.95 kB    0.89 kB    0.84 kB
+  assets/index-CL0FpfXY.js                        485.78 kB  159.83 kB  134.36 kB
+  assets/index-Co6UvXPV.css                        36.69 kB    7.39 kB    6.47 kB
+  assets/locale-B9Hn3R8S.js                         1.33 kB    0.70 kB    0.61 kB
+  assets/PartBoundary-BY2eT_EJ.js                   4.99 kB    2.33 kB    2.08 kB
+  assets/preload-helper-Czpn1I53.js                 1.17 kB    0.66 kB    0.54 kB
+  assets/services-CiKdpmPZ.js                       5.17 kB    2.13 kB    1.91 kB
+  assets/ui-cQxM_ZDC.js                           141.95 kB   46.87 kB   41.03 kB
+  assets/useNavigate-Dham_W_2.js                   56.41 kB   19.84 kB   18.15 kB
+  assets/useRouter-BGaCJ8cx.js                      2.61 kB    1.20 kB    1.06 kB
+  assets/uuid-Dvi1ZnV4.js                           0.53 kB    0.32 kB    0.30 kB
+  total                                           753.89 kB  248.07 kB  212.61 kB
+lazy
+  assets/activity.lazy-TDvB8suv.js                 10.11 kB    4.51 kB    4.02 kB
+  assets/admin.lazy-ZTeMPHiT.js                    88.96 kB   29.69 kB   24.34 kB
+  assets/arrow-left-BN_Bgvmd.js                     0.19 kB    0.17 kB    0.15 kB
+  assets/DeleteDialog-Bz7paeVW.js                   1.81 kB    0.98 kB    0.83 kB
+  assets/emoji-D5SrohyA.js                         43.92 kB   10.72 kB    5.67 kB
+  assets/EmojiPicker-O7l4f6A9.js                    1.76 kB    1.02 kB    0.89 kB
+  assets/engine-FhwsRkWg.js                       222.40 kB   66.93 kB   58.68 kB
+  assets/FailureNote-BxOK242R.js                    2.01 kB    1.09 kB    0.97 kB
+  assets/featureLevel-BSp4hdVK.js                   0.51 kB    0.34 kB    0.28 kB
+  assets/fileRoute-Bl5NWgf-.js                      0.65 kB    0.32 kB    0.27 kB
+  assets/foldName-DYqe_wCO.js                       0.30 kB    0.26 kB    0.22 kB
+  assets/GroupDetailsDialog-C41pFYad.js             8.75 kB    3.72 kB    3.26 kB
+  assets/http-PZFBssv1.js                         104.94 kB   30.22 kB   26.24 kB
+  assets/MentionPicker-DZIOH0SW.js                  4.46 kB    2.21 kB    2.00 kB
+  assets/message-square-reply-DLd2DXr4.js           0.34 kB    0.26 kB    0.23 kB
+  assets/MessageActions-C4CDxViV.js                 4.91 kB    2.38 kB    2.05 kB
+  assets/MessageEditor-D5uk1AMF.js                  4.58 kB    2.29 kB    1.97 kB
+  assets/messageLink-CKvtVpgp.js                    0.61 kB    0.36 kB    0.30 kB
+  assets/MessageList-DpqLHrju.js                    2.60 kB    1.43 kB    1.26 kB
+  assets/messages-BkgPlCMw.js                       6.32 kB    2.23 kB    1.99 kB
+  assets/messages-BoUj8LPJ.js                       1.14 kB    0.56 kB    0.50 kB
+  assets/messages-Dmks-9b5.js                       2.90 kB    1.25 kB    1.11 kB
+  assets/new-chat.lazy-Rw6_es07.js                  9.97 kB    4.46 kB    3.86 kB
+  assets/paged-BVCQ6PCU.js                          2.69 kB    1.30 kB    1.19 kB
+  assets/pencil-C1IzRSdL.js                         0.29 kB    0.24 kB    0.21 kB
+  assets/ReactButton-BeH8uvl-.js                    7.07 kB    3.02 kB    2.72 kB
+  assets/ReactionDetailDialog-s15y3tTL.js           3.88 kB    1.85 kB    1.63 kB
+  assets/search-DLCSi_yS.js                         2.40 kB    1.15 kB    1.05 kB
+  assets/search.lazy-BmguQQ-Z.js                   35.12 kB   13.79 kB   11.97 kB
+  assets/settings.lazy-C46XqA3Z.js                  8.24 kB    3.61 kB    2.89 kB
+  assets/teams.lazy-DuGysR6p.js                    70.94 kB   22.22 kB   18.94 kB
+  assets/ThreadPanel-BvrriCR_.js                   13.19 kB    5.23 kB    4.70 kB
+  assets/user-plus-39_8NgNY.js                      0.33 kB    0.25 kB    0.22 kB
+  assets/UserPicker-DTH4n0gC.js                     6.84 kB    3.25 kB    2.85 kB
+  total                                           675.13 kB  223.27 kB  189.48 kB
+
+Budget 250.00 kB gzip for the first load: within (248.07 kB).
+
