@@ -1,0 +1,727 @@
+{
+  "runId": "W0",
+  "startedUtc": "2026-12-03T23:52:39.0812964Z",
+  "rate": 20,
+  "warmupSeconds": 60,
+  "steadySeconds": 600,
+  "heavyShare": 0.1,
+  "lateFires": 2,
+  "schedLagP99Ms": 0.6,
+  "schedLagMaxMs": 6.138,
+  "overLimitAsked": 22,
+  "overLimitNot422": 0,
+  "all": {
+    "requests": 13335,
+    "ok": 13335,
+    "failed": 0,
+    "statuses": {
+      "200": 13335
+    },
+    "p50Ms": 11.38,
+    "p90Ms": 46.16,
+    "p99Ms": 99.32,
+    "maxMs": 236.36,
+    "meanResults": 14.33,
+    "only200": {
+      "p50Ms": 11.38,
+      "p90Ms": 46.16,
+      "p99Ms": 99.32,
+      "maxMs": 236.36
+    }
+  },
+  "byQuery": {
+    "a16": {
+      "requests": 182,
+      "ok": 182,
+      "failed": 0,
+      "statuses": {
+        "200": 182
+      },
+      "p50Ms": 59.7,
+      "p90Ms": 105.29,
+      "p99Ms": 201.88,
+      "maxMs": 236.36,
+      "meanResults": 0,
+      "only200": {
+        "p50Ms": 59.7,
+        "p90Ms": 105.29,
+        "p99Ms": 201.88,
+        "maxMs": 236.36
+      }
+    },
+    "a2": {
+      "requests": 806,
+      "ok": 806,
+      "failed": 0,
+      "statuses": {
+        "200": 806
+      },
+      "p50Ms": 42.53,
+      "p90Ms": 64.68,
+      "p99Ms": 101.05,
+      "maxMs": 116.72,
+      "meanResults": 15.03,
+      "only200": {
+        "p50Ms": 42.53,
+        "p90Ms": 64.68,
+        "p99Ms": 101.05,
+        "maxMs": 116.72
+      }
+    },
+    "a4": {
+      "requests": 375,
+      "ok": 375,
+      "failed": 0,
+      "statuses": {
+        "200": 375
+      },
+      "p50Ms": 78.51,
+      "p90Ms": 123.67,
+      "p99Ms": 159.93,
+      "maxMs": 202.97,
+      "meanResults": 8.93,
+      "only200": {
+        "p50Ms": 78.51,
+        "p90Ms": 123.67,
+        "p99Ms": 159.93,
+        "maxMs": 202.97
+      }
+    },
+    "f1": {
+      "requests": 637,
+      "ok": 637,
+      "failed": 0,
+      "statuses": {
+        "200": 637
+      },
+      "p50Ms": 3.26,
+      "p90Ms": 4.59,
+      "p99Ms": 37.75,
+      "maxMs": 44.59,
+      "meanResults": 0.9,
+      "only200": {
+        "p50Ms": 3.26,
+        "p90Ms": 4.59,
+        "p99Ms": 37.75,
+        "maxMs": 44.59
+      }
+    },
+    "f10": {
+      "requests": 399,
+      "ok": 399,
+      "failed": 0,
+      "statuses": {
+        "200": 399
+      },
+      "p50Ms": 5.41,
+      "p90Ms": 22.47,
+      "p99Ms": 36.93,
+      "maxMs": 38.64,
+      "meanResults": 3.26,
+      "only200": {
+        "p50Ms": 5.41,
+        "p90Ms": 22.47,
+        "p99Ms": 36.93,
+        "maxMs": 38.64
+      }
+    },
+    "g2": {
+      "requests": 419,
+      "ok": 419,
+      "failed": 0,
+      "statuses": {
+        "200": 419
+      },
+      "p50Ms": 9.95,
+      "p90Ms": 18.27,
+      "p99Ms": 42.58,
+      "maxMs": 79.7,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 9.95,
+        "p90Ms": 18.27,
+        "p99Ms": 42.58,
+        "maxMs": 79.7
+      }
+    },
+    "g2#p2": {
+      "requests": 419,
+      "ok": 419,
+      "failed": 0,
+      "statuses": {
+        "200": 419
+      },
+      "p50Ms": 7.27,
+      "p90Ms": 10.71,
+      "p99Ms": 39.95,
+      "maxMs": 55.38,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 7.27,
+        "p90Ms": 10.71,
+        "p99Ms": 39.95,
+        "maxMs": 55.38
+      }
+    },
+    "g5": {
+      "requests": 229,
+      "ok": 229,
+      "failed": 0,
+      "statuses": {
+        "200": 229
+      },
+      "p50Ms": 9.85,
+      "p90Ms": 24.25,
+      "p99Ms": 40.09,
+      "maxMs": 45.32,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 9.85,
+        "p90Ms": 24.25,
+        "p99Ms": 40.09,
+        "maxMs": 45.32
+      }
+    },
+    "g5#p2": {
+      "requests": 229,
+      "ok": 229,
+      "failed": 0,
+      "statuses": {
+        "200": 229
+      },
+      "p50Ms": 7.51,
+      "p90Ms": 12.18,
+      "p99Ms": 36.91,
+      "maxMs": 44.32,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 7.51,
+        "p90Ms": 12.18,
+        "p99Ms": 36.91,
+        "maxMs": 44.32
+      }
+    },
+    "g5#p3": {
+      "requests": 229,
+      "ok": 229,
+      "failed": 0,
+      "statuses": {
+        "200": 229
+      },
+      "p50Ms": 8.18,
+      "p90Ms": 21.33,
+      "p99Ms": 37.02,
+      "maxMs": 42.09,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 8.18,
+        "p90Ms": 21.33,
+        "p99Ms": 37.02,
+        "maxMs": 42.09
+      }
+    },
+    "g5#p4": {
+      "requests": 229,
+      "ok": 229,
+      "failed": 0,
+      "statuses": {
+        "200": 229
+      },
+      "p50Ms": 8.4,
+      "p90Ms": 12.33,
+      "p99Ms": 36.34,
+      "maxMs": 85.91,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 8.4,
+        "p90Ms": 12.33,
+        "p99Ms": 36.34,
+        "maxMs": 85.91
+      }
+    },
+    "g5#p5": {
+      "requests": 229,
+      "ok": 229,
+      "failed": 0,
+      "statuses": {
+        "200": 229
+      },
+      "p50Ms": 8.56,
+      "p90Ms": 14.88,
+      "p99Ms": 36.24,
+      "maxMs": 54.27,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 8.56,
+        "p90Ms": 14.88,
+        "p99Ms": 36.24,
+        "maxMs": 54.27
+      }
+    },
+    "p2": {
+      "requests": 570,
+      "ok": 570,
+      "failed": 0,
+      "statuses": {
+        "200": 570
+      },
+      "p50Ms": 18.36,
+      "p90Ms": 40.84,
+      "p99Ms": 79.11,
+      "maxMs": 116.19,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 18.36,
+        "p90Ms": 40.84,
+        "p99Ms": 79.11,
+        "maxMs": 116.19
+      }
+    },
+    "p3": {
+      "requests": 405,
+      "ok": 405,
+      "failed": 0,
+      "statuses": {
+        "200": 405
+      },
+      "p50Ms": 3,
+      "p90Ms": 23.3,
+      "p99Ms": 36.22,
+      "maxMs": 48.29,
+      "meanResults": 0,
+      "only200": {
+        "p50Ms": 3,
+        "p90Ms": 23.3,
+        "p99Ms": 36.22,
+        "maxMs": 48.29
+      }
+    },
+    "s1": {
+      "requests": 806,
+      "ok": 806,
+      "failed": 0,
+      "statuses": {
+        "200": 806
+      },
+      "p50Ms": 9.14,
+      "p90Ms": 43.04,
+      "p99Ms": 64.01,
+      "maxMs": 150.92,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 9.14,
+        "p90Ms": 43.04,
+        "p99Ms": 64.01,
+        "maxMs": 150.92
+      }
+    },
+    "t0001": {
+      "requests": 858,
+      "ok": 858,
+      "failed": 0,
+      "statuses": {
+        "200": 858
+      },
+      "p50Ms": 28.11,
+      "p90Ms": 33.4,
+      "p99Ms": 46.08,
+      "maxMs": 82.1,
+      "meanResults": 4.59,
+      "only200": {
+        "p50Ms": 28.11,
+        "p90Ms": 33.4,
+        "p99Ms": 46.08,
+        "maxMs": 82.1
+      }
+    },
+    "t001": {
+      "requests": 827,
+      "ok": 827,
+      "failed": 0,
+      "statuses": {
+        "200": 827
+      },
+      "p50Ms": 40.44,
+      "p90Ms": 55.92,
+      "p99Ms": 82.8,
+      "maxMs": 99.36,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 40.44,
+        "p90Ms": 55.92,
+        "p99Ms": 82.8,
+        "maxMs": 99.36
+      }
+    },
+    "t01": {
+      "requests": 839,
+      "ok": 839,
+      "failed": 0,
+      "statuses": {
+        "200": 839
+      },
+      "p50Ms": 13.87,
+      "p90Ms": 28.15,
+      "p99Ms": 45.1,
+      "maxMs": 74.08,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 13.87,
+        "p90Ms": 28.15,
+        "p99Ms": 45.1,
+        "maxMs": 74.08
+      }
+    },
+    "t1": {
+      "requests": 1243,
+      "ok": 1243,
+      "failed": 0,
+      "statuses": {
+        "200": 1243
+      },
+      "p50Ms": 10.31,
+      "p90Ms": 22.82,
+      "p99Ms": 38.85,
+      "maxMs": 191.4,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 10.31,
+        "p90Ms": 22.82,
+        "p99Ms": 38.85,
+        "maxMs": 191.4
+      }
+    },
+    "t10": {
+      "requests": 1223,
+      "ok": 1223,
+      "failed": 0,
+      "statuses": {
+        "200": 1223
+      },
+      "p50Ms": 10.07,
+      "p90Ms": 26.58,
+      "p99Ms": 41.49,
+      "maxMs": 143.02,
+      "meanResults": 20,
+      "only200": {
+        "p50Ms": 10.07,
+        "p90Ms": 26.58,
+        "p99Ms": 41.49,
+        "maxMs": 143.02
+      }
+    },
+    "t10from": {
+      "requests": 777,
+      "ok": 777,
+      "failed": 0,
+      "statuses": {
+        "200": 777
+      },
+      "p50Ms": 23.97,
+      "p90Ms": 44.63,
+      "p99Ms": 93.15,
+      "maxMs": 102.94,
+      "meanResults": 7.44,
+      "only200": {
+        "p50Ms": 23.97,
+        "p90Ms": 44.63,
+        "p99Ms": 93.15,
+        "maxMs": 102.94
+      }
+    },
+    "t1in": {
+      "requests": 812,
+      "ok": 812,
+      "failed": 0,
+      "statuses": {
+        "200": 812
+      },
+      "p50Ms": 7.18,
+      "p90Ms": 11.17,
+      "p99Ms": 28.26,
+      "maxMs": 39.42,
+      "meanResults": 4.79,
+      "only200": {
+        "p50Ms": 7.18,
+        "p90Ms": 11.17,
+        "p99Ms": 28.26,
+        "maxMs": 39.42
+      }
+    },
+    "t1recent": {
+      "requests": 593,
+      "ok": 593,
+      "failed": 0,
+      "statuses": {
+        "200": 593
+      },
+      "p50Ms": 9.85,
+      "p90Ms": 14.83,
+      "p99Ms": 40.17,
+      "maxMs": 79.31,
+      "meanResults": 17.53,
+      "only200": {
+        "p50Ms": 9.85,
+        "p90Ms": 14.83,
+        "p99Ms": 40.17,
+        "maxMs": 79.31
+      }
+    }
+  },
+  "decileBounds": [
+    34,
+    37,
+    39,
+    41,
+    43,
+    45,
+    47,
+    50,
+    56
+  ],
+  "byMembershipDecile": {
+    "d1": {
+      "requests": 1332,
+      "ok": 1332,
+      "failed": 0,
+      "statuses": {
+        "200": 1332
+      },
+      "p50Ms": 10.4,
+      "p90Ms": 42.44,
+      "p99Ms": 87.18,
+      "maxMs": 202.97,
+      "meanResults": 13.5,
+      "only200": {
+        "p50Ms": 10.4,
+        "p90Ms": 42.44,
+        "p99Ms": 87.18,
+        "maxMs": 202.97
+      }
+    },
+    "d2": {
+      "requests": 1372,
+      "ok": 1372,
+      "failed": 0,
+      "statuses": {
+        "200": 1372
+      },
+      "p50Ms": 10.19,
+      "p90Ms": 42.1,
+      "p99Ms": 88.31,
+      "maxMs": 131.13,
+      "meanResults": 13.7,
+      "only200": {
+        "p50Ms": 10.19,
+        "p90Ms": 42.1,
+        "p99Ms": 88.31,
+        "maxMs": 131.13
+      }
+    },
+    "d3": {
+      "requests": 1167,
+      "ok": 1167,
+      "failed": 0,
+      "statuses": {
+        "200": 1167
+      },
+      "p50Ms": 10.96,
+      "p90Ms": 45.5,
+      "p99Ms": 106.72,
+      "maxMs": 191.4,
+      "meanResults": 13.75,
+      "only200": {
+        "p50Ms": 10.96,
+        "p90Ms": 45.5,
+        "p99Ms": 106.72,
+        "maxMs": 191.4
+      }
+    },
+    "d4": {
+      "requests": 1262,
+      "ok": 1262,
+      "failed": 0,
+      "statuses": {
+        "200": 1262
+      },
+      "p50Ms": 10.61,
+      "p90Ms": 43.19,
+      "p99Ms": 97.9,
+      "maxMs": 157.2,
+      "meanResults": 14.24,
+      "only200": {
+        "p50Ms": 10.61,
+        "p90Ms": 43.19,
+        "p99Ms": 97.9,
+        "maxMs": 157.2
+      }
+    },
+    "d5": {
+      "requests": 1254,
+      "ok": 1254,
+      "failed": 0,
+      "statuses": {
+        "200": 1254
+      },
+      "p50Ms": 10.71,
+      "p90Ms": 42.86,
+      "p99Ms": 94.98,
+      "maxMs": 136.29,
+      "meanResults": 14.33,
+      "only200": {
+        "p50Ms": 10.71,
+        "p90Ms": 42.86,
+        "p99Ms": 94.98,
+        "maxMs": 136.29
+      }
+    },
+    "d6": {
+      "requests": 1172,
+      "ok": 1172,
+      "failed": 0,
+      "statuses": {
+        "200": 1172
+      },
+      "p50Ms": 10.66,
+      "p90Ms": 43.04,
+      "p99Ms": 99.4,
+      "maxMs": 181.21,
+      "meanResults": 14.26,
+      "only200": {
+        "p50Ms": 10.66,
+        "p90Ms": 43.04,
+        "p99Ms": 99.4,
+        "maxMs": 181.21
+      }
+    },
+    "d7": {
+      "requests": 1086,
+      "ok": 1086,
+      "failed": 0,
+      "statuses": {
+        "200": 1086
+      },
+      "p50Ms": 10.84,
+      "p90Ms": 47.99,
+      "p99Ms": 96.1,
+      "maxMs": 166.83,
+      "meanResults": 13.92,
+      "only200": {
+        "p50Ms": 10.84,
+        "p90Ms": 47.99,
+        "p99Ms": 96.1,
+        "maxMs": 166.83
+      }
+    },
+    "d8": {
+      "requests": 1168,
+      "ok": 1168,
+      "failed": 0,
+      "statuses": {
+        "200": 1168
+      },
+      "p50Ms": 10.47,
+      "p90Ms": 47.01,
+      "p99Ms": 108.05,
+      "maxMs": 150.68,
+      "meanResults": 14.18,
+      "only200": {
+        "p50Ms": 10.47,
+        "p90Ms": 47.01,
+        "p99Ms": 108.05,
+        "maxMs": 150.68
+      }
+    },
+    "d9": {
+      "requests": 1158,
+      "ok": 1158,
+      "failed": 0,
+      "statuses": {
+        "200": 1158
+      },
+      "p50Ms": 10.58,
+      "p90Ms": 49.63,
+      "p99Ms": 125.23,
+      "maxMs": 236.36,
+      "meanResults": 14.42,
+      "only200": {
+        "p50Ms": 10.58,
+        "p90Ms": 49.63,
+        "p99Ms": 125.23,
+        "maxMs": 236.36
+      }
+    },
+    "d10": {
+      "requests": 1072,
+      "ok": 1072,
+      "failed": 0,
+      "statuses": {
+        "200": 1072
+      },
+      "p50Ms": 10.82,
+      "p90Ms": 47.09,
+      "p99Ms": 103.92,
+      "maxMs": 159.63,
+      "meanResults": 14.4,
+      "only200": {
+        "p50Ms": 10.82,
+        "p90Ms": 47.09,
+        "p99Ms": 103.92,
+        "maxMs": 159.63
+      }
+    }
+  },
+  "heavy10kTo20k": {
+    "requests": 1292,
+    "ok": 1292,
+    "failed": 0,
+    "statuses": {
+      "200": 1292
+    },
+    "p50Ms": 33.84,
+    "p90Ms": 49.86,
+    "p99Ms": 100.07,
+    "maxMs": 150.92,
+    "meanResults": 16.92,
+    "only200": {
+      "p50Ms": 33.84,
+      "p90Ms": 49.86,
+      "p99Ms": 100.07,
+      "maxMs": 150.92
+    }
+  },
+  "probe": {
+    "delete": {
+      "samples": 269,
+      "timedOut": 0,
+      "p50Ms": 523.9,
+      "p95Ms": 647.8,
+      "p99Ms": 653.5,
+      "maxMs": 663.4
+    },
+    "edit-new": {
+      "samples": 269,
+      "timedOut": 0,
+      "p50Ms": 518,
+      "p95Ms": 640.1,
+      "p99Ms": 650,
+      "maxMs": 662.4
+    },
+    "edit-old": {
+      "samples": 269,
+      "timedOut": 0,
+      "p50Ms": 515.2,
+      "p95Ms": 638.3,
+      "p99Ms": 652.2,
+      "maxMs": 666.4
+    },
+    "new": {
+      "samples": 269,
+      "timedOut": 0,
+      "p50Ms": 153.2,
+      "p95Ms": 651.7,
+      "p99Ms": 657.1,
+      "maxMs": 673.5
+    }
+  }
+}
