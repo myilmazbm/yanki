@@ -2067,6 +2067,21 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   6, 7) işleri tanımlı, ama bugünkü `main` üzerinde koşmadılar; kanıt yerel koşulardır. Gönderim sahibin kararlarını
   bekliyor (üç bağımlılığın lisansı, pilot yeri); sahibe soruldu: M3 yerel doğrulamayla mı kapanır, yoksa gönderim ve
   yeşil CI kapanışın koşulu mudur.
+  *`m3-close-tests` birleşti (2026-12-04): madde 2 ve 5'in eksik testleri yazıldı, ikisi de geçiyor, ürün kusuru
+  çıkmadı.* (a) Karışım: üç düğümde 100 aktör tek kapının ardında gönderim, kendi mesajını düzenleme, silme, tepki
+  ekleme ve kaldırmayı ve reddedilmesi gereken üç isteği birlikte yapar; onaylanan `seq`'ler tam 300 ardışık sayı,
+  `rev`'ler tam 600 ardışık sayıdır, konuşma o uçlarda biter, reddedilen istek sayı almaz, dört tür aynı anda
+  uçuştadır (ölçülür), her mesajın son durumu (rev, gövde, tepkiler) beklenendir; her düğümün izleyicisi eklenenleri
+  `seq` sırasıyla, değişiklikleri küme olarak görür (değişiklik sıralayıcıdan geçmez). (b) Bahsetme: üye olmayan
+  kişiye sayaç, `/sync` satırı ve teslim yok; çıkarılan üye çıkarıldıktan sonra hiçbir şey almaz; geçmişsiz eklenen
+  üyenin sayacı 0, işareti kapalı; tam sınırdaki mesaj sayılır. **Kararım (inceleme F1):** `/sync`, üyenin
+  `visibleFromSeq`'inin altındaki `lastEveryoneSeq`'i vermez (okuyucunun izdüşümünde `NULL`; yeni okuma yok, erişim yolu
+  aynı; protokolün T4 bölümüne bir cümle). Dondurulmuş akışlar ve OpenAPI değişmedi; istemci eksik değeri "yok" sayar.
+  Borç: istemcinin referans sunucusu aynı kuralı izlemeli (kayıt ekleriyle birlikte, (C)). *M7 izleme listesine:* yük
+  altında, 300 gönderim ve 100 silmenin bir anda geldiği kurulumda bir düğümün izleyicisi bazı canlı `MessageChanged`
+  olaylarını almadı (bir sınama biçiminin ~70 koşusunun 3'ünde; ağ bağlantısının kopup kopmadığı gösterilmedi).
+  Tasarımda `rev` için sunucu yanında yakalama yoktur, istemci `/changes` ister; karışım testinin izleyicileri de artık
+  öyle tamamlar ve kaç `rev`'in hangi yoldan geldiğini yazar (gerçek koşularda hepsi canlı geldi).
 
 ## 4. İş paketleri
 
