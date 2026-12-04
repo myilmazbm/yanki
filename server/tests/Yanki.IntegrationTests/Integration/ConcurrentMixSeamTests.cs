@@ -89,12 +89,20 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
             var deletable = new string[Actors];
             var deleted = new string[Actors];
             var deletedRevs = new long[Actors];
+            var seqOf = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
             await Task.WhenAll(actors.Select((actor, i) => Task.Run(
                 async () =>
                 {
-                    editable[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"s-{i}"), ct)).Id;
-                    deletable[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"t-{i}"), ct)).Id;
-                    deleted[i] = AckOf(await actor.RequestAsync(Send(conversationId, $"d-{i}"), ct)).Id;
+                    async Task<string> SendSetUpAsync(string body)
+                    {
+                        Ack ack = AckOf(await actor.RequestAsync(Send(conversationId, body), ct));
+                        seqOf[ack.Id] = ack.Seq;
+                        return ack.Id;
+                    }
+
+                    editable[i] = await SendSetUpAsync($"s-{i}");
+                    deletable[i] = await SendSetUpAsync($"t-{i}");
+                    deleted[i] = await SendSetUpAsync($"d-{i}");
                     deletedRevs[i] = AckOf(await actor.RequestAsync(Delete(conversationId, deleted[i]), ct)).Rev;
                 },
                 ct)));
@@ -105,24 +113,26 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
             Assert.Equal(probes + (3 * Actors), baseSeq);
             Assert.Equal(2 * Actors, baseRev);
 
-            (Kind, ClientFrame) Request(Step step, int i) => step switch
+            (Kind, ClientFrame, string? Target) Request(Step step, int i) => step switch
             {
-                Step.Send1 or Step.Send2 or Step.Send3 => (Kind.Send, Send(conversationId, "mix")),
-                Step.EditOwn1 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-1")),
-                Step.EditOwn2 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-2")),
-                Step.DeleteOwn => (Kind.Delete, Delete(conversationId, deletable[i])),
-                Step.AddThumbsUp => (Kind.Reaction, React(conversationId, editable[(i + 1) % Actors], "👍", add: true)),
-                Step.RemoveParty => (Kind.Reaction, React(conversationId, editable[(i + 2) % Actors], "🎉", add: false)),
-                Step.AddGrin => (Kind.Reaction, React(conversationId, editable[(i + 3) % Actors], "😀", add: true)),
-                Step.RefusedEditOfOthers => (Kind.Edit, Edit(conversationId, editable[(i + 1) % Actors], $"not-{i}")),
-                Step.RefusedSecondDelete => (Kind.Delete, Delete(conversationId, deleted[i])),
-                Step.RefusedReactionOnDeleted => (Kind.Reaction, React(conversationId, deleted[(i + 1) % Actors], "👍", add: true)),
+                Step.Send1 or Step.Send2 or Step.Send3 => (Kind.Send, Send(conversationId, "mix"), null),
+                Step.EditOwn1 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-1"), editable[i]),
+                Step.EditOwn2 => (Kind.Edit, Edit(conversationId, editable[i], $"s-{i}-edit-2"), editable[i]),
+                Step.DeleteOwn => (Kind.Delete, Delete(conversationId, deletable[i]), deletable[i]),
+                Step.AddThumbsUp => (Kind.Reaction, React(conversationId, editable[(i + 1) % Actors], "👍", add: true), editable[(i + 1) % Actors]),
+                Step.RemoveParty => (Kind.Reaction, React(conversationId, editable[(i + 2) % Actors], "🎉", add: false), editable[(i + 2) % Actors]),
+                Step.AddGrin => (Kind.Reaction, React(conversationId, editable[(i + 3) % Actors], "😀", add: true), editable[(i + 3) % Actors]),
+                Step.RefusedEditOfOthers => (Kind.Edit, Edit(conversationId, editable[(i + 1) % Actors], $"not-{i}"), editable[(i + 1) % Actors]),
+                Step.RefusedSecondDelete => (Kind.Delete, Delete(conversationId, deleted[i]), deleted[i]),
+                Step.RefusedReactionOnDeleted => (Kind.Reaction, React(conversationId, deleted[(i + 1) % Actors], "👍", add: true), deleted[(i + 1) % Actors]),
                 _ => throw new ArgumentOutOfRangeException(nameof(step)),
             };
 
             // The mix. Every actor waits at the gate, then runs its schedule from its own rotation.
             var ackedSeqs = new ConcurrentBag<long>();
             var ackedRevs = new ConcurrentBag<long>();
+            var ackedRevsOf = new ConcurrentDictionary<string, ConcurrentBag<long>>(StringComparer.Ordinal);
+            var lastEditBody = new string[Actors];
             var refusals = new ConcurrentBag<string>();
             var inFlight = new int[4];
             int mostKindsAtOnce = 0;
@@ -135,7 +145,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
                     for (int k = 0; k < schedule.Length; k++)
                     {
                         Step step = schedule[(i + k) % schedule.Length];
-                        (Kind kind, ClientFrame frame) = Request(step, i);
+                        (Kind kind, ClientFrame frame, string? target) = Request(step, i);
                         bool counted = step is not (Step.RefusedEditOfOthers or Step.RefusedSecondDelete or Step.RefusedReactionOnDeleted);
                         if (counted)
                         {
@@ -183,6 +193,13 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
                                 long rev = AckOf(answer, label).Rev;
                                 Assert.True(rev > 0, label);
                                 ackedRevs.Add(rev);
+                                ackedRevsOf.GetOrAdd(target!, _ => []).Add(rev);
+                                if (kind == Kind.Edit)
+                                {
+                                    // An actor's own edits run one after the other, so the later one's body is the one kept.
+                                    lastEditBody[i] = frame.EditMessage.Body;
+                                }
+
                                 break;
                         }
                     }
@@ -202,9 +219,46 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
             // The four kinds were in flight together, not one kind after another.
             Assert.Equal(4, mostKindsAtOnce);
 
+            // Every message: the stored rev is the highest acked for it (a change that collided with another on the same
+            // message was neither overwritten nor left the row behind a later ack, so /changes and resync see it), the
+            // body is its owner's later edit, and the reactions are exactly the ones added and not removed.
+            Dictionary<long, (long Rev, string? Body, bool Deleted)> stored = await MessagesAsync(conversation, ct);
+            ILookup<long, (string Emoji, Guid User)> reactions = await ReactionsAsync(conversation, ct);
+            for (int i = 0; i < Actors; i++)
+            {
+                string label = string.Create(CultureInfo.InvariantCulture, $"actor {i}");
+                (long rev, string? body, bool isDeleted) = stored[seqOf[editable[i]]];
+                Assert.Equal(5, ackedRevsOf[editable[i]].Count);
+                Assert.Equal(ackedRevsOf[editable[i]].Max(), rev);
+                Assert.False(isDeleted, label);
+                Assert.Equal(lastEditBody[i], body);
+                (string, Guid)[] expectedReactions =
+                [
+                    ("👍", users[(i + Actors - 1) % Actors]),
+                    ("😀", users[(i + Actors - 3) % Actors]),
+                ];
+                Assert.Equal(
+                    expectedReactions.Order(),
+                    reactions[seqOf[editable[i]]].Order());
+
+                (rev, _, isDeleted) = stored[seqOf[deletable[i]]];
+                Assert.True(isDeleted, label);
+                Assert.Equal(ackedRevsOf[deletable[i]].Single(), rev);
+                Assert.Empty(reactions[seqOf[deletable[i]]]);
+
+                // Refused: the already deleted message keeps its rev and takes no reaction.
+                (rev, _, isDeleted) = stored[seqOf[deleted[i]]];
+                Assert.True(isDeleted, label);
+                Assert.Equal(deletedRevs[i], rev);
+                Assert.Empty(reactions[seqOf[deleted[i]]]);
+            }
+
             // Every node: the appended messages in seq order (the sequencer, T2), and every change once at least, in any
             // order (MessageChanged does not pass the sequencer, docs/protocol.md "Abonelik ve teslim"). Nothing else:
-            // a refused request made no event.
+            // a refused request made no event, neither with a new rev (the sets above) nor with its current one: the watcher
+            // has read every frame since before the set-up, so a change at or below the baseline seen twice is a stray
+            // re-broadcast (WatchAsync). Blind spot: a stray whose original set-up event this node never got (a mesh drop
+            // loses live changes by design, docs/m3-plan.md §1.2) is indistinguishable from that original.
             foreach (FramePump watcher in watchers)
             {
                 (List<long> appended, HashSet<long> changed) = await WatchAsync(watcher, conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
@@ -277,7 +331,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
 
     /// <summary>
     /// Reads a watcher until it has every expected seq and rev above the baseline: the appended seqs in arrival order and
-    /// the set of changed revs. A <c>ResyncRequired</c> fails the test.
+    /// the set of changed revs. A <c>ResyncRequired</c> fails the test, and so does a change at or below the baseline seen
+    /// twice: the watcher's pump has read every frame since before the set-up, so the second one is a stray re-broadcast.
     /// </summary>
     private static async Task<(List<long> Appended, HashSet<long> Changed)> WatchAsync(
         FramePump watcher,
@@ -291,6 +346,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
         var appended = new List<long>(appendCount);
         var changed = new HashSet<long>();
         var missing = new HashSet<long>(expectedRevs);
+        var setUpChanges = new HashSet<long>();
         while (appended.Count < appendCount || missing.Count > 0)
         {
             ServerFrame frame = await watcher.NextAsync(ct);
@@ -302,11 +358,18 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
                 appended.Add(frame.MessageAppended.Message.Seq);
             }
             else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged
-                && frame.MessageChanged.Message.ConversationId == conversationId
-                && frame.MessageChanged.Message.Rev > baseRev)
+                && frame.MessageChanged.Message.ConversationId == conversationId)
             {
-                changed.Add(frame.MessageChanged.Message.Rev);
-                missing.Remove(frame.MessageChanged.Message.Rev);
+                long rev = frame.MessageChanged.Message.Rev;
+                if (rev <= baseRev)
+                {
+                    Assert.True(setUpChanges.Add(rev), $"a set-up change seen twice: {frame}");
+                }
+                else
+                {
+                    changed.Add(rev);
+                    missing.Remove(rev);
+                }
             }
         }
 
@@ -320,7 +383,15 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
             }
             else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged && frame.MessageChanged.Message.ConversationId == conversationId)
             {
-                changed.Add(frame.MessageChanged.Message.Rev);
+                long rev = frame.MessageChanged.Message.Rev;
+                if (rev <= baseRev)
+                {
+                    Assert.True(setUpChanges.Add(rev), $"a set-up change seen twice: {frame}");
+                }
+                else
+                {
+                    changed.Add(rev);
+                }
             }
         }
 
@@ -344,6 +415,40 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
 
             before.Add(frame);
         }
+    }
+
+    private async Task<Dictionary<long, (long Rev, string? Body, bool Deleted)>> MessagesAsync(Guid conversation, CancellationToken ct)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(ct);
+        await using var command = new SqlCommand(
+            "SELECT seq, ISNULL(rev, 0), body, CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END FROM messages WHERE conversation_id = @c;",
+            connection);
+        command.Parameters.AddWithValue("@c", conversation);
+        var rows = new Dictionary<long, (long, string?, bool)>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(reader.GetInt64(0), (reader.GetInt64(1), await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2), reader.GetInt32(3) == 1));
+        }
+
+        return rows;
+    }
+
+    private async Task<ILookup<long, (string Emoji, Guid User)>> ReactionsAsync(Guid conversation, CancellationToken ct)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(ct);
+        await using var command = new SqlCommand(
+            "SELECT m.seq, r.emoji, r.user_id FROM reactions AS r JOIN messages AS m ON m.id = r.message_id WHERE m.conversation_id = @c;",
+            connection);
+        command.Parameters.AddWithValue("@c", conversation);
+        var rows = new List<(long Seq, string Emoji, Guid User)>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add((reader.GetInt64(0), reader.GetString(1), reader.GetGuid(2)));
+        }
+
+        return rows.ToLookup(r => r.Seq, r => (r.Emoji, r.User));
     }
 
     private async Task<(long Seq, long Rev)> CountersAsync(Guid conversation, CancellationToken ct)
