@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
+using Xunit.Abstractions;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
 using Yanki.Testing.Realtime;
@@ -13,11 +15,14 @@ namespace Yanki.IntegrationTests.Integration;
 /// same time, among requests the server must refuse. <c>seq</c> and <c>rev</c> stay gapless and monotonic per
 /// conversation, a refused request takes neither, and every node's watcher sees what docs/protocol.md promises.
 /// </summary>
-public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private const int Actors = 100;
 
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(180);
+
+    /// <summary>How long a watcher waits for its next live event of the mix before it asks <c>/changes</c>.</summary>
+    private static readonly TimeSpan LiveQuiet = TimeSpan.FromSeconds(10);
 
     /// <summary>The kinds whose overlap in time the test measures.</summary>
     private enum Kind
@@ -61,6 +66,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
         Guid conversation = await cluster.CreateGroupAsync(0, ownerToken, users[1..], ct);
         string conversationId = conversation.ToString("D");
 
+        var watcherTokens = new string[3];
         var watcherClients = new RealtimeTestClient[3];
         var actorClients = new RealtimeTestClient[Actors];
         var watchers = new List<FramePump>();
@@ -69,7 +75,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
         {
             for (int node = 0; node < 3; node++)
             {
-                watcherClients[node] = await cluster.ConnectAsync(node, await cluster.IssueTokenAsync(observers[node], ct), ct);
+                watcherTokens[node] = await cluster.IssueTokenAsync(observers[node], ct);
+                watcherClients[node] = await cluster.ConnectAsync(node, watcherTokens[node], ct);
             }
 
             actorClients[0] = await cluster.ConnectAsync(0, ownerToken, ct);
@@ -258,12 +265,30 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
             // a refused request made no event, neither with a new rev (the sets above) nor with its current one: the watcher
             // has read every frame since before the set-up, so a change at or below the baseline seen twice is a stray
             // re-broadcast (WatchAsync). Blind spot: a stray whose original set-up event this node never got (a mesh drop
-            // loses live changes by design, docs/m3-plan.md §1.2) is indistinguishable from that original.
-            foreach (FramePump watcher in watchers)
+            // loses live changes by design, docs/m3-plan.md §1.2) is indistinguishable from that original. A rev that did not
+            // come live is asked of /changes, as a client does after such a drop (CatchUpAsync).
+            var messageOfRev = new Dictionary<long, string>();
+            foreach ((string message, ConcurrentBag<long> revs) in ackedRevsOf)
             {
-                (List<long> appended, HashSet<long> changed) = await WatchAsync(watcher, conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
+                foreach (long rev in revs)
+                {
+                    messageOfRev.Add(rev, message);
+                }
+            }
+
+            for (int node = 0; node < watchers.Count; node++)
+            {
+                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
                 Assert.Equal(expectedSeqs, appended);
-                Assert.Equal(expectedRevs, changed.Order());
+                var missing = new HashSet<long>(expectedRevs);
+                missing.ExceptWith(live);
+                HashSet<long> caughtUp = missing.Count == 0
+                    ? []
+                    : await CatchUpAsync(cluster, node, watcherTokens[node], conversationId, missing, messageOfRev, ct);
+                output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"watcher on node {node}: {live.Count} revs live, {caughtUp.Count} through /changes{(caughtUp.Count == 0 ? string.Empty : $" ({string.Join(", ", caughtUp.Order())})")}"));
+                Assert.Equal(expectedRevs, live.Concat(caughtUp).Order());
             }
         }
         finally
@@ -330,11 +355,12 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
     }
 
     /// <summary>
-    /// Reads a watcher until it has every expected seq and rev above the baseline: the appended seqs in arrival order and
-    /// the set of changed revs. A <c>ResyncRequired</c> fails the test, and so does a change at or below the baseline seen
-    /// twice: the watcher's pump has read every frame since before the set-up, so the second one is a stray re-broadcast.
+    /// Reads a watcher until it has every expected seq and rev above the baseline, or until it has read nothing of them
+    /// for <see cref="LiveQuiet"/>: the appended seqs in arrival order and the set of revs received live. A
+    /// <c>ResyncRequired</c> fails the test, and so does a change at or below the baseline seen twice: the watcher's pump
+    /// has read every frame since before the set-up, so the second one is a stray re-broadcast.
     /// </summary>
-    private static async Task<(List<long> Appended, HashSet<long> Changed)> WatchAsync(
+    private static async Task<(List<long> Appended, HashSet<long> Live)> WatchLiveAsync(
         FramePump watcher,
         string conversationId,
         long baseSeq,
@@ -344,12 +370,12 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
         CancellationToken ct)
     {
         var appended = new List<long>(appendCount);
-        var changed = new HashSet<long>();
+        var live = new HashSet<long>();
         var missing = new HashSet<long>(expectedRevs);
         var setUpChanges = new HashSet<long>();
-        while (appended.Count < appendCount || missing.Count > 0)
+
+        void Take(ServerFrame frame)
         {
-            ServerFrame frame = await watcher.NextAsync(ct);
             Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O}: {frame}");
             if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended
                 && frame.MessageAppended.Message.ConversationId == conversationId
@@ -367,35 +393,90 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture) : IClas
                 }
                 else
                 {
-                    changed.Add(rev);
+                    live.Add(rev);
                     missing.Remove(rev);
                 }
             }
         }
 
-        // Whatever else the server had queued for this watcher up to now (a stray event would be here).
-        ServerFrame[] rest = await DrainAsync(watcher, ct);
-        foreach (ServerFrame frame in rest)
+        while (appended.Count < appendCount || missing.Count > 0)
         {
-            if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended && frame.MessageAppended.Message.ConversationId == conversationId)
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            quiet.CancelAfter(LiveQuiet);
+            ServerFrame frame;
+            try
             {
-                appended.Add(frame.MessageAppended.Message.Seq);
+                frame = await watcher.NextAsync(quiet.Token);
             }
-            else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged && frame.MessageChanged.Message.ConversationId == conversationId)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                long rev = frame.MessageChanged.Message.Rev;
-                if (rev <= baseRev)
-                {
-                    Assert.True(setUpChanges.Add(rev), $"a set-up change seen twice: {frame}");
-                }
-                else
-                {
-                    changed.Add(rev);
-                }
+                // Nothing more is coming live; a client asks /changes for what it lacks (the caller).
+                break;
+            }
+
+            Take(frame);
+        }
+
+        // Whatever else the server had queued for this watcher up to now (a stray event would be here).
+        foreach (ServerFrame frame in await DrainAsync(watcher, ct))
+        {
+            Take(frame);
+        }
+
+        return (appended, live);
+    }
+
+    /// <summary>
+    /// What a client does for the revs it did not receive live (docs/protocol.md: a live change lost after a mesh drop is
+    /// caught up through <c>/changes</c>, not re-sent): asks the watcher's node for the changes after its last complete rev,
+    /// every page. A missing rev counts as caught up when its message comes back at that rev or a later one (the endpoint
+    /// returns a message once, at its current state); otherwise the test fails naming the rev.
+    /// </summary>
+    private static async Task<HashSet<long>> CatchUpAsync(
+        SeamCluster cluster,
+        int node,
+        string token,
+        string conversationId,
+        HashSet<long> missing,
+        Dictionary<long, string> messageOfRev,
+        CancellationToken ct)
+    {
+        long since = missing.Min() - 1;
+        var current = new Dictionary<Guid, long>();
+        using HttpClient http = cluster.Http(node, token);
+        while (true)
+        {
+            var path = new Uri(
+                string.Create(CultureInfo.InvariantCulture, $"/api/v1/conversations/{conversationId}/changes?sinceRev={since}"),
+                UriKind.Relative);
+            using HttpResponseMessage response = await http.GetAsync(path, ct);
+            string text = await response.Content.ReadAsStringAsync(ct);
+            Assert.True(response.IsSuccessStatusCode, $"node {node} /changes since {since}: {(int)response.StatusCode} {text}");
+            using JsonDocument body = JsonDocument.Parse(text);
+            foreach (JsonElement message in body.RootElement.GetProperty("changes").EnumerateArray())
+            {
+                long rev = message.TryGetProperty("rev", out JsonElement r) ? long.Parse(r.GetString()!, CultureInfo.InvariantCulture) : 0;
+                current[message.GetProperty("id").GetGuid()] = rev;
+            }
+
+            since = long.Parse(body.RootElement.GetProperty("rangeToRev").GetString()!, CultureInfo.InvariantCulture);
+            if (!body.RootElement.GetProperty("hasMore").GetBoolean())
+            {
+                break;
             }
         }
 
-        return (appended, changed);
+        var caughtUp = new HashSet<long>();
+        foreach (long rev in missing.Order())
+        {
+            Guid message = Guid.Parse(messageOfRev[rev]);
+            Assert.True(
+                current.TryGetValue(message, out long now) && now >= rev,
+                string.Create(CultureInfo.InvariantCulture, $"node {node}: rev {rev} (message {message:D}) came neither live nor through /changes"));
+            caughtUp.Add(rev);
+        }
+
+        return caughtUp;
     }
 
     /// <summary>A Ping barrier on a pumped connection: every frame queued before its Pong.</summary>
