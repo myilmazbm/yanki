@@ -2029,7 +2029,8 @@ listesinde).
 ## 8. Yeniden ölçüm: madde 3'ün `rev` satırı, madde 4'ün arama satırı, madde 7'nin web bütçeleri (2026-12-03/04, `m3-retake`)
 
 İlk kaydın tutmayan iki satırı (bölüm 5.5 ve 7.6) ve web bütçeleri, aradaki paketlerden sonra (`docs/m3-plan.md` P20 (gp)–(hn))
-aynı makinede yeniden alındı. Her kümenin planı koşulardan önce yazıldı; kurallar bölüm 4.2'nin bütünü ve planın sonradan
+aynı makinede yeniden alındı. Her kümenin planı liderin koşulardan önce yazdığı görev tanımını izler; kayıttaki plan
+metinleri kümelerden sonra yazıldı, kümenin içinde verilen seçimler o anda durum dosyasına yazıldı (her kümenin planında belirtilir); kurallar bölüm 4.2'nin bütünü ve planın sonradan
 eklediği kurallardır (aşağıda 8.1). Ham dosyalar `docs/m3-runs/retake/` (atılanlar ve kayıt dışılar dahil: arama koşusu başına
 `-search.json` ve `-load.json`, rev koşusu başına `-load.json`, web kümesinin çıktısı). İşlemci, bellek ve disk örnekleri,
 SQL görüntüleri, düğüm dökümleri ve istek başına satırlar kayda alınmadı (süreç adları, kimlikleri ve yerel yollar taşırlar);
@@ -2049,6 +2050,7 @@ SQL görüntüleri, düğüm dökümleri ve istek başına satırlar kayda alın
 | Oturumlar | Tohum oturumları: `m3pair` 2026-12-10 07:15Z'ye, `m3search` 2026-12-10 12:03Z'ye dek geçerli (her koşuda sorguyla okundu) |
 | Günlük düzeyi | `Information` (Debug yok; küme tanımlarında düğüm ayarı yok, ortamda `Yanki__*` ve `DOTNET_GC*` yok: sürücü denetler) |
 | Makine | Sahibin laboratuvar sanal makineleri açıktı (`vmmem` birden çok süreç); başka paket yoktu |
+| Extended Events | `rev` kümesinin her koşusunda (V0–V7) kümenin kendi örneğinde bir oturum (`m3wave3`, `m3-wave3`'ün tanısından; koşunun `xe-start.sql`'i): `m3pair` ve `tempdb` dosyalarının boyut değişimi, `m3pair`'in denetim noktası başı ve sonu, ≥ 2 ms günlük boşaltması ve dosya yazması, ≥ 20 ms dosya okuması, `long_io_detected`, ve ≥ 2 ms süren günlük, kilit, sayfa mandalı, sayfa G/Ç mandalı, mandal ve zamanlayıcı beklemeleri (`wait_completed`); hedef olay dosyası. Arama süreçleri hazır olduktan sonra, yükten önce başladı; her koşunun sonunda durduruldu ve silindi (sürücü her koşudan sonra `m3*` oturumu 0 okudu). Arama kümesinde oturum yoktu |
 
 **Sonradan eklenen kurallar** (planın girdisi kuraldır; burada uygulandıkları yer):
 
@@ -2058,7 +2060,7 @@ SQL görüntüleri, düğüm dökümleri ve istek başına satırlar kayda alın
 | Patlama evresindeki WS `RATE_LIMITED` türüne göre sayılır, yargılanmaz; evre dışı ret ve HTTP 429 koşuyu düşürür | (hi) 1, (hl) | `yanki-wsload` (`rateLimited.outsideBurst`) |
 | Düğüm dökümünde `request_queue` reddi 0 | (hi) 1 | `proof.py` (dökümden), elle okundu |
 | Diskin kuralı tek yönlü: geçen koşu geçerli; kalan evre yalnız iki işaretle atılır, işaret veritabanı dosyalarının diskinden (E:) | (hi) 2, (hn) 3 | `phasedisk.py`, `edisk.py` (raporlar); hiçbir evre kalmadığı için uygulanacak yer olmadı |
-| Hatalar ve evre dışı retler uzun eklemenin aralığında atılır | (hl) 3 | Elle; hiç hata ve evre dışı ret olmadı |
+| Hatalar ve evre dışı retler uzun eklemenin aralığında atılır | (hl) 3 | Elle; hiç hata ve evre dışı ret olmadı; altı `rev` koşusundaki birer gönderim zaman aşımı dalganın kopardığı bağlantılardadır (8.3) |
 | Yargılanan onay hedeflenen andan | (hl) 4 | `yanki-wsload` |
 | Arama koşusu ılık olmalı (kararlı pencerede sayfa girişi ortancası ≤ 500/sn), tek tutuşta ısınma + ölçülenler | (hj) 4, (hk) 3 | `runs2.py` (`mem.jsonl`'den) |
 | Arama koşusunda diskin kuralı C:'nin ağır dakikası | (hk) 2 | `srch.py` (`disk.jsonl`'den) |
@@ -2071,7 +2073,7 @@ SQL görüntüleri, düğüm dökümleri ve istek başına satırlar kayda alın
 
 ### 8.2 Arama satırı (madde 4): 500M, madde 3'ün yükü yanında
 
-**Plan (koşulardan önce yazıldı).** Küme `m3search`: 500.000.000 üretilmiş mesajın biçim 4 indeksi (`gen-20261202T103520739-c8c3`)
+**Plan (görev tanımından; bu metin kümeden sonra yazıldı).** Küme `m3search`: 500.000.000 üretilmiş mesajın biçim 4 indeksi (`gen-20261202T103520739-c8c3`)
 ve canlı beslemenin o günden beri eklediği; her koşunun başındaki belge sayısı aşağıda. Düzen 7.3 / 7.6'daki gibi: tek arama
 süreci ve api düğümü 16-31 (mesh açık), SQL 8-15 (iş nesnesi; yük aracı sonda `0xFF00` geri okur), üreteçler 0-7; saniyede 20
 sorgu açık döngüde, 7.2'nin karışımı değişmeden (aynı `mix.json`), 1 dk ısınma, 10 dk kararlı; yanında madde 3'ün yükü (15.000
@@ -2124,7 +2126,9 @@ ateşleme 1 / 5 / 4 (sorgu istemcisi); yük üreteci p99 0,52 ms, 8 işlemcinin 
 
 100 ms'yi aşanlar sınıfa göre (kayma kümesi dışında): M1 ağır-16 14, `a4` 11, olağan-16 8, `t10from` 4, `t10` 2, `t1in` 1, `t1` 1;
 M2 ağır-16 12, `a4` 11, olağan-16 10, `g2` 1, `t001` 1; M3 `a4` 8, olağan-16 8, ağır-16 6, `t0001`, `t10from`, `t1recent`,
-`p2`, `t1` birer. Kayma kümesi ((hj)'nin 93 isteği) ayrı: 0 / 0 / 1.
+`p2`, `t1` birer. Kayma kümesi ((hj)'nin 93 isteği) ayrı: 0 / 0 / 1. Ağır kullanıcıların (10–20 bin üyelik, 1.292 istek)
+p99'u üç koşunun ikisinde 100 ms'nin üstündedir (M1 103,9, M2 103,1; M3 98,4); satır karışımın bütününe bakar, bu alt küme
+ayrıca yargılanmaz.
 
 **Karar: madde 4'ün arama satırı tutar** (M1, M2, M3: p99 76,3 / 75,2 / 74,6 ms; 100 ms'yi aşan 41 / 35 / 28, sınır 133). Üç
 koşu da geçerli ve ılık. Görünürlük satırı (p99 ≤ 2 sn) üçünde de tutar (en kötü p99 663 ms).
@@ -2137,14 +2141,15 @@ pencerede ortanca 22,1–22,4 GB, en çok 23,0 GB; makinenin belleği 127 GB.
 
 ### 8.3 `rev` kümesi (madde 3), `m3pair`
 
-**Plan (koşulardan önce yazıldı).** Bölüm 5.1'in `rev` kümesi aynen: üreteç 0-7, SQL 8-15 (iş nesnesi; yük aracı başta bağlar,
+**Plan (görev tanımından; bu metin kümeden sonra yazıldı; iki seçim aşağıda yazılan anlarda durum dosyasına girdi).** Bölüm 5.1'in `rev` kümesi aynen: üreteç 0-7, SQL 8-15 (iş nesnesi; yük aracı başta bağlar,
 sonda `0xFF00` geri okur), api düğümü ve iki arama süreci 16-31 (`searchMesh` kapalı, kaydın düzeni; P20 (hn) 1); 15.000
 istemci, `load-1k-0`'a 200 msg/s, sohbet 500 msg/s, ısınma 2 dk, kararlı 20 dk; bütün kararlı durum boyunca saniyede 20 tepki
 ve 5 düzenleme; patlama kararlı durumun 5. dakikasında, dalga 12. dakikasında. Her koşudan önce iki arama süreci hazır, bekleyen
 kuşak ve yeniden kurma yok (`Check-Search-State.ps1`, sürücü yirmi denemeye kadar bekler). Kayıt dışı bir koşu önce (V0: pilot
-şimdi duraklatılmış, son tanı koşularında değildi), sonra V1… en çok sekize dek (V0 sekize dahil: benim seçimim). **Yargı:** her
-evre (sürekli, patlama [5 dk, 5 dk 30 sn), dalga [12 dk, 13 dk)) ayrı: hedeflenen andan send→ack p99 < 30 ms ve fan-out canlı
-teslim p99 < 150 ms; bir evre aşarsa koşu kalır. **Geçerlilik:** 4.2 (evre başına), diskin tek yönlü kuralı, (hl) 3, (hn) 2,
+şimdi duraklatılmış, son tanı koşularında değildi), sonra V1… en çok sekize dek (V0 sekize dahil: benim seçimim, V0'dan sonra yazıldı; hiçbir kural
+istemiyordu). **Yargı:** her evre (sürekli, patlama [5 dk, 5 dk 30 sn), dalga [12 dk, 13 dk)) ayrı: hedeflenen andan send→ack
+p99 < 30 ms ve fan-out canlı teslim p99 < 150 ms; bir evre aşarsa koşu kalır. Geçerliliğin de evre evre sayılacağı okuma
+ilk kez V2'den sonra yazıldı (karar liderindir, aşağıda). **Geçerlilik:** 4.2 (evre başına), diskin tek yönlü kuralı, (hl) 3, (hn) 2,
 üretecin kendi kapısı, `request_queue` 0.
 
 **Sonuçlar.** Süreler ms. Sürücü `Run-V.ps1` (`m3-wave3`'ün `Run-W.ps1`'inin kopyası: bayrak beklemesi yerine
@@ -2167,8 +2172,8 @@ E:'de olduğunu da denetler); özetler `proof.py`, `phasedisk.py`, `edisk.py`, `
 | Dalga: fan-out canlı teslim p99 (< 150) | 11,54 | 12,67 | 11,18 | 14,78 | 13,53 | 14,71 | 12,80 | 11,66 |
 | Dalga: tepki / düzenleme ack p99 | 7,65 / 9,06 | 9,94 / 6,78 | 9,17 / 7,01 | 9,36 / 15,46 | 12,43 / 9,89 | 16,19 / 10,97 | 9,82 / 12,62 | 9,34 / 8,00 |
 | Dalga, dört grup ack p99: fan-out öteki / kopan; sohbet öteki / kopan | 10,14 / 7,29; 13,57 / 9,53 | 12,57 / 7,51; 13,10 / 12,52 | 10,49 / 7,35; 13,06 / 9,82 | 13,71 / 10,41; 15,73 / 12,97 | 12,25 / 9,29; 13,13 / 14,85 | 12,29 / 12,71; 18,89 / 12,97 | 11,55 / 8,29; 13,74 / 13,10 | 9,70 / 9,74; 12,13 / 11,98 |
-| Kabul beklemesi p99 (en çok): `resume` / `sync` / `changes` | 150 (150) / 181 (251) / 108 (121) | 25 (44) / 181 (246) / 4 (6) | 64 (67) / 181 (241) / 49 (63) | 83 (93) / 181 (238) / 64 (67) | 35 (48) / 197 (255) / 23 (27) | 128 (129) / 181 (247) / 91 (120) | 128 (128) / 181 (249) / 117 (122) | 45 (68) / 197 (269) / 41 (46) |
-| Kabul: kabul anında çalışan (ortalama) / beklerken bekleyen (ortalama) / reddedilen | 12,7 / 85,3 / 0 | 12,4 / 46,7 / 0 | 12,4 / 56,4 / 0 | 12,6 / 71,3 / 0 | 12,9 / 57,3 / 0 | 12,7 / 77,5 / 0 | 12,8 / 84,6 / 0 | 12,8 / 56,7 / 0 |
+| Kabul beklemesi p99 (en çok), bütün koşunun toplamı (düğüm dökümü; `sync` rampanın 15.000 `/sync`'ini içerir): `resume` / `sync` / `changes` | 150 (150) / 181 (251) / 108 (121) | 25 (44) / 181 (246) / 4 (6) | 64 (67) / 181 (241) / 49 (63) | 83 (93) / 181 (238) / 64 (67) | 35 (48) / 197 (255) / 23 (27) | 128 (129) / 181 (247) / 91 (120) | 128 (128) / 181 (249) / 117 (122) | 45 (68) / 197 (269) / 41 (46) |
+| Kabul, bütün koşunun toplamı (düğüm dökümü): kabul anında çalışan (ortalama) / beklerken bekleyen (ortalama) / reddedilen | 12,7 / 85,3 / 0 | 12,4 / 46,7 / 0 | 12,4 / 56,4 / 0 | 12,6 / 71,3 / 0 | 12,9 / 57,3 / 0 | 12,7 / 77,5 / 0 | 12,8 / 84,6 / 0 | 12,8 / 56,7 / 0 |
 | `ReplayComplete` p99 / en çok (ms) | 2.125 / 2.177 | 2.002 / 2.069 | 2.053 / 2.216 | 2.496 / 2.608 | 2.014 / 2.056 | 2.092 / 2.167 | 2.094 / 2.148 | 2.014 / 2.105 |
 | `ResyncRequired` tam / kapsamlı / konuşma | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
 | `RATE_LIMITED` patlamada (fan-out / tepki / düzenleme / sohbet) / dışında / HTTP 429; dökümde `request_queue` | 501 (183 / 291 / 27 / 0) / 0 / 0; 0 | 501 (171 / 306 / 24 / 0) / 0 / 0; 0 | 500 (182 / 287 / 31 / 0) / 0 / 0; 0 | 500 (183 / 288 / 29 / 0) / 0 / 0; 0 | 505 (177 / 296 / 32 / 0) / 0 / 0; 0 | 556 (209 / 313 / 34 / 0) / 0 / 0; 0 | 501 (174 / 299 / 28 / 0) / 0 / 0; 0 | 501 (190 / 279 / 32 / 0) / 0 / 0; 0 |
@@ -2181,11 +2186,33 @@ E:'de olduğunu da denetler); özetler `proof.py`, `phasedisk.py`, `edisk.py`, `
 | 4.2: patlama / dalga / sürekli | atılır / atılır / atılır | tutar / atılır / atılır | tutar / tutar / atılır | tutar / tutar / tutar | tutar / atılır / atılır | tutar / tutar / tutar | tutar / atılır / atılır | tutar / atılır / tutar |
 
 Her koşuda: ret yalnız patlama evresinde (500–556; `outsideBurst` 0), HTTP 429 0, düğümün sıra reddi 0, `ResyncRequired` 0,
-hata 0; bütün istemciler senkron; SQL maskesi sonda `0xFF00`; iki arama süreci başta hazır ve sonda çalışıyor; üreteç
+hata 0 (gönderim zaman aşımları ayrı, aşağıda); bütün istemciler senkron; SQL maskesi sonda `0xFF00`; iki arama süreci başta hazır ve sonda çalışıyor; üreteç
 geçerli (`invalidReasons` boş), zamanlayıcı gecikmesi p99 0,52–0,54 ms, 8 işlemcinin %41–45'i. Disklerde yavaş saniye yok (C: ve
 E:'de saniyelik ortalama gecikme hiç 100 ms'ye varmadı; E:'nin yazma p99'u 0,18–0,20 ms). `tempdb` hiçbir koşuda büyümedi.
 Kabulün `catch_up_rejected` satırı dökümlerde yok (0). Kabulün tepe değerleri (en çok çalışan ve bekleyen okuma) dökümde
-yalnız toplam ve sayı olarak durur: tabloda kabul anındaki ortalamalar var; dakikalık metrikler okunmadı.
+yalnız toplam ve sayı olarak durur: tabloda kabul anındaki ortalamalar var; dakikalık metrikler okunmadı. Kabulün iki satırı
+dalganın değil bütün koşunun toplamıdır: `sync` beklemesinin sayısı her koşuda 20.000'dir ve bunun 15.000'i rampanın ilk
+`/sync`'leridir; p99'u rampadan ayrılmadı.
+
+**Gönderim zaman aşımları.** Altı koşuda birer gönderim 15 sn içinde yanıt almadı ve aracın zaman aşımı sayacına girdi
+(hata sayılmaz): V1, V2, V3, V6, V7'de sohbet, V5'te fan-out; V0 ve V4'te 0. Araç zaman aşımını dalgası olan koşuda bağışlar
+(`LoadReport.cs`: `stream.Timeouts == 0 || wave`), nereye düştüğüne bakmaz. Her koşunun olay dosyasından (`events.json`:
+istemci başına başarısız gönderimler ve bağlantı kayıtları; çalışma klasöründe) altısı da dalganın dakikasındadır: gönderim
+dalganın hedeflenen anından (kararlı durumun 12. dakikası) sonra hedeflendi, aynı bağlantı birkaç milisaniye sonra dalgayla
+koparıldı (kapanış türü `Uncontrolled`, dalganın 5.000 koparmasından biri), istemci gönderimi ~16 sn sonra zaman aşımı saydı
+ve 0,16–1,27 sn sonra açılan yeni bağlantısıyla koşunun sonuna dek sürdü.
+
+| Koşu | Akış | Dalganın anından sonra hedeflendi (ms) | Bağlantının kopmasından önce (ms) | Zaman aşımı, hedeflenenden (sn) |
+|---|---|---|---|---|
+| V1 | sohbet | 50 | 14,9 | 15,96 |
+| V2 | sohbet | 130 | 0,8 | 15,88 |
+| V3 | sohbet | 852 | 1,4 | 15,17 |
+| V5 | fan-out | 420 | 0,7 | 15,58 |
+| V6 | sohbet | 72 | 0,7 | 15,94 |
+| V7 | sohbet | 190 | 2,8 | 15,84 |
+
+Dalganın 5.000 koparması her koşuda dalganın anından 2,6–16,6 ms sonra başlayıp 1.003–1.056 ms sonra bitti. İlk kaydın
+rev-1..3'ünde koşu başına 8–13 zaman aşımı vardı (akış başına 1–9), temel kümede 0.
 
 **Geçerlilik (4.2, `cpujudge.py`).** Sahibin sanal makineleri bu gece kümenin her koşusunda en az bir `vmmem` sürecinde
 ardışık ≥ 1 mantıksal işlemcilik dönemler gösterdi (en az beş ayrı `vmmem` süreci), ve dalganın ilk beş saniyesinde
@@ -2206,24 +2233,34 @@ Windows Defender'ın ağ denetimi süreci (`NisSrv`) beş dalgada 1,01–1,22 ma
 Atılan evrelerin hepsi sınırın çok altında geçti (bozulma altında tuttu, 4.2); karar vermezler. Diskin kuralı (hi) 2 ve (hl) 3
 ile (hn) 2 hiçbir evrede uygulanmadı: kalan evre yok.
 
-**Karar: madde 3'ün `rev` satırı bu makinede belirlenemedi** (4.2'nin yazıldığı gibi, koşu bütün olarak geçerli sayılınca:
-sekiz koşuda yalnız V3 ve V5'in üç evresi de geçerli; ikisi de geçti). Satırı kapatan ya da açan bir ürün sonucu yok: sekiz
-koşunun sekizi de her evrede geçti (dalga fan-out / sohbet ack p99 9,09–12,80 / 11,93–16,66; sürekli 3,28–3,68 /
-3,80–4,60; patlama 3,33–14,43 / 3,93–15,13). Kararı değiştirebilecek iki okuma liderindir: (a) **evre evre sayma** (4.2 bir
-evreyi atar; 5.1 her evreyi ayrı denetim sayar): üç evrenin her biri üç geçerli geçişle tutar (sürekli V3, V5, V7; patlama
-V1, V2, V3; dalga V2, V3, V5) ve satır **tutar**; ilk kaydın 5.2'sindeki rev-3 ise bir evredeki yabancı yük için bütün koşu
-olarak atılmıştı, ben o örneği izledim. (b) **`NisSrv`'nin yargılanmaması:** süreç korumalıdır (işlemci maskesi
-okunamıyor, örnekleyici `0x0` yazar), yükü dalganın ilk saniyelerinde, 5.000 bağlantı yeniden kurulurken geliyor (sekiz dalgada beş kez ≥ 1, üçünde < 1); bizim trafiğimizin sistem tarafındaki payı olabilir (`System` gibi), gösterilmedi. İlk kaydın
-izlenmeyen yargı betiği maskesi okunamayan süreçleri hiç yargılamıyordu (`judge_pair.py`: maske 0-23'e değmiyorsa atla). Bu
-okumayla V7 de bütün olarak geçerlidir ve satır üç geçerli koşuyla (V3, V5, V7) tutar.
+**Karar: madde 3'ün `rev` satırı tutar** (liderin kararı, `docs/m3-plan.md` P20 (ho) (1): geçerliliğin birimi evredir).
+4.2 bir evreyi atar ("bir evre … atılır", "tutulan evre tam sayılır"); 4.3 ve 4.4 evreleri tek tek atıp geçerli evrelerin en
+kötüsünü aldı; 5.1 her evreyi ayrı denetim sayar. Her evrenin üç geçerli ve geçen örneği var (fan-out / sohbet ack p99):
+sürekli V3, V5, V7 (3,33 / 3,94; 3,29 / 3,80; 3,42 / 3,97); patlama V1, V2, V3 (3,61 / 4,04; 3,46 / 3,94; 3,33 / 3,93;
+patlama V1–V7'nin hepsinde geçerli); dalga V2, V3, V5 (9,09 / 11,93; 12,80 / 14,75; 12,29 / 16,66; fan-out canlı teslim
+11,18 / 14,78 / 14,71). Atılan her evre de geçti (bozulma altında tuttu, 4.2): sekiz koşunun sekizi de her evrede geçti
+(dalga fan-out / sohbet ack p99 9,09–12,80 / 11,93–16,66; sürekli 3,28–3,68 / 3,80–4,60; patlama 3,33–14,43 / 3,93–15,13).
 
-**İzlenen sayılar.** Kabulün beklemesi koşudan koşuya artmadı: `resume` p99 sırayla 150 / 25 / 64 / 83 / 35 / 128 / 128 / 45 ms (V0–V7; `m3-wave3`'ün P1–P3'ünde 32 / 70 / 160), `sync` 181–197; `ReplayComplete` p99 2,00–2,50 sn (V3 en yüksek, 2.496 / en çok 2.608). Veritabanı küme boyunca 96,1M'den 103,4M
-mesaja büyüdü. V5'in patlamasındaki 14,4 / 15,1 ms, patlamanın içine düşen 248 ms'lik gen1 toplamasıyla aynı andadır
-(ret de o koşuda 556'ya çıktı); sınırın yarısının altında kalır.
+**Daha katı okuma (koşu bütün olarak geçerli olmalı).** Bu okumayla yedi kayıtlı koşunun yalnız ikisi (V3, V5) üç evresiyle
+geçerlidir (ikisi de geçti) ve satır belirlenemezdi. Kayıt dışı V0 kümenin sekiz koşusuna sayıldı (benim seçimim); bu yüzden bu
+okumanın izin verdiği sekizinci kayıtlı koşu alınmadı. İlk kaydın 5.2'sindeki rev-3 bütün olarak atılmıştı, ama iki nedenle
+(sürekli yük ajanının koşunun ortasında kapanması ve 20:54:04'teki katı kural); tek bir evrenin atıldığı bir örnek değildir.
+
+**`NisSrv`.** Süreç korumalıdır (işlemci maskesi okunamıyor, örnekleyici `0x0` yazar), yükü dalganın ilk saniyelerinde,
+5.000 bağlantı yeniden kurulurken geliyor (sekiz dalgada beş kez ≥ 1, üçünde < 1); bizim trafiğimizin sistem tarafındaki payı
+olabilir (`System` gibi), gösterilmedi. İlk kaydın izlenmeyen yargı betiği maskesi okunamayan süreçleri hiç yargılamıyordu
+(`judge_pair.py`: maske 0-23'e değmiyorsa atla). Yukarıdaki sayım onu katı kuralla yargılar; yargılanmasaydı V7 de bütün
+olarak geçerli olurdu. Lider bu süreç için kural eklemedi (P20 (ho) (2)).
+
+**İzlenen sayılar.** Kabulün beklemesi koşudan koşuya artmadı: `resume` p99 sırayla 150 / 25 / 64 / 83 / 35 / 128 / 128 / 45 ms (V0–V7; `m3-wave3`'ün P1–P3'ünde 32 / 70 / 160), `sync` 181–197 (ikisi de koşu toplamı); `ReplayComplete` p99 2,00–2,50 sn (V3 en yüksek, 2.496 / en çok 2.608). Veritabanı küme boyunca 96,1M'den 103,4M
+mesaja büyüdü. V5'in patlamasında yargılanan fan-out ve sohbet satırları geçti (14,43 / 15,13); düğümün patlamaya düşen
+248 ms'lik gen1 duraklaması (03:48:04) sırasında patlamanın tepki onayı p99'u 179,58 ms'ye, değişikliğin canlı teslimi
+p99'u 177,66 ms'ye çıktı (öteki koşuların patlamasında tepki onayı 4,02–5,55); bunlar yargılanmaz. Ret de o koşuda 556'ya
+çıktı.
 
 ### 8.4 Web bütçeleri (madde 7)
 
-**Plan (koşulardan önce yazıldı).** 6.3 gibi: `main` `83a50d7`'nin web uygulamasının üretim derlemesi (betiğin kendi
+**Plan (görev tanımından; bu metin kümeden sonra yazıldı).** 6.3 gibi: `main` `83a50d7`'nin web uygulamasının üretim derlemesi (betiğin kendi
 derlemesi), `clients/tools/web-perf` (`main`'deki düzeltilmiş ölçü: satır kullanıcının görebildiği an sayılır, eski okuma
 "old rule: in the DOM" diye aynı koşuda yanında yazılır; P20 (gz), (hb)), `--feature-level 3 --variants fix`, doğal hızda beş
 koşu ve yanında 4× kümesi; tarayıcı ve alt süreçleri sınırsız; iki küme durmuş, bizim başka hiçbir şeyimiz koşmuyor (yalnız bir
@@ -2271,11 +2308,11 @@ geri dönüş 25,1 (25,1), soğuk açılış → yazmaya hazır 1.585–1.587 (a
 |---|---|---|
 | Madde 4, arama p99 < 100 ms (500M, yük yanında) | **tutar** | M1, M2, M3: p99 76,3 / 75,2 / 74,6 ms; aşan 41 / 35 / 28 (sınır 133) |
 | Madde 4, görünürlük p99 ≤ 2 sn | **tutar** | M1, M2, M3: en kötü p99 663 ms |
-| Madde 3, `rev` (sürekli, patlama, dalga) | **bu makinede belirlenemedi** (4.2 koşu bütün olarak) | Geçerli koşular yalnız V3, V5 (ikisi de geçti); sekiz koşunun hepsi her evrede geçti. Evre evre okumayla ya da `NisSrv` yargılanmadan **tutar** (8.3) |
+| Madde 3, `rev` (sürekli, patlama, dalga) | **tutar** (geçerliliğin birimi evre; liderin kararı, P20 (ho) (1)) | Geçerli ve geçen evreler: sürekli V3, V5, V7; patlama V1, V2, V3 (V1–V7'de geçerli); dalga V2, V3, V5. Sekiz koşunun hepsi her evrede geçti; atılan evreler bozulma altında tuttu. Koşu bütün olarak sayılsaydı (daha katı okuma) yedi kayıtlı koşunun ikisi (V3, V5) geçerli olur ve satır belirlenemezdi; V0 sekize sayıldığı için o okumanın izin verdiği bir kayıtlı koşu daha alınmadı (8.3) |
 | Madde 7, web bütçeleri | **tutar** | Beş koşunun ortancası, doğal hız (8.4) |
 
 **Atılan ve kayıt dışı koşular.** W0 (kayıt dışı ısınma; soğuk, 125 aşan, p99 99,3); V0 (kayıt dışı; geçti; 4.2 üç evresini de
-atardı); V1, V2, V4, V6, V7'nin evreleri 8.3'ün tablosundaki nedenlerle atıldı (hepsi geçmişti). Arama kümesinde atılan koşu
+atardı); V1, V2, V4, V6, V7'nin evreleri 8.3'ün tablosundaki nedenlerle atıldı (hepsi geçmişti: bozulma altında tuttu). Arama kümesinde atılan koşu
 yok. Durdurulan ya da sayılmayan başka koşu yok.
 
 **Uygulamada bir sapma.** M1 sıralayıcıya "M1,M2,M3" tek dizesiyle geçti ve tek başına koştu; klasörü sonradan M1 adını aldı,
