@@ -2456,7 +2456,10 @@ canlı belge (önce 522.178.127; fark koşunun beslemesi), son commit'te silinmi
 
 **Kriterin cümlesi (P20 (bo)): 500M'de bir temizlik geçişi bu düzenekte 323 sn sürdü ve ~6 GB yeniden yazdı; besleme ve sorgular
 sürdü, başarısız sorgu yok.** Silmeler son kesimlerde toplu olduğu için (üç kesim, 4,7 GB) bu, belgedeki "her kesimde silme"
-durumunun (indeksin tamamı, ~1 saat) değil, bugünkü indeksin sayısıdır.
+durumunun (indeksin tamamı, ~1 saat) değil, bugünkü indeksin sayısıdır: **en iyi durumdur**. P20 (bo)'nun açık sayısı (silmeleri
+geçmişe yayılmış 500M indeksin haftalık geçişi, tahmini 45–60 dk, ve o sırada beslemenin en yavaş uygulaması) bununla ölçülmüş
+olmaz. Satırın bu en iyi durumla mı kapanacağı, yoksa ~1 saatlik sınırla M3'ün açık kaydı ya da M7'nin listesi olarak mı
+kalacağı (parti uygulama süresinin ölçeri ve geçişi elle başlatan bir komutla birlikte) liderin kararıdır; bu kayıt onu kapatmaz.
 
 **Ölçülmeyenler.** Beslemenin parti uygulama süresi için ürünün ölçeri yok: "en uzun duruş" yukarıdaki dolaylı görüşlerdir
 (durum satırının gecikmesi, dakikalık en çok gecikme, sürecin duraklamaları), parti başına süre değildir. Tatbikat 1'in yükünün
@@ -2465,4 +2468,7 @@ p99'u yalnız bütün koşu için var (kurma penceresi yalnız 100 ms'yi aşan o
 
 **Düzenek, tatbikatlardan sonra** (12:28 UTC): iki kümenin düğümleri, arama süreçleri ve LocalDB örnekleri durmuş; iki
 `cluster.json` tatbikatlardan önceki baytlarıyla; `m3pair`'in s0'ı `gen-20261204T062504353-15c5`'i (yeni kuşak), s1'i
-`gen-20261202T111559111-d672`'yi tutar.
+`gen-20261202T111559111-d672`'yi tutar. `m3search`'ün 500M'lik indeksi artık başka biçimdedir: tatbikattan önce okunan son
+commit'te 43 kesim ve 1.526.407 silinmiş belge, şimdi 53 kesim (on küçük yeni kesim, dört kesim yeniden yazılmış), silinmiş 0,
++1,76M belge. 43 kesim 8.2'nin kümelerinden sonra kalan düzendir (kümeler büyük kesimleri aynı olan bu düzende koştu); bu indekste alınacak bir arama satırı koşusu (örneğin
+`m3-search-skew`'den sonra) 8.2 ile karşılaştırılırken kesim düzeninin farkı yanına yazılır.
