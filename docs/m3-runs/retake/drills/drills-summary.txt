@@ -1,0 +1,231 @@
+# m3-drills: event timelines and window counts (made from the run folders; no paths, process ids or names)
+
+## Drill 1 (R1, m3pair): search process events (35xx/36xx, 1582 pauses)
+-- s0
+2026-12-04T06:19:01.376Z 3500 Documents=104071744 HasPosition=True Created=False
+2026-12-04T06:19:18.514Z 3621 Generation=gen-20261202T111559110-b6f3 Segments=39 Documents=106130107 SummarySeconds=2.6535763 ReadSeconds=14.4619654
+2026-12-04T06:19:18.526Z 3601 Generation=gen-20261202T111559110-b6f3 Documents=104071744 ChangeId=235045
+2026-12-04T06:33:40.962Z 1582 DurationMs=134 StartUtc=12/04/2026 06:33:38 Kind=thread_pool DedicatedLateMs=0 ThreadPoolLateMs=134 GcPauseMs=0 Generation=-1 Reason=none Blocking=False
+2026-12-04T09:38:47.701Z 3500 Documents=112341024 HasPosition=True Created=False
+2026-12-04T09:39:11.872Z 3621 Generation=gen-20261204T062504353-15c5 Segments=31 Documents=112345664 SummarySeconds=2.3972405 ReadSeconds=21.7741824
+2026-12-04T09:40:37.131Z 3609 Previous=gen-20261202T111559110-b6f3 Current=gen-20261204T062504353-15c5
+2026-12-04T09:40:38.421Z 3501 
+2026-12-04T10:54:18.280Z 3501 
+-- s1
+2026-12-04T06:19:01.359Z 3500 Documents=104071744 HasPosition=True Created=False
+2026-12-04T06:19:18.796Z 3621 Generation=gen-20261202T111559111-d672 Segments=38 Documents=105952026 SummarySeconds=2.6121198 ReadSeconds=14.8022554
+2026-12-04T06:19:18.807Z 3601 Generation=gen-20261202T111559111-d672 Documents=104071744 ChangeId=235045
+2026-12-04T07:45:06.969Z 1582 DurationMs=125 StartUtc=12/04/2026 07:45:04 Kind=thread_pool DedicatedLateMs=0 ThreadPoolLateMs=125 GcPauseMs=0 Generation=-1 Reason=none Blocking=False
+2026-12-04T07:52:30.964Z 1582 DurationMs=102 StartUtc=12/04/2026 07:52:28 Kind=thread_pool DedicatedLateMs=0 ThreadPoolLateMs=102 GcPauseMs=0 Generation=-1 Reason=none Blocking=False
+2026-12-04T09:30:07.912Z 1582 DurationMs=109 StartUtc=12/04/2026 09:30:05 Kind=gc DedicatedLateMs=109 ThreadPoolLateMs=0 GcPauseMs=107 Generation=2 Reason=InducedLowMemory Blocking=True
+2026-12-04T10:54:19.345Z 3501 
+-- rebuild CLI (yanki search rebuild)
+2026-12-04T06:25:04.537Z 3500 Documents=0 HasPosition=False Created=True
+2026-12-04T06:25:04.592Z 3603 Generation=gen-20261204T062504353-15c5 ChangeStart=235083
+2026-12-04T09:22:51.465Z 3604 Documents=104194881 Seconds=10667.1872538
+2026-12-04T09:38:46.161Z 3501 
+2026-12-04T09:38:46.175Z 3605 Generation=gen-20261204T062504353-15c5 Documents=112341024 Seconds=11621.9070371
+CLI exit 0; started 2026-12-04T06:25:03.80Z, ended 2026-12-04T09:38:46.32Z (11,623 s wall)
+
+-- s0/s1 query_duration counters at stop (index queries answered, whole process life 06:19-10:54Z)
+s0 query_duration {"result":"ok"} count 210189
+s1 query_duration {"result":"ok"} count 210190
+metrics_1m: no search.failovers row in any minute of the run (a Total series is written only for a minute with an event)
+search_nodes polled every 2 s 06:25-10:45Z: s0 and s1 ready=1 in all 7,802 rows each; status at most 4.5 s old
+
+-- query windows (yanki-wsload search raw lines; every request with its own time)
+client start 2026-12-04T06:24:03.603417+00:00; requests 320749; probe samples 27932; first 2026-12-04T06:24:03.614417+00:00 last 2026-12-04T10:45:03.564417+00:00
+all: 2026-12-04T06:24:03.614417+00:00 .. 2026-12-04T10:45:04.564417+00:00  n 320749  statuses {200: 320749}  failed(status 0) 0  p50 15.40 p90 28.80 p99 49.34 max 374.63  over100 110  only200 p99 49.34
+   probe: delete n 6983 p99 693 max 1135; edit-new n 6983 p99 710 max 1223; edit-old n 6983 p99 698 max 1017; new n 6983 p99 706 max 1016; timed out 0
+build: 2026-12-04T06:25:03.800000+00:00 .. 2026-12-04T09:40:37.130000+00:00  n 240383  statuses {200: 240383}  failed(status 0) 0  p50 16.87 p90 30.50 p99 52.14 max 304.74  over100 103  only200 p99 52.14
+   probe: delete n 5222 p99 698 max 848; edit-new n 5223 p99 720 max 852; edit-old n 5223 p99 709 max 862; new n 5223 p99 712 max 982; timed out 0
+prepare: 2026-12-04T09:38:46+00:00 .. 2026-12-04T09:40:37.130000+00:00  n 2295  statuses {200: 2295}  failed(status 0) 0  p50 18.54 p90 33.27 p99 56.56 max 93.81  over100 0  only200 p99 56.56
+   probe: delete n 49 p99 680 max 680; edit-new n 50 p99 686 max 686; edit-old n 50 p99 692 max 692; new n 50 p99 787 max 787; timed out 0
+swapmin: 2026-12-04T09:40:07+00:00 .. 2026-12-04T09:41:07+00:00  n 1229  statuses {200: 1229}  failed(status 0) 0  p50 17.40 p90 30.33 p99 48.57 max 79.60  over100 0  only200 p99 48.57
+   probe: delete n 25 p99 1135 max 1135; edit-new n 25 p99 1020 max 1020; edit-old n 24 p99 1017 max 1017; new n 24 p99 1016 max 1016; timed out 0
+swap-1m: 2026-12-04T09:39:37+00:00 .. 2026-12-04T09:40:37.130000+00:00  n 1240  statuses {200: 1240}  failed(status 0) 0  p50 18.22 p90 31.90 p99 53.97 max 79.60  over100 0  only200 p99 53.97
+   probe: delete n 25 p99 680 max 680; edit-new n 26 p99 672 max 672; edit-old n 26 p99 692 max 692; new n 26 p99 787 max 787; timed out 0
+swap+1m: 2026-12-04T09:40:37.130000+00:00 .. 2026-12-04T09:41:37+00:00  n 1227  statuses {200: 1227}  failed(status 0) 0  p50 15.50 p90 28.00 p99 39.35 max 66.95  over100 0  only200 p99 39.35
+   probe: delete n 25 p99 1135 max 1135; edit-new n 24 p99 1223 max 1223; edit-old n 24 p99 1017 max 1017; new n 24 p99 1016 max 1016; timed out 0
+after: 2026-12-04T09:40:37.130000+00:00 .. 2026-12-04T10:46:00+00:00  n 79126  statuses {200: 79126}  failed(status 0) 0  p50 12.45 p90 21.55 p99 33.56 max 102.09  over100 1  only200 p99 33.56
+   probe: delete n 1734 p99 672 max 1135; edit-new n 1733 p99 681 max 1223; edit-old n 1733 p99 673 max 1017; new n 1733 p99 686 max 1016; timed out 0
+
+## Drill 2 (P1, m3search): search process events
+2026-12-04T11:41:29.226Z 3500 Documents=522178127 HasPosition=True Created=False
+2026-12-04T11:42:46.783Z 3621 Generation=gen-20261202T103520739-c8c3 Segments=55 Documents=524260845 SummarySeconds=7.6025156 ReadSeconds=69.9241117
+2026-12-04T11:42:46.793Z 3601 Generation=gen-20261202T103520739-c8c3 Documents=522178127 ChangeId=14093
+2026-12-04T11:51:47.943Z 3617 Generation=gen-20261202T103520739-c8c3 AgeHours=41.0159263160278
+2026-12-04T11:55:37.957Z 1582 DurationMs=119 StartUtc=12/04/2026 11:55:35 Kind=gc DedicatedLateMs=111 ThreadPoolLateMs=111 GcPauseMs=119 Generation=2 Reason=AllocSmall Blocking=True
+2026-12-04T11:57:11.182Z 3618 Generation=gen-20261202T103520739-c8c3 Seconds=323.2437005
+2026-12-04T12:27:36.516Z 3501 
+
+-- query windows
+client start 2026-12-04T11:47:21.050039+00:00; requests 46310; probe samples 3399; first 2026-12-04T11:47:21.061039+00:00 last 2026-12-04T12:22:21.011039+00:00
+all: 2026-12-04T11:47:21.061039+00:00 .. 2026-12-04T12:22:22.011039+00:00  n 46310  statuses {200: 46310}  failed(status 0) 0  p50 10.37 p90 41.62 p99 100.05 max 611.28  over100 464  only200 p99 100.05
+   probe: delete n 849 p99 655 max 719; edit-new n 850 p99 653 max 771; edit-old n 850 p99 654 max 774; new n 850 p99 767 max 1267; timed out 0
+steady: 2026-12-04T11:48:21+00:00 .. 2026-12-04T12:22:22+00:00  n 44985  statuses {200: 44985}  failed(status 0) 0  p50 10.21 p90 40.68 p99 90.96 max 611.28  over100 324  only200 p99 90.96
+   probe: delete n 826 p99 655 max 719; edit-new n 827 p99 653 max 771; edit-old n 827 p99 654 max 774; new n 826 p99 762 max 1148; timed out 0
+prepass: 2026-12-04T11:48:21+00:00 .. 2026-12-04T11:51:47.940000+00:00  n 4624  statuses {200: 4624}  failed(status 0) 0  p50 13.18 p90 55.33 p99 116.77 max 364.81  over100 80  only200 p99 116.77
+   probe: delete n 82 p99 654 max 654; edit-new n 82 p99 653 max 653; edit-old n 82 p99 652 max 652; new n 82 p99 767 max 767; timed out 0
+pass: 2026-12-04T11:51:47.940000+00:00 .. 2026-12-04T11:57:11.180000+00:00  n 7159  statuses {200: 7159}  failed(status 0) 0  p50 11.54 p90 45.15 p99 96.10 max 611.28  over100 63  only200 p99 96.10
+   probe: delete n 130 p99 661 max 667; edit-new n 130 p99 659 max 662; edit-old n 130 p99 654 max 664; new n 129 p99 773 max 1148; timed out 0
+postpass: 2026-12-04T11:57:11.180000+00:00 .. 2026-12-04T12:22:22+00:00  n 33202  statuses {200: 33202}  failed(status 0) 0  p50 9.38 p90 37.59 p99 81.69 max 336.34  over100 181  only200 p99 81.69
+   probe: delete n 614 p99 655 max 719; edit-new n 615 p99 651 max 771; edit-old n 615 p99 654 max 774; new n 615 p99 656 max 900; timed out 0
+
+-- metrics_1m search.feed_lag_ms of s0 per minute (count, max, p50, p99)
+11:45 n 158 max 12,6 p50 7.75 p99 11.5
+11:46 n 218 max 27,6 p50 7.75 p99 11.5
+11:47 n 217 max 1.155,3 p50 8.5 p99 19.0
+11:48 n 221 max 1.128,2 p50 7.75 p99 1088.0
+11:49 n 217 max 1.120,7 p50 7.75 p99 25.0
+11:50 n 217 max 1.173,7 p50 8.5 p99 19.0
+11:51 n 221 max 1.112,3 p50 7.75 p99 1088.0
+11:52 n 222 max 1.128,3 p50 7.75 p99 1088.0
+11:53 n 215 max 1.142,7 p50 8.5 p99 1088.0
+11:54 n 229 max 1.142,3 p50 8.5 p99 1088.0
+11:55 n 218 max 1.108,6 p50 7.75 p99 17.0
+11:56 n 219 max 1.120,9 p50 7.75 p99 116.0
+11:57 n 218 max 120,2 p50 7.25 p99 13.5
+11:58 n 216 max 105,7 p50 7.75 p99 54.0
+11:59 n 217 max 199,0 p50 7.25 p99 17.0
+12:00 n 218 max 1.126,9 p50 7.75 p99 27.0
+12:01 n 221 max 1.134,6 p50 7.75 p99 1088.0
+12:02 n 220 max 1.124,5 p50 7.25 p99 1088.0
+12:03 n 220 max 1.132,9 p50 7.25 p99 1088.0
+12:04 n 219 max 1.107,2 p50 7.25 p99 152.0
+12:05 n 217 max 57,2 p50 7.25 p99 14.5
+12:06 n 217 max 49,0 p50 7.25 p99 19.0
+12:07 n 218 max 1.105,2 p50 7.25 p99 10.5
+12:08 n 219 max 1.124,5 p50 7.25 p99 14.5
+12:09 n 218 max 1.113,7 p50 7.25 p99 10.5
+12:10 n 218 max 1.120,1 p50 7.25 p99 25.0
+12:11 n 217 max 15,1 p50 7.25 p99 12.5
+12:12 n 218 max 1.106,5 p50 7.25 p99 17.0
+12:13 n 218 max 1.107,0 p50 7.25 p99 25.0
+12:14 n 220 max 1.130,1 p50 7.25 p99 1088.0
+12:15 n 220 max 1.115,2 p50 7.25 p99 13.5
+12:16 n 216 max 25,4 p50 7.75 p99 15.5
+12:17 n 218 max 1.153,3 p50 7.75 p99 124.0
+12:18 n 222 max 1.118,2 p50 7.75 p99 1088.0
+12:19 n 216 max 28,5 p50 7.75 p99 19.0
+12:20 n 219 max 1.127,3 p50 7.75 p99 184.0
+12:21 n 218 max 1.132,2 p50 7.75 p99 21.0
+12:22 n 225 max 1.119,1 p50 7.75 p99 1088.0
+12:23 n 217 max 176,1 p50 7.75 p99 10.5
+12:24 n 219 max 1.227,0 p50 7.75 p99 11.5
+12:25 n 217 max 12,7 p50 7.75 p99 10.5
+12:26 n 220 max 1.128,2 p50 7.75 p99 34.0
+12:27 n 59 max 34,8 p50 7.75 p99 34.0
+
+-- last commit of the 500M index, read without a writer (SegmentInfos.Read), before and after
+>> before (2026-12-04 05:25Z)
+segments file segments_ouu
+data yanki.index.format = 4
+data yanki.feed.message = 01a23eab-f7af-744e-8374-f5c3c9584392
+data yanki.feed.change = 14093
+data yanki.deleted.since = 639318342506052080 (2026-12-02T18:50:50.6052080Z)
+seg _vk    docs    16200000 del         0 bytes     3404458836
+seg _1qa   docs    16019611 del         0 bytes     3369690186
+seg _2l5   docs    15951773 del         0 bytes     3358919186
+seg _3fz   docs    15814528 del         0 bytes     3330925085
+seg _4b1   docs    15814088 del         0 bytes     3332069581
+seg _55r   docs    15892107 del         0 bytes     3348524564
+seg _60i   docs    15893775 del         0 bytes     3348322572
+seg _6vg   docs    15852526 del         0 bytes     3340401618
+seg _7qh   docs    15761592 del         0 bytes     3324583965
+seg _8l5   docs    15785843 del         0 bytes     3329398890
+seg _9g5   docs    15633661 del         0 bytes     3299636069
+seg _aaw   docs    15705605 del         0 bytes     3311542582
+seg _b5q   docs    15800072 del         0 bytes     3331061251
+seg _c0l   docs    15615953 del         0 bytes     3293624358
+seg _cvh   docs    15858866 del         0 bytes     3343648517
+seg _dqa   docs    15799732 del         0 bytes     3333576137
+seg _el7   docs    15771743 del         0 bytes     3326150831
+seg _fg2   docs    15666985 del         0 bytes     3306457473
+seg _gb3   docs    15761540 del         0 bytes     3323515675
+seg _h5w   docs    15725154 del         0 bytes     3315230482
+seg _i0m   docs    15631263 del         0 bytes     3299027092
+seg _ivg   docs    15784735 del         0 bytes     3327452392
+seg _jqd   docs    15697250 del         0 bytes     3310165767
+seg _kla   docs    15636254 del         0 bytes     3299479624
+seg _lg1   docs    15711174 del         0 bytes     3315381714
+seg _max   docs    15785601 del         0 bytes     3329249700
+seg _n5t   docs    15703292 del         0 bytes     3312669427
+seg _o0n   docs    15696654 del         0 bytes     3312234296
+seg _ovi   docs    15769644 del         0 bytes     3325462731
+seg _pqk   docs    15658979 del         0 bytes     3303793312
+seg _ql8   docs    15756272 del         0 bytes     3321207819
+seg _vm7   docs    12824653 del         0 bytes     2904004415
+seg _17cz  docs     5166065 del    383071 bytes     1558724287
+seg _1ihc  docs     5214182 del    593503 bytes     1573142370
+seg _1sv9  docs     5171131 del    549833 bytes     1560816524
+seg _25ib  docs     6081747 del         0 bytes     1832438463
+seg _25nh  docs       73845 del         0 bytes       22952331
+seg _25o2  docs        8023 del         0 bytes        2518357
+seg _25on  docs        7348 del         0 bytes        2362543
+seg _25oo  docs         391 del         0 bytes         140828
+seg _25op  docs         378 del         0 bytes         131668
+seg _25oq  docs         393 del         0 bytes         135721
+seg _25or  docs         106 del         0 bytes          38339
+total segments 43 docs 523704534 deleted 1526407 live 522178127 bytes 112585267578; segments with deletions 3 holding 4692683181 bytes
+>> after (2026-12-04 12:30Z)
+segments file segments_qp0
+data yanki.index.format = 4
+data yanki.feed.message = 01a24105-e91f-75a4-9fba-df0aaaf47aff
+data yanki.feed.change = 15793
+data yanki.deleted.since = 639319819079445296 (2026-12-04T11:51:47.9445296Z)
+data yanki.purge.ms = 323236
+seg _vk    docs    16200000 del         0 bytes     3404458836
+seg _1qa   docs    16019611 del         0 bytes     3369690186
+seg _2l5   docs    15951773 del         0 bytes     3358919186
+seg _3fz   docs    15814528 del         0 bytes     3330925085
+seg _4b1   docs    15814088 del         0 bytes     3332069581
+seg _55r   docs    15892107 del         0 bytes     3348524564
+seg _60i   docs    15893775 del         0 bytes     3348322572
+seg _6vg   docs    15852526 del         0 bytes     3340401618
+seg _7qh   docs    15761592 del         0 bytes     3324583965
+seg _8l5   docs    15785843 del         0 bytes     3329398890
+seg _9g5   docs    15633661 del         0 bytes     3299636069
+seg _aaw   docs    15705605 del         0 bytes     3311542582
+seg _b5q   docs    15800072 del         0 bytes     3331061251
+seg _c0l   docs    15615953 del         0 bytes     3293624358
+seg _cvh   docs    15858866 del         0 bytes     3343648517
+seg _dqa   docs    15799732 del         0 bytes     3333576137
+seg _el7   docs    15771743 del         0 bytes     3326150831
+seg _fg2   docs    15666985 del         0 bytes     3306457473
+seg _gb3   docs    15761540 del         0 bytes     3323515675
+seg _h5w   docs    15725154 del         0 bytes     3315230482
+seg _i0m   docs    15631263 del         0 bytes     3299027092
+seg _ivg   docs    15784735 del         0 bytes     3327452392
+seg _jqd   docs    15697250 del         0 bytes     3310165767
+seg _kla   docs    15636254 del         0 bytes     3299479624
+seg _lg1   docs    15711174 del         0 bytes     3315381714
+seg _max   docs    15785601 del         0 bytes     3329249700
+seg _n5t   docs    15703292 del         0 bytes     3312669427
+seg _o0n   docs    15696654 del         0 bytes     3312234296
+seg _ovi   docs    15769644 del         0 bytes     3325462731
+seg _pqk   docs    15658979 del         0 bytes     3303793312
+seg _ql8   docs    15756272 del         0 bytes     3321207819
+seg _vm7   docs    12824653 del         0 bytes     2904004415
+seg _26fv  docs     4782994 del         0 bytes     1442554180
+seg _26ka  docs     4620679 del         0 bytes     1393584879
+seg _26og  docs     4621298 del         0 bytes     1394724278
+seg _26sr  docs     5542075 del         0 bytes     1669904272
+seg _2620  docs      729095 del         0 bytes      221496047
+seg _27os  docs      736884 del         0 bytes      223998904
+seg _29bf  docs      735704 del         0 bytes      223397870
+seg _29h7  docs       73616 del         0 bytes       22919442
+seg _29n2  docs       73429 del         0 bytes       22831514
+seg _29nn  docs        7344 del         0 bytes        2274841
+seg _29o8  docs        7310 del         0 bytes        2295560
+seg _29ot  docs        7327 del         0 bytes        2279872
+seg _29pe  docs        7340 del         0 bytes        2306443
+seg _29pz  docs        7316 del         0 bytes        2326702
+seg _29qk  docs        7338 del         0 bytes        2349714
+seg _29ql  docs         381 del         0 bytes         131725
+seg _29qm  docs         391 del         0 bytes         126675
+seg _29qn  docs         390 del         0 bytes         130247
+seg _29qo  docs         391 del         0 bytes         134105
+seg _29qp  docs         378 del         0 bytes         125179
+seg _29qq  docs         372 del         0 bytes         128356
+total segments 53 docs 523942977 deleted 0 live 523942977 bytes 112661886952; segments with deletions 0 holding 0 bytes

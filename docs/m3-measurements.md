@@ -2328,3 +2328,147 @@ düğümsüzdür (6. bölümün okuma kuralı aynen). Arama yürüyüşünün ke
 **Düzenek, ölçümden sonra** (2026-12-04 ~05:10 UTC): iki kümenin düğümleri, arama süreçleri ve LocalDB örnekleri durmuş;
 `cluster.json`'lar kaydın düzeninde (`m3search`'ünkü değişmedi); dört veritabanı dosyası E:'deki klasörde; Extended Events
 oturumu yok. `machine-reserved.flag` son kayıtlı koşu (web, 04:57:54) biter bitmez, 04:58:07 UTC'de kaldırıldı.
+
+### 8.6 Tatbikatlar: sorgular altında yeniden kurma ve silinen metin temizliği (2026-12-04, `m3-drills`)
+
+Yeniden ölçümün dışarıda bıraktığı iki tatbikat. Kayıt kümesi değildirler: 4.2'nin geçerlilik kuralları uygulanmadı, hiçbir
+gecikme satırına karar vermezler. Cevapladıkları, çıkış kriterinin iki cümlesidir. Ham dosyalar `docs/m3-runs/retake/drills/`:
+koşu başına yükün ve arama istemcisinin raporu (`R1-*`, `P1-*`) ve `drills-summary.txt` (arama süreçlerinin olayları, pencere
+sayımları, 500M'lik indeksin son commit'i önce ve sonra). İşlemci, disk ve bellek örnekleri, SQL görüntüleri, düğüm dökümleri
+ve istek başına satırlar çalışma klasöründe durur (süreç adları, kimlikleri ve yerel yollar taşırlar).
+
+**Ortak koşullar ve kaydın kümelerinden farkları.**
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` `36a9681`, Release, ayrık çalışma ağacında; sunucu kodu 8.1'in `83a50d7`'siyle aynı (aradaki commit'ler yalnız belge). İndeks biçimi 4 (ana dal 4 okur; iki kümenin indeksi de 4, açılmadan commit verisinden okundu) |
+| **İşlemciler** | **Kaydın kümelerinden farklı:** üreteçler ve arama istemcisi 0-7, SQL 8-15 (iş nesnesi; yük aracı sonda `0xFF00` geri okudu), api düğümü, arama süreçleri ve yeniden kurma komutu **16-23** (kayıtta 16-31). 24-31'de pilotun istemcileri çalışıyordu; pilot duraklatılmadı ve hiçbir şeyine dokunulmadı |
+| Arama mesh'i | Açık (`search up --mesh on`): sorgular arama süreçlerine gider (7.9 gibi). `m3pair`'in kayıt düzeninde kapalıdır; küme tanımı sonda bayt bayt kaydın düzenine geri kondu |
+| Veritabanı dosyaları | 8.1'deki gibi ikinci diskte; `tempdb` her örnek başlatmasından sonra 256 / 128 MB; Extended Events oturumu yok, ayar değişmedi |
+| Pilot | Çalışıyordu (24-31) |
+| Bayrak | Her tatbikat `load-running.flag`'i tuttu; `machine-reserved.flag` yoktu |
+
+**Durdurulan denemeler.** Tatbikat 1'in ilk denemesi (R0, 06:00–06:17 UTC) ilk 10 dakikasında saniyede 9.150–9.800 belge tarıyordu;
+190 dakikalık sorgu istemcisi yer değiştirmeden önce bitecekti: durduruldu (yeniden kurma komutu sonlandırıldı; yarım kuşağı ürün bir
+sonraki açılışta kendisi sildi) ve istemci 260 dakikayla yeniden başlatıldı. Tatbikat 2'nin iki erken denemesi beklerken durduruldu:
+biri sürücünün saat ayrıştırma hatasıyla (hiçbir şey başlamadı), öteki (05:41–05:44) LocalDB örneği sürücünün beklemesi sırasında
+kendiliğinden durduğu için (yeniden başlayan SQL süreci iş nesnesinin dışındaydı; yükten önce durduruldu, temizlik geçişi başlamadı).
+
+#### Tatbikat 1: `m3pair`'de sorgular altında `yanki search rebuild` (R1, 06:18–10:54 UTC)
+
+**Plan.** 7.9'un düzeni: madde 3'ün yükü (`load --search`, 15.000 istemci, 200 + 500 msg/s; 270 dk kararlı) ve kararlı durumun
+2. dakikasından saniyede 20 sorgu (50M'lik verinin altı sorguluk karışımı, 7.8; sonda açık; 1 dk ısınma + 260 dk), sorgu
+istemcisinin 60. saniyesinde arama süreci 0'ın dizininde ürünün komutu `yanki search rebuild` (sınırsız tarama). **Önceden yapılan
+hesap:** başta ~104M mesaj ve tarama sırasında eklenenler; 7.9'un hızıyla (yük ve sorgu altında 13.800 belge/sn) ve bu düzenekte
+iki kurmanın 8 işlemcide aldığı hızla (14.570) bugün 16-23'ü api düğümü ve iki arama süreciyle paylaşan kurma için 10.000–15.000
+belge/sn, yani 1,9–3,0 saat; C:'ye ikinci bir kuşak, eskisi kadar (~31 GB) artı aradaki belgeler, 32–34 GB. Gerçekleşen hız
+aralığın altına düştü; istemci süresi R0'dan sonra buna göre uzatıldı.
+
+| Sayı | Değer |
+|---|---|
+| Başlangıç | yeniden kurma 06:25:03,8; sorgu istemcisi 06:24:03 – 10:45:04 |
+| Tarama | 104.194.881 belge, 10.667 sn (**9.768 belge/sn**), 09:22:51'de bitti, yetişme başladı |
+| Kurma bitti (olay 3605) | 09:38:46: `gen-20261204T062504353-15c5` `current` oldu, 112.341.024 belge, **11.622 sn (193,7 dk)**; komut 0 ile çıktı |
+| Çalışan süreç (s0) | 09:38:47 yeni kuşağı açtı, 09:39:11 ısıttı (31 kesim; özetler 2,4 sn, okuma 21,8 sn), yetiştirdi ve **09:40:37,131'de değiştirdi** (olay 3609, `…b6f3` → `…15c5`); eski kuşağı 09:40:38'de kapattı, klasörü 09:40:49'daki listede yoktu |
+| C: | Yeni kuşak yer değiştirmeden önce en çok 36,1 GB, eskisinin (33,5 GB) yanında; C:'nin boş alanı en az 370,7 GB |
+| Veritabanı | 104.071.744 → 115.502.727 mesaj; veri dosyası 33.139 → 36.770 MB dolu (44.000) |
+
+**Yer değiştirme sorgu trafiğinin içindeydi:** istemcinin başlangıcından 3 sa 16 dk sonra, bitişinden 64,5 dk önce.
+
+**Sorgular** (her istek kendi süresiyle; süreler ms; pencereler istemcinin istek satırlarından, `drills-summary.txt`'teki
+pencere sayımları; istemcinin kendi raporu `R1-search.json` yalnız ısınmadan sonrasını sayar):
+
+| Pencere | İstek | 200 olmayan / başarısız | p50 | p99 | En çok |
+|---|---|---|---|---|---|
+| Bütün koşu, 1 dk ısınma dahil (06:24–10:45; istek satırlarından) | 320.749 | 0 / 0 | 15,4 | 49,3 | 374,6 |
+| Bütün koşu, ısınmasız (`R1-search.json`'un `all`'u) | 319.513 | 0 / 0 | 15,4 | 49,4 | 304,7 |
+| Kurma boyunca (06:25:03,8 – yer değiştirme) | 240.383 | 0 / 0 | 16,9 | 52,1 | 304,7 |
+| Hazırlık (kurmanın bitişi – yer değiştirme, 111 sn) | 2.295 | 0 / 0 | 18,5 | 56,6 | 93,8 |
+| **Yer değiştirmenin dakikası** (09:40:07 – 09:41:07) | 1.229 | 0 / 0 | 17,4 | **48,6** | 79,6 |
+| Yer değiştirmeden önceki 60 sn | 1.240 | 0 / 0 | 18,2 | 54,0 | 79,6 |
+| Yer değiştirmeden sonraki 60 sn | 1.227 | 0 / 0 | 15,5 | 39,4 | 67,0 |
+| Yer değiştirmeden istemcinin sonuna | 79.126 | 0 / 0 | 12,5 | 33,6 | 102,1 |
+
+Sonda (7.8'in grubu, 27.932 örnek): zaman aşımı 0; kurma boyunca p99 698–720 ms; yer değiştirmenin dakikasında en çok
+1.016–1.135 ms, ardından gelen dakikada 1.223 ms (sınır 2 sn).
+
+**Yer değiştirmeden sonraki sorguları yeni kuşak yanıtladı (gösterildi).** (1) Api düğümü her isteği hazır arama süreçleri
+arasında sırayla dağıtır (`SearchMeshClient`, döndürme); s0 ve s1 durum satırlarının 2 sn'lik okumasının hepsinde (koşu boyunca
+7.802'şer) hazırdı. (2) `metrics_1m`'de hiçbir dakikada `search.failovers` satırı yok: hiçbir istek ilk hedefinden ötekine
+geçmedi. (3) Süreçlerin sayacı (`yanki.search.query_duration`, sonuç `ok`, sürecin bütün ömrü): s0 210.189, s1 210.190; s0
+başarısız sorgu yazmadı, payını yer değiştirmeden sonra da aldı. (4) s0 09:40:38'den sonra yalnız yeni kuşağı açık tutuyordu (eski
+kapandı, klasörü silindi). Yeni kuşak ayrıca ayırt edilir: 31 kesim (eski 39).
+
+**Yanındaki yük** (yük aracının raporu bütün 4,5 saat için tek dağılım verir): geçti; fan-out / sohbet ack p99 16,23 / 19,21
+ms, en çok 882 / 933 ms; canlı teslim p99 19,93 / 22,83 ms (8.3'ün sürekli evresi 16-31'de 3,3–3,7 / 3,8–4,6). Raporlanır,
+yargılanmaz. **Yavaş onaylar kurmanın içinde:** raporun 100 ms'yi aşan onay listesi (`slowAcks`, fan-out 932, sohbet 2.420; hepsi
+tutulmuş) zamanlarıyla pencerelere ayrıldı: kurmadan önce 37 + 96 (hepsi 06:22'de, yükün ısınma dakikalarında), **kurma boyunca
+(06:25:03,8 – yer değiştirme) 895 + 2.324** (en çok 882 / 933 ms; taramada 759 + 1.970, yetişmede 136 + 354; son yavaş onay
+09:30:06), yer değiştirmeden yükün sonuna kadarki ~73 dk'da **0 + 0**. Aynı 16-23 düzeninde Tatbikat 2'nin yükü (tek arama süreci,
+kurma yok) 2,67 / 4,07 ms'de kaldı. Farkı işlemci düzeni değil, sınırsız yeniden kurma taramasının api düğümüyle 16-23'ü paylaşması
+açıklar. Kurma penceresinin kendi p99'u ham dosyadan çıkmaz (dağılım bütün koşu için tek); bütün koşunun p99'u 30 ms'nin altında
+kaldı, kurmanın onayları en çok ~0,9 sn'ye itti. `Yanki:Search:RebuildRowsPerSecond`'un (P20 (ac), (eh)) varsayılanı bu sayıyla
+yeniden ele alınacak mı, liderin kararıdır; bu kayıt onu kapatmaz.
+
+**500M için hesap (ölçüm değil):** bu hızla (9.768 belge/sn, 8 işlemci, yük ve sorgular altında) 500M'lik tarama ~51.200 sn ≈
+14,2 saat; 7.9'un 16 işlemcili hesabı 6,2–10,1 saatti.
+
+**Kriterin cümlesi: sorgular altında yeniden kurma sorgu kaybetmez.** Kurma boyunca ve yer değiştirmenin dakikasında başarısız
+sorgu 0, 200 olmayan yanıt 0; yer değiştirmenin dakikasının p99'u 48,6 ms (kurma boyunca 52,1).
+
+#### Tatbikat 2: `m3search`'ün 500M'lik indeksinde bir silinen metin temizliği geçişi (P1, 11:41–12:27 UTC)
+
+**Geçiş ürünün içinde nasıl başlar** (kod: `SearchIndexHost.StartPurgeIfDue`, `DeletedTextRule`; belge: `docs/operations.md`
+§4.5 "Silinen metin"; `docs/search.md` diye bir belge yok). Düğüm dakikada bir bakar; indekse ulaşan en eski silmenin yaşı
+"sınır eksi öncelik süresi"ni geçince geçiş başlar (öncelik: son geçişin iki katı, en az 1 sa, en çok sınırın yarısı; sınır
+`Yanki:Search:DeletedTextMaxAgeHours`, varsayılan 168, en az 1). Geçişi elle başlatan bir komut ya da uç yok; zamanlamanın dışında
+başlatmanın ürün içindeki yolu bu belgelenmiş ayardır. İndeksin saati (son commit'ten, yazıcı açmadan okundu)
+2026-12-02T18:50:50,6Z idi; sınır bu koşu için 42 sa verildi (küme tanımının düğüm ayarı, koşudan sonra tanım bayt bayt geri
+kondu), geçiş 11:50:50,6'dan sonraki ilk bakışta, sorgu penceresinin 3. dakikasında başlayacaktı. Bundan sonraki ilk
+varsayılan geçiş 2026-12-11 ~10:52Z'dir.
+
+**Önceden yapılan sınır.** Son commit: 43 kesimin 3'ünde silme (1.526.407 silinmiş belge), bu üç kesim 4,69 GB. Açılıştaki son 15
+dakikanın yeniden uygulanması en yeni kesimlerde de silme bırakır; beklenti en çok ~6,6 GB yeniden yazma, belgedeki hızla (28–35
+MB/sn) 3–4 dk; her kesimde silme olsaydı üst sınır indeksin tamamı (112,6 GB) ve ~1 saat. Ek disk aynı anda yaklaşık bir kesim
+(≤ 3,4 GB) ve uzun sorguların tuttukları; C:'de ~407 GB boş: 100 GB'ın altına inme olasılığı yok.
+
+**Plan.** Madde 3'ün yükü (`load --search`, 40 dk) ve saniyede 20 sorgu (7.2'nin karışımı, sonda açık, 1 dk ısınma + 34 dk),
+tek arama süreci, 8.2'nin düzeni ama 16-23'te. Süreç geçişten 10 dakika önce soğuk başladı (ısınma 70 sn okuma).
+
+| Sayı | Değer |
+|---|---|
+| **Geçiş** | 11:51:47,9 başladı (olay 3617, en eski silme 41,0 sa), 11:57:11,2 bitti (olay 3618): **323 sn** |
+| Yazılan (geçişin kendisi) | İndeksin commit verisinden (`drills-summary.txt`, önce / sonra): geçiş dört kesimi yeniden yazdı, `_17cz`, `_1ihc`, `_1sv9`, `_25ib` (6,53 GB, üçünde silme) → `_26fv`, `_26ka`, `_26og`, `_26sr` (5,90 GB, silme 0); **~5,9–6,5 GB, 323 sn'de ~18–20 MB/sn**, önceden verilen ~6,6 GB sınırının içinde. Ara birleştirmeler son commit'te görünmez; sayı geçişin yazdığının alt sınırıdır |
+| Yazılan (C:'nin tamamı, üst sınır) | C: geçiş boyunca 12,7 GB yazdı (öncesi ve sonrası 3,5 MB/sn ≈ 1,1 GB çıkarılınca ~11,5 GB, ~36 MB/sn). C:'de geçişle aynı anda pilot, besleme, kendiliğinden birleştirmeler ve sayfalama da yazar: bu sayı geçişin değil, o 323 sn'de C:'ye yazılan her şeyin üst sınırıdır. İndeks klasörü en çok +1,46 GB (112,83 → 114,29 GB), geçişten sonra 112,28 GB |
+| Besleme | Durum satırı (2 sn'de bir okundu) her okumada hazır; satırın gecikmesi geçişte en çok 15 ms (öncesi 32, sonrası 25). `metrics_1m`'de dakikalık en çok gecikme geçişin dakikalarında 1.108–1.143 ms, geçişsiz dakikalarda da 1.105–1.227 ms (geç satırların yeniden denetimi, 7.8). Arama sürecinin geçişteki en uzun duraklaması 119 ms'lik gen2 GC (11:55:35) |
+| Sorgular, geçiş boyunca | 7.159 istek, hepsi 200, başarısız 0; p50 11,5, **p99 96,1**, en çok 611,3 ms; 100 ms'yi aşan 63 |
+| Sorgular, geçişten önce (3,4 dk) / sonra (25,2 dk) | 4.624 / 33.202 istek, hepsi 200; p99 116,8 / 81,7 ms; en çok 364,8 / 336,3 |
+| Sonda, geçiş boyunca | zaman aşımı 0; p99 654–773 ms, en çok 1.148 |
+| Yük | geçti; fan-out / sohbet ack p99 2,67 / 4,07 ms (bütün koşu) |
+
+Geçişten önceki dakikaların yüksek p99'u soğuk sürecin indeksi diskten sayfalamasıdır (8.2'nin ılık kuralının dışında; bu sayılar
+kayıttaki arama satırıyla karşılaştırılmaz).
+
+**İndeks geçişten sonra bütün.** Aynı kuşak (`gen-20261202T103520739-c8c3`, `current` değişmedi), biçim 4, 53 kesim, 523.942.977
+canlı belge (önce 522.178.127; fark koşunun beslemesi), son commit'te silinmiş belge 0, saat geçişin başlangıcı, son geçişin süresi
+323.236 ms commit verisinde. Geçişten sonraki 33.202 sorgunun hepsi 200. `index-format3` klasörü açılmadı; o klasöre yalnız
+ürünün biçim 4'lü süreci yazdı.
+
+**Kriterin cümlesi (P20 (bo)): 500M'de bir temizlik geçişi bu düzenekte 323 sn sürdü ve ~6 GB yeniden yazdı; besleme ve sorgular
+sürdü, başarısız sorgu yok.** Silmeler son kesimlerde toplu olduğu için (üç kesim, 4,7 GB) bu, belgedeki "her kesimde silme"
+durumunun (indeksin tamamı, ~1 saat) değil, bugünkü indeksin sayısıdır: **en iyi durumdur**. P20 (bo)'nun açık sayısı (silmeleri
+geçmişe yayılmış 500M indeksin haftalık geçişi, tahmini 45–60 dk, ve o sırada beslemenin en yavaş uygulaması) bununla ölçülmüş
+olmaz. Satırın bu en iyi durumla mı kapanacağı, yoksa ~1 saatlik sınırla M3'ün açık kaydı ya da M7'nin listesi olarak mı
+kalacağı (parti uygulama süresinin ölçeri ve geçişi elle başlatan bir komutla birlikte) liderin kararıdır; bu kayıt onu kapatmaz.
+
+**Ölçülmeyenler.** Beslemenin parti uygulama süresi için ürünün ölçeri yok: "en uzun duruş" yukarıdaki dolaylı görüşlerdir
+(durum satırının gecikmesi, dakikalık en çok gecikme, sürecin duraklamaları), parti başına süre değildir. Tatbikat 1'in yükünün
+p99'u yalnız bütün koşu için var (kurma penceresi yalnız 100 ms'yi aşan onayların sayısıyla ayrıldı). Her silmesi bütün geçmişe yayılmış bir 500M indeksin geçişi alınmadı. Kayıt düzeninin
+(16-31) işlemcileriyle alınmadı.
+
+**Düzenek, tatbikatlardan sonra** (12:28 UTC): iki kümenin düğümleri, arama süreçleri ve LocalDB örnekleri durmuş; iki
+`cluster.json` tatbikatlardan önceki baytlarıyla; `m3pair`'in s0'ı `gen-20261204T062504353-15c5`'i (yeni kuşak), s1'i
+`gen-20261202T111559111-d672`'yi tutar. `m3search`'ün 500M'lik indeksi artık başka biçimdedir: tatbikattan önce okunan son
+commit'te 43 kesim ve 1.526.407 silinmiş belge, şimdi 53 kesim (on küçük yeni kesim, dört kesim yeniden yazılmış), silinmiş 0,
++1,76M belge. 43 kesim 8.2'nin kümelerinden sonra kalan düzendir (kümeler büyük kesimleri aynı olan bu düzende koştu); bu indekste alınacak bir arama satırı koşusu (örneğin
+`m3-search-skew`'den sonra) 8.2 ile karşılaştırılırken kesim düzeninin farkı yanına yazılır.
