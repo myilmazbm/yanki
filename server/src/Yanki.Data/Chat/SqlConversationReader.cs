@@ -16,13 +16,16 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
 {
     /// <summary>
     /// The caller's <c>/sync</c> row columns (aliases <c>c</c> conversation, <c>cm</c> member, <c>d</c> dm pair), in
-    /// the order <see cref="ReadSyncRow"/> reads them. Shared with the conversation writer.
+    /// the order <see cref="ReadSyncRow"/> reads them. Shared with the conversation writer. The last mention of everyone
+    /// is NULL below the member's visibility bound (K7): the row does not tell which message below it mentioned everyone.
     /// </summary>
     internal const string SyncColumns =
         "c.id, c.type, c.title, d.user_a, d.user_b, c.last_seq, c.last_rev, cm.last_read_seq, cm.visible_from_seq, " +
         "c.members_rev, cm.role, c.last_message_at, " +
         "c.team_id, c.visibility, CONVERT(bit, CASE WHEN tm.general_conversation_id = c.id THEN 1 ELSE 0 END), c.topic, " +
-        "c.archived, cm.mention_count, c.last_everyone_mention_seq, cm.muted, cm.notify_level";
+        "c.archived, cm.mention_count, " +
+        "CASE WHEN c.last_everyone_mention_seq >= cm.visible_from_seq THEN c.last_everyone_mention_seq END, " +
+        "cm.muted, cm.notify_level";
 
     /// <summary>
     /// The joins behind <see cref="SyncColumns"/>, from <c>conversation_members AS cm</c>: one clustered seek per member

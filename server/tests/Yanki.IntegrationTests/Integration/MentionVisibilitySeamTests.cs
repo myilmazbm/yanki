@@ -79,13 +79,9 @@ public sealed class MentionVisibilitySeamTests(YankiDatabaseFixture fixture) : I
             Assert.Equal(0, row.MentionCount);
             Assert.Equal(0, await MentionCountAsync(conversation, user, ct));
 
-            // The everyone mark (docs/protocol.md "Herkese seslenme göstergesi": E > lastReadSeq) stays off for seq 2.
-            // OPEN for the lead (review finding F1 of m3-close-tests): the row still names seq 2, an everyone below this
-            // member's bound (SqlConversationReader does not clamp lastEveryoneSeq to visibleFromSeq), and the protocol does
-            // not say whether it may. Either the reader returns null below the bound and this becomes Assert.Null, or
-            // "Mention ve sayaçlar (T4)" says the value is meaningful only against lastReadSeq. Until then only the mark is
-            // asserted, not the raw value.
-            Assert.True(row.LastEveryoneSeq is null || row.LastEveryoneSeq <= row.LastReadSeq, $"everyone mark below the bound: {row}");
+            // The everyone of seq 2 lies below this member's bound: the row does not name it (docs/protocol.md "Mention ve
+            // sayaçlar (T4)"), so the everyone mark has nothing to light.
+            Assert.Null(row.LastEveryoneSeq);
         }
 
         // seq 3, exactly at the bound: it counts, marks, and reaches the added member.
