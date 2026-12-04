@@ -2089,6 +2089,25 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   atlandı: istemci koşucusunun akışları), bütünleştirme 660 (9 atlandı), arama 88, birim 667, yük araçları 60, başarısız
   0. Madde 1'in "bugünkü `main`'de geçer", madde 6 ve 9'un "akışlar bugün geçer" satırlarının yerel kanıtı budur; CI
   koşusu (F) ayrıca durur. Pilot aynı başın yapısına yükseltildi.
+  *`m3-drills` birleşti (2026-12-04; kayıt 8.6): madde 4'ün yeniden kurma satırı kapandı.* (a) **Sorgular altında
+  yeniden kurma, yer değiştirme sorgu penceresinin içinde:** `m3pair`'de madde 3'ün yükü ve saniyede 20 sorgu sürerken
+  `yanki search rebuild`; 320.749 isteğin hepsi 200, başarısız 0; yer değiştirme dakikasında p99 48,6 ms (en çok 79,6);
+  yeni kuşak 112,3 M belgeyle 193,7 dakikada hazır (tarama 9.768 belge/sn, biçim 4, yük altında, 8 işlemcide), 111 sn
+  sonra devraldı (olay 3609); sonrasında iki arama süreci de sorgu aldı, devretme olmadı. 500M için hesap bu hızla
+  ~14,2 saattir (ölçüm değil). (b) **Silinen metin temizliği, 500M:** ürünün kendi geçişi (belgelenmiş ayarla öne
+  çekildi; komutu yok) 323 sn sürdü, ~6 GB dilim yeniden yazıldı; geçiş sırasında 7.159 sorgunun hepsi 200, p99 96,1 ms
+  (süreç on dakika önce soğuk açılmıştı); besleme gecikmesi durum satırlarında en çok 15 ms. Bu en iyi durumdur:
+  silmeler en yeni üç dilimde toplanmıştı. *Kararlar:* (1) **(ac) yerinde kalır, varsayılan hız sınırı konmaz**, ama
+  işletim notu girer: tatbikatta sınırsız tarama api düğümüyle aynı sekiz işlemciyi paylaştı ve 100 ms'yi aşan bütün
+  gönderim onayları (895 yayılım + 2.324 sohbet, en uzun 0,9 sn) kurma penceresine düştü; koşunun p99'u 16,2 / 19,2 ms
+  ile sınırın altında kaldı. Not: yeniden kurma api rolüyle işlemci paylaşıyorsa `RebuildRowsPerSecond` verilir ya da
+  kurma api rolünün paylaşmadığı bir arama düğümünde yapılır. (2) **(bo) açık kalır ve M7 listesine gider:** silmelerin
+  geçmişe yayıldığı haftalık geçişin 500M'deki süresi (tahmin 45–60 dk, üst sınır bütün indeks) ve o sırada beslemenin
+  en yavaş uygulaması ölçülmedi; yanında iki eksik: uygulanan parti süresinin ölçüsü ve geçişi başlatan bir işletmen
+  komutu. Madde 4'ün metninde bu yoktur; M3'ü tutmaz. (3) Düzenek notu: LocalDB boşta kalan örneği birkaç dakikada
+  durdurur ve yeniden başlayan süreç iş nesnesinin dışında kalır; SQL'i sınırladıktan sonra bekleyen sürücü sınırı
+  yitirir (M7'nin ölçüm araçları listesine). (4) **§1.3'te açık kalan tek madde 8'dir (pilot haftası, 2026-12-10).**
+  Ölçüm düzenekleri ve sahibin diskindeki dosyalar M3 kapanırken silinir.
 
 ## 4. İş paketleri
 
