@@ -2065,8 +2065,9 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   istemci zinciri ve akışlar bir kez koşulur; baş, sayılar ve tarih buraya yazılır. (E) Pilotun kalan satırları.
   (F) **CI:** `origin/main` 2026-11-26'dan beri gönderilmedi. "CI reddeder" ve "CI'da kapı" diyen satırların (madde 1,
   6, 7) işleri tanımlı, ama bugünkü `main` üzerinde koşmadılar; kanıt yerel koşulardır. Gönderim sahibin kararlarını
-  bekliyor (üç bağımlılığın lisansı, pilot yeri); sahibe soruldu: M3 yerel doğrulamayla mı kapanır, yoksa gönderim ve
-  yeşil CI kapanışın koşulu mudur.
+  bekliyor (üç bağımlılığın lisansı, pilot yeri). **Sahibin kararı (2026-12-04):** M3 yerel doğrulamayla kapanır; kod o
+  kararlardan sonra gönderilir, CI'ın o zaman bulduğu şey o zaman düzeltilir. Gönderimden sonraki ilk CI koşusunun
+  sonucu buraya yazılır.
   *`m3-close-tests` birleşti (2026-12-04): madde 2 ve 5'in eksik testleri yazıldı, ikisi de geçiyor, ürün kusuru
   çıkmadı.* (a) Karışım: üç düğümde 100 aktör tek kapının ardında gönderim, kendi mesajını düzenleme, silme, tepki
   ekleme ve kaldırmayı ve reddedilmesi gereken üç isteği birlikte yapar; onaylanan `seq`'ler tam 300 ardışık sayı,
