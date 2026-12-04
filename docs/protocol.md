@@ -1112,7 +1112,7 @@ sonra alırsa ack'inkinin üzerine uygular; iki durumda da `deletedByModerator` 
   olan (kanalda etkin rol: takım sahibi dahil, takım rolü konuşma kilidinin altında kilitsiz okunur, P3; grupta grup rolü);
   değilse `FORBIDDEN` (`message`: "Mentioning everyone is not allowed here.").
 - **`/sync`** her satırda `mentionCount`, `lastEveryoneSeq`, `muted` ve `notifyLevel`'ı döndürür ("HTTP API (M3)"); doğrusu odur.
-  Ayrı bir mention olayı yoktur.
+  Ayrı bir mention olayı yoktur. Son seslenme üyenin `visibleFromSeq`'inin altındaysa `lastEveryoneSeq` gönderilmez (K7).
 - **İstemcinin formülü.** Konuşma başına bir taban `(B, Bs)` (aşağıda). İstemci bir
   mesajı **ilk kez** uyguladığında, uyguladığı durumun `rev`'i 0 ise ve `mentions.userIds` kendisini içeriyorsa ve `senderId`
   kendisi değilse mesajı "beni anıyor" diye işaretler ve bu kararı saklar (sonraki düzenleme ya da silme kararı değiştirmez; ilk
