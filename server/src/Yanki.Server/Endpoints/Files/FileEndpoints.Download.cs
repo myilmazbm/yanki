@@ -27,9 +27,11 @@ public static partial class FileEndpoints
     //     same body and the same work for every reason;
     //  2. the file's state (download only): clean, or not scanned while the policy allows it (K5, read now), and its
     //     content present -> otherwise 409 file_unavailable;
-    //  3. the share -> 503;
-    //  4. the object, streamed by FileStreamHttpResult (64 KiB copies, Range, If-Range by ETag, 416), never buffered.
-    // Nothing is written to the response before step 4, so a refusal carries only the problem body and the pipeline's
+    //  3. the share -> 503 (down, not configured, the object busy or any other share error at the open);
+    //  4. the object matches its row (present, same length) -> otherwise 409 file_unavailable for the file, 404 for the
+    //     preview (the contract gives the preview no 409);
+    //  5. the object, streamed by FileStreamHttpResult (64 KiB copies, Range, If-Range by ETag, 416), never buffered.
+    // Nothing is written to the response before step 5, so a refusal carries only the problem body and the pipeline's
     // headers, whatever the reason.
 
     private const string DownloadSite = "GET /api/v1/conversations/{id}/attachments/{attachmentId}";
@@ -86,6 +88,11 @@ public static partial class FileEndpoints
         {
             return services.Unavailable(DownloadSite, new DataUnavailableException(DataUnavailableException.DefaultMessage, ex));
         }
+        catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Pool exhaustion is raised this way; ChatSql maps it to the same 503 for every other read.
+            return services.Unavailable(DownloadSite, new DataUnavailableException(DataUnavailableException.DefaultMessage, ex));
+        }
 
         if (!allowed)
         {
@@ -100,6 +107,7 @@ public static partial class FileEndpoints
             row,
             FileContract.ServedMediaTypes.Contains(row.MediaType) ? row.MediaType : OctetStream,
             AttachmentDisposition(row.FileName ?? string.Empty),
+            preview: false,
             cancellationToken);
     }
 
@@ -146,6 +154,7 @@ public static partial class FileEndpoints
             row,
             FileContract.ThumbnailMediaTypes.Contains(row.MediaType) ? row.MediaType : OctetStream,
             "inline",
+            preview: true,
             cancellationToken);
     }
 
@@ -177,6 +186,7 @@ public static partial class FileEndpoints
         AttachmentDownloadRow row,
         string contentType,
         string disposition,
+        bool preview,
         CancellationToken cancellationToken)
     {
         if (!services.Share.IsAvailable)
@@ -184,10 +194,23 @@ public static partial class FileEndpoints
             return services.ShareUnavailable(site, services.Share.State == FileShareState.NotConfigured ? "not configured" : "known down");
         }
 
-        Stream stream;
+        // An object that does not match its row: the file answers 409 file_unavailable; the preview has no 409 in the
+        // contract, so it answers the protocol's "no preview" 404.
+        ProblemHttpResult ContentFault(string fault)
+        {
+            services.ContentFault(site, fileId, fault, preview ? StatusCodes.Status404NotFound : StatusCodes.Status409Conflict);
+            return preview ? ChatProblems.NotFound() : FileUnavailable();
+        }
+
+        Stream? stream = null;
+        long length;
         try
         {
             stream = await services.Blobs.OpenReadAsync(row.ObjectKey, cancellationToken);
+
+            // Disposed with the response whatever happens to the result (FileStreamHttpResult disposes it too; twice is harmless).
+            context.Response.RegisterForDisposeAsync(stream);
+            length = stream.Length;
         }
         catch (BlobStoreUnavailableException)
         {
@@ -196,16 +219,22 @@ public static partial class FileEndpoints
         }
         catch (BlobNotFoundException)
         {
-            services.ContentFault(site, fileId, "missing");
-            return FileUnavailable();
+            return ContentFault("missing");
+        }
+        catch (BlobBusyException)
+        {
+            // A sharing or lock violation, or access denied (the object pending deletion, or the account lost its rights).
+            return services.ShareUnavailable(site, "busy");
+        }
+        catch (IOException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Any other share error at the open (BlobStoreException), or the connection lost before the length was read.
+            return services.ShareUnavailable(site, stream is null ? "open error" : "read error");
         }
 
-        // Disposed with the response whatever happens to the result (FileStreamHttpResult disposes it too; twice is harmless).
-        context.Response.RegisterForDisposeAsync(stream);
-        if (stream.Length != row.SizeBytes)
+        if (length != row.SizeBytes)
         {
-            services.ContentFault(site, fileId, "length");
-            return FileUnavailable();
+            return ContentFault("length");
         }
 
         IHeaderDictionary headers = context.Response.Headers;

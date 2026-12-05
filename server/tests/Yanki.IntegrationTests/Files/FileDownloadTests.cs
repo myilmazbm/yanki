@@ -140,6 +140,11 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         File.Delete(Path.Combine(_share, BlobKeys.Final(gone)));
         Assert.Equal(refused, await GetAsync(s.Bob, Url(s, gone)));
 
+        // The same fault on a thumbnail: the preview has no 409 in the contract, so it is the "no preview" 404.
+        Guid thumbnailGone = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        File.Delete(Path.Combine(_share, BlobKeys.Final(await AddThumbnailAsync(s, thumbnailGone, s.AliceId, bytes, ScanStatus.Clean, "image/png"))));
+        Assert.Equal(nowhere, await GetAsync(s.Bob, Url(s, thumbnailGone) + "/preview"));
+
         // Not scanned (K5): refused while the policy says no, served once it says yes (the policy is read per request
         // through the reader's cache; the admin write invalidates it on its node, as here).
         Guid notScanned = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Skipped);
@@ -161,6 +166,12 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         Guid clean = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
         await AddThumbnailAsync(s, clean, s.AliceId, bytes, ScanStatus.Clean, "image/png");
         Guid harmful = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Infected);
+
+        // An object another handle holds without sharing (the share's sharing violation): 503, not a 500.
+        await using (new FileStream(Path.Combine(_share, BlobKeys.Final(clean)), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Equal((503, Unavailable), Pair(await GetAsync(s.Bob, Url(s, clean))));
+        }
 
         s.Status.ReportUnavailable();
 
@@ -413,7 +424,7 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         return id;
     }
 
-    private async Task AddThumbnailAsync(Scenario s, Guid file, Guid uploader, byte[] bytes, ScanStatus state, string mediaType)
+    private async Task<Guid> AddThumbnailAsync(Scenario s, Guid file, Guid uploader, byte[] bytes, ScanStatus state, string mediaType)
     {
         Guid id = UuidV7.Shared.Next();
         string key = BlobKeys.Final(id);
@@ -447,6 +458,7 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
             CancellationToken.None,
             new SqlParameter("@p", state == ScanStatus.Clean),
             new SqlParameter("@id", MessageIdStorage.ToBytes(file)));
+        return id;
     }
 
     private async Task SetUnscannedDownloadAsync(Scenario s, bool allowed)

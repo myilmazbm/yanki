@@ -44,8 +44,11 @@ public sealed partial class DownloadEndpointServices(
     /// <summary>One line per second for the SQL 503s of both endpoints together (<see cref="DataFailureLog"/>).</summary>
     public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
 
-    /// <summary>One line per second for the share 503s and the content faults of both endpoints together.</summary>
+    /// <summary>One line per second for the share 503s of both endpoints together (event 4040).</summary>
     public LogRateGate ShareGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>One line per second for the content faults of both endpoints together (event 4041), apart from the 503s.</summary>
+    public LogRateGate ContentGate { get; } = new(DataFailureLog.Interval, time);
 
     /// <summary>Answers a transient SQL failure: logs why (rate-limited) and returns <c>503 unavailable</c>.</summary>
     internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
@@ -67,13 +70,14 @@ public sealed partial class DownloadEndpointServices(
 
     /// <summary>
     /// Logs a stored object that does not match its row (missing, or another length): the request is answered
-    /// <c>409 file_unavailable</c>, the operator has to look. Names the attachment id, never the name or the user.
+    /// <paramref name="answered"/> (the file <c>409 file_unavailable</c>, the preview <c>404</c>), the operator has to look.
+    /// Names the attachment id, never the name or the user.
     /// </summary>
-    internal void ContentFault(string site, Guid attachmentId, string fault)
+    internal void ContentFault(string site, Guid attachmentId, string fault, int answered)
     {
-        if (ShareGate.TryEnter(out long suppressed))
+        if (ContentGate.TryEnter(out long suppressed))
         {
-            LogContentFault(Logger, site, attachmentId, fault, suppressed);
+            LogContentFault(Logger, site, attachmentId, fault, answered, suppressed);
         }
     }
 
@@ -82,6 +86,6 @@ public sealed partial class DownloadEndpointServices(
     private static partial void LogShareUnavailable(ILogger logger, string site, string reason, long suppressed);
 
     [LoggerMessage(EventId = 4041, Level = LogLevel.Warning,
-        Message = "{Site}: the stored object of attachment {AttachmentId} does not match its row ({Fault}), answered 409; {Suppressed} more since the last line.")]
-    private static partial void LogContentFault(ILogger logger, string site, Guid attachmentId, string fault, long suppressed);
+        Message = "{Site}: the stored object of attachment {AttachmentId} does not match its row ({Fault}), answered {Answered}; {Suppressed} more since the last line.")]
+    private static partial void LogContentFault(ILogger logger, string site, Guid attachmentId, string fault, int answered, long suppressed);
 }
