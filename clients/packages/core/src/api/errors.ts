@@ -11,7 +11,13 @@ export type ChatProblemCode =
   | 'limit_exceeded'
   | 'rate_limited'
   | 'unavailable'
-  | 'internal';
+  | 'internal'
+  // M4: only on the upload and download routes ("Dosya hata kodları (M4)").
+  | 'parts_missing'
+  | 'file_unavailable'
+  | 'upload_expired'
+  | 'file_type_blocked'
+  | 'part_digest_mismatch';
 
 /**
  * Why a {@link YankiApiError} was raised.

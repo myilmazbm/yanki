@@ -109,6 +109,8 @@ export function buildMessageView(source: ViewSource, userId: string): MessageVie
     view.stored = stored;
   }
   if (displayMentions !== undefined) view.displayMentions = displayMentions;
+  const attachments = stored === undefined ? entry?.attachments : stored.attachments;
+  if (attachments !== undefined) view.attachments = attachments;
   if (source.thread !== undefined) view.thread = source.thread;
   if (source.threadStale === true) view.threadStale = true;
   return view;

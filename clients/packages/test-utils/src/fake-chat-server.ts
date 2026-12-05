@@ -163,6 +163,33 @@ export interface FakeHttpInit {
   body?: string;
 }
 
+/** M4: the request of `@yanki/core/uploads`' `UploadFetch` (a binary body, an abort signal). */
+export interface FakeUploadInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: string | Uint8Array;
+  signal?: { readonly aborted: boolean };
+}
+
+/** One upload-route request the fake server saw (`cut`: what the network did to it). */
+export interface FakeUploadRequest {
+  method: string;
+  /** The path without the origin, e.g. `/api/v1/uploads/{id}/parts/2`. */
+  path: string;
+  /** Bytes of a part body. */
+  bytes: number;
+  /** HTTP status the server answered, when it was reached. */
+  status?: number;
+  cut?: FakeUploadCut;
+}
+
+/**
+ * A network cut on the upload path (docs/m4-plan.md exit line 2): `before`, the request never
+ * reaches the server (the connection broke while the body was on its way); `after`, the server
+ * applies it and the answer is lost. Either way the client sees no response.
+ */
+export type FakeUploadCut = 'before' | 'after';
+
 /** A message as the server holds it (proto3 JSON of `ChatMessage`, defaults omitted). */
 export interface FakeMessageJson {
   id: string;
@@ -798,6 +825,72 @@ export class FakeChatServer {
       });
     });
   };
+
+  /** M4: every request of {@link uploadFetch}, in order. */
+  readonly uploads: FakeUploadRequest[] = [];
+  /** M4: decides whether the next upload-route request is cut (and how); `undefined` = not. */
+  cutUpload: ((request: FakeUploadRequest) => FakeUploadCut | undefined) | undefined;
+
+  /**
+   * M4: the `UploadFetch` of `@yanki/core/uploads`, answering from the reference server: binary
+   * bodies and headers pass through ({@link ReferenceServer.request}), an aborted signal rejects,
+   * {@link cutUpload} cuts a request before or after the server applies it, a binary answer (a
+   * download) is read back as text. Not subject to the live-path chaos.
+   */
+  readonly uploadFetch = (url: string, init: FakeUploadInit): Promise<FakeHttpResponse> =>
+    new Promise<FakeHttpResponse>((resolve, reject) => {
+      queueMicrotask(() => {
+        if (init.signal?.aborted === true) {
+          reject(new Error('aborted'));
+          return;
+        }
+        const parsed = new URL(url);
+        const binary = init.body instanceof Uint8Array ? init.body : undefined;
+        const seen: FakeUploadRequest = {
+          method: init.method,
+          path: parsed.pathname,
+          bytes: binary?.length ?? 0,
+        };
+        this.uploads.push(seen);
+        const cut = this.cutUpload?.(seen);
+        if (cut !== undefined) seen.cut = cut;
+        if (cut === 'before') {
+          reject(new Error('network cut'));
+          return;
+        }
+        const authorization = init.headers.Authorization ?? init.headers.authorization ?? '';
+        const headers: Record<string, string> = {};
+        for (const [name, value] of Object.entries(init.headers))
+          headers[name.toLowerCase()] = value;
+        const response = this.reference.request(
+          authorization.startsWith('Bearer ') ? authorization.slice(7) : undefined,
+          {
+            method: init.method,
+            path: parsed.pathname + parsed.search,
+            headers,
+            ...(binary !== undefined ? { body: binary } : {}),
+            ...(typeof init.body === 'string' ? { json: JSON.parse(init.body) as unknown } : {}),
+          },
+        );
+        seen.status = response.status;
+        this.pump();
+        if (cut === 'after') {
+          reject(new Error('network cut'));
+          return;
+        }
+        const text =
+          response.bytes !== undefined
+            ? new TextDecoder().decode(response.bytes)
+            : response.json === undefined
+              ? ''
+              : JSON.stringify(response.json);
+        resolve({
+          status: response.status,
+          headers: { get: (name) => response.headers[name.toLowerCase()] ?? null },
+          text: () => Promise.resolve(text),
+        });
+      });
+    });
 
   /** Abruptly drop every open client connection (the client sees 1006). */
   dropClients(): void {

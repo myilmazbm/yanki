@@ -1,5 +1,5 @@
 import { Dexie, type Table, type Transaction } from 'dexie';
-import { ACTIVITY_LOG_LIMIT } from '@yanki/core';
+import { ACTIVITY_LOG_LIMIT, StorageNewerError } from '@yanki/core';
 import type {
   ActivityQuery,
   KvStore,
@@ -126,10 +126,17 @@ const SCHEMA_V2 = {
 } as const;
 
 /**
+ * Schema version 3 (storage contract v3, M4): the same tables and indexes as v2; message rows and
+ * outbox rows gain `attachments`, conversation rows `joinedAt` (no index). Declared as its own
+ * version so the upgrade below runs once (docs/protocol.md "Depolama sürümü v3").
+ */
+const SCHEMA_V3 = SCHEMA_V2;
+
+/**
  * The newest schema this code declares; Dexie stores it as native version `SCHEMA_VERSION * 10`.
  * Typed as the contract's version, so the two cannot drift apart.
  */
-const SCHEMA_VERSION: typeof STORAGE_SCHEMA_VERSION = 2;
+const SCHEMA_VERSION: typeof STORAGE_SCHEMA_VERSION = 3;
 
 const SEQ_INDEX = '[conversationId+seqKey]';
 const THREAD_INDEX = '[conversationId+threadKey+seqKey]';
@@ -213,6 +220,17 @@ function prepare(batch: WriteBatch): PreparedBatch {
  * 3). The v2 tables (message locals, operations, Activity) start empty: v1 had none of them.
  */
 async function upgradeV1ToV2(tx: Transaction): Promise<void> {
+  await clearMessageState(tx);
+  await tx
+    .table<OutboxRow, string>('outbox')
+    .toCollection()
+    .modify((row) => {
+      row.transmitted = true;
+    });
+}
+
+/** The message-state part of an upgrade: messages gone, every conversation's cursors reset. */
+async function clearMessageState(tx: Transaction): Promise<void> {
   await tx.table('messages').clear();
   await tx
     .table<ConversationRow, string>('conversations')
@@ -220,12 +238,65 @@ async function upgradeV1ToV2(tx: Transaction): Promise<void> {
     .modify((row, ref) => {
       ref.value = upgradeConversationRowToV2(row);
     });
-  await tx
-    .table<OutboxRow, string>('outbox')
-    .toCollection()
-    .modify((row) => {
-      row.transmitted = true;
-    });
+}
+
+/**
+ * The v2 → v3 upgrade (docs/protocol.md "Depolama sürümü v3", T12): message state gained
+ * `attachments`, so the rule of v2 applies again in IndexedDB's `versionchange` transaction (one
+ * atomic store operation; an interrupted upgrade starts over at the next open). Deleted: every
+ * stored message, every message-local record (the per-message `rev` facts), the hole records and the
+ * detached ranges; reset: every conversation's `H`, `W`, `Wr` as on a first load. Kept: the
+ * conversation rows, the outbox (a v2 entry keeps its `transmitted` mark; it has no attachments),
+ * the operations, the Activity items and the key/value area.
+ */
+async function upgradeV2ToV3(tx: Transaction): Promise<void> {
+  await clearMessageState(tx);
+  await tx.table('messageLocals').clear();
+}
+
+/**
+ * The queued sends of a database written by a newer schema, counted without reading their shape:
+ * opened with the raw factory at its current version (no upgrade request), `undefined` when the
+ * table is not there or anything fails. Only for {@link StorageNewerError.pendingSends}.
+ */
+function countNewerOutbox(factory: IDBFactory, name: string): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    let request: IDBOpenDBRequest;
+    try {
+      request = factory.open(name);
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    request.onerror = () => {
+      resolve(undefined);
+    };
+    request.onblocked = () => {
+      resolve(undefined);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      const done = (value: number | undefined): void => {
+        db.close();
+        resolve(value);
+      };
+      try {
+        if (!db.objectStoreNames.contains('outbox')) {
+          done(undefined);
+          return;
+        }
+        const count = db.transaction('outbox', 'readonly').objectStore('outbox').count();
+        count.onsuccess = () => {
+          done(count.result);
+        };
+        count.onerror = () => {
+          done(undefined);
+        };
+      } catch {
+        done(undefined);
+      }
+    };
+  });
 }
 
 /**
@@ -288,6 +359,7 @@ export class IdbStorage implements Storage {
     });
     this.db.version(1).stores(SCHEMA_V1);
     this.db.version(2).stores(SCHEMA_V2).upgrade(upgradeV1ToV2);
+    this.db.version(3).stores(SCHEMA_V3).upgrade(upgradeV2ToV3);
     const onBlocked = options.onBlocked;
     if (onBlocked !== undefined) {
       this.db.on('blocked', () => {
@@ -337,25 +409,30 @@ export class IdbStorage implements Storage {
 
   /**
    * Refuses a database that a newer schema already upgraded (a rolled-back client): this code
-   * would read new-shape rows with the v2 converters and write v2-shape rows into the new schema.
+   * would read new-shape rows with the v3 converters and write v3-shape rows into the new schema.
    * Dexie 4 opens such a database at its installed version without an error, and before that
    * "patches" it (adds the tables and indexes this schema declares that it lacks), so the version
    * is read first through `indexedDB.databases()` where the engine has it (every engine this
-   * adapter targets has); the check after the open stays as the backstop.
+   * adapter targets has); the check after the open stays as the backstop. The refusal is a
+   * {@link StorageNewerError} with the number of queued sends the newer database holds (counted
+   * without reading their rows); {@link destroy} removes the database (T12: the client asks the
+   * user first).
    */
   async open(): Promise<void> {
     if (this.db.isOpen()) return;
-    const refuse = (): Error =>
-      new Error('storage open rejected: the local schema is newer than this client');
+    const refuse = async (): Promise<StorageNewerError> =>
+      new StorageNewerError(
+        this.factory === undefined ? undefined : await countNewerOutbox(this.factory, this.name),
+      );
     if (typeof this.factory?.databases === 'function') {
       const installed = (await this.factory.databases()).find((d) => d.name === this.name);
-      if ((installed?.version ?? 0) > SCHEMA_VERSION * 10) throw refuse();
+      if ((installed?.version ?? 0) > SCHEMA_VERSION * 10) throw await refuse();
     }
     this.pending = 'open';
     await this.db.open();
     if (this.db.backendDB().version > SCHEMA_VERSION * 10) {
       this.db.close();
-      throw refuse();
+      throw await refuse();
     }
   }
 

@@ -144,9 +144,13 @@ export type {
 export {
   DEFAULT_REFERENCE_LIMITS,
   REFERENCE_FEATURE_LEVEL,
+  attachmentListBytes,
+  DEFAULT_BLOCKED_EXTENSIONS,
   ReferenceServer,
 } from './reference-server.js';
 export type {
+  ReferenceFilePolicy,
+  ReferenceHttpRequest,
   ReferenceHttpResponse,
   ReferenceLimits,
   ReferenceOutbound,
@@ -168,6 +172,9 @@ export type {
   FakeChatServerOptions,
   FakeChatStats,
   FakeHttpInit,
+  FakeUploadCut,
+  FakeUploadInit,
+  FakeUploadRequest,
   FakeHttpResponse,
   FakeMessageJson,
   FakeSendOptions,

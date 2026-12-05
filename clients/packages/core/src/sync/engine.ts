@@ -356,6 +356,8 @@ const M3_ROW_FIELDS = [
   'lastEveryoneSeq',
   'muted',
   'notifyLevel',
+  // M4 (T16): the join moment; absent from a node below level 4.
+  'joinedAt',
 ] as const;
 
 function copyServerFields(c: StoredConversation, row: SyncConversation): void {
@@ -1068,6 +1070,15 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       const mentions = entry.mentions;
       if (mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone)) {
         message.mentions = { userIds: [...mentions.userIds], everyone: mentions.everyone };
+      }
+      // M4: the file message keeps the shape its pending row had (T12). The states the entry
+      // carries are the upload's; the message's own event (read under the send's lock) is exact,
+      // so a state already held wins over this estimate at the same rev, and an estimate does not
+      // advance the seq cursor (applyMessage): the exact state replaces it at rev 0.
+      if (entry.attachments !== undefined) {
+        message.kind = 2;
+        message.attachments =
+          tx.message(id)?.attachments ?? entry.attachments.map((a) => ({ ...a }));
       }
       this.applyMessage(tx, message, 'appended', this.timers.now(), 'ack');
       tx.deleteOutbox(entry.clientMsgId);
@@ -1924,7 +1935,11 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
     const c = tx.edit(message.conversationId) ?? tx.createStub(message.conversationId);
     this.applyMessageState(tx, c, message);
     if (kind === 'appended') {
-      setSeqCursor(c, applyValue(seqCursor(c), message.seq));
+      // M4: the Ack of a file message knows the upload's states, not the ones its rev 0 carries
+      // (read under the send's lock, "Gönderim (M4)" step 10). Its seq stays a hole until the own
+      // `MessageAppended` (or, when that is lost, the fill or the reconnect) brings the exact state.
+      const estimated = source === 'ack' && !known && message.attachments !== undefined;
+      if (!estimated) setSeqCursor(c, applyValue(seqCursor(c), message.seq));
       if (!known) c.lastReceivedAt = at;
       // "Thread (T1)" rule 2: a new root seen live (or from its own Ack) has no reply yet.
       if (

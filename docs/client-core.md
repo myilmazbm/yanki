@@ -1,4 +1,4 @@
-# `@yanki/core` — istemci çekirdeği (M2, M3)
+# `@yanki/core` — istemci çekirdeği (M2, M3, M4)
 
 `@yanki/core`, Yankı istemcilerinin ortak çekirdeğidir: React web, Tauri masaüstü ve React Native
 uygulamalarının **tamamı** aynı paketi değiştirmeden kullanır. İçeriği: gerçek zamanlı WebSocket
@@ -451,9 +451,10 @@ daha gönderilir: ret `retryAfterMs` taşıyorsa o kadar sonra, taşımıyorsa 1
 `platform/Platform.ts` bunları tek bir arayüzde toplar (`info`, `deviceId`, `storage`, `timers`,
 `logger`, `createWebSocket`, isteğe bağlı `network` ve `notifications`).
 
-### Depolama sözleşmesi (v2)
+### Depolama sözleşmesi (v3)
 
-`storage/Storage.ts` kalıcılık sözleşmesidir (M2'de kesinleşti, T11; M3'te sürüm 2, T14). Tek yazan sync motorudur ve
+`storage/Storage.ts` kalıcılık sözleşmesidir (M2'de kesinleşti, T11; M3'te sürüm 2, T14; M4'te sürüm 3, `docs/m4-plan.md`
+T12: mesajın ve bekleyen gönderimin `attachments`'ı, `/sync` satırının `joinedAt`'i). Tek yazan sync motorudur ve
 her durum değişikliği **tek** `write(batch)` çağrısıyla gelir: olayları uygula, su işaretlerini ve
 delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri. Bağdaştırıcı kural bilmez
 (rev kuralı, su işareti kuralı motordadır); yalnız şunları garanti eder:
@@ -465,6 +466,12 @@ delikleri güncelle, outbox kaydını sil — hepsi ya kalıcıdır ya hiçbiri.
 - **v2 yükseltmesi** (`docs/protocol.md` "Depolama sürümü v2"): saklanan mesajlar, `StoredMessageLocal` kayıtları ve
   delikler silinir, su işaretleri ilk yükleme gibi sıfırlanır; işlem kuyruğu, `kv` ve konuşma satırları kalır. Tek atomik
   işlemdir.
+- **v3 yükseltmesi** (`docs/protocol.md` "Depolama sürümü v3"): v2'nin kuralı aynen işler (mesajlar, `StoredMessageLocal`
+  kayıtları, delikler ve kopuk aralıklar silinir, imleçler sıfırlanır; işlem kuyruğu, Etkinlik, `kv` ve konuşma satırları
+  kalır). Eski depo adım adım yükselir (v1 → v2 → v3). IndexedDB'de tek `versionchange` işlemidir.
+- **Daha yeni depo**: bağdaştırıcı kendisinden yeni şemayla yazılmış depoyu açmaz, `StorageNewerError` ile reddeder (hiçbir
+  şeye dokunmadan; `pendingSends`, yeni deponun kuyruğundaki gönderim sayısıdır, satırları okunmadan sayılır). Ne yapılacağı
+  aşağıda, "Dosyalar (M4)"dedir.
 - `(conversationId, seq)` tekildir; aynı yere başka kimlikli mesaj koyan parti bütünüyle reddedilir.
 - `write` ve `clear` çağrı sırasıyla etkili olur (araya `await` girmese de); çözülmüş bir yazımı
   sonraki okuma görür. Bunlarla aynı anda uçuşta olan bir `kv` çağrısı (çağıran birini beklemeden
@@ -667,9 +674,17 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 | Giriş | ham | gzip | brotli | bütçe (gzip) |
 | --- | --- | --- | --- | --- |
 | yalnızca `createChatClient`, yalnızca çekirdek | 102,82 kB | **31,64 kB** | 27,87 kB | 34 kB (M2 motoru için 25 kB'ydi; M3 motoru birleşince yükseltildi, `docs/m3-plan.md` P20) |
+| `@yanki/core/uploads` (`createFileSender`), yalnızca çekirdek | 16,68 kB | **6,56 kB** | 5,95 kB | 7 kB (M4, T12; öneri) |
 | yalnızca `createWsClient`, yalnızca çekirdek | 16,01 kB | 5,33 kB | 4,79 kB | 15 kB |
 | tüm genel API, yalnızca çekirdek | 119,13 kB | 36,81 kB | 32,02 kB | — |
 | tüm genel API, bağımlılıklar dahil | 322,06 kB | 79,54 kB | 63,78 kB | — |
+
+**M4 (2026-12-06, `m4-client-core-files`):** sohbet istemcisi girişi 34,82 kB'tan 35,50 kB'a çıktı ve 35 kB bütçesini aşıyor
+(ek alanı, durumu ve dosya gönderiminin kuralları ~0,51 kB; grup adı, `joinedAt`, daha yeni depo ve bekleyen iş kaydı ~0,17 kB).
+T12 gereği bütçeyi bu paket yükseltmez: 36 kB önerildi, karar liderindir. Yükleme modülü bu girişe girmez. İncelemenin
+düzeltmelerinden sonra giriş 35,53 kB'tır (+0,02 kB: dosya mesajının `Ack`'i `seq` imlecini ilerletmez). Yükleme girişi aynı
+düzeltmelerle 5,90 kB'tan 6,56 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
+bütçesi için 7 kB önerilir.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
 WebSocket istemcisi) için 34 kB gzip'tir (web uygulamasında bağlayıcı kapı ilk yüklemenin 250 kB'sidir; motor ayrı, tembel bir parçadır). Yalnız WebSocket girişi aynı koşuda ek maliyetsiz
@@ -822,6 +837,109 @@ soru, liderde). **Bedeli:** işaret cihaza özeldir (öteki cihaz kendi durumunu
 ile Etkinlik bilerek ayrışır: satırın bahsetme sayısı sunucunun sayısıdır ve imleç sona varınca söner, Etkinlik öğesi ve
 kökün düğmesi yanıt görülene kadar kalır. Düzenlemeyle bahsetmesi kaldırılan mesajın `mention`/`everyone` öğesi
 listelenmez (P20 (hc) (3); silinen mesajdaki kuralın aynısı, günlük değişmez); `threadReply` öğesi bundan etkilenmez.
+
+## Dosyalar (M4)
+
+`docs/m4-plan.md` T8–T12, T16; normatif metin `docs/protocol.md` "M4: dosyalar". Çekirdek yalnız ek alanını ve durumunu
+taşır; yükleme modülü ayrı, tembel yüklenen bir giriştir (`@yanki/core/uploads`) ve `createChatClient` girişine hiçbir şey
+taşımaz. Düzey 4 akışı ürünce `m4-level4` ile açılır (`CLIENT_FEATURE_LEVEL` 3 kalır; testler
+`supportedFeatureLevel: 4` verir).
+
+**Mesajdaki ek** (depolama v3). `StoredMessage.attachments` (`StoredAttachment`: `id`, `name`, `mediaType`, `size` (sayı;
+en çok 128 MiB), `width`/`height`, `placeholder`, `state` (yoksa taranıyor; 1 temiz, 2 zararlı, 3 taranamadı, 4
+taranmadı), `hasPreview`) `rev` durumunun parçasıdır: tarama sonucu ve önizleme yeni `rev` ile gelir, `rev` kuralı aynen
+işler. Silinen mesaj ek taşımaz. `MessageView.attachments` saklanan durumdan, `Ack`'ten önce bekleyen gönderimden gelir; iki
+kaynak aynı nesnedir, bu yüzden gönderenin satırı onay gelince biçim değiştirmez. `Ack`'ten kurulan mesaj türü
+`MESSAGE_KIND_FILE`'dır; ekleri, depoda aynı `rev`'li bir durum zaten varsa (olay `Ack`'ten önce geldiyse) ondan, yoksa
+kuyruk kaydından alınır (kaydın durumu yüklemeninkidir, olayınki gönderim anınındır). Kayıttan alınan durum bir tahmindir:
+o `Ack` `seq` imlecini ilerletmez, `seq` kendi `MessageAppended`'ı gelene kadar boşluk sayılır; olay kaybolursa boşluk doldurma
+ya da yeniden bağlanma mesajı sunucudan okur ve `rev` 0'daki gerçek durum tahminin yerini alır.
+
+**Gönderim.** `ChatClient.send(c, açıklama, '', { attachments })`: en çok 10 ek, kimlikler kanonik ve yinelenmesiz
+(`YankiSendError` `invalid-attachments`), açıklama boş olabilir. Kayıt eklerin bütün tanımını taşır
+(`OutboxEntry.attachments`). Ekli gönderim bir M4 isteğidir: bağlantının kendi `Welcome`'ı 4'ün altındaysa kuyrukta bekler ve
+konuşmanın sonraki gönderimlerini de bekletir (M3'ün kural 6'sı, düzey 4 ile). Dosya mesajının açıklaması boşaltılabilir;
+boş gövdeli düzenleme de M4 isteğidir ve aynı biçimde bekler; dosya mesajı olmayanın boş düzenlemesi yerelde reddedilir.
+`ATTACHMENT_REJECTED` kalıcıdır (kayıt `failed`; neden yükleyenin `GET /api/v1/uploads/{id}`'sindedir).
+`Welcome.limits`'in M4 alanları `ChatState.limits.maxFileBytes` (duyurulmazsa 100 MiB) ve
+`unscannedDownloadAllowed`'dır (yalnız duyurulursa `true`; indirme düğmesini göstermek içindir, gerçeği uç söyler).
+
+**Daha yeni yerel depo** (T12). `start()` `StorageNewerError` alırsa `storeNewer(pendingSends)` olayını yayar ve aynı
+hatayla reddeder; hiçbir şey yüklenmez, gönderilmez. Kullanıcı onaylayınca `ChatClient.wipeNewerStore()` veritabanını
+`kv` dahil siler ve istemciyi ilk oturum açılıştaki gibi başlatır. Bekleyen gönderim varsa (`pendingSends > 0`) arayüz
+kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
+
+**Yükleme modülü** (`createFileSender(chat, options)`). Seçenekler: `baseUrl`, `fetch` (`UploadFetch`: çekirdeğin
+`HttpFetch`'i ikili gövde ve iptal işaretiyle; web'de `(url, init) => window.fetch(url, init as RequestInit)`), `getToken`,
+`credentials`, `kv` (sohbet deposunun `kv`'si), isteğe bağlı `timers`, `random`, `sha256` (varsayılan Web Crypto),
+`abortController` (varsayılan platformunki), `logger`. Kurallar:
+
+- **Bir seçim bir mesajdır.** `select(c, dosyalar, açıklama)` her dosyayı (`FileInput`: `source` (`UploadSource`: `size`,
+  `read(start, end)`), `name`, `mediaType`, `width`/`height`, `placeholder`, `thumbnail`) hiçbir şey açılmadan sözleşmenin
+  sınırlarına karşı denetler (`FileInputError`: düzey 4 değil, dosya yok, 10'dan fazla, boş, `maxFileBytes`'tan büyük,
+  boyutlardan biri ya da aralık dışı, yer tutucu blurhash değil, küçük resim JPEG/PNG/WebP değil ya da 262.144 bayttan büyük,
+  açıklama uzun). Ad 100 UTF-16 birimine ortasından `…` ile kısaltılır (uzantı kalır), denetim karakteri ve eşsiz vekil `_`
+  olur; tür küçük harfe ve parametresize çevrilir, kullanılamazsa `application/octet-stream`. Dosyalar ayrı ayrı yüklenir;
+  hepsi tamamlanınca mesaj tek `send` ile kuyruğa girer (`queued(setId, clientMsgId)`); o ana kadar konuşmanın gönderim
+  sırasını tutmaz. Küme, gönderim kalıcı olana kadar durur (bekleyen işin görünmediği an yoktur). İptal edilen dosya kümeden
+  çıkar ve sunucuda silinir; başarısız dosya kümeyi `retryFile` / `cancelFile` seçenekleriyle tutar; `cancelSet` hepsini
+  siler. Küçük resim dosya açılınca ikinci, tek parçalı yüklemedir; başarısızlığı dosyayı durdurmaz (önizleme olmaz). Kimliği
+  dosyanınkiyle tutulur ve dosyayla birlikte iptal edilir (iptal, `dispose({ cancel: true })`, yenileme sonrası temizlik):
+  bağlanmamış küçük resim de bağlanmamış yükleme sınırına sayılır. Kalıcı nedenle başarısız olan dosyanın oturumu ve küçük
+  resmi yeniden denemeden önce sunucuda iptal edilir. `select(c, dosyalar, açıklama, ekstralar)`'ın `FileSetExtras`'ı
+  (`parentId`, `mentions`) gönderime gider ve seçimde `validateExtras` ile denetlenir (`YankiSendError`); `setCaption` açıklamayı
+  (ve verilirse ekstraları) aynı denetimle değiştirir (`caption-too-long`). Gönderim kuyruğa giremezse (`send`'in reddi ya da
+  depo hatası) küme kalır: `notQueued(setId, neden)` olayı, `FileSetView.notQueued`; kullanıcı açıklamayı düzeltip `retrySet`
+  ile yeniden dener ya da `cancelSet` ile vazgeçer.
+- **Sürdürme** (`Transfer`, çıkış satırı 2). Parçalar sırayla, her biri SHA-256'sı `Content-Digest`'te gider. Her geçici
+  hatadan sonra (yanıt yok, `429`, `5xx`, `503`) 1 sn → ×2 → 30 sn (sapmalı) beklenir ve bir şey göndermeden önce durum
+  okunur: kaydedilmiş parça (`receivedParts`, sunucunun sözü) hiçbir zaman yeniden gönderilmez; kesinti parçanın ortasında,
+  iki parça arasında ya da tamamlamada olsun. `422 part_digest_mismatch` parçayı hemen (en çok iki kez daha) yeniden yollar.
+  Tamamlamanın kaybolan yanıtı yeniden sorulur (sunucu aynı eki döndürür); `409 parts_missing` durumu okuyup eksiği yollar.
+  `partBytes` sunucudan okunur. Art arda 10 geçici hatada dosya `network` ile başarısız olur (yeniden denenebilir; oturum
+  sürer); sayaç yalnız bir parça, tamamlama ya da açma başarılı olunca sıfırlanır, aradaki durum okuması sıfırlamaz (pay
+  düşükken durum SQL'den `200` döner, parçalar `503` alır: bekleme büyür ve dosya `network`'e ulaşır). Kalıcı yanıtların adı: `410` `expired` (dosyayı yeniden ekle), `file_type_blocked` `blocked`, `limit_exceeded`
+  `too-large` ya da `too-many-unsent` (boyut sınırın altındaysa), `403` `forbidden`, `404` `not-found`, kaynak okunamazsa
+  `unreadable`, öteki her şey `rejected`. Açma idempotent değildir: yanıtı kaybolan açma yeniden açılır, ilki süresi dolunca
+  temizlenir.
+- **Bekleyen iş.** Süren ya da yeniden denemeyi bekleyen küme `ChatClient.hasPendingOperations()`'a girer
+  (`ChatClient.addPendingWork`); oturum kapatma uyarısı ve sekme devralma bunu görür. Oturum kapatmada ve devralmada arayüz
+  `dispose({ cancel: true })` çağırır: aktarımlar durur, yüklemeler sunucuda silinir (en iyi çaba). Sayfadan ayrılırken
+  `dispose()` yalnız durdurur.
+- **Yenileme.** Sayfa yenilemesinden sonra yükleme sürmez (T12). Bitmemiş kümeler `kv`'de (`yanki.uploads.v1`: konuşma,
+  dosya adları, yükleme ve küçük resim kimlikleri; tele gitmez) durur; sonraki sayfanın `createFileSender`'ı onları okur,
+  sunucudaki yüklemelerini iptal eder, kaydı siler ve `interrupted()` ile bir kez verir (`{conversationId, names}`): arayüz
+  "yükleme iptal oldu, dosyayı yeniden ekleyin" der. Kuyruktaki bir gönderimin tuttuğu dosya (sayfa, gönderimin kalıcı olması
+  ile kaydın silinmesi arasında gittiyse) iptal edilmez ve bildirilmez; bu yüzden uygulama göndericiyi `ChatClient.start()`
+  çözüldükten sonra (kuyruk yüklenmişken) kurar.
+- **Düzey.** Yükleme uçları (iptal dahil) yalnız etkin düzey 4 iken çağrılır: `select` aksi hâlde `feature-level` ile
+  reddeder; süren yükleme her çağrıdan önce düzeye bakar ve düzey 4'ün altına inmişse `network` ile durur (oturum kalır,
+  `retryFile` düzey dönünce sürdürür); iptal edilemeyen oturum sunucuda süresi dolunca düşer.
+
+**`m4-web-files`'ın çağırabildikleri ve vermesi gerekenler.** Çağırır: `createFileSender` ve `FileSender`'ın üyeleri
+(`select`, `sets`, `setCaption`, `cancelFile`, `retryFile`, `retrySet`, `cancelSet`, `hasPending`, `interrupted`, `dispose`,
+olaylar `changed`, `queued`, `notQueued`), `MessageView.attachments`, `ChatState.limits.maxFileBytes` / `unscannedDownloadAllowed`,
+`ChatClient.renameGroup`, `ConversationView.joinedAt`, `storeNewer` + `wipeNewerStore`, `shortenFileName`,
+`normalizeMediaType`, `MAX_THUMBNAIL_BYTES`. Verir: `UploadFetch` (ikili gövde, `signal`), `UploadSource` (`File`'ın
+`slice().arrayBuffer()`'ı), küçük resim, boyutlar (yönü uygulanmış) ve blurhash, `kv`; metinler (i18n) ve
+`FileInputError.reason` / `TransferFailure` karşılıkları. İndirme ve önizleme adresleri aynı kökenden GET'tir
+(`/api/v1/conversations/{c}/attachments/{id}`, `…/preview`); çekirdek onları çağırmaz.
+
+**Devreden sözleşme işleri (T16).** `ChatClient.renameGroup(c, başlık)` (`PATCH /api/v1/conversations/{id}`; düzey 4,
+altında yerel `YankiFeatureLevelError`; dönen satır uygulanır). Kanal adı çakışması `createChannel` / `updateChannel`'da
+`YankiApiError{status: 409, code: 'conflict'}` olarak gelir (kalıcı, `transient` değil). `/sync` satırının `joinedAt`'i
+`StoredConversation.joinedAt` ve `ConversationView.joinedAt` olur (düzey 4'ün altındaki düğümde yoktur).
+
+**Başvuru sunucusu** (`@yanki/test-utils`). `REFERENCE_FEATURE_LEVEL` 4'tür (akışın kendi düzeyi duyurulur). Yükleme,
+parça, durum, tamamlama ve iptal uçları "Yükleme (T8)"in sırasıyla; gönderimin ek adımı (adım 8, `ATTACHMENT_REJECTED`),
+çerçeve terimi (`attachmentListBytes`), boş gövdeli düzenleme (adım 5b), `scanSettle(verdict)` (akışın `scan-settle`'ı:
+bağlı dosyada yeni `rev` ve `MessageChanged`, temiz küçük resim `hasPreview`'ı açar, zararlı dosyanın içeriği ve önizlemesi
+gider), indirme ve önizleme (üyelik, görünürlük, silinmişlik, durum, `Range` (son baytı ilkinden önce gelen biçimsiz aralık
+yok sayılır, `200`; RFC 9110), başlıklar), grup adı, kanal adı çakışması ve
+`joinedAt`. Test kancaları: `filePolicy` seçeneği, `shareUnavailable` (`503`). Sahte sohbet sunucusu `uploadFetch`'i (ikili
+gövde, iptal işareti) ve `cutUpload` kesinti kancasını (`before`: istek sunucuya ulaşmaz; `after`: uygulanır, yanıt kaybolur)
+taşır; `uploads` gördüğü her isteği yazar. Bilinçli farklar: sunucunun tamamlamadan sonraki içerik işi yoktur (parçalar
+alınırken doğrulanır, "taranamadı"ya parça uyuşmazlığından düşülmez); hız ve pay G/Ç'si modellenmez.
 
 ## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
 
