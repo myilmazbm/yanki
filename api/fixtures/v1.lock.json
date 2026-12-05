@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "description": "The v1 contract freeze (docs/m3-plan.md T15): frozen flows and files with the SHA-256 of their text (LF line ends), and the fixtures left out with the reason (an M4 flow is excluded with a reason starting with outside, M4: until m4-level4 freezes it). A change to a frozen entry is its own commit that runs the check with YANKI_UPDATE_CONTRACT_LOCK=1.",
+  "description": "The v1 contract freeze (docs/m3-plan.md T15): frozen flows and files with the SHA-256 of their text (LF line ends), and the fixtures left out with the reason (an unlisted chat flow of featureLevel 4 counts as outside, M4 without an entry until m4-level4 raises the build level and freezes it; no wave-1 package edits this file). A change to a frozen entry is its own commit that runs the check with YANKI_UPDATE_CONTRACT_LOCK=1.",
   "flows": {
     "api/fixtures/chat/audit_digest_shape.json": "93f44ad9bec255affb27dca37a0e8a6c9876f7d20cd56b96959849c4213926bf",
     "api/fixtures/chat/channel_archive.json": "0ea843e27386e0bc1ce19e1bca10ce768c0b923b5ceb32d4137a784dd6a29207",
@@ -67,8 +67,8 @@
     "api/fixtures/ws/unauthenticated.json": "45ab74712a389ad5f54a86a184a161b8c275e3ef587e6d92c64a11fe26488652"
   },
   "files": {
-    "api/proto/yanki/v1/frames.proto": "52b39d5de4754645e13ba353a9f007dcce3219bd33dfff9c21cfad501aa0fed4",
-    "api/openapi/yanki.v1.json": "9df37a63d425d5ee86b8cacaac49fb189e81f5dfb6653732ac7c889e0182d457",
+    "api/proto/yanki/v1/frames.proto": "9a35a7d26d045b179852c3b2103945c381af5766f80e969c58ea8712bffda544",
+    "api/openapi/yanki.v1.json": "776289f62b440c3b42479ec43aed510726be4f21594961da890982347ff93394",
     "api/emoji/emoji-15.1.txt": "7d02b0c0e712bc884b98cd9b84244695b9b003ca1002ff6ecc5ab3d7acb7d725",
     "api/fixtures/audit/digest_vectors.json": "9263e74b2ae1010b5e7196dd8c99c67c6fa6c8cc7df6f8ba79a00c192d14a2ee"
   },
