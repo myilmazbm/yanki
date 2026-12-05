@@ -93,8 +93,9 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
    makinede sessiz, değilse form), WS bağlanır, mesaj gider ve gelir, dosya yüklenir ve indirilir, güncelleme turu aynı yoldan
    geçer. Laboratuvarda (K2b); makine verilmezse satır adlı sapmadır.
 7. **Masaüstü bütçeleri** (plan-v1 §6): açılıştan boyanmış arayüze ≤ 1,0 sn (pencere ilk boyamaya kadar gizli; ılık açılış,
-   beş koşunun ortancası; arayüz T1 gereği ağdan gelir), mesajlaşmada bellek ≤ 300 MB (WebView2 süreç ağacının toplamı, beş
-   konuşma açıldıktan sonra). Bu makinede, derlenmiş kabuk kurulmadan çalıştırılarak, pilot haftası bittikten sonra ölçülür;
+   beş koşunun ortancası; arayüz T1 gereği ağdan gelir), mesajlaşmada bellek ≤ 300 MB (uygulamanın süreç ağacının özel çalışma kümelerinin toplamı:
+   Görev Yöneticisi'nin uygulama için gösterdiği sayı; beş konuşma açıldıktan sonra; çalışma kümesi toplamı ve özel bayt
+   yanında yazılır). Bu makinede, derlenmiş kabuk kurulmadan çalıştırılarak, pilot haftası bittikten sonra ölçülür;
    çizimin donanımla mı yazılımla mı yapıldığı kayda yazılır. Sınırı aşan satır sağlanmamış sayılır.
 8. **Sıcak yol korunur**: `api,worker` rollerini taşıyan düğümde on eşzamanlı 100 MB yükleme, taramaları (gerçek boyutta
    arabellekle) ve saniyede beş dosya mesajı sürerken M3 madde 3'ün yükü tutar (send→ack p99 < 30 ms, fan-out p99 < 150 ms; üç
@@ -177,17 +178,30 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   ortaktır ve sürümü sunucununkidir (kabuk ile sunucu arasında sürüm kayması olmaz; güncelleme turu yalnız ince kabuk içindir);
   çerezli oturum, köken denetimi ve CSP web'deki gibi çalışır; dosya adresleri aynı kökendedir. Bedeli: sunucuya
   ulaşılamazken arayüz açılmaz; kabuk kendi yerel sayfasını gösterir ve yeniden dener. plan-v1 §4.1'in "`PLATFORM=desktop`
-  derlemesi" gereksizleşir. Kurallar: (a) kabuk, kurulumda verilen adresi sunucunun `PublicUrl` kökenine indirger (yönlendirmeyi
-  izleyerek) ve köprüyü, gezinme iznini ve kimlik doğrulama iznini yalnız o kökene verir; kimlik sağlayıcısının sayfası aynı
-  pencerede açılır ama köprüyü görmez. (b) Köprünün çağrıları sunucunun CSP'sinde ihlal üretmez: kabuk, ihlal doğuran taşıma
-  denemesini hiç yapmayan yolu kullanır; bu olmuyorsa sunucunun CSP'si köprünün yerel kökenini adıyla tanır. İhlal, hata
-  bildiricisinde ya da akış düzeneğinde görmezden gelinmez. Uzak kökene çalışma anında yetenek verilebildiği belgelidir;
-  gerisini ön çalışma sınar. Çürürse yedek: paketlenmiş arayüz ve Bearer (plan-v1'in yolu); kapsam o zaman yeniden kesilir.
+  derlemesi" gereksizleşir. **Ön çalışma (A bölümü, `docs/spike-desktop.md`) kararı
+  doğruladı:** pencere arayüzü sunucudan yükler, köprü yalnız sabitlenen kökende yanıt verir (başka yazımla verilen adres
+  yönlendirmeyle `PublicUrl`'e iner; ikinci kökendeki sayfada her komut reddedilir), köprü üretim CSP'si altında ihlalsiz
+  çalışır. Kurallar: (a) **Kökenin sabitlenmesi.** Kabuk yalnız https adresi kabul eder (geliştirme için loopback hariç).
+  Köken, hata olmayan bir sayfa yüklendikten **ve** o kökendeki düğüm kökenin kendi `PublicUrl`'i olduğunu doğruladıktan
+  sonra sabitlenir (oturumsuz bir uçtan; kabuk sayfa betiğine sormaz, kendisi sorar); köprü o ana kadar hiçbir kökene
+  verilmez ve gezinme, verilen adresle onun sunucu yönlendirmelerinden öteye gitmez. Böylece ağ gelmeden açılan kabukta hata
+  sayfası, bir proxy'nin ya da misafir ağının giriş sayfası ve önce kimlik sağlayıcısına yönlendiren adres köprüyü alamaz.
+  Sabitlenen köken saklanır; verilen adres sonradan başka yere iniyorsa aynı doğrulama yinelenir. Kimlik sağlayıcısının
+  sayfası aynı pencerede açılır ama köprü komutları orada reddedilir. (b) **CSP.** Tauri'nin köprüsü her sayfa yüklemesinde
+  önce kendi özel adresine bir istek dener ve sunucunun CSP'si bunu ihlal sayar; kabuk bu denemeyi istek çıkmadan reddeder,
+  çağrılar web mesajı yolundan ihlalsiz gider (ölçüldü: ihlal 0, sunucuya rapor 0). Sunucunun CSP'si değişmez; ihlal hata
+  bildiricisinde ya da akış düzeneğinde görmezden gelinmez. (c) **Dışarıya bağlantı.** WebView2 kendi yapılandırma hizmetine
+  bağlanmayı dener (ön çalışmada görüldü); kabuk bunu belgeli yollarla kapatır, kapatamadığını `docs/operations.md` ilke
+  ayarıyla birlikte söyler: kapalı ağdaki kurum, uygulamanın sunucudan başka yere gitmediğini bilmelidir. Yedek yol
+  (paketlenmiş arayüz ve Bearer) gerekmedi.
 - **T2. Kimlik: web'in çerezli oturumu, WebView2 profilinde.** Sessiz oturum açma tarayıcıdaki gibi Windows'un bölge ayarına
   dayanır (sunucu yerel intranet bölgesindeyse sessizdir); kabuk varsayılan olarak tarayıcı anahtarı vermez. Bölge ayarı
   olmayan kurumlar için isteğe bağlı bir ilke değeri kabuğa izin listesi verdirir (sunucu ve kimlik sağlayıcısı adlarıyla);
   bu anahtar üreticinin desteklediği bir ayar değildir ve her WebView2 ana sürümünde yeniden sınanır. OIDC pencerenin içinde
-  döner. Belirteç saklama, `yanki://auth/oidc` ve PKCE M4'te kullanılmaz.
+  döner. Belirteç saklama, `yanki://auth/oidc` ve PKCE M4'te kullanılmaz. Ön çalışma bu kararı **gösteremedi**: geliştirme
+  makinesinde https ve dizin yoktur, web uygulaması http üzerinde parola göndermez; gösterilen yalnız kalıcı bir çerezin
+  kabuğun profilinde yeniden başlatmayı atlattığıdır. Pencerede gerçek giriş (form, sessiz, OIDC) laboratuvarın işidir
+  (K2b) ve o güne kadar açık bir risk olarak durur.
 - **T3. Depolama: WebView2 içinde IndexedDB, web'in bağdaştırıcısıyla.** SQLite bağdaştırıcısı yazılmaz.
 - **T4. Masaüstü MSI'ı elle yazılmış WiX 6 paketidir** (sunucununkiyle aynı araç ve denetim betiği). İki kapsam (K4);
   `SERVER_URL` kayda yazılır, ilke anahtarı onu ezer (ADMX dosyası depoda), ikisi de yoksa ilk açılışta sorulur; WebView2
@@ -199,14 +213,23 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sürüm kendisininkinden büyük değilse durur; paketi **WebView2'nin kendi ağ yığını** indirir (proxy, PAC ve sertifika deposu
   uygulamanın geri kalanıyla aynı davranır); kabuk indirilen dosyanın özetini ve Authenticode imzasını (beklenen imzalayanla)
   `msiexec`'e verdiği dosyanın kendisinde doğrular, kurar ve yeni sürümü açar. Uzak sayfa kabuğa yalnız "bak" diyebilir; neyin
-  kurulacağına imzalar karar verir.
+  kurulacağına imzalar karar verir. Ön çalışma taşımayı gösterdi (açık proxy ve PAC üzerinden; bozuk, yanlış imzalı, başka
+  imzalayanlı ve eski sürümlü paket reddedildi) ve dört kural ekledi: (a) paket `/updates` altında **çalıştırılabilir
+  uzantısı olmayan bir adla** sunulur (WebView2 `.msi` ve `.exe` indirmesini %100'de bekletip hiç bitirmiyor); kabuk dosyayı
+  kurarken adlandırır. (b) Beklenen imzalayan görünen adla değil kimlikle sabitlenir (sertifikanın açık anahtarı ya da parmak
+  izi, yenileme için geçiş listesiyle); yalnız gömülü imza kabul edilir. (c) İmzalı bildirim geri gitmeyen bir sıra numarası
+  ve bitiş zamanı taşır; kabuk gördüğü en büyük sırayı saklar ve altını reddeder (geri çekilmiş bir sürümün eski bildirimi
+  yeniden oynatılamasın). (d) Bildirimi sayfa betiği değil kabuk alır. Kurma ve yeniden açma B bölümüdür.
 - **T6. `/updates` ve yayınlama**: masaüstü paketi, bildirimi ve imzası SQL'de durur (`desktop_releases`; ince kabuk ~10–15
   MB'tır, bütün düğümler aynı satırı görür, yedeğe girer, paya bağlı değildir). `yanki updates publish | list | withdraw`.
   Bildirim ve paket oturumsuz, salt okunur verilir (iki kez imzalıdır, sürüm bilgisi gizli değildir). M4'te tek kanal vardır.
 - **T7. Köprü küçük ve sürümlüdür**: bildirim, tepsi sayacı ve görev çubuğu işareti, dış bağlantıyı sistem tarayıcısında açma,
   güncelleme durumu. Dosya sistemi, komut çalıştırma ve dosya bırakma köprüde yoktur: kabuk kendi bırakma işleyicisini
   kapatır, masaüstü web'in bırakma ve dosya seçme yolunu aynen kullanır. Web uygulaması köprü yokken tarayıcı davranışını
-  sürdürür. Masaüstü ile aynı kullanıcının tarayıcı sekmesi iki ayrı aygıttır.
+  sürdürür. Masaüstü ile aynı kullanıcının tarayıcı sekmesi iki ayrı aygıttır. İndirme: hedefi kabuk seçer ve ilerlemeyi
+  kendisi gösterir (WebView2'nin kendi indirme penceresi açılmaz). WebView2'nin dosya türü denetiminin beklettiği türlerde
+  (yönetici K7'nin listesini gevşettiyse `.exe` gibi) kabuk kullanıcıya sorar; indirme ne sessizce askıda kalır ne sessizce
+  kaydedilir.
 - **T8. Yükleme protokolü kendi küçük protokolümüzdür** (tus alınmaz): oturum aç (konuşma, ad, boyut, tür) → numaralı
   parçalar (8 MiB; her parçanın SHA-256'sı başlıkta, sunucu alırken doğrular) → durumu
   sor (alınmış parçalar; doğrunun kaynağı sunucudur) → tamamla. Parçalar paydaki tek geçici dosyaya kendi konumlarına yazılır;
@@ -300,8 +323,9 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
 - **T17. Sınama altyapısı ürün değildir**: sınama proxy'si ve kök sertifikası depodaki araç ve betiklerdir; kurulmaz,
   tatbikatta çalıştırılır ve kaldırılır. Üç üretim ürünü kuralı değişmez.
 - **T18. Masaüstünün uçtan uca sınaması** WebView2'ye hata ayıklama kapısından bağlanan Playwright iledir (belgelidir; sürücü
-  indirilmez); web akışlarının bir alt kümesi ve yükleme kesintisi akışı masaüstünde de koşar. Ağın bu yoldan kesilebildiğini
-  ön çalışma sınar.
+  indirilmez); web akışlarının bir alt kümesi ve yükleme kesintisi akışı masaüstünde de koşar. Ön çalışma gösterdi: bağlanma ve
+  akış sürme çalışır; Playwright bağlanınca indirmeleri kendi üstüne alır (düzenek geri vermelidir); DevTools'un çevrimdışı
+  kipi açık WebSocket'i kesmez, gerçek kesinti istemcinin trafiğinin geçtiği proxy'nin kesilmesidir (§6).
 
 ## 4. İş paketleri
 
@@ -351,6 +375,14 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
 
 ### Dalga 0'ın durumu
+- `m4-desktop-spike`'ın A bölümü bitti (2026-12-05; yazıldı, bağımsız okundu, bir kez düzeltildi; `docs/spike-desktop.md`):
+  T1, T3, T7 ve T18 durur, T1 ve T5 yukarıdaki kurallarla; T2 ve T4 burada gösterilemedi (B bölümü: laboratuvar ya da CI).
+  İlk sayılar (tanı amaçlı, pilot sürerken): ılık açılış ortancası 0,87 ve 0,95 sn (sınır 1,0; bazı koşularda gezinmenin
+  başı ile ilk yanıt arasında nedeni bulunmamış ~0,95 sn'lik bir bekleme var, `m4-desktop-shell` bulur); bellek, çalışma
+  kümesi toplamıyla 424 MB, özel baytla 292 MB. **Liderin kararı:** plan-v1'in "RSS ≤ 300 MB" satırı süreçlerin paylaştığı
+  sayfaları her süreçte yeniden sayan toplamla değil, Görev Yöneticisi'nin uygulama için gösterdiği sayıyla (özel çalışma
+  kümelerinin toplamı) yargılanır; üç sayı da kayda girer. Bu, sayı görüldükten sonra verilmiş bir tanım kararıdır ve
+  sahibe öyle bildirildi; satırın payı dardır, ölçüm pilot bittikten sonra yinelenir.
 - `m4-files-spike` bitti (2026-12-05; yazıldı, bağımsız okundu, bir kez düzeltildi): sonuçları T8, T10 ve T13'e işlendi.
   Laboratuvara kalanlar: SMB/DFS ayakları (çöken düğümün kalıcı tutamaçları yerine almayı ne kadar bekletir, seyrek dosya,
   boşaltmanın bedeli, paylaşım üzerinde eşleme), 128 MiB eşiğinin sınama metniyle doğrulanması, tek TLS HTTP/2 bağlantısı
@@ -386,10 +418,13 @@ hakkında bir şey taşımaz.
 - Yükleme yükü: yük aracına eklenen kip, LAN hızında on eşzamanlı 100 MB yükleme ve saniyede beş dosya mesajı; ölçülen düğüm
   `api,worker`'dır ve tarayıcı her dosyayı gerçekteki gibi tek arabelleğe okur; pay ölçümde yerel bir klasördür, gerçek SMB
   payı laboratuvardadır ve öyle yazılır.
-- Kesinti tatbikatı: kesinti tarayıcı bağlamında ağın kapatılmasıdır; her koşunun gönderilen baytı, parça sayıları ve SHA-256
-  karşılaştırması kayda girer.
-- Masaüstü bütçeleri: açılış, sürecin başlamasından ilk mesaj satırının boyanmasına; bellek, WebView2 süreç ağacının çalışma
-  kümesi toplamı; makinenin işlemcisi, belleği ve çizim kipi yazılır.
+- Kesinti tatbikatı: kesinti, istemcinin bütün trafiğinin geçtiği sınama proxy'sinin (T17) bağlantıları kesmesidir;
+  tarayıcıda da masaüstünde de aynı araç (istemci sürecine verilen proxy; loopback istisnası kaldırılır). DevTools'un
+  çevrimdışı kipi kullanılmaz: `fetch`'i keser ama açık WebSocket'i açık bırakır. Her koşunun gönderilen baytı, parça
+  sayıları ve SHA-256 karşılaştırması kayda girer.
+- Masaüstü bütçeleri: açılış, sürecin başlamasından ilk mesaj satırının boyanmasına; bellek, uygulamanın süreç ağacının
+  özel çalışma kümelerinin toplamı (çalışma kümesi toplamı ve özel bayt yanında yazılır); makinenin işlemci sayısı, belleği
+  ve çizim kipi yazılır.
 
 ## 7. Maliyet tahmini
 Yirmi iki planlı paket, üç isteğe bağlı paket ve iki kanıt paketi. M3'ün dersi: 29 paket planlandı, 2026-11-30 ile
