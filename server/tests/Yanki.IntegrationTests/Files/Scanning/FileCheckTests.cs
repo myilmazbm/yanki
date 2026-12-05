@@ -303,6 +303,87 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(calls, h.Scanner.Calls);
     }
 
+    /// <summary>
+    /// The numbers of the package (diagnostic): one 100 MiB file end to end through the job with the REAL AMSI provider
+    /// (read, part and whole hashes, one scan), then two at once, with the process's private bytes sampled meanwhile. Only
+    /// the decision is fake: the proof row names the real provider without any test string. Runs only with
+    /// <c>YANKI_SCAN_MEASURE_DIR</c> set to a folder for the large files (removed at the end); writes <c>scan-measure.txt</c>.
+    /// </summary>
+    [RequiresScanMeasurementFact]
+    public async Task Measure_a_100_MiB_file_end_to_end_and_two_at_once()
+    {
+        string folder = Environment.GetEnvironmentVariable(RequiresScanMeasurementFactAttribute.Variable)!;
+        using var amsi = new AmsiScanner();
+        ScannerProvider provider = amsi.ReadProvider() ?? throw new InvalidOperationException("No AMSI provider is registered.");
+        string root = Path.Combine(folder, "share-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        var report = new StringBuilder();
+        try
+        {
+            await WriteProofAsync(provider, FileContract.MaxFileBytesCeiling);
+            var h = new Harness(fixture, root, _nodeId, scanning: true, roles: "api,worker", realScanner: amsi);
+            const int Size = 100 << 20;
+            async Task<Guid> SeedLargeAsync()
+            {
+                byte[] content = RandomNumberGenerator.GetBytes(Size); // the seed only; the job never holds a managed copy
+                return await SeedAsync(content, partSize: FileContract.PartBytes, root: root);
+            }
+
+            Guid[] ids = [await SeedLargeAsync(), await SeedLargeAsync(), await SeedLargeAsync(), await SeedLargeAsync()];
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"provider: {provider.Identity} | {provider.Version}");
+            report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"cpus: {Environment.ProcessorCount}, server GC: {System.Runtime.GCSettings.IsServerGC}");
+
+            for (int run = 0; run < 2; run++)
+            {
+                (TimeSpan wall, long baseline, long peak, CheckResult[] results, long managed) = await MeasureAsync(() => [h.Processor.CheckAsync(ids[run], null, Token)]);
+                report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"one file, run {run + 1}: {wall.TotalMilliseconds:0} ms, verdict {results[0].State}, private {baseline >> 20} MiB -> peak {peak >> 20} MiB (+{(peak - baseline) >> 20} MiB), managed allocations {managed >> 10} KiB");
+            }
+
+            {
+                (TimeSpan wall, long baseline, long peak, CheckResult[] results, long managed) = await MeasureAsync(() =>
+                [
+                    Task.Run(() => h.Processor.CheckAsync(ids[2], null, Token)),
+                    Task.Run(() => h.Processor.CheckAsync(ids[3], null, Token)),
+                ]);
+                report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"two at once: {wall.TotalMilliseconds:0} ms wall, verdicts {results[0].State}/{results[1].State}, private {baseline >> 20} MiB -> peak {peak >> 20} MiB (+{(peak - baseline) >> 20} MiB), managed allocations {managed >> 10} KiB");
+            }
+
+            Assert.All(h.Writer.Verdicts, v => Assert.Equal(ScanStatus.Clean, v.State));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "scan-measure.txt"), report.ToString(), Token);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task<(TimeSpan Wall, long Baseline, long Peak, CheckResult[] Results, long Allocated)> MeasureAsync(Func<Task<CheckResult>[]> start)
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        self.Refresh();
+        long baseline = self.PrivateMemorySize64;
+        long peak = baseline;
+        using var stop = new CancellationTokenSource();
+        Task sampler = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                self.Refresh();
+                peak = Math.Max(peak, self.PrivateMemorySize64);
+                await Task.Delay(5, CancellationToken.None);
+            }
+        });
+        long allocated = GC.GetTotalAllocatedBytes(precise: true);
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        CheckResult[] results = await Task.WhenAll(start());
+        TimeSpan wall = System.Diagnostics.Stopwatch.GetElapsedTime(t0);
+        await stop.CancelAsync();
+        await sampler;
+        return (wall, baseline, peak, results, GC.GetTotalAllocatedBytes(precise: true) - allocated);
+    }
+
     // ---- harness ----
 
     /// <summary>Runs every due check job (the class shares one database: other tests may have left jobs).</summary>
@@ -344,16 +425,16 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     private string PathOf(Guid id) => Path.Combine(_root, BlobKeys.Final(id).Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>A completed upload: the stored file, its session with parts of <see cref="PartSize"/>, and the pending row.</summary>
-    private async Task<Guid> SeedAsync(byte[] content, Guid? thumbnailOf = null, TimeSpan? createdAgo = null)
+    private async Task<Guid> SeedAsync(byte[] content, Guid? thumbnailOf = null, TimeSpan? createdAgo = null, int partSize = PartSize, string? root = null)
     {
         Guid id = UuidV7.Shared.Next();
-        string path = PathOf(id);
+        string path = root is null ? PathOf(id) : Path.Combine(root, BlobKeys.Final(id).Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllBytesAsync(path, content, Token);
 
         DateTime created = fixture.Clock.GetUtcNow().UtcDateTime - (createdAgo ?? TimeSpan.Zero);
         created = new DateTime(created.Ticks - (created.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
-        int partCount = (content.Length + PartSize - 1) / PartSize;
+        int partCount = (content.Length + partSize - 1) / partSize;
         byte kind = thumbnailOf is null ? (byte)0 : (byte)1;
         Guid conversation = Guid.NewGuid();
         Guid uploader = Guid.NewGuid();
@@ -376,7 +457,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             command.Parameters.Add("@conv", SqlDbType.UniqueIdentifier).Value = conversation;
             command.Parameters.Add("@up", SqlDbType.UniqueIdentifier).Value = uploader;
             command.Parameters.Add("@size", SqlDbType.BigInt).Value = (long)content.Length;
-            command.Parameters.Add("@part", SqlDbType.Int).Value = PartSize;
+            command.Parameters.Add("@part", SqlDbType.Int).Value = partSize;
             command.Parameters.Add("@count", SqlDbType.Int).Value = partCount;
             command.Parameters.Add("@key", SqlDbType.VarChar, 200).Value = BlobKeys.Final(id);
             command.Parameters.Add("@at", SqlDbType.DateTime2).Value = created;
@@ -385,8 +466,8 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
         for (int n = 1; n <= partCount; n++)
         {
-            int offset = (n - 1) * PartSize;
-            int length = Math.Min(PartSize, content.Length - offset);
+            int offset = (n - 1) * partSize;
+            int length = Math.Min(partSize, content.Length - offset);
             await using var part = new SqlCommand(
                 "INSERT INTO upload_parts (session_id, part_number, size_bytes, sha256, received_at) VALUES (@id, @n, @size, @sha, SYSUTCDATETIME());",
                 connection);
@@ -423,7 +504,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         private readonly NodeInfo _node;
         private readonly IOptions<FilesOptions> _options;
 
-        public Harness(YankiDatabaseFixture fixture, string root, string nodeId, bool scanning, string roles)
+        public Harness(YankiDatabaseFixture fixture, string root, string nodeId, bool scanning, string roles, IMalwareScanner? realScanner = null)
         {
             _fixture = fixture;
             _node = NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = roles }, TimeProvider.System);
@@ -438,7 +519,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             Processor = new FileCheckProcessor(
                 store,
                 new ShareBlobStore(root),
-                Scanner,
+                realScanner ?? Scanner,
                 new ScannerProofStore(sql),
                 new FilePolicyReader(sql, fixture.Clock),
                 fixture.Resolve<IJobQueue>(),
