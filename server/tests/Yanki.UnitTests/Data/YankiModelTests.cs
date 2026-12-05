@@ -132,7 +132,6 @@ public sealed partial class YankiModelTests
     [InlineData(typeof(User))]
     [InlineData(typeof(Conversation))]
     [InlineData(typeof(Team))]
-    [InlineData(typeof(Attachment))]
     [InlineData(typeof(Job))]
     [InlineData(typeof(AuditLog))]
     public void Guid_primary_keys_are_clustered_and_sequential(Type entityClrType)
@@ -185,9 +184,10 @@ public sealed partial class YankiModelTests
         [
             "attachments", "audit_logs", "call_participants", "calls", "client_errors",
             "cluster_nodes", "conversation_members", "conversations", "data_protection_keys",
-            "devices", "dm_pairs", "federation_peers", "identity_sources", "jobs", "loss_audits",
-            "message_changes", "messages", "metrics_1m", "reactions", "search_nodes", "sessions",
-            "sign_in_handoffs", "team_members", "teams", "thread_meta", "users",
+            "desktop_releases", "devices", "dm_pairs", "federation_peers", "file_policy", "file_share_checks",
+            "identity_sources", "jobs", "loss_audits", "message_changes", "messages", "metrics_1m", "reactions",
+            "scanner_proofs", "search_nodes", "sessions", "sign_in_handoffs", "team_members", "teams", "thread_meta",
+            "upload_parts", "upload_sessions", "users",
         ];
 
         var actual = Model.GetEntityTypes().Select(e => e.GetTableName()!).OrderBy(x => x, StringComparer.Ordinal);

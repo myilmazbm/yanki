@@ -54,9 +54,9 @@ public sealed class ShareBlobStore : IBlobStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
+        EnsureParent(path, key);
         try
         {
-            EnsureParent(path);
             using SafeFileHandle handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
         }
         catch (IOException ex) when (Win32Code(ex) is ErrorFileExists or ErrorAlreadyExists)
@@ -149,7 +149,7 @@ public sealed class ShareBlobStore : IBlobStore
                     : throw new BlobNotFoundException($"Neither '{sourceKey}' nor '{destinationKey}' exists.");
             }
 
-            EnsureParent(destination);
+            EnsureParent(destination, destinationKey);
             File.Move(source, destination, overwrite: false);
             return Task.FromResult(BlobMoveResult.Moved);
         }
@@ -313,17 +313,27 @@ public sealed class ShareBlobStore : IBlobStore
         }
     }
 
-    private void EnsureParent(string path)
+    /// <summary>
+    /// Creates the folders above <paramref name="path"/> (below the root only, never the root itself). Translates its own
+    /// failures, so a caller's "already exists" handling never mistakes a folder failure for its object's.
+    /// </summary>
+    private void EnsureParent(string path, string key)
     {
         string parent = Path.GetDirectoryName(path)!;
-        if (Directory.Exists(parent))
+        try
         {
-            return;
-        }
+            if (Directory.Exists(parent))
+            {
+                return;
+            }
 
-        // Folders below the root only; never the root itself.
-        RequireRoot();
-        Directory.CreateDirectory(parent);
+            RequireRoot();
+            Directory.CreateDirectory(parent);
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            throw Translate(ex, key);
+        }
     }
 
     private BlobStoreException Translate(Exception ex, string key)
