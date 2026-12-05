@@ -356,6 +356,8 @@ const M3_ROW_FIELDS = [
   'lastEveryoneSeq',
   'muted',
   'notifyLevel',
+  // M4 (T16): the join moment; absent from a node below level 4.
+  'joinedAt',
 ] as const;
 
 function copyServerFields(c: StoredConversation, row: SyncConversation): void {
@@ -1068,6 +1070,14 @@ export class SyncEngine implements EventSubscriber<SyncEngineEvents> {
       const mentions = entry.mentions;
       if (mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone)) {
         message.mentions = { userIds: [...mentions.userIds], everyone: mentions.everyone };
+      }
+      // M4: the file message keeps the shape its pending row had (T12). The states the entry
+      // carries are the upload's; the message's own event (read under the send's lock) is exact,
+      // so a state already held wins over this estimate at the same rev.
+      if (entry.attachments !== undefined) {
+        message.kind = 2;
+        message.attachments =
+          tx.message(id)?.attachments ?? entry.attachments.map((a) => ({ ...a }));
       }
       this.applyMessage(tx, message, 'appended', this.timers.now(), 'ack');
       tx.deleteOutbox(entry.clientMsgId);

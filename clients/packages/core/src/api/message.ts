@@ -3,6 +3,7 @@ import type { JsonValue } from '@bufbuild/protobuf';
 import { timestampMs } from '@bufbuild/protobuf/wkt';
 import type { ChatMessage } from '@yanki/protocol/v1';
 import { ChatMessageSchema, MessageKind, MessageKindSchema } from '@yanki/protocol/v1';
+import type { StoredAttachment } from '../storage/Storage.js';
 import type { ChatMessageRecord } from './types.js';
 
 /**
@@ -26,7 +27,7 @@ const KNOWN_KIND_NAMES: ReadonlySet<string> = new Set(
  * The M3 fields ("Mesaj nesnesinin M3 alanları") follow "absent = default": `parentId` only on a
  * reply, `kind` only when not the text kind, `editedAt` only once edited, `mentions` only when it
  * lists someone or everyone, `reactions` only when not empty, `deletedByModerator` only when
- * `true`. `thread` is set exactly when the source carried a summary (`{}` on the wire is
+ * `true`; M4's `attachments` only when the message has files. `thread` is set exactly when the source carried a summary (`{}` on the wire is
  * `{replyCount: 0, lastReplySeq: 0n}`); absent means "not carried", never "no replies". Every id
  * is lowercased.
  */
@@ -61,6 +62,23 @@ export function messageFromProto(message: ChatMessage): ChatMessageRecord {
     }));
   }
   if (message.deletedByModerator) stored.deletedByModerator = true;
+  // M4 ("Dosya mesajı (T10)"): absent = default for every optional field of an attachment.
+  if (message.attachments.length > 0) {
+    stored.attachments = message.attachments.map((a) => {
+      const file: StoredAttachment = {
+        id: a.id.toLowerCase(),
+        name: a.name,
+        mediaType: a.mediaType,
+        size: Number(a.size),
+      };
+      if (a.width > 0) file.width = a.width;
+      if (a.height > 0) file.height = a.height;
+      if (a.placeholder !== '') file.placeholder = a.placeholder;
+      if (a.state !== 0) file.state = a.state;
+      if (a.hasPreview) file.hasPreview = true;
+      return file;
+    });
+  }
   const thread = message.thread;
   if (thread !== undefined) {
     stored.thread = { replyCount: thread.replyCount, lastReplySeq: thread.lastReplySeq };

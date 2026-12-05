@@ -15,6 +15,7 @@ import type {
   StoredOperation,
   StoredOperationKind,
   StoredOperationState,
+  StoredAttachment,
   ValueSpan,
 } from '@yanki/core';
 
@@ -113,7 +114,12 @@ export interface ConversationRow {
   mentionSeqs?: string[];
   everyoneSeq?: string;
   detachedRanges?: DetachedRangeRow[];
+  // v3
+  joinedAt?: number;
 }
+
+/** v3: an attachment carries no `bigint` (its size is at most 128 MiB); stored as it is. */
+export type AttachmentRow = StoredAttachment;
 
 export interface MessageRow {
   id: string;
@@ -135,6 +141,8 @@ export interface MessageRow {
   mentions?: MentionsRow;
   reactions?: ReactionGroup[];
   deletedByModerator?: boolean;
+  // v3
+  attachments?: AttachmentRow[];
 }
 
 export interface MessageLocalRow {
@@ -158,6 +166,8 @@ export interface OutboxRow {
   parentId?: string;
   mentions?: MentionsRow;
   transmitted?: boolean;
+  // v3
+  attachments?: AttachmentRow[];
 }
 
 export interface OperationRow {
@@ -209,6 +219,19 @@ function copyReactions(groups: readonly ReactionGroup[]): ReactionGroup[] {
   return groups.map((g) => ({ emoji: g.emoji, count: g.count, userIds: [...g.userIds] }));
 }
 
+/** Field by field, so an absent optional stays absent and no stray key is kept. */
+function copyAttachments(list: readonly StoredAttachment[]): AttachmentRow[] {
+  return list.map((a) => {
+    const row: AttachmentRow = { id: a.id, name: a.name, mediaType: a.mediaType, size: a.size };
+    if (a.width !== undefined) row.width = a.width;
+    if (a.height !== undefined) row.height = a.height;
+    if (a.placeholder !== undefined) row.placeholder = a.placeholder;
+    if (a.state !== undefined) row.state = a.state;
+    if (a.hasPreview !== undefined) row.hasPreview = a.hasPreview;
+    return row;
+  });
+}
+
 export function conversationToRow(c: StoredConversation): ConversationRow {
   const row: ConversationRow = {
     id: c.id,
@@ -252,6 +275,7 @@ export function conversationToRow(c: StoredConversation): ConversationRow {
       usedAt: r.usedAt,
     }));
   }
+  if (c.joinedAt !== undefined) row.joinedAt = c.joinedAt;
   return row;
 }
 
@@ -298,6 +322,7 @@ export function rowToConversation(row: ConversationRow): StoredConversation {
       usedAt: r.usedAt,
     }));
   }
+  if (row.joinedAt !== undefined) c.joinedAt = row.joinedAt;
   return c;
 }
 
@@ -321,6 +346,7 @@ export function messageToRow(m: StoredMessage): MessageRow {
   if (m.mentions !== undefined) row.mentions = copyMentions(m.mentions);
   if (m.reactions !== undefined) row.reactions = copyReactions(m.reactions);
   if (m.deletedByModerator !== undefined) row.deletedByModerator = m.deletedByModerator;
+  if (m.attachments !== undefined) row.attachments = copyAttachments(m.attachments);
   return row;
 }
 
@@ -343,6 +369,7 @@ export function rowToMessage(row: MessageRow): StoredMessage {
   if (row.mentions !== undefined) m.mentions = copyMentions(row.mentions);
   if (row.reactions !== undefined) m.reactions = copyReactions(row.reactions);
   if (row.deletedByModerator !== undefined) m.deletedByModerator = row.deletedByModerator;
+  if (row.attachments !== undefined) m.attachments = copyAttachments(row.attachments);
   return m;
 }
 
@@ -405,6 +432,7 @@ export function outboxToRow(e: OutboxEntry | OutboxRow): OutboxRow {
   if (e.parentId !== undefined) row.parentId = e.parentId;
   if (e.mentions !== undefined) row.mentions = copyMentions(e.mentions);
   if (e.transmitted !== undefined) row.transmitted = e.transmitted;
+  if (e.attachments !== undefined) row.attachments = copyAttachments(e.attachments);
   return row;
 }
 
@@ -480,7 +508,8 @@ export function rowToActivity(row: ActivityRow): StoredActivity {
 }
 
 /**
- * The v1 → v2 upgrade of one conversation row (docs/protocol.md "Depolama sürümü v2"): the
+ * The v1 → v2 upgrade of one conversation row (docs/protocol.md "Depolama sürümü v2"; v2 → v3,
+ * "Depolama sürümü v3", applies the same rule): the
  * cursors start as on a first load. A synced row gets `H = W = lastSeq` and `Wr = lastRev` (what
  * the engine writes for a fresh `/sync` row: nothing held, so the history below `H` is fetched by
  * the ordinary `loadOlder`, and the first reconciliation brings everything above); a stub claims

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dexie } from 'dexie';
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { StorageNewerError } from '@yanki/core';
 import type { Storage } from '@yanki/core';
 import {
   conformanceConversation,
@@ -10,7 +11,15 @@ import {
 } from '@yanki/core/storage-conformance';
 import type { StorageV1Content } from '@yanki/core/storage-conformance';
 import { IdbStorage } from '../src/index.js';
-import { v1Database, writeV1 } from './v1-store.js';
+import { v1Database, v2Database, writeV1 } from './v1-store.js';
+import {
+  activityToRow,
+  conversationToRow,
+  messageLocalToRow,
+  messageToRow,
+  operationToRow,
+  outboxToRow,
+} from '../src/encoding.js';
 
 /** Each store gets its own fake IndexedDB; `reopen` opens the same database again. */
 const factories = new WeakMap<Storage, IDBFactory>();
@@ -77,18 +86,28 @@ describe('IdbStorage transaction traps', () => {
     await storage.close();
   });
 
-  // Dexie 4 would silently open the newer database; only the adapter's own check refuses it.
+  // Dexie 4 would silently open the newer database; only the adapter's own check refuses it, with
+  // the typed error the client turns into its question (T12) and the queued sends it would lose.
   it('refuses a database that a newer schema version already upgraded', async () => {
     const indexedDB = new IDBFactory();
     const newer = new Dexie(NAME, { indexedDB, IDBKeyRange });
-    newer.version(3).stores({ kv: 'key', conversations: 'id', messages: 'id', outbox: 'id' });
+    newer.version(4).stores({ kv: 'key', conversations: 'id', messages: 'id', outbox: 'id' });
     await newer.open();
+    await newer.table('outbox').bulkPut([{ id: 'a', shape: 'v4' }, { id: 'b' }]);
     newer.close();
     const storage = storageOn(indexedDB);
-    await expect(storage.open()).rejects.toThrow(/newer than this client/);
+    const refusal: unknown = await storage.open().catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(StorageNewerError);
+    expect((refusal as StorageNewerError).pendingSends).toBe(2);
     await expect(storage.listConversations()).rejects.toThrow();
     // Refused before Dexie could "patch" the newer database with this schema's tables.
+    expect(await indexedDB.databases()).toEqual([{ name: NAME, version: 40 }]);
+    // The client's answer once the user agreed: the database goes, a new one opens empty.
+    await storage.destroy();
+    await storage.open();
+    expect(await storage.listOutbox()).toEqual([]);
     expect(await indexedDB.databases()).toEqual([{ name: NAME, version: 30 }]);
+    await storage.close();
   });
 });
 
@@ -110,13 +129,82 @@ describe('IdbStorage upgrade and other tabs', () => {
     // And if it opens again: the database is newer than its schema. (The v1 adapter refused that
     // with the same check as `refuses a database that a newer schema version already upgraded`.)
     await oldTab.open();
-    expect(oldTab.backendDB().version).toBe(20);
+    expect(oldTab.backendDB().version).toBe(30);
     oldTab.close();
 
     expect(await storage.kv.get('old-tab')).toBe('wrote');
     expect(await storage.kv.get('old-tab-2')).toBeUndefined();
     expect(await storage.getMessages(['m1'])).toEqual([undefined]);
     expect((await storage.listOutbox())[0]?.transmitted).toBe(true);
+    await storage.close();
+  });
+
+  // docs/protocol.md "Depolama sürümü v3" (T12): held messages are fetched again once; a pending
+  // send, the operations, the Activity log and the key/value area survive.
+  it('upgrades a v2 store: message state cleared, cursors reset, the queue and the log kept', async () => {
+    const indexedDB = new IDBFactory();
+    const v2 = v2Database(NAME, { indexedDB, IDBKeyRange });
+    await v2.open();
+    const conversation = conformanceConversation('c1', {
+      lastSeq: 9n,
+      lastRev: 4n,
+      historyFrontier: 2n,
+      seqWatermark: 7n,
+      revWatermark: 3n,
+      seqApplied: [{ from: 9n, to: 9n }],
+      detachedRanges: [{ from: 1n, to: 1n, usedAt: 5 }],
+      mentionCount: 2,
+    });
+    const pending = conformanceOutboxEntry('o1', 1, { transmitted: false });
+    await v2.table('conversations').put(conversationToRow(conversation));
+    await v2.table('messages').put(messageToRow(conformanceMessage('m1', 'c1', 7n, { rev: 3n })));
+    await v2
+      .table('messageLocals')
+      .put(messageLocalToRow({ id: 'm1', conversationId: 'c1', seenRev: 3n }));
+    await v2.table('outbox').put(outboxToRow(pending));
+    await v2.table('operations').put(
+      operationToRow({
+        opId: 'op1',
+        kind: 'delete',
+        conversationId: 'c1',
+        messageId: 'm1',
+        createdAt: 1,
+        order: 2,
+        state: 'pending',
+      }),
+    );
+    await v2.table('activity').put(
+      activityToRow({
+        messageId: 'm1',
+        conversationId: 'c1',
+        seq: 7n,
+        kind: 'mention',
+        senderId: 'u',
+        createdAt: 1,
+        order: 1,
+      }),
+    );
+    await v2.table('kv').put({ key: 'session', value: 'token' });
+    v2.close();
+
+    const storage = storageOn(indexedDB);
+    await storage.open();
+    const c1 = await storage.getConversation('c1');
+    expect(c1).toMatchObject({
+      historyFrontier: 9n,
+      seqWatermark: 9n,
+      revWatermark: 4n,
+      seqApplied: [],
+    });
+    expect(c1?.mentionCount).toBe(2);
+    expect(c1).not.toHaveProperty('detachedRanges');
+    expect(await storage.getMessages(['m1'])).toEqual([undefined]);
+    expect(await storage.getMessageLocals(['m1'])).toEqual([undefined]);
+    expect(await storage.listOutbox()).toEqual([pending]);
+    expect((await storage.listOperations()).map((op) => op.opId)).toEqual(['op1']);
+    expect((await storage.listActivity({ limit: 5 })).map((a) => a.messageId)).toEqual(['m1']);
+    expect(await storage.kv.get('session')).toBe('token');
+    expect((await indexedDB.databases())[0]?.version).toBe(30);
     await storage.close();
   });
 
@@ -178,7 +266,7 @@ describe('IdbStorage upgrade and other tabs', () => {
     await oldTab.open();
     // The newer version's open (one schema exists, so a raw open at the next native version).
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open(NAME, 30);
+      const request = indexedDB.open(NAME, 40);
       request.onsuccess = () => {
         request.result.close();
         resolve();
@@ -249,7 +337,7 @@ describe('IdbStorage upgrade and other tabs', () => {
     await opening; // the upgrade runs once the other connection closed
     expect(await storage.getMessages(['m1'])).toEqual([undefined]);
 
-    stuck = await holdOpen(20);
+    stuck = await holdOpen(30);
     const destroying = storage.destroy();
     await waitFor(() => blocked.length > 1);
     expect(blocked).toEqual(['open', 'destroy']);
