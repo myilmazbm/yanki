@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
@@ -7,6 +8,8 @@ using Yanki.Core.Identity;
 using Yanki.Data;
 using Yanki.Data.Chat;
 using Yanki.Data.Modeling;
+using Yanki.Files;
+using Yanki.Server.FileMessages;
 
 namespace Yanki.IntegrationTests.Data;
 
@@ -301,6 +304,30 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
             "SELECT COUNT(*) FROM attachments WHERE id = @a AND has_preview = 1;",
             Ct,
             new SqlParameter("@a", MessageIdStorage.ToBytes(harmful[0]))));
+    }
+
+    /// <summary>
+    /// The Welcome's file policy (docs/protocol.md "Düzey 4 (T14)"): a change reaches the first handshake after a quiet
+    /// period instead of an old snapshot being announced while a background refresh runs.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task The_announced_file_policy_is_never_older_than_the_protocol_allows()
+    {
+        const string Upsert =
+            "MERGE file_policy AS p USING (SELECT 1 AS id) AS s ON p.id = s.id " +
+            "WHEN NOT MATCHED THEN INSERT (id, max_file_bytes, blocked_extensions, allow_unscanned_download, updated_at) VALUES (1, @max, '', 0, SYSUTCDATETIME()) " +
+            "WHEN MATCHED THEN UPDATE SET max_file_bytes = @max;";
+        await ExecuteAsync(Upsert, new SqlParameter("@max", 1_000_000L));
+        var limits = new PolicyWelcomeFileLimits(
+            new FilePolicyReader(fixture.Resolve<SqlConnectionSource>(), fixture.Clock),
+            fixture.Clock,
+            NullLogger<PolicyWelcomeFileLimits>.Instance);
+        Assert.Equal(1_000_000L, (await limits.GetAsync(Ct)).MaxFileBytes);
+
+        await ExecuteAsync(Upsert, new SqlParameter("@max", 2_000_000L));
+        fixture.Clock.Advance(PolicyWelcomeFileLimits.ServeFor);
+        Assert.Equal(2_000_000L, (await limits.GetAsync(Ct)).MaxFileBytes);
+        await ExecuteAsync("DELETE FROM file_policy;");
     }
 
     /// <summary>
