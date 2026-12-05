@@ -115,6 +115,9 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
          ORDER BY a.created_at, a.id;
         """;
 
+    // A bind before the condemnation makes it fail (message_id is no longer NULL). A bind after it is refused only if the
+    // send's binding rule also requires deleted_at IS NULL; with the 1 h clock margin that bind needs a node more than an
+    // hour behind this one. That rule belongs to the message path; this statement depends on it.
     private const string CondemnUnboundSql = """
         UPDATE dbo.attachments SET deleted_at = @now
          WHERE id = @id AND message_id IS NULL AND kind = 0 AND deleted_at IS NULL AND scan_status <> 2
@@ -134,6 +137,19 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         SELECT TOP (@limit) {AttachmentColumns}, a.created_at
           FROM dbo.attachments AS a
          WHERE a.scan_status = 2 AND a.content_deleted_at IS NULL
+           AND (a.created_at > @afterAt OR (a.created_at = @afterAt AND a.id > @afterId))
+         ORDER BY a.created_at, a.id;
+        """;
+
+    // The thumbnails of harmful files whose content is not marked gone: the verdict deletes a harmful file's thumbnail too
+    // (docs/protocol.md "Küçük resim"), and once the file's own content is marked gone ReadHarmfulSql no longer names it.
+    // Harmful rows are few and stay (K7): one range of IX_attachments_by_state, one seek each on UQ (thumbnail_of).
+    private const string ReadHarmfulThumbnailsSql = $"""
+        SELECT TOP (@limit) {AttachmentColumns}, a.created_at
+          FROM dbo.attachments AS f
+          JOIN dbo.attachments AS a ON a.thumbnail_of = f.id
+         WHERE f.scan_status = 2 AND f.kind = 0
+           AND a.content_deleted_at IS NULL AND a.scan_status <> 2
            AND (a.created_at > @afterAt OR (a.created_at = @afterAt AND a.id > @afterId))
          ORDER BY a.created_at, a.id;
         """;
@@ -167,6 +183,13 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     private const string MarkContentDeletedSql = """
         UPDATE dbo.attachments SET content_deleted_at = @now
          WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NULL;
+        SELECT @@ROWCOUNT;
+        """;
+
+    private const string MarkHarmfulThumbnailContentDeletedSql = """
+        UPDATE dbo.attachments SET content_deleted_at = @now
+         WHERE id = @id AND kind = 1 AND content_deleted_at IS NULL
+           AND thumbnail_of IN (SELECT id FROM dbo.attachments WHERE scan_status = 2 AND kind = 0);
         SELECT @@ROWCOUNT;
         """;
 
@@ -269,6 +292,10 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     public Task<IReadOnlyList<SweepAttachment>> ReadHarmfulAsync(SweepCursor after, int limit, CancellationToken cancellationToken) =>
         ReadPageAsync(ReadHarmfulSql, cutoff: null, after, limit, cancellationToken);
 
+    /// <summary>Thumbnails of harmful files whose content is not marked deleted (<c>IX_attachments_by_state</c>, <c>UQ (thumbnail_of)</c>).</summary>
+    public Task<IReadOnlyList<SweepAttachment>> ReadHarmfulThumbnailsAsync(SweepCursor after, int limit, CancellationToken cancellationToken) =>
+        ReadPageAsync(ReadHarmfulThumbnailsSql, cutoff: null, after, limit, cancellationToken);
+
     /// <summary>Rows whose move is not known to be done, created before <paramref name="cutoff"/>, not condemned (<c>IX_attachments_unstored</c>).</summary>
     public Task<IReadOnlyList<SweepAttachment>> ReadUnstoredAsync(
         DateTime cutoff, SweepCursor after, int limit, CancellationToken cancellationToken) =>
@@ -337,6 +364,22 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         {
             await using SqlCommand command = Command(MarkContentDeletedSql, connection, transaction);
             AddId(command, "@id", file.Id);
+            AddTime(command, "@now", now);
+            return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1;
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Marks the content of a harmful file's thumbnail deleted, under its conversation's lock, while its file is still
+    /// harmful. False when it already was.
+    /// </summary>
+    public Task<bool> MarkHarmfulThumbnailContentDeletedAsync(SweepAttachment thumbnail, DateTime now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(thumbnail);
+        return InConversationAsync(thumbnail.ConversationId, async (connection, transaction) =>
+        {
+            await using SqlCommand command = Command(MarkHarmfulThumbnailContentDeletedSql, connection, transaction);
+            AddId(command, "@id", thumbnail.Id);
             AddTime(command, "@now", now);
             return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) == 1;
         }, cancellationToken);

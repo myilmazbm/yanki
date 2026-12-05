@@ -84,6 +84,26 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
     }
 
     [RequiresSqlServerFact]
+    public async Task A_cancelled_completed_upload_whose_share_delete_failed_loses_its_final_file_with_its_session()
+    {
+        CancellationToken ct = CancellationToken.None;
+        await ResetAsync(ct);
+        Guid conversation = await fixture.CreateConversationAsync(ct);
+
+        // The upload's cancel deleted the row and marked the session cancelled, then the share refused the final key's
+        // delete: the cancelled session past its expiry is all SQL still knows of that file.
+        Guid cancelled = UuidV7.Shared.Next();
+        await InsertSessionAsync(cancelled, AttachmentKind.File, UploadSessionState.Cancelled, conversation, Now().AddHours(-26), ct);
+        WriteBlob(BlobKeys.Final(cancelled));
+
+        FileSweepPassReport report = await CreateSweeper().RunPassAsync(FileSweepPass.Sessions, ct);
+
+        Assert.Equal(1, report.Count(FileSweepResult.Removed));
+        Assert.False(BlobExists(BlobKeys.Final(cancelled)));
+        Assert.Equal(0, await CountAsync("upload_sessions", cancelled, ct));
+    }
+
+    [RequiresSqlServerFact]
     public async Task An_unbound_upload_past_seven_days_goes_with_its_thumbnail_and_a_younger_or_bound_one_stays()
     {
         CancellationToken ct = CancellationToken.None;
@@ -155,12 +175,22 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
         await InsertAttachmentAsync(harmful, conversation, now, storedAt: now, messageId: UuidV7.Shared.Next(), scan: ScanStatus.Infected, deletedAt: now, ct: ct);
         WriteBlob(BlobKeys.Final(harmful));
 
+        // A harmful file whose own content the verdict removed but whose thumbnail's delete failed: the thumbnail goes too.
+        Guid removed = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(removed, conversation, now, storedAt: now, messageId: UuidV7.Shared.Next(), scan: ScanStatus.Infected, ct: ct);
+        await ExecuteAsync("UPDATE attachments SET content_deleted_at = @now WHERE id = @id", ct, Id(removed), Time("@now", now));
+        Guid thumbnail = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(thumbnail, conversation, now, storedAt: now, kind: AttachmentKind.Thumbnail, thumbnailOf: removed, ct: ct);
+        WriteBlob(BlobKeys.Final(thumbnail));
+
         IReadOnlyList<FileSweepPassReport> run = await CreateSweeper(graceDays: 0).SweepOnceAsync(includeFinalListing: false, ct);
 
         Assert.All(run, static report => Assert.Equal(FileSweepOutcome.Complete, report.Outcome));
         Assert.False(BlobExists(BlobKeys.Final(harmful)));
         Assert.Equal(1, await CountAsync("attachments", harmful, ct));
         Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(harmful)));
+        Assert.False(BlobExists(BlobKeys.Final(thumbnail)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(thumbnail)));
     }
 
     [RequiresSqlServerFact]

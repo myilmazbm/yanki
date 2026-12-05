@@ -28,9 +28,10 @@ public sealed record FileSweepPassReport(FileSweepPass Pass, FileSweepOutcome Ou
 /// </summary>
 /// <remarks>
 /// <para>Rules every pass keeps. <b>The database names what goes</b>: every key deleted is the row's own recorded
-/// <c>object_key</c> (and only when it is exactly <see cref="BlobKeys.Final"/> of the row's id) or the temporary key of
-/// an id the database holds; the one exception is a listed temporary object that no session or row names and that is older
-/// than any session could live. A final file no row names is never deleted (it is counted and reported).
+/// <c>object_key</c> (and only when it is exactly <see cref="BlobKeys.Final"/> of the row's id), the temporary key of
+/// an id the database holds, or the final key of a fenced, expired session's id that no row has; the one exception is a
+/// listed temporary object that no session or row names and that is older than any session could live. A final file the
+/// listing finds with no row is never deleted by the listing (it is counted and reported).
 /// <b>Content first, then the row</b>, and never share I/O inside a SQL transaction: a row is first claimed in SQL by a
 /// fenced statement (a session is marked cancelled, an unbound file is condemned), the share is touched with no
 /// transaction open, then the row goes in a short transaction that re-checks the claim. <b>A share that cannot be
@@ -217,9 +218,10 @@ public sealed partial class FileSweeper(
 
     /// <summary>
     /// Sessions past their expiry (plus <see cref="ClockMargin"/>). An open or cancelled one is fenced (marked cancelled:
-    /// no complete can still turn it into an attachment), then its temporary object goes, with the thumbnails a file
-    /// that never completed left behind, then the session and its parts. A completed one goes (row only; its file is the
-    /// attachment's) once its attachment's check has written a result.
+    /// no complete can still turn it into an attachment), then, when no attachment row has its id, its temporary object
+    /// and its id's final key go (a cancelled completed upload's file whose delete the share refused), with the
+    /// thumbnails a file that never completed left behind, then the session and its parts. A completed one goes (row
+    /// only; its file is the attachment's) once its attachment's check has written a result.
     /// </summary>
     private Task<FileSweepOutcome> SweepSessionsAsync(Tally tally, CancellationToken cancellationToken)
     {
@@ -281,6 +283,15 @@ public sealed partial class FileSweeper(
             }
 
             await store.DeleteAsync(BlobKeys.Temporary(session.Id), cancellationToken).ConfigureAwait(false);
+
+            // A session that completed and was then cancelled (the upload's cancel deletes the rows first, marks the session
+            // cancelled and leaves to this pass what the share refused) may still have its file at the final key. The key
+            // is made from the database's own id, no row has that id, and a fenced session can never complete again, so
+            // nothing can reference that file. The temporary object goes first, so a move still in flight cannot land after.
+            if (session.Id.Version == 7)
+            {
+                await store.DeleteAsync(BlobKeys.Final(session.Id), cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (BlobBusyException)
         {
@@ -347,35 +358,52 @@ public sealed partial class FileSweeper(
             cancellationToken);
     }
 
-    /// <summary>Harmful files whose content is still there (K7): their content goes, the row stays with <c>content_deleted_at</c>.</summary>
-    private Task<FileSweepOutcome> SweepHarmfulAsync(Tally tally, CancellationToken cancellationToken)
+    /// <summary>
+    /// Harmful files whose content is still there (K7): their content goes, the row stays with <c>content_deleted_at</c>.
+    /// Then the thumbnails of harmful files whose content is still there (the verdict deletes them too, docs/protocol.md
+    /// "Küçük resim"; a delete that failed then is finished here, also once the file's own content is gone).
+    /// </summary>
+    private async Task<FileSweepOutcome> SweepHarmfulAsync(Tally tally, CancellationToken cancellationToken)
     {
         DateTime now = Now();
-        return PagedAsync(
+        FileSweepOutcome files = await PagedAsync(
             tally,
             after => sql.ReadHarmfulAsync(after, BatchSize, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
-            async file =>
-            {
-                if (FinalKeyOf(file) is null)
-                {
-                    return FileSweepResult.Foreign;
-                }
+            file => RemoveHarmfulContentAsync(file, sql.MarkContentDeletedAsync, now, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        FileSweepOutcome thumbnails = await PagedAsync(
+            tally,
+            after => sql.ReadHarmfulThumbnailsAsync(after, BatchSize, cancellationToken),
+            static thumbnail => new SweepCursor(thumbnail.OrderAt, thumbnail.Id),
+            thumbnail => RemoveHarmfulContentAsync(thumbnail, sql.MarkHarmfulThumbnailContentDeletedAsync, now, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        return files == FileSweepOutcome.Partial ? files : thumbnails;
+    }
 
-                try
-                {
-                    await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
-                }
-                catch (BlobBusyException)
-                {
-                    return FileSweepResult.Busy;
-                }
+    private async Task<FileSweepResult> RemoveHarmfulContentAsync(
+        SweepAttachment file,
+        Func<SweepAttachment, DateTime, CancellationToken, Task<bool>> markDeleted,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        if (FinalKeyOf(file) is null)
+        {
+            return FileSweepResult.Foreign;
+        }
 
-                return await sql.MarkContentDeletedAsync(file, now, cancellationToken).ConfigureAwait(false)
-                    ? FileSweepResult.Removed
-                    : FileSweepResult.Changed;
-            },
-            cancellationToken);
+        try
+        {
+            await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
+        }
+        catch (BlobBusyException)
+        {
+            return FileSweepResult.Busy;
+        }
+
+        return await markDeleted(file, now, cancellationToken).ConfigureAwait(false)
+            ? FileSweepResult.Removed
+            : FileSweepResult.Changed;
     }
 
     /// <summary>
@@ -511,10 +539,12 @@ public sealed partial class FileSweeper(
     }
 
     /// <summary>
-    /// Lists the final files month by month and counts those no attachment row names. They are never deleted: the order
-    /// of the code (the row is written before the move, the content is deleted before the row) cannot leave one, so such
-    /// a file comes from outside that order (a database restored from a backup older than the file, a database that is not
-    /// this share's, a row removed by hand), and in two of those it is still referenced by the right database.
+    /// Lists the final files month by month and counts those no attachment row names. They are never deleted. Such a file
+    /// comes from a database restored from a backup older than the file, a database that is not this share's, a row
+    /// removed by hand (in the last two it is still referenced by the right database), or from the upload's cancel of a
+    /// completed upload, which deletes the rows before the content: when the share refuses that delete, the sessions pass
+    /// removes the file while the cancelled session exists, and once the check job has removed the session nothing in SQL
+    /// names it any more. Whether such files may be deleted is the lead's decision (docs/operations.md 13.4).
     /// </summary>
     private async Task<FileSweepOutcome> ListFinalFilesAsync(Tally tally, CancellationToken cancellationToken)
     {
