@@ -216,6 +216,21 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
         Assert.Equal(1 + published2, await LastRevAsync(conversation));
     }
 
+    /// <summary>The sweeper condemns an unbound file (<c>deleted_at</c>) before removing its content: a send refuses it.</summary>
+    [RequiresSqlServerFact]
+    public async Task A_file_condemned_between_upload_and_send_is_refused()
+    {
+        (Guid conversation, Guid sender, _) = await GroupAsync("condemned-");
+        Guid[] ids = await SeedAsync(new FileMessageSeed.Row(conversation, sender));
+        await ExecuteAsync(
+            "UPDATE attachments SET deleted_at = @now WHERE id = @a;",
+            new SqlParameter("@now", Now),
+            new SqlParameter("@a", MessageIdStorage.ToBytes(ids[0])));
+
+        Assert.Equal(AppendStatus.AttachmentRejected, (await Writer.AppendAsync(FileSend(conversation, sender, "x", ids[0]), Ct)).Status);
+        Assert.Equal(0, await LastSeqAsync(conversation));
+    }
+
     /// <summary>A deleted message and an unbound file spend no rev; a thumbnail found clean gives its file a preview.</summary>
     [RequiresSqlServerFact]
     public async Task A_verdict_spends_a_rev_only_on_a_visible_change_of_a_live_message()

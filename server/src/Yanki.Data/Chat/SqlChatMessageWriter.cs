@@ -830,12 +830,13 @@ public sealed class SqlChatMessageWriter(
     /// <summary>
     /// The condition an attachment row <c>a</c> meets to be bound by this send (docs/protocol.md "Gönderim (M4)" step 8):
     /// the sender's file upload (not a thumbnail) of this conversation, stored (its move to the final key finished),
-    /// bound to no message, not found harmful, and not expired (completed less than <c>UnboundUploadLifetime</c> ago).
+    /// bound to no message, not found harmful, not expired (completed less than <c>UnboundUploadLifetime</c> ago), and
+    /// not condemned (<c>deleted_at</c> unset: the sweeper marks an expired unbound file before it removes its content).
     /// </summary>
     private const string BindableSql = """
         a.kind = 0 AND a.uploader_id = @sender_id AND a.conversation_id = @conversation_id
                                  AND a.stored_at IS NOT NULL AND a.message_id IS NULL AND a.scan_status <> 2
-                                 AND a.created_at > @unbound_after
+                                 AND a.created_at > @unbound_after AND a.deleted_at IS NULL
         """;
 
     // The positions 0..9 of the ids in @attachment_ids (16 bytes each, request order).

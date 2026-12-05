@@ -761,7 +761,9 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   kök, herkese seslenme ve üyelik denetimlerinden sonra, konuşma satırının kilidi tutulurken tek bir `UPDATE attachments … FROM
   (VALUES (0)…(9)) INNER LOOP JOIN attachments WITH (FORCESEEK, ROWLOCK)` ile her eki kendi satırının kilidi altında okur ve
   bağlar (`message_id`, `position`); koşul adım 8'in altı maddesidir (gönderenin, bu konuşmanın, dosya, `stored_at` dolu,
-  bağsız, zararlı değil, `created_at` yedi günden yeni). Bağlanan satır sayısı istekteki kimlik sayısından azsa durum 8
+  bağsız, zararlı değil, `created_at` yedi günden yeni), ayrıca satır silinmek üzere işaretlenmemiştir (`deleted_at` boş:
+  süpürücü süresi geçen bağsız dosyayı içeriğini kaldırmadan önce işaretler; ret aynı tek koddur).
+  Bağlanan satır sayısı istekteki kimlik sayısından azsa durum 8
   (`AttachmentRejected`), işlem geri alınır: `seq` harcanmaz, hiçbir ek bağlanmaz. Kimlikler `varbinary(160)` tek parametrede
   16 baytlık mesaj kimliği gösterimiyle gelir (mention listesi gibi 0–9 konumlarıyla açılır; tablo değişkeni yok). Bağlanan
   eklerin durumu aynı kilit altında bir değişkene okunur ve canlı olay onu taşır. Arşivli konuşmanın kilitsiz yolunda adım 8
