@@ -406,6 +406,15 @@ GET'i okur), `package_size`, `package_sha256 binary(32)`, `manifest varbinary(ma
 `signature varbinary(1024)`, `published_at`, `withdrawn_at NULL` (`yanki updates withdraw`; geri çekilen sürüm bir daha
 sunulmaz). `CHECK` sürüm parçaları ve boyut negatif değil.
 
+**Açık (lider kararı, `m4-updates-server` başlamadan önce):** bu biçim protokolün güncelleme zarflarını tutamaz
+(`docs/protocol.md` "Güncellemeler (M4; T5, T6)"). Zarf `sequence` (artan `int64`) ve `keyId` taşır, bildirim ucu saklanan
+zarflar içinde `sequence`'i en yüksek olanı verir, geri çekme bir sürüm adlandıran ya da hiçbir sürüm adlandırmayan **yeni**
+bir zarftır; tabloda ne `sequence` ne `key_id` vardır, paketsiz bir zarfın satırı da olamaz (`package NOT NULL`). Yukarıdaki
+"geri çekilmemiş en büyük sürüm" araması da protokolün kuralı değildir. Seçenekler: (a) ayrı bir zarf tablosu
+`desktop_update_envelopes (sequence bigint PK, key_id char(16), manifest varbinary(max), signature binary(64), version
+varchar(32) NULL, published_at)`, `desktop_releases` yalnız paketleri tutar (`manifest` ve `signature` oradan çıkar); (b)
+`desktop_releases`'a `sequence` (`UQ`) ve `key_id` eklenir, paketsiz zarf satırına izin verilir.
+
 **Tarama kuyruğu (T13) `jobs`'tan ne ister.** Yeni sütun ve indeks gerekmez. (a) İşin kendi bayatlık süresi
 (`Yanki:Files:ScanJobStaleSeconds`) `jobs`'un `IX (locked_at) WHERE state = 1` indeksiyle bulunur (çalışan iş sayısı
 işçi eşzamanlılığıyla sınırlıdır), türe göre ayıran bir geri alma çağrısı `IJobQueue`'ya eklenmelidir (bugünkü

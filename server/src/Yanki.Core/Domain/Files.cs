@@ -123,6 +123,11 @@ public sealed class FilePolicy
 /// A published desktop release (T5, T6). Table <c>desktop_releases</c>: the package, its signed manifest and the manifest's
 /// signature live in SQL (every node sees the same row, it is in the database backup, it does not depend on the share).
 /// </summary>
+/// <remarks>
+/// Open, for the lead before m4-updates-server starts: this shape cannot hold the protocol's update envelopes (a
+/// <c>sequence</c> and a <c>keyId</c> per envelope, the highest sequence served, a withdrawal as a new envelope that may name
+/// no version). docs/data-model.md "desktop_releases" lists the two candidate shapes.
+/// </remarks>
 public sealed class DesktopRelease
 {
     /// <summary>Identity key.</summary>
