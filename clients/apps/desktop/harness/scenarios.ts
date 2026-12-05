@@ -1,7 +1,15 @@
 // The scenarios against the built shell and a real node (README, "Scenarios"). Each returns what it observed and
 // throws a Failure when an expectation does not hold.
 import { createHash, randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -558,7 +566,44 @@ export const scenarios: Record<string, Scenario> = {
         return { restored, probe };
       },
     );
-    return { ...r, windowState: state };
+    // Closed maximized (the usual state of a chat window): shown maximized, still without taking the focus, and
+    // the saved rectangle is kept for "restore".
+    writeFileSync(
+      join(data, 'window-state.json'),
+      JSON.stringify({ x: 120, y: 140, w: 900, h: 640, maximized: true }),
+    );
+    r.third = await withShell(
+      {
+        name: 'basics-3',
+        data,
+        args: ['--test-installed-url', `${rig.front.origin}/`],
+        visible: true,
+      },
+      async (shell) => {
+        const shown = await shell.waitFor('window.shown', () => true, 30_000);
+        await shell.second(['--test-probe']);
+        const probe = await shell.waitFor('probe');
+        expect(
+          shown.activate === false && shown.maximized === true,
+          `shown ${JSON.stringify(shown)}`,
+        );
+        expect(
+          probe.visible === true && probe.foreground === false,
+          `focus taken: ${JSON.stringify(probe)}`,
+        );
+        expect(probe.zoomed === true, `not maximized: ${JSON.stringify(probe)}`);
+        return { shown, probe };
+      },
+    );
+    const after = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(
+      after.maximized === true && after.x === 120 && after.y === 140 && after.w === 900,
+      `saved after the maximized run ${JSON.stringify(after)}`,
+    );
+    return { ...r, windowState: state, maximizedState: after };
   },
 
   /** What WebView2 tries to reach besides the node (T1 (c)), and the shell's ping going through WebView2's stack. */

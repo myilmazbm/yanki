@@ -153,6 +153,8 @@ pub struct Shell {
     /// A path to open once the origin is pinned (a link or a notice that came early).
     pub pending_path: Mutex<Option<String>>,
     pub shown: AtomicBool,
+    /// The saved window state was maximized: applied when the window is first shown (`ui::show_window`).
+    pub maximize_on_show: AtomicBool,
     pub unread: AtomicU32,
     pub next_download: AtomicU64,
 }

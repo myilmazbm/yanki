@@ -247,6 +247,7 @@ fn main() {
         shown: AtomicBool::new(false),
         unread: AtomicU32::new(0),
         next_download: AtomicU64::new(1),
+        maximize_on_show: AtomicBool::new(false),
         paths,
         config,
     };

@@ -807,7 +807,18 @@ pub fn probe_state(app: &AppHandle) {
         if let Ok(w9) = wv.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_9>()) {
             let _ = w9.IsDefaultDownloadDialogOpen(&mut dialog);
         }
-        let foreground = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowPlacement, IsZoomed, WINDOWPLACEMENT,
+        };
+        let foreground = GetForegroundWindow().0 as isize;
+        let raw = windows::Win32::Foundation::HWND(hwnd.unwrap_or(0) as _);
+        let zoomed = IsZoomed(raw).as_bool();
+        let mut placement =
+            WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let normal = GetWindowPlacement(raw, &mut placement).is_ok().then(|| {
+            let r = placement.rcNormalPosition;
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        });
         let shell = a.state::<Shell>();
         shell.log.event(
             "probe",
@@ -817,3 +828,5 @@ pub fn probe_state(app: &AppHandle) {
         );
     });
 }
+    let maximized = window.is_maximized().unwrap_or(false);
+                    "maximized": maximized, "zoomed": zoomed, "normal": normal,

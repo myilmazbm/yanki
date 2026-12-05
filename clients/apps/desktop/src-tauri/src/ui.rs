@@ -142,7 +142,8 @@ pub fn show_window(app: &AppHandle, activate: bool) {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
     };
-    // Built with focused(false): show() uses SW_SHOWNOACTIVATE.
+    let maximize = shell.maximize_on_show.swap(false, Ordering::Relaxed);
+    // Built with focused(false) and never maximized while hidden: show() uses SW_SHOWNOACTIVATE.
     let _ = window.show();
     if window.is_minimized().unwrap_or(false) && activate {
         let _ = window.unminimize();
@@ -151,7 +152,81 @@ pub fn show_window(app: &AppHandle, activate: bool) {
         let _ = window.set_focus();
     }
     shell.shown.store(true, Ordering::Relaxed);
-    shell.log.event("window.shown", json!({ "activate": activate }));
+    shell.log.event("window.shown", json!({ "activate": activate, "maximized": maximized }));
+}
+
+/// Whether Windows itself has the window maximized (tao learns it from the WM_SIZE that follows, which a handler
+/// running in between would not see yet).
+fn is_zoomed(window: &WebviewWindow) -> bool {
+    window
+        .hwnd()
+        .map(|h| unsafe {
+            windows::Win32::UI::WindowsAndMessaging::IsZoomed(windows::Win32::Foundation::HWND(h.0 as _)).as_bool()
+        })
+        .unwrap_or(false)
+}
+
+/// Maximizes the shown window without activating it. Windows has no "show maximized, not activated" command
+/// (SW_MAXIMIZE activates, and tao uses it for a window whose saved state is maximized), so this does what
+/// SW_MAXIMIZE does to the placement, minus the activation: the restored rectangle is recorded as it is now, the
+/// window takes the maximized style and the work area of its monitor, its resize borders outside it. tao and the
+/// window-state file learn the state from the WM_SIZE (SIZE_MAXIMIZED) that follows. False: nothing was changed.
+fn maximize_without_activation(window: &WebviewWindow) -> bool {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, SetWindowLongPtrW, SetWindowPlacement,
+        SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNA, WINDOWPLACEMENT,
+        WS_MAXIMIZE,
+    };
+    let Ok(h) = window.hwnd() else {
+        return false;
+    };
+    let hwnd = HWND(h.0 as _);
+    unsafe {
+        let mut placement =
+            WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(hwnd, &mut placement).is_err() {
+            return false;
+        }
+        // The rectangle "restore" returns to: the one the window is shown in now. SW_SHOWNA neither activates nor
+        // changes the visible state.
+        placement.showCmd = SW_SHOWNA.0 as u32;
+        if SetWindowPlacement(hwnd, &placement).is_err() {
+            return false;
+        }
+        let (mut outer, mut client) = (RECT::default(), RECT::default());
+        let mut origin = POINT { x: 0, y: 0 };
+        if GetWindowRect(hwnd, &mut outer).is_err()
+            || GetClientRect(hwnd, &mut client).is_err()
+            || !ClientToScreen(hwnd, &mut origin).as_bool()
+        {
+            return false;
+        }
+        // The (DWM-invisible) resize border, as wide on the left as at the bottom; a maximized window has it
+        // outside the work area on every side.
+        let border_x = (origin.x - outer.left).max(0);
+        let border_y = (outer.bottom - (origin.y + client.bottom)).max(0);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return false;
+        }
+        let work = info.rcWork;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style | WS_MAXIMIZE.0 as isize);
+        SetWindowPos(
+            hwnd,
+            None,
+            work.left - border_x,
+            work.top - border_y,
+            work.right - work.left + 2 * border_x,
+            work.bottom - work.top + 2 * border_y,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+        .is_ok()
+    }
 }
 
 pub fn quit_app(app: &AppHandle) {
@@ -173,6 +248,15 @@ pub struct WindowState {
 
 /// Whether a saved rectangle still lands on a monitor (its centre inside one, and not absurdly small).
 pub fn on_some_monitor(state: &WindowState, monitors: &[(i32, i32, u32, u32)]) -> bool {
+    let mut maximized = false;
+    if maximize {
+        if activate {
+            // SW_MAXIMIZE activates, which is what the user asked for here.
+            maximized = window.maximize().is_ok();
+        } else {
+            maximized = maximize_without_activation(&window);
+        }
+    }
     if state.w < 200 || state.h < 150 {
         return false;
     }
@@ -188,7 +272,7 @@ pub fn save_window_state(window: &WebviewWindow) {
     if window.is_minimized().unwrap_or(false) {
         return;
     }
-    let maximized = window.is_maximized().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false) || is_zoomed(window);
     let previous: WindowState = read_json(&shell.paths.window_state);
     // A maximized window keeps the restored rectangle it had.
     let state = if maximized {
@@ -222,9 +306,9 @@ pub fn restore_window_state(window: &WebviewWindow) {
     }
     let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
     let _ = window.set_size(tauri::PhysicalSize::new(state.w, state.h));
-    if state.maximized {
-        let _ = window.maximize();
-    }
+    // Never maximized while hidden: tao would apply it with SW_MAXIMIZE when the window is shown, which activates
+    // it. `show_window` maximizes it then, without activation when the shell shows it on its own.
+    shell.maximize_on_show.store(state.maximized, Ordering::Relaxed);
     shell.log.event(
         "window.restored",
         json!({ "x": state.x, "y": state.y, "w": state.w, "h": state.h, "maximized": state.maximized }),
