@@ -1,0 +1,109 @@
+using System.Diagnostics.Metrics;
+using Microsoft.Extensions.Logging;
+using Yanki.Core.Domain;
+
+namespace Yanki.Files.Scanning;
+
+/// <summary>
+/// The file check job's instruments (meter <see cref="MeterName"/>). Every tag comes from a closed set: <c>outcome</c>
+/// (<c>clean</c>, <c>harmful</c>, <c>failed</c>, <c>not_scanned</c>), <c>detail</c> (<c>none</c>, <c>part_mismatch</c>,
+/// <c>scanner_error</c>, <c>timed_out</c>, <c>dead_lettered</c>, <c>no_proof</c>, <c>scanning_off</c>), <c>kind</c>
+/// (<c>file</c>, <c>thumbnail</c>), <c>mode</c> (<c>hash</c>, <c>scan</c>).
+/// </summary>
+public static class FileScanMetrics
+{
+    /// <summary>The meter (the files module's; the lead lists it in <c>YankiInstruments.Meters</c>).</summary>
+    public const string MeterName = "Yanki.Files";
+
+    /// <summary>Verdicts written, by outcome, detail and kind.</summary>
+    public const string Verdicts = "yanki.files.verdicts";
+
+    /// <summary>One check's read (and scan) of a file, milliseconds, by mode.</summary>
+    public const string CheckDuration = "yanki.files.check_duration";
+
+    /// <summary>The provider call alone, milliseconds.</summary>
+    public const string ScanDuration = "yanki.files.scan_duration";
+
+    private static readonly Meter Meter = new(MeterName);
+    private static readonly Counter<long> VerdictCounter = Meter.CreateCounter<long>(Verdicts, description: "File check verdicts written.");
+    private static readonly Histogram<double> CheckHistogram = Meter.CreateHistogram<double>(CheckDuration, "ms", "Read, hash and (when scanning) scan of one file.");
+    private static readonly Histogram<double> ScanHistogram = Meter.CreateHistogram<double>(ScanDuration, "ms", "The antimalware provider's call for one file.");
+
+    /// <summary>Counts a written verdict.</summary>
+    public static void Verdict(ScanStatus state, ScanDetail? detail, AttachmentKind kind) =>
+        VerdictCounter.Add(
+            1,
+            new KeyValuePair<string, object?>("outcome", Outcome(state)),
+            new KeyValuePair<string, object?>("detail", Detail(detail)),
+            new KeyValuePair<string, object?>("kind", kind == AttachmentKind.Thumbnail ? "thumbnail" : "file"));
+
+    /// <summary>Records one check's duration.</summary>
+    public static void Check(bool scanned, TimeSpan elapsed) =>
+        CheckHistogram.Record(elapsed.TotalMilliseconds, new KeyValuePair<string, object?>("mode", scanned ? "scan" : "hash"));
+
+    /// <summary>Records one provider call's duration.</summary>
+    public static void Scan(TimeSpan elapsed) => ScanHistogram.Record(elapsed.TotalMilliseconds);
+
+    /// <summary>The <c>outcome</c> tag of a state.</summary>
+    public static string Outcome(ScanStatus state) => state switch
+    {
+        ScanStatus.Clean => "clean",
+        ScanStatus.Infected => "harmful",
+        ScanStatus.Failed => "failed",
+        ScanStatus.Skipped => "not_scanned",
+        _ => "pending",
+    };
+
+    /// <summary>The <c>detail</c> tag of a detail.</summary>
+    public static string Detail(ScanDetail? detail) => detail switch
+    {
+        null => "none",
+        ScanDetail.PartMismatch => "part_mismatch",
+        ScanDetail.ScannerError => "scanner_error",
+        ScanDetail.TimedOut => "timed_out",
+        ScanDetail.DeadLettered => "dead_lettered",
+        ScanDetail.NoProof => "no_proof",
+        ScanDetail.ScanningOff => "scanning_off",
+        _ => "other",
+    };
+}
+
+/// <summary>
+/// The file check job's log events, ids 4300-4399 (m4-files-scan's range; the lead registers it in
+/// <c>YankiLogEventIds</c>). Ids, states and node ids only: never a file name, a user or a conversation.
+/// </summary>
+internal static partial class FileScanLog
+{
+    [LoggerMessage(EventId = 4300, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be scanned ({Detail}); it is never downloadable. Admin panel: files that could not be scanned.")]
+    public static partial void CouldNotBeScanned(ILogger logger, Guid attachmentId, string detail);
+
+    [LoggerMessage(EventId = 4301, Level = LogLevel.Warning, Message = "File {AttachmentId} was found harmful; its content is removed from the share and the row and an audit line stay.")]
+    public static partial void Harmful(ILogger logger, Guid attachmentId);
+
+    [LoggerMessage(EventId = 4302, Level = LogLevel.Warning, Message = "The content of harmful file {AttachmentId} could not be removed from the share now ({Error}); the sweeper removes it later.")]
+    public static partial void HarmfulRemovalDeferred(ILogger logger, Guid attachmentId, string error);
+
+    [LoggerMessage(EventId = 4303, Level = LogLevel.Warning, Message = "Files end 'not scanned' on this node: {Reason}. Run 'yanki doctor' (and 'yanki doctor --prove-scanner' after fixing the cause).")]
+    public static partial void NoValidProof(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 4304, Level = LogLevel.Warning, Message = "A file check attempt failed (attempt {Attempt} of {MaxAttempts}): {Error}")]
+    public static partial void AttemptFailed(ILogger logger, int attempt, int maxAttempts, string error);
+
+    [LoggerMessage(EventId = 4305, Level = LogLevel.Warning, Message = "The publication of a verdict could not be handed to an api node ({Error}); clients see the new revision at their next sync.")]
+    public static partial void PublishLost(ILogger logger, string error);
+
+    [LoggerMessage(EventId = 4306, Level = LogLevel.Warning, Message = "The file check queue's maintenance failed ({Error}); it runs again shortly.")]
+    public static partial void MaintenanceFailed(ILogger logger, string error);
+
+    [LoggerMessage(EventId = 4307, Level = LogLevel.Error, Message = "The file check job cannot run on this node: no verdict writer is registered. Completed uploads stay 'scanning'.")]
+    public static partial void NoVerdictWriter(ILogger logger);
+
+    [LoggerMessage(EventId = 4308, Level = LogLevel.Information, Message = "The file check queue requeued {Stale} stale job(s) and gave {Orphans} pending file(s) a job.")]
+    public static partial void Maintained(ILogger logger, int stale, int orphans);
+
+    [LoggerMessage(EventId = 4309, Level = LogLevel.Warning, Message = "The verdict of file {AttachmentId} was not written: this worker's claim was taken over.")]
+    public static partial void ClaimLost(ILogger logger, Guid attachmentId);
+
+    [LoggerMessage(EventId = 4310, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
+    public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
+}
