@@ -9,11 +9,14 @@
 /// The value under `address::POLICY_KEY` that names the hosts Windows sign-in may answer.
 pub const AUTH_ALLOWLIST_VALUE: &str = "AuthServerAllowlist";
 
-/// Proxy resolution through WinHTTP (documented WebView2 browser flag). With "automatically detect settings" on,
-/// WebView2's own resolver runs WPAD discovery afresh in every new browser process before the first request, about
-/// 0.95 s on the machine it was measured on (`stall` scenario: 6 of 8 starts 0.95-0.97 s from navigation start to the
-/// first response, 0.05-0.06 s with this flag); WinHTTP's resolver uses the system's shared auto-proxy cache. Proxy,
-/// PAC and WPAD settings are honoured either way.
+/// Proxy resolution through WinHTTP (a flag on WebView2's browser-flags page, which says such flags are not for
+/// production use: they may be removed or change at any time). With "automatically detect settings" on, WebView2's
+/// own resolver runs WPAD discovery afresh in every new browser process before the first request, about 0.95 s on
+/// the machine it was measured on (`stall` scenario: 6 of 8 starts 0.95-0.97 s from navigation start to the first
+/// response, 0.05-0.06 s with this flag); WinHTTP's resolver uses the system's shared auto-proxy cache. With the flag
+/// WebView2 ignores a `--proxy-server` given on its command line (observed), so proxy checks run with
+/// `--test-own-proxy-resolver`. Passing it by default is NOT settled: it waits for the lead's decision (docs/m4-plan.md
+/// T1 and section 6; whether PAC/WPAD behave the same with it is to be shown in the laboratory).
 pub const SYSTEM_PROXY_RESOLVER_ARG: &str = "--use-system-proxy-resolver";
 
 /// Edge features wry turns off by default. `additional_browser_args` replaces wry's default, so they are repeated.

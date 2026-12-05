@@ -1526,10 +1526,14 @@ yalnız o kökendeki sayfaya açıktır. Bu yüzden `Yanki:Server:PublicUrl` ist
 ayarlanmamışsa masaüstü uygulaması çalışır ama bildirim ve sayaç vermez. Kimlik sağlayıcısının sayfası (ADFS) aynı
 pencerede açılır; oraya köprü verilmez.
 
-**Proxy.** Uygulama Windows'un proxy ayarlarını (açık proxy, PAC, otomatik algılama) WinHTTP'nin çözümleyicisiyle kullanır
-(WebView2'nin belgeli `--use-system-proxy-resolver` anahtarı): WebView2'nin kendi çözümleyicisi "Ayarları otomatik algıla"
-açık makinede her açılışta WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir; WinHTTP sistemin paylaşılan
-önbelleğini kullanır. Kökenin doğrulanması da (yukarıda) aynı yoldan geçer.
+**Proxy.** Uygulama Windows'un proxy ayarlarını (açık proxy, PAC, otomatik algılama) kullanır; kökenin doğrulanması da
+(yukarıda) aynı yoldan geçer. Bu sürümde proxy WinHTTP'nin çözümleyicisiyle çözülür (WebView2'nin `--use-system-proxy-resolver`
+tarayıcı bayrağı): WebView2'nin kendi çözümleyicisi "Ayarları otomatik algıla" açık makinede her açılışta WPAD aramasını
+baştan yapar ve ilk isteği ~1 sn bekletir; WinHTTP sistemin paylaşılan önbelleğini kullanır. Bu bayrak Microsoft'un WebView2
+tarayıcı bayrakları listesindedir ama Microsoft bu bayrakları üretimde kullanılmak üzere desteklemez (bir sürümde
+kaldırılabilir ya da davranışı değişebilir). Varsayılan olarak verilip verilmeyeceği ve PAC/WPAD'in laboratuvarda onunla
+aynı davrandığının gösterilmesi **henüz karara bağlanmadı** (M4 planı, T1 ve §6); bu paragraf o karardan sonra
+güncellenir.
 
 **Windows ile oturum açma.** Tarayıcıdaki gibi Windows'un bölge ayarı belirler: sunucu ve ADFS "Yerel intranet"
 bölgesindeyse oturum sessiz açılır. Bölge ayarı kullanılmayan kurumlar için isteğe bağlı ilke değeri
@@ -1540,7 +1544,8 @@ Geçersiz bir değer (boşluk, şema, kapı, başka bir anahtar) bütünüyle yo
 
 **Sunucudan başka yere giden bağlantılar.** Uygulamanın kendisi yalnız yapılandırılan sunucuya (ve yönlendirdiği kimlik
 sağlayıcısına) gider. Kabuk WebView2'de belgeli yollarla kapatabildiğini kapatır: SmartScreen itibar denetimi
-(`IsReputationCheckingRequired = false`; indirilen dosyalar Microsoft'a sorulmaz) ve tarayıcı eklentileri. Bir test
+(`IsReputationCheckingRequired = false`; indirilen dosyalar Microsoft'a sorulmaz) ve tarayıcı eklentileri (ortam seçeneği
+`AreBrowserExtensionsEnabled = false`, açıkça verilir; WebView2'nin varsayılanı da kapalıdır). Bir test
 proxy'siyle gözlenen (WebView2 158, yeni profil, oturum açık uygulama, 45 sn): WebView2 açılışta Microsoft'un yapılandırma
 ve deney hizmetine (`config.edge.skype.com:443`) bağlanmayı dener; kabuk bunu kapatamaz. Kapalı ağda bu bağlantı yalnız
 başarısız olur, uygulamayı etkilemez. Durdurmak için WebView2 ilkesi: `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2`,

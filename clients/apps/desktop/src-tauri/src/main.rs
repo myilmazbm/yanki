@@ -152,6 +152,8 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .data_directory(shell.paths.profile.clone())
         .additional_browser_args(&args)
+        // T1 (c): extensions off, said explicitly rather than left to WebView2's default.
+        .browser_extensions_enabled(false)
         .initialization_script(INIT_SCRIPT)
         // T7: no drag and drop in the bridge; the web application's HTML5 path is used as it is.
         .disable_drag_drop_handler()
