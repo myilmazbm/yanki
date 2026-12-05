@@ -130,16 +130,22 @@ public sealed class CommandLineTests
     [Fact]
     public async Task Config_validate_accepts_the_shipped_defaults()
     {
+        // All defaults except the url (plain http, so allowed explicitly): the default https url on DevCert is valid
+        // only on an account with a usable development certificate (HostCompositionTests pins that refusal), which a
+        // test must not depend on.
         Assert.Equal(
             ExitCode.Success,
-            await YankiCommandLine.RunAsync(["config", "validate"], CancellationToken.None));
+            await YankiCommandLine.RunAsync(
+                ["config", "validate", "--urls", "http://127.0.0.1:0", "--set", "Yanki:Server:AllowInsecureHttp=true"],
+                CancellationToken.None));
     }
 
     [Fact]
     public async Task Config_validate_rejects_a_mesh_certificate_without_client_authentication()
     {
         // The same mesh certificate check serve runs (ValidateMesh): a server-only certificate cannot
-        // dial a peer, so config validate must not call it valid.
+        // dial a peer, so config validate must not call it valid. The client url is http, so the exit code is the
+        // mesh certificate's alone, whatever development certificate the machine has.
         using var key = RSA.Create(2048);
         var request = new CertificateRequest("CN=node1.corp.example", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
@@ -161,6 +167,8 @@ public sealed class CommandLineTests
                 await YankiCommandLine.RunAsync(
                     [
                         "config", "validate", "--role", "api",
+                        "--urls", "http://127.0.0.1:0",
+                        "--set", "Yanki:Server:AllowInsecureHttp=true",
                         "--set", "Yanki:Cluster:Enabled=true",
                         "--set", $"Yanki:Cluster:MeshPort={RoleHost.FreePort().ToString(CultureInfo.InvariantCulture)}",
                         "--set", "Yanki:Cluster:Certificate:Source=Pfx",

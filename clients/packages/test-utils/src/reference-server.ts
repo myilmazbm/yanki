@@ -142,8 +142,15 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   maxFrameBytes: 65_536,
 };
 
-/** The feature level this server announces (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). */
+/**
+ * The feature level this server announces by default and the highest level it implements
+ * (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). Raising it does not change what a node at a
+ * lower level does: each behaviour compares with its own milestone's fixed level.
+ */
 export const REFERENCE_FEATURE_LEVEL = 3;
+
+/** The fixed level from which a node speaks M3 (core's `FEATURE_LEVEL_M3`). */
+const FEATURE_LEVEL_M3 = 3;
 
 /** What the reference server queued for a connection: a frame or the close it performed. */
 export type ReferenceOutbound =
@@ -571,7 +578,7 @@ export class ReferenceServer {
 
   /** The node speaks M3 (feature level ≥ 3). The one switch every M3 behaviour checks. */
   private get m3(): boolean {
-    return this.featureLevel >= REFERENCE_FEATURE_LEVEL;
+    return this.featureLevel >= FEATURE_LEVEL_M3;
   }
 
   /** Change the announced and implemented feature level (an upgrade or a rollback). */
@@ -632,7 +639,12 @@ export class ReferenceServer {
     for (const [key, value] of Object.entries(fixture.limits) as [FlowLimitKey, number][]) {
       limits[key] = value;
     }
-    return new ReferenceServer(limits);
+    // M4 (docs/m4-plan.md T14): a flow that names its level is served at that level, so a frozen
+    // flow keeps its bytes when the default level moves; a flow without one gets the default.
+    return new ReferenceServer(
+      limits,
+      fixture.featureLevel > 0 ? { featureLevel: fixture.featureLevel } : {},
+    );
   }
 
   // ---------------------------------------------------------------------------------------

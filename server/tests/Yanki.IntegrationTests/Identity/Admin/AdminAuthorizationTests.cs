@@ -53,6 +53,11 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
         { "DELETE", $"/api/v1/admin/teams/{AnyId}/members/{AnyId}", null },
         { "PUT", $"/api/v1/admin/teams/{AnyId}/owner", $$"""{"userId":"{{AnyId}}"}""" },
         { "DELETE", $"/api/v1/admin/conversations/{AnyId}/messages/{AnyId}", null },
+
+        // M4 file administration (m4-contracts; bodies filled by m4-admin-files).
+        { "GET", "/api/v1/admin/files/policy", null },
+        { "PUT", "/api/v1/admin/files/policy", """{"maxFileBytes":"104857600","blockedExtensions":["exe"],"unscannedDownloadAllowed":false}""" },
+        { "GET", "/api/v1/admin/files?state=harmful", null },
     };
 
     [RequiresSqlServerTheory]

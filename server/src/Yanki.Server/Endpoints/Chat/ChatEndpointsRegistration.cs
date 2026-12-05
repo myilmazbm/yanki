@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.OpenApi;
+using Yanki.Server.Endpoints.Admin;
+using Yanki.Server.Endpoints.Files;
+using Yanki.Server.Endpoints.Updates;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -18,6 +21,12 @@ public static class ChatEndpointsRegistration
 
         // A factory, so a host without the data layer still starts (see AddYankiChat); m2-chat's line.
         services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<ChatEndpointServices>(sp));
+
+        // M4 (m4-contracts): the services of the file, update and admin file routes. Here because Modules.cs is the
+        // lead's; the lead may move the three calls there.
+        services.AddYankiFileEndpoints();
+        services.AddYankiUpdateEndpoints();
+        services.AddYankiAdminFileEndpoints();
 
         // Every problem body on a chat route, whoever writes it (the handlers, the session challenge's empty
         // 401 through UseStatusCodePages, the exception handler's 500), has the protocol's shape. Frozen.
@@ -90,9 +99,9 @@ public static class ChatEndpointsRegistration
     }
 
     /// <summary>
-    /// The routes whose problems have the chat body: M2's <c>/sync</c> and <c>/conversations/**</c>, and M3's client
-    /// routes (docs/protocol.md "HTTP API (M3)": the M2 rules hold, error bodies included). The admin routes keep the
-    /// admin API's problem body (docs/admin-api.md).
+    /// The routes whose problems have the chat body: M2's <c>/sync</c> and <c>/conversations/**</c>, M3's client
+    /// routes (docs/protocol.md "HTTP API (M3)": the M2 rules hold, error bodies included) and M4's upload and update
+    /// routes. The admin routes keep the admin API's problem body (docs/admin-api.md).
     /// </summary>
     internal static readonly string[] ChatProblemPrefixes =
     [
@@ -103,6 +112,10 @@ public static class ChatEndpointsRegistration
         ChatEndpoints.RoutePrefix + "/users",
         ChatEndpoints.RoutePrefix + "/search",
         ChatEndpoints.RoutePrefix + "/client-errors",
+
+        // M4 (m4-contracts): the upload routes and the desktop update routes (the downloads are below /conversations).
+        ChatEndpoints.RoutePrefix + FileEndpoints.UploadsPath,
+        UpdateEndpoints.RoutePrefix,
     ];
 
     private static string? CodeFor(int? status) => status switch

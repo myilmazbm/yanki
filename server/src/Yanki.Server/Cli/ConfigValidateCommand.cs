@@ -43,17 +43,30 @@ internal static class ConfigValidateCommand
         var logging = app.Services.GetRequiredService<IOptions<LoggingOptions>>().Value;
         var operations = app.Services.GetRequiredService<IOptions<OperationsOptions>>().Value;
 
+        // The server certificate and the mesh certificate are checked separately, so a node with both wrong reports
+        // both in one run, the server certificate first (the order serve refuses them in).
         var exitCode = ExitCode.Success;
-        try
+        Action[] guards =
+        [
+            () =>
+            {
+                YankiHostFactory.GuardInsecureConfiguration(server, app.Environment);
+                YankiHostFactory.GuardDevTokens(app.Configuration, server, app.Environment);
+                YankiHostFactory.GuardDevelopmentCertificate(app);
+            },
+            () => YankiHostFactory.ValidateMesh(app),
+        ];
+        foreach (var guard in guards)
         {
-            YankiHostFactory.GuardInsecureConfiguration(server, app.Environment);
-            YankiHostFactory.GuardDevTokens(app.Configuration, server, app.Environment);
-            YankiHostFactory.ValidateMesh(app);
-        }
-        catch (YankiStartupException ex)
-        {
-            await Console.Error.WriteLineAsync($"Configuration is invalid: {ex.Message}");
-            exitCode = ExitCode.InvalidConfiguration;
+            try
+            {
+                guard();
+            }
+            catch (YankiStartupException ex)
+            {
+                await Console.Error.WriteLineAsync($"Configuration is invalid: {ex.Message}");
+                exitCode = ExitCode.InvalidConfiguration;
+            }
         }
 
         _ = NodeRoles.TryParse(node.Roles, out var roles, out _);

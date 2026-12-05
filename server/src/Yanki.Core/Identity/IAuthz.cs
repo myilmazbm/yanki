@@ -58,6 +58,15 @@ public enum AuthzAction
     /// ownerless team. Every use writes an audit row in its own transaction.
     /// </summary>
     TeamsModerate = 13,
+
+    /// <summary>
+    /// M4 (K5, K7): read the file policy and the lists of harmful, unscannable and not scanned files (ids, sizes, types
+    /// and states; never a file's name or content, K11 a).
+    /// </summary>
+    FilesRead = 14,
+
+    /// <summary>M4 (K5, K7): change the file policy (file limit, blocked extensions, download of not scanned files). Audited.</summary>
+    FilesPolicyWrite = 15,
 }
 
 /// <summary>

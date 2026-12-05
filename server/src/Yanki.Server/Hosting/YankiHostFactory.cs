@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -94,7 +95,7 @@ internal static class YankiHostFactory
         AddOptions(builder, urls, plan);
         AddLogging(builder, isWindowsService);
         AddCoreServices(builder);
-        ConfigureKestrel(builder, plan);
+        ConfigureKestrel(builder);
 
         return builder;
     }
@@ -177,6 +178,7 @@ internal static class YankiHostFactory
     private static void AddCoreServices(WebApplicationBuilder builder)
     {
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton(DevelopmentCertificateProbe.Store);
 
         builder.Services.AddSingleton<INodeInfo>(services => NodeInfo.Create(
             services.GetRequiredService<IOptions<NodeOptions>>().Value,
@@ -236,7 +238,7 @@ internal static class YankiHostFactory
         });
     }
 
-    private static void ConfigureKestrel(WebApplicationBuilder builder, HostingPlan plan) =>
+    private static void ConfigureKestrel(WebApplicationBuilder builder) =>
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
@@ -254,11 +256,9 @@ internal static class YankiHostFactory
                 }
             });
 
-            // A mesh node binds in code (client urls and the mesh port); UseUrls was not called.
-            if (plan.MeshListener)
-            {
-                MeshListener.Bind(kestrel, plan);
-            }
+            // A mesh node binds in code (client urls and the mesh port), but not here: this callback runs when
+            // Build() constructs Kestrel, for every command, before any validation. Binding loads both
+            // certificates, so it happens in ConfigureApplication, after ValidateStartup (BindMeshNode).
         });
 
     /// <summary>
@@ -285,6 +285,8 @@ internal static class YankiHostFactory
             {
                 CertificateResolver.EnsurePrivateKeyAccessible(certificate, resolution.Description);
             }
+
+            GuardDevelopmentCertificate(app);
 
             if (app.Logger.IsEnabled(LogLevel.Information))
             {
@@ -452,6 +454,64 @@ internal static class YankiHostFactory
     }
 
     /// <summary>
+    /// Refuses <see cref="CertificateSource.DevCert"/> on an https url when Kestrel would find no development
+    /// certificate to serve with (<see cref="DevelopmentCertificateProblem"/>). Run by serve
+    /// (<see cref="ValidateStartup"/>) and by <c>yanki config validate</c>, so both refuse the same configuration.
+    /// </summary>
+    /// <param name="app">The built application.</param>
+    /// <exception cref="YankiStartupException">Kestrel would fail to bind the https url.</exception>
+    internal static void GuardDevelopmentCertificate(WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var problem = DevelopmentCertificateProblem(
+            app.Services.GetRequiredService<IOptions<ServerOptions>>().Value,
+            app.Services.GetRequiredService<IServer>(),
+            app.Services.GetRequiredService<DevelopmentCertificateProbe>(),
+            app.Services.GetRequiredService<TimeProvider>());
+        if (problem is not null)
+        {
+            throw new YankiStartupException(problem);
+        }
+    }
+
+    /// <summary>
+    /// The refusal of <see cref="GuardDevelopmentCertificate"/>, shared with <c>yanki doctor</c>: on DevCert with an
+    /// https url, Kestrel looks for the development certificate itself and, finding none it accepts, fails while
+    /// binding with an exception that names no setting.
+    /// </summary>
+    /// <param name="server">Validated server options.</param>
+    /// <param name="listener">The host's server; only Kestrel looks for the development certificate (an in-memory
+    /// test server binds nothing).</param>
+    /// <param name="probe">Whether a usable development certificate exists.</param>
+    /// <param name="timeProvider">The host's clock.</param>
+    /// <returns>The message naming the setting, or <see langword="null"/> when the node can serve.</returns>
+    internal static string? DevelopmentCertificateProblem(
+        ServerOptions server,
+        IServer listener,
+        DevelopmentCertificateProbe probe,
+        TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        ArgumentNullException.ThrowIfNull(listener);
+        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+
+        if (server.Certificate.Source != CertificateSource.DevCert ||
+            !server.Urls.Any(url => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) ||
+            listener.GetType().Assembly != typeof(KestrelServerOptions).Assembly ||
+            probe.HasUsableCertificate(timeProvider.GetUtcNow().UtcDateTime))
+        {
+            return null;
+        }
+
+        var description = CertificateResolver.Resolve(server.Certificate).Description;
+        return $"{CertificateResolver.ServerSection}:Source is 'DevCert' but this account has no valid ASP.NET Core " +
+            $"development certificate ({description}), so the https url cannot be served. Configure " +
+            $"{CertificateResolver.ServerSection} as a Store or Pfx certificate, or serve http:// only on a lab node.";
+    }
+
+    /// <summary>
     /// Refuses the combination that silently downgrades transport security outside development.
     /// </summary>
     /// <param name="server">Validated server options.</param>
@@ -500,7 +560,19 @@ internal static class YankiHostFactory
             "or set Yanki:Server:AllowInsecureHttp to true.");
     }
 
-    /// <summary>Applies the host's own middleware and endpoints; called after <c>builder.Build()</c>.</summary>
+    /// <summary>
+    /// Adds a mesh node's endpoints (client urls and the mesh port) to Kestrel's options. Kestrel reads its listen
+    /// options when it starts, so they may be added after Build() constructed it; doing it here, after
+    /// <see cref="ValidateStartup"/>, means a command that never serves (config validate, doctor, migrate, admin)
+    /// loads no certificate for Kestrel, and serve reports a bad certificate as the setting to change.
+    /// </summary>
+    private static void BindMeshNode(WebApplication app, HostingPlan plan) =>
+        MeshListener.Bind(app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value, plan);
+
+    /// <summary>
+    /// Applies the host's own middleware and endpoints, and on a mesh node binds its listeners; called after
+    /// <see cref="ValidateStartup"/>.
+    /// </summary>
     /// <param name="app">The built application.</param>
     public static void ConfigureApplication(WebApplication app)
     {
@@ -512,6 +584,7 @@ internal static class YankiHostFactory
         var plan = app.Services.GetRequiredService<HostingPlan>();
         if (plan.MeshListener)
         {
+            BindMeshNode(app, plan);
             MeshListener.GatePorts(app, plan);
         }
 

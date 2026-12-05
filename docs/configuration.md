@@ -462,7 +462,7 @@ süreç bu yüzden başlamayı reddetmez.
 |---|---|
 | `GET /healthz` | Canlılık. Hiçbir kontrol çalıştırmaz, her zaman `200 {"status":"ok"}` döner. Servis izleyicisi bunu kullanır. |
 | `GET /readyz` | Hazır olma. `ready` etiketli sağlık kontrolleri + `drain` kontrolü. Düğüm boşalırken `503`. Yük dengeleyici bunu kullanır. Kimlik doğrulamasız olduğundan hata mesajları (`error`) yalnızca Development'ta döner; hatalar sunucu logundadır. |
-| `GET /api/v1/ping` | `{ version, nodeId, roles[], serverTime }`. |
+| `GET /api/v1/ping` | `{ version, nodeId, roles[], serverTime, publicOrigin? }`; `publicOrigin` `PublicUrl`'in kökenidir, ayarlanmamışsa yoktur (masaüstü kabuğu köprüyü buna göre sabitler, `docs/protocol.md` "Düğümün kendi kökeni (M4)"). |
 | `GET /openapi/v1.json` | Yalnızca Development. |
 | `GET /`, `GET /<istemci rotası>`, `GET /assets/…` | Web uygulaması (`api` rolü, `Yanki:Web`; `docs/operations.md` §4.4). Sunucu yollarının altında hiçbir zaman `index.html` dönmez. |
 
@@ -581,6 +581,7 @@ başarısızlık eşiği) belirgin biçimde büyük olmalıdır — yukarıdaki 
 |---|---|
 | Servis başlıyor, hemen duruyor | Olay günlüğü (kaynak `Yanki`) ve `%ProgramData%\Yanki\logs\yanki-startup.log`. Genelde yapılandırma doğrulaması, geçersiz JSON veya sertifika. |
 | `Yanki:Server:Certificate:Source is 'DevCert' but the environment is 'Production'` | Gerçek sertifikayı yapılandırın veya laboratuvar düğümünde `AllowInsecureHttp=true`. |
+| `Yanki:Server:Certificate:Source is 'DevCert' but this account has no valid ASP.NET Core development certificate` | `https://` adresli bir düğüm geliştirme sertifikasıyla başlatılmış, ama hesabın deposunda geçerli (süresi dolmamış, özel anahtarlı) bir geliştirme sertifikası yok. `Store` ya da `Pfx` sertifikası yapılandırın; laboratuvar düğümünde yalnız `http://` dinleyin. Düğüm Kestrel'in kendi hatasıyla değil, bu satır ve çıkış kodu 3 ile durur; `yanki config validate` aynı satırı verir (çıkış kodu 3), `yanki doctor` da `certificate` satırında hata olarak gösterir. |
 | `No certificate with thumbprint … was found` | `yanki doctor` çıktısındaki `certificate` satırı; deponun konumu ve hesabın okuma izni. |
 | Log dosyası oluşmuyor | `yanki doctor` → `log-directory`. gMSA'nın dizine yazma izni olmalı. |
 | Yükseltmede bağlantı kopmaları | `DrainSeconds` yük dengeleyici çıkarma süresinden büyük mü; `/readyz` gerçekten yoklanıyor mu. |

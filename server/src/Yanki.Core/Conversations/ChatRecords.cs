@@ -36,6 +36,11 @@ namespace Yanki.Core.Conversations;
 /// of the SQL reader over seeded M2 data. Until then (this package) it stays absent.
 /// </param>
 /// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender.</param>
+/// <param name="Attachments">
+/// M4 (T10): the files of a <see cref="MessageKind.File"/> message in send order, at most
+/// <c>FileContract.MaxAttachmentsPerMessage</c>; null when none and once deleted (a deleted message carries no
+/// attachment). Part of the rev state: a scan result or a preview of a bound file stamps a new rev.
+/// </param>
 /// <remarks>
 /// The M3 parameters are optional and default to "absent": a record built the M2 way is an M2 message, and every
 /// mapping writes nothing for a default (docs/protocol.md "Mesaj nesnesinin M3 alanları"), so M2 data gives the same
@@ -58,7 +63,8 @@ public sealed record ChatMessageRecord(
     MessageMentions? Mentions = null,
     IReadOnlyList<ReactionGroupRecord>? Reactions = null,
     ThreadSummaryRecord? Thread = null,
-    bool DeletedByModerator = false)
+    bool DeletedByModerator = false,
+    IReadOnlyList<AttachmentRecord>? Attachments = null)
 {
     /// <summary>True once the message is deleted.</summary>
     public bool IsDeleted => DeletedAt is not null;
@@ -97,6 +103,35 @@ public sealed record ReactionGroupRecord(string Emoji, int Count, IReadOnlyList<
 {
     /// <summary>Whether <see cref="UserIds"/> lists every user of this emoji.</summary>
     public bool IsComplete => UserIds.Count == Count;
+}
+
+/// <summary>
+/// M4 (T10): one file of a message, the server side of <c>yanki.v1.Attachment</c>. Every field but
+/// <paramref name="State"/> and <paramref name="HasPreview"/> is fixed when the upload is opened; the bounds of the text
+/// fields are <c>Yanki.Core.Files.FileContract</c>'s.
+/// </summary>
+/// <param name="Id">The upload's id, also the attachment's.</param>
+/// <param name="Name">The name the sender gave (never logged).</param>
+/// <param name="MediaType"><c>type/subtype</c>, lower case, no parameters.</param>
+/// <param name="Size">Bytes.</param>
+/// <param name="Width">An image's width in pixels as the sender read it; null for other files.</param>
+/// <param name="Height">An image's height; null when <paramref name="Width"/> is.</param>
+/// <param name="Placeholder">The sender's blurhash; null when none.</param>
+/// <param name="State">The check after completion: pending, clean, harmful (infected), could not be scanned (failed), not scanned (skipped).</param>
+/// <param name="HasPreview">A thumbnail of the file completed and was found clean.</param>
+public sealed record AttachmentRecord(
+    Guid Id,
+    string Name,
+    string MediaType,
+    long Size,
+    int? Width,
+    int? Height,
+    string? Placeholder,
+    ScanStatus State,
+    bool HasPreview)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"AttachmentRecord {{ Id = {Id}, Size = {Size}, State = {State} }}";
 }
 
 /// <summary>

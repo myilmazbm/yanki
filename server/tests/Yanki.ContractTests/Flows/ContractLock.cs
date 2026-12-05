@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yanki.Core.Hosting;
 
 namespace Yanki.ContractTests.Flows;
 
@@ -9,7 +10,8 @@ namespace Yanki.ContractTests.Flows;
 /// The v1 freeze (T15; docs/m3-plan.md §1.3 item 1): <c>api/fixtures/v1.lock.json</c> names every frozen flow and every
 /// frozen contract file (the client wire's proto, the OpenAPI document, the emoji set, the loss-audit vectors) with the
 /// SHA-256 of its content, and names every fixture that is not frozen with the reason. The check fails when a frozen
-/// file changed or disappeared, when a fixture is neither frozen nor excluded, and when the lock lists something twice.
+/// file changed or disappeared, when a fixture is neither frozen nor excluded (an unlisted M4 flow excepted until the
+/// build announces level 4, <see cref="IsOutsideM4"/>), and when the lock lists something twice.
 /// Changing a frozen file is a separate, explicit commit that also rewrites the digests: run the check with
 /// <see cref="UpdateVariable"/>=1 (it rewrites the digests of the entries already listed, never the lists).
 /// </summary>
@@ -69,6 +71,11 @@ internal static class ContractLock
         {
             bool frozen = contract.Frozen.ContainsKey(fixture);
             bool excluded = contract.Excluded.ContainsKey(fixture);
+            if (!frozen && !excluded && IsOutsideM4(repositoryRoot, fixture))
+            {
+                continue;
+            }
+
             if (!frozen && !excluded)
             {
                 problems.Add($"{fixture}: neither frozen nor excluded in {LockPath} (the lead decides which)");
@@ -86,6 +93,35 @@ internal static class ContractLock
 
         problems.AddRange(contract.Duplicates.Select(d => $"{d}: listed twice in {LockPath}"));
         return problems;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="fixture"/> is an unlisted M4 flow, which the check counts as "outside, M4" without an entry
+    /// (docs/protocol.md "M4 ekleri", Kilit): a chat flow whose own <c>featureLevel</c> is <see cref="NodeFeatureLevel.M4"/>
+    /// while the build's level (<see cref="NodeFeatureLevel.Current"/>) is below it. When m4-level4 raises the build's
+    /// level, the lead's lock commit lists these flows and the rule stops applying; every flow below level 4, and every
+    /// fixture outside <c>api/fixtures/chat</c>, stays strict.
+    /// </summary>
+    public static bool IsOutsideM4(string repositoryRoot, string fixture)
+    {
+        if (NodeFeatureLevel.Current >= NodeFeatureLevel.M4 || !fixture.StartsWith("api/fixtures/chat/", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(repositoryRoot, fixture)));
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("featureLevel", out JsonElement level)
+                && level.ValueKind == JsonValueKind.Number
+                && level.TryGetInt32(out int value)
+                && value == NodeFeatureLevel.M4;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Rewrites the digests of the frozen entries that exist; the lists stay as the lead wrote them.</summary>

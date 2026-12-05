@@ -31,6 +31,7 @@ namespace Yanki.Server.Endpoints.Chat;
 /// <param name="Reactions">M3 (T3): the bounded reaction summary; omitted when empty (no reaction, deleted).</param>
 /// <param name="Thread">M3 (T1, P8): the root's thread summary; <c>{}</c> on a root without replies read from SQL; omitted on a reply and when not carried.</param>
 /// <param name="DeletedByModerator">M3 (K5): deleted by someone other than the sender; omitted when false.</param>
+/// <param name="Attachments">M4 (T10): the files of a file message, in send order; omitted when none and once deleted.</param>
 /// <remarks>
 /// The M3 fields are absent when empty (a proto3 default), so a message with M2 data has exactly its M2 bytes
 /// (<c>ChatMessageParityTests</c> pins the field names against the proto message).
@@ -52,7 +53,8 @@ public sealed record ChatMessageDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MentionsDto? Mentions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ReactionGroupDto>? Reactions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThreadSummaryDto? Thread = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DeletedByModerator = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DeletedByModerator = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Files.AttachmentDto>? Attachments = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatMessageDto {{ Id = {Id}, Seq = {Seq}, Rev = {Rev} }}";
@@ -79,6 +81,10 @@ public sealed record ChatMessageDto(
 /// <param name="LastEveryoneSeq">M3 (T4, K6): seq of the latest mention of everyone; omitted when there was none.</param>
 /// <param name="Muted">M3: the caller muted the conversation; omitted when false.</param>
 /// <param name="NotifyLevel">M3: <c>all</c>, <c>mentions</c> or <c>none</c>; omitted when <c>all</c>.</param>
+/// <param name="JoinedAt">
+/// M4 (T16): when the caller's current membership began (the server's clock, <c>conversation_members.joined_at</c>);
+/// omitted until m4-contract-list writes it, and by a node of a level below 4.
+/// </param>
 /// <remarks>The M3 fields are absent at their "Yoksa" value (docs/protocol.md "HTTP API (M3)"), so an M2 row has its M2 bytes.</remarks>
 public sealed record SyncConversationDto(
     Guid Id,
@@ -100,7 +106,8 @@ public sealed record SyncConversationDto(
     [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int MentionCount = 0,
     [property: JsonNumberHandling(ChatJson.LongAsString), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastEveryoneSeq = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Muted = false,
-    [property: JsonConverter(typeof(ChatEnumConverter<NotifyLevel>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] NotifyLevel NotifyLevel = NotifyLevel.All)
+    [property: JsonConverter(typeof(ChatEnumConverter<NotifyLevel>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] NotifyLevel NotifyLevel = NotifyLevel.All,
+    [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? JoinedAt = null)
 {
     /// <summary>Never the title.</summary>
     public override string ToString() => $"SyncConversationDto {{ Id = {Id}, Type = {Type}, LastSeq = {LastSeq} }}";
@@ -325,6 +332,21 @@ public enum ChatProblemCode
 
     /// <summary>500: unexpected error.</summary>
     Internal,
+
+    /// <summary>M4 (K7), 422: the upload's name has an extension the file policy blocks.</summary>
+    FileTypeBlocked,
+
+    /// <summary>M4 (T8), 422: a part's bytes do not match its <c>Content-Digest</c>; send the part again.</summary>
+    PartDigestMismatch,
+
+    /// <summary>M4 (T8), 409: a complete before every part was recorded; read the upload and send the missing parts.</summary>
+    PartsMissing,
+
+    /// <summary>M4 (T8), 410: the upload ended (24 h after the open, 7 days after the completion while unbound); add the file again.</summary>
+    UploadExpired,
+
+    /// <summary>M4 (T11, K5), 409: the file's state does not allow a download now (scanning, harmful, could not be scanned, not scanned and not allowed).</summary>
+    FileUnavailable,
 }
 
 /// <summary>Problem codes as snake_case strings (<c>not_found</c>); integers are refused.</summary>
