@@ -18,11 +18,8 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
     /// The caller's <c>/sync</c> row columns (aliases <c>c</c> conversation, <c>cm</c> member, <c>d</c> dm pair), in
     /// the order <see cref="ReadSyncRow"/> reads them. Shared with the conversation writer. The last mention of everyone
     /// is NULL below the member's visibility bound (K7): the row does not tell which message below it mentioned everyone.
-    /// M4 (T16): <c>cm.joined_at</c> is the row's <c>joinedAt</c>. <c>IX_conversation_members_user_id</c> does not include
-    /// it, so <c>/sync</c> reads it with one key lookup per member row: on an M3-shaped LocalDB population (15,050 users,
-    /// 4.49M memberships, warm cache) that is about +67 % logical reads and +50 % CPU per <c>/sync</c> read; with
-    /// <c>joined_at</c> in the index's INCLUDE list the read costs what it did before. Adding it is the lead's decision
-    /// (it needs a migration).
+    /// M4 (T16): <c>cm.joined_at</c> is the row's <c>joinedAt</c>; M4's migration added it to the INCLUDE list of
+    /// <c>IX_conversation_members_user_id</c>, so the member index still covers every <c>cm</c> column here.
     /// </summary>
     internal const string SyncColumns =
         "c.id, c.type, c.title, d.user_a, d.user_b, c.last_seq, c.last_rev, cm.last_read_seq, cm.visible_from_seq, " +
@@ -46,8 +43,8 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         "LEFT LOOP JOIN dbo.teams AS tm WITH (FORCESEEK) ON c.team_id IS NOT NULL AND tm.id = c.team_id";
 
     // Touches no messages row: a seek on the member index on user_id (it includes the member columns, M3's counters and
-    // settings too, but not M4's joined_at: one key lookup per member row, see SyncColumns) and the seeks of SyncJoins,
-    // so the cost follows the caller's own memberships whoever compiled the plan (docs/data-model.md "Erişim yolları").
+    // settings and M4's joined_at too, so no key lookup per member row) and the seeks of SyncJoins, so the cost follows
+    // the caller's own memberships whoever compiled the plan (docs/data-model.md "Erişim yolları").
     private const string SyncSql = $"""
         SET NOCOUNT ON;
         SELECT {SyncColumns}
