@@ -55,7 +55,12 @@ import { createWsClient } from '../ws/client.js';
 import type { ClientDescriptor, WsClient, WsClientOptions } from '../ws/types.js';
 import type { WebSocketFactory } from '../ws/WebSocketLike.js';
 import { SyncEngine } from './engine.js';
-import { CLIENT_FEATURE_LEVEL, effectiveFeatureLevel, gateFeatureLevel } from './featureLevel.js';
+import {
+  CLIENT_FEATURE_LEVEL,
+  effectiveFeatureLevel,
+  FEATURE_LEVEL_M4,
+  gateFeatureLevel,
+} from './featureLevel.js';
 import type { LossAuditOptions, LossAuditResult } from './lossAudit.js';
 import { OneShotTimer } from './timer.js';
 import type { SyncTuning } from './engine.js';
@@ -115,6 +120,13 @@ export interface ChatClientEvents extends Record<string, unknown[]> {
   sessionEnded: [reason: SessionEndReason];
   /** An operation failed permanently ("İşlem kuyruğu (T14)" rule 5): tell the user. */
   operationFailed: [failure: OperationFailure];
+  /**
+   * M4 (T12, docs/protocol.md "Depolama sürümü v3"): `start()` found a local store written by a
+   * NEWER client (after a server rollback) and rejected with `StorageNewerError`; nothing was
+   * loaded or sent. Ask the user, then call {@link ChatClient.wipeNewerStore}. `pendingSends`: the
+   * queued sends that wiping loses (say so when it is above 0; `undefined`: unknown).
+   */
+  storeNewer: [pendingSends: number | undefined];
 }
 
 /** A new channel's fields (`TeamsApi.createChannel` without the idempotency key). */
@@ -186,6 +198,18 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
    * through `operationFailed`); an acknowledged one waiting only for its state does not count.
    */
   hasPendingOperations(): boolean;
+  /**
+   * M4 (T12): count more work as pending for {@link ChatClient.hasPendingOperations} (the sign-out
+   * warning, the tab take-over): the upload module registers its uploads in flight. Returns the
+   * function that removes the registration.
+   */
+  addPendingWork(pending: () => boolean): () => void;
+  /**
+   * M4 (T12): the user agreed to wipe a store that a newer client wrote (`storeNewer`): the local
+   * database is deleted with everything in it, the key/value area included, then the client starts
+   * as on a first sign-in and synchronises again. Rejects like `start()`.
+   */
+  wipeNewerStore(): Promise<void>;
 
   /**
    * Queue a message; resolves with its `clientMsgId` once durable. `extras` with a reply's root or
@@ -332,6 +356,11 @@ export interface ChatClient extends EventSubscriber<ChatClientEvents> {
   ): Promise<CreatedConversation>;
   /** M3: join an open channel; its sync row is applied before this resolves. */
   joinChannel(channelId: string): Promise<SyncConversation>;
+  /**
+   * M4 (T16, "Grup adı"): rename a group (any member may); the returned row is applied before this
+   * resolves. Feature level 4 (refused locally below it, like the M3 routes below 3).
+   */
+  renameGroup(conversationId: string, title: string): Promise<SyncConversation>;
   /** M3: the caller's `muted` / `notifyLevel`; the returned row is applied before this resolves. */
   updateConversationSettings(
     conversationId: string,
@@ -433,15 +462,21 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   // The M3 members of the chat API (thread page, reaction detail, loss audit) behind the one gate
   // (P19 g; `effectiveLevel` below): the engine and the app see the same gated object.
   const api = gateFeatureLevel(
-    createChatApi({
-      baseUrl: options.baseUrl,
-      fetch: options.fetch,
-      getToken: options.getToken,
-      ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-    }),
+    gateFeatureLevel(
+      createChatApi({
+        baseUrl: options.baseUrl,
+        fetch: options.fetch,
+        getToken: options.getToken,
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+      }),
+      'ChatApi',
+      () => effectiveLevel(),
+      ['thread', 'reactionUsers', 'auditDigest'],
+    ),
     'ChatApi',
     () => effectiveLevel(),
-    ['thread', 'reactionUsers', 'auditDigest'],
+    ['renameGroup'],
+    FEATURE_LEVEL_M4,
   );
   const apiOptions: ApiOptions = {
     baseUrl: options.baseUrl,
@@ -542,6 +577,8 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
   >();
   let stopped = false;
   let authRefused = false;
+  /** M4: work outside the queue that counts as pending (`addPendingWork`). */
+  const pendingWork = new Set<() => boolean>();
 
   /**
    * A request that replaces a connection-scoped set (`Focus`, `PresenceSubscribe`). When one fails
@@ -814,7 +851,7 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     return ranges;
   }
 
-  return {
+  const client: ChatClient = {
     ws,
     api,
     engine,
@@ -833,7 +870,15 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
     listenerCount: (event) => events.listenerCount(event),
 
     async start() {
-      const entries = await engine.open(options.userId);
+      let entries;
+      try {
+        entries = await engine.open(options.userId);
+      } catch (error) {
+        // `StorageNewerError`, by name: the class stays out of the chat client's bundle.
+        const newer = error as { name?: unknown; pendingSends?: number };
+        if (newer.name === 'StorageNewerError') emit('storeNewer', newer.pendingSends);
+        throw error;
+      }
       // P20 ct: the level of this user's last `Welcome` on the device, until this connection's.
       const text = await options.storage.kv.get(FEATURE_LEVEL_KEY).catch(() => undefined);
       const remembered = parseRememberedLevel(text, lower(options.userId));
@@ -852,7 +897,15 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       await engine.flush();
     },
 
-    hasPendingOperations: () => outbox.hasPending(),
+    hasPendingOperations: () => outbox.hasPending() || [...pendingWork].some((f) => f()),
+    addPendingWork(pending) {
+      pendingWork.add(pending);
+      return () => pendingWork.delete(pending);
+    },
+    async wipeNewerStore() {
+      await options.storage.destroy();
+      await client.start();
+    },
 
     send: (conversationId, body, metadata = '', extras) =>
       outbox.send(lower(conversationId), body, metadata, extras),
@@ -1008,6 +1061,11 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       await engine.applyConversationRow(row);
       return row;
     },
+    async renameGroup(conversationId, title) {
+      const row = await api.renameGroup(lower(conversationId), title);
+      await engine.applyConversationRow(row);
+      return row;
+    },
     async updateConversationSettings(conversationId, settings) {
       const row = await teamsApi.updateSettings(lower(conversationId), settings);
       await engine.applyConversationRow(row);
@@ -1060,4 +1118,5 @@ export function createChatClient(options: ChatClientOptions): ChatClient {
       return result;
     },
   };
+  return client;
 }

@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using Yanki.Core.Conversations;
+using Yanki.Core.Domain;
+using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Chat;
 
@@ -97,6 +99,97 @@ internal static class MessageStateCodec
         return groups.Count == 0 ? null : groups;
     }
 
+    /// <summary>
+    /// M4 (T10): a file message's attachments from the JSON <see cref="ChatSql.AttachmentsColumn"/> builds (one object per
+    /// attachment, in position order: <c>i</c> the id's stored bytes in base64, <c>n</c> name, <c>t</c> media type,
+    /// <c>s</c> size, <c>w</c>/<c>h</c> dimensions and <c>p</c> placeholder when set, <c>x</c> scan status, <c>v</c> preview
+    /// flag); null for NULL or an empty list.
+    /// </summary>
+    public static IReadOnlyList<AttachmentRecord>? DecodeAttachments(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return null;
+        }
+
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json));
+        var attachments = new List<AttachmentRecord>(1);
+        Expect(ref reader, JsonTokenType.StartArray);
+        while (Next(ref reader) != JsonTokenType.EndArray)
+        {
+            Require(reader, JsonTokenType.StartObject);
+            Guid id = Guid.Empty;
+            string name = string.Empty;
+            string mediaType = string.Empty;
+            long size = 0;
+            int? width = null;
+            int? height = null;
+            string? placeholder = null;
+            ScanStatus state = ScanStatus.Pending;
+            bool hasPreview = false;
+            while (Next(ref reader) != JsonTokenType.EndObject)
+            {
+                Require(reader, JsonTokenType.PropertyName);
+                string property = reader.GetString()!;
+                Next(ref reader);
+                switch (property)
+                {
+                    case "i":
+                        id = MessageIdStorage.FromBytes(reader.GetBytesFromBase64());
+                        break;
+                    case "n":
+                        name = reader.GetString()!;
+                        break;
+                    case "t":
+                        mediaType = reader.GetString()!;
+                        break;
+                    case "s":
+                        size = reader.GetInt64();
+                        break;
+                    case "w":
+                        width = reader.GetInt32();
+                        break;
+                    case "h":
+                        height = reader.GetInt32();
+                        break;
+                    case "p":
+                        placeholder = reader.GetString();
+                        break;
+                    case "x":
+                        state = (ScanStatus)reader.GetByte();
+                        break;
+                    case "v":
+                        hasPreview = reader.GetBoolean();
+                        break;
+                    default:
+                        throw new InvalidOperationException("A stored attachment list has an unknown property.");
+                }
+            }
+
+            attachments.Add(new AttachmentRecord(id, name, mediaType, size, width, height, placeholder, state, hasPreview));
+        }
+
+        return attachments.Count == 0 ? null : attachments;
+    }
+
+    /// <summary>
+    /// M4: the attachment ids of a send as one <c>varbinary</c> of 16-byte message-id-representation ids in request order
+    /// (the batch splits it with positions 0 to 9, as it splits a mention list).
+    /// </summary>
+    public static byte[] EncodeAttachmentIds(IReadOnlyList<Guid> ids)
+    {
+        byte[] bytes = new byte[16 * ids.Count];
+        for (int i = 0; i < ids.Count; i++)
+        {
+            if (!ids[i].TryWriteBytes(bytes.AsSpan(16 * i, 16), bigEndian: true, out _))
+            {
+                throw new InvalidOperationException("An attachment id did not fit 16 bytes.");
+            }
+        }
+
+        return bytes;
+    }
+
     /// <summary>Whether a summary has an entry that does not list every user of its emoji.</summary>
     public static bool IsIncomplete(IReadOnlyList<ReactionGroupRecord>? summary)
     {
@@ -124,7 +217,7 @@ internal static class MessageStateCodec
     {
         if (!reader.Read())
         {
-            throw new InvalidOperationException("A stored reaction summary ended early.");
+            throw new InvalidOperationException("A stored message state value ended early.");
         }
 
         return reader.TokenType;
@@ -140,7 +233,7 @@ internal static class MessageStateCodec
     {
         if (reader.TokenType != type)
         {
-            throw new InvalidOperationException($"A stored reaction summary has {reader.TokenType} where {type} belongs.");
+            throw new InvalidOperationException($"A stored message state value has {reader.TokenType} where {type} belongs.");
         }
     }
 }

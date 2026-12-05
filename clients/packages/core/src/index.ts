@@ -232,9 +232,11 @@ export {
   ACTIVITY_LOG_LIMIT,
   MAX_DETACHED_RANGES,
   STORAGE_SCHEMA_VERSION,
+  StorageNewerError,
 } from './storage/Storage.js';
 export type {
   ActivityKind,
+  AttachmentStateValue,
   ActivityQuery,
   ChannelVisibility,
   ConversationRole,
@@ -251,6 +253,7 @@ export type {
   ReactionGroup,
   Storage,
   StoredActivity,
+  StoredAttachment,
   StoredConversation,
   StoredMessage,
   StoredMessageLocal,

@@ -77,4 +77,15 @@ public interface IJobQueue
     /// Returns the number of jobs released.
     /// </summary>
     Task<int> RequeueStaleAsync(TimeSpan lockTimeout, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// As <see cref="RequeueStaleAsync(TimeSpan, CancellationToken)"/>, but only for jobs of <paramref name="jobType"/>, with
+    /// that type's own staleness window (M4 T13: the scan job's claim goes stale long before the table-wide window of
+    /// the other callers). The table-wide sweep still applies to the type as well, so a typed window is useful only
+    /// when it is shorter. Returns the number of jobs released.
+    /// </summary>
+    /// <param name="jobType">The only type released.</param>
+    /// <param name="lockTimeout">Age after which a claim of that type is stale.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<int> RequeueStaleAsync(string jobType, TimeSpan lockTimeout, CancellationToken cancellationToken = default);
 }

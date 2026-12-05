@@ -11,7 +11,8 @@ export type YankiSendErrorReason =
   | 'too-many-mentions'
   | 'invalid-mention'
   | 'invalid-parent'
-  | 'invalid-emoji';
+  | 'invalid-emoji'
+  | 'invalid-attachments';
 
 /**
  * A send the server would reject permanently (`INVALID_FRAME`, `LIMIT_EXCEEDED`), refused
@@ -64,6 +65,16 @@ export interface MessageLimits extends SendLimits {
    * `ChatClient.runLossAudit` sends nothing.
    */
   lossAuditEnabled: boolean;
+  /**
+   * M4 (K7): the largest file the node accepts, in bytes (`ServerLimits.maxFileBytes`; 100 MiB when
+   * not announced). The upload module refuses a larger file before it opens anything.
+   */
+  maxFileBytes: number;
+  /**
+   * M4 (K5), not a limit: a file in the "not scanned" state may be downloaded from this node. Only
+   * lets the app show or hide the action; the download route's answer is the truth.
+   */
+  unscannedDownloadAllowed: boolean;
 }
 
 /** The protocol's defaults of {@link MessageLimits}. */
@@ -76,20 +87,25 @@ export const DEFAULT_MESSAGE_LIMITS: Readonly<MessageLimits> = {
   reactionsPerSecond: 5,
   reactionBurst: 20,
   lossAuditEnabled: false,
+  maxFileBytes: 104_857_600,
+  unscannedDownloadAllowed: false,
 };
 
 /**
  * The one mapping of `Welcome.limits` (`yanki.v1.ServerLimits`, whose field names these are) to
  * {@link MessageLimits}: a value of 0 means "not announced" and takes the default, except
- * `editWindowSeconds`, where 0 means no limit (proto), and `lossAuditEnabled`, which is `true` only
- * when announced. `undefined` (no `limits`) gives the defaults. The send check, the engine's
+ * `editWindowSeconds`, where 0 means no limit (proto), and `lossAuditEnabled` and
+ * `unscannedDownloadAllowed`, which are `true` only when announced. `undefined` (no `limits`) gives the defaults. The send check, the engine's
  * checks and `ChatState.limits` all read its result.
  */
 export function messageLimitsFrom(
   announced: Readonly<Partial<MessageLimits>> | undefined,
 ): Readonly<MessageLimits> {
   const pick = (
-    key: Exclude<keyof MessageLimits, 'editWindowSeconds' | 'lossAuditEnabled'>,
+    key: Exclude<
+      keyof MessageLimits,
+      'editWindowSeconds' | 'lossAuditEnabled' | 'unscannedDownloadAllowed'
+    >,
   ): number => {
     const value = announced?.[key];
     return value !== undefined && value > 0 ? value : DEFAULT_MESSAGE_LIMITS[key];
@@ -104,6 +120,8 @@ export function messageLimitsFrom(
     reactionsPerSecond: pick('reactionsPerSecond'),
     reactionBurst: pick('reactionBurst'),
     lossAuditEnabled: announced?.lossAuditEnabled === true,
+    maxFileBytes: pick('maxFileBytes'),
+    unscannedDownloadAllowed: announced?.unscannedDownloadAllowed === true,
   };
 }
 
@@ -145,9 +163,30 @@ export function validateExtras(
   }
 }
 
-/** Throws a {@link YankiSendError} when the server would reject this send permanently. */
-export function validateSend(body: string, metadata: string, limits: SendLimits): void {
-  if (body === '') throw new YankiSendError('empty-body', 'the body is empty');
+/** The most files one message carries (K7; a contract bound, not announced). */
+export const MAX_ATTACHMENTS = 10;
+
+/**
+ * Throws a {@link YankiSendError} when the server would refuse this attachment list in step 1 of
+ * "Gönderim (M4)": at most {@link MAX_ATTACHMENTS}, each a canonical id, none twice.
+ */
+export function validateAttachments(ids: readonly string[]): void {
+  if (ids.length > MAX_ATTACHMENTS || new Set(ids).size !== ids.length || !ids.every(isId)) {
+    throw new YankiSendError('invalid-attachments', 'the attachment list is not acceptable');
+  }
+}
+
+/**
+ * Throws a {@link YankiSendError} when the server would reject this send permanently. `fileMessage`:
+ * the message carries files (M4), so its body is an optional caption and may be empty.
+ */
+export function validateSend(
+  body: string,
+  metadata: string,
+  limits: SendLimits,
+  fileMessage = false,
+): void {
+  if (body === '' && !fileMessage) throw new YankiSendError('empty-body', 'the body is empty');
   if (body.length > limits.maxBodyLength) {
     throw new YankiSendError('body-too-long', 'the body exceeds maxBodyLength');
   }

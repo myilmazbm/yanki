@@ -19,7 +19,7 @@ import {
 } from './Storage.js';
 
 /**
- * In-memory {@link Storage}: the reference adapter of storage contract v2 and the store the unit
+ * In-memory {@link Storage}: the reference adapter of storage contract v3 and the store the unit
  * tests use. Zero dependencies, no platform API.
  *
  * A batch is validated first and then applied synchronously, so it is atomic and writes take
@@ -333,6 +333,7 @@ export function copyMessage(row: StoredMessage): StoredMessage {
   const copy: StoredMessage = { ...row };
   if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
   if (row.reactions !== undefined) copy.reactions = copyReactions(row.reactions);
+  if (row.attachments !== undefined) copy.attachments = row.attachments.map((a) => ({ ...a }));
   return copy;
 }
 
@@ -346,6 +347,7 @@ function copyMessageLocal(row: StoredMessageLocal): StoredMessageLocal {
 function copyOutboxEntry(row: OutboxEntry): OutboxEntry {
   const copy: OutboxEntry = { ...row };
   if (row.mentions !== undefined) copy.mentions = copyMentions(row.mentions);
+  if (row.attachments !== undefined) copy.attachments = row.attachments.map((a) => ({ ...a }));
   return copy;
 }
 

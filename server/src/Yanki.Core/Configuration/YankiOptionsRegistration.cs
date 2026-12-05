@@ -69,6 +69,14 @@ public static class YankiOptionsRegistration
     public static IServiceCollection AddYankiOperationsOptions(this IServiceCollection services, IConfiguration configuration) =>
         AddAnnotated<OperationsOptions>(services, configuration, OperationsOptions.SectionName);
 
+    /// <summary>M4: binds <see cref="FilesOptions"/> from <c>Yanki:Files</c> with startup validation (<see cref="ValidateFilesOptions"/>).</summary>
+    public static IServiceCollection AddYankiFilesOptions(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FilesOptions>, ValidateFilesOptions>());
+        return AddAnnotated<FilesOptions>(services, configuration, FilesOptions.SectionName);
+    }
+
     private static IServiceCollection AddAnnotated<TOptions>(IServiceCollection services, IConfiguration configuration, string section)
         where TOptions : class
     {
