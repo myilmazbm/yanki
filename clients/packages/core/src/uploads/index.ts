@@ -11,10 +11,12 @@ export type {
   FileSender,
   FileSenderEvents,
   FileSenderOptions,
+  FileSetExtras,
   FileSetView,
   FileState,
   FileView,
   InterruptedSet,
+  NotQueuedReason,
 } from './sender.js';
 export {
   FileInputError,

@@ -7,7 +7,7 @@ import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createChatClient, MemoryStorage, StorageNewerError } from '../src/index.js';
 import type { ChatClient, MessageView, OutboxEntry } from '../src/index.js';
-import { createFileSender } from '../src/uploads/index.js';
+import { createFileSender, UPLOADS_KEY } from '../src/uploads/index.js';
 import type { FileSender, UploadSource } from '../src/uploads/index.js';
 import { seededRandom } from './helpers.js';
 
@@ -51,7 +51,14 @@ afterEach(async () => {
   }
 });
 
-async function world(options: { level?: number; serverLevel?: number } = {}): Promise<World> {
+async function world(
+  options: {
+    level?: number;
+    serverLevel?: number;
+    /** Frames the client never sees (a lost event); `true` drops it. */
+    dropFrame?: (data: string) => boolean;
+  } = {},
+): Promise<World> {
   const clock = createFakeClock();
   const server = startFakeChatServer({
     now: () => clock.now(),
@@ -78,7 +85,24 @@ async function world(options: { level?: number; serverLevel?: number } = {}): Pr
     userId: me,
     client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
     storage,
-    webSocketFactory: server.webSocketFactory,
+    webSocketFactory: (url, protocols) => {
+      const socket = server.webSocketFactory(url, protocols);
+      const drop = options.dropFrame;
+      if (drop === undefined) return socket;
+      let handler: typeof socket.onmessage = null;
+      Object.defineProperty(socket, 'onmessage', {
+        get: () => handler,
+        set: (next: typeof socket.onmessage) => {
+          handler =
+            next === null
+              ? null
+              : (event) => {
+                  if (!drop(String(event.data))) next(event);
+                };
+        },
+      });
+      return socket;
+    },
     timers,
     random: seededRandom(7),
     supportedFeatureLevel: options.level ?? 4,
@@ -179,6 +203,25 @@ describe('upload: resume after a network cut (exit line 2)', () => {
       expect(digest(download.bytes ?? new Uint8Array())).toBe(digest(content));
     });
   }
+
+  it('fails as network, backing off, when only the parts fail (the share is down)', async () => {
+    const w = await world();
+    const puts: number[] = [];
+    w.server.cutUpload = (request) => {
+      if (request.method === 'PUT') {
+        // The state read answers from SQL (200) while every part answers 503.
+        w.server.reference.shareUnavailable = true;
+        puts.push(w.clock.now());
+      }
+      return undefined;
+    };
+    w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
+    await until(w, () => w.sender.sets()[0]?.files[0]?.state === 'failed', 'the file fails');
+    expect(w.sender.sets()[0]?.files[0]?.failure).toBe('network');
+    expect(puts).toHaveLength(10);
+    const gaps = puts.slice(1).map((at, i) => at - (puts[i] ?? 0));
+    expect(gaps.at(-1)).toBeGreaterThan(8 * (gaps[0] ?? 0));
+  });
 });
 
 describe('one selection is one message (T12)', () => {
@@ -216,6 +259,91 @@ describe('one selection is one message (T12)', () => {
       ['ok.txt', 'text/plain'],
     ]);
     expect(w.chat.hasPendingOperations()).toBe(false);
+  });
+
+  it('cancels a file together with its thumbnail', async () => {
+    const w = await world();
+    const setId = w.sender.select(w.conversationId, [
+      {
+        source: sourceOf(bytesOf(10)),
+        name: 'foto.png',
+        mediaType: 'image/png',
+        thumbnail: { source: sourceOf(bytesOf(20, 3)), mediaType: 'image/png' },
+      },
+      { source: sourceOf(bytesOf(10, 2)), name: 'setup.EXE' },
+    ]);
+    const completes = (): number =>
+      w.server.uploads.filter((r) => r.path.endsWith('/complete') && r.status === 200).length;
+    await until(w, () => completes() === 2, 'the file and its thumbnail complete');
+    await until(
+      w,
+      () => w.sender.sets()[0]?.files.some((f) => f.state === 'failed') === true,
+      'the blocked file fails',
+    );
+    w.sender.cancelSet(setId);
+    await w.settle();
+    const deletes = w.server.uploads.filter((r) => r.method === 'DELETE');
+    expect(deletes.map((r) => r.status)).toEqual([204, 204]);
+  });
+
+  it('keeps a set whose message was not queued, with its caption and mentions', async () => {
+    const w = await world();
+    const send = w.chat.send.bind(w.chat);
+    w.chat.send = () => Promise.reject(new Error('storage failed'));
+    const refused: string[] = [];
+    w.sender.on('notQueued', (_set, reason) => refused.push(reason));
+    const setId = w.sender.select(
+      w.conversationId,
+      [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }],
+      'bak',
+      { mentions: { userIds: [w.peer.toUpperCase()], everyone: false } },
+    );
+    await until(w, () => refused.length > 0, 'not queued');
+    expect(refused).toEqual(['storage']);
+    expect(w.sender.sets()[0]?.notQueued).toBe('storage');
+    expect(w.chat.hasPendingOperations()).toBe(true);
+    expect(() => {
+      w.sender.setCaption(setId, 'x'.repeat(4_001));
+    }).toThrow(/caption-too-long/);
+
+    w.chat.send = send;
+    w.sender.retrySet(setId);
+    await until(w, () => w.sender.sets().length === 0, 'queued');
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    const view = await ownFileMessage(w);
+    expect(view?.displayBody).toBe('bak');
+    expect(view?.stored?.mentions?.userIds).toEqual([w.peer]);
+  });
+
+  it('after a reload, leaves alone the files a queued send holds', async () => {
+    const w = await world({ serverLevel: 3 });
+    const held = '0190f0a1-0000-7000-8000-0000000000f1';
+    await w.chat.send(w.conversationId, '', '', {
+      attachments: [{ id: held, name: 'a.txt', mediaType: 'text/plain', size: 4 }],
+    });
+    await w.storage.kv.set(
+      UPLOADS_KEY,
+      JSON.stringify([
+        {
+          c: w.conversationId,
+          f: [
+            { n: 'a.txt', u: held },
+            { n: 'b.txt', u: '0190f0a1-0000-7000-8000-0000000000f2' },
+          ],
+        },
+      ]),
+    );
+    const next = createFileSender(w.chat, {
+      baseUrl: 'https://yanki.corp.example',
+      fetch: w.server.uploadFetch,
+      kv: w.storage.kv,
+    });
+    expect(await next.interrupted()).toEqual([
+      { conversationId: w.conversationId, names: ['b.txt'] },
+    ]);
+    // Below level 4 no upload route is called, a cancel included.
+    expect(w.server.uploads).toEqual([]);
+    await next.dispose();
   });
 
   it('refuses what the contract refuses before anything is opened', async () => {
@@ -267,6 +395,53 @@ describe('the file message', () => {
     const after = await ownFileMessage(w);
     expect(after?.attachments?.[0]?.state).toBe(2);
     expect(after?.stored?.rev).toBeGreaterThan(0n);
+  });
+
+  it('takes the exact rev-0 state when the own event is lost after the Ack', async () => {
+    let dropping = false;
+    let dropped = 0;
+    const w = await world({
+      dropFrame: (data) => {
+        if (!dropping || !data.includes('"messageAppended"')) return false;
+        dropping = false;
+        dropped += 1;
+        return true;
+      },
+    });
+    // An upload completed and scanned clean before the send: rev 0 carries CLEAN, no change follows.
+    const token = w.server.token(w.me);
+    const content = bytesOf(4);
+    const opened = w.server.reference.request(token, {
+      method: 'POST',
+      path: '/api/v1/uploads',
+      json: { conversationId: w.conversationId, name: 'a.txt', mediaType: 'text/plain', size: '4' },
+    }).json as { upload: { id: string } };
+    const id = opened.upload.id;
+    const digest = createHash('sha256').update(content).digest('base64');
+    w.server.reference.request(token, {
+      method: 'PUT',
+      path: `/api/v1/uploads/${id}/parts/1`,
+      headers: { 'content-digest': `sha-256=:${digest}:` },
+      body: content,
+    });
+    w.server.reference.request(token, { method: 'POST', path: `/api/v1/uploads/${id}/complete` });
+    w.server.reference.scanSettle('clean');
+
+    dropping = true;
+    await w.chat.send(w.conversationId, '', '', {
+      attachments: [{ id, name: 'a.txt', mediaType: 'text/plain', size: 4 }], // scanning
+    });
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    expect(dropped).toBe(1);
+    let state: number | undefined;
+    await until(
+      w,
+      () => {
+        void ownFileMessage(w).then((v) => (state = v?.attachments?.[0]?.state));
+        return state === 1;
+      },
+      'the exact state arrives',
+    );
   });
 
   it('never puts an M4 field on a connection below level 4', async () => {

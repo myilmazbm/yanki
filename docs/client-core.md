@@ -848,7 +848,9 @@ taranmadı), `hasPreview`) `rev` durumunun parçasıdır: tarama sonucu ve öniz
 işler. Silinen mesaj ek taşımaz. `MessageView.attachments` saklanan durumdan, `Ack`'ten önce bekleyen gönderimden gelir; iki
 kaynak aynı nesnedir, bu yüzden gönderenin satırı onay gelince biçim değiştirmez. `Ack`'ten kurulan mesaj türü
 `MESSAGE_KIND_FILE`'dır; ekleri, depoda aynı `rev`'li bir durum zaten varsa (olay `Ack`'ten önce geldiyse) ondan, yoksa
-kuyruk kaydından alınır (kaydın durumu yüklemeninkidir, olayınki gönderim anınındır).
+kuyruk kaydından alınır (kaydın durumu yüklemeninkidir, olayınki gönderim anınındır). Kayıttan alınan durum bir tahmindir:
+o `Ack` `seq` imlecini ilerletmez, `seq` kendi `MessageAppended`'ı gelene kadar boşluk sayılır; olay kaybolursa boşluk doldurma
+ya da yeniden bağlanma mesajı sunucudan okur ve `rev` 0'daki gerçek durum tahminin yerini alır.
 
 **Gönderim.** `ChatClient.send(c, açıklama, '', { attachments })`: en çok 10 ek, kimlikler kanonik ve yinelenmesiz
 (`YankiSendError` `invalid-attachments`), açıklama boş olabilir. Kayıt eklerin bütün tanımını taşır
@@ -878,14 +880,22 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
   hepsi tamamlanınca mesaj tek `send` ile kuyruğa girer (`queued(setId, clientMsgId)`); o ana kadar konuşmanın gönderim
   sırasını tutmaz. Küme, gönderim kalıcı olana kadar durur (bekleyen işin görünmediği an yoktur). İptal edilen dosya kümeden
   çıkar ve sunucuda silinir; başarısız dosya kümeyi `retryFile` / `cancelFile` seçenekleriyle tutar; `cancelSet` hepsini
-  siler. Küçük resim dosya açılınca ikinci, tek parçalı yüklemedir; başarısızlığı dosyayı durdurmaz (önizleme olmaz).
+  siler. Küçük resim dosya açılınca ikinci, tek parçalı yüklemedir; başarısızlığı dosyayı durdurmaz (önizleme olmaz). Kimliği
+  dosyanınkiyle tutulur ve dosyayla birlikte iptal edilir (iptal, `dispose({ cancel: true })`, yenileme sonrası temizlik):
+  bağlanmamış küçük resim de bağlanmamış yükleme sınırına sayılır. Kalıcı nedenle başarısız olan dosyanın oturumu ve küçük
+  resmi yeniden denemeden önce sunucuda iptal edilir. `select(c, dosyalar, açıklama, ekstralar)`'ın `FileSetExtras`'ı
+  (`parentId`, `mentions`) gönderime gider ve seçimde `validateExtras` ile denetlenir (`YankiSendError`); `setCaption` açıklamayı
+  (ve verilirse ekstraları) aynı denetimle değiştirir (`caption-too-long`). Gönderim kuyruğa giremezse (`send`'in reddi ya da
+  depo hatası) küme kalır: `notQueued(setId, neden)` olayı, `FileSetView.notQueued`; kullanıcı açıklamayı düzeltip `retrySet`
+  ile yeniden dener ya da `cancelSet` ile vazgeçer.
 - **Sürdürme** (`Transfer`, çıkış satırı 2). Parçalar sırayla, her biri SHA-256'sı `Content-Digest`'te gider. Her geçici
   hatadan sonra (yanıt yok, `429`, `5xx`, `503`) 1 sn → ×2 → 30 sn (sapmalı) beklenir ve bir şey göndermeden önce durum
   okunur: kaydedilmiş parça (`receivedParts`, sunucunun sözü) hiçbir zaman yeniden gönderilmez; kesinti parçanın ortasında,
   iki parça arasında ya da tamamlamada olsun. `422 part_digest_mismatch` parçayı hemen (en çok iki kez daha) yeniden yollar.
   Tamamlamanın kaybolan yanıtı yeniden sorulur (sunucu aynı eki döndürür); `409 parts_missing` durumu okuyup eksiği yollar.
   `partBytes` sunucudan okunur. Art arda 10 geçici hatada dosya `network` ile başarısız olur (yeniden denenebilir; oturum
-  sürer). Kalıcı yanıtların adı: `410` `expired` (dosyayı yeniden ekle), `file_type_blocked` `blocked`, `limit_exceeded`
+  sürer); sayaç yalnız bir parça, tamamlama ya da açma başarılı olunca sıfırlanır, aradaki durum okuması sıfırlamaz (pay
+  düşükken durum SQL'den `200` döner, parçalar `503` alır: bekleme büyür ve dosya `network`'e ulaşır). Kalıcı yanıtların adı: `410` `expired` (dosyayı yeniden ekle), `file_type_blocked` `blocked`, `limit_exceeded`
   `too-large` ya da `too-many-unsent` (boyut sınırın altındaysa), `403` `forbidden`, `404` `not-found`, kaynak okunamazsa
   `unreadable`, öteki her şey `rejected`. Açma idempotent değildir: yanıtı kaybolan açma yeniden açılır, ilki süresi dolunca
   temizlenir.
@@ -894,14 +904,18 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
   `dispose({ cancel: true })` çağırır: aktarımlar durur, yüklemeler sunucuda silinir (en iyi çaba). Sayfadan ayrılırken
   `dispose()` yalnız durdurur.
 - **Yenileme.** Sayfa yenilemesinden sonra yükleme sürmez (T12). Bitmemiş kümeler `kv`'de (`yanki.uploads.v1`: konuşma,
-  dosya adları, yükleme kimlikleri; tele gitmez) durur; sonraki sayfanın `createFileSender`'ı onları okur, sunucudaki
-  yüklemelerini iptal eder, kaydı siler ve `interrupted()` ile bir kez verir (`{conversationId, names}`): arayüz "yükleme iptal
-  oldu, dosyayı yeniden ekleyin" der.
-- **Düzey.** Yükleme uçları yalnız etkin düzey 4 iken çağrılır (`select` aksi hâlde `feature-level` ile reddeder).
+  dosya adları, yükleme ve küçük resim kimlikleri; tele gitmez) durur; sonraki sayfanın `createFileSender`'ı onları okur,
+  sunucudaki yüklemelerini iptal eder, kaydı siler ve `interrupted()` ile bir kez verir (`{conversationId, names}`): arayüz
+  "yükleme iptal oldu, dosyayı yeniden ekleyin" der. Kuyruktaki bir gönderimin tuttuğu dosya (sayfa, gönderimin kalıcı olması
+  ile kaydın silinmesi arasında gittiyse) iptal edilmez ve bildirilmez; bu yüzden uygulama göndericiyi `ChatClient.start()`
+  çözüldükten sonra (kuyruk yüklenmişken) kurar.
+- **Düzey.** Yükleme uçları (iptal dahil) yalnız etkin düzey 4 iken çağrılır: `select` aksi hâlde `feature-level` ile
+  reddeder; süren yükleme her çağrıdan önce düzeye bakar ve düzey 4'ün altına inmişse `network` ile durur (oturum kalır,
+  `retryFile` düzey dönünce sürdürür); iptal edilemeyen oturum sunucuda süresi dolunca düşer.
 
 **`m4-web-files`'ın çağırabildikleri ve vermesi gerekenler.** Çağırır: `createFileSender` ve `FileSender`'ın üyeleri
-(`select`, `sets`, `setCaption`, `cancelFile`, `retryFile`, `cancelSet`, `hasPending`, `interrupted`, `dispose`, olaylar
-`changed`, `queued`), `MessageView.attachments`, `ChatState.limits.maxFileBytes` / `unscannedDownloadAllowed`,
+(`select`, `sets`, `setCaption`, `cancelFile`, `retryFile`, `retrySet`, `cancelSet`, `hasPending`, `interrupted`, `dispose`,
+olaylar `changed`, `queued`, `notQueued`), `MessageView.attachments`, `ChatState.limits.maxFileBytes` / `unscannedDownloadAllowed`,
 `ChatClient.renameGroup`, `ConversationView.joinedAt`, `storeNewer` + `wipeNewerStore`, `shortenFileName`,
 `normalizeMediaType`, `MAX_THUMBNAIL_BYTES`. Verir: `UploadFetch` (ikili gövde, `signal`), `UploadSource` (`File`'ın
 `slice().arrayBuffer()`'ı), küçük resim, boyutlar (yönü uygulanmış) ve blurhash, `kv`; metinler (i18n) ve
@@ -917,7 +931,8 @@ altında yerel `YankiFeatureLevelError`; dönen satır uygulanır). Kanal adı �
 parça, durum, tamamlama ve iptal uçları "Yükleme (T8)"in sırasıyla; gönderimin ek adımı (adım 8, `ATTACHMENT_REJECTED`),
 çerçeve terimi (`attachmentListBytes`), boş gövdeli düzenleme (adım 5b), `scanSettle(verdict)` (akışın `scan-settle`'ı:
 bağlı dosyada yeni `rev` ve `MessageChanged`, temiz küçük resim `hasPreview`'ı açar, zararlı dosyanın içeriği ve önizlemesi
-gider), indirme ve önizleme (üyelik, görünürlük, silinmişlik, durum, `Range`, başlıklar), grup adı, kanal adı çakışması ve
+gider), indirme ve önizleme (üyelik, görünürlük, silinmişlik, durum, `Range` (son baytı ilkinden önce gelen biçimsiz aralık
+yok sayılır, `200`; RFC 9110), başlıklar), grup adı, kanal adı çakışması ve
 `joinedAt`. Test kancaları: `filePolicy` seçeneği, `shareUnavailable` (`503`). Sahte sohbet sunucusu `uploadFetch`'i (ikili
 gövde, iptal işareti) ve `cutUpload` kesinti kancasını (`before`: istek sunucuya ulaşmaz; `after`: uygulanır, yanıt kaybolur)
 taşır; `uploads` gördüğü her isteği yazar. Bilinçli farklar: sunucunun tamamlamadan sonraki içerik işi yoktur (parçalar

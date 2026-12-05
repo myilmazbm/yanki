@@ -2,7 +2,9 @@ import { createEmitter } from '../events.js';
 import type { EventSubscriber } from '../events.js';
 import type { Logger } from '../logger.js';
 import { noopLogger } from '../logger.js';
-import { MAX_ATTACHMENTS } from '../outbox/validate.js';
+import type { SendExtras } from '../outbox/operations.js';
+import { isYankiSendError, MAX_ATTACHMENTS, validateExtras } from '../outbox/validate.js';
+import type { YankiSendErrorReason } from '../outbox/validate.js';
 import type { KvStore, StoredAttachment } from '../storage/Storage.js';
 import type { ChatClient } from '../sync/chat.js';
 import { FEATURE_LEVEL_M4 } from '../sync/featureLevel.js';
@@ -17,15 +19,24 @@ import type { Sha256, TransferFailure } from './transfer.js';
 
 /**
  * One selection is one message (docs/m4-plan.md T12): the files a user picked, dropped or pasted
- * at once, at most ten, with the composer's text as the caption. Every file uploads on its own
+ * at once, at most ten, with the composer's text as the caption (and its typed mentions, and the
+ * thread root when the composer is a thread's: {@link FileSetExtras}). Every file uploads on its own
  * (resuming from network cuts); the message enters the send queue only once every file of the
  * set has completed, so it never holds the conversation's send order while it uploads. A cancelled
  * file leaves the set; a failed one keeps the set with retry and remove. Uploads in flight count as
  * pending work for the sign-out warning and the tab take-over (`ChatClient.addPendingWork`). A
  * reload cannot resume a set (T12): the next page finds it in the key/value area, cancels its
- * uploads on the server and reports it through {@link FileSender.interrupted} ("the upload was
- * cancelled, add the file again").
+ * uploads (and their thumbnails) on the server and reports it through
+ * {@link FileSender.interrupted} ("the upload was cancelled, add the file again"), except the files
+ * a queued send already holds. The upload routes are called only while the effective level is 4
+ * ("Düzey 4 (T14)").
  */
+
+/** What a file message carries besides its caption (a subset of `SendExtras`). */
+export type FileSetExtras = Pick<SendExtras, 'parentId' | 'mentions'>;
+
+/** Why a set's message was not queued (`notQueued`): the send's refusal, or `storage`. */
+export type NotQueuedReason = YankiSendErrorReason | 'storage';
 
 /** The state of one file of a set. */
 export type FileState = 'uploading' | 'done' | 'failed';
@@ -48,7 +59,14 @@ export interface FileSetView {
   id: string;
   conversationId: string;
   caption: string;
+  /** The thread root, when the set answers in a thread. */
+  parentId?: string;
   files: readonly FileView[];
+  /**
+   * Every file completed but the message could not be queued (`notQueued`): the set stays;
+   * `setCaption` and then `retrySet` queue it again, `cancelSet` gives it up.
+   */
+  notQueued?: NotQueuedReason;
 }
 
 /** A set a previous page left unfinished (a reload, a crash): its uploads were cancelled. */
@@ -63,6 +81,8 @@ export interface FileSenderEvents extends Record<string, unknown[]> {
   changed: [];
   /** Every file of a set completed and its message is queued (`clientMsgId`); the set is gone. */
   queued: [setId: string, clientMsgId: string];
+  /** Every file of a set completed but its message was not queued; the set stays (`notQueued`). */
+  notQueued: [setId: string, reason: NotQueuedReason];
 }
 
 export interface FileSenderOptions {
@@ -89,18 +109,29 @@ export interface FileSenderOptions {
 
 export interface FileSender extends EventSubscriber<FileSenderEvents> {
   /**
-   * Start a set: validates every file against the contract's bounds and the node's limit before
-   * anything is opened (throws {@link FileInputError}), then uploads them. Feature level 4 only.
+   * Start a set: validates every file against the contract's bounds and the node's limit, the
+   * caption's length (throws {@link FileInputError}) and `extras` (throws `YankiSendError`, as
+   * `ChatClient.send`) before anything is opened, then uploads them. Feature level 4 only.
    */
-  select(conversationId: string, files: readonly FileInput[], caption?: string): string;
-  /** The sets in progress (uploading, or holding a failed file), oldest first. */
+  select(
+    conversationId: string,
+    files: readonly FileInput[],
+    caption?: string,
+    extras?: FileSetExtras,
+  ): string;
+  /** The sets in progress (uploading, holding a failed file, or not queued), oldest first. */
   sets(): FileSetView[];
-  /** Replace a set's caption (the composer's text) before it is queued. */
-  setCaption(setId: string, caption: string): void;
+  /**
+   * Replace a set's caption (the composer's text) and, when given, its extras before it is
+   * queued; checked as in `select` (throws {@link FileInputError} `caption-too-long`).
+   */
+  setCaption(setId: string, caption: string, extras?: FileSetExtras): void;
   /** Cancel one file: it leaves the set and its upload is removed on the server. */
   cancelFile(setId: string, key: string): void;
   /** Upload a failed file again (resuming where the server's record allows). */
   retryFile(setId: string, key: string): void;
+  /** Queue the message of a set that was `notQueued` again (after its caption was fixed). */
+  retrySet(setId: string): void;
   /** Cancel every file of a set; the set is gone. */
   cancelSet(setId: string): void;
   /** An upload is in flight or a set waits for a retry. */
@@ -121,6 +152,8 @@ interface FileRecord extends FileView {
   input: FileInput;
   request: OpenFileRequest;
   uploadId?: string;
+  /** The thumbnail's own upload (it counts against the unsent limit until its file is bound). */
+  thumbnailId?: string;
   attachment?: StoredAttachment;
   controller?: AbortControllerLike;
 }
@@ -129,12 +162,15 @@ interface SetRecord {
   id: string;
   conversationId: string;
   caption: string;
+  extras: FileSetExtras;
   files: FileRecord[];
   /** The message is being queued: no second send, no more changes. */
   queuing?: boolean;
+  notQueued?: NotQueuedReason;
 }
 
-type Remembered = { c: string; f: { n: string; u?: string }[] }[];
+/** `n` name, `u` the file's upload, `t` its thumbnail's. */
+type Remembered = { c: string; f: { n: string; u?: string; t?: string }[] }[];
 
 function defaultAbortController(): AbortControllerLike {
   const ctor = (globalThis as { AbortController?: new () => AbortControllerLike }).AbortController;
@@ -173,9 +209,12 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
   function remember(): void {
     const value: Remembered = [...sets.values()].map((set) => ({
       c: set.conversationId,
-      f: set.files.map((f) =>
-        f.uploadId === undefined ? { n: f.name } : { n: f.name, u: f.uploadId },
-      ),
+      f: set.files.map((f) => {
+        const file: Remembered[number]['f'][number] = { n: f.name };
+        if (f.uploadId !== undefined) file.u = f.uploadId;
+        if (f.thumbnailId !== undefined) file.t = f.thumbnailId;
+        return file;
+      }),
     }));
     saving = saving
       .then(() =>
@@ -188,17 +227,37 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
       });
   }
 
-  // What a previous page left: cancelled on the server, reported once.
+  /** The upload routes may be called: the latest `Welcome` announced level 4 ("Düzey 4 (T14)"). */
+  const allowed = (): boolean => chat.store.getState().featureLevel >= FEATURE_LEVEL_M4;
+  /** Best effort: a session left behind expires on the server (24 h open, 7 days completed). */
+  const cancel = (uploadId: string | undefined): void => {
+    if (uploadId !== undefined && allowed()) api.cancel(uploadId).catch(() => undefined);
+  };
+
+  // What a previous page left: cancelled on the server, reported once. A file a queued send
+  // already holds (the page went between the send's durability and this record's removal) is
+  // neither cancelled nor reported: its message is in the queue (the outbox is loaded by
+  // `ChatClient.start`, which resolves before the app creates the sender).
   const left: Promise<InterruptedSet[]> = options.kv
     .get(UPLOADS_KEY)
     .then(async (text) => {
       if (text === undefined) return [];
       await options.kv.delete(UPLOADS_KEY);
-      const value = JSON.parse(text) as Remembered;
-      for (const set of value)
-        for (const file of set.f)
-          if (file.u !== undefined) api.cancel(file.u).catch(() => undefined);
-      return value.map((set) => ({ conversationId: set.c, names: set.f.map((f) => f.n) }));
+      const queued = new Set(
+        chat.outbox.list().flatMap((e) => (e.attachments ?? []).map((a) => a.id.toLowerCase())),
+      );
+      const out: InterruptedSet[] = [];
+      for (const set of JSON.parse(text) as Remembered) {
+        const names: string[] = [];
+        for (const file of set.f) {
+          if (file.u !== undefined && queued.has(file.u.toLowerCase())) continue;
+          cancel(file.u);
+          cancel(file.t);
+          names.push(file.n);
+        }
+        if (names.length > 0) out.push({ conversationId: set.c, names });
+      }
+      return out;
     })
     .catch((error: unknown) => {
       logger.debug('unfinished uploads not read', { error });
@@ -226,6 +285,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         sha256,
         signal: controller.signal,
         maxFileBytes: chat.store.getState().limits.maxFileBytes,
+        allowed,
         ...(options.maxAttempts === undefined ? {} : { maxAttempts: options.maxAttempts }),
         onOpened: (id) => {
           file.uploadId = id;
@@ -241,6 +301,16 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
                 signal: controller.signal,
                 maxFileBytes: 0,
                 maxAttempts: 3,
+                allowed,
+                onOpened: (thumbnailId) => {
+                  // The file was cancelled or restarted while the thumbnail opened.
+                  if (file.controller !== controller) {
+                    cancel(thumbnailId);
+                    return;
+                  }
+                  file.thumbnailId = thumbnailId;
+                  remember();
+                },
               },
               thumbnail.source,
             )
@@ -249,6 +319,12 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
                 logger.info('a thumbnail was not uploaded', {
                   reason: error instanceof TransferError ? error.reason : 'error',
                 });
+                // An unfinished thumbnail session only holds a slot of the unsent limit.
+                if (file.controller === controller && !controller.signal.aborted) {
+                  cancel(file.thumbnailId);
+                  delete file.thumbnailId;
+                  remember();
+                }
               });
           }
         },
@@ -276,8 +352,14 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         logger.info('an upload failed', { reason });
         file.state = 'failed';
         file.failure = reason;
-        // A session that cannot continue is opened afresh by a retry.
-        if (reason !== 'network') delete file.uploadId;
+        // A session that cannot continue is opened afresh by a retry; the old one (and its
+        // thumbnail) is given up on the server rather than left to hold the unsent limit.
+        if (reason !== 'network') {
+          cancel(file.uploadId);
+          cancel(file.thumbnailId);
+          delete file.uploadId;
+          delete file.thumbnailId;
+        }
         remember();
         changed();
       });
@@ -291,28 +373,53 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
     if (sets.get(set.id) !== set || set.queuing === true || set.files.length === 0) return;
     if (!set.files.every((f) => f.state === 'done')) return;
     set.queuing = true;
-    let clientMsgId: string | undefined;
+    delete set.notQueued;
+    let clientMsgId: string;
     try {
       clientMsgId = await chat.send(set.conversationId, set.caption, '', {
+        ...set.extras,
         attachments: set.files.flatMap((f) => (f.attachment === undefined ? [] : [f.attachment])),
       });
     } catch (error) {
-      // The caption was checked at select; a storage failure leaves the files completed and
-      // unbound (they expire after seven days, T8).
-      logger.warn('a file message was not queued', { error });
+      // The set stays (its files completed, its work pending) until the user fixes the caption
+      // and retries, or gives it up.
+      const reason: NotQueuedReason = isYankiSendError(error) ? error.reason : 'storage';
+      logger.warn('a file message was not queued', { reason });
+      delete set.queuing;
+      set.notQueued = reason;
+      for (const cause of emitter.emit('notQueued', set.id, reason))
+        logger.error('a file sender listener threw', { cause });
+      changed();
+      return;
     }
     sets.delete(set.id);
     remember();
-    if (clientMsgId !== undefined)
-      for (const cause of emitter.emit('queued', set.id, clientMsgId))
-        logger.error('a file sender listener threw', { cause });
+    for (const cause of emitter.emit('queued', set.id, clientMsgId))
+      logger.error('a file sender listener threw', { cause });
     changed();
   }
 
   function drop(file: FileRecord): void {
     file.controller?.abort();
     delete file.controller;
-    if (file.uploadId !== undefined) api.cancel(file.uploadId).catch(() => undefined);
+    cancel(file.uploadId);
+    cancel(file.thumbnailId);
+  }
+
+  /** The caption and extras as the send will check them (lowercased ids). */
+  function checked(caption: string, extras: FileSetExtras | undefined): FileSetExtras {
+    const limits = chat.store.getState().limits;
+    if (caption.length > limits.maxBodyLength) throw new FileInputError('caption-too-long');
+    const out: FileSetExtras = {};
+    if (extras?.parentId !== undefined) out.parentId = extras.parentId.toLowerCase();
+    const mentions = extras?.mentions;
+    if (mentions !== undefined && (mentions.userIds.length > 0 || mentions.everyone))
+      out.mentions = {
+        userIds: mentions.userIds.map((id) => id.toLowerCase()),
+        everyone: mentions.everyone,
+      };
+    validateExtras(out.mentions, out.parentId, limits);
+    return out;
   }
 
   return {
@@ -323,15 +430,15 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
     },
     listenerCount: (event) => emitter.listenerCount(event),
 
-    select(conversationId, files, caption = '') {
+    select(conversationId, files, caption = '', extras) {
       const state = chat.store.getState();
       if (state.featureLevel < FEATURE_LEVEL_M4) throw new FileInputError('feature-level');
       if (files.length === 0) throw new FileInputError('no-files');
       if (files.length > MAX_ATTACHMENTS) throw new FileInputError('too-many-files');
-      if (caption.length > state.limits.maxBodyLength) throw new FileInputError('caption-too-long');
+      const setExtras = checked(caption, extras);
       const cid = conversationId.toLowerCase();
       // Every file is checked before anything is opened.
-      const checked = files.map((input, index) => ({
+      const requests = files.map((input, index) => ({
         input,
         request: fileRequest(cid, input, state.limits.maxFileBytes, index),
       }));
@@ -339,7 +446,8 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         id: `set-${(nextId++).toString()}`,
         conversationId: cid,
         caption,
-        files: checked.map(({ input, request }, index) => {
+        extras: setExtras,
+        files: requests.map(({ input, request }, index) => {
           return {
             key: index.toString(),
             name: request.name,
@@ -364,6 +472,8 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         id: set.id,
         conversationId: set.conversationId,
         caption: set.caption,
+        ...(set.extras.parentId === undefined ? {} : { parentId: set.extras.parentId }),
+        ...(set.notQueued === undefined ? {} : { notQueued: set.notQueued }),
         files: set.files.map((f) => {
           const view: FileView = {
             key: f.key,
@@ -378,9 +488,18 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         }),
       })),
 
-    setCaption(setId, caption) {
+    setCaption(setId, caption, extras) {
       const set = sets.get(setId);
-      if (set !== undefined) set.caption = caption;
+      if (set === undefined || set.queuing === true) return;
+      const next = checked(caption, extras ?? set.extras);
+      set.caption = caption;
+      set.extras = next;
+    },
+
+    retrySet(setId) {
+      const set = sets.get(setId);
+      if (set?.notQueued === undefined) return;
+      void queueIfDone(set);
     },
 
     cancelFile(setId, key) {

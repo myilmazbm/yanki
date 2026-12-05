@@ -13,6 +13,10 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  *   ×2, at most 30 s, jitter) and reads the upload's state before it sends anything again: the
  *   server's `receivedParts` is the truth, so a part the server recorded is never sent again,
  *   whether the cut fell inside a part (its answer lost), between two parts or at the completion.
+ *   The failures in a row are counted until a part or the completion succeeds: a state read in
+ *   between does not reset them (the state answers from SQL while the share may be down).
+ * - Every call first asks {@link TransferOptions.allowed} (the effective feature level, "Düzey 4
+ *   (T14)"): below it the upload stops as `network`, its session kept for a retry.
  * - A part answered `422 part_digest_mismatch` is sent again at once (at most twice more): its
  *   bytes were damaged on the way.
  * - The completion is repeatable and reads nothing: a lost answer is asked again; `409
@@ -84,6 +88,11 @@ export interface TransferOptions {
   onProgress?(recordedBytes: number, totalBytes: number): void;
   /** Called for each part body put on the wire (tests count what was sent). */
   onPartSent?(part: number, bytes: number): void;
+  /**
+   * Whether the upload routes may be called now (the latest `Welcome` announced level 4 or more);
+   * asked before every call. Default: always.
+   */
+  allowed?(): boolean;
 }
 
 const BACKOFF = { initialMs: 1_000, maxMs: 30_000, factor: 2, jitter: 0.2 } as const;
@@ -119,6 +128,12 @@ export class Transfer {
     if (this.options.signal?.aborted === true) throw new TransferError('aborted');
   }
 
+  /** Before a call: not aborted, and the level still allows the upload routes. */
+  private mayCall(): void {
+    this.aborted();
+    if (this.options.allowed?.() === false) throw new TransferError('network');
+  }
+
   /** Waits the back-off of the failures in a row; ends as `network` once they are too many. */
   private async backOff(error: YankiApiError): Promise<void> {
     this.failures += 1;
@@ -132,13 +147,16 @@ export class Transfer {
     this.aborted();
   }
 
-  /** `call`, again after each transient failure. */
-  private async retrying<T>(call: () => Promise<T>): Promise<T> {
+  /**
+   * `call`, again after each transient failure. `progress`: its success proves the upload moves on
+   * and resets the failures in a row (a part, the completion, the open); a state read does not.
+   */
+  private async retrying<T>(call: () => Promise<T>, progress = true): Promise<T> {
     for (;;) {
-      this.aborted();
+      this.mayCall();
       try {
         const result = await call();
-        this.failures = 0;
+        if (progress) this.failures = 0;
         return result;
       } catch (error) {
         this.aborted();
@@ -161,7 +179,7 @@ export class Transfer {
         state = await this.retrying(() => api.open(request, signal));
         this.options.onOpened?.(state.id);
       } else {
-        state = await this.retrying(() => api.state(uploadId, signal));
+        state = await this.retrying(() => api.state(uploadId, signal), false);
       }
       for (;;) {
         if (state.completed && state.attachment !== undefined) return state.attachment;
@@ -171,7 +189,7 @@ export class Transfer {
         } catch (error) {
           // Some part is not recorded after all: read the truth and send it.
           if (!(error instanceof YankiApiError && error.code === 'parts_missing')) throw error;
-          state = await this.retrying(() => api.state(state.id, signal));
+          state = await this.retrying(() => api.state(state.id, signal), false);
         }
       }
     } catch (error) {
@@ -195,7 +213,7 @@ export class Transfer {
         }
       }
       if (next === 0) return state;
-      this.aborted();
+      this.mayCall();
       const start = (next - 1) * state.partBytes;
       const end = Math.min(size, start + state.partBytes);
       let bytes: Uint8Array<ArrayBuffer>;
@@ -208,7 +226,7 @@ export class Transfer {
       const digest = await sha256(bytes);
       try {
         for (let attempt = 0; ; attempt += 1) {
-          this.aborted();
+          this.mayCall();
           this.options.onPartSent?.(next, bytes.length);
           try {
             await api.putPart(state.id, next, bytes, digest, signal);
@@ -222,11 +240,13 @@ export class Transfer {
         this.failures = 0;
         state = { ...state, receivedParts: [...state.receivedParts, next] };
       } catch (error) {
+        if (error instanceof TransferError) throw error;
         this.aborted();
         if (!transient(error)) throw error;
         await this.backOff(error);
-        // The server's record decides what goes next (the part may have arrived).
-        state = await this.retrying(() => api.state(state.id, signal));
+        // The server's record decides what goes next (the part may have arrived). Its success
+        // is no progress: only a part or the completion resets the failures in a row.
+        state = await this.retrying(() => api.state(state.id, signal), false);
       }
     }
   }
@@ -241,12 +261,15 @@ export class Transfer {
   /**
    * The thumbnail of `fileId` (T9): a second, single-part upload. Best effort for the caller: a
    * failure leaves the file without a preview. `409 conflict` (a thumbnail exists) is success.
+   * `onOpened` gets the thumbnail's own upload id (it counts against the unsent-upload limit
+   * until its file is bound, so the caller cancels it with its file).
    */
   async thumbnail(fileId: string, source: UploadSource, mediaType: string): Promise<void> {
     const { api, signal, sha256 } = this.options;
     const state = await this.retrying(() =>
       api.open({ previewOf: fileId, mediaType, size: source.size }, signal),
     );
+    this.options.onOpened?.(state.id);
     const bytes = await source.read(0, source.size);
     const digest = await sha256(bytes);
     await this.retrying(() => api.putPart(state.id, 1, bytes, digest, signal));
