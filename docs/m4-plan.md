@@ -1,9 +1,9 @@
 # M4 Masaüstü + Dosyalar — iş paketi planı
 
-Durum: **taslak, bağımsız inceleme işlendi (2026-12-04).** Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
+Durum: **onaylandı (2026-12-05); dalga 0 başladı.** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
 dayanır. Taslağı beş okuyucu koda ve (masaüstü kararları için) üreticilerin belgelerine karşı inceledi: 54 bulgu; kanıtıyla
 gösterilenler bu metne işlendi, belgenin karara bağlamadığı olgular ön çalışmanın sınama listesine girdi (§4, dalga 0).
-Sahibin kararları (§2) bekliyor; **sahip onaylamadan uygulama başlamaz.** M3 kapanış listesindedir (`docs/m3-plan.md` P22):
+M3 kapanış listesindedir (`docs/m3-plan.md` P22):
 açık kalan tek maddesi pilot haftasıdır (2026-12-10). Kapsamın kaynağı `docs/plan-v1.md` §2, §3.8, §4.1–§4.3, §4.5, §5–§7 ve
 §9'un M4 satırıdır; bu belge onu bugünkü koda göre paketlere böler ve plan-v1'den ayrıldığı yerleri adıyla söyler. Uygulama
 ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
@@ -113,6 +113,14 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
     depodaki kanıta karşı denetletilir.
 
 ## 2. Sahibin kararları (her birinde önerim yazılı)
+
+**Sahibin yanıtı (2026-12-05): öneriler kabul.** Aşağıdaki her "Öneri" artık karardır. Okunuşu: K1 evet (kaynak kod
+gönderilir; sürüm etiketi ve paket dağıtımı lisans kararını beklemeye devam eder); K2a M4'ün ilk haftasında yarım günlük
+pencere (günü sahiple kararlaştırılır); K2b üç istemci makinesi, pilot haftasından sonra; K3 deneme sertifikası; K4 tek
+paket, iki kurulum; K5 taranmamış dosya indirilemez; K6 WebView2'yi paketlemeyiz; K7 100 MB, on ek, çalıştırılabilirler
+yasak; K8 gerçek tarayıcı sınaması laboratuvarda (geliştirme makinesinde yapılmaz); K9 mesajlaşma ölçümünün veritabanı M4'ün
+8. satırı ölçülene kadar kalır; K10 gerçek kişilerle pilot M4'ün sonunda, yeri ve kişileri sahibindir; K11 mobil paralel
+başlamaz; K12 önizlemeyi gönderen üretir; K13 geliştirme makinesine kurulum yapılmaz.
 
 - **K1. Kod şimdi GitHub'a gönderilsin mi?** GitHub, gönderilen kodu kendi temiz Windows makinesinde otomatik derleyip sınar
   (CI); bu 2026-11-26'dan beri çalışmadı. M4 masaüstü derlemesini, kurulum paketini ve güncelleme turunu orada, tek

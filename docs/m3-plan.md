@@ -2068,6 +2068,9 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   bekliyor (üç bağımlılığın lisansı, pilot yeri). **Sahibin kararı (2026-12-04):** M3 yerel doğrulamayla kapanır; kod o
   kararlardan sonra gönderilir, CI'ın o zaman bulduğu şey o zaman düzeltilir. Gönderimden sonraki ilk CI koşusunun
   sonucu buraya yazılır.
+  **Sahibin kararı (2026-12-05):** kaynak kod şimdi gönderilir (`docs/m4-plan.md` K1): CI bugünkü kod üzerinde koşsun
+  ve M4'ün masaüstü işleri doğrulanmış bir tabana eklensin. Sürüm etiketi ve paket dağıtımı lisans kararını beklemeye
+  devam eder; gönderimden önce gönderilecek aralık (commit iletileri dahil) açık depo kurallarına karşı taranır.
   *`m3-close-tests` birleşti (2026-12-04): madde 2 ve 5'in eksik testleri yazıldı, ikisi de geçiyor, ürün kusuru
   çıkmadı.* (a) Karışım: üç düğümde 100 aktör tek kapının ardında gönderim, kendi mesajını düzenleme, silme, tepki
   ekleme ve kaldırmayı ve reddedilmesi gereken üç isteği birlikte yapar; onaylanan `seq`'ler tam 300 ardışık sayı,
