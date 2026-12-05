@@ -1,0 +1,36 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Hosting;
+
+namespace Yanki.Files.Scanning;
+
+/// <summary>Registration of the file check job and the antimalware scanner (m4-files-scan).</summary>
+public static class FileScanningRegistration
+{
+    /// <summary>
+    /// Registers the scanner (AMSI), Defender's status reader (WMI, read-only), the standard test sample, the proof store and action, the check job's processor and
+    /// its worker (started on <c>worker</c> nodes only), and the <c>files-scanner</c> doctor check. Idempotent; expects
+    /// <c>AddYankiFiles</c> (options, blob store, policy reader) and <c>AddYankiData</c>. A test registers its own
+    /// <see cref="IMalwareScanner"/>, <see cref="IDefenderStatusReader"/>, <see cref="IScannerTestSample"/> or <see cref="FileCheckTimings"/> first. The verdict
+    /// writer and publisher are m4-files-message's; without a writer the worker logs an error and does not run.
+    /// </summary>
+    public static IServiceCollection AddYankiFileScanning(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddSingleton<AmsiScanner>();
+        services.TryAddSingleton<IMalwareScanner>(static sp => sp.GetRequiredService<AmsiScanner>());
+        services.TryAddSingleton<IScannerTestSample, StandardScannerTestSample>();
+        services.TryAddSingleton<IDefenderStatusReader, WmiDefenderStatusReader>();
+        services.TryAddSingleton<DefenderStatusMonitor>();
+        services.TryAddSingleton(FileCheckTimings.Default);
+        services.TryAddSingleton<ScannerProofStore>();
+        services.TryAddSingleton<FileCheckStore>();
+        services.TryAddSingleton<FileCheckProcessor>();
+        services.TryAddSingleton<ScannerProofAction>();
+        services.AddHostedServiceForRole<FileCheckWorker>(NodeRole.Worker);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDoctorCheck, FileScannerDoctorCheck>());
+        return services;
+    }
+}

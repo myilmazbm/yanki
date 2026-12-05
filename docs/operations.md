@@ -1033,9 +1033,10 @@ Bugün var olan denetimler (tam liste):
 | `search-feed` | (`search` rolünde) `Yanki:Search:FeedRecheckMarginMs` `Yanki:Cluster:MaxClockSkewMs`'ten büyük ve `FeedMarginMs`'ten küçük mü (değilse Warning: sıra dışı commit olan satır yaklaşık `FeedMarginMs` sonra aranabilir olur; 0 bilerek kapatmadır) |
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `files-share` | (M4; `api` ya da `worker` rolünde) Dosya payı (§13): `doctor`'ın çalıştığı kimlikle kök, yazma, diske boşaltma, yeniden adlandırma, geri okuma, silme ve gecikme (bir adım başarısızsa Error, 500 ms'den yavaşsa Warning); çalışan hizmetin kendi kimliğiyle kaydettiği son denetim (`file_share_checks`: başarısızsa Error, kayıt yoksa ya da 5 dakikadan eskiyse Warning). Pay yazılmamışsa Warning |
+| `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
-Mesh eşleri ve `jobs` gecikmesi (M2), AMSI (M4, `m4-files-scan`) ve LiveKit (M5) denetimleri ilgili
+Mesh eşleri ve `jobs` gecikmesi (M2) ve LiveKit (M5) denetimleri ilgili
 özellikle gelir; SQL'e göre saat kayması denetimi M2 için açık bir iştir. Disk alanı ve saat
 kaynağı bugün yalnızca kurulum öncesinde `Test-YankiPrerequisites.ps1` ile denetlenir. Çıkış kodu 0 sağlıklı, 0 dışı bir şey bozuk
 demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğümü havuza almadan önce
@@ -1645,3 +1646,141 @@ dosyalı, dosyasız, yabancı anahtarlı). Ölçüler `Yanki.Files` ölçerinde:
 `foreign`; geçiş `result` ∈ `complete`, `partial`, `share-unavailable`, `sql-error`, `failed`. Bu ölçüler henüz dakikalık
 serilere (`metrics_1m`) ve yönetim paneline yazılmaz; o zamana kadar süpürücünün ne yaptığını loglar söyler. Loglarda anahtar,
 kimlik ve dosya adı yoktur.
+
+## 14. Kötü amaçlı yazılım taraması (M4)
+
+Her tamamlanan yüklemeden sonra `worker` rolündeki bir düğüm dosyayı **bir kez** okur: her parçanın SHA-256'sını SQL'deki
+kaydıyla karşılaştırır, bütün dosyanın SHA-256'sını eke yazar ve tarama açıksa aynı baytları Windows'un kötü amaçlı yazılım
+tarama arayüzüne (AMSI; sunucuda Microsoft Defender ya da AMSI sağlayıcısı olan başka bir ürün) **tek arabellek** olarak verir.
+Bir düğüm aynı anda en çok iki dosya tarar. Tarayıcı dördüncü bir ürün değildir: Windows Server'ın kendi bileşenidir.
+
+### 14.1 Neden kanıt gerekir
+
+AMSI, sağlayıcıya özgü bir boyutun üstündeki arabelleği **taramadan** "algılanmadı" diye yanıtlayabilir (ön çalışma: bu
+makinedeki Defender yapısı 128 MiB'a kadar tarıyor, üstünü 3–5 ms'de geçiriyor); sağlayıcı yokken ya da kapalıyken ne
+döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına "temiz" değildir. Düğüm bir dosyaya **yalnız geçerli bir
+kanıtı varken** "temiz" der: standart antivirüs sınama metni, dosya sınırı büyüklüğündeki bir bellek arabelleğinin **sonunda**
+algılanmıştır ve kanıt, şu an kayıtlı sağlayıcının kimliği ve sürümüyle (`scanner_proofs`) saklanmıştır. Kanıt yoksa, başka bir
+sağlayıcı ya da sürümle yapılmışsa, dosya sınırını (ya da dosyayı) kapsamıyorsa ya da tarama sırasında sağlayıcı değiştiyse
+dosya **taranmadı** biter.
+
+### 14.2 Kurulumdan sonra operatörün yapacakları
+
+1. Sunucuda Defender (ya da AMSI sağlayıcısı olan ürün) kurulu ve gerçek zamanlı koruma açık olmalıdır. Yankı Defender'ın
+   hiçbir ayarını değiştirmez. Sağlayıcının kaydına (`HKLM\SOFTWARE\Microsoft\AMSI\Providers`) ve DLL'inin dosya sürümüne
+   bakar; kayıtlı tek sağlayıcı Defender ise Defender'ın kendi durumunu da yalnız okur (§14.3).
+2. `Yanki:Node:Id` sabit olmalıdır (`Install-Yanki.ps1` yazar). Kanıt düğüm kimliğiyle saklanır; kimlik her açılışta
+   üretilirse hizmet `doctor`'ın yazdığı kanıtı göremez ve komut bunu reddeder.
+3. Her `worker` düğümünde, yönetici olarak:
+
+   ```powershell
+   & 'C:\Program Files\Yanki\yanki.exe' doctor --prove-scanner --data-dir C:\ProgramData\Yanki
+   ```
+
+   Komut dosya sınırı (varsayılan 100 MiB) büyüklüğünde bir bellek arabelleği ayırır, sonuna standart sınama metnini koyar,
+   tek çağrıyla taratır ve sonucu (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu
+   basar. Diske hiçbir şey yazılmaz. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
+   yazabilir ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Algılanmazsa çıkış kodu 0 değildir
+   ve o düğümdeki dosyalar "taranmadı" biter.
+4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
+
+Hizmet sınama metnini **kendiliğinden taramaz** (her açılışta bir algılama olayı üretmesin diye). Kanıtı yalnız operatör
+yeniler; **kendiliğinden yenileme yapılmamıştır**. Yapılıp yapılmayacağına, laboratuvar sınama metninin bir algılamasının olay
+günlüğünde ne bıraktığını gösterdikten sonra karar verilecektir (`docs/m4-plan.md` T13, K8).
+
+### 14.3 Sağlayıcı değişince ve dosya sınırı büyüyünce
+
+Kanıt şu durumlarda bayatlar ve yenilenene kadar o düğümdeki yeni dosyalar **taranmadı** biter: Defender platform
+güncellemesi (sağlayıcı DLL'inin sürümü değişir), başka bir antivirüs ürününün kurulması ya da kaldırılması, sağlayıcının
+kaydının değişmesi; ayrıca yönetici admin panelinde dosya sınırını kanıtın boyutunun üstüne çıkarırsa. Düğüm bunu ilk
+etkilenen dosyada olay **4303** (Warning) ile yazar, `doctor` Error verir. Yapılacak: §14.2'nin 3. adımı. Defender platform
+güncellemeleri olağan Windows güncellemesiyle gelir; güncelleme penceresinin son adımı olarak her `worker` düğümünde `doctor`
+çalıştırılır, kanıt bayatsa yenilenir.
+
+**En uzun ömür.** Kanıt `Yanki:Files:ScannerProofMaxAgeDays` (varsayılan 30, 1–365) günden eskiyse geçerli değildir ve o
+düğümdeki dosyalar, operatör kanıtı yenileyene kadar **taranmadı** biter. Bu bilerek kapalı tarafa düşer: duran bir indirme
+görülür, hiç taranmamış bir dosyaya "temiz" denmesi görülmez. Sağlayıcı sessizce taramayı bırakırsa (gerçek zamanlı koruma
+kapatılır, motor güncellenir) kaydı ve sürümü değişmez; kanıtın yaşı bu durumu en geç bu kadar günde sınırlar.
+
+- Bitişten **yedi gün önce** başlayarak `doctor` Warning verir ve bitiş anını yazar (`proofExpiresAt`); her `worker` düğümü
+  günde bir olay **4313** (Warning) yazar. Bittiğinde `doctor` Error verir ve açıkça "EXPIRED" der; düğüm olay **4303**'ü
+  (Warning) dosya beklemeden, kuyruk bakımında (30 sn) yazar.
+- Yapılacak: bitişten önce, olağan bakım penceresinde her `worker` düğümünde §14.2'nin 3. adımı. Bitmişse aynı adım; ondan
+  sonra tamamlanan dosyalar yeniden taranır, arada "taranmadı" biten dosyalar yeniden taranmaz (§14.5).
+
+**Defender'ın kendi durumu.** Kayıtlı tek AMSI sağlayıcısı Microsoft Defender ise düğüm Defender'ın durumunu belgelenmiş
+yönetim sınıfından, **yalnız okuyarak** alır: WMI ad alanı `root\Microsoft\Windows\Defender`, sınıf `MSFT_MpComputerStatus`,
+alanlar `AMRunningMode`, `AMServiceEnabled`, `AntivirusEnabled`, `RealTimeProtectionEnabled`. Bir tarama kanıta güvenmeden önce
+okunur (en çok dakikada bir; `doctor` her çalışmada yeniden okur). Gerçek zamanlı koruma ya da virüs koruması kapalıysa
+(`RealTimeProtectionEnabled` / `AntivirusEnabled` false) ya da kötü amaçlı yazılım hizmeti normal çalışmıyorsa
+(`AMServiceEnabled` false ya da `AMRunningMode` `Normal` dışında: `Passive`, `EDR Block Mode` ve tanınmayan her değer) kanıt
+geçerli sayılmaz, dosyalar **taranmadı** biter, `doctor` Error verir ve nedeni `defenderStatus`'ta yazar; durum her
+değiştiğinde olay **4314** yazılır. Durum düzelince (koruma açılınca) aynı kanıt yeniden geçerlidir; yeni bir kanıt gerekmez,
+ama yaşı işlemeye devam eder.
+
+Durum **okunamıyorsa** (hizmet hesabının ad alanında okuma hakkı yok, sınıf ya da ad alanı yok, beklenen alanlar eksik)
+düğüm bunu "bilinmiyor" sayar: kanıt bu yüzden geçersiz sayılmaz, tek güvence kanıtın en uzun ömrüdür, `doctor` Warning verir
+ve `defenderStatus` "status unknown" ile nedenini yazar. Nedeni: okuma hakkı hizmet hesabına ve ortama göre değişir;
+okunamaması Defender'ın kapalı olduğunu göstermez ve kapalı tarafa düşmek her böyle düğümde bütün dosyaları kalıcı olarak
+"taranmadı" bırakırdı. Kurulumdan sonra `doctor`'da `defenderStatus`'ın "active" olduğuna bakın; "status unknown" ise hizmet
+hesabına `root\Microsoft\Windows\Defender` ad alanında okuma hakkı verin.
+
+**Sınırları.** Kural yalnız kayıtlı **tek** sağlayıcı Defender iken uygulanır. Başka bir ürünün AMSI sağlayıcısı kayıtlıysa
+(Defender'la birlikte de) Defender'ın durumu kuralı belirlemez; o zaman güvence yalnız kanıt ve en uzun ömrüdür (`doctor`
+`defenderStatus`'ta "not applicable" yazar). Durumun "açık" demesi AMSI'nin her arabelleği taradığını kanıtlamaz (onu kanıt
+kanıtlar); imza ya da motor güncellemesi kaydı değiştirmez ve durumda görünmez. AMSI'nin gerçek zamanlı koruma kapalıyken ya
+da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir (K8).
+
+### 14.4 `doctor`'ın `files-scanner` satırı
+
+| Ayrıntı | Anlamı |
+|---|---|
+| `scanning` | `Yanki:Files:ScanWithAmsi` (`on`/`off`) |
+| `provider`, `providerVersion` | Şu an kayıtlı sağlayıcı(lar): CLSID ve ad; DLL'in dosya sürümü ve adı |
+| `proof`, `provenBytes`, `proofCheckedAt`, `proofAgeDays` | Bu düğümün kanıtı: geçerli mi, değilse neden; hangi boyutta, ne zaman, kaç gün önce |
+| `proofMaxAgeDays`, `proofExpiresAt` | Kanıtın en uzun ömrü (`Yanki:Files:ScannerProofMaxAgeDays`) ve kanıtın biteceği an (§14.3) |
+| `defenderStatus` | Defender'ın durumu: `active`, `real-time protection off`, `not running normally`, `status unknown (neden)` ya da sağlayıcı tek başına Defender değilse `not applicable` (§14.3) |
+| `fileLimitBytes` | Yürürlükteki dosya sınırı (politika) |
+| `thisNodeScans`, `thisNodePublishes` | Bu düğüm tarar mı; sonucu kendisi mi yayınlar (`api` rolü) yoksa `api` düğümlerinin aldığı `file-verdict-publish` işine mi devreder |
+| `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla, canlı `api` düğümleri |
+| `failedLast24h`, `notScannedLast24h` | Son 24 saatte "taranamadı" ve "taranmadı" biten dosya sayısı |
+
+Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
+Defender'ın durumu kapalı/pasif diyorsa Error; kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24
+saatte taranamayan dosya varsa Warning.
+
+### 14.5 Kullanıcılar için durumlar
+
+- **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
+- **Temiz**: indirilebilir.
+- **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
+  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
+  (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
+  süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
+- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
+  ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi ya da iş ölü kutusuna
+  düştü. Kalıcıdır ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
+  dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
+- **Taranmadı**: tarama kapalı ya da düğümün geçerli kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif). Dosya her yerde "taranmadı" diye işaretli görünür ve yalnız
+  yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa indirilebilir (K5); varsayılan olarak indirilemez.
+  Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.
+
+### 14.6 Kuyruk, olaylar ve metrikler
+
+- Tarama işinin talebi `Yanki:Files:ScanJobStaleSeconds`'tan (300 sn) eskiyse geri alınır; beş denemeden sonra iş ölü kutusuna
+  düşer ve dosya "taranamadı" olur. Her `worker` düğümü 30 saniyede bir canlı işi olmayan bekleyen dosyaları bulur: süresi
+  geçmişse "taranamadı (süre)", son işi ölü kutusundaysa "taranamadı (ölü kutusu)" yazar, değilse yeni iş ekler.
+- Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
+  dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı
+  (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
+- Olaylar 4300–4314: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+  kanıt yok, 4304 bir deneme başarısız, 4305 yayın `api` düğümüne devredilemedi (istemciler bir sonraki eşitlemede görür),
+  4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
+  geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
+  kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
+  Warning). Hiçbiri
+  dosya adı, kullanıcı ya da konuşma taşımaz.
+- Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
+  `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
+  sağlayıcı çağrısı; ms).
