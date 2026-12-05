@@ -1,8 +1,13 @@
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Files;
+using Yanki.Data;
 using Yanki.Data.Modeling;
+using Yanki.Files.Sweeping;
 using Yanki.IntegrationTests.Data;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
@@ -275,6 +280,52 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
             "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(id))));
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_cancel_the_share_refuses_leaves_the_row_condemned_out_of_the_limit_for_the_sweeper_to_finish()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 9);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+
+        // The completed file fills the byte limit up to 500 bytes (its declared size counts, not its content).
+        await ExecuteAsync($"UPDATE attachments SET size_bytes = {FileContract.MaxUnboundUploadBytesPerUser - 500} WHERE id = @id", id);
+        object next = new { conversationId = setup.Conversation, name = "b.txt", mediaType = "text/plain", size = "1000" };
+        Assert.Equal((422, "limit_exceeded"), Pair(await OpenAsync(alice, next)));
+
+        // A handle without delete sharing: the share refuses the final file's delete. The cancel still answers 204.
+        string final = PathOf(setup.Share, BlobKeys.Final(id));
+        await using (new FileStream(final, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Equal(204, (await CancelAsync(alice, id)).Status);
+        }
+
+        // Condemned, not deleted: the file is still there, the row says so, the upload is 404 everywhere, and the limit
+        // no longer counts it.
+        Assert.True(File.Exists(final));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND deleted_at IS NOT NULL", CancellationToken.None, IdParameter(id)));
+        Assert.Equal(404, (await GetAsync(alice, id)).Status);
+        Assert.Equal(404, (await CancelAsync(alice, id)).Status);
+        Assert.Equal(201, (await OpenAsync(alice, next)).Status);
+
+        // The sweeper's pass over condemned rows finishes it: the content, then the row.
+        IServiceProvider services = setup.Node.App.Services;
+        var sweeper = new FileSweeper(
+            services.GetRequiredService<IBlobStore>(),
+            services.GetRequiredService<IFileShareStatus>(),
+            new FileSweepStore(services.GetRequiredService<SqlConnectionSource>()),
+            Options.Create(new FilesOptions { ShareUnc = setup.Share, DeletedContentGraceDays = 0 }),
+            TimeProvider.System,
+            NullLogger<FileSweeper>.Instance);
+        FileSweepPassReport report = await sweeper.RunPassAsync(FileSweepPass.Deleted, CancellationToken.None);
+        Assert.Equal(1, report.Count(FileSweepResult.Removed));
+        Assert.False(File.Exists(final));
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id", CancellationToken.None, IdParameter(id)));
+    }
+
     private static (int, string?) Pair(Answer answer) => (answer.Status, answer.Code);
 
     private static SqlParameter IdParameter(Guid id) => new("@id", System.Data.SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) };
@@ -298,6 +349,8 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         public List<HttpClient> Clients { get; } = [];
 
         public Guid Conversation { get; private set; }
+
+        public UploadNode Node => _node;
 
         private string Away => Share + "-away";
 

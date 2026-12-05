@@ -364,47 +364,78 @@ public sealed partial class FileUploads(
     }
 
     /// <summary>
-    /// Cancels an upload no message carries (docs/protocol.md "İptal sırası"), an expired one too: the rows first (so no
-    /// send can bind it and every later request is 404), then the objects; what the share refuses now the sweeper removes
-    /// later (a cancelled session past its expiry, a final object without a row).
+    /// Cancels an upload no message carries (docs/protocol.md "İptal sırası"), an expired one too. Content first, then the
+    /// row, as everywhere in the files module: the transaction marks the sessions cancelled and condemns the completed rows
+    /// (so no send can bind them, every later request is 404 and the unbound limit no longer counts them); after the
+    /// commit the objects are deleted, and only then the rows and sessions whose objects are gone. What the share refuses
+    /// stays condemned (or cancelled) for the sweeper, which removes the content and then the row.
     /// </summary>
     public async Task<UploadRefusal> CancelAsync(Guid userId, Guid id, CancellationToken cancellationToken)
     {
-        CancelPlan plan = await store.CancelAsync(id, userId, cancellationToken).ConfigureAwait(false);
+        CancelPlan plan = await store.CancelAsync(id, userId, Now(), cancellationToken).ConfigureAwait(false);
         if (plan.Refusal != UploadRefusal.None)
         {
             return plan.Refusal;
         }
 
-        bool removed = true;
-        IEnumerable<string> keys = plan.Sessions.Select(BlobKeys.Temporary).Concat(plan.FinalKeys.Where(BlobKeys.IsValid));
-        foreach (string key in keys)
+        var goneRows = new List<Guid>(plan.Rows.Count);
+        var goneSessions = new List<Guid>(plan.Sessions.Count);
+        if (share.IsAvailable)
         {
-            try
+            foreach (CancelledRow row in plan.Rows)
             {
-                await blobs.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+                // Only the key the row's own id makes (a row never deletes another row's file; the sweeper reports such a
+                // row). The temporary object first, then the final key: a move still in flight cannot land after.
+                if (string.Equals(row.ObjectKey, BlobKeys.Final(row.Id), StringComparison.Ordinal)
+                    && await TryDeleteAsync(BlobKeys.Temporary(row.Id), cancellationToken).ConfigureAwait(false)
+                    && await TryDeleteAsync(row.ObjectKey, cancellationToken).ConfigureAwait(false))
+                {
+                    goneRows.Add(row.Id);
+                    if (plan.Sessions.Contains(row.Id))
+                    {
+                        goneSessions.Add(row.Id);
+                    }
+                }
             }
-            catch (BlobStoreException ex)
+
+            foreach (Guid session in plan.Sessions)
             {
-                // A writer still open (busy) or the share down: the cancelled rows stay for the sweeper.
-                removed = false;
-                ShareFailed("cancel", ex.GetType().Name);
+                if (!plan.Rows.Any(row => row.Id == session)
+                    && await TryDeleteAsync(BlobKeys.Temporary(session), cancellationToken).ConfigureAwait(false))
+                {
+                    goneSessions.Add(session);
+                }
             }
         }
 
-        if (removed)
+        if (goneRows.Count > 0 || goneSessions.Count > 0)
         {
             try
             {
-                await store.DeleteCancelledAsync(id, cancellationToken).ConfigureAwait(false);
+                await store.FinishCancelAsync(plan.ConversationId, goneRows, goneSessions, Now(), cancellationToken).ConfigureAwait(false);
             }
             catch (DataUnavailableException)
             {
-                // The cancel is done; the rows say cancelled and the sweeper removes them after their expiry.
+                // The cancel is done: the rows are condemned and the sessions cancelled; the sweeper removes them.
             }
         }
 
         return UploadRefusal.None;
+    }
+
+    /// <summary>Deletes one object of a cancelled upload; false when the share refused (a writer still open, the share down).</summary>
+    private async Task<bool> TryDeleteAsync(string key, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await blobs.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (BlobStoreException ex)
+        {
+            ShareFailed("cancel", ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>
@@ -421,7 +452,7 @@ public sealed partial class FileUploads(
         return ExpiresAt(upload) is { } expires && Now() >= expires ? UploadRefusal.Expired : null;
     }
 
-    /// <summary>Cancelled, or condemned with its (or its file's) deleted message.</summary>
+    /// <summary>Cancelled, or condemned (cancelled, or with its or its file's deleted message).</summary>
     private static bool IsGone(UploadRecord upload) =>
         upload.SessionState == UploadSessionState.Cancelled
         || upload.Attachment?.DeletedAt is not null

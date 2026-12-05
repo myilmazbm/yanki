@@ -123,8 +123,8 @@ public sealed class UploadStore(SqlConnectionSource connections)
 
     // The first half of a complete (T8): under the session's lock, the parts' completeness from SQL (count and sizes),
     // one completed thumbnail per file, then the attachment row with its final key and no stored_at, and the session
-    // marked completed. Results: 0 started (or, with @insert = 0, would start), 1 not found, 2 expired, 3 parts missing,
-    // 4 a thumbnail of the file is already completed, 5 already started (the attachment row exists).
+    // marked completed. Results: 0 started (or, with @insert = 0, would start), 1 not found, 2 expired, 3 parts missing, 4 a thumbnail of
+    // the file is already completed, 5 already started (the attachment row exists).
     private const string BeginCompleteSql = """
         SET XACT_ABORT ON;
         BEGIN TRANSACTION;
@@ -190,8 +190,9 @@ public sealed class UploadStore(SqlConnectionSource connections)
     private const string MarkStoredSql = "UPDATE dbo.attachments SET stored_at = @now WHERE id = @id AND stored_at IS NULL;";
 
     // Cancel, step 1 (in the transaction): the upload's conversation, then the conversation row's lock (T10: conversation
-    // before attachment), then the session and the attachments under their locks. Results: 0 cancel, 1 not found,
-    // 2 conflict (the file is bound, or a completed thumbnail's file is: the preview lives with the message), with the kind.
+    // before attachment), then the session and the attachments under their locks. Results: 0 cancel, 1 not found (also
+    // an upload already cancelled: its session says so, or its row is condemned), 2 conflict (the file is bound, or a
+    // completed thumbnail's file is: the preview lives with the message), with the kind and the conversation.
     private const string CancelCheckSql = """
         DECLARE @conversation uniqueidentifier, @uploader uniqueidentifier, @kind tinyint, @thumbnail_of binary(16),
                 @state tinyint, @attachment bit = 0, @message binary(16), @deleted datetime2(3),
@@ -235,26 +236,52 @@ public sealed class UploadStore(SqlConnectionSource connections)
                 RETURN;
             END;
         END;
-        SELECT CONVERT(tinyint, 0), @kind;
+        SELECT CONVERT(tinyint, 0), @kind, @conversation;
         """;
 
     // Cancel, step 2 (same transaction): what goes. A file takes its thumbnails with it (a thumbnail is never bound and
-    // follows its file). The rows of the completed ones are deleted now (a send can no longer bind them); the sessions
-    // are marked cancelled, so every later request is 404 and the sweeper still finds them should the share refuse the
-    // deletes below. A cancelled completed thumbnail takes its unbound file's preview flag with it.
+    // follows its file). Content first, then the row (the files module's rule): the sessions are marked cancelled and the
+    // completed rows condemned (deleted_at), nothing is deleted yet; a send can no longer bind a condemned row, every later
+    // request is 404, and the unbound limit no longer counts it. The caller deletes the objects after the commit and then
+    // the rows whose objects are gone (FinishCancelRowSql); what the share refuses stays condemned for the sweeper's pass
+    // over condemned rows (and its sessions pass). A cancelled completed thumbnail takes its unbound file's preview flag
+    // with it. The thumbnails' sessions are taken before the upload's own session and before any attachment row: a
+    // thumbnail's complete holds its session's lock while it reads its file's rows with shared locks, which the locks
+    // this cancel holds on those rows (update locks) let through, so it finishes and this cancel then condemns its row too.
+    // The rows and sessions are read last, so they include such a row.
     private const string CancelApplySql = """
-        SELECT object_key FROM dbo.attachments WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id);
-        SELECT id FROM dbo.upload_sessions WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id);
+        UPDATE dbo.upload_sessions SET state = 2 WHERE @kind = 0 AND thumbnail_of = @id AND state <> 2;
+        UPDATE dbo.upload_sessions SET state = 2 WHERE id = @id AND state <> 2;
         IF @kind = 1 AND EXISTS (SELECT 1 FROM dbo.attachments WHERE id = @id)
             UPDATE dbo.attachments SET has_preview = 0
              WHERE id = (SELECT thumbnail_of FROM dbo.attachments WHERE id = @id) AND has_preview = 1 AND message_id IS NULL;
-        DELETE FROM dbo.attachments WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id);
-        UPDATE dbo.upload_sessions SET state = 2 WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id);
+        UPDATE dbo.attachments SET deleted_at = @now WHERE id = @id AND deleted_at IS NULL;
+        UPDATE dbo.attachments SET deleted_at = @now WHERE @kind = 0 AND thumbnail_of = @id AND deleted_at IS NULL;
+        SELECT id, object_key FROM dbo.attachments
+         WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id)
+         ORDER BY kind DESC;
+        SELECT id FROM dbo.upload_sessions WHERE id = @id OR (@kind = 0 AND thumbnail_of = @id);
         """;
 
-    // After the share's objects are gone: the cancelled sessions (their parts go with them).
-    private const string DeleteCancelledSql =
-        "DELETE FROM dbo.upload_sessions WHERE (id = @id OR thumbnail_of = @id) AND state = 2;";
+    // Cancel, last step (a short transaction after the objects are gone, under the conversation's lock, T10): a condemned
+    // row whose content is deleted goes; a harmful one stays with its content marked gone (K7, as the sweeper and the
+    // scan job leave it).
+    private const string FinishCancelRowSql = """
+        DELETE FROM dbo.attachments WHERE id = @id AND deleted_at IS NOT NULL AND scan_status <> 2;
+        UPDATE dbo.attachments SET content_deleted_at = @now
+         WHERE id = @id AND deleted_at IS NOT NULL AND scan_status = 2 AND content_deleted_at IS NULL;
+        """;
+
+    // A cancelled session whose temporary object is gone, once no row that may still be deleted has its id (its parts go
+    // with it). A harmful row does not hold it: that row stays without content.
+    private const string FinishCancelSessionSql = """
+        DELETE FROM dbo.upload_sessions
+         WHERE id = @id AND state = 2
+           AND NOT EXISTS (SELECT 1 FROM dbo.attachments WHERE id = @id AND scan_status <> 2);
+        """;
+
+    private const string LockConversationSql =
+        "SELECT COUNT(*) FROM dbo.conversations WITH (UPDLOCK, ROWLOCK) WHERE id = @conversation;";
 
     /// <summary>
     /// Reads upload <paramref name="id"/>: its session and attachment rows (either may be gone: the check job deletes a
@@ -419,15 +446,17 @@ public sealed class UploadStore(SqlConnectionSource connections)
         }, cancellationToken);
 
     /// <summary>
-    /// The SQL half of a cancel, in one transaction: the checks under the locks, then the completed rows deleted and the
-    /// sessions marked cancelled. Returns the refusal, and on success what the caller removes from the share afterwards.
+    /// The SQL half of a cancel, in one transaction: the checks under the locks, then the sessions marked cancelled and
+    /// the completed rows condemned. Returns the refusal, and on success what the caller removes from the share
+    /// afterwards (every row of the upload, thumbnails first, and every session).
     /// </summary>
-    public Task<CancelPlan> CancelAsync(Guid id, Guid userId, CancellationToken cancellationToken) =>
+    public Task<CancelPlan> CancelAsync(Guid id, Guid userId, DateTime now, CancellationToken cancellationToken) =>
         RunWithConnectionAsync(async (connection, ct) =>
         {
             await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
             byte status;
             byte kind;
+            Guid conversation = Guid.Empty;
             await using (var check = new SqlCommand(CancelCheckSql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds })
             {
                 AddId(check, "@id", id);
@@ -436,24 +465,35 @@ public sealed class UploadStore(SqlConnectionSource connections)
                 await reader.ReadAsync(ct).ConfigureAwait(false);
                 status = reader.GetByte(0);
                 kind = await reader.IsDBNullAsync(1, ct).ConfigureAwait(false) ? (byte)0 : reader.GetByte(1);
+                if (status == 0)
+                {
+                    conversation = reader.GetGuid(2);
+                }
             }
 
             if (status != 0)
             {
                 await transaction.RollbackAsync(ct).ConfigureAwait(false);
-                return new CancelPlan(status == 1 ? UploadRefusal.NotFound : UploadRefusal.Conflict, [], []);
+                return new CancelPlan(status == 1 ? UploadRefusal.NotFound : UploadRefusal.Conflict, Guid.Empty, [], []);
             }
 
-            var finalKeys = new List<string>();
+            var rows = new List<CancelledRow>();
             var sessions = new List<Guid>();
             await using (var apply = new SqlCommand(CancelApplySql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds })
             {
                 AddId(apply, "@id", id);
                 apply.Parameters.Add("@kind", SqlDbType.TinyInt).Value = kind;
+                AddTime(apply, "@now", now);
                 await using SqlDataReader reader = await apply.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+                // The updates come first and return no result set; the two reads follow.
+                while (reader.FieldCount == 0 && await reader.NextResultAsync(ct).ConfigureAwait(false))
+                {
+                }
+
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
-                    finalKeys.Add(reader.GetString(0));
+                    rows.Add(new CancelledRow(MessageIdStorage.FromBytes((byte[])reader.GetValue(0)), reader.GetString(1)));
                 }
 
                 await reader.NextResultAsync(ct).ConfigureAwait(false);
@@ -461,24 +501,49 @@ public sealed class UploadStore(SqlConnectionSource connections)
                 {
                     sessions.Add(MessageIdStorage.FromBytes((byte[])reader.GetValue(0)));
                 }
-
-                // The remaining statements run as the reader is drained.
-                while (await reader.NextResultAsync(ct).ConfigureAwait(false))
-                {
-                }
             }
 
             await transaction.CommitAsync(ct).ConfigureAwait(false);
-            return new CancelPlan(UploadRefusal.None, finalKeys, sessions);
+            return new CancelPlan(UploadRefusal.None, conversation, rows, sessions);
         }, cancellationToken);
 
-    /// <summary>Deletes the cancelled sessions of upload <paramref name="id"/> (and of its thumbnails) once their objects are gone.</summary>
-    public Task DeleteCancelledAsync(Guid id, CancellationToken cancellationToken) =>
-        RunAsync(DeleteCancelledSql, command => AddId(command, "@id", id), async (command, ct) =>
+    /// <summary>
+    /// The last step of a cancel, after the share's objects are gone: in one short transaction under the conversation's
+    /// lock, the condemned <paramref name="rows"/> whose content is deleted (a harmful one keeps its row, its content
+    /// marked gone), then the cancelled <paramref name="sessions"/> whose temporary object is deleted.
+    /// </summary>
+    public Task FinishCancelAsync(Guid conversationId, IReadOnlyList<Guid> rows, IReadOnlyList<Guid> sessions, DateTime now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(sessions);
+        return RunWithConnectionAsync(async (connection, ct) =>
         {
-            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
+            await using (var hold = new SqlCommand(LockConversationSql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds })
+            {
+                hold.Parameters.Add("@conversation", SqlDbType.UniqueIdentifier).Value = conversationId;
+                await hold.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            }
+
+            foreach (Guid row in rows)
+            {
+                await using var command = new SqlCommand(FinishCancelRowSql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds };
+                AddId(command, "@id", row);
+                AddTime(command, "@now", now);
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            foreach (Guid session in sessions)
+            {
+                await using var command = new SqlCommand(FinishCancelSessionSql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds };
+                AddId(command, "@id", session);
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
             return true;
         }, cancellationToken);
+    }
 
     private static UploadRecord? ReadRecord(SqlDataReader reader, Guid id)
     {
@@ -738,5 +803,11 @@ public sealed record AttachmentRecord(
     DateTime CreatedAt,
     DateTime? DeletedAt);
 
-/// <summary>What a cancel removes from the share after its transaction: final keys of deleted rows and the cancelled sessions.</summary>
-public sealed record CancelPlan(UploadRefusal Refusal, IReadOnlyList<string> FinalKeys, IReadOnlyList<Guid> Sessions);
+/// <summary>
+/// What a cancel removes from the share after its transaction: the upload's condemned rows (thumbnails first) and its
+/// cancelled sessions, with the conversation whose lock the last step takes.
+/// </summary>
+public sealed record CancelPlan(UploadRefusal Refusal, Guid ConversationId, IReadOnlyList<CancelledRow> Rows, IReadOnlyList<Guid> Sessions);
+
+/// <summary>A condemned attachment row of a cancel: its id and the final key the database recorded.</summary>
+public sealed record CancelledRow(Guid Id, string ObjectKey);
