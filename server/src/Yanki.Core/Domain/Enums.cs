@@ -93,8 +93,10 @@ public enum MessageKind
 
 /// <summary>
 /// State of an <see cref="Attachment"/> after its upload completed (M4 plan T8, T10, T13; K5). Stored as <c>tinyint</c>.
-/// Only <see cref="Clean"/> and <see cref="SkippedDownloadable"/> may be downloaded; every other state is refused on every
-/// path. Every state but <see cref="Pending"/> is final.
+/// The numbers are the wire's <c>AttachmentState</c> (frames.proto: 0 scanning, 1 clean, 2 harmful, 3 failed, 4 not
+/// scanned); no other value is stored. <see cref="Clean"/> is always downloadable; <see cref="Skipped"/> only while the file
+/// policy allows unscanned downloads (K5), which the download route reads on each request, so a policy change applies to
+/// files already stored; every other state is refused on every path. Every state but <see cref="Pending"/> is final.
 /// </summary>
 public enum ScanStatus
 {
@@ -114,16 +116,10 @@ public enum ScanStatus
     Failed = 3,
 
     /// <summary>
-    /// Not scanned ("taranmadı"), not downloadable: scanning is off, or the node had no valid scanner proof (T13 (b)),
-    /// while the policy did not allow unscanned downloads (K5).
+    /// Not scanned ("taranmadı", the wire's <c>NOT_SCANNED</c>): scanning is off, or the node had no valid scanner proof
+    /// (T13 (b)). Downloadable, and marked so everywhere, only while the file policy allows unscanned downloads (K5).
     /// </summary>
     Skipped = 4,
-
-    /// <summary>
-    /// Not scanned, downloadable and marked so (K5): as <see cref="Skipped"/>, but the policy allowed unscanned
-    /// downloads when the state was written. The policy is read when the state is written, not at download time.
-    /// </summary>
-    SkippedDownloadable = 5,
 }
 
 /// <summary>Why an <see cref="Attachment"/> ended <see cref="ScanStatus.Failed"/> or <see cref="ScanStatus.Skipped"/>. Stored as <c>tinyint</c>.</summary>

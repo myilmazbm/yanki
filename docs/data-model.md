@@ -820,7 +820,7 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `ConversationRole` | `conversation_members.role` | 0 Member · 1 Admin · 2 Owner |
 | `NotifyLevel` | `conversation_members.notify_level` | 0 All · 1 Mentions · 2 None |
 | `MessageKind` | `messages.kind` | 0 Text · 1 System · 2 File · 3 Call |
-| `ScanStatus` | `attachments.scan_status` | 0 Pending · 1 Clean · 2 Infected (zararlı) · 3 Failed (taranamadı) · 4 Skipped (taranmadı, indirilemez) · 5 SkippedDownloadable (taranmadı, K5 ile indirilebilir) |
+| `ScanStatus` | `attachments.scan_status` | 0 Pending · 1 Clean · 2 Infected (zararlı) · 3 Failed (taranamadı) · 4 Skipped (taranmadı); sayılar teldeki `AttachmentState`'in aynısıdır. Taranmadı durumundaki dosya yalnız politika taranmadan indirmeye izin verdiği sürece indirilir (K5): indirme ucu politikayı her istekte okur, durum değişmez |
 | `ScanDetail` | `attachments.scan_detail` | 0 PartMismatch · 1 ScannerError · 2 TimedOut · 3 DeadLettered · 4 NoProof · 5 ScanningOff |
 | `AttachmentKind` | `attachments.kind`, `upload_sessions.kind` | 0 File · 1 Thumbnail |
 | `UploadSessionState` | `upload_sessions.state` | 0 Open · 1 Completed · 2 Cancelled |
