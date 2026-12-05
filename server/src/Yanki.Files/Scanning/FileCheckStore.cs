@@ -83,6 +83,8 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
          WHERE a.thumbnail_of = @id;
         """;
 
+    private const string ParentStateSql = "SELECT scan_status FROM attachments WHERE id = @id;";
+
     private const string MarkContentDeletedSql = """
         UPDATE attachments SET content_deleted_at = @now WHERE id = @id AND content_deleted_at IS NULL;
         """;
@@ -198,6 +200,16 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         }
 
         return (MessageIdStorage.FromBytes((byte[])reader.GetValue(0)), reader.GetString(1), reader.GetInt32(2) == 1);
+    }
+
+    /// <summary>The scan state of attachment <paramref name="id"/> now (a thumbnail's file), or null when the row is gone.</summary>
+    public async Task<ScanStatus?> ReadStateAsync(Guid id, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = Command(ParentStateSql, connection);
+        AddId(command, "@id", id);
+        object? state = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return state is null or DBNull ? null : (ScanStatus)Convert.ToByte(state, CultureInfo.InvariantCulture);
     }
 
     /// <summary>Records that the row's content is gone from the share (K7: the row stays). Idempotent.</summary>

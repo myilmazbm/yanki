@@ -32,7 +32,10 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// <remarks>
 /// A job whose run fails is failed in the queue (backoff); when that failure dead-letters it, the worker writes the
 /// dead-letter verdict at once. A claim lost to a crash on its last attempt is dead-lettered by the stale sweep instead,
-/// and the next maintenance writes that verdict. Several workers may run the maintenance at once: enqueueing dedupes,
+/// and the next maintenance writes that verdict. A run that met an unreadable share, a file not stored yet, or a node
+/// shutdown spends no attempt: its job is ended and the maintenance gives the still-pending file a new one, so only the
+/// scan deadline bounds those retries and the dead letters keep the repeated failures of the provider or of the check
+/// itself. Several workers may run the maintenance at once: enqueueing dedupes,
 /// and a verdict is written only for a file still pending.
 /// </remarks>
 public sealed class FileCheckWorker(
@@ -196,12 +199,32 @@ public sealed class FileCheckWorker(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await FailAsync(job, attachmentId, "Interrupted by node shutdown.").ConfigureAwait(false);
+            // A shutdown is not a failure of the file: the claim is ended without spending an attempt (a restart during
+            // the last attempt must not dead-letter the file), and the maintenance of a running worker, here after the
+            // restart or on another node, gives the still-pending file a new job.
+            FileScanLog.Interrupted(logger);
+            await ReleaseAsync(job).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             string message = ex is ScannerFailedException ? ex.Message : ex.GetType().Name + ": " + ex.Message;
             await FailAsync(job, attachmentId, message.Length <= 1000 ? message : message[..1000]).ConfigureAwait(false);
+        }
+    }
+
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "A claim that cannot be ended now goes stale and is released by the sweep.")]
+    private async Task ReleaseAsync(ClaimedJob job)
+    {
+        try
+        {
+            await jobs.CompleteAsync(job, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }
     }
 

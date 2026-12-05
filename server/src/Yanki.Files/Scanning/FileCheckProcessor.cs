@@ -31,6 +31,12 @@ public enum CheckOutcome
 
     /// <summary>This worker's claim was taken over before the verdict; nothing was written.</summary>
     ClaimLost,
+
+    /// <summary>
+    /// The share could not be read now (an outage, a denied access, a file gone between two calls); nothing was written.
+    /// Like <see cref="NotStoredYet"/> this spends no attempt: the queue's sweep gives the file a new job until its deadline.
+    /// </summary>
+    StoreUnavailable,
 }
 
 /// <summary>The result of one run.</summary>
@@ -116,13 +122,32 @@ public sealed class FileCheckProcessor(
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
         }
 
+        // docs/protocol.md "Küçük resim": a harmful file's thumbnail is removed too. A thumbnail that completes after its
+        // file was found harmful is not read or scanned: it ends as the verdict writer ends an existing thumbnail of a
+        // harmful file, so it can never become clean or give the file a preview, and its content leaves the share.
+        if (subject.Kind == AttachmentKind.Thumbnail
+            && subject.ThumbnailOf is { } fileId
+            && await store.ReadStateAsync(fileId, cancellationToken).ConfigureAwait(false) == ScanStatus.Infected)
+        {
+            return await CommitAsync(subject, ScanStatus.Infected, null, sha256: null, claim, cancellationToken).ConfigureAwait(false);
+        }
+
         FilesOptions settings = options.Value;
         if (time.GetUtcNow().UtcDateTime - subject.CreatedAt >= TimeSpan.FromMinutes(settings.ScanDeadlineMinutes))
         {
             return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.TimedOut, sha256: null, claim, cancellationToken).ConfigureAwait(false);
         }
 
-        BlobInfo? info = await blobs.GetInfoAsync(subject.ObjectKey, cancellationToken).ConfigureAwait(false);
+        BlobInfo? info;
+        try
+        {
+            info = await blobs.GetInfoAsync(subject.ObjectKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsShareError(ex))
+        {
+            return ShareUnavailable(subject.Id, ex);
+        }
+
         if (info is null)
         {
             return new CheckResult(CheckOutcome.NotStoredYet);
@@ -158,7 +183,16 @@ public sealed class FileCheckProcessor(
         bool scan = notScanned is null;
         long started = Stopwatch.GetTimestamp();
         using ScanBuffer? buffer = scan ? ScanBuffer.Allocate(subject.SizeBytes) : null;
-        (bool matched, byte[]? whole) = await ReadAsync(subject, buffer, cancellationToken).ConfigureAwait(false);
+        bool matched;
+        byte[]? whole;
+        try
+        {
+            (matched, whole) = await ReadAsync(subject, buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsShareError(ex))
+        {
+            return ShareUnavailable(subject.Id, ex);
+        }
 
         if (!matched)
         {
@@ -218,6 +252,19 @@ public sealed class FileCheckProcessor(
         }
 
         return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A failure of the share rather than of the file (<see cref="BlobStoreUnavailableException"/>, a raw I/O or access
+    /// error while reading, a file gone between two calls): retried later without spending an attempt, because a blip of a
+    /// minute must not end every file of that minute "could not be scanned" (the deadline bounds the retries).
+    /// </summary>
+    private static bool IsShareError(Exception ex) => ex is IOException or UnauthorizedAccessException;
+
+    private CheckResult ShareUnavailable(Guid attachmentId, Exception ex)
+    {
+        FileScanLog.ShareUnavailable(logger, attachmentId, ex.GetType().Name);
+        return new CheckResult(CheckOutcome.StoreUnavailable);
     }
 
     /// <summary>The name AMSI may log for a file: its id only.</summary>

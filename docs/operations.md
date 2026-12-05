@@ -1651,7 +1651,8 @@ taranamayan dosya varsa Warning.
 - **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
 - **Temiz**: indirilebilir.
 - **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
-  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir. Silme o an başarısız olursa
+  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
   (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
   temizlik işi (§13) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
 - **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
@@ -1667,10 +1668,14 @@ taranamayan dosya varsa Warning.
 - Tarama işinin talebi `Yanki:Files:ScanJobStaleSeconds`'tan (300 sn) eskiyse geri alınır; beş denemeden sonra iş ölü kutusuna
   düşer ve dosya "taranamadı" olur. Her `worker` düğümü 30 saniyede bir canlı işi olmayan bekleyen dosyaları bulur: süresi
   geçmişse "taranamadı (süre)", son işi ölü kutusundaysa "taranamadı (ölü kutusu)" yazar, değilse yeni iş ekler.
-- Olaylar 4300–4310: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+- Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
+  dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı
+  (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
+- Olaylar 4300–4312: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
   kanıt yok, 4304 bir deneme başarısız, 4305 yayın `api` düğümüne devredilemedi (istemciler bir sonraki eşitlemede görür),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
-  geçti, 4310 kanıt denemesi. Hiçbiri dosya adı, kullanıcı ya da konuşma taşımaz.
+  geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı. Hiçbiri
+  dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
   sağlayıcı çağrısı; ms).

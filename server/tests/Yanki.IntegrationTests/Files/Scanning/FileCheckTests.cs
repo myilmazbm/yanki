@@ -212,6 +212,29 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
+    public async Task An_unreadable_share_spends_no_attempt_and_the_file_is_given_a_new_job()
+    {
+        Harness up = await CreateAsync();
+        var down = new Harness(fixture, Path.Combine(_root, "missing-share"), _nodeId, scanning: true, roles: "api,worker");
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        IJobQueue jobs = fixture.Resolve<IJobQueue>();
+
+        // Its only allowed attempt meets the outage: before, that dead-lettered the file for good.
+        await jobs.EnqueueAsync(FileJobs.CheckJobType, FileJobs.CheckPayload(id), null, FileJobs.CheckDedupeKey(id), maxAttempts: 1, Token);
+        await DrainAsync(down);
+
+        Assert.DoesNotContain(down.Writer.Verdicts, v => v.AttachmentId == id);
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 0", id));
+        Assert.Equal(0, await CountAsync(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2)) AND state = 3", id));
+
+        // The share is back: the maintenance gives the still-pending file a job and it is checked.
+        await up.Worker.MaintainAsync(Token);
+        await DrainAsync(up);
+        Assert.Contains(up.Writer.Verdicts, v => v.AttachmentId == id && v.State == ScanStatus.Clean);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_pending_file_without_a_live_job_is_given_one()
     {
         Harness h = await CreateAsync();
@@ -252,8 +275,19 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
         // The file's job delivered twice: no second verdict, no second audit line.
         Assert.Equal(CheckOutcome.AlreadyDecided, (await h.Processor.CheckAsync(file, null, Token)).Outcome);
-        Assert.Single(h.Writer.Verdicts);
+        Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == file);
         Assert.Equal(1, await AuditLinesAsync(file));
+
+        // A thumbnail completed after its file was found harmful is never scanned (so never clean, never a preview) and
+        // its content leaves the share (a file has at most one thumbnail: a second harmful file without one).
+        Guid alone = await SeedAsync([.. RandomNumberGenerator.GetBytes(200), .. Marker]);
+        Assert.Equal(ScanStatus.Infected, (await h.Processor.CheckAsync(alone, null, Token)).State);
+        Guid late = await SeedAsync(RandomNumberGenerator.GetBytes(300), thumbnailOf: alone);
+        int calls = h.Scanner.Calls;
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Infected), await h.Processor.CheckAsync(late, null, Token));
+        Assert.Equal(calls, h.Scanner.Calls);
+        Assert.False(File.Exists(PathOf(late)));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", late));
     }
 
     [RequiresSqlServerFact]

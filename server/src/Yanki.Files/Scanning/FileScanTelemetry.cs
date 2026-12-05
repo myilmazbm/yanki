@@ -104,6 +104,12 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = 4309, Level = LogLevel.Warning, Message = "The verdict of file {AttachmentId} was not written: this worker's claim was taken over.")]
     public static partial void ClaimLost(ILogger logger, Guid attachmentId);
 
+    [LoggerMessage(EventId = 4311, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be read from the share now ({Error}); it is checked again shortly, until its scan deadline.")]
+    public static partial void ShareUnavailable(ILogger logger, Guid attachmentId, string error);
+
+    [LoggerMessage(EventId = 4312, Level = LogLevel.Information, Message = "A file check was interrupted by node shutdown; the file is given a new job (no attempt spent).")]
+    public static partial void Interrupted(ILogger logger);
+
     [LoggerMessage(EventId = 4310, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
 }
