@@ -24,7 +24,6 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", $"/api/v1/uploads/{Id}" },
         { "POST", $"/api/v1/uploads/{Id}/complete" },
         { "DELETE", $"/api/v1/uploads/{Id}" },
-        { "PATCH", $"/api/v1/conversations/{Id}" },
     };
 
     /// <summary>Client routes whose bodies are filled: still behind a session (their answers are their packages' tests).</summary>
@@ -32,6 +31,7 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
     {
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
+        { "PATCH", $"/api/v1/conversations/{Id}" },
     };
 
     public static TheoryData<string, string> AnonymousRoutes => new()
@@ -77,6 +77,18 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         Assert.Equal(
             """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task The_group_rename_answers_from_its_filled_body_behind_the_session()
+    {
+        // m4-contract-list: no such conversation for this caller, the protocol's first answer (the flows pin the rest).
+        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
+        using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
+        using HttpResponseMessage answered = await SendAsync(member, "PATCH", $"/api/v1/conversations/{Id}");
+
+        Assert.Equal(HttpStatusCode.NotFound, answered.StatusCode);
+        Assert.Contains("\"code\":\"not_found\"", await answered.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
     }
 
     [Theory]

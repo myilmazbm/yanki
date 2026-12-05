@@ -929,6 +929,11 @@ Kurallar:
   kaydedilir (laboratuvar VM'inde doğrulandı, bölüm 4.1). Kurtarma ayarı ve gecikmeli
   başlatma yükseltmede yeniden uygulanır. MSI servisi başlatmaz: `yanki migrate` (ilk
   düğümde), sonra `Start-Service Yanki`.
+- M3'ten M4'e yükseltmede `yanki migrate` (`M4Files`) var olan tablolardan yalnız bir indeksi değiştirir:
+  `IX_conversation_members_user_id`'yi `joined_at` eklenmiş INCLUDE listesiyle yeniden kurar (`docs/data-model.md`,
+  "`M4Files` göçü"). Süresi üyelik satırı sayısıyla büyür ve bu sürede `conversation_members` kilitlidir; düğümler
+  durmuşken uygulanır. Tablo 100.000 satırı aşıyorsa göç servis başlangıcında (`MigrateOnStartup`) uygulanmaz, açık
+  `yanki migrate` adımı ister. Büyük bir veritabanındaki süre M4'ün ölçümüyle kaydedilecek.
 
 Geri alma: bir önceki yayın klasörünü `Install-Yanki.ps1 -SourceDir <eski-yayın> -SkipMigrate`
 ile geri kopyalayın (yapılandırma ve servis hesabı korunur; özel veri klasörüyle kurulmuş
@@ -1592,7 +1597,8 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 
 ### 13.5 M4'ten M3'e dönüş
 
-M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Paydaki
+M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Üye
+indeksini de M3'ün INCLUDE listesiyle yeniden kurar: ileri yön gibi süresi üyelik satırı sayısıyla büyür. Paydaki
 `tmp/`, `files/` ve `probe/` klasörleri ondan sonra elle silinir (satırsız dosyalardır).
 
 ### 13.6 Süpürücü: payda ne ne kadar kalır

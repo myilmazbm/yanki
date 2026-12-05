@@ -4,6 +4,7 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
+using Yanki.Core.Teams;
 
 namespace Yanki.Core.Chat;
 
@@ -27,14 +28,26 @@ public sealed class ConversationCommands
     private readonly IChatEventSink _events;
     private readonly ChatBudgets _budgets;
     private readonly ChatOptions _options;
+    private readonly TeamManagementBudget? _management;
 
+    /// <param name="writer">The conversation writes.</param>
+    /// <param name="reader">The member-scoped reads.</param>
+    /// <param name="memberships">The node's member cache.</param>
+    /// <param name="events">The change hints.</param>
+    /// <param name="budgets">The M2 buckets (creation, member add).</param>
+    /// <param name="options">The chat limits.</param>
+    /// <param name="management">
+    /// M4 (T16): the management bucket of P6, which the group rename draws from ("yönetim kovası"). Registered by the
+    /// teams module (<c>AddYankiTeams</c>, every product host); a host without that module renames without a bucket.
+    /// </param>
     public ConversationCommands(
         IConversationWriter writer,
         IConversationReader reader,
         IConversationMembership memberships,
         IChatEventSink events,
         ChatBudgets budgets,
-        IOptions<ChatOptions> options)
+        IOptions<ChatOptions> options,
+        TeamManagementBudget? management = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
@@ -43,6 +56,7 @@ public sealed class ConversationCommands
         _events = events ?? throw new ArgumentNullException(nameof(events));
         _budgets = budgets ?? throw new ArgumentNullException(nameof(budgets));
         _options = options.Value;
+        _management = management;
     }
 
     /// <summary>
@@ -295,6 +309,83 @@ public sealed class ConversationCommands
         }
     }
 
+    /// <summary>
+    /// M4 (T16) <c>PATCH /api/v1/conversations/{id}</c>, docs/protocol.md "Grup adı (T16)": caller not a member (or no
+    /// such conversation) → NotFound; not a group → BadRequest; body over the size the server reads → BodyTooLarge;
+    /// <paramref name="title"/> null (the body was not an object with a non-empty string <c>title</c>) → BadRequest;
+    /// over <c>MaxGroupTitleLength</c> code points → LimitExceeded; management bucket → RateLimited; write (the same title:
+    /// no change, no event; otherwise <c>ConversationUpdated</c> to every member). Any member renames; group titles are
+    /// not unique.
+    /// </summary>
+    /// <param name="conversationId">The group.</param>
+    /// <param name="actorId">The caller.</param>
+    /// <param name="title">The new title, or null when the body was malformed.</param>
+    /// <param name="bodyTooLarge">The body was over the size the server reads (answered after membership and type).</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    public async Task<GroupRenameOutcome> RenameGroupAsync(Guid conversationId, Guid actorId, string? title, bool bodyTooLarge, CancellationToken cancellationToken)
+    {
+        // Membership and type before the body and the bucket: a non-member learns neither the type nor anything else, and
+        // spends nothing. The node's member cache answers (the conversation's type never changes); a cache that does not
+        // list the caller is confirmed with a one-row read, so a member added a moment ago on another node is not
+        // refused. No member list is read from SQL here: a PATCH aimed at a General channel of 50k members costs one
+        // cached lookup. The write batch re-checks membership and type under the conversation row lock.
+        ConversationMembership? membership = await _memberships.GetAsync(conversationId, cancellationToken);
+        if (membership is null
+            || (!membership.IsMember(actorId) && !await _reader.IsMemberAsync(conversationId, actorId, cancellationToken)))
+        {
+            return GroupRenameOutcome.Failed(ConversationOutcomeStatus.NotFound);
+        }
+
+        if (membership.Type != ConversationType.Group)
+        {
+            return GroupRenameOutcome.Failed(ConversationOutcomeStatus.BadRequest);
+        }
+
+        if (bodyTooLarge)
+        {
+            return GroupRenameOutcome.Failed(ConversationOutcomeStatus.BodyTooLarge);
+        }
+
+        if (string.IsNullOrEmpty(title))
+        {
+            return GroupRenameOutcome.Failed(ConversationOutcomeStatus.BadRequest);
+        }
+
+        if (CodePoints(title) > _options.MaxGroupTitleLength)
+        {
+            return GroupRenameOutcome.Failed(ConversationOutcomeStatus.LimitExceeded);
+        }
+
+        if (_management is not null && !_management.TryTake(actorId, out TimeSpan retryAfter))
+        {
+            return new GroupRenameOutcome(ConversationOutcomeStatus.RateLimited, null, retryAfter);
+        }
+
+        GroupRenameResult result = await _writer.RenameGroupAsync(conversationId, actorId, title, cancellationToken);
+        switch (result.Status)
+        {
+            case MemberChangeStatus.Changed:
+                await _events.PublishAsync(new ConversationUpdatedEvent(conversationId, ConversationUpdateScope.Members, result.MembersRev, null), CancellationToken.None);
+                return new GroupRenameOutcome(ConversationOutcomeStatus.Ok, Required(result.Conversation));
+
+            case MemberChangeStatus.NoChange:
+                return new GroupRenameOutcome(ConversationOutcomeStatus.Ok, Required(result.Conversation));
+
+            case MemberChangeStatus.NotMember:
+                // Removed between the membership read and the write: in protocol order the request never reached the
+                // bucket, so the token goes back.
+                _management?.Refund(actorId);
+                return GroupRenameOutcome.Failed(ConversationOutcomeStatus.NotFound);
+
+            case MemberChangeStatus.NotGroup:
+                _management?.Refund(actorId);
+                return GroupRenameOutcome.Failed(ConversationOutcomeStatus.BadRequest);
+
+            default:
+                throw new InvalidOperationException($"The conversation writer answered a group rename with {result.Status}.");
+        }
+    }
+
     /// <summary>Length of <paramref name="text"/> in Unicode code points (an unpaired surrogate counts as one).</summary>
     internal static int CodePoints(string text)
     {
@@ -367,6 +458,9 @@ public enum ConversationOutcomeStatus
 
     /// <summary><c>413 limit_exceeded</c>: the request body is over the size the server reads.</summary>
     BodyTooLarge = 8,
+
+    /// <summary>M4 (T16): <c>409 conflict</c>: a channel title clashes with a channel the caller sees in the team.</summary>
+    Conflict = 9,
 }
 
 /// <summary>Result of a creation.</summary>
@@ -378,6 +472,15 @@ public sealed record CreateConversationOutcome(ConversationOutcomeStatus Status,
     internal static CreateConversationOutcome Failed(ConversationOutcomeStatus status) => new(status, null);
 
     internal static CreateConversationOutcome Limited(TimeSpan retryAfter) => new(ConversationOutcomeStatus.RateLimited, null, retryAfter);
+}
+
+/// <summary>Result of a group rename (M4, T16).</summary>
+/// <param name="Status">Ok or a failure.</param>
+/// <param name="Conversation">For Ok: the caller's sync row after the request.</param>
+/// <param name="RetryAfter">For RateLimited.</param>
+public sealed record GroupRenameOutcome(ConversationOutcomeStatus Status, SyncConversationRecord? Conversation, TimeSpan RetryAfter = default)
+{
+    internal static GroupRenameOutcome Failed(ConversationOutcomeStatus status) => new(status, null);
 }
 
 /// <summary>Result of a member change.</summary>

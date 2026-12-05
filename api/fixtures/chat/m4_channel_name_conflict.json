@@ -1,0 +1,103 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T16, \"Kanal adı tekilliği (T16)\"). Creating a channel and renaming one compare the folded title (the list's folding: case, Turkish letters and dotted/dotless i fold together; ordinal) with every other channel of the team the caller sees in its channel list, archived ones included: a clash is 409 conflict with the fixed body and nothing of the other channel. A private channel the caller cannot see never clashes (carol creates GİZLİ beside bob's private Gizli); whoever sees both (bob, a member of the private one; alice, the team owner) gets 409. A repeat of a creation key answers 200 before the check. Pairs that already share a folded title are left alone: renaming one to its own stored title is 200 without change, renaming it away is 200, and a channel may take another case of its own name (IKIZ for ikiz) once no other visible channel has it.",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob", "carol"] }],
+    "conversations": [
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "members": ["alice", "bob", "carol"] },
+      { "name": "pub", "type": "channel", "team": "t1", "title": "Proje", "owner": "bob", "members": [{ "user": "bob", "role": "owner" }, "carol"] },
+      { "name": "arc", "type": "channel", "team": "t1", "title": "Arşiv", "owner": "bob", "members": [{ "user": "bob", "role": "owner" }], "archived": true },
+      { "name": "priv", "type": "channel", "team": "t1", "title": "Gizli", "visibility": "private", "owner": "bob", "members": [{ "user": "bob", "role": "owner" }] },
+      { "name": "twin1", "type": "channel", "team": "t1", "title": "İkiz", "owner": "bob", "members": [{ "user": "bob", "role": "owner" }] },
+      { "name": "twin2", "type": "channel", "team": "t1", "title": "ikiz", "owner": "carol", "members": [{ "user": "carol", "role": "owner" }] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004101", "title": "PROJE", "visibility": "public" } },
+      "response": { "status": 409, "json": { "{{exact}}": true, "title": "Conflict", "status": 409, "code": "conflict" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004102", "title": "ARSIV", "visibility": "private" } },
+      "response": { "status": 409, "json": { "{{exact}}": true, "title": "Conflict", "status": 409, "code": "conflict" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004103", "title": "GİZLİ", "visibility": "public" } },
+      "response": { "status": 201, "json": { "conversation": { "id": "{{bind:cg}}", "type": "channel", "teamId": "{{team:t1}}", "title": "GİZLİ", "visibility": "public", "role": "owner", "joinedAt": "…" } } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004103", "title": "GİZLİ", "visibility": "public" } },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{ref:cg}}", "title": "GİZLİ" } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004104", "title": "gizli", "visibility": "private" } },
+      "response": { "status": 409, "json": { "{{exact}}": true, "title": "Conflict", "status": 409, "code": "conflict" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/teams/{{team:t1}}/channels", "json": { "requestId": "0190f0a1-0000-7000-8000-700000004105", "title": "Gızlı", "visibility": "public" } },
+      "response": { "status": 409, "json": { "{{exact}}": true, "title": "Conflict", "status": 409, "code": "conflict" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:priv}}", "json": { "title": "Gizli" } },
+      "response": { "status": 200, "json": { "channel": { "id": "{{conv:priv}}", "title": "Gizli" } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:pub}}", "json": { "title": "İKİZ" } },
+      "response": { "status": 409, "json": { "{{exact}}": true, "title": "Conflict", "status": 409, "code": "conflict" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:pub}}", "json": { "title": "proje" } },
+      "response": { "status": 200, "json": { "channel": { "id": "{{conv:pub}}", "title": "proje" } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:twin1}}", "json": { "title": "İkiz kanal" } },
+      "response": { "status": 200, "json": { "channel": { "id": "{{conv:twin1}}", "title": "İkiz kanal" } } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/channels/{{conv:twin2}}", "json": { "title": "IKIZ" } },
+      "response": { "status": 200, "json": { "channel": { "id": "{{conv:twin2}}", "title": "IKIZ" } } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/teams/{{team:t1}}/channels" },
+      "response": {
+        "status": 200,
+        "json": {
+          "channels": [
+            { "id": "{{conv:general}}", "general": true },
+            { "id": "{{conv:arc}}", "title": "Arşiv", "archived": true },
+            { "id": "{{ref:cg}}", "title": "GİZLİ" },
+            { "id": "{{conv:twin2}}", "title": "IKIZ" },
+            { "id": "{{conv:twin1}}", "title": "İkiz kanal" },
+            { "id": "{{conv:pub}}", "title": "proje" }
+          ]
+        }
+      }
+    }
+  ]
+}

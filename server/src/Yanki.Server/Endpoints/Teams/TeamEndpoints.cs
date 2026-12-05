@@ -829,6 +829,14 @@ public static class TeamEndpoints
             ConversationOutcomeStatus.LimitExceeded => ChatProblems.LimitExceeded(),
             ConversationOutcomeStatus.RateLimited => ChatProblems.RateLimited(context, outcome.RetryAfter),
             ConversationOutcomeStatus.BodyTooLarge => ChatProblems.BodyTooLarge(),
+            ConversationOutcomeStatus.Conflict => ChannelNameConflict(),
             _ => throw new InvalidOperationException($"No problem answer for {outcome.Status}."),
         };
+
+    /// <summary>
+    /// M4 (T16): <c>409 conflict</c>, the channel name clash (docs/protocol.md "Kanal adı tekilliği (T16)"): the fixed body
+    /// of the code (title "Conflict"), never anything of the clashing channel.
+    /// </summary>
+    private static ProblemHttpResult ChannelNameConflict() =>
+        ChatProblems.Create(StatusCodes.Status409Conflict, ChatProblems.Codes.Conflict, "Conflict");
 }

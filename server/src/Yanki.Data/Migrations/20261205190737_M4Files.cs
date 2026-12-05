@@ -8,8 +8,11 @@ namespace Yanki.Data.Migrations
     /// <inheritdoc />
     /// <remarks>
     /// The one migration of M4 (m4-files-store; docs/data-model.md "M4Files göçü"). New tables: upload_sessions,
-    /// upload_parts, scanner_proofs, file_share_checks, file_policy, desktop_releases, desktop_update_envelopes. No table of the message hot path
-    /// (messages, conversations, conversation_members) is touched. Hand edit: <c>attachments</c> is dropped and created
+    /// upload_parts, scanner_proofs, file_share_checks, file_policy, desktop_releases, desktop_update_envelopes. Of the
+    /// message hot path's tables only one index changes: <c>IX_conversation_members_user_id</c> gains <c>joined_at</c> in
+    /// its INCLUDE list (m4-contract-list: the /sync row carries joinedAt; without it every membership row costs a key
+    /// lookup). Hand edit: that index is rebuilt in one statement with DROP_EXISTING, so it is never absent; the rebuild
+    /// reads every membership row, so its time grows with the table. Hand edit: <c>attachments</c> is dropped and created
     /// again in its M4 shape instead of EF's column-by-column alter (which cannot change the type of the primary key
     /// column). The table has been empty since the first migration (no code before M4 writes it); the migration stops
     /// with THROW, changing nothing, if it finds a row. Down drops the M4 tables and their rows and creates the M3 shape
@@ -294,11 +297,17 @@ namespace Yanki.Data.Migrations
                 columns: new[] { "uploader_id", "expires_at" },
                 filter: "[state] = 0")
                 .Annotation("SqlServer:Include", new[] { "size_bytes" });
+
+            // Hand edit: EF would drop the index and create it again; DROP_EXISTING rebuilds it in one statement.
+            migrationBuilder.Sql(MemberUserIndex(includeJoinedAt: true));
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // M2Chat's INCLUDE list again.
+            migrationBuilder.Sql(MemberUserIndex(includeJoinedAt: false));
+
             migrationBuilder.DropTable(name: "desktop_update_envelopes");
             migrationBuilder.DropTable(name: "desktop_releases");
             migrationBuilder.DropTable(name: "file_policy");
@@ -358,5 +367,10 @@ namespace Yanki.Data.Migrations
                 table: "attachments",
                 column: "sha256");
         }
+
+        private static string MemberUserIndex(bool includeJoinedAt) =>
+            "CREATE INDEX [IX_conversation_members_user_id] ON [conversation_members] ([user_id]) " +
+            "INCLUDE ([last_read_seq], [mention_count], [muted], [notify_level], [role], [visible_from_seq]" +
+            (includeJoinedAt ? ", [joined_at]" : string.Empty) + ") WITH (DROP_EXISTING = ON);";
     }
 }

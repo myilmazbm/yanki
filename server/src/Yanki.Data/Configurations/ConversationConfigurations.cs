@@ -77,10 +77,10 @@ internal sealed class ConversationMemberConfiguration : IEntityTypeConfiguration
         builder.Property(x => x.UserId).ValueGeneratedNever();
 
         // "my conversation list" (GET /api/v1/sync): seek by user, then read the member columns straight from the
-        // index; role and the visibility frontier are included so a user with thousands of memberships costs no key
-        // lookup per row.
+        // index; role, the visibility frontier and (M4) the join time are included so a user with thousands of
+        // memberships costs no key lookup per row.
         builder.HasIndex(x => x.UserId)
-            .IncludeProperties(x => new { x.LastReadSeq, x.MentionCount, x.Muted, x.NotifyLevel, x.Role, x.VisibleFromSeq });
+            .IncludeProperties(x => new { x.LastReadSeq, x.MentionCount, x.Muted, x.NotifyLevel, x.Role, x.VisibleFromSeq, x.JoinedAt });
 
         builder.HasOne<Conversation>()
             .WithMany()

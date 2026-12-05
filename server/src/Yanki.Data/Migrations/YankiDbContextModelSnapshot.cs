@@ -653,7 +653,7 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("UserId");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("UserId"), new[] { "LastReadSeq", "MentionCount", "Muted", "NotifyLevel", "Role", "VisibleFromSeq" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("UserId"), new[] { "LastReadSeq", "MentionCount", "Muted", "NotifyLevel", "Role", "VisibleFromSeq", "JoinedAt" });
 
                     b.ToTable("conversation_members", t =>
                         {

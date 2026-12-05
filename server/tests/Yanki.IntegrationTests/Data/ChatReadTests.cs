@@ -111,9 +111,10 @@ public sealed class ChatReadTests(YankiDatabaseFixture fixture) : IClassFixture<
 
         SyncConversationRecord row = Assert.Single(await Reader.ReadSyncAsync(_late, Ct));
         Assert.Equal(
-            new SyncConversationRecord(_conversationId, ConversationType.Group, "reads", null, 15, 2, 10, 11, 2, ConversationRole.Member, row.LastMessageAt),
+            new SyncConversationRecord(_conversationId, ConversationType.Group, "reads", null, 15, 2, 10, 11, 2, ConversationRole.Member, row.LastMessageAt, JoinedAt: row.JoinedAt),
             row);
         Assert.NotNull(row.LastMessageAt);
+        Assert.NotNull(row.JoinedAt);
         Assert.Empty(await Reader.ReadSyncAsync(_outsider, Ct));
         Assert.True(await Reader.IsMemberAsync(_conversationId, _late, Ct));
         Assert.False(await Reader.IsMemberAsync(_conversationId, _outsider, Ct));

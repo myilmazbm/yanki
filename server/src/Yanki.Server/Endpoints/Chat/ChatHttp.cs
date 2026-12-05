@@ -184,7 +184,7 @@ internal static class ChatHttp
         message.DeletedByModerator,
         message.IsDeleted || message.Attachments is not { Count: > 0 } attachments ? null : ToDtos(attachments));
 
-    /// <summary>A sync row as its wire object (M3 fields absent at their "Yoksa" value).</summary>
+    /// <summary>A sync row as its wire object (M3 and M4 fields absent at their "Yoksa" value).</summary>
     public static SyncConversationDto ToDto(SyncConversationRecord conversation) => new(
         conversation.Id,
         conversation.Type,
@@ -205,7 +205,8 @@ internal static class ChatHttp
         conversation.MentionCount,
         conversation.LastEveryoneSeq,
         conversation.Muted,
-        conversation.NotifyLevel);
+        conversation.NotifyLevel,
+        conversation.JoinedAt is { } joined ? Utc(joined) : null);
 
     private static MentionsDto ToDto(MessageMentions mentions) =>
         new(mentions.UserIds.Count == 0 ? null : mentions.UserIds, mentions.Everyone);
