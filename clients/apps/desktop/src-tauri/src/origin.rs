@@ -7,7 +7,9 @@
 //!   this keeps the window on the configured address and its redirects; after it, the same rule keeps an identity
 //!   provider reached by redirect usable while any other origin stays out.
 //! - The pin: an origin is pinned, and the bridge granted, only when a non-error page loaded there AND the
-//!   `publicOrigin` the shell itself fetched from that origin equals it. One origin per run; never a second one.
+//!   `publicOrigin` the shell itself fetched from that origin equals it. One origin at a time: a second origin is
+//!   never pinned beside the first. Only the user's own change of the address (setup page) drops the pin
+//!   (`reset_pin`), and the new address then goes through the same confirmation.
 
 use std::collections::HashSet;
 
@@ -119,12 +121,33 @@ pub struct NavPolicy {
     allowed_ids: HashSet<u64>,
     /// The navigation the shell itself is about to start.
     expected: Option<Url>,
+    /// The last navigation the shell itself started (its server redirects keep the id).
+    shell_nav: Option<u64>,
     pinned: Option<String>,
+    /// The policy's origins `reached` starts with (kept by `reset_pin`).
+    extra: Vec<String>,
 }
 
 impl NavPolicy {
     pub fn new(extra_origins: impl IntoIterator<Item = String>) -> Self {
-        NavPolicy { reached: extra_origins.into_iter().collect(), ..Default::default() }
+        let extra: Vec<String> = extra_origins.into_iter().collect();
+        NavPolicy { reached: extra.iter().cloned().collect(), extra, ..Default::default() }
+    }
+
+    /// The user changed the address (setup page): forget the pin and every origin reached so far, as at the start
+    /// of a run. Returns the origin that was pinned.
+    pub fn reset_pin(&mut self) -> Option<String> {
+        let previous = self.pinned.take();
+        self.reached = self.extra.iter().cloned().collect();
+        self.allowed_ids.clear();
+        self.expected = None;
+        self.shell_nav = None;
+        previous
+    }
+
+    /// Whether navigation `id` is the shell's own (the last one it started, or a server redirect of it).
+    pub fn is_shell_navigation(&self, id: u64) -> bool {
+        self.shell_nav == Some(id)
     }
 
     pub fn pinned(&self) -> Option<&str> {
@@ -140,6 +163,7 @@ impl NavPolicy {
         let shell = !nav.is_redirected && self.expected.as_ref().is_some_and(|e| same_url(e, nav.url));
         if shell {
             self.expected = None;
+            self.shell_nav = Some(nav.id);
         }
         if nav.url.scheme() == "about" {
             return if shell { NavDecision::Allow } else { NavDecision::DenyAddress };
@@ -309,6 +333,25 @@ mod tests {
         let other = "https://other.corp.example";
         assert_eq!(p.confirm(other, 200, &ping(other)), PinOutcome::SecondOrigin);
         assert_eq!(p.pinned(), Some(NODE));
+    }
+
+    #[test]
+    fn a_reset_forgets_the_pin_and_the_origins_reached() {
+        let mut p = NavPolicy::new(["https://adfs.corp.example".to_string()]);
+        let given = u("https://yanki.corp.example/");
+        p.expect_shell_navigation(&given);
+        assert_eq!(p.decide(&nav(&given, 1, false)), NavDecision::Allow);
+        assert!(p.is_shell_navigation(1));
+        assert_eq!(p.confirm(NODE, 200, &ping(NODE)), PinOutcome::Pinned(NODE.into()));
+        assert_eq!(p.reset_pin().as_deref(), Some(NODE));
+        assert_eq!(p.pinned(), None);
+        assert!(!p.is_shell_navigation(1));
+        // The old node is no longer reachable by a page; the policy's identity provider still is.
+        assert_eq!(p.decide(&nav(&given, 2, false)), NavDecision::DenyOrigin);
+        assert_eq!(p.decide(&nav(&u("https://adfs.corp.example/x"), 3, false)), NavDecision::Allow);
+        // The next node is pinned through the same confirmation.
+        let next = "https://yanki2.corp.example";
+        assert_eq!(p.confirm(next, 200, &ping(next)), PinOutcome::Pinned(next.into()));
     }
 
     #[test]

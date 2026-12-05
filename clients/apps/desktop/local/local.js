@@ -56,10 +56,12 @@ function apply(root = document) {
   for (const el of root.querySelectorAll('[data-text]')) el.textContent = t[el.dataset.text] ?? '';
 }
 
-async function setup() {
+async function setup(state) {
   const form = document.getElementById('form');
   const input = document.getElementById('address');
   const error = document.getElementById('error');
+  // Reached from "change address": the current address is there to correct.
+  if (typeof state.address === 'string') input.value = state.address;
   input.focus();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -124,7 +126,7 @@ async function main() {
   t = TEXT[state.language] ?? TEXT.en;
   document.documentElement.lang = state.language === 'tr' ? 'tr' : 'en';
   apply();
-  if (document.body.dataset.page === 'setup') await setup();
+  if (document.body.dataset.page === 'setup') await setup(state);
   else await unreachable(state);
 }
 

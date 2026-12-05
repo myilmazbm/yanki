@@ -18,6 +18,8 @@ export interface Front {
   /** `pass`, `absent` (no publicOrigin), `different` (another origin), `delay`. */
   pingMode: 'pass' | 'absent' | 'different' | 'delay';
   pingDelayMs: number;
+  /** The next this many pings answer 503 (a front proxy while the node restarts). */
+  pingFailures: number;
   portal: boolean;
   /** The first visit of `/` goes to the identity provider stand-in, which sends the user back. */
   idpFirst: string | null;
@@ -100,6 +102,7 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     origin: `http://127.0.0.1:${String(port)}`,
     pingMode: 'pass',
     pingDelayMs: 0,
+    pingFailures: 0,
     portal: false,
     idpFirst: null,
     pings: [],
@@ -154,6 +157,12 @@ export async function startFront(upstreamPort: number): Promise<Front> {
         fetchMode: req.headers['sec-fetch-mode'],
         via: req.headers['x-forwarded-by'] as string | undefined,
       });
+      if (front.pingFailures > 0) {
+        front.pingFailures -= 1;
+        res.writeHead(503, { 'Content-Type': 'text/plain' });
+        res.end('unavailable');
+        return;
+      }
       if (front.pingMode === 'delay') await sleep(front.pingDelayMs);
       if (front.pingMode === 'absent' || front.pingMode === 'different') {
         const mode = front.pingMode;

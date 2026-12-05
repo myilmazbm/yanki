@@ -9,9 +9,11 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
+use crate::address::Source;
 use crate::autostart;
 use crate::i18n::fill;
-use crate::shell::{read_json, write_json, Shell};
+use crate::shell::{read_json, write_json, AddressState, Shell};
+use crate::webview;
 
 pub const TRAY_ID: &str = "main";
 pub const WINDOW: &str = "main";
@@ -78,7 +80,21 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let autostart_on = autostart::is_enabled(shell.registry.as_ref(), &shell.exe);
     let autostart = CheckMenuItem::with_id(app, "autostart", s.menu_autostart, true, autostart_on, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", s.menu_quit, true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &autostart, &PredefinedMenuItem::separator(app)?, &quit])?;
+    // Only an address the user gave can be changed from the shell (an administrator's stays as it is); the item is
+    // the way back to the setup page from any page, a wrong address included.
+    let changeable = shell
+        .address
+        .lock()
+        .map(|a| matches!(&*a, AddressState::Configured(_, Source::User) | AddressState::Missing))
+        .unwrap_or(false);
+    let change = MenuItem::with_id(app, "change-address", s.menu_change_address, true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open];
+    if changeable {
+        items.push(&change);
+    }
+    items.extend([&autostart as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &separator, &quit]);
+    let menu = Menu::with_items(app, &items)?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(s.app_name)
         .menu(&menu)
@@ -91,6 +107,16 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
                 let result = autostart::set_enabled(shell.registry.as_ref(), &shell.exe, on);
                 shell.log.event("autostart.set", json!({ "on": on, "ok": result.is_ok() }));
                 let _ = autostart.set_checked(autostart::is_enabled(shell.registry.as_ref(), &shell.exe));
+            }
+            "change-address" => {
+                let shell = app.state::<Shell>();
+                if let Ok(mut r) = shell.retry.lock() {
+                    r.generation += 1;
+                    r.next_at = None;
+                }
+                shell.log.event("tray.change-address", json!({}));
+                webview::navigate(app, webview::local_page("setup.html"));
+                show_window(app, true);
             }
             "quit" => quit_app(app),
             _ => {}
@@ -147,6 +173,15 @@ pub fn show_window(app: &AppHandle, activate: bool) {
     let _ = window.show();
     if window.is_minimized().unwrap_or(false) && activate {
         let _ = window.unminimize();
+    }
+    let mut maximized = false;
+    if maximize {
+        if activate {
+            // SW_MAXIMIZE activates, which is what the user asked for here.
+            maximized = window.maximize().is_ok();
+        } else {
+            maximized = maximize_without_activation(&window);
+        }
     }
     if activate {
         let _ = window.set_focus();
@@ -248,15 +283,6 @@ pub struct WindowState {
 
 /// Whether a saved rectangle still lands on a monitor (its centre inside one, and not absurdly small).
 pub fn on_some_monitor(state: &WindowState, monitors: &[(i32, i32, u32, u32)]) -> bool {
-    let mut maximized = false;
-    if maximize {
-        if activate {
-            // SW_MAXIMIZE activates, which is what the user asked for here.
-            maximized = window.maximize().is_ok();
-        } else {
-            maximized = maximize_without_activation(&window);
-        }
-    }
     if state.w < 200 || state.h < 150 {
         return false;
     }

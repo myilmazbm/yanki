@@ -200,12 +200,12 @@ impl NewWindowDecision {
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     let config = config::parse(&argv);
-    let paths = Paths::new(data_dir(&config));
-    let _ = std::fs::create_dir_all(&paths.data);
     if config.refused_test_switch {
         // A product build given a test switch: start nothing, write nothing (not even the log).
         std::process::exit(2);
     }
+    let paths = Paths::new(data_dir(&config));
+    let _ = std::fs::create_dir_all(&paths.data);
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",
@@ -247,9 +247,9 @@ fn main() {
         page_ready: AtomicBool::new(false),
         pending_path: Mutex::new(None),
         shown: AtomicBool::new(false),
+        maximize_on_show: AtomicBool::new(false),
         unread: AtomicU32::new(0),
         next_download: AtomicU64::new(1),
-        maximize_on_show: AtomicBool::new(false),
         paths,
         config,
     };
@@ -279,8 +279,9 @@ fn main() {
                 handle.exit(0);
                 return Ok(());
             }
-            ui::create_tray(&handle)?;
+            // The window first: it resolves the address, which the tray menu needs.
             build_window(&handle)?;
+            ui::create_tray(&handle)?;
             let link = handle.state::<Shell>().config.open_link.clone();
             if let Some(Ok(links::Route::Path(path))) = link.as_deref().map(links::parse) {
                 webview::open_path(&handle, path);

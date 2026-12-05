@@ -16,7 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { BrowserContext } from 'playwright-core';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, dir, expect, invoke, median, withShell } from './lib.ts';
+import { attach, dir, expect, invoke, median, waitUntil, withShell } from './lib.ts';
 import type { Shell } from './lib.ts';
 import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
@@ -401,6 +401,123 @@ export const scenarios: Record<string, Scenario> = {
         };
       },
     );
+  },
+
+  /** A ping that fails after a good load (a 503 of a front proxy) is tried again until the origin is pinned. */
+  async confirmretry(ctx) {
+    const { rig } = ctx;
+    rig.front.pingFailures = 2;
+    const port = await freePort();
+    try {
+      return await withShell(
+        {
+          name: 'confirmretry',
+          data: await freshData(ctx, 'confirmretry'),
+          args: args(`${rig.front.origin}/`, port),
+        },
+        async (shell) => {
+          const grant = await shell.waitFor('bridge.granted', () => true, 30_000);
+          const tries = kinds(shell, 'origin.confirm');
+          const retries = kinds(shell, 'origin.confirm-retry');
+          expect(
+            retries.length === 2 && tries.length === 3,
+            `confirmations ${String(tries.length)}, retries ${String(retries.length)}`,
+          );
+          expect(String(tries.at(-1)?.outcome).startsWith('Pinned'), 'the last try did not pin');
+          expect(grant.origin === rig.front.origin, `pinned ${String(grant.origin)}`);
+          return {
+            outcomes: tries.map((e) => e.outcome),
+            firstToGrantMs: Math.round(grant.t - (tries[0]?.t ?? grant.t)),
+          };
+        },
+      );
+    } finally {
+      rig.front.pingFailures = 0;
+    }
+  },
+
+  /**
+   * An address the user typed: one that answers 404, and a page that is no Yankı node, end on the unreachable page
+   * (which offers to change the address); changing it back to the node after a pin was dropped pins the node again
+   * in the same run.
+   */
+  async useraddress(ctx) {
+    const { rig } = ctx;
+    const side = await startSide();
+    const port = await freePort();
+    const data = await freshData(ctx, 'useraddress');
+    writeFileSync(
+      join(data, 'settings.json'),
+      JSON.stringify({ serverUrl: `${side.origin}/missing` }),
+    );
+    try {
+      return await withShell(
+        { name: 'useraddress', data, args: ['--test-debug-port', String(port)] },
+        async (shell) => {
+          const refused = await shell.waitFor(
+            'nav.done',
+            (e) => e.origin === side.origin && e.status === 404,
+          );
+          await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= refused.t);
+          const { browser, context } = await attach(port, LOCAL);
+          const pageAt = async (prefix: string) => {
+            await waitUntil(`a page at ${prefix}`, () =>
+              context.pages().some((pg) => pg.url().startsWith(prefix)),
+            );
+            const found = context.pages().find((pg) => pg.url().startsWith(prefix));
+            expect(found !== undefined, `no page at ${prefix}`);
+            return found;
+          };
+          const state = await invoke(await pageAt(LOCAL), 'local_state');
+          expect(
+            state.ok && (state.value as { canChange?: boolean }).canChange === true,
+            'the unreachable page does not offer to change the address',
+          );
+          // The node: pinned.
+          await invoke(await pageAt(LOCAL), 'local_set_address', {
+            address: `${rig.front.origin}/`,
+          });
+          const first = await shell.waitFor('bridge.granted');
+          // The node goes away; a reload ends on the unreachable page.
+          await rig.front.down();
+          const downAt = Date.now();
+          const nodePage = await pageAt(rig.front.origin);
+          await nodePage.reload().catch(() => undefined);
+          await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= downAt);
+          // The user types the address of a page that is no Yankı node: the pin goes, the page is not pinned,
+          // and the unreachable page comes back.
+          const setAt = Date.now();
+          await invoke(await pageAt(LOCAL), 'local_set_address', {
+            address: `${side.origin}/portal`,
+          });
+          const reset = await shell.waitFor('origin.reset', (e) => e.t >= setAt);
+          const notNode = await shell.waitFor('origin.not-a-node', (e) => e.t >= setAt);
+          await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= notNode.t);
+          // The node again: pinned anew in the same run, and its page has the bridge.
+          await rig.front.up();
+          const backAt = Date.now();
+          await invoke(await pageAt(LOCAL), 'local_set_address', {
+            address: `${rig.front.origin}/`,
+          });
+          const second = await shell.waitFor('bridge.granted', (e) => e.t >= backAt);
+          const node = await pageAt(rig.front.origin);
+          await node.waitForLoadState('load');
+          const hello = await invoke(node, 'desktop_hello');
+          expect(hello.ok, `no bridge after the address changed back: ${String(hello.error)}`);
+          await browser.close();
+          return {
+            firstGrant: first.origin,
+            reset: reset.previous,
+            notANode: notNode.reason,
+            secondGrant: second.origin,
+            grants: granted(shell).length,
+          };
+        },
+      );
+    } finally {
+      await rig.front.up();
+      await side.close();
+    }
   },
 
   /** A download lands where the shell chose; an executable type is saved only when the user says yes. */

@@ -220,7 +220,22 @@ pub fn local_set_address(
     };
     shell.save_user_address(&url).map_err(|e| e.to_string())?;
     shell.resolve_address();
-    shell.log.event("address.user-set", json!({ "origin": origin::origin_of(&url) }));
+    let new_origin = origin::origin_of(&url);
+    shell.log.event("address.user-set", json!({ "origin": new_origin }));
+    // Another origin than the pinned one: the pin goes, and the new address goes through the same confirmation
+    // (docs/protocol.md, "Düğümün kendi kökeni"); otherwise the new node would never get the bridge in this run.
+    if let Ok(mut nav) = shell.nav.lock() {
+        if nav.pinned().is_some() && nav.pinned() != new_origin.as_deref() {
+            let previous = nav.reset_pin();
+            shell.log.event("origin.reset", json!({ "previous": previous }));
+        }
+    }
+    // The unreachable page's schedule belongs to the old address.
+    if let Ok(mut r) = shell.retry.lock() {
+        r.attempt = 0;
+        r.next_at = None;
+        r.generation += 1;
+    }
     webview::navigate(&app, url);
     Ok(json!({ "ok": true }))
 }

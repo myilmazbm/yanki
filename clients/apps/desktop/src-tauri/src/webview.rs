@@ -2,7 +2,7 @@
 //! retry, downloads, permissions and the first-paint signal. Everything here runs on the UI thread; the WebView2
 //! objects live in thread-locals of that thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -49,6 +49,9 @@ thread_local! {
     static NAV_DOWNLOADED: RefCell<Option<u64>> = const { RefCell::new(None) };
     static CORE: RefCell<Option<ICoreWebView2>> = const { RefCell::new(None) };
     static DOWNLOADS: RefCell<HashMap<u64, Download>> = RefCell::new(HashMap::new());
+    /// Bumped by every top-level navigation the policy allows and every new confirmation: a confirmation retry
+    /// scheduled under an older value does nothing.
+    static CONFIRM_GEN: Cell<u64> = const { Cell::new(0) };
     static CHECKS: RefCell<HashMap<u64, (ICoreWebView2SaveFileSecurityCheckStartingEventArgs, ICoreWebView2Deferral)>> =
         RefCell::new(HashMap::new());
 }
@@ -244,6 +247,7 @@ unsafe fn on_navigation_starting(
         return Ok(());
     }
     shell.page_ready.store(false, Ordering::Relaxed);
+    CONFIRM_GEN.with(|g| g.set(g.get() + 1));
     NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = Some(id));
     Ok(())
 }
@@ -280,6 +284,7 @@ unsafe fn on_navigation_completed(
         || json!({ "url": source }),
     );
     let Some(url) = url else { return Ok(()) };
+    let shell_nav = shell.nav.lock().map(|p| p.is_shell_navigation(id)).unwrap_or(false);
     match completion {
         Completion::Loaded => {
             if origin::is_local(&url) {
@@ -287,13 +292,21 @@ unsafe fn on_navigation_completed(
             }
             let may = shell.nav.lock().map(|p| p.may_confirm(&url)).unwrap_or(false);
             if let (true, Some(origin)) = (may, origin) {
-                confirm(app, sender.clone(), origin);
+                let generation = CONFIRM_GEN.with(|g| {
+                    g.set(g.get() + 1);
+                    g.get()
+                });
+                confirm(app, sender.clone(), origin, ConfirmRun { attempt: 0, generation, shell_nav });
             }
         }
         Completion::Failed => {
-            // A page navigation answered 4xx (a link to a missing or forbidden resource) stays as it is; the
-            // network, a certificate or a 5xx means the server cannot be reached.
-            if !origin::is_local(&url) && (status == 0 || status >= 500) {
+            // The network, a certificate or a 5xx means the server cannot be reached. A 4xx on a navigation the
+            // page started (a link to a missing or forbidden resource) stays as it is; on the shell's own
+            // navigation (the configured address) it means the address leads nowhere, and the unreachable page
+            // retries and, for an address the user gave, offers to change it. 401 and 407 are sign-in challenges
+            // WebView2 answers or shows itself.
+            let shell_refused = shell_nav && status >= 400 && status != 401 && status != 407;
+            if !origin::is_local(&url) && (status == 0 || status >= 500 || shell_refused) {
                 show_unreachable(app, false);
             }
         }
@@ -302,9 +315,31 @@ unsafe fn on_navigation_completed(
     Ok(())
 }
 
+/// One confirmation attempt for a loaded page.
+#[derive(Clone, Copy)]
+struct ConfirmRun {
+    /// Attempts before this one (retries after a failed ping).
+    attempt: u32,
+    /// `CONFIRM_GEN` when the page loaded: a later navigation stops the retries.
+    generation: u64,
+    /// The page is the end of the shell's own navigation (the configured address and its server redirects).
+    shell_nav: bool,
+}
+
+/// A ping that failed for a reason that may pass (network, a 5xx of a front proxy while the node restarts, a
+/// timeout, too many requests). A 200 that does not confirm, or another 4xx, is an answer.
+fn transient(result: &std::result::Result<(u16, Vec<u8>), FetchError>) -> bool {
+    match result {
+        Err(_) => true,
+        Ok((status, _)) => *status >= 500 || *status == 408 || *status == 429,
+    }
+}
+
 /// The confirmation of T1 (a): the shell itself fetches `<origin>/api/v1/ping` through WebView2's network stack and
-/// pins the origin only if the node names it as its own `publicOrigin`.
-fn confirm(app: &AppHandle, core: ICoreWebView2, origin: String) {
+/// pins the origin only if the node names it as its own `publicOrigin`. A ping that fails for a reason that may pass
+/// is tried again with the unreachable page's back-off while the page stays on that origin (the web application
+/// is a single page: another full load may not come for hours).
+fn confirm(app: &AppHandle, core: ICoreWebView2, origin: String, run: ConfirmRun) {
     let a = app.clone();
     let url = format!("{origin}{PING_PATH}");
     let started = now_ms();
@@ -314,6 +349,7 @@ fn confirm(app: &AppHandle, core: ICoreWebView2, origin: String) {
         Box::new(move |result| {
             let shell = a.state::<Shell>();
             let ms = (now_ms() - started).round();
+            let retry = transient(&result);
             let outcome = match result {
                 Ok((status, body)) => shell
                     .nav
@@ -325,19 +361,86 @@ fn confirm(app: &AppHandle, core: ICoreWebView2, origin: String) {
                     PinOutcome::NotConfirmed("fetch")
                 }
             };
-            shell.log.event("origin.confirm", json!({ "origin": origin, "outcome": format!("{outcome:?}"), "ms": ms }));
-            if let PinOutcome::Pinned(pinned) = outcome {
-                grant_bridge(&a, &pinned);
+            shell.log.event(
+                "origin.confirm",
+                json!({ "origin": origin, "outcome": format!("{outcome:?}"), "ms": ms, "attempt": run.attempt }),
+            );
+            match outcome {
+                PinOutcome::Pinned(pinned) => grant_bridge(&a, &pinned),
+                PinOutcome::AlreadyPinned => {
+                    // The node answers again: the next outage starts the back-off from the beginning.
+                    if let Ok(mut r) = shell.retry.lock() {
+                        r.attempt = 0;
+                        r.next_at = None;
+                        r.generation += 1;
+                    }
+                }
+                PinOutcome::NotConfirmed(_) if retry => schedule_confirm(&a, origin, run),
+                PinOutcome::NotConfirmed(reason) => not_a_node(&a, &origin, reason, run),
+                PinOutcome::SecondOrigin => {}
             }
         }),
     );
 }
 
+fn current_generation() -> u64 {
+    CONFIRM_GEN.with(|g| g.get())
+}
+
+fn schedule_confirm(app: &AppHandle, origin: String, run: ConfirmRun) {
+    let next = ConfirmRun { attempt: run.attempt + 1, ..run };
+    let delay = backoff_seconds(next.attempt);
+    app.state::<Shell>().log.event("origin.confirm-retry", json!({ "origin": origin, "delayS": delay }));
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(delay));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            let shell = b.state::<Shell>();
+            let current = shell.current_origin.lock().ok().and_then(|c| c.clone());
+            let still_there = next.generation == current_generation() && current.as_deref() == Some(origin.as_str());
+            if let (true, Some(core)) = (still_there, core()) {
+                confirm(&b, core, origin, next);
+            }
+        });
+    });
+}
+
+/// The ping answered and does not confirm the origin. When that is the address the user typed (the shell's own
+/// navigation, on the configured origin, nothing pinned), the address leads to something that is not a Yankı
+/// node: the unreachable page says so much and offers to change it. An identity provider reached by redirect, a
+/// node an administrator configured, or a node that names another public origin keeps its page.
+fn not_a_node(app: &AppHandle, origin: &str, reason: &'static str, run: ConfirmRun) {
+    let shell = app.state::<Shell>();
+    let Some((address, source)) = shell.configured() else {
+        return;
+    };
+    let configured_origin = origin::origin_of(&address);
+    let applies = run.shell_nav
+        && run.generation == current_generation()
+        && source == crate::address::Source::User
+        && shell.pinned().is_none()
+        && configured_origin.as_deref() == Some(origin)
+        && matches!(reason, "absent" | "json" | "status");
+    if applies {
+        shell.log.event("origin.not-a-node", json!({ "origin": origin, "reason": reason }));
+        show_unreachable(app, false);
+    }
+}
+
+/// Counts the grants of a run: Tauri 2 adds capabilities but cannot take one back, so a grant after the user changed
+/// the address (`reset_pin`) is a new capability beside the earlier one. The earlier origin keeps an ACL entry that
+/// is not used: every bridge command checks the pinned origin again, the shell emits its events only to a page on
+/// the pinned origin, and the window can no longer navigate there unless the new node sends it.
+static GRANTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Exactly the bridge's commands (and listening to the shell's events), for the pinned origin only.
 fn grant_bridge(app: &AppHandle, origin: &str) {
     let shell = app.state::<Shell>();
     let pattern = format!("{origin}/*");
-    let capability = CapabilityBuilder::new("node-origin")
+    let n = GRANTS.fetch_add(1, Ordering::Relaxed);
+    let id = if n == 0 { "node-origin".to_string() } else { format!("node-origin-{n}") };
+    let capability = CapabilityBuilder::new(id)
         .remote(pattern.clone())
         .local(false)
         .window(WINDOW)
@@ -800,6 +903,7 @@ pub fn probe_state(app: &AppHandle) {
     let position = window.outer_position().ok().map(|p| (p.x, p.y));
     let size = window.inner_size().ok().map(|s| (s.width, s.height));
     let visible = window.is_visible().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
     let hwnd = window.hwnd().ok().map(|h| h.0 as isize);
     let _ = window.with_webview(move |wv| unsafe {
         use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller4, ICoreWebView2_9};
@@ -828,9 +932,8 @@ pub fn probe_state(app: &AppHandle) {
             "probe",
             json!({ "allowExternalDrop": external_drop.0, "defaultDownloadDialogOpen": dialog.0, "position": position,
                     "size": size, "visible": visible, "foreground": hwnd == Some(foreground),
+                    "maximized": maximized, "zoomed": zoomed, "normal": normal,
                     "pinned": shell.pinned(), "unread": shell.unread() }),
         );
     });
 }
-    let maximized = window.is_maximized().unwrap_or(false);
-                    "maximized": maximized, "zoomed": zoomed, "normal": normal,

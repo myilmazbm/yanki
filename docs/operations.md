@@ -1555,6 +1555,9 @@ güncellemesi (Microsoft Edge Update hizmeti; Edge güncelleme ilkeleriyle yöne
 Bildirimi; Windows'un kendi ilkesiyle kapatılır).
 
 **Pencere, tepsi, indirme.** Pencereyi kapatmak uygulamayı tepside bırakır; tepsi menüsündeki "Çık" uygulamayı bitirir.
+Adresi kullanıcı verdiyse tepsi menüsünde "Sunucu adresini değiştir" de bulunur (ilkeyle ya da kurulumla verilen adres
+uygulamadan değiştirilemez); kullanıcının verdiği adres 404 gibi bir hata dönerse ya da Yankı sunucusu olmayan bir sayfaya
+çıkarsa uygulama "sunucuya ulaşılamıyor" sayfasını gösterir ve adresi değiştirmeyi önerir.
 Tepsi simgesi ve görev çubuğu düğmesi okunmamış konuşma sayısını gösterir. Tepsi menüsündeki "Oturum açılınca başlat"
 kullanıcının `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` anahtarına `Yanki` değerini yazar (uygulama tepside,
 pencere açılmadan başlar). İndirmeler kullanıcının İndirilenler klasörüne gider, ilerleme görev çubuğu düğmesinde görünür;
