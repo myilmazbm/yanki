@@ -33,6 +33,24 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@types/node@24.13.3)(jsdom@31.0.1)(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0))
 
+  apps/desktop:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
+      '@yanki/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      eslint:
+        specifier: ^9.39.5
+        version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
+      playwright-core:
+        specifier: 1.65.1
+        version: 1.65.1
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
   apps/spike-message-list:
     dependencies:
       react:

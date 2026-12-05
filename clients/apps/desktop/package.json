@@ -1,0 +1,20 @@
+{
+  "name": "@yanki/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "The Windows desktop shell (Tauri 2, Rust under src-tauri) and its scenarios against a real node. The Rust checks and the scenarios need the Rust toolchain and are run by hand (README); the pnpm tasks here need neither.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "scenarios": "node harness/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@yanki/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "playwright-core": "1.65.1",
+    "typescript": "^5.9.3"
+  }
+}

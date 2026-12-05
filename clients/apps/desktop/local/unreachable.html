@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yankı</title>
+    <link rel="stylesheet" href="local.css" />
+    <script src="local.js" defer></script>
+  </head>
+  <body data-page="unreachable">
+    <main>
+      <h1 id="title" data-text="unreachableTitle"></h1>
+      <p id="body" data-text="unreachableBody"></p>
+      <p id="address" class="address"></p>
+      <p id="status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="retry" type="button" data-text="retryNow"></button>
+        <button
+          id="change"
+          type="button"
+          class="secondary"
+          data-text="changeAddress"
+          hidden
+        ></button>
+      </div>
+    </main>
+  </body>
+</html>

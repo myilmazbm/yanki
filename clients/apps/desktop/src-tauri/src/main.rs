@@ -1,0 +1,307 @@
+//! Yankı desktop shell (docs/m4-plan.md T1, T2, T7; docs/protocol.md "Düğümün kendi kökeni"): one window that loads
+//! the web application from the customer's own node, a tray icon, and the small bridge of `bridge.rs`. The README of
+//! this package lists the modules, the switches and how the shell is checked.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod address;
+mod autostart;
+mod bridge;
+mod cdp;
+mod config;
+mod downloads;
+mod i18n;
+mod links;
+mod log;
+mod origin;
+mod policy;
+mod registry;
+mod seams;
+mod shell;
+mod ui;
+mod update;
+mod webview;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use crate::config::Config;
+use crate::origin::NavPolicy;
+use crate::registry::{Hive, MemoryRegistry, Registry, WindowsRegistry};
+use crate::shell::{AddressState, Paths, Retry, Shell};
+use crate::ui::WINDOW;
+
+/// Runs in every top-level document before the page's own scripts. Tauri's IPC first tries `fetch` to
+/// `http://ipc.localhost`, which the node's CSP (`connect-src 'self'`) reports as a violation; refusing that one
+/// attempt before any request is made sends every call down the `postMessage` path, which raises none (spike, 3).
+/// It hides nothing and is not a security boundary: Tauri's ACL is.
+const INIT_SCRIPT: &str = r#"(() => {
+  const original = window.fetch;
+  window.fetch = function (input, init) {
+    const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url;
+    if (typeof target === 'string' && /^https?:\/\/ipc\.localhost\//.test(target))
+      return Promise.reject(new TypeError('custom-protocol IPC is not used by this shell'));
+    return original.apply(this, arguments);
+  };
+})();"#;
+
+/// Test runs only: the times the first message row of the timeline entered the DOM and was painted (two frames
+/// later), read by the harness over the DevTools port.
+const TEST_MEASURE_SCRIPT: &str = r#"(() => {
+  if (!location.protocol.startsWith('http')) return;
+  const m = { firstRow: null };
+  Object.defineProperty(window, '__yankiShellTest', { value: m });
+  const seen = () => document.querySelector('[role="feed"] [data-row]');
+  const o = new MutationObserver(() => {
+    if (m.firstRow || !seen()) return;
+    m.firstRow = { dom: performance.timeOrigin + performance.now(), visibility: document.visibilityState };
+    o.disconnect();
+    requestAnimationFrame(() => requestAnimationFrame(() => { m.firstRow.paint = performance.timeOrigin + performance.now(); }));
+  });
+  o.observe(document, { childList: true, subtree: true });
+})();"#;
+
+fn data_dir(config: &Config) -> PathBuf {
+    if let Some(d) = &config.test_data_dir {
+        return d.clone();
+    }
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("Yanki").join("Desktop")
+}
+
+/// A second launch hands its arguments to the running shell.
+fn second_instance(app: &AppHandle, argv: Vec<String>) {
+    let shell = app.state::<Shell>();
+    let other = config::parse(&argv);
+    shell.log.event("instance.second", json!({ "quit": other.quit, "link": other.open_link.is_some() }));
+    if other.quit {
+        ui::quit_app(app);
+        return;
+    }
+    // Test commands are honoured only by a shell that is itself a test run.
+    if shell.config.test && other.test {
+        if let (Some((x, y, w, h)), Some(window)) = (other.test_bounds, app.get_webview_window(WINDOW)) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+            shell.log.event("test.bounds", json!({ "x": x, "y": y, "w": w, "h": h }));
+        }
+        if other.test_show {
+            // Shown the way the shell shows it on its own: no activation.
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                let _ = window.show();
+                shell.log.event("test.shown", json!({}));
+            }
+        }
+        if other.test_probe {
+            webview::probe_state(app);
+        }
+        return;
+    }
+    match other.open_link.as_deref().map(links::parse) {
+        Some(Ok(links::Route::Path(path))) => {
+            ui::show_window(app, true);
+            webview::open_path(app, path);
+        }
+        Some(Err(reason)) => shell.log.event("link.refused", json!({ "reason": reason })),
+        _ => ui::show_window(app, true),
+    }
+}
+
+fn build_window(app: &AppHandle) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let state = shell.resolve_address();
+    let allowlist = if shell.config.test {
+        None
+    } else {
+        shell.registry.read_string(Hive::LocalMachine, address::POLICY_KEY, policy::AUTH_ALLOWLIST_VALUE).and_then(
+            |v| match policy::parse_allowlist(&v) {
+                Ok(list) => Some(list),
+                Err(e) => {
+                    shell.log.event("policy.allowlist-invalid", json!({ "error": format!("{e:?}") }));
+                    None
+                }
+            },
+        )
+    };
+    if let Some(list) = &allowlist {
+        if let Ok(mut nav) = shell.nav.lock() {
+            *nav = NavPolicy::new(policy::allowlist_origins(list));
+        }
+        shell.log.event("policy.allowlist", json!({ "entries": list.len() }));
+    }
+    let args = policy::browser_args(allowlist.as_deref(), &shell.config.test_args);
+
+    // The address is loaded only after the shell's navigation handlers are in place (webview::install); until then
+    // the window holds a blank page, or the setup page when there is no address.
+    let (initial, first) = match &state {
+        AddressState::Configured(url, _) => {
+            (WebviewUrl::External("about:blank".parse().expect("about:blank")), Some(url.clone()))
+        }
+        _ => (WebviewUrl::External(webview::start_url(&shell)), None),
+    };
+    let mut builder = WebviewWindowBuilder::new(app, WINDOW, initial)
+        .title(shell.strings.app_name)
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(480.0, 360.0)
+        .visible(false)
+        .focused(false)
+        .data_directory(shell.paths.profile.clone())
+        .additional_browser_args(&args)
+        .initialization_script(INIT_SCRIPT)
+        // T7: no drag and drop in the bridge; the web application's HTML5 path is used as it is.
+        .disable_drag_drop_handler()
+        .on_new_window(|url, _features| {
+            // `target=_blank` and `window.open`: never a second window. From the pinned origin an http(s) or mailto
+            // address goes to the system's program (the web module normally sends it through the bridge first).
+            NewWindowDecision::decide(url)
+        });
+    if shell.config.test {
+        builder = builder.initialization_script(TEST_MEASURE_SCRIPT);
+    }
+    let window = builder.build()?;
+    let _ = &window;
+    ui::restore_window_state(&window);
+    webview::install(app, first);
+    shell.log.event("window.built", json!({ "address": matches!(state, AddressState::Configured(..)) }));
+    Ok(())
+}
+
+/// The new-window rule needs the app; Tauri's callback gives none, so it reaches the one instance through a cell.
+struct NewWindowDecision;
+
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+impl NewWindowDecision {
+    fn decide(url: url::Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+        if let Some(app) = APP.get() {
+            let shell = app.state::<Shell>();
+            let external = seams::is_external_address(&url);
+            let from_pinned = shell.on_pinned_origin();
+            shell.log.event_with(
+                "window.new-refused",
+                json!({ "external": external, "fromPinned": from_pinned }),
+                || json!({ "url": url.as_str() }),
+            );
+            if external && from_pinned {
+                shell.opener.open_url(&url);
+            }
+        }
+        tauri::webview::NewWindowResponse::Deny
+    }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    let config = config::parse(&argv);
+    let paths = Paths::new(data_dir(&config));
+    let _ = std::fs::create_dir_all(&paths.data);
+    let log = Arc::new(log::Log::open(&paths.logs, config.test));
+    log.event(
+        "process.start",
+        json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION"), "test": config.test }),
+    );
+    seams::set_process_aumid();
+
+    let language = i18n::language();
+    let registry: Box<dyn Registry> =
+        if config.test { Box::new(MemoryRegistry::default()) } else { Box::new(WindowsRegistry) };
+    let (notifier, opener, prompter): (Box<dyn seams::Notifier>, Box<dyn seams::Opener>, Arc<dyn seams::Prompter>) =
+        if config.test {
+            let answer = config.test_download_answer.as_deref().map(|a| a == "yes");
+            (
+                Box::new(seams::Recorded { log: log.clone(), answer }),
+                Box::new(seams::Recorded { log: log.clone(), answer }),
+                Arc::new(seams::Recorded { log: log.clone(), answer }),
+            )
+        } else {
+            (
+                Box::new(seams::Desktop::new(log.clone())),
+                Box::new(seams::Desktop::new(log.clone())),
+                Arc::new(seams::Desktop::new(log.clone())),
+            )
+        };
+    let shell = Shell {
+        exe: std::env::current_exe().unwrap_or_default(),
+        language,
+        strings: i18n::strings(language),
+        log: log.clone(),
+        registry,
+        notifier,
+        opener,
+        prompter,
+        nav: Mutex::new(NavPolicy::new([])),
+        address: Mutex::new(AddressState::Missing),
+        retry: Mutex::new(Retry::default()),
+        current_origin: Mutex::new(None),
+        page_ready: AtomicBool::new(false),
+        pending_path: Mutex::new(None),
+        shown: AtomicBool::new(false),
+        unread: AtomicU32::new(0),
+        next_download: AtomicU64::new(1),
+        paths,
+        config,
+    };
+
+    let app = tauri::Builder::default()
+        // First: a second launch hands its arguments over and exits before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| second_instance(app, argv)))
+        .manage(shell)
+        .invoke_handler(tauri::generate_handler![
+            bridge::desktop_hello,
+            bridge::desktop_notify,
+            bridge::desktop_clear_notifications,
+            bridge::desktop_set_unread,
+            bridge::desktop_open_external,
+            bridge::desktop_update_status,
+            bridge::desktop_update_check,
+            bridge::local_state,
+            bridge::local_set_address,
+            bridge::local_retry_now,
+            bridge::local_change_address,
+        ])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let _ = APP.set(handle.clone());
+            if handle.state::<Shell>().config.quit {
+                // `--quit` with no shell running: nothing to do.
+                handle.exit(0);
+                return Ok(());
+            }
+            ui::create_tray(&handle)?;
+            build_window(&handle)?;
+            let link = handle.state::<Shell>().config.open_link.clone();
+            if let Some(Ok(links::Route::Path(path))) = link.as_deref().map(links::parse) {
+                webview::open_path(&handle, path);
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("tauri application");
+
+    app.run(|app, event| match event {
+        RunEvent::WindowEvent { label, event, .. } if label == WINDOW => match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                if let Some(w) = app.get_webview_window(WINDOW) {
+                    ui::save_window_state(&w);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                // Closing the window keeps the application in the tray; the tray menu's "Quit" ends it.
+                api.prevent_close();
+                if let Some(w) = app.get_webview_window(WINDOW) {
+                    ui::save_window_state(&w);
+                    let _ = w.hide();
+                }
+                app.state::<Shell>().log.event("window.hidden", json!({}));
+            }
+            _ => {}
+        },
+        RunEvent::Exit => {
+            app.state::<Shell>().log.event("process.exit", json!({}));
+        }
+        _ => {}
+    });
+}

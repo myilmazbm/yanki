@@ -4,3 +4,5 @@ coverage
 .turbo
 pnpm-lock.yaml
 packages/protocol/src/gen
+apps/desktop/src-tauri/target
+apps/desktop/src-tauri/gen

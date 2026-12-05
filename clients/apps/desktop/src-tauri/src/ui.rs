@@ -1,0 +1,255 @@
+//! The tray icon with the unread counter, the taskbar overlay mark, the tray menu, and the window's placement.
+
+use std::sync::atomic::Ordering;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+use crate::autostart;
+use crate::i18n::fill;
+use crate::shell::{read_json, write_json, Shell};
+
+pub const TRAY_ID: &str = "main";
+pub const WINDOW: &str = "main";
+
+const SIZE: u32 = 16;
+
+/// 3x5 digits, one row per byte (bits 2..0 = columns left to right).
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 1, 1, 1],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+
+fn put(px: &mut [u8], x: u32, y: u32, rgba: [u8; 4]) {
+    if x < SIZE && y < SIZE {
+        let i = ((y * SIZE + x) * 4) as usize;
+        px[i..i + 4].copy_from_slice(&rgba);
+    }
+}
+
+/// A red disc with the count (one digit; a plus mark above nine), 16x16 RGBA.
+pub fn badge_pixels(count: u32) -> Vec<u8> {
+    let mut px = vec![0u8; (SIZE * SIZE * 4) as usize];
+    let c = (SIZE as f32 - 1.0) / 2.0;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (dx, dy) = (x as f32 - c, y as f32 - c);
+            if dx * dx + dy * dy <= c * c + 1.0 {
+                put(&mut px, x, y, [0xc4, 0x1e, 0x1e, 0xff]);
+            }
+        }
+    }
+    let digit = count.min(9) as usize;
+    for (row, bits) in DIGITS[digit].iter().enumerate() {
+        for col in 0..3u32 {
+            if bits & (4 >> col) != 0 {
+                for sy in 0..2 {
+                    for sx in 0..2 {
+                        put(&mut px, 4 + col * 2 + sx, 3 + row as u32 * 2 + sy, [0xff; 4]);
+                    }
+                }
+            }
+        }
+    }
+    if count > 9 {
+        for (x, y) in [(13, 2), (12, 3), (13, 3), (14, 3), (13, 4)] {
+            put(&mut px, x, y, [0xff; 4]);
+        }
+    }
+    px
+}
+
+pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let s = shell.strings;
+    let open = MenuItem::with_id(app, "open", s.menu_open, true, None::<&str>)?;
+    let autostart_on = autostart::is_enabled(shell.registry.as_ref(), &shell.exe);
+    let autostart = CheckMenuItem::with_id(app, "autostart", s.menu_autostart, true, autostart_on, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", s.menu_quit, true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &autostart, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip(s.app_name)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => show_window(app, true),
+            "autostart" => {
+                let shell = app.state::<Shell>();
+                let on = !autostart::is_enabled(shell.registry.as_ref(), &shell.exe);
+                let result = autostart::set_enabled(shell.registry.as_ref(), &shell.exe, on);
+                shell.log.event("autostart.set", json!({ "on": on, "ok": result.is_ok() }));
+                let _ = autostart.set_checked(autostart::is_enabled(shell.registry.as_ref(), &shell.exe));
+            }
+            "quit" => quit_app(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_window(tray.app_handle(), true);
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+/// The unread counter: the tray icon's mark and tooltip, and the taskbar button's overlay.
+pub fn set_unread(app: &AppHandle, count: u32) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    shell.unread.store(count, Ordering::Relaxed);
+    let badge = (count > 0).then(|| Image::new_owned(badge_pixels(count), SIZE, SIZE));
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        match &badge {
+            Some(b) => tray.set_icon(Some(b.clone()))?,
+            None => tray.set_icon(app.default_window_icon().cloned())?,
+        }
+        let tip = if count == 0 {
+            shell.strings.app_name.to_string()
+        } else {
+            fill(shell.strings.tray_unread, "n", &count.to_string())
+        };
+        tray.set_tooltip(Some(tip))?;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        window.set_overlay_icon(badge)?;
+    }
+    shell.log.event("tray.unread", json!({ "count": count }));
+    Ok(())
+}
+
+/// Shows the window. `activate`: the user asked (tray, notice, a second launch) and it may take the focus; the shell
+/// showing it on its own (first paint) never takes it.
+pub fn show_window(app: &AppHandle, activate: bool) {
+    let shell = app.state::<Shell>();
+    if shell.config.test_hidden {
+        shell.log.event("window.show-suppressed", json!({ "activate": activate }));
+        return;
+    }
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return;
+    };
+    // Built with focused(false): show() uses SW_SHOWNOACTIVATE.
+    let _ = window.show();
+    if window.is_minimized().unwrap_or(false) && activate {
+        let _ = window.unminimize();
+    }
+    if activate {
+        let _ = window.set_focus();
+    }
+    shell.shown.store(true, Ordering::Relaxed);
+    shell.log.event("window.shown", json!({ "activate": activate }));
+}
+
+pub fn quit_app(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        save_window_state(&window);
+    }
+    app.state::<Shell>().log.event("process.quit", json!({}));
+    app.exit(0);
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]
+pub struct WindowState {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximized: bool,
+}
+
+/// Whether a saved rectangle still lands on a monitor (its centre inside one, and not absurdly small).
+pub fn on_some_monitor(state: &WindowState, monitors: &[(i32, i32, u32, u32)]) -> bool {
+    if state.w < 200 || state.h < 150 {
+        return false;
+    }
+    let cx = state.x as i64 + state.w as i64 / 2;
+    let cy = state.y as i64 + state.h as i64 / 2;
+    monitors
+        .iter()
+        .any(|&(x, y, w, h)| cx >= x as i64 && cx < x as i64 + w as i64 && cy >= y as i64 && cy < y as i64 + h as i64)
+}
+
+pub fn save_window_state(window: &WebviewWindow) {
+    let shell = window.app_handle().state::<Shell>();
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let previous: WindowState = read_json(&shell.paths.window_state);
+    // A maximized window keeps the restored rectangle it had.
+    let state = if maximized {
+        WindowState { maximized: true, ..previous }
+    } else {
+        let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+            return;
+        };
+        WindowState { x: pos.x, y: pos.y, w: size.width, h: size.height, maximized: false }
+    };
+    if state != previous {
+        let _ = write_json(&shell.paths.window_state, &state);
+    }
+}
+
+pub fn restore_window_state(window: &WebviewWindow) {
+    let shell = window.app_handle().state::<Shell>();
+    let state: WindowState = read_json(&shell.paths.window_state);
+    if state.w == 0 {
+        return;
+    }
+    let monitors: Vec<(i32, i32, u32, u32)> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height))
+        .collect();
+    if !on_some_monitor(&state, &monitors) {
+        shell.log.event("window.state-ignored", json!({}));
+        return;
+    }
+    let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
+    let _ = window.set_size(tauri::PhysicalSize::new(state.w, state.h));
+    if state.maximized {
+        let _ = window.maximize();
+    }
+    shell.log.event(
+        "window.restored",
+        json!({ "x": state.x, "y": state.y, "w": state.w, "h": state.h, "maximized": state.maximized }),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_off_every_monitor_is_not_restored() {
+        let monitors = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)];
+        let on = WindowState { x: 100, y: 100, w: 1200, h: 800, maximized: false };
+        assert!(on_some_monitor(&on, &monitors));
+        assert!(on_some_monitor(&WindowState { x: 2500, ..on }, &monitors));
+        assert!(!on_some_monitor(&WindowState { x: -5000, ..on }, &monitors));
+        assert!(!on_some_monitor(&WindowState { w: 10, ..on }, &monitors));
+    }
+
+    #[test]
+    fn the_badge_marks_more_than_nine() {
+        let nine = badge_pixels(9);
+        let many = badge_pixels(12);
+        assert_ne!(nine, many);
+        assert_eq!(nine.len(), 16 * 16 * 4);
+    }
+}
