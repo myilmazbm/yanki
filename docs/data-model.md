@@ -181,9 +181,14 @@ Karşılaştırma SQL Server'ın `uniqueidentifier` sıralamasına göredir (son
 - `visible_from_seq bigint` (M2, K7): görünürlük sınırı. `seq < visible_from_seq` olan mesajlar ve onların
   değişiklikleri bu üyeye hiçbir yoldan verilmez. İlk üyeler ve kanal üyeleri 1; sonradan eklenen üye geçmiş dahil
   edilmezse `last_seq + 1`. Çıkarılan üyenin satırı silinir (K7 (d)).
-- `IX (user_id) INCLUDE (last_read_seq, mention_count, muted, notify_level, role, visible_from_seq)`: "konuşma
+- `IX (user_id) INCLUDE (last_read_seq, mention_count, muted, notify_level, role, visible_from_seq, joined_at)`: "konuşma
   listem" (`GET /api/v1/sync`) kullanıcıya seek eder ve üye kolonlarını doğrudan indeksten okur; binlerce üyeliği olan
-  kullanıcı satır başına anahtar araması ödemez.
+  kullanıcı satır başına anahtar araması ödemez. `joined_at` M4'te eklendi (`M4Files`; `/sync` satırının `joinedAt`'i, T16):
+  indekste olmadığında her üyelik satırı bir anahtar araması ödüyordu. Ölçüm (tanısal; 2026-12-06, paylaşılan makinede
+  SQL Server 2025 Express LocalDB, M3 çiftinin nüfusu: 15.050 kullanıcı, 4.492.963 üyelik, sıcak önbellek, fiziksel okuma 0,
+  `dm_exec_query_stats`'tan yürütme başına, üç dönüşümlü tur): `/sync` okuması 1.004 kullanıcılık örnekte (ortanca 250 üyelik)
+  `joined_at` indekssiz 3.170 mantıksal okuma ve 2,05–2,08 ms CPU, indeksle 1.895 okuma ve 1,36 ms CPU (M3'ün 1.896 okuma ve
+  1,35–1,38 ms'siyle aynı); en üst ondalıktaki 300 kullanıcıda 7.042'ye karşı 4.219 okuma.
 - `CHECK (last_read_seq >= 0 AND mention_count >= 0 AND visible_from_seq >= 1)`.
 
 ### Mesajlar
@@ -1212,9 +1217,16 @@ dokunulmaz (mention sayacı `mention_count`, `/sync`'in kapsayan indeksi M2'den 
 
 M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tablolar: `upload_sessions`, `upload_parts`,
 `scanner_proofs`, `file_share_checks`, `file_policy`, `desktop_releases`, `desktop_update_envelopes` (yukarıda "Dosyalar
-(M4)"). `messages`,
-`conversations` ve `conversation_members`'a dokunulmaz: göçün iki yöndeki SQL'i bu tabloları adlandırmaz, sütunları, indeksleri
-ve satırları aynı kalır; göç bu yüzden `LargeTableMigrations`'ta değildir ve 100M mesajlık veritabanında da kısa sürer.
+(M4)"). `messages` ve `conversations`'a dokunulmaz. `conversation_members`'ın sütunları ve satırları aynı kalır; tek değişen
+`IX_conversation_members_user_id`'dir.
+
+- **Elle yazılan adım: üye indeksi yeniden kurulur** (lider kararı, `m4-contract-list`; yukarıdaki 4. kuralın adlı
+  istisnası). `/sync` satırı M4'te `joinedAt` taşır; `joined_at` indeksin INCLUDE listesine girer (ölçülen nedeni yukarıda,
+  `conversation_members`). `Up()` indeksi tek ifadeyle, `CREATE INDEX ... WITH (DROP_EXISTING = ON)` ile yeniden kurar: indeks
+  hiçbir an yoktur. `Down()` aynı biçimde M2'nin listesine döner. Yeniden kurma bütün üyelik satırlarını okur: süresi üyelik
+  satırı sayısıyla büyür ve bu sürede tablo kilitlidir (çevrimiçi indeks işlemi kullanılmaz; düğümler durmuşken uygulanır,
+  5. kural). Göç bu yüzden `LargeTableMigrations`'tadır (`conversation_members`): tablo 100.000 satırı aşıyorsa başlangıçta
+  uygulanmaz, `yanki migrate` ile uygulanır. Büyük bir veritabanındaki süresini M4'ün ölçüm paketi kaydeder.
 
 - **Elle yazılan adım: `attachments` yeniden kurulur.** Tablo ilk göçten beri vardır ama M4'ten önce hiçbir kod ona yazmaz;
   birincil anahtar sütununun tipi değiştiği için (sıralı GUID → `binary(16)` UUIDv7) EF'in sütun sütun `AlterColumn`'u
@@ -1224,7 +1236,9 @@ ve satırları aynı kalır; göç bu yüzden `LargeTableMigrations`'ta değildi
 - `Down()` M4 tablolarını ve satırlarını düşürür, `attachments`'ı M3 biçimiyle (boş) yeniden kurar: M3 kodu bunların hiçbirini
   okumaz. Paydaki dosyalar kalır; M4'ten M3'e dönüşte pay klasörü ayrıca temizlenir (`docs/operations.md` §13).
 - `M4FilesMigrationTests`: M3 verisi olan veritabanında; yazılmış bir `attachments` satırı göçü durdurur ve şema değişmez;
-  ileri, geri, ileri; üç sıcak tablonun sütunları, indeksleri ve satırı aynı kalır; iki yöndeki SQL onları adlandırmaz.
+  ileri, geri, ileri; üç sıcak tablonun sütunları, indeksleri ve satırı aynı kalır; üye indeksinin INCLUDE listesi ileride
+  `joined_at`'i taşır, geride taşımaz; iki yöndeki SQL'de bu tabloları adlandıran tek satır üye indeksinin
+  `DROP_EXISTING` ile yeniden kurulmasıdır.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 
