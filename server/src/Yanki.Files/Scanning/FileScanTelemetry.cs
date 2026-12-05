@@ -110,6 +110,12 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = 4312, Level = LogLevel.Information, Message = "A file check was interrupted by node shutdown; the file is given a new job (no attempt spent).")]
     public static partial void Interrupted(ILogger logger);
 
+    [LoggerMessage(EventId = 4313, Level = LogLevel.Warning, Message = "The scanner proof on this node expires at {ExpiresAt:u} (in {Days} day(s)); after that files end 'not scanned'. Run 'yanki doctor --prove-scanner' before then.")]
+    public static partial void ProofExpiresSoon(ILogger logger, DateTime expiresAt, int days);
+
+    [LoggerMessage(EventId = 4314, Message = "Microsoft Defender's status on this node: {Status}.")]
+    public static partial void DefenderStatus(ILogger logger, LogLevel level, string status);
+
     [LoggerMessage(EventId = 4310, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
 }

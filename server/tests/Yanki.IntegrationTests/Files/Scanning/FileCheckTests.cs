@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
+using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Core.Hosting;
@@ -31,6 +32,10 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     private const int PartSize = 4096;
     private static readonly byte[] Marker = Encoding.ASCII.GetBytes("YANKI-FAKE-HARMFUL-MARKER");
     private static readonly ScannerProvider Provider = new("{00000000-0000-0000-0000-0000000000AA} Fake provider", "1.0.0.0 fake.dll");
+    private static readonly ScannerProvider DefenderProvider =
+        new(DefenderStatusMonitor.DefenderProviderClsid + " Windows Defender IOfficeAntiVirus implementation", "4.18.1.0 MpOav.dll");
+
+    private static readonly DefenderStatusReading DefenderActive = new("Normal", true, true, true);
 
     private readonly string _root = Path.Combine(Path.GetTempPath(), "yanki-tests", "scan-" + Guid.NewGuid().ToString("N"));
     private readonly string _nodeId = "scan-" + Guid.NewGuid().ToString("N")[..8];
@@ -424,6 +429,77 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         return (wall, baseline, peak, results, GC.GetTotalAllocatedBytes(precise: true) - allocated);
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_proof_one_day_past_its_maximum_age_is_not_valid_and_the_doctor_says_it_expired()
+    {
+        Harness h = await CreateAsync(proofAge: TimeSpan.FromDays(31)); // default maximum: 30 days
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(id, null, Token));
+        Assert.Equal(0, h.Scanner.Calls);
+
+        DoctorResult doctor = await h.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Error, doctor.Severity);
+        Assert.Contains("EXPIRED", doctor.Message, StringComparison.Ordinal);
+
+        // Renewed by the operator's action, the same node calls files clean again.
+        Assert.True((await h.ProofAction(pinnedNodeId: true).RunAsync(Token)).Detected);
+        Guid after = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(after, null, Token)).State);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_proof_about_to_expire_still_scans_and_the_doctor_warns_with_the_date()
+    {
+        Harness h = await CreateAsync(proofAge: TimeSpan.FromDays(25.5)); // 4.5 days left
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+        Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(id, null, Token)).State);
+
+        DoctorResult doctor = await h.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Warning, doctor.Severity);
+        Assert.Contains("expires at", doctor.Message, StringComparison.Ordinal);
+        Assert.Contains("in 4 day(s)", doctor.Message, StringComparison.Ordinal);
+        Assert.True(doctor.Details!.ContainsKey("proofExpiresAt"));
+
+        // Ten days younger it is not yet worth a warning (other tests' failed files may still make doctor warn).
+        h = await CreateAsync(proofAge: TimeSpan.FromDays(15.5));
+        Assert.DoesNotContain("expires", (await h.Doctor().RunAsync(Token)).Message, StringComparison.Ordinal);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Defender_off_or_passive_makes_the_proof_invalid_and_an_unknown_status_leaves_it_to_the_age()
+    {
+        foreach (DefenderStatusReading reading in new[]
+        {
+            DefenderActive with { RealTimeProtectionEnabled = false },
+            DefenderActive with { AMRunningMode = "Passive" },
+        })
+        {
+            Harness off = await CreateAsync(provider: DefenderProvider, defender: reading);
+            Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+            Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await off.Processor.CheckAsync(id, null, Token));
+            Assert.Equal(0, off.Scanner.Calls);
+            DoctorResult doctor = await off.Doctor().RunAsync(Token);
+            Assert.Equal(DoctorSeverity.Error, doctor.Severity);
+            Assert.Contains("Defender", doctor.Message, StringComparison.Ordinal);
+        }
+
+        // The status cannot be read (no rights, the class absent): the proof is used; doctor says "status unknown".
+        Harness unknown = await CreateAsync(provider: DefenderProvider, defender: DefenderStatusReading.Unreadable("access denied, HRESULT 0x80041003"));
+        Guid scanned = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await unknown.Processor.CheckAsync(scanned, null, Token)).State);
+        DoctorResult unknownDoctor = await unknown.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Warning, unknownDoctor.Severity);
+        Assert.StartsWith("status unknown", unknownDoctor.Details!["defenderStatus"], StringComparison.Ordinal);
+
+        // A provider that is not Defender: Defender's status is not read at all, the proof (and its age) decide.
+        Harness other = await CreateAsync(defender: DefenderActive with { RealTimeProtectionEnabled = false });
+        Guid otherId = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await other.Processor.CheckAsync(otherId, null, Token)).State);
+        Assert.Equal(0, other.DefenderReader.Reads);
+    }
+
     // ---- harness ----
 
     /// <summary>Runs every due check job (the class shares one database: other tests may have left jobs).</summary>
@@ -434,22 +510,32 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         }
     }
 
-    private async Task<Harness> CreateAsync(bool proof = true, bool scanning = true, string roles = "api,worker", long provenBytes = FileContract.MaxFileBytesCeiling)
+    private async Task<Harness> CreateAsync(
+        bool proof = true,
+        bool scanning = true,
+        string roles = "api,worker",
+        long provenBytes = FileContract.MaxFileBytesCeiling,
+        ScannerProvider? provider = null,
+        DefenderStatusReading? defender = null,
+        TimeSpan? proofAge = null)
     {
         Directory.CreateDirectory(_root);
+        provider ??= Provider;
         if (proof)
         {
-            await WriteProofAsync(Provider, provenBytes);
+            await WriteProofAsync(provider, provenBytes, checkedAt: fixture.Clock.GetUtcNow().UtcDateTime - (proofAge ?? TimeSpan.Zero));
         }
         else
         {
             await ExecuteAsync("DELETE FROM scanner_proofs WHERE node_id = @node", new SqlParameter("@node", _nodeId));
         }
 
-        return new Harness(fixture, _root, _nodeId, scanning, roles);
+        var h = new Harness(fixture, _root, _nodeId, scanning, roles, defender: defender ?? DefenderActive);
+        h.Scanner.Provider = provider;
+        return h;
     }
 
-    private Task WriteProofAsync(ScannerProvider provider, long size, bool detected = true) =>
+    private Task WriteProofAsync(ScannerProvider provider, long size, bool detected = true, DateTime? checkedAt = null) =>
         new ScannerProofStore(fixture.Resolve<SqlConnectionSource>()).WriteAsync(
             new ScannerProof
             {
@@ -458,7 +544,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 ProviderVersion = provider.Version,
                 ProvenSizeBytes = size,
                 Detected = detected,
-                CheckedAt = DateTime.UtcNow,
+                CheckedAt = checkedAt ?? fixture.Clock.GetUtcNow().UtcDateTime,
             },
             Token);
 
@@ -544,7 +630,14 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         private readonly NodeInfo _node;
         private readonly IOptions<FilesOptions> _options;
 
-        public Harness(YankiDatabaseFixture fixture, string root, string nodeId, bool scanning, string roles, IMalwareScanner? realScanner = null)
+        public Harness(
+            YankiDatabaseFixture fixture,
+            string root,
+            string nodeId,
+            bool scanning,
+            string roles,
+            IMalwareScanner? realScanner = null,
+            DefenderStatusReading? defender = null)
         {
             _fixture = fixture;
             _node = NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = roles }, TimeProvider.System);
@@ -556,11 +649,16 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
             SqlConnectionSource sql = fixture.Resolve<SqlConnectionSource>();
             var store = new FileCheckStore(sql);
+            _store = store;
+            _realScanner = realScanner;
+            DefenderReader = new FakeDefenderReader(defender ?? DefenderActive);
+            Defender = new DefenderStatusMonitor(DefenderReader, fixture.Clock, NullLogger<DefenderStatusMonitor>.Instance);
             Processor = new FileCheckProcessor(
                 store,
                 new ShareBlobStore(root),
                 realScanner ?? Scanner,
                 new ScannerProofStore(sql),
+                Defender,
                 new FilePolicyReader(sql, fixture.Clock),
                 fixture.Resolve<IJobQueue>(),
                 _options,
@@ -579,7 +677,29 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 NullLogger<FileCheckWorker>.Instance);
         }
 
+        private readonly FileCheckStore _store;
+        private readonly IMalwareScanner? _realScanner;
+
         public FakeScanner Scanner { get; } = new();
+
+        public FakeDefenderReader DefenderReader { get; }
+
+        public DefenderStatusMonitor Defender { get; }
+
+        public FileScannerDoctorCheck Doctor()
+        {
+            SqlConnectionSource sql = _fixture.Resolve<SqlConnectionSource>();
+            return new FileScannerDoctorCheck(
+                _options,
+                _node,
+                _realScanner ?? Scanner,
+                new ScannerProofStore(sql),
+                Defender,
+                new FilePolicyReader(sql, _fixture.Clock),
+                _store,
+                new ServiceCollection().BuildServiceProvider(),
+                _fixture.Clock);
+        }
 
         public FakeWriter Writer { get; }
 
@@ -599,12 +719,25 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 Scanner,
                 new FakeSample(),
                 new ScannerProofStore(sql),
+                Defender,
                 new FilePolicyReader(sql, _fixture.Clock),
                 _options,
                 _node,
                 configuration,
                 _fixture.Clock,
                 NullLogger<ScannerProofAction>.Instance);
+        }
+    }
+
+    /// <summary>Defender's status as the test sets it; counts the reads (none for another provider).</summary>
+    private sealed class FakeDefenderReader(DefenderStatusReading reading) : IDefenderStatusReader
+    {
+        public int Reads { get; private set; }
+
+        public DefenderStatusReading Read()
+        {
+            Reads++;
+            return reading;
         }
     }
 

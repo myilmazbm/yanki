@@ -12,7 +12,8 @@ namespace Yanki.Files.Scanning;
 /// <summary>
 /// <c>yanki doctor</c>'s <c>files-scanner</c> check (M4 exit lines 3 and 10; plan T10 "Yayın", T13): is scanning on, is an
 /// antimalware provider registered, does this node hold a valid proof and for what size, which live nodes scan (with their
-/// proofs) and which publish, and how many files could not be scanned or were not scanned in the last 24 hours. It scans
+/// proofs) and which publish, when the proof expires, Microsoft Defender's own status where the provider is Defender alone,
+/// and how many files could not be scanned or were not scanned in the last 24 hours. It scans
 /// nothing; the proof is made by <c>yanki doctor --prove-scanner</c> (<see cref="ScannerProofAction"/>).
 /// </summary>
 public sealed class FileScannerDoctorCheck(
@@ -20,6 +21,7 @@ public sealed class FileScannerDoctorCheck(
     INodeInfo node,
     IMalwareScanner scanner,
     ScannerProofStore proofs,
+    DefenderStatusMonitor defender,
     FilePolicyReader policies,
     FileCheckStore checks,
     IServiceProvider services,
@@ -71,17 +73,25 @@ public sealed class FileScannerDoctorCheck(
         }
 
         details["fileLimitBytes"] = policy.MaxFileBytes.ToString(CultureInfo.InvariantCulture);
-        ProofStatus status = ScannerProofs.Evaluate(own, provider, policy.MaxFileBytes);
+
+        // Defender's status is read now (not the job's cached read): doctor shows the state at this moment.
+        var conditions = new ProofConditions(
+            time.GetUtcNow().UtcDateTime,
+            TimeSpan.FromDays(options.Value.ScannerProofMaxAgeDays),
+            defender.Get(provider, fresh: true));
+        details["defenderStatus"] = conditions.Defender.Describe();
+        details["proofMaxAgeDays"] = options.Value.ScannerProofMaxAgeDays.ToString(CultureInfo.InvariantCulture);
+        ProofStatus status = ScannerProofs.Evaluate(own, provider, policy.MaxFileBytes, conditions);
         details["proof"] = ScannerProofs.Describe(status);
+        int? daysLeft = null;
         if (own is not null)
         {
             details["provenBytes"] = own.ProvenSizeBytes.ToString(CultureInfo.InvariantCulture);
             details["proofCheckedAt"] = own.CheckedAt.ToString("u", CultureInfo.InvariantCulture);
-
-            // Shown only: no maximum age is enforced yet (a decision of the lead after the laboratory, K8). The registration a
-            // proof is matched to does not change when real-time protection is turned off or the engine is updated.
-            TimeSpan age = time.GetUtcNow().UtcDateTime - DateTime.SpecifyKind(own.CheckedAt, DateTimeKind.Utc);
+            TimeSpan age = conditions.Now - DateTime.SpecifyKind(own.CheckedAt, DateTimeKind.Utc);
             details["proofAgeDays"] = Math.Max(0, (int)age.TotalDays).ToString(CultureInfo.InvariantCulture);
+            details["proofExpiresAt"] = ScannerProofs.ExpiresAt(own, conditions.MaxAge).ToString("u", CultureInfo.InvariantCulture);
+            daysLeft = FileCheckProcessor.DaysToExpiry(own, conditions);
         }
 
         if (!worker)
@@ -101,10 +111,40 @@ public sealed class FileScannerDoctorCheck(
             return DoctorResult.Error("No antimalware (AMSI) provider is registered: files end 'not scanned'.", details);
         }
 
+        if (status == ProofStatus.Expired)
+        {
+            return DoctorResult.Error(
+                $"The scanner proof on this node EXPIRED at {details["proofExpiresAt"]} (older than {details["proofMaxAgeDays"]} days): files end 'not scanned'. Run 'yanki doctor --prove-scanner'.",
+                details);
+        }
+
+        if (status is ProofStatus.DefenderRealTimeProtectionOff or ProofStatus.DefenderNotRunningNormally)
+        {
+            return DoctorResult.Error(
+                $"Microsoft Defender's status makes the scanner proof invalid ({conditions.Defender.Describe()}): files end 'not scanned'. Turn real-time protection on / bring Defender back to normal (active) mode, then run 'yanki doctor --prove-scanner'.",
+                details);
+        }
+
         if (status != ProofStatus.Valid)
         {
             return DoctorResult.Error(
                 $"No valid scanner proof on this node ({ScannerProofs.Describe(status)}): files end 'not scanned'. Run 'yanki doctor --prove-scanner'.",
+                details);
+        }
+
+        if (daysLeft is int left && left <= FileCheckProcessor.ExpiryWarningDays)
+        {
+            return DoctorResult.Warning(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The scanner proof on this node expires at {details["proofExpiresAt"]} (in {left} day(s)); after that files end 'not scanned'. Run 'yanki doctor --prove-scanner' before then."),
+                details);
+        }
+
+        if (conditions.Defender.Activity == DefenderActivity.Unknown)
+        {
+            return DoctorResult.Warning(
+                $"Microsoft Defender's status could not be read ({conditions.Defender.Describe()}): the proof is used, and its maximum age is the only safeguard against a Defender that stopped scanning.",
                 details);
         }
 

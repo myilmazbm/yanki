@@ -71,8 +71,9 @@ public sealed class ScannerFailedException : Exception
 /// </summary>
 /// <remarks>
 /// <para><b>Never "clean" without proof.</b> "Clean" is written only when (1) every recorded part matched, (2) scanning is
-/// on, (3) the node's proof was valid for the provider registered just before the scan and covers both the policy's limit
-/// and this file, (4) the provider answered "no detection" by the documented rule, and (5) the provider registered just
+/// on, (3) the node's proof was valid for the provider registered just before the scan, covers both the policy's limit
+/// and this file, is younger than its maximum age and (for Microsoft Defender alone) Defender's status does not say it is
+/// off or passive, (4) the provider answered "no detection" by the documented rule, and (5) the provider registered just
 /// after the scan is the same one. Anything else is "harmful", "could not be scanned" or "not scanned".</para>
 /// <para>The verdict states (docs/protocol.md): a part that does not match, a missing session or parts that do not add up
 /// end <see cref="ScanStatus.Failed"/> / <see cref="ScanDetail.PartMismatch"/>; a provider error on the last attempt, an
@@ -87,6 +88,7 @@ public sealed class FileCheckProcessor(
     IBlobStore blobs,
     IMalwareScanner scanner,
     ScannerProofStore proofs,
+    DefenderStatusMonitor defender,
     FilePolicyReader policies,
     IJobQueue jobs,
     IOptions<FilesOptions> options,
@@ -98,7 +100,12 @@ public sealed class FileCheckProcessor(
     /// <summary>The read block (pooled).</summary>
     public const int BlockBytes = 1 << 20;
 
+    /// <summary>Days before a proof expires from which doctor and event 4313 warn.</summary>
+    public const int ExpiryWarningDays = 7;
+
+    private readonly Lock _noteGate = new();
     private ProofStatus? _lastProofStatus;
+    private int? _lastExpiryWarningDays;
 
     /// <summary>True when the verdict writer this job needs is registered (m4-files-message).</summary>
     public bool CanRun => services.GetService<IAttachmentVerdictWriter>() is not null;
@@ -172,7 +179,7 @@ public sealed class FileCheckProcessor(
             EffectiveFilePolicy policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
             ProofStatus status = subject.SizeBytes > ScanBuffer.MaxLength
                 ? ProofStatus.SizeNotCovered
-                : ScannerProofs.Evaluate(proof, before, Math.Max(policy.MaxFileBytes, subject.SizeBytes));
+                : ScannerProofs.Evaluate(proof, before, Math.Max(policy.MaxFileBytes, subject.SizeBytes), Conditions(before, fresh: false));
             NoteProofStatus(status);
             if (status != ProofStatus.Valid)
             {
@@ -489,15 +496,70 @@ public sealed class FileCheckProcessor(
         await store.MarkContentDeletedAsync(id, Now(), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// What the proof is judged against now: the time, <c>Yanki:Files:ScannerProofMaxAgeDays</c> and, where the provider is
+    /// Microsoft Defender alone, Defender's own status (read at most once a minute; <paramref name="fresh"/> reads now).
+    /// </summary>
+    public ProofConditions Conditions(ScannerProvider? provider, bool fresh) =>
+        new(time.GetUtcNow().UtcDateTime, TimeSpan.FromDays(options.Value.ScannerProofMaxAgeDays), defender.Get(provider, fresh));
+
+    /// <summary>
+    /// The maintenance's look at this node's proof, so the signals do not wait for the next upload: event 4303 when the
+    /// proof stops being valid (expired, Defender off, provider changed), event 4313 once a day from
+    /// <see cref="ExpiryWarningDays"/> days before it expires. Does nothing when scanning is off.
+    /// </summary>
+    public async Task ReviewProofAsync(CancellationToken cancellationToken)
+    {
+        if (!options.Value.ScanWithAmsi)
+        {
+            return;
+        }
+
+        ScannerProvider? provider = scanner.ReadProvider();
+        ScannerProof? proof = await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
+        EffectiveFilePolicy policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
+        ProofConditions conditions = Conditions(provider, fresh: false);
+        ProofStatus status = ScannerProofs.Evaluate(proof, provider, policy.MaxFileBytes, conditions);
+        NoteProofStatus(status);
+        if (status == ProofStatus.Valid && DaysToExpiry(proof!, conditions) is int days and <= ExpiryWarningDays)
+        {
+            lock (_noteGate)
+            {
+                if (days == _lastExpiryWarningDays)
+                {
+                    return;
+                }
+
+                _lastExpiryWarningDays = days;
+            }
+
+            FileScanLog.ProofExpiresSoon(logger, ScannerProofs.ExpiresAt(proof!, conditions.MaxAge), days);
+        }
+    }
+
+    /// <summary>Whole days left before <paramref name="proof"/> expires (0 on its last day).</summary>
+    public static int DaysToExpiry(ScannerProof proof, ProofConditions conditions)
+    {
+        ArgumentNullException.ThrowIfNull(conditions);
+        TimeSpan left = ScannerProofs.ExpiresAt(proof, conditions.MaxAge) - conditions.Now;
+        return left <= TimeSpan.Zero ? 0 : (int)left.TotalDays;
+    }
+
     private void NoteProofStatus(ProofStatus status)
     {
-        if (status != _lastProofStatus)
+        lock (_noteGate)
         {
-            _lastProofStatus = status;
-            if (status != ProofStatus.Valid)
+            if (status == _lastProofStatus)
             {
-                FileScanLog.NoValidProof(logger, ScannerProofs.Describe(status));
+                return;
             }
+
+            _lastProofStatus = status;
+        }
+
+        if (status != ProofStatus.Valid)
+        {
+            FileScanLog.NoValidProof(logger, ScannerProofs.Describe(status));
         }
     }
 

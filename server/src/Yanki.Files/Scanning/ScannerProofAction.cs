@@ -25,6 +25,7 @@ public sealed class ScannerProofAction(
     IMalwareScanner scanner,
     IScannerTestSample sample,
     ScannerProofStore proofs,
+    DefenderStatusMonitor defender,
     FilePolicyReader policies,
     IOptions<FilesOptions> options,
     INodeInfo node,
@@ -102,7 +103,13 @@ public sealed class ScannerProofAction(
         string sizeText = string.Create(CultureInfo.InvariantCulture, $"{size:N0} bytes");
         if (detected)
         {
-            return new ProofAttempt(true, true, $"The scanner detected the test sample at the end of a {sizeText} buffer: this node may call files clean.");
+            // The proof is written either way (the laboratory needs to see what AMSI answers in each state), but a Defender
+            // that is off or passive keeps it from being used until that is fixed.
+            DefenderStatus status = defender.Get(provider, fresh: true);
+            int maxAgeDays = options.Value.ScannerProofMaxAgeDays;
+            return status.InvalidatesProof
+                ? new ProofAttempt(true, true, $"The scanner detected the test sample at the end of a {sizeText} buffer, but Microsoft Defender's status is {status.Describe()}: files on this node end 'not scanned' until that is fixed.")
+                : new ProofAttempt(true, true, string.Create(CultureInfo.InvariantCulture, $"The scanner detected the test sample at the end of a {sizeText} buffer: this node may call files clean for {maxAgeDays} day(s) (Yanki:Files:ScannerProofMaxAgeDays)."));
         }
 
         string why = !sameProvider

@@ -267,5 +267,15 @@ public sealed class FileCheckWorker(
         {
             FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }
+
+        try
+        {
+            // The proof's signals (expired, about to expire, Defender off) must not wait for the next upload.
+            await processor.ReviewProofAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
+        }
     }
 }
