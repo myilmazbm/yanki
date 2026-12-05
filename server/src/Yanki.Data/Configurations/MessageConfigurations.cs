@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using Microsoft.EntityFrameworkCore.ValueGeneration;
 using Yanki.Core.Domain;
 using Yanki.Data.Modeling;
 
@@ -120,31 +119,4 @@ internal static class Collations
 
     /// <summary>Code point comparison with UTF-8 storage for <c>varchar</c> (SQL Server 2019 and later).</summary>
     public const string Utf8Binary = "Latin1_General_100_BIN2_UTF8";
-}
-
-internal sealed class AttachmentConfiguration : IEntityTypeConfiguration<Attachment>
-{
-    public void Configure(EntityTypeBuilder<Attachment> builder)
-    {
-        builder.HasKey(x => x.Id).IsClustered();
-        builder.Property(x => x.Id).ValueGeneratedOnAdd().HasValueGenerator<SequentialGuidValueGenerator>();
-
-        builder.Property(x => x.ObjectKey).HasMaxLength(400).IsRequired();
-        builder.Property(x => x.FileName).HasMaxLength(256).IsRequired();
-        builder.Property(x => x.MimeType).HasMaxLength(128).IsRequired();
-        builder.Property(x => x.Sha256).HasMaxLength(64).IsRequired();
-        builder.Property(x => x.PreviewKey).HasMaxLength(400);
-        builder.Property(x => x.MessageId).IsMessageId();
-
-        builder.HasIndex(x => x.ObjectKey).IsUnique();
-        builder.HasIndex(x => x.MessageId).HasFilter("[message_id] IS NOT NULL");
-
-        // Content addressed de-duplication and "find every copy of this file".
-        builder.HasIndex(x => x.Sha256);
-
-        // The scanner worker sweeps pending rows oldest first.
-        builder.HasIndex(x => new { x.ScanStatus, x.CreatedAt });
-
-        builder.ToTable(t => t.HasCheckConstraint("ck_attachments_size", "[size_bytes] >= 0"));
-    }
 }

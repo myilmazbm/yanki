@@ -38,6 +38,18 @@ public sealed class YankiDbContext(DbContextOptions<YankiDbContext> options) : D
 
     public DbSet<Attachment> Attachments => Set<Attachment>();
 
+    public DbSet<UploadSession> UploadSessions => Set<UploadSession>();
+
+    public DbSet<UploadPart> UploadParts => Set<UploadPart>();
+
+    public DbSet<ScannerProof> ScannerProofs => Set<ScannerProof>();
+
+    public DbSet<FileShareCheck> FileShareChecks => Set<FileShareCheck>();
+
+    public DbSet<FilePolicy> FilePolicies => Set<FilePolicy>();
+
+    public DbSet<DesktopRelease> DesktopReleases => Set<DesktopRelease>();
+
     public DbSet<Call> Calls => Set<Call>();
 
     public DbSet<CallParticipant> CallParticipants => Set<CallParticipant>();

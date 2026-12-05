@@ -158,38 +158,77 @@ public sealed class Reaction
 /// </summary>
 public sealed class Attachment
 {
-    /// <summary>Clustered primary key, sequential GUID.</summary>
+    /// <summary>
+    /// The id of the <see cref="UploadSession"/> it completed (a UUIDv7 from <see cref="Ids.UuidV7"/>), stored like a
+    /// message id (<c>binary(16)</c>, RFC byte order: the clustered key appends). The attachment id on the wire.
+    /// </summary>
     public Guid Id { get; set; }
 
-    /// <summary>Null while the upload is still in flight (the message row is created last).</summary>
-    public Guid? MessageId { get; set; }
+    public AttachmentKind Kind { get; set; }
 
+    /// <summary>For a <see cref="AttachmentKind.Thumbnail"/>: the id of its file. At most one thumbnail per file.</summary>
+    public Guid? ThumbnailOf { get; set; }
+
+    /// <summary>Conversation the upload was opened for; a send binds it into this conversation only (T10).</summary>
     public Guid ConversationId { get; set; }
 
     public Guid UploaderId { get; set; }
 
-    /// <summary>Path inside the file store; unique.</summary>
+    /// <summary>The message it is bound to (message id representation); null while unbound. Files only.</summary>
+    public Guid? MessageId { get; set; }
+
+    /// <summary>Order inside its message (0-9), written with <see cref="MessageId"/>.</summary>
+    public byte? Position { get; set; }
+
+    /// <summary>
+    /// Final key in the blob store, recorded before the temporary object is moved there (T8's idempotent complete).
+    /// Made from the id only (<c>Yanki.Core.Files.BlobKeys</c>), never from a name a user gave.
+    /// </summary>
     public string ObjectKey { get; set; } = string.Empty;
 
+    /// <summary>When the move to <see cref="ObjectKey"/> was confirmed; null while the move is not known to be done.</summary>
+    public DateTime? StoredAt { get; set; }
+
+    /// <summary>Name the uploader gave (at most 100 UTF-16 units, no control characters; T10). Never part of a key or a log.</summary>
     public string FileName { get; set; } = string.Empty;
 
-    public string MimeType { get; set; } = string.Empty;
+    /// <summary><c>type/subtype</c>, lower case, RFC 6838 restricted-name characters, no parameters (T10).</summary>
+    public string MediaType { get; set; } = string.Empty;
 
     public long SizeBytes { get; set; }
 
-    /// <summary>Lower-case hex SHA-256 of the content; indexed for de-duplication.</summary>
-    public string Sha256 { get; set; } = string.Empty;
+    /// <summary>SHA-256 of the whole content, written by the job that checks the parts after complete (T8); null until then.</summary>
+    public byte[]? Sha256 { get; set; }
 
     public ScanStatus ScanStatus { get; set; }
 
+    /// <summary>Why the state is <see cref="ScanStatus.Failed"/> or <see cref="ScanStatus.Skipped"/>; null otherwise.</summary>
+    public ScanDetail? ScanDetail { get; set; }
+
+    /// <summary>When <see cref="ScanStatus"/> left <see cref="ScanStatus.Pending"/>.</summary>
     public DateTime? ScannedAt { get; set; }
 
-    /// <summary>Object key of the generated thumbnail / preview, when one exists.</summary>
-    public string? PreviewKey { get; set; }
+    /// <summary>Node id that wrote the final state.</summary>
+    public string? ScannedBy { get; set; }
+
+    /// <summary>For a file: its thumbnail exists and is <see cref="ScanStatus.Clean"/> (the wire's "has a preview").</summary>
+    public bool HasPreview { get; set; }
+
+    /// <summary>Blurhash placeholder (base83, at most 64 characters; T9, T10).</summary>
+    public string? Placeholder { get; set; }
 
     public int? Width { get; set; }
 
     public int? Height { get; set; }
 
+    /// <summary>When the upload completed (the row was written).</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>
+    /// Set when the row is condemned (its message was deleted): the sweeper deletes the content, then the row.
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
+
+    /// <summary>When the content was deleted while the row stays (a harmful file, K7).</summary>
+    public DateTime? ContentDeletedAt { get; set; }
 }

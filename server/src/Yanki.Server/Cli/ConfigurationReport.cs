@@ -42,6 +42,7 @@ internal static class ConfigurationReport
         (typeof(UserDirectoryOptions).FullName!, UserDirectoryOptions.SectionName),
         (typeof(SearchOptions).FullName!, SearchOptions.SectionName),
         (typeof(OperationsOptions).FullName!, OperationsOptions.SectionName),
+        (typeof(FilesOptions).FullName!, FilesOptions.SectionName),
         (typeof(Identity.Sessions.SessionOptions).FullName!, Identity.Sessions.SessionOptions.SectionName),
         ("Yanki.Identity.Directory.DirectoryOptions", IdentityConfigurationSections.Directory),
         (typeof(NegotiateSignInOptions).FullName!, IdentityConfigurationSections.Negotiate),

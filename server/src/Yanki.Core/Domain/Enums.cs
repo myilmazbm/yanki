@@ -91,23 +91,109 @@ public enum MessageKind
     Call = 3,
 }
 
-/// <summary>Anti-virus / content scan state of an <see cref="Attachment"/>. Stored as <c>tinyint</c>.</summary>
+/// <summary>
+/// State of an <see cref="Attachment"/> after its upload completed (M4 plan T8, T10, T13; K5). Stored as <c>tinyint</c>.
+/// Only <see cref="Clean"/> and <see cref="SkippedDownloadable"/> may be downloaded; every other state is refused on every
+/// path. Every state but <see cref="Pending"/> is final.
+/// </summary>
 public enum ScanStatus
 {
-    /// <summary>Uploaded, not scanned yet. Download is blocked.</summary>
+    /// <summary>Completed; the content check (and the scan, when scanning is on) has not finished yet. Not downloadable.</summary>
     Pending = 0,
 
-    /// <summary>Scanned, no threat found.</summary>
+    /// <summary>Every part matched its recorded hash and a node holding a valid scanner proof found no threat.</summary>
     Clean = 1,
 
-    /// <summary>Threat found; the blob is quarantined.</summary>
+    /// <summary>Harmful ("zararlı"): the scanner reported malware. The content is deleted; the row and its audit line stay.</summary>
     Infected = 2,
 
-    /// <summary>Scanner failed; treated as blocked until retried.</summary>
+    /// <summary>
+    /// Could not be scanned ("taranamadı"): a part did not match its recorded hash, the scan failed, timed out or its
+    /// job was dead-lettered (<see cref="Attachment.ScanDetail"/> says which). Permanent; never downloadable.
+    /// </summary>
     Failed = 3,
 
-    /// <summary>Scanning disabled by configuration.</summary>
+    /// <summary>
+    /// Not scanned ("taranmadı"), not downloadable: scanning is off, or the node had no valid scanner proof (T13 (b)),
+    /// while the policy did not allow unscanned downloads (K5).
+    /// </summary>
     Skipped = 4,
+
+    /// <summary>
+    /// Not scanned, downloadable and marked so (K5): as <see cref="Skipped"/>, but the policy allowed unscanned
+    /// downloads when the state was written. The policy is read when the state is written, not at download time.
+    /// </summary>
+    SkippedDownloadable = 5,
+}
+
+/// <summary>Why an <see cref="Attachment"/> ended <see cref="ScanStatus.Failed"/> or <see cref="ScanStatus.Skipped"/>. Stored as <c>tinyint</c>.</summary>
+public enum ScanDetail
+{
+    /// <summary>A part's SHA-256 did not match its <see cref="UploadPart"/> row, or the file's length did not match (T8).</summary>
+    PartMismatch = 0,
+
+    /// <summary>The scanner returned an error.</summary>
+    ScannerError = 1,
+
+    /// <summary>The scan did not finish within its time (T13).</summary>
+    TimedOut = 2,
+
+    /// <summary>The scan job was dead-lettered.</summary>
+    DeadLettered = 3,
+
+    /// <summary>The node held no valid scanner proof (T13 (b)).</summary>
+    NoProof = 4,
+
+    /// <summary>Scanning is off (<c>Yanki:Files:ScanWithAmsi</c>).</summary>
+    ScanningOff = 5,
+}
+
+/// <summary>What an <see cref="Attachment"/> or <see cref="UploadSession"/> holds. Stored as <c>tinyint</c>.</summary>
+public enum AttachmentKind
+{
+    /// <summary>A file a user attaches to a message.</summary>
+    File = 0,
+
+    /// <summary>The thumbnail the sending client made for a file (K12, T9), tied to it by <see cref="Attachment.ThumbnailOf"/>.</summary>
+    Thumbnail = 1,
+}
+
+/// <summary>The step of a file share check (<see cref="FileShareCheck"/>, <c>yanki doctor</c>). Stored as <c>tinyint</c>.</summary>
+public enum ShareProbeStep
+{
+    /// <summary>The configured root is missing or unreachable.</summary>
+    Root = 0,
+
+    /// <summary>Creating and writing an object.</summary>
+    Write = 1,
+
+    /// <summary>Flushing it to stable storage.</summary>
+    Flush = 2,
+
+    /// <summary>Renaming (moving) it.</summary>
+    Rename = 3,
+
+    /// <summary>Reading it back.</summary>
+    Read = 4,
+
+    /// <summary>Deleting it.</summary>
+    Delete = 5,
+
+    /// <summary>The check did not finish in time.</summary>
+    Timeout = 6,
+}
+
+/// <summary>State of an <see cref="UploadSession"/>. Stored as <c>tinyint</c>.</summary>
+public enum UploadSessionState
+{
+    /// <summary>Parts are being received.</summary>
+    Open = 0,
+
+    /// <summary>Completed: the <see cref="Attachment"/> row with the same id exists.</summary>
+    Completed = 1,
+
+    /// <summary>Cancelled by the uploader; the temporary object is removed by the sweeper.</summary>
+    Cancelled = 2,
 }
 
 /// <summary>Kind of a <see cref="Call"/>. Stored as <c>tinyint</c>.</summary>
