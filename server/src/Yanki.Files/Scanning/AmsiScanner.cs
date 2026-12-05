@@ -34,6 +34,7 @@ public sealed class AmsiScanner : IMalwareScanner, IDisposable
     private IntPtr _context;
     private ScannerProvider? _contextProvider;
     private bool _disposed;
+    private int _disposeStarted;
 
     /// <inheritdoc />
     public ScannerProvider? ReadProvider() => OperatingSystem.IsWindows() ? ReadRegistration() : null;
@@ -77,14 +78,15 @@ public sealed class AmsiScanner : IMalwareScanner, IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        // Idempotent: the container disposes the instance once per registration that hands it out.
+        if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
+        {
+            return;
+        }
+
         _gate.EnterWriteLock();
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
             _disposed = true;
             CloseContext();
         }

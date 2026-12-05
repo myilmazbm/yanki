@@ -330,7 +330,7 @@ public sealed class FileCheckProcessor(
             subject.Id,
             state,
             detail,
-            sha256 is null ? null : new ReadOnlyMemory<byte>(sha256),
+            sha256 is null ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>(sha256), // not an empty hash
             node.NodeId,
             time.GetUtcNow());
         VerdictPublication? publication = await writer.WriteAsync(verdict, cancellationToken).ConfigureAwait(false);
