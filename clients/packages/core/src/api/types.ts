@@ -53,6 +53,8 @@ export interface SyncConversation {
   lastEveryoneSeq?: bigint;
   muted?: boolean;
   notifyLevel?: NotifyLevel;
+  /** M4 (T16): when the caller's current membership began (epoch ms); absent below level 4. */
+  joinedAt?: number;
 }
 
 export interface SyncResult {

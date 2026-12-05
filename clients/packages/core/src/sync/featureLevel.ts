@@ -7,6 +7,12 @@
 export const FEATURE_LEVEL_M3 = 3;
 
 /**
+ * The level that carries M4 (docs/protocol.md "Düzey 4 (T14)"): a send with attachments, an
+ * empty-bodied edit, the upload, download, preview and group-rename routes.
+ */
+export const FEATURE_LEVEL_M4 = 4;
+
+/**
  * The level this client implements: 3, the M3 client rules. The client flow runner gates flows on
  * it (`clientFlowGate` of `@yanki/test-utils`). Tests that need a lower level set
  * `ChatClientOptions.supportedFeatureLevel` instead of changing this constant.
@@ -53,8 +59,8 @@ export function isYankiFeatureLevelError(value: unknown): value is YankiFeatureL
 
 /**
  * The gate: a copy of `api` whose `methods` (every method when absent) reject with
- * {@link YankiFeatureLevelError} while `level()` is below {@link FEATURE_LEVEL_M3}, without calling
- * the original. The other members are the same functions. `ChatClient` applies it to the modules of
+ * {@link YankiFeatureLevelError} while `level()` is below `required` ({@link FEATURE_LEVEL_M3} by
+ * default; {@link FEATURE_LEVEL_M4} for the M4 routes), without calling the original. The other members are the same functions. `ChatClient` applies it to the modules of
  * the M3 HTTP routes ("Duyuru ve sürüm uyumu (T8)": the "HTTP API (M3)" table, the thread page,
  * the reaction detail, the user directory, search, the loss audit).
  */
@@ -63,6 +69,7 @@ export function gateFeatureLevel<T extends object>(
   name: string,
   level: () => number,
   methods?: readonly (keyof T & string)[],
+  required = FEATURE_LEVEL_M3,
 ): T {
   const source = api as unknown as Record<string, unknown>;
   const gated: Record<string, unknown> = { ...source };
@@ -71,10 +78,8 @@ export function gateFeatureLevel<T extends object>(
     if (typeof original !== 'function') continue;
     gated[key] = (...args: unknown[]): unknown => {
       const effective = level();
-      if (effective < FEATURE_LEVEL_M3) {
-        return Promise.reject(
-          new YankiFeatureLevelError(`${name}.${key}`, FEATURE_LEVEL_M3, effective),
-        );
+      if (effective < required) {
+        return Promise.reject(new YankiFeatureLevelError(`${name}.${key}`, required, effective));
       }
       return (original as (...a: unknown[]) => unknown).apply(api, args);
     };

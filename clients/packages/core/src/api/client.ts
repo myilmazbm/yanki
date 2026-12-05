@@ -29,6 +29,7 @@ import type {
   MessagePage,
   PageQuery,
   ReactionUsersPage,
+  SyncConversation,
   SyncResult,
   ThreadPage,
   ThreadQuery,
@@ -86,6 +87,13 @@ export interface ChatApi {
   ): Promise<ReactionUsersPage>;
   /** `GET …/audit?fromSeq&toSeq` ("Kayıp denetimi özeti (T12)"; `toSeq − fromSeq < 1000`). */
   auditDigest(conversationId: string, fromSeq: bigint, toSeq: bigint): Promise<AuditDigest>;
+
+  // M4 (feature level 4): `ChatClient.api` gates it like the M3 members, at level 4.
+  /**
+   * `PATCH /api/v1/conversations/{id}` `{title}` ("Grup adı (T16)"): rename a group; the caller's
+   * sync row. Any member may; the same title changes nothing.
+   */
+  renameGroup(conversationId: string, title: string): Promise<SyncConversation>;
 }
 
 /** Creates a {@link ChatApi}. */
@@ -94,6 +102,15 @@ export function createChatApi(options: ChatApiOptions): ChatApi {
   const conversationPath = (id: string): string => `/api/v1/conversations/${segment(id)}`;
 
   return {
+    renameGroup: (conversationId, title) =>
+      http.object(
+        'PATCH',
+        conversationPath(conversationId),
+        [200],
+        (body) => parseConversation(body.conversation),
+        { title },
+      ),
+
     sync: () =>
       http.object('GET', '/api/v1/sync', [200], (body) => {
         const serverTime = Date.parse(typeof body.serverTime === 'string' ? body.serverTime : '');
