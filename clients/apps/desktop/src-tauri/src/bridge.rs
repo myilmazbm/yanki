@@ -1,0 +1,265 @@
+//! The bridge (T7), version 1: the whole set of commands the pinned origin is given, and the commands of the shell's
+//! own local pages. Tauri's ACL refuses every command on any other origin (the capability names one origin, at run
+//! time, after the confirmation); each command checks the origin again and trusts nothing else a page says.
+//!
+//! Page to shell (pinned origin only):
+//! - `desktop_hello` → `{ version, appVersion }`: the page uses the bridge from now on (and handles `desktop://open`).
+//! - `desktop_notify { tag, title, body, conversationId? }` / `desktop_clear_notifications`: native notifications;
+//!   a click brings the window up and opens the conversation.
+//! - `desktop_set_unread { count }`: the tray counter and the taskbar mark.
+//! - `desktop_open_external { url }`: an http(s) or mailto address in the system's browser or mail program.
+//! - `desktop_update_status` / `desktop_update_check`: the updater's state, and "look now" (T5: the page may only
+//!   say "look"; `m4-desktop-update` fills this in).
+//!
+//! Shell to page: the event `desktop://open { path }` and the DOM event `yanki-desktop-ready`.
+//!
+//! No file system, no process, no drag and drop, nothing else.
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Webview};
+use url::Url;
+
+use crate::address::{self, Source};
+use crate::links;
+use crate::origin::{self, LOCAL_ORIGIN};
+use crate::seams::{self, Group, Notice};
+use crate::shell::{AddressState, Shell};
+use crate::{ui, update, webview};
+
+pub const BRIDGE_VERSION: u32 = 1;
+
+const MAX_TITLE: usize = 256;
+const MAX_BODY: usize = 1024;
+const MAX_UNREAD: u32 = 99_999;
+
+/// The document that sent the command, by the address WebView2 reports for the webview.
+fn sender_origin(webview: &Webview) -> Option<String> {
+    webview.url().ok().and_then(|u| origin::origin_of(&u))
+}
+
+/// The command came from the pinned origin (Tauri's ACL already said so; this is the second lock).
+fn require_pinned(webview: &Webview, shell: &Shell) -> Result<(), String> {
+    match (sender_origin(webview), shell.pinned()) {
+        (Some(sender), Some(pinned)) if sender == pinned => Ok(()),
+        _ => {
+            shell.log.event("bridge.refused", json!({}));
+            Err("not allowed".into())
+        }
+    }
+}
+
+fn require_local(webview: &Webview) -> Result<(), String> {
+    if sender_origin(webview).as_deref() == Some(LOCAL_ORIGIN) {
+        Ok(())
+    } else {
+        Err("not allowed".into())
+    }
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    version: u32,
+    app_version: &'static str,
+}
+
+#[tauri::command]
+pub fn desktop_hello(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<Hello, String> {
+    require_pinned(&webview, &shell)?;
+    shell.page_ready.store(true, Ordering::Relaxed);
+    shell.log.event("bridge.hello", json!({}));
+    Ok(Hello { version: BRIDGE_VERSION, app_version: env!("CARGO_PKG_VERSION") })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotifyArgs {
+    tag: String,
+    title: String,
+    body: String,
+    #[serde(default)]
+    conversation_id: Option<String>,
+}
+
+#[tauri::command]
+pub fn desktop_notify(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    notice: NotifyArgs,
+) -> Result<(), String> {
+    require_pinned(&webview, &shell)?;
+    let tag_ok = !notice.tag.is_empty()
+        && notice.tag.len() <= 64
+        && notice.tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !tag_ok {
+        return Err("tag".into());
+    }
+    // The click opens the conversation only by an id the shell turns into a path itself.
+    let path = match notice.conversation_id.as_deref() {
+        Some(id) => Some(links::chat_path(id).ok_or("conversationId")?),
+        None => None,
+    };
+    let a = app.clone();
+    let on_activate: seams::OnActivate = Arc::new(move || {
+        let b = a.clone();
+        let path = path.clone();
+        let _ = a.run_on_main_thread(move || {
+            ui::show_window(&b, true);
+            if let Some(path) = path {
+                webview::open_path(&b, path);
+            }
+        });
+    });
+    shell.notifier.show(
+        Notice {
+            group: Group::Messages,
+            tag: notice.tag,
+            title: clip(&notice.title, MAX_TITLE),
+            body: clip(&notice.body, MAX_BODY),
+        },
+        on_activate,
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_clear_notifications(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<(), String> {
+    require_pinned(&webview, &shell)?;
+    shell.notifier.clear(Group::Messages);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_set_unread(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    count: u32,
+) -> Result<(), String> {
+    require_pinned(&webview, &shell)?;
+    ui::set_unread(&app, count.min(MAX_UNREAD)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_open_external(webview: Webview, shell: tauri::State<'_, Shell>, url: String) -> Result<(), String> {
+    require_pinned(&webview, &shell)?;
+    let parsed = Url::parse(&url).map_err(|_| "url")?;
+    if url.len() > 4096 || !seams::is_external_address(&parsed) {
+        return Err("url".into());
+    }
+    shell.opener.open_url(&parsed);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_update_status(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<update::Status, String> {
+    require_pinned(&webview, &shell)?;
+    Ok(update::status())
+}
+
+#[tauri::command]
+pub fn desktop_update_check(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+) -> Result<update::Status, String> {
+    require_pinned(&webview, &shell)?;
+    Ok(update::look(&app))
+}
+
+// ---- the shell's own pages -----------------------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn local_state(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<Value, String> {
+    require_local(&webview)?;
+    let (address, source, invalid_policy) = match &*shell.address.lock().map_err(|e| e.to_string())? {
+        AddressState::Configured(url, source) => (Some(url.to_string()), Some(*source), false),
+        AddressState::InvalidPolicy => (None, Some(Source::Policy), true),
+        AddressState::Missing => (None, None, false),
+    };
+    let retry = shell.retry.lock().map_err(|e| e.to_string())?.clone();
+    let next_in = retry.next_at.map(|t| ((t - crate::log::now_ms()) / 1000.0).ceil().max(0.0) as u64);
+    Ok(json!({
+        "language": shell.language,
+        "address": address,
+        "source": source,
+        "invalidPolicy": invalid_policy,
+        "canChange": matches!(source, None | Some(Source::User)),
+        "attempt": retry.attempt,
+        "nextRetrySeconds": next_in,
+    }))
+}
+
+#[tauri::command]
+pub fn local_set_address(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    address: String,
+) -> Result<Value, String> {
+    require_local(&webview)?;
+    // An address an administrator set (policy, installation) is not replaced from the page.
+    if matches!(
+        &*shell.address.lock().map_err(|e| e.to_string())?,
+        AddressState::Configured(_, Source::Policy | Source::Installed) | AddressState::InvalidPolicy
+    ) {
+        return Err("managed".into());
+    }
+    let url = match address::normalize(&address) {
+        Ok(u) => u,
+        Err(e) => return Ok(json!({ "ok": false, "error": e })),
+    };
+    shell.save_user_address(&url).map_err(|e| e.to_string())?;
+    shell.resolve_address();
+    let new_origin = origin::origin_of(&url);
+    shell.log.event("address.user-set", json!({ "origin": new_origin }));
+    // Another origin than the pinned one: the pin goes, and the new address goes through the same confirmation
+    // (docs/protocol.md, "Düğümün kendi kökeni"); otherwise the new node would never get the bridge in this run.
+    if let Ok(mut nav) = shell.nav.lock() {
+        if nav.pinned().is_some() && nav.pinned() != new_origin.as_deref() {
+            let previous = nav.reset_pin();
+            shell.log.event("origin.reset", json!({ "previous": previous }));
+        }
+    }
+    // The unreachable page's schedule belongs to the old address.
+    if let Ok(mut r) = shell.retry.lock() {
+        r.attempt = 0;
+        r.next_at = None;
+        r.generation += 1;
+    }
+    webview::navigate(&app, url);
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn local_retry_now(app: AppHandle, webview: Webview) -> Result<(), String> {
+    require_local(&webview)?;
+    webview::show_unreachable(&app, true);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn local_change_address(app: AppHandle, webview: Webview, shell: tauri::State<'_, Shell>) -> Result<(), String> {
+    require_local(&webview)?;
+    if !matches!(
+        &*shell.address.lock().map_err(|e| e.to_string())?,
+        AddressState::Configured(_, Source::User) | AddressState::Missing
+    ) {
+        return Err("managed".into());
+    }
+    if let Ok(mut r) = shell.retry.lock() {
+        r.generation += 1;
+        r.next_at = None;
+    }
+    webview::navigate(&app, webview::local_page("setup.html"));
+    Ok(())
+}

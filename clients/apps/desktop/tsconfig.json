@@ -1,0 +1,10 @@
+{
+  // The scenario harness: Node, plus the page-side callbacks it evaluates (DOM types).
+  "extends": "@yanki/config/tsconfig/node.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true
+  },
+  "include": ["harness/**/*.ts"]
+}

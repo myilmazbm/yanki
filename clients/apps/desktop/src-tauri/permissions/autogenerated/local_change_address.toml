@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-change-address"
+description = "Enables the local_change_address command without any pre-configured scope."
+commands.allow = ["local_change_address"]
+
+[[permission]]
+identifier = "deny-local-change-address"
+description = "Denies the local_change_address command without any pre-configured scope."
+commands.deny = ["local_change_address"]

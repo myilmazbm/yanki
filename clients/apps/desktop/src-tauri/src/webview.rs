@@ -1,0 +1,947 @@
+//! The WebView2 side of the shell: navigation policy, the origin confirmation and the pin, the local pages and their
+//! retry, downloads, permissions and the first-paint signal. Everything here runs on the UI thread; the WebView2
+//! objects live in thread-locals of that thread.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+use tauri::ipc::CapabilityBuilder;
+use tauri::{AppHandle, Emitter, Manager};
+use url::Url;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows::core::{Interface, BOOL, HSTRING, PWSTR};
+
+use crate::cdp::{self, FetchError};
+use crate::downloads;
+use crate::i18n::fill;
+use crate::links;
+use crate::log::now_ms;
+use crate::origin::{self, classify_completion, Completion, NavDecision, NavRequest, PinOutcome, LOCAL_ORIGIN};
+use crate::seams::{Group, Notice};
+use crate::shell::{backoff_seconds, AddressState, Shell};
+use crate::ui::{self, WINDOW};
+
+/// The DOM event the shell dispatches on the page once the bridge is granted (the web module waits for it).
+pub const READY_EVENT: &str = "yanki-desktop-ready";
+/// Shell to page: open an application path (a notice was clicked, a link was opened).
+pub const OPEN_EVENT: &str = "desktop://open";
+
+pub const PING_PATH: &str = "/api/v1/ping";
+
+struct Download {
+    path: PathBuf,
+    /// The file name for the user's notices (never logged).
+    name: String,
+    needs_consent: bool,
+    held_watch: bool,
+    op: ICoreWebView2DownloadOperation,
+}
+
+thread_local! {
+    /// The top-level navigation in flight (allowed, not completed yet), and the one that turned into a download.
+    static NAV_IN_FLIGHT: RefCell<Option<u64>> = const { RefCell::new(None) };
+    static NAV_DOWNLOADED: RefCell<Option<u64>> = const { RefCell::new(None) };
+    static CORE: RefCell<Option<ICoreWebView2>> = const { RefCell::new(None) };
+    static DOWNLOADS: RefCell<HashMap<u64, Download>> = RefCell::new(HashMap::new());
+    /// Bumped by every top-level navigation the policy allows and every new confirmation: a confirmation retry
+    /// scheduled under an older value does nothing.
+    static CONFIRM_GEN: Cell<u64> = const { Cell::new(0) };
+    static CHECKS: RefCell<HashMap<u64, (ICoreWebView2SaveFileSecurityCheckStartingEventArgs, ICoreWebView2Deferral)>> =
+        RefCell::new(HashMap::new());
+}
+
+fn core() -> Option<ICoreWebView2> {
+    CORE.with(|c| c.borrow().clone())
+}
+
+fn take(p: PWSTR) -> String {
+    take_pwstr(p)
+}
+
+fn read_str(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_ok() {
+        take(p)
+    } else {
+        String::new()
+    }
+}
+
+/// Registers every handler, then starts the first navigation (`first`), so no navigation escapes the policy.
+pub fn install(app: &AppHandle, first: Option<Url>) {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return;
+    };
+    let app = app.clone();
+    let result = window.with_webview(move |wv| unsafe {
+        let shell = app.state::<Shell>();
+        let core = match wv.controller().CoreWebView2() {
+            Ok(c) => c,
+            Err(e) => {
+                shell.log.event("webview.unavailable", json!({ "hresult": format!("{:#x}", e.code().0) }));
+                return;
+            }
+        };
+        CORE.with(|c| *c.borrow_mut() = Some(core.clone()));
+        if let Err(e) = register(&app, &core) {
+            shell.log.event("webview.register-failed", json!({ "hresult": format!("{:#x}", e.code().0) }));
+        }
+        lifecycle(&app, &core);
+        if let Some(url) = first {
+            navigate_now(&app, &core, &url);
+        }
+    });
+    if let Err(e) = result {
+        app_log(&window.app_handle().clone(), "webview.with-failed", json!({ "error": e.to_string() }));
+    }
+}
+
+fn app_log(app: &AppHandle, kind: &str, fields: serde_json::Value) {
+    app.state::<Shell>().log.event(kind, fields);
+}
+
+unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Result<()> {
+    let mut token = 0i64;
+
+    // SmartScreen reputation checks call a Microsoft service; T1 (c) turns off what a shell can (documented API).
+    if let Ok(settings) = core.Settings().and_then(|s| s.cast::<ICoreWebView2Settings8>()) {
+        let _ = settings.SetIsReputationCheckingRequired(false);
+    }
+
+    let a = app.clone();
+    core.add_NavigationStarting(
+        &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            on_navigation_starting(&a, &args)
+        })),
+        &mut token,
+    )?;
+
+    let a = app.clone();
+    core.add_ContentLoading(
+        &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
+            let Some(sender) = sender else { return Ok(()) };
+            let source = read_str(|p| sender.Source(p));
+            let shell = a.state::<Shell>();
+            let current = Url::parse(&source).ok().and_then(|u| origin::origin_of(&u));
+            shell.log.event_with("page.content", json!({ "origin": current }), || json!({ "url": source }));
+            if let Ok(mut c) = shell.current_origin.lock() {
+                *c = current;
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+
+    let a = app.clone();
+    core.add_NavigationCompleted(
+        &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(sender), Some(args)) = (sender, args) else {
+                return Ok(());
+            };
+            on_navigation_completed(&a, &sender, &args)
+        })),
+        &mut token,
+    )?;
+
+    let a = app.clone();
+    core.add_PermissionRequested(
+        &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            on_permission(&a, &args)
+        })),
+        &mut token,
+    )?;
+
+    let a = app.clone();
+    core.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+        &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            on_download_starting(&a, &args)
+        })),
+        &mut token,
+    )?;
+
+    match core.cast::<ICoreWebView2_26>() {
+        Ok(core26) => {
+            let a = app.clone();
+            core26.add_SaveFileSecurityCheckStarting(
+                &SaveFileSecurityCheckStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    on_save_check(&a, args)
+                })),
+                &mut token,
+            )?;
+        }
+        Err(_) => app_log(app, "download.save-check-unsupported", json!({})),
+    }
+    Ok(())
+}
+
+/// First contentful paint of the top-level document: the window is shown then (hidden until something is painted).
+unsafe fn lifecycle(app: &AppHandle, core: &ICoreWebView2) {
+    cdp::call(core, "Page.enable", json!({}), Box::new(|_| {}));
+    cdp::call(core, "Page.setLifecycleEventsEnabled", json!({ "enabled": true }), Box::new(|_| {}));
+    let Ok(receiver) = core.GetDevToolsProtocolEventReceiver(&HSTRING::from("Page.lifecycleEvent")) else {
+        app_log(app, "lifecycle.unavailable", json!({}));
+        return;
+    };
+    let a = app.clone();
+    let mut token = 0i64;
+    let _ = receiver.add_DevToolsProtocolEventReceived(
+        &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let text = read_str(|p| args.ParameterObjectAsJson(p));
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                return Ok(());
+            };
+            if v["name"].as_str() == Some("firstContentfulPaint") {
+                let shell = a.state::<Shell>();
+                shell.log.event(
+                    "page.first-paint",
+                    json!({ "origin": shell.current_origin.lock().ok().and_then(|c| c.clone()) }),
+                );
+                if !shell.shown.load(Ordering::Relaxed) && !shell.config.background {
+                    ui::show_window(&a, false);
+                }
+            }
+            Ok(())
+        })),
+        &mut token,
+    );
+}
+
+// ---- navigation ----------------------------------------------------------------------------------------------------
+
+unsafe fn on_navigation_starting(
+    app: &AppHandle,
+    args: &ICoreWebView2NavigationStartingEventArgs,
+) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let uri = read_str(|p| args.Uri(p));
+    let mut id = 0u64;
+    args.NavigationId(&mut id)?;
+    let mut redirected = BOOL(0);
+    args.IsRedirected(&mut redirected)?;
+    let decision = match Url::parse(&uri) {
+        Ok(url) => {
+            let nav = NavRequest { url: &url, id, is_redirected: redirected.as_bool() };
+            shell.nav.lock().map(|mut p| p.decide(&nav)).unwrap_or(NavDecision::DenyOrigin)
+        }
+        Err(_) => NavDecision::DenyAddress,
+    };
+    let origin = Url::parse(&uri).ok().and_then(|u| origin::origin_of(&u));
+    shell.log.event_with(
+        "nav.start",
+        json!({ "id": id, "redirected": redirected.as_bool(), "origin": origin, "decision": format!("{decision:?}") }),
+        || json!({ "url": uri }),
+    );
+    if decision != NavDecision::Allow {
+        args.SetCancel(true)?;
+        return Ok(());
+    }
+    shell.page_ready.store(false, Ordering::Relaxed);
+    CONFIRM_GEN.with(|g| g.set(g.get() + 1));
+    NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = Some(id));
+    Ok(())
+}
+
+unsafe fn on_navigation_completed(
+    app: &AppHandle,
+    sender: &ICoreWebView2,
+    args: &ICoreWebView2NavigationCompletedEventArgs,
+) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let mut success = BOOL(0);
+    args.IsSuccess(&mut success)?;
+    let mut web_error = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+    args.WebErrorStatus(&mut web_error)?;
+    let mut status = 0i32;
+    if let Ok(a2) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+        let _ = a2.HttpStatusCode(&mut status);
+    }
+    let mut id = 0u64;
+    args.NavigationId(&mut id)?;
+    let source = read_str(|p| sender.Source(p));
+    let url = Url::parse(&source).ok();
+    let downloaded = NAV_DOWNLOADED.with(|d| d.borrow_mut().take_if(|d| *d == id).is_some());
+    NAV_IN_FLIGHT.with(|n| {
+        n.borrow_mut().take_if(|n| *n == id);
+    });
+    let completion =
+        if downloaded { Completion::Ignore } else { classify_completion(success.as_bool(), status, web_error.0) };
+    let origin = url.as_ref().and_then(origin::origin_of);
+    shell.log.event_with(
+        "nav.done",
+        json!({ "id": id, "success": success.as_bool(), "status": status, "webError": web_error.0,
+                "completion": format!("{completion:?}"), "origin": origin }),
+        || json!({ "url": source }),
+    );
+    let Some(url) = url else { return Ok(()) };
+    let shell_nav = shell.nav.lock().map(|p| p.is_shell_navigation(id)).unwrap_or(false);
+    match completion {
+        Completion::Loaded => {
+            if origin::is_local(&url) {
+                return Ok(());
+            }
+            let may = shell.nav.lock().map(|p| p.may_confirm(&url)).unwrap_or(false);
+            if let (true, Some(origin)) = (may, origin) {
+                let generation = CONFIRM_GEN.with(|g| {
+                    g.set(g.get() + 1);
+                    g.get()
+                });
+                confirm(app, sender.clone(), origin, ConfirmRun { attempt: 0, generation, shell_nav });
+            }
+        }
+        Completion::Failed => {
+            // The network, a certificate or a 5xx means the server cannot be reached. A 4xx on a navigation the
+            // page started (a link to a missing or forbidden resource) stays as it is; on the shell's own
+            // navigation (the configured address) it means the address leads nowhere, and the unreachable page
+            // retries and, for an address the user gave, offers to change it. 401 and 407 are sign-in challenges
+            // WebView2 answers or shows itself.
+            let shell_refused = shell_nav && status >= 400 && status != 401 && status != 407;
+            if !origin::is_local(&url) && (status == 0 || status >= 500 || shell_refused) {
+                show_unreachable(app, false);
+            }
+        }
+        Completion::Ignore => {}
+    }
+    Ok(())
+}
+
+/// One confirmation attempt for a loaded page.
+#[derive(Clone, Copy)]
+struct ConfirmRun {
+    /// Attempts before this one (retries after a failed ping).
+    attempt: u32,
+    /// `CONFIRM_GEN` when the page loaded: a later navigation stops the retries.
+    generation: u64,
+    /// The page is the end of the shell's own navigation (the configured address and its server redirects).
+    shell_nav: bool,
+}
+
+/// A ping that failed for a reason that may pass (network, a 5xx of a front proxy while the node restarts, a
+/// timeout, too many requests). A 200 that does not confirm, or another 4xx, is an answer.
+fn transient(result: &std::result::Result<(u16, Vec<u8>), FetchError>) -> bool {
+    match result {
+        Err(_) => true,
+        Ok((status, _)) => *status >= 500 || *status == 408 || *status == 429,
+    }
+}
+
+/// The confirmation of T1 (a): the shell itself fetches `<origin>/api/v1/ping` through WebView2's network stack and
+/// pins the origin only if the node names it as its own `publicOrigin`. A ping that fails for a reason that may pass
+/// is tried again with the unreachable page's back-off while the page stays on that origin (the web application
+/// is a single page: another full load may not come for hours).
+fn confirm(app: &AppHandle, core: ICoreWebView2, origin: String, run: ConfirmRun) {
+    let a = app.clone();
+    let url = format!("{origin}{PING_PATH}");
+    let started = now_ms();
+    cdp::fetch(
+        core,
+        url,
+        Box::new(move |result| {
+            let shell = a.state::<Shell>();
+            let ms = (now_ms() - started).round();
+            let retry = transient(&result);
+            let outcome = match result {
+                Ok((status, body)) => shell
+                    .nav
+                    .lock()
+                    .map(|mut p| p.confirm(&origin, status, &body))
+                    .unwrap_or(PinOutcome::NotConfirmed("lock")),
+                Err(FetchError::Network(e)) | Err(FetchError::Protocol(e)) => {
+                    shell.log.event("origin.ping-failed", json!({ "origin": origin, "error": e, "ms": ms }));
+                    PinOutcome::NotConfirmed("fetch")
+                }
+            };
+            shell.log.event(
+                "origin.confirm",
+                json!({ "origin": origin, "outcome": format!("{outcome:?}"), "ms": ms, "attempt": run.attempt }),
+            );
+            match outcome {
+                PinOutcome::Pinned(pinned) => grant_bridge(&a, &pinned),
+                PinOutcome::AlreadyPinned => {
+                    // The node answers again: the next outage starts the back-off from the beginning.
+                    if let Ok(mut r) = shell.retry.lock() {
+                        r.attempt = 0;
+                        r.next_at = None;
+                        r.generation += 1;
+                    }
+                }
+                PinOutcome::NotConfirmed(_) if retry => schedule_confirm(&a, origin, run),
+                PinOutcome::NotConfirmed(reason) => not_a_node(&a, &origin, reason, run),
+                PinOutcome::SecondOrigin => {}
+            }
+        }),
+    );
+}
+
+fn current_generation() -> u64 {
+    CONFIRM_GEN.with(|g| g.get())
+}
+
+fn schedule_confirm(app: &AppHandle, origin: String, run: ConfirmRun) {
+    let next = ConfirmRun { attempt: run.attempt + 1, ..run };
+    let delay = backoff_seconds(next.attempt);
+    app.state::<Shell>().log.event("origin.confirm-retry", json!({ "origin": origin, "delayS": delay }));
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(delay));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            let shell = b.state::<Shell>();
+            let current = shell.current_origin.lock().ok().and_then(|c| c.clone());
+            let still_there = next.generation == current_generation() && current.as_deref() == Some(origin.as_str());
+            if let (true, Some(core)) = (still_there, core()) {
+                confirm(&b, core, origin, next);
+            }
+        });
+    });
+}
+
+/// The ping answered and does not confirm the origin. When that is the address the user typed (the shell's own
+/// navigation, on the configured origin, nothing pinned), the address leads to something that is not a Yankı
+/// node: the unreachable page says so much and offers to change it. An identity provider reached by redirect, a
+/// node an administrator configured, or a node that names another public origin keeps its page.
+fn not_a_node(app: &AppHandle, origin: &str, reason: &'static str, run: ConfirmRun) {
+    let shell = app.state::<Shell>();
+    let Some((address, source)) = shell.configured() else {
+        return;
+    };
+    let configured_origin = origin::origin_of(&address);
+    let applies = run.shell_nav
+        && run.generation == current_generation()
+        && source == crate::address::Source::User
+        && shell.pinned().is_none()
+        && configured_origin.as_deref() == Some(origin)
+        && matches!(reason, "absent" | "json" | "status");
+    if applies {
+        shell.log.event("origin.not-a-node", json!({ "origin": origin, "reason": reason }));
+        show_unreachable(app, false);
+    }
+}
+
+/// Counts the grants of a run: Tauri 2 adds capabilities but cannot take one back, so a grant after the user changed
+/// the address (`reset_pin`) is a new capability beside the earlier one. The earlier origin keeps an ACL entry that
+/// is not used: every bridge command checks the pinned origin again, the shell emits its events only to a page on
+/// the pinned origin, and the window can no longer navigate there unless the new node sends it.
+static GRANTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Exactly the bridge's commands (and listening to the shell's events), for the pinned origin only.
+fn grant_bridge(app: &AppHandle, origin: &str) {
+    let shell = app.state::<Shell>();
+    let pattern = format!("{origin}/*");
+    let n = GRANTS.fetch_add(1, Ordering::Relaxed);
+    let id = if n == 0 { "node-origin".to_string() } else { format!("node-origin-{n}") };
+    let capability = CapabilityBuilder::new(id)
+        .remote(pattern.clone())
+        .local(false)
+        .window(WINDOW)
+        .permission("core:event:allow-listen")
+        .permission("core:event:allow-unlisten")
+        .permission("allow-desktop-hello")
+        .permission("allow-desktop-notify")
+        .permission("allow-desktop-clear-notifications")
+        .permission("allow-desktop-set-unread")
+        .permission("allow-desktop-open-external")
+        .permission("allow-desktop-update-status")
+        .permission("allow-desktop-update-check");
+    match app.add_capability(capability) {
+        Ok(()) => shell.log.event("bridge.granted", json!({ "origin": origin })),
+        Err(e) => {
+            shell.log.event("bridge.grant-failed", json!({ "error": e.to_string() }));
+            return;
+        }
+    }
+    if let Some((address, _)) = shell.configured() {
+        shell.remember_pin(&address, origin);
+    }
+    if let Ok(mut r) = shell.retry.lock() {
+        r.attempt = 0;
+        r.next_at = None;
+        r.generation += 1;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.eval(format!("dispatchEvent(new Event('{READY_EVENT}'))"));
+    }
+    let pending = shell.pending_path.lock().ok().and_then(|mut p| p.take());
+    if let Some(path) = pending {
+        open_path(app, path);
+    }
+}
+
+/// Starts a navigation of the shell itself (allowed by the policy once).
+pub fn navigate(app: &AppHandle, url: Url) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(core) = core() {
+            navigate_now(&a, &core, &url);
+        }
+    });
+}
+
+fn navigate_now(app: &AppHandle, core: &ICoreWebView2, url: &Url) {
+    let shell = app.state::<Shell>();
+    if let Ok(mut p) = shell.nav.lock() {
+        p.expect_shell_navigation(url);
+    }
+    if let Err(e) = unsafe { core.Navigate(&HSTRING::from(url.as_str())) } {
+        shell.log.event("nav.shell-failed", json!({ "hresult": format!("{:#x}", e.code().0) }));
+    }
+}
+
+pub fn local_page(name: &str) -> Url {
+    Url::parse(&format!("{LOCAL_ORIGIN}/{name}")).expect("local page url")
+}
+
+/// The configured address, or the setup page when there is none.
+pub fn start_url(shell: &Shell) -> Url {
+    match &*shell.address.lock().expect("address lock") {
+        AddressState::Configured(url, _) => url.clone(),
+        AddressState::InvalidPolicy => local_page("unreachable.html"),
+        AddressState::Missing => local_page("setup.html"),
+    }
+}
+
+/// Shows the "server cannot be reached" page and schedules the next attempt (`now`: try at once).
+pub fn show_unreachable(app: &AppHandle, now: bool) {
+    let shell = app.state::<Shell>();
+    let (generation, delay) = {
+        let mut r = shell.retry.lock().expect("retry lock");
+        r.attempt += 1;
+        r.generation += 1;
+        let delay = if now { 0 } else { backoff_seconds(r.attempt) * 1000 };
+        r.next_at = Some(now_ms() + delay as f64);
+        (r.generation, delay)
+    };
+    shell.log.event("unreachable.scheduled", json!({ "delayMs": delay }));
+    let on_page = shell.current_origin.lock().ok().and_then(|c| c.clone()).as_deref() == Some(LOCAL_ORIGIN);
+    if !on_page || !now {
+        navigate(app, local_page("unreachable.html"));
+    }
+    schedule_probe(app, generation, delay);
+}
+
+fn schedule_probe(app: &AppHandle, generation: u64, delay_ms: u64) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || probe(&b, generation));
+    });
+}
+
+/// One attempt: is the configured address answering at all (any HTTP status)? Then load it; otherwise wait longer.
+fn probe(app: &AppHandle, generation: u64) {
+    let shell = app.state::<Shell>();
+    if shell.retry.lock().map(|r| r.generation != generation).unwrap_or(true) {
+        return;
+    }
+    let Some((address, _)) = shell.configured() else {
+        return;
+    };
+    let Some(core) = core() else { return };
+    let Some(origin) = origin::origin_of(&address) else {
+        return;
+    };
+    let a = app.clone();
+    cdp::fetch(
+        core,
+        format!("{origin}{PING_PATH}"),
+        Box::new(move |result| {
+            let shell = a.state::<Shell>();
+            if shell.retry.lock().map(|r| r.generation != generation).unwrap_or(true) {
+                return;
+            }
+            // A 5xx (a front proxy without its node) is no node yet: wait longer, as for a network failure.
+            let failure = match &result {
+                Err(FetchError::Network(e)) => Some(e.clone()),
+                Ok((status, _)) if *status >= 500 => Some(format!("http {status}")),
+                _ => None,
+            };
+            match failure {
+                Some(e) => {
+                    shell.log.event("unreachable.probe", json!({ "reachable": false, "error": e }));
+                    let (next_generation, delay) = {
+                        let mut r = shell.retry.lock().expect("retry lock");
+                        r.attempt += 1;
+                        r.generation += 1;
+                        let delay = backoff_seconds(r.attempt) * 1000;
+                        r.next_at = Some(now_ms() + delay as f64);
+                        (r.generation, delay)
+                    };
+                    schedule_probe(&a, next_generation, delay);
+                }
+                None => {
+                    // An answer, or a protocol failure that says nothing about the server: try the page itself.
+                    shell
+                        .log
+                        .event("unreachable.probe", json!({ "reachable": true, "protocolError": result.is_err() }));
+                    if let Ok(mut r) = shell.retry.lock() {
+                        r.next_at = None;
+                    }
+                    navigate(&a, address);
+                }
+            }
+        }),
+    );
+}
+
+// ---- shell to page ---------------------------------------------------------------------------------------------------
+
+/// Opens an application path (`links::is_app_path`): through the page when it listens, else by navigating the
+/// pinned origin, else once the origin is pinned.
+pub fn open_path(app: &AppHandle, path: String) {
+    let shell = app.state::<Shell>();
+    if !links::is_app_path(&path) {
+        return;
+    }
+    let pinned = shell.pinned();
+    if shell.page_ready.load(Ordering::Relaxed) && shell.on_pinned_origin() {
+        let _ = app.emit_to(WINDOW, OPEN_EVENT, json!({ "path": path }));
+        shell.log.event("open.page", json!({}));
+    } else if let Some(origin) = pinned {
+        if let Ok(url) = Url::parse(&format!("{origin}{path}")) {
+            shell.log.event("open.navigate", json!({}));
+            navigate(app, url);
+        }
+    } else if let Ok(mut p) = shell.pending_path.lock() {
+        *p = Some(path);
+        shell.log.event("open.pending", json!({}));
+    }
+}
+
+// ---- permissions -----------------------------------------------------------------------------------------------------
+
+unsafe fn on_permission(
+    app: &AppHandle,
+    args: &ICoreWebView2PermissionRequestedEventArgs,
+) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let uri = read_str(|p| args.Uri(p));
+    let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+    args.PermissionKind(&mut kind)?;
+    let origin = Url::parse(&uri).ok().and_then(|u| origin::origin_of(&u));
+    let pinned = shell.pinned();
+    // Notifications go through the bridge; nothing is granted to any other origin.
+    let deny = origin.is_none() || origin != pinned || kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS;
+    if deny {
+        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+    }
+    shell.log.event("permission", json!({ "kind": kind.0, "denied": deny, "origin": origin }));
+    Ok(())
+}
+
+// ---- downloads -------------------------------------------------------------------------------------------------------
+
+unsafe fn on_download_starting(
+    app: &AppHandle,
+    args: &ICoreWebView2DownloadStartingEventArgs,
+) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let op = args.DownloadOperation()?;
+    // A navigation that became this download ends "failed"; it is not the server failing.
+    if let Some(id) = NAV_IN_FLIGHT.with(|n| *n.borrow()) {
+        NAV_DOWNLOADED.with(|d| *d.borrow_mut() = Some(id));
+    }
+    let uri = read_str(|p| op.Uri(p));
+    let proposed = read_str(|p| args.ResultFilePath(p));
+    let proposed_name =
+        PathBuf::from(&proposed).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = downloads::safe_name(&proposed_name);
+    let dir = shell
+        .config
+        .test_download_dir
+        .clone()
+        .or_else(crate::seams::downloads_folder)
+        .unwrap_or_else(|| shell.paths.data.join("Downloads"));
+    let _ = std::fs::create_dir_all(&dir);
+    // A path is taken when it is on disk or held by a download still in flight (WebView2 writes to a temporary
+    // file and creates the final one only at the end).
+    let path = downloads::free_path(&dir, &name, |p| {
+        p.exists() || DOWNLOADS.with(|d| d.borrow().values().any(|dl| dl.path.as_path() == p))
+    });
+    args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
+    // Handled: WebView2's own download window stays closed; the shell shows the progress.
+    args.SetHandled(true)?;
+    let url_path = Url::parse(&uri).map(|u| u.path().to_string()).unwrap_or_default();
+    let needs_consent = downloads::needs_consent(&proposed_name, &url_path);
+    let id = shell.next_download.fetch_add(1, Ordering::Relaxed);
+    shell.log.event_with(
+        "download.start",
+        json!({ "id": id, "needsConsent": needs_consent }),
+        || json!({ "path": path, "url": uri }),
+    );
+
+    let mut token = 0i64;
+    let a = app.clone();
+    op.add_BytesReceivedChanged(
+        &BytesReceivedChangedEventHandler::create(Box::new(move |_, _| {
+            on_download_progress(&a, id);
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let a = app.clone();
+    op.add_StateChanged(
+        &StateChangedEventHandler::create(Box::new(move |_, _| {
+            on_download_state(&a, id);
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    DOWNLOADS.with(|d| {
+        d.borrow_mut().insert(id, Download { path, name, needs_consent, held_watch: false, op });
+    });
+    update_progress(app);
+    Ok(())
+}
+
+fn update_progress(app: &AppHandle) {
+    let (received, total, active) = DOWNLOADS.with(|d| {
+        d.borrow().values().fold((0i64, 0i64, 0usize), |(r, t, n), dl| unsafe {
+            let (mut got, mut size) = (0i64, 0i64);
+            let _ = dl.op.BytesReceived(&mut got);
+            let _ = dl.op.TotalBytesToReceive(&mut size);
+            (r + got, t + size.max(0), n + 1)
+        })
+    });
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return;
+    };
+    let state = if active == 0 {
+        tauri::window::ProgressBarState { status: Some(tauri::window::ProgressBarStatus::None), progress: None }
+    } else if total > 0 {
+        let pct = ((received.min(total) * 100) / total) as u64;
+        tauri::window::ProgressBarState { status: Some(tauri::window::ProgressBarStatus::Normal), progress: Some(pct) }
+    } else {
+        tauri::window::ProgressBarState {
+            status: Some(tauri::window::ProgressBarStatus::Indeterminate),
+            progress: None,
+        }
+    };
+    let _ = window.set_progress_bar(state);
+}
+
+fn on_download_progress(app: &AppHandle, id: u64) {
+    update_progress(app);
+    // All bytes are in but the download does not finish: WebView2's file check is holding it. Watch it once.
+    let complete_bytes = DOWNLOADS.with(|d| {
+        let mut d = d.borrow_mut();
+        let Some(dl) = d.get_mut(&id) else {
+            return false;
+        };
+        let (mut got, mut size) = (0i64, 0i64);
+        unsafe {
+            let _ = dl.op.BytesReceived(&mut got);
+            let _ = dl.op.TotalBytesToReceive(&mut size);
+        }
+        if size > 0 && got >= size && !dl.held_watch {
+            dl.held_watch = true;
+            true
+        } else {
+            false
+        }
+    });
+    if complete_bytes {
+        let a = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(15));
+            let b = a.clone();
+            let _ = a.run_on_main_thread(move || cancel_if_held(&b, id));
+        });
+    }
+}
+
+fn cancel_if_held(app: &AppHandle, id: u64) {
+    let held = DOWNLOADS.with(|d| {
+        d.borrow().get(&id).is_some_and(|dl| unsafe {
+            let mut state = COREWEBVIEW2_DOWNLOAD_STATE(0);
+            let _ = dl.op.State(&mut state);
+            state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && CHECKS.with(|c| !c.borrow().contains_key(&id))
+        })
+    });
+    if !held {
+        return;
+    }
+    let shell = app.state::<Shell>();
+    shell.log.event("download.held", json!({ "id": id }));
+    let name = DOWNLOADS.with(|d| d.borrow().get(&id).map(|dl| dl.name.clone())).unwrap_or_default();
+    DOWNLOADS.with(|d| {
+        if let Some(dl) = d.borrow().get(&id) {
+            let _ = unsafe { dl.op.Cancel() };
+        }
+    });
+    let s = shell.strings;
+    shell.notifier.show(
+        Notice {
+            group: Group::Downloads,
+            tag: format!("d{id}"),
+            title: s.download_failed_title.to_string(),
+            body: fill(s.download_held_body, "name", &name),
+        },
+        activate_window(app),
+    );
+}
+
+fn on_download_state(app: &AppHandle, id: u64) {
+    let shell = app.state::<Shell>();
+    let finished = DOWNLOADS.with(|d| {
+        let d = d.borrow();
+        let dl = d.get(&id)?;
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE(0);
+        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON(0);
+        unsafe {
+            let _ = dl.op.State(&mut state);
+            let _ = dl.op.InterruptReason(&mut reason);
+        }
+        (state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS).then(|| (state, reason, dl.path.clone(), dl.name.clone()))
+    });
+    let Some((state, reason, path, name)) = finished else {
+        update_progress(app);
+        return;
+    };
+    DOWNLOADS.with(|d| d.borrow_mut().remove(&id));
+    update_progress(app);
+    let completed = state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED;
+    shell.log.event_with(
+        "download.finished",
+        json!({ "id": id, "completed": completed, "interruptReason": reason.0 }),
+        || json!({ "path": path }),
+    );
+    let s = shell.strings;
+    if completed {
+        let opener_app = app.clone();
+        let reveal_path = path.clone();
+        shell.notifier.show(
+            Notice {
+                group: Group::Downloads,
+                tag: format!("d{id}"),
+                title: s.download_done_title.to_string(),
+                body: fill(s.download_done_body, "name", &name),
+            },
+            Arc::new(move || opener_app.state::<Shell>().opener.reveal(&reveal_path)),
+        );
+    } else if reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+        shell.notifier.show(
+            Notice {
+                group: Group::Downloads,
+                tag: format!("d{id}"),
+                title: s.download_failed_title.to_string(),
+                body: name,
+            },
+            activate_window(app),
+        );
+    }
+}
+
+/// WebView2's file-type check: for a type that can run code the user decides; for the rest WebView2's own policy.
+unsafe fn on_save_check(
+    app: &AppHandle,
+    args: ICoreWebView2SaveFileSecurityCheckStartingEventArgs,
+) -> windows::core::Result<()> {
+    let shell = app.state::<Shell>();
+    let file = read_str(|p| args.FilePath(p));
+    let found = DOWNLOADS.with(|d| {
+        d.borrow()
+            .iter()
+            .find(|(_, dl)| dl.path.to_string_lossy().eq_ignore_ascii_case(&file))
+            .map(|(id, dl)| (*id, dl.needs_consent, dl.name.clone()))
+    });
+    let Some((id, true, name)) = found else {
+        shell.log.event("download.check", json!({ "known": found.is_some(), "asked": false }));
+        return Ok(());
+    };
+    let deferral = args.GetDeferral()?;
+    CHECKS.with(|c| c.borrow_mut().insert(id, (args, deferral)));
+    let owner = app
+        .get_webview_window(WINDOW)
+        .filter(|w| w.is_visible().unwrap_or(false))
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    let prompter = shell.prompter.clone();
+    let title = shell.strings.download_prompt_title.to_string();
+    let body = fill(shell.strings.download_prompt_body, "name", &name);
+    let a = app.clone();
+    // The question blocks its own thread, never the UI thread; the answer is applied back on the UI thread.
+    std::thread::spawn(move || {
+        let yes = prompter.ask(owner, &title, &body);
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            let shell = b.state::<Shell>();
+            if let Some((args, deferral)) = CHECKS.with(|c| c.borrow_mut().remove(&id)) {
+                unsafe {
+                    if yes {
+                        let _ = args.SetSuppressDefaultPolicy(true);
+                    } else {
+                        let _ = args.SetCancelSave(true);
+                    }
+                    let _ = deferral.Complete();
+                }
+            }
+            shell.log.event("download.check", json!({ "id": id, "known": true, "asked": true, "saved": yes }));
+        });
+    });
+    Ok(())
+}
+
+/// A notice click that only brings the window up.
+pub fn activate_window(app: &AppHandle) -> crate::seams::OnActivate {
+    let a = app.clone();
+    Arc::new(move || {
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || ui::show_window(&b, true));
+    })
+}
+
+/// Logs what the shell's WebView2 says about itself (test runs only): outside drops, the default download window,
+/// the window's bounds, whether it is shown and whether it holds the focus.
+pub fn probe_state(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return;
+    };
+    let a = app.clone();
+    let position = window.outer_position().ok().map(|p| (p.x, p.y));
+    let size = window.inner_size().ok().map(|s| (s.width, s.height));
+    let visible = window.is_visible().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let hwnd = window.hwnd().ok().map(|h| h.0 as isize);
+    let _ = window.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller4, ICoreWebView2_9};
+        let mut external_drop = BOOL(-1);
+        if let Ok(c4) = wv.controller().cast::<ICoreWebView2Controller4>() {
+            let _ = c4.AllowExternalDrop(&mut external_drop);
+        }
+        let mut dialog = BOOL(-1);
+        if let Ok(w9) = wv.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_9>()) {
+            let _ = w9.IsDefaultDownloadDialogOpen(&mut dialog);
+        }
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowPlacement, IsZoomed, WINDOWPLACEMENT,
+        };
+        let foreground = GetForegroundWindow().0 as isize;
+        let raw = windows::Win32::Foundation::HWND(hwnd.unwrap_or(0) as _);
+        let zoomed = IsZoomed(raw).as_bool();
+        let mut placement =
+            WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let normal = GetWindowPlacement(raw, &mut placement).is_ok().then(|| {
+            let r = placement.rcNormalPosition;
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        });
+        let shell = a.state::<Shell>();
+        shell.log.event(
+            "probe",
+            json!({ "allowExternalDrop": external_drop.0, "defaultDownloadDialogOpen": dialog.0, "position": position,
+                    "size": size, "visible": visible, "foreground": hwnd == Some(foreground),
+                    "maximized": maximized, "zoomed": zoomed, "normal": normal,
+                    "pinned": shell.pinned(), "unread": shell.unread() }),
+        );
+    });
+}
