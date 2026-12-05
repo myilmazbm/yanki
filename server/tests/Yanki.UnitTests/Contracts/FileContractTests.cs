@@ -123,6 +123,18 @@ public sealed class FileContractTests(Xunit.Abstractions.ITestOutputHelper outpu
     }
 
     [Fact]
+    public void Block_list_entries_allow_hyphen_and_underscore_after_the_first_character()
+    {
+        Assert.All(FileContract.DefaultBlockedExtensions, e => Assert.True(FileContract.IsValidBlockedExtension(e), e));
+        Assert.True(FileContract.IsValidBlockedExtension(new string('a', FileContract.MaxBlockedExtensionLength)));
+        Assert.False(FileContract.IsValidBlockedExtension(new string('a', FileContract.MaxBlockedExtensionLength + 1)));
+        Assert.False(FileContract.IsValidBlockedExtension("-ms"));
+        Assert.False(FileContract.IsValidBlockedExtension("tar.gz"));
+        Assert.False(FileContract.IsValidBlockedExtension("EXE"));
+        Assert.False(FileContract.IsValidBlockedExtension(string.Empty));
+    }
+
+    [Fact]
     public void Parts_are_8_mib_but_the_last()
     {
         Assert.Equal(1, FileContract.PartCount(1));

@@ -1993,7 +1993,7 @@ export interface components {
        * @description The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.
        */
       maxFileBytes: string;
-      /** @description Extensions refused at upload, lower case, without the dot, no duplicate; at most 200 of at most 32 characters. */
+      /** @description Extensions refused at upload, lower case, without the dot, no duplicate; at most 200, each 1 to 32 characters: a lower-case letter or digit, then letters, digits, - and _. */
       blockedExtensions: string[];
       /** @description A not scanned file may be downloaded (K5); marked as such everywhere. */
       unscannedDownloadAllowed: boolean;

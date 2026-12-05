@@ -8104,7 +8104,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Extensions refused at upload, lower case, without the dot, no duplicate; at most 200 of at most 32 characters."
+            "description": "Extensions refused at upload, lower case, without the dot, no duplicate; at most 200, each 1 to 32 characters: a lower-case letter or digit, then letters, digits, - and _."
           },
           "unscannedDownloadAllowed": {
             "type": "boolean",

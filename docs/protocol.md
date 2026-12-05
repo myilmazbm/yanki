@@ -1950,7 +1950,7 @@ da içeriğini taşımaz):
 Politika SQL'dedir (bütün düğümler aynı satırı görür); satır yoksa varsayılanlar geçerlidir (100 MiB, varsayılan liste,
 `false`). `maxFileBytes` 1 ile, tarama açıkken 128 MiB (134.217.728), kapalıyken 2 GiB (2.147.483.648) arasındadır (T13: tarayıcı
 bu boyutun üstünü taramadan geçirir); aralık dışı `400`. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en çok 200 öğe,
-her biri en çok 32 karakter (`a-z 0-9`); uymayan `400`. Değişiklik yeni açmalara ve indirmelere en geç 60 sn içinde uygulanır;
+her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan `400`. Değişiklik yeni açmalara ve indirmelere en geç 60 sn içinde uygulanır;
 `Welcome` onu sonraki bağlantıda duyurur. **Dosya** nesnesi: `{"id", "conversationId", "uploaderId", "mediaType", "size",
 "state", "createdAt", "sha256"?, "messageId"?, "scannedAt"?, "contentDeleted"?}`.
 

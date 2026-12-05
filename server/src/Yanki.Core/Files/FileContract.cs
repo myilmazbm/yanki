@@ -69,9 +69,38 @@ public static class FileContract
     /// </summary>
     public static readonly IReadOnlyList<string> DefaultBlockedExtensions =
     [
-        "appx", "bat", "chm", "cmd", "com", "cpl", "dll", "exe", "gadget", "hta", "inf", "jar", "js", "jse", "lnk",
-        "msi", "msix", "msp", "pif", "ps1", "psd1", "psm1", "reg", "scr", "sys", "vbe", "vbs", "wsf", "wsh",
+        "appref-ms", "appx", "bat", "chm", "cmd", "com", "cpl", "dll", "exe", "gadget", "hta", "inf", "jar", "js", "jse",
+        "lnk", "msi", "msix", "msp", "pif", "ps1", "psd1", "psm1", "reg", "scr", "settingcontent-ms", "sys", "vbe", "vbs",
+        "wsf", "wsh",
     ];
+
+    /// <summary>Longest entry of the block list.</summary>
+    public const int MaxBlockedExtensionLength = 32;
+
+    /// <summary>Most entries of the block list.</summary>
+    public const int MaxBlockedExtensions = 200;
+
+    /// <summary>
+    /// The rule of one block-list entry (K7): 1 to <see cref="MaxBlockedExtensionLength"/> characters, a lower-case ASCII
+    /// letter or digit first, then letters, digits, <c>-</c> and <c>_</c> (<c>appref-ms</c>, <c>settingcontent-ms</c>). No dot.
+    /// </summary>
+    public static bool IsValidBlockedExtension(string? extension)
+    {
+        if (string.IsNullOrEmpty(extension) || extension.Length > MaxBlockedExtensionLength || !IsLowerAlphaNumeric(extension[0]))
+        {
+            return false;
+        }
+
+        foreach (char c in extension)
+        {
+            if (!IsLowerAlphaNumeric(c) && c != '-' && c != '_')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// The name rule (T10): 1 to <see cref="MaxNameLength"/> UTF-16 units of well-formed UTF-16 (no unpaired surrogate:
