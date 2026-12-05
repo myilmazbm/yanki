@@ -33,10 +33,11 @@ internal sealed partial class MigrateOnStartupHostedService(
     /// <summary>Above this many rows in the rewritten table a large-table migration is left to <c>yanki migrate</c>.</summary>
     internal const long LargeTableRowThreshold = 100_000;
 
-    /// <summary>Migrations that rewrite a large table, with the table they rewrite.</summary>
+    /// <summary>Migrations that rewrite a large table (or rebuild one of its indexes), with that table.</summary>
     internal static readonly IReadOnlyDictionary<string, string> LargeTableMigrations = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [Migrations.M2Chat.Id] = "messages",
+        [Migrations.M4Files.Id] = "conversation_members",
     };
 
     public async Task StartAsync(CancellationToken cancellationToken)
