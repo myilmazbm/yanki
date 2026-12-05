@@ -254,10 +254,17 @@ public sealed partial class FileSweeper(
             return FileSweepResult.Changed; // Completed meanwhile, or already gone.
         }
 
-        // A file session that never completed may have a completed thumbnail; it follows the file. If the file's row
-        // exists after all (it cannot once the fence holds), its thumbnails are the file's, not this session's.
+        // An attachment row with the session's id names the temporary object as its content still to be moved: then the
+        // object is not this session's to delete, whatever the session's state says (a complete that wrote the row and the
+        // state in two steps). The unstored pass owns it.
+        if (await sql.AttachmentExistsAsync(session.Id, cancellationToken).ConfigureAwait(false))
+        {
+            return FileSweepResult.Changed;
+        }
+
+        // A file session that never completed may have a completed thumbnail; it follows the file.
         IReadOnlyList<SweepAttachment> thumbnails = [];
-        if (session.Kind == AttachmentKind.File && !await sql.AttachmentExistsAsync(session.Id, cancellationToken).ConfigureAwait(false))
+        if (session.Kind == AttachmentKind.File)
         {
             thumbnails = await sql.ReadThumbnailsAsync(session.Id, cancellationToken).ConfigureAwait(false);
             if (thumbnails.Any(static thumbnail => FinalKeyOf(thumbnail) is null))
