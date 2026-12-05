@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Yanki.Core.Files;
 using Yanki.Data;
 
 namespace Yanki.Files;
@@ -7,7 +8,7 @@ namespace Yanki.Files;
 /// The file policy in force (K5, K7): the administrator's <c>file_policy</c> row, or <see cref="Default"/> without one. The
 /// same on every node (docs/protocol.md "Dosya yönetimi (M4)"); whether scanning runs is node configuration, not policy.
 /// </summary>
-/// <param name="MaxFileBytes">Largest file; never above <see cref="MaxFileBytesCeiling"/>, whether scanning is on or off.</param>
+/// <param name="MaxFileBytes">Largest file; never above <see cref="FileContract.MaxFileBytesCeiling"/>, whether scanning is on or off.</param>
 /// <param name="BlockedExtensions">Blocked extensions, lower case, without the dot.</param>
 /// <param name="AllowUnscannedDownload">K5: files that were not scanned may be downloaded (marked so); read per download.</param>
 /// <param name="FromDatabase">True when the administrator's row applies.</param>
@@ -17,39 +18,19 @@ public sealed record EffectiveFilePolicy(
     bool AllowUnscannedDownload,
     bool FromDatabase)
 {
-    // The three values below are FileContract's (Yanki.Core.Files, m4-contracts: DefaultMaxFileBytes, MaxFileBytesCeiling,
-    // DefaultBlockedExtensions). That class reached main after this package's branch was cut; at merge these become
-    // references to it, so the contract keeps one home.
-
-    /// <summary>The policy's file limit when no row is written (K7): 100 MiB.</summary>
-    public const long DefaultMaxFileBytes = 100L * 1024 * 1024;
-
-    /// <summary>The largest file limit the policy may hold in M4, scanning on or off (T13): 128 MiB.</summary>
-    public const long MaxFileBytesCeiling = 128L * 1024 * 1024;
-
-    /// <summary>The blocked extensions when no row is written (K7: executables and scripts), lower case without the dot.</summary>
-    public static IReadOnlyList<string> DefaultBlockedExtensions { get; } =
-    [
-        "appref-ms", "appx", "bat", "chm", "cmd", "com", "cpl", "dll", "exe", "gadget", "hta", "inf", "jar", "js", "jse",
-        "lnk", "msi", "msix", "msp", "pif", "ps1", "psd1", "psm1", "reg", "scr", "settingcontent-ms", "sys", "vbe", "vbs",
-        "wsf", "wsh",
-    ];
-
     /// <summary>The policy without a <c>file_policy</c> row: 100 MiB, the default list, unscanned files not downloadable.</summary>
     public static EffectiveFilePolicy Default { get; } =
-        new(DefaultMaxFileBytes, ParseExtensions(DefaultBlockedExtensions), AllowUnscannedDownload: false, FromDatabase: false);
+        new(
+            FileContract.DefaultMaxFileBytes,
+            ParseExtensions(FileContract.DefaultBlockedExtensions),
+            AllowUnscannedDownload: false,
+            FromDatabase: false);
 
     /// <summary>
-    /// True when <paramref name="fileName"/>'s extension is blocked. Trailing dots and spaces are ignored first, as
-    /// Windows ignores them when it opens a file (<c>report.exe.</c> runs as <c>.exe</c>).
+    /// True when <paramref name="fileName"/>'s extension (<see cref="FileContract.Extension"/>: trailing dots and spaces
+    /// ignored, as Windows ignores them when it opens a file) is blocked.
     /// </summary>
-    public bool IsBlocked(string fileName)
-    {
-        ArgumentNullException.ThrowIfNull(fileName);
-        string trimmed = fileName.TrimEnd('.', ' ');
-        int dot = trimmed.LastIndexOf('.');
-        return dot >= 0 && dot < trimmed.Length - 1 && BlockedExtensions.Contains(trimmed[(dot + 1)..].ToLowerInvariant());
-    }
+    public bool IsBlocked(string fileName) => BlockedExtensions.Contains(FileContract.Extension(fileName));
 
     /// <summary>Splits a stored list into the set form.</summary>
     public static IReadOnlySet<string> ParseExtensions(IEnumerable<string> extensions) =>
@@ -105,7 +86,7 @@ public sealed class FilePolicyReader(SqlConnectionSource connections, TimeProvid
         }
 
         // The table's CHECK holds the same bound; the clamp keeps it if a row was written around the constraint.
-        long max = Math.Clamp(reader.GetInt64(0), 1, EffectiveFilePolicy.MaxFileBytesCeiling);
+        long max = Math.Clamp(reader.GetInt64(0), 1, FileContract.MaxFileBytesCeiling);
 
         return new EffectiveFilePolicy(
             max,

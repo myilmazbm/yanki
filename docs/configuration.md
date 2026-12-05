@@ -407,7 +407,7 @@ istek düzey yüzünden reddedilmez.
 
 ### `Yanki:Files` (M4, `m4-files-store`)
 
-Dosya payı, tarama anahtarı, `docs/m4-plan.md` T8 ile T13'ün süreleri ve pay denetimi (kod:
+Yalnız gerçekten düğüme ait olanlar: dosya payı, tarama anahtarı, tarama işinin kendi süreleri (T13) ve pay denetimi (kod:
 `Yanki.Core/Configuration/FilesOptions.cs`, doğrulama `ValidateFilesOptions`). Kayıt `AddYankiFiles`'tadır (`Yanki.Files`);
 geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler. **Dosya politikası (dosya sınırı,
 yasaklı uzantılar, taranmadan indirme; K5, K7) bir ayar değildir**: SQL'de tek satırdır (`file_policy`), bütün düğümler aynı
@@ -421,13 +421,13 @@ ya da kapalı olması ise düğüm yapılandırmasıdır ve her düğümde aynı
 | `Yanki:Files:ScanWithAmsi` | bool | `true` | – | `worker` düğümlerinde her tamamlanan dosyayı AMSI ile tara (T13). Kapalıyken dosyalar "taranmadı" biter; politika izin vermedikçe indirilemez (K5). Dosya sınırı tarama kapalıyken de en çok 128 MiB'dır |
 | `Yanki:Files:ScanDeadlineMinutes` | int | `60` | 1–1.440 | Tamamlandıktan bu kadar sonra hâlâ denetlenmemiş dosya kalıcı "taranamadı" (süre aşımı) olur (T13) |
 | `Yanki:Files:ScanJobStaleSeconds` | int | `300` | 30–86.400 | Tarama işinin kendi bayatlık süresi: talebi bundan eski iş geri alınır (T13) |
-| `Yanki:Files:UploadSessionHours` | int | `24` | 1–168 | Açık yükleme oturumunun ömrü (T8) |
-| `Yanki:Files:UnboundRetentionDays` | int | `7` | 1–90 | Tamamlanmış ama hiçbir mesaja bağlanmamış yüklemenin tutulduğu süre (T8) |
 | `Yanki:Files:ShareProbeIntervalSeconds` | int | `15` | 5–3.600 | `api` ve `worker` düğümlerinin payı denetleme aralığı (yaz, boşalt, adlandır, oku, sil) |
 | `Yanki:Files:ShareProbeTimeoutSeconds` | int | `5` | 1–120 | Bundan uzun süren denetim payı "erişilemez" yapar |
 
-Sabitler (ayar değildir, sözleşmenin parçasıdır): parça 8 MiB (`FilesOptions.PartSizeBytes`), mesaj başına en çok on ek;
-ad, tür ve yer tutucunun sınırları `docs/protocol.md`'dedir.
+Sabitler (ayar değildir, sözleşmenin parçasıdır; tek evleri `Yanki.Core/Files/FileContract.cs`): parça 8 MiB
+(`PartBytes`), tamamlanmamış oturumun ömrü 24 saat (`UploadSessionLifetime`), bağlanmamış yüklemenin ömrü yedi gün
+(`UnboundUploadLifetime`), mesaj başına en çok on ek; ad, tür, yer tutucu ve görsel boyutlarının sınırları
+`docs/protocol.md`'dedir.
 
 ---
 

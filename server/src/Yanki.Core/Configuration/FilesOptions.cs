@@ -4,22 +4,21 @@ using Microsoft.Extensions.Options;
 namespace Yanki.Core.Configuration;
 
 /// <summary>
-/// <c>Yanki:Files</c> (M4, m4-files-store): the share, the scan switch, the durations of plan T8 and T13 and the share probe.
+/// <c>Yanki:Files</c> (M4, m4-files-store): what is truly per node: the share, the scan switch, the scan job's own
+/// durations (T13) and the share probe.
 /// Documented in docs/configuration.md "<c>Yanki:Files</c>". Bound by
 /// <see cref="YankiOptionsRegistration.AddYankiFilesOptions"/>, validated by <see cref="ValidateFilesOptions"/>.
 /// </summary>
 /// <remarks>
 /// The file policy (file limit, blocked extensions, unscanned download; K5, K7) is not configuration: it is one SQL row
 /// every node reads (<c>file_policy</c>), and without the row the contract's defaults apply (docs/protocol.md "Dosya
-/// yönetimi (M4)"; <c>Yanki.Files.FilePolicyReader</c>).
+/// yönetimi (M4)"; <c>Yanki.Files.FilePolicyReader</c>). What the protocol fixes (the part size, the session and unbound
+/// lifetimes) is not configuration either: it is <c>Yanki.Core.Files.FileContract</c>'s.
 /// </remarks>
 public sealed class FilesOptions
 {
     /// <summary>Configuration section these options are bound from.</summary>
     public const string SectionName = YankiConfiguration.FilesSection;
-
-    /// <summary>Size of every part but the last (T8): 8 MiB.</summary>
-    public const int PartSizeBytes = 8_388_608;
 
     /// <summary>
     /// The share (UNC path, e.g. <c>\\corp.example\dfs\yanki\files</c>) or, on a single node and in tests, a local folder.
@@ -38,14 +37,6 @@ public sealed class FilesOptions
     /// <summary>T13: a scan job's claim older than this is stale and released (the scan job's own staleness).</summary>
     [Range(30, 86_400)]
     public int ScanJobStaleSeconds { get; set; } = 300;
-
-    /// <summary>T8: an open upload session expires this long after it was opened.</summary>
-    [Range(1, 168)]
-    public int UploadSessionHours { get; set; } = 24;
-
-    /// <summary>T8: a completed upload that no message bound is kept this long, then swept.</summary>
-    [Range(1, 90)]
-    public int UnboundRetentionDays { get; set; } = 7;
 
     /// <summary>How often <c>api</c> and <c>worker</c> nodes probe the share (write, flush, rename, read, delete).</summary>
     [Range(5, 3_600)]
