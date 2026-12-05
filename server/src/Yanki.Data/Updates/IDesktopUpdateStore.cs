@@ -17,8 +17,11 @@ public interface IDesktopUpdateStore
 
     /// <summary>
     /// The package of a published, not withdrawn version; null otherwise. Every call reads the release's row (one key
-    /// seek, without the package column), so a withdrawal answers 404 on every node at once; the bytes come from a small
-    /// per-node cache that is filled from SQL once per version (<see cref="SqlDesktopUpdateStore"/>).
+    /// seek, without the package column), so a withdrawal answers 404 on every node at once. A version one of the two
+    /// highest envelopes offers comes from a small per-node cache filled from SQL once per version; any other is streamed
+    /// from SQL behind a small per-node gate, and a full gate is reported as
+    /// <see cref="Yanki.Core.Data.DataUnavailableException"/> (<see cref="SqlDesktopUpdateStore"/>). The caller disposes
+    /// <see cref="DesktopPackage.Content"/>.
     /// </summary>
     Task<DesktopPackage?> GetPackageAsync(DesktopVersion version, CancellationToken cancellationToken);
 
@@ -49,10 +52,12 @@ public sealed record StoredUpdateEnvelope(
     DateTime StoredAt);
 
 /// <summary>
-/// A package served by the package GET. <see cref="Bytes"/> is shared by every request on the node and is never
-/// written to; its length is <see cref="Size"/> and its SHA-256 is <see cref="Sha256"/> (checked when it was read).
+/// A package served by the package GET: <see cref="Size"/> bytes to be read once from <see cref="Content"/>, which the
+/// caller disposes. From the cache (<see cref="FromCache"/>) it is a read-only view of the node's shared buffer, whose
+/// length and SHA-256 were checked when it was read; otherwise it reads the column from SQL as it goes and holds a SQL
+/// connection and a slot of the node's stream gate until it is disposed (the shell checks size and SHA-256 itself).
 /// </summary>
-public sealed record DesktopPackage(DesktopVersion Version, long Size, byte[] Sha256, byte[] Bytes);
+public sealed record DesktopPackage(DesktopVersion Version, long Size, byte[] Sha256, Stream Content, bool FromCache);
 
 /// <summary>What a manifest says about a release: its version, size, SHA-256 and publication time.</summary>
 /// <param name="Version">The release's version.</param>

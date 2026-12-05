@@ -35,8 +35,9 @@ public sealed record UpdateManifestEnvelope(
 /// <remarks>
 /// What one request costs: the manifest is one clustered-key backward seek (<c>TOP (1) … ORDER BY sequence DESC</c>) on a
 /// table of a few rows; the package is one key seek on <c>desktop_releases</c> without the package column, and the bytes
-/// come from the node's cache of the package (filled from SQL once per version and node; see
-/// <see cref="SqlDesktopUpdateStore"/> for why a request does not stream from SQL).
+/// of an offered version come from the node's cache of the package (filled from SQL once per version and node; see
+/// <see cref="SqlDesktopUpdateStore"/> for why such a request does not stream from SQL, and for the gated stream every
+/// other version gets).
 /// </remarks>
 public static class UpdateEndpoints
 {
@@ -137,9 +138,10 @@ public static class UpdateEndpoints
     }
 
     /// <summary>The package of a published desktop release.</summary>
-    // M4 (T5, T6): 404 for a version not published, withdrawn or not in canonical form; 503 when SQL cannot be reached.
-    // Always 200 with the whole package (no Range, no conditional answer). The bytes are the node's cached copy, written
-    // from one shared buffer: no copy per request, and no SQL connection held while a slow client reads.
+    // M4 (T5, T6): 404 for a version not published, withdrawn or not in canonical form; 503 when SQL cannot be reached
+    // (or, for a version the two highest envelopes do not offer, when the node's stream gate is full). Always 200 with the
+    // whole package (no Range, no conditional answer). An offered version is the node's cached copy, written from one
+    // shared buffer: no copy per request, and no SQL connection held while a slow client reads.
     internal static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> GetPackageAsync(
         string version,
         HttpContext context,
@@ -167,16 +169,19 @@ public static class UpdateEndpoints
             return ChatProblems.NotFound();
         }
 
+        // The response disposes the content when the request ends, also when it ends before the body is written: a
+        // streamed package holds a SQL connection and a slot of the node's stream gate until then.
+        context.Response.RegisterForDisposeAsync(package.Content);
         IHeaderDictionary headers = context.Response.Headers;
         headers.ContentDisposition = $"attachment; filename=\"{PackageFileName(package.Version.ToString())}\"";
         headers.ETag = $"\"{Convert.ToHexStringLower(package.Sha256)}\"";
         headers.CacheControl = PackageCacheControl;
         headers.XContentTypeOptions = "nosniff";
+        context.Response.ContentLength = package.Size;
 
-        // A read-only view of the shared buffer; seekable, so the result writes Content-Length. No entity tag or date is
-        // handed to the result: it would answer If-None-Match or If-Range itself, and the protocol says always 200.
-        var body = new MemoryStream(package.Bytes, 0, package.Bytes.Length, writable: false, publiclyVisible: false);
-        return TypedResults.File(body, PackageMediaType, enableRangeProcessing: false);
+        // No entity tag or date is handed to the result: it would answer If-None-Match or If-Range itself, and the protocol
+        // says always 200.
+        return TypedResults.File(package.Content, PackageMediaType, enableRangeProcessing: false);
     }
 }
 

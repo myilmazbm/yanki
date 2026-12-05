@@ -22,14 +22,19 @@ namespace Yanki.Data.Updates;
 /// </para>
 /// <para>
 /// <b>The package GET.</b> Each request reads the release's row without the package column (one clustered key seek), so a
-/// withdrawal answers 404 on every node with its commit. The bytes come from a per-node cache of at most
-/// <see cref="CachedPackages"/> versions, filled from SQL with one sequential read per version and node and checked against
-/// the stored length and SHA-256 before they are used. Streaming every request from SQL would tie a pooled SQL
+/// withdrawal answers 404 on every node with its commit; the same statement says whether one of the two highest envelopes
+/// offers the version. Those versions (what desktops are offered now, and just before) come from a per-node cache of at
+/// most <see cref="CachedPackages"/> versions, filled from SQL with one sequential read per version and node, on the node's
+/// lifetime rather than a request's, and checked against the stored length and SHA-256 before they are used; a version
+/// that fails the check is remembered and not read again. Streaming every request from SQL would tie a pooled SQL
 /// connection, and a SQL worker, to the speed of each anonymous client for the whole transfer (tens of seconds for a
 /// desktop on a slow link): ten thousand desktops opening on a Monday morning would empty the pool the chat paths share.
 /// From the cache a request holds no connection while it writes; the memory is the cached packages, not a copy per
-/// request. A version is immutable once stored (publish refuses an existing version; nothing deletes a release row), and
-/// the cache also compares the row's SHA-256 before it serves an entry.
+/// request. Any other published version (no shell is offered it, so an anonymous client asking for old versions in turn
+/// must not be able to rotate the cache or make the node hold copies) is streamed from SQL behind
+/// <see cref="UncachedStreams"/> slots per node; a request beyond them is answered 503 at once. A version is immutable once
+/// stored (publish refuses an existing version; nothing deletes a release row), and the cache also compares the row's
+/// SHA-256 before it serves an entry.
 /// </para>
 /// </remarks>
 public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDisposable
@@ -40,17 +45,30 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     /// <summary>The largest package <c>publish</c> accepts: 64 MiB (the thin shell's MSI is about 10-15 MB).</summary>
     public const long MaxPackageBytes = 64L * 1024 * 1024;
 
-    /// <summary>How many versions' packages a node keeps in memory: the offered one and the one before it.</summary>
+    /// <summary>
+    /// How many versions' packages a node keeps in memory. Only versions one of the two highest envelopes offers enter the
+    /// cache, so no request can make it hold, or re-read, anything else.
+    /// </summary>
     public const int CachedPackages = 2;
+
+    /// <summary>
+    /// How many packages of versions the two highest envelopes do not offer a node streams from SQL at once (each holds a
+    /// pooled connection for its transfer); one more is answered 503. A shell only downloads what it was just offered, so
+    /// these are rare: a shell that read the manifest before the last two envelopes, or someone else.
+    /// </summary>
+    public const int UncachedStreams = 2;
 
     private const int LockTimeoutMs = 30_000;
 
     private readonly SqlConnectionSource _connections;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
-    private readonly SemaphoreSlim _fill = new(1, 1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly SemaphoreSlim _streams = new(UncachedStreams, UncachedStreams);
     private readonly Lock _cacheLock = new();
     private readonly CacheEntry?[] _cache = new CacheEntry?[CachedPackages];
+    private readonly Dictionary<string, Task<byte[]>> _fills = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _corrupt = new(StringComparer.Ordinal);
     private long _uses;
     private long _packageFills;
 
@@ -61,11 +79,16 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         _logger = (ILogger?)logger ?? NullLogger.Instance;
     }
 
-    /// <summary>How many times a package was read from SQL into the cache on this node (tests and diagnostics).</summary>
+    /// <summary>How many times a package was read from SQL for the cache on this node, checked or not (tests and diagnostics).</summary>
     public long PackageFills => Interlocked.Read(ref _packageFills);
 
     /// <inheritdoc />
-    public void Dispose() => _fill.Dispose();
+    /// <remarks>Cancels a cache fill still running; the stream gate is left to the streams still open, which release it.</remarks>
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
 
     /// <inheritdoc />
     public Task<StoredUpdateEnvelope?> ReadLatestEnvelopeAsync(CancellationToken cancellationToken) =>
@@ -82,15 +105,15 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     public async Task<DesktopPackage?> GetPackageAsync(DesktopVersion version, CancellationToken cancellationToken)
     {
         string key = version.ToString();
-        (long Size, byte[] Sha256)? row = await RunAsync(
+        (long Size, byte[] Sha256, bool Offered)? row = await RunAsync(
             async (connection, store, token) =>
             {
-                await using SqlCommand command = store._connections.NewCommand(
-                    "SELECT package_size, package_sha256 FROM dbo.desktop_releases WHERE version = @version AND withdrawn_at IS NULL;",
-                    connection);
+                await using SqlCommand command = store._connections.NewCommand(PackageRowSql, connection);
                 AddVersion(command, "@version", key);
                 await using SqlDataReader reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, token);
-                return await reader.ReadAsync(token) ? (reader.GetInt64(0), (byte[])reader[1]) : ((long, byte[])?)null;
+                return await reader.ReadAsync(token)
+                    ? (reader.GetInt64(0), (byte[])reader[1], reader.GetBoolean(2))
+                    : ((long, byte[], bool)?)null;
             },
             cancellationToken);
 
@@ -99,35 +122,33 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
             return null;
         }
 
-        if (TryCached(key, found.Sha256) is { } cached)
+        if (!found.Offered)
         {
-            return cached;
+            return await StreamAsync(version, found.Size, found.Sha256, cancellationToken);
         }
 
-        await _fill.WaitAsync(cancellationToken);
-        try
-        {
-            // Another request may have filled it while this one waited.
-            if (TryCached(key, found.Sha256) is { } filled)
-            {
-                return filled;
-            }
-
-            byte[]? bytes = await ReadPackageAsync(key, found.Size, found.Sha256, cancellationToken);
-            if (bytes is null)
-            {
-                return null;
-            }
-
-            var package = new DesktopPackage(version, found.Size, found.Sha256, bytes);
-            Remember(key, package);
-            return package;
-        }
-        finally
-        {
-            _fill.Release();
-        }
+        byte[] bytes = await CachedAsync(key, found.Size, found.Sha256, cancellationToken);
+        return new DesktopPackage(
+            version,
+            found.Size,
+            found.Sha256,
+            new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: false),
+            FromCache: true);
     }
+
+    /// <summary>
+    /// The release's row without the package column, and whether one of the two highest envelopes offers it (only those
+    /// versions enter the cache: what desktops are offered now and what they were offered just before).
+    /// </summary>
+    private const string PackageRowSql =
+        """
+        SELECT r.package_size, r.package_sha256,
+               CAST(CASE WHEN EXISTS (
+                   SELECT 1 FROM (SELECT TOP (2) e.version FROM dbo.desktop_update_envelopes AS e ORDER BY e.sequence DESC) AS recent
+                   WHERE recent.version = r.version) THEN 1 ELSE 0 END AS bit)
+        FROM dbo.desktop_releases AS r
+        WHERE r.version = @version AND r.withdrawn_at IS NULL;
+        """;
 
     /// <inheritdoc />
     public Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, CancellationToken cancellationToken)
@@ -428,13 +449,161 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     }
 
     /// <summary>
-    /// Reads one version's package from SQL in sequential access (the column is never materialized by the provider) into
-    /// a buffer of exactly the stored size, and checks its length and SHA-256 against the row. Null when the row went
-    /// away between the two reads (it does not: rows are never deleted; kept for safety).
+    /// The cached bytes of an offered version: from the cache, or from the one fill of that version and SHA-256 running on
+    /// this node, or from a new fill. A fill runs on the node's lifetime, not on the request: a client that gives up stops
+    /// waiting and nothing else, and the requests that wait share one read. A version whose stored bytes failed their
+    /// check is remembered and refused without another read (rows never change, so it never heals).
     /// </summary>
-    private async Task<byte[]?> ReadPackageAsync(string version, long size, byte[] sha256, CancellationToken cancellationToken)
+    private Task<byte[]> CachedAsync(string version, long size, byte[] sha256, CancellationToken cancellationToken)
+    {
+        string id = version + "/" + Convert.ToHexStringLower(sha256);
+        Task<byte[]>? fill;
+        lock (_cacheLock)
+        {
+            foreach (CacheEntry? entry in _cache)
+            {
+                if (entry is not null && string.Equals(entry.Id, id, StringComparison.Ordinal))
+                {
+                    entry.LastUse = ++_uses;
+                    return Task.FromResult(entry.Bytes);
+                }
+            }
+
+            if (_corrupt.Contains(id))
+            {
+                return Task.FromException<byte[]>(Corrupted(version));
+            }
+
+            if (!_fills.TryGetValue(id, out fill))
+            {
+                CancellationToken lifetime = _lifetime.Token;
+                fill = Task.Run(() => FillAsync(id, version, size, sha256, lifetime), CancellationToken.None);
+                _fills.Add(id, fill);
+
+                // Observed here, so a fill whose every waiter gave up does not end as an unobserved exception.
+                _ = fill.ContinueWith(
+                    static task => _ = task.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
+
+        return fill.WaitAsync(cancellationToken);
+    }
+
+    private async Task<byte[]> FillAsync(string id, string version, long size, byte[] sha256, CancellationToken lifetime)
+    {
+        try
+        {
+            byte[] bytes = await ReadPackageAsync(version, size, lifetime)
+                ?? throw new InvalidDataException($"The package of {version} went away while it was read.");
+            if (!SHA256.HashData(bytes).AsSpan().SequenceEqual(sha256))
+            {
+                lock (_cacheLock)
+                {
+                    _corrupt.Add(id);
+                }
+
+                LogPackageCorrupted(_logger, version);
+                throw Corrupted(version);
+            }
+
+            lock (_cacheLock)
+            {
+                Remember(id, bytes);
+            }
+
+            return bytes;
+        }
+        finally
+        {
+            lock (_cacheLock)
+            {
+                _fills.Remove(id);
+            }
+        }
+    }
+
+    private static InvalidDataException Corrupted(string version) =>
+        new($"The stored package of {version} does not match its recorded SHA-256.");
+
+    /// <summary>
+    /// Streams a version the two highest envelopes do not offer from SQL, behind <see cref="UncachedStreams"/> slots per
+    /// node: the returned stream holds the connection, the reader and the slot until it is disposed. A full gate is
+    /// answered at once (503), never queued.
+    /// </summary>
+    private async Task<DesktopPackage> StreamAsync(DesktopVersion version, long size, byte[] sha256, CancellationToken cancellationToken)
+    {
+        if (!_streams.Wait(0, CancellationToken.None))
+        {
+            throw new DataUnavailableException(DataUnavailableException.DefaultMessage)
+            {
+                Failure = new DataFailure(DataFailureStage.Connection, "update_streams_busy", 0, 0, 0),
+            };
+        }
+
+        var owned = new PackageStream(_streams);
+        try
+        {
+            DataFailureStage stage = DataFailureStage.Connection;
+            long started = Stopwatch.GetTimestamp();
+            try
+            {
+                try
+                {
+                    owned.Connection = await _connections.OpenAsync(cancellationToken);
+                }
+                catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+                    {
+                        Failure = new DataFailure(stage, "pool_timeout", 0, 0, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+                    };
+                }
+
+                stage = DataFailureStage.Statement;
+                started = Stopwatch.GetTimestamp();
+                owned.Command = _connections.NewCommand("SELECT package FROM dbo.desktop_releases WHERE version = @version;", owned.Connection);
+                AddVersion(owned.Command, "@version", version.ToString());
+                owned.Reader = await owned.Command.ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, cancellationToken);
+                if (!await owned.Reader.ReadAsync(cancellationToken))
+                {
+                    throw new InvalidDataException($"The package of {version} went away while it was read.");
+                }
+
+                owned.Inner = owned.Reader.GetStream(0);
+            }
+            catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+            {
+                throw new OperationCanceledException(null, ex, cancellationToken);
+            }
+            catch (SqlException ex) when (ChatSql.IsTransient(ex))
+            {
+                throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex)
+                {
+                    Failure = ChatSql.Describe(ex, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds),
+                };
+            }
+
+            return new DesktopPackage(version, size, sha256, owned, FromCache: false);
+        }
+        catch
+        {
+            await owned.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Reads one version's package from SQL in sequential access (the column is never materialized by the provider) into
+    /// a buffer of exactly the stored size. Null when the row went away between the two reads (it does not: rows are never
+    /// deleted; kept for safety). The caller checks the SHA-256.
+    /// </summary>
+    private async Task<byte[]?> ReadPackageAsync(string version, long size, CancellationToken cancellationToken)
     {
         long started = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref _packageFills);
         byte[]? bytes = await RunAsync(
             async (connection, store, token) =>
             {
@@ -466,72 +635,44 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
             },
             cancellationToken);
 
-        if (bytes is null)
+        if (bytes is not null)
         {
-            return null;
+            long elapsedMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            LogPackageCached(_logger, version, size, elapsedMs);
         }
 
-        if (!SHA256.HashData(bytes).AsSpan().SequenceEqual(sha256))
-        {
-            LogPackageCorrupted(_logger, version);
-            throw new InvalidDataException($"The stored package of {version} does not match its recorded SHA-256.");
-        }
-
-        Interlocked.Increment(ref _packageFills);
-        long elapsedMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        LogPackageCached(_logger, version, size, elapsedMs);
         return bytes;
     }
 
-    private DesktopPackage? TryCached(string version, byte[] sha256)
+    /// <summary>Puts a checked package into the cache, in place of the least recently used entry. Called under <see cref="_cacheLock"/>.</summary>
+    private void Remember(string id, byte[] bytes)
     {
-        lock (_cacheLock)
+        int slot = 0;
+        for (int i = 0; i < _cache.Length; i++)
         {
-            foreach (CacheEntry? entry in _cache)
+            if (_cache[i] is null || string.Equals(_cache[i]!.Id, id, StringComparison.Ordinal))
             {
-                if (entry is not null
-                    && string.Equals(entry.Key, version, StringComparison.Ordinal)
-                    && entry.Package.Sha256.AsSpan().SequenceEqual(sha256))
-                {
-                    entry.LastUse = ++_uses;
-                    return entry.Package;
-                }
+                slot = i;
+                break;
             }
 
-            return null;
-        }
-    }
-
-    private void Remember(string version, DesktopPackage package)
-    {
-        lock (_cacheLock)
-        {
-            int slot = 0;
-            for (int i = 0; i < _cache.Length; i++)
+            if (_cache[i]!.LastUse < _cache[slot]!.LastUse)
             {
-                if (_cache[i] is null || string.Equals(_cache[i]!.Key, version, StringComparison.Ordinal))
-                {
-                    slot = i;
-                    break;
-                }
-
-                if (_cache[i]!.LastUse < _cache[slot]!.LastUse)
-                {
-                    slot = i;
-                }
+                slot = i;
             }
-
-            _cache[slot] = new CacheEntry(version, package) { LastUse = ++_uses };
         }
+
+        _cache[slot] = new CacheEntry(id, bytes) { LastUse = ++_uses };
     }
 
     private void Forget(string version)
     {
+        string prefix = version + "/";
         lock (_cacheLock)
         {
             for (int i = 0; i < _cache.Length; i++)
             {
-                if (_cache[i] is { } entry && string.Equals(entry.Key, version, StringComparison.Ordinal))
+                if (_cache[i] is { } entry && entry.Id.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     _cache[i] = null;
                 }
@@ -624,12 +765,121 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         DesktopReleaseRow? First,
         DesktopReleaseRow? Second);
 
-    private sealed class CacheEntry(string key, DesktopPackage package)
+    /// <summary>One cached package; <see cref="Id"/> is the version and the row's SHA-256 (hex), so a cached copy is only served for that row.</summary>
+    private sealed class CacheEntry(string id, byte[] bytes)
     {
-        public string Key { get; } = key;
+        public string Id { get; } = id;
 
-        public DesktopPackage Package { get; } = package;
+        public byte[] Bytes { get; } = bytes;
 
         public long LastUse { get; set; }
+    }
+
+    /// <summary>
+    /// A package read from SQL as the response is written. Owns the connection, the command, the reader and one slot of the
+    /// stream gate; disposing it (more than once is harmless) releases all of them.
+    /// </summary>
+    private sealed class PackageStream(SemaphoreSlim gate) : Stream
+    {
+        private int _disposed;
+
+        public SqlConnection? Connection { get; set; }
+
+        public SqlCommand? Command { get; set; }
+
+        public SqlDataReader? Reader { get; set; }
+
+        public Stream? Inner { get; set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Body.Read(buffer, offset, count);
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Body.ReadAsync(buffer, cancellationToken);
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Body.ReadAsync(buffer, offset, count, cancellationToken);
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                if (Inner is not null)
+                {
+                    await Inner.DisposeAsync();
+                }
+
+                if (Reader is not null)
+                {
+                    await Reader.DisposeAsync();
+                }
+
+                if (Command is not null)
+                {
+                    await Command.DisposeAsync();
+                }
+
+                if (Connection is not null)
+                {
+                    await Connection.DisposeAsync();
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+
+            await base.DisposeAsync();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                try
+                {
+                    Inner?.Dispose();
+                    Reader?.Dispose();
+                    Command?.Dispose();
+                    Connection?.Dispose();
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+
+            base.Dispose(disposing);
+        }
+
+        private Stream Body => Inner ?? throw new ObjectDisposedException(nameof(PackageStream));
     }
 }

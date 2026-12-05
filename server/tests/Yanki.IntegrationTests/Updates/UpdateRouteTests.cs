@@ -90,6 +90,63 @@ public sealed class UpdateRouteTests(YankiDatabaseFixture fixture) : IClassFixtu
         }
     }
 
+    [RequiresSqlServerFact]
+    public async Task Only_offered_versions_enter_the_cache_others_stream_behind_a_gate_and_a_failed_check_is_not_read_again()
+    {
+        await _kit.ResetAsync();
+        string package100 = await _kit.ReleaseAsync(1, "1.0.0", size: 30_000);
+        await _kit.ReleaseAsync(2, "1.1.0");
+        await _kit.ReleaseAsync(3, "1.2.0");
+        using var factory = new YankiApplicationFactory();
+        using WebApplicationFactory<Yanki.Server.Program> host = WithStore(factory, _kit.Store);
+        using HttpClient client = host.CreateClient();
+
+        // 1.0.0 is offered by neither of the two highest envelopes: streamed from SQL, whole, with its length, not cached.
+        byte[] expected = await File.ReadAllBytesAsync(package100);
+        for (int i = 0; i < 2; i++)
+        {
+            using HttpResponseMessage old = await client.GetAsync(new Uri("/updates/desktop/packages/1.0.0", UriKind.Relative));
+            Assert.Equal(HttpStatusCode.OK, old.StatusCode);
+            Assert.Equal(expected.Length, old.Content.Headers.ContentLength);
+            Assert.Equal(expected, await old.Content.ReadAsByteArrayAsync());
+        }
+
+        Assert.Equal(0, _kit.Store.PackageFills);
+        foreach (string version in new[] { "1.2.0", "1.1.0", "1.2.0", "1.1.0" })
+        {
+            using HttpResponseMessage offered = await client.GetAsync(new Uri("/updates/desktop/packages/" + version, UriKind.Relative));
+            Assert.Equal(HttpStatusCode.OK, offered.StatusCode);
+        }
+
+        Assert.Equal(2, _kit.Store.PackageFills);
+
+        // The gate: two streams held open fill it; one more is 503 at once; a released slot is usable again.
+        Assert.True(DesktopVersion.TryParse("1.0.0", out DesktopVersion v100));
+        DesktopPackage first = (await _kit.Store.GetPackageAsync(v100, CancellationToken.None))!;
+        DesktopPackage second = (await _kit.Store.GetPackageAsync(v100, CancellationToken.None))!;
+        using (HttpResponseMessage busy = await client.GetAsync(new Uri("/updates/desktop/packages/1.0.0", UriKind.Relative)))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, busy.StatusCode);
+        }
+
+        await first.Content.DisposeAsync();
+        await first.Content.DisposeAsync();
+        DesktopPackage third = (await _kit.Store.GetPackageAsync(v100, CancellationToken.None))!;
+        Assert.False(third.FromCache);
+        await third.Content.DisposeAsync();
+        await second.Content.DisposeAsync();
+
+        // A stored package that fails its check: refused, and not read from SQL again on the next request.
+        Assert.Equal(1, await _kit.Fixture.ScalarAsync<int>(
+            "UPDATE dbo.desktop_releases SET package_sha256 = 0x" + new string('0', 64) + " WHERE version = '1.2.0'; SELECT @@ROWCOUNT;",
+            CancellationToken.None));
+        Assert.True(DesktopVersion.TryParse("1.2.0", out DesktopVersion v120));
+        long fills = _kit.Store.PackageFills;
+        await Assert.ThrowsAsync<InvalidDataException>(() => _kit.Store.GetPackageAsync(v120, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidDataException>(() => _kit.Store.GetPackageAsync(v120, CancellationToken.None));
+        Assert.Equal(fills + 1, _kit.Store.PackageFills);
+    }
+
     [Fact]
     public async Task The_routes_answer_503_when_SQL_cannot_be_reached()
     {

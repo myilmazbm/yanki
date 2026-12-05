@@ -1695,14 +1695,20 @@ yazar.
 - **Bildirim**: istek başına `desktop_update_envelopes`'te tek bir geriye doğru anahtar araması (birkaç satırlık tablo); ölçüm:
   istek başına ~0,5 ms (işlem içi sınama sunucusu, LocalDB, tanı amaçlı). On bin masaüstü 6 saatte bir bakar: ortalama saniyede
   ~0,5 istek; pazartesi sabahı on bin açılış yarım saate yayılsa saniyede ~6 istek.
-- **Paket**: istek başına `desktop_releases`'te tek bir anahtar araması (paket sütunu okunmaz). Baytlar düğümün belleğindeki
-  önbellekten verilir: her düğüm bir sürümün paketini SQL'den **bir kez** okur (15 MB'ta ~70–80 ms), uzunluğunu ve SHA-256'sını
-  satırınkiyle denetler (olay **4901**, Information); tutmuyorsa paketi vermez (olay **4902**, Error; o sürümü geri çekip yeni
-  sürüm yayımlayın). Önbellek en çok iki sürüm tutar (en çok 2 × 64 MiB, pratikte ~30 MB). Paket her isteğe aynı arabellekten
-  yazılır; istek başına kopya yoktur (ölçüm: aynı anda on 15 MB indirme süreçte toplam ~3,3 MiB ayırdı).
+- **Paket**: istek başına `desktop_releases`'te tek bir anahtar araması (paket sütunu okunmaz); aynı sorgu sürümün en yüksek
+  iki zarftan biri tarafından sunulup sunulmadığını da söyler. **Sunulan sürümler** (masaüstlerine şimdi ve hemen önce sunulan)
+  düğümün belleğindeki önbellekten verilir: her düğüm böyle bir sürümün paketini SQL'den **bir kez** okur (15 MB'ta ~70–80 ms;
+  okuma isteğe değil düğümün ömrüne bağlıdır, vazgeçen istemci okumayı durdurmaz), uzunluğunu ve SHA-256'sını satırınkiyle
+  denetler (olay **4901**, Information); tutmuyorsa paketi vermez ve o sürümü SQL'den bir daha okumaz (olay **4902**, Error; o
+  sürümü geri çekip yeni sürüm yayımlayın). Önbellek en çok iki sürüm tutar (en çok 2 × 64 MiB, pratikte ~30 MB). Paket her
+  isteğe aynı arabellekten yazılır; istek başına kopya yoktur (ölçüm: aynı anda on 15 MB indirme süreçte toplam ~3,3 MiB ayırdı).
   **Neden doğrudan SQL'den akıtılmıyor**: akıtma, her indirme boyunca bir SQL bağlantısını ve bir SQL işçisini istemcinin
   hızına bağlar (yavaş bağlantıdaki bir masaüstünde onlarca saniye); sabah açılışında yüzlerce eşzamanlı indirme, sohbetin
   kullandığı bağlantı havuzunu boşaltırdı. Önbellekten verilen indirme hiçbir SQL bağlantısı tutmaz.
+- **Sunulmayan eski sürümler** (yayımlanmış, geri çekilmemiş, ama en yüksek iki zarfın hiçbiri sunmuyor) önbelleğe girmez: SQL'den
+  akıtılır, düğüm başına aynı anda en çok **iki** tane; fazlası hemen `503` alır (olay 1091, tür `update_streams_busy`). Kabuk
+  yalnız kendisine sunulanı indirir, bu yüzden bu yol seyrektir; sırayla eski sürümleri isteyen biri önbelleği döndüremez,
+  düğüme kopya tutturamaz, SQL'den en çok iki akış okutabilir.
 - Geri çekme her düğümde commit'iyle geçerlidir: paket isteği her seferinde satırı okur.
 - Uçlar oturumsuzdur ve yalnız `api` düğümlerinde açıktır; sürüm bilgisi gizli değildir. SQL'e ulaşılamazken ikisi de `503`
   verir (olay 1091, saniyede en çok bir satır).
