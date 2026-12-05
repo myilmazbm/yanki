@@ -63,6 +63,26 @@ internal static class RoleHost
         return app;
     }
 
+    /// <summary>
+    /// Removes a node's data directory after the node was disposed, best effort like every host test of the suite: the
+    /// host's file logger may release its file a moment after <c>DisposeAsync</c> returns, and a leftover folder under
+    /// the temporary directory is harmless, while a failed clean-up must not fail the test.
+    /// </summary>
+    public static void DeleteDataDirectory(string dataDirectory)
+    {
+        try
+        {
+            if (Directory.Exists(dataDirectory))
+            {
+                Directory.Delete(dataDirectory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: a log file still being released.
+        }
+    }
+
     /// <summary>The bound plain-HTTP client address of a started node.</summary>
     public static Uri ClientAddress(WebApplication app)
     {
