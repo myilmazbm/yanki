@@ -366,6 +366,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-desktop-shell` | Kabuk ve köprü (T1, T2, T7), ilk kurulum ve ulaşılamıyor sayfaları | `clients/apps/desktop` |
 | `m4-updates-server` | Yayınlama ve imzalama komutları (`sign` sunucu dışında çalışır), imzalı bildirim ve sıra kuralı, `/updates` (`desktop_releases` tablosu dalga 0'ın göçündedir) | `Yanki.Server`, `Yanki.Data` |
 | `m4-contract-list` | T16'nın üç işinin uygulaması, `/sync` ölçümüyle | `Yanki.Data/Teams`, `Yanki.Data/Chat`, çekirdek |
+| `m4-files-integration` | Dokuz paket birleşince: kayıt çağrıları, ortak ölçü ve olay listeleri, paketler arası kurallar, M4 akışlarının iki koşucuda koşması ("Dalga 1'in durumu") | `Modules.cs`, dosya modülünün kaydı, ortak Core listeleri |
 | `m4-level4` | T14'ün son adımı; lider sıralar | iki yandaki düzey sabitleri, kilit |
 
 ### Dalga 2: arayüz, paketleme, güncelleme
@@ -397,7 +398,28 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
   (düzey 4, kilit kendiliğinden dışarıda sayar); akışlardaki ham yükleme adımları istemci koşucusu için "yalnız sunucu"
   adımlarıdır (istemcinin yükleme yolu kendi testleriyle, başvuru sunucusuna karşı sabitlenir: kesinti üç yerde, parça
   yinelenmeden); `m4-level4` bütün M4 akışlarını iki koşucuda (SQL'li düğüm ve başvuru sunucusu) birlikte koşturur, farkı
-  kapatır ve dondurur.
+  kapatır ve dondurur. Birleşmeden sonraki doğrulama bir web akışını düşürdü (depolama yükseltmesi akışı "yeni sürüm"ü sabit
+  bir yerel sürüm numarasıyla taklit ediyordu; şema 3'e çıkınca o numara güncel sürüm oldu): akış düzeltildi, paketlerin
+  denetim listesine web'in uçtan uca akışları ve boyut denetimi eklendi.
+- `m4-files-sweeper` birleşti (2026-12-06; aynı sırayla; sunucuya henüz bağlı değil). Okuyucusu kardeş paketlerin çalışma
+  ağaçlarını okuyup paralel yazılan paketlerin ayrıştığı yerleri buldu. Kararlar: (a) **silinecek diye işaretlenmiş ek
+  bağlanamaz** (bağlama kuralı "işaretlenmemiş" koşulunu da taşır); (b) **yüklemenin iptali satırı silmez, işaretler**;
+  içeriği sonra satırı temizlik kaldırır (bağlanmamış satırda bekleme süresi yoktur); (c) dosyası ne satır ne açık oturum
+  olarak duran küçük resmin tamamlanması reddedilir; (d) **hiçbir satırın adlandırmadığı son dosya sayılır, silinmez**
+  (yalnız iptal edilmiş oturumu üzerinden silinir): böyle bir dosya eski bir veritabanı yedeğinden, paya bağlanmış yanlış
+  veritabanından ya da elle silinmiş satırdan gelir ve son ikisinde doğru veritabanı ona hâlâ başvurur; yöneticinin
+  silme komutu M4'te yoktur. Paket satırındaki "satırı yazılmadan yerine alınmış dosya" durumu buna göre okunur.
+- `m4-updates-server` yazıldı, okundu, düzeltildi; liderin kararları işleniyor: düğüm, masaüstlerinin güvendiği anahtar
+  kimliklerini bilir (`Yanki:Updates:TrustedKeyIds`; `publish` ve `withdraw` listede olmayan anahtarı, liste boşsa hepsini
+  reddeder: yanlış anahtarla yayın sürüm numarasını boşa harcar); yayın ve geri çekme denetim günlüğüne komutu çalıştıran
+  Windows hesabıyla yazılır. Paket ucu sunulan sürümü düğüm başına önbellekten, öteki yayımlanmış sürümleri iki eşzamanlı
+  akışla verir (fazlası 503): oturumsuz biri düğüme paketleri yeniden okutamaz, yavaş indirmeler sohbetin bağlantı
+  havuzunu tutamaz.
+- **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
+  (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
+  yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
+  toplayıcıya bağlı çalışma zamanı testi. Paketler `main`'e "bağlanmamış" olarak girer (kodu vardır, sunucu çağırmaz); her
+  birleşmeden sonra `main` bütün olarak doğrulanır (son: 2026-12-05 22:49Z, 1.728 .NET testi, web 37 akış, kalan yok).
 
 ### Dalga 0'ın durumu
 - `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
