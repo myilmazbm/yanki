@@ -431,6 +431,17 @@ Sabitler (ayar değildir, sözleşmenin parçasıdır; tek evleri `Yanki.Core/Fi
 (`UnboundUploadLifetime`), mesaj başına en çok on ek; ad, tür, yer tutucu ve görsel boyutlarının sınırları
 `docs/protocol.md`'dedir.
 
+### `Yanki:Updates` (M4, `m4-updates-server`)
+
+`yanki updates publish` ve `withdraw`'un düğümde okuduğu tek ayar (kod: `Yanki.Server/Cli/Updates/UpdatesOptions.cs`, doğrulama
+`ValidateUpdatesOptions`; kayıt `AddYankiUpdateEndpoints`). Geçersiz değer açılışı durdurur (çıkış kodu 3) ve
+`yanki config validate` aynısını söyler. `yanki updates sign` bu ayarı okumaz (anahtarın bulunduğu makinede, düğümün
+yapılandırması olmadan çalışır); `/updates` uçları da denetlemez (saklananı verirler).
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Updates:TrustedKeyIds` | string listesi | boş | her biri 16 küçük harf onaltılık rakam | Masaüstü kabuğuna derlenmiş güncelleme anahtarlarının kimlikleri (zarfın `keyId`'si; `docs/operations.md` §15.1). `publish` ve `withdraw`, `keyId`'si listede olmayan zarfı hiçbir şey yazmadan reddeder; liste boşken her zarfı reddeder. `yanki updates list` verilen zarfın anahtarının listede olup olmadığını yazar. Komutları çalıştıran her düğümde ayarlanır. Ortam değişkeniyle: `Yanki__Updates__TrustedKeyIds__0`, `__1`, … |
+
 ---
 
 ## 5. `Yanki:Logging`
