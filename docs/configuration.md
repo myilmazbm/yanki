@@ -404,6 +404,33 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder, üründe hiçbir
 istek düzey yüzünden reddedilmez.
 
+
+### `Yanki:Files` (M4, `m4-files-store`)
+
+Dosya payı, sınırlar, yasaklı türler, tarama anahtarları ve `docs/m4-plan.md` T8 ile T13'ün süreleri (kod:
+`Yanki.Core/Configuration/FilesOptions.cs`, doğrulama `ValidateFilesOptions`). Kayıt `AddYankiFiles`'tadır (`Yanki.Files`);
+geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler. `MaxFileBytes`,
+`BlockedExtensions` ve `AllowUnscannedDownload` dosya politikasının **varsayılanlarıdır**: yönetici politikayı admin panelinde
+yazınca `file_policy` satırı bütün düğümlerde geçerli olur (`docs/data-model.md` "Dosyalar (M4)"); tarama açıkken satır da
+128 MiB'ı aşamaz.
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Files:ShareUnc` | string | boş | tam yol | Dosya payı (ör. `\\corp.example\dfs\yanki\files`); tek düğümde ve testlerde yerel klasör de olur. Ortam değişkenleri genişletilir, göreli yol reddedilir. Boş: dosyalar bu düğümde kapalıdır (yükleme ve indirme 503, hazır olma sağlıklı). Kök klasörü Yankı oluşturmaz; hizmet hesabının onda değiştirme hakkı olmalıdır (`docs/operations.md` §13) |
+| `Yanki:Files:MaxFileBytes` | long | `104857600` (100 MiB) | 1–4.294.967.296 | Dosya sınırı (K7). `ScanWithAmsi` açıkken en çok **134.217.728** (128 MiB): AMSI daha büyük arabelleği taramadan "algılanmadı" der (T13 (a)); aşan değer yapılandırma hatasıdır |
+| `Yanki:Files:BlockedExtensions` | string[] | yazılmazsa varsayılan liste | en çok 100 giriş, her biri 1–16 harf, rakam ya da `-` | Yasaklı dosya adı uzantıları, noktasız, büyük-küçük harf duyarsız (K7). Varsayılan: çalıştırılabilir ve betik türleri (`exe`, `msi`, `bat`, `cmd`, `ps1`, `vbs`, `js`, `scr`, `dll`, `lnk`, `hta`, `jar`, `reg` ve benzerleri; tam liste `FilesOptions.DefaultBlockedExtensions`). Boş liste hiçbir şeyi yasaklamaz. Adın sonundaki nokta ve boşluklar yok sayılarak bakılır (Windows `rapor.exe.`'yi `.exe` olarak açar) |
+| `Yanki:Files:ScanWithAmsi` | bool | `true` | – | `worker` düğümlerinde her tamamlanan dosyayı AMSI ile tara (T13). Kapalıyken dosyalar "taranmadı" biter |
+| `Yanki:Files:AllowUnscannedDownload` | bool | `false` | – | K5'in varsayılanı: taranmamış dosya indirilebilir ve öyle işaretlenir. Karar dosyanın durumu yazılırken okunur, indirme anında değil |
+| `Yanki:Files:ScanDeadlineMinutes` | int | `60` | 1–1.440 | Tamamlandıktan bu kadar sonra hâlâ denetlenmemiş dosya kalıcı "taranamadı" (süre aşımı) olur (T13) |
+| `Yanki:Files:ScanJobStaleSeconds` | int | `300` | 30–86.400 | Tarama işinin kendi bayatlık süresi: talebi bundan eski iş geri alınır (T13) |
+| `Yanki:Files:UploadSessionHours` | int | `24` | 1–168 | Açık yükleme oturumunun ömrü (T8) |
+| `Yanki:Files:UnboundRetentionDays` | int | `7` | 1–90 | Tamamlanmış ama hiçbir mesaja bağlanmamış yüklemenin tutulduğu süre (T8) |
+| `Yanki:Files:ShareProbeIntervalSeconds` | int | `15` | 5–3.600 | `api` ve `worker` düğümlerinin payı denetleme aralığı (yaz, boşalt, adlandır, oku, sil) |
+| `Yanki:Files:ShareProbeTimeoutSeconds` | int | `5` | 1–120 | Bundan uzun süren denetim payı "erişilemez" yapar |
+
+Sabitler (ayar değildir, sözleşmenin parçasıdır): parça 8 MiB (`FilesOptions.PartSizeBytes`), mesaj başına en çok on ek;
+ad, tür ve yer tutucunun sınırları `docs/protocol.md`'dedir.
+
 ---
 
 ## 5. `Yanki:Logging`

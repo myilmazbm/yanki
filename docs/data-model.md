@@ -287,9 +287,7 @@ JSON dizisi; her öğe bir emojidir: `[emoji, sayı, kullanıcıKimliği…]`.
   karşılaştırması `COLLATE Latin1_General_100_BIN2` ister. Güncelleme yalnız eldeki özetten ve değişiklikten hesaplanır;
   `reactions` sayılmaz (T3).
 
-**`attachments`** — Blob dosya deposunda, satır burada. `UQ (object_key)`, `IX (sha256)` (içerik
-adresli tekilleştirme), `IX (message_id) WHERE message_id IS NOT NULL` (mesaj oluşmadan önce yükleme
-başladığı için NULL olabilir), `IX (scan_status, created_at)` (virüs tarayıcı kuyruğu).
+**`attachments`** — M4'te yeniden kuruldu; aşağıda "Dosyalar (M4)".
 
 **`message_changes`** (M3, T9) — Mesaj düzenlemelerinin ve silmelerinin (moderatör silmesi dahil) yalnız eklemeli kaydı; arama
 düğümleri indekslerini bununla günceller. Satır değişikliğin kendi transaction'ında, konuşma kilidinin altında yazılır;
@@ -314,6 +312,128 @@ gönderim yoluna hiçbir şey eklenmez (yeni mesajlar `messages`'tan, M2'nin yak
   gerekmez). Süre, ölçülen en uzun yeniden kurma süresi ile izin verilen kesinti süresinin toplamından uzundur; süpürmek
   `m3-search-node`'un, süreyi denetlemek `yanki doctor`'undur.
 - FK yoktur (mesaj kapsamındaki tabloların kuralı).
+
+### Dosyalar (M4)
+
+Kaynak `docs/m4-plan.md` T5, T6, T8–T13, K5, K7, K12; göç `M4Files` (aşağıda). Baytlar dosya payındadır (`IBlobStore`, "Dosya
+deposu"), satırlar burada. Hiçbir dosya tablosundan `messages`'a yabancı anahtar yoktur (saklama mesajları partiyle siler);
+mesaj kimliğine başvuran her sütun mesaj kimliği gösterimindedir (`binary(16)`, RFC sırası). Ek ve yükleme oturumu kimliği
+**aynı** UUIDv7'dir: oturum açılırken süreç kaynağından (`UuidV7`) alınır, tamamlamada ekin kimliği olur; kümelenmiş anahtar
+zaman sırasıyla sona ekler ve yinelenen tamamlama eki yalnız oturum kimliğiyle bulur.
+
+**Kilit sırası** (T10, brief): takımlar → konuşmalar → konuşma üyeleri → ekler. Eke yazan her yol (gönderimde bağlama, tarama
+sonucu, silmede işaretleme) önce konuşma satırını kilitler; `attachments.conversation_id` bunu ek satırına dokunmadan önce
+bilmeyi sağlar. Pay G/Ç'si hiçbir SQL işleminin içinde yapılmaz: satır yazılır ve commit edilir, sonra paya dokunulur (ya da
+tersi), aradaki yarım durumu süpürücü tamamlar.
+
+**`upload_sessions`** — Süren yükleme (T8). PK `id binary(16)` kümelenmiş (her protokol çağrısı onu arar).
+- `kind` (`AttachmentKind`), `thumbnail_of binary(16) NULL` (küçük resim yüklemesinin dosyası: dosyanın oturum kimliği, yani
+  ek kimliği; dosya henüz tamamlanmamış olabilir), `conversation_id`, `uploader_id`, `state` (`UploadSessionState`).
+- `file_name nvarchar(100)` (en çok 100 UTF-16 birimi, denetim karakteri yok), `media_type varchar(100)` (RFC 6838 kısıtlı ad
+  karakterleri, küçük harf, parametresiz), `placeholder varchar(64) NULL` (blurhash base83), `width`, `height` `int NULL`:
+  üçü de açılışta doğrulanır (T10), tamamlamada eke kopyalanır.
+- `size_bytes bigint` (beyan), `part_size int` (8 MiB; oturum başına saklanır, ileride değişirse açık yükleme bozulmaz),
+  `part_count int` (`ceil(size / part_size)`, en az 1).
+- `created_at`, `expires_at` (açılış + `UploadSessionHours`, 24 sa). `IX (expires_at)`: süpürücü süresi geçen açık ve iptal
+  edilmiş oturumları (geçici nesne, parçalar, satır) ve işi silmeyen tamamlanmış oturumları bulur.
+- `CHECK`'ler: boyutlar negatif değil, `part_count >= 1`; `kind = 1` ancak ve ancak `thumbnail_of` doluysa.
+- Satır ve parçaları tamamlamadan sonra da durur: parçaları denetleyen iş onları okur, işini bitirince oturumu siler
+  (parçalar `ON DELETE CASCADE` ile gider); silmeyen işin artığını süpürücü `expires_at`'ten bulur.
+
+**`upload_parts`** — Alınmış parça. PK `(session_id, part_number)` kümelenmiş: bir oturumun parçaları anahtarın tek aralığıdır
+(durum sorgusu, tamamlamanın "her parça var, boyutlar tutuyor" denetimi, işin parça parça karşılaştırması); aynı parçanın
+ikinci gönderimi anahtara çarpar ve yanıt satırdan verilir (T8: kaydedilmiş parça yeniden yazılmaz). `size_bytes int`,
+`sha256 binary(32)` (alınırken hesaplanan), `received_at`. FK `session_id → upload_sessions.id ON DELETE CASCADE` (küçük,
+kısa ömürlü tablolar; denetim bir anahtar aramasıdır). Satır, parça paya yazılıp diske boşaltıldıktan **sonra** yazılır ve
+aralığın orada olduğunun tek kanıtıdır.
+
+**`attachments`** — Tamamlanmış dosya ya da küçük resim. PK `id binary(16)` kümelenmiş (= oturum kimliği).
+- `kind`, `thumbnail_of` (küçük resmin dosyası; dosya başına en çok bir küçük resim), `conversation_id`, `uploader_id`.
+- `message_id binary(16) NULL`, `position tinyint NULL` (mesajdaki sıra, 0–9): bağlama ikisini birlikte yazar; yalnız dosya
+  bağlanır, küçük resim hep bağsızdır ve dosyasını izler (`ck_attachments_binding`).
+- `object_key varchar(200)` (ikili harmanlama): son anahtar, **yerine almadan önce** yazılır (T8'in yinelenebilir
+  tamamlaması); `stored_at NULL`: yerine almanın bittiği an, bilinmiyorsa NULL. Anahtar yalnız kimlikten yapılır.
+- `file_name`, `media_type`, `size_bytes`, `placeholder`, `width`, `height`: oturumdan.
+- `sha256 binary(32) NULL`: bütün dosyanın özeti; tamamlamadan sonra parçaları denetleyen iş yazar.
+- `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
+  Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
+- `has_preview bit`: dosyanın küçük resmi var ve temiz (telin "önizlemesi var"ı); küçük resmin taraması temiz bitince iş
+  dosyanın satırına yazar, okuma yolları birleştirme yapmaz.
+- `created_at` (tamamlama anı), `deleted_at NULL` (bağlı olduğu mesaj silindi: süpürücü önce içeriği, sonra satırı siler),
+  `content_deleted_at NULL` (içerik silindi, satır kalır: zararlı dosya, K7).
+- `CHECK`'ler: boyut ve boyutlar negatif değil; bağlama kuralı; tür ve `thumbnail_of` birlikte.
+
+| İndeks | Sorgu (okuyan paket) |
+|---|---|
+| PK `id` | İndirme ve önizleme, bağlama (`id IN (...)`), parçaları denetleyen iş, yinelenen tamamlama |
+| `UQ (object_key)` | Süpürücü: satırı yazılmadan yerine alınmış dosya (listelenen anahtar burada aranır) |
+| `IX (message_id, position) INCLUDE (kind, file_name, media_type, size_bytes, width, height, placeholder, scan_status, has_preview) WHERE message_id IS NOT NULL` | Mesaj okuma yolları (gönderimin yayını, geçmiş, `/sync` satırı, yakalama, `/changes`): bir mesajın ekleri sırasıyla, bütün tel alanlarıyla, arama yapmadan; silme yolunun mesajın eklerini bulması (m4-files-message) |
+| `UQ (thumbnail_of) WHERE thumbnail_of IS NOT NULL` | Önizleme GET'i ve küçük resmin taranması dosyanın küçük resmini bulur; dosya başına tek küçük resim; süpürücü silinen dosyanın küçük resmini bulur |
+| `IX_attachments_unbound (created_at) WHERE message_id IS NULL AND kind = 0` | Süpürücü: yedi günü geçmiş bağlanmamış dosyalar, en eskisi önce; bağlama "süresi geçti" reddi için yaşa bakar |
+| `IX_attachments_pending (created_at) WHERE scan_status = 0` | Tarama kuyruğu (T13): canlı işi olmayan Pending ekler (her biri için `jobs`'un `UQ (dedupe_key)`'inde bir arama) ve tarama süresini aşanlar |
+| `IX_attachments_unstored (created_at) WHERE stored_at IS NULL` | Süpürücü: yarıda kalmış yerine alma (anahtar yazılmış, taşımanın bittiği bilinmiyor) |
+| `IX (deleted_at) WHERE deleted_at IS NOT NULL` | Süpürücü: silinen mesajın ekleri |
+| `IX (scan_status, scanned_at) INCLUDE (conversation_id, content_deleted_at) WHERE scan_status IN (2, 3)` | Admin panelinin zararlı ve taranamayan dosya listeleri, en yenisi önce; süpürücü: içeriği henüz silinmemiş zararlı dosyalar |
+
+**`scanner_proofs`** — Düğüm başına bir satır, PK `node_id nvarchar(128)`: tarayıcının kanıtı (T13 (b)). `provider` (kayıttan
+okunan sağlayıcı kimliği), `provider_version`, `proven_size_bytes` (sınama metninin sonunda bulunduğu arabelleğin boyutu),
+`detected bit` (kanıt geçerli mi; başarısız deneme de yazılır), `checked_at`. "Temiz" yalnız satırı `detected = 1` olan, şu
+anki sağlayıcıyı ve sürümü adlandıran ve yapılandırılmış dosya sınırını kapsayan düğümde verilir. Tarama işi kendi satırını,
+`yanki doctor` hepsini okur. Başka indeks yok.
+
+**`file_share_checks`** — Düğüm başına bir satır, PK `node_id`: düğümün payı kendi (hizmet) kimliğiyle son denetimi.
+`identity nvarchar(256)`, `available bit`, `failed_step` (`ShareProbeStep`), `error_code int` (HRESULT), `latency_ms`,
+`checked_at` (SQL Server'ın saati). Düğüm sonuç değişince ve en az dakikada bir yazar; `yanki doctor` başka bir hesapla
+çalıştığı için hizmet kimliğinin erişimini buradan söyler.
+
+**`file_policy`** — Yöneticinin dosya politikası (K5, K7), en çok bir satır (`id tinyint`, `CHECK (id = 1)`):
+`max_file_bytes`, `blocked_extensions varchar(2000)` (küçük harf, noktasız, virgülle ayrılmış; 100 × 16 karakter ve
+ayırıcılar), `allow_unscanned_download bit`, `updated_at`, `updated_by`. Satır yoksa `Yanki:Files` geçerlidir; varsa satır,
+tarama açıkken 128 MiB sınırı içinde. `FilePolicyReader` (Yanki.Files) okur ve 30 sn önbellekler.
+
+**`desktop_releases`** — Yayınlanmış masaüstü sürümleri (T5, T6): paket, imzalı bildirim ve imzası SQL'dedir (bütün düğümler
+aynı satırı görür, yedeğe girer, paya bağlı değildir). `id int IDENTITY` PK; `version varchar(32)` (`UQ`), `major`, `minor`,
+`patch` (`UQ (major, minor, patch)`: `/updates` geri çekilmemiş en büyük sürümü bu anahtarda geriye doğru arar, tabloda bir
+avuç satır vardır), `package_name varchar(128)` (yayınlama komutunun verdiği ad), `package varbinary(max)` (MSI; yalnız paket
+GET'i okur), `package_size`, `package_sha256 binary(32)`, `manifest varbinary(max)` (imzalandığı baytlarla),
+`signature varbinary(1024)`, `published_at`, `withdrawn_at NULL` (`yanki updates withdraw`; geri çekilen sürüm bir daha
+sunulmaz). `CHECK` sürüm parçaları ve boyut negatif değil.
+
+**Tarama kuyruğu (T13) `jobs`'tan ne ister.** Yeni sütun ve indeks gerekmez. (a) İşin kendi bayatlık süresi
+(`Yanki:Files:ScanJobStaleSeconds`) `jobs`'un `IX (locked_at) WHERE state = 1` indeksiyle bulunur (çalışan iş sayısı
+işçi eşzamanlılığıyla sınırlıdır), türe göre ayıran bir geri alma çağrısı `IJobQueue`'ya eklenmelidir (bugünkü
+`RequeueStaleAsync` türsüzdür; m4-files-scan'in işi, Core arayüzü). (b) Bekleyen ve canlı işi olmayan ek, tamamlamada
+kuyruğa eklenen işin tekil anahtarı `file-check:{ek kimliği, N biçimi}` olursa `IX_attachments_pending` üzerinde gezip her ek
+için `jobs`'un `UQ (dedupe_key) WHERE … state < 2` indeksinde tek aramayla bulunur. (c) Ölü kutusuna düşen işin eki, iş
+yükündeki ek kimliğinden bulunur.
+
+**Süpürücünün dört durumu** (plan §4, m4-files-sweeper; sıra her yerde önce blob, sonra satır; pay G/Ç'si silme işleminin
+dışında): silinen mesajın eki (`deleted_at`), yedi günü geçmiş bağlanmamış yükleme (`IX_attachments_unbound`), satırı
+yazılmadan yerine alınmış dosya (`files/{yıl}/{ay}/` ay ay listelenir, `UQ (object_key)`'de aranır) ve silinemeyen zararlı
+dosya (`scan_status = 2 AND content_deleted_at IS NULL`). Ayrıca süresi geçen oturumlar (`IX (expires_at)`, geçici nesneler
+`tmp/` altında) ve yarım yerine almalar (`IX_attachments_unstored`). Küçük resim kendi başına süpürülmez: dosyası silinince
+(`UQ (thumbnail_of)`) ya da dosyasının oturumu süresi geçince birlikte gider. Mesaj silme yolu (m4-files-message) mesajın
+eklerine, konuşma kilidinin altında, `deleted_at` yazar.
+
+#### Dosya deposu (`IBlobStore`)
+
+`Yanki.Core.Files.IBlobStore`, uygulaması `Yanki.Files.ShareBlobStore` (pay ya da yerel klasör; yol yoldur).
+- **Anahtarlar** yalnız `BlobKeys`'ten gelir: `tmp/{id}` (oturumun geçici nesnesi), `files/{yıl}/{ay}/{id}` (ay UUIDv7'nin
+  kendi zamanıdır; süpürücü bir ayı listeler, hiçbir klasör sınırsız büyümez), `probe/{rastgele}` (pay denetimi). Anahtar küçük
+  harf ASCII bölümlerden oluşur, `.`/`..` bölümü ve kullanıcının verdiği ad taşımaz; her çağrı başka bir anahtarı reddeder ve
+  yolun kökün altında kaldığını ayrıca denetler.
+- **Geçici nesne**: bir kez oluşturulur (`CreateNew`, okuma/yazma paylaşımı; varsa başarı), sonra herhangi bir düğümdeki
+  yazarlar kendi aralıklarına yazar (`Open`/`Write`, okuma ve yazma paylaşır, **silmeyi paylaşmaz**) ve `FlushAsync` ile diske
+  boşaltır. Yazar açıkken yerine alma paylaşım ihlaliyle reddedilir (`BlobBusyException`, "yeniden dene"): geç kalan bir yazma
+  son dosyayı bozamaz (ön çalışma, 2. nokta).
+- **Okuma**: aranabilir, tamponsuz akış; uzunluğu nesnenin uzunluğudur; okuma, yazma ve silmeyi paylaşır (yerine almayı ve
+  silmeyi engellemez). Aralık okuması akışta konuma gitmektir.
+- **Yerine alma** üzerine yazmaz; kaynağı olmayan ve hedefi olan yineleme `AlreadyMoved` döner, ikisi de varsa
+  `BlobConflictException`.
+- **Kesinti "bulunamadı" değildir**: kök yoksa ya da erişilemiyorsa her çağrı (listeleme dahil) `BlobStoreUnavailableException`
+  verir ve `IFileShareStatus`'u erişilemez yapar; süpürücü bir kesintiyi eksik dosya ya da boş liste sanamaz. Kök klasörü depo
+  hiç oluşturmaz.
+- Depo SQL'e dokunmaz; çağıran da pay G/Ç'si boyunca SQL işlemi açık tutmaz.
 
 ### Aramalar
 
@@ -700,7 +820,11 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `ConversationRole` | `conversation_members.role` | 0 Member · 1 Admin · 2 Owner |
 | `NotifyLevel` | `conversation_members.notify_level` | 0 All · 1 Mentions · 2 None |
 | `MessageKind` | `messages.kind` | 0 Text · 1 System · 2 File · 3 Call |
-| `ScanStatus` | `attachments.scan_status` | 0 Pending · 1 Clean · 2 Infected · 3 Failed · 4 Skipped |
+| `ScanStatus` | `attachments.scan_status` | 0 Pending · 1 Clean · 2 Infected (zararlı) · 3 Failed (taranamadı) · 4 Skipped (taranmadı, indirilemez) · 5 SkippedDownloadable (taranmadı, K5 ile indirilebilir) |
+| `ScanDetail` | `attachments.scan_detail` | 0 PartMismatch · 1 ScannerError · 2 TimedOut · 3 DeadLettered · 4 NoProof · 5 ScanningOff |
+| `AttachmentKind` | `attachments.kind`, `upload_sessions.kind` | 0 File · 1 Thumbnail |
+| `UploadSessionState` | `upload_sessions.state` | 0 Open · 1 Completed · 2 Cancelled |
+| `ShareProbeStep` | `file_share_checks.failed_step` | 0 Root · 1 Write · 2 Flush · 3 Rename · 4 Read · 5 Delete · 6 Timeout |
 | `CallKind` | `calls.kind` | 0 Direct · 1 Group · 2 Meeting |
 | `CallState` | `calls.state` | 0 Ringing · 1 Active · 2 Ended · 3 Missed · 4 Declined · 5 Failed |
 | `CallParticipantState` | `call_participants.state` | 0 Invited · 1 Ringing · 2 Joined · 3 Left · 4 Declined · 5 Missed |
@@ -743,7 +867,7 @@ Kurallar:
 - `messages` silindikten sonra aynı iş yetimleri temizler (FK olmadığı için otomatik değildir):
   `reactions`, `attachments`, `thread_meta` için `message_id`/`root_message_id` artık var olmayan
   satırlar.
-- `attachments` silinmeden önce blob dosya deposundan kaldırılır; sıra tersine olursa yetim blob kalır.
+- `attachments` silinmeden önce blob dosya deposundan kaldırılır; sıra tersine olursa yetim blob kalır (M4'ün süpürücüsü, "Dosyalar (M4)").
 - Diğer tablolar zaman kolonlarının indeksi boyunca aynı `DELETE TOP (n)` kalıbıyla süpürülür:
   `sessions` (`expires_at`), `jobs` (`completed_at`: başarıyla bitenler 7 gün, ölü ya da iptal edilenler 30 gün sonra;
   `Yanki:Operations:CompletedJobRetentionDays`, `FailedJobRetentionDays`), `metrics_1m` (`bucket`),
@@ -962,6 +1086,23 @@ dokunulmaz (mention sayacı `mention_count`, `/sync`'in kapsayan indeksi M2'den 
   kaldığı; iki farklı emojinin aynı kullanıcıda iki anahtar olduğu; en kötü reaksiyon özetinin UTF-8 sütununda bayt kaybı olmadan
   2.000 baytın altında kaldığı. İkinci test göçün iki yöndeki SQL'inde bu iki tabloda `CREATE INDEX`, `ALTER INDEX` ya da
   `REBUILD` olmadığını denetler.
+
+### `M4Files` göçü
+
+M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tablolar: `upload_sessions`, `upload_parts`,
+`scanner_proofs`, `file_share_checks`, `file_policy`, `desktop_releases` (yukarıda "Dosyalar (M4)"). `messages`,
+`conversations` ve `conversation_members`'a dokunulmaz: göçün iki yöndeki SQL'i bu tabloları adlandırmaz, sütunları, indeksleri
+ve satırları aynı kalır; göç bu yüzden `LargeTableMigrations`'ta değildir ve 100M mesajlık veritabanında da kısa sürer.
+
+- **Elle yazılan adım: `attachments` yeniden kurulur.** Tablo ilk göçten beri vardır ama M4'ten önce hiçbir kod ona yazmaz;
+  birincil anahtar sütununun tipi değiştiği için (sıralı GUID → `binary(16)` UUIDv7) EF'in sütun sütun `AlterColumn`'u
+  çalışmaz. `Up()` önce tabloda satır olup olmadığına bakar: varsa `THROW 50000` ile durur, hiçbir şey değişmez (kim yazdıysa
+  önce o bulunur); yoksa tabloyu düşürür ve M4 biçimiyle kurar. Bu, "göç eklemelidir" kuralının (yukarıda, 1. kural) bilinçli
+  ve adlı istisnasıdır: düşürülen tablo boştur.
+- `Down()` M4 tablolarını ve satırlarını düşürür, `attachments`'ı M3 biçimiyle (boş) yeniden kurar: M3 kodu bunların hiçbirini
+  okumaz. Paydaki dosyalar kalır; M4'ten M3'e dönüşte pay klasörü ayrıca temizlenir (`docs/operations.md` §13).
+- `M4FilesMigrationTests`: M3 verisi olan veritabanında; yazılmış bir `attachments` satırı göçü durdurur ve şema değişmez;
+  ileri, geri, ileri; üç sıcak tablonun sütunları, indeksleri ve satırı aynı kalır; iki yöndeki SQL onları adlandırmaz.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 

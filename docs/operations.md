@@ -959,7 +959,7 @@ Yedeklenmesi gereken **iki** şey vardır. Üçüncüsü yoktur.
 | Ne | Nasıl | Sıklık |
 |---|---|---|
 | SQL Server `Yanki` veritabanı | SQL native backup (FULL + DIFF + LOG), sıkıştırılmış ve doğrulanmış | FULL haftalık, DIFF günlük, LOG 15 dk |
-| Dosya payı `\\corp\dfs\yanki\files` (planlı, M4) | Müşterinin standart dosya yedeklemesi veya DFS replikasyonu | Günlük |
+| Dosya payı (`Yanki:Files:ShareUnc`, M4) | Müşterinin standart dosya yedeklemesi veya DFS replikasyonu; **veritabanı yedeğinden sonra** (§13.4) | Günlük |
 
 Yedeklenmesi **gerekmeyenler**: Lucene.NET arama indeksi (M3; türetilmiş veridir, SQL'den yeniden kurulur,
 bölüm 4.5), loglar, `InstallDir` (MSI'den yeniden kurulur).
@@ -976,10 +976,9 @@ Geri yükleme sırası:
 1. Bütün Yankı düğümlerinde servisi durdurun (`Stop-Service Yanki`).
 2. Veritabanını geri yükleyin (`RESTORE DATABASE … WITH NORECOVERY`, log zinciri, sonra
    `WITH RECOVERY`).
-3. Dosya payını aynı zaman noktasına geri yükleyin. **Pay ile veritabanı arasındaki zaman
-   farkı önemlidir**: pay veritabanından eskiyse bazı mesajların eki bulunamaz. Bu yüzden
-   pay yedeği veritabanı yedeğinden *sonra* alınmalı, geri yüklemede de aynı sıra
-   korunmalıdır.
+3. Dosya payını, veritabanının geri yüklendiği andan **sonra** alınmış yedekten geri yükleyin. **Pay ile veritabanı
+   arasındaki zaman farkı önemlidir**: pay veritabanından eskiyse bazı ek satırlarının dosyası bulunamaz. Pay
+   yedeği veritabanı yedeğinden *sonra* alınır; nedeni ve fazla dosyaların ne olduğu §13.4'tedir.
 4. `search` düğümlerinde, servisler başlamadan, indeks dizininin içini silin
    (`Yanki:Search:IndexDirectory`); servis açılışta indeksi geri yüklenen veritabanından yeniden kurar. Geri
    yükleme `message_changes`'i ve mesajları geri götürdüğü için eski indeks yeni veritabanıyla uyuşmaz.
@@ -1033,9 +1032,10 @@ Bugün var olan denetimler (tam liste):
 | `search-index` | (`search` rolünde) İndeks dizini tam yola çözülüyor mu, bu hesap yazabiliyor mu, geniş gruplar (Everyone, Authenticated Users, BUILTIN\Users …) okuyabiliyor mu (Error); hizmet veren kuşak ve boyutu |
 | `search-feed` | (`search` rolünde) `Yanki:Search:FeedRecheckMarginMs` `Yanki:Cluster:MaxClockSkewMs`'ten büyük ve `FeedMarginMs`'ten küçük mü (değilse Warning: sıra dışı commit olan satır yaklaşık `FeedMarginMs` sonra aranabilir olur; 0 bilerek kapatmadır) |
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
+| `files-share` | (M4; `api` ya da `worker` rolünde) Dosya payı (§13): `doctor`'ın çalıştığı kimlikle kök, yazma, diske boşaltma, yeniden adlandırma, geri okuma, silme ve gecikme (bir adım başarısızsa Error, 500 ms'den yavaşsa Warning); çalışan hizmetin kendi kimliğiyle kaydettiği son denetim (`file_share_checks`: başarısızsa Error, kayıt yoksa ya da 5 dakikadan eskiyse Warning). Pay yazılmamışsa Warning |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
-Mesh eşleri ve `jobs` gecikmesi (M2), dosya payı (M4) ve LiveKit (M5) denetimleri ilgili
+Mesh eşleri ve `jobs` gecikmesi (M2), AMSI (M4, `m4-files-scan`) ve LiveKit (M5) denetimleri ilgili
 özellikle gelir; SQL'e göre saat kayması denetimi M2 için açık bir iştir. Disk alanı ve saat
 kaynağı bugün yalnızca kurulum öncesinde `Test-YankiPrerequisites.ps1` ile denetlenir. Çıkış kodu 0 sağlıklı, 0 dışı bir şey bozuk
 demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğümü havuza almadan önce
@@ -1506,3 +1506,69 @@ ayarlıyken Error verir. Prova `deploy\windows\Invoke-YankiFaultDrill.ps1` ile y
 değişkeni yalnız durmuş servisin ortamına koyar, servisin 1067 ile bitip yeni bir süreçte yeniden başladığını görür,
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
 -RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
+
+---
+
+## 13. Dosya payı (M4)
+
+Yüklenen dosyaların baytları bir SMB/DFS payında, satırları SQL'de durur (`docs/data-model.md` "Dosyalar (M4)"). Pay üçüncü
+bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve `worker` rolündeki düğümler kullanır.
+
+### 13.1 Payın sağlaması gerekenler
+
+- **Ayar**: `Yanki:Files:ShareUnc` (`docs/configuration.md` "`Yanki:Files`"); `Install-Yanki.ps1 -FileShare` onu yazar. Bütün
+  `api` ve `worker` düğümleri **aynı** payı görür: bir yüklemenin parçaları farklı düğümlere gidebilir, tamamlama ve tarama
+  başka düğümde olabilir.
+- **Hizmet hesabının hakları**: kök klasörde ve altında değiştirme (Modify): dosya ve klasör oluşturma, yazma, okuma, silme,
+  yeniden adlandırma. Kökü Yankı oluşturmaz; yoksa pay "erişilemez" sayılır. Paylaşım izni ve NTFS izni birlikte bu hakları
+  vermelidir.
+- **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
+  durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
+- **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
+  `probe/` denetimin birkaç saniyelik dosyaları. Dosya adları kimliktir; kullanıcının verdiği ad payda hiçbir yerde geçmez.
+  Geçici ve son dosyalar aynı paydadır, yerine alma sunucu tarafında bir yeniden adlandırmadır.
+- **Kapasite**: en çok dosya sınırı (varsayılan 100 MiB) × eşzamanlı yükleme kadar geçici alan, artı tutulan dosyalar.
+  Bağlanmamış yüklemeler yedi gün, süresi geçen oturumlar bir gün sonra süpürülür.
+
+### 13.2 `doctor`'ın `files-share` satırı ve hazır olma
+
+`yanki doctor` payı iki kimlikle anlatır:
+
+- **Kendi kimliği** (`checkedAs`): `probe/` altında bir dosya oluşturur, yazar, diske boşaltır, yeniden adlandırır, geri okur,
+  siler ve süreyi ölçer. Bir adım başarısızsa satır Error'dur ve adımı söyler (`failedStep`: `Root` kök yok ya da erişilemez,
+  `Write`, `Flush`, `Rename`, `Read`, `Delete`); 500 ms'den yavaşsa Warning.
+- **Hizmetin kimliği** (`serviceIdentity`): `doctor` hizmet hesabıyla çalışamaz (gMSA'yla oturum açılmaz). Çalışan düğüm aynı
+  denetimi `Yanki:Files:ShareProbeIntervalSeconds`'ta bir (15 sn) kendi kimliğiyle yapar ve sonucu `file_share_checks`'e yazar
+  (sonuç değişince ve en az dakikada bir); `doctor` o satırı okur. Hizmetin son denetimi başarısızsa Error, satır yoksa (hizmet
+  M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning.
+
+**Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca (ya da bir dosya çağrısı payı
+erişilemez bulunca) düğüm logu olay **4000**'i (Warning) yazar; `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
+(yük dengeleyici düğümü havuzda tutar), yükleme ve indirme uçları 503 verir. Mesajlaşma, `/sync`, arama ve geri kalan her şey
+paya bakmaz. Bir denetim geçince olay **4001** (Information) yazılır ve dosya uçları yeniden çalışır. Bir denetim
+`ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır (ölü bir SMB payında bir dosya çağrısı çok daha
+uzun bloklanabilir; o bekleyişi istekler değil denetim öder). Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
+davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir.
+
+### 13.3 Pay kesintisinde ne olur
+
+- Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
+- Tarama ve süpürme işleri payı erişilemez bulunca yeniden denenir; süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye
+  okumaz (depo kesintiyi ayrı bir hata olarak verir), satır silmez.
+
+### 13.4 Yedek sırası
+
+Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtarı SQL'e yazar, sonra dosyayı yerine alır) ve
+**dosya satırdan önce silinir** (süpürücü önce içeriği, sonra satırı siler). Bu yüzden:
+
+1. Önce veritabanı yedeği, **sonra** pay yedeği alınır, aralarındaki süre olabildiğince kısa tutulur. Veritabanı yedeğindeki
+   her ek satırının dosyası, sonra alınan pay yedeğinde vardır; tek istisna iki yedek arasında silinen mesajların ve süresi
+   geçen yüklemelerin dosyalarıdır (o dosyaya yetkili hiçbir okuma kalmamıştır).
+2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır:
+   süpürücü satırı olmayan dosyayı ve oturumu olmayan geçici dosyayı siler.
+3. Geri yüklemede aynı sıra: veritabanı, sonra aynı ya da daha sonraki ana ait pay yedeği (§7, 3. adım).
+
+### 13.5 M4'ten M3'e dönüş
+
+M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Paydaki
+`tmp/`, `files/` ve `probe/` klasörleri ondan sonra elle silinir (satırsız dosyalardır).
