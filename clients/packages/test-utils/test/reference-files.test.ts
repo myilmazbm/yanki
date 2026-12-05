@@ -200,6 +200,13 @@ describe('reference server: the file message and the scan', () => {
       headers: { range: 'bytes=9-' },
     });
     expect([outside.status, outside.headers['content-range']]).toEqual([416, 'bytes */5']);
+    // A malformed range (last before first) is ignored, RFC 9110: the whole file.
+    const malformed = t.server.request(t.tokenOf(t.bob), {
+      method: 'GET',
+      path,
+      headers: { range: 'bytes=3-1' },
+    });
+    expect([malformed.status, malformed.headers['content-range']]).toEqual([200, undefined]);
     expect(t.http(t.carol, 'GET', path).status).toBe(404);
     // The history shows the file message with its state.
     const page = t.http(t.bob, 'GET', `/api/v1/conversations/${t.dm}/messages`).json as {

@@ -2945,7 +2945,14 @@ export class ReferenceServer {
     const ifRange = request.headers?.['if-range'];
     if (range !== undefined && (ifRange === undefined || ifRange === etag)) {
       const single = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-      if (single !== null && (single[1] !== '' || single[2] !== '')) {
+      // A range whose last byte comes before its first is malformed: ignored (RFC 9110 §14.2),
+      // not `416` (that is for a valid range the file cannot satisfy).
+      const malformed =
+        single !== null &&
+        single[1] !== '' &&
+        single[2] !== '' &&
+        Number(single[2]) < Number(single[1]);
+      if (single !== null && !malformed && (single[1] !== '' || single[2] !== '')) {
         const size = content.length;
         let start: number;
         let end: number;
