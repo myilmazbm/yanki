@@ -68,6 +68,36 @@ public sealed class UpdateShellRuleTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Signed_bytes_outside_the_protocol_form_are_refused_not_thrown_on()
+    {
+        // Suppose the key holder were made to sign bytes the node's publish would never store: the shell still refuses them,
+        // before it remembers their sequence, and never fails on them.
+        using var key = new InMemoryUpdateKey();
+        var shell = new ReferenceShellVerifier(new Dictionary<string, byte[]> { [key.KeyId] = key.SubjectPublicKeyInfo }, "1.0.0");
+        string canonical = Encoding.UTF8.GetString(new UpdateManifest(7, Offer("1.4.0")).ToBytes());
+        string packageObject = canonical[canonical.IndexOf(",\"package\":", StringComparison.Ordinal)..canonical.IndexOf(",\"publishedAt\"", StringComparison.Ordinal)];
+
+        string[] malformed =
+        [
+            canonical.Replace(packageObject, string.Empty, StringComparison.Ordinal),
+            canonical.Replace("\"sequence\":\"7\"", "\"sequence\":\"007\"", StringComparison.Ordinal),
+            canonical.Replace("\"/updates/desktop/packages/1.4.0\"", "\"//other.example/updates/desktop/packages/1.4.0\"", StringComparison.Ordinal),
+            canonical.Replace("\"version\":\"1.4.0\"", "\"version\":\"1.04.0\"", StringComparison.Ordinal),
+            "[1]",
+        ];
+
+        foreach (string text in malformed)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            Assert.Equal("manifest form", shell.Check(Json(new UpdateEnvelopeFile(key.KeyId, bytes, key.Sign(bytes), key.SubjectPublicKeyInfo))).Reason);
+        }
+
+        Assert.Null(shell.Accepted);
+        Assert.Equal("envelope", shell.Check("{\"format\":1,\"keyId\":7}").Reason);
+        Assert.Equal("install", shell.Check(Route(key, 7, Offer("1.4.0"))).Kind);
+    }
+
+    [Fact]
     public async Task Worked_example_for_the_shell()
     {
         // The exact text of an envelope file and its manifest, signed by a key made for this run (the report quotes one).
