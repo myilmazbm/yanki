@@ -438,6 +438,25 @@ dosya (`scan_status = 2 AND content_deleted_at IS NULL`). Ayrıca süresi geçen
 (`UQ (thumbnail_of)`) ya da dosyasının oturumu süresi geçince birlikte gider. Mesaj silme yolu (m4-files-message) mesajın
 eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeriği süpürücü sonra kaldırır.
 
+**Dalga 1'in dikişleri** (`Yanki.Core/Files`; beş dosya paketi birbirinin kodunu görmeden bunlara dayanır):
+
+- **Tamamlamadan sonraki iş** (`FileJobs`): tür `FileJobs.CheckJobType` = `file-check`, tekil anahtar
+  `FileJobs.CheckDedupeKey(id)` = `file-check:{id:N}`, yük `FileJobs.CheckPayload(id)` / `FileJobs.TryReadCheckPayload` (yalnız
+  ek kimliği). Kuyruğa ekleyen m4-files-upload'ın tamamlamasıdır (`FileJobs.EnqueueCheckAsync`; yinelenen tamamlama yeni iş
+  eklemez), işleyen `worker` düğümünde m4-files-scan'dir.
+- **Sonucun yazımı** (`IAttachmentVerdictWriter.WriteAsync(AttachmentVerdict, ct)` → `VerdictPublication?`): çağıran
+  m4-files-scan, uygulayan m4-files-message (mesaj yazma yolunun sahibi). Tek işlemde, kilit sırası konuşmalar → ekler: ek
+  satırı (durum, ayrıntı, bütün dosyanın SHA-256'sı, tarayan düğüm, an); temiz bulunan küçük resimde dosyanın
+  `has_preview`'ı (zararlı dosyada küçük resminin durumu ve `has_preview = 0`); ilgili dosya silinmemiş bir mesaja bağlıysa ve
+  yazım mesajın görünüşünü değiştirdiyse o mesajın yeni `rev`'i. Dönüş yayınlanacak `(ConversationId, MessageId, Rev)`'dir;
+  bağlanmamış ek, silinmiş mesaj ya da değişiklik yapmayan sonuç için `null` (`rev` harcanmaz).
+- **Yazılmış sonucun yayını** (`IAttachmentVerdictPublisher.PublishAsync(VerdictPublication, ct)`): uygulayan
+  m4-files-message; yalnız veri yoluna katılan (`api`) düğümde çalışır. `api` taşıyan düğümde tarama onu doğrudan çağırır;
+  `worker` taşıyıp `api` taşımayan düğüm `FileJobs.EnqueueVerdictPublishAsync` ile `file-verdict-publish` işini ekler (yük
+  `FileJobs.VerdictPublishPayload` / `TryReadVerdictPublishPayload`: konuşma, mesaj, `rev`; tekil anahtar
+  `file-verdict-publish:{messageId:N}:{rev}`), `api` düğümündeki işleyicisi yayıncıyı çağırır. Bu dalgada iki arayüzün
+  gerçek uygulaması kaydedilmez; hiçbir kod onları çözmediği için ana makine onlarsız açılır, varsayılan kayıt yoktur.
+
 #### Dosya deposu (`IBlobStore`)
 
 `Yanki.Core.Files.IBlobStore`, uygulaması `Yanki.Files.ShareBlobStore` (pay ya da yerel klasör; yol yoldur).
