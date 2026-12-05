@@ -1966,6 +1966,12 @@ yalnız o kökendeki sayfaya açıktır. Bu yüzden `Yanki:Server:PublicUrl` ist
 ayarlanmamışsa masaüstü uygulaması çalışır ama bildirim ve sayaç vermez. Kimlik sağlayıcısının sayfası (ADFS) aynı
 pencerede açılır; oraya köprü verilmez.
 
+**Dış bağlantılar.** Mesajdaki bir bağlantı (tıklama, Enter, Ctrl ya da Shift ile tıklama, orta tuş) sistemin varsayılan
+tarayıcısında açılır ve uygulama o adrese hiçbir istek göndermez: tek kullanımlık bir oturum açma ya da onay bağlantısı
+tarayıcıya kullanılmadan ulaşır. Uygulama yapılandırılan sunucudan (ve yönlendirdiği kimlik sağlayıcısından) başka bir
+adrese kendi penceresinde gitmez: belge hiç yüklenmez; sayfanın kendisinin başlattığı bir gezinmede WebView2 o tek isteği
+zaten göndermiş olabilir.
+
 **Proxy.** Uygulama Windows'un proxy ayarlarını (açık proxy, PAC, otomatik algılama) kullanır; kökenin doğrulanması da
 (yukarıda) aynı yoldan geçer. Varsayılan olarak proxy WinHTTP'nin çözümleyicisiyle çözülür: uygulama WebView2'ye
 `--use-system-proxy-resolver` tarayıcı bayrağını verir. Neden: kurumlarda Windows'un varsayılanı olan "Ayarları otomatik
