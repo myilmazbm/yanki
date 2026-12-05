@@ -24,9 +24,14 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", $"/api/v1/uploads/{Id}" },
         { "POST", $"/api/v1/uploads/{Id}/complete" },
         { "DELETE", $"/api/v1/uploads/{Id}" },
+        { "PATCH", $"/api/v1/conversations/{Id}" },
+    };
+
+    /// <summary>Client routes whose bodies are filled: still behind a session (their answers are their packages' tests).</summary>
+    public static TheoryData<string, string> FilledClientRoutes => new()
+    {
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
-        { "PATCH", $"/api/v1/conversations/{Id}" },
     };
 
     public static TheoryData<string, string> AnonymousRoutes => new()
@@ -59,6 +64,19 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
         Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(FilledClientRoutes))]
+    public async Task Every_filled_m4_client_route_still_requires_a_session(string method, string path)
+    {
+        using HttpClient anonymous = factory.CreateClient();
+        using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Equal(
+            """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
+            await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
     }
 
     [Theory]
