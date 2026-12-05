@@ -566,7 +566,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The signed manifest of the published desktop release. */
+    /** The signed manifest with the highest sequence. */
     get: operations['UpdatesGetManifest'];
     put?: never;
     post?: never;
@@ -1986,11 +1986,14 @@ export interface components {
     DevicePlatform: 'unknown' | 'web' | 'windows' | 'mac-os' | 'linux' | 'android' | 'ios' | null;
     /** @description M3: the empty object some writes answer with (`200 {}`). */
     EmptyResponse: Record<string, unknown>;
-    /** @description M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write). */
+    /**
+     * @description M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write), one SQL row every node reads.
+     *     Whether scanning is on is node configuration (`Yanki:Files`), not part of the policy.
+     */
     FilePolicyDto: {
       /**
        * Format: int64
-       * @description The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.
+       * @description The file limit in bytes (an int64 string): 1 to 128 MiB (134217728), whether scanning is on or off.
        */
       maxFileBytes: string;
       /** @description Extensions refused at upload, lower case, without the dot, no duplicate; at most 200, each 1 to 32 characters: a lower-case letter or digit, then letters, digits, - and _. */
@@ -2197,6 +2200,12 @@ export interface components {
        * @description Server clock, used by clients to detect skew.
        */
       serverTime: string;
+      /**
+       * @description M4 (T1 (a)): the origin (`scheme://host[:port]`, the default port omitted) of `Yanki:Server:PublicUrl`;
+       *     omitted when no public url is configured. The desktop shell pins its bridge to an origin only when this value, fetched
+       *     by the shell itself from that origin, equals it (docs/protocol.md "Düğümün kendi kökeni (M4)").
+       */
+      publicOrigin?: null | string;
     };
     ProblemDetails: {
       type?: null | string;
@@ -2606,7 +2615,8 @@ export interface components {
       config: unknown;
     };
     /**
-     * @description M4 (T5, T6): response of `GET /updates/desktop/manifest`: the signed manifest as published. The shell verifies
+     * @description M4 (T5, T6): response of `GET /updates/desktop/manifest`: the stored signed envelope with the highest
+     *     `sequence` (a withdrawal publishes a new one; docs/protocol.md "Güncellemeler (M4)"). The shell verifies
      *     Signature over the bytes of Manifest (base64-decoded) with a key compiled into it
      *     before it parses them (docs/protocol.md "Güncellemeler (M4)").
      */
@@ -4983,7 +4993,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/x-msi': components['schemas']['Stream'];
+          'application/octet-stream': components['schemas']['Stream'];
         };
       };
       /** @description Not Found */

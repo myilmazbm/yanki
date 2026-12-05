@@ -865,7 +865,8 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
 
   /**
    * M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
-   * default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+   * default; at most 128 MiB). An upload opened with a larger size is refused. The node announces
+   * the policy it holds (read through a cache refreshed at most every 60 s).
    *
    * @generated from field: uint32 max_file_bytes = 13;
    */
@@ -980,7 +981,8 @@ export type ServerLimitsJson = {
 
   /**
    * M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
-   * default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+   * default; at most 128 MiB). An upload opened with a larger size is refused. The node announces
+   * the policy it holds (read through a cache refreshed at most every 60 s).
    *
    * @generated from field: uint32 max_file_bytes = 13;
    */

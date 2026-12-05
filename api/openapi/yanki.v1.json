@@ -2731,7 +2731,7 @@
         "tags": [
           "updates"
         ],
-        "summary": "The signed manifest of the published desktop release.",
+        "summary": "The signed manifest with the highest sequence.",
         "operationId": "UpdatesGetManifest",
         "responses": {
           "200": {
@@ -2788,7 +2788,7 @@
           "200": {
             "description": "OK",
             "content": {
-              "application/x-msi": {
+              "application/octet-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Stream"
                 }
@@ -8096,7 +8096,7 @@
           "maxFileBytes": {
             "pattern": "^-?(?:0|[1-9][0-9]*)$",
             "type": "string",
-            "description": "The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.",
+            "description": "The file limit in bytes (an int64 string): 1 to 128 MiB (134217728), whether scanning is on or off.",
             "format": "int64"
           },
           "blockedExtensions": {
@@ -8111,7 +8111,7 @@
             "description": "A not scanned file may be downloaded (K5); marked as such everywhere."
           }
         },
-        "description": "M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write)."
+        "description": "M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write), one SQL row every node reads.\nWhether scanning is on is node configuration (`Yanki:Files`), not part of the policy."
       },
       "HighlightDto": {
         "required": [
@@ -8539,6 +8539,13 @@
             "type": "string",
             "description": "Server clock, used by clients to detect skew.",
             "format": "date-time"
+          },
+          "publicOrigin": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M4 (T1 (a)): the origin (`scheme://host[:port]`, the default port omitted) of `Yanki:Server:PublicUrl`;\nomitted when no public url is configured. The desktop shell pins its bridge to an origin only when this value, fetched\nby the shell itself from that origin, equals it (docs/protocol.md \"Düğümün kendi kökeni (M4)\")."
           }
         },
         "description": "Response of `GET /api/v1/ping`."
@@ -9413,7 +9420,7 @@
             "description": "ECDSA P-256 with SHA-256 over those bytes, the 64-byte IEEE P1363 form (r ‖ s), standard base64 with padding."
           }
         },
-        "description": "M4 (T5, T6): response of `GET /updates/desktop/manifest`: the signed manifest as published. The shell verifies\nSignature over the bytes of Manifest (base64-decoded) with a key compiled into it\nbefore it parses them (docs/protocol.md \"Güncellemeler (M4)\")."
+        "description": "M4 (T5, T6): response of `GET /updates/desktop/manifest`: the stored signed envelope with the highest\n`sequence` (a withdrawal publishes a new one; docs/protocol.md \"Güncellemeler (M4)\"). The shell verifies\nSignature over the bytes of Manifest (base64-decoded) with a key compiled into it\nbefore it parses them (docs/protocol.md \"Güncellemeler (M4)\")."
       },
       "UpdateTeamRequest": {
         "type": "object",
