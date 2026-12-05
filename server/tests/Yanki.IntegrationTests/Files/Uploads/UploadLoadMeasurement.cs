@@ -18,7 +18,9 @@ namespace Yanki.IntegrationTests.Files.Uploads;
 public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private const int Uploads = 10;
+    private const int Rounds = 8;
     private const int FileBytes = 100 * 1024 * 1024;
+    private static readonly TimeSpan ProbeInterval = TimeSpan.FromMilliseconds(120);
 
     private static bool Enabled => string.Equals(Environment.GetEnvironmentVariable("YANKI_BENCH"), "1", StringComparison.Ordinal);
 
@@ -53,9 +55,10 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
 
             // Warm-up: one upload, some sends.
             await UploadOneAsync(clients[0], conversation, file, []);
-            for (int i = 0; i < 50; i++)
+            for (int i = 0; i < 20; i++)
             {
                 _ = await SeamCluster.SendAsync(chat, conversation, "warm", CancellationToken.None);
+                await Task.Delay(ProbeInterval);
             }
 
             List<double> idle = await ProbeAsync(chat, conversation, TimeSpan.FromSeconds(5), () => false);
@@ -81,7 +84,14 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
             });
 
             var watch = Stopwatch.StartNew();
-            Task uploads = Task.WhenAll(clients.Select(client => UploadOneAsync(client, conversation, file, parts)));
+            Task uploads = Task.WhenAll(clients.Select(async client =>
+            {
+                // Each of the ten clients uploads Rounds files one after the other: ten uploads run at every moment.
+                for (int round = 0; round < Rounds; round++)
+                {
+                    await UploadOneAsync(client, conversation, file, parts);
+                }
+            }));
             List<double> busy = await ProbeAsync(chat, conversation, TimeSpan.FromHours(1), () => uploads.IsCompleted);
             await uploads;
             double seconds = watch.Elapsed.TotalSeconds;
@@ -90,7 +100,7 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
             long allocated = GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore;
             int partCount = parts.Count;
 
-            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"cpus {Environment.ProcessorCount}; {Uploads} x {FileBytes / 1048576} MiB in {seconds:F1} s ({Uploads * (FileBytes / 1048576.0) / seconds:F0} MiB/s)"));
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"cpus {Environment.ProcessorCount}; {Uploads} concurrent x {Rounds} rounds x {FileBytes / 1048576} MiB in {seconds:F1} s ({Uploads * Rounds * (FileBytes / 1048576.0) / seconds:F0} MiB/s)"));
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"part (client view, PUT to 204): p50 {Percentile(parts, 50):F1} ms, p95 {Percentile(parts, 95):F1} ms, p99 {Percentile(parts, 99):F1} ms, n {partCount}"));
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"allocated per part (whole process): {allocated / (double)partCount / 1024:F0} KiB; gen2 collections {GC.CollectionCount(2) - gen2Before}"));
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"peak working set {peakWorkingSet / 1048576.0:F0} MiB; peak pool threads {peakThreads}; peak pending work items {peakPending}"));
@@ -118,6 +128,19 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
     private static async Task UploadOneAsync(HttpClient http, Guid conversation, byte[] file, System.Collections.Concurrent.ConcurrentBag<double> parts)
     {
         Guid id = await OpenFileAsync(http, conversation, file.Length, "bench.bin", "application/octet-stream");
+        try
+        {
+            await SendPartsAsync(http, id, file, parts);
+        }
+        finally
+        {
+            // The share holds one file per client at a time (ten uploads), not the whole run.
+            _ = await CancelAsync(http, id);
+        }
+    }
+
+    private static async Task SendPartsAsync(HttpClient http, Guid id, byte[] file, System.Collections.Concurrent.ConcurrentBag<double> parts)
+    {
         int count = FileContract.PartCount(file.Length);
         for (int part = 1; part <= count; part++)
         {
@@ -130,7 +153,7 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
         Assert.Equal(200, (await CompleteAsync(http, id)).Status);
     }
 
-    /// <summary>One send every 20 ms, send→ack each, until <paramref name="stop"/> or <paramref name="duration"/>.</summary>
+    /// <summary>One send every 120 ms (inside the default per-user send budget of 10 a second), send→ack each, until <paramref name="stop"/> or <paramref name="duration"/>.</summary>
     private static async Task<List<double>> ProbeAsync(RealtimeTestClient chat, Guid conversation, TimeSpan duration, Func<bool> stop)
     {
         var latencies = new List<double>();
@@ -140,7 +163,7 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
             long started = Stopwatch.GetTimestamp();
             _ = await SeamCluster.SendAsync(chat, conversation, "probe", CancellationToken.None);
             latencies.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            await Task.Delay(20);
+            await Task.Delay(ProbeInterval);
         }
 
         return latencies;
