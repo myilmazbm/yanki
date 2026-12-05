@@ -428,21 +428,27 @@ public sealed partial class FileUploads(
 
     /// <summary>
     /// When the upload ends (T8): an open session 24 hours after its open; a completed file seven days after its
-    /// completion unless a message binds it (then never). A completed thumbnail follows its file (it is never bound
-    /// itself); with its file gone, it ends now.
+    /// completion unless a message binds it (then never). A thumbnail follows its file (it is never bound itself): a
+    /// completed one ends with its file, an open one at the earlier of its own 24 hours and its file's end; with its file
+    /// gone, it ends now.
     /// </summary>
     private static DateTime? ExpiresAt(UploadRecord upload)
     {
         if (upload.Attachment is not { } attachment)
         {
-            return upload.SessionExpiresAt;
+            return upload.Kind == AttachmentKind.Thumbnail
+                ? Earlier(upload.SessionExpiresAt, FileExpiresAt(upload))
+                : upload.SessionExpiresAt;
         }
 
-        if (upload.Kind == AttachmentKind.File)
-        {
-            return attachment.MessageId is null ? attachment.CreatedAt + FileContract.UnboundUploadLifetime : null;
-        }
+        return upload.Kind == AttachmentKind.File
+            ? attachment.MessageId is null ? attachment.CreatedAt + FileContract.UnboundUploadLifetime : null
+            : FileExpiresAt(upload);
+    }
 
+    /// <summary>A thumbnail's file's end: null while a message binds it (never).</summary>
+    private static DateTime? FileExpiresAt(UploadRecord upload)
+    {
         if (upload.FileAttachment is { } file)
         {
             return file.MessageId is null ? file.CreatedAt + FileContract.UnboundUploadLifetime : null;
@@ -450,6 +456,10 @@ public sealed partial class FileUploads(
 
         return upload.FileSession is { State: UploadSessionState.Open } fileSession ? fileSession.ExpiresAt : DateTime.MinValue;
     }
+
+    /// <summary>The earlier of two ends, null meaning never.</summary>
+    private static DateTime? Earlier(DateTime? a, DateTime? b) =>
+        a is { } x && b is { } y ? (x <= y ? x : y) : a ?? b;
 
     private static int PartLength(UploadRecord upload, int part) =>
         part < upload.PartCount ? upload.PartSize : (int)(upload.Size - ((long)(upload.PartCount - 1) * upload.PartSize));

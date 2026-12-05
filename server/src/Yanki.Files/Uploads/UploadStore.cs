@@ -55,8 +55,9 @@ public sealed class UploadStore(SqlConnectionSource connections)
 
     // The per-user unbound limit (T8) and the open's insert, in one transaction serialized per user by an application
     // lock (two opens of one user cannot both take the last place). Open sessions come from IX_upload_sessions_uploader_open,
-    // completed unbound files and thumbnails from IX_attachments_uploader_unbound (docs/data-model.md). A thumbnail counts
-    // while its file is not bound and not expired (an open file session, or an unbound file attachment younger than seven days).
+    // completed unbound files and thumbnails from IX_attachments_uploader_unbound (docs/data-model.md). A thumbnail, open or
+    // completed, counts while its file is not bound and not expired (an open file session, or an unbound file attachment
+    // younger than seven days).
     private const string OpenSql = """
         SET XACT_ABORT ON;
         BEGIN TRANSACTION;
@@ -69,9 +70,14 @@ public sealed class UploadStore(SqlConnectionSource connections)
             RETURN;
         END;
         DECLARE @open_count int, @open_bytes bigint, @done_count int, @done_bytes bigint;
-        SELECT @open_count = COUNT(*), @open_bytes = ISNULL(SUM(size_bytes), 0)
-          FROM dbo.upload_sessions
-         WHERE uploader_id = @user AND state = 0 AND expires_at > @now;
+        SELECT @open_count = COUNT(*), @open_bytes = ISNULL(SUM(s.size_bytes), 0)
+          FROM dbo.upload_sessions AS s
+          LEFT JOIN dbo.attachments AS f ON s.kind = 1 AND f.id = s.thumbnail_of
+          LEFT JOIN dbo.upload_sessions AS fs ON s.kind = 1 AND fs.id = s.thumbnail_of
+         WHERE s.uploader_id = @user AND s.state = 0 AND s.expires_at > @now
+           AND (s.kind = 0
+             OR (f.id IS NOT NULL AND f.message_id IS NULL AND f.deleted_at IS NULL AND f.created_at > @unbound_start)
+             OR (f.id IS NULL AND fs.state = 0 AND fs.expires_at > @now));
         SELECT @done_count = COUNT(*), @done_bytes = ISNULL(SUM(a.size_bytes), 0)
           FROM dbo.attachments AS a
           LEFT JOIN dbo.attachments AS f ON a.kind = 1 AND f.id = a.thumbnail_of
