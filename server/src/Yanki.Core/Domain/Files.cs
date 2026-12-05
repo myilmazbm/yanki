@@ -21,16 +21,16 @@ public sealed class UploadSession
 
     public UploadSessionState State { get; set; }
 
-    /// <summary>Validated at open (T10): at most 100 UTF-16 units, no control characters.</summary>
+    /// <summary>Validated at open (T10): <c>FileContract.IsValidName</c>.</summary>
     public string FileName { get; set; } = string.Empty;
 
-    /// <summary>Validated at open (T10): <c>type/subtype</c>, RFC 6838 restricted-name characters, lower case.</summary>
+    /// <summary>Validated at open (T10): <c>FileContract.IsValidMediaType</c>.</summary>
     public string MediaType { get; set; } = string.Empty;
 
     /// <summary>Declared size in bytes; complete requires the recorded parts to add up to it.</summary>
     public long SizeBytes { get; set; }
 
-    /// <summary>Size of every part but the last (8 MiB in M4); kept per session so a later change does not break an open upload.</summary>
+    /// <summary>Size of every part but the last (<c>FileContract.PartBytes</c>, 8 MiB in M4); kept per session so a later change does not break an open upload.</summary>
     public int PartSize { get; set; }
 
     /// <summary>Number of parts: <c>ceil(SizeBytes / PartSize)</c>, at least 1.</summary>
@@ -39,13 +39,15 @@ public sealed class UploadSession
     /// <summary>Blurhash placeholder given at open (T10); copied to the attachment.</summary>
     public string? Placeholder { get; set; }
 
+    /// <summary>An image's width in pixels, 1 to <c>FileContract.MaxImageDimension</c>; with <see cref="Height"/> or not at all.</summary>
     public int? Width { get; set; }
 
+    /// <summary>An image's height in pixels, 1 to <c>FileContract.MaxImageDimension</c>; with <see cref="Width"/> or not at all.</summary>
     public int? Height { get; set; }
 
     public DateTime CreatedAt { get; set; }
 
-    /// <summary>Created plus <c>Yanki:Files:UploadSessionHours</c> (24 h); an open session past it is expired (T8).</summary>
+    /// <summary>Created plus <c>FileContract.UploadSessionLifetime</c> (24 h); an open session past it is expired (T8).</summary>
     public DateTime ExpiresAt { get; set; }
 }
 
@@ -59,7 +61,7 @@ public sealed class UploadPart
     /// <summary>The session (message id representation).</summary>
     public Guid SessionId { get; set; }
 
-    /// <summary>Part number as the wire numbers it; its offset is <c>PartNumber * UploadSession.PartSize</c> for 0-based numbering.</summary>
+    /// <summary>Part number as the wire numbers it, from 1 (docs/protocol.md "Yükleme (T8)"); its offset is <c>(PartNumber - 1) * UploadSession.PartSize</c>.</summary>
     public int PartNumber { get; set; }
 
     public int SizeBytes { get; set; }
@@ -120,49 +122,58 @@ public sealed class FilePolicy
 }
 
 /// <summary>
-/// A published desktop release (T5, T6). Table <c>desktop_releases</c>: the package, its signed manifest and the manifest's
-/// signature live in SQL (every node sees the same row, it is in the database backup, it does not depend on the share).
+/// A published desktop package (T5, T6). Table <c>desktop_releases</c>, one row per version: only what belongs to the
+/// package. What is offered is not read here but from the signed envelopes (<see cref="DesktopUpdateEnvelope"/>). The
+/// package lives in SQL (every node sees the same row, it is in the database backup, it does not depend on the share).
 /// </summary>
-/// <remarks>
-/// Open, for the lead before m4-updates-server starts: this shape cannot hold the protocol's update envelopes (a
-/// <c>sequence</c> and a <c>keyId</c> per envelope, the highest sequence served, a withdrawal as a new envelope that may name
-/// no version). docs/data-model.md "desktop_releases" lists the two candidate shapes.
-/// </remarks>
 public sealed class DesktopRelease
 {
-    /// <summary>Identity key.</summary>
-    public int Id { get; set; }
-
-    /// <summary>The version as published (<c>major.minor.patch</c>).</summary>
+    /// <summary>
+    /// The version, <c>MAJOR.MINOR.BUILD</c> in decimal without leading zeros (MSI bounds 0-255, 0-255, 0-65,535; at most
+    /// 13 characters); the key, and the path segment of the package GET.
+    /// </summary>
     public string Version { get; set; } = string.Empty;
 
-    public int Major { get; set; }
-
-    public int Minor { get; set; }
-
-    public int Patch { get; set; }
-
-    /// <summary>File name the package is served under (made by the publish command, not by a user).</summary>
-    public string PackageName { get; set; } = string.Empty;
-
-    /// <summary>The MSI bytes (Authenticode signed).</summary>
+    /// <summary>The package's bytes (the Authenticode-signed MSI, served as <c>yanki-desktop-&lt;version&gt;.bin</c>).</summary>
     public byte[] Package { get; set; } = [];
 
+    /// <summary>Size of <see cref="Package"/> in bytes (the signed manifest's <c>package.size</c>).</summary>
     public long PackageSize { get; set; }
 
-    /// <summary>SHA-256 of <see cref="Package"/> (32 bytes).</summary>
+    /// <summary>SHA-256 of <see cref="Package"/> (32 bytes; the manifest's <c>package.sha256</c> and the ETag).</summary>
     public byte[] PackageSha256 { get; set; } = [];
 
-    /// <summary>The manifest exactly as it was signed.</summary>
-    public byte[] Manifest { get; set; } = [];
-
-    /// <summary>Signature over <see cref="Manifest"/> with the update key.</summary>
-    public byte[] Signature { get; set; } = [];
-
+    /// <summary>When <c>yanki updates publish</c> stored it.</summary>
     public DateTime PublishedAt { get; set; }
 
-    /// <summary>Set by <c>yanki updates withdraw</c>; a withdrawn release is never offered again.</summary>
+    /// <summary>Set by <c>yanki updates withdraw</c>; a withdrawn version's package GET answers 404 and no later envelope may name it.</summary>
     public DateTime? WithdrawnAt { get; set; }
+}
+
+/// <summary>
+/// One signed update envelope (docs/protocol.md "Güncellemeler (M4; T5, T6)"). Table <c>desktop_update_envelopes</c>, one
+/// row per envelope, never changed: a publish and a withdrawal each add one with a higher <see cref="Sequence"/>, and
+/// the manifest route serves the row with the highest sequence.
+/// </summary>
+public sealed class DesktopUpdateEnvelope
+{
+    /// <summary>The manifest's <c>sequence</c>: 1 to 2^63-1, greater than every stored envelope's. The key.</summary>
+    public long Sequence { get; set; }
+
+    /// <summary>The envelope's <c>keyId</c>: 16 lower-case hexadecimal digits.</summary>
+    public string KeyId { get; set; } = string.Empty;
+
+    /// <summary>The manifest's UTF-8 JSON bytes exactly as signed (the envelope carries their base64).</summary>
+    public byte[] Manifest { get; set; } = [];
+
+    /// <summary>The ECDSA P-256 / SHA-256 signature over <see cref="Manifest"/>, IEEE P1363 (<c>r || s</c>), 64 bytes.</summary>
+    public byte[] Signature { get; set; } = [];
+
+    /// <summary>The version the manifest offers (a <see cref="DesktopRelease"/>); null when it offers none (a withdrawal may).</summary>
+    public string? Version { get; set; }
+
+    /// <summary>When the envelope was stored.</summary>
+    public DateTime StoredAt { get; set; }
 }
 
 /// <summary>

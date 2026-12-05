@@ -8,7 +8,7 @@ namespace Yanki.Data.Migrations
     /// <inheritdoc />
     /// <remarks>
     /// The one migration of M4 (m4-files-store; docs/data-model.md "M4Files göçü"). New tables: upload_sessions,
-    /// upload_parts, scanner_proofs, file_share_checks, file_policy, desktop_releases. No table of the message hot path
+    /// upload_parts, scanner_proofs, file_share_checks, file_policy, desktop_releases, desktop_update_envelopes. No table of the message hot path
     /// (messages, conversations, conversation_members) is touched. Hand edit: <c>attachments</c> is dropped and created
     /// again in its M4 shape instead of EF's column-by-column alter (which cannot change the type of the primary key
     /// column). The table has been empty since the first migration (no code before M4 writes it); the migration stops
@@ -64,7 +64,7 @@ namespace Yanki.Data.Migrations
                     table.PrimaryKey("PK_attachments", x => x.id)
                         .Annotation("SqlServer:Clustered", true);
                     table.CheckConstraint("ck_attachments_binding", "([message_id] IS NULL AND [position] IS NULL) OR ([message_id] IS NOT NULL AND [position] < 10 AND [kind] = 0)");
-                    table.CheckConstraint("ck_attachments_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+                    table.CheckConstraint("ck_attachments_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
                     table.CheckConstraint("ck_attachments_size", "[size_bytes] >= 0");
                     table.CheckConstraint("ck_attachments_thumbnail", "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
                 });
@@ -73,26 +73,43 @@ namespace Yanki.Data.Migrations
                 name: "desktop_releases",
                 columns: table => new
                 {
-                    id = table.Column<int>(type: "int", nullable: false)
-                        .Annotation("SqlServer:Identity", "1, 1"),
-                    version = table.Column<string>(type: "varchar(32)", unicode: false, maxLength: 32, nullable: false),
-                    major = table.Column<int>(type: "int", nullable: false),
-                    minor = table.Column<int>(type: "int", nullable: false),
-                    patch = table.Column<int>(type: "int", nullable: false),
-                    package_name = table.Column<string>(type: "varchar(128)", unicode: false, maxLength: 128, nullable: false),
+                    version = table.Column<string>(type: "varchar(13)", unicode: false, maxLength: 13, nullable: false, collation: "Latin1_General_100_BIN2"),
                     package = table.Column<byte[]>(type: "varbinary(max)", nullable: false),
                     package_size = table.Column<long>(type: "bigint", nullable: false),
                     package_sha256 = table.Column<byte[]>(type: "binary(32)", fixedLength: true, maxLength: 32, nullable: false),
-                    manifest = table.Column<byte[]>(type: "varbinary(max)", nullable: false),
-                    signature = table.Column<byte[]>(type: "varbinary(1024)", maxLength: 1024, nullable: false),
                     published_at = table.Column<DateTime>(type: "datetime2(3)", nullable: false),
                     withdrawn_at = table.Column<DateTime>(type: "datetime2(3)", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_desktop_releases", x => x.id)
+                    table.PrimaryKey("PK_desktop_releases", x => x.version)
                         .Annotation("SqlServer:Clustered", true);
-                    table.CheckConstraint("ck_desktop_releases_version", "[major] >= 0 AND [minor] >= 0 AND [patch] >= 0 AND [package_size] >= 0");
+                    table.CheckConstraint("ck_desktop_releases_package", "[package_size] >= 1");
+                });
+
+            migrationBuilder.CreateTable(
+                name: "desktop_update_envelopes",
+                columns: table => new
+                {
+                    sequence = table.Column<long>(type: "bigint", nullable: false),
+                    key_id = table.Column<string>(type: "char(16)", unicode: false, fixedLength: true, maxLength: 16, nullable: false, collation: "Latin1_General_100_BIN2"),
+                    manifest = table.Column<byte[]>(type: "varbinary(max)", nullable: false),
+                    signature = table.Column<byte[]>(type: "binary(64)", fixedLength: true, maxLength: 64, nullable: false),
+                    version = table.Column<string>(type: "varchar(13)", unicode: false, maxLength: 13, nullable: true, collation: "Latin1_General_100_BIN2"),
+                    stored_at = table.Column<DateTime>(type: "datetime2(3)", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_desktop_update_envelopes", x => x.sequence)
+                        .Annotation("SqlServer:Clustered", true);
+                    table.CheckConstraint("ck_desktop_update_envelopes_key_id", "LEN([key_id]) = 16 AND [key_id] NOT LIKE '%[^0-9a-f]%'");
+                    table.CheckConstraint("ck_desktop_update_envelopes_sequence", "[sequence] >= 1");
+                    table.ForeignKey(
+                        name: "FK_desktop_update_envelopes_desktop_releases_version",
+                        column: x => x.version,
+                        principalTable: "desktop_releases",
+                        principalColumn: "version",
+                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateTable(
@@ -175,7 +192,7 @@ namespace Yanki.Data.Migrations
                 {
                     table.PrimaryKey("PK_upload_sessions", x => x.id)
                         .Annotation("SqlServer:Clustered", true);
-                    table.CheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+                    table.CheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
                     table.CheckConstraint("ck_upload_sessions_size", "[size_bytes] >= 0 AND [part_size] > 0 AND [part_count] >= 1");
                     table.CheckConstraint("ck_upload_sessions_thumbnail", "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
                 });
@@ -194,7 +211,7 @@ namespace Yanki.Data.Migrations
                 {
                     table.PrimaryKey("PK_upload_parts", x => new { x.session_id, x.part_number })
                         .Annotation("SqlServer:Clustered", true);
-                    table.CheckConstraint("ck_upload_parts_part", "[part_number] >= 0 AND [size_bytes] >= 0");
+                    table.CheckConstraint("ck_upload_parts_part", "[part_number] >= 1 AND [size_bytes] >= 0");
                     table.ForeignKey(
                         name: "FK_upload_parts_upload_sessions_session_id",
                         column: x => x.session_id,
@@ -262,16 +279,9 @@ namespace Yanki.Data.Migrations
                 filter: "[stored_at] IS NULL");
 
             migrationBuilder.CreateIndex(
-                name: "IX_desktop_releases_major_minor_patch",
-                table: "desktop_releases",
-                columns: new[] { "major", "minor", "patch" },
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_desktop_releases_version",
-                table: "desktop_releases",
-                column: "version",
-                unique: true);
+                name: "IX_desktop_update_envelopes_version",
+                table: "desktop_update_envelopes",
+                column: "version");
 
             migrationBuilder.CreateIndex(
                 name: "IX_upload_sessions_expires_at",
@@ -289,6 +299,7 @@ namespace Yanki.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropTable(name: "desktop_update_envelopes");
             migrationBuilder.DropTable(name: "desktop_releases");
             migrationBuilder.DropTable(name: "file_policy");
             migrationBuilder.DropTable(name: "file_share_checks");

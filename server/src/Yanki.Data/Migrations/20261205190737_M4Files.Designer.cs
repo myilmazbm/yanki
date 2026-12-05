@@ -185,7 +185,7 @@ namespace Yanki.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_attachments_binding", "([message_id] IS NULL AND [position] IS NULL) OR ([message_id] IS NOT NULL AND [position] < 10 AND [kind] = 0)");
 
-                            t.HasCheckConstraint("ck_attachments_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+                            t.HasCheckConstraint("ck_attachments_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
 
                             t.HasCheckConstraint("ck_attachments_size", "[size_bytes] >= 0");
 
@@ -696,37 +696,17 @@ namespace Yanki.Data.Migrations
 
             modelBuilder.Entity("Yanki.Core.Domain.DesktopRelease", b =>
                 {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int")
-                        .HasColumnName("id");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                    b.Property<int>("Major")
-                        .HasColumnType("int")
-                        .HasColumnName("major");
-
-                    b.Property<byte[]>("Manifest")
-                        .IsRequired()
-                        .HasColumnType("varbinary(max)")
-                        .HasColumnName("manifest");
-
-                    b.Property<int>("Minor")
-                        .HasColumnType("int")
-                        .HasColumnName("minor");
+                    b.Property<string>("Version")
+                        .HasMaxLength(13)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(13)")
+                        .HasColumnName("version")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<byte[]>("Package")
                         .IsRequired()
                         .HasColumnType("varbinary(max)")
                         .HasColumnName("package");
-
-                    b.Property<string>("PackageName")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(128)")
-                        .HasColumnName("package_name");
 
                     b.Property<byte[]>("PackageSha256")
                         .IsRequired()
@@ -739,44 +719,73 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("package_size");
 
-                    b.Property<int>("Patch")
-                        .HasColumnType("int")
-                        .HasColumnName("patch");
-
                     b.Property<DateTime>("PublishedAt")
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("published_at");
-
-                    b.Property<byte[]>("Signature")
-                        .IsRequired()
-                        .HasMaxLength(1024)
-                        .HasColumnType("varbinary(1024)")
-                        .HasColumnName("signature");
-
-                    b.Property<string>("Version")
-                        .IsRequired()
-                        .HasMaxLength(32)
-                        .IsUnicode(false)
-                        .HasColumnType("varchar(32)")
-                        .HasColumnName("version");
 
                     b.Property<DateTime?>("WithdrawnAt")
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("withdrawn_at");
 
-                    b.HasKey("Id");
+                    b.HasKey("Version");
 
-                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
-
-                    b.HasIndex("Version")
-                        .IsUnique();
-
-                    b.HasIndex("Major", "Minor", "Patch")
-                        .IsUnique();
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Version"));
 
                     b.ToTable("desktop_releases", null, t =>
                         {
-                            t.HasCheckConstraint("ck_desktop_releases_version", "[major] >= 0 AND [minor] >= 0 AND [patch] >= 0 AND [package_size] >= 0");
+                            t.HasCheckConstraint("ck_desktop_releases_package", "[package_size] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.DesktopUpdateEnvelope", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("char(16)")
+                        .HasColumnName("key_id")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("Manifest")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("manifest");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("binary(64)")
+                        .HasColumnName("signature")
+                        .IsFixedLength();
+
+                    b.Property<DateTime>("StoredAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("stored_at");
+
+                    b.Property<string>("Version")
+                        .HasMaxLength(13)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(13)")
+                        .HasColumnName("version")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.HasKey("Sequence");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Sequence"));
+
+                    b.HasIndex("Version");
+
+                    b.ToTable("desktop_update_envelopes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_desktop_update_envelopes_key_id", "LEN([key_id]) = 16 AND [key_id] NOT LIKE '%[^0-9a-f]%'");
+
+                            t.HasCheckConstraint("ck_desktop_update_envelopes_sequence", "[sequence] >= 1");
                         });
                 });
 
@@ -1854,7 +1863,7 @@ namespace Yanki.Data.Migrations
 
                     b.ToTable("upload_parts", null, t =>
                         {
-                            t.HasCheckConstraint("ck_upload_parts_part", "[part_number] >= 0 AND [size_bytes] >= 0");
+                            t.HasCheckConstraint("ck_upload_parts_part", "[part_number] >= 1 AND [size_bytes] >= 0");
                         });
                 });
 
@@ -1948,7 +1957,7 @@ namespace Yanki.Data.Migrations
 
                     b.ToTable("upload_sessions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+                            t.HasCheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
 
                             t.HasCheckConstraint("ck_upload_sessions_size", "[size_bytes] >= 0 AND [part_size] > 0 AND [part_count] >= 1");
 
@@ -2100,6 +2109,14 @@ namespace Yanki.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.DesktopUpdateEnvelope", b =>
+                {
+                    b.HasOne("Yanki.Core.Domain.DesktopRelease", null)
+                        .WithMany()
+                        .HasForeignKey("Version")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Device", b =>

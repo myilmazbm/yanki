@@ -1,3 +1,4 @@
+using Yanki.Core.Files;
 using Yanki.Files;
 
 namespace Yanki.UnitTests.Files;
@@ -24,4 +25,15 @@ public sealed class FilesSettingsTests
 
         Assert.Equal(blocked, policy.IsBlocked(name));
     }
+
+    /// <summary>The dimensions rule checked at upload open; the columns' CHECK holds the same bound.</summary>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(1, 1, true)]
+    [InlineData(65_535, 65_535, true)]
+    [InlineData(65_536, 1, false)]
+    [InlineData(0, 10, false)]
+    [InlineData(10, null, false)]
+    public void Image_dimensions_are_both_absent_or_each_1_to_65535(int? width, int? height, bool valid) =>
+        Assert.Equal(valid, FileContract.AreValidImageDimensions(width, height));
 }

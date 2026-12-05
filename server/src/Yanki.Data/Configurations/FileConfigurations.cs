@@ -1,25 +1,47 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using System.Globalization;
 using Yanki.Core.Domain;
+using Yanki.Core.Files;
 using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Configurations;
 
 // M4 (m4-files-store): the file schema of the plan's one migration (M4Files). Every index names the query it serves; the
-// readers and sweepers are wave 1's (docs/data-model.md "Dosyalar (M4)"). Bounds follow plan T10: name 100 UTF-16 units,
-// media type 100 ASCII, placeholder 64 ASCII. No foreign key reaches messages (retention purges messages in batches).
+// readers and sweepers are wave 1's (docs/data-model.md "Dosyalar (M4)"). Bounds are FileContract's (docs/protocol.md
+// "M4: dosyalar"). No foreign key reaches messages (retention purges messages in batches).
 
-/// <summary>Column sizes of the file tables (plan T10, T8).</summary>
+/// <summary>Column sizes and checks of the file tables, from <see cref="FileContract"/> and the updates protocol.</summary>
 internal static class FileColumns
 {
-    /// <summary>File name: at most 100 UTF-16 units.</summary>
-    public const int FileName = 100;
+    /// <summary>File name: <see cref="FileContract.MaxNameLength"/> UTF-16 units.</summary>
+    public const int FileName = FileContract.MaxNameLength;
 
-    /// <summary>Media type: <c>type/subtype</c>, at most 100 ASCII characters.</summary>
-    public const int MediaType = 100;
+    /// <summary>Media type: <c>type/subtype</c>, <see cref="FileContract.MaxMediaTypeLength"/> ASCII characters.</summary>
+    public const int MediaType = FileContract.MaxMediaTypeLength;
 
-    /// <summary>Blurhash placeholder: at most 64 base83 characters.</summary>
-    public const int Placeholder = 64;
+    /// <summary>Blurhash placeholder: <see cref="FileContract.MaxPlaceholderLength"/> base83 characters.</summary>
+    public const int Placeholder = FileContract.MaxPlaceholderLength;
+
+    /// <summary>
+    /// The stored block list: <see cref="FileContract.MaxBlockedExtensions"/> entries of at most
+    /// <see cref="FileContract.MaxBlockedExtensionLength"/> characters with a separator each (6,600).
+    /// </summary>
+    public const int BlockedExtensions = FileContract.MaxBlockedExtensions * (FileContract.MaxBlockedExtensionLength + 1);
+
+    /// <summary>A desktop version, <c>MAJOR.MINOR.BUILD</c>: at most <c>255.255.65535</c>, 13 characters.</summary>
+    public const int DesktopVersion = 13;
+
+    /// <summary>An update envelope's <c>keyId</c>: 16 lower-case hexadecimal digits.</summary>
+    public const int KeyId = 16;
+
+    /// <summary>An update signature: ECDSA P-256 in IEEE P1363 form, 64 bytes.</summary>
+    public const int Signature = 64;
+
+    /// <summary>An image's width and height: both absent, or each 1 to <see cref="FileContract.MaxImageDimension"/>.</summary>
+    public static readonly string DimensionsCheck = string.Create(
+        CultureInfo.InvariantCulture,
+        $"([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND {FileContract.MaxImageDimension} AND [height] BETWEEN 1 AND {FileContract.MaxImageDimension})");
 
     /// <summary>A blob key (<c>Yanki.Core.Files.BlobKeys.MaxLength</c>).</summary>
     public const int ObjectKey = 200;
@@ -123,7 +145,7 @@ internal sealed class AttachmentConfiguration : IEntityTypeConfiguration<Attachm
             t.HasCheckConstraint(
                 "ck_attachments_thumbnail",
                 "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
-            t.HasCheckConstraint("ck_attachments_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+            t.HasCheckConstraint("ck_attachments_dimensions", FileColumns.DimensionsCheck);
         });
     }
 }
@@ -161,7 +183,7 @@ internal sealed class UploadSessionConfiguration : IEntityTypeConfiguration<Uplo
             t.HasCheckConstraint(
                 "ck_upload_sessions_thumbnail",
                 "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
-            t.HasCheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL OR [width] >= 0) AND ([height] IS NULL OR [height] >= 0)");
+            t.HasCheckConstraint("ck_upload_sessions_dimensions", FileColumns.DimensionsCheck);
         });
     }
 }
@@ -182,7 +204,8 @@ internal sealed class UploadPartConfiguration : IEntityTypeConfiguration<UploadP
         // Deleting a session deletes its parts.
         builder.HasOne<UploadSession>().WithMany().HasForeignKey(x => x.SessionId).OnDelete(DeleteBehavior.Cascade);
 
-        builder.ToTable(t => t.HasCheckConstraint("ck_upload_parts_part", "[part_number] >= 0 AND [size_bytes] >= 0"));
+        // Parts are numbered from 1 (docs/protocol.md "Yükleme (T8)").
+        builder.ToTable(t => t.HasCheckConstraint("ck_upload_parts_part", "[part_number] >= 1 AND [size_bytes] >= 0"));
     }
 }
 
@@ -225,15 +248,16 @@ internal sealed class FilePolicyConfiguration : IEntityTypeConfiguration<FilePol
         builder.HasKey(x => x.Id).IsClustered();
         builder.Property(x => x.Id).ValueGeneratedNever();
 
-        // The contract's bound (docs/protocol.md "Dosya yönetimi (M4)"): 200 extensions of at most 32 characters and
-        // 199 separators, 6,599 characters.
-        builder.Property(x => x.BlockedExtensions).HasMaxLength(6600).IsUnicode(false).IsRequired();
+        // The contract's bound (docs/protocol.md "Dosya yönetimi (M4)").
+        builder.Property(x => x.BlockedExtensions).HasMaxLength(FileColumns.BlockedExtensions).IsUnicode(false).IsRequired();
 
-        // The file limit is 1 to 128 MiB (FileContract.MaxFileBytesCeiling) whether scanning is on or off.
+        // The file limit is 1 to FileContract.MaxFileBytesCeiling (128 MiB) whether scanning is on or off.
         builder.ToTable(t =>
         {
             t.HasCheckConstraint("ck_file_policy_single_row", "[id] = 1");
-            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] BETWEEN 1 AND 134217728");
+            t.HasCheckConstraint(
+                "ck_file_policy_size",
+                string.Create(CultureInfo.InvariantCulture, $"[max_file_bytes] BETWEEN 1 AND {FileContract.MaxFileBytesCeiling}"));
         });
     }
 }
@@ -244,24 +268,44 @@ internal sealed class DesktopReleaseConfiguration : IEntityTypeConfiguration<Des
     {
         builder.ToTable("desktop_releases");
 
-        builder.HasKey(x => x.Id).IsClustered();
-        builder.Property(x => x.Id).UseIdentityColumn();
-
-        builder.Property(x => x.Version).HasMaxLength(32).IsUnicode(false).IsRequired();
-        builder.Property(x => x.PackageName).HasMaxLength(128).IsUnicode(false).IsRequired();
+        // The package GET, publish's "not published yet", withdraw's and an envelope's version all seek the version; the
+        // table holds a handful of rows. The package column is read only by the package GET.
+        builder.HasKey(x => x.Version).IsClustered();
+        builder.Property(x => x.Version).HasMaxLength(FileColumns.DesktopVersion).IsUnicode(false)
+            .UseCollation(Collations.Binary).ValueGeneratedNever();
         builder.Property(x => x.Package).IsRequired();
         builder.Property(x => x.PackageSha256).HasColumnType(FileColumns.Sha256Type).HasMaxLength(32).IsFixedLength().IsRequired();
+
+        builder.ToTable(t => t.HasCheckConstraint("ck_desktop_releases_package", "[package_size] >= 1"));
+    }
+}
+
+internal sealed class DesktopUpdateEnvelopeConfiguration : IEntityTypeConfiguration<DesktopUpdateEnvelope>
+{
+    public void Configure(EntityTypeBuilder<DesktopUpdateEnvelope> builder)
+    {
+        builder.ToTable("desktop_update_envelopes");
+
+        // The manifest GET reads the envelope with the highest sequence (TOP (1) ORDER BY sequence DESC: one backward seek
+        // on this key); publish and withdraw read the same row for "greater than every stored sequence". No other index.
+        builder.HasKey(x => x.Sequence).IsClustered();
+        builder.Property(x => x.Sequence).ValueGeneratedNever();
+        builder.Property(x => x.KeyId).HasMaxLength(FileColumns.KeyId).IsUnicode(false).IsFixedLength()
+            .UseCollation(Collations.Binary).IsRequired();
         builder.Property(x => x.Manifest).IsRequired();
-        builder.Property(x => x.Signature).HasMaxLength(1024).IsRequired();
+        builder.Property(x => x.Signature).HasMaxLength(FileColumns.Signature).IsFixedLength().IsRequired();
+        builder.Property(x => x.Version).HasMaxLength(FileColumns.DesktopVersion).IsUnicode(false)
+            .UseCollation(Collations.Binary);
 
-        // A version is published once; /updates offers the highest version not withdrawn (a descending seek on this key
-        // with the withdrawn filter as a residual: the table holds a handful of rows). The package column is read only by
-        // the package GET.
-        builder.HasIndex(x => x.Version).IsUnique();
-        builder.HasIndex(x => new { x.Major, x.Minor, x.Patch }).IsUnique();
+        // The version an envelope offers is a stored package; the foreign key's index (EF's) serves only the key check.
+        builder.HasOne<DesktopRelease>().WithMany().HasForeignKey(x => x.Version).OnDelete(DeleteBehavior.Restrict);
 
-        builder.ToTable(t => t.HasCheckConstraint(
-            "ck_desktop_releases_version",
-            "[major] >= 0 AND [minor] >= 0 AND [patch] >= 0 AND [package_size] >= 0"));
+        builder.ToTable(t =>
+        {
+            t.HasCheckConstraint("ck_desktop_update_envelopes_sequence", "[sequence] >= 1");
+            t.HasCheckConstraint(
+                "ck_desktop_update_envelopes_key_id",
+                "LEN([key_id]) = 16 AND [key_id] NOT LIKE '%[^0-9a-f]%'");
+        });
     }
 }

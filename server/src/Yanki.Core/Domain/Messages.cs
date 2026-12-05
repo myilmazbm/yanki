@@ -186,7 +186,10 @@ public sealed class Attachment
     /// </summary>
     public string ObjectKey { get; set; } = string.Empty;
 
-    /// <summary>When the move to <see cref="ObjectKey"/> was confirmed; null while the move is not known to be done.</summary>
+    /// <summary>
+    /// When the move to <see cref="ObjectKey"/> was confirmed; null while the move is not known to be done. A message may
+    /// bind the attachment only once this is set.
+    /// </summary>
     public DateTime? StoredAt { get; set; }
 
     /// <summary>Name the uploader gave (at most 100 UTF-16 units, no control characters; T10). Never part of a key or a log.</summary>
@@ -197,7 +200,10 @@ public sealed class Attachment
 
     public long SizeBytes { get; set; }
 
-    /// <summary>SHA-256 of the whole content, written by the job that checks the parts after complete (T8); null until then.</summary>
+    /// <summary>
+    /// SHA-256 of the whole content, written by the job that checks the parts after complete (T8; enqueued with the
+    /// dedupe key <c>file-check:{id:N}</c>); null until then.
+    /// </summary>
     public byte[]? Sha256 { get; set; }
 
     public ScanStatus ScanStatus { get; set; }
@@ -217,15 +223,18 @@ public sealed class Attachment
     /// <summary>Blurhash placeholder (base83, at most 64 characters; T9, T10).</summary>
     public string? Placeholder { get; set; }
 
+    /// <summary>An image's width in pixels, 1 to <c>FileContract.MaxImageDimension</c>; with <see cref="Height"/> or not at all.</summary>
     public int? Width { get; set; }
 
+    /// <summary>An image's height in pixels, 1 to <c>FileContract.MaxImageDimension</c>; with <see cref="Width"/> or not at all.</summary>
     public int? Height { get; set; }
 
     /// <summary>When the upload completed (the row was written).</summary>
     public DateTime CreatedAt { get; set; }
 
     /// <summary>
-    /// Set when the row is condemned (its message was deleted): the sweeper deletes the content, then the row.
+    /// Set when the row is condemned: deleting a message sets it on the message's attachments (in the delete's
+    /// transaction); the sweeper deletes the content later, then the row.
     /// </summary>
     public DateTime? DeletedAt { get; set; }
 

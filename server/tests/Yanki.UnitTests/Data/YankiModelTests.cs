@@ -184,7 +184,8 @@ public sealed partial class YankiModelTests
         [
             "attachments", "audit_logs", "call_participants", "calls", "client_errors",
             "cluster_nodes", "conversation_members", "conversations", "data_protection_keys",
-            "desktop_releases", "devices", "dm_pairs", "federation_peers", "file_policy", "file_share_checks",
+            "desktop_releases", "desktop_update_envelopes", "devices", "dm_pairs", "federation_peers", "file_policy",
+            "file_share_checks",
             "identity_sources", "jobs", "loss_audits", "message_changes", "messages", "metrics_1m", "reactions",
             "scanner_proofs", "search_nodes", "sessions", "sign_in_handoffs", "team_members", "teams", "thread_meta",
             "upload_parts", "upload_sessions", "users",

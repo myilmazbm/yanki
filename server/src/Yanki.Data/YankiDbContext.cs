@@ -50,6 +50,8 @@ public sealed class YankiDbContext(DbContextOptions<YankiDbContext> options) : D
 
     public DbSet<DesktopRelease> DesktopReleases => Set<DesktopRelease>();
 
+    public DbSet<DesktopUpdateEnvelope> DesktopUpdateEnvelopes => Set<DesktopUpdateEnvelope>();
+
     public DbSet<Call> Calls => Set<Call>();
 
     public DbSet<CallParticipant> CallParticipants => Set<CallParticipant>();

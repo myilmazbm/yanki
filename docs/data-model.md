@@ -330,22 +330,25 @@ tersi), aradaki yarım durumu süpürücü tamamlar.
 - `kind` (`AttachmentKind`), `thumbnail_of binary(16) NULL` (küçük resim yüklemesinin dosyası: dosyanın oturum kimliği, yani
   ek kimliği; dosya henüz tamamlanmamış olabilir), `conversation_id`, `uploader_id`, `state` (`UploadSessionState`).
 - `file_name nvarchar(100)` (en çok 100 UTF-16 birimi, denetim karakteri yok), `media_type varchar(100)` (RFC 6838 kısıtlı ad
-  karakterleri, küçük harf, parametresiz), `placeholder varchar(64) NULL` (blurhash base83), `width`, `height` `int NULL`:
-  üçü de açılışta doğrulanır (T10), tamamlamada eke kopyalanır.
-- `size_bytes bigint` (beyan), `part_size int` (8 MiB; oturum başına saklanır, ileride değişirse açık yükleme bozulmaz),
+  karakterleri, küçük harf, parametresiz), `placeholder varchar(64) NULL` (blurhash base83), `width`, `height` `int NULL`
+  (ikisi birlikte yok ya da her biri 1–65.535, `FileContract.AreValidImageDimensions`): hepsi açılışta doğrulanır (T10),
+  tamamlamada eke kopyalanır. Sütun boyları `FileContract`'ın sabitleridir.
+- `size_bytes bigint` (beyan), `part_size int` (`FileContract.PartBytes`, 8 MiB; oturum başına saklanır, ileride değişirse açık yükleme bozulmaz),
   `part_count int` (`ceil(size / part_size)`, en az 1).
-- `created_at`, `expires_at` (açılış + `UploadSessionHours`, 24 sa). `IX (expires_at)`: süpürücü süresi geçen açık ve iptal
+- `created_at`, `expires_at` (açılış + `FileContract.UploadSessionLifetime`, 24 sa). `IX (expires_at)`: süpürücü süresi geçen açık ve iptal
   edilmiş oturumları (geçici nesne, parçalar, satır) ve işi silmeyen tamamlanmış oturumları bulur.
   `IX_upload_sessions_uploader_open (uploader_id, expires_at) INCLUDE (size_bytes) WHERE state = 0`: kullanıcı başına
   bağlanmamış yükleme sınırının açık oturum yarısı (T8; her yükleme açılışında): çağıranın süresi geçmemiş açık oturumlarının
   sayısı ve beyan edilen boyut toplamı, tek aralık. Tamamlanmış oturum `attachments`'tan sayılır, iptal edilen hiç sayılmaz.
-- `CHECK`'ler: boyutlar negatif değil, `part_count >= 1`; `kind = 1` ancak ve ancak `thumbnail_of` doluysa.
+- `CHECK`'ler: boyutlar negatif değil, `part_count >= 1`; `kind = 1` ancak ve ancak `thumbnail_of` doluysa; `width` ve
+  `height` ikisi birlikte NULL ya da her biri 1 ile 65.535 arası (`ck_upload_sessions_dimensions`).
 - Satır ve parçaları tamamlamadan sonra da durur: parçaları denetleyen iş onları okur, işini bitirince oturumu siler
   (parçalar `ON DELETE CASCADE` ile gider); silmeyen işin artığını süpürücü `expires_at`'ten bulur.
 
 **`upload_parts`** — Alınmış parça. PK `(session_id, part_number)` kümelenmiş: bir oturumun parçaları anahtarın tek aralığıdır
 (durum sorgusu, tamamlamanın "her parça var, boyutlar tutuyor" denetimi, işin parça parça karşılaştırması); aynı parçanın
-ikinci gönderimi anahtara çarpar ve yanıt satırdan verilir (T8: kaydedilmiş parça yeniden yazılmaz). `size_bytes int`,
+ikinci gönderimi anahtara çarpar ve yanıt satırdan verilir (T8: kaydedilmiş parça yeniden yazılmaz). `part_number int`
+protokoldeki gibi 1'den başlar (`CHECK part_number >= 1`; parçanın konumu `(part_number − 1) × part_size`). `size_bytes int`,
 `sha256 binary(32)` (alınırken hesaplanan), `received_at`. FK `session_id → upload_sessions.id ON DELETE CASCADE` (küçük,
 kısa ömürlü tablolar; denetim bir anahtar aramasıdır). Satır, parça paya yazılıp diske boşaltıldıktan **sonra** yazılır ve
 aralığın orada olduğunun tek kanıtıdır.
@@ -355,16 +358,20 @@ aralığın orada olduğunun tek kanıtıdır.
 - `message_id binary(16) NULL`, `position tinyint NULL` (mesajdaki sıra, 0–9): bağlama ikisini birlikte yazar; yalnız dosya
   bağlanır, küçük resim hep bağsızdır ve dosyasını izler (`ck_attachments_binding`).
 - `object_key varchar(200)` (ikili harmanlama): son anahtar, **yerine almadan önce** yazılır (T8'in yinelenebilir
-  tamamlaması); `stored_at NULL`: yerine almanın bittiği an, bilinmiyorsa NULL. Anahtar yalnız kimlikten yapılır.
+  tamamlaması); `stored_at NULL`: yerine almanın bittiği an, bilinmiyorsa NULL. Anahtar yalnız kimlikten yapılır. Bir mesaj
+  eki ancak `stored_at` doluyken bağlayabilir.
 - `file_name`, `media_type`, `size_bytes`, `placeholder`, `width`, `height`: oturumdan.
-- `sha256 binary(32) NULL`: bütün dosyanın özeti; tamamlamadan sonra parçaları denetleyen iş yazar.
+- `sha256 binary(32) NULL`: bütün dosyanın özeti; tamamlamadan sonra parçaları denetleyen iş yazar. Tamamlama o işi
+  `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
   Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
 - `has_preview bit`: dosyanın küçük resmi var ve temiz (telin "önizlemesi var"ı); küçük resmin taraması temiz bitince iş
   dosyanın satırına yazar, okuma yolları birleştirme yapmaz.
-- `created_at` (tamamlama anı), `deleted_at NULL` (bağlı olduğu mesaj silindi: süpürücü önce içeriği, sonra satırı siler),
+- `created_at` (tamamlama anı), `deleted_at NULL` (bağlı olduğu mesaj silindi: mesajı silmek eklerine `deleted_at` yazar,
+  içeriği sonra süpürücü kaldırır, ardından satırı siler),
   `content_deleted_at NULL` (içerik silindi, satır kalır: zararlı dosya, K7).
-- `CHECK`'ler: boyut ve boyutlar negatif değil; bağlama kuralı; tür ve `thumbnail_of` birlikte.
+- `CHECK`'ler: boyut negatif değil; `width` ve `height` ikisi birlikte NULL ya da her biri 1 ile 65.535 arası
+  (`ck_attachments_dimensions`); bağlama kuralı; tür ve `thumbnail_of` birlikte.
 
 | İndeks | Sorgu (okuyan paket) |
 |---|---|
@@ -398,27 +405,27 @@ varsayılan liste, `false`; `docs/protocol.md` "Dosya yönetimi (M4)"); `Yanki:F
 (Yanki.Files) okur ve 30 sn önbellekler; yükleme açılışı, indirme (taranmadı durumundaki dosya, her istekte) ve `Welcome` onu
 kullanır.
 
-**`desktop_releases`** — Yayınlanmış masaüstü sürümleri (T5, T6): paket, imzalı bildirim ve imzası SQL'dedir (bütün düğümler
-aynı satırı görür, yedeğe girer, paya bağlı değildir). `id int IDENTITY` PK; `version varchar(32)` (`UQ`), `major`, `minor`,
-`patch` (`UQ (major, minor, patch)`: `/updates` geri çekilmemiş en büyük sürümü bu anahtarda geriye doğru arar, tabloda bir
-avuç satır vardır), `package_name varchar(128)` (yayınlama komutunun verdiği ad), `package varbinary(max)` (MSI; yalnız paket
-GET'i okur), `package_size`, `package_sha256 binary(32)`, `manifest varbinary(max)` (imzalandığı baytlarla),
-`signature varbinary(1024)`, `published_at`, `withdrawn_at NULL` (`yanki updates withdraw`; geri çekilen sürüm bir daha
-sunulmaz). `CHECK` sürüm parçaları ve boyut negatif değil.
+**`desktop_releases`** — Yayınlanmış masaüstü paketleri (T5, T6), sürüm başına bir satır, yalnız pakete ait olanlar: PK
+`version varchar(13)` kümelenmiş (ikili harmanlama; `MAJOR.MINOR.BUILD`, en çok `255.255.65535`; paket GET'i, yayınlamanın
+"henüz yayımlanmamış" denetimi, geri çekme ve zarfın sürümü onu arar, tabloda bir avuç satır vardır), `package varbinary(max)`
+(Authenticode imzalı MSI; yalnız paket GET'i okur), `package_size bigint` (`CHECK >= 1`), `package_sha256 binary(32)`,
+`published_at`, `withdrawn_at NULL` (`yanki updates withdraw`; geri çekilen sürümün paket GET'i `404`'tür, sonraki hiçbir zarf
+onu adlandıramaz). Paket SQL'dedir: bütün düğümler aynı satırı görür, yedeğe girer, paya bağlı değildir. Neyin sunulduğunu bu
+tablo değil zarflar söyler.
 
-**Açık (lider kararı, `m4-updates-server` başlamadan önce):** bu biçim protokolün güncelleme zarflarını tutamaz
-(`docs/protocol.md` "Güncellemeler (M4; T5, T6)"). Zarf `sequence` (artan `int64`) ve `keyId` taşır, bildirim ucu saklanan
-zarflar içinde `sequence`'i en yüksek olanı verir, geri çekme bir sürüm adlandıran ya da hiçbir sürüm adlandırmayan **yeni**
-bir zarftır; tabloda ne `sequence` ne `key_id` vardır, paketsiz bir zarfın satırı da olamaz (`package NOT NULL`). Yukarıdaki
-"geri çekilmemiş en büyük sürüm" araması da protokolün kuralı değildir. Seçenekler: (a) ayrı bir zarf tablosu
-`desktop_update_envelopes (sequence bigint PK, key_id char(16), manifest varbinary(max), signature binary(64), version
-varchar(32) NULL, published_at)`, `desktop_releases` yalnız paketleri tutar (`manifest` ve `signature` oradan çıkar); (b)
-`desktop_releases`'a `sequence` (`UQ`) ve `key_id` eklenir, paketsiz zarf satırına izin verilir.
+**`desktop_update_envelopes`** — İmzalı güncelleme zarfları (`docs/protocol.md` "Güncellemeler (M4; T5, T6)"), zarf başına bir
+satır, hiç değişmez: yayınlama da geri çekme de `sequence`'i daha büyük yeni bir satır ekler. PK `sequence bigint` kümelenmiş
+(`CHECK >= 1`), `key_id char(16)` (ikili harmanlama, `CHECK` 16 küçük onaltılık rakam), `manifest varbinary(max)` (bildirimin
+imzalandığı UTF-8 JSON baytları), `signature binary(64)` (ECDSA P-256 / SHA-256, IEEE P1363 `r ‖ s`), `version varchar(13) NULL`
+(zarfın sunduğu sürüm; geri çekme zarfı hiçbirini sunmayabilir; FK `→ desktop_releases.version`, EF'in `IX (version)`'u yalnız
+anahtar denetimine yarar), `stored_at`. Bildirim ucunun okuması "`sequence`'i en yüksek zarf"tır: `TOP (1) … ORDER BY sequence
+DESC`, PK'de tek geriye doğru arama; yayınlama ve geri çekmenin "saklanan her zarftan büyük" denetimi aynı satırı okur.
 
 **Tarama kuyruğu (T13) `jobs`'tan ne ister.** Yeni sütun ve indeks gerekmez. (a) İşin kendi bayatlık süresi
-(`Yanki:Files:ScanJobStaleSeconds`) `jobs`'un `IX (locked_at) WHERE state = 1` indeksiyle bulunur (çalışan iş sayısı
-işçi eşzamanlılığıyla sınırlıdır), türe göre ayıran bir geri alma çağrısı `IJobQueue`'ya eklenmelidir (bugünkü
-`RequeueStaleAsync` türsüzdür; m4-files-scan'in işi, Core arayüzü). (b) Bekleyen ve canlı işi olmayan ek, tamamlamada
+(`Yanki:Files:ScanJobStaleSeconds`): `IJobQueue.RequeueStaleAsync(jobType, lockTimeout)` yalnız o türün bayat taleplerini geri
+alır, `jobs`'un `IX (locked_at) WHERE state = 1` indeksiyle (tür artık koşuldur; çalışan iş sayısı işçi eşzamanlılığıyla
+sınırlıdır). Türsüz `RequeueStaleAsync(lockTimeout)` değişmedi ve bütün türlere uygulanmaya devam eder; bu yüzden türün
+süresi ancak türsüz süreden (dizin eşitlemesinin `StaleJobTimeout`'u, 1 sa) kısaysa işe yarar. (b) Bekleyen ve canlı işi olmayan ek, tamamlamada
 kuyruğa eklenen işin tekil anahtarı `file-check:{ek kimliği, N biçimi}` olursa `IX_attachments_pending` üzerinde gezip her ek
 için `jobs`'un `UQ (dedupe_key) WHERE … state < 2` indeksinde tek aramayla bulunur. (c) Ölü kutusuna düşen işin eki, iş
 yükündeki ek kimliğinden bulunur.
@@ -429,7 +436,7 @@ yazılmadan yerine alınmış dosya (`files/{yıl}/{ay}/` ay ay listelenir, `UQ 
 dosya (`scan_status = 2 AND content_deleted_at IS NULL`). Ayrıca süresi geçen oturumlar (`IX (expires_at)`, geçici nesneler
 `tmp/` altında) ve yarım yerine almalar (`IX_attachments_unstored`). Küçük resim kendi başına süpürülmez: dosyası silinince
 (`UQ (thumbnail_of)`) ya da dosyasının oturumu süresi geçince birlikte gider. Mesaj silme yolu (m4-files-message) mesajın
-eklerine, konuşma kilidinin altında, `deleted_at` yazar.
+eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeriği süpürücü sonra kaldırır.
 
 #### Dosya deposu (`IBlobStore`)
 
@@ -1106,7 +1113,8 @@ dokunulmaz (mention sayacı `mention_count`, `/sync`'in kapsayan indeksi M2'den 
 ### `M4Files` göçü
 
 M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tablolar: `upload_sessions`, `upload_parts`,
-`scanner_proofs`, `file_share_checks`, `file_policy`, `desktop_releases` (yukarıda "Dosyalar (M4)"). `messages`,
+`scanner_proofs`, `file_share_checks`, `file_policy`, `desktop_releases`, `desktop_update_envelopes` (yukarıda "Dosyalar
+(M4)"). `messages`,
 `conversations` ve `conversation_members`'a dokunulmaz: göçün iki yöndeki SQL'i bu tabloları adlandırmaz, sütunları, indeksleri
 ve satırları aynı kalır; göç bu yüzden `LargeTableMigrations`'ta değildir ve 100M mesajlık veritabanında da kısa sürer.
 

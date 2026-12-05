@@ -19,7 +19,7 @@ public sealed partial class M4FilesMigrationTests(YankiDatabaseFixture fixture) 
     private const string M3Head = M3TextLengths.Id;
 
     private static readonly string[] AddedTables =
-        ["desktop_releases", "file_policy", "file_share_checks", "scanner_proofs", "upload_parts", "upload_sessions"];
+        ["desktop_releases", "desktop_update_envelopes", "file_policy", "file_share_checks", "scanner_proofs", "upload_parts", "upload_sessions"];
 
     [RequiresSqlServerFact]
     public async Task M4_leaves_the_message_tables_alone_refuses_a_written_attachments_table_and_rolls_back_cleanly()
