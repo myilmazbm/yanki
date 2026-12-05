@@ -12,6 +12,8 @@ pub enum Hive {
 
 pub trait Registry: Send + Sync {
     fn read_string(&self, hive: Hive, key: &str, name: &str) -> Option<String>;
+    /// A REG_DWORD value; `None` when it is absent or of another type.
+    fn read_dword(&self, hive: Hive, key: &str, name: &str) -> Option<u32>;
     fn write_string(&self, hive: Hive, key: &str, name: &str, value: &str) -> Result<(), String>;
     fn delete_value(&self, hive: Hive, key: &str, name: &str) -> Result<(), String>;
 }
@@ -26,7 +28,7 @@ mod win {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
         RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ,
-        RRF_RT_REG_SZ,
+        RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     };
 
     fn root(hive: Hive) -> HKEY {
@@ -56,6 +58,23 @@ mod win {
         let chars = (size as usize / 2).min(buf.len());
         let text = String::from_utf16_lossy(&buf[..chars]);
         Some(text.trim_end_matches('\0').to_string())
+    }
+
+    pub fn read_dword(hive: Hive, key: &str, name: &str) -> Option<u32> {
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                root(hive),
+                &HSTRING::from(key),
+                &HSTRING::from(name),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut value as *mut u32).cast()),
+                Some(&mut size),
+            )
+        };
+        (status == ERROR_SUCCESS).then_some(value)
     }
 
     pub fn write(hive: Hive, key: &str, name: &str, value: &str) -> Result<(), String> {
@@ -92,6 +111,9 @@ impl Registry for WindowsRegistry {
     fn read_string(&self, hive: Hive, key: &str, name: &str) -> Option<String> {
         win::read(hive, key, name)
     }
+    fn read_dword(&self, hive: Hive, key: &str, name: &str) -> Option<u32> {
+        win::read_dword(hive, key, name)
+    }
     fn write_string(&self, hive: Hive, key: &str, name: &str, value: &str) -> Result<(), String> {
         win::write(hive, key, name, value)
     }
@@ -104,9 +126,18 @@ impl Registry for WindowsRegistry {
 #[derive(Default)]
 pub struct MemoryRegistry {
     values: Mutex<HashMap<(Hive, String, String), String>>,
+    dwords: Mutex<HashMap<(Hive, String, String), u32>>,
 }
 
 impl MemoryRegistry {
+    /// Sets a REG_DWORD value (tests; the shell itself writes no DWORD).
+    #[cfg(test)]
+    pub fn set_dword(&self, hive: Hive, key: &str, name: &str, value: u32) {
+        if let Ok(mut map) = self.dwords.lock() {
+            map.insert(Self::k(hive, key, name), value);
+        }
+    }
+
     fn k(hive: Hive, key: &str, name: &str) -> (Hive, String, String) {
         (hive, key.to_ascii_lowercase(), name.to_ascii_lowercase())
     }
@@ -115,6 +146,9 @@ impl MemoryRegistry {
 impl Registry for MemoryRegistry {
     fn read_string(&self, hive: Hive, key: &str, name: &str) -> Option<String> {
         self.values.lock().ok()?.get(&Self::k(hive, key, name)).cloned()
+    }
+    fn read_dword(&self, hive: Hive, key: &str, name: &str) -> Option<u32> {
+        self.dwords.lock().ok()?.get(&Self::k(hive, key, name)).copied()
     }
     fn write_string(&self, hive: Hive, key: &str, name: &str, value: &str) -> Result<(), String> {
         self.values.lock().map_err(|e| e.to_string())?.insert(Self::k(hive, key, name), value.to_string());

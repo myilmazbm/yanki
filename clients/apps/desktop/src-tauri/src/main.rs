@@ -134,7 +134,14 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
         }
         shell.log.event("policy.allowlist", json!({ "entries": list.len() }));
     }
-    let args = policy::browser_args(allowlist.as_deref(), &shell.config.test_args);
+    // The system proxy resolver: on unless the machine policy turns it off (a test run's registry is empty).
+    let proxy = policy::ProxyResolverPolicy::read(shell.registry.as_ref());
+    match proxy {
+        policy::ProxyResolverPolicy::Off => shell.log.event("policy.proxy-resolver", json!({ "system": false })),
+        policy::ProxyResolverPolicy::Invalid => shell.log.event("policy.proxy-resolver-invalid", json!({})),
+        _ => {}
+    }
+    let args = policy::browser_args(allowlist.as_deref(), proxy, &shell.config.test_args);
 
     // The first page (the address, or the setup or unreachable page) is loaded by the shell itself once its
     // navigation handlers are in place (webview::install); until then the window holds a blank page. The local pages

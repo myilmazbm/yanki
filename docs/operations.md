@@ -1967,13 +1967,18 @@ ayarlanmamışsa masaüstü uygulaması çalışır ama bildirim ve sayaç verme
 pencerede açılır; oraya köprü verilmez.
 
 **Proxy.** Uygulama Windows'un proxy ayarlarını (açık proxy, PAC, otomatik algılama) kullanır; kökenin doğrulanması da
-(yukarıda) aynı yoldan geçer. Bu sürümde proxy WinHTTP'nin çözümleyicisiyle çözülür (WebView2'nin `--use-system-proxy-resolver`
-tarayıcı bayrağı): WebView2'nin kendi çözümleyicisi "Ayarları otomatik algıla" açık makinede her açılışta WPAD aramasını
-baştan yapar ve ilk isteği ~1 sn bekletir; WinHTTP sistemin paylaşılan önbelleğini kullanır. Bu bayrak Microsoft'un WebView2
-tarayıcı bayrakları listesindedir ama Microsoft bu bayrakları üretimde kullanılmak üzere desteklemez (bir sürümde
-kaldırılabilir ya da davranışı değişebilir). Varsayılan olarak verilip verilmeyeceği ve PAC/WPAD'in laboratuvarda onunla
-aynı davrandığının gösterilmesi **henüz karara bağlanmadı** (M4 planı, T1 ve §6); bu paragraf o karardan sonra
-güncellenir.
+(yukarıda) aynı yoldan geçer. Varsayılan olarak proxy WinHTTP'nin çözümleyicisiyle çözülür: uygulama WebView2'ye
+`--use-system-proxy-resolver` tarayıcı bayrağını verir. Neden: kurumlarda Windows'un varsayılanı olan "Ayarları otomatik
+algıla" açıkken WebView2'nin kendi çözümleyicisi her açılışta WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir;
+WinHTTP sistemin paylaşılan önbelleğini kullanır (ölçümde açılışta gezinmeden ilk yanıta ~0,95 sn yerine ~0,05 sn). Bayrak
+Microsoft'un WebView2 tarayıcı bayrakları sayfasındadır ve sayfa şunu söyler: "For production apps, do not use these flags."
+Bir WebView2 sürümü bayrağı kaldırırsa ya da değiştirirse bedeli o ~1 sn'lik beklemenin geri gelmesidir, arıza değil.
+**Kapatmak** için yeni derleme gerekmez: makine ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, değer
+`UseSystemProxyResolver` (REG_DWORD): yok ya da `1` = açık, `0` = kapalı (WebView2'nin kendi çözümleyicisi kullanılır);
+uygulama açılışta okur, yalnız okur. Başka bir sayı açık sayılır ve uygulama logunda görünür (`policy.proxy-resolver-invalid`);
+REG_SZ gibi başka türde bir değer yok sayılır. PAC ve WPAD'in bayrak açıkken ve kapalıyken doğru çalıştığı sürüm adayından
+önce laboratuvarda sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
+test koşuları bu yüzden `--test-own-proxy-resolver` da verir (yalnız test derlemesinde vardır).
 
 **Windows ile oturum açma.** Tarayıcıdaki gibi Windows'un bölge ayarı belirler: sunucu ve ADFS "Yerel intranet"
 bölgesindeyse oturum sessiz açılır. Bölge ayarı kullanılmayan kurumlar için isteğe bağlı ilke değeri

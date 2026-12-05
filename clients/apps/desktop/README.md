@@ -17,7 +17,7 @@ tarafı (adres, ilkeler, dışarıya giden bağlantılar, kullanıcı verisi): `
 `src-tauri/src/`: `origin.rs` (T1 (a) kuralı, saf mantık ve birim testleri), `webview.rs` (WebView2 olayları: gezinme,
 doğrulama ve sabitleme, yerel sayfalar ve yeniden deneme, indirmeler, izinler, ilk boyama), `cdp.rs` (WebView2'nin kendi
 DevTools çağrısı: `Network.loadNetworkResource` ile ağ yığınından GET, ilk boyama olayı), `bridge.rs` (köprünün komutları,
-sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, T2 izin listesi), `seams.rs`
+sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, proxy çözümleyicisi ilkesi, T2 izin listesi), `seams.rs`
 (bildirim, sistem tarayıcısı, Gezgin, evet/hayır sorusu; gerçek ve kayıtlı), `ui.rs` (tepsi, sayaç, görev çubuğu işareti,
 pencere konumu), `downloads.rs`, `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` (güncelleyicinin dikişi),
 `i18n.rs`, `log.rs`, `config.rs`, `shell.rs`.
@@ -87,6 +87,18 @@ LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo
 | `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                  |
 | `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                             |
 
+## Proxy çözümleyicisi
+
+Kabuk varsayılan olarak WebView2'ye `--use-system-proxy-resolver` verir (`policy.rs`): proxy WinHTTP'nin çözümleyicisiyle
+çözülür. "Ayarları otomatik algıla" açık makinede (kurumlarda Windows'un varsayılanı) WebView2'nin kendi çözümleyicisi her
+yeni süreçte WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir (`stall` senaryosu: gezinmeden ilk yanıta ~0,95 sn
+yerine ~0,05 sn). WebView2'nin tarayıcı bayrakları sayfası şunu söyler: "For production apps, do not use these flags."
+Sonraki bir WebView2 bayrağı kaldırırsa bedeli o bekleme olur, arıza değil. İşletmen yeni derleme olmadan kapatır: makine
+ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, `UseSystemProxyResolver` (REG_DWORD; yok ya da 1 = açık, 0 = kapalı, başka sayı
+açık sayılır ve loglanır, başka tür yok sayılır). Kabuk değeri yalnız okur. PAC ve WPAD bayrak açıkken ve kapalıyken sürüm
+adayından önce laboratuvarda sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz: kendi proxy'sini
+veren test koşuları `--test-own-proxy-resolver` da verir.
+
 ## Sonraki paketler için
 
 - **`m4-desktop-msi`**: adres kurulumda `HKLM\SOFTWARE\Yanki\Desktop\ServerUrl` (makine) ya da
@@ -100,6 +112,3 @@ LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo
 - **`m4-desktop-e2e`**: `harness/lib.ts` (kabuğu başlatma, ikinci başlatma, `attach`) ve `harness/servers.ts` (ön, ileri
   proxy) yeniden kullanılabilir. Playwright bağlanınca indirmeler `Browser.setDownloadBehavior default` ile kabuğa geri
   verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi). Kabuğu senaryolar gibi test derlemesinden (`--features test-run`, ayrı hedef klasörü) çalıştırın; ürün ikilisi `--test-*` ile başlamaz.
-- **Liderin kararını bekleyen**: `--use-system-proxy-resolver` (`policy.rs`) bugün her koşuda verilir. WebView2'nin tarayıcı
-  bayrakları sayfası bu bayrakları üretim için önermez; kabul edilirse plan T1/§6 ve e2e görevi onu `--test-own-proxy-resolver`
-  ile birlikte adlandırmalı, edilmezse varsayılan kapanır ve bir ilke değeriyle açılır.
