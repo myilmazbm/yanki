@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Data;
+using Yanki.Data.Updates;
 using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server.Endpoints.Updates;
@@ -26,9 +28,16 @@ public sealed record UpdateManifestEnvelope(
 /// M4 (T5, T6): the desktop update routes (docs/protocol.md "Güncellemeler (M4)"): the signed manifest of the published
 /// desktop release and its package, anonymous and read-only (both are signed twice and the version is not secret; one
 /// channel in M4). Ownership: routes, signatures and metadata frozen by m4-contracts (OpenAPI document); the bodies and
-/// <see cref="UpdateEndpointServices"/> are m4-updates-server's (the release rows live in SQL, <c>desktop_releases</c>).
-/// Every body answers <c>501 not_implemented</c> until then. Mapped on <c>api</c> nodes only, like every client route.
+/// <see cref="UpdateEndpointServices"/> are m4-updates-server's (the release rows live in SQL, <c>desktop_releases</c>,
+/// and the envelopes in <c>desktop_update_envelopes</c>; <see cref="IDesktopUpdateStore"/>). Mapped on <c>api</c> nodes
+/// only, like every client route.
 /// </summary>
+/// <remarks>
+/// What one request costs: the manifest is one clustered-key backward seek (<c>TOP (1) … ORDER BY sequence DESC</c>) on a
+/// table of a few rows; the package is one key seek on <c>desktop_releases</c> without the package column, and the bytes
+/// come from the node's cache of the package (filled from SQL once per version and node; see
+/// <see cref="SqlDesktopUpdateStore"/> for why a request does not stream from SQL).
+/// </remarks>
 public static class UpdateEndpoints
 {
     /// <summary>OpenAPI tag of the update endpoints.</summary>
@@ -50,13 +59,22 @@ public static class UpdateEndpoints
     /// <param name="version">The release's <c>MAJOR.MINOR.BUILD</c>.</param>
     public static string PackageFileName(string version) => $"yanki-desktop-{version}.bin";
 
+    /// <summary>The manifest's <c>Cache-Control</c>: every check asks the node again.</summary>
+    public const string ManifestCacheControl = "no-cache";
+
+    /// <summary>The package's <c>Cache-Control</c>: a version's bytes never change.</summary>
+    public const string PackageCacheControl = "public, max-age=31536000, immutable";
+
     /// <summary>
-    /// Registers <see cref="UpdateEndpointServices"/>; called from <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c>
-    /// (m4-contracts: <c>Modules.cs</c> is the lead's, who may move the call there).
+    /// Registers <see cref="UpdateEndpointServices"/> and <see cref="IDesktopUpdateStore"/> (m4-updates-server's one
+    /// registration: the routes and <c>yanki updates publish | withdraw | list</c> resolve the same store); called from
+    /// <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c> (m4-contracts: <c>Modules.cs</c> is the lead's, who may move
+    /// the call there).
     /// </summary>
     public static IServiceCollection AddYankiUpdateEndpoints(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<IDesktopUpdateStore>(static sp => ActivatorUtilities.CreateInstance<SqlDesktopUpdateStore>(sp));
         services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<UpdateEndpointServices>(sp));
         return services;
     }
@@ -87,24 +105,79 @@ public static class UpdateEndpoints
     }
 
     /// <summary>The signed manifest with the highest sequence.</summary>
-    // M4 (T5, T6): the stored envelope with the highest sequence (a withdrawal's too); 404 when none is stored; the body
-    // is m4-updates-server's.
-    internal static Task<Results<Ok<UpdateManifestEnvelope>, ProblemHttpResult>> GetManifestAsync(
+    // M4 (T5, T6): the stored envelope with the highest sequence (a withdrawal's too), its bytes exactly as stored; 404 when
+    // none is stored; 503 when SQL cannot be reached. No-cache on every answer, so no proxy keeps a 404 or an old envelope.
+    internal static async Task<Results<Ok<UpdateManifestEnvelope>, ProblemHttpResult>> GetManifestAsync(
         HttpContext context,
         [FromServices] UpdateEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<UpdateManifestEnvelope>, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = ManifestCacheControl;
+        StoredUpdateEnvelope? envelope;
+        try
+        {
+            envelope = await services.Store.ReadLatestEnvelopeAsync(cancellationToken);
+        }
+        catch (DataUnavailableException ex)
+        {
+            services.Unavailable("GET /updates/desktop/manifest", ex);
+            return ChatProblems.Unavailable();
+        }
+
+        if (envelope is null)
+        {
+            return ChatProblems.NotFound();
+        }
+
+        return TypedResults.Ok(new UpdateManifestEnvelope(
+            1,
+            envelope.KeyId,
+            Convert.ToBase64String(envelope.Manifest),
+            Convert.ToBase64String(envelope.Signature)));
+    }
 
     /// <summary>The package of a published desktop release.</summary>
-    // M4 (T5, T6): 404 for a version not published; the body is m4-updates-server's. A stream, not a byte array: the
-    // package (about 10-15 MB) is read from SQL with sequential access, and a whole copy per request on the large-object
-    // heap would cost about 1.5 GB per node at 100 concurrent downloads after a release.
-    internal static Task<Results<FileStreamHttpResult, ProblemHttpResult>> GetPackageAsync(
+    // M4 (T5, T6): 404 for a version not published, withdrawn or not in canonical form; 503 when SQL cannot be reached.
+    // Always 200 with the whole package (no Range, no conditional answer). The bytes are the node's cached copy, written
+    // from one shared buffer: no copy per request, and no SQL connection held while a slow client reads.
+    internal static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> GetPackageAsync(
         string version,
         HttpContext context,
         [FromServices] UpdateEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<FileStreamHttpResult, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (!DesktopVersion.TryParse(version, out DesktopVersion parsed))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        DesktopPackage? package;
+        try
+        {
+            package = await services.Store.GetPackageAsync(parsed, cancellationToken);
+        }
+        catch (DataUnavailableException ex)
+        {
+            services.Unavailable("GET /updates/desktop/packages", ex);
+            return ChatProblems.Unavailable();
+        }
+
+        if (package is null)
+        {
+            return ChatProblems.NotFound();
+        }
+
+        IHeaderDictionary headers = context.Response.Headers;
+        headers.ContentDisposition = $"attachment; filename=\"{PackageFileName(package.Version.ToString())}\"";
+        headers.ETag = $"\"{Convert.ToHexStringLower(package.Sha256)}\"";
+        headers.CacheControl = PackageCacheControl;
+        headers.XContentTypeOptions = "nosniff";
+
+        // A read-only view of the shared buffer; seekable, so the result writes Content-Length. No entity tag or date is
+        // handed to the result: it would answer If-None-Match or If-Range itself, and the protocol says always 200.
+        var body = new MemoryStream(package.Bytes, 0, package.Bytes.Length, writable: false, publiclyVisible: false);
+        return TypedResults.File(body, PackageMediaType, enableRangeProcessing: false);
+    }
 }
 
 /// <summary>
@@ -112,11 +185,24 @@ public static class UpdateEndpoints
 /// frozen handler signature. m4-updates-server owns this file. Singleton, registered by
 /// <see cref="UpdateEndpoints.AddYankiUpdateEndpoints"/>.
 /// </summary>
-public sealed class UpdateEndpointServices(TimeProvider time, ILogger<UpdateEndpointServices> logger)
+public sealed class UpdateEndpointServices(
+    TimeProvider time,
+    ILogger<UpdateEndpointServices> logger,
+    IDesktopUpdateStore store)
 {
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
 
     /// <summary>The log of the update endpoints.</summary>
     public ILogger Logger { get; } = logger ?? throw new ArgumentNullException(nameof(logger));
+
+    /// <summary>The release and envelope rows.</summary>
+    public IDesktopUpdateStore Store { get; } = store ?? throw new ArgumentNullException(nameof(store));
+
+    /// <summary>One line per second at most for the routes' 503 answers.</summary>
+    public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>Logs a 503 answer through <see cref="UnavailableGate"/>.</summary>
+    public void Unavailable(string site, DataUnavailableException exception) =>
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
 }
