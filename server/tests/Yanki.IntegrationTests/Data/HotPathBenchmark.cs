@@ -19,7 +19,7 @@ namespace Yanki.IntegrationTests.Data;
 /// file messages among those, every user in about fifty conversations. Runs only with <c>YANKI_BENCH=1</c> and
 /// <c>YANKI_BENCH_DB</c> (a database name on the test server that this benchmark creates, fills once and keeps, so that
 /// the same rows serve the build before the change and the build after it); prints its numbers. The same file runs on
-/// both builds; file sends are measured by <see cref="FileSendBenchmark"/> (after only).
+/// both builds; file sends are measured by <c>FileSendBenchmark</c> (after only).
 /// </summary>
 public sealed class HotPathBenchmark(ITestOutputHelper output)
 {
