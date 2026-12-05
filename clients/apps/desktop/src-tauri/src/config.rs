@@ -1,7 +1,15 @@
 //! Command line. Product switches: `--background` (start at sign-in: tray only), `--open-link <yanki://…>`, `--quit`
-//! (asks a running shell to exit). Every `--test-*` switch makes the run a test run: its data folder is the one given,
-//! the registry is an in-memory stand-in, notifications, external links and the download prompt are recorded
-//! instead of shown, and the log carries addresses. None of them grants a page anything.
+//! (asks a running shell to exit).
+//!
+//! `--open-link` is the last switch read: everything after its value is ignored. The installer registers the
+//! protocol as `"<exe>" --open-link "%1"`, so whatever a link smuggles past `%1` (a quote, more switches) lands
+//! there and is dropped.
+//!
+//! The `--test-*` switches exist only in a test build (cargo feature `test-run`, which the scenario harness builds
+//! into its own target folder). There they make the run a test run: its data folder is the one given, the registry
+//! is an in-memory stand-in, notifications, external links and the download prompt are recorded instead of shown,
+//! and the log carries addresses. None of them grants a page anything. A product build that is given one does not
+//! start at all (`refused_test_switch`), so a harness pointed at the wrong binary can never touch the real profile.
 
 use std::path::PathBuf;
 
@@ -28,6 +36,8 @@ pub struct Config {
     pub test_bounds: Option<(i32, i32, u32, u32)>,
     pub test_probe: bool,
     pub test_show: bool,
+    /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
+    pub refused_test_switch: bool,
 }
 
 pub fn parse(args: &[String]) -> Config {
@@ -42,40 +52,59 @@ pub fn parse(args: &[String]) -> Config {
         match a {
             "--background" => c.background = true,
             "--quit" => c.quit = true,
-            "--open-link" => c.open_link = Some(value()),
-            "--test-data-dir" => c.test_data_dir = Some(PathBuf::from(value())),
-            "--test-hidden" => c.test_hidden = true,
-            "--test-debug-port" => c.test_args.debug_port = value().parse().ok(),
-            "--test-proxy-server" => c.test_args.proxy_server = Some(value()),
-            "--test-proxy-bypass" => c.test_args.proxy_bypass = Some(value()),
-            "--test-browser-arg" => {
-                let v = value();
-                // One switch per argument, nothing that could carry a second one.
-                if v.starts_with("--") && !v.contains(' ') && !v.contains('"') {
-                    c.test_args.extra.push(v);
+            "--open-link" => {
+                c.open_link = Some(value());
+                // Terminal: nothing after the link is read.
+                break;
+            }
+            _ if a.starts_with("--test-") => {
+                #[cfg(feature = "test-run")]
+                {
+                    test_switch(&mut c, a, &mut value);
+                    c.test = true;
+                }
+                #[cfg(not(feature = "test-run"))]
+                {
+                    c.refused_test_switch = true;
                 }
             }
-            "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
-            "--test-download-dir" => c.test_download_dir = Some(PathBuf::from(value())),
-            "--test-download-answer" => c.test_download_answer = Some(value()),
-            "--test-policy-url" => c.test_policy_url = Some(value()),
-            "--test-installed-url" => c.test_installed_url = Some(value()),
-            "--test-bounds" => {
-                let v: Vec<i64> = value().split(',').filter_map(|p| p.trim().parse().ok()).collect();
-                if let [x, y, w, h] = v.as_slice() {
-                    c.test_bounds = Some((*x as i32, *y as i32, (*w).max(1) as u32, (*h).max(1) as u32));
-                }
-            }
-            "--test-probe" => c.test_probe = true,
-            "--test-show" => c.test_show = true,
             _ => {}
-        }
-        if a.starts_with("--test-") {
-            c.test = true;
         }
         i += 1;
     }
     c
+}
+
+#[cfg(feature = "test-run")]
+fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
+    match a {
+        "--test-data-dir" => c.test_data_dir = Some(PathBuf::from(value())),
+        "--test-hidden" => c.test_hidden = true,
+        "--test-debug-port" => c.test_args.debug_port = value().parse().ok(),
+        "--test-proxy-server" => c.test_args.proxy_server = Some(value()),
+        "--test-proxy-bypass" => c.test_args.proxy_bypass = Some(value()),
+        "--test-browser-arg" => {
+            let v = value();
+            // One switch per argument, nothing that could carry a second one.
+            if v.starts_with("--") && !v.contains(' ') && !v.contains('"') {
+                c.test_args.extra.push(v);
+            }
+        }
+        "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
+        "--test-download-dir" => c.test_download_dir = Some(PathBuf::from(value())),
+        "--test-download-answer" => c.test_download_answer = Some(value()),
+        "--test-policy-url" => c.test_policy_url = Some(value()),
+        "--test-installed-url" => c.test_installed_url = Some(value()),
+        "--test-bounds" => {
+            let v: Vec<i64> = value().split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            if let [x, y, w, h] = v.as_slice() {
+                c.test_bounds = Some((*x as i32, *y as i32, (*w).max(1) as u32, (*h).max(1) as u32));
+            }
+        }
+        "--test-probe" => c.test_probe = true,
+        "--test-show" => c.test_show = true,
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -91,14 +120,32 @@ mod tests {
     #[test]
     fn product_switches_do_not_make_a_test_run() {
         let c = p(&["--background", "--open-link", "yanki://open"]);
-        assert!(c.background && !c.test);
+        assert!(c.background && !c.test && !c.refused_test_switch);
         assert_eq!(c.open_link.as_deref(), Some("yanki://open"));
     }
 
     #[test]
+    fn nothing_after_the_link_is_read() {
+        // What `"<exe>" --open-link "%1"` becomes when a link carries a quote and more switches.
+        let c = p(&["--open-link", "yanki://open\\", "--quit", "--test-debug-port", "9222", "--background"]);
+        assert_eq!(c.open_link.as_deref(), Some("yanki://open\\"));
+        assert!(!c.quit && !c.background && !c.test && !c.refused_test_switch);
+        assert_eq!(c.test_args.debug_port, None);
+    }
+
+    #[cfg(not(feature = "test-run"))]
+    #[test]
+    fn a_product_build_has_no_test_switches() {
+        let c = p(&["--test-data-dir", r"C:	", "--test-debug-port", "9222"]);
+        assert!(c.refused_test_switch && !c.test);
+        assert!(c.test_data_dir.is_none() && c.test_args.debug_port.is_none());
+    }
+
+    #[cfg(feature = "test-run")]
+    #[test]
     fn test_switches() {
-        let c = p(&["--test-data-dir", r"C:\t", "--test-bounds", "1,2,300,400", "--test-browser-arg", "--a --b"]);
-        assert!(c.test);
+        let c = p(&["--test-data-dir", r"C:	", "--test-bounds", "1,2,300,400", "--test-browser-arg", "--a --b"]);
+        assert!(c.test && !c.refused_test_switch);
         assert_eq!(c.test_bounds, Some((1, 2, 300, 400)));
         assert!(c.test_args.extra.is_empty(), "a value carrying two switches is dropped");
     }

@@ -12,6 +12,11 @@ description = "Yanki desktop shell for Windows"
 name = "yanki-desktop"
 path = "src/main.rs"
 
+[features]
+# The `--test-*` switches (config.rs). Only the scenario harness's build turns this on, into its own target folder
+# (`--target-dir target/test-run`); the shipped binary is built without it and has none of them.
+test-run = []
+
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 

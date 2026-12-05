@@ -200,6 +200,10 @@ fn main() {
     let config = config::parse(&argv);
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
+    if config.refused_test_switch {
+        // A product build given a test switch: start nothing, write nothing (not even the log).
+        std::process::exit(2);
+    }
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",

@@ -1,4 +1,4 @@
-// Runs scenarios against the built shell (src-tauri/target/release) and one real node for the whole run:
+// Runs scenarios against the shell's test build (src-tauri/target/test-run/release) and one real node for the whole run:
 //   DESKTOP_OUT=<scratch folder> node harness/main.ts <scenario> [...]
 // on processors 0-23 (cmd /c start /b /wait /affinity FFFFFF ...). Each scenario writes
 // <DESKTOP_OUT>/results/<scenario>.json; every shell is asked to quit, the node is stopped and its LocalDB instance
@@ -13,7 +13,9 @@ const { scenarios } = await import('./scenarios.ts');
 const { startRig } = await import('./rig.ts');
 
 if (!existsSync(shellExe))
-  throw new Error('build the shell first: cargo build --release in src-tauri');
+  throw new Error(
+    'build the shell first: cargo build --release --features test-run --target-dir target/test-run in src-tauri',
+  );
 const names = process.argv.slice(2);
 if (names.length === 0 || names.some((n) => !(n in scenarios))) {
   console.info(`scenarios: ${Object.keys(scenarios).join(', ')}`);

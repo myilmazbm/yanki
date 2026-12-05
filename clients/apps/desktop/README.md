@@ -38,9 +38,17 @@ denetler): `desktop_hello`, `desktop_notify`, `desktop_clear_notifications`, `de
 cd clients/apps/desktop/src-tauri
 CARGO_BUILD_JOBS=12 cargo fmt --check
 CARGO_BUILD_JOBS=12 cargo clippy --release --all-targets -- -D warnings
+CARGO_BUILD_JOBS=12 cargo clippy --release --all-targets --features test-run -- -D warnings
 CARGO_BUILD_JOBS=12 cargo test --release
-CARGO_BUILD_JOBS=12 cargo build --release        # kurulmaz; target/release/yanki-desktop.exe yerinde çalışır
+CARGO_BUILD_JOBS=12 cargo test --release --features test-run
+CARGO_BUILD_JOBS=12 cargo build --release        # ürün: target/release/yanki-desktop.exe (kurulmaz, yerinde çalışır)
+CARGO_BUILD_JOBS=12 cargo build --release --features test-run --target-dir target/test-run   # senaryoların derlemesi
 ```
+
+`--test-*` anahtarları yalnız `test-run` özelliğiyle derlenen ikilide vardır; senaryolar onu kendi hedef klasöründen
+(`target/test-run/release`) çalıştırır. Ürün ikilisi bir `--test-*` anahtarı görürse hiçbir şey başlatmadan ve hiçbir şey
+yazmadan çıkar (kod 2); `--open-link <bağlantı>`'dan sonraki her argümanı da okumaz (kayıtlı komut
+`"<exe>" --open-link "%1"`'dir, bağlantının `%1`'den taşırdığı anahtarlar orada kalır).
 
 Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start /b /wait /affinity FFFFFF …` ile koşar.
 
@@ -58,7 +66,7 @@ DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # g
 Bir koşu tek düğüm başlatır (web uçtan uca düzeneğinin `rig`'i: kendi LocalDB örneği, tohum, üretim ortamı ve CSP'si,
 yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "ön" (`harness/servers.ts`) durur ve düğümün
 `PublicUrl`'i odur: kapanabilir, bir misafir ağı sayfası döndürebilir, ilk ziyareti bir kimlik sağlayıcısına yollayabilir,
-`/api/v1/ping`'i geciktirip değiştirebilir. Kabuk `--test-*` anahtarlarıyla çalışır (`config.rs`): veri klasörü
+`/api/v1/ping`'i geciktirip değiştirebilir. Kabuğun test derlemesi `--test-*` anahtarlarıyla çalışır (`config.rs`): veri klasörü
 `DESKTOP_OUT` altındadır, kayıt defteri bellektedir, bildirim, sistem tarayıcısı ve indirme sorusu açılmaz, loga yazılır;
 pencere gizlidir (`basics`'in ikinci yarısı birkaç saniye görünür, odak almadan). Her kabuk `--quit` ile kapatılır, düğüm,
 LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo>.json`.
@@ -89,4 +97,7 @@ LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo
   var, güncelleyicinin kendi indirmesi için bir dal eklenmeli). Köprü komutu değişmeden kalır; sayfa yalnız "bak" der.
 - **`m4-desktop-e2e`**: `harness/lib.ts` (kabuğu başlatma, ikinci başlatma, `attach`) ve `harness/servers.ts` (ön, ileri
   proxy) yeniden kullanılabilir. Playwright bağlanınca indirmeler `Browser.setDownloadBehavior default` ile kabuğa geri
-  verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi).
+  verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi). Kabuğu senaryolar gibi test derlemesinden (`--features test-run`, ayrı hedef klasörü) çalıştırın; ürün ikilisi `--test-*` ile başlamaz.
+- **Liderin kararını bekleyen**: `--use-system-proxy-resolver` (`policy.rs`) bugün her koşuda verilir. WebView2'nin tarayıcı
+  bayrakları sayfası bu bayrakları üretim için önermez; kabul edilirse plan T1/§6 ve e2e görevi onu `--test-own-proxy-resolver`
+  ile birlikte adlandırmalı, edilmezse varsayılan kapanır ve bir ilke değeriyle açılır.
