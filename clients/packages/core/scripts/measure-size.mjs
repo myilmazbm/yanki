@@ -9,6 +9,9 @@
 //   * the chat client entry (`createChatClient`): 35 kB (25 kB for the M2 engine; raised to 34 kB when the
 //     M3 engine merged at 31.6 kB, docs/m3-plan.md P20; to 34.5 kB for the Activity view's "passed unseen"
 //     mark, P20 (hc); to 35 kB for the same mark on the own send, P20 (hd) (a));
+//   * the upload entry (`@yanki/core/uploads`, `createFileSender`): 6.5 kB (M4, docs/m4-plan.md T12: a
+//     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, the rest is room
+//     for its review). Nothing of it may reach the chat client entry (checked by that entry's budget);
 //   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is
 //     measured in the same run at no extra cost and also checks tree-shaking: an app that only
 //     imports `createWsClient` must not drag in the sync engine or `MemoryStorage`.
@@ -72,6 +75,14 @@ try {
       budget: 35 * 1024,
       size: await measure({
         entry: entryFor('chat-client', 'createChatClient', 'src/sync/chat.ts'),
+        external: EXTERNALS,
+      }),
+    },
+    {
+      label: 'uploads entry, core only',
+      budget: 6.5 * 1024,
+      size: await measure({
+        entry: entryFor('uploads', 'createFileSender', 'src/uploads/index.ts'),
         external: EXTERNALS,
       }),
     },

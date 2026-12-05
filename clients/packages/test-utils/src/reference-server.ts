@@ -2142,11 +2142,11 @@ export class ReferenceServer {
     // 7. Everyone. 8. M4: the attachments ("Gönderim (M4)" step 8). 9. Archive (an M2 node has
     // no archive).
     if (mentions.everyone) this.checkEveryone(conversation, userId);
-    const files = (fileIds as string[]).map((id) => this.uploads.get(id));
-    for (const upload of files) {
+    const files: RefUpload[] = [];
+    for (const id of fileIds) {
+      const upload = this.uploads.get(id ?? '');
       if (
-        upload === undefined ||
-        upload.uploaderId !== userId ||
+        upload?.uploaderId !== userId ||
         upload.form !== 'file' ||
         upload.cancelled ||
         upload.conversationId !== conversation.id ||
@@ -2156,6 +2156,7 @@ export class ReferenceServer {
         this.expired(upload)
       )
         throw new RequestError('ERROR_CODE_ATTACHMENT_REJECTED', 'An attachment was rejected.');
+      files.push(upload);
     }
     if (this.m3 && conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
     // 10. Write.
@@ -2165,8 +2166,8 @@ export class ReferenceServer {
     if (files.length > 0) {
       message.kind = 'MESSAGE_KIND_FILE';
       message.attachments = files.map((upload) => {
-        (upload as RefUpload).messageId = message.id;
-        return (upload as RefUpload).id;
+        upload.messageId = message.id;
+        return upload.id;
       });
     }
     const kind = this.nextKind.get(userId);
@@ -2644,7 +2645,7 @@ export class ReferenceServer {
   /** The caller's own upload by a path id: absent, another's or cancelled → 404. */
   private ownUpload(userId: string, rawId: string | undefined, expiredIsGone = true): RefUpload {
     const upload = this.uploads.get(canonicalUuid(rawId) ?? '');
-    if (upload === undefined || upload.uploaderId !== userId || upload.cancelled)
+    if (upload?.uploaderId !== userId || upload.cancelled)
       throw httpError(404, 'not_found', 'Upload not found.');
     if (expiredIsGone && this.expired(upload))
       throw httpError(410, 'upload_expired', 'The upload expired.');
@@ -2710,12 +2711,7 @@ export class ReferenceServer {
     let previewOf: string | undefined;
     if (thumbnail) {
       const file = this.uploads.get(canonicalUuid(raw.previewOf) ?? '');
-      if (
-        file === undefined ||
-        file.uploaderId !== userId ||
-        file.cancelled ||
-        file.form !== 'file'
-      )
+      if (file?.uploaderId !== userId || file.cancelled || file.form !== 'file')
         throw httpError(404, 'not_found', 'Upload not found.');
       const fileConversation = this.conversations.get(file.conversationId);
       const message = fileConversation?.messages.find((m) => m.id === file.messageId);
@@ -2896,8 +2892,7 @@ export class ReferenceServer {
     const file = this.uploads.get(canonicalUuid(rawId) ?? '');
     const message = conversation.messages.find((m) => m.id === file?.messageId);
     if (
-      file === undefined ||
-      file.form !== 'file' ||
+      file?.form !== 'file' ||
       file.conversationId !== conversation.id ||
       message === undefined ||
       message.deletedAt !== undefined ||
@@ -2937,7 +2932,6 @@ export class ReferenceServer {
       headers['content-type'] = SERVED_TYPES.has(file.mediaType)
         ? file.mediaType
         : 'application/octet-stream';
-      // eslint-disable-next-line no-control-regex -- an ASCII fallback for the quoted form
       const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
       const encoded = encodeURIComponent(name).replace(
         /['()*]/g,

@@ -2,7 +2,12 @@ import { fromJson } from '@bufbuild/protobuf';
 import type { JsonValue } from '@bufbuild/protobuf';
 import { timestampMs } from '@bufbuild/protobuf/wkt';
 import type { ChatMessage } from '@yanki/protocol/v1';
-import { ChatMessageSchema, MessageKind, MessageKindSchema } from '@yanki/protocol/v1';
+import {
+  AttachmentState,
+  ChatMessageSchema,
+  MessageKind,
+  MessageKindSchema,
+} from '@yanki/protocol/v1';
 import type { StoredAttachment } from '../storage/Storage.js';
 import type { ChatMessageRecord } from './types.js';
 
@@ -74,7 +79,7 @@ export function messageFromProto(message: ChatMessage): ChatMessageRecord {
       if (a.width > 0) file.width = a.width;
       if (a.height > 0) file.height = a.height;
       if (a.placeholder !== '') file.placeholder = a.placeholder;
-      if (a.state !== 0) file.state = a.state;
+      if (a.state !== AttachmentState.UNSPECIFIED) file.state = a.state;
       if (a.hasPreview) file.hasPreview = true;
       return file;
     });

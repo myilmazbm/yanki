@@ -1,0 +1,332 @@
+// M4 files on the client (docs/m4-plan.md T12, exit line 2; docs/protocol.md "M4: dosyalar"): the
+// upload module against the reference server behind the fake chat server, with network cuts; the
+// file message through the queue; the newer-store path. Where a regression would hide only.
+import { createHash } from 'node:crypto';
+import type { FakeChatServer, FakeClock, FakeUploadRequest } from '@yanki/test-utils';
+import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createChatClient, MemoryStorage, StorageNewerError } from '../src/index.js';
+import type { ChatClient, MessageView, OutboxEntry } from '../src/index.js';
+import { createFileSender } from '../src/uploads/index.js';
+import type { FileSender, UploadSource } from '../src/uploads/index.js';
+import { seededRandom } from './helpers.js';
+
+const PART = 8 * 1024 * 1024;
+
+/** Deterministic bytes of `size`. */
+function bytesOf(size: number, seed = 1): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(size);
+  let x = seed;
+  for (let i = 0; i < size; i += 1) {
+    x = (x * 1_103_515_245 + 12_345) >>> 0;
+    bytes[i] = x >>> 24;
+  }
+  return bytes;
+}
+
+function sourceOf(bytes: Uint8Array<ArrayBuffer>): UploadSource {
+  return {
+    size: bytes.length,
+    read: (start, end) => Promise.resolve(bytes.slice(start, end)),
+  };
+}
+
+interface World {
+  clock: FakeClock;
+  server: FakeChatServer;
+  me: string;
+  peer: string;
+  conversationId: string;
+  storage: MemoryStorage;
+  chat: ChatClient;
+  sender: FileSender;
+  settle(): Promise<void>;
+}
+
+const worlds: World[] = [];
+afterEach(async () => {
+  for (const world of worlds.splice(0)) {
+    await world.sender.dispose();
+    world.chat.stop();
+  }
+});
+
+async function world(options: { level?: number; serverLevel?: number } = {}): Promise<World> {
+  const clock = createFakeClock();
+  const server = startFakeChatServer({
+    now: () => clock.now(),
+    ...(options.serverLevel === undefined ? {} : { featureLevel: options.serverLevel }),
+  });
+  const me = server.addUser('alice');
+  const peer = server.addUser('bob');
+  const created = server.httpOk(me, 'POST', '/api/v1/conversations/dm', { userId: peer });
+  const conversationId = (created.conversation as { id: string }).id;
+  const storage = new MemoryStorage();
+  const timers = {
+    setTimeout: (handler: () => void, ms: number) => clock.setTimeout(handler, ms),
+    clearTimeout: (handle: unknown) => {
+      clock.clearTimeout(handle);
+    },
+    now: () => clock.now(),
+  };
+  const chat = createChatClient({
+    endpoints: ['ws://n1.corp.example/ws'],
+    baseUrl: 'https://yanki.corp.example',
+    fetch: server.fetch,
+    getToken: () => Promise.resolve(server.token(me)),
+    deviceId: '5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33',
+    userId: me,
+    client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
+    storage,
+    webSocketFactory: server.webSocketFactory,
+    timers,
+    random: seededRandom(7),
+    supportedFeatureLevel: options.level ?? 4,
+  });
+  const sender = createFileSender(chat, {
+    baseUrl: 'https://yanki.corp.example',
+    fetch: server.uploadFetch,
+    getToken: () => Promise.resolve(server.token(me)),
+    kv: storage.kv,
+    timers,
+    random: seededRandom(8),
+  });
+  const w: World = {
+    clock,
+    server,
+    me,
+    peer,
+    conversationId,
+    storage,
+    chat,
+    sender,
+    async settle() {
+      for (let i = 0; i < 20; i += 1) {
+        await flush();
+        await clock.advanceAsync(50);
+      }
+    },
+  };
+  worlds.push(w);
+  await chat.start();
+  for (let i = 0; i < 100 && chat.ws.state !== 'open'; i += 1) await clock.advanceAsync(100);
+  await w.settle();
+  return w;
+}
+
+/**
+ * Advance virtual time until `done` holds (the back-off waits are virtual; hashing and reading the
+ * source take real time, so each round also yields to the event loop for a moment).
+ */
+async function until(w: World, done: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 2_000 && !done(); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await flush();
+    await w.clock.advanceAsync(250);
+  }
+  if (!done()) throw new Error(`timed out: ${what}`);
+}
+
+async function ownFileMessage(w: World): Promise<MessageView | undefined> {
+  const views = await w.chat.messageViews(w.conversationId, { limit: 10 });
+  return views.find((v) => v.attachments !== undefined);
+}
+
+describe('upload: resume after a network cut (exit line 2)', () => {
+  const size = 2 * PART + 1_000; // three parts
+  const places: [string, (r: FakeUploadRequest) => 'before' | 'after' | undefined][] = [
+    // Inside part 2: the body was on its way, nothing was recorded.
+    ['inside a part', (r) => (r.path.endsWith('/parts/2') ? 'before' : undefined)],
+    // Part 1 was recorded but its answer was lost: the cut fell between two parts.
+    ['between parts', (r) => (r.path.endsWith('/parts/1') ? 'after' : undefined)],
+    // The completion was applied and its answer lost.
+    ['at complete', (r) => (r.path.endsWith('/complete') ? 'after' : undefined)],
+  ];
+  for (const [place, rule] of places) {
+    it(`sends no recorded part twice when the cut falls ${place}`, async () => {
+      const w = await world();
+      const content = bytesOf(size);
+      let cuts = 0;
+      w.server.cutUpload = (request) => {
+        if (cuts > 0) return undefined;
+        const cut = rule(request);
+        if (cut !== undefined) cuts += 1;
+        return cut;
+      };
+      w.sender.select(w.conversationId, [{ source: sourceOf(content), name: 'rapor.pdf' }]);
+      await until(w, () => w.sender.sets().length === 0, 'the set is queued');
+      await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+      expect(cuts).toBe(1);
+
+      const parts = w.server.uploads.filter((r) => r.method === 'PUT');
+      const recorded = parts.filter((r) => r.status === 204 && r.cut === undefined);
+      // Every part the server recorded went once; the cut one at most twice.
+      const paths = recorded.map((r) => r.path);
+      expect(new Set(paths).size).toBe(paths.length);
+      const sent = parts.reduce((n, r) => n + r.bytes, 0);
+      expect(sent).toBeLessThanOrEqual(size + 2 * PART);
+
+      // One message, its file whole on the server.
+      const file = (await ownFileMessage(w))?.attachments?.[0];
+      expect(file?.size).toBe(size);
+      w.server.reference.scanSettle('clean');
+      const download = w.server.reference.request(w.server.token(w.me), {
+        method: 'GET',
+        path: `/api/v1/conversations/${w.conversationId}/attachments/${file?.id ?? ''}`,
+      });
+      expect(download.status).toBe(200);
+      const digest = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
+      expect(digest(download.bytes ?? new Uint8Array())).toBe(digest(content));
+    });
+  }
+});
+
+describe('one selection is one message (T12)', () => {
+  it('keeps the set with a failed file, and sends the rest once that file is removed', async () => {
+    const w = await world();
+    const setId = w.sender.select(
+      w.conversationId,
+      [
+        { source: sourceOf(bytesOf(10)), name: 'ok.txt', mediaType: 'text/plain; charset=utf-8' },
+        { source: sourceOf(bytesOf(10, 2)), name: 'setup.EXE' },
+      ],
+      'iki dosya',
+    );
+    await until(
+      w,
+      () => w.sender.sets()[0]?.files.some((f) => f.state === 'failed') === true,
+      'the blocked file fails',
+    );
+    await w.settle();
+    const [set] = w.sender.sets();
+    expect(set?.files.map((f) => [f.name, f.state, f.failure])).toEqual([
+      ['ok.txt', 'done', undefined],
+      ['setup.EXE', 'failed', 'blocked'],
+    ]);
+    // Nothing was queued while a file of the set is failed; the work still counts as pending.
+    expect(w.chat.outbox.list()).toEqual([]);
+    expect(w.chat.hasPendingOperations()).toBe(true);
+
+    w.sender.cancelFile(setId, '1');
+    await until(w, () => w.sender.sets().length === 0, 'the set is queued');
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    const view = await ownFileMessage(w);
+    expect(view?.displayBody).toBe('iki dosya');
+    expect(view?.attachments?.map((a) => [a.name, a.mediaType])).toEqual([
+      ['ok.txt', 'text/plain'],
+    ]);
+    expect(w.chat.hasPendingOperations()).toBe(false);
+  });
+
+  it('refuses what the contract refuses before anything is opened', async () => {
+    const w = await world();
+    const file = { source: sourceOf(bytesOf(4)), name: 'a.png' };
+    expect(() => w.sender.select(w.conversationId, Array(11).fill(file))).toThrow(/too-many-files/);
+    expect(() => w.sender.select(w.conversationId, [{ ...file, width: 10 }])).toThrow(
+      /invalid-dimensions/,
+    );
+    expect(() =>
+      w.sender.select(w.conversationId, [{ ...file, placeholder: 'not blurhash!' }]),
+    ).toThrow(/invalid-placeholder/);
+    expect(() =>
+      w.sender.select(w.conversationId, [
+        { ...file, thumbnail: { source: sourceOf(bytesOf(300_000)), mediaType: 'image/png' } },
+      ]),
+    ).toThrow(/invalid-thumbnail/);
+    expect(w.server.uploads).toEqual([]);
+  });
+});
+
+describe('the file message', () => {
+  it('keeps the sender row shape across the Ack, and takes a verdict that arrives after the send', async () => {
+    const w = await world();
+    w.sender.select(w.conversationId, [
+      {
+        source: sourceOf(bytesOf(100)),
+        name: 'foto.png',
+        mediaType: 'image/png',
+        width: 4,
+        height: 3,
+      },
+    ]);
+    let pending: OutboxEntry | undefined;
+    w.sender.on('queued', (_set, clientMsgId) => {
+      pending = w.chat.outbox.list().find((e) => e.clientMsgId === clientMsgId);
+    });
+    await until(w, () => pending !== undefined, 'queued');
+    const before = pending?.attachments;
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    const sent = await ownFileMessage(w);
+    expect(sent?.stored?.kind).toBe(2);
+    expect(sent?.attachments).toEqual(before);
+    expect(sent?.attachments?.[0]?.state).toBeUndefined(); // scanning
+
+    w.server.reference.scanSettle('harmful');
+    w.server.pump();
+    await w.settle();
+    const after = await ownFileMessage(w);
+    expect(after?.attachments?.[0]?.state).toBe(2);
+    expect(after?.stored?.rev).toBeGreaterThan(0n);
+  });
+
+  it('never puts an M4 field on a connection below level 4', async () => {
+    const w = await world({ serverLevel: 3 });
+    expect(() =>
+      w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(4)), name: 'a.txt' }]),
+    ).toThrow(/feature-level/);
+    // A queued file message (made while a level-4 node was reachable) waits for one.
+    const attachment = {
+      id: '0190f0a1-0000-7000-8000-0000000000f1',
+      name: 'a.txt',
+      mediaType: 'text/plain',
+      size: 4,
+    };
+    await w.chat.send(w.conversationId, '', '', { attachments: [attachment] });
+    await w.chat.send(w.conversationId, 'arkasında bekler');
+    await w.settle();
+    expect(w.chat.outbox.list().map((e) => e.state)).toEqual(['pending', 'pending']);
+    expect(
+      w.server.reference.probe(
+        w.server.token(w.me),
+        `/api/v1/conversations/${w.conversationId}/messages`,
+      ).json,
+    ).toMatchObject({ messages: [] });
+  });
+});
+
+describe('a store newer than the client (T12)', () => {
+  it('tells the app, and starts afresh once the user agreed', async () => {
+    class Newer extends MemoryStorage {
+      newer = true;
+      override open(): Promise<void> {
+        return this.newer ? Promise.reject(new StorageNewerError(2)) : super.open();
+      }
+      override async destroy(): Promise<void> {
+        this.newer = false;
+        await super.destroy();
+      }
+    }
+    const storage = new Newer();
+    const chat = createChatClient({
+      endpoints: ['ws://n1.corp.example/ws'],
+      baseUrl: 'https://yanki.corp.example',
+      fetch: () => Promise.reject(new TypeError('offline')),
+      getToken: () => Promise.resolve(''),
+      deviceId: '5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33',
+      userId: '0190f0a1-0000-7000-8000-00000000a11c',
+      client: { platform: 'web', appVersion: '0.1.0', os: 'test', locale: 'tr-TR' },
+      storage,
+      webSocketFactory: () => {
+        throw new Error('no network');
+      },
+      timers: { setTimeout: () => 0, clearTimeout: () => undefined, now: () => 0 },
+    });
+    const told: (number | undefined)[] = [];
+    chat.on('storeNewer', (pending) => told.push(pending));
+    await expect(chat.start()).rejects.toBeInstanceOf(StorageNewerError);
+    expect(told).toEqual([2]);
+    await chat.wipeNewerStore();
+    expect(storage.newer).toBe(false);
+    chat.stop();
+  });
+});
