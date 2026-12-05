@@ -8,6 +8,8 @@ using Yanki.Core.Data;
 using Yanki.Core.Operations;
 using Yanki.Identity;
 using Yanki.Realtime.Hub.Inbound;
+using Yanki.Server.Endpoints.Files;
+using Yanki.Server.Endpoints.Updates;
 
 namespace Yanki.Server.Endpoints.Chat;
 
@@ -121,6 +123,12 @@ public static class ChatEndpoints
             .WithSummary("M3: the loss-audit digest of a seq range the caller can see.")
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.LossAudit))
             .Problems(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status429TooManyRequests);
+
+        // M4 (m4-contracts): the group rename on this group, and the file and update routes. Mapped from here because
+        // Modules.cs is the lead's; the lead may move the two endpoint calls there.
+        group.MapYankiChatM4();
+        endpoints.MapYankiFiles();
+        endpoints.MapYankiUpdates();
 
         return group;
     }

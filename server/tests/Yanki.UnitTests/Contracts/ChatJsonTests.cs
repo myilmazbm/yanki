@@ -63,6 +63,10 @@ public sealed class ChatJsonTests
             ChatProblems.Codes.Unauthenticated, ChatProblems.Codes.BadRequest, ChatProblems.Codes.Forbidden,
             ChatProblems.Codes.NotFound, ChatProblems.Codes.Conflict, ChatProblems.Codes.LimitExceeded,
             ChatProblems.Codes.RateLimited, ChatProblems.Codes.Unavailable, ChatProblems.Codes.Internal,
+
+            // M4 (m4-contracts): the file codes, HTTP only.
+            ChatProblems.Codes.FileTypeBlocked, ChatProblems.Codes.PartDigestMismatch, ChatProblems.Codes.PartsMissing,
+            ChatProblems.Codes.UploadExpired, ChatProblems.Codes.FileUnavailable,
         ];
 
         string[] documented = Enum.GetValues<ChatProblemCode>()

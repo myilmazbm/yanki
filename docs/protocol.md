@@ -2,8 +2,8 @@
 
 Tek gerçek kaynak: `api/proto/yanki/v1/frames.proto`. Bu belge proto'da ifade edilemeyen
 davranış kurallarını tanımlar. Sunucu (`Yanki.Realtime`) ve istemci (`@yanki/core`) bu kurallara
-uyar; `api/fixtures/ws/*.json` (v1, oturum katmanı) ve `api/fixtures/chat/*.json` (v2, M2 ve M3 akışları) altın akışları her iki
-tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de (M2, M3) burada normatiftir; OpenAPI belgesi onları izler.
+uyar; `api/fixtures/ws/*.json` (v1, oturum katmanı) ve `api/fixtures/chat/*.json` (v2, M2, M3 ve M4 akışları) altın akışları her iki
+tarafın testlerinde çalıştırılır. HTTP uçlarının gövde biçimleri de (M2, M3, M4) burada normatiftir; OpenAPI belgesi onları izler.
 
 ## Uç nokta
 
@@ -278,7 +278,8 @@ Sunucu isteği şu sırayla değerlendirir; ilk başarısız adımın yanıtı d
    `Ack{rid, id, seq, createdAt}`, ardından olay herkese gider.
 
 **M3 değişikliği**: M3 bu sıraya kök, herkese seslenme ve arşiv adımlarını ekler ve adım 6'yı yanıtlar için değiştirir (yanıt
-gönderenin okuma imlecini ilerletmez; kök gönderimi imleçle birlikte mention sayacını da sıfırlar): "Gönderim (M3)".
+gönderenin okuma imlecini ilerletmez; kök gönderimi imleçle birlikte mention sayacını da sıfırlar): "Gönderim (M3)". **M4
+değişikliği**: ekli gönderimde boş gövde, ekler adımı ve kilit sırası: "Gönderim (M4)".
 
 Kurallar:
 
@@ -517,8 +518,10 @@ gönderim `clientMsgId` ile güvenle yinelenir). Oynatma sırasındaki tüm kuyr
 | `RATE_LIMITED` | 429 | `rate_limited` | hız bütçesi, istek kuyruğu | `retryAfterMs` sonra yeniden |
 | `UNAVAILABLE` | 503 | `unavailable` | geçici arka uç sorunu, drain | geri çekilmeyle yeniden |
 | `INTERNAL` | 500 | `internal` | beklenmeyen hata | geri çekilmeyle yeniden |
+| `ATTACHMENT_REJECTED` (M4) | — | — | ekli gönderimde ek gönderenin değil, bu konuşmanın değil, tamamlanmamış, başka mesaja bağlı, zararlı ya da süresi geçmiş | kalıcı; nedeni `GET /api/v1/uploads/{id}` |
 
-M3'ün eklediği durumlar (yeni kod yok): "Hata eşlemesi (M3)".
+M3'ün eklediği durumlar (yeni kod yok): "Hata eşlemesi (M3)". M4'ün kodları ve HTTP'deki dosya kodları: "Dosya hata kodları (M4)";
+M4'te `CONFLICT`/`409` ayrıca kanal adı çakışmasıdır ("Kanal adı tekilliği (T16)").
 
 HTTP hata gövdeleri M1'deki gibi RFC 9457'dir (`application/problem+json`): `{"title":…,"status":…,"code":…}`, 429'da ayrıca
 `"retryAfterMs"` ve `Retry-After` başlığı (saniye, yukarı yuvarlanmış). Aynı `code` için gövde bayt bayt aynıdır. `Error.message`
@@ -808,15 +811,17 @@ kuralını değiştirdiği her yerde M2 kuralının yanında "**M3 değişikliğ
 | `reactions` | Sınırlı reaksiyon özeti (T3); boş dizi = tepki yok | evet | yok (boş) |
 | `thread` | Kökün thread özeti (T1) | **hayır**, ayrı birleşir | kalır |
 | `deletedByModerator` | Mesajı göndereninden başkası sildi (K5) | evet | var olabilir |
+| `attachments` (M4) | Dosya mesajının ekleri ("Dosya mesajı (T10)") | evet | yok |
 
 - **`rev` durumu** `thread` dışındaki bütün alanlardır: M2'nin `rev` kuralı ("Olayları uygulama") bu durumu bir bütün olarak
   uygular ya da yok sayar. `thread` hangi kaynaktan gelirse gelsin, `rev` kuralı çerçevenin durumunu yok saysa bile, "Thread
   (T1)"deki birleştirme kuralıyla ayrıca işlenir.
-- Silme `body`, `metadata`, `mentions`, `reactions` ve `editedAt`'i boşaltır; `parentId`, `kind`, `thread`, `createdAt`,
-  `deletedAt` ve `deletedByModerator` kalır.
+- Silme `body`, `metadata`, `mentions`, `reactions` ve `editedAt`'i (M4: `attachments`'ı da) boşaltır; `parentId`, `kind`,
+  `thread`, `createdAt`, `deletedAt` ve `deletedByModerator` kalır.
 - İstemci tanımadığı bir `kind` değerini taşıyan mesajı "desteklenmeyen mesaj" yer tutucusuyla gösterir; mesaj `seq`'ini ve su
   işareti kurallarındaki yerini korur.
-- `rev`'i değiştiren işlemler M3'te: silme (M2), moderatör silmesi, düzenleme, reaksiyon ekleme ve kaldırma. Her biri konuşmanın
+- `rev`'i değiştiren işlemler M3'te: silme (M2), moderatör silmesi, düzenleme, reaksiyon ekleme ve kaldırma (M4: ayrıca bağlı
+  bir ekin tarama sonucu ve önizlemesi, "Gönderim (M4)"). Her biri konuşmanın
   `rev` sayacından tam bir değer alır ve bir `MessageChanged` üretir; değişiklik yapmayan tekrar `rev` almaz, olay üretmez.
 - **Ack'in anlamı.** `DeleteMessage`'ın `Ack{id, rev}`'i M2'deki gibi `rev` kuralının kaynağıdır (silinmiş durum ack'ten
   kurulabilir), M3'te yalnız saklanan `rev` ack'tekinden kesin küçükken ("Olayları uygulama", "Silme (M3)"). `EditMessage`,
@@ -994,7 +999,8 @@ Gönderen kendi mesajının gövdesini ve mention listesinin **tamamını** değ
 12. **Yazma**: yeni `rev`, gövde ve liste yazılır, `editedAt` = sunucu saati. Mention sayaçları ve herkese seslenmenin `seq`'i
     **değişmez** (T4). Yanıt `Ack{rid, id, rev}`, ardından `MessageChanged` (güncel hâl) her üyeye (görünürlüğe göre).
 
-Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). Kalıcı hatalar M2'deki gibi kalıcıdır.
+Düzenleme silmenin yolundan geçer (konuşma satırı kilidi, `last_rev + 1`). Kalıcı hatalar M2'deki gibi kalıcıdır. **M4
+değişikliği**: dosya mesajının boş açıklaması ve eklerin sığma hesabı: "Düzenleme (M4)".
 
 ### Reaksiyon (`AddReaction`, `RemoveReaction`, T3)
 
@@ -1221,7 +1227,9 @@ verme. Kilidin kipini `m3-teams` seçer. Sonra `conversations` satırları (bird
 `conversation_members`. Takımdan ayrılma ve çıkarma kanal üyeliklerini bu sırayla kaldırır. WebSocket'in mesaj partileri
 (gönderim, düzenleme, silme, reaksiyon) `teams`'i **hiç** kilitlemez: takım rolü gereken iki durumda (takım sahibinin moderatör
 silmesi, eşiğin üstünde herkese seslenme) rolü konuşma kilidinin altında kilitsiz okur; o sırada commit edilen bir rol geri
-alımı zararsızdır (karar bir an önceki rolle verilmiş olur). Sıra hiçbir yolda tersine dönmez.
+alımı zararsızdır (karar bir an önceki rolle verilmiş olur). Sıra hiçbir yolda tersine dönmez. **M4 değişikliği**: sıranın sonuna
+`attachments` eklenir (`teams` → `conversations` → `conversation_members` → `attachments`; "Gönderim (M4)"); kanal adı denetimi
+`teams` kilidinin altındadır ("Kanal adı tekilliği (T16)").
 
 **Arşiv.** Arşivlenmiş konuşma yazma kabul etmez: `SendMessage`, `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction`
 `FORBIDDEN` alır (yukarıdaki sıralarda). Okuma, `MarkRead`, `Focus`, `Typing` ve üyelik işlemleri sürer. Genel kanal
@@ -1359,6 +1367,9 @@ ulaşan istek, sonunda bir şey değiştirmese de kovadan düşer.
 - Kanal başlığı sınırı grup başlığınınkidir (`Yanki:Chat:MaxGroupTitleLength`); kanal ve takım üye sayısına üst sınır yoktur;
   takım başına kanal sayısı sınırlıdır ("Takımlar ve kanallar").
 - Kanalın görünürlüğü oluşturmada seçilir ve v1'de değişmez: `PATCH` gövdesinde `visibility` varsa `400 bad_request`.
+- **M4 değişikliği**: kanal oluşturma ve başlık değiştiren `PATCH` yukarıdaki sıraya `409 conflict` adımını ekler ("Kanal adı
+  tekilliği (T16)"); `/sync` satırı `joinedAt` kazanır ("`/sync` satırının M4 alanı (T16)"); grubun adı `PATCH
+  /api/v1/conversations/{id}` ile değişir ("Grup adı (T16)").
 - Takımı olmayan kanal (M2 tohumlarında var olabilir) `teamId`, `visibility` ve `general` taşımaz ve kanal uçlarında "kanal yok"
   sayılır; M3 böyle kanal oluşturmaz.
 - Thread sayfası "Thread (T1)"de, reaksiyon ayrıntısı "Reaksiyon"da, dizin "Kullanıcı dizini"nde, arama "Arama (M3)"te, kayıp
@@ -1454,7 +1465,7 @@ dahil), thread tabanları, "beni anıyor" işaretleri ve "benim tepkim" bilgiler
 gibi sıfırlar (konuşma "İstemcinin imleçleri"ndeki ilk yüklemeyle yeniden dolar; delik kayıtları da silinir). **Kalanlar**: işlem
 kuyruğu (outbox kayıtları dahil), anahtar-değer kayıtları ve konuşma listesi (`/sync`'in son satırları; ilk uzlaşma onları
 yeniler). Yükseltme tek bir atomik depo işlemidir: yarıda kalırsa bir sonraki açılışta baştan yapılır. Mesaj durumuna alan ekleyen
-her sonraki depolama sürümü aynı kuralı izler.
+her sonraki depolama sürümü aynı kuralı izler (M4: "Depolama sürümü v3").
 
 ### Arama (M3, T10)
 
@@ -1625,6 +1636,375 @@ yeni istemci denetlemez. Denetim koşusu iptal edildiyse (istemci durduruldu) bi
   son `seq`'ini de taşır (`SearchScope.last_seq`; arama düğümü süzme biçimini onunla seçer ve görünürlüğün üst sınırı olarak
   kullanır, kapsamı genişletmez; 0 "bilinmiyor"dur: üst sınır uygulanmaz); `api` düğümü görünür mesajı olmayan kapsamı isteğe
   koymaz (`docs/m3-plan.md` P18 (f), P20 (dz)–(eb)). Ayrıntılar `mesh.proto`'nun yorumlarındadır.
+
+## M4: dosyalar
+
+Bu bölümden "Dosya yönetimi (M4)"nın sonuna kadarki kurallar M4'ün sözleşmesidir (`docs/m4-plan.md` T1, T5, T6, T8–T14, T16;
+sahibin kararları K5, K7, K12 `(Kn)` ile anılır). Çerçeveler ve alanlar `frames.proto`'ya eklemeli olarak girdi; `protoVersion`
+1, `mesh_version` 1 kalır; `mesh.proto` değişmez (dosya mesajının olayları M2'nin `MESSAGE_APPENDED` ve `MESSAGE_CHANGED`
+türleridir). Yükleme, indirme ve güncelleme yalnız HTTP'dir. M4'ün bir M2 ya da M3 kuralını değiştirdiği her yerde o kuralın
+yanında "**M4 değişikliği**" notu bu bölüme gösterir.
+
+### Düzey 4 (T14)
+
+- Düzeyi 4 olan düğüm `Welcome.featureLevel = 4` duyurur ve `Welcome.limits`'in M4 alanlarını doldurur: `maxFileBytes` (alan
+  13; dosya sınırı, bayt) ve `unscannedDownloadAllowed` (alan 14; sınır değil, `lossAuditEnabled` gibi yalnız `true` taşınır:
+  taranmamış dosya bu düğümden indirilebilir, K5). Düzeyi 3 olan düğüm ikisini de yazmaz; M3 duyurusunun baytları değişmez.
+  Düğüm bu iki alanda kendi tuttuğu politikayı duyurur ve onu en çok 60 sn'de bir yenilenen bir önbellekten okur: politika
+  değişikliği bir istemciye, önbellek yenilendikten sonraki ilk bağlantısında ulaşır ("Dosya yönetimi (M4)").
+- **M4 istekleri**: `attachmentIds` taşıyan `SendMessage`, boş gövdeli `EditMessage`. İstemci bunları yalnız `Welcome`'ı
+  `featureLevel ≥ 4` taşıyan bir bağlantıda gönderir; daha düşük duyuran bağlantıda işlem kuyruğunda **geçici olarak** bekler
+  (M3'teki kural 6'nın aynısı, "İşlem kuyruğu (T14)"). **M4 HTTP uçları** (yükleme, indirme, önizleme, grup adı): istemci onları
+  yalnız aldığı en son `Welcome` `featureLevel ≥ 4` taşıdıysa çağırır (M3'ün "M3 HTTP uçları" kuralı, düzey 4 ile). Güncelleme
+  uçları oturumsuzdur ve düzeye bağlı değildir; yönetim uçları paneli açan yöneticinindir.
+- Sunucu, düzey 3'te tanımlı bir isteğe yalnız M2 tablosunun kodlarıyla yanıt verir. Yeni kod `ATTACHMENT_REJECTED` yalnız
+  `attachmentIds` taşıyan `SendMessage`'a döner ("Duyuru ve sürüm uyumu (T8)": düzeyi N'den sonra tanımlanan kod N düzeyindeki
+  isteğe verilmez).
+- **Düzey 3 istemci, düzey 4 sunucu.** Sunucu olayı bir kez kodlar: düzey 3 istemci `kind: MESSAGE_KIND_FILE` taşıyan mesajı
+  "desteklenmeyen mesaj" yer tutucusuyla gösterir ("Mesaj nesnesinin M3 alanları": M3 bu türü hiç üretmediği için tanımadığı tür
+  gibi işlenir), `attachments` alanını bilinmeyen alan olarak yok sayar; açıklamasız dosya mesajının liste satırı ve bildirimi
+  düzey 3 sekmede boş metinle çıkar. Kabul edilen bir geçiş durumudur: T1 gereği böyle bir sekme yalnız yenilenene kadar yaşar.
+- Akış koşucuları akışın kendi düzeyini duyurur ("M4 ekleri"); düzeyin iki yanda 4'e çıkması (`NodeFeatureLevel.Current`,
+  istemcinin düzeyi ve kapısı) `m4-level4`'ün sabit değişikliğidir.
+
+### Dosya mesajı (T10)
+
+**Ek nesnesi** (`yanki.v1.Attachment`, HTTP'de aynı JSON):
+
+| Alan | Anlamı | Sınır |
+|---|---|---|
+| `id` | yüklemenin kimliği; ekin ve indirme ucunun kimliği de odur | UUID |
+| `name` | gönderenin verdiği ad; gösterilir, sunucuda hiçbir zaman yol olarak kullanılmaz | 1–100 UTF-16 birimi; iyi biçimli UTF-16 (eşsiz vekil yok); denetim karakteri (Cc) yok. İstemci daha uzun adı ortasından kısaltır, uzantıyı korur |
+| `mediaType` | `type/subtype` | RFC 6838 §4.2 kısıtlı ad karakterleri (`a-z 0-9 ! # $ & - ^ _ . +`, ilk karakter harf ya da rakam), küçük harf, parametresiz, en çok 100; sunucu dönüştürmez, uymayanı reddeder |
+| `size` | bayt (`int64` dizge) | 1 – dosya sınırı |
+| `width`, `height` | görselin, gönderen istemcinin okuduğu (yönü uygulanmış) piksel boyutları; ikisi birlikte ya da hiç | 1–65.535 |
+| `placeholder` | gönderenin hesapladığı blurhash (K12); istemci tuvale çizer | blurhash base83 alfabesi, 1–64 |
+| `state` | `AttachmentState`: yoksa (`UNSPECIFIED`) **taranıyor**; `CLEAN`; `HARMFUL`; `FAILED` (taranamadı); `NOT_SCANNED` (taranmadı) | — |
+| `hasPreview` | dosyanın küçük resmi tamamlandı ve temiz bulundu: önizleme ucu onu verir | — |
+
+`id`, `name`, `mediaType`, `size`, `width`, `height` ve `placeholder` yükleme açılırken sabitlenir; `state` ve `hasPreview`
+sonradan değişebilir. Metin alanlarının üçü de yükleme açılırken doğrulanır ("Yükleme (T8)"); tel üstündeki sınırları sabittir.
+
+**Mesaj nesnesi.** `attachments` (alan 18) dosya mesajının eklerini `SendMessage.attachmentIds` sırasıyla taşır, en çok 10;
+`rev` durumunun parçasıdır ("Mesaj nesnesinin M3 alanları"ndaki tabloya eklenir: `rev` durumu evet, silinmiş mesajda yok). Ekli
+mesajın türü `MESSAGE_KIND_FILE`'dır; gövdesi isteğe bağlı açıklamadır (boş olabilir).
+
+**Durumların anlamı** (T8, T13, K5). Tamamlamadan sonra çalışan iş eki şu durumlardan birinde bitirir: **temiz** (geçerli
+tarayıcı kanıtı olan düğümde tarandı, tehdit yok); **zararlı** (tarayıcı tehdit buldu; içerik silinir, kayıt ve denetim satırı
+kalır, K7); **taranamadı** (tarayıcı hata verdi ya da belirlenen sürede bitmedi, iş ölü kutusuna düştü, **ya da** bir parçanın
+baytları SQL'deki SHA-256'sıyla uyuşmadı); **taranmadı** (düğümün geçerli tarayıcı kanıtı yok ya da tarama kapalı). İndirme
+yalnız temiz dosyada ve, yönetici "taranmadan indirilebilir" ayarını açtıysa, taranmadı durumundaki dosyada mümkündür (K5); bu
+dosyalar her yerde taranmadı olarak işaretli görünür. Zararlı ve taranamadı durumundaki dosya hiç kimseye, gönderen dahil, hiçbir
+yoldan verilmez.
+
+**Çerçeveye sığma** (T10). Eklerin sınırları çerçeve formülüne en kötü durum terimi olarak girer:
+`64 + n·(256 + 6·ad + tür + yer tutucu)`, `ad` 100, `tür` 100, `yer tutucu` 64 ile ek başına 1.020 bayt, on ek için 10.264 bayt
+(`MessageStateSize.AttachmentListBytes`). Gönderim adım 2'de bu terimi istekteki kimlik sayısıyla sınıra ekler; düzenleme,
+tepki ve tarama sonucunun yazımı mesajın ek sayısıyla aynı terimi birim olarak (`AttachmentUnits`) gövde ve `metadata`
+birimlerine ekler. Eksiz mesaj M3'teki gibi ölçülür. Formül tektir ve en kötü mesajı (M3'ün en kötü durumu ve her alfabenin en
+pahalı karakteriyle doldurulmuş on ek) kuran test onu sabitler.
+
+**Silme.** Silinen mesaj ek taşımaz: silme `attachments`'ı da boşaltır ("Mesaj nesnesinin M3 alanları"ndaki boşaltılan
+alanlara eklenir). Silinmiş mesajın dosyası ve önizlemesi hiçbir yoldan verilmez; blobu temizlik işi siler. Eklerin mesaja
+bağı kalır: silinmiş mesajın eki başka bir mesaja bağlanamaz.
+
+**Düzenleme.** Dosya mesajının açıklaması düzenlenebilir ve boşaltılabilir; ekler düzenlemeyle hiçbir zaman değişmez. Boş gövde
+kuralı yalnız `MESSAGE_KIND_FILE` türünde gevşer ("Düzenleme (M4)").
+
+**Zamanlama.** Mesaj tarama bitmeden gönderilebilir ve "taranıyor" görünür. Gönderimden önce zararlı bulunmuş ya da süresi geçmiş
+yükleme gönderimde reddedilir; taranamadı ya da taranmadı durumundaki tamamlanmış yükleme gönderilebilir (durumuyla görünür).
+Gönderimden sonraki sonuç yalnız mesajın durumudur (yeni `rev`, `MessageChanged`).
+
+### Gönderim (M4)
+
+**M4 değişikliği** ("Gönderim (M3)"): `attachmentIds` taşıyan `SendMessage`'ın sırası şöyledir (ilk başarısız adımın yanıtı döner;
+M3 adımları değişmeden durur):
+
+1. **Çerçeve** (M3) + `attachmentIds`'in her öğesi geçerli UUID, liste yinelenen kimlik içermiyor (kanonik biçimde
+   karşılaştırılır) ve en çok 10 öğe; `body` boş olabilir ama yalnız liste boş değilse (ek yokken boş gövde M2'deki gibi
+   `INVALID_FRAME`) → değilse `Error{INVALID_FRAME, rid}`. On sabit bir sözleşme sınırıdır (K7, ayarlanmaz); uyumlu istemci
+   onu yüklemeden önce reddeder.
+2. **Boyut** (M3) + olayın üst sınırı ekler için `AttachmentListBytes(n)`'i de içerir → `LIMIT_EXCEEDED`.
+3. **Hız** (M2).
+4. **Tekrar** (M2): aynı gönderenin aynı `clientMsgId`'li mesajı varsa özgün yanıt döner; tekrarın `attachmentIds`'i, gövdesi
+   gibi, **yok sayılır** (özgün kazanır; ekler denetlenmez). Bu yüzden ack'i kaybolmuş bir gönderimin yinelemesi "ek zaten bağlı"
+   hatası almaz.
+5. **Üyelik** ve konuşma başına bütçe (M2).
+6. **Kök** (M3), 7. **Herkese seslenme yetkisi** (M3).
+8. **Ekler** (yeni): yazma partisinde, konuşma satırının kilidi tutulurken, her ek kendi satırının kilidi altında okunur. Her
+   ek için: kimlik bu gönderenin bir dosya yüklemesidir (küçük resim değil), bu konuşmanındır, tamamlanmıştır, hiçbir mesaja
+   bağlı değildir, zararlı bulunmamıştır ve süresi geçmemiştir; biri tutmazsa → `Error{ATTACHMENT_REJECTED, rid}`. Ret kalıcıdır,
+   `seq` harcanmaz, harcanmış konuşma başına bütçe geri verilmez (öteki M3 retleri gibi). Tek kod bilerek kullanılır: başkasının
+   yüklemesi ile var olmayan yükleme ayırt edilemez (varlık sızmaz). Gönderen nedeni kendi yüklemelerinde `GET
+   /api/v1/uploads/{id}`'den okur (tamamlanmamış, bağlı, durum, `410`, `404`).
+9. **Arşiv** (M3 adım 8; denetim `seq` ayıran `UPDATE`'in koşulunda kalır).
+10. **Yazma**: yeni `seq`; mesajın türü `MESSAGE_KIND_FILE`; her ek aynı transaction'da mesaja bağlanır; olay her ekin adım 8'de
+    kilidi altında okunan durumunu taşır. Yanıt `Ack{rid, id, seq, createdAt}`, ardından `MessageAppended` (ekleriyle).
+
+`attachmentIds` taşımayan gönderim M3'e göre hiçbir ek ifade çalıştırmaz.
+
+**Kilit sırası** (T10; "Takımlar ve kanallar", Kilit sırası'na eklenir): `teams` → `conversations` → `conversation_members` →
+`attachments`. Dosya mesajının iki yazarı da konuşma satırını önce kilitler: gönderim (yukarıda) ve tarama sonucunun yazımı.
+Hiçbir yol bir ek satırını kilitledikten sonra konuşma satırını kilitlemez.
+
+**Tarama sonucunun yazımı** (T10, T13). Sonucu yazan iş önce ekin konuşmasının satırını kilitler, ekin bağını ondan sonra okur:
+ek bir mesaja bağlıysa ve mesaj silinmemişse yeni bir `rev` alınır, ek satırı ve mesajın durumu yazılır ve bir `MessageChanged`
+(güncel hâl, ekleriyle) her üyeye gider; bağlı değilse yalnız ek satırı yazılır (durum gönderimde mesaja girer). Silinmiş mesaja
+`rev` harcanmaz: yalnız ek satırı yazılır. Küçük resmin sonucu dosyanın `hasPreview`'ını aynı kurala göre değiştirir (dosyanın
+konuşması kilitlenir, dosya bağlıysa ve mesaj silinmemişse yeni `rev`). Değişiklik yapmayan sonuç `rev` almaz.
+
+**Yayın** (T10). `rev`'i yazan tarama işidir; olayı yayına katılan (`api` rolündeki) bir düğüm yayınlar. Yalnız `worker` taşıyan
+düğüm sonucu yazdıktan sonra yayını `api` düğümlerinin aldığı küçük bir işe devreder; olay o iş yayınladığında gider (gecikmesini
+istemcinin uzlaşması zaten kapatır: `rev` SQL'dedir). `yanki doctor` hangi düğümün taradığını ve yayınladığını söyler.
+
+### Düzenleme (M4)
+
+**M4 değişikliği** ("Düzenleme (T2)"): adım 1 boş `body`'yi `INVALID_FRAME` saymaz (düzeyi 4 olan düğümde); adım 5'ten sonra
+yeni adım **5b**: `body` boş ve mesajın türü `MESSAGE_KIND_FILE` değil → `INVALID_FRAME`. Boş gövdeli düzenleme bir M4 isteğidir
+(düzey 3 düğüm onu adım 1'de reddeder). Düzenleme ekleri değiştirmez; adım 11'in sığma denetimi mesajın eklerini
+`AttachmentUnits` ile sayar. Tepki de ("Reaksiyon" adım 8) aynı biçimde sayar.
+
+### Yükleme (T8)
+
+Kendi küçük protokolümüzdür (tus değildir). Uçlar oturum ister (M1 kuralları), hata gövdeleri sohbet gövdesidir ("Hata
+eşlemesi"; M4'ün kodları "Dosya hata kodları (M4)"). Yolun biçimce geçersiz kimliği var olmayan kimlik gibi `404` alır.
+
+| Uç | Gövde → yanıt |
+|---|---|
+| `POST /api/v1/uploads` | dosya: `{"conversationId", "name", "mediaType", "size", "width"?, "height"?, "placeholder"?}`; küçük resim: `{"previewOf", "mediaType", "size"}` → `201 {"upload": Yükleme}` |
+| `PUT /api/v1/uploads/{id}/parts/{n}` | gövde parçanın baytları (`application/octet-stream`), başlık `Content-Digest: sha-256=:<32 baytın base64'ü>:` (RFC 9530, tam bu biçim) → `204` |
+| `GET /api/v1/uploads/{id}` | → `200 {"upload": Yükleme}` |
+| `POST /api/v1/uploads/{id}/complete` | → `200 {"upload": Yükleme}` |
+| `DELETE /api/v1/uploads/{id}` | → `204` |
+
+**Yükleme nesnesi** (yalnız yükleyene): `{"id", "conversationId", "mediaType", "size", "partBytes", "receivedParts",
+"expiresAt"?, "name"?, "previewOf"?, "completed"?, "bound"?, "attachment"?}`. `partBytes` 8 MiB'dır (8.388.608, JSON sayı);
+`receivedParts` SQL'e kaydedilmiş parça numaraları, artan (doğrunun kaynağı sunucudur); `expiresAt` yüklemenin düşeceği an
+(bağlanınca yoktur); `name` yalnız dosyada, `previewOf` yalnız küçük resimde; `completed` ve `bound` yalnız `true` iken yazılır;
+`attachment` tamamlanmış dosyanın, mesajın taşıyacağı ek nesnesidir (durumu ve `hasPreview` dahil).
+
+**Parçalar.** Parça numaraları 1'den başlar; parça sayısı `⌈size / partBytes⌉`'tir; sonuncu dışındaki her parça tam `partBytes`,
+sonuncusu kalandır. Parçalar herhangi bir sırada ve paralel gelebilir.
+
+**Açma sırası** (ilk başarısız adımın yanıtı döner): gövde biçimi (JSON nesnesi değil; iki biçimden tam biri değil; ad, tür ya da
+yer tutucu kuralına uymuyor; boyutlardan yalnız biri ya da aralık dışı; `size` 1'den küçük ya da tamsayı değil; küçük resmin
+türü `image/jpeg`, `image/png`, `image/webp` dışında) → `400 bad_request`; dosya: konuşma yok ya da çağıran üye değil → `404`;
+küçük resim: `previewOf` çağıranın bir dosya yüklemesi değil (yok, başkasının, iptal edilmiş ya da kendisi küçük resim) ya da
+dosyanın mesajı silinmiş → `404`; küçük resim: dosyanın süresi geçmiş → `410 upload_expired`; konuşma arşivli → `403 forbidden`;
+`size` dosya sınırını (küçük resimde 262.144 baytı) aşıyor → `422 limit_exceeded`; adın uzantısı (sondaki nokta ve boşluklar
+atılarak son noktadan sonrası, küçük harfle) yasaklı listede → `422 file_type_blocked`; çağıranın bağlanmamış yüklemeleri
+(aşağıda "Bağlanmamış yükleme sınırı") 100 ya da onların beyan edilen boyutlarının toplamı ile yeni `size` 4 GiB'ı
+(4.294.967.296 bayt) aşıyor → `422 limit_exceeded`; pay ulaşılamıyor → `503 unavailable`; açma → `201`.
+Açma idempotent değildir: yanıtı kaybolan açmanın yinelenmesi ikinci bir oturum açar, ilki süresi geçince temizlenir.
+
+**Parça sırası**: yükleme yok, çağıranın değil ya da iptal edilmiş → `404`; süresi geçmiş → `410 upload_expired`; `n` 1 ile
+parça sayısı arasında değil → `400`; `Content-Digest` yok ya da biçimi tam yukarıdaki değil → `400`; parça zaten kaydedilmiş →
+özet aynıysa `204` (hiçbir şey yazılmaz; yanıt SQL'den), değilse `409 conflict`; gövdenin uzunluğu parçanınkine eşit değil →
+`400` (parça boyutunu aşan gövde çatının `413 limit_exceeded`'ı alabilir); baytların SHA-256'sı başlıktakine eşit değil →
+`422 part_digest_mismatch` (hiçbir şey kaydedilmez; istemci parçayı yeniden gönderir); pay ulaşılamıyor → `503`; yazma → `204`.
+
+**Kurallar** (sunucu; T8). Parçalar paydaki tek geçici dosyaya kendi konumlarına yazılır; oturum ve alınan parçalar SQL'dedir,
+düğümden bağımsızdır (parçalar ve tamamlama farklı düğümlere düşebilir). Parça yazılır, diske boşaltılır, SQL'e kaydedilir, **ancak
+ondan sonra** yanıtlanır. **Kaydedilmiş parça yeniden yazılmaz**: aynı parçanın ikinci gönderimi SQL'den yanıtlanır (yarıda ölen
+bir yazar parçayı bozuk bırakabildiği için). Geçici dosyanın hiçbir tutamacı silmeyi paylaşmaz; yerine almadaki paylaşım ihlali
+"yeniden dene"dir. Tamlık dosyanın uzunluğundan değil SQL satırlarından okunur. Paydaki anahtar kullanıcının verdiği adı
+taşımaz.
+
+**Tamamlama sırası**: `404`; `410 upload_expired`; kaydedilmemiş parça var → `409 parts_missing` (istemci durumu okur, eksik
+parçaları gönderir); küçük resim ve dosyanın zaten tamamlanmış bir küçük resmi var → `409 conflict`; pay ulaşılamıyor → `503`;
+tamamlama → `200`. **Tamamlama yinelenebilir ve dosyayı okumaz**: parçaların tamlığını SQL'den denetler, son anahtarı yerine
+almadan önce SQL'e yazar; tamamlanmış oturumda yineleme aynı yanıtı (aynı eki) döndürür; dosyayı yerinde bulan yineleme satırı
+bitirir. İçeriği kanıtlayan tamamlamadan sonra (tarama kapalıyken de) çalışan iştir: dosyayı bir kez okur, her parçanın SHA-256'sını
+SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve tarama açıksa aynı baytları tarayıcıya verir; uyuşmayan parça
+eki taranamadı durumunda bitirir.
+
+**İptal sırası**: `404`; dosya bir mesaja bağlı → `409 conflict` (dosya mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve
+paydaki dosya kaldırılır; süresi geçmiş yüklemenin iptali de) → `204`. İptal edilmiş yükleme sonra `404` alır.
+
+**Süreler.** Tamamlanmamış oturum açıldıktan **24 saat** sonra düşer; **tamamlanmış ama mesaja bağlanmamış** yükleme tamamlandıktan
+**yedi gün** sonra düşer (bekleyen gönderim çevrimdışı kalabilir); bağlanmış yükleme mesajıyla yaşar. Süresi geçmiş yüklemeye her
+başvuru adlı kalıcı hatadır: HTTP'de `410 upload_expired`, gönderimde `ATTACHMENT_REJECTED`; temizlendikten sonra `404`.
+
+**Küçük resim** (T9, K12). Gönderen istemci görselin küçük resmini, boyutlarını ve yer tutucusunu üretir; sunucu görsel ve PDF
+çözmez. Küçük resim dosyaya `previewOf` ile bağlı ikinci, tek parçalı bir yüklemedir (en çok 262.144 bayt), ayrıca taranır ve
+hiçbir zaman bir mesajın eki değildir. Bir dosyanın en çok bir tamamlanmış küçük resmi olur. Dosyanın `hasPreview`'ı küçük resim
+**temiz** bulunduğunda `true` olur (taranmadı durumundaki küçük resim önizleme vermez; K5 ayarı yalnız dosyanın kendisine
+uygulanır); dosya zararlı bulunursa küçük resmi de silinir ve `hasPreview` `false` olur.
+
+**Bağlanmamış yükleme sınırı** (T8). Kullanıcı başına sayılanlar: hiçbir mesaja bağlanmamış, iptal edilmemiş ve süresi
+geçmemiş yüklemeleri, açık ya da tamamlanmış, dosya ya da küçük resim (küçük resim dosyası bağlanana kadar sayılır). En çok 100
+yükleme (`FileContract.MaxUnboundUploadsPerUser`) ve beyan edilen boyutlarının toplamı en çok 4 GiB
+(`FileContract.MaxUnboundUploadBytesPerUser`); açma yalnız ikisi de yeni yüklemeyle birlikte tutuyorsa başarılıdır. Bağlanma,
+iptal ve süre dolumu yeri boşaltır.
+
+**Hız.** M4'te yükleme uçlarının zamana dayalı hız bütçesi yoktur; bir kullanıcının payda tutabileceği bağlanmamış baytları
+yukarıdaki sınır (100 yükleme, 4 GiB), tek bir isteğinkini parça boyutu sınırlar.
+
+### İndirme ve önizleme (T11)
+
+`GET /api/v1/conversations/{id}/attachments/{attachmentId}` (dosya) ve `GET …/attachments/{attachmentId}/preview` (küçük
+resim). İkisi de çerezli, aynı kökenden GET'tir (Bearer da kabul edilir; imzalı adres M6'dadır).
+
+**Sıra**: konuşma yok ya da çağıran üye değil → `404`; ek bu konuşmanın değil, bir mesaja bağlı değil, mesajı silinmiş ya da
+mesajın `seq`'i çağıranın görünürlük sınırının altında → `404` (aynı gövde; varlık sızmaz); önizlemede `hasPreview` `false` →
+`404`; dosyada durum indirmeye izin vermiyor (taranıyor, zararlı, taranamadı, ya da taranmadı ve düğüm izin vermiyor) → `409
+file_unavailable` (istemci mesajın durumuna bakar); pay ulaşılamıyor → `503`; yanıt. Denetim her istekte yapılır.
+
+**Yanıt.** `200` bütün dosya; `Range` desteklenir (RFC 9110): tek aralık `206` ve `Content-Range`, karşılanamayan aralık `416` ve
+`Content-Range: bytes */<boyut>`, birden çok aralık yok sayılır (`200`); `If-Range` `ETag` ile. Başlıklar: `ETag: "<içeriğin
+SHA-256'sı, küçük onaltılık>"`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`, `Cache-Control: private,
+max-age=31536000, immutable` (ekler değişmez). Dosya her zaman **ek olarak** iner: `Content-Disposition: attachment;
+filename="<ASCII karşılığı>"; filename*=UTF-8''<yüzde kodlu ad>`; `Content-Type` saklanan tür beyaz listedeyse (`image/jpeg`,
+`image/png`, `image/gif`, `image/webp`, `application/pdf`) odur, değilse `application/octet-stream`. Önizleme `Content-Disposition:
+inline` ve küçük resmin türüyle (`image/jpeg`, `image/png` ya da `image/webp`) verilir.
+
+### Grup adı (T16)
+
+`PATCH /api/v1/conversations/{id}`, gövde `{"title": "…"}` → `200 {"conversation": <sync satırı>}`. Gruptaki her üye değiştirir.
+Sıra: çağıran üye değil ya da konuşma yok → `404`; konuşma grup değil (DM, kanal; kanal adı kanal ucundandır) → `400`; gövde
+biçimi (nesne değil, `title` dizge değil ya da boş) → `400`; `title` grup başlığı sınırını aşıyor → `422 limit_exceeded`;
+yönetim kovası → `429`; yazma: başlık aynıysa değişiklik ve olay yok; değiştiyse her üyeye `ConversationUpdated` ("İpuçları
+(M3)"). Grup adları tekil değildir.
+
+### Kanal adı tekilliği (T16)
+
+**M4 değişikliği** ("HTTP API (M3)"): `POST /api/v1/teams/{teamId}/channels` ve başlığı değiştiren `PATCH /api/v1/channels/{id}`
+başlığı denetler: aynı takımda, **çağıranın kanal listesinde gördüğü** (bütün açık kanallar, çağıranın üyesi olduğu özel
+kanallar; takım sahibine bütün özel kanallar; arşivliler dahil) başka bir kanalın katlanmış başlığı yeni başlığın katlanmış hâline
+eşitse (katlama listenin sıralamasının katlamasıdır, "Kullanıcı dizini"; karşılaştırma sıra (ordinal) eşitliğidir) → `409
+conflict`. Oluşturmada denetim "takımın kanal sayısı sınırda → `422`" adımından sonra, oluşturmadan hemen önce; `PATCH`'te "yönetim
+kovası → `429`" adımından sonra, yazmadan hemen öncedir. Denetim takım başına sıraya sokulmuştur: oluşturma ve başlık değiştiren
+her `PATCH` onu `teams` satırının kilidi altında yapar (Kilit sırası değişmez). Genel kanalın saklanan başlığı yoktur, hiçbir
+başlıkla çakışmaz. Aynı anahtarla yinelenen oluşturma (`200`) denetimden önce yanıtlanır. Kanalın kendi başlığını aynı katlanmış
+biçime (ör. büyük/küçük harf) değiştirmek çakışma değildir.
+
+Çağıranın göremediği özel kanalla çakışma **bilerek serbesttir** (o kanalın varlığı sızmaz); bu yüzden aynı katlanmış başlıklı iki
+kanal yine oluşabilir. Var olan çiftlere dokunulmaz. (M3'ün kapanış notundaki "görülemeyen özel kanalın adı sunucu kuralıyla
+kapanır" cümlesi buna göre düzeltilmiştir: o durum açık bırakılmıştır.)
+
+### `/sync` satırının M4 alanı (T16)
+
+| Alan | Anlamı | Yoksa |
+|---|---|---|
+| `joinedAt` | çağıranın şu anki üyeliğinin başladığı an (sunucunun saati; çıkarılıp yeniden eklenen üyede yeniden eklenme anı) | bilinmiyor (düzeyi 4'ün altındaki düğüm) |
+
+Sorgu yine `messages`'a dokunmaz; değer üyelik satırından okunur.
+
+### Depolama sürümü v3 (T12)
+
+M4 istemcisi yerel deposunu v3'e yükseltir. Mesaj durumu `attachments` kazandığı için "Depolama sürümü v2"nin kuralı aynen işler
+(saklanan mesaj durumları ve mesaj başına `rev` kayıtları silinir, su işaretleri sıfırlanır, işlem kuyruğu, anahtar-değer kayıtları
+ve konuşma listesi kalır; tek atomik işlem). Bekleyen gönderimin kaydı eklerin bütün tanımını (ek nesnesinin alanlarını) taşır;
+gönderenin kendi satırı onay gelince biçim değiştirmez. **Daha yeni yerel şema**: M4'ten itibaren istemci kendisinden yeni bir
+depoyu görünce kullanıcıya sorarak siler ve yeniden eşitler (bekleyen gönderim varsa söyler). M3 istemcisi bunu yapamaz: M4'ü
+açmış bir tarayıcıda sunucu M3'e döndürülürse yerel veri elle silinir (`docs/operations.md`).
+
+### Dosya hata kodları (M4)
+
+WS'te yeni kod tek: `ATTACHMENT_REJECTED` (13; yalnız `attachmentIds` taşıyan gönderime, kalıcı; "Gönderim (M4)" adım 8). HTTP'de
+yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
+
+| HTTP | `code` | Ne zaman | İstemci |
+|---|---|---|---|
+| 409 | `conflict` | kaydedilmiş parçaya başka özet; bağlı dosyanın iptali; ikinci küçük resim; kanal adı çakışması | kalıcı |
+| 409 | `parts_missing` | tamamlamada kaydedilmemiş parça | durumu oku, eksik parçaları gönder |
+| 409 | `file_unavailable` | indirmede dosyanın durumu izin vermiyor | mesajın durumunu göster |
+| 410 | `upload_expired` | yüklemenin süresi geçti | dosyayı yeniden ekle |
+| 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar) |
+| 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
+| 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
+| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden |
+
+Ayırt edilenler, istemcinin farklı davrandığı yerlerdir; birleştirilenler (`404`: yok, başkasının, iptal edilmiş, silinmiş mesajın,
+görünürlük dışında; `ATTACHMENT_REJECTED`) ayırt edilince bir şeyin varlığını sızdıracak yerlerdir.
+
+### Düğümün kendi kökeni (M4)
+
+`GET /api/v1/ping` oturumsuzdur (M0'dan beri) ve eklemeli bir alan kazanır: `publicOrigin`, düğümün `Yanki:Server:PublicUrl`'inin
+kökeni (`şema://ana makine[:port]`, RFC 6454 dizgesi: küçük harf, varsayılan port yazılmaz, sonda `/` yok); genel adres
+ayarlanmamışsa alan yoktur. Alan düğüm hakkında başka bir şey söylemez. **Masaüstü kabuğunun kuralı** (T1 a): kabuk köprüsünü bir
+kökene ancak o kökende hata olmayan bir sayfa yüklendikten **ve** kabuğun o kökenden kendisinin aldığı (sayfa betiğine sormadan)
+`publicOrigin` o kökene eşit olduktan sonra sabitler; yalnız https kökeni kabul eder (geliştirme için loopback hariç). Alan yoksa
+ya da eşit değilse köprü verilmez.
+
+### Güncellemeler (M4; T5, T6)
+
+Oturumsuz, salt okunur iki uç (bildirim ve paket iki kez imzalıdır, sürüm bilgisi gizli değildir; M4'te tek kanal vardır):
+
+- `GET /updates/desktop/manifest` → `200 {"format": 1, "keyId", "manifest", "signature"}`, `Cache-Control: no-cache`;
+  hiç zarf yayımlanmamışsa `404 not_found`; SQL ulaşılamıyorsa `503`. Verilen zarf saklananlar içinde `sequence`'i en yüksek
+  olandır (geri çekmenin zarfı da olabilir, aşağıda).
+- `GET /updates/desktop/packages/{version}` → `200` paketin baytları, `Content-Type: application/octet-stream`,
+  `Content-Disposition: attachment; filename="yanki-desktop-<sürüm>.bin"`, `ETag: "<SHA-256>"`, `Cache-Control: public,
+  max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; yayımlanmamış ya da geri çekilmiş sürüm `404`. `Range`
+  desteklenmez (her zaman `200`). Yol da yanıt da çalıştırılabilir bir tür adlandırmaz (ne `.msi`/`.exe` uzantısı ne
+  kurulum paketi türü): WebView2 kurulum paketi saydığı indirmeyi %100'de bekletir, hiç bitirmez (`docs/spike-desktop.md`);
+  kabuk dosyayı kurarken kendisi adlandırır.
+
+**Zarf.** `manifest` bildirimin UTF-8 JSON baytlarının standart (dolgulu) base64'üdür; `signature` o baytlar üzerinde **ECDSA P-256
+/ SHA-256** imzasının 64 baytlık IEEE P1363 biçiminin (`r ‖ s`) standart base64'üdür; `keyId` imzalayan açık anahtarın
+SubjectPublicKeyInfo DER'inin SHA-256'sının ilk 8 baytı, 16 küçük onaltılık rakamdır. İmza JSON'un yeniden biçimlendirilmesine
+bağlı değildir: doğrulanan baytlar okunan baytlardır.
+
+**Bildirim** (imzalı baytlar): `{"format": 1, "product": "yanki-desktop", "platform": "windows-x64", "channel": "stable",
+"sequence": "42", "version": "1.4.0", "package": {"path": "/updates/desktop/packages/1.4.0", "size": "12345678", "sha256":
+"<64 küçük onaltılık>"}, "publishedAt": "…"}`. `sequence` bildirimin sıra numarasıdır: 1 ile 2⁶³−1 arasında pozitif tamsayı,
+`size` gibi `int64` dizgesi (ondalık, başında sıfır yok); her yeni zarfta öncekilerin hepsinden büyüktür, hiç geri gitmez.
+`version` `MAJOR.MINOR.BUILD`'dir (ondalık, başında sıfır yok; MSI sınırları: 0–255, 0–255, 0–65.535); sürümler sayısal olarak
+karşılaştırılır. `version`, `package` ve `publishedAt` (o sürümün yayımlandığı an) birlikte vardır ya da birlikte yoktur:
+yoksa bildirim "sunulan sürüm yok" der.
+
+**Geri çekme imzalı bir ifadedir** (T5 c), imzasız bir silme değil: `withdraw` sırası daha yüksek **yeni** bir zarf yayımlar;
+o zarf geri dönülecek sürümü (yayımlanmış, geri çekilmemiş başka bir sürüm) adlandırır ya da sunulan sürüm olmadığını söyler.
+Bildirim ucu bundan sonra o zarfı verir.
+
+**Kabuğun kuralı** (T5). Uzak sayfa kabuğa yalnız "bak" diyebilir; neyin kurulacağına imzalar karar verir. Bildirimi sayfa betiği
+değil kabuk alır: açılışta, sonra 6 saatte bir (rastgele sapmayla) ve sayfa "bak" dediğinde. Kabuk: `keyId` gömülü
+anahtarlarından biri değilse durur; imzayı gömülü açık anahtarla `manifest`'in çözülmüş baytları üzerinde doğrular, doğrulanmazsa
+durur; ancak sonra bildirimi ayrıştırır; `product`, `platform` ve `channel` kendisininki değilse durur; **sıra**: kabul ettiği en
+yüksek `sequence`'i kalıcı olarak saklar; bildirimin `sequence`'i ondan küçükse ya da ona eşit ama bildirimin baytları o sırada
+kabul ettiğinkinden farklıysa durur; değilse sırayı saklar. Bildirim sürüm sunmuyorsa ya da `version` kendisininkinden büyük
+değilse durur (geçerli imzalı eski sürüm "yeni" diye sunulsa da kurulmaz); paketi WebView2'nin ağ yığınıyla `package.path`'ten
+indirir; indirilen dosyanın boyutunu, SHA-256'sını ve Authenticode imzasını (beklenen imzalayanla) `msiexec`'e verdiği dosyanın
+kendisinde doğrular; biri tutmazsa kurmaz ve bildirir.
+
+**Kalan risk** (M4'te bitiş zamanı yoktur): daha yeni sırayı henüz görmemiş bir kabuğa, sunucunun yanıtlarını denetleyen taraf
+eski imzalı bildirimi verebilir; o taraf güncellemeleri zaten tümüyle de saklayabilir. Bildirime bitiş zamanı eklemek M7'nin
+sertleştirme işidir.
+
+**Yayınlama** (T6; K3). İmzalama anahtarı sunucuda durmaz. Komutlar (`m4-updates-server`):
+
+- `yanki updates sign`: anahtarın bulunduğu makinede çalışır, hiçbir zaman sunucuda; paketi (geri çekmede geri dönülecek
+  sürümün paketini ya da hiçbirini) ve alanları (`version`, `sequence`; ürün, platform ve kanal sabittir) alır, boyutu ve
+  SHA-256'yı paketten hesaplar ve `publish` ile `withdraw`'un aldığı zarf dosyasını yazar.
+- `yanki updates publish`: zarf dosyasını ve paketi alır; zarfın bir sürüm adlandırdığını, o sürümün yayımlanmamış olduğunu,
+  paketin boyutunun ve SHA-256'sının zarftakilerle aynı olduğunu ve `sequence`'in saklanan her zarfınkinden büyük olduğunu
+  denetler; paketi ve zarfı SQL'e yazar.
+- `yanki updates withdraw`: geri çekilecek sürümü ve zarf dosyasını alır; `sequence`'in saklanan her zarfınkinden büyük
+  olduğunu, zarfın adlandırdığı sürümün (varsa) yayımlanmış, geri çekilmemiş ve geri çekilenden başka olduğunu denetler;
+  sürümü geri çekilmiş işaretler ve zarfı yazar.
+- `yanki updates list`: sürümleri (yayımlanmış, geri çekilmiş) ve en yüksek `sequence`'i gösterir.
+
+### Dosya yönetimi (M4)
+
+Admin paneli uçları (`docs/admin-api.md`'nin kuralları: oturum, eylem, admin hata gövdesi; K11 (a): hiçbir yanıt dosyanın adını ya
+da içeriğini taşımaz):
+
+| Uç | Eylem | Gövde → yanıt |
+|---|---|---|
+| `GET /api/v1/admin/files/policy` | `FilesRead` | → `200 {"maxFileBytes", "blockedExtensions", "unscannedDownloadAllowed"}` |
+| `PUT /api/v1/admin/files/policy` | `FilesPolicyWrite` | aynı nesnenin tamamı → `200` saklanan politika; denetim kaydı yazılır |
+| `GET /api/v1/admin/files?state=&limit=&cursor=` | `FilesRead` | `state`: `harmful`, `failed`, `not-scanned` (zorunlu); `limit` 1–500 (varsayılan 100) → `200 {"files": [Dosya], "nextCursor"?}`, yeniden eskiye |
+
+Politika SQL'de tek satırdır, bütün düğümler aynı satırı görür (tablo `m4-files-store`'un göçüyle gelir); satır yoksa
+varsayılanlar geçerlidir (100 MiB, varsayılan liste, `false`). M4'te `maxFileBytes` tarama açık da kapalı da **her zaman** 1 ile
+128 MiB (134.217.728, `FileContract.MaxFileBytesCeiling`) arasındadır (T13: tarayıcının okuduğu gösterilen boyut); aralık dışı
+`400`. Taramanın açık ya da kapalı olması politikanın parçası değildir: düğüm yapılandırmasıdır (`Yanki:Files`), her düğümde
+aynıdır, operatör ayarlar; yönetim API'siyle okunmaz ve yazılmaz. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en
+çok 200 öğe, her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan
+`400`. Düğüm politikayı en çok 60 sn'de bir yenilenen bir önbellekten okur: değişiklik yeni açmalara ve indirmelere en geç 60 sn
+içinde uygulanır, bir istemcinin `Welcome`'ına önbellek yenilendikten sonraki ilk bağlantısında girer ("Düzey 4 (T14)"). **Dosya** nesnesi: `{"id", "conversationId", "uploaderId", "mediaType", "size",
+"state", "createdAt", "sha256"?, "messageId"?, "scannedAt"?, "contentDeleted"?}`.
 
 ## Altın fixture biçimi (v1)
 
@@ -1829,3 +2209,37 @@ motor değişikliği o testi yeni olay türleriyle koşar (T14):
 - thread istemci kuralı 3'ün `b < H` dalı ("Thread (T1)");
 - "benim tepkim"in ve mention sayacının herhangi bir olay sıralamasında sunucuyla aynı sonuca yakınsaması (akışlar birer
   sıralamayı sabitler).
+
+### M4 ekleri
+
+M4 akışları da `format: 2`'dir, `api/fixtures/chat`'tedir ve `featureLevel: 4` taşır. Aşağıdakiler eklemelidir: M2 ve M3 dosyaları
+değişmeden aynı anlamı taşır.
+
+**Akışın düzeyi** (T14). Sunucu koşucusu ve başvuru sunucusu akışın kendi düzeyini duyurur: `featureLevel` taşıyan akışta düğüm
+`Welcome.featureLevel`'da o değeri (ve o düzeyin `limits` alanlarını) duyurur; taşımayan akışta (M2 ve v1) düğümün varsayılanını.
+Böylece düğümün varsayılan düzeyi 4'e çıktığında dondurulmuş M3 akışları bayt bayt aynı kalır. Sınama (`m4-contracts`): 32 M3
+akışının 30'u bir `Welcome`'da `featureLevel: 3` bekler (20'si sunucunun da koştuğu akış), bu yüzden duyurulan düzeye bağlıdır;
+hiçbir M2 ve v1 akışı `featureLevel` ya da tam (`{{exact}}`) bir `Welcome` beklemez. Başvuru sunucusunda her akışa düzey 4
+duyurulunca tam o 20 akış düştü, M2 ve v1 akışlarının hepsi geçti. Sunucu koşucusu düzeyi 4'e kadar olan akışı koşar (düzey yalnız duyuruyu
+belirlediği için M4 akışı, düğümün varsayılanı 3 iken de koşar); başvuru sunucusu uyguladığı düzeyin üstündeki akışı "bekliyor"
+olarak atlar (`m4-client-core-files` onu 4'e çıkarır); istemci koşucusu M3'teki gibi istemcinin düzeyine bakar.
+
+**Kilit.** Bir M4 akışı onu geçiren paketle gelir; hiçbir paket onun için `api/fixtures/v1.lock.json`'u değiştirmez.
+`ContractLockTests`, `api/fixtures/chat`'teki kendi düzeyi (`featureLevel`) 4 olan ve kilitte adı geçmeyen akışı, yapının düzeyi
+(`NodeFeatureLevel.Current`) 4'ün altında kaldıkça kendiliğinden "dışarıda, M4" sayar; düzeyi 4'ün altındaki her akış ve
+`chat` dışındaki her fixture için denetim değişmeden katıdır (kilitte yoksa hata). `m4-level4` düzeyi 4'e çıkarırken M4 akışları
+liderin kilit commit'iyle `flows` listesine girer ve dondurulur; o andan sonra kilitte adı geçmeyen düzey 4 akışı da hatadır.
+
+**Yüklemeler akışta.** Akış biçimi küçük bir ikili gövde biçimi kazanır; yüklemenin kesinti, düğüm değişimi ve çok parçalı
+yolları akışların değil `m4-files-upload`'ın bütünleştirme testlerinin işidir (parça 8 MiB'dır; bir akış en çok tek parçalı bir
+dosya yükler):
+
+- `http` adımının `request`'i `headers` taşıyabilir (küçük harfli adlar, dizge değerler, yer tutucular doldurulur) ve `json`
+  yerine `body: {"text": "…"}` taşıyabilir: koşucu metnin UTF-8 baytlarını gövde olarak gönderir, `content-type` başlığı
+  verilmediyse `application/octet-stream` ile. Parçanın `content-digest` başlığını akış yazar (metnin SHA-256'sı).
+- `response` `json` yerine `text` taşıyabilir: gövde UTF-8 olarak tam bu metin olmalıdır (indirme). Yalnız `status` ve
+  `headers` yazılan adımda gövde denetlenmez.
+- `server-action` `{action: "scan-settle", verdict?}`: tamamlanmış ve sonucu olmayan her yüklemenin taraması `verdict` ile biter
+  (`clean` varsayılan, `harmful`, `failed`, `not-scanned`); adım sonuçlar ve onların `rev`'leri commit edilince biter. Akış
+  düzeneklerinde tarama kendiliğinden bitmez: sonuç yalnız bu eylemle gelir (sonucun gönderimden önce mi sonra mı geldiğini akış
+  seçer). Sahte tarayıcı ve eylem sunucu tarafında `m4-files-scan`'ın, başvuru sunucusunda `m4-client-core-files`'ındır.

@@ -33,6 +33,9 @@ internal sealed record FlowFixture(
     /// <summary>The feature level of M3 (P1): what an M3 node announces and an M3 flow needs.</summary>
     public const int M3FeatureLevel = 3;
 
+    /// <summary>The feature level of M4 (docs/m4-plan.md T14): what an M4 flow needs.</summary>
+    public const int M4FeatureLevel = 4;
+
     /// <summary>Fixture knobs a runner maps onto its own options (M2, then "M3 ekleri").</summary>
     public static readonly IReadOnlySet<string> LimitKeys = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -187,7 +190,13 @@ internal static partial class FlowFixtureParser
     private static readonly HashSet<string> ServerActions = new(StringComparer.Ordinal)
     {
         "drain", "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay",
-        "unavailable-next", "lose-next-live", "index-sync",
+        "unavailable-next", "lose-next-live", "index-sync", "scan-settle",
+    };
+
+    /// <summary>The verdicts of <c>scan-settle</c> (docs/protocol.md "M4 ekleri").</summary>
+    internal static readonly IReadOnlySet<string> ScanVerdicts = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "clean", "harmful", "failed", "not-scanned",
     };
 
     private static readonly HashSet<string> ActorActions = new(StringComparer.Ordinal)
@@ -777,10 +786,31 @@ internal static partial class FlowFixtureParser
                 Require(response.TryGetProperty("status", out JsonElement status) && status.GetInt32() >= 100, where, "\"response.status\" is required");
                 if (response.TryGetProperty("headers", out JsonElement headers))
                 {
-                    foreach (JsonProperty header in headers.EnumerateObject())
-                    {
-                        Require(!header.Name.Any(char.IsUpper), where, $"header \"{header.Name}\" must be lower case");
-                    }
+                    RequireHeaders(headers, where, "response.headers");
+                }
+
+                // M4 ("M4 ekleri"): request headers, a text body instead of json, and a text response.
+                if (request.TryGetProperty("headers", out JsonElement requestHeaders))
+                {
+                    RequireHeaders(requestHeaders, where, "request.headers");
+                }
+
+                if (request.TryGetProperty("body", out JsonElement requestBody))
+                {
+                    Require(!request.TryGetProperty("json", out _), where, "\"request\" takes \"json\" or \"body\", not both");
+                    Require(
+                        requestBody.ValueKind == JsonValueKind.Object
+                            && requestBody.TryGetProperty("text", out JsonElement text)
+                            && text.ValueKind == JsonValueKind.String
+                            && requestBody.EnumerateObject().Count() == 1,
+                        where,
+                        "\"request.body\" must be {\"text\": \"…\"}");
+                }
+
+                if (response.TryGetProperty("text", out JsonElement responseText))
+                {
+                    Require(responseText.ValueKind == JsonValueKind.String, where, "\"response.text\" must be a string");
+                    Require(!response.TryGetProperty("json", out _), where, "\"response\" takes \"json\" or \"text\", not both");
                 }
 
                 return new FlowStep(dir, actor, null, raw);
@@ -789,6 +819,12 @@ internal static partial class FlowFixtureParser
                 string action = RequireString(raw, "action", where);
                 Require(ServerActions.Contains(action), where, $"unknown server action \"{action}\"");
                 Require(!ActorActions.Contains(action) || actor is not null, where, $"server action \"{action}\" needs an \"actor\"");
+                if (raw.TryGetProperty("verdict", out JsonElement verdict))
+                {
+                    Require(action == "scan-settle", where, "\"verdict\" belongs to scan-settle");
+                    Require(verdict.ValueKind == JsonValueKind.String && ScanVerdicts.Contains(verdict.GetString()!), where, "\"verdict\" must be clean, harmful, failed or not-scanned");
+                }
+
                 return new FlowStep(dir, actor, action, raw);
 
             default:
@@ -977,6 +1013,17 @@ internal static partial class FlowFixtureParser
 
     private static bool TryParseSeq(string text, out long seq) =>
         long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out seq);
+
+    /// <summary>An object of lower-case header names with string values.</summary>
+    private static void RequireHeaders(JsonElement headers, string where, string name)
+    {
+        Require(headers.ValueKind == JsonValueKind.Object, where, $"\"{name}\" must be an object");
+        foreach (JsonProperty header in headers.EnumerateObject())
+        {
+            Require(!header.Name.Any(char.IsUpper), where, $"header \"{header.Name}\" must be lower case");
+            Require(header.Value.ValueKind == JsonValueKind.String, where, $"header \"{header.Name}\" must be a string");
+        }
+    }
 
     private static string RequireString(JsonElement element, string property, string where)
     {

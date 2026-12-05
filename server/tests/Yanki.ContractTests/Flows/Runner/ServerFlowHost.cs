@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Configuration;
 using Yanki.Core.Domain;
 using Yanki.Core.Hosting;
@@ -183,6 +184,10 @@ internal sealed class ServerFlowHostBuilder
 
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
+                // T14: the node announces the flow's own level, so a frozen flow keeps its bytes when the default moves.
+                services.RemoveAll<NodeFeatureLevel>();
+                services.AddSingleton(new NodeFeatureLevel(FlowServerSupport.AnnouncedLevel(fixture)));
+
                 // The fault decorators only for a flow that arms one: every other flow runs on the product's services alone.
                 if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "unavailable-next" or "lose-next-live" }))
                 {
@@ -265,6 +270,10 @@ internal sealed class ServerFlowHost : IFlowHost
         _indexDirectory is null
             ? throw new InvalidOperationException("This host has no search role (the flow has no index-sync step).")
             : FlowIndexSync.WaitAsync(_factory.Services, _indexDirectory, cancellationToken);
+
+    // M4 (docs/protocol.md "M4 ekleri"): m4-files-scan registers the fake scanner in this host and settles through it.
+    public Task ScanSettleAsync(string verdict, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("scan-settle: the fake scanner of the flow host is m4-files-scan's.");
 
     public async ValueTask DisposeAsync()
     {

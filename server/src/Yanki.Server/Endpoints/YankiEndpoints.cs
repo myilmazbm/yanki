@@ -1,6 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Hosting;
 
 namespace Yanki.Server.Endpoints;
@@ -14,7 +18,17 @@ public sealed record LivenessResponse(string Status);
 /// <param name="NodeId">Id of the node that answered.</param>
 /// <param name="Roles">Roles the node runs, e.g. <c>["api","worker"]</c>.</param>
 /// <param name="ServerTime">Server clock, used by clients to detect skew.</param>
-public sealed record PingResponse(string Version, string NodeId, IReadOnlyList<string> Roles, DateTimeOffset ServerTime);
+/// <param name="PublicOrigin">
+/// M4 (T1 (a)): the origin (<c>scheme://host[:port]</c>, the default port omitted) of <c>Yanki:Server:PublicUrl</c>;
+/// omitted when no public url is configured. The desktop shell pins its bridge to an origin only when this value, fetched
+/// by the shell itself from that origin, equals it (docs/protocol.md "Düğümün kendi kökeni (M4)").
+/// </param>
+public sealed record PingResponse(
+    string Version,
+    string NodeId,
+    IReadOnlyList<string> Roles,
+    DateTimeOffset ServerTime,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicOrigin = null);
 
 /// <summary>
 /// The endpoints owned by the host itself. Module endpoints are mapped from
@@ -56,17 +70,39 @@ internal static class YankiEndpoints
             AllowCachingResponses = false,
         });
 
+        // Anonymous on every role. The public origin is read once: PublicUrl is not reloaded while the node runs.
+        var publicOrigin = PublicOriginOf(app.Services.GetRequiredService<IOptions<ServerOptions>>().Value.PublicUrl);
         app.MapGet(PingPath, (INodeInfo node, TimeProvider time) => TypedResults.Ok(new PingResponse(
             node.Version,
             node.NodeId,
             NodeRoles.Split(node.Roles),
-            time.GetUtcNow())))
+            time.GetUtcNow(),
+            publicOrigin)))
             .WithName("Ping");
 
         if (app.Environment.IsDevelopment())
         {
             app.MapOpenApi();
         }
+    }
+
+    /// <summary>
+    /// The serialized origin (RFC 6454) of an absolute http or https url: lower-case scheme and host, the port only when it
+    /// is not the scheme's default, no trailing slash; null when the url is missing or not such a url.
+    /// </summary>
+    internal static string? PublicOriginOf(string? publicUrl)
+    {
+        if (string.IsNullOrWhiteSpace(publicUrl) ||
+            !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return null;
+        }
+
+        string host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost;
+        return uri.IsDefaultPort
+            ? $"{uri.Scheme}://{host}"
+            : string.Create(CultureInfo.InvariantCulture, $"{uri.Scheme}://{host}:{uri.Port}");
     }
 
     private static async Task WriteReadinessAsync(HttpContext context, HealthReport report, bool includeErrors)

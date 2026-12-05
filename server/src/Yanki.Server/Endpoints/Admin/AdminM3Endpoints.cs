@@ -145,6 +145,9 @@ public static class AdminM3Endpoints
             .AdminProblems(StatusCodes.Status404NotFound)
             .RequireAuthz(AuthzAction.TeamsModerate);
 
+        // M4 (m4-contracts): the file policy and file lists on the same group (AdminFileEndpoints).
+        group.MapYankiAdminFiles();
+
         return group;
     }
 

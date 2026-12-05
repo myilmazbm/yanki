@@ -1,4 +1,5 @@
 using Yanki.Core.Configuration;
+using Yanki.Core.Files;
 using Yanki.Core.Text;
 
 namespace Yanki.Core.Conversations;
@@ -16,6 +17,17 @@ namespace Yanki.Core.Conversations;
 /// at the configured limits. The mention list and the summary are bounded by their limits, so only body and metadata
 /// are left to measure: <see cref="MaxTextUnits"/> is the largest number of body plus metadata units whose event still
 /// fits <c>MaxFrameBytes</c> whatever the list and the summary hold.</para>
+/// <para><b>M4 (T10), a file message.</b> Its attachments take <see cref="AttachmentUnits"/> of the same bound: the write
+/// batch adds <c>AttachmentUnits(n)</c> for the message's <c>n</c> attachments to the units it measures, and the send's
+/// step 2 adds <see cref="AttachmentListBytes"/> of its <c>n</c> ids to the bytes it bounds. Send, edit, reaction and the
+/// scan result's write measure with this one formula; a message without attachments measures exactly as in M3 (no
+/// attachment term), so a node with a small <c>MaxFrameBytes</c> keeps its text edits.</para>
+/// <para><b>M4, the attachment term.</b> <c>64 + n·(256 + 6·name + type + placeholder)</c> with the bounds of
+/// <see cref="FileContract"/>: the name may hold any character (6 bytes per unit escaped), the media type and the
+/// placeholder only ASCII characters counted at 1 byte (<see cref="AttachmentBytes"/>); 256 bytes hold the id, the size, the dimensions, the state, the flag and
+/// every key. Ten attachments: 10,264 bytes (docs/m4-plan.md T10: the worst message is 65,168 ≤ 65,536 bytes). The term
+/// holds only while the alphabets hold; the unit test builds the largest record with each alphabet's costliest
+/// character.</para>
 /// <para><b>What the SQL side measures.</b> <c>units = body units + metadata units</c> in UTF-16 code units of the state
 /// after the write: for an edit the new body's <c>string.Length</c> (a parameter) plus
 /// <c>ISNULL(DATALENGTH(metadata), 0) / 2</c> of the stored <c>nvarchar</c>; for a reaction
@@ -23,7 +35,8 @@ namespace Yanki.Core.Conversations;
 /// (<c>TooLarge</c>, no rev spent) when <c>units &gt; MaxTextUnits</c>. Nothing else is measured in SQL.</para>
 /// <para>The bound is an upper bound, not an exact encoding: a state it refuses could in a rare case have fit. With the
 /// defaults (body 4,000 units, metadata 4,096 bytes, 20 mentions, 20 emojis, 64 KiB frames) no state reaches it; only a
-/// raised metadata limit or a lowered frame limit can. A wire mapping that grows the encoded message (m3-hub's
+/// raised metadata limit or a lowered frame limit can (M4: with ten attachments at their worst the bound still holds
+/// body plus metadata at their limits at 64 KiB). A wire mapping that grows the encoded message (m3-hub's
 /// <c>ChatFrames</c>) must stay inside <see cref="EnvelopeBytes"/>; m3-hub pins that with the largest record.</para>
 /// </remarks>
 public static class MessageStateSize
@@ -55,6 +68,28 @@ public static class MessageStateSize
     public static long ReactionSummaryBytes(int maxReactionsPerMessage) =>
         ((long)Math.Max(0, maxReactionsPerMessage) * (ReactionEntryOverheadBytes + ((long)EmojiSet.MaxLength * MaxEscapedBytesPerUnit)))
         + ((long)ChatOptions.MaxReactionUsersPerSummary * IdBytes);
+
+    /// <summary>
+    /// M4 (T10): one attachment at its worst: 256 bytes of id, size, width, height, state, preview flag and keys, the
+    /// name at <see cref="FileContract.MaxNameLength"/> units of 6 bytes, the media type at
+    /// <see cref="FileContract.MaxMediaTypeLength"/> and the placeholder at <see cref="FileContract.MaxPlaceholderLength"/>
+    /// characters of 1 byte (the files study measured the wire's encoder on both alphabets; the unit test builds the record
+    /// with each alphabet's costliest character as the encoder writes it and holds it to this bound).
+    /// </summary>
+    public const int AttachmentBytes =
+        256 + (FileContract.MaxNameLength * MaxEscapedBytesPerUnit) + FileContract.MaxMediaTypeLength + FileContract.MaxPlaceholderLength;
+
+    /// <summary>M4 (T10): the attachment list of <paramref name="count"/> attachments at its worst; 0 when there is none (the field is absent).</summary>
+    public static long AttachmentListBytes(int count) =>
+        count <= 0 ? 0 : 64L + ((long)count * AttachmentBytes);
+
+    /// <summary>
+    /// M4 (T10): what <paramref name="count"/> attachments take from <see cref="MaxTextUnits"/>, in units
+    /// (<see cref="AttachmentListBytes"/> over <see cref="MaxEscapedBytesPerUnit"/>, rounded up). A file message fits when
+    /// its body plus metadata units plus this stay at or below the bound; 0 for a message without attachments.
+    /// </summary>
+    public static int AttachmentUnits(int count) =>
+        (int)((AttachmentListBytes(count) + MaxEscapedBytesPerUnit - 1) / MaxEscapedBytesPerUnit);
 
     /// <summary>
     /// The bound the write batch checks (<c>MessageEditRequest.MaxTextUnits</c>, <c>ReactionWriteRequest.MaxTextUnits</c>):

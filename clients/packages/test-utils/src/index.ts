@@ -114,6 +114,7 @@ export type {
   FlowSeedMessageBatch,
   FlowSeedTeam,
   FlowSeedUserInfo,
+  FlowScanVerdict,
   FlowServerAction,
   FlowStep,
 } from './flow.js';

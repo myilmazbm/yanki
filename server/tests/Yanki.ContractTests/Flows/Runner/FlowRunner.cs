@@ -213,8 +213,37 @@ internal sealed class FlowRunner
             message.Content = new StringContent(FlowMatcher.Resolve(body, _world, _bindings).GetRawText(), Encoding.UTF8, "application/json");
         }
 
+        // M4 ("M4 ekleri"): a text body sent as its UTF-8 bytes, with the step's content-type (octet-stream by default),
+        // and the step's other request headers.
+        string? contentType = null;
+        if (request.TryGetProperty("headers", out JsonElement requestHeaders))
+        {
+            foreach (JsonProperty header in requestHeaders.EnumerateObject())
+            {
+                string value = FlowMatcher.ResolveString(header.Value.GetString()!, _world, _bindings);
+                if (header.Name == "content-type")
+                {
+                    contentType = value;
+                }
+                else
+                {
+                    message.Headers.TryAddWithoutValidation(header.Name, value);
+                }
+            }
+        }
+
+        if (request.TryGetProperty("body", out JsonElement textBody))
+        {
+            message.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(FlowMatcher.ResolveString(textBody.GetProperty("text").GetString()!, _world, _bindings)));
+            message.Content.Headers.TryAddWithoutValidation("Content-Type", contentType ?? "application/octet-stream");
+        }
+
         using HttpResponseMessage reply = await client.SendAsync(message, cancellationToken);
         string text = await reply.Content.ReadAsStringAsync(cancellationToken);
+        if (response.TryGetProperty("text", out JsonElement expectedText))
+        {
+            Assert.True(string.Equals(expectedText.GetString(), text, StringComparison.Ordinal), $"expected the body \"{expectedText.GetString()}\" but got \"{text}\"");
+        }
         Assert.True(response.GetProperty("status").GetInt32() == (int)reply.StatusCode, $"expected HTTP {response.GetProperty("status").GetInt32()} but got {(int)reply.StatusCode}: {text}");
 
         if (response.TryGetProperty("json", out JsonElement expectedJson))
@@ -261,6 +290,9 @@ internal sealed class FlowRunner
                 break;
             case "index-sync":
                 await _host.IndexSyncAsync(cancellationToken);
+                break;
+            case "scan-settle":
+                await _host.ScanSettleAsync(step.Raw.TryGetProperty("verdict", out JsonElement verdict) ? verdict.GetString()! : "clean", cancellationToken);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
@@ -359,12 +391,27 @@ internal sealed class FlowRunner
 /// </summary>
 internal static class FlowServerSupport
 {
-    /// <summary>The highest <c>featureLevel</c> the server under test supports: the node announces M3 (P19 b).</summary>
-    public const int SupportedFeatureLevel = FlowFixture.M3FeatureLevel;
+    /// <summary>
+    /// The highest <c>featureLevel</c> the server runner runs: M4 (docs/m4-plan.md T14). The level gates the announcement
+    /// only (P19 b), so the host announces each flow's own level (<see cref="AnnouncedLevel"/>) and a frozen flow stays
+    /// byte-identical when <c>NodeFeatureLevel.Current</c> moves; an M4 flow runs before the node announces M4 by default.
+    /// </summary>
+    public const int SupportedFeatureLevel = FlowFixture.M4FeatureLevel;
 
     public const string ClientOnlyReason = "client-only flow (serverReplay: false): no server runner runs it";
 
-    public const string AboveSupportedLevelReason = "featureLevel above 3: the server under test announces 3";
+    public const string AboveSupportedLevelReason = "featureLevel above 4: the server runner runs up to 4";
+
+    /// <summary>
+    /// The level the host announces for <paramref name="fixture"/>: the flow's own level when it names one (an M3 flow
+    /// sees <c>featureLevel: 3</c>, an M4 flow 4), the node's default for a flow without one (M2 and v1 flows, which depend
+    /// on no announced level: none expects <c>featureLevel</c> or an exact <c>Welcome</c>).
+    /// </summary>
+    public static int AnnouncedLevel(FlowFixture fixture)
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+        return fixture.FeatureLevel > FlowFixture.DefaultFeatureLevel ? fixture.FeatureLevel : Yanki.Core.Hosting.NodeFeatureLevel.Current;
+    }
 
     /// <summary>Why a server runner does not run <paramref name="fixture"/>, or null when it runs it.</summary>
     public static string? WhyNotRun(FlowFixture fixture)
