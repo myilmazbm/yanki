@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { DESKTOP_EVENT, desktopActive } from '../../platform/desktop.ts';
 
 /**
  * A user's choice about browser notifications (P20 (bk)): whether to show them at all, and how
@@ -87,9 +88,11 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   // The permission can change in the browser's own settings; look again when the page returns.
   window.addEventListener('focus', listener);
+  window.addEventListener(DESKTOP_EVENT, listener);
   return () => {
     listeners.delete(listener);
     window.removeEventListener('focus', listener);
+    window.removeEventListener(DESKTOP_EVENT, listener);
   };
 }
 
@@ -99,6 +102,8 @@ export function useNotifyPrefs(userId: string | null): NotifyPrefs {
 }
 
 export function getNotifyPermission(): NotifyPermission {
+  // Inside the desktop shell notifications are the shell's (Windows' own settings rule them).
+  if (desktopActive()) return 'granted';
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
@@ -108,6 +113,7 @@ export function useNotifyPermission(): NotifyPermission {
 
 /** Asks the browser; call only from the user's own action (a click on the settings switch). */
 export async function requestNotifyPermission(): Promise<NotifyPermission> {
+  if (desktopActive()) return 'granted';
   if (typeof Notification === 'undefined') return 'unsupported';
   const answer = await Notification.requestPermission();
   notify();

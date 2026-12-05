@@ -13,6 +13,12 @@ import {
   useUnreadConversationCount,
 } from '../../data/index.ts';
 import type { DirectoryLookup } from '../../data/index.ts';
+import {
+  desktopClearNotifications,
+  desktopNotify,
+  desktopSetUnread,
+  startDesktop,
+} from '../../platform/desktop.ts';
 import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
 import type { SessionState } from '../../platform/lifecycle.ts';
 import { textMessages } from '../../text/messages.ts';
@@ -60,6 +66,9 @@ function useTitleCounter(): void {
   useEffect(() => {
     document.title = title;
   }, [title]);
+  useEffect(() => {
+    desktopSetUnread(count);
+  }, [count]);
   useEffect(
     () => () => {
       document.title = brand.name;
@@ -143,6 +152,12 @@ function useMessageNotifications(): void {
   // lives in effects only: it reads refs when it decides, never while rendering.
   const notifier = useRef<MessageNotifier | null>(null);
   useEffect(() => {
+    // Inside the desktop shell: a clicked notice or a `yanki://` link opens its path here.
+    startDesktop((path) => {
+      router.history.push(path);
+    });
+  }, [router]);
+  useEffect(() => {
     notifier.current = new MessageNotifier({
       listMessages: (id, query) => client.listMessages(id, query),
       selfId: () => client.store.getState().userId,
@@ -180,6 +195,7 @@ function useMessageNotifications(): void {
           content,
           team,
         );
+        if (desktopNotify(view.id, title, body, view.id)) return;
         let shown: Notification;
         try {
           // `tag`: a newer message of the same conversation replaces the older notification.
@@ -221,6 +237,7 @@ function track(notification: Notification): void {
 
 /** Closes every notification this page showed and that is still open. */
 export function closeShownNotifications(): void {
+  desktopClearNotifications();
   for (const notification of shownNotifications) notification.close();
   shownNotifications.clear();
 }
