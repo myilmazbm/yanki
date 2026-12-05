@@ -324,15 +324,19 @@ public sealed class ConversationCommands
     /// <param name="cancellationToken">Cancellation.</param>
     public async Task<GroupRenameOutcome> RenameGroupAsync(Guid conversationId, Guid actorId, string? title, bool bodyTooLarge, CancellationToken cancellationToken)
     {
-        // Membership and type before the body and the bucket (as the member add): a non-member learns neither the type
-        // nor anything else, and spends nothing. Read uncached: the authoritative answer.
-        ConversationMembersSnapshot? snapshot = await _reader.ReadMembersAsync(conversationId, cancellationToken);
-        if (snapshot is null || !snapshot.Members.Any(m => m.UserId == actorId))
+        // Membership and type before the body and the bucket: a non-member learns neither the type nor anything else, and
+        // spends nothing. The node's member cache answers (the conversation's type never changes); a cache that does not
+        // list the caller is confirmed with a one-row read, so a member added a moment ago on another node is not
+        // refused. No member list is read from SQL here: a PATCH aimed at a General channel of 50k members costs one
+        // cached lookup. The write batch re-checks membership and type under the conversation row lock.
+        ConversationMembership? membership = await _memberships.GetAsync(conversationId, cancellationToken);
+        if (membership is null
+            || (!membership.IsMember(actorId) && !await _reader.IsMemberAsync(conversationId, actorId, cancellationToken)))
         {
             return GroupRenameOutcome.Failed(ConversationOutcomeStatus.NotFound);
         }
 
-        if (snapshot.Type != ConversationType.Group)
+        if (membership.Type != ConversationType.Group)
         {
             return GroupRenameOutcome.Failed(ConversationOutcomeStatus.BadRequest);
         }
