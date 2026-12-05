@@ -1639,7 +1639,7 @@ yeni istemci denetlemez. Denetim koşusu iptal edildiyse (istemci durduruldu) bi
 
 ## M4: dosyalar
 
-Bu bölümden "Dosya yönetimi (M4)"nın sonuna kadarki kurallar M4'ün sözleşmesidir (`docs/m4-plan.md` T5, T6, T8–T14, T16;
+Bu bölümden "Dosya yönetimi (M4)"nın sonuna kadarki kurallar M4'ün sözleşmesidir (`docs/m4-plan.md` T1, T5, T6, T8–T14, T16;
 sahibin kararları K5, K7, K12 `(Kn)` ile anılır). Çerçeveler ve alanlar `frames.proto`'ya eklemeli olarak girdi; `protoVersion`
 1, `mesh_version` 1 kalır; `mesh.proto` değişmez (dosya mesajının olayları M2'nin `MESSAGE_APPENDED` ve `MESSAGE_CHANGED`
 türleridir). Yükleme, indirme ve güncelleme yalnız HTTP'dir. M4'ün bir M2 ya da M3 kuralını değiştirdiği her yerde o kuralın
@@ -1650,6 +1650,8 @@ yanında "**M4 değişikliği**" notu bu bölüme gösterir.
 - Düzeyi 4 olan düğüm `Welcome.featureLevel = 4` duyurur ve `Welcome.limits`'in M4 alanlarını doldurur: `maxFileBytes` (alan
   13; dosya sınırı, bayt) ve `unscannedDownloadAllowed` (alan 14; sınır değil, `lossAuditEnabled` gibi yalnız `true` taşınır:
   taranmamış dosya bu düğümden indirilebilir, K5). Düzeyi 3 olan düğüm ikisini de yazmaz; M3 duyurusunun baytları değişmez.
+  Düğüm bu iki alanda kendi tuttuğu politikayı duyurur ve onu en çok 60 sn'de bir yenilenen bir önbellekten okur: politika
+  değişikliği bir istemciye, önbellek yenilendikten sonraki ilk bağlantısında ulaşır ("Dosya yönetimi (M4)").
 - **M4 istekleri**: `attachmentIds` taşıyan `SendMessage`, boş gövdeli `EditMessage`. İstemci bunları yalnız `Welcome`'ı
   `featureLevel ≥ 4` taşıyan bir bağlantıda gönderir; daha düşük duyuran bağlantıda işlem kuyruğunda **geçici olarak** bekler
   (M3'teki kural 6'nın aynısı, "İşlem kuyruğu (T14)"). **M4 HTTP uçları** (yükleme, indirme, önizleme, grup adı): istemci onları
@@ -1790,8 +1792,9 @@ türü `image/jpeg`, `image/png`, `image/webp` dışında) → `400 bad_request`
 küçük resim: `previewOf` çağıranın bir dosya yüklemesi değil (yok, başkasının, iptal edilmiş ya da kendisi küçük resim) ya da
 dosyanın mesajı silinmiş → `404`; küçük resim: dosyanın süresi geçmiş → `410 upload_expired`; konuşma arşivli → `403 forbidden`;
 `size` dosya sınırını (küçük resimde 262.144 baytı) aşıyor → `422 limit_exceeded`; adın uzantısı (sondaki nokta ve boşluklar
-atılarak son noktadan sonrası, küçük harfle) yasaklı listede → `422 file_type_blocked`; çağıranın açık (açılmış, tamamlanmamış,
-iptal edilmemiş, süresi geçmemiş) yüklemesi 100 → `422 limit_exceeded`; pay ulaşılamıyor → `503 unavailable`; açma → `201`.
+atılarak son noktadan sonrası, küçük harfle) yasaklı listede → `422 file_type_blocked`; çağıranın bağlanmamış yüklemeleri
+(aşağıda "Bağlanmamış yükleme sınırı") 100 ya da onların beyan edilen boyutlarının toplamı ile yeni `size` 4 GiB'ı
+(4.294.967.296 bayt) aşıyor → `422 limit_exceeded`; pay ulaşılamıyor → `503 unavailable`; açma → `201`.
 Açma idempotent değildir: yanıtı kaybolan açmanın yinelenmesi ikinci bir oturum açar, ilki süresi geçince temizlenir.
 
 **Parça sırası**: yükleme yok, çağıranın değil ya da iptal edilmiş → `404`; süresi geçmiş → `410 upload_expired`; `n` 1 ile
@@ -1828,7 +1831,14 @@ hiçbir zaman bir mesajın eki değildir. Bir dosyanın en çok bir tamamlanmı�
 **temiz** bulunduğunda `true` olur (taranmadı durumundaki küçük resim önizleme vermez; K5 ayarı yalnız dosyanın kendisine
 uygulanır); dosya zararlı bulunursa küçük resmi de silinir ve `hasPreview` `false` olur.
 
-**Hız.** M4'te yükleme uçlarının hız bütçesi yoktur; açık oturum sınırı ve parça boyutu sınırlar.
+**Bağlanmamış yükleme sınırı** (T8). Kullanıcı başına sayılanlar: hiçbir mesaja bağlanmamış, iptal edilmemiş ve süresi
+geçmemiş yüklemeleri, açık ya da tamamlanmış, dosya ya da küçük resim (küçük resim dosyası bağlanana kadar sayılır). En çok 100
+yükleme (`FileContract.MaxUnboundUploadsPerUser`) ve beyan edilen boyutlarının toplamı en çok 4 GiB
+(`FileContract.MaxUnboundUploadBytesPerUser`); açma yalnız ikisi de yeni yüklemeyle birlikte tutuyorsa başarılıdır. Bağlanma,
+iptal ve süre dolumu yeri boşaltır.
+
+**Hız.** M4'te yükleme uçlarının zamana dayalı hız bütçesi yoktur; bir kullanıcının payda tutabileceği bağlanmamış baytları
+yukarıdaki sınır (100 yükleme, 4 GiB), tek bir isteğinkini parça boyutu sınırlar.
 
 ### İndirme ve önizleme (T11)
 
@@ -1900,7 +1910,7 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 | 409 | `parts_missing` | tamamlamada kaydedilmemiş parça | durumu oku, eksik parçaları gönder |
 | 409 | `file_unavailable` | indirmede dosyanın durumu izin vermiyor | mesajın durumunu göster |
 | 410 | `upload_expired` | yüklemenin süresi geçti | dosyayı yeniden ekle |
-| 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); 100 açık yükleme | kalıcı (`size` > `maxFileBytes` ise "dosya büyük") |
+| 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar) |
 | 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
 | 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
 | 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden |
@@ -1908,15 +1918,28 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 Ayırt edilenler, istemcinin farklı davrandığı yerlerdir; birleştirilenler (`404`: yok, başkasının, iptal edilmiş, silinmiş mesajın,
 görünürlük dışında; `ATTACHMENT_REJECTED`) ayırt edilince bir şeyin varlığını sızdıracak yerlerdir.
 
+### Düğümün kendi kökeni (M4)
+
+`GET /api/v1/ping` oturumsuzdur (M0'dan beri) ve eklemeli bir alan kazanır: `publicOrigin`, düğümün `Yanki:Server:PublicUrl`'inin
+kökeni (`şema://ana makine[:port]`, RFC 6454 dizgesi: küçük harf, varsayılan port yazılmaz, sonda `/` yok); genel adres
+ayarlanmamışsa alan yoktur. Alan düğüm hakkında başka bir şey söylemez. **Masaüstü kabuğunun kuralı** (T1 a): kabuk köprüsünü bir
+kökene ancak o kökende hata olmayan bir sayfa yüklendikten **ve** kabuğun o kökenden kendisinin aldığı (sayfa betiğine sormadan)
+`publicOrigin` o kökene eşit olduktan sonra sabitler; yalnız https kökeni kabul eder (geliştirme için loopback hariç). Alan yoksa
+ya da eşit değilse köprü verilmez.
+
 ### Güncellemeler (M4; T5, T6)
 
 Oturumsuz, salt okunur iki uç (bildirim ve paket iki kez imzalıdır, sürüm bilgisi gizli değildir; M4'te tek kanal vardır):
 
 - `GET /updates/desktop/manifest` → `200 {"format": 1, "keyId", "manifest", "signature"}`, `Cache-Control: no-cache`;
-  yayımlanmış sürüm yoksa `404 not_found`; SQL ulaşılamıyorsa `503`. Bildirim yayımlanmış ve geri çekilmemiş en yüksek sürümündür.
-- `GET /updates/desktop/packages/{version}` → `200` paketin baytları, `Content-Type: application/x-msi`, `Content-Disposition:
-  attachment; filename="Yanki-<sürüm>.msi"`, `ETag: "<SHA-256>"`, `Cache-Control: public, max-age=31536000, immutable`,
-  `X-Content-Type-Options: nosniff`; yayımlanmamış ya da geri çekilmiş sürüm `404`. `Range` desteklenmez (her zaman `200`).
+  hiç zarf yayımlanmamışsa `404 not_found`; SQL ulaşılamıyorsa `503`. Verilen zarf saklananlar içinde `sequence`'i en yüksek
+  olandır (geri çekmenin zarfı da olabilir, aşağıda).
+- `GET /updates/desktop/packages/{version}` → `200` paketin baytları, `Content-Type: application/octet-stream`,
+  `Content-Disposition: attachment; filename="yanki-desktop-<sürüm>.bin"`, `ETag: "<SHA-256>"`, `Cache-Control: public,
+  max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; yayımlanmamış ya da geri çekilmiş sürüm `404`. `Range`
+  desteklenmez (her zaman `200`). Yol da yanıt da çalıştırılabilir bir tür adlandırmaz (ne `.msi`/`.exe` uzantısı ne
+  kurulum paketi türü): WebView2 kurulum paketi saydığı indirmeyi %100'de bekletir, hiç bitirmez (`docs/spike-desktop.md`);
+  kabuk dosyayı kurarken kendisi adlandırır.
 
 **Zarf.** `manifest` bildirimin UTF-8 JSON baytlarının standart (dolgulu) base64'üdür; `signature` o baytlar üzerinde **ECDSA P-256
 / SHA-256** imzasının 64 baytlık IEEE P1363 biçiminin (`r ‖ s`) standart base64'üdür; `keyId` imzalayan açık anahtarın
@@ -1924,17 +1947,43 @@ SubjectPublicKeyInfo DER'inin SHA-256'sının ilk 8 baytı, 16 küçük onaltıl
 bağlı değildir: doğrulanan baytlar okunan baytlardır.
 
 **Bildirim** (imzalı baytlar): `{"format": 1, "product": "yanki-desktop", "platform": "windows-x64", "channel": "stable",
-"version": "1.4.0", "package": {"path": "/updates/desktop/packages/1.4.0", "size": "12345678", "sha256": "<64 küçük
-onaltılık>"}, "publishedAt": "…"}`. `version` `MAJOR.MINOR.BUILD`'dir (ondalık, başında sıfır yok; MSI sınırları: 0–255,
-0–255, 0–65.535); sürümler sayısal olarak karşılaştırılır.
+"sequence": "42", "version": "1.4.0", "package": {"path": "/updates/desktop/packages/1.4.0", "size": "12345678", "sha256":
+"<64 küçük onaltılık>"}, "publishedAt": "…"}`. `sequence` bildirimin sıra numarasıdır: 1 ile 2⁶³−1 arasında pozitif tamsayı,
+`size` gibi `int64` dizgesi (ondalık, başında sıfır yok); her yeni zarfta öncekilerin hepsinden büyüktür, hiç geri gitmez.
+`version` `MAJOR.MINOR.BUILD`'dir (ondalık, başında sıfır yok; MSI sınırları: 0–255, 0–255, 0–65.535); sürümler sayısal olarak
+karşılaştırılır. `version`, `package` ve `publishedAt` (o sürümün yayımlandığı an) birlikte vardır ya da birlikte yoktur:
+yoksa bildirim "sunulan sürüm yok" der.
 
-**Kabuğun kuralı** (T5). Uzak sayfa kabuğa yalnız "bak" diyebilir; neyin kurulacağına imzalar karar verir. Kabuk: `keyId` gömülü
+**Geri çekme imzalı bir ifadedir** (T5 c), imzasız bir silme değil: `withdraw` sırası daha yüksek **yeni** bir zarf yayımlar;
+o zarf geri dönülecek sürümü (yayımlanmış, geri çekilmemiş başka bir sürüm) adlandırır ya da sunulan sürüm olmadığını söyler.
+Bildirim ucu bundan sonra o zarfı verir.
+
+**Kabuğun kuralı** (T5). Uzak sayfa kabuğa yalnız "bak" diyebilir; neyin kurulacağına imzalar karar verir. Bildirimi sayfa betiği
+değil kabuk alır: açılışta, sonra 6 saatte bir (rastgele sapmayla) ve sayfa "bak" dediğinde. Kabuk: `keyId` gömülü
 anahtarlarından biri değilse durur; imzayı gömülü açık anahtarla `manifest`'in çözülmüş baytları üzerinde doğrular, doğrulanmazsa
-durur; ancak sonra bildirimi ayrıştırır; `product`, `platform` ve `channel` kendisininki değilse durur; `version` kendisininkinden
-büyük değilse durur (geçerli imzalı eski sürüm "yeni" diye sunulsa da kurulmaz); paketi WebView2'nin ağ yığınıyla `package.path`'ten
+durur; ancak sonra bildirimi ayrıştırır; `product`, `platform` ve `channel` kendisininki değilse durur; **sıra**: kabul ettiği en
+yüksek `sequence`'i kalıcı olarak saklar; bildirimin `sequence`'i ondan küçükse ya da ona eşit ama bildirimin baytları o sırada
+kabul ettiğinkinden farklıysa durur; değilse sırayı saklar. Bildirim sürüm sunmuyorsa ya da `version` kendisininkinden büyük
+değilse durur (geçerli imzalı eski sürüm "yeni" diye sunulsa da kurulmaz); paketi WebView2'nin ağ yığınıyla `package.path`'ten
 indirir; indirilen dosyanın boyutunu, SHA-256'sını ve Authenticode imzasını (beklenen imzalayanla) `msiexec`'e verdiği dosyanın
-kendisinde doğrular; biri tutmazsa kurmaz ve bildirir. Yayınlama `yanki updates publish | list | withdraw` komutlarıyladır;
-imzalama anahtarı sunucuda durmaz (bildirim ve imzası yayınlamaya hazır gelir, K3).
+kendisinde doğrular; biri tutmazsa kurmaz ve bildirir.
+
+**Kalan risk** (M4'te bitiş zamanı yoktur): daha yeni sırayı henüz görmemiş bir kabuğa, sunucunun yanıtlarını denetleyen taraf
+eski imzalı bildirimi verebilir; o taraf güncellemeleri zaten tümüyle de saklayabilir. Bildirime bitiş zamanı eklemek M7'nin
+sertleştirme işidir.
+
+**Yayınlama** (T6; K3). İmzalama anahtarı sunucuda durmaz. Komutlar (`m4-updates-server`):
+
+- `yanki updates sign`: anahtarın bulunduğu makinede çalışır, hiçbir zaman sunucuda; paketi (geri çekmede geri dönülecek
+  sürümün paketini ya da hiçbirini) ve alanları (`version`, `sequence`; ürün, platform ve kanal sabittir) alır, boyutu ve
+  SHA-256'yı paketten hesaplar ve `publish` ile `withdraw`'un aldığı zarf dosyasını yazar.
+- `yanki updates publish`: zarf dosyasını ve paketi alır; zarfın bir sürüm adlandırdığını, o sürümün yayımlanmamış olduğunu,
+  paketin boyutunun ve SHA-256'sının zarftakilerle aynı olduğunu ve `sequence`'in saklanan her zarfınkinden büyük olduğunu
+  denetler; paketi ve zarfı SQL'e yazar.
+- `yanki updates withdraw`: geri çekilecek sürümü ve zarf dosyasını alır; `sequence`'in saklanan her zarfınkinden büyük
+  olduğunu, zarfın adlandırdığı sürümün (varsa) yayımlanmış, geri çekilmemiş ve geri çekilenden başka olduğunu denetler;
+  sürümü geri çekilmiş işaretler ve zarfı yazar.
+- `yanki updates list`: sürümleri (yayımlanmış, geri çekilmiş) ve en yüksek `sequence`'i gösterir.
 
 ### Dosya yönetimi (M4)
 
@@ -1947,11 +1996,14 @@ da içeriğini taşımaz):
 | `PUT /api/v1/admin/files/policy` | `FilesPolicyWrite` | aynı nesnenin tamamı → `200` saklanan politika; denetim kaydı yazılır |
 | `GET /api/v1/admin/files?state=&limit=&cursor=` | `FilesRead` | `state`: `harmful`, `failed`, `not-scanned` (zorunlu); `limit` 1–500 (varsayılan 100) → `200 {"files": [Dosya], "nextCursor"?}`, yeniden eskiye |
 
-Politika SQL'dedir (bütün düğümler aynı satırı görür); satır yoksa varsayılanlar geçerlidir (100 MiB, varsayılan liste,
-`false`). `maxFileBytes` 1 ile, tarama açıkken 128 MiB (134.217.728), kapalıyken 2 GiB (2.147.483.648) arasındadır (T13: tarayıcı
-bu boyutun üstünü taramadan geçirir); aralık dışı `400`. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en çok 200 öğe,
-her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan `400`. Değişiklik yeni açmalara ve indirmelere en geç 60 sn içinde uygulanır;
-`Welcome` onu sonraki bağlantıda duyurur. **Dosya** nesnesi: `{"id", "conversationId", "uploaderId", "mediaType", "size",
+Politika SQL'de tek satırdır, bütün düğümler aynı satırı görür (tablo `m4-files-store`'un göçüyle gelir); satır yoksa
+varsayılanlar geçerlidir (100 MiB, varsayılan liste, `false`). M4'te `maxFileBytes` tarama açık da kapalı da **her zaman** 1 ile
+128 MiB (134.217.728, `FileContract.MaxFileBytesCeiling`) arasındadır (T13: tarayıcının okuduğu gösterilen boyut); aralık dışı
+`400`. Taramanın açık ya da kapalı olması politikanın parçası değildir: düğüm yapılandırmasıdır (`Yanki:Files`), her düğümde
+aynıdır, operatör ayarlar; yönetim API'siyle okunmaz ve yazılmaz. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en
+çok 200 öğe, her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan
+`400`. Düğüm politikayı en çok 60 sn'de bir yenilenen bir önbellekten okur: değişiklik yeni açmalara ve indirmelere en geç 60 sn
+içinde uygulanır, bir istemcinin `Welcome`'ına önbellek yenilendikten sonraki ilk bağlantısında girer ("Düzey 4 (T14)"). **Dosya** nesnesi: `{"id", "conversationId", "uploaderId", "mediaType", "size",
 "state", "createdAt", "sha256"?, "messageId"?, "scannedAt"?, "contentDeleted"?}`.
 
 ## Altın fixture biçimi (v1)
@@ -2172,8 +2224,11 @@ duyurulunca tam o 20 akış düştü, M2 ve v1 akışlarının hepsi geçti. Sun
 belirlediği için M4 akışı, düğümün varsayılanı 3 iken de koşar); başvuru sunucusu uyguladığı düzeyin üstündeki akışı "bekliyor"
 olarak atlar (`m4-client-core-files` onu 4'e çıkarır); istemci koşucusu M3'teki gibi istemcinin düzeyine bakar.
 
-**Kilit.** Bir M4 akışı, onu geçiren paketle gelir ve `api/fixtures/v1.lock.json`'un `excluded` listesine `"outside, M4: …"` ile
-başlayan bir nedenle girer; `m4-level4` onu (liderin kilit commit'iyle) `flows` listesine taşır ve dondurur.
+**Kilit.** Bir M4 akışı onu geçiren paketle gelir; hiçbir paket onun için `api/fixtures/v1.lock.json`'u değiştirmez.
+`ContractLockTests`, `api/fixtures/chat`'teki kendi düzeyi (`featureLevel`) 4 olan ve kilitte adı geçmeyen akışı, yapının düzeyi
+(`NodeFeatureLevel.Current`) 4'ün altında kaldıkça kendiliğinden "dışarıda, M4" sayar; düzeyi 4'ün altındaki her akış ve
+`chat` dışındaki her fixture için denetim değişmeden katıdır (kilitte yoksa hata). `m4-level4` düzeyi 4'e çıkarırken M4 akışları
+liderin kilit commit'iyle `flows` listesine girer ve dondurulur; o andan sonra kilitte adı geçmeyen düzey 4 akışı da hatadır.
 
 **Yüklemeler akışta.** Akış biçimi küçük bir ikili gövde biçimi kazanır; yüklemenin kesinti, düğüm değişimi ve çok parçalı
 yolları akışların değil `m4-files-upload`'ın bütünleştirme testlerinin işidir (parça 8 MiB'dır; bir akış en çok tek parçalı bir
