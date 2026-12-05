@@ -84,13 +84,15 @@ public static class UpdateEndpoints
         Task.FromResult<Results<Ok<UpdateManifestEnvelope>, ProblemHttpResult>>(ChatProblems.NotImplemented());
 
     /// <summary>The package of a published desktop release.</summary>
-    // M4 (T5, T6): 404 for a version not published; the body is m4-updates-server's.
-    internal static Task<Results<FileContentHttpResult, ProblemHttpResult>> GetPackageAsync(
+    // M4 (T5, T6): 404 for a version not published; the body is m4-updates-server's. A stream, not a byte array: the
+    // package (about 10-15 MB) is read from SQL with sequential access, and a whole copy per request on the large-object
+    // heap would cost about 1.5 GB per node at 100 concurrent downloads after a release.
+    internal static Task<Results<FileStreamHttpResult, ProblemHttpResult>> GetPackageAsync(
         string version,
         HttpContext context,
         [FromServices] UpdateEndpointServices services,
         CancellationToken cancellationToken) =>
-        Task.FromResult<Results<FileContentHttpResult, ProblemHttpResult>>(ChatProblems.NotImplemented());
+        Task.FromResult<Results<FileStreamHttpResult, ProblemHttpResult>>(ChatProblems.NotImplemented());
 }
 
 /// <summary>
