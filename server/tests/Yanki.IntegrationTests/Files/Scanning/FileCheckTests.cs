@@ -216,9 +216,15 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     {
         Harness h = await CreateAsync();
         Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        var store = new FileCheckStore(fixture.Resolve<SqlConnectionSource>());
+        Assert.Contains(await store.ListOrphansAsync(fixture.Clock.GetUtcNow().UtcDateTime, 1000, Token), o => o.Id == id);
 
         await h.Worker.MaintainAsync(Token);
-        await h.Worker.MaintainAsync(Token); // a second pass enqueues nothing new
+
+        // Now it has a live job: it is no orphan any more (the query matches FileJobs.CheckDedupeKey), and a second pass
+        // enqueues nothing new.
+        Assert.DoesNotContain(await store.ListOrphansAsync(fixture.Clock.GetUtcNow().UtcDateTime, 1000, Token), o => o.Id == id);
+        await h.Worker.MaintainAsync(Token);
 
         Assert.Equal(1, await CountAsync(
             "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2))", id));

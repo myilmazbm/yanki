@@ -138,8 +138,11 @@ public sealed class FileCheckWorker(
                     continue;
                 }
 
+                // Tracked before it starts, so a run that ends at once cannot be removed before it was added.
                 ClaimedJob job = claimed[0];
-                _running[job.Id] = Task.Run(
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _running[job.Id] = done.Task;
+                _ = Task.Run(
                     async () =>
                     {
                         try
@@ -150,6 +153,7 @@ public sealed class FileCheckWorker(
                         {
                             _running.TryRemove(job.Id, out _);
                             _slots.Release();
+                            done.SetResult();
                         }
                     },
                     CancellationToken.None);
