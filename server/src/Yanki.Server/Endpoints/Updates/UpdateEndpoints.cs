@@ -7,7 +7,8 @@ using Yanki.Server.Endpoints.Chat;
 namespace Yanki.Server.Endpoints.Updates;
 
 /// <summary>
-/// M4 (T5, T6): response of <c>GET /updates/desktop/manifest</c>: the signed manifest as published. The shell verifies
+/// M4 (T5, T6): response of <c>GET /updates/desktop/manifest</c>: the stored signed envelope with the highest
+/// <c>sequence</c> (a withdrawal publishes a new one; docs/protocol.md "Güncellemeler (M4)"). The shell verifies
 /// <paramref name="Signature"/> over the bytes of <paramref name="Manifest"/> (base64-decoded) with a key compiled into it
 /// before it parses them (docs/protocol.md "Güncellemeler (M4)").
 /// </summary>
@@ -36,8 +37,18 @@ public static class UpdateEndpoints
     /// <summary>Route prefix of the desktop updates (outside <c>/api/v1</c>: the shell reads it before any session).</summary>
     public const string RoutePrefix = "/updates/desktop";
 
-    /// <summary>The package's media type.</summary>
-    public const string PackageMediaType = "application/x-msi";
+    /// <summary>
+    /// The package's media type: no installer type (T5 (a); docs/spike-desktop.md: WebView2 holds a download it takes for
+    /// an installer at 100 % and never finishes it). The shell names the file when it installs.
+    /// </summary>
+    public const string PackageMediaType = "application/octet-stream";
+
+    /// <summary>
+    /// The file name of a package's <c>Content-Disposition: attachment</c> (T5 (a)): no <c>.msi</c> or <c>.exe</c>
+    /// extension, for the same reason as <see cref="PackageMediaType"/>.
+    /// </summary>
+    /// <param name="version">The release's <c>MAJOR.MINOR.BUILD</c>.</param>
+    public static string PackageFileName(string version) => $"yanki-desktop-{version}.bin";
 
     /// <summary>
     /// Registers <see cref="UpdateEndpointServices"/>; called from <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c>
@@ -61,7 +72,7 @@ public static class UpdateEndpoints
 
         group.MapGet("/manifest", GetManifestAsync)
             .WithName("UpdatesGetManifest")
-            .WithSummary("M4: the signed manifest of the published desktop release (no-cache).")
+            .WithSummary("M4: the signed manifest with the highest sequence (no-cache).")
             .Produces<ChatProblem>(StatusCodes.Status404NotFound, "application/problem+json")
             .Produces<ChatProblem>(StatusCodes.Status503ServiceUnavailable, "application/problem+json");
 
@@ -75,8 +86,9 @@ public static class UpdateEndpoints
         return group;
     }
 
-    /// <summary>The signed manifest of the published desktop release.</summary>
-    // M4 (T5, T6): 404 when no release is published; the body is m4-updates-server's.
+    /// <summary>The signed manifest with the highest sequence.</summary>
+    // M4 (T5, T6): the stored envelope with the highest sequence (a withdrawal's too); 404 when none is stored; the body
+    // is m4-updates-server's.
     internal static Task<Results<Ok<UpdateManifestEnvelope>, ProblemHttpResult>> GetManifestAsync(
         HttpContext context,
         [FromServices] UpdateEndpointServices services,
