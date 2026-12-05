@@ -1,5 +1,15 @@
+using System.Data.Common;
+using System.Text;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
+using Yanki.Core.Data;
+using Yanki.Core.Domain;
+using Yanki.Core.Files;
+using Yanki.Data.FileDownloads;
+using Yanki.Files;
+using Yanki.Identity;
+using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server.Endpoints.Files;
 
@@ -9,21 +19,258 @@ namespace Yanki.Server.Endpoints.Files;
 /// </summary>
 public static partial class FileEndpoints
 {
+    // Kept as // comments: a handler's XML summary is its OpenAPI summary, and that document is frozen.
+    //
+    // Order (docs/protocol.md "İndirme ve önizleme (T11)"), every request, nothing cached but the policy reader's own:
+    //  1. one SQL read (SqlAttachmentDownloadReader) that returns a row only for a member who may see a bound file of a
+    //     live message at or above the visibility bound (and, for the preview, a clean thumbnail) -> otherwise 404, the
+    //     same body and the same work for every reason;
+    //  2. the file's state (download only): clean, or not scanned while the policy allows it (K5, read now), and its
+    //     content present -> otherwise 409 file_unavailable;
+    //  3. the share -> 503;
+    //  4. the object, streamed by FileStreamHttpResult (64 KiB copies, Range, If-Range by ETag, 416), never buffered.
+    // Nothing is written to the response before step 4, so a refusal carries only the problem body and the pipeline's
+    // headers, whatever the reason.
+
+    private const string DownloadSite = "GET /api/v1/conversations/{id}/attachments/{attachmentId}";
+    private const string PreviewSite = "GET /api/v1/conversations/{id}/attachments/{attachmentId}/preview";
+
+    /// <summary>Attachments never change (protocol): a year, private, immutable.</summary>
+    internal const string DownloadCacheControl = "private, max-age=31536000, immutable";
+
+    /// <summary>The ASCII stand-in of a name that has no character the fallback keeps.</summary>
+    internal const string FallbackFileName = "file";
+
+    private const string Nosniff = "nosniff";
+
     /// <summary>The file of a visible message.</summary>
-    // M4 (T11): 200, 206, 416; the body is m4-files-download's.
-    internal static Task<Results<FileStreamHttpResult, ProblemHttpResult>> DownloadAsync(
+    // M4 (T11): 200, 206, 416.
+    internal static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> DownloadAsync(
         string id,
         string attachmentId,
         HttpContext context,
         [FromServices] DownloadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<FileStreamHttpResult>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId) || !ChatHttp.TryParseId(attachmentId, out Guid fileId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        AttachmentDownloadRow? row;
+        try
+        {
+            row = await services.Reader.ReadFileAsync(conversationId, fileId, principal.UserId, cancellationToken);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable(DownloadSite, ex);
+        }
+
+        if (row is null)
+        {
+            return ChatProblems.NotFound();
+        }
+
+        bool allowed;
+        try
+        {
+            allowed = await MayDownloadAsync(row, services.Policy, cancellationToken);
+        }
+        catch (DbException ex)
+        {
+            return services.Unavailable(DownloadSite, new DataUnavailableException(DataUnavailableException.DefaultMessage, ex));
+        }
+
+        if (!allowed)
+        {
+            return FileUnavailable();
+        }
+
+        return await ServeAsync(
+            context,
+            services,
+            DownloadSite,
+            fileId,
+            row,
+            FileContract.ServedMediaTypes.Contains(row.MediaType) ? row.MediaType : OctetStream,
+            AttachmentDisposition(row.FileName ?? string.Empty),
+            cancellationToken);
+    }
 
     /// <summary>The thumbnail of a visible message's file.</summary>
-    // M4 (T9, T11): 200, 206, 416; the body is m4-files-download's.
-    internal static Task<Results<FileStreamHttpResult, ProblemHttpResult>> PreviewAsync(
+    // M4 (T9, T11): 200, 206, 416.
+    internal static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> PreviewAsync(
         string id,
         string attachmentId,
         HttpContext context,
         [FromServices] DownloadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<FileStreamHttpResult>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid conversationId) || !ChatHttp.TryParseId(attachmentId, out Guid fileId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        AttachmentDownloadRow? row;
+        try
+        {
+            row = await services.Reader.ReadPreviewAsync(conversationId, fileId, principal.UserId, cancellationToken);
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable(PreviewSite, ex);
+        }
+
+        // No clean, stored thumbnail of a visible file: the same 404 as every other reason (protocol: hasPreview false).
+        if (row is null || row.State != ScanStatus.Clean || !row.ContentPresent || row.Sha256 is not { Length: 32 })
+        {
+            return ChatProblems.NotFound();
+        }
+
+        return await ServeAsync(
+            context,
+            services,
+            PreviewSite,
+            fileId,
+            row,
+            FileContract.ThumbnailMediaTypes.Contains(row.MediaType) ? row.MediaType : OctetStream,
+            "inline",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the file's state lets it out (docs/protocol.md "Durumların anlamı"): clean; or not scanned while the policy
+    /// allows unscanned downloads (K5, read only for such a file, through <see cref="FilePolicyReader"/>'s cache). Pending,
+    /// harmful and failed never; nor a file without its content or its digest.
+    /// </summary>
+    internal static async ValueTask<bool> MayDownloadAsync(AttachmentDownloadRow row, FilePolicyReader policy, CancellationToken cancellationToken)
+    {
+        if (!row.ContentPresent || row.Sha256 is not { Length: 32 })
+        {
+            return false;
+        }
+
+        return row.State switch
+        {
+            ScanStatus.Clean => true,
+            ScanStatus.Skipped => (await policy.GetAsync(cancellationToken)).AllowUnscannedDownload,
+            _ => false,
+        };
+    }
+
+    private static async Task<Results<FileStreamHttpResult, ProblemHttpResult>> ServeAsync(
+        HttpContext context,
+        DownloadEndpointServices services,
+        string site,
+        Guid fileId,
+        AttachmentDownloadRow row,
+        string contentType,
+        string disposition,
+        CancellationToken cancellationToken)
+    {
+        if (!services.Share.IsAvailable)
+        {
+            return services.ShareUnavailable(site, services.Share.State == FileShareState.NotConfigured ? "not configured" : "known down");
+        }
+
+        Stream stream;
+        try
+        {
+            stream = await services.Blobs.OpenReadAsync(row.ObjectKey, cancellationToken);
+        }
+        catch (BlobStoreUnavailableException)
+        {
+            services.Share.ReportUnavailable();
+            return services.ShareUnavailable(site, "open failed");
+        }
+        catch (BlobNotFoundException)
+        {
+            services.ContentFault(site, fileId, "missing");
+            return FileUnavailable();
+        }
+
+        // Disposed with the response whatever happens to the result (FileStreamHttpResult disposes it too; twice is harmless).
+        context.Response.RegisterForDisposeAsync(stream);
+        if (stream.Length != row.SizeBytes)
+        {
+            services.ContentFault(site, fileId, "length");
+            return FileUnavailable();
+        }
+
+        IHeaderDictionary headers = context.Response.Headers;
+        headers.XContentTypeOptions = Nosniff;
+        headers.CacheControl = DownloadCacheControl;
+        headers.ContentDisposition = disposition;
+
+        return TypedResults.Stream(
+            stream,
+            contentType,
+            fileDownloadName: null,
+            lastModified: null,
+            entityTag: new EntityTagHeaderValue("\"" + Convert.ToHexStringLower(row.Sha256!) + "\""),
+            enableRangeProcessing: true);
+    }
+
+    /// <summary><c>409 file_unavailable</c>: the file's state does not let it out (the client shows the message's state).</summary>
+    private static ProblemHttpResult FileUnavailable() =>
+        ChatProblems.Create(StatusCodes.Status409Conflict, ChatProblems.Codes.FileUnavailable, "Conflict");
+
+    /// <summary>
+    /// <c>attachment; filename="&lt;ASCII&gt;"; filename*=UTF-8''&lt;percent-encoded&gt;</c> (protocol; RFC 6266, RFC 8187).
+    /// The name is the uploader's and treated as hostile: the quoted fallback keeps only letters, digits and a few
+    /// punctuation marks that mean nothing to a header or a file system (everything else, quotes, backslashes, percent
+    /// signs, separators and controls included, becomes <c>_</c>); the extended value percent-encodes every UTF-8 byte
+    /// outside RFC 8187's <c>attr-char</c>. The header is ASCII whatever the name.
+    /// </summary>
+    internal static string AttachmentDisposition(string fileName)
+    {
+        ArgumentNullException.ThrowIfNull(fileName);
+
+        var builder = new StringBuilder("attachment; filename=\"", 48 + (fileName.Length * 4));
+        bool kept = false;
+        foreach (char c in fileName)
+        {
+            bool keep = char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '-' or '_' or '(' or ')' or '+' or ',' or '=' or '@' or '[' or ']' or '!' or '#' or '$' or '&' or '\'' or '~';
+            builder.Append(keep ? c : '_');
+            kept |= keep && c is not ' ' and not '.' and not '_';
+        }
+
+        if (!kept)
+        {
+            // Nothing meaningful survived (a name of another script, or only dots and spaces): a neutral stand-in.
+            builder.Length -= fileName.Length;
+            builder.Append(FallbackFileName);
+        }
+
+        builder.Append("\"; filename*=UTF-8''");
+        foreach (byte b in new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetBytes(fileName))
+        {
+            if (IsAttrChar(b))
+            {
+                builder.Append((char)b);
+            }
+            else
+            {
+                builder.Append('%').Append(Convert.ToHexString([b]));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    // RFC 8187 attr-char: ALPHA / DIGIT / "!" / "#" / "$" / "&" / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~".
+    private static bool IsAttrChar(byte b) =>
+        char.IsAsciiLetterOrDigit((char)b) || b is (byte)'!' or (byte)'#' or (byte)'$' or (byte)'&' or (byte)'+' or (byte)'-'
+            or (byte)'.' or (byte)'^' or (byte)'_' or (byte)'`' or (byte)'|' or (byte)'~';
 }

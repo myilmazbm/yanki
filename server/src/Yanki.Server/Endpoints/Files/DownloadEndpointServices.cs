@@ -1,15 +1,87 @@
+using Microsoft.AspNetCore.Http.HttpResults;
+using Yanki.Core.Data;
+using Yanki.Core.Files;
+using Yanki.Data;
+using Yanki.Data.FileDownloads;
+using Yanki.Files;
+using Yanki.Server.Endpoints.Chat;
+
 namespace Yanki.Server.Endpoints.Files;
 
 /// <summary>
 /// Everything the download handler bodies depend on, injected as one parameter so that adding a dependency never
-/// changes a frozen handler signature. m4-files-download owns this file: it adds constructor parameters (the blob store, the download authorization read) as the
-/// bodies need them. Singleton, registered by <see cref="FileEndpoints.AddYankiFileEndpoints"/>.
+/// changes a frozen handler signature. m4-files-download owns this file. Singleton, registered by
+/// <see cref="FileEndpoints.AddYankiFileEndpoints"/> (<c>ActivatorUtilities</c>): every parameter is a service the host
+/// already has (SQL from <c>AddYankiData</c>, the store, the share status and the policy reader from <c>AddYankiFiles</c>),
+/// so no registration of its own is needed; the authorization read is a stateless class over the connection source.
 /// </summary>
-public sealed class DownloadEndpointServices(TimeProvider time, ILogger<DownloadEndpointServices> logger)
+public sealed partial class DownloadEndpointServices(
+    TimeProvider time,
+    ILogger<DownloadEndpointServices> logger,
+    SqlConnectionSource connections,
+    IBlobStore blobs,
+    IFileShareStatus share,
+    FilePolicyReader policy)
 {
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
 
-    /// <summary>The log of these endpoints (the reason of a 503; never a file name).</summary>
+    /// <summary>The log of these endpoints (the reason of a 503 or 409 the client cannot explain; never a file name).</summary>
     public ILogger Logger { get; } = logger ?? throw new ArgumentNullException(nameof(logger));
+
+    /// <summary>The one authorization read per request (membership, visibility bound, message, binding, thumbnail).</summary>
+    public SqlAttachmentDownloadReader Reader { get; } = new(connections ?? throw new ArgumentNullException(nameof(connections)));
+
+    /// <summary>Where the bytes are.</summary>
+    public IBlobStore Blobs { get; } = blobs ?? throw new ArgumentNullException(nameof(blobs));
+
+    /// <summary>This node's view of the share: <c>503</c> while it is down or not configured.</summary>
+    public IFileShareStatus Share { get; } = share ?? throw new ArgumentNullException(nameof(share));
+
+    /// <summary>The file policy (K5: unscanned downloads), read on each request that needs it, through the reader's own cache.</summary>
+    public FilePolicyReader Policy { get; } = policy ?? throw new ArgumentNullException(nameof(policy));
+
+    /// <summary>One line per second for the SQL 503s of both endpoints together (<see cref="DataFailureLog"/>).</summary>
+    public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>One line per second for the share 503s and the content faults of both endpoints together.</summary>
+    public LogRateGate ShareGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>Answers a transient SQL failure: logs why (rate-limited) and returns <c>503 unavailable</c>.</summary>
+    internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
+    {
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
+        return ChatProblems.Unavailable();
+    }
+
+    /// <summary>Answers a share that cannot be read: logs it (rate-limited) and returns <c>503 unavailable</c>.</summary>
+    internal ProblemHttpResult ShareUnavailable(string site, string reason)
+    {
+        if (ShareGate.TryEnter(out long suppressed))
+        {
+            LogShareUnavailable(Logger, site, reason, suppressed);
+        }
+
+        return ChatProblems.Unavailable();
+    }
+
+    /// <summary>
+    /// Logs a stored object that does not match its row (missing, or another length): the request is answered
+    /// <c>409 file_unavailable</c>, the operator has to look. Names the attachment id, never the name or the user.
+    /// </summary>
+    internal void ContentFault(string site, Guid attachmentId, string fault)
+    {
+        if (ShareGate.TryEnter(out long suppressed))
+        {
+            LogContentFault(Logger, site, attachmentId, fault, suppressed);
+        }
+    }
+
+    [LoggerMessage(EventId = 4040, Level = LogLevel.Warning,
+        Message = "{Site}: the file share cannot be read ({Reason}), answered 503; {Suppressed} more since the last line.")]
+    private static partial void LogShareUnavailable(ILogger logger, string site, string reason, long suppressed);
+
+    [LoggerMessage(EventId = 4041, Level = LogLevel.Warning,
+        Message = "{Site}: the stored object of attachment {AttachmentId} does not match its row ({Fault}), answered 409; {Suppressed} more since the last line.")]
+    private static partial void LogContentFault(ILogger logger, string site, Guid attachmentId, string fault, long suppressed);
 }
