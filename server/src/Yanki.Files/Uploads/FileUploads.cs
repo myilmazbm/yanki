@@ -21,7 +21,10 @@ namespace Yanki.Files.Uploads;
 /// <para>Two sends of the same unrecorded part can overlap only across nodes (on one node <see cref="PartWriteGate"/>
 /// serializes them). With the same bytes (a client's retry) the range ends the same; with different bytes the range may
 /// hold the loser's bytes under the winner's recorded digest, and the check job after complete, which compares every
-/// part with its row, ends the file "could not be scanned". Such a file is never served.</para>
+/// part with its row, ends the file "could not be scanned". Such a file is never served, but the second sender got 204
+/// (or 409) and the upload fails late. This is an open point, not a settled rule: closing it needs a lock on the part's
+/// byte range in <see cref="IBlobWriter"/> (a change of the store's contract), and docs/protocol.md does not name it as
+/// a known limit yet.</para>
 /// <para>The job after a complete (<see cref="FileJobs.CheckJobType"/>) is enqueued through the seam, on its own
 /// connection, after the attachment row says the move is done; it is not in that transaction because the queue opens
 /// its own connection. If the enqueue fails the complete answers 503 and its repeat enqueues again (the dedupe key keeps
