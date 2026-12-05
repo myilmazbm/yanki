@@ -45,6 +45,15 @@ public sealed class FilesOptions
     /// <summary>A probe that takes longer marks the share unavailable.</summary>
     [Range(1, 120)]
     public int ShareProbeTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// m4-files-sweeper: the content of a deleted message's attachments stays on the share this many days after the
+    /// delete before the sweeper removes it (then the row), so a restore of an older database backup finds the files of
+    /// the messages it brings back. Longer than the longest gap between two database backups. 0: removed on the next
+    /// sweep. Unbound uploads past their seven days and harmful files do not wait (docs/operations.md §13.6).
+    /// </summary>
+    [Range(0, 3_650)]
+    public int DeletedContentGraceDays { get; set; } = 7;
 }
 
 /// <summary>Validates <c>Yanki:Files</c> beyond its annotations.</summary>

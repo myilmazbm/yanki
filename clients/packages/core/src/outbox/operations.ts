@@ -1,4 +1,4 @@
-import type { MessageMentions, StoredOperationKind } from '../storage/Storage.js';
+import type { MessageMentions, StoredAttachment, StoredOperationKind } from '../storage/Storage.js';
 
 /**
  * The public types of the operation queue (docs/protocol.md "İşlem kuyruğu (T14)"): the M2 outbox
@@ -28,6 +28,14 @@ export interface SendExtras {
   parentId?: string;
   /** The typed mention list (T4); `<@id>` tokens in the body only mark where. */
   mentions?: MessageMentions;
+  /**
+   * M4 (T10, T12): the files of a file message, the completed uploads' attachment objects (at
+   * most 10, distinct ids), in order; the body is then an optional caption and may be empty. A
+   * non-empty list makes the send an M4 request: it waits in the queue (holding the later sends
+   * of its conversation) while the connection's level is below 4. The upload module
+   * (`@yanki/core/uploads`) calls this once every upload of a selection has completed.
+   */
+  attachments?: readonly StoredAttachment[];
 }
 
 /** Whether `extras` make a send an M3 request (the condition of {@link SendExtras}). */

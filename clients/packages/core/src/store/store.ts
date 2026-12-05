@@ -13,6 +13,7 @@ import type {
   OutboxEntry,
   ReactionGroup,
   StoredActivity,
+  StoredAttachment,
   StoredConversation,
   StoredMessage,
   ThreadSummary,
@@ -101,6 +102,8 @@ export interface ConversationView {
    * history frontier and `lastSeq` bound.
    */
   detachedRanges: readonly ValueSpan[];
+  /** M4 (T16): when the caller's current membership began (server time); absent = unknown. */
+  joinedAt?: number;
 }
 
 /**
@@ -136,6 +139,11 @@ export interface MessageView {
    */
   thread?: ThreadSummary;
   threadStale?: boolean;
+  /**
+   * M4 (T12): the files of a file message, from the stored state, or from the queued send before
+   * its `Ack` (the same objects, so the sender's own row keeps its shape). Absent: no files.
+   */
+  attachments?: readonly StoredAttachment[];
   /** Kinds of the operations on this message in the queue or awaiting their state, in order. */
   pending: readonly OperationKind[];
   /**
@@ -390,6 +398,7 @@ export function createChatStoreInternal(
     if (c.archived !== undefined) view.archived = c.archived;
     if (c.muted !== undefined) view.muted = c.muted;
     if (c.notifyLevel !== undefined) view.notifyLevel = c.notifyLevel;
+    if (c.joinedAt !== undefined) view.joinedAt = c.joinedAt;
     // P4: the team's owner is the owner of its channels; known once the teams are read.
     const team = c.teamId === undefined ? undefined : teamRoles.get(c.teamId);
     if (team !== undefined && c.role !== undefined)

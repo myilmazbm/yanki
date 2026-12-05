@@ -20,7 +20,7 @@ import type {
   StoredOperationKind,
 } from '../storage/Storage.js';
 import type { SyncEngine } from '../sync/engine.js';
-import { FEATURE_LEVEL_M3 } from '../sync/featureLevel.js';
+import { FEATURE_LEVEL_M3, FEATURE_LEVEL_M4 } from '../sync/featureLevel.js';
 import { OneShotTimer } from '../sync/timer.js';
 import { isStandardEmoji } from '../text/emoji.js';
 import type { TimerHost } from '../time.js';
@@ -32,6 +32,7 @@ import { isM3Send } from './operations.js';
 import type { SendLimits } from './validate.js';
 import {
   DEFAULT_MESSAGE_LIMITS,
+  validateAttachments,
   validateExtras,
   validateSend,
   YankiSendError,
@@ -48,6 +49,8 @@ const PERMANENT: ReadonlySet<ErrorCode> = new Set([
   ErrorCode.INVALID_FRAME,
   ErrorCode.NOT_FOUND,
   ErrorCode.FORBIDDEN,
+  // M4 (T10): an attachment is not acceptable; the uploader reads why from the upload's state.
+  ErrorCode.ATTACHMENT_REJECTED,
 ]);
 
 const RETRY_BACKOFF = { initialMs: 1_000, maxMs: 30_000, factor: 2, jitter: 0.2 } as const;
@@ -71,8 +74,9 @@ export interface OutboxOptions {
   /** The limits of the current session (`Welcome.limits`), for local validation. */
   limits: () => QueueLimits;
   /**
-   * The effective feature level (P19 g). M3 requests wait in the queue while it is below 3
-   * ("İşlem kuyruğu (T14)" rule 6). Default: 0.
+   * The effective feature level of the open connection (P19 g). M3 requests wait in the queue while
+   * it is below 3 ("İşlem kuyruğu (T14)" rule 6), M4 requests (a send with attachments, an
+   * empty-bodied edit) while it is below 4 ("Düzey 4 (T14)"). Default: 0.
    */
   level?: () => number;
 }
@@ -204,7 +208,10 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     extras?: SendExtras,
   ): Promise<string> {
     const limits = this.limits();
-    validateSend(body, metadata, limits);
+    const attachments = extras?.attachments?.map((a) => ({ ...a, id: a.id.toLowerCase() }));
+    const files = attachments !== undefined && attachments.length > 0;
+    if (files) validateAttachments(attachments.map((a) => a.id));
+    validateSend(body, metadata, limits, files);
     const parentId = extras?.parentId?.toLowerCase();
     const mentions = normalizeMentions(extras?.mentions);
     validateExtras(mentions, parentId, limits);
@@ -220,6 +227,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     };
     if (parentId !== undefined) entry.parentId = parentId;
     if (mentions !== undefined) entry.mentions = mentions;
+    if (files) entry.attachments = attachments;
     await this.options.engine.writeOutbox({ put: [entry] });
     this.entries.set(entry.clientMsgId, entry);
     this.emitChanged();
@@ -238,11 +246,20 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     mentions?: MessageMentions,
   ): Promise<void> {
     const limits = this.limits();
-    validateSend(body, '', limits);
-    const list = normalizeMentions(mentions);
-    validateExtras(list, undefined, limits);
     const entry =
       'clientMsgId' in ref ? this.entries.get(ref.clientMsgId.toLowerCase()) : undefined;
+    // M4 ("Düzenleme (M4)"): only a file message's caption may be emptied.
+    validateSend(
+      body,
+      '',
+      limits,
+      body === '' &&
+        (entry?.attachments !== undefined ||
+          ('messageId' in ref &&
+            (await this.options.engine.getMessages([ref.messageId.toLowerCase()]))[0]?.kind === 2)),
+    );
+    const list = normalizeMentions(mentions);
+    validateExtras(list, undefined, limits);
     if (entry !== undefined && (entry.transmitted === false || entry.state === 'failed')) {
       const next: OutboxEntry = { ...entry, body };
       if (list === undefined) delete next.mentions;
@@ -445,7 +462,9 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     this.timer.clear();
     if (this.options.ws.state !== 'open') return;
     const now = this.options.timers.now();
-    const m3 = this.level() >= FEATURE_LEVEL_M3;
+    const level = this.level();
+    const m3 = level >= FEATURE_LEVEL_M3;
+    const m4 = level >= FEATURE_LEVEL_M4;
     let wake = Number.POSITIVE_INFINITY;
     const due = (id: string): boolean => {
       const at = this.notBefore.get(id) ?? 0;
@@ -460,7 +479,9 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     }
     for (const [conversationId, head] of heads) {
       if (this.inFlight.has(conversationId)) continue;
-      if (!m3 && isM3Send(head)) continue; // rule 6: the later sends wait behind it (rule 1)
+      // Rule 6: an M3 (or M4: files) send waits, and the later sends behind it (rule 1).
+      if (!m3 && isM3Send(head)) continue;
+      if (!m4 && head.attachments !== undefined) continue;
       if (due(head.clientMsgId)) this.fire(head);
     }
     const opHeads = new Map<string, StoredOperation>();
@@ -472,6 +493,7 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     for (const [key, op] of opHeads) {
       if (op.messageId === undefined || this.opInFlight.has(key)) continue;
       if (!m3 && isM3Operation(op.kind)) continue;
+      if (!m4 && op.kind === 'edit' && op.body === '') continue; // M4: an emptied caption
       if (due(op.opId)) this.fireOperation(op, op.messageId);
     }
     if (Number.isFinite(wake)) {
@@ -544,6 +566,8 @@ export class Outbox implements EventSubscriber<OutboxEvents> {
     });
     if (current.parentId !== undefined) value.parentId = current.parentId;
     if (current.mentions !== undefined) value.mentions = create(MentionsSchema, current.mentions);
+    if (current.attachments !== undefined)
+      value.attachmentIds = current.attachments.map((a) => a.id);
     return { entry: current, request: this.options.ws.request({ case: 'sendMessage', value }) };
   }
 

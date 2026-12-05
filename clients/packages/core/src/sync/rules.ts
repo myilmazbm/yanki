@@ -50,7 +50,7 @@ function sameReactions(
   );
 }
 
-/** Whether two stored states are the same, every `rev`-state field included (M3 fields too). */
+/** Whether two stored states are the same, every `rev`-state field included (M3, M4 fields too). */
 export function sameMessage(a: StoredMessage, b: StoredMessage): boolean {
   return (
     a.id === b.id &&
@@ -68,7 +68,9 @@ export function sameMessage(a: StoredMessage, b: StoredMessage): boolean {
     a.editedAt === b.editedAt &&
     a.deletedByModerator === b.deletedByModerator &&
     sameMentions(a.mentions, b.mentions) &&
-    sameReactions(a.reactions, b.reactions)
+    sameReactions(a.reactions, b.reactions) &&
+    // M4: attachments hold no bigint; a key order that differs only costs a redundant write.
+    JSON.stringify(a.attachments) === JSON.stringify(b.attachments)
   );
 }
 

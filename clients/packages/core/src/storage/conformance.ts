@@ -11,7 +11,7 @@ import type {
 } from './Storage.js';
 
 /**
- * Conformance suite of storage contract v2. Every adapter runs it from its own test file:
+ * Conformance suite of storage contract v3 (v2 tests plus the v3 fields). Every adapter runs it from its own test file:
  *
  * ```ts
  * import { describe, it } from 'vitest';
@@ -617,6 +617,7 @@ function registerV2Tests(test: StorageTest): void {
         { from: 3n, to: 5n, usedAt: 1_725_540_000_001 },
         { from: 9n, to: INT64_MAX - 1n, usedAt: 1_725_540_000_002 },
       ],
+      joinedAt: 1_725_540_000_003,
     });
     const reply = conformanceMessage('m2', 'c1', 2n, {
       parentId: 'm1',
@@ -628,6 +629,21 @@ function registerV2Tests(test: StorageTest): void {
         { emoji: '👨‍👩‍👧', count: 1, userIds: ['u-c'] },
       ],
       deletedByModerator: true,
+      // v3 (M4): a full attachment and a bare one (absent optionals stay absent).
+      attachments: [
+        {
+          id: 'f1',
+          name: 'Rapor ğüş.pdf',
+          mediaType: 'image/png',
+          size: 134_217_728,
+          width: 65_535,
+          height: 1,
+          placeholder: 'LEHV6nWB2yk8pyo0adR*.7kCMdnj',
+          state: 4,
+          hasPreview: true,
+        },
+        { id: 'f2', name: 'a', mediaType: 'application/octet-stream', size: 1 },
+      ],
     });
     const local: StoredMessageLocal = {
       id: 'm1',
@@ -644,6 +660,7 @@ function registerV2Tests(test: StorageTest): void {
       parentId: 'm1',
       mentions: { userIds: ['u-a'], everyone: false },
       transmitted: false,
+      attachments: [{ id: 'f3', name: 'b.txt', mediaType: 'text/plain', size: 5, state: 1 }],
     });
     const edit: StoredOperation = {
       opId: 'op1',
@@ -701,6 +718,8 @@ function registerV2Tests(test: StorageTest): void {
     if (local.threadBase !== undefined) local.threadBase.replyCount = 99;
     outbox.mentions?.userIds.push('u-x');
     edit.mentions?.userIds.push('u-x');
+    if (reply.attachments?.[0] !== undefined) reply.attachments[0].state = 2;
+    if (outbox.attachments?.[0] !== undefined) outbox.attachments[0].state = 2;
     const c = await storage.getConversation('c1');
     assertEqual(c?.mentionSeqs, [9_007_199_254_740_995n, INT64_MAX], 'mentionSeqs copied on write');
     assertEqual(c?.detachedRanges?.[0]?.to, 5n, 'detachedRanges copied on write');
@@ -712,6 +731,8 @@ function registerV2Tests(test: StorageTest): void {
     assertEqual(l?.threadBase?.replyCount, 3, 'threadBase copied on write');
     assertEqual((await storage.listOutbox())[0]?.mentions?.userIds, ['u-a'], 'outbox copied');
     assertEqual((await storage.listOperations())[0]?.mentions?.userIds, ['u-b'], 'op copied');
+    assertEqual(m?.attachments?.[0]?.state, 4, 'attachments copied on write');
+    assertEqual((await storage.listOutbox())[0]?.attachments?.[0]?.state, 1, 'outbox files copied');
 
     // Copied out: mutate the results.
     m?.reactions?.[0]?.userIds.push('u-y');
