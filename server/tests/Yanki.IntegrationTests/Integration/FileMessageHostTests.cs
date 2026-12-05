@@ -118,8 +118,9 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
     }
 
     /// <summary>
-    /// T10 "Yayın" in two role layouts: an <c>api</c> node publishes a verdict it wrote directly; a verdict written by a
-    /// node without <c>api</c> is handed over as a job that an <c>api</c> node's handler publishes.
+    /// T10 "Yayın" in two role layouts: an <c>api</c> node publishes a verdict it wrote directly, and the job the write
+    /// committed repeats it (same rev, harmless); a verdict written by a node without <c>api</c> does nothing more than
+    /// the write, and an <c>api</c> node's handler publishes it from that job.
     /// </summary>
     [RequiresSqlServerFact]
     public async Task A_verdict_reaches_the_members_directly_and_through_the_job()
@@ -136,16 +137,19 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
 
         IAttachmentVerdictWriter writer = api.App.Services.GetRequiredService<IAttachmentVerdictWriter>();
 
-        // On an api node: write, then publish.
+        // On an api node: write, then publish directly; the committed job publishes the same rev once more (either may
+        // come first).
         VerdictPublication direct = (await writer.WriteAsync(Verdict(ids[0], ScanStatus.Clean), ct))!;
         await api.App.Services.GetRequiredService<IAttachmentVerdictPublisher>().PublishAsync(direct, ct);
-        ChatMessage changed = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
-        Assert.Equal((first.Id, direct.Rev, AttachmentState.Clean), (changed.Id, changed.Rev, changed.Attachments.Single().State));
+        for (int i = 0; i < 2; i++)
+        {
+            ChatMessage repeated = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
+            Assert.Equal((first.Id, direct.Rev, AttachmentState.Clean), (repeated.Id, repeated.Rev, repeated.Attachments.Single().State));
+        }
 
-        // A worker-only node: write, then hand the publication to the queue; the api node's handler publishes it.
+        // A worker-only node: the write alone; the api node's handler publishes it from the committed job.
         VerdictPublication handed = (await writer.WriteAsync(Verdict(ids[1], ScanStatus.Failed, ScanDetail.TimedOut), ct))!;
-        await FileJobs.EnqueueVerdictPublishAsync(fixture.Resolve<IJobQueue>(), handed, ct);
-        changed = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
+        ChatMessage changed = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
         Assert.Equal((second.Id, handed.Rev, AttachmentState.Failed), (changed.Id, changed.Rev, changed.Attachments.Single().State));
         Assert.True(handed.Rev > direct.Rev);
     }

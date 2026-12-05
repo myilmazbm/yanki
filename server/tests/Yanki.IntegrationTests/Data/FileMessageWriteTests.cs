@@ -178,6 +178,11 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
         Assert.Equal(ScanStatus.Pending, sentBefore.Message!.Attachments!.Single().State);
         VerdictPublication publication = (await Verdicts.WriteAsync(Verdict(after[0], ScanStatus.Clean), Ct))!;
         Assert.Equal(new VerdictPublication(conversation, sentBefore.Message.Id, 1), publication);
+        Assert.Equal(FileJobs.VerdictPublishPayload(publication), await fixture.ScalarAsync<string>(
+            "SELECT payload FROM jobs WHERE type = @t AND dedupe_key = @k AND state = 0;",
+            Ct,
+            new SqlParameter("@t", FileJobs.VerdictPublishJobType),
+            new SqlParameter("@k", FileJobs.VerdictPublishDedupeKey(publication))));
         (ChatMessageRecord published, _) = (await Verdicts.ReadPublishedAsync(publication, Ct))!.Value;
         Assert.Equal(1, published.Rev);
         Assert.Equal(ScanStatus.Clean, published.Attachments!.Single().State);
@@ -212,8 +217,10 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
             published2++;
         }
 
-        // Every rev of the conversation belongs to a publication: none was spent for nothing, none is missing.
+        // Every rev of the conversation belongs to a publication: none was spent for nothing, none is missing, and each
+        // was committed with its publication's job.
         Assert.Equal(1 + published2, await LastRevAsync(conversation));
+        Assert.Equal(1 + published2, await PublishJobsAsync(conversation));
     }
 
     /// <summary>The sweeper condemns an unbound file (<c>deleted_at</c>) before removing its content: a send refuses it.</summary>
@@ -283,6 +290,9 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
         Assert.Equal((byte)ScanStatus.Infected, await StateAsync(thumb[0]));
         Assert.Null(await Verdicts.WriteAsync(Verdict(image, ScanStatus.Clean), Ct));
         Assert.Equal((byte)ScanStatus.Infected, await StateAsync(image));
+
+        // A job for each of the two revs, none for the verdicts that spent none.
+        Assert.Equal(2, await PublishJobsAsync(conversation));
     }
 
     /// <summary>
@@ -406,6 +416,13 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
 
     private Task<long> LastRevAsync(Guid conversation) =>
         fixture.ScalarAsync<long>("SELECT last_rev FROM conversations WHERE id = @c;", Ct, new SqlParameter("@c", conversation));
+
+    private Task<int> PublishJobsAsync(Guid conversation) =>
+        fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE type = @t AND payload LIKE @p;",
+            Ct,
+            new SqlParameter("@t", FileJobs.VerdictPublishJobType),
+            new SqlParameter("@p", "%\"conversationId\":\"" + conversation.ToString("N") + "\"%"));
 
     private Task<byte> StateAsync(Guid attachment) =>
         fixture.ScalarAsync<byte>("SELECT scan_status FROM attachments WHERE id = @a;", Ct, new SqlParameter("@a", MessageIdStorage.ToBytes(attachment)));

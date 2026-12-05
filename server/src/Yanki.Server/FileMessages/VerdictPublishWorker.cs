@@ -5,15 +5,12 @@ using Yanki.Core.Hosting;
 namespace Yanki.Server.FileMessages;
 
 /// <summary>
-/// M4 (T10 "Yayın"): the handler of <see cref="FileJobs.VerdictPublishJobType"/> on <c>api</c> nodes. A node that scans
-/// but takes no part in the bus (<c>worker</c> without <c>api</c>) writes the verdict and enqueues this job; an
-/// <c>api</c> node claims it and publishes through <see cref="IAttachmentVerdictPublisher"/>. Every <c>api</c> node runs
-/// one; the queue hands each job to one of them. The rev is in SQL already, so a late publication only delays what the
-/// clients' reconciliation would find anyway; a repeated one is harmless.
-/// <para>Open (for the lead, not settled): the job is written after the verdict's transaction commits, and an <c>api</c>
-/// node publishes directly without one. A publication lost between that commit and the publish or the enqueue (the node
-/// stops, or the publish fails once) is never retried: connected clients see the new state only at their next
-/// reconciliation. Writing this job inside the verdict's batch whenever a rev is taken would close it.</para>
+/// M4 (T10 "Yayın"): the handler of <see cref="FileJobs.VerdictPublishJobType"/> on <c>api</c> nodes. The verdict's
+/// write (<see cref="IAttachmentVerdictWriter.WriteAsync"/>) commits this job with every revision it takes, so no
+/// publication is lost to a node that stops or a publish that fails once; an <c>api</c> node claims it and publishes
+/// through <see cref="IAttachmentVerdictPublisher"/>. Every <c>api</c> node runs one; the queue hands each job to one of
+/// them. When the scan already published directly on an <c>api</c> node, the job publishes the message again in its
+/// current state: a repeat of the same rev is harmless to clients (docs/protocol.md "<c>rev</c> kuralı").
 /// </summary>
 /// <remarks>
 /// The loop claims a batch, publishes each, completes it, and polls again after <see cref="IdleDelay"/> when the queue

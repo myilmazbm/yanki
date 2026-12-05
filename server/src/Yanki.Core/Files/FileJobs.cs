@@ -8,8 +8,9 @@ namespace Yanki.Core.Files;
 /// M4 (docs/data-model.md "Dosyalar (M4)", "Dalga 1'in dikişleri"): the two jobs that cross file-package borders, their
 /// names, dedupe keys and payloads, in one place. <c>file-check</c> is enqueued by the upload's complete
 /// (m4-files-upload) and handled on a <c>worker</c> node by the scan (m4-files-scan); <c>file-verdict-publish</c> is
-/// enqueued by a node that carries <c>worker</c> but not <c>api</c> after it wrote a verdict, and handled on an <c>api</c>
-/// node by <see cref="IAttachmentVerdictPublisher"/> (plan T10 "Yayın"). Payloads carry ids and numbers only.
+/// written by <see cref="IAttachmentVerdictWriter.WriteAsync"/> itself, in the transaction that takes the revision (the
+/// same row, key and payload as <see cref="EnqueueVerdictPublishAsync"/>), and handled on an <c>api</c> node by
+/// <see cref="IAttachmentVerdictPublisher"/> (plan T10 "Yayın"). Payloads carry ids and numbers only.
 /// </summary>
 public static class FileJobs
 {
@@ -96,7 +97,10 @@ public static class FileJobs
         return new VerdictPublication(conversationId, messageId, rev);
     }
 
-    /// <summary>Enqueues the hand-over of a publication to an <c>api</c> node (a <c>worker</c>-only node calls it).</summary>
+    /// <summary>
+    /// Enqueues the hand-over of a publication to an <c>api</c> node. A verdict's caller never needs it (the verdict's
+    /// write commits this job with its revision); a repeat finds that job by its key while it is pending.
+    /// </summary>
     public static Task<Guid> EnqueueVerdictPublishAsync(IJobQueue jobs, VerdictPublication publication, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(jobs);

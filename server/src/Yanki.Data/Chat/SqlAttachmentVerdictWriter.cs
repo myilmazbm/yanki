@@ -1,9 +1,11 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Conversations;
+using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Data.Modeling;
+using Yanki.Data.ValueGeneration;
 
 namespace Yanki.Data.Chat;
 
@@ -30,19 +32,24 @@ namespace Yanki.Data.Chat;
 /// changed what the message shows (the file's state or its preview flag); an unbound file, a deleted message and a
 /// verdict that changes nothing spend no rev. The verdict does not change a message's size class: its attachments
 /// were counted at their worst case when it was sent (<see cref="MessageStateSize.AttachmentUnits"/>).</para>
+/// <para><b>The publication cannot be lost.</b> Whenever the batch takes a rev it also writes the
+/// <see cref="FileJobs.VerdictPublishJobType"/> job row in the same transaction (the row <c>SqlJobQueue</c>'s enqueue
+/// would write, with <see cref="FileJobs.VerdictPublishDedupeKey"/> and <see cref="FileJobs.VerdictPublishPayload"/>;
+/// <see cref="IJobQueue"/> opens its own connection and cannot join this transaction). An <c>api</c> node's handler
+/// publishes it; a direct publication by the caller is only earlier, and the job's repeat is harmless (rev rule).</para>
 /// <para>No table variable, temporary table or <c>OUTPUT … INTO</c>; the rev is taken into a variable in the
 /// <c>UPDATE</c> that allocates it, as every message batch does.</para>
 /// </remarks>
 public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, TimeProvider timeProvider) : IAttachmentVerdictWriter
 {
-    private const string WriteSql = $"""
+    private const string WriteSql = """
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
 
         DECLARE @cid uniqueidentifier, @row_kind tinyint, @file binary(16), @last_rev bigint;
         DECLARE @f_status tinyint, @f_preview bit, @f_message binary(16), @t_id binary(16), @t_status tinyint;
         DECLARE @row_status tinyint, @new_status tinyint, @new_preview bit;
-        DECLARE @seq bigint, @deleted_at datetime2(3), @rev bigint;
+        DECLARE @seq bigint, @deleted_at datetime2(3), @rev bigint, @hex nvarchar(32);
 
         -- The conversation never changes on the row: read it without a lock, so its row is locked before any attachment.
         SELECT @cid = a.conversation_id, @row_kind = a.kind, @file = ISNULL(a.thumbnail_of, a.id)
@@ -132,6 +139,20 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
                     UPDATE dbo.messages
                        SET rev = @rev
                      WHERE conversation_id = @cid AND seq = @seq;
+
+                    -- The publication's job in the same transaction: a rev is never committed without it. Written as
+                    -- SqlJobQueue's enqueue writes a row; the key and payload are FileJobs' (message id and rev, so this
+                    -- rev's key is new and no live row can hold it: no dedupe read is needed).
+                    SET @hex = LOWER(CONVERT(nvarchar(32), @f_message, 2));
+                    INSERT INTO dbo.jobs
+                        (id, type, payload, state, attempts, max_attempts, run_at, locked_by, locked_at,
+                         dedupe_key, last_error, created_at, updated_at, completed_at)
+                    VALUES
+                        (@job_id, @job_type,
+                         CONCAT(N'{"conversationId":"', LOWER(REPLACE(CONVERT(nchar(36), @cid), N'-', N'')),
+                                N'","messageId":"', @hex, N'","rev":"', @rev, N'"}'),
+                         0, 0, @job_max_attempts, @now, NULL, NULL,
+                         CONCAT(@job_type, N':', @hex, N':', @rev), NULL, @now, @now, NULL);
                 END;
             END;
 
@@ -183,6 +204,9 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
                 command.Parameters.Add("@scanned_by", SqlDbType.NVarChar, 128).Value = verdict.ScannedBy;
                 SqlTime.AddTimestamp(command, "@scanned_at", scannedAt);
                 SqlTime.AddTimestamp(command, "@now", now);
+                command.Parameters.Add("@job_id", SqlDbType.UniqueIdentifier).Value = SequentialGuid.Next();
+                command.Parameters.Add("@job_type", SqlDbType.NVarChar, 64).Value = FileJobs.VerdictPublishJobType;
+                command.Parameters.Add("@job_max_attempts", SqlDbType.Int).Value = IJobQueue.DefaultMaxAttempts;
             },
             static async (command, ct) =>
             {

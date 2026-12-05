@@ -449,12 +449,15 @@ eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeri
   satırı (durum, ayrıntı, bütün dosyanın SHA-256'sı, tarayan düğüm, an); temiz bulunan küçük resimde dosyanın
   `has_preview`'ı (zararlı dosyada küçük resminin durumu ve `has_preview = 0`); ilgili dosya silinmemiş bir mesaja bağlıysa ve
   yazım mesajın görünüşünü değiştirdiyse o mesajın yeni `rev`'i. Dönüş yayınlanacak `(ConversationId, MessageId, Rev)`'dir;
-  bağlanmamış ek, silinmiş mesaj ya da değişiklik yapmayan sonuç için `null` (`rev` harcanmaz).
+  bağlanmamış ek, silinmiş mesaj ya da değişiklik yapmayan sonuç için `null` (`rev` harcanmaz). `rev` alan yazım aynı işlemde
+  o `rev`'in `file-verdict-publish` işini de yazar (yük `FileJobs.VerdictPublishPayload` / `TryReadVerdictPublishPayload`:
+  konuşma, mesaj, `rev`; tekil anahtar `file-verdict-publish:{messageId:N}:{rev}`): `WriteAsync` döndükten sonra yayın
+  güvencededir.
 - **Yazılmış sonucun yayını** (`IAttachmentVerdictPublisher.PublishAsync(VerdictPublication, ct)`): uygulayan
-  m4-files-message; yalnız veri yoluna katılan (`api`) düğümde çalışır. `api` taşıyan düğümde tarama onu doğrudan çağırır;
-  `worker` taşıyıp `api` taşımayan düğüm `FileJobs.EnqueueVerdictPublishAsync` ile `file-verdict-publish` işini ekler (yük
-  `FileJobs.VerdictPublishPayload` / `TryReadVerdictPublishPayload`: konuşma, mesaj, `rev`; tekil anahtar
-  `file-verdict-publish:{messageId:N}:{rev}`), `api` düğümündeki işleyicisi yayıncıyı çağırır. Bu dalgada iki arayüzün
+  m4-files-message; yalnız veri yoluna katılan (`api`) düğümde çalışır. Güvenceli çağıranı `api` düğümündeki
+  `file-verdict-publish` işleyicisidir. `api` taşıyan düğümde tarama onu ayrıca doğrudan çağırabilir (yalnız daha erken yayın;
+  işin tekrarı istemciye zararsızdır); `worker` taşıyıp `api` taşımayan düğüm yazımdan sonra hiçbir şey yapmaz. Hiçbir
+  çağıran işi kendisi kuyruğa eklemez (`FileJobs.EnqueueVerdictPublishAsync` gerekmez). Bu dalgada iki arayüzün
   gerçek uygulaması kaydedilmez; hiçbir kod onları çözmediği için ana makine onlarsız açılır, varsayılan kayıt yoktur.
 
 #### Dosya deposu (`IBlobStore`)
@@ -786,9 +789,12 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu (her zaman tamamlamadan sonra gelir) küçük resmin temiz durumunu
   okur ve `has_preview = 1`'i o yazar.
   Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
-  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur. Açık (liderin
-  kararı): yayın ve `file-verdict-publish` işi sonucun işlemi commit edildikten sonra yapılır; arada kaybolan yayın (düğüm
-  durur ya da yayın bir kez hata verir) yeniden denenmez, bağlı istemci yeni durumu ancak sonraki uzlaştırmasında görür.
+  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur. **Yayın
+  kaybolmaz** (liderin kararı, plan riski 7): parti `rev` aldığında `file-verdict-publish` işinin satırını aynı işlemde yazar
+  (`IJobQueue` kendi bağlantısını açtığı için çağıranın işlemine katılamaz; satır `SqlJobQueue`'nun eklemesiyle aynı sütunlarla
+  ve `FileJobs`'un anahtarı ve yüküyle yazılır; anahtar mesaj kimliği ve yeni `rev`'dir, canlı bir satırda bulunamaz, tekillik
+  okuması gerekmez). `api` düğümünün işleyicisi onu yayınlar; doğrudan yayın yalnız daha erkendir ve işin tekrarı zararsızdır
+  (`rev` kuralı: istemci saklanan `rev`'den küçük olmayan durumu uygular; aynı `rev` aynı durumdur).
 - **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
   politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer
   (satırı lider ekler; o satıra kadar yalnız testler çağırır).
