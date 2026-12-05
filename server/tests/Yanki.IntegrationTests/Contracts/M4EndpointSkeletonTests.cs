@@ -72,6 +72,39 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
     }
 
     [Theory]
+    [InlineData("https://Chat.Corp.Example:443/app/", "https://chat.corp.example")]
+    [InlineData("http://127.0.0.1:8080", "http://127.0.0.1:8080")]
+    [InlineData(null, null)]
+    public async Task Ping_says_the_public_origin_anonymously_and_nothing_without_one(string? publicUrl, string? expected)
+    {
+        // T1 (a): the desktop shell compares this with the origin it loaded; absent, not empty, without a public url.
+        string dataDirectory = Path.Combine(Path.GetTempPath(), "yanki-ping-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string[] settings = publicUrl is null ? [] : [$"Yanki:Server:PublicUrl={publicUrl}"];
+            await using (Microsoft.AspNetCore.Builder.WebApplication app = RoleHost.Build("api", dataDirectory, settings))
+            {
+                await app.StartAsync(CancellationToken.None);
+                using var anonymous = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = RoleHost.ClientAddress(app) };
+                using HttpResponseMessage ping = await anonymous.GetAsync(new Uri("/api/v1/ping", UriKind.Relative), CancellationToken.None);
+
+                Assert.Equal(HttpStatusCode.OK, ping.StatusCode);
+                using var body = System.Text.Json.JsonDocument.Parse(await ping.Content.ReadAsStringAsync(CancellationToken.None));
+                bool present = body.RootElement.TryGetProperty("publicOrigin", out System.Text.Json.JsonElement origin);
+                Assert.Equal(expected is not null, present);
+                Assert.Equal(expected, present ? origin.GetString() : null);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(dataDirectory))
+            {
+                Directory.Delete(dataDirectory, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(AdminRoutes))]
     public async Task Every_m4_admin_route_needs_a_session_and_org_admin(string method, string path)
     {

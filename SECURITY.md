@@ -33,8 +33,9 @@ vulnerabilities, but reports showing that one of them is worse than described he
    WebSocket connections open for up to the 5-second `Hello` timeout each, which is a
    resource-exhaustion surface. Only `MaxConnectionsPerUser` exists, and it applies after
    authentication.
-4. **`GET /api/v1/ping` is anonymous** and returns the version, node id, roles and server
-   time; the scripted installer sets the node id to the computer name by default. A default
+4. **`GET /api/v1/ping` is anonymous** and returns the version, node id, roles, server
+   time and the origin of the configured public URL (the desktop shell checks it before it
+   trusts an origin); the scripted installer sets the node id to the computer name by default. A default
    install is exposed to this low-value information disclosure. `/readyz` is anonymous too,
    but returns error details only in the Development environment.
 5. **A TLS certificate outside its validity period is accepted at startup with a warning
