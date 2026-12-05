@@ -178,6 +178,7 @@ internal static class YankiHostFactory
     private static void AddCoreServices(WebApplicationBuilder builder)
     {
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.TryAddSingleton(DevelopmentCertificateProbe.Store);
 
         builder.Services.AddSingleton<INodeInfo>(services => NodeInfo.Create(
             services.GetRequiredService<IOptions<NodeOptions>>().Value,
@@ -285,18 +286,7 @@ internal static class YankiHostFactory
                 CertificateResolver.EnsurePrivateKeyAccessible(certificate, resolution.Description);
             }
 
-            // Only Kestrel looks for the development certificate; an in-memory test server binds nothing.
-            if (resolution.Source == CertificateSource.DevCert &&
-                app.Services.GetRequiredService<IServer>().GetType().Assembly == typeof(KestrelServerOptions).Assembly &&
-                !CertificateResolver.HasUsableDevelopmentCertificate(
-                    app.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime))
-            {
-                // Kestrel would otherwise fail while binding, with an exception that names no setting.
-                throw new YankiStartupException(
-                    $"{CertificateResolver.ServerSection}:Source is 'DevCert' but this account has no valid ASP.NET Core " +
-                    $"development certificate ({resolution.Description}). Configure {CertificateResolver.ServerSection} " +
-                    "as a Store or Pfx certificate, or serve http:// only on a lab node.");
-            }
+            GuardDevelopmentCertificate(app);
 
             if (app.Logger.IsEnabled(LogLevel.Information))
             {
@@ -461,6 +451,64 @@ internal static class YankiHostFactory
                 cluster.AllowedPeerThumbprints.Length,
                 cluster.AllowedPeerSubjects.Length);
         }
+    }
+
+    /// <summary>
+    /// Refuses <see cref="CertificateSource.DevCert"/> on an https url when Kestrel would find no development
+    /// certificate to serve with (<see cref="DevelopmentCertificateProblem"/>). Run by serve
+    /// (<see cref="ValidateStartup"/>) and by <c>yanki config validate</c>, so both refuse the same configuration.
+    /// </summary>
+    /// <param name="app">The built application.</param>
+    /// <exception cref="YankiStartupException">Kestrel would fail to bind the https url.</exception>
+    internal static void GuardDevelopmentCertificate(WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        var problem = DevelopmentCertificateProblem(
+            app.Services.GetRequiredService<IOptions<ServerOptions>>().Value,
+            app.Services.GetRequiredService<IServer>(),
+            app.Services.GetRequiredService<DevelopmentCertificateProbe>(),
+            app.Services.GetRequiredService<TimeProvider>());
+        if (problem is not null)
+        {
+            throw new YankiStartupException(problem);
+        }
+    }
+
+    /// <summary>
+    /// The refusal of <see cref="GuardDevelopmentCertificate"/>, shared with <c>yanki doctor</c>: on DevCert with an
+    /// https url, Kestrel looks for the development certificate itself and, finding none it accepts, fails while
+    /// binding with an exception that names no setting.
+    /// </summary>
+    /// <param name="server">Validated server options.</param>
+    /// <param name="listener">The host's server; only Kestrel looks for the development certificate (an in-memory
+    /// test server binds nothing).</param>
+    /// <param name="probe">Whether a usable development certificate exists.</param>
+    /// <param name="timeProvider">The host's clock.</param>
+    /// <returns>The message naming the setting, or <see langword="null"/> when the node can serve.</returns>
+    internal static string? DevelopmentCertificateProblem(
+        ServerOptions server,
+        IServer listener,
+        DevelopmentCertificateProbe probe,
+        TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        ArgumentNullException.ThrowIfNull(listener);
+        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+
+        if (server.Certificate.Source != CertificateSource.DevCert ||
+            !server.Urls.Any(url => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) ||
+            listener.GetType().Assembly != typeof(KestrelServerOptions).Assembly ||
+            probe.HasUsableCertificate(timeProvider.GetUtcNow().UtcDateTime))
+        {
+            return null;
+        }
+
+        var description = CertificateResolver.Resolve(server.Certificate).Description;
+        return $"{CertificateResolver.ServerSection}:Source is 'DevCert' but this account has no valid ASP.NET Core " +
+            $"development certificate ({description}), so the https url cannot be served. Configure " +
+            $"{CertificateResolver.ServerSection} as a Store or Pfx certificate, or serve http:// only on a lab node.";
     }
 
     /// <summary>

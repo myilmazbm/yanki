@@ -113,6 +113,40 @@ public sealed class HostCompositionTests : IDisposable
         Assert.Contains("missing.pfx", failure.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task DevCert_on_an_https_url_without_a_development_certificate_names_the_setting()
+    {
+        // Kestrel would look for the development certificate while binding and fail with an exception that names no
+        // setting; serve refuses first (exit code 3), and doctor reports the same refusal as an error. The probe is
+        // replaced, so the result does not depend on the certificates of the account running the test.
+        var arguments = new HostStartupArguments(
+            ConfigFile: null,
+            Roles: "api",
+            Urls: ["https://127.0.0.1:0"],
+            Settings:
+            [
+                "Yanki:Database:MigrateOnStartup=false",
+                "Yanki:Server:Certificate:Source=DevCert",
+            ],
+            HostSettings: ["--environment", "Development"])
+        {
+            DataDirectory = _dataDirectory,
+        };
+
+        var builder = YankiHostFactory.CreateBuilder(arguments);
+        Modules.AddModules(builder);
+        builder.Services.AddSingleton(new DevelopmentCertificateProbe(_ => false));
+        await using var app = builder.Build();
+
+        var failure = Assert.Throws<YankiStartupException>(() => YankiHostFactory.ValidateStartup(app));
+        Assert.StartsWith("Yanki:Server:Certificate:Source is 'DevCert'", failure.Message, StringComparison.Ordinal);
+
+        var check = app.Services.GetServices<IDoctorCheck>().Single(check => check.Name == "certificate");
+        var result = await check.RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Error, result.Severity);
+        Assert.Equal(failure.Message, result.Message);
+    }
+
     [RequiresSqlServerFact]
     public async Task Doctor_reports_a_missing_database_well_inside_the_check_timeout()
     {
