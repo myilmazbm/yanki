@@ -785,6 +785,24 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
 - **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
   politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer.
 
+**Ölçüm** (2026-12-05, bu paket; LocalDB, aynı makinede pilot 24–31'de çalışırken, ölçüm 0–23'te; `HotPathBenchmark`,
+`YANKI_BENCH=1`, `YANKI_BENCH_DB`). Veritabanı 2.033.000 mesaj (1M mesajlı bir sıcak konuşma, 2.000 × 500), 206.700 bağlı ek,
+1,6 GB; aynı satırlar önceki yapıda (`f3347ec`) ve bu pakette sırayla koşuldu: önce, sonra, önce, sonra; her koşuda iki tur,
+her ölçüm 300 ısınma + 3.000 ardışık çağrı, tek bağlantı. Sayılar p50 / p99 ms, dört koşunun en düşüğü ile en yükseği:
+
+| Okuma / yazma | Önce | Sonra |
+|---|---|---|
+| Gönderim, metin, sıcak konuşma | 0,33–0,51 / 0,59–0,78 | 0,40–0,52 / 0,61–4,75 (tek turda; öteki üç tur ≤ 0,87) |
+| `/sync`, 81 konuşmalı kullanıcı (kod değişmedi) | 0,37–0,41 / 0,53–0,66 | 0,36–0,41 / 0,55–4,02 (tek turda) |
+| Geçmiş sayfası, son 50, metin | 0,42–0,44 / 0,56–0,63 | 0,44–0,50 / 0,62–4,24 (tek turda) |
+| Geçmiş sayfası, 50 dosya mesajı (önce: ekler okunmuyordu) | 0,42–0,44 / 0,59–0,65 | 0,68–0,75 / 0,96–1,09 |
+| Yakalama okuması, son 500 mesaj (metin) | 2,80–3,40 / 3,98–9,37 | 2,88–3,81 / 4,27–8,89 |
+| Gönderim, tek ekli (yalnız sonra) | — | 0,47–0,53 / 0,74–0,79 |
+
+Sonraki yapının ilk turundaki 4 ms'lik p99'lar aynı dakikada üç okumada birden görüldü (makine paylaşımı; ikinci turda yok).
+Metin yolunun ek okuma yapmadığı mantıksal okumayla da sınandı: yakalamanın 500 metin satırında `attachments` hiç okunmaz
+(`STATISTICS IO`'da tablo yok); 50 dosya mesajlı sayfada 50 arama, 200 okuma. Sayılar tanı amaçlıdır.
+
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
 SQL Server `uniqueidentifier` değerlerini **son bayt grubundan** başlayarak karşılaştırır. Buna göre:

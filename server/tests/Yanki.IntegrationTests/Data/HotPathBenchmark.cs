@@ -137,7 +137,7 @@ internal static class BenchDatabase
         await using SqlConnection connection = await services.GetRequiredService<SqlConnectionSource>().OpenAsync(ct);
 
         Guid hot;
-        await using (var find = new SqlCommand("SELECT id FROM conversations WHERE title = N'bench-hot';", connection))
+        await using (var find = new SqlCommand("SELECT id FROM conversations WHERE title = N'bench-hot' AND last_seq > 0;", connection))
         {
             hot = await find.ExecuteScalarAsync(ct) is Guid found ? found : Guid.Empty;
         }
@@ -235,7 +235,7 @@ internal static class BenchDatabase
     private static readonly string FillSql = string.Create(CultureInfo.InvariantCulture, $"""
         SET NOCOUNT ON;
         DECLARE @hot uniqueidentifier = (SELECT id FROM conversations WHERE title = N'bench-hot');
-        DECLARE @t0 bigint = DATEDIFF_BIG(millisecond, '1970-01-01', SYSUTCDATETIME()) - 40 * 24 * 3600 * 1000;
+        DECLARE @t0 bigint = DATEDIFF_BIG(millisecond, '1970-01-01', SYSUTCDATETIME()) - CONVERT(bigint, 40) * 24 * 3600 * 1000;
         DECLARE @members TABLE (k int PRIMARY KEY, user_id uniqueidentifier);
         INSERT INTO @members SELECT ROW_NUMBER() OVER (ORDER BY user_id) - 1, user_id FROM conversation_members WHERE conversation_id = @hot;
         DECLARE @n int = (SELECT COUNT(*) FROM @members);
