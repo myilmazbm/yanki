@@ -191,6 +191,27 @@ public sealed class JobQueueTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.Equal(JobState.Dead, await StateAsync(id));
     }
 
+    /// <summary>
+    /// M4 T13: a type's own staleness window releases that type's stale claims and no other type's, however old.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_typed_sweep_releases_only_its_own_type()
+    {
+        var queue = fixture.Resolve<IJobQueue>();
+        var scan = NewType("scan");
+        var other = NewType("other");
+
+        var scanId = await queue.EnqueueAsync(scan, "{}", cancellationToken: CancellationToken.None);
+        var otherId = await queue.EnqueueAsync(other, "{}", cancellationToken: CancellationToken.None);
+        Assert.Equal(2, (await queue.ClaimAsync("worker", [scan, other], 10, CancellationToken.None)).Count);
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(1, await queue.RequeueStaleAsync(scan, TimeSpan.FromMinutes(5), CancellationToken.None));
+
+        Assert.Equal(JobState.Pending, await StateAsync(scanId));
+        Assert.Equal(JobState.Running, await StateAsync(otherId));
+    }
+
     [RequiresSqlServerFact]
     public async Task Claiming_respects_the_type_filter_and_the_scheduled_time()
     {
