@@ -378,7 +378,7 @@ aralığın orada olduğunun tek kanıtıdır.
 **`scanner_proofs`** — Düğüm başına bir satır, PK `node_id nvarchar(128)`: tarayıcının kanıtı (T13 (b)). `provider` (kayıttan
 okunan sağlayıcı kimliği), `provider_version`, `proven_size_bytes` (sınama metninin sonunda bulunduğu arabelleğin boyutu),
 `detected bit` (kanıt geçerli mi; başarısız deneme de yazılır), `checked_at`. "Temiz" yalnız satırı `detected = 1` olan, şu
-anki sağlayıcıyı ve sürümü adlandıran ve yapılandırılmış dosya sınırını kapsayan düğümde verilir. Tarama işi kendi satırını,
+anki sağlayıcıyı ve sürümü adlandıran ve politikanın dosya sınırını kapsayan düğümde verilir. Tarama işi kendi satırını,
 `yanki doctor` hepsini okur. Başka indeks yok.
 
 **`file_share_checks`** — Düğüm başına bir satır, PK `node_id`: düğümün payı kendi (hizmet) kimliğiyle son denetimi.
@@ -386,10 +386,13 @@ anki sağlayıcıyı ve sürümü adlandıran ve yapılandırılmış dosya sın
 `checked_at` (SQL Server'ın saati). Düğüm sonuç değişince ve en az dakikada bir yazar; `yanki doctor` başka bir hesapla
 çalıştığı için hizmet kimliğinin erişimini buradan söyler.
 
-**`file_policy`** — Yöneticinin dosya politikası (K5, K7), en çok bir satır (`id tinyint`, `CHECK (id = 1)`):
-`max_file_bytes`, `blocked_extensions varchar(2000)` (küçük harf, noktasız, virgülle ayrılmış; 100 × 16 karakter ve
-ayırıcılar), `allow_unscanned_download bit`, `updated_at`, `updated_by`. Satır yoksa `Yanki:Files` geçerlidir; varsa satır,
-tarama açıkken 128 MiB sınırı içinde. `FilePolicyReader` (Yanki.Files) okur ve 30 sn önbellekler.
+**`file_policy`** — Yöneticinin dosya politikası (K5, K7), en çok bir satır (`id tinyint`, `CHECK (id = 1)`), bütün
+düğümler aynı satırı görür: `max_file_bytes` (`CHECK` 1 ile 134.217.728 (128 MiB) arası, tarama açık da kapalı da),
+`blocked_extensions varchar(6600)` (küçük harf, noktasız, virgülle ayrılmış; en çok 200 × 32 karakter ve 199 ayırıcı),
+`allow_unscanned_download bit`, `updated_at`, `updated_by`. Satır yoksa sözleşmenin varsayılanları geçerlidir (100 MiB,
+varsayılan liste, `false`; `docs/protocol.md` "Dosya yönetimi (M4)"); `Yanki:Files` politikayı taşımaz. `FilePolicyReader`
+(Yanki.Files) okur ve 30 sn önbellekler; yükleme açılışı, indirme (taranmadı durumundaki dosya, her istekte) ve `Welcome` onu
+kullanır.
 
 **`desktop_releases`** — Yayınlanmış masaüstü sürümleri (T5, T6): paket, imzalı bildirim ve imzası SQL'dedir (bütün düğümler
 aynı satırı görür, yedeğe girer, paya bağlı değildir). `id int IDENTITY` PK; `version varchar(32)` (`UQ`), `major`, `minor`,

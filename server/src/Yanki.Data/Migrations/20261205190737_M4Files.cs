@@ -101,7 +101,7 @@ namespace Yanki.Data.Migrations
                 {
                     id = table.Column<byte>(type: "tinyint", nullable: false),
                     max_file_bytes = table.Column<long>(type: "bigint", nullable: false),
-                    blocked_extensions = table.Column<string>(type: "varchar(2000)", unicode: false, maxLength: 2000, nullable: false),
+                    blocked_extensions = table.Column<string>(type: "varchar(6600)", unicode: false, maxLength: 6600, nullable: false),
                     allow_unscanned_download = table.Column<bool>(type: "bit", nullable: false),
                     updated_at = table.Column<DateTime>(type: "datetime2(3)", nullable: false),
                     updated_by = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
@@ -111,7 +111,7 @@ namespace Yanki.Data.Migrations
                     table.PrimaryKey("PK_file_policy", x => x.id)
                         .Annotation("SqlServer:Clustered", true);
                     table.CheckConstraint("ck_file_policy_single_row", "[id] = 1");
-                    table.CheckConstraint("ck_file_policy_size", "[max_file_bytes] >= 1");
+                    table.CheckConstraint("ck_file_policy_size", "[max_file_bytes] BETWEEN 1 AND 134217728");
                 });
 
             migrationBuilder.CreateTable(

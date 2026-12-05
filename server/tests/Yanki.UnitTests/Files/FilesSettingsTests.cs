@@ -1,26 +1,13 @@
-using Yanki.Core.Configuration;
 using Yanki.Files;
 
 namespace Yanki.UnitTests.Files;
 
 /// <summary>
-/// Two rules whose loss would go unnoticed: AMSI's silent size limit (T13 (a)) and an executable name that Windows still
-/// runs although it does not end in the blocked extension (K7).
+/// An executable name that Windows still runs although it does not end in the blocked extension (K7), against the
+/// policy that applies without a <c>file_policy</c> row.
 /// </summary>
 public sealed class FilesSettingsTests
 {
-    [Fact]
-    public void While_scanning_is_on_the_file_limit_may_not_exceed_128_MiB()
-    {
-        var validator = new ValidateFilesOptions();
-
-        Assert.True(validator.Validate(null, new FilesOptions { MaxFileBytes = FilesOptions.MaxScannedFileBytes }).Succeeded);
-        Assert.True(validator.Validate(null, new FilesOptions { MaxFileBytes = FilesOptions.MaxScannedFileBytes + 1 }).Failed);
-        Assert.True(validator.Validate(
-            null,
-            new FilesOptions { MaxFileBytes = FilesOptions.MaxScannedFileBytes + 1, ScanWithAmsi = false }).Succeeded);
-    }
-
     [Theory]
     [InlineData("setup.exe", true)]
     [InlineData("SETUP.EXE", true)]
@@ -28,14 +15,12 @@ public sealed class FilesSettingsTests
     [InlineData("setup.exe . ", true)]
     [InlineData("setup.exe.txt", false)]
     [InlineData("exe", false)]
+    [InlineData("help.chm", true)]
+    [InlineData("app.appref-ms", true)]
     [InlineData("notes.pdf", false)]
     public void The_policy_blocks_by_extension_as_Windows_reads_it(string name, bool blocked)
     {
-        EffectiveFilePolicy policy = new(
-            FilesOptions.DefaultMaxFileBytes,
-            EffectiveFilePolicy.ParseExtensions(FilesOptions.DefaultBlockedExtensions),
-            AllowUnscannedDownload: false,
-            FromDatabase: false);
+        EffectiveFilePolicy policy = EffectiveFilePolicy.Default;
 
         Assert.Equal(blocked, policy.IsBlocked(name));
     }

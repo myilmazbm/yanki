@@ -73,7 +73,7 @@ public sealed class UploadPart
 /// <summary>
 /// A node's proof of its virus scanner (T13 (b)): the test string was (or was not) detected at the end of an in-memory
 /// buffer of <see cref="ProvenSizeBytes"/>. Table <c>scanner_proofs</c>, one row per node. "Clean" is given only by a node
-/// whose row says <see cref="Detected"/>, names the provider it runs now and covers the configured file limit.
+/// whose row says <see cref="Detected"/>, names the provider it runs now and covers the policy's file limit.
 /// </summary>
 public sealed class ScannerProof
 {
@@ -97,8 +97,8 @@ public sealed class ScannerProof
 
 /// <summary>
 /// The file policy the administrator writes in the admin panel (K5, K7). Table <c>file_policy</c>, at most one row
-/// (<see cref="Id"/> = 1). Without the row the values of <c>Yanki:Files</c> apply; with it, the row's values do, still within
-/// the rules of the configuration (with scanning on the limit stays at most 128 MiB).
+/// (<see cref="Id"/> = 1), the same for every node. Without the row the contract's defaults apply (100 MiB, the default
+/// block list, unscanned files not downloadable). The limit is 1 to 128 MiB whether scanning is on or off (a CHECK).
 /// </summary>
 public sealed class FilePolicy
 {
@@ -107,7 +107,7 @@ public sealed class FilePolicy
 
     public long MaxFileBytes { get; set; }
 
-    /// <summary>Blocked file name extensions, lower case without the dot, separated by <c>,</c>.</summary>
+    /// <summary>Blocked file name extensions, lower case without the dot, separated by <c>,</c>: at most 200 of 1-32 characters.</summary>
     public string BlockedExtensions { get; set; } = string.Empty;
 
     /// <summary>K5: files that were not scanned may be downloaded (and are marked so).</summary>

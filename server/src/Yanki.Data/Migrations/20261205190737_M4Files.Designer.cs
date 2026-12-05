@@ -934,9 +934,9 @@ namespace Yanki.Data.Migrations
 
                     b.Property<string>("BlockedExtensions")
                         .IsRequired()
-                        .HasMaxLength(2000)
+                        .HasMaxLength(6600)
                         .IsUnicode(false)
-                        .HasColumnType("varchar(2000)")
+                        .HasColumnType("varchar(6600)")
                         .HasColumnName("blocked_extensions");
 
                     b.Property<long>("MaxFileBytes")
@@ -959,7 +959,7 @@ namespace Yanki.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_file_policy_single_row", "[id] = 1");
 
-                            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] >= 1");
+                            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] BETWEEN 1 AND 134217728");
                         });
                 });
 

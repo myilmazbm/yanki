@@ -198,13 +198,15 @@ internal sealed class FilePolicyConfiguration : IEntityTypeConfiguration<FilePol
         builder.HasKey(x => x.Id).IsClustered();
         builder.Property(x => x.Id).ValueGeneratedNever();
 
-        // 100 extensions of at most 16 characters and their separators.
-        builder.Property(x => x.BlockedExtensions).HasMaxLength(2000).IsUnicode(false).IsRequired();
+        // The contract's bound (docs/protocol.md "Dosya yönetimi (M4)"): 200 extensions of at most 32 characters and
+        // 199 separators, 6,599 characters.
+        builder.Property(x => x.BlockedExtensions).HasMaxLength(6600).IsUnicode(false).IsRequired();
 
+        // The file limit is 1 to 128 MiB (FileContract.MaxFileBytesCeiling) whether scanning is on or off.
         builder.ToTable(t =>
         {
             t.HasCheckConstraint("ck_file_policy_single_row", "[id] = 1");
-            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] >= 1");
+            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] BETWEEN 1 AND 134217728");
         });
     }
 }
