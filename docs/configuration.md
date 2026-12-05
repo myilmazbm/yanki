@@ -404,6 +404,31 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder, üründe hiçbir
 istek düzey yüzünden reddedilmez.
 
+
+### `Yanki:Files` (M4, `m4-files-store`)
+
+Yalnız gerçekten düğüme ait olanlar: dosya payı, tarama anahtarı, tarama işinin kendi süreleri (T13) ve pay denetimi (kod:
+`Yanki.Core/Configuration/FilesOptions.cs`, doğrulama `ValidateFilesOptions`). Kayıt `AddYankiFiles`'tadır (`Yanki.Files`);
+geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler. **Dosya politikası (dosya sınırı,
+yasaklı uzantılar, taranmadan indirme; K5, K7) bir ayar değildir**: SQL'de tek satırdır (`file_policy`), bütün düğümler aynı
+satırı görür, yönetici admin panelinde yazar; satır yoksa sözleşmenin varsayılanları geçerlidir (100 MiB, varsayılan liste,
+taranmamış dosya indirilemez; `docs/protocol.md` "Dosya yönetimi (M4)", `docs/data-model.md` "Dosyalar (M4)"). Taramanın açık
+ya da kapalı olması ise düğüm yapılandırmasıdır ve her düğümde aynı olmalıdır.
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Files:ShareUnc` | string | boş | tam yol | Dosya payı (ör. `\\corp.example\dfs\yanki\files`); tek düğümde ve testlerde yerel klasör de olur. Ortam değişkenleri genişletilir, göreli yol reddedilir. Boş: dosyalar bu düğümde kapalıdır (yükleme ve indirme 503, hazır olma sağlıklı). Kök klasörü Yankı oluşturmaz; hizmet hesabının onda değiştirme hakkı olmalıdır (`docs/operations.md` §13) |
+| `Yanki:Files:ScanWithAmsi` | bool | `true` | – | `worker` düğümlerinde her tamamlanan dosyayı AMSI ile tara (T13). Kapalıyken dosyalar "taranmadı" biter; politika izin vermedikçe indirilemez (K5). Dosya sınırı tarama kapalıyken de en çok 128 MiB'dır |
+| `Yanki:Files:ScanDeadlineMinutes` | int | `60` | 1–1.440 | Tamamlandıktan bu kadar sonra hâlâ denetlenmemiş dosya kalıcı "taranamadı" (süre aşımı) olur (T13) |
+| `Yanki:Files:ScanJobStaleSeconds` | int | `300` | 30–86.400 | Tarama işinin kendi bayatlık süresi: talebi bundan eski iş geri alınır (T13) |
+| `Yanki:Files:ShareProbeIntervalSeconds` | int | `15` | 5–3.600 | `api` ve `worker` düğümlerinin payı denetleme aralığı (yaz, boşalt, adlandır, oku, sil) |
+| `Yanki:Files:ShareProbeTimeoutSeconds` | int | `5` | 1–120 | Bundan uzun süren denetim payı "erişilemez" yapar |
+
+Sabitler (ayar değildir, sözleşmenin parçasıdır; tek evleri `Yanki.Core/Files/FileContract.cs`): parça 8 MiB
+(`PartBytes`), tamamlanmamış oturumun ömrü 24 saat (`UploadSessionLifetime`), bağlanmamış yüklemenin ömrü yedi gün
+(`UnboundUploadLifetime`), mesaj başına en çok on ek; ad, tür, yer tutucu ve görsel boyutlarının sınırları
+`docs/protocol.md`'dedir.
+
 ---
 
 ## 5. `Yanki:Logging`

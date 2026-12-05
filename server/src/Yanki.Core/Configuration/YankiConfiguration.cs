@@ -37,6 +37,9 @@ public static class YankiConfiguration
     /// <summary>Section bound to <see cref="OperationsOptions"/> (M3).</summary>
     public const string OperationsSection = "Yanki:Operations";
 
+    /// <summary>Section bound to <see cref="FilesOptions"/> (M4).</summary>
+    public const string FilesSection = "Yanki:Files";
+
     /// <summary>
     /// Prefix of the environment variables that override <see cref="RootSection"/> settings.
     /// The prefix stands for the root section, so <c>YANKI_Server__Urls__0</c> maps to

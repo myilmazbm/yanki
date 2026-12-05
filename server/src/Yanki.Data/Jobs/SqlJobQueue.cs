@@ -114,7 +114,9 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
          WHERE id = @id AND state = 1 AND attempts = @attempts;
         """;
 
-    private const string RequeueStaleSql = """
+    // The typed sweep adds "AND type = @type"; both seek the running-jobs index on locked_at (the type is a residual:
+    // running jobs are few).
+    private const string RequeueStaleSqlHead = """
         SET NOCOUNT ON;
         UPDATE dbo.jobs
            SET state = CASE WHEN attempts >= max_attempts THEN 3 ELSE 0 END,
@@ -125,9 +127,12 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
                                  ELSE last_error END,
                updated_at = @now,
                completed_at = CASE WHEN attempts >= max_attempts THEN @now ELSE NULL END
-         WHERE state = 1 AND locked_at IS NOT NULL AND locked_at < @cutoff;
-        SELECT @@ROWCOUNT;
+         WHERE state = 1 AND locked_at IS NOT NULL AND locked_at < @cutoff
         """;
+
+    private const string RequeueStaleSql = RequeueStaleSqlHead + ";\nSELECT @@ROWCOUNT;";
+
+    private const string RequeueStaleOfTypeSql = RequeueStaleSqlHead + " AND type = @type;\nSELECT @@ROWCOUNT;";
 
     /// <inheritdoc />
     public async Task<Guid> EnqueueAsync(
@@ -246,16 +251,34 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
     }
 
     /// <inheritdoc />
-    public async Task<int> RequeueStaleAsync(TimeSpan lockTimeout, CancellationToken cancellationToken = default)
+    public Task<int> RequeueStaleAsync(TimeSpan lockTimeout, CancellationToken cancellationToken = default) =>
+        RequeueStaleCoreAsync(RequeueStaleSql, jobType: null, lockTimeout, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<int> RequeueStaleAsync(string jobType, TimeSpan lockTimeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jobType);
+        return RequeueStaleCoreAsync(RequeueStaleOfTypeSql, jobType, lockTimeout, cancellationToken);
+    }
+
+    private async Task<int> RequeueStaleCoreAsync(
+        string sql,
+        string? jobType,
+        TimeSpan lockTimeout,
+        CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lockTimeout, TimeSpan.Zero);
 
         var now = SqlTime.UtcNow(timeProvider);
 
         await using var connection = await connections.OpenAsync(cancellationToken);
-        await using var command = connections.NewCommand(RequeueStaleSql, connection);
+        await using var command = connections.NewCommand(sql, connection);
         SqlTime.AddTimestamp(command, "@now", now);
         SqlTime.AddTimestamp(command, "@cutoff", now - lockTimeout);
+        if (jobType is not null)
+        {
+            command.Parameters.Add("@type", SqlDbType.NVarChar, 64).Value = jobType;
+        }
 
         var affected = await command.ExecuteScalarAsync(cancellationToken);
         return Convert.ToInt32(affected, CultureInfo.InvariantCulture);

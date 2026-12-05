@@ -97,10 +97,7 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         }
         finally
         {
-            if (Directory.Exists(dataDirectory))
-            {
-                Directory.Delete(dataDirectory, recursive: true);
-            }
+            RoleHost.DeleteDataDirectory(dataDirectory);
         }
     }
 

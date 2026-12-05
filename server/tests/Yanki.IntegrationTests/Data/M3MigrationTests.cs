@@ -73,7 +73,7 @@ public sealed partial class M3MigrationTests(YankiDatabaseFixture fixture) : ICl
 
         // Up: exactly the expected columns appear on existing tables, all nullable and without a default; the M2 rows
         // keep their values and read NULL in the new columns; the messages indexes are the same, all page compressed.
-        await MigrateToAsync(target: null, ct);
+        await MigrateToAsync(M3TextLengths.Id, ct);
         Assert.Equal(AddedColumns, await NewColumnsAsync(tablesBefore, ct));
         Assert.Equal(0, await fixture.ScalarAsync<int>(
             $"""
@@ -133,7 +133,7 @@ public sealed partial class M3MigrationTests(YankiDatabaseFixture fixture) : ICl
         Assert.Equal(2, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM messages WHERE body = N'kept' OR rev = 1;", ct));
         Assert.Equal(Grinning, await fixture.ScalarAsync<string>("SELECT STRING_AGG(emoji, N',') FROM reactions;", ct));
 
-        await MigrateToAsync(target: null, ct);
+        await MigrateToAsync(M3TextLengths.Id, ct);
         Assert.Equal(AddedColumns, await NewColumnsAsync(tablesBefore, ct));
     }
 

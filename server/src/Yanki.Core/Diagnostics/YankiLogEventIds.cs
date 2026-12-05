@@ -38,6 +38,9 @@ public static class YankiLogEventIds
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 
+    /// <summary>m4-files-store: the blob store, the share probe and its record (4000–4099).</summary>
+    public const int FilesStoreFirst = 4000;
+
     /// <summary>Ids per range.</summary>
     public const int RangeSize = 100;
 }
