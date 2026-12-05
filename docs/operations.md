@@ -1068,6 +1068,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | LiveKit servisi durmuş ama 7880 hâlâ yanıt veriyor | Çöken sarmalayıcıdan kalan sahipsiz `livekit-server.exe` | `Install-LiveKitService.ps1` (yeniden kurulum) ya da `-Remove` onu durdurur |
 | Yük testinde her katılımcı `could not connect … not found` | Oda yok: `room.auto_create: false` | `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur; `lk load-test`'i elle çalıştırıyorsanız önce `lk room create <oda>` |
 | (M4) Dosya yüklenmiyor | Pay erişimi ya da AMSI karantinası | Pay denetimi (M4 ile `doctor`'a gelir); `jobs` tablosunda tarama işleri |
+| (M4) Dosya ya da önizleme inmiyor; sohbet çalışıyor | `503`: düğüm payı okuyamıyor (kapalı, ayarlanmamış ya da bu düğümün denetimi başarısız); `409 file_unavailable`: dosyanın durumu izin vermiyor (taranıyor, zararlı, taranamadı, ya da taranmadı ve politika taranmamış indirmeye kapalı, K5) ya da paydaki dosya nesnesi satırıyla uyuşmuyor (yok ya da boyu farklı); önizlemede nesne uyuşmazlığı `404` döner | `doctor` (`files-share`); düğüm logunda olay 4040 (pay okunamadı ya da nesne o an açılamadı, `503`) ve 4041 (nesne satırıyla uyuşmuyor; dosyada `409`, önizlemede `404`; ekin kimliğini yazar, adını yazmaz), saniyede en çok birer satır. 4041 çoğunlukla payın veritabanından eski bir yedekten geri yüklendiğini gösterir (§13.4). Üye olmayana, görünürlük sınırının altındakine ve silinmiş mesajın dosyasına yanıt her zaman `404`'tür; log yazılmaz |
 | Yeniden başlatmadan sonra herkes aynı anda bağlanıyor | `Reconnect{delayMs}` gönderilmeden servis durdurulmuş | Boşaltmayı bölüm 6'daki sıraya göre yapın |
 | (M3) Bir yeniden bağlanma dalgasında (bir düğüm düştü, ağ kesildi) gönderimler yavaşlıyor ya da istemciler geç yetişiyor | Yetişme işi SQL'in ya da düğümün işlemcisini dolduruyor; ya da yakalama kabulünün sınırı bu SQL Server ve düğüm sayısı için yanlış | Ölçü aleti dökümünde `yanki.realtime.inbound.catch_up_wait` (`kind`: `resume`, `sync`, `changes`), `catch_up_in_flight`, `catch_up_queued`, `catch_up_rejected`; dakikalık metriklerde `catch_up.wait_ms`, `catch_up.queued`, `ws.replay_ms`, `http.request_ms{route=/api/v1/sync}`, `delivery.resyncs`. Boyut ve yorum: aşağıda "Yakalama kabulü" |
 
@@ -1554,6 +1555,8 @@ davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapal�
 ### 13.3 Pay kesintisinde ne olur
 
 - Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
+- İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
+  durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - Tarama işleri payı erişilemez bulunca yeniden denenir. Süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye okumaz
   (depo kesintiyi ayrı bir hata olarak verir): o turu bırakır, olay **4070**'i yazar ve on dakika sonraki turda kaldığı yerden
   başlar; içeriği silinmemiş hiçbir satırı silmez (§13.6).
