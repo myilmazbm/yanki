@@ -1576,3 +1576,136 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 
 M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Paydaki
 `tmp/`, `files/` ve `probe/` klasörleri ondan sonra elle silinir (satırsız dosyalardır).
+
+---
+
+## 14. Masaüstü güncellemeleri (M4)
+
+Masaüstü uygulaması (ince Tauri kabuğu) kendini sunucudaki iki oturumsuz uçtan günceller: `GET /updates/desktop/manifest`
+(imzalı bildirim) ve `GET /updates/desktop/packages/{sürüm}` (paket). Tel kuralları `docs/protocol.md` "Güncellemeler (M4; T5,
+T6)"tedir; tablolar `docs/data-model.md`'de (`desktop_releases`, `desktop_update_envelopes`). Masaüstünün **neyi kuracağına
+imzalar karar verir**, sunucu değil: düğüm yalnız saklananı verir. İki ayrı imza vardır ve ikisi de kabukta doğrulanır:
+
+- **Paketin Authenticode imzası** (MSI'ın kendisinde; `m4-desktop-msi`'ın imzalama adımı): kabuk beklenen imzalayanı kimliğiyle
+  denetler.
+- **Bildirimin güncelleme imzası** (ECDSA P-256 / SHA-256): sürümü, paketin boyutunu ve SHA-256'sını ve geri gitmeyen bir sıra
+  numarasını (`sequence`) imzalar. Kabuk yalnız içine derlenmiş açık anahtarlardan birinin imzasını kabul eder.
+
+### 14.1 Güncelleme anahtarı (K3)
+
+- **Anahtar sunucuda durmaz.** Ne düğümde, ne depoda, ne CI'da. `yanki updates sign` anahtarın bulunduğu makinede çalışır,
+  hiçbir veritabanına bağlanmaz ve yapılandırma okumaz; çıktısı bir zarf dosyasıdır (birkaç yüz bayt, gizli değildir).
+- Anahtar Windows'un elindedir: bir sertifikanın özel anahtarı, `My` deposunda (`--store CurrentUser` varsayılan ya da
+  `LocalMachine`), parmak iziyle bulunur (`--thumbprint`). Anahtar yazılım anahtar deposunda ya da CNG sağlayıcısı olan bir
+  donanım modülünde (akıllı kart, HSM) durabilir; komut onu dışa aktarmaz, modül PIN isteyebilir. Anahtar **ECDSA P-256**
+  olmalıdır. Sertifikanın kendisi önemsizdir (kabuk sertifikayı değil açık anahtarı taşır): süresi, vereni ve zinciri
+  denetlenmez, kendinden imzalı olabilir.
+- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 onaltılık rakam). `sign`,
+  `publish` ve `list` onu yazar: yayımlamadan önce kabuğa derlenmiş anahtarlardan biri olduğunu karşılaştırın.
+- **M4'te deneme anahtarı** kullanılır (laboratuvar ve CI turu). Üretim anahtarının türü ve kimde, hangi makinede ya da modülde
+  duracağı M7'nin sürüm adayından önce kararlaştırılır. Anahtar değiştirmek iki adımdır: önce yeni anahtarı da taşıyan bir kabuk
+  sürümü eski anahtarla imzalanıp yayımlanır, masaüstleri onu kurduktan sonra yeni anahtarla imzalanmaya başlanır.
+- Anahtar ele geçirildiyse: o anahtarla imzalanmış her bildirim kabuğa geçerli görünür; kabuğu koruyan yalnız paketin
+  Authenticode denetimi kalır (beklenen imzalayan). Yeni anahtarı taşıyan ve eskisini bırakan bir kabuk sürümü, henüz
+  ele geçirilmemiş Authenticode imzasıyla hemen yayımlanır. Anahtarı bu yüzden bir modülde ve tek bir yerde tutun.
+
+### 14.2 Yeni sürüm yayımlamak
+
+Sıra (her adımda kimin ne yaptığı):
+
+1. **Derleme**: masaüstü MSI'ı yeni bir `MAJOR.MINOR.BUILD` sürümüyle derlenir ve Authenticode ile imzalanır. Bir sürüm
+   yalnız bir kez yayımlanır; hatalı çıkanın yerine her zaman daha yüksek bir sürüm gelir.
+2. **Sıra numarası** (bir düğümde, SQL'e erişebilen bir hesapla): `yanki updates list`. Son satır "Next sequence: N"dir.
+3. **İmza** (anahtarın bulunduğu makinede, anahtarın sahibi):
+
+   ```powershell
+   yanki updates sign --thumbprint <parmak izi> --sequence <N> `
+       --version 1.4.0 --package .\yanki-desktop-1.4.0.msi --out .\yanki-update-<N>.json
+   ```
+
+   Boyut ve SHA-256 paketten hesaplanır; `publishedAt` imza anıdır. Komut imzayı yazmadan önce kendisi doğrular, var olan bir
+   dosyanın üstüne yazmaz.
+4. **Yayın** (bir düğümde): zarf dosyasını ve **aynı** paketi düğüme kopyalayın, sonra
+
+   ```powershell
+   yanki updates publish --envelope .\yanki-update-<N>.json --package .\yanki-desktop-1.4.0.msi
+   ```
+
+   `publish` imzanın dosyanın kendi açık anahtarıyla doğrulandığını, bildirimin kanonik biçimde olduğunu, bir sürüm
+   sunduğunu, paketin boyutunun ve SHA-256'sının bildirimdekiyle aynı olduğunu, sürümün daha önce yayımlanmadığını (geri
+   çekilmiş olsa da) ve sırasının saklanan her zarfınkinden büyük olduğunu denetler; paketi ve zarfı **tek işlemde** SQL'e
+   yazar ve yazılan baytların uzunluğunu ve SHA-256'sını SQL'in içinde yeniden denetler. Paket en çok 64 MiB olabilir.
+5. **Denetim**: `yanki updates list` yeni sürümü ve "Served envelope: sequence N"i gösterir. Bütün düğümler onu hemen verir;
+   masaüstleri bir sonraki bakışlarında (açılışta, sonra 6 saatte bir) kurar.
+
+Kabuk paketi `yanki-desktop-<sürüm>.bin` adıyla, `application/octet-stream` olarak alır (WebView2 `.msi` indirmesini
+bitirmez; kabuk dosyayı kurarken adlandırır).
+
+### 14.3 Geri çekme
+
+Geri çekme **imzalı bir ifadedir**, silme değildir: sırası daha yüksek yeni bir zarf yayımlanır ve geri çekilen sürüm işaretlenir.
+Kabuk kabul ettiği en yüksek sırayı saklar; geri çekmeyi gören bir kabuk, geri çekilen sürümün eski bildirimini bir daha kabul
+etmez. Geri çekilen sürümün paketi her düğümde hemen `404` olur. Geri çekilen sürüm **hiçbir zaman yeniden sunulmaz** (ne
+yayımlamayla ne başka bir geri çekmenin geri dönüşü olarak).
+
+Zarf iki türlüdür:
+
+- **Hiçbir sürüm sunmayan** (masaüstleri oldukları sürümde kalır):
+
+  ```powershell
+  yanki updates sign --thumbprint <parmak izi> --sequence <N> --offer-none --out .\yanki-withdraw-<N>.json
+  ```
+
+- **Önceki bir sürüme dönen** (yayımlanmış, geri çekilmemiş başka bir sürüm; onu henüz kurmamış masaüstlerine sunulur): o sürümün
+  **kendi paketi** ve `yanki updates list`'in o sürüm için yazdığı `published-at` değeri **aynen** verilir:
+
+  ```powershell
+  yanki updates sign --thumbprint <parmak izi> --sequence <N> --version 1.3.0 `
+      --package .\yanki-desktop-1.3.0.msi --published-at 2026-11-20T08:15:00.000Z --out .\yanki-withdraw-<N>.json
+  ```
+
+Sonra düğümde: `yanki updates withdraw 1.4.0 --envelope .\yanki-withdraw-<N>.json`. `withdraw` sıranın en yüksek olduğunu,
+geri çekilenin yayımlanmış ve henüz geri çekilmemiş olduğunu, zarfın sunduğu sürümün (varsa) yayımlanmış, geri çekilmemiş ve
+geri çekilenden başka olduğunu ve zarfın onu saklanan boyut, SHA-256 ve yayım anıyla anlattığını denetler; hepsini tek işlemde
+yazar.
+
+### 14.4 Hatalı bir sürüm çıktıysa
+
+1. Hemen geri çekin (14.3; çoğu zaman "hiçbir sürüm sunmayan" zarfla). Kurmamış masaüstleri artık kurmaz.
+2. **Kurmuş olanlar o sürümde kalır**: kabuk kendi sürümünden küçük ya da ona eşit bir sürümü kurmaz, MSI da sürüm düşürmeyi
+   reddeder. Düzeltmeyi **daha yüksek** bir sürümle (ör. 1.4.1) ve bir sonraki sırayla yayımlayın (14.2); hatalı sürümdeki
+   masaüstleri onu kurar.
+3. Hatalı sürüm güncelleyicinin kendisini bozduysa masaüstleri kendiliğinden düzelemez: düzeltilmiş MSI'ı BT, makine kapsamındaki
+   kurulumlar gibi kendi dağıtımıyla verir.
+
+### 14.5 Komutların davranışı
+
+- Reddedilen ya da yarıda kalan bir komut **hiçbir şeyi değiştirmez** (çıkış kodu 1, ne bulunduğunu ve ne yapılacağını söyleyen
+  bir paragraf): örneğin "sıra 5 en yüksek saklanan sıra 7'den büyük değil; `--sequence 8` ya da daha büyüğüyle yeniden imzalayın".
+- Aynı komutu yeniden çalıştırmak güvenlidir: aynı zarf zaten saklandıysa komut "zaten yapıldı, bir şey değişmedi" der ve 0 ile
+  biter (bağlantı koptu ve işlemin tamamlanıp tamamlanmadığı bilinmiyorsa yeniden çalıştırın).
+- İki operatör ya da iki düğüm aynı anda yayımlarsa işlemler SQL'deki bir uygulama kilidiyle sıraya girer ve sıra karar verir:
+  ikincisi birincinin yazdığını görür, sırası artık büyük değilse reddedilir. Kilit 30 sn'de alınamazsa komut "SQL'e
+  ulaşılamadı" gibi biter ve yeniden çalıştırılabilir.
+- `publish`, `withdraw` ve `list` düğümün yapılandırmasıyla SQL'e bağlanır (`--data-dir`, `--set` diğer komutlardaki gibi); düğümü
+  başlatmaz, hiçbir şey dinlemez, herhangi bir rolde çalışır.
+
+### 14.6 Uçların bedeli ve düğümün korunması
+
+- **Bildirim**: istek başına `desktop_update_envelopes`'te tek bir geriye doğru anahtar araması (birkaç satırlık tablo); ölçüm:
+  istek başına ~0,5 ms (işlem içi sınama sunucusu, LocalDB, tanı amaçlı). On bin masaüstü 6 saatte bir bakar: ortalama saniyede
+  ~0,5 istek; pazartesi sabahı on bin açılış yarım saate yayılsa saniyede ~6 istek.
+- **Paket**: istek başına `desktop_releases`'te tek bir anahtar araması (paket sütunu okunmaz). Baytlar düğümün belleğindeki
+  önbellekten verilir: her düğüm bir sürümün paketini SQL'den **bir kez** okur (15 MB'ta ~70–80 ms), uzunluğunu ve SHA-256'sını
+  satırınkiyle denetler (olay **4901**, Information); tutmuyorsa paketi vermez (olay **4902**, Error; o sürümü geri çekip yeni
+  sürüm yayımlayın). Önbellek en çok iki sürüm tutar (en çok 2 × 64 MiB, pratikte ~30 MB). Paket her isteğe aynı arabellekten
+  yazılır; istek başına kopya yoktur (ölçüm: aynı anda on 15 MB indirme süreçte toplam ~3,3 MiB ayırdı).
+  **Neden doğrudan SQL'den akıtılmıyor**: akıtma, her indirme boyunca bir SQL bağlantısını ve bir SQL işçisini istemcinin
+  hızına bağlar (yavaş bağlantıdaki bir masaüstünde onlarca saniye); sabah açılışında yüzlerce eşzamanlı indirme, sohbetin
+  kullandığı bağlantı havuzunu boşaltırdı. Önbellekten verilen indirme hiçbir SQL bağlantısı tutmaz.
+- Geri çekme her düğümde commit'iyle geçerlidir: paket isteği her seferinde satırı okur.
+- Uçlar oturumsuzdur ve yalnız `api` düğümlerinde açıktır; sürüm bilgisi gizli değildir. SQL'e ulaşılamazken ikisi de `503`
+  verir (olay 1091, saniyede en çok bir satır).
+- **Kalan risk** (M4'te bildirimin bitiş zamanı yoktur): daha yeni sırayı henüz görmemiş bir kabuğa, sunucunun yanıtlarını
+  denetleyen biri eski imzalı bir bildirimi verebilir (aynı kişi güncellemeyi hiç vermeyebilir de). Bitiş zamanı M7'nin
+  sertleştirme işidir.
