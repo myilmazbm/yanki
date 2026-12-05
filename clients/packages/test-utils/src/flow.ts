@@ -97,13 +97,23 @@ export interface FlowHttpRequest {
   method: string;
   path: string;
   json?: unknown;
+  /** M4: request headers, lower-case names (docs/protocol.md "M4 ekleri"). */
+  headers?: Record<string, string>;
+  /** M4: a body sent as the UTF-8 bytes of `text` instead of `json` (an upload part). */
+  body?: { text: string };
 }
 
 export interface FlowHttpResponse {
   status: number;
   json?: unknown;
   headers?: Record<string, string>;
+  /** M4: the exact body as UTF-8 text instead of `json` (a download). */
+  text?: string;
 }
+
+/** M4: the verdicts of `scan-settle` (docs/protocol.md "M4 ekleri"). */
+export type FlowScanVerdict = 'clean' | 'harmful' | 'failed' | 'not-scanned';
+const SCAN_VERDICTS: ReadonlySet<string> = new Set(['clean', 'harmful', 'failed', 'not-scanned']);
 
 /** M3: `client-expect.view` (docs/protocol.md "M3 ekleri", İstemci görünümünün sözlüğü). */
 export interface FlowClientView {
@@ -128,7 +138,7 @@ export type FlowStep =
   | { dir: 'http'; actor: string; request: FlowHttpRequest; response: FlowHttpResponse }
   | { dir: 'barrier'; actor: string }
   | { dir: 'drop'; actor: string }
-  | { dir: 'server-action'; action: FlowServerAction; actor?: string };
+  | { dir: 'server-action'; action: FlowServerAction; actor?: string; verdict?: FlowScanVerdict };
 
 export type FlowServerAction =
   | 'drain'
@@ -138,7 +148,8 @@ export type FlowServerAction =
   | 'resume-replay'
   | 'unavailable-next'
   | 'lose-next-live'
-  | 'index-sync';
+  | 'index-sync'
+  | 'scan-settle';
 
 /** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök", "M3 ekleri"). */
 export const FLOW_LIMIT_KEYS = [
@@ -191,6 +202,7 @@ const SERVER_ACTIONS: ReadonlySet<string> = new Set([
   'unavailable-next',
   'lose-next-live',
   'index-sync',
+  'scan-settle',
 ]);
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set([
   'revoke-session',
@@ -680,13 +692,21 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
         status: requirePositiveInt(response.status, where, 'response.status', 100),
       };
       if (response.json !== undefined) parsedResponse.json = response.json;
-      if (response.headers !== undefined) {
-        const headers = requireObject(response.headers, where, 'response.headers');
-        parsedResponse.headers = {};
-        for (const [key, value] of Object.entries(headers)) {
-          if (key !== key.toLowerCase()) fail(where, `header "${key}" must be lower case`);
-          parsedResponse.headers[key] = requireString(value, where, `response.headers.${key}`);
-        }
+      if (response.headers !== undefined)
+        parsedResponse.headers = parseHeaders(response.headers, where, 'response.headers');
+      // M4 ("M4 ekleri"): request headers, a text body instead of json, a text response.
+      if (request.headers !== undefined)
+        parsedRequest.headers = parseHeaders(request.headers, where, 'request.headers');
+      if (request.body !== undefined) {
+        if (request.json !== undefined) fail(where, '"request" takes "json" or "body", not both');
+        const body = requireObject(request.body, where, 'request.body');
+        if (Object.keys(body).length !== 1 || typeof body.text !== 'string')
+          fail(where, '"request.body" must be {"text": "…"}');
+        parsedRequest.body = { text: body.text };
+      }
+      if (response.text !== undefined) {
+        if (response.json !== undefined) fail(where, '"response" takes "json" or "text", not both');
+        parsedResponse.text = requireString(response.text, where, 'response.text');
       }
       return { dir, actor: actorOf(), request: parsedRequest, response: parsedResponse };
     }
@@ -703,6 +723,12 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
       if (raw.actor !== undefined) step.actor = actorOf();
       if (ACTOR_ACTIONS.has(action) && step.actor === undefined) {
         fail(where, `server action "${action}" needs an "actor"`);
+      }
+      if (raw.verdict !== undefined) {
+        if (action !== 'scan-settle') fail(where, '"verdict" belongs to scan-settle');
+        if (typeof raw.verdict !== 'string' || !SCAN_VERDICTS.has(raw.verdict))
+          fail(where, '"verdict" must be clean, harmful, failed or not-scanned');
+        step.verdict = raw.verdict as FlowScanVerdict;
       }
       return step;
     }
@@ -882,6 +908,8 @@ function validateReferences(fixture: FlowFixture): void {
       case 'http':
         checkTokens(step.request.path, where, context, false);
         checkTokens(step.request.json, where, context, false);
+        checkTokens(step.request.headers, where, context, false);
+        checkTokens(step.request.body?.text, where, context, false);
         checkTokens(step.response.json, where, context, true);
         checkTokens(step.response.headers, where, context, true);
         break;
@@ -894,6 +922,17 @@ function validateReferences(fixture: FlowFixture): void {
   if (fixture.clientActor !== undefined && !(fixture.clientActor in fixture.actors)) {
     fail(fixture.file, `clientActor "${fixture.clientActor}" is not an actor`);
   }
+}
+
+/** M4: an object of lower-case header names with string values. */
+function parseHeaders(value: unknown, where: string, name: string): Record<string, string> {
+  const headers = requireObject(value, where, name);
+  const parsed: Record<string, string> = {};
+  for (const [key, header] of Object.entries(headers)) {
+    if (key !== key.toLowerCase()) fail(where, `header "${key}" must be lower case`);
+    parsed[key] = requireString(header, where, `${name}.${key}`);
+  }
+  return parsed;
 }
 
 /** Parse one v2 file (`api/fixtures/chat/*.json`). Throws with the file and the step on error. */

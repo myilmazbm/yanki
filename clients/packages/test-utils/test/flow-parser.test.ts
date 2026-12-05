@@ -325,6 +325,70 @@ describe('v2 flow parser', () => {
     expect(flow.seed.conversations[0]?.messages[0]?.ageSeconds).toBe(0);
   });
 
+  it('reads the M4 http forms and scan-settle, and refuses their misuse', () => {
+    const put = { method: 'PUT', path: '/x', headers: { 'content-digest': 'sha-256=:x:' } };
+    const flow = parseFlowFixture(
+      write('m4', {
+        ...base,
+        featureLevel: 4,
+        steps: [
+          {
+            actor: 'alice',
+            dir: 'http',
+            request: { ...put, body: { text: 'hello' } },
+            response: { status: 204 },
+          },
+          { dir: 'server-action', action: 'scan-settle', verdict: 'harmful' },
+          {
+            actor: 'alice',
+            dir: 'http',
+            request: { method: 'GET', path: '/x', headers: { range: 'bytes=0-1' } },
+            response: { status: 206, text: 'he' },
+          },
+        ],
+      }),
+    );
+    expect(flow.steps[0]).toMatchObject({ request: { ...put, body: { text: 'hello' } } });
+    expect(flow.steps[1]).toEqual({
+      dir: 'server-action',
+      action: 'scan-settle',
+      verdict: 'harmful',
+    });
+    expect(flow.steps[2]).toMatchObject({ response: { status: 206, text: 'he' } });
+
+    const http = (request: object, response: object = { status: 200 }): object => ({
+      ...base,
+      steps: [
+        {
+          actor: 'alice',
+          dir: 'http',
+          request: { method: 'PUT', path: '/x', ...request },
+          response,
+        },
+      ],
+    });
+    expect(() => parseFlowFixture(write('b1', http({ json: {}, body: { text: 'a' } })))).toThrow(
+      /not both/,
+    );
+    expect(() => parseFlowFixture(write('b2', http({ body: { bytes: 'a' } })))).toThrow(/"text"/);
+    expect(() => parseFlowFixture(write('b3', http({ headers: { Range: 'x' } })))).toThrow(
+      /lower case/,
+    );
+    expect(() =>
+      parseFlowFixture(write('b4', http({}, { status: 200, json: {}, text: 'a' }))),
+    ).toThrow(/not both/);
+    const action = (step: object): object => ({
+      ...base,
+      steps: [{ dir: 'server-action', ...step }],
+    });
+    expect(() =>
+      parseFlowFixture(write('b5', action({ action: 'scan-settle', verdict: 'maybe' }))),
+    ).toThrow(/"verdict" must be/);
+    expect(() =>
+      parseFlowFixture(write('b6', action({ action: 'drain', verdict: 'clean' }))),
+    ).toThrow(/belongs to scan-settle/);
+  });
+
   it('reads v1 and v2 directories side by side', () => {
     mkdirSync(join(dir, 'ws'));
     mkdirSync(join(dir, 'chat'));

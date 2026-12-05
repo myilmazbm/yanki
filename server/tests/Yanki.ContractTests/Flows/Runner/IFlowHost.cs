@@ -57,6 +57,13 @@ internal interface IFlowHost : IAsyncDisposable
 
     /// <summary>The <c>index-sync</c> server action: returns once every search index of the host has applied every change committed before the call.</summary>
     Task IndexSyncAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M4: the <c>scan-settle</c> server action (docs/protocol.md "M4 ekleri"): every completed upload without a result
+    /// gets <paramref name="verdict"/> (<c>clean</c>, <c>harmful</c>, <c>failed</c>, <c>not-scanned</c>) and the call
+    /// returns once the results and their revs are committed. Implemented by m4-files-scan with the fake scanner.
+    /// </summary>
+    Task ScanSettleAsync(string verdict, CancellationToken cancellationToken);
 }
 
 /// <summary>

@@ -1,7 +1,13 @@
 import { fromJson } from '@bufbuild/protobuf';
 import type { JsonValue } from '@bufbuild/protobuf';
 import { ClientFrameSchema } from '@yanki/protocol/v1';
-import type { FlowFixture, FlowHttpRequest, FlowServerAction, FlowStep } from './flow.js';
+import type {
+  FlowFixture,
+  FlowHttpRequest,
+  FlowScanVerdict,
+  FlowServerAction,
+  FlowStep,
+} from './flow.js';
 import { matchFlow, substitute } from './flow-match.js';
 import type { FlowValues } from './flow-match.js';
 import { ReferenceServer } from './reference-server.js';
@@ -36,6 +42,8 @@ export interface FlowHttpResult {
   status: number;
   headers: Record<string, string>;
   json: unknown;
+  /** M4: the body as UTF-8 text, for a step that expects `response.text`. */
+  text?: string;
 }
 
 export interface FlowTarget {
@@ -45,10 +53,14 @@ export interface FlowTarget {
   tokenFor(actor: string, userId: string): Promise<string>;
   connect(actor: string): Promise<FlowConnection>;
   http(token: string | undefined, request: FlowHttpRequest): Promise<FlowHttpResult>;
-  /** `connection` is the actor's current connection, `token` its session, when the action names an actor. */
+  /**
+   * `connection` is the actor's current connection, `token` its session, when the action names an
+   * actor; `detail` carries M4's `scan-settle` verdict.
+   */
   serverAction(
     action: FlowServerAction,
     actor?: { connection?: FlowConnection; token?: string },
+    detail?: { verdict?: FlowScanVerdict },
   ): Promise<void>;
   stop(): Promise<void>;
 }
@@ -163,6 +175,10 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
             path: substitute(step.request.path, values) as string,
           };
           if (step.request.json !== undefined) request.json = substitute(step.request.json, values);
+          if (step.request.headers !== undefined)
+            request.headers = substitute(step.request.headers, values) as Record<string, string>;
+          if (step.request.body !== undefined)
+            request.body = { text: substitute(step.request.body.text, values) as string };
           const response = await target.http(tokens.get(step.actor), request);
           if (response.status !== step.response.status) {
             throw new Error(
@@ -178,6 +194,11 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
           if (step.response.headers !== undefined) {
             const mismatch = matchFlow(step.response.headers, response.headers, values, '$headers');
             if (mismatch !== null) throw new Error(`${where}: ${mismatch}`);
+          }
+          if (step.response.text !== undefined && response.text !== step.response.text) {
+            throw new Error(
+              `${where}: expected the body ${JSON.stringify(step.response.text)}, got ${JSON.stringify(response.text)}`,
+            );
           }
           break;
         }
@@ -210,7 +231,9 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
           // Client runner only (docs/protocol.md, "M3 ekleri").
           break;
         case 'server-action': {
-          if (step.actor === undefined) {
+          if (step.verdict !== undefined) {
+            await target.serverAction(step.action, undefined, { verdict: step.verdict });
+          } else if (step.actor === undefined) {
             await target.serverAction(step.action);
           } else {
             const actor: { connection?: FlowConnection; token?: string } = {};
@@ -316,6 +339,9 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
       return Promise.resolve(connection);
     },
     http(token, request) {
+      // M4: uploads and downloads (text bodies) reach the reference server with m4-client-core-files.
+      if (request.body !== undefined)
+        throw new Error('the reference server takes no binary body yet (m4-client-core-files)');
       return Promise.resolve(current().http(token, request.method, request.path, request.json));
     },
     serverAction(action, actor) {
@@ -353,6 +379,11 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
         case 'index-sync':
           // The reference index is synchronous.
           break;
+        case 'scan-settle':
+          // M4: the reference server's uploads and scan results are m4-client-core-files'.
+          throw new Error(
+            'scan-settle is not supported by the reference server yet (m4-client-core-files)',
+          );
       }
       return Promise.resolve();
     },

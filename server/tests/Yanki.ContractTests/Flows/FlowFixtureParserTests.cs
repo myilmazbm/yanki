@@ -151,6 +151,14 @@ public sealed class FlowFixtureParserTests
         { "client step of another actor", """{"clientActor":"alice","steps":[{"actor":"bob","dir":"client-expect","quiet":true}]}""", "must be the clientActor's" },
         { "view with seq and clientMsgId", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"c1","seq":1,"clientMsgId":"x","expect":{}}}]}""", "not both" },
         { "view of unknown conversation", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-expect","view":{"conversation":"zz","expect":{}}}]}""", "unknown conversation" },
+
+        // M4 ("M4 ekleri"): the text body and headers of an http step, scan-settle's verdict.
+        { "json and body", """{"steps":[{"actor":"alice","dir":"http","request":{"method":"PUT","path":"/x","json":{},"body":{"text":"a"}},"response":{"status":204}}]}""", "not both" },
+        { "body without text", """{"steps":[{"actor":"alice","dir":"http","request":{"method":"PUT","path":"/x","body":{"bytes":"a"}},"response":{"status":204}}]}""", "must be {\"text\"" },
+        { "upper-case request header", """{"steps":[{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x","headers":{"Range":"bytes=0-1"}},"response":{"status":206}}]}""", "must be lower case" },
+        { "json and text response", """{"steps":[{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x"},"response":{"status":200,"json":{},"text":"a"}}]}""", "not both" },
+        { "unknown verdict", """{"steps":[{"dir":"server-action","action":"scan-settle","verdict":"maybe"}]}""", "\"verdict\" must be" },
+        { "verdict elsewhere", """{"steps":[{"dir":"server-action","action":"drain","verdict":"clean"}]}""", "belongs to scan-settle" },
     };
 
     public static TheoryData<string, string> GoodFlows => new()
@@ -161,6 +169,7 @@ public sealed class FlowFixtureParserTests
         { "client-action with one body", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-action","json":{"ping":{}}}]}""" },
         { "management bucket", """{"limits":{"userManageBurst":2,"userManagePerMinute":0.5,"userReactionPerSecond":0.001},"steps":[{"actor":"alice","dir":"barrier"}]}""" },
         { "audit expected", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:bob:1:2}}"}},{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x"},"response":{"status":200,"json":{"digest":"{{audit:c1:alice:2:9}}"}}}]}""" },
+        { "m4 text body and scan-settle", """{"featureLevel":4,"steps":[{"actor":"alice","dir":"http","request":{"method":"PUT","path":"/x","headers":{"content-digest":"sha-256=:x:"},"body":{"text":"hello"}},"response":{"status":204}},{"dir":"server-action","action":"scan-settle","verdict":"harmful"},{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x","headers":{"range":"bytes=0-1"}},"response":{"status":206,"text":"he"}}]}""" },
     };
 
     [Theory]

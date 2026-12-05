@@ -632,7 +632,12 @@ export class ReferenceServer {
     for (const [key, value] of Object.entries(fixture.limits) as [FlowLimitKey, number][]) {
       limits[key] = value;
     }
-    return new ReferenceServer(limits);
+    // M4 (docs/m4-plan.md T14): a flow that names its level is served at that level, so a frozen
+    // flow keeps its bytes when the default level moves; a flow without one gets the default.
+    return new ReferenceServer(
+      limits,
+      fixture.featureLevel > 0 ? { featureLevel: fixture.featureLevel } : {},
+    );
   }
 
   // ---------------------------------------------------------------------------------------
