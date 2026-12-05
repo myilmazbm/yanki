@@ -98,7 +98,9 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         if other.test_probe {
             webview::probe_state(app);
         }
-        return;
+        if other.test_bounds.is_some() || other.test_show || other.test_probe {
+            return;
+        }
     }
     match other.open_link.as_deref().map(links::parse) {
         Some(Ok(links::Route::Path(path))) => {

@@ -482,7 +482,12 @@ export const scenarios: Record<string, Scenario> = {
       { name: 'basics-1', data, args: args(`${rig.front.origin}/`, port) },
       async (shell) => {
         await shell.waitFor('bridge.granted');
-        const { browser, page } = await attach(port, rig.front.origin);
+        const { browser, context, page } = await attach(port, rig.front.origin);
+        await signIn(context, rig, 0);
+        const signedIn = Date.now();
+        await page.goto(`${rig.front.origin}/`);
+        await page.waitForSelector('nav', { timeout: 30_000 });
+        await shell.waitFor('bridge.hello', (e) => e.t >= signedIn, 20_000);
         // Single instance: a second launch with another data folder hands over and exits; it starts no WebView2.
         const started = Date.now();
         const code = await shell.second(['--test-data-dir', other]);
@@ -498,12 +503,24 @@ export const scenarios: Record<string, Scenario> = {
           expect(c.ok, `set_unread ${String(count)}: ${String(c.error)}`);
           await shell.waitFor('tray.unread', (e) => e.count === count && e.t >= started);
         }
+        // A `yanki://` link handed over by a second launch (the Windows registration itself is the
+        // installer's): the page opens the conversation; a link naming anything else is refused.
+        const conversation = (await conversationsOf(rig, 0))[0] ?? '';
+        await shell.second(['--open-link', `yanki://chat/${conversation}`]);
+        const opened = await shell.waitFor('open.page', (e) => e.t >= started);
+        await page.waitForURL((u) => u.pathname === `/chat/${conversation}`);
+        await shell.second(['--open-link', 'yanki://evil.example/chat']);
+        await shell.waitFor('link.refused', (e) => e.t >= started);
         // Window state.
         await shell.second(['--test-bounds', '120,140,900,640']);
         await shell.waitFor('test.bounds');
         await sleep(500);
         await browser.close();
-        return { secondLaunchMs: Date.now() - started, forwarded: forwarded.kind };
+        return {
+          secondLaunchMs: Date.now() - started,
+          forwarded: forwarded.kind,
+          linkOpened: opened.kind,
+        };
       },
     );
     const state = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
