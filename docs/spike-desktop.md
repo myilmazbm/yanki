@@ -259,7 +259,8 @@ Bu belgenin "açıktır" ve "lider seçer" dediği yerler karara bağlandı; kar
   ve o kökendeki düğüm kökenin kendi `PublicUrl`'i olduğunu oturumsuz bir uçtan doğruladıktan sonra sabitlenir; o ana kadar
   köprü hiçbir kökene verilmez. Ucu `m4-contracts` getirir.
 - **Paketin adresi (T5):** paket `/updates` altında çalıştırılabilir uzantısı olmayan bir adla sunulur; imzalayan kimlikle
-  sabitlenir; imzalı bildirim sıra numarası ve bitiş zamanı taşır; bildirimi kabuk alır.
+  sabitlenir; imzalı bildirim geri gitmeyen bir sıra numarası taşır ve geri çekme daha büyük sıralı yeni bir imzalı
+  bildirimdir (bitiş zamanı M4'te yoktur, M7'nin sıkılaştırma listesindedir); bildirimi kabuk alır.
 - **Sohbetten indirilen çalıştırılabilir ekler (T7):** kabuk kullanıcıya sorar; sessizce askıda kalmaz, sessizce kaydedilmez.
 - **Kesinti (§6):** tarayıcıda da masaüstünde de istemcinin trafiğinin geçtiği sınama proxy'sinin kesilmesidir.
 - **Bellek satırı (çıkış ölçütü 7):** uygulamanın süreç ağacının özel çalışma kümelerinin toplamıyla yargılanır (Görev

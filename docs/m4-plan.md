@@ -149,8 +149,9 @@ başlamaz; K12 önizlemeyi gönderen üretir; K13 geliştirme makinesine kurulum
 - **K6. WebView2** (uygulamanın içinde çalıştığı Microsoft bileşeni). Windows 11'de ve güncel Windows 10'da vardır. *Öneri: paket
   onu arar, yoksa açık bir iletiyle durur; olmayan makinelere Microsoft'un kendi kurucusunu BT dağıtır. Biz paketlemeyiz ve
   yeniden dağıtmayız.*
-- **K7. Dosya sınırı ve yasaklı türler.** (Ön çalışmadan sonra: sınır 100 MiB'dır ve tarama açıkken en çok 128 MiB'a
-  ayarlanabilir, T13.) *Öneri: dosya başına 100 MB (ayarlanır), mesaj başına on ek; çalıştırılabilir türler
+- **K7. Dosya sınırı ve yasaklı türler.** (Ön çalışmadan sonra: sınır 100 MiB'dır ve M4'te en çok 128 MiB'a
+  ayarlanabilir, tarama açık da olsa kapalı da, T13. Sınır, yasaklı türler ve "taranmadan indirilebilir" ayarı SQL'de tek
+  satırdır ve admin panelinden değişir; taramanın açık olması düğüm yapılandırmasıdır, panelden kapatılamaz.) *Öneri: dosya başına 100 MB (ayarlanır), mesaj başına on ek; çalıştırılabilir türler
   (exe, msi, bat, cmd, ps1, vbs, js, scr ve benzerleri) varsayılan olarak yasak, liste ayarlanır; zararlı bulunan dosyanın
   içeriği silinir, kaydı ve denetim satırı kalır.*
 - **K8. Gerçek tarayıcı sınaması.** Zararsız, standart virüs sınama metni yalnız bellekte Defender'a taratılır (diske yazılmaz);
@@ -218,11 +219,17 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   uzantısı olmayan bir adla** sunulur (WebView2 `.msi` ve `.exe` indirmesini %100'de bekletip hiç bitirmiyor); kabuk dosyayı
   kurarken adlandırır. (b) Beklenen imzalayan görünen adla değil kimlikle sabitlenir (sertifikanın açık anahtarı ya da parmak
   izi, yenileme için geçiş listesiyle); yalnız gömülü imza kabul edilir. (c) İmzalı bildirim geri gitmeyen bir sıra numarası
-  ve bitiş zamanı taşır; kabuk gördüğü en büyük sırayı saklar ve altını reddeder (geri çekilmiş bir sürümün eski bildirimi
-  yeniden oynatılamasın). (d) Bildirimi sayfa betiği değil kabuk alır. Kurma ve yeniden açma B bölümüdür.
+  taşır; kabuk kabul ettiği en büyük sırayı saklar ve altını reddeder. Geri çekme bu yüzden imzasız bir silme değil, daha
+  büyük sıralı **yeni imzalı bildirimdir** (geri çekilmiş bir sürümün eski bildirimi yeniden oynatılamasın). Bitiş zamanı
+  M4'te yoktur (her sürümün bildirimini süresi dolmadan yeniden imzalamayı gerektirirdi); kalan açık yazılıdır: daha büyük
+  sırayı henüz görmemiş kabuğa, sunucunun yanıtlarını denetleyen biri eski imzalı bildirimi verebilir (aynı kişi güncellemeyi
+  hiç vermeyebilir de); bitiş zamanı M7'nin sıkılaştırma listesindedir. (d) Bildirimi sayfa betiği değil kabuk alır. Kurma ve yeniden açma B bölümüdür.
 - **T6. `/updates` ve yayınlama**: masaüstü paketi, bildirimi ve imzası SQL'de durur (`desktop_releases`; ince kabuk ~10–15
-  MB'tır, bütün düğümler aynı satırı görür, yedeğe girer, paya bağlı değildir). `yanki updates publish | list | withdraw`.
-  Bildirim ve paket oturumsuz, salt okunur verilir (iki kez imzalıdır, sürüm bilgisi gizli değildir). M4'te tek kanal vardır.
+  MB'tır, bütün düğümler aynı satırı görür, yedeğe girer, paya bağlı değildir). `yanki updates sign | publish | list | withdraw`:
+  `sign` anahtarın durduğu yerde çalışır (sunucuda değil) ve imzalı bildirim dosyasını üretir; `publish` ve `withdraw` o
+  dosyayı alır. İmza ECDSA P-256'dır (anahtar Windows'un anahtar deposunda ya da bir donanım modülünde durabilir; kabuk küçük
+  bir Rust kitaplığıyla doğrular). Bildirim ve paket oturumsuz, salt okunur verilir (iki kez imzalıdır, sürüm bilgisi gizli
+  değildir). Kabuk açılışta, sonra altı saatte bir (dağıtılmış) ve sayfa "bak" dediğinde bakar. M4'te tek kanal vardır.
 - **T7. Köprü küçük ve sürümlüdür**: bildirim, tepsi sayacı ve görev çubuğu işareti, dış bağlantıyı sistem tarayıcısında açma,
   güncelleme durumu. Dosya sistemi, komut çalıştırma ve dosya bırakma köprüde yoktur: kabuk kendi bırakma işleyicisini
   kapatır, masaüstü web'in bırakma ve dosya seçme yolunu aynen kullanır. Web uygulaması köprü yokken tarayıcı davranışını
@@ -242,7 +249,8 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   bulan yineleme satırı bitirir. **İçeriği kanıtlayan, her tamamlamadan sonra (tarama kapalıyken de) çalışan iştir**: dosyayı
   bir kez okur, her parçanın SHA-256'sını SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve (tarama açıksa) aynı
   baytları tarayıcıya verir; uyuşmayan parça eki "taranamadı" durumunda bitirir. Oturum 24 saatte düşer; **tamamlanmış ama mesaja bağlanmamış yükleme yedi gün tutulur** (bekleyen
-  gönderim çevrimdışı kalabilir); süresi geçmiş başvuru adlı kalıcı hatadır. Paydaki anahtar kullanıcının verdiği adı
+  gönderim çevrimdışı kalabilir); süresi geçmiş başvuru adlı kalıcı hatadır. Kullanıcı başına mesaja bağlanmamış en çok 100 yükleme
+  ve 4 GiB olabilir. Paydaki anahtar kullanıcının verdiği adı
   taşımaz. Yükleme ve indirme yalnız HTTP'dir.
 - **T9. Önizleme (K12'nin önerilen yanıtıyla)**: gönderen istemci görselin küçük resmini, boyutlarını ve bulanık yer
   tutucusunu üretir; küçük resim dosyasına bağlı ikinci, küçük bir yüklemedir ve ayrıca taranır; önizleme yalnız küçük resim
@@ -296,7 +304,7 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   eşzamanlı tarama ikiyle sınırlıdır (100 MiB'lık tek arabellek ~145 ms'de taranıyor, arabellek kopyalanmıyor; eşlenmiş dosya
   görünümü ya da havuzdan tek yerel arabellek kullanılır, 100 MiB'lık yönetilen dizi değil). **AMSI büyük arabelleği reddetmez:
   sağlayıcıya özgü bir boyutun üstünde taramadan "algılanmadı" der** (ön çalışma: bu Defender yapısında 128 MiB'a kadar tarıyor,
-  129 MiB ve üstünü 3–5 ms'de geçiriyor). Bu yüzden: (a) tarama açıkken dosya sınırı 128 MiB'ı aşamaz (yapılandırma hatası);
+  129 MiB ve üstünü 3–5 ms'de geçiriyor). Bu yüzden: (a) dosya sınırı M4'te 128 MiB'ı aşamaz (politika yazımı reddeder; tarama kapalıyken de, kural tek olsun diye);
   (b) "temiz" yalnız kanıtı olan düğümde verilir: sınama metni, yapılandırılmış en büyük dosya boyutundaki bir arabelleğin
   **sonunda** algılanmıştır; kanıt sağlayıcının kimliği ve sürümüyle saklanır, sağlayıcı değişince yenilenir; geçerli kanıt
   yokken dosyalar "taranmadı" durumunda kalır (K5). Kanıtın kendiliğinden mi yoksa yalnız `doctor` ile mi yenileneceği,
@@ -309,7 +317,8 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
 - **T14. Özellik düzeyi 4 ve kilit.** Sözleşmenin imzaları dalga 0'da donar: `m4-contracts` proto alanlarını, gövdesi 501
   olan uç imzalarını (yükleme, dosya, güncelleme, grup adı), DTO'ları ve eşlik testini, üretilen istemci tiplerini ve
   protokol metnini birlikte getirir; dalga 1 paketleri donmuş imzaların arkasını doldurur ve OpenAPI belgesini değiştirmez.
-  M4 akışları onları geçiren paketle gelir ve kilitte "dışarıda, M4" diye listelenir; dalga 1'in sonunda `m4-level4` düzeyi
+  M4 akışları onları geçiren paketle gelir; kilit testi düzeyi 4 olan akışı `m4-level4`'e kadar kendiliğinden "dışarıda,
+  M4" sayar (dalga 1 paketleri kilide dokunmaz); dalga 1'in sonunda `m4-level4` düzeyi
   iki yanda 4'e çıkarır (`NodeFeatureLevel`, akış koşucusunun desteklediği düzey, istemcinin düzeyi ve kapısı), akışları
   dondurur (liderin kilit commit'i) ve pilot düğümü tek adımda yükseltilir. Dondurulmuş eski akışlar bayt bayt kalır: akış
   sunucusu akışın kendi düzeyini duyurur (ön çalışma M2 akışlarının buna dayanmadığını sınar).
@@ -338,20 +347,20 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-desktop-spike` | **A (bu makinede, kurmadan)**: sunucu kökeninden yüklenen pencere ve köprü; takma ad ve kısa adla verilen adresin `PublicUrl`'e inmesi ve köprünün yalnız orada yanıt vermesi; CSP'de ihlalsiz köprü; kimlik sağlayıcısına gidişte köprünün kaybolması; bırakmanın web'in yoluna ulaşması; indirmenin (ek olarak, `Range`) kaydedilmesi; güncelleme paketinin WebView2 yığınıyla indirilmesi; Playwright'ın bağlanması ve ağı kesmesi; açılış süresi. **B (kurulum ister: CI koşucusu ya da laboratuvar)**: elle yazılmış MSI ile güncelleme ve yeniden açılma, bildirimin uygulamanın adıyla çıkması, özel CA ve erişilemeyen iptal listesiyle indirme, alan üyesi makinede sessiz oturum (bölge ayarıyla ve anahtarla; ADFS turu dahil), alan dışında kimlik penceresi çıkmaması. Çıktı: `docs/spike-desktop.md`, T1–T5 ve T18 için git / gitme | atılır dal; yalnız belge birleşir |
 | `m4-files-spike` | Sunucu olguları: tek 100 MB arabellekle AMSI (kabul, süre, bellek, iki eşzamanlı; sağlayıcı yokken ne döndüğü; K8'e bağlı), iki sürecin aynı geçici dosyanın farklı aralıklarına yazması ve yerine alma (yerel klasörde; SMB ve DFS laboratuvarda), tamamlamada 100 MB'ın özetinin süresi, on ekli en kötü mesajın kodlanmış boyutu | atılır dal; sayılar `m4-contracts`'a |
 | `m4-contracts` | T10, T14 ve T16'nın sözleşmesi: proto, 501 gövdeli uç imzaları, DTO'lar ve eşlik testi, hata kodları, sınırlar ve çerçeve formülü, üretilen tipler, `docs/protocol.md`; ikili gövde için akış biçimi ya da yüklemelerin akış dışında sınanması kararı; kilit commit'i | `api/**`, `docs/protocol.md`, `Yanki.Server/Endpoints` (imzalar), `Yanki.Core` DTO'ları, `clients/packages/core/src/api/gen`, iki koşucu |
-| `m4-files-store` | `IBlobStore` ve pay uygulaması; `Yanki:Files` ayarları; **M4'ün tek göçü** (dosya şemasının tamamı: yükleme oturumu ve parçaları, yer tutucu, küçük resmin dosyasına bağı ve ayrı tarama durumu, konuşma kimliği; ayrıca `desktop_releases` ve tarama kuyruğunun gerektirdiği sütunlar; dalga 1 paketleri göç eklemez); `doctor` pay denetimi; hazır olma kuralı (kriter 10) | `Yanki.Files`, `Yanki.Data`, `Diagnostics` |
+| `m4-files-store` | `IBlobStore` ve pay uygulaması; `Yanki:Files` ayarları; **M4'ün tek göçü** (dosya şemasının tamamı: yükleme oturumu ve parçaları, yer tutucu, küçük resmin dosyasına bağı ve ayrı tarama durumu, konuşma kimliği; ayrıca `desktop_releases`, tek satırlık dosya politikası ve tarama kuyruğunun gerektirdiği sütunlar; dalga 1 paketleri göç eklemez); politikayı önbellekle okuyan parça; `doctor` pay denetimi; hazır olma kuralı (kriter 10) | `Yanki.Files`, `Yanki.Data`, `Diagnostics` |
 | `m4-lab-carryover` | K2a'nın beş denetimi, laboratuvarın sınama düğümünde; kayıt | laboratuvar; `docs/m4-measurements.md` |
 
 ### Dalga 1: sunucu, çekirdek, kabuk
 | Paket | Hedef | Alan |
 |---|---|---|
 | `m4-files-upload` | Oturum, parça, durum, yinelenebilir tamamlama, iptal; akışla yazma, uç başına gövde sınırı; iki düğümlü bütünleştirme testi (kriter 2) | `Endpoints/Files`, `Yanki.Files` |
-| `m4-files-message` | Dosya mesajının yazma ve okuma yolu (T10'un sıra, kilit ve silme kuralları); dört okumanın önce/sonra ölçümü | `Yanki.Data/Chat`, `Yanki.Realtime/Hub` |
+| `m4-files-message` | Dosya mesajının yazma ve okuma yolu (T10'un sıra, kilit ve silme kuralları); bağlantı açılışında duyurulan iki dosya sınırı (politikadan, önbellekle); dört okumanın önce/sonra ölçümü | `Yanki.Data/Chat`, `Yanki.Realtime/Hub` |
 | `m4-files-scan` | AMSI sarmalayıcısı, tarama işi ve kuyruk kuralları (T13), sonucun `rev` ile yazılması ve yayına devri, sahte tarayıcı, ölçüler, `doctor` AMSI denetimi | `Yanki.Files/Scanning`, iş kuyruğu |
 | `m4-files-download` | İndirme ve önizleme uçları, T11'in denetimleri ve başlıkları | `Endpoints/Files` |
 | `m4-files-sweeper` | `worker` rolünde temizlik, dört durum: silinen mesajın blobu; yedi günü geçmiş bağlanmamış yükleme; satırı yazılmadan yerine alınmış dosya; silinemeyen zararlı dosya. Sıra: önce blob, sonra satır; pay G/Ç'si silme işleminin dışında | `Yanki.Files`, `Yanki.Data` |
 | `m4-client-core-files` | Ek alanı, depolama v3 ve daha yeni depo kuralı, yükleme girişi ve dikişi, sıra ile bütünleşme (T12), sahte ve başvuru sunucuları, yakınsama komutları | `clients/packages/core`, `storage-idb`, `test-utils` |
 | `m4-desktop-shell` | Kabuk ve köprü (T1, T2, T7), ilk kurulum ve ulaşılamıyor sayfaları | `clients/apps/desktop` |
-| `m4-updates-server` | Yayınlama komutları, imzalı bildirim, `/updates` (`desktop_releases` tablosu dalga 0'ın göçündedir) | `Yanki.Server`, `Yanki.Data` |
+| `m4-updates-server` | Yayınlama ve imzalama komutları (`sign` sunucu dışında çalışır), imzalı bildirim ve sıra kuralı, `/updates` (`desktop_releases` tablosu dalga 0'ın göçündedir) | `Yanki.Server`, `Yanki.Data` |
 | `m4-contract-list` | T16'nın üç işinin uygulaması, `/sync` ölçümüyle | `Yanki.Data/Teams`, `Yanki.Data/Chat`, çekirdek |
 | `m4-level4` | T14'ün son adımı; lider sıralar | iki yandaki düzey sabitleri, kilit |
 
