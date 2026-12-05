@@ -72,6 +72,12 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(1, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(id))));
 
+        // Once the check job removed the session and its part rows, a part is answered from SQL as received, not as a
+        // share failure (the temporary object is gone).
+        await ExecuteAsync("DELETE FROM upload_sessions WHERE id = @id", id);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 2, Part(file, 2))).Status);
+        Assert.Equal(new[] { 1, 2, 3 }, ReceivedParts(await GetAsync(alice, id)));
+
         // A complete that stopped after the move and before its row: the repeat finds the file in place and finishes it.
         await ExecuteAsync("UPDATE attachments SET stored_at = NULL WHERE id = @id", id);
         Assert.False((await GetAsync(alice, id)).Upload.TryGetProperty("completed", out _));
@@ -242,6 +248,33 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(bytes, await File.ReadAllBytesAsync(PathOf(setup.Share, BlobKeys.Final(id))));
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_complete_whose_check_job_cannot_be_enqueued_answers_503_and_its_repeat_enqueues_one_job()
+    {
+        // A short command timeout, so an enqueue blocked on the queue's table fails as SQL does when it blips (-2).
+        await using var setup = await Setup.StartAsync(fixture, users: 2, "Yanki:Database:CommandTimeoutSeconds=3");
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 8);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+
+        await using (SqlConnection holder = await fixture.OpenAsync(CancellationToken.None))
+        {
+            await using var hold = (SqlTransaction)await holder.BeginTransactionAsync(CancellationToken.None);
+            await using (var command = new SqlCommand("SELECT COUNT(*) FROM jobs WITH (TABLOCKX, HOLDLOCK);", holder, hold))
+            {
+                await command.ExecuteScalarAsync(CancellationToken.None);
+            }
+
+            Assert.Equal((503, "unavailable"), Pair(await CompleteAsync(alice, id)));
+            await hold.RollbackAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(id))));
+    }
+
     private static (int, string?) Pair(Answer answer) => (answer.Status, answer.Code);
 
     private static SqlParameter IdParameter(Guid id) => new("@id", System.Data.SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) };
@@ -268,13 +301,13 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
 
         private string Away => Share + "-away";
 
-        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users)
+        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users, params string[] settings)
         {
             var setup = new Setup();
             Directory.CreateDirectory(setup.Share);
             try
             {
-                setup._node = await UploadNode.StartAsync(fixture.ConnectionString, setup.Share, "upload-" + Guid.NewGuid().ToString("N")[..8]);
+                setup._node = await UploadNode.StartAsync(fixture.ConnectionString, setup.Share, "upload-" + Guid.NewGuid().ToString("N")[..8], "api", settings);
                 Guid[] ids = await fixture.CreateUsersAsync(users, "up-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
                 foreach (Guid user in ids)
                 {

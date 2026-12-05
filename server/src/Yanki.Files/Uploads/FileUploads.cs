@@ -27,8 +27,8 @@ namespace Yanki.Files.Uploads;
 /// a known limit yet.</para>
 /// <para>The job after a complete (<see cref="FileJobs.CheckJobType"/>) is enqueued through the seam, on its own
 /// connection, after the attachment row says the move is done; it is not in that transaction because the queue opens
-/// its own connection. If the enqueue fails the complete answers 503 and its repeat enqueues again (the dedupe key keeps
-/// one live job); if the client never repeats, the scan package's sweep finds the pending attachment without a live job
+/// its own connection. If the enqueue fails transiently the complete answers 503 and its repeat enqueues again (the
+/// dedupe key keeps one live job); if the client never repeats, the scan package's sweep finds the pending attachment without a live job
 /// (<c>IX_attachments_pending</c>, docs/data-model.md "Tarama kuyruğu").</para>
 /// </remarks>
 public sealed partial class FileUploads(
@@ -92,7 +92,7 @@ public sealed partial class FileUploads(
                 return UploadOutcome.Refused(UploadRefusal.Forbidden);
             }
 
-            EffectiveFilePolicy current = await policy.GetAsync(cancellationToken).ConfigureAwait(false);
+            EffectiveFilePolicy current = await ReadPolicyAsync(cancellationToken).ConfigureAwait(false);
             if (request.Size > current.MaxFileBytes)
             {
                 return UploadOutcome.Refused(UploadRefusal.LimitExceeded);
@@ -210,6 +210,13 @@ public sealed partial class FileUploads(
             return CryptographicOperations.FixedTimeEquals(recorded, expected) ? UploadRefusal.None : UploadRefusal.Conflict;
         }
 
+        if (upload.Attachment is not null)
+        {
+            // The complete started, so every part was recorded; the check job may have deleted the part rows since. The
+            // share is not touched (the temporary object is moved): 204, as the state answers every part as received.
+            return UploadRefusal.None;
+        }
+
         int length = PartLength(upload, part);
         if (contentLength is { } declared && declared != length)
         {
@@ -227,6 +234,19 @@ public sealed partial class FileUploads(
             }
 
             ReceiveResult received = await ReceiveAsync(id, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
+            if (received == ReceiveResult.ObjectMissing)
+            {
+                // The temporary object is gone: a complete moved it after the read above (the part is recorded now),
+                // a cancel removed it, or it was lost. SQL tells which; only the last is a share failure.
+                if (await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false) is { } settled)
+                {
+                    return settled;
+                }
+
+                ShareFailed("part", nameof(BlobNotFoundException));
+                return UploadRefusal.Unavailable;
+            }
+
             if (received != ReceiveResult.Stored)
             {
                 return received switch
@@ -299,7 +319,7 @@ public sealed partial class FileUploads(
             // is still unchecked (the dedupe key finds a live one; a finished one wrote a state other than Pending).
             if (upload.Attachment.ScanStatus == ScanStatus.Pending)
             {
-                await FileJobs.EnqueueCheckAsync(jobs, id, cancellationToken).ConfigureAwait(false);
+                await EnqueueCheckAsync(id, cancellationToken).ConfigureAwait(false);
             }
 
             return await ViewAfterCompleteAsync(userId, id, cancellationToken).ConfigureAwait(false);
@@ -338,7 +358,7 @@ public sealed partial class FileUploads(
         }
 
         await store.MarkStoredAsync(id, Now(), cancellationToken).ConfigureAwait(false);
-        await FileJobs.EnqueueCheckAsync(jobs, id, cancellationToken).ConfigureAwait(false);
+        await EnqueueCheckAsync(id, cancellationToken).ConfigureAwait(false);
         return await ViewAfterCompleteAsync(userId, id, cancellationToken).ConfigureAwait(false);
     }
 
@@ -494,6 +514,12 @@ public sealed partial class FileUploads(
             return UploadRefusal.Expired;
         }
 
+        if (upload.Attachment is not null)
+        {
+            // Completed meanwhile (its part rows may be gone already): every part counts as received.
+            return UploadRefusal.None;
+        }
+
         return upload.SessionState == UploadSessionState.Open ? null : UploadRefusal.NotFound;
     }
 
@@ -503,6 +529,9 @@ public sealed partial class FileUploads(
         WrongLength,
         DigestMismatch,
         ShareFailed,
+
+        /// <summary>The bytes were right but the temporary object does not exist.</summary>
+        ObjectMissing,
     }
 
     /// <summary>
@@ -514,6 +543,7 @@ public sealed partial class FileUploads(
     {
         IBlobWriter? writer = null;
         bool shareFailed = !share.IsAvailable;
+        bool missing = false;
         byte[] block = ArrayPool<byte>.Shared.Rent(ReceiveBlockBytes);
         try
         {
@@ -522,6 +552,12 @@ public sealed partial class FileUploads(
                 try
                 {
                     writer = await blobs.OpenWriterAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
+                }
+                catch (BlobNotFoundException)
+                {
+                    // Not a share failure by itself; the caller asks SQL (the body is still read for the order).
+                    shareFailed = true;
+                    missing = true;
                 }
                 catch (BlobStoreException ex)
                 {
@@ -589,7 +625,7 @@ public sealed partial class FileUploads(
 
             if (shareFailed || writer is null)
             {
-                return ReceiveResult.ShareFailed;
+                return missing ? ReceiveResult.ObjectMissing : ReceiveResult.ShareFailed;
             }
 
             try
@@ -637,6 +673,36 @@ public sealed partial class FileUploads(
 
         digest = bytes[..32];
         return true;
+    }
+
+    /// <summary>
+    /// The check job after a complete, through the seam (<see cref="FileJobs.EnqueueCheckAsync"/>). The queue lets a SQL
+    /// failure out as it is; here a transient one is "unavailable" (503), so the client repeats the complete and the
+    /// repeat enqueues again (the dedupe key keeps one live job).
+    /// </summary>
+    private async Task EnqueueCheckAsync(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await FileJobs.EnqueueCheckAsync(jobs, id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (UploadStore.IsDataFailure(ex, cancellationToken))
+        {
+            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+        }
+    }
+
+    /// <summary>The effective policy; a transient SQL failure of the reader (on a cache miss) is "unavailable" (503).</summary>
+    private async ValueTask<EffectiveFilePolicy> ReadPolicyAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await policy.GetAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (UploadStore.IsDataFailure(ex, cancellationToken))
+        {
+            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
+        }
     }
 
     private async Task DiscardOpenAsync(Guid id)

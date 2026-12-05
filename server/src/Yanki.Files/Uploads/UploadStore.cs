@@ -579,16 +579,27 @@ public sealed class UploadStore(SqlConnectionSource connections)
             await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
             return await body(connection, cancellationToken).ConfigureAwait(false);
         }
-        catch (SqlException ex) when (!cancellationToken.IsCancellationRequested && IsTransient(ex))
+        catch (Exception ex) when (IsDataFailure(ex, cancellationToken))
         {
-            throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
-        }
-        catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested && ex is not ObjectDisposedException)
-        {
-            // Pool exhaustion is raised this way.
             throw new DataUnavailableException(DataUnavailableException.DefaultMessage, ex);
         }
     }
+
+    /// <summary>
+    /// True for a SQL failure after which the same request can succeed: a transient <see cref="SqlException"/>, or the
+    /// pool's exhaustion (raised as <see cref="InvalidOperationException"/>), unless the request was cancelled. The
+    /// upload path maps these to <see cref="DataUnavailableException"/> (503), also for SQL it reaches through other
+    /// classes (the job queue, the policy reader).
+    /// </summary>
+    internal static bool IsDataFailure(Exception exception, CancellationToken cancellationToken) =>
+        !cancellationToken.IsCancellationRequested
+        && exception switch
+        {
+            SqlException sql => IsTransient(sql),
+            ObjectDisposedException => false,
+            InvalidOperationException => true,
+            _ => false,
+        };
 
     private static bool IsTransient(SqlException exception)
     {
