@@ -1562,8 +1562,12 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 **dosya satırdan önce silinir** (süpürücü önce içeriği, sonra satırı siler). Bu yüzden:
 
 1. Önce veritabanı yedeği, **sonra** pay yedeği alınır, aralarındaki süre olabildiğince kısa tutulur. Veritabanı yedeğindeki
-   her ek satırının dosyası, sonra alınan pay yedeğinde vardır; tek istisna iki yedek arasında silinen mesajların ve süresi
-   geçen yüklemelerin dosyalarıdır (o dosyaya yetkili hiçbir okuma kalmamıştır).
+   her ek satırının dosyası, sonra alınan pay yedeğinde vardır; **istisna** iki yedek arasında silinen mesajların ve süresi
+   geçen yüklemelerin dosyalarıdır: süpürücü onları pay yedeğinden önce silmiş olabilir. Geri yüklenen veritabanı daha eski
+   olduğu için o mesajlar silinmemiş ve okunabilir döner, ama dosyaları payda yoktur: mesaj görünür, dosyasının indirmesi
+   başarısız olur (süresi geçmiş yükleme de bağlanmamış olarak döner, dosyası yoktur). Bu açığın büyüklüğü iki yedek
+   arasındaki süredir; M4'te kapatılmaz. Kapatmak süpürücünün kuralıdır (`m4-files-sweeper`): silinmek üzere işaretlenen
+   satırın dosyası, iki yedek arasındaki en uzun süreden daha uzun bir bekleme geçmeden silinmez.
 2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır:
    süpürücü satırı olmayan dosyayı ve oturumu olmayan geçici dosyayı siler.
 3. Geri yüklemede aynı sıra: veritabanı, sonra aynı ya da daha sonraki ana ait pay yedeği (§7, 3. adım).
