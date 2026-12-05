@@ -556,6 +556,7 @@ başarısızlık eşiği) belirgin biçimde büyük olmalıdır — yukarıdaki 
 |---|---|
 | Servis başlıyor, hemen duruyor | Olay günlüğü (kaynak `Yanki`) ve `%ProgramData%\Yanki\logs\yanki-startup.log`. Genelde yapılandırma doğrulaması, geçersiz JSON veya sertifika. |
 | `Yanki:Server:Certificate:Source is 'DevCert' but the environment is 'Production'` | Gerçek sertifikayı yapılandırın veya laboratuvar düğümünde `AllowInsecureHttp=true`. |
+| `Yanki:Server:Certificate:Source is 'DevCert' but this account has no valid ASP.NET Core development certificate` | `https://` adresli bir düğüm geliştirme sertifikasıyla başlatılmış, ama hesabın deposunda geçerli (süresi dolmamış, özel anahtarlı) bir geliştirme sertifikası yok. `Store` ya da `Pfx` sertifikası yapılandırın; laboratuvar düğümünde yalnız `http://` dinleyin. Düğüm Kestrel'in kendi hatasıyla değil, bu satır ve çıkış kodu 3 ile durur. |
 | `No certificate with thumbprint … was found` | `yanki doctor` çıktısındaki `certificate` satırı; deponun konumu ve hesabın okuma izni. |
 | Log dosyası oluşmuyor | `yanki doctor` → `log-directory`. gMSA'nın dizine yazma izni olmalı. |
 | Yükseltmede bağlantı kopmaları | `DrainSeconds` yük dengeleyici çıkarma süresinden büyük mü; `/readyz` gerçekten yoklanıyor mu. |

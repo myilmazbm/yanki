@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -94,7 +95,7 @@ internal static class YankiHostFactory
         AddOptions(builder, urls, plan);
         AddLogging(builder, isWindowsService);
         AddCoreServices(builder);
-        ConfigureKestrel(builder, plan);
+        ConfigureKestrel(builder);
 
         return builder;
     }
@@ -236,7 +237,7 @@ internal static class YankiHostFactory
         });
     }
 
-    private static void ConfigureKestrel(WebApplicationBuilder builder, HostingPlan plan) =>
+    private static void ConfigureKestrel(WebApplicationBuilder builder) =>
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
@@ -254,11 +255,9 @@ internal static class YankiHostFactory
                 }
             });
 
-            // A mesh node binds in code (client urls and the mesh port); UseUrls was not called.
-            if (plan.MeshListener)
-            {
-                MeshListener.Bind(kestrel, plan);
-            }
+            // A mesh node binds in code (client urls and the mesh port), but not here: this callback runs when
+            // Build() constructs Kestrel, for every command, before any validation. Binding loads both
+            // certificates, so it happens in ConfigureApplication, after ValidateStartup (BindMeshNode).
         });
 
     /// <summary>
@@ -284,6 +283,19 @@ internal static class YankiHostFactory
             if (certificate is not null)
             {
                 CertificateResolver.EnsurePrivateKeyAccessible(certificate, resolution.Description);
+            }
+
+            // Only Kestrel looks for the development certificate; an in-memory test server binds nothing.
+            if (resolution.Source == CertificateSource.DevCert &&
+                app.Services.GetRequiredService<IServer>().GetType().Assembly == typeof(KestrelServerOptions).Assembly &&
+                !CertificateResolver.HasUsableDevelopmentCertificate(
+                    app.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime))
+            {
+                // Kestrel would otherwise fail while binding, with an exception that names no setting.
+                throw new YankiStartupException(
+                    $"{CertificateResolver.ServerSection}:Source is 'DevCert' but this account has no valid ASP.NET Core " +
+                    $"development certificate ({resolution.Description}). Configure {CertificateResolver.ServerSection} " +
+                    "as a Store or Pfx certificate, or serve http:// only on a lab node.");
             }
 
             if (app.Logger.IsEnabled(LogLevel.Information))
@@ -500,7 +512,19 @@ internal static class YankiHostFactory
             "or set Yanki:Server:AllowInsecureHttp to true.");
     }
 
-    /// <summary>Applies the host's own middleware and endpoints; called after <c>builder.Build()</c>.</summary>
+    /// <summary>
+    /// Adds a mesh node's endpoints (client urls and the mesh port) to Kestrel's options. Kestrel reads its listen
+    /// options when it starts, so they may be added after Build() constructed it; doing it here, after
+    /// <see cref="ValidateStartup"/>, means a command that never serves (config validate, doctor, migrate, admin)
+    /// loads no certificate for Kestrel, and serve reports a bad certificate as the setting to change.
+    /// </summary>
+    private static void BindMeshNode(WebApplication app, HostingPlan plan) =>
+        MeshListener.Bind(app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value, plan);
+
+    /// <summary>
+    /// Applies the host's own middleware and endpoints, and on a mesh node binds its listeners; called after
+    /// <see cref="ValidateStartup"/>.
+    /// </summary>
     /// <param name="app">The built application.</param>
     public static void ConfigureApplication(WebApplication app)
     {
@@ -512,6 +536,7 @@ internal static class YankiHostFactory
         var plan = app.Services.GetRequiredService<HostingPlan>();
         if (plan.MeshListener)
         {
+            BindMeshNode(app, plan);
             MeshListener.GatePorts(app, plan);
         }
 

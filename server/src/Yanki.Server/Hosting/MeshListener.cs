@@ -155,8 +155,21 @@ internal static class MeshListener
         {
             if (https)
             {
-                // ConfigureHttpsDefaults supplies the server certificate (Yanki:Server:Certificate).
-                listen.UseHttps();
+                // ConfigureHttpsDefaults supplies the server certificate (Yanki:Server:Certificate); on DevCert Kestrel
+                // looks for the development certificate itself and throws when it finds none it accepts.
+                // ValidateStartup refuses a missing or expired one first; this keeps any other refusal of Kestrel's
+                // to the setting's name too.
+                try
+                {
+                    listen.UseHttps();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new YankiStartupException(
+                        $"Yanki:Server:Urls entry '{url}' needs a server certificate and Kestrel found none it can use " +
+                        $"({ex.Message}). Configure {CertificateResolver.ServerSection} as a Store or Pfx certificate.",
+                        ex);
+                }
             }
         }
 

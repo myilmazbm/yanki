@@ -73,6 +73,32 @@ internal static class CertificateResolver
         return new CertificateResolution(null, CertificateSource.DevCert, description);
     }
 
+    /// <summary>
+    /// Whether this account has a development certificate Kestrel can serve with: one in CurrentUser\My, valid at
+    /// <paramref name="utcNow"/>, with a private key. Kestrel's own lookup (it binds HTTPS with no certificate of its
+    /// own on <see cref="CertificateSource.DevCert"/>) refuses a missing or expired one only when the listener is
+    /// bound, as an unexplained exception; start-up asks this first so the refusal names the setting.
+    /// </summary>
+    /// <param name="utcNow">The current time, from the host's <see cref="TimeProvider"/>.</param>
+    public static bool HasUsableDevelopmentCertificate(DateTime utcNow)
+    {
+        using var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
+        store.Open(OpenFlags.ReadOnly);
+
+        var usable = false;
+        foreach (var certificate in store.Certificates)
+        {
+            usable |= certificate.HasPrivateKey &&
+                certificate.NotBefore.ToUniversalTime() <= utcNow &&
+                utcNow <= certificate.NotAfter.ToUniversalTime() &&
+                certificate.Extensions.Any(extension =>
+                    string.Equals(extension.Oid?.Value, DevelopmentCertificateOid, StringComparison.Ordinal));
+            certificate.Dispose();
+        }
+
+        return usable;
+    }
+
     private static CertificateResolution ResolveFromStore(CertificateOptions options, string section)
     {
         if (!Enum.TryParse<StoreLocation>(options.StoreLocation, ignoreCase: true, out var storeLocation))
