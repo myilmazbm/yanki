@@ -8,6 +8,7 @@
   "description": "Platform-agnostic Yanki client core: realtime WebSocket client, storage/platform seams.",
   "exports": {
     ".": "./src/index.ts",
+    "./uploads": "./src/uploads/index.ts",
     "./storage-conformance": "./src/storage/conformance.ts",
     "./testing/convergence": "./test/convergence.ts"
   },

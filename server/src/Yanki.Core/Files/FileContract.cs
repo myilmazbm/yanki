@@ -4,7 +4,7 @@ namespace Yanki.Core.Files;
 
 /// <summary>
 /// M4 (docs/protocol.md "M4: dosyalar"; docs/m4-plan.md T8, T10, T11, T13, K5, K7, K12): the constants of the file
-/// contract and the three pure checks of an attachment's text fields, one home for the upload route (m4-files-upload),
+/// contract and the pure checks of an attachment's fields, one home for the upload route (m4-files-upload),
 /// the send (m4-files-message), the frame-size formula (<see cref="Conversations.MessageStateSize"/>) and their tests.
 /// The bounds are what keeps the largest file message inside one frame: <see cref="MaxNameLength"/> units of any
 /// character but a control character, <see cref="MaxMediaTypeLength"/> characters of the RFC 6838 restricted-name
@@ -181,6 +181,14 @@ public static class FileContract
 
         return true;
     }
+
+    /// <summary>
+    /// The dimensions rule (T10): an attachment's width and height are both absent, or each 1 to
+    /// <see cref="MaxImageDimension"/>. Checked when the upload session is opened (the wire's <c>uint32</c> is wider).
+    /// </summary>
+    public static bool AreValidImageDimensions(int? width, int? height) =>
+        (width is null && height is null)
+        || (width is >= 1 and <= MaxImageDimension && height is >= 1 and <= MaxImageDimension);
 
     /// <summary>
     /// The extension the block list is compared with (K7): the text after the name's last dot once trailing dots and

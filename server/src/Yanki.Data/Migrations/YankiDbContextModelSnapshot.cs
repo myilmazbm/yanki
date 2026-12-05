@@ -24,10 +24,14 @@ namespace Yanki.Data.Migrations
 
             modelBuilder.Entity("Yanki.Core.Domain.Attachment", b =>
                 {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier")
-                        .HasColumnName("id");
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id")
+                        .IsFixedLength();
+
+                    b.Property<DateTime?>("ContentDeletedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("content_deleted_at");
 
                     b.Property<Guid>("ConversationId")
                         .HasColumnType("uniqueidentifier")
@@ -37,41 +41,63 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("created_at");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("deleted_at");
+
                     b.Property<string>("FileName")
                         .IsRequired()
-                        .HasMaxLength(256)
+                        .HasMaxLength(100)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(256)")
+                        .HasColumnType("nvarchar(100)")
                         .HasColumnName("file_name");
+
+                    b.Property<bool>("HasPreview")
+                        .HasColumnType("bit")
+                        .HasColumnName("has_preview");
 
                     b.Property<int?>("Height")
                         .HasColumnType("int")
                         .HasColumnName("height");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("media_type");
 
                     b.Property<byte[]>("MessageId")
                         .HasColumnType("binary(16)")
                         .HasColumnName("message_id")
                         .IsFixedLength();
 
-                    b.Property<string>("MimeType")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .IsUnicode(true)
-                        .HasColumnType("nvarchar(128)")
-                        .HasColumnName("mime_type");
-
                     b.Property<string>("ObjectKey")
                         .IsRequired()
-                        .HasMaxLength(400)
-                        .IsUnicode(true)
-                        .HasColumnType("nvarchar(400)")
-                        .HasColumnName("object_key");
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("object_key")
+                        .UseCollation("Latin1_General_100_BIN2");
 
-                    b.Property<string>("PreviewKey")
-                        .HasMaxLength(400)
-                        .IsUnicode(true)
-                        .HasColumnType("nvarchar(400)")
-                        .HasColumnName("preview_key");
+                    b.Property<string>("Placeholder")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("placeholder")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte?>("Position")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("position");
+
+                    b.Property<byte?>("ScanDetail")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("scan_detail");
 
                     b.Property<byte>("ScanStatus")
                         .HasColumnType("tinyint")
@@ -81,16 +107,30 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("scanned_at");
 
-                    b.Property<string>("Sha256")
-                        .IsRequired()
-                        .HasMaxLength(64)
+                    b.Property<string>("ScannedBy")
+                        .HasMaxLength(128)
                         .IsUnicode(true)
-                        .HasColumnType("nvarchar(64)")
-                        .HasColumnName("sha256");
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("scanned_by");
+
+                    b.Property<byte[]>("Sha256")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("sha256")
+                        .IsFixedLength();
 
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint")
                         .HasColumnName("size_bytes");
+
+                    b.Property<DateTime?>("StoredAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("stored_at");
+
+                    b.Property<byte[]>("ThumbnailOf")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("thumbnail_of")
+                        .IsFixedLength();
 
                     b.Property<Guid>("UploaderId")
                         .HasColumnType("uniqueidentifier")
@@ -104,19 +144,49 @@ namespace Yanki.Data.Migrations
 
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
 
-                    b.HasIndex("MessageId")
-                        .HasFilter("[message_id] IS NOT NULL");
+                    b.HasIndex("DeletedAt")
+                        .HasFilter("[deleted_at] IS NOT NULL");
 
                     b.HasIndex("ObjectKey")
                         .IsUnique();
 
-                    b.HasIndex("Sha256");
+                    b.HasIndex("ThumbnailOf")
+                        .IsUnique()
+                        .HasFilter("[thumbnail_of] IS NOT NULL");
 
-                    b.HasIndex("ScanStatus", "CreatedAt");
+                    b.HasIndex("MessageId", "Position")
+                        .HasFilter("[message_id] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MessageId", "Position"), new[] { "Kind", "FileName", "MediaType", "SizeBytes", "Width", "Height", "Placeholder", "ScanStatus", "HasPreview" });
+
+                    b.HasIndex(new[] { "ScanStatus", "CreatedAt" }, "IX_attachments_by_state")
+                        .HasFilter("[scan_status] IN (2, 3, 4)");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ScanStatus", "CreatedAt" }, "IX_attachments_by_state"), new[] { "Kind", "ConversationId", "UploaderId", "MessageId", "MediaType", "SizeBytes", "Sha256", "ScannedAt", "ContentDeletedAt" });
+
+                    b.HasIndex(new[] { "CreatedAt" }, "IX_attachments_pending")
+                        .HasFilter("[scan_status] = 0");
+
+                    b.HasIndex(new[] { "CreatedAt" }, "IX_attachments_unbound")
+                        .HasFilter("[message_id] IS NULL AND [kind] = 0");
+
+                    b.HasIndex(new[] { "CreatedAt" }, "IX_attachments_unstored")
+                        .HasFilter("[stored_at] IS NULL");
+
+                    b.HasIndex(new[] { "UploaderId", "CreatedAt" }, "IX_attachments_uploader_unbound")
+                        .HasFilter("[message_id] IS NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "UploaderId", "CreatedAt" }, "IX_attachments_uploader_unbound"), new[] { "Kind", "ThumbnailOf", "SizeBytes", "DeletedAt" });
 
                     b.ToTable("attachments", t =>
                         {
+                            t.HasCheckConstraint("ck_attachments_binding", "([message_id] IS NULL AND [position] IS NULL) OR ([message_id] IS NOT NULL AND [position] < 10 AND [kind] = 0)");
+
+                            t.HasCheckConstraint("ck_attachments_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
+
                             t.HasCheckConstraint("ck_attachments_size", "[size_bytes] >= 0");
+
+                            t.HasCheckConstraint("ck_attachments_thumbnail", "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
                         });
                 });
 
@@ -621,6 +691,101 @@ namespace Yanki.Data.Migrations
                     b.ToTable("data_protection_keys", (string)null);
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.DesktopRelease", b =>
+                {
+                    b.Property<string>("Version")
+                        .HasMaxLength(13)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(13)")
+                        .HasColumnName("version")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("Package")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("package");
+
+                    b.Property<byte[]>("PackageSha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("package_sha256")
+                        .IsFixedLength();
+
+                    b.Property<long>("PackageSize")
+                        .HasColumnType("bigint")
+                        .HasColumnName("package_size");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("published_at");
+
+                    b.Property<DateTime?>("WithdrawnAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("withdrawn_at");
+
+                    b.HasKey("Version");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Version"));
+
+                    b.ToTable("desktop_releases", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_desktop_releases_package", "[package_size] >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.DesktopUpdateEnvelope", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("char(16)")
+                        .HasColumnName("key_id")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("Manifest")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)")
+                        .HasColumnName("manifest");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("binary(64)")
+                        .HasColumnName("signature")
+                        .IsFixedLength();
+
+                    b.Property<DateTime>("StoredAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("stored_at");
+
+                    b.Property<string>("Version")
+                        .HasMaxLength(13)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(13)")
+                        .HasColumnName("version")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.HasKey("Sequence");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Sequence"));
+
+                    b.HasIndex("Version");
+
+                    b.ToTable("desktop_update_envelopes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_desktop_update_envelopes_key_id", "LEN([key_id]) = 16 AND [key_id] NOT LIKE '%[^0-9a-f]%'");
+
+                            t.HasCheckConstraint("ck_desktop_update_envelopes_sequence", "[sequence] >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -766,6 +931,89 @@ namespace Yanki.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("federation_peers");
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.FilePolicy", b =>
+                {
+                    b.Property<byte>("Id")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("AllowUnscannedDownload")
+                        .HasColumnType("bit")
+                        .HasColumnName("allow_unscanned_download");
+
+                    b.Property<string>("BlockedExtensions")
+                        .IsRequired()
+                        .HasMaxLength(6600)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(6600)")
+                        .HasColumnName("blocked_extensions");
+
+                    b.Property<long>("MaxFileBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("max_file_bytes");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
+
+                    b.ToTable("file_policy", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_file_policy_single_row", "[id] = 1");
+
+                            t.HasCheckConstraint("ck_file_policy_size", "[max_file_bytes] BETWEEN 1 AND 134217728");
+                        });
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.FileShareCheck", b =>
+                {
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(128)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("node_id");
+
+                    b.Property<bool>("Available")
+                        .HasColumnType("bit")
+                        .HasColumnName("available");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("checked_at");
+
+                    b.Property<int?>("ErrorCode")
+                        .HasColumnType("int")
+                        .HasColumnName("error_code");
+
+                    b.Property<byte?>("FailedStep")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("failed_step");
+
+                    b.Property<string>("Identity")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(256)")
+                        .HasColumnName("identity");
+
+                    b.Property<int?>("LatencyMs")
+                        .HasColumnType("int")
+                        .HasColumnName("latency_ms");
+
+                    b.HasKey("NodeId");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("NodeId"));
+
+                    b.ToTable("file_share_checks", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.IdentitySource", b =>
@@ -1214,6 +1462,50 @@ namespace Yanki.Data.Migrations
                     b.ToTable("reactions");
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.ScannerProof", b =>
+                {
+                    b.Property<string>("NodeId")
+                        .HasMaxLength(128)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("node_id");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("checked_at");
+
+                    b.Property<bool>("Detected")
+                        .HasColumnType("bit")
+                        .HasColumnName("detected");
+
+                    b.Property<long>("ProvenSizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("proven_size_bytes");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(256)")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("ProviderVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("provider_version");
+
+                    b.HasKey("NodeId");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("NodeId"));
+
+                    b.ToTable("scanner_proofs", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_scanner_proofs_size", "[proven_size_bytes] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.SearchNode", b =>
                 {
                     b.Property<string>("NodeId")
@@ -1536,6 +1828,140 @@ namespace Yanki.Data.Migrations
                     b.ToTable("thread_meta");
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.UploadPart", b =>
+                {
+                    b.Property<byte[]>("SessionId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("session_id")
+                        .IsFixedLength();
+
+                    b.Property<int>("PartNumber")
+                        .HasColumnType("int")
+                        .HasColumnName("part_number");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("received_at");
+
+                    b.Property<byte[]>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("sha256")
+                        .IsFixedLength();
+
+                    b.Property<int>("SizeBytes")
+                        .HasColumnType("int")
+                        .HasColumnName("size_bytes");
+
+                    b.HasKey("SessionId", "PartNumber");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("SessionId", "PartNumber"));
+
+                    b.ToTable("upload_parts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_upload_parts_part", "[part_number] >= 1 AND [size_bytes] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.UploadSession", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("id")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("file_name");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("int")
+                        .HasColumnName("height");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("media_type");
+
+                    b.Property<int>("PartCount")
+                        .HasColumnType("int")
+                        .HasColumnName("part_count");
+
+                    b.Property<int>("PartSize")
+                        .HasColumnType("int")
+                        .HasColumnName("part_size");
+
+                    b.Property<string>("Placeholder")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("placeholder")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<byte>("State")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("state");
+
+                    b.Property<byte[]>("ThumbnailOf")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("thumbnail_of")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("UploaderId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("uploader_id");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("int")
+                        .HasColumnName("width");
+
+                    b.HasKey("Id");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex(new[] { "UploaderId", "ExpiresAt" }, "IX_upload_sessions_uploader_open")
+                        .HasFilter("[state] = 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "UploaderId", "ExpiresAt" }, "IX_upload_sessions_uploader_open"), new[] { "SizeBytes" });
+
+                    b.ToTable("upload_sessions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_upload_sessions_dimensions", "([width] IS NULL AND [height] IS NULL) OR ([width] BETWEEN 1 AND 65535 AND [height] BETWEEN 1 AND 65535)");
+
+                            t.HasCheckConstraint("ck_upload_sessions_size", "[size_bytes] >= 0 AND [part_size] > 0 AND [part_count] >= 1");
+
+                            t.HasCheckConstraint("ck_upload_sessions_thumbnail", "([kind] = 0 AND [thumbnail_of] IS NULL) OR ([kind] = 1 AND [thumbnail_of] IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1682,6 +2108,14 @@ namespace Yanki.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.DesktopUpdateEnvelope", b =>
+                {
+                    b.HasOne("Yanki.Core.Domain.DesktopRelease", null)
+                        .WithMany()
+                        .HasForeignKey("Version")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.Device", b =>
                 {
                     b.HasOne("Yanki.Core.Domain.User", null)
@@ -1743,6 +2177,15 @@ namespace Yanki.Data.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.UploadPart", b =>
+                {
+                    b.HasOne("Yanki.Core.Domain.UploadSession", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

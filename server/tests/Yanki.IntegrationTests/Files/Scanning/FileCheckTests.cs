@@ -1,0 +1,846 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
+using Yanki.Core.Data;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Domain;
+using Yanki.Core.Files;
+using Yanki.Core.Hosting;
+using Yanki.Core.Ids;
+using Yanki.Data;
+using Yanki.Data.Modeling;
+using Yanki.Files;
+using Yanki.Files.Scanning;
+using Yanki.IntegrationTests.Data;
+
+namespace Yanki.IntegrationTests.Files.Scanning;
+
+/// <summary>
+/// The file check job against SQL and a local folder as the share, with a FAKE scanner and a fake test sample (no virus
+/// test string is made, written or scanned on the development machine): every path to a verdict where a regression
+/// would hide (M4 plan T8, T13; docs/protocol.md "Dosya mesajı (T10)"). The verdict seams are fakes that record the call
+/// and write the state to the row, as m4-files-message's writer will.
+/// </summary>
+public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>, IDisposable
+{
+    private const int PartSize = 4096;
+    private static readonly byte[] Marker = Encoding.ASCII.GetBytes("YANKI-FAKE-HARMFUL-MARKER");
+    private static readonly ScannerProvider Provider = new("{00000000-0000-0000-0000-0000000000AA} Fake provider", "1.0.0.0 fake.dll");
+    private static readonly ScannerProvider DefenderProvider =
+        new(DefenderStatusMonitor.DefenderProviderClsid + " Windows Defender IOfficeAntiVirus implementation", "4.18.1.0 MpOav.dll");
+
+    private static readonly DefenderStatusReading DefenderActive = new("Normal", true, true, true);
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "yanki-tests", "scan-" + Guid.NewGuid().ToString("N"));
+    private readonly string _nodeId = "scan-" + Guid.NewGuid().ToString("N")[..8];
+
+    private static CancellationToken Token => CancellationToken.None;
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_file_whose_parts_match_is_clean_only_with_a_proof_and_is_published_and_tidied()
+    {
+        Harness h = await CreateAsync();
+        byte[] content = RandomNumberGenerator.GetBytes((2 * PartSize) + 1234);
+        Guid id = await SeedAsync(content);
+
+        CheckResult result = await h.Processor.CheckAsync(id, claim: null, Token);
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Clean, null), result);
+        Assert.Equal(1, h.Scanner.Calls);
+        AttachmentVerdict verdict = Assert.Single(h.Writer.Verdicts);
+        Assert.Equal(SHA256.HashData(content), verdict.Sha256!.Value.ToArray());
+        Assert.Equal(_nodeId, verdict.ScannedBy);
+        Assert.Single(h.Publisher.Published); // an api node publishes directly
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_sessions WHERE id = @id", id));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_parts WHERE session_id = @id", id));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_part_whose_bytes_differ_from_its_recorded_hash_is_never_clean_and_is_not_scanned()
+    {
+        Harness h = await CreateAsync();
+        byte[] content = RandomNumberGenerator.GetBytes((2 * PartSize) + 10);
+        Guid id = await SeedAsync(content);
+
+        // The stored file's middle part is not what the client sent (a lost or mixed write): one byte differs.
+        byte[] stored = (byte[])content.Clone();
+        stored[PartSize + 7] ^= 0xFF;
+        await File.WriteAllBytesAsync(PathOf(id), stored, Token);
+
+        CheckResult result = await h.Processor.CheckAsync(id, claim: null, Token);
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Failed, ScanDetail.PartMismatch), result);
+        Assert.Equal(0, h.Scanner.Calls);
+
+        // A file shorter than recorded is the same verdict, without reading past its end.
+        Guid shortId = await SeedAsync(content);
+        await File.WriteAllBytesAsync(PathOf(shortId), content.AsSpan(0, content.Length - 1).ToArray(), Token);
+        Assert.Equal(ScanDetail.PartMismatch, (await h.Processor.CheckAsync(shortId, claim: null, Token)).Detail);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Without_a_valid_proof_a_file_ends_not_scanned_and_the_scanner_is_not_asked()
+    {
+        Harness h = await CreateAsync(proof: false);
+        Guid noProof = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(noProof, null, Token));
+
+        // A proof that did not detect.
+        await WriteProofAsync(Provider, FileContract.MaxFileBytesCeiling, detected: false);
+        Guid notDetected = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanDetail.NoProof, (await h.Processor.CheckAsync(notDetected, null, Token)).Detail);
+
+        // A stale proof: made with another version of the provider.
+        await WriteProofAsync(Provider with { Version = "0.9.0.0 fake.dll" }, FileContract.MaxFileBytesCeiling);
+        Guid stale = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanDetail.NoProof, (await h.Processor.CheckAsync(stale, null, Token)).Detail);
+
+        // A proof smaller than the file limit in force (the default 100 MiB).
+        await WriteProofAsync(Provider, FileContract.DefaultMaxFileBytes - 1);
+        Guid small = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanDetail.NoProof, (await h.Processor.CheckAsync(small, null, Token)).Detail);
+
+        // No provider registered, whatever the row says.
+        await WriteProofAsync(Provider, FileContract.MaxFileBytesCeiling);
+        h.Scanner.Provider = null;
+        Guid none = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanDetail.NoProof, (await h.Processor.CheckAsync(none, null, Token)).Detail);
+
+        Assert.Equal(0, h.Scanner.Calls);
+        Assert.All(h.Writer.Verdicts, v => Assert.NotNull(v.Sha256)); // the content check still ran
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_file_above_the_proven_size_is_not_scanned()
+    {
+        // The policy was lowered after this file was uploaded: the proof covers the policy (4 KiB) but not the file.
+        await ExecuteAsync(
+            "INSERT INTO file_policy (id, max_file_bytes, blocked_extensions, allow_unscanned_download, updated_at) VALUES (1, 4096, '', 0, SYSUTCDATETIME())");
+        try
+        {
+            Harness h = await CreateAsync(provenBytes: 4096);
+            Guid fits = await SeedAsync(RandomNumberGenerator.GetBytes(4096));
+            Guid above = await SeedAsync(RandomNumberGenerator.GetBytes(4097));
+
+            Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(fits, null, Token)).State);
+            Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(above, null, Token));
+            Assert.Equal(1, h.Scanner.Calls);
+        }
+        finally
+        {
+            await ExecuteAsync("DELETE FROM file_policy");
+        }
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_provider_replaced_during_the_scan_makes_the_answer_prove_nothing()
+    {
+        Harness h = await CreateAsync();
+        h.Scanner.ProviderAfterScan = Provider with { Version = "2.0.0.0 fake.dll" };
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(id, null, Token));
+        Assert.Equal(1, h.Scanner.Calls);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task With_scanning_off_a_file_is_hashed_and_ends_not_scanned_and_a_worker_only_node_hands_the_publication_over()
+    {
+        Harness h = await CreateAsync(scanning: false, roles: "worker");
+        byte[] content = RandomNumberGenerator.GetBytes(PartSize + 1);
+        Guid id = await SeedAsync(content);
+
+        CheckResult result = await h.Processor.CheckAsync(id, null, Token);
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.ScanningOff), result);
+        Assert.Equal(0, h.Scanner.Calls);
+        Assert.Equal(SHA256.HashData(content), Assert.Single(h.Writer.Verdicts).Sha256!.Value.ToArray());
+        Assert.Empty(h.Publisher.Published);
+        Assert.Equal(1, await CountAsync(
+            "SELECT COUNT(*) FROM jobs WHERE type = N'file-verdict-publish' AND payload LIKE N'%' + LOWER(CONVERT(varchar(32), @id, 2)) + N'%'",
+            id));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_file_past_the_deadline_ends_could_not_be_scanned_without_being_read()
+    {
+        Harness h = await CreateAsync();
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(61));
+        File.Delete(PathOf(id)); // proves it is not read
+
+        CheckResult result = await h.Processor.CheckAsync(id, null, Token);
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Failed, ScanDetail.TimedOut), result);
+        Assert.Null(Assert.Single(h.Writer.Verdicts).Sha256);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_job_that_ends_in_the_dead_letters_writes_could_not_be_scanned_and_so_does_one_lost_on_its_last_claim()
+    {
+        Harness h = await CreateAsync();
+
+        // A run that fails on the last allowed attempt: the queue dead-letters it and the worker writes the verdict.
+        h.Scanner.Throw = true;
+        Guid failing = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        IJobQueue jobs = fixture.Resolve<IJobQueue>();
+        await jobs.EnqueueAsync(FileJobs.CheckJobType, FileJobs.CheckPayload(failing), null, FileJobs.CheckDedupeKey(failing), maxAttempts: 1, Token);
+        await DrainAsync(h);
+        AttachmentVerdict dead = Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == failing);
+        Assert.Equal((ScanStatus.Failed, (ScanDetail?)ScanDetail.DeadLettered), (dead.State, dead.Detail));
+
+        // A worker lost on the last claim: the stale sweep dead-letters the job, the maintenance finds the file.
+        Guid lost = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(5));
+        Guid job = await FileJobs.EnqueueCheckAsync(jobs, lost, Token);
+        await ExecuteAsync(
+            "UPDATE jobs SET state = 3, completed_at = @now WHERE id = @job",
+            new SqlParameter("@job", job),
+            new SqlParameter("@now", SqlDbType.DateTime2) { Value = fixture.Clock.GetUtcNow().UtcDateTime });
+
+        await h.Worker.MaintainAsync(Token);
+
+        AttachmentVerdict last = Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == lost);
+        Assert.Equal((ScanStatus.Failed, (ScanDetail?)ScanDetail.DeadLettered), (last.State, last.Detail));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task An_unreadable_share_spends_no_attempt_and_the_file_is_given_a_new_job()
+    {
+        Harness up = await CreateAsync();
+        var down = new Harness(fixture, Path.Combine(_root, "missing-share"), _nodeId, scanning: true, roles: "api,worker");
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        IJobQueue jobs = fixture.Resolve<IJobQueue>();
+
+        // Its only allowed attempt meets the outage: before, that dead-lettered the file for good.
+        await jobs.EnqueueAsync(FileJobs.CheckJobType, FileJobs.CheckPayload(id), null, FileJobs.CheckDedupeKey(id), maxAttempts: 1, Token);
+        await DrainAsync(down);
+
+        Assert.DoesNotContain(down.Writer.Verdicts, v => v.AttachmentId == id);
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 0", id));
+        Assert.Equal(0, await CountAsync(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2)) AND state = 3", id));
+
+        // The share is back: the maintenance gives the still-pending file a job and it is checked.
+        await up.Worker.MaintainAsync(Token);
+        await DrainAsync(up);
+        Assert.Contains(up.Writer.Verdicts, v => v.AttachmentId == id && v.State == ScanStatus.Clean);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_pending_file_without_a_live_job_is_given_one()
+    {
+        Harness h = await CreateAsync();
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        var store = new FileCheckStore(fixture.Resolve<SqlConnectionSource>());
+        Assert.Contains(await store.ListOrphansAsync(fixture.Clock.GetUtcNow().UtcDateTime, 1000, Token), o => o.Id == id);
+
+        await h.Worker.MaintainAsync(Token);
+
+        // Now it has a live job: it is no orphan any more (the query matches FileJobs.CheckDedupeKey), and a second pass
+        // enqueues nothing new.
+        Assert.DoesNotContain(await store.ListOrphansAsync(fixture.Clock.GetUtcNow().UtcDateTime, 1000, Token), o => o.Id == id);
+        await h.Worker.MaintainAsync(Token);
+
+        Assert.Equal(1, await CountAsync(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2))", id));
+        await DrainAsync(h);
+        Assert.Contains(h.Writer.Verdicts, v => v.AttachmentId == id && v.State == ScanStatus.Clean);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_harmful_file_loses_its_content_and_its_thumbnails_while_the_rows_and_one_audit_line_stay()
+    {
+        Harness h = await CreateAsync();
+        byte[] harmful = [.. RandomNumberGenerator.GetBytes(PartSize + 50), .. Marker];
+        Guid file = await SeedAsync(harmful);
+        Guid thumbnail = await SeedAsync(RandomNumberGenerator.GetBytes(300), thumbnailOf: file);
+
+        Assert.Equal(ScanStatus.Infected, (await h.Processor.CheckAsync(file, null, Token)).State);
+
+        Assert.False(File.Exists(PathOf(file)));
+        Assert.False(File.Exists(PathOf(thumbnail)));
+        Assert.Equal(2, await CountAsync("SELECT COUNT(*) FROM attachments WHERE (id = @id OR thumbnail_of = @id) AND content_deleted_at IS NOT NULL", file));
+        Assert.Equal(1, await AuditLinesAsync(file));
+
+        // The thumbnail's own job, delivered later, finds it decided (the writer marked it with its file) and writes nothing.
+        Assert.Equal(CheckOutcome.AlreadyDecided, (await h.Processor.CheckAsync(thumbnail, null, Token)).Outcome);
+
+        // The file's job delivered twice: no second verdict, no second audit line.
+        Assert.Equal(CheckOutcome.AlreadyDecided, (await h.Processor.CheckAsync(file, null, Token)).Outcome);
+        Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == file);
+        Assert.Equal(1, await AuditLinesAsync(file));
+
+        // A thumbnail completed after its file was found harmful is never scanned (so never clean, never a preview) and
+        // its content leaves the share (a file has at most one thumbnail: a second harmful file without one).
+        Guid alone = await SeedAsync([.. RandomNumberGenerator.GetBytes(200), .. Marker]);
+        Assert.Equal(ScanStatus.Infected, (await h.Processor.CheckAsync(alone, null, Token)).State);
+        Guid late = await SeedAsync(RandomNumberGenerator.GetBytes(300), thumbnailOf: alone);
+        int calls = h.Scanner.Calls;
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Infected), await h.Processor.CheckAsync(late, null, Token));
+        Assert.Equal(calls, h.Scanner.Calls);
+        Assert.False(File.Exists(PathOf(late)));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", late));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_harmful_thumbnail_leaves_its_clean_file_alone_and_a_failed_removal_is_left_for_the_sweeper()
+    {
+        Harness h = await CreateAsync();
+        Guid file = await SeedAsync(RandomNumberGenerator.GetBytes(500));
+        Guid thumbnail = await SeedAsync([.. RandomNumberGenerator.GetBytes(10), .. Marker], thumbnailOf: file);
+
+        // The content cannot be removed now: a writer handle without delete sharing is open on it.
+        CheckResult thumbResult;
+        using (new FileStream(PathOf(thumbnail), FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+        {
+            thumbResult = await h.Processor.CheckAsync(thumbnail, null, Token);
+        }
+
+        Assert.Equal(ScanStatus.Infected, thumbResult.State);
+        Assert.True(File.Exists(PathOf(thumbnail)));
+        Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NULL", thumbnail));
+
+        Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(file, null, Token)).State);
+        Assert.True(File.Exists(PathOf(file)));
+        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", file));
+
+        // A later delivery of the thumbnail's job finishes the removal.
+        Assert.Equal(CheckOutcome.AlreadyDecided, (await h.Processor.CheckAsync(thumbnail, null, Token)).Outcome);
+        Assert.False(File.Exists(PathOf(thumbnail)));
+        Assert.Equal(1, await AuditLinesAsync(thumbnail));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_proof_action_scans_the_sample_at_the_end_of_a_buffer_of_the_file_limit_and_records_the_outcome()
+    {
+        Harness h = await CreateAsync(proof: false);
+        ScannerProofAction action = h.ProofAction(pinnedNodeId: true);
+
+        ProofAttempt attempt = await action.RunAsync(Token);
+
+        Assert.True(attempt.Detected, attempt.Message);
+        Assert.Equal(FileContract.DefaultMaxFileBytes, h.Scanner.LastLength);
+        Assert.Equal(FileContract.DefaultMaxFileBytes - Marker.Length, h.Scanner.LastMarkerOffset); // at the END
+        ScannerProof row = (await new ScannerProofStore(fixture.Resolve<SqlConnectionSource>()).ReadAsync(_nodeId, Token))!;
+        Assert.Equal((true, Provider.Identity, Provider.Version, FileContract.DefaultMaxFileBytes), (row.Detected, row.Provider, row.ProviderVersion, row.ProvenSizeBytes));
+
+        // A provider that does not detect it: recorded as a failed attempt.
+        h.Scanner.IgnoreMarker = true;
+        Assert.False((await action.RunAsync(Token)).Detected);
+        Assert.False((await new ScannerProofStore(fixture.Resolve<SqlConnectionSource>()).ReadAsync(_nodeId, Token))!.Detected);
+
+        // A node id the service would not share is refused before anything is scanned.
+        int calls = h.Scanner.Calls;
+        Assert.False((await h.ProofAction(pinnedNodeId: false).RunAsync(Token)).Attempted);
+        Assert.Equal(calls, h.Scanner.Calls);
+    }
+
+    /// <summary>
+    /// The numbers of the package (diagnostic): one 100 MiB file end to end through the job with the REAL AMSI provider
+    /// (read, part and whole hashes, one scan), then two at once, with the process's private bytes sampled meanwhile. Only
+    /// the decision is fake: the proof row names the real provider without any test string. Runs only with
+    /// <c>YANKI_SCAN_MEASURE_DIR</c> set to a folder for the large files (removed at the end); writes <c>scan-measure.txt</c>.
+    /// </summary>
+    [RequiresScanMeasurementFact]
+    public async Task Measure_a_100_MiB_file_end_to_end_and_two_at_once()
+    {
+        string folder = Environment.GetEnvironmentVariable(RequiresScanMeasurementFactAttribute.Variable)!;
+        using var amsi = new AmsiScanner();
+        ScannerProvider provider = amsi.ReadProvider() ?? throw new InvalidOperationException("No AMSI provider is registered.");
+        string root = Path.Combine(folder, "share-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        var report = new StringBuilder();
+        try
+        {
+            await WriteProofAsync(provider, FileContract.MaxFileBytesCeiling);
+            var h = new Harness(fixture, root, _nodeId, scanning: true, roles: "api,worker", realScanner: amsi);
+            const int Size = 100 << 20;
+            async Task<Guid> SeedLargeAsync()
+            {
+                byte[] content = RandomNumberGenerator.GetBytes(Size); // the seed only; the job never holds a managed copy
+                return await SeedAsync(content, partSize: FileContract.PartBytes, root: root);
+            }
+
+            Guid[] ids = [await SeedLargeAsync(), await SeedLargeAsync(), await SeedLargeAsync(), await SeedLargeAsync()];
+            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"provider: {provider.Identity} | {provider.Version}");
+            report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"cpus: {Environment.ProcessorCount}, server GC: {System.Runtime.GCSettings.IsServerGC}");
+
+            for (int run = 0; run < 2; run++)
+            {
+                (TimeSpan wall, long baseline, long peak, CheckResult[] results, long managed) = await MeasureAsync(() => [h.Processor.CheckAsync(ids[run], null, Token)]);
+                report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"one file, run {run + 1}: {wall.TotalMilliseconds:0} ms, verdict {results[0].State}, private {baseline >> 20} MiB -> peak {peak >> 20} MiB (+{(peak - baseline) >> 20} MiB), managed allocations {managed >> 10} KiB");
+            }
+
+            {
+                (TimeSpan wall, long baseline, long peak, CheckResult[] results, long managed) = await MeasureAsync(() =>
+                [
+                    Task.Run(() => h.Processor.CheckAsync(ids[2], null, Token)),
+                    Task.Run(() => h.Processor.CheckAsync(ids[3], null, Token)),
+                ]);
+                report.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"two at once: {wall.TotalMilliseconds:0} ms wall, verdicts {results[0].State}/{results[1].State}, private {baseline >> 20} MiB -> peak {peak >> 20} MiB (+{(peak - baseline) >> 20} MiB), managed allocations {managed >> 10} KiB");
+            }
+
+            Assert.All(h.Writer.Verdicts, v => Assert.Equal(ScanStatus.Clean, v.State));
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "scan-measure.txt"), report.ToString(), Token);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task<(TimeSpan Wall, long Baseline, long Peak, CheckResult[] Results, long Allocated)> MeasureAsync(Func<Task<CheckResult>[]> start)
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        self.Refresh();
+        long baseline = self.PrivateMemorySize64;
+        long peak = baseline;
+        using var stop = new CancellationTokenSource();
+        Task sampler = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                self.Refresh();
+                peak = Math.Max(peak, self.PrivateMemorySize64);
+                await Task.Delay(5, CancellationToken.None);
+            }
+        });
+        long allocated = GC.GetTotalAllocatedBytes(precise: true);
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        CheckResult[] results = await Task.WhenAll(start());
+        TimeSpan wall = System.Diagnostics.Stopwatch.GetElapsedTime(t0);
+        await stop.CancelAsync();
+        await sampler;
+        return (wall, baseline, peak, results, GC.GetTotalAllocatedBytes(precise: true) - allocated);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_proof_one_day_past_its_maximum_age_is_not_valid_and_the_doctor_says_it_expired()
+    {
+        Harness h = await CreateAsync(proofAge: TimeSpan.FromDays(31)); // default maximum: 30 days
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(id, null, Token));
+        Assert.Equal(0, h.Scanner.Calls);
+
+        DoctorResult doctor = await h.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Error, doctor.Severity);
+        Assert.Contains("EXPIRED", doctor.Message, StringComparison.Ordinal);
+
+        // Renewed by the operator's action, the same node calls files clean again.
+        Assert.True((await h.ProofAction(pinnedNodeId: true).RunAsync(Token)).Detected);
+        Guid after = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(after, null, Token)).State);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_proof_about_to_expire_still_scans_and_the_doctor_warns_with_the_date()
+    {
+        Harness h = await CreateAsync(proofAge: TimeSpan.FromDays(25.5)); // 4.5 days left
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+        Assert.Equal(ScanStatus.Clean, (await h.Processor.CheckAsync(id, null, Token)).State);
+
+        DoctorResult doctor = await h.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Warning, doctor.Severity);
+        Assert.Contains("expires at", doctor.Message, StringComparison.Ordinal);
+        Assert.Contains("in 4 day(s)", doctor.Message, StringComparison.Ordinal);
+        Assert.True(doctor.Details!.ContainsKey("proofExpiresAt"));
+
+        // Ten days younger it is not yet worth a warning (other tests' failed files may still make doctor warn).
+        h = await CreateAsync(proofAge: TimeSpan.FromDays(15.5));
+        Assert.DoesNotContain("expires", (await h.Doctor().RunAsync(Token)).Message, StringComparison.Ordinal);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Defender_off_or_passive_makes_the_proof_invalid_and_an_unknown_status_leaves_it_to_the_age()
+    {
+        foreach (DefenderStatusReading reading in new[]
+        {
+            DefenderActive with { RealTimeProtectionEnabled = false },
+            DefenderActive with { AMRunningMode = "Passive" },
+        })
+        {
+            Harness off = await CreateAsync(provider: DefenderProvider, defender: reading);
+            Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+            Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await off.Processor.CheckAsync(id, null, Token));
+            Assert.Equal(0, off.Scanner.Calls);
+            DoctorResult doctor = await off.Doctor().RunAsync(Token);
+            Assert.Equal(DoctorSeverity.Error, doctor.Severity);
+            Assert.Contains("Defender", doctor.Message, StringComparison.Ordinal);
+        }
+
+        // The status cannot be read (no rights, the class absent): the proof is used; doctor says "status unknown".
+        Harness unknown = await CreateAsync(provider: DefenderProvider, defender: DefenderStatusReading.Unreadable("access denied, HRESULT 0x80041003"));
+        Guid scanned = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await unknown.Processor.CheckAsync(scanned, null, Token)).State);
+        DoctorResult unknownDoctor = await unknown.Doctor().RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Warning, unknownDoctor.Severity);
+        Assert.StartsWith("status unknown", unknownDoctor.Details!["defenderStatus"], StringComparison.Ordinal);
+
+        // A provider that is not Defender: Defender's status is not read at all, the proof (and its age) decide.
+        Harness other = await CreateAsync(defender: DefenderActive with { RealTimeProtectionEnabled = false });
+        Guid otherId = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Assert.Equal(ScanStatus.Clean, (await other.Processor.CheckAsync(otherId, null, Token)).State);
+        Assert.Equal(0, other.DefenderReader.Reads);
+    }
+
+    // ---- harness ----
+
+    /// <summary>Runs every due check job (the class shares one database: other tests may have left jobs).</summary>
+    private static async Task DrainAsync(Harness h)
+    {
+        while (await h.Worker.RunOneAsync(Token))
+        {
+        }
+    }
+
+    private async Task<Harness> CreateAsync(
+        bool proof = true,
+        bool scanning = true,
+        string roles = "api,worker",
+        long provenBytes = FileContract.MaxFileBytesCeiling,
+        ScannerProvider? provider = null,
+        DefenderStatusReading? defender = null,
+        TimeSpan? proofAge = null)
+    {
+        Directory.CreateDirectory(_root);
+        provider ??= Provider;
+        if (proof)
+        {
+            await WriteProofAsync(provider, provenBytes, checkedAt: fixture.Clock.GetUtcNow().UtcDateTime - (proofAge ?? TimeSpan.Zero));
+        }
+        else
+        {
+            await ExecuteAsync("DELETE FROM scanner_proofs WHERE node_id = @node", new SqlParameter("@node", _nodeId));
+        }
+
+        var h = new Harness(fixture, _root, _nodeId, scanning, roles, defender: defender ?? DefenderActive);
+        h.Scanner.Provider = provider;
+        return h;
+    }
+
+    private Task WriteProofAsync(ScannerProvider provider, long size, bool detected = true, DateTime? checkedAt = null) =>
+        new ScannerProofStore(fixture.Resolve<SqlConnectionSource>()).WriteAsync(
+            new ScannerProof
+            {
+                NodeId = _nodeId,
+                Provider = provider.Identity,
+                ProviderVersion = provider.Version,
+                ProvenSizeBytes = size,
+                Detected = detected,
+                CheckedAt = checkedAt ?? fixture.Clock.GetUtcNow().UtcDateTime,
+            },
+            Token);
+
+    private string PathOf(Guid id) => Path.Combine(_root, BlobKeys.Final(id).Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>A completed upload: the stored file, its session with parts of <see cref="PartSize"/>, and the pending row.</summary>
+    private async Task<Guid> SeedAsync(byte[] content, Guid? thumbnailOf = null, TimeSpan? createdAgo = null, int partSize = PartSize, string? root = null)
+    {
+        Guid id = UuidV7.Shared.Next();
+        string path = root is null ? PathOf(id) : Path.Combine(root, BlobKeys.Final(id).Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllBytesAsync(path, content, Token);
+
+        DateTime created = fixture.Clock.GetUtcNow().UtcDateTime - (createdAgo ?? TimeSpan.Zero);
+        created = new DateTime(created.Ticks - (created.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
+        int partCount = (content.Length + partSize - 1) / partSize;
+        byte kind = thumbnailOf is null ? (byte)0 : (byte)1;
+        Guid conversation = Guid.NewGuid();
+        Guid uploader = Guid.NewGuid();
+
+        await using SqlConnection connection = await fixture.OpenAsync(Token);
+        await using (var command = new SqlCommand(
+            """
+            INSERT INTO upload_sessions (id, kind, thumbnail_of, conversation_id, uploader_id, state, file_name, media_type,
+                                         size_bytes, part_size, part_count, created_at, expires_at)
+            VALUES (@id, @kind, @thumb, @conv, @up, 1, N'x.bin', 'application/octet-stream', @size, @part, @count, @at, DATEADD(day, 1, @at));
+            INSERT INTO attachments (id, kind, thumbnail_of, conversation_id, uploader_id, object_key, stored_at, file_name, media_type,
+                                     size_bytes, scan_status, has_preview, created_at)
+            VALUES (@id, @kind, @thumb, @conv, @up, @key, @at, N'x.bin', 'application/octet-stream', @size, 0, 0, @at);
+            """,
+            connection))
+        {
+            command.Parameters.Add("@id", SqlDbType.Binary, 16).Value = MessageIdStorage.ToBytes(id);
+            command.Parameters.Add("@kind", SqlDbType.TinyInt).Value = kind;
+            command.Parameters.Add("@thumb", SqlDbType.Binary, 16).Value = thumbnailOf is { } t ? MessageIdStorage.ToBytes(t) : DBNull.Value;
+            command.Parameters.Add("@conv", SqlDbType.UniqueIdentifier).Value = conversation;
+            command.Parameters.Add("@up", SqlDbType.UniqueIdentifier).Value = uploader;
+            command.Parameters.Add("@size", SqlDbType.BigInt).Value = (long)content.Length;
+            command.Parameters.Add("@part", SqlDbType.Int).Value = partSize;
+            command.Parameters.Add("@count", SqlDbType.Int).Value = partCount;
+            command.Parameters.Add("@key", SqlDbType.VarChar, 200).Value = BlobKeys.Final(id);
+            command.Parameters.Add("@at", SqlDbType.DateTime2).Value = created;
+            await command.ExecuteNonQueryAsync(Token);
+        }
+
+        for (int n = 1; n <= partCount; n++)
+        {
+            int offset = (n - 1) * partSize;
+            int length = Math.Min(partSize, content.Length - offset);
+            await using var part = new SqlCommand(
+                "INSERT INTO upload_parts (session_id, part_number, size_bytes, sha256, received_at) VALUES (@id, @n, @size, @sha, SYSUTCDATETIME());",
+                connection);
+            part.Parameters.Add("@id", SqlDbType.Binary, 16).Value = MessageIdStorage.ToBytes(id);
+            part.Parameters.Add("@n", SqlDbType.Int).Value = n;
+            part.Parameters.Add("@size", SqlDbType.Int).Value = length;
+            part.Parameters.Add("@sha", SqlDbType.Binary, 32).Value = SHA256.HashData(content.AsSpan(offset, length));
+            await part.ExecuteNonQueryAsync(Token);
+        }
+
+        return id;
+    }
+
+    private async Task<int> CountAsync(string sql, Guid id) =>
+        await fixture.ScalarAsync<int>(sql, Token, new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) });
+
+    private Task<int> AuditLinesAsync(Guid id) =>
+        fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
+            Token,
+            new SqlParameter("@t", id.ToString("D")));
+
+    private async Task ExecuteAsync(string sql, params SqlParameter[] parameters)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(Token);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.AddRange(parameters);
+        await command.ExecuteNonQueryAsync(Token);
+    }
+
+    private sealed class Harness
+    {
+        private readonly YankiDatabaseFixture _fixture;
+        private readonly NodeInfo _node;
+        private readonly IOptions<FilesOptions> _options;
+
+        public Harness(
+            YankiDatabaseFixture fixture,
+            string root,
+            string nodeId,
+            bool scanning,
+            string roles,
+            IMalwareScanner? realScanner = null,
+            DefenderStatusReading? defender = null)
+        {
+            _fixture = fixture;
+            _node = NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = roles }, TimeProvider.System);
+            _options = Options.Create(new FilesOptions { ShareUnc = root, ScanWithAmsi = scanning });
+            var services = new ServiceCollection();
+            services.AddSingleton<IAttachmentVerdictWriter>(Writer = new FakeWriter(fixture));
+            services.AddSingleton<IAttachmentVerdictPublisher>(Publisher = new FakePublisher());
+            ServiceProvider provider = services.BuildServiceProvider();
+
+            SqlConnectionSource sql = fixture.Resolve<SqlConnectionSource>();
+            var store = new FileCheckStore(sql);
+            _store = store;
+            _realScanner = realScanner;
+            DefenderReader = new FakeDefenderReader(defender ?? DefenderActive);
+            Defender = new DefenderStatusMonitor(DefenderReader, fixture.Clock, NullLogger<DefenderStatusMonitor>.Instance);
+            Processor = new FileCheckProcessor(
+                store,
+                new ShareBlobStore(root),
+                realScanner ?? Scanner,
+                new ScannerProofStore(sql),
+                Defender,
+                new FilePolicyReader(sql, fixture.Clock),
+                fixture.Resolve<IJobQueue>(),
+                _options,
+                _node,
+                fixture.Clock,
+                provider,
+                NullLogger<FileCheckProcessor>.Instance);
+            Worker = new FileCheckWorker(
+                Processor,
+                store,
+                fixture.Resolve<IJobQueue>(),
+                _options,
+                _node,
+                fixture.Clock,
+                FileCheckTimings.Default,
+                NullLogger<FileCheckWorker>.Instance);
+        }
+
+        private readonly FileCheckStore _store;
+        private readonly IMalwareScanner? _realScanner;
+
+        public FakeScanner Scanner { get; } = new();
+
+        public FakeDefenderReader DefenderReader { get; }
+
+        public DefenderStatusMonitor Defender { get; }
+
+        public FileScannerDoctorCheck Doctor()
+        {
+            SqlConnectionSource sql = _fixture.Resolve<SqlConnectionSource>();
+            return new FileScannerDoctorCheck(
+                _options,
+                _node,
+                _realScanner ?? Scanner,
+                new ScannerProofStore(sql),
+                Defender,
+                new FilePolicyReader(sql, _fixture.Clock),
+                _store,
+                new ServiceCollection().BuildServiceProvider(),
+                _fixture.Clock);
+        }
+
+        public FakeWriter Writer { get; }
+
+        public FakePublisher Publisher { get; }
+
+        public FileCheckProcessor Processor { get; }
+
+        public FileCheckWorker Worker { get; }
+
+        public ScannerProofAction ProofAction(bool pinnedNodeId)
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(pinnedNodeId ? new Dictionary<string, string?> { ["Yanki:Node:Id"] = _node.NodeId } : [])
+                .Build();
+            SqlConnectionSource sql = _fixture.Resolve<SqlConnectionSource>();
+            return new ScannerProofAction(
+                Scanner,
+                new FakeSample(),
+                new ScannerProofStore(sql),
+                Defender,
+                new FilePolicyReader(sql, _fixture.Clock),
+                _options,
+                _node,
+                configuration,
+                _fixture.Clock,
+                NullLogger<ScannerProofAction>.Instance);
+        }
+    }
+
+    /// <summary>Defender's status as the test sets it; counts the reads (none for another provider).</summary>
+    private sealed class FakeDefenderReader(DefenderStatusReading reading) : IDefenderStatusReader
+    {
+        public int Reads { get; private set; }
+
+        public DefenderStatusReading Read()
+        {
+            Reads++;
+            return reading;
+        }
+    }
+
+    /// <summary>A harmless marker in place of the standard test string.</summary>
+    private sealed class FakeSample : IScannerTestSample
+    {
+        public byte[] CreateBytes() => (byte[])Marker.Clone();
+    }
+
+    /// <summary>"Detects" the harmless marker; records what it was given.</summary>
+    private sealed class FakeScanner : IMalwareScanner
+    {
+        public ScannerProvider? Provider { get; set; } = FileCheckTests.Provider;
+
+        public ScannerProvider? ProviderAfterScan { get; set; }
+
+        public bool IgnoreMarker { get; set; }
+
+        public bool Throw { get; set; }
+
+        public int Calls { get; private set; }
+
+        public long LastLength { get; private set; }
+
+        public long LastMarkerOffset { get; private set; } = -1;
+
+        public ScannerProvider? ReadProvider() => Provider;
+
+        public ScanResult Scan(ScanBuffer buffer, string contentName)
+        {
+            Calls++;
+            if (Throw)
+            {
+                throw new InvalidOperationException("fake scanner failure");
+            }
+
+            LastLength = buffer.Length;
+            LastMarkerOffset = Find(buffer);
+            if (ProviderAfterScan is not null)
+            {
+                Provider = ProviderAfterScan;
+            }
+
+            return LastMarkerOffset >= 0 && !IgnoreMarker
+                ? new ScanResult(ScanVerdict.Malware, 0, AmsiResults.Detected)
+                : new ScanResult(ScanVerdict.NoDetection, 0, AmsiResults.NotDetected);
+        }
+
+        private static long Find(ScanBuffer buffer)
+        {
+            // Reads in blocks (the proof's buffer is 100 MiB): no managed array of the buffer's size.
+            byte[] block = new byte[(1 << 20) + Marker.Length];
+            for (long offset = 0; offset < buffer.Length; offset += 1 << 20)
+            {
+                int count = (int)Math.Min(block.Length, buffer.Length - offset);
+                buffer.Read(offset, block, 0, count);
+                int at = block.AsSpan(0, count).IndexOf(Marker);
+                if (at >= 0)
+                {
+                    return offset + at;
+                }
+            }
+
+            return -1;
+        }
+    }
+
+    /// <summary>Records the verdict and writes the state to the row as m4-files-message's writer does.</summary>
+    private sealed class FakeWriter(YankiDatabaseFixture fixture) : IAttachmentVerdictWriter
+    {
+        public List<AttachmentVerdict> Verdicts { get; } = [];
+
+        public async Task<VerdictPublication?> WriteAsync(AttachmentVerdict verdict, CancellationToken cancellationToken)
+        {
+            Verdicts.Add(verdict);
+            await using SqlConnection connection = await fixture.OpenAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                """
+                UPDATE attachments SET scan_status = @state, scan_detail = @detail, sha256 = @sha, scanned_by = @by, scanned_at = SYSUTCDATETIME()
+                 WHERE id = @id;
+                IF @state = 2
+                    UPDATE attachments SET scan_status = 2 WHERE thumbnail_of = @id;
+                SELECT conversation_id FROM attachments WHERE id = @id;
+                """,
+                connection);
+            command.Parameters.Add("@id", SqlDbType.Binary, 16).Value = MessageIdStorage.ToBytes(verdict.AttachmentId);
+            command.Parameters.Add("@state", SqlDbType.TinyInt).Value = (byte)verdict.State;
+            command.Parameters.Add("@detail", SqlDbType.TinyInt).Value = verdict.Detail is { } d ? (byte)d : DBNull.Value;
+            command.Parameters.Add("@sha", SqlDbType.Binary, 32).Value = verdict.Sha256 is { } s ? s.ToArray() : DBNull.Value;
+            command.Parameters.Add("@by", SqlDbType.NVarChar, 128).Value = verdict.ScannedBy;
+            object? conversation = await command.ExecuteScalarAsync(cancellationToken);
+            return conversation is Guid c ? new VerdictPublication(c, verdict.AttachmentId, Verdicts.Count) : null;
+        }
+    }
+
+    private sealed class FakePublisher : IAttachmentVerdictPublisher
+    {
+        public List<VerdictPublication> Published { get; } = [];
+
+        public Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
+        {
+            Published.Add(publication);
+            return Task.CompletedTask;
+        }
+    }
+}

@@ -7,6 +7,7 @@ using Yanki.Core.Operations;
 using Yanki.Core.Teams;
 using Yanki.Core.Users;
 using Yanki.Data;
+using Yanki.Files;
 using Yanki.Identity;
 using Yanki.Realtime;
 using Yanki.Realtime.Cluster;
@@ -51,6 +52,7 @@ public static class Modules
         // The process's one monotonic UUIDv7 source, before any module that makes ids.
         builder.Services.AddYankiIds();
         builder.Services.AddYankiData(builder.Configuration);
+        builder.Services.AddYankiFiles(builder.Configuration);
         builder.Services.AddYankiRealtime(builder.Configuration);
         builder.Services.AddYankiRealtimeSessionCloser();
 

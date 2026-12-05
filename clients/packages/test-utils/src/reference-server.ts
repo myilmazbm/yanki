@@ -18,7 +18,13 @@ import type {
 } from '@yanki/protocol/v1';
 import { DEFAULT_CLOCK_START_MS } from './clock.js';
 import { findFixturesRoot } from './flow.js';
-import type { FlowFixture, FlowLimitKey, FlowSeedConversation, FlowSeedUserInfo } from './flow.js';
+import type {
+  FlowFixture,
+  FlowLimitKey,
+  FlowScanVerdict,
+  FlowSeedConversation,
+  FlowSeedUserInfo,
+} from './flow.js';
 import { createIdSource } from './frames.js';
 
 /**
@@ -109,6 +115,12 @@ export interface ReferenceServerOptions {
    */
   liveThread?: () => boolean;
   /**
+   * M4: the file policy the node holds (docs/protocol.md "Dosya yönetimi (M4)"): the file limit
+   * (default 100 MiB), the blocked extensions (default `FileContract.DefaultBlockedExtensions`) and
+   * whether a not-scanned file may be downloaded (default false, K5).
+   */
+  filePolicy?: Partial<ReferenceFilePolicy>;
+  /**
    * `Yanki:Operations:LossAuditEnabled` (default false, as on a node): a level-3 node announces it
    * in `Welcome.limits.lossAuditEnabled` (docs/protocol.md "Kayıp denetimi özeti (T12)"). The
    * digest route answers either way, as on a node.
@@ -147,10 +159,155 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
  * (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). Raising it does not change what a node at a
  * lower level does: each behaviour compares with its own milestone's fixed level.
  */
-export const REFERENCE_FEATURE_LEVEL = 3;
+export const REFERENCE_FEATURE_LEVEL = 4;
 
 /** The fixed level from which a node speaks M3 (core's `FEATURE_LEVEL_M3`). */
 const FEATURE_LEVEL_M3 = 3;
+/** The fixed level from which a node speaks M4: files, the group rename, `joinedAt`. */
+const FEATURE_LEVEL_M4 = 4;
+
+/** M4: the file policy (docs/protocol.md "Dosya yönetimi (M4)"). */
+export interface ReferenceFilePolicy {
+  maxFileBytes: number;
+  blockedExtensions: readonly string[];
+  unscannedDownloadAllowed: boolean;
+}
+
+/** `FileContract.DefaultBlockedExtensions` (K7). */
+export const DEFAULT_BLOCKED_EXTENSIONS: readonly string[] = [
+  'appref-ms',
+  'appx',
+  'bat',
+  'chm',
+  'cmd',
+  'com',
+  'cpl',
+  'dll',
+  'exe',
+  'gadget',
+  'hta',
+  'inf',
+  'jar',
+  'js',
+  'jse',
+  'lnk',
+  'msi',
+  'msix',
+  'msp',
+  'pif',
+  'ps1',
+  'psd1',
+  'psm1',
+  'reg',
+  'scr',
+  'settingcontent-ms',
+  'sys',
+  'vbe',
+  'vbs',
+  'wsf',
+  'wsh',
+];
+
+/** M4 contract constants (`FileContract`). */
+const PART_BYTES = 8 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES = 262_144;
+const MAX_ATTACHMENTS = 10;
+const MAX_UNBOUND_UPLOADS = 100;
+const MAX_UNBOUND_BYTES = 4 * 1024 * 1024 * 1024;
+const SESSION_LIFETIME_MS = 24 * 3600 * 1000;
+const UNBOUND_LIFETIME_MS = 7 * 24 * 3600 * 1000;
+const THUMBNAIL_TYPES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const SERVED_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'application/pdf',
+]);
+const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
+const BLURHASH = /^[0-9A-Za-z#$%*+,\-.:;=?@[\]^_{|}~]{1,64}$/;
+const CONTENT_DIGEST = /^sha-256=:([A-Za-z0-9+/]{43}=):$/;
+/** `AttachmentState` names by value; 0 (scanning) is omitted on the wire. */
+const ATTACHMENT_STATES = [
+  'ATTACHMENT_STATE_UNSPECIFIED',
+  'ATTACHMENT_STATE_CLEAN',
+  'ATTACHMENT_STATE_HARMFUL',
+  'ATTACHMENT_STATE_FAILED',
+  'ATTACHMENT_STATE_NOT_SCANNED',
+] as const;
+const STATE_CLEAN = 1;
+const STATE_HARMFUL = 2;
+const STATE_NOT_SCANNED = 4;
+const VERDICT_STATE: Record<FlowScanVerdict, number> = {
+  clean: 1,
+  harmful: 2,
+  failed: 3,
+  'not-scanned': 4,
+};
+
+/**
+ * `MessageStateSize.AttachmentListBytes(n)` ("Dosya mesajı (T10)", Çerçeveye sığma): the worst-case
+ * term of `n` attachments, `64 + n·(256 + 6·100 + 100 + 64)`; 0 without attachments.
+ */
+export function attachmentListBytes(n: number): number {
+  return n === 0 ? 0 : 64 + n * 1020;
+}
+
+/** The name rule (T10): 1–100 UTF-16 units, well-formed, no control character (Cc). */
+function isValidFileName(name: string): boolean {
+  if (name.length === 0 || name.length > 100) return false;
+  for (let i = 0; i < name.length; i += 1) {
+    const c = name.charCodeAt(i);
+    if (c <= 0x1f || (c >= 0x7f && c <= 0x9f)) return false;
+    if (c >= 0xdc00 && c <= 0xdfff) return false;
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = name.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i += 1;
+    }
+  }
+  return true;
+}
+
+/** An upload as the reference server holds it ("Yükleme (T8)"). */
+interface RefUpload {
+  id: string;
+  uploaderId: string;
+  conversationId: string;
+  form: 'file' | 'thumbnail';
+  name?: string;
+  mediaType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  placeholder?: string;
+  previewOf?: string;
+  /** Recorded parts: number → base64 digest and bytes. */
+  parts: Map<number, { digest: string; bytes: Uint8Array }>;
+  openedAt: number;
+  completedAt?: number;
+  cancelled: boolean;
+  /** The message that carries this file (never cleared, also once the message is deleted). */
+  messageId?: string;
+  /** `AttachmentState` value; 0 while scanning. */
+  state: number;
+  settled: boolean;
+  /** A clean thumbnail of this file is completed. */
+  hasPreview: boolean;
+  /** Harmful: the content was deleted. */
+  contentDeleted: boolean;
+}
+
+/** An HTTP request of the reference server (M4: headers and a binary body). */
+export interface ReferenceHttpRequest {
+  method: string;
+  path: string;
+  json?: unknown;
+  /** A binary body (an upload part). */
+  body?: Uint8Array;
+  /** Lower-case names. */
+  headers?: Record<string, string>;
+}
 
 /** What the reference server queued for a connection: a frame or the close it performed. */
 export type ReferenceOutbound =
@@ -160,6 +317,8 @@ export interface ReferenceHttpResponse {
   status: number;
   headers: Record<string, string>;
   json: unknown;
+  /** M4: a binary body (a download); `json` is then undefined. */
+  bytes?: Uint8Array;
 }
 
 type ConversationType = 'dm' | 'group' | 'channel';
@@ -219,9 +378,12 @@ interface RefMessage {
   deletedByModerator: boolean;
   /**
    * The `MessageKind` name the message was written with; absent = text (omitted on the wire). Set
-   * only through {@link ReferenceServer.setNextMessageKind}, as a newer node would (P1).
+   * through {@link ReferenceServer.setNextMessageKind}, as a newer node would (P1), and to
+   * `MESSAGE_KIND_FILE` by a send with attachments (M4).
    */
   kind?: string;
+  /** M4: the ids of the uploads this file message carries, in the send's order. */
+  attachments?: string[];
   /** M3: thread summary of a root. */
   replyCount: number;
   lastReplySeq: number;
@@ -237,6 +399,8 @@ interface RefMember {
   mentionCount: number;
   muted: boolean;
   notifyLevel: NotifyLevel;
+  /** M4 (T16): when the current membership began (`joinedAt` of the sync row). */
+  joinedAt: number;
 }
 
 interface RefConversation {
@@ -478,6 +642,8 @@ function parseSearchQuery(q: string): { groups: string[][]; terms: number } {
 }
 
 class RequestError extends Error {
+  /** M4: an HTTP answer of its own (a code without a WebSocket twin, "Dosya hata kodları (M4)"). */
+  http?: { status: number; title: string; code: string };
   constructor(
     readonly code: ErrorCodeJson,
     message: string,
@@ -485,6 +651,23 @@ class RequestError extends Error {
   ) {
     super(message);
   }
+}
+
+/** M4: an HTTP-only refusal of the upload and download routes. */
+function httpError(status: number, code: string, message: string): RequestError {
+  const error = new RequestError('ERROR_CODE_INVALID_FRAME', message);
+  const titles: Record<number, string> = {
+    400: 'Bad Request',
+    403: 'Forbidden',
+    404: 'Not Found',
+    409: 'Conflict',
+    410: 'Gone',
+    416: 'Range Not Satisfiable',
+    422: 'Unprocessable Entity',
+    503: 'Service Unavailable',
+  };
+  error.http = { status, title: titles[status] ?? 'Error', code };
+  return error;
 }
 
 const HTTP_OF: Partial<Record<ErrorCodeJson, { status: number; title: string; code: string }>> = {
@@ -541,6 +724,12 @@ export class ReferenceServer {
   private readonly nextKind = new Map<string, string>();
   /** Org admins (`Yanki:Teams:CreateRestrictedToAdmins`). */
   private readonly orgAdmins = new Set<string>();
+  /** M4: every upload, in the order opened. */
+  private readonly uploads = new Map<string, RefUpload>();
+  /** M4: the file policy (docs/protocol.md "Dosya yönetimi (M4)"). */
+  readonly filePolicy: ReferenceFilePolicy;
+  /** M4 test hook: the file share cannot be reached (`503 unavailable` on the file routes). */
+  shareUnavailable = false;
   private nextConnectionId = 1;
   private joinCounter = 0;
   private draining = false;
@@ -574,6 +763,17 @@ export class ReferenceServer {
     this.createTeamsRestrictedToAdmins = options.createTeamsRestrictedToAdmins ?? false;
     this.liveThread = options.liveThread ?? ((): boolean => false);
     this.lossAuditEnabled = options.lossAuditEnabled ?? false;
+    this.filePolicy = {
+      maxFileBytes: 100 * 1024 * 1024,
+      blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS,
+      unscannedDownloadAllowed: false,
+      ...options.filePolicy,
+    };
+  }
+
+  /** The node speaks M4 (feature level ≥ 4). */
+  private get m4(): boolean {
+    return this.featureLevel >= FEATURE_LEVEL_M4;
   }
 
   /** The node speaks M3 (feature level ≥ 3). The one switch every M3 behaviour checks. */
@@ -848,6 +1048,7 @@ export class ReferenceServer {
       mentionCount: 0,
       muted: false,
       notifyLevel: 'all',
+      joinedAt: this.now(),
     };
     conversation.members.set(userId, member);
     return member;
@@ -1027,12 +1228,22 @@ export class ReferenceServer {
    * Whether the event of `message` fits one frame (`maxFrameBytes`), measured the largest way it
    * is ever sent: read from the store (thread summary included) on the rebroadcast path.
    */
-  private fitsFrame(kind: 'messageAppended' | 'messageChanged', message: RefMessage): boolean {
+  private fitsFrame(
+    kind: 'messageAppended' | 'messageChanged',
+    message: RefMessage,
+    attachmentCount = message.attachments?.length ?? 0,
+  ): boolean {
+    // M4: the attachments count by the contract's worst-case term, not by their actual text.
+    const bare: RefMessage = { ...message };
+    delete bare.attachments;
     const text = JSON.stringify({
       id: NIL,
-      [kind]: { message: this.messageJson(message, true), path: 'DELIVERY_PATH_REBROADCAST' },
+      [kind]: { message: this.messageJson(bare, true), path: 'DELIVERY_PATH_REBROADCAST' },
     });
-    return new TextEncoder().encode(text).length <= this.limits.maxFrameBytes;
+    return (
+      new TextEncoder().encode(text).length + attachmentListBytes(attachmentCount) <=
+      this.limits.maxFrameBytes
+    );
   }
 
   /** The caller's emojis on a message, in summary order. */
@@ -1391,6 +1602,11 @@ export class ReferenceServer {
       // Not a limit (T12): only `true` is written, so a node with the audit off sends what it did.
       if (this.lossAuditEnabled) limits.lossAuditEnabled = true;
     }
+    if (this.m4) {
+      // "Düzey 4 (T14)": the policy's file limit; `unscannedDownloadAllowed` only when true.
+      limits.maxFileBytes = this.filePolicy.maxFileBytes;
+      if (this.filePolicy.unscannedDownloadAllowed) limits.unscannedDownloadAllowed = true;
+    }
     if (this.limits.maxBodyLength > 0) limits.maxBodyLength = this.limits.maxBodyLength;
     const welcome: Json = {
       sessionId: this.newId(),
@@ -1646,6 +1862,10 @@ export class ReferenceServer {
       }));
     }
     if (message.deletedByModerator) json.deletedByModerator = true;
+    // M4: a deleted message carries no attachments ("Dosya mesajı (T10)", Silme).
+    if (this.m4 && message.attachments !== undefined && message.deletedAt === undefined) {
+      json.attachments = message.attachments.map((id) => this.attachmentJson(this.upload(id)));
+    }
     if (withThread && message.parentId === undefined) {
       json.thread =
         message.replyCount === 0 || message.lastReplyAt === undefined
@@ -1856,7 +2076,17 @@ export class ReferenceServer {
     const clientMsgId = this.requireUuid(request.clientMsgId, 'clientMsgId');
     const body = request.body ?? '';
     const metadata = request.metadata ?? '';
-    if (body === '') throw badRequest('body must not be empty.');
+    // M4 step 1: canonical ids, no duplicate, at most 10; the body may be empty only with files.
+    // A node below level 4 does not know the field.
+    const attachmentIds = this.m4 ? (request.attachmentIds ?? []) : [];
+    const fileIds = attachmentIds.map((id) => canonicalUuid(id));
+    if (
+      fileIds.some((id) => id === null) ||
+      new Set(fileIds).size !== fileIds.length ||
+      fileIds.length > MAX_ATTACHMENTS
+    )
+      throw badRequest('attachmentIds is invalid.');
+    if (body === '' && fileIds.length === 0) throw badRequest('body must not be empty.');
     if (metadata !== '' && !isJsonObjectText(metadata))
       throw badRequest('metadata must be a JSON object.');
     // An M2 node ignores the fields it does not know: the message is a root without mentions.
@@ -1873,7 +2103,8 @@ export class ReferenceServer {
     this.checkMentionCount(mentions);
     const draft = this.draftMessage(userId, conversationId, clientMsgId, body, metadata, mentions);
     if (parentId !== undefined) draft.parentId = parentId;
-    if (!this.fitsFrame('messageAppended', draft)) throw limitExceeded('The message is too large.');
+    if (!this.fitsFrame('messageAppended', draft, fileIds.length))
+      throw limitExceeded('The message is too large.');
     // 3. Rate.
     this.takeSendToken(userId);
     // 4. Duplicate: the original wins (its parentId and mentions too).
@@ -1908,13 +2139,37 @@ export class ReferenceServer {
       if (root?.parentId !== undefined || root === undefined || root.seq < member.visibleFromSeq)
         throw notFound('Thread root not found.');
     }
-    // 7. Everyone. 8. Archive (an M2 node has no archive).
+    // 7. Everyone. 8. M4: the attachments ("Gönderim (M4)" step 8). 9. Archive (an M2 node has
+    // no archive).
     if (mentions.everyone) this.checkEveryone(conversation, userId);
+    const files: RefUpload[] = [];
+    for (const id of fileIds) {
+      const upload = this.uploads.get(id ?? '');
+      if (
+        upload?.uploaderId !== userId ||
+        upload.form !== 'file' ||
+        upload.cancelled ||
+        upload.conversationId !== conversation.id ||
+        upload.completedAt === undefined ||
+        upload.messageId !== undefined ||
+        upload.state === STATE_HARMFUL ||
+        this.expired(upload)
+      )
+        throw new RequestError('ERROR_CODE_ATTACHMENT_REJECTED', 'An attachment was rejected.');
+      files.push(upload);
+    }
     if (this.m3 && conversation.archived) throw forbidden(ARCHIVED_MESSAGE);
-    // 9. Write.
+    // 10. Write.
     const options: AppendOptions = { mentions };
     if (parentId !== undefined) options.parentId = parentId;
     const message = this.appendMessage(conversation, userId, clientMsgId, body, metadata, options);
+    if (files.length > 0) {
+      message.kind = 'MESSAGE_KIND_FILE';
+      message.attachments = files.map((upload) => {
+        upload.messageId = message.id;
+        return upload.id;
+      });
+    }
     const kind = this.nextKind.get(userId);
     if (kind !== undefined) {
       this.nextKind.delete(userId);
@@ -1969,7 +2224,8 @@ export class ReferenceServer {
     const conversationId = this.requireUuid(request.conversationId, 'conversationId');
     const messageId = this.requireUuid(request.messageId, 'messageId');
     const body = request.body ?? '';
-    if (body === '') throw badRequest('body must not be empty.');
+    // M4 ("Düzenleme (M4)"): an empty body passes step 1 on a level-4 node (step 5b decides).
+    if (body === '' && !this.m4) throw badRequest('body must not be empty.');
     const mentions = this.parseMentions(request.mentions);
     // 2. Size. 3. Rate (the send budget).
     if (this.limits.maxBodyLength > 0 && body.length > this.limits.maxBodyLength)
@@ -1981,6 +2237,9 @@ export class ReferenceServer {
     const { conversation, member } = this.memberConversation(userId, conversationId);
     const message = this.visibleMessage(conversation, member, messageId);
     if (message.deletedAt !== undefined) throw notFound('Message not found.');
+    // 5b (M4): only a file message's caption may be emptied.
+    if (body === '' && message.kind !== 'MESSAGE_KIND_FILE')
+      throw badRequest('body must not be empty.');
     if (message.senderId !== userId) throw forbidden('Only the sender may edit a message.');
     // 7. No change: same body and the same mention list (ids as a set, everyone).
     const stored = new Set(message.mentions.userIds);
@@ -2149,7 +2408,12 @@ export class ReferenceServer {
     path: string,
     body?: unknown,
   ): ReferenceHttpResponse {
-    return this.handleHttp(token, method, path, body, false);
+    return this.handleHttp(token, { method, path, json: body }, false);
+  }
+
+  /** M4: an HTTP request with headers and, instead of JSON, a binary body (an upload part). */
+  request(token: string | undefined, request: ReferenceHttpRequest): ReferenceHttpResponse {
+    return this.handleHttp(token, request, false);
   }
 
   /**
@@ -2157,28 +2421,27 @@ export class ReferenceServer {
    * consume a pending `unavailable-next` of the user. Use it only with GET.
    */
   probe(token: string | undefined, path: string): ReferenceHttpResponse {
-    return this.handleHttp(token, 'GET', path, undefined, true);
+    return this.handleHttp(token, { method: 'GET', path }, true);
   }
 
   private handleHttp(
     token: string | undefined,
-    method: string,
-    path: string,
-    body: unknown,
+    request: ReferenceHttpRequest,
     probe: boolean,
   ): ReferenceHttpResponse {
     try {
       const session = this.resolveToken(token);
       if (session === null)
         throw new RequestError('ERROR_CODE_UNAUTHENTICATED', 'Unauthenticated.');
-      return this.route(session.userId, method, path, body, probe);
+      return this.route(session.userId, request, probe);
     } catch (caught) {
       if (!(caught instanceof RequestError)) throw caught;
-      const mapped = HTTP_OF[caught.code] ?? {
-        status: 500,
-        title: 'Internal Server Error',
-        code: 'internal',
-      };
+      const mapped = caught.http ??
+        HTTP_OF[caught.code] ?? {
+          status: 500,
+          title: 'Internal Server Error',
+          code: 'internal',
+        };
       const json: Json = { title: mapped.title, status: mapped.status, code: mapped.code };
       const headers: Record<string, string> = { 'content-type': 'application/problem+json' };
       if (caught.retryAfterMs !== undefined) {
@@ -2191,11 +2454,10 @@ export class ReferenceServer {
 
   private route(
     userId: string,
-    method: string,
-    rawPath: string,
-    body: unknown,
+    request: ReferenceHttpRequest,
     probe: boolean,
   ): ReferenceHttpResponse {
+    const { method, path: rawPath, json: body } = request;
     const url = new URL(rawPath, 'http://reference.invalid');
     const segments = url.pathname.split('/').filter((s) => s !== '');
     const params = url.searchParams;
@@ -2212,8 +2474,22 @@ export class ReferenceServer {
     const shape = rest.map((segment, i) => (i % 2 === 0 && resource !== 'users' ? '*' : segment));
     const route = `${method} ${[resource ?? '', ...shape].join('/')}`;
     if (!this.m3 && isM3Route(resource, route)) throw notFound('No such endpoint.');
+    if (!this.m4 && isM4Route(resource, route)) throw notFound('No such endpoint.');
     const [a, , c] = rest;
     switch (route) {
+      // M4 ("Yükleme (T8)").
+      case 'POST uploads':
+        return ok(201, { upload: this.uploadJson(this.openUpload(userId, body)) });
+      case 'PUT uploads/*/parts/*':
+        this.putPart(userId, a, c, request);
+        return { status: 204, headers: {}, json: undefined };
+      case 'GET uploads/*':
+        return ok(200, { upload: this.uploadJson(this.ownUpload(userId, a)) });
+      case 'POST uploads/*/complete':
+        return ok(200, { upload: this.uploadJson(this.completeUpload(userId, a)) });
+      case 'DELETE uploads/*':
+        this.cancelUpload(userId, a);
+        return { status: 204, headers: {}, json: undefined };
       case 'GET sync':
         return ok(200, this.syncBody(userId));
       case 'GET search':
@@ -2266,6 +2542,13 @@ export class ReferenceServer {
     switch (route) {
       case 'GET conversations/*/messages':
         return ok(200, this.historyPage(userId, conversationId, params));
+      // M4 ("İndirme ve önizleme (T11)", "Grup adı (T16)").
+      case 'GET conversations/*/attachments/*':
+        return this.download(userId, conversationId, c, request, false);
+      case 'GET conversations/*/attachments/*/preview':
+        return this.download(userId, conversationId, c, request, true);
+      case 'PATCH conversations/*':
+        return ok(200, this.renameGroup(userId, conversationId, body));
       case 'GET conversations/*/messages/*/reactions':
         return ok(200, this.reactionDetail(userId, conversationId, c, url));
       case 'GET conversations/*/changes':
@@ -2292,6 +2575,454 @@ export class ReferenceServer {
         return ok(200, this.removeMember(userId, conversationId, c));
       default:
         throw notFound('No such endpoint.');
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // M4: uploads, scan results, downloads, the group rename (docs/protocol.md "M4: dosyalar")
+  // ---------------------------------------------------------------------------------------
+
+  private upload(id: string): RefUpload {
+    const upload = this.uploads.get(id);
+    if (upload === undefined) throw new Error(`unknown upload ${id}`);
+    return upload;
+  }
+
+  /** When the upload ends unless it moves on (24 h open, 7 days completed and unbound). */
+  private expiresAt(upload: RefUpload): number | undefined {
+    if (upload.messageId !== undefined) return undefined;
+    return upload.completedAt === undefined
+      ? upload.openedAt + SESSION_LIFETIME_MS
+      : upload.completedAt + UNBOUND_LIFETIME_MS;
+  }
+
+  private expired(upload: RefUpload): boolean {
+    const at = this.expiresAt(upload);
+    return at !== undefined && this.now() >= at;
+  }
+
+  private shareCheck(): void {
+    if (this.shareUnavailable)
+      throw httpError(503, 'unavailable', 'The file share is unavailable.');
+  }
+
+  private attachmentJson(upload: RefUpload): Json {
+    const json: Json = {
+      id: upload.id,
+      name: upload.name ?? '',
+      mediaType: upload.mediaType,
+      size: upload.size.toString(),
+    };
+    if (upload.width !== undefined) json.width = upload.width;
+    if (upload.height !== undefined) json.height = upload.height;
+    if (upload.placeholder !== undefined) json.placeholder = upload.placeholder;
+    if (upload.state !== 0) json.state = ATTACHMENT_STATES[upload.state];
+    if (upload.hasPreview) json.hasPreview = true;
+    return json;
+  }
+
+  /** The upload object ("Yükleme nesnesi"), for its uploader only. */
+  private uploadJson(upload: RefUpload): Json {
+    const json: Json = {
+      id: upload.id,
+      conversationId: upload.conversationId,
+      mediaType: upload.mediaType,
+      size: upload.size.toString(),
+      partBytes: PART_BYTES,
+      receivedParts: [...upload.parts.keys()].sort((x, y) => x - y),
+    };
+    const expiresAt = this.expiresAt(upload);
+    if (expiresAt !== undefined) json.expiresAt = iso(expiresAt);
+    if (upload.name !== undefined) json.name = upload.name;
+    if (upload.previewOf !== undefined) json.previewOf = upload.previewOf;
+    if (upload.completedAt !== undefined) json.completed = true;
+    if (upload.messageId !== undefined) json.bound = true;
+    if (upload.completedAt !== undefined && upload.form === 'file')
+      json.attachment = this.attachmentJson(upload);
+    return json;
+  }
+
+  /** The caller's own upload by a path id: absent, another's or cancelled → 404. */
+  private ownUpload(userId: string, rawId: string | undefined, expiredIsGone = true): RefUpload {
+    const upload = this.uploads.get(canonicalUuid(rawId) ?? '');
+    if (upload?.uploaderId !== userId || upload.cancelled)
+      throw httpError(404, 'not_found', 'Upload not found.');
+    if (expiredIsGone && this.expired(upload))
+      throw httpError(410, 'upload_expired', 'The upload expired.');
+    return upload;
+  }
+
+  /** `POST /api/v1/uploads` ("Açma sırası"). */
+  private openUpload(userId: string, body: unknown): RefUpload {
+    const bad = (message: string): RequestError => httpError(400, 'bad_request', message);
+    if (typeof body !== 'object' || body === null || Array.isArray(body))
+      throw bad('The body is not an object.');
+    const raw = body as Json;
+    const fileKeys = [
+      'conversationId',
+      'name',
+      'mediaType',
+      'size',
+      'width',
+      'height',
+      'placeholder',
+    ];
+    const thumbKeys = ['previewOf', 'mediaType', 'size'];
+    const keys = Object.keys(raw).filter((k) => raw[k] !== undefined && raw[k] !== null);
+    const thumbnail = keys.includes('previewOf');
+    const allowed = thumbnail ? thumbKeys : fileKeys;
+    const required = thumbnail ? thumbKeys : ['conversationId', 'name', 'mediaType', 'size'];
+    if (!keys.every((k) => allowed.includes(k)) || !required.every((k) => keys.includes(k)))
+      throw bad('Not one of the two forms.');
+    const mediaType = raw.mediaType;
+    if (typeof mediaType !== 'string' || mediaType.length > 100 || !MEDIA_TYPE.test(mediaType))
+      throw bad('mediaType is invalid.');
+    const size = int64(raw.size);
+    if (size === null || size < 1) throw bad('size is invalid.');
+    let name: string | undefined;
+    let width: number | undefined;
+    let height: number | undefined;
+    let placeholder: string | undefined;
+    if (thumbnail) {
+      if (!THUMBNAIL_TYPES.has(mediaType)) throw bad('A thumbnail is JPEG, PNG or WebP.');
+    } else {
+      if (typeof raw.name !== 'string' || !isValidFileName(raw.name)) throw bad('name is invalid.');
+      name = raw.name;
+      if (raw.placeholder !== undefined && raw.placeholder !== null) {
+        if (typeof raw.placeholder !== 'string' || !BLURHASH.test(raw.placeholder))
+          throw bad('placeholder is invalid.');
+        placeholder = raw.placeholder;
+      }
+      const w = raw.width ?? undefined;
+      const h = raw.height ?? undefined;
+      if (w !== undefined || h !== undefined) {
+        const pw = int64(w);
+        const ph = int64(h);
+        if (w === undefined || h === undefined || pw === null || ph === null)
+          throw bad('width and height go together.');
+        if (pw < 1 || pw > 65_535 || ph < 1 || ph > 65_535)
+          throw bad('A dimension is out of range.');
+        width = pw;
+        height = ph;
+      }
+    }
+    // The conversation (a thumbnail's is its file's).
+    let conversation: RefConversation;
+    let previewOf: string | undefined;
+    if (thumbnail) {
+      const file = this.uploads.get(canonicalUuid(raw.previewOf) ?? '');
+      if (file?.uploaderId !== userId || file.cancelled || file.form !== 'file')
+        throw httpError(404, 'not_found', 'Upload not found.');
+      const fileConversation = this.conversations.get(file.conversationId);
+      const message = fileConversation?.messages.find((m) => m.id === file.messageId);
+      if (fileConversation === undefined || message?.deletedAt !== undefined)
+        throw httpError(404, 'not_found', 'Upload not found.');
+      if (this.expired(file)) throw httpError(410, 'upload_expired', 'The upload expired.');
+      conversation = fileConversation;
+      previewOf = file.id;
+    } else {
+      const found = this.conversations.get(canonicalUuid(raw.conversationId) ?? '');
+      if (found?.members.has(userId) !== true) throw httpError(404, 'not_found', NOT_FOUND_MESSAGE);
+      conversation = found;
+    }
+    if (conversation.archived) throw httpError(403, 'forbidden', ARCHIVED_MESSAGE);
+    if (size > (thumbnail ? MAX_THUMBNAIL_BYTES : this.filePolicy.maxFileBytes))
+      throw httpError(422, 'limit_exceeded', 'The file is too large.');
+    if (name !== undefined) {
+      const trimmed = name.replace(/[. ]+$/, '');
+      const dot = trimmed.lastIndexOf('.');
+      const extension = dot < 0 ? '' : trimmed.slice(dot + 1).toLowerCase();
+      if (extension !== '' && this.filePolicy.blockedExtensions.includes(extension))
+        throw httpError(422, 'file_type_blocked', 'The file type is blocked.');
+    }
+    const unbound = [...this.uploads.values()].filter(
+      (u) =>
+        u.uploaderId === userId &&
+        !u.cancelled &&
+        !this.expired(u) &&
+        (u.form === 'file' ? u.messageId : this.uploads.get(u.previewOf ?? '')?.messageId) ===
+          undefined,
+    );
+    if (
+      unbound.length + 1 > MAX_UNBOUND_UPLOADS ||
+      unbound.reduce((n, u) => n + u.size, 0) + size > MAX_UNBOUND_BYTES
+    )
+      throw httpError(422, 'limit_exceeded', 'Too many unsent uploads.');
+    this.shareCheck();
+    const upload: RefUpload = {
+      id: this.newId(),
+      uploaderId: userId,
+      conversationId: conversation.id,
+      form: thumbnail ? 'thumbnail' : 'file',
+      mediaType,
+      size,
+      parts: new Map(),
+      openedAt: this.now(),
+      cancelled: false,
+      state: 0,
+      settled: false,
+      hasPreview: false,
+      contentDeleted: false,
+    };
+    if (name !== undefined) upload.name = name;
+    if (width !== undefined && height !== undefined) {
+      upload.width = width;
+      upload.height = height;
+    }
+    if (placeholder !== undefined) upload.placeholder = placeholder;
+    if (previewOf !== undefined) upload.previewOf = previewOf;
+    this.uploads.set(upload.id, upload);
+    return upload;
+  }
+
+  /** `PUT /api/v1/uploads/{id}/parts/{n}` ("Parça sırası"). */
+  private putPart(
+    userId: string,
+    rawId: string | undefined,
+    rawPart: string | undefined,
+    request: ReferenceHttpRequest,
+  ): void {
+    const upload = this.ownUpload(userId, rawId);
+    const count = Math.ceil(upload.size / PART_BYTES);
+    const part = /^\d+$/.test(rawPart ?? '') ? Number(rawPart) : 0;
+    if (part < 1 || part > count) throw httpError(400, 'bad_request', 'No such part.');
+    const header = CONTENT_DIGEST.exec(request.headers?.['content-digest'] ?? '');
+    const digest = header?.[1];
+    if (digest === undefined || Buffer.from(digest, 'base64').length !== 32)
+      throw httpError(400, 'bad_request', 'Content-Digest is missing or malformed.');
+    const recorded = upload.parts.get(part);
+    if (recorded !== undefined) {
+      // A recorded part is never written again; the answer comes from the record.
+      if (recorded.digest === digest) return;
+      throw httpError(409, 'conflict', 'The part was recorded with another digest.');
+    }
+    const bytes = request.body ?? new Uint8Array(0);
+    const expected = part < count ? PART_BYTES : upload.size - (count - 1) * PART_BYTES;
+    if (bytes.length !== expected)
+      throw httpError(400, 'bad_request', 'The part has the wrong length.');
+    if (createHash('sha256').update(bytes).digest('base64') !== digest)
+      throw httpError(422, 'part_digest_mismatch', 'The part does not match its digest.');
+    this.shareCheck();
+    upload.parts.set(part, { digest, bytes: bytes.slice() });
+  }
+
+  /** `POST /api/v1/uploads/{id}/complete` ("Tamamlama sırası"): repeatable, reads no file. */
+  private completeUpload(userId: string, rawId: string | undefined): RefUpload {
+    const upload = this.ownUpload(userId, rawId);
+    if (upload.completedAt !== undefined) return upload;
+    const count = Math.ceil(upload.size / PART_BYTES);
+    if (upload.parts.size < count) throw httpError(409, 'parts_missing', 'Parts are missing.');
+    if (
+      upload.form === 'thumbnail' &&
+      [...this.uploads.values()].some(
+        (u) =>
+          u !== upload &&
+          u.previewOf === upload.previewOf &&
+          u.completedAt !== undefined &&
+          !u.cancelled,
+      )
+    )
+      throw httpError(409, 'conflict', 'The file already has a thumbnail.');
+    this.shareCheck();
+    upload.completedAt = this.now();
+    return upload;
+  }
+
+  /** `DELETE /api/v1/uploads/{id}` ("İptal sırası"); an expired upload is cancelled too. */
+  private cancelUpload(userId: string, rawId: string | undefined): void {
+    const upload = this.ownUpload(userId, rawId, false);
+    if (upload.messageId !== undefined)
+      throw httpError(409, 'conflict', 'The file lives with its message.');
+    upload.cancelled = true;
+    upload.parts.clear();
+  }
+
+  /**
+   * M4 test hook (`scan-settle`, "M4 ekleri"): every completed upload without a result ends with
+   * `verdict`, in the order opened. A bound file of a message that is not deleted takes a new `rev`
+   * and a `MessageChanged` ("Tarama sonucunun yazımı"); a clean thumbnail turns its file's
+   * `hasPreview` on by the same rule; a harmful file loses its content and its preview.
+   */
+  scanSettle(verdict: FlowScanVerdict = 'clean'): void {
+    const state = VERDICT_STATE[verdict];
+    for (const upload of this.uploads.values()) {
+      if (upload.completedAt === undefined || upload.settled || upload.cancelled) continue;
+      upload.settled = true;
+      upload.state = state;
+      if (upload.form === 'file') {
+        if (state === STATE_HARMFUL) {
+          upload.contentDeleted = true;
+          upload.parts.clear();
+          upload.hasPreview = false;
+        }
+        this.restamp(upload);
+      } else if (state === STATE_CLEAN) {
+        const file = this.uploads.get(upload.previewOf ?? '');
+        if (file !== undefined && !file.contentDeleted && !file.hasPreview) {
+          file.hasPreview = true;
+          this.restamp(file);
+        }
+      }
+    }
+  }
+
+  /** A change of a bound file's state: a new rev and the event, unless its message is deleted. */
+  private restamp(file: RefUpload): void {
+    if (file.messageId === undefined) return;
+    const conversation = this.conversations.get(file.conversationId);
+    const message = conversation?.messages.find((m) => m.id === file.messageId);
+    if (conversation === undefined || message === undefined || message.deletedAt !== undefined)
+      return;
+    this.nextRev(conversation, message);
+    this.publishMessage(conversation, message, 'changed');
+  }
+
+  /** `GET …/attachments/{id}` and `…/preview` ("İndirme ve önizleme (T11)"). */
+  private download(
+    userId: string,
+    conversationId: string | null,
+    rawId: string | undefined,
+    request: ReferenceHttpRequest,
+    preview: boolean,
+  ): ReferenceHttpResponse {
+    const conversation = this.conversations.get(conversationId ?? '');
+    const member = conversation?.members.get(userId);
+    if (conversation === undefined || member === undefined)
+      throw httpError(404, 'not_found', NOT_FOUND_MESSAGE);
+    const file = this.uploads.get(canonicalUuid(rawId) ?? '');
+    const message = conversation.messages.find((m) => m.id === file?.messageId);
+    if (
+      file?.form !== 'file' ||
+      file.conversationId !== conversation.id ||
+      message === undefined ||
+      message.deletedAt !== undefined ||
+      message.seq < member.visibleFromSeq
+    )
+      throw httpError(404, 'not_found', 'Attachment not found.');
+    let served: RefUpload = file;
+    if (preview) {
+      const thumbnail = [...this.uploads.values()].find(
+        (u) => u.previewOf === file.id && u.completedAt !== undefined && u.state === STATE_CLEAN,
+      );
+      if (!file.hasPreview || thumbnail === undefined)
+        throw httpError(404, 'not_found', 'Attachment not found.');
+      served = thumbnail;
+    } else if (!(
+      file.state === STATE_CLEAN ||
+      (file.state === STATE_NOT_SCANNED && this.filePolicy.unscannedDownloadAllowed)
+    )) {
+      throw httpError(409, 'file_unavailable', 'The file cannot be served in its state.');
+    }
+    this.shareCheck();
+    const content = Buffer.concat(
+      [...served.parts.entries()].sort(([x], [y]) => x - y).map(([, p]) => p.bytes),
+    );
+    const etag = `"${createHash('sha256').update(content).digest('hex')}"`;
+    const headers: Record<string, string> = {
+      etag,
+      'accept-ranges': 'bytes',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, max-age=31536000, immutable',
+    };
+    if (preview) {
+      headers['content-type'] = served.mediaType;
+      headers['content-disposition'] = 'inline';
+    } else {
+      const name = file.name ?? 'file';
+      headers['content-type'] = SERVED_TYPES.has(file.mediaType)
+        ? file.mediaType
+        : 'application/octet-stream';
+      const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+      const encoded = encodeURIComponent(name).replace(
+        /['()*]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+      );
+      headers['content-disposition'] =
+        `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+    }
+    // Range (RFC 9110): one range is served, several are ignored; If-Range with the ETag.
+    const range = request.headers?.range;
+    const ifRange = request.headers?.['if-range'];
+    if (range !== undefined && (ifRange === undefined || ifRange === etag)) {
+      const single = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      // A range whose last byte comes before its first is malformed: ignored (RFC 9110 §14.2),
+      // not `416` (that is for a valid range the file cannot satisfy).
+      const malformed =
+        single !== null &&
+        single[1] !== '' &&
+        single[2] !== '' &&
+        Number(single[2]) < Number(single[1]);
+      if (single !== null && !malformed && (single[1] !== '' || single[2] !== '')) {
+        const size = content.length;
+        let start: number;
+        let end: number;
+        if (single[1] === '') {
+          start = Math.max(0, size - Number(single[2]));
+          end = size - 1;
+        } else {
+          start = Number(single[1]);
+          end = single[2] === '' ? size - 1 : Math.min(size - 1, Number(single[2]));
+        }
+        if (start >= size || start > end || (single[1] === '' && Number(single[2]) === 0)) {
+          return {
+            status: 416,
+            headers: { ...headers, 'content-range': `bytes */${size.toString()}` },
+            json: undefined,
+          };
+        }
+        return {
+          status: 206,
+          headers: {
+            ...headers,
+            'content-range': `bytes ${start.toString()}-${end.toString()}/${size.toString()}`,
+          },
+          json: undefined,
+          bytes: new Uint8Array(content.subarray(start, end + 1)),
+        };
+      }
+    }
+    return { status: 200, headers, json: undefined, bytes: new Uint8Array(content) };
+  }
+
+  /** `PATCH /api/v1/conversations/{id}` ("Grup adı (T16)"). */
+  private renameGroup(userId: string, conversationId: string | null, body: unknown): Json {
+    const { conversation } = this.memberConversation(userId, conversationId);
+    if (conversation.type !== 'group') throw badRequest('Only a group is renamed here.');
+    const request = this.requireBodyObject(body);
+    const title = request.title;
+    if (typeof title !== 'string' || title === '') throw badRequest('title is required.');
+    if (codePointLength(title) > MAX_GROUP_TITLE_LENGTH) throw limitExceeded('title is too long.');
+    this.takeManageToken(userId);
+    if (title !== conversation.title) {
+      conversation.title = title;
+      this.publishHint(
+        { conversationUpdated: { conversationId: conversation.id } },
+        conversation.members.keys(),
+      );
+    }
+    return { conversation: this.syncRow(conversation, userId) };
+  }
+
+  /**
+   * "Kanal adı tekilliği (T16)": another channel of the team that the caller sees in its channel
+   * list (open ones, private ones it is a member of, every private one for the team's owner;
+   * archived included) holds the same folded title → `409 conflict`. The General channel has no
+   * stored title. A level below 4 does not check.
+   */
+  private checkChannelTitle(
+    userId: string,
+    team: RefTeam,
+    title: string,
+    except?: RefConversation,
+  ): void {
+    if (!this.m4) return;
+    const owner = team.members.get(userId)?.role === 'owner';
+    const folded = foldText(title);
+    for (const channel of this.teamChannels(team)) {
+      if (channel === except || channel.general || channel.title === undefined) continue;
+      if (channel.visibility === 'private' && !owner && !channel.members.has(userId)) continue;
+      if (foldText(channel.title) === folded)
+        throw new RequestError('ERROR_CODE_CONFLICT', 'A channel of this name exists.');
     }
   }
 
@@ -2330,6 +3061,8 @@ export class ReferenceServer {
       row.lastEveryoneSeq = conversation.lastEveryoneSeq.toString();
     if (member?.muted === true) row.muted = true;
     if (member !== undefined && member.notifyLevel !== 'all') row.notifyLevel = member.notifyLevel;
+    // M4 (T16): the join moment of the current membership.
+    if (this.m4 && member !== undefined) row.joinedAt = iso(member.joinedAt);
     return row;
   }
 
@@ -3055,6 +3788,7 @@ export class ReferenceServer {
     this.takeCreateToken(userId);
     if (this.teamChannels(team).length >= MAX_CHANNELS_PER_TEAM)
       throw limitExceeded('The team has too many channels.');
+    this.checkChannelTitle(userId, team, title);
     const channel = this.createConversation('channel', title);
     channel.teamId = team.id;
     channel.visibility = visibility;
@@ -3093,7 +3827,7 @@ export class ReferenceServer {
   }
 
   private patchChannel(userId: string, rawId: string | undefined, body: unknown): Json {
-    const { channel } = this.channelForWrite(userId, rawId);
+    const { channel, team } = this.channelForWrite(userId, rawId);
     const request = this.requireBodyObject(body);
     if (request.visibility !== undefined) throw badRequest('visibility cannot change.');
     const title = this.requireText(request.title, 'title', false);
@@ -3111,6 +3845,8 @@ export class ReferenceServer {
     )
       throw limitExceeded('title or topic is too long.');
     this.takeManageToken(userId);
+    if (title !== undefined && title !== channel.title)
+      this.checkChannelTitle(userId, team, title, channel);
     let changed = false;
     if (title !== undefined && title !== channel.title) {
       channel.title = title;
@@ -3378,6 +4114,15 @@ const M3_CONVERSATION_ROUTES: ReadonlySet<string> = new Set([
   'GET conversations/*/audit',
   'PUT conversations/*/settings',
 ]);
+
+/** The routes M4 adds (feature level 4). */
+function isM4Route(resource: string | undefined, route: string): boolean {
+  return (
+    resource === 'uploads' ||
+    route === 'PATCH conversations/*' ||
+    route.startsWith('GET conversations/*/attachments/')
+  );
+}
 
 function isM3Route(resource: string | undefined, route: string): boolean {
   return (

@@ -28,6 +28,7 @@ internal sealed class InboundServices(IServiceProvider services)
     private readonly Lazy<NodeFeatureLevel> _featureLevel = new(() => services.GetService<NodeFeatureLevel>() ?? new NodeFeatureLevel(NodeFeatureLevel.Current));
     private readonly Lazy<DeliveryMetrics?> _deliveryMetrics = new(services.GetService<DeliveryMetrics>);
     private readonly Lazy<bool> _lossAudit = new(() => services.GetService<ILossAuditRecorder>()?.Enabled ?? false);
+    private readonly Lazy<IWelcomeFileLimits?> _fileLimits = new(services.GetService<IWelcomeFileLimits>);
 
     /// <summary>Local delivery; null only while no delivery is registered (then nothing is delivered or replayed).</summary>
     public IHubDelivery? Delivery => _delivery.Value;
@@ -69,4 +70,10 @@ internal sealed class InboundServices(IServiceProvider services)
     /// process, <c>Yanki:Operations:LossAuditEnabled</c>), once; false on a host that registered none.
     /// </summary>
     public bool LossAuditEnabled => _lossAudit.Value;
+
+    /// <summary>
+    /// M4 (docs/protocol.md "Düzey 4 (T14)"): the file policy a node announcing level 4 puts into <c>Welcome.limits</c>;
+    /// null on a host that registered none (it then announces the contract's defaults).
+    /// </summary>
+    public IWelcomeFileLimits? FileLimits => _fileLimits.Value;
 }

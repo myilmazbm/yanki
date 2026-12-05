@@ -26,6 +26,7 @@ import type {
   HistoryQuery,
   HttpFetch,
   MessageMentions,
+  SendExtras,
   MessageRef,
   MessageView,
   SearchQuery,
@@ -295,10 +296,19 @@ export async function runClientFlow(
       const reused = values.literals.has(literal);
       if ((json.rid !== undefined || !frameExpected) && UUID.test(literal) && !reused) {
         try {
-          const extras: { parentId?: string; mentions?: MessageMentions } = {};
+          const extras: SendExtras = {};
           if (typeof send.parentId === 'string') extras.parentId = send.parentId;
           const mentions = mentionsOf(send.mentions);
           if (mentions !== undefined) extras.mentions = mentions;
+          // M4: the frame names the files by id; the queue keeps their description, which a flow
+          // does not carry (only the ids reach the wire).
+          if (Array.isArray(send.attachmentIds) && send.attachmentIds.length > 0)
+            extras.attachments = send.attachmentIds.map((id) => ({
+              id: text(id),
+              name: 'file',
+              mediaType: 'application/octet-stream',
+              size: 1,
+            }));
           const clientMsgId = await client.send(
             text(send.conversationId),
             text(send.body),

@@ -2,7 +2,7 @@
 
 Yankı'nın Windows masaüstü uygulaması (M4, `docs/m4-plan.md` T1, T2, T7): web uygulamasını kurumun kendi düğümünden yükleyen
 ince bir Tauri 2 kabuğu ve web uygulamasının tarayıcı sekmesinin yapamadığı birkaç şey için kullandığı küçük köprü. İşletim
-tarafı (adres, ilkeler, dışarıya giden bağlantılar, kullanıcı verisi): `docs/operations.md` bölüm 13.
+tarafı (adres, ilkeler, dışarıya giden bağlantılar, kullanıcı verisi): `docs/operations.md` bölüm 16.
 
 ## Klasörler
 

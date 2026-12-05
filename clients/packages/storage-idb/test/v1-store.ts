@@ -34,3 +34,21 @@ export async function writeV1(db: Dexie, content: StorageV1Content): Promise<voi
   await db.table('kv').bulkPut(Object.entries(content.kv).map(([key, value]) => ({ key, value })));
   db.close();
 }
+
+/** The M3 adapter's database: schema versions 1 and 2 exactly as M3 declared them. */
+export function v2Database(
+  name: string,
+  deps: { indexedDB?: IDBFactory; IDBKeyRange?: typeof IDBKeyRange } = {},
+): Dexie {
+  const db = v1Database(name, deps);
+  db.version(2).stores({
+    kv: 'key',
+    conversations: 'id',
+    messages: 'id, &[conversationId+seqKey], [conversationId+threadKey+seqKey]',
+    outbox: 'clientMsgId, order',
+    messageLocals: 'id, conversationId',
+    operations: 'opId, order',
+    activity: 'messageId, order, conversationId',
+  });
+  return db;
+}

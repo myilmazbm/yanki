@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
 using Yanki.Protocol.V1;
@@ -24,6 +25,9 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
 {
     /// <summary><c>retryAfterMs</c> of a request refused because the connection's queue is full.</summary>
     internal static readonly TimeSpan QueueFullRetryAfter = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>The M4 values a host without <see cref="IWelcomeFileLimits"/> announces: the contract's defaults.</summary>
+    private static readonly WelcomeFileLimits DefaultFileLimits = new(FileContract.DefaultMaxFileBytes, UnscannedDownloadAllowed: false);
 
     private readonly RealtimeOptions _options;
     private readonly ChatOptions _chat;
@@ -96,6 +100,39 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         SessionPrincipal principal = connection.Principal
             ?? throw new InvalidOperationException("OnAuthenticatedAsync needs an authenticated connection.");
 
+        // M4: a node announcing level 4 announces its file policy, read from a cache. Only the first connection of the
+        // process (before any value was read) waits for it; everything below still runs before anything else is awaited.
+        WelcomeFileLimits? fileLimits = null;
+        if (_services.FeatureLevel.AnnouncesM4)
+        {
+            if (_services.FileLimits is not { } source)
+            {
+                fileLimits = DefaultFileLimits;
+            }
+            else
+            {
+                ValueTask<WelcomeFileLimits> read = source.GetAsync(cancellationToken);
+                if (!read.IsCompletedSuccessfully)
+                {
+                    return AuthenticateAfterAsync(connection, hello, principal, read);
+                }
+
+                fileLimits = read.Result;
+            }
+        }
+
+        Authenticate(connection, hello, principal, fileLimits);
+        return ValueTask.CompletedTask;
+    }
+
+    private async ValueTask AuthenticateAfterAsync(IRealtimeConnection connection, Hello hello, SessionPrincipal principal, ValueTask<WelcomeFileLimits> read)
+    {
+        WelcomeFileLimits fileLimits = await read;
+        Authenticate(connection, hello, principal, fileLimits);
+    }
+
+    private void Authenticate(IRealtimeConnection connection, Hello hello, SessionPrincipal principal, WelcomeFileLimits? fileLimits)
+    {
         var state = new InboundConnection(connection, principal, _budgets.Attach(principal.UserId), _options.RequestQueueCapacity);
         if (!_connections.TryAdd(connection.ConnectionId, state))
         {
@@ -105,7 +142,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
         }
 
         // (1) Welcome first, (2) live delivery with the gate closed, both before anything is awaited.
-        connection.Enqueue(Welcome(connection, principal));
+        connection.Enqueue(Welcome(connection, principal, fileLimits));
 
         IHubDelivery? delivery = _services.Delivery;
         ResumeRequest request = ResumeRequest.From(hello);
@@ -124,13 +161,13 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
                 connection.Enqueue(ServerFrames.ReplayComplete([]));
             }
 
-            return ValueTask.CompletedTask;
+            return;
         }
 
         if (!request.NamesAnything)
         {
             delivery.ActivateLive(connection, []);
-            return ValueTask.CompletedTask;
+            return;
         }
 
         if (request.UnionCount > _options.MaxResumeConversations)
@@ -139,7 +176,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             connection.Enqueue(ServerFrames.ResyncRequired(full: true));
             _services.DeliveryMetrics?.Resync(DeliveryMetrics.Values.ReplayPlan);
             connection.Enqueue(ServerFrames.ReplayComplete([]));
-            return ValueTask.CompletedTask;
+            return;
         }
 
         if (request.Keys.Count == 0)
@@ -147,7 +184,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             // Only keys that are not ids: all silently skipped.
             delivery.ActivateLive(connection, []);
             connection.Enqueue(ServerFrames.ReplayComplete([]));
-            return ValueTask.CompletedTask;
+            return;
         }
 
         if (!state.Budgets.TryTake(UserBudget.ReplayHello, _time, out _))
@@ -155,14 +192,14 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             _metrics.RateLimited("replay_hello");
             delivery.ActivateLive(connection, []);
             state.Replay = Task.Run(() => _replayer.RunOverBudgetAsync(connection, principal, request, state.Closed), CancellationToken.None);
-            return ValueTask.CompletedTask;
+            return;
         }
 
         IReplayGate gate = delivery.ActivateLive(connection, request.Keys)
             ?? throw new InvalidOperationException("IHubDelivery.ActivateLive returned no gate for a non-empty set.");
         IReplayPause? pause = _services.PausePoints?.OnReplayStarting(connection);
         state.Replay = Task.Run(() => _replayer.RunAsync(connection, principal.UserId, request, gate, pause, state.Closed), CancellationToken.None);
-        return ValueTask.CompletedTask;
+        return;
     }
 
     public ValueTask<bool> HandleAsync(IRealtimeConnection connection, ClientFrame frame, CancellationToken cancellationToken)
@@ -226,7 +263,7 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
     /// özeti (T12)"); the reaction rate is announced rounded up (P15 c). The level
     /// gates this announcement only (P19 b): every request is processed whatever it says.
     /// </summary>
-    private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal)
+    private ServerFrame Welcome(IRealtimeConnection connection, SessionPrincipal principal, WelcomeFileLimits? fileLimits)
     {
         NodeFeatureLevel level = _services.FeatureLevel;
         var limits = new ServerLimits
@@ -250,6 +287,14 @@ internal sealed class InboundFrameHandler : IInboundFrameHandler, IDisposable
             // T12: not a limit; false (the default) is absent on the wire, so a node with the audit off sends the
             // bytes it sent before the field existed.
             limits.LossAuditEnabled = _services.LossAuditEnabled;
+        }
+
+        // M4 (docs/protocol.md "Düzey 4 (T14)"): only on a node announcing level 4, so a level-3 Welcome keeps its bytes.
+        // The flag is not a limit: false (the default) is absent on the wire.
+        if (level.AnnouncesM4 && fileLimits is not null)
+        {
+            limits.MaxFileBytes = (uint)Math.Clamp(fileLimits.MaxFileBytes, 1, FileContract.MaxFileBytesCeiling);
+            limits.UnscannedDownloadAllowed = fileLimits.UnscannedDownloadAllowed;
         }
 
         ServerFrame welcome = ServerFrames.Welcome(

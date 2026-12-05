@@ -51,6 +51,11 @@ internal sealed class InboundRequestProcessor(
 
     private const string MentionsTooManyMessage = "mentions.userIds is longer than maxMentionsPerMessage.";
 
+    private const string AttachmentIdsInvalidMessage = "attachmentIds holds an invalid or repeated id, or more than 10.";
+
+    /// <summary>M4: the one text of <c>ATTACHMENT_REJECTED</c>: the reason is the uploader's to read (GET /api/v1/uploads/{id}).</summary>
+    internal const string AttachmentRejectedMessage = "An attachment cannot be sent with this message.";
+
     // One line per second for every UNAVAILABLE answer of this node's requests (the reason, docs/realtime.md).
     private readonly LogRateGate _unavailableLog = new(DataFailureLog.Interval, time);
 
@@ -130,7 +135,13 @@ internal sealed class InboundRequestProcessor(
             return Error(state, rid, ErrorCode.InvalidFrame, "clientMsgId is not a valid id.");
         }
 
-        if (message.Body.Length == 0)
+        // M4 ("Gönderim (M4)" step 1): the ids, then the body, which may be empty only with attachments.
+        if (!RequestRules.TryParseAttachmentIds(message.AttachmentIds, out IReadOnlyList<Guid>? attachments))
+        {
+            return Error(state, rid, ErrorCode.InvalidFrame, AttachmentIdsInvalidMessage);
+        }
+
+        if (message.Body.Length == 0 && attachments is null)
         {
             return Error(state, rid, ErrorCode.InvalidFrame, "body is empty.");
         }
@@ -173,7 +184,8 @@ internal sealed class InboundRequestProcessor(
             return Error(state, rid, ErrorCode.LimitExceeded, MentionsTooManyMessage);
         }
 
-        if (!RequestRules.FitsInOneFrame(message.Body, message.Metadata, mentionCount, mentions?.Everyone == true, parentId is not null, options.MaxFrameBytes))
+        if (!RequestRules.FitsInOneFrame(
+                message.Body, message.Metadata, mentionCount, mentions?.Everyone == true, parentId is not null, options.MaxFrameBytes, attachments?.Count ?? 0))
         {
             return Error(state, rid, ErrorCode.LimitExceeded, "The message does not fit in one frame.");
         }
@@ -186,7 +198,15 @@ internal sealed class InboundRequestProcessor(
 
         // 4 to 9 are the use case's.
         SendOutcome outcome = await services.Commands.SendAsync(
-            new SendCommand(state.UserId, conversationId, clientMsgId, message.Body, message.Metadata.Length == 0 ? null : message.Metadata, parentId, mentions),
+            new SendCommand(
+                state.UserId,
+                conversationId,
+                clientMsgId,
+                message.Body,
+                message.Metadata.Length == 0 ? null : message.Metadata,
+                parentId,
+                mentions,
+                attachments),
             cancellationToken);
 
         if (outcome.Status == ChatCommandStatus.Ok)
@@ -220,7 +240,9 @@ internal sealed class InboundRequestProcessor(
             return Error(state, rid, ErrorCode.InvalidFrame, "messageId is not a valid id.");
         }
 
-        if (message.Body.Length == 0)
+        // M4 ("Düzenleme (M4)"): on a node announcing level 4 an empty body passes step 1 (a file message's caption may be
+        // emptied); the batch refuses it for any other message at step 5b. A level-3 node refuses it here, as in M3.
+        if (message.Body.Length == 0 && !services.FeatureLevel.AnnouncesM4)
         {
             return Error(state, rid, ErrorCode.InvalidFrame, "body is empty.");
         }
@@ -257,6 +279,8 @@ internal sealed class InboundRequestProcessor(
                 return Forbidden(state, rid, outcome.Refusal, "Only the sender may edit a message.");
             case ChatCommandStatus.LimitExceeded:
                 return Error(state, rid, ErrorCode.LimitExceeded, "The edited message does not fit in one frame.");
+            case ChatCommandStatus.InvalidFrame:
+                return Error(state, rid, ErrorCode.InvalidFrame, "body is empty.");
             default:
                 return Outcome(state, rid, outcome.Status, outcome.RetryAfter);
         }
@@ -457,6 +481,7 @@ internal sealed class InboundRequestProcessor(
         ChatCommandStatus.Forbidden => Error(state, rid, ErrorCode.Forbidden, "The action is not allowed."),
         ChatCommandStatus.RateLimited => RateLimited(state, rid, retryAfter, "conversation_send"),
         ChatCommandStatus.LimitExceeded => Error(state, rid, ErrorCode.LimitExceeded, "A limit of the message was exceeded."),
+        ChatCommandStatus.AttachmentRejected => Error(state, rid, ErrorCode.AttachmentRejected, AttachmentRejectedMessage),
         _ => Error(state, rid, ErrorCode.Internal, "The request failed."),
     };
 
