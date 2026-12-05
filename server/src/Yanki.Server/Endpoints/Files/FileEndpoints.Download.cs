@@ -191,7 +191,7 @@ public static partial class FileEndpoints
         }
         catch (BlobStoreUnavailableException)
         {
-            services.Share.ReportUnavailable();
+            // The store has already told the share status (IBlobStore's contract).
             return services.ShareUnavailable(site, "open failed");
         }
         catch (BlobNotFoundException)

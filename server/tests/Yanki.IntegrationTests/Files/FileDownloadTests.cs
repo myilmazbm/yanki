@@ -201,6 +201,7 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
                 await read();
             }
 
+            (long readsBefore, long executionsBefore) = await StatementStatsAsync();
             var micros = new double[2_000];
             for (int i = 0; i < micros.Length; i++)
             {
@@ -209,28 +210,11 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
                 micros[i] = Stopwatch.GetElapsedTime(started).TotalMicroseconds;
             }
 
+            (long readsAfter, long executionsAfter) = await StatementStatsAsync();
             Array.Sort(micros);
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"read {what}: p50 {micros[1_000]:F0} us, p99 {micros[1_980]:F0} us, max {micros[^1]:F0} us (2000 sequential calls, LocalDB, one connection pool)"));
-        }
-
-        await using (SqlConnection connection = await fixture.OpenAsync(CancellationToken.None))
-        await using (var stats = new SqlCommand(
-            """
-            SELECT LEFT(LTRIM(SUBSTRING(st.text, 1, 60)), 60), qs.execution_count, qs.total_logical_reads / qs.execution_count
-            FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
-            WHERE st.text LIKE '%FORCESEEK (IX_messages_id (id))%' AND st.text NOT LIKE '%dm_exec_query_stats%';
-            """,
-            connection))
-        await using (SqlDataReader rows = await stats.ExecuteReaderAsync(CancellationToken.None))
-        {
-            while (await rows.ReadAsync(CancellationToken.None))
-            {
-                output.WriteLine(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"statement {(rows.GetString(0).Contains("t.scan_status", StringComparison.Ordinal) ? "preview" : "file")}: {rows.GetInt64(1)} executions, {rows.GetInt64(2)} logical reads per execution"));
-            }
+                $"read {what}: p50 {micros[1_000]:F0} us, p99 {micros[1_980]:F0} us, max {micros[^1]:F0} us, {(readsAfter - readsBefore) / (double)Math.Max(1, executionsAfter - executionsBefore):F1} logical reads per call (2000 sequential calls, LocalDB, one connection pool)"));
         }
 
         const int size = 100 * 1024 * 1024;
@@ -260,6 +244,22 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
     private static (int, string) Pair(Answer answer) => (answer.Status, answer.Text);
 
     private static string Url(Scenario s, Guid attachment) => $"/api/v1/conversations/{s.Conversation}/attachments/{attachment}";
+
+    private async Task<(long Reads, long Executions)> StatementStatsAsync()
+    {
+        // Both statements of the reader (they alone name IX_messages_id in a hint), summed: one runs per case.
+        await using SqlConnection connection = await fixture.OpenAsync(CancellationToken.None);
+        await using var stats = new SqlCommand(
+            """
+            SELECT ISNULL(SUM(qs.total_logical_reads), 0), ISNULL(SUM(qs.execution_count), 0)
+            FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+            WHERE st.text LIKE '%FORCESEEK (IX_messages_id (id))%' AND st.text NOT LIKE '%dm_exec_query_stats%';
+            """,
+            connection);
+        await using SqlDataReader rows = await stats.ExecuteReaderAsync(CancellationToken.None);
+        await rows.ReadAsync(CancellationToken.None);
+        return (rows.GetInt64(0), rows.GetInt64(1));
+    }
 
     private async Task MeasureTransferAsync(Scenario s, Guid file, string? rangeHeader, string what)
     {
