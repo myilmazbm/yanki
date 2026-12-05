@@ -1433,8 +1433,9 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   zamanı sunucununkidir; karışım kabul edilir (yalnız mesajsız konuşmanın yeri). (c) Başka bir sekmede vazgeçilen gönderimi bu
   sekme satır yeniden çizilince öğrenir: kabul edilir, zaman çizelgesinin sıcak yoluna abonelik eklenmez. (d) **Çekirdeğin boyut
   bütçesi doldu:** `createChatClient` 33,96 kB (sınır 34,00). Bütçe M3'te yükseltilmez; çekirdeğe sonraki ekleme önce yer açar
-  ya da bütçeyi gerekçesiyle önüme getirir. *Kalan:* tek gidiş-dönüş içindeki yarış ve çağıranın göremediği özel kanalın adı
-  yalnız sunucu kuralıyla kapanır (M4 listesi).
+  ya da bütçeyi gerekçesiyle önüme getirir. *Kalan:* tek gidiş-dönüş içindeki yarış yalnız sunucu kuralıyla kapanır (M4 listesi;
+  `docs/protocol.md` "Kanal adı tekilliği (T16)"); çağıranın göremediği özel kanalın adıyla çakışma bilerek açık bırakılır (o kanalın
+  varlığı sızmasın; `docs/m4-plan.md` T16).
   (gz) **`m3-web-switch3` birleşti (2026-12-02): geri dönüş ilk boyanan karede.** Konuşmadan çıkılırken liste, ölçtüğü satır
   boylarını saklanan pencereye bırakır (`Timeline.listState`, kancaların genel yüzeyine eklenen tek isteğe bağlı, içi kapalı
   alan); geri dönüşte liste bu boylarla kurulur, ilk gözleminde sona yerleştirilir ve gerçek satırlar boyamadan önce çizilir.
