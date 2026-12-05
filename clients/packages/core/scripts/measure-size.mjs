@@ -10,7 +10,7 @@
 //     M3 engine merged at 31.6 kB, docs/m3-plan.md P20; to 34.5 kB for the Activity view's "passed unseen"
 //     mark, P20 (hc); to 35 kB for the same mark on the own send, P20 (hd) (a));
 //   * the upload entry (`@yanki/core/uploads`, `createFileSender`): 7 kB (M4, docs/m4-plan.md T12: a
-//     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.55 kB after its
+//     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.56 kB after its
 //     review's fixes, 0.16 kB of which is checking a caption's mentions and thread root at selection; a
 //     proposal for the lead). Nothing of it may reach the chat client entry (checked by that entry's budget);
 //   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is

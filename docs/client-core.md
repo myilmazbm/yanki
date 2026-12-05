@@ -674,7 +674,7 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 | Giriş | ham | gzip | brotli | bütçe (gzip) |
 | --- | --- | --- | --- | --- |
 | yalnızca `createChatClient`, yalnızca çekirdek | 102,82 kB | **31,64 kB** | 27,87 kB | 34 kB (M2 motoru için 25 kB'ydi; M3 motoru birleşince yükseltildi, `docs/m3-plan.md` P20) |
-| `@yanki/core/uploads` (`createFileSender`), yalnızca çekirdek | 16,66 kB | **6,55 kB** | 5,95 kB | 7 kB (M4, T12; öneri) |
+| `@yanki/core/uploads` (`createFileSender`), yalnızca çekirdek | 16,68 kB | **6,56 kB** | 5,95 kB | 7 kB (M4, T12; öneri) |
 | yalnızca `createWsClient`, yalnızca çekirdek | 16,01 kB | 5,33 kB | 4,79 kB | 15 kB |
 | tüm genel API, yalnızca çekirdek | 119,13 kB | 36,81 kB | 32,02 kB | — |
 | tüm genel API, bağımlılıklar dahil | 322,06 kB | 79,54 kB | 63,78 kB | — |
@@ -683,7 +683,7 @@ pnpm --filter @yanki/protocol run breaking:proto  # buf breaking, main dalına k
 (ek alanı, durumu ve dosya gönderiminin kuralları ~0,51 kB; grup adı, `joinedAt`, daha yeni depo ve bekleyen iş kaydı ~0,17 kB).
 T12 gereği bütçeyi bu paket yükseltmez: 36 kB önerildi, karar liderindir. Yükleme modülü bu girişe girmez. İncelemenin
 düzeltmelerinden sonra giriş 35,53 kB'tır (+0,02 kB: dosya mesajının `Ack`'i `seq` imlecini ilerletmez). Yükleme girişi aynı
-düzeltmelerle 5,90 kB'tan 6,55 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
+düzeltmelerle 5,90 kB'tan 6,56 kB'a çıktı (0,16 kB'ı açıklamanın bahsetme ve thread kökünün seçimde denetlenmesi); kendi
 bütçesi için 7 kB önerilir.
 
 Bütçe sohbet istemcisinin girişi (`createChatClient`: sync motoru, outbox, store, API modülü ve
