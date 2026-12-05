@@ -583,6 +583,16 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
   isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırı da bağlantının
   istemci adresini taşır (P20 (bt); `docs/admin-api.md` "Moderasyonun denetim kaydı").
+- M4'ün denetim eylemleri (`m4-updates-server`): masaüstü güncellemesini yayımlayan ve geri çeken komutlar satırı, zarfı yazdıkları
+  işlemin içinde yazar; hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/operations.md` §14.5).
+
+  | `action` | `target_type` / `target_id` | Ne zaman |
+  |---|---|---|
+  | `desktop_update.publish` | `desktop_release` / sürüm (`MAJOR.MINOR.BUILD`) | `yanki updates publish` yeni bir sürümü ve zarfını yazar; `data`: `version`, `sequence`, `keyId` |
+  | `desktop_update.withdraw` | `desktop_release` / geri çekilen sürüm | `yanki updates withdraw` sürümü geri çeker ve yeni zarfı yazar; `data`: `version`, `sequence`, `keyId`, `offers` (zarfın sunduğu sürüm ya da hiçbir şey sunmuyorsa `null`) |
+
+  Aktör bir Yankı kullanıcısı değil, komutu düğümde çalıştıran Windows hesabıdır: `actor_id` boştur, `actor_name` hesabın
+  `DOMAIN\ad` biçimindeki adıdır (yazma anında kopyalanır); `ip_address` boştur.
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
 göçün tamamen ekleme (additive) olması için şimdiden vardır. `UQ (domain)`.

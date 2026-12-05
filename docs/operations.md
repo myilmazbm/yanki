@@ -1600,13 +1600,17 @@ imzalar karar verir**, sunucu değil: düğüm yalnız saklananı verir. İki ay
   donanım modülünde (akıllı kart, HSM) durabilir; komut onu dışa aktarmaz, modül PIN isteyebilir. Anahtar **ECDSA P-256**
   olmalıdır. Sertifikanın kendisi önemsizdir (kabuk sertifikayı değil açık anahtarı taşır): süresi, vereni ve zinciri
   denetlenmez, kendinden imzalı olabilir.
-- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 onaltılık rakam). `sign`
-  onu imzaladıktan hemen sonra yazar (zarf dosyasında da `keyId` alanı olarak durur): `publish`'ten **önce** kabuğa derlenmiş
-  anahtarlardan biri olduğunu buradan karşılaştırın. Düğüm bunu sizin yerinize denetlemez: `publish` ve `withdraw` imzayı
-  yalnız zarfın taşıdığı açık anahtarla doğrular ve `keyId`'yi ancak SQL'e yazdıktan sonra gösterir; `list` yalnız verilen
-  zarfın anahtarını gösterir. Yanlış anahtarla (ör. deneme anahtarı ya da değiştirilmiş eski anahtar) imzalanmış bir zarf
-  yayımlanırsa her kabuk onu reddeder ve o sürüm bir daha yayımlanamaz: daha yüksek bir sürüm derlenip doğru anahtarla
-  imzalanır.
+- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 küçük harf onaltılık
+  rakam). `sign` onu imzaladıktan hemen sonra yazar; zarf dosyasında da `keyId` alanı olarak durur.
+- **Düğüm hangi anahtarlara güvenildiğini bilir**: `Yanki:Updates:TrustedKeyIds` (`docs/configuration.md`). Liste, masaüstü
+  kabuğuna derlenmiş anahtarların kimlikleridir: kabuğu derleyen, içine koyduğu her açık anahtarın `keyId`'sini buraya aynen
+  verir (deneme anahtarınınki M4'te; üretim anahtarı kararlaştırılınca onunki). Liste `publish`, `withdraw` ya da `list`
+  çalıştırılan **her düğümde** ayarlanır. `publish` ve `withdraw`, `keyId`'si listede olmayan zarfı hiçbir şey yazmadan
+  reddeder ve ayarın adını ve zarfın `keyId`'sini yazar; liste boş ya da ayarlanmamışsa her zarfı reddeder ve önce listenin
+  ayarlanmasını ister. Gerekçe: yanlış anahtarla (ör. deneme anahtarı ya da değiştirilmiş eski anahtar) imzalanmış bir zarf
+  yayımlansaydı her kabuk onu reddederdi ve o sürüm bir daha yayımlanamazdı. `list`, verilen zarfın anahtarının yanında listede
+  olup olmadığını yazar. Anahtar değiştirilirken (aşağıda) yeni anahtarın kimliği, onu taşıyan kabuk sürümünü masaüstleri kurduktan
+  sonra, yeni anahtarla ilk imzadan önce listeye eklenir; eskisi, onunla imza bittiğinde çıkarılır.
 - **M4'te deneme anahtarı** kullanılır (laboratuvar ve CI turu). Üretim anahtarının türü ve kimde, hangi makinede ya da modülde
   duracağı M7'nin sürüm adayından önce kararlaştırılır. Anahtar değiştirmek iki adımdır: önce yeni anahtarı da taşıyan bir kabuk
   sürümü eski anahtarla imzalanıp yayımlanır, masaüstleri onu kurduktan sonra yeni anahtarla imzalanmaya başlanır.
@@ -1636,7 +1640,8 @@ Sıra (her adımda kimin ne yaptığı):
    yanki updates publish --envelope .\yanki-update-<N>.json --package .\yanki-desktop-1.4.0.msi
    ```
 
-   `publish` imzanın dosyanın kendi açık anahtarıyla doğrulandığını, bildirimin kanonik biçimde olduğunu, bir sürüm
+   `publish` zarfın `keyId`'sinin `Yanki:Updates:TrustedKeyIds`'te olduğunu (14.1), imzanın dosyanın kendi açık anahtarıyla
+   doğrulandığını, bildirimin kanonik biçimde olduğunu, bir sürüm
    sunduğunu, paketin boyutunun ve SHA-256'sının bildirimdekiyle aynı olduğunu, sürümün daha önce yayımlanmadığını (geri
    çekilmiş olsa da) ve sırasının saklanan her zarfınkinden büyük olduğunu denetler; paketi ve zarfı **tek işlemde** SQL'e
    yazar ve yazılan baytların uzunluğunu ve SHA-256'sını SQL'in içinde yeniden denetler. Paket en çok 64 MiB olabilir.
@@ -1699,6 +1704,10 @@ imzalanacak değerleri yazar. 1.5.0'ın sunulması da durdurulacaksa önce 1.5.0
 - İki operatör ya da iki düğüm aynı anda yayımlarsa işlemler SQL'deki bir uygulama kilidiyle sıraya girer ve sıra karar verir:
   ikincisi birincinin yazdığını görür, sırası artık büyük değilse reddedilir. Kilit 30 sn'de alınamazsa komut "SQL'e
   ulaşılamadı" gibi biter ve yeniden çalıştırılabilir.
+- Her başarılı `publish` ve `withdraw`, zarfı yazdığı işlemin içinde denetim günlüğüne (`audit_logs`) bir satır yazar:
+  `desktop_update.publish` ya da `desktop_update.withdraw`, hedef `desktop_release` / sürüm, verisinde sürüm, sıra ve `keyId`
+  (geri çekmede zarfın sunduğu sürüm ya da `null`); aktör komutu çalıştıran Windows hesabıdır (`actor_name` `DOMAIN\hesap`,
+  kullanıcı kimliği yoktur). Hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/data-model.md`).
 - `publish`, `withdraw` ve `list` düğümün yapılandırmasıyla SQL'e bağlanır (`--data-dir`, `--set` diğer komutlardaki gibi); düğümü
   başlatmaz, hiçbir şey dinlemez, herhangi bir rolde çalışır.
 
