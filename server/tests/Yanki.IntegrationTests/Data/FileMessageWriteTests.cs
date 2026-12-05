@@ -268,6 +268,42 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
     }
 
     /// <summary>
+    /// A thumbnail may be completed and scanned before its file is completed, and after its file was found harmful: the
+    /// preview still reaches the file through the file's own verdict, and the late thumbnail of a harmful file is harmful.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_thumbnail_scanned_out_of_order_with_its_file_ends_in_the_same_state()
+    {
+        (Guid conversation, Guid sender, _) = await GroupAsync("thumb-order-");
+
+        // Clean thumbnail first, its file completed only afterwards: the file's verdict gives the preview, in its own rev.
+        Guid image = Guid.CreateVersion7();
+        Guid[] early = await SeedAsync(
+            new FileMessageSeed.Row(conversation, sender) { Kind = AttachmentKind.Thumbnail, ThumbnailOf = image, MediaType = "image/webp" });
+        Assert.Null(await Verdicts.WriteAsync(Verdict(early[0], ScanStatus.Clean), Ct));
+        await SeedAsync(new FileMessageSeed.Row(conversation, sender) { Id = image, MediaType = "image/png", Width = 10, Height = 10 });
+        AppendResult sent = await Writer.AppendAsync(FileSend(conversation, sender, string.Empty, image), Ct);
+        Assert.False(sent.Message!.Attachments!.Single().HasPreview);
+        VerdictPublication clean = (await Verdicts.WriteAsync(Verdict(image, ScanStatus.Clean), Ct))!;
+        AttachmentRecord shown = (await Verdicts.ReadPublishedAsync(clean, Ct))!.Value.Message.Attachments!.Single();
+        Assert.Equal((ScanStatus.Clean, true), (shown.State, shown.HasPreview));
+
+        // A harmful file whose thumbnail is completed after the verdict: the thumbnail is stored harmful, no rev, no preview.
+        Guid[] harmful = await SeedAsync(new FileMessageSeed.Row(conversation, sender) { MediaType = "image/png", Width = 10, Height = 10 });
+        Assert.Null(await Verdicts.WriteAsync(Verdict(harmful[0], ScanStatus.Infected), Ct));
+        Guid[] late = await SeedAsync(
+            new FileMessageSeed.Row(conversation, sender) { Kind = AttachmentKind.Thumbnail, ThumbnailOf = harmful[0], MediaType = "image/webp" });
+        long rev = await LastRevAsync(conversation);
+        Assert.Null(await Verdicts.WriteAsync(Verdict(late[0], ScanStatus.Clean), Ct));
+        Assert.Equal((byte)ScanStatus.Infected, await StateAsync(late[0]));
+        Assert.Equal(rev, await LastRevAsync(conversation));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @a AND has_preview = 1;",
+            Ct,
+            new SqlParameter("@a", MessageIdStorage.ToBytes(harmful[0]))));
+    }
+
+    /// <summary>
     /// Edit (M4): a file message's caption may be emptied and its attachments stay; an empty body is refused for any other
     /// message (5b); the fit of an edit and of a reaction counts the attachments (one formula).
     /// </summary>

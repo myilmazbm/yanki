@@ -22,8 +22,10 @@ namespace Yanki.Data.Chat;
 /// spends a rev on the message and the change is published). No path locks a conversation after an attachment.</para>
 /// <para><b>What a verdict writes.</b> The row's state moves only from Pending, or to harmful from any other state
 /// (nothing turns a harmful file into another state; a repeated or late verdict changes nothing). A harmful file loses
-/// its preview and its thumbnail is marked harmful too (its content goes with the file's); a thumbnail found clean
-/// gives its file the preview flag unless the file is harmful. The whole file's SHA-256 is filled when the row has
+/// its preview and its thumbnail is marked harmful too (its content goes with the file's), also a thumbnail completed
+/// after its file was found harmful, whatever its own verdict; a thumbnail found clean gives its file the preview flag
+/// unless the file is harmful, and when the thumbnail was found clean before its file was completed, the file's own
+/// verdict gives the flag. The whole file's SHA-256 is filled when the row has
 /// none. A new rev is taken only when the file concerned is bound to a message that is not deleted and the write
 /// changed what the message shows (the file's state or its preview flag); an unbound file, a deleted message and a
 /// verdict that changes nothing spend no rev. The verdict does not change a message's size class: its attachments
@@ -66,8 +68,12 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
 
             SET @row_status = CASE WHEN @row_kind = 0 THEN @f_status ELSE @t_status END;
 
-            -- From Pending only; harmful replaces any other final state, nothing replaces harmful.
-            SET @new_status = CASE WHEN @row_status = 0 OR (@state = 2 AND @row_status <> 2) THEN @state ELSE @row_status END;
+            -- From Pending only; harmful replaces any other final state, nothing replaces harmful. A thumbnail of a file
+            -- already found harmful is harmful whatever its own verdict says (it may complete after its file's verdict).
+            SET @new_status = CASE
+                WHEN @row_kind = 1 AND @f_status = 2 THEN 2
+                WHEN @row_status = 0 OR (@state = 2 AND @row_status <> 2) THEN @state
+                ELSE @row_status END;
 
             IF @new_status <> @row_status
             BEGIN
@@ -84,11 +90,13 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
                 UPDATE dbo.attachments SET sha256 = @sha256 WHERE id = @id AND sha256 IS NULL;
             END;
 
-            -- The file's preview flag: off when the file is harmful; on when its thumbnail was found clean (the file
-            -- may not be completed yet: then there is no row to mark).
+            -- The file's preview flag: off when the file is harmful; on when its thumbnail was found clean. A thumbnail
+            -- may be found clean before its file is completed (no row to mark then): the file's own verdict, which
+            -- always comes after its completion, gives the preview from the thumbnail's stored state.
             SET @new_preview = CASE
                 WHEN @f_status IS NULL THEN NULL
                 WHEN @row_kind = 0 AND @new_status = 2 THEN 0
+                WHEN @row_kind = 0 AND @t_status = 1 THEN 1
                 WHEN @row_kind = 1 AND @new_status = 2 THEN 0
                 WHEN @row_kind = 1 AND @new_status = 1 AND @f_status <> 2 THEN 1
                 ELSE @f_preview END;

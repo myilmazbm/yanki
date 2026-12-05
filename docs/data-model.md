@@ -779,7 +779,10 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
 - **Tarama sonucu** (`SqlAttachmentVerdictWriter`, `IAttachmentVerdictWriter`): ekin konuşması kilitsiz okunur (satırda
   değişmez), konuşma satırı `UPDLOCK` ile alınır, sonra dosya ve küçük resim satırları `UPDLOCK` ile, bağ ancak ondan sonra
   okunur. Durum yalnız `Pending`'den ya da başka bir son durumdan zararlıya değişir (zararlı hiçbir şeye dönmez); zararlı
-  dosyanın küçük resmi de zararlı olur ve `has_preview` 0'a iner; temiz küçük resim dosyaya `has_preview = 1` yazar.
+  dosyanın küçük resmi de zararlı olur ve `has_preview` 0'a iner (dosyadan sonra tamamlanan küçük resim de kendi sonucu ne olursa
+  olsun zararlı yazılır); temiz küçük resim dosyaya `has_preview = 1` yazar. Küçük resim dosyası tamamlanmadan temiz bulunduysa
+  işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu (her zaman tamamlamadan sonra gelir) küçük resmin temiz durumunu
+  okur ve `has_preview = 1`'i o yazar.
   Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
   değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur.
 - **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
