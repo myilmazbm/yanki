@@ -22,9 +22,10 @@ namespace Yanki.Files.Uploads;
 /// serializes them). With the same bytes (a client's retry) the range ends the same; with different bytes the range may
 /// hold the loser's bytes under the winner's recorded digest, and the check job after complete, which compares every
 /// part with its row, ends the file "could not be scanned". Such a file is never served, but the second sender got 204
-/// (or 409) and the upload fails late. This is an open point, not a settled rule: closing it needs a lock on the part's
-/// byte range in <see cref="IBlobWriter"/> (a change of the store's contract), and docs/protocol.md does not name it as
-/// a known limit yet.</para>
+/// (or 409) and the upload fails late. This is a known limit of M4, decided by the lead (review finding F3): the store's
+/// contract gets no lock on a part's byte range, because our client resends a part's bytes unchanged, different bytes
+/// need a misbehaving client, and the outcome is safe (never clean). The plan records it, and the protocol at the
+/// level-4 freeze.</para>
 /// <para>The job after a complete (<see cref="FileJobs.CheckJobType"/>) is enqueued through the seam, on its own
 /// connection, after the attachment row says the move is done; it is not in that transaction because the queue opens
 /// its own connection. If the enqueue fails transiently the complete answers 503 and its repeat enqueues again (the

@@ -4,7 +4,7 @@ namespace Yanki.Files.Uploads;
 /// One writer per (upload, part) on this node: a client that resends a part while its first request is still being
 /// written on the same node waits for it. Whoever enters reads the part's row again before writing (the entry is gone
 /// once its last user left, so having waited says nothing about whether the part was recorded meanwhile). Writers of
-/// the same part on two nodes are not serialized here (an open point, see <see cref="FileUploads"/>).
+/// the same part on two nodes are not serialized here: a known limit of M4, decided by the lead (see <see cref="FileUploads"/>).
 /// </summary>
 internal sealed class PartWriteGate
 {
