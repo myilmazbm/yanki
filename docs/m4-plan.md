@@ -224,7 +224,8 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   M4'te yoktur (her sürümün bildirimini süresi dolmadan yeniden imzalamayı gerektirirdi); kalan açık yazılıdır: daha büyük
   sırayı henüz görmemiş kabuğa, sunucunun yanıtlarını denetleyen biri eski imzalı bildirimi verebilir (aynı kişi güncellemeyi
   hiç vermeyebilir de); bitiş zamanı M7'nin sıkılaştırma listesindedir. (d) Bildirimi sayfa betiği değil kabuk alır. Kurma ve yeniden açma B bölümüdür.
-- **T6. `/updates` ve yayınlama**: masaüstü paketi, bildirimi ve imzası SQL'de durur (`desktop_releases`; ince kabuk ~10–15
+- **T6. `/updates` ve yayınlama**: masaüstü paketi SQL'de `desktop_releases`'te, imzalı bildirimler (geri çekmeninki
+  dahil) sıra numarasıyla ayrı bir tabloda durur ( ince kabuk ~10–15
   MB'tır, bütün düğümler aynı satırı görür, yedeğe girer, paya bağlı değildir). `yanki updates sign | publish | list | withdraw`:
   `sign` anahtarın durduğu yerde çalışır (sunucuda değil) ve imzalı bildirim dosyasını üretir; `publish` ve `withdraw` o
   dosyayı alır. İmza ECDSA P-256'dır (anahtar Windows'un anahtar deposunda ya da bir donanım modülünde durabilir; kabuk küçük
@@ -273,7 +274,10 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
     birimi (istemci daha uzun adı ortasından kısaltır, uzantıyı korur); tür `type/subtype`, en çok 100, yalnız RFC 6838'in
     kısıtlı ad karakterleri, parametresiz; yer tutucu en çok 64, yalnız blurhash alfabesi. Üçü de yükleme oturumu açılırken
     doğrulanır. Terim `64 + n·(256 + 6·ad + tür + yer tutucu)`: on ek için 10.264 bayt, en kötü mesaj 65.168 ≤ 65.536.
-  - *Ek alanları*: kimlik, ad, tür, boyut, genişlik, yükseklik, yer tutucu, durum, "önizlemesi var".
+  - *Ek alanları*: kimlik, ad, tür, boyut, genişlik, yükseklik (her biri 1–65.535 ya da ikisi de yok), yer tutucu, durum,
+    "önizlemesi var".
+  - *Depo kuralları* (dalga 1 için): mesaj bir eki ancak dosyası yerine alınmışsa bağlar; tamamlamadan sonraki işin
+    yinelenmeyi önleyen anahtarı ekin kimliğidir; mesaj silinince ekleri "silinecek" işaretlenir, içeriği temizlik siler.
   - *Düzenleme*: dosya mesajının açıklaması düzenlenebilir ve boşaltılabilir (boş gövde kuralı yalnız `FILE` türünde gevşer);
     ekler düzenlemeyle değişmez.
   - *Zamanlama*: mesaj tarama bitmeden gönderilir ve "taranıyor" görünür; indirme yalnız temiz dosyadadır. Gönderimden önce
@@ -357,7 +361,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-files-message` | Dosya mesajının yazma ve okuma yolu (T10'un sıra, kilit ve silme kuralları); bağlantı açılışında duyurulan iki dosya sınırı (politikadan, önbellekle); dört okumanın önce/sonra ölçümü | `Yanki.Data/Chat`, `Yanki.Realtime/Hub` |
 | `m4-files-scan` | AMSI sarmalayıcısı, tarama işi ve kuyruk kuralları (T13), sonucun `rev` ile yazılması ve yayına devri, sahte tarayıcı, ölçüler, `doctor` AMSI denetimi | `Yanki.Files/Scanning`, iş kuyruğu |
 | `m4-files-download` | İndirme ve önizleme uçları, T11'in denetimleri ve başlıkları | `Endpoints/Files` |
-| `m4-files-sweeper` | `worker` rolünde temizlik, dört durum: silinen mesajın blobu; yedi günü geçmiş bağlanmamış yükleme; satırı yazılmadan yerine alınmış dosya; silinemeyen zararlı dosya. Sıra: önce blob, sonra satır; pay G/Ç'si silme işleminin dışında | `Yanki.Files`, `Yanki.Data` |
+| `m4-files-sweeper` | `worker` rolünde temizlik, dört durum: silinen mesajın blobu; yedi günü geçmiş bağlanmamış yükleme; satırı yazılmadan yerine alınmış dosya; silinemeyen zararlı dosya. Sıra: önce blob, sonra satır; pay G/Ç'si silme işleminin dışında. Silinen mesajın içeriği hemen değil, ayarlanır bir bekleme süresinden sonra silinir (varsayılan 7 gün; yedek aralığından uzun olmalı): eski bir veritabanı yedeğine dönüldüğünde geri gelen mesajın dosyası payda kalmış olsun; `docs/operations.md` bunu ve silinen içeriğin o süre boyunca payda durduğunu söyler | `Yanki.Files`, `Yanki.Data` |
 | `m4-client-core-files` | Ek alanı, depolama v3 ve daha yeni depo kuralı, yükleme girişi ve dikişi, sıra ile bütünleşme (T12), sahte ve başvuru sunucuları, yakınsama komutları | `clients/packages/core`, `storage-idb`, `test-utils` |
 | `m4-desktop-shell` | Kabuk ve köprü (T1, T2, T7), ilk kurulum ve ulaşılamıyor sayfaları | `clients/apps/desktop` |
 | `m4-updates-server` | Yayınlama ve imzalama komutları (`sign` sunucu dışında çalışır), imzalı bildirim ve sıra kuralı, `/updates` (`desktop_releases` tablosu dalga 0'ın göçündedir) | `Yanki.Server`, `Yanki.Data` |
@@ -384,6 +388,17 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
 
 ### Dalga 0'ın durumu
+- `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
+  sözleşme dondu, düzey 3'te kalır. `m4-files-store` yazıldı, okundu, düzeltildi; birleşmeden önce liderin kararları
+  işleniyor (imzalı bildirimler için tablo, görsel boyutu sınırı, modülün sunucuya bağlanması, tarama işinin kendi
+  bayatlık kuralı için iş kuyruğuna ek). Dalga 1 o birleşince kesilir.
+- Plan dışı bir onarım birleşti (`m4-validate-cert`, 2026-12-05): geliştirme makinesindeki geliştirme sertifikasının süresi
+  dolunca bir test kaldı ve gerçek bir kusuru gösterdi: küme düğümü dinleyicilerini her komutta, denetimden önce
+  bağlıyordu; kullanılabilir sunucu sertifikası olmayan düğümde `config validate` ayarı adlandırmak yerine yığın iziyle
+  çıkıyordu. Artık `serve`, `config validate` ve `doctor` aynı iletiyle ayarı adlandırır. Sonraki paketler için kural: düğüm
+  başlatan her yer önce denetimi, sonra bağlamayı çağırır; hiçbir seçenek geri çağrısı sertifika çözmez.
+- M7'nin izleme listesine: güncelleme bildirimine bitiş zamanı (T5); testlerin ve ürünün PFX'i makine anahtar deposuyla
+  yüklemesi (yarıda ölen bir test anahtar kabı bırakabilir).
 - `m4-desktop-spike`'ın A bölümü bitti (2026-12-05; yazıldı, bağımsız okundu, bir kez düzeltildi; `docs/spike-desktop.md`):
   T1, T3, T7 ve T18 durur, T1 ve T5 yukarıdaki kurallarla; T2 ve T4 burada gösterilemedi (B bölümü: laboratuvar ya da CI).
   İlk sayılar (tanı amaçlı, pilot sürerken): ılık açılış ortancası 0,87 ve 0,95 sn (sınır 1,0; bazı koşularda gezinmenin
