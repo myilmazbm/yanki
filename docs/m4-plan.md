@@ -1,6 +1,6 @@
 # M4 Masaüstü + Dosyalar — iş paketi planı
 
-Durum: **onaylandı (2026-12-05); dalga 0 başladı.** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
+Durum: **onaylandı (2026-12-05); dalga 0 bitti, dalga 1 sürüyor (2026-12-06).** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
 dayanır. Taslağı beş okuyucu koda ve (masaüstü kararları için) üreticilerin belgelerine karşı inceledi: 54 bulgu; kanıtıyla
 gösterilenler bu metne işlendi, belgenin karara bağlamadığı olgular ön çalışmanın sınama listesine girdi (§4, dalga 0).
 M3 kapanış listesindedir (`docs/m3-plan.md` P22):
@@ -389,9 +389,12 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 
 ### Dalga 0'ın durumu
 - `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
-  sözleşme dondu, düzey 3'te kalır. `m4-files-store` yazıldı, okundu, düzeltildi; birleşmeden önce liderin kararları
-  işleniyor (imzalı bildirimler için tablo, görsel boyutu sınırı, modülün sunucuya bağlanması, tarama işinin kendi
-  bayatlık kuralı için iş kuyruğuna ek). Dalga 1 o birleşince kesilir.
+  sözleşme dondu, düzey 3'te kalır. `m4-files-store` da birleşti (aynı sırayla; liderin turu imzalı bildirimler için
+  tabloyu, modülün sunucuya bağlanmasını, tarama işinin kendi bayatlık kuralı için iş kuyruğuna eki ve dalga 1'in beş dosya
+  paketinin paylaştığı dikişleri getirdi: tamamlamadan sonraki iş, sonucun yazılması, sonucun yayını). **Dalga 0 bitti:**
+  `main` bütün olarak doğrulandı (2026-12-05 21:29Z: istemci denetimleri, bütçeler 34,82 / 35 ve 248,07 / 250 kB, web
+  uçtan uca 37 akış, sunucu derlemesi 0 uyarı, 1.716 .NET testi geçti, kalan yok). Dalga 1'in dokuz paketi yazılıyor;
+  `m4-level4` hepsi birleşince gelir.
 - Plan dışı bir onarım birleşti (`m4-validate-cert`, 2026-12-05): geliştirme makinesindeki geliştirme sertifikasının süresi
   dolunca bir test kaldı ve gerçek bir kusuru gösterdi: küme düğümü dinleyicilerini her komutta, denetimden önce
   bağlıyordu; kullanılabilir sunucu sertifikası olmayan düğümde `config validate` ayarı adlandırmak yerine yığın iziyle
