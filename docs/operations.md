@@ -1600,8 +1600,13 @@ imzalar karar verir**, sunucu değil: düğüm yalnız saklananı verir. İki ay
   donanım modülünde (akıllı kart, HSM) durabilir; komut onu dışa aktarmaz, modül PIN isteyebilir. Anahtar **ECDSA P-256**
   olmalıdır. Sertifikanın kendisi önemsizdir (kabuk sertifikayı değil açık anahtarı taşır): süresi, vereni ve zinciri
   denetlenmez, kendinden imzalı olabilir.
-- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 onaltılık rakam). `sign`,
-  `publish` ve `list` onu yazar: yayımlamadan önce kabuğa derlenmiş anahtarlardan biri olduğunu karşılaştırın.
+- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 onaltılık rakam). `sign`
+  onu imzaladıktan hemen sonra yazar (zarf dosyasında da `keyId` alanı olarak durur): `publish`'ten **önce** kabuğa derlenmiş
+  anahtarlardan biri olduğunu buradan karşılaştırın. Düğüm bunu sizin yerinize denetlemez: `publish` ve `withdraw` imzayı
+  yalnız zarfın taşıdığı açık anahtarla doğrular ve `keyId`'yi ancak SQL'e yazdıktan sonra gösterir; `list` yalnız verilen
+  zarfın anahtarını gösterir. Yanlış anahtarla (ör. deneme anahtarı ya da değiştirilmiş eski anahtar) imzalanmış bir zarf
+  yayımlanırsa her kabuk onu reddeder ve o sürüm bir daha yayımlanamaz: daha yüksek bir sürüm derlenip doğru anahtarla
+  imzalanır.
 - **M4'te deneme anahtarı** kullanılır (laboratuvar ve CI turu). Üretim anahtarının türü ve kimde, hangi makinede ya da modülde
   duracağı M7'nin sürüm adayından önce kararlaştırılır. Anahtar değiştirmek iki adımdır: önce yeni anahtarı da taşıyan bir kabuk
   sürümü eski anahtarla imzalanıp yayımlanır, masaüstleri onu kurduktan sonra yeni anahtarla imzalanmaya başlanır.
