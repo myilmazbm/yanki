@@ -1,11 +1,15 @@
+using System.Buffers;
 using System.Data;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Yanki.Core.Data;
 using Yanki.Data.Chat;
+using Yanki.Data.ValueGeneration;
 
 namespace Yanki.Data.Updates;
 
@@ -57,6 +61,18 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     /// these are rare: a shell that read the manifest before the last two envelopes, or someone else.
     /// </summary>
     public const int UncachedStreams = 2;
+
+    /// <summary><c>audit_logs.action</c> of a publish (docs/data-model.md, the audit table).</summary>
+    public const string PublishAuditAction = "desktop_update.publish";
+
+    /// <summary><c>audit_logs.action</c> of a withdrawal.</summary>
+    public const string WithdrawAuditAction = "desktop_update.withdraw";
+
+    /// <summary><c>audit_logs.target_type</c> of both; <c>target_id</c> is the release's version.</summary>
+    public const string AuditTargetType = "desktop_release";
+
+    /// <summary>The longest <c>audit_logs.actor_name</c>.</summary>
+    private const int MaxActorNameLength = 256;
 
     private const int LockTimeoutMs = 30_000;
 
@@ -151,10 +167,11 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         """;
 
     /// <inheritdoc />
-    public Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, CancellationToken cancellationToken)
+    public Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, string actorName, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(release);
         ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actorName);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(release.Package.LongLength, MaxPackageBytes, nameof(release));
         if (release.Package.LongLength != release.Description.Size
             || envelope.Version != release.Description.Version)
@@ -217,6 +234,7 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
                 }
 
                 await store.InsertEnvelopeAsync(connection, transaction, envelope, now, token);
+                await store.InsertAuditAsync(connection, transaction, PublishAuditAction, version, envelope, offers: null, actorName, now, token);
                 await transaction.CommitAsync(token);
                 return new UpdateChange(UpdateChangeOutcome.Done, envelope.Sequence);
             },
@@ -228,9 +246,11 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         DesktopVersion withdrawn,
         ReleaseDescription? fallback,
         NewUpdateEnvelope envelope,
+        string actorName,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actorName);
         if (envelope.Version != fallback?.Version)
         {
             throw new ArgumentException("The envelope must offer the fallback it describes.", nameof(envelope));
@@ -279,6 +299,8 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
                 }
 
                 await store.InsertEnvelopeAsync(connection, transaction, envelope, now, token);
+                await store.InsertAuditAsync(
+                    connection, transaction, WithdrawAuditAction, withdrawn.ToString(), envelope, offers: fallback?.Version.ToString() ?? string.Empty, actorName, now, token);
                 await transaction.CommitAsync(token);
                 store.Forget(withdrawn.ToString());
                 return new UpdateChange(UpdateChangeOutcome.Done, envelope.Sequence);
@@ -457,6 +479,60 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         command.Parameters.Add("@signature", SqlDbType.Binary, 64).Value = envelope.Signature;
         AddVersion(command, "@version", envelope.Version?.ToString());
         SqlTime.AddTimestamp(command, "@now", now);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The change's <c>audit_logs</c> row, in its transaction: no user id (the command runs as a Windows account, not as a
+    /// Yanki user), the account name copied into <c>actor_name</c>, the version as the target, and as data the version, the
+    /// sequence and the key id; a withdrawal's also says what the new envelope offers (<c>offers</c>: a version, or null
+    /// when it offers none). <paramref name="offers"/> is null for a publish and empty for a withdrawal that offers nothing.
+    /// </summary>
+    private async Task InsertAuditAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string action,
+        string version,
+        NewUpdateEnvelope envelope,
+        string? offers,
+        string actorName,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("version", version);
+            json.WriteNumber("sequence", envelope.Sequence);
+            json.WriteString("keyId", envelope.KeyId);
+            if (offers is { Length: 0 })
+            {
+                json.WriteNull("offers");
+            }
+            else if (offers is not null)
+            {
+                json.WriteString("offers", offers);
+            }
+
+            json.WriteEndObject();
+        }
+
+        await using SqlCommand command = _connections.NewCommand(
+            """
+            INSERT INTO dbo.audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
+            VALUES (@id, @now, NULL, @actor_name, @action, @target_type, @target_id, NULL, @data);
+            """,
+            connection);
+        command.Transaction = transaction;
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = SequentialGuid.Next();
+        SqlTime.AddTimestamp(command, "@now", now);
+        command.Parameters.Add("@actor_name", SqlDbType.NVarChar, MaxActorNameLength).Value =
+            actorName.Length <= MaxActorNameLength ? actorName : actorName[..MaxActorNameLength];
+        command.Parameters.Add("@action", SqlDbType.NVarChar, 64).Value = action;
+        command.Parameters.Add("@target_type", SqlDbType.NVarChar, 64).Value = AuditTargetType;
+        command.Parameters.Add("@target_id", SqlDbType.NVarChar, 128).Value = version;
+        command.Parameters.Add("@data", SqlDbType.NVarChar, -1).Value = Encoding.UTF8.GetString(buffer.WrittenSpan);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

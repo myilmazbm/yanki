@@ -25,17 +25,24 @@ public interface IDesktopUpdateStore
     /// </summary>
     Task<DesktopPackage?> GetPackageAsync(DesktopVersion version, CancellationToken cancellationToken);
 
-    /// <summary>Stores a new release and its envelope in one transaction (<c>yanki updates publish</c>).</summary>
-    Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, CancellationToken cancellationToken);
+    /// <summary>
+    /// Stores a new release and its envelope in one transaction (<c>yanki updates publish</c>), with one <c>audit_logs</c>
+    /// row (<see cref="SqlDesktopUpdateStore.PublishAuditAction"/>) whose <c>actor_name</c> is <paramref name="actorName"/>
+    /// (the Windows account that ran the command; no user id). A rerun that changes nothing writes no row.
+    /// </summary>
+    Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, string actorName, CancellationToken cancellationToken);
 
     /// <summary>
     /// Marks <paramref name="withdrawn"/> withdrawn and stores the withdrawal's envelope in one transaction (<c>yanki
-    /// updates withdraw</c>). <paramref name="fallback"/> is what the envelope offers instead, or null when it offers none.
+    /// updates withdraw</c>), with one <c>audit_logs</c> row (<see cref="SqlDesktopUpdateStore.WithdrawAuditAction"/>; the
+    /// actor as for <see cref="PublishAsync"/>). <paramref name="fallback"/> is what the envelope offers instead, or null when
+    /// it offers none.
     /// </summary>
     Task<UpdateChange> WithdrawAsync(
         DesktopVersion withdrawn,
         ReleaseDescription? fallback,
         NewUpdateEnvelope envelope,
+        string actorName,
         CancellationToken cancellationToken);
 
     /// <summary>Every release (newest version first) and the stored envelope with the highest sequence (<c>yanki updates list</c>).</summary>

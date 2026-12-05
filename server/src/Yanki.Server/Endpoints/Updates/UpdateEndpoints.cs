@@ -2,8 +2,10 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Data;
 using Yanki.Data.Updates;
+using Yanki.Server.Cli.Updates;
 using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server.Endpoints.Updates;
@@ -70,11 +72,21 @@ public static class UpdateEndpoints
     /// Registers <see cref="UpdateEndpointServices"/> and <see cref="IDesktopUpdateStore"/> (m4-updates-server's one
     /// registration: the routes and <c>yanki updates publish | withdraw | list</c> resolve the same store); called from
     /// <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c> (m4-contracts: <c>Modules.cs</c> is the lead's, who may move
-    /// the call there).
+    /// the call there). Also binds <see cref="UpdatesOptions"/> from <c>Yanki:Updates</c> with startup validation (the
+    /// commands read it; <c>yanki config validate</c> shows and checks it).
     /// </summary>
     public static IServiceCollection AddYankiUpdateEndpoints(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        if (!services.Any(static d => d.ServiceType == typeof(IValidateOptions<UpdatesOptions>)))
+        {
+            // Bound once: a second Bind would append the list's items again.
+            services.AddSingleton<IValidateOptions<UpdatesOptions>, ValidateUpdatesOptions>();
+            services.AddOptions<UpdatesOptions>()
+                .BindConfiguration(UpdatesOptions.SectionName)
+                .ValidateOnStart();
+        }
+
         services.TryAddSingleton<IDesktopUpdateStore>(static sp => ActivatorUtilities.CreateInstance<SqlDesktopUpdateStore>(sp));
         services.TryAddSingleton(static sp => ActivatorUtilities.CreateInstance<UpdateEndpointServices>(sp));
         return services;

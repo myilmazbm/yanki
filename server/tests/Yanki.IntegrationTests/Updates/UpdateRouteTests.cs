@@ -187,9 +187,9 @@ public sealed class UpdateRouteTests(YankiDatabaseFixture fixture) : IClassFixtu
 
         public Task<DesktopPackage?> GetPackageAsync(DesktopVersion version, CancellationToken cancellationToken) => throw new DataUnavailableException();
 
-        public Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, CancellationToken cancellationToken) => throw new DataUnavailableException();
+        public Task<UpdateChange> PublishAsync(NewDesktopRelease release, NewUpdateEnvelope envelope, string actorName, CancellationToken cancellationToken) => throw new DataUnavailableException();
 
-        public Task<UpdateChange> WithdrawAsync(DesktopVersion withdrawn, ReleaseDescription? fallback, NewUpdateEnvelope envelope, CancellationToken cancellationToken) => throw new DataUnavailableException();
+        public Task<UpdateChange> WithdrawAsync(DesktopVersion withdrawn, ReleaseDescription? fallback, NewUpdateEnvelope envelope, string actorName, CancellationToken cancellationToken) => throw new DataUnavailableException();
 
         public Task<DesktopUpdateListing> ListAsync(CancellationToken cancellationToken) => throw new DataUnavailableException();
     }

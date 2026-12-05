@@ -2,6 +2,8 @@ using System.CommandLine;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Data;
 using Yanki.Data.Updates;
 using Yanki.Server.Cli.Updates;
@@ -118,7 +120,7 @@ internal static class UpdatesCommand
         };
         publish.SetAction((parseResult, token) => WithStoreAsync(
             arguments(parseResult),
-            (store, ct) => PublishAsync(store, parseResult.GetValue(envelope)!, parseResult.GetValue(package)!, Console.Out, Console.Error, ct),
+            (store, node, ct) => PublishAsync(store, node, parseResult.GetValue(envelope)!, parseResult.GetValue(package)!, Console.Out, Console.Error, ct),
             token));
         return publish;
     }
@@ -138,7 +140,7 @@ internal static class UpdatesCommand
         };
         withdraw.SetAction((parseResult, token) => WithStoreAsync(
             arguments(parseResult),
-            (store, ct) => WithdrawAsync(store, parseResult.GetValue(version)!, parseResult.GetValue(envelope)!, Console.Out, Console.Error, ct),
+            (store, node, ct) => WithdrawAsync(store, node, parseResult.GetValue(version)!, parseResult.GetValue(envelope)!, Console.Out, Console.Error, ct),
             token));
         return withdraw;
     }
@@ -148,10 +150,16 @@ internal static class UpdatesCommand
         var list = new Command("list", "Show the releases (published, withdrawn) and the envelope desktops are served.");
         list.SetAction((parseResult, token) => WithStoreAsync(
             arguments(parseResult),
-            (store, ct) => ListAsync(store, Console.Out, Console.Error, ct),
+            (store, node, ct) => ListAsync(store, node, Console.Out, Console.Error, ct),
             token));
         return list;
     }
+
+    /// <summary>
+    /// What <c>publish</c>, <c>withdraw</c> and <c>list</c> take from the node: its <c>Yanki:Updates</c> settings and the
+    /// Windows account that runs the command (copied into the audit row's <c>actor_name</c>).
+    /// </summary>
+    internal sealed record UpdateNode(UpdatesOptions Options, string ActorName);
 
     /// <summary>What <c>sign</c> was asked for, as typed.</summary>
     internal sealed record SignRequest(
@@ -290,6 +298,7 @@ internal static class UpdatesCommand
     /// <summary><c>yanki updates publish</c>.</summary>
     internal static async Task<int> PublishAsync(
         IDesktopUpdateStore store,
+        UpdateNode node,
         string envelopePath,
         string packagePath,
         TextWriter output,
@@ -306,6 +315,11 @@ internal static class UpdatesCommand
         }
 
         (UpdateEnvelopeFile file, UpdateManifest manifest) = read;
+        if (!await TrustedAsync(node, file.KeyId, error, "publish"))
+        {
+            return ExitCode.Failure;
+        }
+
         if (manifest.Offer is not { } offer)
         {
             await error.WriteLineAsync("yanki updates publish: this envelope offers no version, so it is a withdrawal's. Use 'yanki updates withdraw <version> --envelope <file>'. Nothing was changed.");
@@ -339,6 +353,7 @@ internal static class UpdatesCommand
             change = await store.PublishAsync(
                 new NewDesktopRelease(offer, bytes),
                 new NewUpdateEnvelope(manifest.Sequence, file.KeyId, file.Manifest, file.Signature, offer.Version),
+                node.ActorName,
                 cancellationToken);
         }
         catch (DataUnavailableException)
@@ -388,6 +403,7 @@ internal static class UpdatesCommand
     /// <summary><c>yanki updates withdraw</c>.</summary>
     internal static async Task<int> WithdrawAsync(
         IDesktopUpdateStore store,
+        UpdateNode node,
         string versionText,
         string envelopePath,
         TextWriter output,
@@ -410,6 +426,11 @@ internal static class UpdatesCommand
         }
 
         (UpdateEnvelopeFile file, UpdateManifest manifest) = read;
+        if (!await TrustedAsync(node, file.KeyId, error, "withdraw"))
+        {
+            return ExitCode.Failure;
+        }
+
         ReleaseDescription? fallback = manifest.Offer;
         if (fallback?.Version == withdrawn)
         {
@@ -425,6 +446,7 @@ internal static class UpdatesCommand
                 withdrawn,
                 fallback,
                 new NewUpdateEnvelope(manifest.Sequence, file.KeyId, file.Manifest, file.Signature, fallback?.Version),
+                node.ActorName,
                 cancellationToken);
         }
         catch (DataUnavailableException)
@@ -479,9 +501,10 @@ internal static class UpdatesCommand
     }
 
     /// <summary><c>yanki updates list</c>.</summary>
-    internal static async Task<int> ListAsync(IDesktopUpdateStore store, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    internal static async Task<int> ListAsync(IDesktopUpdateStore store, UpdateNode node, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
 
@@ -496,14 +519,15 @@ internal static class UpdatesCommand
             return ExitCode.Failure;
         }
 
-        await output.WriteAsync(Render(listing));
+        await output.WriteAsync(Render(listing, node.Options));
         return ExitCode.Success;
     }
 
     /// <summary>The listing as text.</summary>
-    internal static string Render(DesktopUpdateListing listing)
+    internal static string Render(DesktopUpdateListing listing, UpdatesOptions options)
     {
         ArgumentNullException.ThrowIfNull(listing);
+        ArgumentNullException.ThrowIfNull(options);
         using var text = new StringWriter(CultureInfo.InvariantCulture);
         if (listing.Releases.Count == 0)
         {
@@ -522,7 +546,8 @@ internal static class UpdatesCommand
         if (listing.Latest is { } latest)
         {
             string offers = latest.Version is { } version ? "offers " + version : "offers no version";
-            text.WriteLine($"Served envelope: sequence {latest.Sequence} (key {latest.KeyId}, stored {Time(latest.StoredAt)}), {offers}.");
+            string trust = options.Trusts(latest.KeyId) ? "in " + UpdatesOptions.TrustedKeyIdsKey : "NOT in " + UpdatesOptions.TrustedKeyIdsKey;
+            text.WriteLine($"Served envelope: sequence {latest.Sequence} (key {latest.KeyId}, {trust}; stored {Time(latest.StoredAt)}), {offers}.");
             text.WriteLine($"Next sequence: {NextSequence(latest.Sequence)}");
         }
         else
@@ -536,13 +561,54 @@ internal static class UpdatesCommand
     /// <summary>Builds the node's host (never started), resolves the store and runs <paramref name="body"/>.</summary>
     private static async Task<int> WithStoreAsync(
         HostStartupArguments arguments,
-        Func<IDesktopUpdateStore, CancellationToken, Task<int>> body,
+        Func<IDesktopUpdateStore, UpdateNode, CancellationToken, Task<int>> body,
         CancellationToken cancellationToken)
     {
         var builder = YankiHostFactory.CreateBuilder(arguments);
         Modules.AddModules(builder);
         await using var app = builder.Build();
-        return await body(app.Services.GetRequiredService<IDesktopUpdateStore>(), cancellationToken);
+        UpdatesOptions options = app.Services.GetRequiredService<IOptions<UpdatesOptions>>().Value;
+        return await body(app.Services.GetRequiredService<IDesktopUpdateStore>(), new UpdateNode(options, OperatorName()), cancellationToken);
+    }
+
+    /// <summary>
+    /// The Windows account running the command as <c>DOMAIN\name</c> (the audit row's <c>actor_name</c>; the commands run as
+    /// an account on a node, not as a Yanki user).
+    /// </summary>
+    internal static string OperatorName()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            return identity.Name;
+        }
+
+        return Environment.UserName;
+    }
+
+    /// <summary>
+    /// Refuses, before anything is read further or stored, an envelope whose key id the node does not list in
+    /// <c>Yanki:Updates:TrustedKeyIds</c> (the keys built into the desktop shell): desktops would refuse it, and the version it
+    /// names could not be published again.
+    /// </summary>
+    private static async Task<bool> TrustedAsync(UpdateNode node, string keyId, TextWriter error, string command)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        if (node.Options.TrustedKeyIds.Count == 0)
+        {
+            await error.WriteLineAsync(
+                $"yanki updates {command}: {UpdatesOptions.TrustedKeyIdsKey} is not set on this node, so no envelope is accepted. Nothing was changed. Set it first to the key ids built into the desktop application (docs/operations.md 14.1), then run the command again. This envelope is signed by key {keyId}.");
+            return false;
+        }
+
+        if (!node.Options.Trusts(keyId))
+        {
+            await error.WriteLineAsync(
+                $"yanki updates {command}: the envelope is signed by key {keyId}, which is not in {UpdatesOptions.TrustedKeyIdsKey} ({string.Join(", ", node.Options.TrustedKeyIds)}); desktops would refuse it. Nothing was changed. Sign again with a key the desktop application has built in, or, if {keyId} is one of them, add it to {UpdatesOptions.TrustedKeyIdsKey} on this node.");
+            return false;
+        }
+
+        return true;
     }
 
     private static async Task<(UpdateEnvelopeFile File, UpdateManifest Manifest)?> ReadEnvelopeAsync(

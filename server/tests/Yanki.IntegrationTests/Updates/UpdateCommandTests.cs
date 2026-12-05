@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Yanki.Data.Updates;
 using Yanki.IntegrationTests.Data;
 using Yanki.Server.Cli;
+using Yanki.Server.Cli.Updates;
 
 namespace Yanki.IntegrationTests.Updates;
 
@@ -89,7 +92,7 @@ public sealed class UpdateCommandTests(YankiDatabaseFixture fixture) : IClassFix
         DesktopUpdateListing listing = await _kit.Store.ListAsync(CancellationToken.None);
         Assert.Equal((3L, "1.0.0"), (listing.Latest!.Sequence, listing.Latest.Version));
         Assert.Equal([("1.1.0", true), ("1.0.0", false)], listing.Releases.Select(row => (row.Version.ToString(), row.WithdrawnAt is not null)));
-        Assert.Contains("Next sequence: 4", UpdatesCommand.Render(listing), StringComparison.Ordinal);
+        Assert.Contains("Next sequence: 4", UpdatesCommand.Render(listing, _kit.Node.Options), StringComparison.Ordinal);
     }
 
     [RequiresSqlServerFact]
@@ -120,6 +123,92 @@ public sealed class UpdateCommandTests(YankiDatabaseFixture fixture) : IClassFix
         DesktopUpdateListing listing = await _kit.Store.ListAsync(CancellationToken.None);
         Assert.Equal((5L, "1.1.0"), (listing.Latest!.Sequence, listing.Latest.Version));
     }
+
+    [RequiresSqlServerFact]
+    public async Task Publish_and_withdraw_refuse_a_key_the_node_does_not_trust_and_every_key_while_the_list_is_empty()
+    {
+        await _kit.ResetAsync();
+        await _kit.ReleaseAsync(1, "1.0.0");
+        using var other = new InMemoryUpdateKey();
+
+        // Signed by a key the node does not list: refused before anything is stored, naming the setting and the key.
+        string package110 = _kit.Package(1_000, out _);
+        string untrusted = await _kit.SignAsync(2, "1.1.0", package110, key: other);
+        (int code, string text) = await _kit.PublishAsync(untrusted, package110);
+        Assert.Equal(ExitCode.Failure, code);
+        Assert.Contains($"signed by key {other.KeyId}, which is not in Yanki:Updates:TrustedKeyIds", text, StringComparison.Ordinal);
+        (code, text) = await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(2, version: null, package: null, key: other));
+        Assert.Equal((ExitCode.Failure, true), (code, text.Contains(other.KeyId, StringComparison.Ordinal)));
+
+        // An empty list refuses even the right key, and says the list must be set first.
+        var unset = new UpdatesCommand.UpdateNode(new UpdatesOptions(), UpdateKit.ActorName);
+        string trusted = await _kit.SignAsync(2, "1.1.0", package110);
+        (code, text) = await _kit.PublishAsync(trusted, package110, unset);
+        Assert.Equal((ExitCode.Failure, true), (code, text.Contains("Yanki:Updates:TrustedKeyIds is not set on this node", StringComparison.Ordinal)));
+        (code, text) = await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(2, version: null, package: null), unset);
+        Assert.Equal((ExitCode.Failure, true), (code, text.Contains("is not set on this node", StringComparison.Ordinal)));
+
+        // Nothing was stored and no version was spent: 1.1.0 with sequence 2 still publishes with the trusted key.
+        DesktopUpdateListing listing = await _kit.Store.ListAsync(CancellationToken.None);
+        Assert.Equal((1L, 1), (listing.Latest!.Sequence, listing.Releases.Count));
+        Assert.Equal(1, await AuditCountAsync());
+        Assert.Equal(ExitCode.Success, (await _kit.PublishAsync(trusted, package110)).Code);
+
+        // list says whether the served key is in the list; the setting refuses an id not in the protocol's form.
+        listing = await _kit.Store.ListAsync(CancellationToken.None);
+        Assert.Contains($"key {_kit.Key.KeyId}, in Yanki:Updates:TrustedKeyIds", UpdatesCommand.Render(listing, _kit.Node.Options), StringComparison.Ordinal);
+        Assert.Contains($"key {_kit.Key.KeyId}, NOT in Yanki:Updates:TrustedKeyIds", UpdatesCommand.Render(listing, unset.Options), StringComparison.Ordinal);
+        Assert.True(new ValidateUpdatesOptions().Validate(null, new UpdatesOptions { TrustedKeyIds = [_kit.Key.KeyId.ToUpperInvariant()] }).Failed);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Publish_and_withdraw_each_write_one_audit_row_in_their_transaction_and_a_rerun_writes_none()
+    {
+        await _kit.ResetAsync();
+        string package100 = await _kit.ReleaseAsync(1, "1.0.0");
+        string package110 = _kit.Package(1_000, out _);
+        string envelope110 = await _kit.SignAsync(2, "1.1.0", package110);
+        Assert.Equal(ExitCode.Success, (await _kit.PublishAsync(envelope110, package110)).Code);
+        Assert.Equal(ExitCode.Success, (await _kit.PublishAsync(envelope110, package110)).Code);
+        string publishedAt = _kit.Fixture.Clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+        string back = await _kit.SignAsync(3, "1.0.0", package100, publishedAt);
+        Assert.Equal(ExitCode.Success, (await _kit.WithdrawAsync("1.1.0", back)).Code);
+        Assert.Equal(ExitCode.Success, (await _kit.WithdrawAsync("1.1.0", back)).Code);
+        Assert.Equal(ExitCode.Success, (await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(4, version: null, package: null))).Code);
+
+        var rows = new List<(string Action, string Target, string Data)>();
+        await using (SqlConnection connection = await _kit.Fixture.OpenAsync(CancellationToken.None))
+        {
+            await using var command = new SqlCommand(
+                """
+                SELECT action, actor_id, actor_name, target_type, target_id, ip_address, data
+                FROM dbo.audit_logs WHERE action LIKE N'desktop[_]update.%';
+                """,
+                connection);
+            await using SqlDataReader reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                Assert.True(await reader.IsDBNullAsync(1));
+                Assert.Equal((UpdateKit.ActorName, "desktop_release"), (reader.GetString(2), reader.GetString(3)));
+                Assert.True(await reader.IsDBNullAsync(5));
+                rows.Add((reader.GetString(0), reader.GetString(4), reader.GetString(6)));
+            }
+        }
+
+        // One row per change (the reruns wrote none), each with the version, the sequence and the key id.
+        string key = _kit.Key.KeyId;
+        Assert.Equal(
+            [
+                ("desktop_update.publish", "1.0.0", $$"""{"version":"1.0.0","sequence":1,"keyId":"{{key}}"}"""),
+                ("desktop_update.publish", "1.1.0", $$"""{"version":"1.1.0","sequence":2,"keyId":"{{key}}"}"""),
+                ("desktop_update.withdraw", "1.1.0", $$"""{"version":"1.1.0","sequence":3,"keyId":"{{key}}","offers":"1.0.0"}"""),
+                ("desktop_update.withdraw", "1.0.0", $$"""{"version":"1.0.0","sequence":4,"keyId":"{{key}}","offers":null}"""),
+            ],
+            rows.OrderBy(row => JsonDocument.Parse(row.Data).RootElement.GetProperty("sequence").GetInt64()));
+    }
+
+    private Task<int> AuditCountAsync() =>
+        _kit.Fixture.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.audit_logs WHERE action LIKE N'desktop[_]update.%'", CancellationToken.None);
 
     [RequiresSqlServerFact]
     public async Task The_commands_are_on_the_command_line_and_need_no_running_node()

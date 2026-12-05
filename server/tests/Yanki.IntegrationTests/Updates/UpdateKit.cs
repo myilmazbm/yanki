@@ -4,6 +4,7 @@ using Yanki.Data;
 using Yanki.Data.Updates;
 using Yanki.IntegrationTests.Data;
 using Yanki.Server.Cli;
+using Yanki.Server.Cli.Updates;
 
 namespace Yanki.IntegrationTests.Updates;
 
@@ -29,11 +30,19 @@ internal sealed class UpdateKit : IDisposable
 
     public InMemoryUpdateKey Key { get; } = new();
 
-    /// <summary>Empties both update tables of the fixture's database (the tests of one class share it).</summary>
+    /// <summary>The account name the commands record as the audit row's actor in these tests.</summary>
+    public const string ActorName = @"EXAMPLE\yanki-update-operator";
+
+    /// <summary>The node the commands run on: it trusts <see cref="Key"/> only.</summary>
+    public UpdatesCommand.UpdateNode Node => new(new UpdatesOptions { TrustedKeyIds = [Key.KeyId] }, ActorName);
+
+    /// <summary>Empties both update tables and the update audit rows of the fixture's database (the tests of one class share it).</summary>
     public async Task ResetAsync()
     {
         await using SqlConnection connection = await Fixture.OpenAsync(CancellationToken.None);
-        await using var command = new SqlCommand("DELETE dbo.desktop_update_envelopes; DELETE dbo.desktop_releases;", connection);
+        await using var command = new SqlCommand(
+            "DELETE dbo.desktop_update_envelopes; DELETE dbo.desktop_releases; DELETE dbo.audit_logs WHERE action LIKE N'desktop[_]update.%';",
+            connection);
         await command.ExecuteNonQueryAsync();
     }
 
@@ -67,17 +76,17 @@ internal sealed class UpdateKit : IDisposable
         return output;
     }
 
-    public async Task<(int Code, string Text)> PublishAsync(string envelope, string package)
+    public async Task<(int Code, string Text)> PublishAsync(string envelope, string package, UpdatesCommand.UpdateNode? node = null)
     {
         var text = new StringWriter();
-        int code = await UpdatesCommand.PublishAsync(Store, envelope, package, text, text, CancellationToken.None);
+        int code = await UpdatesCommand.PublishAsync(Store, node ?? Node, envelope, package, text, text, CancellationToken.None);
         return (code, text.ToString());
     }
 
-    public async Task<(int Code, string Text)> WithdrawAsync(string version, string envelope)
+    public async Task<(int Code, string Text)> WithdrawAsync(string version, string envelope, UpdatesCommand.UpdateNode? node = null)
     {
         var text = new StringWriter();
-        int code = await UpdatesCommand.WithdrawAsync(Store, version, envelope, text, text, CancellationToken.None);
+        int code = await UpdatesCommand.WithdrawAsync(Store, node ?? Node, version, envelope, text, text, CancellationToken.None);
         return (code, text.ToString());
     }
 
