@@ -816,10 +816,11 @@ her ölçüm 300 ısınma + 3.000 ardışık çağrı, tek bağlantı. Sayılar 
 Sonraki yapının ilk turundaki 4 ms'lik p99'lar aynı dakikada üç okumada birden görüldü (makine paylaşımı; ikinci turda yok).
 Metin yolunun ek okuma yapmadığı mantıksal okumayla da sınandı: yakalamanın 500 metin satırında `attachments` hiç okunmaz
 (`STATISTICS IO`'da tablo yok); 50 dosya mesajlı sayfada 50 arama, 200 okuma. Sayılar tanı amaçlıdır.
-**Ölçülmeyenler** (açık, liderin kararı): M3'ün karışık yükü saniyede beş dosya mesajıyla (onay ve dağıtım yüzdelikleri),
-dosya mesajlarından oluşan bir yakalama okuması ve eşzamanlı gönderim. Yukarıdaki sayılar tek bağlantılı ardışık
-çağrılardır; dosya mesajlarının M3 sınırlarına (onay p99 < 30 ms, 10 bin bağlantıda dağıtım < 150 ms) maliyeti henüz
-gösterilmedi.
+**Dosya mesajlarından oluşan yakalama okuması**: `HotPathBenchmark` aynı koşullarda, 500 metin satırının yanında, her biri on
+ekli 500 dosya mesajı üzerinde yakalamayı mantıksal okumasıyla ölçer (yalnız sonra; önceki yapıda dosya mesajı yoktur). Sayı
+henüz koşulmadı (liderin doğrulamasına bırakıldı).
+**Ölçülmeyenler**: M3'ün karışık yükü saniyede beş dosya mesajıyla (onay ve dağıtım yüzdelikleri) ve dağıtım sayıları sonraki
+bir paketindir (pilot haftasından sonra, yük aracının dosya kipiyle). Yukarıdaki sayılar tek bağlantılı ardışık çağrılardır.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
