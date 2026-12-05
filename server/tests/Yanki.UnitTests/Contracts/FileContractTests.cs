@@ -141,7 +141,7 @@ public sealed class FileContractTests(Xunit.Abstractions.ITestOutputHelper outpu
         Assert.Equal(1, FileContract.PartCount(FileContract.PartBytes));
         Assert.Equal(2, FileContract.PartCount(FileContract.PartBytes + 1L));
         Assert.Equal(13, FileContract.PartCount(FileContract.DefaultMaxFileBytes));
-        Assert.Equal(256, FileContract.PartCount(FileContract.MaxConfigurableFileBytes));
+        Assert.Equal(16, FileContract.PartCount(FileContract.MaxFileBytesCeiling));
         Assert.Equal(1, FileContract.PartLength(FileContract.PartBytes + 1L, 2));
         Assert.Equal(FileContract.PartBytes, FileContract.PartLength(FileContract.DefaultMaxFileBytes, 1));
         Assert.Equal(4 * 1024 * 1024, FileContract.PartLength(FileContract.DefaultMaxFileBytes, 13));

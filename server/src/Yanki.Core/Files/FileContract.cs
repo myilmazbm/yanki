@@ -34,17 +34,26 @@ public static class FileContract
     /// <summary>The default file limit (K7): 100 MiB.</summary>
     public const long DefaultMaxFileBytes = 100L * 1024 * 1024;
 
-    /// <summary>The largest file limit while scanning is on (T13): 128 MiB, the size the scanner was shown to read.</summary>
-    public const long MaxFileBytesWhileScanning = 128L * 1024 * 1024;
-
-    /// <summary>The largest file limit a node may be configured with at all (scanning off): 2 GiB, 256 parts.</summary>
-    public const long MaxConfigurableFileBytes = 2L * 1024 * 1024 * 1024;
+    /// <summary>
+    /// The largest file limit the policy may hold in M4 (T13): 128 MiB (134,217,728), the size the scanner was shown to
+    /// read. It holds whether scanning is on or off (scanning is node configuration, not part of the policy).
+    /// </summary>
+    public const long MaxFileBytesCeiling = 128L * 1024 * 1024;
 
     /// <summary>Largest thumbnail upload (T9, K12): 256 KiB, one part.</summary>
     public const int MaxThumbnailBytes = 256 * 1024;
 
-    /// <summary>Open upload sessions (opened, not completed, cancelled or expired) one user may hold (T8 "count").</summary>
-    public const int MaxOpenUploadsPerUser = 100;
+    /// <summary>
+    /// Uploads one user may hold that no message binds (T8): files and thumbnails, open or completed, not cancelled and
+    /// not expired; a thumbnail counts until its file is bound. Opening one more is <c>422 limit_exceeded</c>.
+    /// </summary>
+    public const int MaxUnboundUploadsPerUser = 100;
+
+    /// <summary>
+    /// Declared size (the sum of <c>size</c>) one user's unbound uploads may reach together (T8): 4 GiB
+    /// (4,294,967,296 B). An open that would take the sum above it is <c>422 limit_exceeded</c>.
+    /// </summary>
+    public const long MaxUnboundUploadBytesPerUser = 4L * 1024 * 1024 * 1024;
 
     /// <summary>An upload session that is not completed ends this long after it was opened (T8).</summary>
     public static readonly TimeSpan UploadSessionLifetime = TimeSpan.FromHours(24);

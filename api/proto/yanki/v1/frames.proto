@@ -183,7 +183,8 @@ message ServerLimits {
   // "Kayıp denetimi özeti (T12)").
   bool loss_audit_enabled = 12;
   // M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
-  // default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+  // default; at most 128 MiB). An upload opened with a larger size is refused. The node announces
+  // the policy it holds (read through a cache refreshed at most every 60 s).
   uint32 max_file_bytes = 13;
   // M4 (K5). Not a limit: a file whose state is ATTACHMENT_STATE_NOT_SCANNED may be downloaded
   // from this node (the administrator turned it on). Absent or false: such a file is not served.

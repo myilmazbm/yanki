@@ -128,8 +128,11 @@ public sealed record UploadStateDto(
 /// <param name="Upload">The upload.</param>
 public sealed record UploadResponse(UploadStateDto Upload);
 
-/// <summary>M4 (K5, K7, T13): the file policy (<c>/api/v1/admin/files/policy</c>, read and write).</summary>
-/// <param name="MaxFileBytes">The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.</param>
+/// <summary>
+/// M4 (K5, K7, T13): the file policy (<c>/api/v1/admin/files/policy</c>, read and write), one SQL row every node reads.
+/// Whether scanning is on is node configuration (<c>Yanki:Files</c>), not part of the policy.
+/// </summary>
+/// <param name="MaxFileBytes">The file limit in bytes (an int64 string): 1 to 128 MiB (134217728), whether scanning is on or off.</param>
 /// <param name="BlockedExtensions">Extensions refused at upload, lower case, without the dot, no duplicate; at most 200, each 1 to 32 characters: a lower-case letter or digit, then letters, digits, - and _.</param>
 /// <param name="UnscannedDownloadAllowed">A not scanned file may be downloaded (K5); marked as such everywhere.</param>
 public sealed record FilePolicyDto(
