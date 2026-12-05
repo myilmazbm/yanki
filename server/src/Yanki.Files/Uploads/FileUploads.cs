@@ -1,0 +1,675 @@
+using System.Buffers;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+using Yanki.Core.Data;
+using Yanki.Core.Domain;
+using Yanki.Core.Files;
+using Yanki.Core.Ids;
+
+namespace Yanki.Files.Uploads;
+
+/// <summary>
+/// The upload protocol on the server (docs/protocol.md "Yükleme (T8)", docs/m4-plan.md T8): open, part, state, complete,
+/// cancel. Sessions and recorded parts live in SQL (<see cref="UploadStore"/>), bytes in one temporary object per session
+/// on the share (<see cref="IBlobStore"/>), so any node can take any request of an upload.
+/// </summary>
+/// <remarks>
+/// <para>The rules the files study fixed: a part is written, flushed, recorded and only then answered; a recorded part is
+/// never written again (a repeat is answered from SQL); completeness comes from the part rows, never from the object's
+/// length; complete records the final key before the move and never reads the file; a move refused by an open handle is
+/// "retry" (503). No SQL transaction is open while the share is touched.</para>
+/// <para>Two sends of the same unrecorded part can overlap only across nodes (on one node <see cref="PartWriteGate"/>
+/// serializes them). With the same bytes (a client's retry) the range ends the same; with different bytes the range may
+/// hold the loser's bytes under the winner's recorded digest, and the check job after complete, which compares every
+/// part with its row, ends the file "could not be scanned". Such a file is never served.</para>
+/// <para>The job after a complete (<see cref="FileJobs.CheckJobType"/>) is enqueued through the seam, on its own
+/// connection, after the attachment row says the move is done; it is not in that transaction because the queue opens
+/// its own connection. If the enqueue fails the complete answers 503 and its repeat enqueues again (the dedupe key keeps
+/// one live job); if the client never repeats, the scan package's sweep finds the pending attachment without a live job
+/// (<c>IX_attachments_pending</c>, docs/data-model.md "Tarama kuyruğu").</para>
+/// </remarks>
+public sealed partial class FileUploads(
+    UploadStore store,
+    IBlobStore blobs,
+    IFileShareStatus share,
+    FilePolicyReader policy,
+    IJobQueue jobs,
+    UuidV7 ids,
+    TimeProvider time,
+    ILogger<FileUploads> logger)
+{
+    /// <summary>The block a part is received in: read from the body, hashed, written at its offset (files study, point 4).</summary>
+    public const int ReceiveBlockBytes = 1024 * 1024;
+
+    private readonly PartWriteGate _gate = new();
+    private readonly LogRateGate _shareLog = new(DataFailureLog.Interval, time);
+
+    /// <summary>Opens an upload (docs/protocol.md "Açma sırası", after the format step).</summary>
+    public async Task<UploadOutcome> OpenAsync(Guid userId, OpenUpload request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        DateTime now = Now();
+        Guid conversationId;
+        if (request.PreviewOf is { } previewOf)
+        {
+            // The thumbnail's file: the caller's own file upload, not cancelled, its message not deleted; then not expired.
+            UploadRecord? file = await store.LoadAsync(previewOf, part: null, withParts: false, cancellationToken).ConfigureAwait(false);
+            if (file is null || file.UploaderId != userId || file.Kind != AttachmentKind.File || IsGone(file))
+            {
+                return UploadOutcome.Refused(UploadRefusal.NotFound);
+            }
+
+            if (ExpiresAt(file) is { } expires && now >= expires)
+            {
+                return UploadOutcome.Refused(UploadRefusal.Expired);
+            }
+
+            if (file.ConversationArchived)
+            {
+                return UploadOutcome.Refused(UploadRefusal.Forbidden);
+            }
+
+            conversationId = file.ConversationId;
+            if (request.Size > FileContract.MaxThumbnailBytes)
+            {
+                return UploadOutcome.Refused(UploadRefusal.LimitExceeded);
+            }
+        }
+        else
+        {
+            conversationId = request.ConversationId!.Value;
+            (bool Archived, bool Member)? conversation = await store.ReadConversationAsync(conversationId, userId, cancellationToken).ConfigureAwait(false);
+            if (conversation is not { Member: true } facts)
+            {
+                return UploadOutcome.Refused(UploadRefusal.NotFound);
+            }
+
+            if (facts.Archived)
+            {
+                return UploadOutcome.Refused(UploadRefusal.Forbidden);
+            }
+
+            EffectiveFilePolicy current = await policy.GetAsync(cancellationToken).ConfigureAwait(false);
+            if (request.Size > current.MaxFileBytes)
+            {
+                return UploadOutcome.Refused(UploadRefusal.LimitExceeded);
+            }
+
+            if (current.IsBlocked(request.Name!))
+            {
+                return UploadOutcome.Refused(UploadRefusal.TypeBlocked);
+            }
+        }
+
+        var session = new NewSession(
+            ids.Next(),
+            request.IsThumbnail ? AttachmentKind.Thumbnail : AttachmentKind.File,
+            request.PreviewOf,
+            conversationId,
+            userId,
+            request.Name ?? string.Empty,
+            request.MediaType,
+            request.Size,
+            FileContract.PartBytes,
+            FileContract.PartCount(request.Size),
+            request.Placeholder,
+            request.Width,
+            request.Height,
+            now,
+            now + FileContract.UploadSessionLifetime);
+
+        // The unbound limit comes before the share in the order; with the share known to be down only the check runs.
+        bool shareUp = share.IsAvailable;
+        if (!await store.TryOpenAsync(session, insert: shareUp, cancellationToken).ConfigureAwait(false))
+        {
+            return UploadOutcome.Refused(UploadRefusal.LimitExceeded);
+        }
+
+        if (!shareUp)
+        {
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+
+        try
+        {
+            await blobs.CreateTemporaryAsync(BlobKeys.Temporary(session.Id), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is BlobStoreException or OperationCanceledException)
+        {
+            // Never a half-open session: the row goes (if this fails too, the sweeper removes it after its 24 hours).
+            await DiscardOpenAsync(session.Id).ConfigureAwait(false);
+            if (ex is OperationCanceledException)
+            {
+                throw;
+            }
+
+            ShareFailed("open", ex.GetType().Name);
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+
+        return UploadOutcome.Accepted(new UploadView(
+            session.Id,
+            session.Kind,
+            session.ConversationId,
+            session.MediaType,
+            session.Size,
+            session.PartSize,
+            [],
+            new DateTimeOffset(session.ExpiresAt, TimeSpan.Zero),
+            request.IsThumbnail ? null : session.FileName,
+            session.ThumbnailOf,
+            Completed: false,
+            Bound: false,
+            Attachment: null));
+    }
+
+    /// <summary>
+    /// Stores part <paramref name="partText"/> of upload <paramref name="id"/> (docs/protocol.md "Parça sırası"). The body
+    /// is read in <see cref="ReceiveBlockBytes"/> blocks, hashed and written at the part's offset as it arrives; never
+    /// more than the part's length is written, never outside its range, and never into a recorded part.
+    /// </summary>
+    /// <param name="userId">The caller.</param>
+    /// <param name="id">The upload.</param>
+    /// <param name="partText">The part number as the path carries it.</param>
+    /// <param name="digestHeader">The single <c>Content-Digest</c> value, or null when absent or repeated.</param>
+    /// <param name="contentLength">The request's <c>Content-Length</c>, when it has one.</param>
+    /// <param name="body">The request body.</param>
+    /// <param name="cancellationToken">The request's token.</param>
+    public async Task<UploadRefusal> PutPartAsync(
+        Guid userId,
+        Guid id,
+        string partText,
+        string? digestHeader,
+        long? contentLength,
+        Stream body,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        int? parsedPart = int.TryParse(partText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : null;
+        UploadRecord? upload = await store.LoadAsync(id, parsedPart is >= 1 ? parsedPart : null, withParts: false, cancellationToken).ConfigureAwait(false);
+        if (upload is null || upload.UploaderId != userId || IsGone(upload))
+        {
+            return UploadRefusal.NotFound;
+        }
+
+        if (ExpiresAt(upload) is { } expires && Now() >= expires)
+        {
+            return UploadRefusal.Expired;
+        }
+
+        if (parsedPart is not { } part || part < 1 || part > upload.PartCount || !TryParseDigest(digestHeader, out byte[]? expected))
+        {
+            return UploadRefusal.BadRequest;
+        }
+
+        if (upload.RecordedPartSha256 is { } recorded)
+        {
+            return CryptographicOperations.FixedTimeEquals(recorded, expected) ? UploadRefusal.None : UploadRefusal.Conflict;
+        }
+
+        int length = PartLength(upload, part);
+        if (contentLength is { } declared && declared != length)
+        {
+            return UploadRefusal.BadRequest;
+        }
+
+        (IDisposable release, bool waited) = await _gate.EnterAsync(id, part, cancellationToken).ConfigureAwait(false);
+        using (release)
+        {
+            if (waited)
+            {
+                // Another request of this node wrote the same part meanwhile: answer from SQL if it is recorded now.
+                UploadRefusal? answered = await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false);
+                if (answered is { } done)
+                {
+                    return done;
+                }
+            }
+
+            ReceiveResult received = await ReceiveAsync(id, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
+            if (received != ReceiveResult.Stored)
+            {
+                return received switch
+                {
+                    ReceiveResult.WrongLength => UploadRefusal.BadRequest,
+                    ReceiveResult.DigestMismatch => UploadRefusal.DigestMismatch,
+                    _ => UploadRefusal.Unavailable,
+                };
+            }
+
+            if (await store.RecordPartAsync(id, userId, part, length, expected, Now(), cancellationToken).ConfigureAwait(false))
+            {
+                return UploadRefusal.None;
+            }
+
+            // Not recorded: already recorded by another request, or the session was cancelled or expired meanwhile.
+            return await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false)
+                ?? UploadRefusal.Unavailable;
+        }
+    }
+
+    /// <summary>The upload as the server holds it (docs/protocol.md, <c>GET /api/v1/uploads/{id}</c>).</summary>
+    public async Task<UploadOutcome> GetAsync(Guid userId, Guid id, CancellationToken cancellationToken)
+    {
+        UploadRecord? upload = await store.LoadAsync(id, part: null, withParts: true, cancellationToken).ConfigureAwait(false);
+        return Check(upload, userId) is { } refusal
+            ? UploadOutcome.Refused(refusal)
+            : UploadOutcome.Accepted(View(upload!));
+    }
+
+    /// <summary>
+    /// Completes an upload (docs/protocol.md "Tamamlama sırası"): repeatable, and it never reads the file. The final key
+    /// is recorded with the attachment row before the move; a repeat that finds the row finishes the move (or finds the
+    /// file in place) and answers the same attachment.
+    /// </summary>
+    public async Task<UploadOutcome> CompleteAsync(Guid userId, Guid id, CancellationToken cancellationToken)
+    {
+        UploadRecord? upload = await store.LoadAsync(id, part: null, withParts: false, cancellationToken).ConfigureAwait(false);
+        if (Check(upload, userId) is { } refusal)
+        {
+            return UploadOutcome.Refused(refusal);
+        }
+
+        string finalKey = BlobKeys.Final(id);
+        if (upload!.Attachment is null)
+        {
+            // Parts missing and a second thumbnail come before the share in the order: with the share down, checks only.
+            bool shareUp = share.IsAvailable;
+            BeginComplete begun = await store.BeginCompleteAsync(id, userId, finalKey, Now(), insert: shareUp, cancellationToken).ConfigureAwait(false);
+            switch (begun)
+            {
+                case BeginComplete.NotFound:
+                    return UploadOutcome.Refused(UploadRefusal.NotFound);
+                case BeginComplete.Expired:
+                    return UploadOutcome.Refused(UploadRefusal.Expired);
+                case BeginComplete.PartsMissing:
+                    return UploadOutcome.Refused(UploadRefusal.PartsMissing);
+                case BeginComplete.ThumbnailExists:
+                    return UploadOutcome.Refused(UploadRefusal.Conflict);
+                case BeginComplete.Started when !shareUp:
+                    return UploadOutcome.Refused(UploadRefusal.Unavailable);
+                default:
+                    // Started now, or by a concurrent complete: either way the move below finishes it.
+                    break;
+            }
+        }
+        else if (upload.Attachment.StoredAt is not null)
+        {
+            // A repeat of a finished complete: the same answer. The check job is enqueued again only while the attachment
+            // is still unchecked (the dedupe key finds a live one; a finished one wrote a state other than Pending).
+            if (upload.Attachment.ScanStatus == ScanStatus.Pending)
+            {
+                await FileJobs.EnqueueCheckAsync(jobs, id, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await ViewAfterCompleteAsync(userId, id, cancellationToken).ConfigureAwait(false);
+        }
+        else if (!share.IsAvailable)
+        {
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+
+        try
+        {
+            // Moved now, or AlreadyMoved: a repeat finds the file in place and finishes the row.
+            await blobs.MoveAsync(BlobKeys.Temporary(id), finalKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (BlobNotFoundException)
+        {
+            // Neither object exists: cancelled meanwhile (the rows are gone), or the temporary object was lost.
+            UploadRecord? now = await store.LoadAsync(id, part: null, withParts: false, cancellationToken).ConfigureAwait(false);
+            if (Check(now, userId) is { } gone)
+            {
+                return UploadOutcome.Refused(gone);
+            }
+
+            LogMoveFailure(logger, "missing");
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+        catch (BlobBusyException)
+        {
+            // A writer's handle is still open on the temporary object: retry.
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+        catch (BlobStoreException ex)
+        {
+            ShareFailed("complete", ex.GetType().Name);
+            return UploadOutcome.Refused(UploadRefusal.Unavailable);
+        }
+
+        await store.MarkStoredAsync(id, Now(), cancellationToken).ConfigureAwait(false);
+        await FileJobs.EnqueueCheckAsync(jobs, id, cancellationToken).ConfigureAwait(false);
+        return await ViewAfterCompleteAsync(userId, id, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Cancels an upload no message carries (docs/protocol.md "İptal sırası"), an expired one too: the rows first (so no
+    /// send can bind it and every later request is 404), then the objects; what the share refuses now the sweeper removes
+    /// later (a cancelled session past its expiry, a final object without a row).
+    /// </summary>
+    public async Task<UploadRefusal> CancelAsync(Guid userId, Guid id, CancellationToken cancellationToken)
+    {
+        CancelPlan plan = await store.CancelAsync(id, userId, cancellationToken).ConfigureAwait(false);
+        if (plan.Refusal != UploadRefusal.None)
+        {
+            return plan.Refusal;
+        }
+
+        bool removed = true;
+        IEnumerable<string> keys = plan.Sessions.Select(BlobKeys.Temporary).Concat(plan.FinalKeys.Where(BlobKeys.IsValid));
+        foreach (string key in keys)
+        {
+            try
+            {
+                await blobs.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            }
+            catch (BlobStoreException ex)
+            {
+                // A writer still open (busy) or the share down: the cancelled rows stay for the sweeper.
+                removed = false;
+                ShareFailed("cancel", ex.GetType().Name);
+            }
+        }
+
+        if (removed)
+        {
+            try
+            {
+                await store.DeleteCancelledAsync(id, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DataUnavailableException)
+            {
+                // The cancel is done; the rows say cancelled and the sweeper removes them after their expiry.
+            }
+        }
+
+        return UploadRefusal.None;
+    }
+
+    /// <summary>
+    /// 404 for an upload that does not exist for the caller (absent, another user's, cancelled, its message or file's
+    /// message deleted); 410 for an expired one; null otherwise.
+    /// </summary>
+    private UploadRefusal? Check(UploadRecord? upload, Guid userId)
+    {
+        if (upload is null || upload.UploaderId != userId || IsGone(upload))
+        {
+            return UploadRefusal.NotFound;
+        }
+
+        return ExpiresAt(upload) is { } expires && Now() >= expires ? UploadRefusal.Expired : null;
+    }
+
+    /// <summary>Cancelled, or condemned with its (or its file's) deleted message.</summary>
+    private static bool IsGone(UploadRecord upload) =>
+        upload.SessionState == UploadSessionState.Cancelled
+        || upload.Attachment?.DeletedAt is not null
+        || upload.FileAttachment?.DeletedAt is not null;
+
+    /// <summary>
+    /// When the upload ends (T8): an open session 24 hours after its open; a completed file seven days after its
+    /// completion unless a message binds it (then never). A completed thumbnail follows its file (it is never bound
+    /// itself); with its file gone, it ends now.
+    /// </summary>
+    private static DateTime? ExpiresAt(UploadRecord upload)
+    {
+        if (upload.Attachment is not { } attachment)
+        {
+            return upload.SessionExpiresAt;
+        }
+
+        if (upload.Kind == AttachmentKind.File)
+        {
+            return attachment.MessageId is null ? attachment.CreatedAt + FileContract.UnboundUploadLifetime : null;
+        }
+
+        if (upload.FileAttachment is { } file)
+        {
+            return file.MessageId is null ? file.CreatedAt + FileContract.UnboundUploadLifetime : null;
+        }
+
+        return upload.FileSession is { State: UploadSessionState.Open } fileSession ? fileSession.ExpiresAt : DateTime.MinValue;
+    }
+
+    private static int PartLength(UploadRecord upload, int part) =>
+        part < upload.PartCount ? upload.PartSize : (int)(upload.Size - ((long)(upload.PartCount - 1) * upload.PartSize));
+
+    private static UploadView View(UploadRecord upload)
+    {
+        bool completed = upload.Attachment?.StoredAt is not null;
+        IReadOnlyList<int> parts = upload.SessionState is null
+            ? Enumerable.Range(1, upload.PartCount).ToArray()
+            : upload.RecordedParts ?? [];
+        DateTime? expires = ExpiresAt(upload);
+        bool isFile = upload.Kind == AttachmentKind.File;
+        return new UploadView(
+            upload.Id,
+            upload.Kind,
+            upload.ConversationId,
+            upload.MediaType,
+            upload.Size,
+            upload.PartSize,
+            parts,
+            expires is { } at ? new DateTimeOffset(at, TimeSpan.Zero) : null,
+            isFile ? upload.FileName : null,
+            isFile ? null : upload.ThumbnailOf,
+            completed,
+            Bound: isFile && upload.Attachment?.MessageId is not null,
+            isFile && completed
+                ? new AttachmentView(
+                    upload.Id,
+                    upload.FileName,
+                    upload.MediaType,
+                    upload.Size,
+                    upload.Width,
+                    upload.Height,
+                    upload.Placeholder,
+                    upload.Attachment!.ScanStatus,
+                    upload.Attachment.HasPreview)
+                : null);
+    }
+
+    private async Task<UploadOutcome> ViewAfterCompleteAsync(Guid userId, Guid id, CancellationToken cancellationToken)
+    {
+        UploadRecord? upload = await store.LoadAsync(id, part: null, withParts: true, cancellationToken).ConfigureAwait(false);
+        return Check(upload, userId) is { } refusal ? UploadOutcome.Refused(refusal) : UploadOutcome.Accepted(View(upload!));
+    }
+
+    /// <summary>The answer when SQL already decides a part: recorded (same digest 204, else 409), gone (404), expired (410); null when it does not.</summary>
+    private async Task<UploadRefusal?> AnswerFromSqlAsync(Guid userId, Guid id, int part, byte[] expected, CancellationToken cancellationToken)
+    {
+        UploadRecord? upload = await store.LoadAsync(id, part, withParts: false, cancellationToken).ConfigureAwait(false);
+        if (upload is null || upload.UploaderId != userId || IsGone(upload))
+        {
+            return UploadRefusal.NotFound;
+        }
+
+        if (upload.RecordedPartSha256 is { } recorded)
+        {
+            return CryptographicOperations.FixedTimeEquals(recorded, expected) ? UploadRefusal.None : UploadRefusal.Conflict;
+        }
+
+        if (ExpiresAt(upload) is { } expires && Now() >= expires)
+        {
+            return UploadRefusal.Expired;
+        }
+
+        return upload.SessionState == UploadSessionState.Open ? null : UploadRefusal.NotFound;
+    }
+
+    private enum ReceiveResult
+    {
+        Stored,
+        WrongLength,
+        DigestMismatch,
+        ShareFailed,
+    }
+
+    /// <summary>
+    /// Reads the body block by block, hashing every byte and writing at most <paramref name="length"/> bytes at
+    /// <paramref name="offset"/>; flushes when the bytes are right. With the share down or failing midway the body is
+    /// still read and hashed, so the protocol's order holds (a wrong length is 400 and a wrong digest 422 before 503).
+    /// </summary>
+    private async Task<ReceiveResult> ReceiveAsync(Guid id, long offset, int length, byte[] expected, Stream body, CancellationToken cancellationToken)
+    {
+        IBlobWriter? writer = null;
+        bool shareFailed = !share.IsAvailable;
+        byte[] block = ArrayPool<byte>.Shared.Rent(ReceiveBlockBytes);
+        try
+        {
+            if (!shareFailed)
+            {
+                try
+                {
+                    writer = await blobs.OpenWriterAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
+                }
+                catch (BlobStoreException ex)
+                {
+                    shareFailed = true;
+                    ShareFailed("part", ex.GetType().Name);
+                }
+            }
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long received = 0;
+            while (true)
+            {
+                int filled = 0;
+                int read;
+                while (filled < ReceiveBlockBytes
+                    && (read = await body.ReadAsync(block.AsMemory(filled, ReceiveBlockBytes - filled), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    filled += read;
+                }
+
+                if (filled == 0)
+                {
+                    break;
+                }
+
+                if (received + filled > length)
+                {
+                    // Longer than the part: nothing past its range is ever written.
+                    return ReceiveResult.WrongLength;
+                }
+
+                hash.AppendData(block, 0, filled);
+                if (writer is not null)
+                {
+                    try
+                    {
+                        await writer.WriteAsync(offset + received, block.AsMemory(0, filled), cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (BlobStoreException ex)
+                    {
+                        shareFailed = true;
+                        ShareFailed("part", ex.GetType().Name);
+                        await writer.DisposeAsync().ConfigureAwait(false);
+                        writer = null;
+                    }
+                }
+
+                received += filled;
+                if (filled < ReceiveBlockBytes)
+                {
+                    // The body ended inside this block.
+                    break;
+                }
+            }
+
+            if (received != length)
+            {
+                return ReceiveResult.WrongLength;
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expected))
+            {
+                return ReceiveResult.DigestMismatch;
+            }
+
+            if (shareFailed || writer is null)
+            {
+                return ReceiveResult.ShareFailed;
+            }
+
+            try
+            {
+                await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (BlobStoreException ex)
+            {
+                ShareFailed("part", ex.GetType().Name);
+                return ReceiveResult.ShareFailed;
+            }
+
+            return ReceiveResult.Stored;
+        }
+        finally
+        {
+            // Closed before the part is recorded, so a complete right after the record finds no writer open.
+            if (writer is not null)
+            {
+                await writer.DisposeAsync().ConfigureAwait(false);
+            }
+
+            ArrayPool<byte>.Shared.Return(block);
+        }
+    }
+
+    /// <summary>
+    /// <c>Content-Digest: sha-256=:&lt;base64 of 32 bytes&gt;:</c> exactly (RFC 9530, docs/protocol.md "Yükleme (T8)"): one
+    /// member, this algorithm, nothing else.
+    /// </summary>
+    internal static bool TryParseDigest(string? header, [NotNullWhen(true)] out byte[]? digest)
+    {
+        digest = null;
+        const string Prefix = "sha-256=:";
+        if (header is null || header.Length != Prefix.Length + 44 + 1 || !header.StartsWith(Prefix, StringComparison.Ordinal) || header[^1] != ':')
+        {
+            return false;
+        }
+
+        byte[] bytes = new byte[33];
+        if (!Convert.TryFromBase64Chars(header.AsSpan(Prefix.Length, 44), bytes, out int written) || written != 32)
+        {
+            return false;
+        }
+
+        digest = bytes[..32];
+        return true;
+    }
+
+    private async Task DiscardOpenAsync(Guid id)
+    {
+        try
+        {
+            await store.DeleteOpenSessionAsync(id, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (DataUnavailableException)
+        {
+            // The open session stays until its 24 hours end; it never got an id to a client.
+        }
+    }
+
+    /// <summary>Now, to the millisecond SQL keeps (datetime2(3)), so a written time reads back the same.</summary>
+    private DateTime Now()
+    {
+        DateTime now = time.GetUtcNow().UtcDateTime;
+        return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
+    }
+
+    /// <summary>One line per second at most for share failures of every upload request together.</summary>
+    private void ShareFailed(string step, string failure)
+    {
+        if (_shareLog.TryEnter(out long suppressed))
+        {
+            LogShareFailure(logger, step, failure, suppressed);
+        }
+    }
+
+    [LoggerMessage(EventId = 4101, Level = LogLevel.Warning, Message = "The file share failed during an upload {Step} ({Failure}); answered 503 or left the rest to the sweeper. {Suppressed} similar lines suppressed.")]
+    private static partial void LogShareFailure(ILogger logger, string step, string failure, long suppressed);
+
+    [LoggerMessage(EventId = 4102, Level = LogLevel.Error, Message = "A complete found neither the temporary nor the final object of a recorded upload ({Reason}); answered 503.")]
+    private static partial void LogMoveFailure(ILogger logger, string reason);
+}
