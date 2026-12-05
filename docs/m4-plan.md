@@ -148,7 +148,8 @@ başlamaz; K12 önizlemeyi gönderen üretir; K13 geliştirme makinesine kurulum
 - **K6. WebView2** (uygulamanın içinde çalıştığı Microsoft bileşeni). Windows 11'de ve güncel Windows 10'da vardır. *Öneri: paket
   onu arar, yoksa açık bir iletiyle durur; olmayan makinelere Microsoft'un kendi kurucusunu BT dağıtır. Biz paketlemeyiz ve
   yeniden dağıtmayız.*
-- **K7. Dosya sınırı ve yasaklı türler.** *Öneri: dosya başına 100 MB (ayarlanır), mesaj başına on ek; çalıştırılabilir türler
+- **K7. Dosya sınırı ve yasaklı türler.** (Ön çalışmadan sonra: sınır 100 MiB'dır ve tarama açıkken en çok 128 MiB'a
+  ayarlanabilir, T13.) *Öneri: dosya başına 100 MB (ayarlanır), mesaj başına on ek; çalıştırılabilir türler
   (exe, msi, bat, cmd, ps1, vbs, js, scr ve benzerleri) varsayılan olarak yasak, liste ayarlanır; zararlı bulunan dosyanın
   içeriği silinir, kaydı ve denetim satırı kalır.*
 - **K8. Gerçek tarayıcı sınaması.** Zararsız, standart virüs sınama metni yalnız bellekte Defender'a taratılır (diske yazılmaz);
@@ -207,11 +208,17 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapatır, masaüstü web'in bırakma ve dosya seçme yolunu aynen kullanır. Web uygulaması köprü yokken tarayıcı davranışını
   sürdürür. Masaüstü ile aynı kullanıcının tarayıcı sekmesi iki ayrı aygıttır.
 - **T8. Yükleme protokolü kendi küçük protokolümüzdür** (tus alınmaz): oturum aç (konuşma, ad, boyut, tür) → numaralı
-  parçalar (8 MB; aynı parçanın yeniden gönderimi zararsız; her parçanın SHA-256'sı başlıkta, sunucu alırken doğrular) → durumu
+  parçalar (8 MiB; her parçanın SHA-256'sı başlıkta, sunucu alırken doğrular) → durumu
   sor (alınmış parçalar; doğrunun kaynağı sunucudur) → tamamla. Parçalar paydaki tek geçici dosyaya kendi konumlarına yazılır;
-  oturum ve alınan parçalar SQL'dedir (düğümden bağımsız). **Tamamlama yinelenebilir**: son anahtar yerine almadan önce SQL'e
-  yazılır; tamamlanmış oturumda yineleme aynı eki döndürür; dosyayı yerinde bulup satırı bulamayan yineleme uzunluğu ve özeti
-  denetleyip işi bitirir. Oturum 24 saatte düşer; **tamamlanmış ama mesaja bağlanmamış yükleme yedi gün tutulur** (bekleyen
+  oturum ve alınan parçalar SQL'dedir (düğümden bağımsız). Ön çalışmanın gösterdiği kurallar: parça yazılır, diske boşaltılır,
+  SQL'e kaydedilir, ancak ondan sonra yanıtlanır; **kaydedilmiş parça yeniden yazılmaz**, yinelenen gönderim SQL'den yanıtlanır
+  (yarıda ölen bir yazar parçayı bozuk bırakabiliyor); geçici dosyanın hiçbir tutamacı silmeyi paylaşmaz (paylaşırsa yerine alma
+  başarılı olur ve geç kalan bir yazma son dosyayı bozar), yerine almadaki paylaşım ihlali "yeniden dene"dir; tamlık dosyanın
+  uzunluğundan değil SQL satırlarından okunur. **Tamamlama yinelenebilir ve dosyayı okumaz**: parçaların tamlığını SQL'den
+  denetler, son anahtarı yerine almadan önce SQL'e yazar; tamamlanmış oturumda yineleme aynı eki döndürür; dosyayı yerinde
+  bulan yineleme satırı bitirir. **İçeriği kanıtlayan, her tamamlamadan sonra (tarama kapalıyken de) çalışan iştir**: dosyayı
+  bir kez okur, her parçanın SHA-256'sını SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve (tarama açıksa) aynı
+  baytları tarayıcıya verir; uyuşmayan parça eki "taranamadı" durumunda bitirir. Oturum 24 saatte düşer; **tamamlanmış ama mesaja bağlanmamış yükleme yedi gün tutulur** (bekleyen
   gönderim çevrimdışı kalabilir); süresi geçmiş başvuru adlı kalıcı hatadır. Paydaki anahtar kullanıcının verdiği adı
   taşımaz. Yükleme ve indirme yalnız HTTP'dir.
 - **T9. Önizleme (K12'nin önerilen yanıtıyla)**: gönderen istemci görselin küçük resmini, boyutlarını ve bulanık yer
@@ -229,8 +236,12 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
     değilse yalnız ek satırı. Silinmiş mesaja `rev` harcanmaz; silinen mesaj ek taşımaz.
   - *Yayın*: `rev`'i yazan tarama işidir; yayını yayına katılan bir düğüm yapar (yalnız `worker` taşıyan düğüm sonucu, `api`
     düğümlerinin aldığı küçük bir işe devreder). `doctor` hangi düğümün taradığını ve yayınladığını söyler.
-  - *Boyut*: eklerin tel üstündeki sınırları (ad, tür, yer tutucu uzunlukları) sabitlenir ve çerçeveye sığma hesabına en kötü
-    durum terimi olarak girer; gönderim, düzenleme, tepki ve tarama yazımı aynı tek formülle ölçer.
+  - *Boyut*: eklerin tel üstündeki sınırları sabittir ve çerçeveye sığma hesabına en kötü durum terimi olarak girer; gönderim,
+    düzenleme, tepki ve tarama yazımı aynı tek formülle ölçer. Ön çalışmanın sayılarıyla (JSON kodlaması bir emojiyi ve `<`'yi
+    birim başına 6 bayta çıkarır; 255 birimlik adlarla on ek M3'ün en kötü mesajının yanına sığmıyor): ad en çok 100 UTF-16
+    birimi (istemci daha uzun adı ortasından kısaltır, uzantıyı korur); tür `type/subtype`, en çok 100, yalnız RFC 6838'in
+    kısıtlı ad karakterleri, parametresiz; yer tutucu en çok 64, yalnız blurhash alfabesi. Üçü de yükleme oturumu açılırken
+    doğrulanır. Terim `64 + n·(256 + 6·ad + tür + yer tutucu)`: on ek için 10.264 bayt, en kötü mesaj 65.168 ≤ 65.536.
   - *Ek alanları*: kimlik, ad, tür, boyut, genişlik, yükseklik, yer tutucu, durum, "önizlemesi var".
   - *Düzenleme*: dosya mesajının açıklaması düzenlenebilir ve boşaltılabilir (boş gövde kuralı yalnız `FILE` türünde gevşer);
     ekler düzenlemeyle değişmez.
@@ -259,12 +270,19 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
     "yükleme iptal oldu, dosyayı yeniden ekleyin" görünür.
   - Görsel satırının yüksekliği mesajla gelen boyutlardan önceden bellidir.
 - **T13. AMSI.** Tarama işi `worker` rolündedir; dosya tek arabellek olarak taranır (algılama parça sınırında bölünmesin),
-  eşzamanlı tarama ikiyle sınırlıdır; AMSI büyük arabelleği reddederse oturumlu parçalara düşülür (yazan ölçer ve söyler).
+  eşzamanlı tarama ikiyle sınırlıdır (100 MiB'lık tek arabellek ~145 ms'de taranıyor, arabellek kopyalanmıyor; eşlenmiş dosya
+  görünümü ya da havuzdan tek yerel arabellek kullanılır, 100 MiB'lık yönetilen dizi değil). **AMSI büyük arabelleği reddetmez:
+  sağlayıcıya özgü bir boyutun üstünde taramadan "algılanmadı" der** (ön çalışma: bu Defender yapısında 128 MiB'a kadar tarıyor,
+  129 MiB ve üstünü 3–5 ms'de geçiriyor). Bu yüzden: (a) tarama açıkken dosya sınırı 128 MiB'ı aşamaz (yapılandırma hatası);
+  (b) "temiz" yalnız kanıtı olan düğümde verilir: sınama metni, yapılandırılmış en büyük dosya boyutundaki bir arabelleğin
+  **sonunda** algılanmıştır; kanıt sağlayıcının kimliği ve sürümüyle saklanır, sağlayıcı değişince yenilenir; geçerli kanıt
+  yokken dosyalar "taranmadı" durumunda kalır (K5). Kanıtın kendiliğinden mi yoksa yalnız `doctor` ile mi yenileneceği,
+  laboratuvar sınama metninin olay günlüğünde ne bıraktığını gösterdikten sonra (K8) kararlaştırılır.
   Kuyruk: tarama işinin kendi bayatlık süresi ve geri alınması vardır; ölü kutusuna düşen tarama "taranamadı" durumunu `rev`
   ile yazar; tamamlamada kuyruğa ekleme aynı işlemdedir ya da bekleyen ve canlı işi olmayan ekleri bulan bir süpürme vardır.
   Tarayıcı bir arayüzün arkasındadır (testlerde sahte; ölçümde yalnız karar sahtedir, arabellek gerçektir). Sağlayıcının
-  varlığı kayıttan okunur, çalıştığı `doctor`'ın sınama metniyle kanıtlanır (kriter 3); hizmet açılışında sınama metni
-  taranmaz (her açılışta algılama olayı üretmesin).
+  varlığı kayıttan okunur, çalıştığı sınama metniyle kanıtlanır (kriter 3); hizmet her açılışta sınama metnini taramaz
+  (her açılışta algılama olayı üretmesin).
 - **T14. Özellik düzeyi 4 ve kilit.** Sözleşmenin imzaları dalga 0'da donar: `m4-contracts` proto alanlarını, gövdesi 501
   olan uç imzalarını (yükleme, dosya, güncelleme, grup adı), DTO'ları ve eşlik testini, üretilen istemci tiplerini ve
   protokol metnini birlikte getirir; dalga 1 paketleri donmuş imzaların arkasını doldurur ve OpenAPI belgesini değiştirmez.
@@ -331,6 +349,12 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-measure` | Kriterin 2 (tarayıcı ayakları), 7 ve 8. satırları; yük aracına yükleme kipi; kayıt |
 | `m4-lab` | Laboratuvar penceresi (K2b): kriterin 5 (laboratuvar ayağı) ve 6. satırları, gerçek pay, gerçek AMSI; kayıt |
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
+
+### Dalga 0'ın durumu
+- `m4-files-spike` bitti (2026-12-05; yazıldı, bağımsız okundu, bir kez düzeltildi): sonuçları T8, T10 ve T13'e işlendi.
+  Laboratuvara kalanlar: SMB/DFS ayakları (çöken düğümün kalıcı tutamaçları yerine almayı ne kadar bekletir, seyrek dosya,
+  boşaltmanın bedeli, paylaşım üzerinde eşleme), 128 MiB eşiğinin sınama metniyle doğrulanması, tek TLS HTTP/2 bağlantısı
+  üzerinden on yüklemenin hızı (Kestrel'in pencere varsayılanları ölçülmeden değişmez).
 
 ### Sıra, paralellik ve makine
 Dalga 0'ın paketleri paraleldir; `m4-desktop-spike`'ın A bölümünün kararı gelmeden masaüstü paketleri, `m4-contracts`
