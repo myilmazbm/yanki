@@ -133,6 +133,28 @@ public static class TeamSql
                                        WHERE me.conversation_id = ch.id AND me.user_id = @user_id) THEN 1 ELSE 0 END)
         """;
 
+    /// <summary>
+    /// M4 (T16, docs/protocol.md "Kanal adı tekilliği (T16)"): the stored titles of the channels of <c>@team_id</c> that
+    /// <c>@user_id</c> sees in the team's channel list (every public channel, the private ones it is a member of, every
+    /// private one when <c>@team_role</c> is the team owner's 1; archived ones included), General
+    /// (<c>@gid</c>) and the channel being renamed (<c>@self</c>, NULL on creation) excepted. The same visibility as the
+    /// list (<c>SqlTeamStore</c>'s phase one) and the same seek on the <c>team_id</c> index. Run under the <c>teams</c> row
+    /// lock: every write that creates or renames a channel, or changes who sees which channel, holds it. Which channels
+    /// are visible is decided per row by membership only, so the work does not depend on a hidden channel's title.
+    /// </summary>
+    public const string VisibleChannelTitles = """
+        SELECT c.title
+        FROM dbo.conversations AS c WITH (FORCESEEK)
+        WHERE c.team_id = @team_id
+          AND c.type = 2
+          AND c.title IS NOT NULL
+          AND (@gid IS NULL OR c.id <> @gid)
+          AND (@self IS NULL OR c.id <> @self)
+          AND (ISNULL(c.visibility, 0) = 0
+               OR @team_role = 1
+               OR EXISTS (SELECT 1 FROM dbo.conversation_members AS me WHERE me.conversation_id = c.id AND me.user_id = @user_id));
+        """;
+
     /// <summary>The caller's sync row of <c>@cid</c> (the shape <c>/sync</c> returns).</summary>
     public const string SyncRow = $"""
         SELECT {SqlConversationReader.SyncColumns}

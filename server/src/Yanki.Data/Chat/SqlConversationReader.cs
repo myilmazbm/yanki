@@ -18,6 +18,8 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
     /// The caller's <c>/sync</c> row columns (aliases <c>c</c> conversation, <c>cm</c> member, <c>d</c> dm pair), in
     /// the order <see cref="ReadSyncRow"/> reads them. Shared with the conversation writer. The last mention of everyone
     /// is NULL below the member's visibility bound (K7): the row does not tell which message below it mentioned everyone.
+    /// M4 (T16): <c>cm.joined_at</c> is the row's <c>joinedAt</c>; <c>IX_conversation_members_user_id</c> does not include
+    /// it, so <c>/sync</c> reads it with one key lookup per member row (measured, docs/m4-measurements.md).
     /// </summary>
     internal const string SyncColumns =
         "c.id, c.type, c.title, d.user_a, d.user_b, c.last_seq, c.last_rev, cm.last_read_seq, cm.visible_from_seq, " +
@@ -25,7 +27,7 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
         "c.team_id, c.visibility, CONVERT(bit, CASE WHEN tm.general_conversation_id = c.id THEN 1 ELSE 0 END), c.topic, " +
         "c.archived, cm.mention_count, " +
         "CASE WHEN c.last_everyone_mention_seq >= cm.visible_from_seq THEN c.last_everyone_mention_seq END, " +
-        "cm.muted, cm.notify_level";
+        "cm.muted, cm.notify_level, cm.joined_at";
 
     /// <summary>
     /// The joins behind <see cref="SyncColumns"/>, from <c>conversation_members AS cm</c>: one clustered seek per member
@@ -569,7 +571,8 @@ public sealed class SqlConversationReader(SqlConnectionSource connections) : ICo
             reader.GetInt32(offset + 17),
             reader.IsDBNull(offset + 18) ? null : reader.GetInt64(offset + 18),
             reader.GetBoolean(offset + 19),
-            (NotifyLevel)reader.GetByte(offset + 20));
+            (NotifyLevel)reader.GetByte(offset + 20),
+            ChatSql.ReadUtc(reader, offset + 21));
     }
 
     /// <summary>

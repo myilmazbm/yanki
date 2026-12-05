@@ -328,6 +328,95 @@ public sealed class SqlConversationWriter(SqlConnectionSource connections, TimeP
         SELECT @status, @members_rev, @new_owner;
         """;
 
+    // M4 (T16): the group rename. The conversation row lock first (the lock a send and a member write take), then the
+    // membership as a fresh statement under it, so a member removed a moment ago is answered "not a member". Statuses as
+    // above: 0 changed, 1 no change, 2 not a member, 3 not a group. Nothing but the title and updated_at moves.
+    private const string RenameGroupSql = $"""
+        SET XACT_ABORT ON;
+        SET NOCOUNT ON;
+        DECLARE @type tinyint, @members_rev bigint, @status tinyint, @title0 nvarchar(2000);
+        DECLARE @cid uniqueidentifier = @conversation_id, @user_id uniqueidentifier = @actor_id;
+
+        BEGIN TRANSACTION;
+
+        SELECT @type = c.type, @members_rev = c.members_rev, @title0 = c.title
+        FROM dbo.conversations AS c WITH (UPDLOCK, ROWLOCK)
+        WHERE c.id = @conversation_id;
+
+        IF @type IS NULL OR NOT EXISTS (SELECT 1 FROM dbo.conversation_members WHERE conversation_id = @conversation_id AND user_id = @actor_id)
+        BEGIN
+            SET @status = 2;
+        END
+        ELSE IF @type <> 1
+        BEGIN
+            SET @status = 3;
+        END
+        ELSE IF @title0 IS NOT NULL AND @title0 = @title COLLATE Latin1_General_BIN2 AND DATALENGTH(@title0) = DATALENGTH(@title)
+        BEGIN
+            SET @status = 1;
+        END
+        ELSE
+        BEGIN
+            UPDATE dbo.conversations SET title = @title, updated_at = @now WHERE id = @conversation_id;
+            SET @status = 0;
+        END;
+
+        COMMIT TRANSACTION;
+
+        SELECT @status, @members_rev;
+        IF @status IN (0, 1)
+        BEGIN
+            SELECT {SqlConversationReader.SyncColumns}
+            FROM dbo.conversation_members AS cm
+            {SqlConversationReader.SyncJoins}
+            WHERE cm.conversation_id = @cid AND cm.user_id = @user_id;
+        END;
+        """;
+
+    /// <inheritdoc />
+    public Task<GroupRenameResult> RenameGroupAsync(Guid conversationId, Guid actorId, string title, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        DateTime now = SqlTime.UtcNow(timeProvider);
+
+        return ChatSql.RunAsync(
+            connections,
+            RenameGroupSql,
+            command =>
+            {
+                ChatSql.AddGuid(command, "@conversation_id", conversationId);
+                ChatSql.AddGuid(command, "@actor_id", actorId);
+                command.Parameters.Add("@title", SqlDbType.NVarChar, 2000).Value = title;
+                SqlTime.AddTimestamp(command, "@now", now);
+            },
+            async (command, ct) =>
+            {
+                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct))
+                {
+                    throw new InvalidOperationException("The group rename batch returned no status.");
+                }
+
+                byte status = reader.GetByte(0);
+                long membersRev = ChatSql.GetInt64OrZero(reader, 1);
+                SyncConversationRecord? row = null;
+                if (await reader.NextResultAsync(ct) && await reader.ReadAsync(ct))
+                {
+                    row = SqlConversationReader.ReadSyncRow(reader, actorId);
+                }
+
+                return status switch
+                {
+                    0 => new GroupRenameResult(MemberChangeStatus.Changed, membersRev, row),
+                    1 => new GroupRenameResult(MemberChangeStatus.NoChange, membersRev, row),
+                    2 => new GroupRenameResult(MemberChangeStatus.NotMember, 0, null),
+                    3 => new GroupRenameResult(MemberChangeStatus.NotGroup, 0, null),
+                    _ => throw new InvalidOperationException($"The group rename batch returned an unknown status {status}."),
+                };
+            },
+            cancellationToken);
+    }
+
     /// <inheritdoc />
     public Task<DmLookup> FindDmAsync(Guid userId, Guid peerId, CancellationToken cancellationToken) =>
         ChatSql.RunAsync(

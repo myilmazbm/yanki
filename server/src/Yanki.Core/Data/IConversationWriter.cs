@@ -71,7 +71,24 @@ public interface IConversationWriter
     /// leaving leaves the group memberless. The removed member's row is deleted (K7).
     /// </summary>
     Task<RemoveMemberResult> RemoveMemberAsync(Guid conversationId, Guid actorId, Guid targetUserId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M4 (T16, docs/protocol.md "Grup adı (T16)"): sets a group's title. Checks, in order and in one transaction under the
+    /// conversation row lock: the actor is a member (else <see cref="MemberChangeStatus.NotMember"/>); a group (else
+    /// <see cref="MemberChangeStatus.NotGroup"/>); a title equal to the stored one (ordinal) is
+    /// <see cref="MemberChangeStatus.NoChange"/> and writes nothing; otherwise <see cref="MemberChangeStatus.Changed"/>.
+    /// No counter moves. The title is already non-empty and within <c>ChatOptions.MaxGroupTitleLength</c> (the caller's).
+    /// The default body refuses, so a test double of the M2 writer compiles without it.
+    /// </summary>
+    Task<GroupRenameResult> RenameGroupAsync(Guid conversationId, Guid actorId, string title, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This conversation writer does not rename groups.");
 }
+
+/// <summary>Result of <see cref="IConversationWriter.RenameGroupAsync"/>.</summary>
+/// <param name="Status">Changed, NoChange, NotMember or NotGroup.</param>
+/// <param name="MembersRev">The group's member version (unchanged by a rename), for Changed and NoChange.</param>
+/// <param name="Conversation">The actor's sync row after the request, for Changed and NoChange.</param>
+public sealed record GroupRenameResult(MemberChangeStatus Status, long MembersRev, SyncConversationRecord? Conversation);
 
 /// <summary>Outcome of a lookup before creation.</summary>
 public enum LookupStatus

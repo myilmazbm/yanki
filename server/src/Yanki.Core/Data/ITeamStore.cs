@@ -93,7 +93,12 @@ public interface ITeamStore
     Task<ChannelCreateResult> FindChannelCreationAsync(Guid teamId, Guid creatorId, Guid requestId, CancellationToken cancellationToken) =>
         throw Pending();
 
-    /// <summary>Creates a channel (the creator its owner, <c>last_read_seq</c> 0, <c>members_rev</c> 1) within the team's channel cap.</summary>
+    /// <summary>
+    /// Creates a channel (the creator its owner, <c>last_read_seq</c> 0, <c>members_rev</c> 1) within the team's channel cap.
+    /// M4 (T16): after the cap and under the <c>teams</c> row lock, <see cref="TeamOutcomeStatus.Conflict"/> when a channel
+    /// the creator sees in the team's channel list (archived ones included, General never) has the same folded title
+    /// (<c>NameFolding</c>, ordinal); a channel the creator cannot see never conflicts.
+    /// </summary>
     Task<ChannelCreateResult> CreateChannelAsync(ChannelCreateRequest request, CancellationToken cancellationToken) => throw Pending();
 
     /// <summary>
@@ -120,6 +125,8 @@ public interface ITeamStore
     /// <summary>
     /// Title, topic (<c>""</c> clears it) and archive state; whether the team owner may without membership comes from the
     /// request's requirement (<see cref="ConversationRoleRequirement.TeamOwnerWithoutMembership"/>).
+    /// M4 (T16): a title that differs from the stored one is checked as on creation, after every other check and right
+    /// before the write (<see cref="TeamOutcomeStatus.Conflict"/>); the channel never conflicts with itself.
     /// </summary>
     Task<ChannelWriteResult> UpdateChannelAsync(ChannelUpdateRequest request, CancellationToken cancellationToken) => throw Pending();
 
@@ -259,6 +266,12 @@ public enum TeamOutcomeStatus
 
     /// <summary>Lookup only: nothing exists for the key yet.</summary>
     Absent = 9,
+
+    /// <summary>
+    /// M4 (T16): <c>409 conflict</c>: another channel of the team that the caller sees in its channel list has the same
+    /// folded title (docs/protocol.md "Kanal adı tekilliği (T16)"). Nothing was written.
+    /// </summary>
+    Conflict = 10,
 }
 
 /// <summary>A team as one member sees it (docs/protocol.md "Takım nesnesi").</summary>

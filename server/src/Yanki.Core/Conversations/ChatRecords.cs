@@ -171,8 +171,13 @@ public sealed record ThreadSummaryRecord(int ReplyCount, long LastReplySeq, Date
 /// <param name="LastEveryoneSeq">M3 (T4, K6): seq of the latest mention of everyone; null when there was none.</param>
 /// <param name="Muted">M3 (T6): the member muted the conversation.</param>
 /// <param name="NotifyLevel">M3 (T6): the member's notification level.</param>
+/// <param name="JoinedAt">
+/// M4 (T16): <c>conversation_members.joined_at</c>, when the member's current membership began (UTC; a member removed and
+/// added again has the time of the new row); null when the source does not read it (docs/protocol.md "<c>/sync</c>
+/// satırının M4 alanı (T16)").
+/// </param>
 /// <remarks>
-/// The M3 parameters are optional and default to the value the protocol writes nothing for (docs/protocol.md "HTTP
+/// The M3 and M4 parameters are optional and default to the value the protocol writes nothing for (docs/protocol.md "HTTP
 /// API (M3)", the "Yoksa" column): a row built the M2 way serializes byte for byte as in M2.
 /// </remarks>
 public sealed record SyncConversationRecord(
@@ -195,7 +200,8 @@ public sealed record SyncConversationRecord(
     int MentionCount = 0,
     long? LastEveryoneSeq = null,
     bool Muted = false,
-    NotifyLevel NotifyLevel = NotifyLevel.All)
+    NotifyLevel NotifyLevel = NotifyLevel.All,
+    DateTime? JoinedAt = null)
 {
     /// <summary>Ids and counters only; never the title.</summary>
     public override string ToString() =>

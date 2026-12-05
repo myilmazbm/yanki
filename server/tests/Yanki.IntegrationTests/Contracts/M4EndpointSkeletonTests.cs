@@ -26,6 +26,11 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "DELETE", $"/api/v1/uploads/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
+    };
+
+    /// <summary>Client routes whose body is filled (m4-contract-list: the group rename): out of the 501 check only.</summary>
+    public static TheoryData<string, string> FilledClientRoutes => new()
+    {
         { "PATCH", $"/api/v1/conversations/{Id}" },
     };
 
@@ -59,6 +64,27 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
         Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(FilledClientRoutes))]
+    public async Task Every_filled_m4_client_route_requires_a_session_and_answers_behind_it(string method, string path)
+    {
+        using HttpClient anonymous = factory.CreateClient();
+        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
+        using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
+
+        using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
+        using HttpResponseMessage answered = await SendAsync(member, method, path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Equal(
+            """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
+            await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
+
+        // No such conversation for this caller: the protocol's first answer, from the filled body.
+        Assert.Equal(HttpStatusCode.NotFound, answered.StatusCode);
+        Assert.Contains("\"code\":\"not_found\"", await answered.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
     }
 
     [Theory]

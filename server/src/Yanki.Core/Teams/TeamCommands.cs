@@ -378,7 +378,8 @@ public sealed class TeamCommands
     /// <summary>
     /// <c>POST /api/v1/teams/{teamId}/channels</c>: not a member → NotFound; format → BadRequest; the key exists →
     /// Existing (NotFound when the creator left the channel); title or topic too long → LimitExceeded; creation bucket →
-    /// RateLimited; the team's channel cap → LimitExceeded; create (<c>MembershipChanged{membersRev: 1}</c> to the creator).
+    /// RateLimited; the team's channel cap → LimitExceeded; M4 (T16): the folded title of a channel the creator sees →
+    /// Conflict; create (<c>MembershipChanged{membersRev: 1}</c> to the creator).
     /// </summary>
     public async Task<TeamOutcome<SyncConversationRecord>> CreateChannelAsync(Guid teamId, Guid creatorId, CreateChannelInput? input, bool tooLarge, CancellationToken cancellationToken)
     {
@@ -432,6 +433,11 @@ public sealed class TeamCommands
                 // "Konuşma oluşturma … yalnız 201": only a creation spends the creation bucket.
                 _budgets.RefundCreate(creatorId);
                 return TeamOutcome<SyncConversationRecord>.Fail(ConversationOutcomeStatus.LimitExceeded);
+
+            case TeamOutcomeStatus.Conflict:
+                // M4 (T16): the name clashes with a channel the creator sees; nothing was created, so nothing is spent.
+                _budgets.RefundCreate(creatorId);
+                return TeamOutcome<SyncConversationRecord>.Fail(ConversationOutcomeStatus.Conflict);
 
             case TeamOutcomeStatus.NotFound:
             case TeamOutcomeStatus.CreatorNotMember:
@@ -674,7 +680,8 @@ public sealed class TeamCommands
     /// <summary>
     /// <c>PATCH /api/v1/channels/{id}</c>: no such channel, or neither a member nor the team owner → NotFound; format →
     /// BadRequest; effective role short → Forbidden; General's title or archive state → Forbidden; length →
-    /// LimitExceeded; management bucket → RateLimited; write (<c>ConversationUpdated</c> to the members when it changed).
+    /// LimitExceeded; management bucket → RateLimited; M4 (T16): a new title whose folded form a channel the caller sees
+    /// already has → Conflict; write (<c>ConversationUpdated</c> to the members when it changed).
     /// </summary>
     public async Task<TeamOutcome<ChannelRecord>> UpdateChannelAsync(Guid channelId, Guid actorId, ChannelPatch? patch, bool tooLarge, CancellationToken cancellationToken)
     {
@@ -715,6 +722,10 @@ public sealed class TeamCommands
 
             case TeamOutcomeStatus.NoChange:
                 return TeamOutcome<ChannelRecord>.Ok(Required(result.Channel));
+
+            case TeamOutcomeStatus.Conflict:
+                // M4 (T16): the check stands after the bucket in the protocol's order, so the request spent it.
+                return TeamOutcome<ChannelRecord>.Fail(ConversationOutcomeStatus.Conflict);
 
             default:
                 return RefundedFailure<ChannelRecord>(actorId, result.Status);

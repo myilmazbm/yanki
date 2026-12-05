@@ -496,73 +496,72 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         {ChannelCreationResultSql}
         """;
 
-    private const string CreateChannelSql = $"""
+    // M4 (T16): a creation is two batches in one client transaction, because the folding (NameFolding) is C#'s and the
+    // name check must hold the teams row lock from the read of the titles to the insert. Phase one: the key (an existing
+    // key answers as before, before any check), the teams row lock, the key again under it (a request with the same key
+    // that held the lock first has committed by now), membership and the cap; then status 255 and the titles of the
+    // channels the creator sees (TeamSql.VisibleChannelTitles), the transaction still open. The caller folds and compares;
+    // a clash rolls back (409), otherwise phase two inserts in the same transaction.
+    private const string CreateChannelCheckSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
-        DECLARE @cid uniqueidentifier, @status tinyint = 3, @status_fail tinyint, @found bit, @trole tinyint, @count int;
+        DECLARE @cid uniqueidentifier, @status tinyint = 3, @status_fail tinyint, @found bit, @team_role tinyint, @count int,
+                @gid uniqueidentifier, @self uniqueidentifier;
         {ChannelKeyLookupSql}
 
         IF @cid IS NULL
         BEGIN
-            BEGIN TRY
-                BEGIN TRANSACTION;
-
-                SELECT @found = 1 FROM dbo.teams WITH (UPDLOCK, ROWLOCK) WHERE id = @team_id;
-                SELECT @trole = role FROM dbo.team_members WHERE team_id = @team_id AND user_id = @user_id;
-
-                IF @found IS NULL OR @trole IS NULL
-                BEGIN
-                    SET @status_fail = 4;
-                END
-                ELSE
-                BEGIN
-                    -- P5: the cap counts every channel of the team (archived ones and General too), along the filtered index.
-                    SELECT @count = COUNT(*) FROM dbo.conversations WHERE team_id = @team_id;
-                    IF @count >= @max_channels
-                    BEGIN
-                        SET @status_fail = 7;
-                    END
-                    ELSE
-                    BEGIN
-                        INSERT INTO dbo.conversations
-                            (id, type, home_domain, team_id, title, topic, last_seq, last_rev, members_rev, archived, visibility,
-                             member_count, created_by, create_request_id, created_at, updated_at)
-                        SELECT @new_id, 2, t.home_domain, @team_id, @title, @topic, 0, 0, 1, 0, @visibility, 1,
-                               @user_id, @request_id, @now, @now
-                        FROM dbo.teams AS t
-                        WHERE t.id = @team_id;
-
-                        INSERT INTO dbo.conversation_members
-                            (conversation_id, user_id, role, last_read_seq, mention_count, muted, notify_level, joined_at, visible_from_seq)
-                        VALUES (@new_id, @user_id, 2, 0, 0, 0, 0, @now, 1);
-
-                        SELECT @cid = @new_id, @status = 2;
-                    END;
-                END;
-
-                COMMIT TRANSACTION;
-            END TRY
-            BEGIN CATCH
-                IF XACT_STATE() <> 0
-                BEGIN
-                    ROLLBACK TRANSACTION;
-                END;
-
-                IF ERROR_NUMBER() NOT IN (2601, 2627)
-                BEGIN
-                    THROW;
-                END;
-
-                -- A concurrent request with the same key created it first.
-                SET @status_fail = NULL;
-                {ChannelKeyLookupSql}
-                IF @cid IS NULL
-                BEGIN
-                    THROW;
-                END;
-            END CATCH;
+            SELECT @found = 1, @gid = general_conversation_id FROM dbo.teams WITH (UPDLOCK, ROWLOCK) WHERE id = @team_id;
+            {ChannelKeyLookupSql}
         END;
 
+        IF @cid IS NULL
+        BEGIN
+            SELECT @team_role = role FROM dbo.team_members WHERE team_id = @team_id AND user_id = @user_id;
+            IF @found IS NULL OR @team_role IS NULL
+            BEGIN
+                SET @status_fail = 4;
+            END
+            ELSE
+            BEGIN
+                -- P5: the cap counts every channel of the team (archived ones and General too), along the filtered index.
+                SELECT @count = COUNT(*) FROM dbo.conversations WHERE team_id = @team_id;
+                IF @count >= @max_channels
+                BEGIN
+                    SET @status_fail = 7;
+                END;
+            END;
+
+            IF @status_fail IS NULL
+            BEGIN
+                SELECT CONVERT(tinyint, 255);
+                {TeamSql.VisibleChannelTitles}
+                RETURN;
+            END;
+        END;
+
+        {ChannelCreationResultSql}
+        """;
+
+    // Phase two of a creation, in phase one's transaction (the teams row is still locked by it).
+    private const string CreateChannelInsertSql = $"""
+        SET XACT_ABORT ON;
+        SET NOCOUNT ON;
+        DECLARE @cid uniqueidentifier, @status tinyint = 2, @status_fail tinyint;
+
+        INSERT INTO dbo.conversations
+            (id, type, home_domain, team_id, title, topic, last_seq, last_rev, members_rev, archived, visibility,
+             member_count, created_by, create_request_id, created_at, updated_at)
+        SELECT @new_id, 2, t.home_domain, @team_id, @title, @topic, 0, 0, 1, 0, @visibility, 1,
+               @user_id, @request_id, @now, @now
+        FROM dbo.teams AS t
+        WHERE t.id = @team_id;
+
+        INSERT INTO dbo.conversation_members
+            (conversation_id, user_id, role, last_read_seq, mention_count, muted, notify_level, joined_at, visible_from_seq)
+        VALUES (@new_id, @user_id, 2, 0, 0, 0, 0, @now, 1);
+
+        SET @cid = @new_id;
         {ChannelCreationResultSql}
         """;
 
@@ -859,6 +858,33 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
             FROM dbo.conversations AS ch
             JOIN dbo.teams AS tt ON tt.id = ch.team_id
             WHERE ch.id = @channel_id;
+        END;
+        """;
+
+    // M4 (T16): phase one of a member's update that carries a title, in a client transaction that phase two (the update
+    // above, unchanged) continues: the locks and checks of the update; when it would pass them and the title differs from
+    // the stored one (ordinal), 1 and the titles of the other channels the caller sees, else 0 (phase two answers as
+    // before). The caller folds and compares; a clash rolls back (409).
+    private const string UpdateChannelTitleCheckSql = $"""
+        SET XACT_ABORT ON;
+        SET NOCOUNT ON;
+        DECLARE @title0 nvarchar(2000), @check bit = 0, @self uniqueidentifier = @channel_id, @user_id uniqueidentifier = @actor_id;
+        {TeamSql.ChannelPrelude}
+        {TeamSql.Permits}
+
+        IF @locked IS NOT NULL AND (@role IS NOT NULL OR @team_role = 1) AND @permitted = 1 AND @general = 0
+        BEGIN
+            SELECT @title0 = title FROM dbo.conversations WHERE id = @channel_id;
+            IF NOT (@title0 IS NOT NULL AND @title = @title0 COLLATE Latin1_General_BIN2 AND DATALENGTH(@title) = DATALENGTH(@title0))
+            BEGIN
+                SET @check = 1;
+            END;
+        END;
+
+        SELECT @check;
+        IF @check = 1
+        BEGIN
+            {TeamSql.VisibleChannelTitles}
         END;
         """;
 
@@ -1266,14 +1292,15 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<ChannelCreateResult> CreateChannelAsync(ChannelCreateRequest request, CancellationToken cancellationToken)
+    public async Task<ChannelCreateResult> CreateChannelAsync(ChannelCreateRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         DateTime now = SqlTime.UtcNow(timeProvider);
+        string folded = NameFolding.Fold(request.Title);
 
-        return ChatSql.RunAsync(
+        ChannelCreateResult? result = await ChatSql.RunAsync(
             connections,
-            CreateChannelSql,
+            CreateChannelCheckSql,
             command =>
             {
                 ChatSql.AddGuid(command, "@team_id", request.TeamId);
@@ -1286,8 +1313,70 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 ChatSql.AddInt32(command, "@max_channels", request.MaxChannelsPerTeam);
                 SqlTime.AddTimestamp(command, "@now", now);
             },
-            (command, ct) => ReadChannelCreationAsync(command, request.CreatorId, ct),
+            async (command, ct) =>
+            {
+                await using var transaction = (SqlTransaction)await command.Connection.BeginTransactionAsync(ct);
+                command.Transaction = transaction;
+
+                ChannelCreateResult? answered;
+                bool clash;
+                await using (SqlDataReader reader = await command.ExecuteReaderAsync(ct))
+                {
+                    await reader.ReadAsync(ct);
+                    byte status = reader.GetByte(0);
+                    if (status != CheckPassed)
+                    {
+                        answered = await ReadChannelCreationAsync(reader, status, request.CreatorId, ct);
+                        clash = false;
+                    }
+                    else
+                    {
+                        answered = null;
+                        clash = await reader.NextResultAsync(ct) && await AnyTitleFoldsToAsync(reader, folded, ct);
+                    }
+                }
+
+                if (answered is not null)
+                {
+                    await transaction.CommitAsync(ct);
+                    return answered;
+                }
+
+                if (clash)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return new ChannelCreateResult(TeamOutcomeStatus.Conflict, null);
+                }
+
+                command.CommandText = CreateChannelInsertSql;
+                ChannelCreateResult created;
+                try
+                {
+                    await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+                    await reader.ReadAsync(ct);
+                    created = await ReadChannelCreationAsync(reader, reader.GetByte(0), request.CreatorId, ct);
+                }
+                catch (SqlException ex) when (ChatSql.IsUniqueViolation(ex))
+                {
+                    // The same key, used at the same moment for a channel of another team (whose lock this request does
+                    // not hold), was inserted first; the transaction is gone (XACT_ABORT). The key's owner answers below.
+                    return null;
+                }
+
+                await transaction.CommitAsync(ct);
+                return created;
+            },
             cancellationToken);
+
+        if (result is not null)
+        {
+            return result;
+        }
+
+        ChannelCreateResult existing = await FindChannelCreationAsync(request.TeamId, request.CreatorId, request.RequestId, cancellationToken);
+        return existing.Status == TeamOutcomeStatus.Absent
+            ? throw new InvalidOperationException("A channel creation hit a unique key that no channel creation holds.")
+            : existing;
     }
 
     /// <inheritdoc />
@@ -1429,6 +1518,25 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         ArgumentNullException.ThrowIfNull(request);
         ChannelUpdate update = await RunChannelUpdateAsync(request.ChannelId, request.ActorId, request.Title, request.Topic, request.Archived, request.Required, audit: null, cancellationToken);
         return new ChannelWriteResult(update.Status, update.Channel, update.MembersRev);
+    }
+
+    /// <summary>Phase one's status when the creation may go on to the name check (no protocol status uses it).</summary>
+    private const byte CheckPassed = 255;
+
+    /// <summary>
+    /// Whether a title of the result set <paramref name="reader"/> is positioned on (one title column) folds to
+    /// <paramref name="folded"/> (ordinal). Reads every row, so the time spent depends on the number of visible channels
+    /// only, never on where a match stands.
+    /// </summary>
+    private static async Task<bool> AnyTitleFoldsToAsync(SqlDataReader reader, string folded, CancellationToken cancellationToken)
+    {
+        bool clash = false;
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            clash |= string.Equals(NameFolding.Fold(reader.GetString(0)), folded, StringComparison.Ordinal);
+        }
+
+        return clash;
     }
 
     /// <inheritdoc />
@@ -1789,9 +1897,15 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
         CancellationToken cancellationToken)
     {
         DateTime now = SqlTime.UtcNow(timeProvider);
+
+        // M4 (T16): a member's new title is checked for a name clash first (UpdateChannelTitleCheckSql), in the transaction
+        // the update then runs in. The administrator's archive carries no title and runs as one batch, as before.
+        bool checkTitle = title is not null && audit is null;
+        string? folded = checkTitle ? NameFolding.Fold(title!) : null;
+
         return ChatSql.RunAsync(
             connections,
-            UpdateChannelSql,
+            checkTitle ? UpdateChannelTitleCheckSql : UpdateChannelSql,
             command =>
             {
                 AddChannelActor(command, channelId, actorId);
@@ -1803,23 +1917,57 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
                 AddAudit(command, audit);
                 SqlTime.AddTimestamp(command, "@now", now);
             },
-            static async (command, ct) =>
+            async (command, ct) =>
             {
-                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
-                await reader.ReadAsync(ct);
-                var status = (TeamOutcomeStatus)reader.GetByte(0);
-                long rev = ChatSql.GetInt64OrZero(reader, 1);
-                Guid team = ChatSql.GetGuidOrNull(reader, 2) ?? Guid.Empty;
-                Guid general = ChatSql.GetGuidOrNull(reader, 3) ?? Guid.Empty;
-                ChannelRecord? channel = null;
-                if (await reader.NextResultAsync(ct) && await reader.ReadAsync(ct))
+                if (!checkTitle)
                 {
-                    channel = ReadChannel(reader);
+                    return await ReadChannelUpdateAsync(command, ct);
                 }
 
-                return new ChannelUpdate(status, rev, team, general, channel);
+                await using var transaction = (SqlTransaction)await command.Connection.BeginTransactionAsync(ct);
+                command.Transaction = transaction;
+                bool clash = false;
+                await using (SqlDataReader reader = await command.ExecuteReaderAsync(ct))
+                {
+                    await reader.ReadAsync(ct);
+                    if (reader.GetBoolean(0))
+                    {
+                        clash = await reader.NextResultAsync(ct) && await AnyTitleFoldsToAsync(reader, folded!, ct);
+                    }
+                }
+
+                if (clash)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return new ChannelUpdate(TeamOutcomeStatus.Conflict, 0, Guid.Empty, Guid.Empty, null);
+                }
+
+                // Phase two: the update itself under the locks phase one holds (it takes them again, harmlessly, and
+                // repeats its checks, which give the same answers); its own BEGIN/COMMIT nest in this transaction.
+                command.CommandText = UpdateChannelSql;
+                ChannelUpdate update = await ReadChannelUpdateAsync(command, ct);
+                await transaction.CommitAsync(ct);
+                return update;
             },
             cancellationToken);
+    }
+
+    /// <summary>Runs <see cref="UpdateChannelSql"/> on <paramref name="command"/> and reads its answer.</summary>
+    private static async Task<ChannelUpdate> ReadChannelUpdateAsync(SqlCommand command, CancellationToken cancellationToken)
+    {
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        var status = (TeamOutcomeStatus)reader.GetByte(0);
+        long rev = ChatSql.GetInt64OrZero(reader, 1);
+        Guid team = ChatSql.GetGuidOrNull(reader, 2) ?? Guid.Empty;
+        Guid general = ChatSql.GetGuidOrNull(reader, 3) ?? Guid.Empty;
+        ChannelRecord? channel = null;
+        if (await reader.NextResultAsync(cancellationToken) && await reader.ReadAsync(cancellationToken))
+        {
+            channel = ReadChannel(reader);
+        }
+
+        return new ChannelUpdate(status, rev, team, general, channel);
     }
 
     private async Task<ChannelPage?> ListChannelPageAsync(Guid teamId, Guid userId, bool all, ChannelListCursor? after, int limit, CancellationToken cancellationToken)
@@ -1959,7 +2107,13 @@ public sealed class SqlTeamStore(SqlConnectionSource connections, TimeProvider t
     {
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         await reader.ReadAsync(cancellationToken);
-        var status = (TeamOutcomeStatus)reader.GetByte(0);
+        return await ReadChannelCreationAsync(reader, reader.GetByte(0), userId, cancellationToken);
+    }
+
+    /// <summary>The rest of <see cref="ChannelCreationResultSql"/>'s answer after its status row (<paramref name="statusByte"/>).</summary>
+    private static async Task<ChannelCreateResult> ReadChannelCreationAsync(SqlDataReader reader, byte statusByte, Guid userId, CancellationToken cancellationToken)
+    {
+        var status = (TeamOutcomeStatus)statusByte;
         SyncConversationRecord? row = null;
         if (status is TeamOutcomeStatus.Created or TeamOutcomeStatus.Existing
             && await reader.NextResultAsync(cancellationToken)

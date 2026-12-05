@@ -1,0 +1,109 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T16, \"Grup adı (T16)\", \"/sync satırının M4 alanı (T16)\"). PATCH /api/v1/conversations/{id} renames a group: any member may, and every member gets ConversationUpdated; the answer is the caller's sync row, which carries joinedAt. The order: a non-member (or no such conversation) is 404 before anything else; a DM or a channel is 400 (a channel is renamed on the channel route); a body that is not an object with a non-empty string title is 400; the same title again is 200 without an event. Group titles are not unique: a second group may carry the same title. The /sync row carries joinedAt for every membership.",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "teams": [{ "name": "t1", "members": [{ "user": "alice", "role": "owner" }, "bob"] }],
+    "conversations": [
+      { "name": "g", "type": "group", "owner": "alice", "title": "Ekip", "members": ["alice", "bob"] },
+      { "name": "g2", "type": "group", "owner": "bob", "title": "Diğer", "members": ["bob", "carol"] },
+      { "name": "d", "type": "dm", "members": ["alice", "bob"] },
+      { "name": "general", "type": "channel", "team": "t1", "general": true, "members": ["alice", "bob"] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-700000004201", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 4 } }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-700000004202", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": { "id": "…", "welcome": { "sessionId": "…", "userId": "{{user:bob}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 4 } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": { "title": "Benim" } },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": [] },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:d}}", "json": { "title": "Ikimiz" } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:general}}", "json": { "title": "Genel" } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": { "title": "" } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": { "title": 7 } },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": { "title": "Diğer" } },
+      "response": {
+        "status": 200,
+        "json": { "conversation": { "id": "{{conv:g}}", "type": "group", "title": "Diğer", "role": "member", "joinedAt": "…" } }
+      }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "{{bind:cu}}", "conversationUpdated": { "conversationId": "{{conv:g}}" } } },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "{{ref:cu}}", "conversationUpdated": { "conversationId": "{{conv:g}}" } } },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PATCH", "path": "/api/v1/conversations/{{conv:g}}", "json": { "title": "Diğer" } },
+      "response": { "status": 200, "json": { "conversation": { "id": "{{conv:g}}", "title": "Diğer", "role": "owner" } } }
+    },
+    { "actor": "alice", "dir": "barrier" },
+    { "actor": "bob", "dir": "barrier" },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/sync" },
+      "response": {
+        "status": 200,
+        "json": {
+          "conversations": [
+            "{{unordered}}",
+            { "id": "{{conv:g}}", "type": "group", "title": "Diğer", "joinedAt": "…" },
+            { "id": "{{conv:g2}}", "type": "group", "title": "Diğer", "joinedAt": "…" },
+            { "id": "{{conv:d}}", "type": "dm", "joinedAt": "…" },
+            { "id": "{{conv:general}}", "general": true, "joinedAt": "…" }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -30,8 +30,8 @@ public sealed class M3SeamTests(M3SeamTests.Database database) : IClassFixture<M
     /// <summary>
     /// P19 (a): M2 data in SQL (rows as M2 wrote them, no M3 column set) answers M2's bytes on the history page, the
     /// change page and the <c>/sync</c> row, with the one change M3 allows: <c>,"thread":{}</c> on every root and the
-    /// page's <c>,"myReactions":{}</c>. The fakes' byte test (<c>M2AnswerBytesTests</c>) pins the mapping; this pins the
-    /// SQL reader under it.
+    /// page's <c>,"myReactions":{}</c>; M4 (T16) adds the row's <c>,"joinedAt":…</c> at its end (m4-contract-list re-pinned
+    /// it). The fakes' byte test (<c>M2AnswerBytesTests</c>) pins the mapping; this pins the SQL reader under it.
     /// </summary>
     [Fact]
     public async Task M2_rows_in_sql_answer_the_m2_bytes_with_only_the_m3_envelope_added()
@@ -63,7 +63,7 @@ public sealed class M3SeamTests(M3SeamTests.Database database) : IClassFixture<M
         JsonElement sync = await GetAsync(alice, "/api/v1/sync", cts.Token);
         JsonElement group = Assert.Single(sync.GetProperty("conversations").EnumerateArray());
         Assert.Equal(
-            $$"""{"id":"{{g}}","type":"group","lastSeq":"2","lastRev":"1","lastReadSeq":"1","visibleFromSeq":"1","membersRev":"1","role":"owner","lastMessageAt":"{{Text(group, "lastMessageAt")}}"}""",
+            $$"""{"id":"{{g}}","type":"group","lastSeq":"2","lastRev":"1","lastReadSeq":"1","visibleFromSeq":"1","membersRev":"1","role":"owner","lastMessageAt":"{{Text(group, "lastMessageAt")}}","joinedAt":"{{Text(group, "joinedAt")}}"}""",
             group.GetRawText());
     }
 
