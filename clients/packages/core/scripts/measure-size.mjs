@@ -6,9 +6,12 @@
 // deps" is the whole subtree, for an app that has no other protobuf-es user.
 //
 // Budgets (gzip, core only):
-//   * the chat client entry (`createChatClient`): 35 kB (25 kB for the M2 engine; raised to 34 kB when the
+//   * the chat client entry (`createChatClient`): 36 kB (25 kB for the M2 engine; raised to 34 kB when the
 //     M3 engine merged at 31.6 kB, docs/m3-plan.md P20; to 34.5 kB for the Activity view's "passed unseen"
-//     mark, P20 (hc); to 35 kB for the same mark on the own send, P20 (hd) (a));
+//     mark, P20 (hc); to 35 kB for the same mark on the own send, P20 (hd) (a); to 36 kB for M4,
+//     docs/m4-plan.md T12: 35.53 kB measured with the attachment in the message state and the file-send rules
+//     (about 0.5 kB) and the group rename, the join moment, the newer-store path and the pending-work hook
+//     (about 0.2 kB); the upload path itself is the separate entry below);
 //   * the upload entry (`@yanki/core/uploads`, `createFileSender`): 7 kB (M4, docs/m4-plan.md T12: a
 //     separate, lazily loaded entry with its own budget; 5.90 kB when it was written, 6.56 kB after its
 //     review's fixes, 0.16 kB of which is checking a caption's mentions and thread root at selection; a
@@ -73,7 +76,7 @@ try {
   const rows = [
     {
       label: 'createChatClient, core only',
-      budget: 35 * 1024,
+      budget: 36 * 1024,
       size: await measure({
         entry: entryFor('chat-client', 'createChatClient', 'src/sync/chat.ts'),
         external: EXTERNALS,

@@ -387,6 +387,18 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-lab` | Laboratuvar penceresi (K2b): kriterin 5 (laboratuvar ayağı) ve 6. satırları, gerçek pay, gerçek AMSI; kayıt |
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
 
+### Dalga 1'in durumu ve liderin kararları
+- `m4-client-core-files` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Kararlar: (a) **çekirdek bütçesi 35
+  kB'tan 36 kB'a çıktı** (T12'nin öngördüğü durum; ölçülen 35,53 kB: ek alanı ve dosya gönderim kuralları ~0,5 kB, grup
+  adı, katılma anı, daha yeni depo yolu ve bekleyen iş kancası ~0,2 kB; yükleme yolunun kendisi ayrı, tembel giriştir:
+  6,56 kB, bütçesi 7 kB); web'in ilk yükü değişmedi (248,07 / 250 kB) ve o bütçe aynen durur; sahibe bildirildi. (b)
+  Dosya mesajı bir dizinin yanıtı olabilir ve açıklamasında bahsetme taşıyabilir: çekirdek ikisini de taşır, `m4-web-files`
+  yazma alanı nerede açıksa orada dosya ekletir. (c) **M4 akışları**: her sunucu paketi kendi alanının akışını getirir
+  (düzey 4, kilit kendiliğinden dışarıda sayar); akışlardaki ham yükleme adımları istemci koşucusu için "yalnız sunucu"
+  adımlarıdır (istemcinin yükleme yolu kendi testleriyle, başvuru sunucusuna karşı sabitlenir: kesinti üç yerde, parça
+  yinelenmeden); `m4-level4` bütün M4 akışlarını iki koşucuda (SQL'li düğüm ve başvuru sunucusu) birlikte koşturur, farkı
+  kapatır ve dondurur.
+
 ### Dalga 0'ın durumu
 - `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
   sözleşme dondu, düzey 3'te kalır. `m4-files-store` da birleşti (aynı sırayla; liderin turu imzalı bildirimler için
