@@ -25,6 +25,7 @@ public sealed class RoleGatingTests : IDisposable
         "MinuteMetricsService",        // M3 (T11): the minute metrics listener runs on every node
         "HostExitMonitor",             // M3 (T11): the exit code, decided when the host stops
         "NodeRecordService",           // this node's cluster_nodes row, every role (the mesh's loop writes it on a mesh api node)
+        "FileShareMonitor",            // M4: returns at once unless the node runs api or worker (the gate needs every flag of its role)
     ];
 
     private static readonly Dictionary<string, NodeRole> GatedRoles = new(StringComparer.Ordinal)
