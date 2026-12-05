@@ -423,6 +423,7 @@ ya da kapalı olması ise düğüm yapılandırmasıdır ve her düğümde aynı
 | `Yanki:Files:ScanJobStaleSeconds` | int | `300` | 30–86.400 | Tarama işinin kendi bayatlık süresi: talebi bundan eski iş geri alınır (T13) |
 | `Yanki:Files:ShareProbeIntervalSeconds` | int | `15` | 5–3.600 | `api` ve `worker` düğümlerinin payı denetleme aralığı (yaz, boşalt, adlandır, oku, sil) |
 | `Yanki:Files:ShareProbeTimeoutSeconds` | int | `5` | 1–120 | Bundan uzun süren denetim payı "erişilemez" yapar |
+| `Yanki:Files:DeletedContentGraceDays` | int | `7` | 0–3.650 | Silinen mesajın eklerinin içeriği, silmeden bu kadar gün sonra paydan kaldırılır (ardından satırları): daha eski bir veritabanı yedeğine dönüldüğünde geri gelen mesajların dosyaları payda bulunsun diye. İki veritabanı yedeği arasındaki en uzun süreden (yalnız veritabanını geri yükleyebilecekseniz, geri yükleyeceğiniz en eski yedeğin yaşından) uzun olmalıdır. 0: bir sonraki süpürmede. Bu süre boyunca dosya payda durur, ürün içinden okunamaz. Süresi geçen bağlanmamış yüklemeler ve zararlı dosyalar beklemez (`docs/operations.md` §13.6). Süpürücünün öteki süreleri sözleşmenin ya da kodun sabitleridir |
 
 Sabitler (ayar değildir, sözleşmenin parçasıdır; tek evleri `Yanki.Core/Files/FileContract.cs`): parça 8 MiB
 (`PartBytes`), tamamlanmamış oturumun ömrü 24 saat (`UploadSessionLifetime`), bağlanmamış yüklemenin ömrü yedi gün
