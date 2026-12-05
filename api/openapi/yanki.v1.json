@@ -1994,6 +1994,830 @@
         }
       }
     },
+    "/api/v1/conversations/{id}": {
+      "patch": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Renames a group.",
+        "operationId": "ChatRenameGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Opens an upload of a file, or of a file's thumbnail.",
+        "operationId": "FilesOpenUpload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}/parts/{part}": {
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Stores one part of an upload.",
+        "operationId": "FilesPutPart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "$ref": "#/components/schemas/Stream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "The upload as the server holds it.",
+        "operationId": "FilesGetUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Cancels an upload no message carries.",
+        "operationId": "FilesCancelUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/uploads/{id}/complete": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Completes an upload.",
+        "operationId": "FilesCompleteUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/attachments/{attachmentId}": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "The file of a visible message.",
+        "operationId": "FilesDownload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Range Not Satisfiable"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversations/{id}/attachments/{attachmentId}/preview": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "The thumbnail of a visible message's file.",
+        "operationId": "FilesPreview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "Range Not Satisfiable"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/updates/desktop/manifest": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "The signed manifest of the published desktop release.",
+        "operationId": "UpdatesGetManifest",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateManifestEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/updates/desktop/packages/{version}": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "The package of a published desktop release.",
+        "operationId": "UpdatesGetPackage",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/x-msi": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stream"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "tags": [
@@ -2867,6 +3691,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Unprocessable Entity",
             "content": {
@@ -3441,6 +4275,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5259,6 +6103,210 @@
           }
         }
       }
+    },
+    "/api/v1/admin/files/policy": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "The file policy.",
+        "operationId": "AdminGetFilePolicy",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePolicyDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Replaces the file policy.",
+        "operationId": "AdminSetFilePolicy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilePolicyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilePolicyDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/files": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Query: `state` (`harmful`, `failed` or `not-scanned`), `limit`, `cursor`.",
+        "operationId": "AdminListFiles",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminFilesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5514,6 +6562,106 @@
           }
         },
         "description": "Response of `GET /api/v1/admin/client-errors`."
+      },
+      "AdminFileDto": {
+        "required": [
+          "id",
+          "conversationId",
+          "uploaderId",
+          "mediaType",
+          "size",
+          "state",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The attachment's id.",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "Where it was uploaded.",
+            "format": "uuid"
+          },
+          "uploaderId": {
+            "type": "string",
+            "description": "Who uploaded it.",
+            "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string",
+            "description": "As opened."
+          },
+          "size": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Bytes (an int64 string).",
+            "format": "int64"
+          },
+          "state": {
+            "description": "The scan result (`ATTACHMENT_STATE_HARMFUL`, `_FAILED` or `_NOT_SCANNED`).",
+            "$ref": "#/components/schemas/AttachmentState"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the upload was opened.",
+            "format": "date-time"
+          },
+          "sha256": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Lower-case hex SHA-256 of the content, when the check after completion computed it."
+          },
+          "messageId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The message that carries it; omitted when unbound.",
+            "format": "uuid"
+          },
+          "scannedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the state was written; omitted when never.",
+            "format": "date-time"
+          },
+          "contentDeleted": {
+            "type": "boolean",
+            "description": "The content is gone from the share (a harmful file's, K7); omitted when false.",
+            "default": false
+          }
+        },
+        "description": "M4 (K11 a): one file of the admin panel's lists: never its name or content."
+      },
+      "AdminFilesResponse": {
+        "required": [
+          "files"
+        ],
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminFileDto"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Present when another page exists."
+          }
+        },
+        "description": "M4: response of `GET /api/v1/admin/files`."
       },
       "AdminJobDto": {
         "required": [
@@ -6128,6 +7276,76 @@
         },
         "description": "Response of `GET /api/v1/admin/teams`."
       },
+      "AttachmentDto": {
+        "required": [
+          "id",
+          "name",
+          "mediaType",
+          "size"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The upload's id, also the id of the download route.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The name the sender gave: 1–100 UTF-16 units, no control character."
+          },
+          "mediaType": {
+            "type": "string",
+            "description": "`type/subtype`, RFC 6838 restricted-name characters, lower case, no parameters, at most 100."
+          },
+          "size": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Bytes (an int64 string).",
+            "format": "int64"
+          },
+          "width": {
+            "type": "integer",
+            "description": "An image's width in pixels (a JSON number); omitted for other files.",
+            "format": "int32",
+            "default": 0
+          },
+          "height": {
+            "type": "integer",
+            "description": "An image's height in pixels; omitted when Width is.",
+            "format": "int32",
+            "default": 0
+          },
+          "placeholder": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The sender's blurhash (base83, at most 64); omitted when none."
+          },
+          "state": {
+            "description": "The check after completion; omitted while scanning (`ATTACHMENT_STATE_UNSPECIFIED`).",
+            "$ref": "#/components/schemas/AttachmentState"
+          },
+          "hasPreview": {
+            "type": "boolean",
+            "description": "A clean thumbnail exists (the preview route serves it); omitted when false.",
+            "default": false
+          }
+        },
+        "description": "M4 (T10): one file of a message, the proto3 JSON of `yanki.v1.Attachment` (the same object as on the\nWebSocket; `ChatMessageParityTests` holds the field names to the proto). Empty fields are omitted."
+      },
+      "AttachmentState": {
+        "enum": [
+          "ATTACHMENT_STATE_UNSPECIFIED",
+          "ATTACHMENT_STATE_CLEAN",
+          "ATTACHMENT_STATE_HARMFUL",
+          "ATTACHMENT_STATE_FAILED",
+          "ATTACHMENT_STATE_NOT_SCANNED"
+        ],
+        "description": "M4 (T10, T13, K5): `yanki.v1.AttachmentState`, written with its proto3 JSON names; scanning is omitted.",
+        "default": 0
+      },
       "AuditCompletionDto": {
         "required": [
           "conversationsChecked",
@@ -6477,6 +7695,16 @@
             "type": "boolean",
             "description": "M3 (K5): deleted by someone other than the sender; omitted when false.",
             "default": false
+          },
+          "attachments": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/AttachmentDto"
+            },
+            "description": "M4 (T10): the files of a file message, in send order; omitted when none and once deleted."
           }
         },
         "description": "A message in its current state: the proto3 JSON of `yanki.v1.ChatMessage`, the same object as on\nthe WebSocket. Empty fields are omitted (`rev` 0, no body or metadata, not deleted)."
@@ -6530,7 +7758,12 @@
           "limit_exceeded",
           "rate_limited",
           "unavailable",
-          "internal"
+          "internal",
+          "file_type_blocked",
+          "part_digest_mismatch",
+          "parts_missing",
+          "upload_expired",
+          "file_unavailable"
         ],
         "description": "The `code` of a chat problem; on the wire the snake_case names of Codes."
       },
@@ -6851,6 +8084,34 @@
       "EmptyResponse": {
         "type": "object",
         "description": "M3: the empty object some writes answer with (`200 {}`)."
+      },
+      "FilePolicyDto": {
+        "required": [
+          "maxFileBytes",
+          "blockedExtensions",
+          "unscannedDownloadAllowed"
+        ],
+        "type": "object",
+        "properties": {
+          "maxFileBytes": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.",
+            "format": "int64"
+          },
+          "blockedExtensions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extensions refused at upload, lower case, without the dot, no duplicate; at most 200 of at most 32 characters."
+          },
+          "unscannedDownloadAllowed": {
+            "type": "boolean",
+            "description": "A not scanned file may be downloaded (K5); marked as such everywhere."
+          }
+        },
+        "description": "M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write)."
       },
       "HighlightDto": {
         "required": [
@@ -7180,6 +8441,76 @@
           }
         }
       },
+      "OpenUploadRequest": {
+        "required": [
+          "mediaType",
+          "size"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaType": {
+            "type": "string",
+            "description": "The media type; for a thumbnail `image/jpeg`, `image/png` or `image/webp`."
+          },
+          "size": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Bytes, at least 1 (an int64 string or number).",
+            "format": "int64"
+          },
+          "conversationId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "File form: the conversation the file will be sent in.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "File form: the name (the client shortens a longer one in the middle and keeps the extension)."
+          },
+          "width": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "File form, images: width in pixels, 1–65,535; with Height or not at all.",
+            "format": "int32"
+          },
+          "height": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "description": "File form, images: height in pixels, 1–65,535.",
+            "format": "int32"
+          },
+          "placeholder": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "File form, images: blurhash, base83, 1–64 characters."
+          },
+          "previewOf": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Thumbnail form: the id of the caller's file upload this is the thumbnail of.",
+            "format": "uuid"
+          }
+        },
+        "description": "M4 (T8, T9): body of `POST /api/v1/uploads`. Two forms: a file (ConversationId,\nName, MediaType, Size, optional image fields) or the thumbnail\nof a file (PreviewOf, MediaType, Size only). Any other\ncombination is `400 bad_request`."
+      },
       "PingResponse": {
         "required": [
           "version",
@@ -7323,6 +8654,19 @@
           }
         },
         "description": "Response of `DELETE /api/v1/conversations/{id}/members/{userId}`."
+      },
+      "RenameGroupRequest": {
+        "required": [
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The new title: a string, not empty, at most `Yanki:Chat:MaxGroupTitleLength` code points."
+          }
+        },
+        "description": "M4 (T16): body of `PATCH /api/v1/conversations/{id}`, a group's rename."
       },
       "ResolveUsersRequest": {
         "required": [
@@ -7598,6 +8942,10 @@
         },
         "description": "Body of a successful sign-in."
       },
+      "Stream": {
+        "type": "string",
+        "format": "binary"
+      },
       "SyncConversationDto": {
         "required": [
           "id",
@@ -7733,6 +9081,14 @@
           "notifyLevel": {
             "description": "M3: `all`, `mentions` or `none`; omitted when `all`.",
             "$ref": "#/components/schemas/NotifyLevel"
+          },
+          "joinedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "M4 (T16): when the caller's current membership began (the server's clock, `conversation_members.joined_at`);\nomitted until m4-contract-list writes it, and by a node of a level below 4.",
+            "format": "date-time"
           }
         },
         "description": "One conversation as the caller sees it: a row of `GET /api/v1/sync`."
@@ -8030,6 +9386,35 @@
         },
         "description": "Body of `PUT /api/v1/admin/identity-sources/{id}`. Kind and home domain cannot change."
       },
+      "UpdateManifestEnvelope": {
+        "required": [
+          "format",
+          "keyId",
+          "manifest",
+          "signature"
+        ],
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "integer",
+            "description": "1.",
+            "format": "int32"
+          },
+          "keyId": {
+            "type": "string",
+            "description": "Which compiled-in key signed: 16 lower-case hex digits, the first 8 bytes of the SHA-256 of the public key's SubjectPublicKeyInfo DER."
+          },
+          "manifest": {
+            "type": "string",
+            "description": "The manifest's UTF-8 JSON bytes, standard base64 with padding."
+          },
+          "signature": {
+            "type": "string",
+            "description": "ECDSA P-256 with SHA-256 over those bytes, the 64-byte IEEE P1363 form (r ‖ s), standard base64 with padding."
+          }
+        },
+        "description": "M4 (T5, T6): response of `GET /updates/desktop/manifest`: the signed manifest as published. The shell verifies\nSignature over the bytes of Manifest (base64-decoded) with a key compiled into it\nbefore it parses them (docs/protocol.md \"Güncellemeler (M4)\")."
+      },
       "UpdateTeamRequest": {
         "type": "object",
         "properties": {
@@ -8047,6 +9432,114 @@
           }
         },
         "description": "Body of `PATCH /api/v1/teams/{teamId}`; an empty `description` clears it."
+      },
+      "UploadResponse": {
+        "required": [
+          "upload"
+        ],
+        "type": "object",
+        "properties": {
+          "upload": {
+            "description": "The upload.",
+            "$ref": "#/components/schemas/UploadStateDto"
+          }
+        },
+        "description": "M4 (T8): response of the open (`201`), the state read and the complete (`200`)."
+      },
+      "UploadStateDto": {
+        "required": [
+          "id",
+          "conversationId",
+          "mediaType",
+          "size",
+          "partBytes",
+          "receivedParts"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The upload's id; for a file also the attachment's id (the id a send names).",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "description": "The conversation (a thumbnail's is its file's).",
+            "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string",
+            "description": "As opened."
+          },
+          "size": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Bytes (an int64 string).",
+            "format": "int64"
+          },
+          "partBytes": {
+            "type": "integer",
+            "description": "Size of every part but the last (8 MiB, a JSON number).",
+            "format": "int32"
+          },
+          "receivedParts": {
+            "type": "array",
+            "items": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            },
+            "description": "The recorded part numbers (1-based), ascending; empty when none."
+          },
+          "expiresAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the upload ends unless it moves on: 24 h after the open, then 7 days after the completion while no message binds it; omitted once bound.",
+            "format": "date-time"
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "File form: the name; omitted for a thumbnail."
+          },
+          "previewOf": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Thumbnail form: the file this is the thumbnail of; omitted for a file.",
+            "format": "uuid"
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "Every part recorded and the completion accepted; omitted when false.",
+            "default": false
+          },
+          "bound": {
+            "type": "boolean",
+            "description": "A message carries this file; omitted when false.",
+            "default": false
+          },
+          "attachment": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "File form, once completed: the attachment as a message will carry it (state and preview flag included).",
+                "$ref": "#/components/schemas/AttachmentDto"
+              }
+            ]
+          }
+        },
+        "description": "M4 (T8): an upload as its uploader sees it (`GET /api/v1/uploads/{id}`, the open and the complete). The server is\nthe source of truth for which parts arrived."
       },
       "UserDto": {
         "required": [
@@ -8109,6 +9602,12 @@
     },
     {
       "name": "chat"
+    },
+    {
+      "name": "files"
+    },
+    {
+      "name": "updates"
     },
     {
       "name": "teams"

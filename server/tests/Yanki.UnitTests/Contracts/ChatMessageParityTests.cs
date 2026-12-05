@@ -35,6 +35,22 @@ public sealed class ChatMessageParityTests
     }
 
     [Fact]
+    public void The_m4_attachment_has_exactly_the_proto_fields_and_state_names()
+    {
+        AssertSameFields(Attachment.Descriptor, typeof(Yanki.Server.Endpoints.Files.AttachmentDto));
+
+        var options = new JsonSerializerOptions { Converters = { new Yanki.Server.Endpoints.Files.AttachmentStateConverter() } };
+        string[] proto = [.. FramesReflection.Descriptor.EnumTypes.Single(static e => e.Name == "AttachmentState").Values.Select(static v => v.Name)];
+        string[] dto = [.. Enum.GetValues<Yanki.Server.Endpoints.Files.AttachmentState>().Select(s => JsonSerializer.Serialize(s, options).Trim('"'))];
+        Assert.Equal(proto, dto);
+
+        // The wire state, the DTO and the stored scan status share their numbers (attachments.scan_status).
+        Assert.Equal(
+            Enum.GetValues<Yanki.Core.Domain.ScanStatus>().Select(static s => (int)s),
+            Enum.GetValues<Yanki.Server.Endpoints.Files.AttachmentState>().Select(static s => (int)s));
+    }
+
+    [Fact]
     public void The_kind_is_written_with_the_proto_enum_names()
     {
         string[] proto = [.. FramesReflection.Descriptor.EnumTypes.Single(static e => e.Name == "MessageKind").Values.Select(static v => v.Name)];

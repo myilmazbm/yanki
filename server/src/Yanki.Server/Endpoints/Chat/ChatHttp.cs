@@ -160,8 +160,8 @@ internal static class ChatHttp
     }
 
     /// <summary>
-    /// A message record as <c>yanki.v1.ChatMessage</c> JSON (deleted: no body, metadata, mentions, reactions or edit
-    /// time). Every M3 field is absent at its default, so a record with M2 data maps to its M2 bytes and an M2 record
+    /// A message record as <c>yanki.v1.ChatMessage</c> JSON (deleted: no body, metadata, mentions, reactions, edit
+    /// time or attachments). Every M3 field is absent at its default, so a record with M2 data maps to its M2 bytes and an M2 record
     /// allocates nothing more here.
     /// </summary>
     public static ChatMessageDto ToDto(ChatMessageRecord message) => new(
@@ -181,7 +181,8 @@ internal static class ChatHttp
         message.IsDeleted || message.Mentions is not { IsEmpty: false } mentions ? null : ToDto(mentions),
         message.IsDeleted || message.Reactions is not { Count: > 0 } reactions ? null : ToDtos(reactions),
         message.Thread is { } thread ? ToDto(thread) : null,
-        message.DeletedByModerator);
+        message.DeletedByModerator,
+        message.IsDeleted || message.Attachments is not { Count: > 0 } attachments ? null : ToDtos(attachments));
 
     /// <summary>A sync row as its wire object (M3 fields absent at their "Yoksa" value).</summary>
     public static SyncConversationDto ToDto(SyncConversationRecord conversation) => new(
@@ -215,6 +216,19 @@ internal static class ChatHttp
         foreach (ReactionGroupRecord group in reactions)
         {
             result.Add(new ReactionGroupDto(group.Emoji, group.Count, group.UserIds.Count == 0 ? null : group.UserIds));
+        }
+
+        return result;
+    }
+
+    /// <summary>M4 (T10): attachments as their wire objects (the same fields as <c>ChatFrames.Attachment</c>).</summary>
+    private static List<Files.AttachmentDto> ToDtos(IReadOnlyList<AttachmentRecord> attachments)
+    {
+        var result = new List<Files.AttachmentDto>(attachments.Count);
+        foreach (AttachmentRecord a in attachments)
+        {
+            result.Add(new Files.AttachmentDto(
+                a.Id, a.Name, a.MediaType, a.Size, a.Width ?? 0, a.Height ?? 0, a.Placeholder, (Files.AttachmentState)(int)a.State, a.HasPreview));
         }
 
         return result;

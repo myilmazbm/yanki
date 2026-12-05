@@ -102,7 +102,7 @@ public static class TeamEndpoints
             .WithSummary("M3: creates a channel in the team, idempotent per (creator, requestId).")
             .Accepts<CreateChannelRequest>("application/json")
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.ConversationCreate))
-            .ChatProblemResponses(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status422UnprocessableEntity, StatusCodes.Status429TooManyRequests);
+            .ChatProblemResponses(StatusCodes.Status400BadRequest, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status422UnprocessableEntity, StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/channels/{id}/join", JoinChannelAsync)
             .WithName("ChannelsJoin")
@@ -141,7 +141,7 @@ public static class TeamEndpoints
             .WithSummary("M3: changes a channel's title, topic or archive state.")
             .Accepts<UpdateChannelRequest>("application/json")
             .WithMetadata(new ChatRateLimitMetadata(ChatRateBucket.Management))
-            .ChatProblemResponses(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status422UnprocessableEntity, StatusCodes.Status429TooManyRequests);
+            .ChatProblemResponses(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict, StatusCodes.Status422UnprocessableEntity, StatusCodes.Status429TooManyRequests);
 
         group.MapPut("/conversations/{id}/settings", UpdateSettingsAsync)
             .WithName("ConversationsUpdateSettings")

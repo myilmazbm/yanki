@@ -14,7 +14,10 @@ namespace Yanki.Server.Endpoints.Chat;
 /// </summary>
 public static class ChatProblems
 {
-    /// <summary>The <c>code</c> values, one per WebSocket <c>ErrorCode</c>, plus <see cref="NotImplementedCode"/>.</summary>
+    /// <summary>
+    /// The <c>code</c> values: one per WebSocket <c>ErrorCode</c> (M2), and M4's file codes, which have no WebSocket
+    /// counterpart; <see cref="NotImplementedCode"/> is the wave-0 placeholder.
+    /// </summary>
     public static class Codes
     {
         public const string Unauthenticated = "unauthenticated";
@@ -26,6 +29,13 @@ public static class ChatProblems
         public const string RateLimited = "rate_limited";
         public const string Unavailable = "unavailable";
         public const string Internal = "internal";
+
+        // M4 (m4-contracts): the file codes (docs/protocol.md "Dosya hata kodları (M4)"), HTTP only.
+        public const string FileTypeBlocked = "file_type_blocked";
+        public const string PartDigestMismatch = "part_digest_mismatch";
+        public const string PartsMissing = "parts_missing";
+        public const string UploadExpired = "upload_expired";
+        public const string FileUnavailable = "file_unavailable";
     }
 
     /// <summary>Code of the wave-0 placeholder answer; not part of the protocol and never documented.</summary>

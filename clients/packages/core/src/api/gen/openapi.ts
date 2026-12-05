@@ -439,6 +439,160 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/conversations/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Renames a group. */
+    patch: operations['ChatRenameGroup'];
+    trace?: never;
+  };
+  '/api/v1/uploads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Opens an upload of a file, or of a file's thumbnail. */
+    post: operations['FilesOpenUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/uploads/{id}/parts/{part}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Stores one part of an upload. */
+    put: operations['FilesPutPart'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/uploads/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The upload as the server holds it. */
+    get: operations['FilesGetUpload'];
+    put?: never;
+    post?: never;
+    /** Cancels an upload no message carries. */
+    delete: operations['FilesCancelUpload'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/uploads/{id}/complete': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Completes an upload. */
+    post: operations['FilesCompleteUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/attachments/{attachmentId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The file of a visible message. */
+    get: operations['FilesDownload'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/conversations/{id}/attachments/{attachmentId}/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The thumbnail of a visible message's file. */
+    get: operations['FilesPreview'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/updates/desktop/manifest': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The signed manifest of the published desktop release. */
+    get: operations['UpdatesGetManifest'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/updates/desktop/packages/{version}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The package of a published desktop release. */
+    get: operations['UpdatesGetPackage'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/teams': {
     parameters: {
       query?: never;
@@ -1008,6 +1162,41 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/admin/files/policy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The file policy. */
+    get: operations['AdminGetFilePolicy'];
+    /** Replaces the file policy. */
+    put: operations['AdminSetFilePolicy'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/admin/files': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Query: `state` (`harmful`, `failed` or `not-scanned`), `limit`, `cursor`. */
+    get: operations['AdminListFiles'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1086,6 +1275,62 @@ export interface components {
     /** @description Response of `GET /api/v1/admin/client-errors`. */
     AdminClientErrorsResponse: {
       errors: components['schemas']['AdminClientErrorDto'][];
+      nextCursor?: null | string;
+    };
+    /** @description M4 (K11 a): one file of the admin panel's lists: never its name or content. */
+    AdminFileDto: {
+      /**
+       * Format: uuid
+       * @description The attachment's id.
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @description Where it was uploaded.
+       */
+      conversationId: string;
+      /**
+       * Format: uuid
+       * @description Who uploaded it.
+       */
+      uploaderId: string;
+      /** @description As opened. */
+      mediaType: string;
+      /**
+       * Format: int64
+       * @description Bytes (an int64 string).
+       */
+      size: string;
+      /** @description The scan result (`ATTACHMENT_STATE_HARMFUL`, `_FAILED` or `_NOT_SCANNED`). */
+      state: components['schemas']['AttachmentState'];
+      /**
+       * Format: date-time
+       * @description When the upload was opened.
+       */
+      createdAt: string;
+      /** @description Lower-case hex SHA-256 of the content, when the check after completion computed it. */
+      sha256?: null | string;
+      /**
+       * Format: uuid
+       * @description The message that carries it; omitted when unbound.
+       */
+      messageId?: null | string;
+      /**
+       * Format: date-time
+       * @description When the state was written; omitted when never.
+       */
+      scannedAt?: null | string;
+      /**
+       * @description The content is gone from the share (a harmful file's, K7); omitted when false.
+       * @default false
+       */
+      contentDeleted?: boolean;
+    };
+    /** @description M4: response of `GET /api/v1/admin/files`. */
+    AdminFilesResponse: {
+      /** @description Newest first. */
+      files: components['schemas']['AdminFileDto'][];
+      /** @description Present when another page exists. */
       nextCursor?: null | string;
     };
     /** @description One job (never its payload). */
@@ -1319,6 +1564,58 @@ export interface components {
       teams: components['schemas']['AdminTeamDto'][];
       nextCursor?: null | string;
     };
+    /**
+     * @description M4 (T10): one file of a message, the proto3 JSON of `yanki.v1.Attachment` (the same object as on the
+     *     WebSocket; `ChatMessageParityTests` holds the field names to the proto). Empty fields are omitted.
+     */
+    AttachmentDto: {
+      /**
+       * Format: uuid
+       * @description The upload's id, also the id of the download route.
+       */
+      id: string;
+      /** @description The name the sender gave: 1–100 UTF-16 units, no control character. */
+      name: string;
+      /** @description `type/subtype`, RFC 6838 restricted-name characters, lower case, no parameters, at most 100. */
+      mediaType: string;
+      /**
+       * Format: int64
+       * @description Bytes (an int64 string).
+       */
+      size: string;
+      /**
+       * Format: int32
+       * @description An image's width in pixels (a JSON number); omitted for other files.
+       * @default 0
+       */
+      width?: number;
+      /**
+       * Format: int32
+       * @description An image's height in pixels; omitted when Width is.
+       * @default 0
+       */
+      height?: number;
+      /** @description The sender's blurhash (base83, at most 64); omitted when none. */
+      placeholder?: null | string;
+      /** @description The check after completion; omitted while scanning (`ATTACHMENT_STATE_UNSPECIFIED`). */
+      state?: components['schemas']['AttachmentState'];
+      /**
+       * @description A clean thumbnail exists (the preview route serves it); omitted when false.
+       * @default false
+       */
+      hasPreview?: boolean;
+    };
+    /**
+     * @description M4 (T10, T13, K5): `yanki.v1.AttachmentState`, written with its proto3 JSON names; scanning is omitted.
+     * @default 0
+     * @enum {unknown}
+     */
+    AttachmentState:
+      | 'ATTACHMENT_STATE_UNSPECIFIED'
+      | 'ATTACHMENT_STATE_CLEAN'
+      | 'ATTACHMENT_STATE_HARMFUL'
+      | 'ATTACHMENT_STATE_FAILED'
+      | 'ATTACHMENT_STATE_NOT_SCANNED';
     /** @description The counts of a finished loss audit (the client's completion report). */
     AuditCompletionDto: {
       /**
@@ -1506,6 +1803,8 @@ export interface components {
        * @default false
        */
       deletedByModerator?: boolean;
+      /** @description M4 (T10): the files of a file message, in send order; omitted when none and once deleted. */
+      attachments?: null | components['schemas']['AttachmentDto'][];
     };
     /**
      * @description M3 (T6): `yanki.v1.MessageKind`, written with its proto3 JSON names; the text message is omitted.
@@ -1551,7 +1850,12 @@ export interface components {
       | 'limit_exceeded'
       | 'rate_limited'
       | 'unavailable'
-      | 'internal';
+      | 'internal'
+      | 'file_type_blocked'
+      | 'part_digest_mismatch'
+      | 'parts_missing'
+      | 'upload_expired'
+      | 'file_unavailable';
     /** @description Body of `POST /api/v1/client-errors`: one report. */
     ClientErrorRequest: {
       /** @description One of `Yanki.Core.Operations.ClientErrorKinds` (`unhandled`, `ws_close`, `operation_failed`, `audit_mismatch`, `audit_completed`, `csp_violation`, `chunk_load`); anything else is 400. */
@@ -1682,6 +1986,18 @@ export interface components {
     DevicePlatform: 'unknown' | 'web' | 'windows' | 'mac-os' | 'linux' | 'android' | 'ios' | null;
     /** @description M3: the empty object some writes answer with (`200 {}`). */
     EmptyResponse: Record<string, unknown>;
+    /** @description M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write). */
+    FilePolicyDto: {
+      /**
+       * Format: int64
+       * @description The file limit in bytes (an int64 string): 1 to 128 MiB while scanning is on, to 2 GiB otherwise.
+       */
+      maxFileBytes: string;
+      /** @description Extensions refused at upload, lower case, without the dot, no duplicate; at most 200 of at most 32 characters. */
+      blockedExtensions: string[];
+      /** @description A not scanned file may be downloaded (K5); marked as such everywhere. */
+      unscannedDownloadAllowed: boolean;
+    };
     /** @description A highlight range of a snippet: [Start, End) in UTF-16 units. */
     HighlightDto: {
       /** Format: int32 */
@@ -1829,6 +2145,45 @@ export interface components {
       id: string;
       name: string;
     };
+    /**
+     * @description M4 (T8, T9): body of `POST /api/v1/uploads`. Two forms: a file (ConversationId,
+     *     Name, MediaType, Size, optional image fields) or the thumbnail
+     *     of a file (PreviewOf, MediaType, Size only). Any other
+     *     combination is `400 bad_request`.
+     */
+    OpenUploadRequest: {
+      /** @description The media type; for a thumbnail `image/jpeg`, `image/png` or `image/webp`. */
+      mediaType: string;
+      /**
+       * Format: int64
+       * @description Bytes, at least 1 (an int64 string or number).
+       */
+      size: string;
+      /**
+       * Format: uuid
+       * @description File form: the conversation the file will be sent in.
+       */
+      conversationId?: null | string;
+      /** @description File form: the name (the client shortens a longer one in the middle and keeps the extension). */
+      name?: null | string;
+      /**
+       * Format: int32
+       * @description File form, images: width in pixels, 1–65,535; with Height or not at all.
+       */
+      width?: null | number | string;
+      /**
+       * Format: int32
+       * @description File form, images: height in pixels, 1–65,535.
+       */
+      height?: null | number | string;
+      /** @description File form, images: blurhash, base83, 1–64 characters. */
+      placeholder?: null | string;
+      /**
+       * Format: uuid
+       * @description Thumbnail form: the id of the caller's file upload this is the thumbnail of.
+       */
+      previewOf?: null | string;
+    };
     /** @description Response of `GET /api/v1/ping`. */
     PingResponse: {
       /** @description Informational version of yanki.exe. */
@@ -1879,6 +2234,11 @@ export interface components {
        * @description Version after the request.
        */
       membersRev: string;
+    };
+    /** @description M4 (T16): body of `PATCH /api/v1/conversations/{id}`, a group's rename. */
+    RenameGroupRequest: {
+      /** @description The new title: a string, not empty, at most `Yanki:Chat:MaxGroupTitleLength` code points. */
+      title: string;
     };
     /** @description Body of `POST /api/v1/users/resolve`. */
     ResolveUsersRequest: {
@@ -2025,6 +2385,8 @@ export interface components {
       /** @description The Bearer token; present only when the client sent `X-Yanki-Session-Delivery: bearer`, absent otherwise. */
       token?: null | string;
     };
+    /** Format: binary */
+    Stream: string;
     /** @description One conversation as the caller sees it: a row of `GET /api/v1/sync`. */
     SyncConversationDto: {
       /**
@@ -2109,6 +2471,12 @@ export interface components {
       muted?: boolean;
       /** @description M3: `all`, `mentions` or `none`; omitted when `all`. */
       notifyLevel?: components['schemas']['NotifyLevel'];
+      /**
+       * Format: date-time
+       * @description M4 (T16): when the caller's current membership began (the server's clock, `conversation_members.joined_at`);
+       *     omitted until m4-contract-list writes it, and by a node of a level below 4.
+       */
+      joinedAt?: null | string;
     };
     /** @description Response of `POST /api/v1/admin/identity-sources/{id}/sync`. */
     SyncRequestedResponse: {
@@ -2237,10 +2605,86 @@ export interface components {
        */
       config: unknown;
     };
+    /**
+     * @description M4 (T5, T6): response of `GET /updates/desktop/manifest`: the signed manifest as published. The shell verifies
+     *     Signature over the bytes of Manifest (base64-decoded) with a key compiled into it
+     *     before it parses them (docs/protocol.md "Güncellemeler (M4)").
+     */
+    UpdateManifestEnvelope: {
+      /**
+       * Format: int32
+       * @description 1.
+       */
+      format: number;
+      /** @description Which compiled-in key signed: 16 lower-case hex digits, the first 8 bytes of the SHA-256 of the public key's SubjectPublicKeyInfo DER. */
+      keyId: string;
+      /** @description The manifest's UTF-8 JSON bytes, standard base64 with padding. */
+      manifest: string;
+      /** @description ECDSA P-256 with SHA-256 over those bytes, the 64-byte IEEE P1363 form (r ‖ s), standard base64 with padding. */
+      signature: string;
+    };
     /** @description Body of `PATCH /api/v1/teams/{teamId}`; an empty `description` clears it. */
     UpdateTeamRequest: {
       name?: null | string;
       description?: null | string;
+    };
+    /** @description M4 (T8): response of the open (`201`), the state read and the complete (`200`). */
+    UploadResponse: {
+      /** @description The upload. */
+      upload: components['schemas']['UploadStateDto'];
+    };
+    /**
+     * @description M4 (T8): an upload as its uploader sees it (`GET /api/v1/uploads/{id}`, the open and the complete). The server is
+     *     the source of truth for which parts arrived.
+     */
+    UploadStateDto: {
+      /**
+       * Format: uuid
+       * @description The upload's id; for a file also the attachment's id (the id a send names).
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @description The conversation (a thumbnail's is its file's).
+       */
+      conversationId: string;
+      /** @description As opened. */
+      mediaType: string;
+      /**
+       * Format: int64
+       * @description Bytes (an int64 string).
+       */
+      size: string;
+      /**
+       * Format: int32
+       * @description Size of every part but the last (8 MiB, a JSON number).
+       */
+      partBytes: number;
+      /** @description The recorded part numbers (1-based), ascending; empty when none. */
+      receivedParts: (number | string)[];
+      /**
+       * Format: date-time
+       * @description When the upload ends unless it moves on: 24 h after the open, then 7 days after the completion while no message binds it; omitted once bound.
+       */
+      expiresAt?: null | string;
+      /** @description File form: the name; omitted for a thumbnail. */
+      name?: null | string;
+      /**
+       * Format: uuid
+       * @description Thumbnail form: the file this is the thumbnail of; omitted for a file.
+       */
+      previewOf?: null | string;
+      /**
+       * @description Every part recorded and the completion accepted; omitted when false.
+       * @default false
+       */
+      completed?: boolean;
+      /**
+       * @description A message carries this file; omitted when false.
+       * @default false
+       */
+      bound?: boolean;
+      attachment?: null | components['schemas']['AttachmentDto'];
     };
     /** @description A user as the directory shows it. */
     UserDto: {
@@ -3894,6 +4338,674 @@ export interface operations {
       };
     };
   };
+  ChatRenameGroup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RenameGroupRequest'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConversationResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesOpenUpload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OpenUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UploadResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesPutPart: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        part: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/octet-stream': components['schemas']['Stream'];
+      };
+    };
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Payload Too Large */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesGetUpload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UploadResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesCancelUpload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesCompleteUpload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UploadResponse'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Gone */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesDownload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        attachmentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': components['schemas']['Stream'];
+        };
+      };
+      /** @description Partial Content */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/octet-stream': components['schemas']['Stream'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  FilesPreview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+        attachmentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/jpeg': components['schemas']['Stream'];
+          'image/png': components['schemas']['Stream'];
+          'image/webp': components['schemas']['Stream'];
+        };
+      };
+      /** @description Partial Content */
+      206: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/jpeg': components['schemas']['Stream'];
+          'image/png': components['schemas']['Stream'];
+          'image/webp': components['schemas']['Stream'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Range Not Satisfiable */
+      416: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  UpdatesGetManifest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpdateManifestEnvelope'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
+  UpdatesGetPackage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        version: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/x-msi': components['schemas']['Stream'];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+    };
+  };
   TeamsList: {
     parameters: {
       query?: never;
@@ -4586,6 +5698,15 @@ export interface operations {
           'application/problem+json': components['schemas']['ChatProblem'];
         };
       };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
       /** @description Unprocessable Entity */
       422: {
         headers: {
@@ -5040,6 +6161,15 @@ export interface operations {
       };
       /** @description Not Found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ChatProblem'];
+        };
+      };
+      /** @description Conflict */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -6374,6 +7504,173 @@ export interface operations {
       };
       /** @description Not Found */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminGetFilePolicy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FilePolicyDto'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminSetFilePolicy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['FilePolicyDto'];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FilePolicyDto'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminListFiles: {
+    parameters: {
+      query?: {
+        state?: string;
+        limit?: string;
+        cursor?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminFilesResponse'];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };
