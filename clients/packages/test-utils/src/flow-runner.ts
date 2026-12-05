@@ -339,12 +339,25 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
       return Promise.resolve(connection);
     },
     http(token, request) {
-      // M4: uploads and downloads (text bodies) reach the reference server with m4-client-core-files.
-      if (request.body !== undefined)
-        throw new Error('the reference server takes no binary body yet (m4-client-core-files)');
-      return Promise.resolve(current().http(token, request.method, request.path, request.json));
+      // M4 ("M4 ekleri"): headers, a text body sent as its UTF-8 bytes, a binary answer as text.
+      const response = current().request(token, {
+        method: request.method,
+        path: request.path,
+        ...(request.json === undefined ? {} : { json: request.json }),
+        ...(request.body === undefined
+          ? {}
+          : { body: new TextEncoder().encode(request.body.text) }),
+        ...(request.headers === undefined ? {} : { headers: request.headers }),
+      });
+      const result: FlowHttpResult = {
+        status: response.status,
+        headers: response.headers,
+        json: response.json,
+      };
+      if (response.bytes !== undefined) result.text = new TextDecoder().decode(response.bytes);
+      return Promise.resolve(result);
     },
-    serverAction(action, actor) {
+    serverAction(action, actor, detail) {
       const reference = current();
       switch (action) {
         case 'drain':
@@ -380,10 +393,8 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
           // The reference index is synchronous.
           break;
         case 'scan-settle':
-          // M4: the reference server's uploads and scan results are m4-client-core-files'.
-          throw new Error(
-            'scan-settle is not supported by the reference server yet (m4-client-core-files)',
-          );
+          reference.scanSettle(detail?.verdict);
+          break;
       }
       return Promise.resolve();
     },
