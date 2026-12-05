@@ -1527,8 +1527,9 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
   `probe/` denetimin birkaç saniyelik dosyaları. Dosya adları kimliktir; kullanıcının verdiği ad payda hiçbir yerde geçmez.
   Geçici ve son dosyalar aynı paydadır, yerine alma sunucu tarafında bir yeniden adlandırmadır.
-- **Kapasite**: en çok dosya sınırı (varsayılan 100 MiB) × eşzamanlı yükleme kadar geçici alan, artı tutulan dosyalar.
-  Bağlanmamış yüklemeler yedi gün, süresi geçen oturumlar bir gün sonra süpürülür.
+- **Kapasite**: en çok dosya sınırı (varsayılan 100 MiB) × eşzamanlı yükleme kadar geçici alan, artı tutulan dosyalar,
+  artı silinen mesajların bekleme süresindeki (`DeletedContentGraceDays`, 7 gün) dosyaları. Süresi geçen oturumların geçici
+  dosyaları açılıştan yaklaşık 25 saat, bağlanmamış yüklemeler tamamlanmadan yedi gün bir saat sonra süpürülür (§13.6).
 
 ### 13.2 `doctor`'ın `files-share` satırı ve hazır olma
 
@@ -1553,8 +1554,9 @@ davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapal�
 ### 13.3 Pay kesintisinde ne olur
 
 - Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
-- Tarama ve süpürme işleri payı erişilemez bulunca yeniden denenir; süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye
-  okumaz (depo kesintiyi ayrı bir hata olarak verir), satır silmez.
+- Tarama işleri payı erişilemez bulunca yeniden denenir. Süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye okumaz
+  (depo kesintiyi ayrı bir hata olarak verir): o turu bırakır, olay **4070**'i yazar ve on dakika sonraki turda kaldığı yerden
+  başlar; içeriği silinmemiş hiçbir satırı silmez (§13.6).
 
 ### 13.4 Yedek sırası
 
@@ -1562,17 +1564,75 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 **dosya satırdan önce silinir** (süpürücü önce içeriği, sonra satırı siler). Bu yüzden:
 
 1. Önce veritabanı yedeği, **sonra** pay yedeği alınır, aralarındaki süre olabildiğince kısa tutulur. Veritabanı yedeğindeki
-   her ek satırının dosyası, sonra alınan pay yedeğinde vardır; **istisna** iki yedek arasında silinen mesajların ve süresi
-   geçen yüklemelerin dosyalarıdır: süpürücü onları pay yedeğinden önce silmiş olabilir. Geri yüklenen veritabanı daha eski
-   olduğu için o mesajlar silinmemiş ve okunabilir döner, ama dosyaları payda yoktur: mesaj görünür, dosyasının indirmesi
-   başarısız olur (süresi geçmiş yükleme de bağlanmamış olarak döner, dosyası yoktur). Bu açığın büyüklüğü iki yedek
-   arasındaki süredir; M4'te kapatılmaz. Kapatmak süpürücünün kuralıdır (`m4-files-sweeper`): silinmek üzere işaretlenen
-   satırın dosyası, iki yedek arasındaki en uzun süreden daha uzun bir bekleme geçmeden silinmez.
-2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır:
-   süpürücü satırı olmayan dosyayı ve oturumu olmayan geçici dosyayı siler.
+   her ek satırının dosyası, sonra alınan pay yedeğinde vardır. İki yedek arasında silinen bir mesajın dosyası da oradadır:
+   süpürücü silinen mesajın içeriğini silmeden `Yanki:Files:DeletedContentGraceDays` (varsayılan 7) gün sonra kaldırır, bu süre
+   iki yedek arasındaki en uzun süreden uzun olduğu sürece pay yedeği dosyayı hâlâ içerir. Geri yüklenen daha eski veritabanında
+   o mesaj silinmemiş döner ve dosyası indirilebilir. **Bu yüzden bekleme süresi, iki yedek arasındaki en uzun süreden uzun
+   tutulur**; yalnız veritabanını canlı paya karşı geri yükleme ihtimaliniz varsa, geri yükleyeceğiniz en eski veritabanı
+   yedeğinin yaşından da uzun. Süre 0 ya da kısa ayarlıysa açık geri gelir: süreden önce silinen mesaj geri yüklemeden sonra
+   görünür, ama dosyasının indirmesi başarısız olur.
+   Beklemeyen iki tür bu açığı doğurmaz: süresi geçen bağlanmamış yükleme geri yüklenen veritabanında da süresi geçmiş olarak
+   döner (yaşı tamamlandığı andan sayılır) ve hiçbir mesaja bağlanamaz; zararlı bulunan dosyanın içeriği beklemeden silinir,
+   daha eski veritabanında satırı "taranıyor" ya da "temiz" dönebilir ama dosyası payda olmadığı için indirme başarısız olur:
+   zararlı baytlar hiçbir yoldan geri gelmez.
+2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır ve
+   kendiliğinden kısmen temizlenir: oturumu ya da satırı olmayan, bir oturumun yaşayabileceğinden eski geçici dosyaları süpürücü
+   siler. **Satırı olmayan son dosyaları (`files/…`) süpürücü silmez**; günde bir sayar ve olay **4072**'yi yazar (§13.6).
+   Satırsız bir son dosya kodun kendi sırasıyla oluşamaz (satır dosyadan önce yazılır, dosya satırdan önce silinir); ancak
+   daha eski bir veritabanı yedeğinin geri yüklenmesinden, paya bağlanmış başka bir veritabanından ya da elle silinmiş bir
+   satırdan gelir ve son ikisinde dosya doğru veritabanında hâlâ bir mesajındır. Yönetici, veritabanının bu payın doğru
+   veritabanı olduğundan emin olduktan sonra bu dosyaları elle siler (M4'te bunun için komut yoktur).
 3. Geri yüklemede aynı sıra: veritabanı, sonra aynı ya da daha sonraki ana ait pay yedeği (§7, 3. adım).
 
 ### 13.5 M4'ten M3'e dönüş
 
 M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Paydaki
 `tmp/`, `files/` ve `probe/` klasörleri ondan sonra elle silinir (satırsız dosyalardır).
+
+### 13.6 Süpürücü: payda ne ne kadar kalır
+
+`worker` rolündeki her düğümde çalışan süpürücü payı ve veritabanını aynı hikâyeyi anlatır tutar: artık kimsenin
+ulaşamayacağını kaldırır, yarıda kalmış bir tamamlamanın işini bitirir. Düğüm açıldıktan üç dakika sonra, sonra on dakikada
+bir tur atar; son dosyaların listesini açılıştan bir saat sonra, sonra günde bir okur. Birden çok `worker` düğümü aynı anda
+süpürebilir.
+
+| Ne | Ne zaman gider | Nasıl |
+|---|---|---|
+| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık ya da iptal edilmiş) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider |
+| Tamamlanmış yüklemenin oturum satırı ve parçaları | 25 saat dolduktan ve dosyanın denetim işi sonucunu yazdıktan sonra | yalnız satırlar (dosya ekindir) |
+| Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur |
+| Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
+| Zararlı bulunan dosyanın içeriği (tarama silemediyse) | bir sonraki turda | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7). Zararlı satırları süpürücü hiç silmez |
+| Yerine alması yarım kalmış ek (`stored_at` boş) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer; ikisi de varsa ya da hiçbiri yoksa dokunulmaz ve olay 4073 sayar (hiçbiri yoksa içerik kayıptır; bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider) |
+| Hiçbir oturumun ve satırın adlandırmadığı geçici dosya | kimliğinin zamanı da son yazımı da 25 saatten eskiyse | silinir (açılış her zaman yeni bir kimlik alır: o kadar eski bir kimliğe artık oturum açılamaz) |
+| Hiçbir satırın adlandırmadığı son dosya (`files/…`) | **hiç** | günde bir sayılır, olay 4072; neden silinmediği ve ne yapılacağı §13.4, 2. madde |
+
+**Kurallar.** Silinen her anahtar veritabanının kendi değeridir: satırın kaydettiği son anahtar (yalnız satırın kimliğinden
+yapılan anahtarla birebir aynıysa; değilse satıra dokunulmaz ve 4073 sayar) ya da veritabanının bildiği bir kimliğin geçici
+anahtarı; tek istisna yukarıdaki eski, adsız geçici dosyadır. Sıra her yerde önce içerik, sonra satırdır ve hiçbir pay
+çağrısı bir SQL işleminin içinde yapılmaz: satır önce kısa bir SQL deyimiyle sahiplenilir, pay işlemi işlem açık değilken
+yapılır, satır sonra sahiplenmeyi yeniden denetleyen kısa bir işlemde silinir. Pay ulaşılamaz ya da listelenemezse tur durur
+(boş liste ya da "dosya yok" sayılmaz). Bir yazıcının hâlâ açık tuttuğu dosya bir sonraki tura kalır. Ömürler başka bir
+düğümün saatiyle yazılır; süpürücü her ömre bir saat ekler, saati bir saate kadar ileride olan düğüm de hiçbir şeyi erken
+silmez (bekleme süresi bir ömür değil, silinmiş bir mesajın olgusudur; ona pay eklenmez).
+
+**Yük.** Her geçiş yalnız kendi süzgeçli indeksinin aralığını okur, 100'lük sayfalarla, nesneleri tek tek işler, sayfalar
+arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır. 5.000 nesne, nesne başına iki dört
+pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Dosya içeriği
+hiçbir zaman okunmaz. Bir milyon son dosyalık payda günlük liste yalnız dizin kayıtlarını okur: ay ay listeleme (birkaç dakika,
+SMB'nin dizin sorgusu başına birkaç yüz kayıt), 500 anahtarlık 2.000 SQL araması (`UQ (object_key)`'de birer arama; toplam on
+saniyeler) ve aralarında 2.000 × 100 ms bekleme: yaklaşık 5–8 dakika, günde bir, her `worker` düğümünde.
+
+**Görmediği yetimler.** Kaydedilmiş (`stored_at` dolu) ama dosyası paydan kaybolmuş satır aranmaz (indirme başarısız olur).
+Dosyası süpürücüden geçmeden silinmiş (oturumu yükleme yolunca doğrudan silinmiş) ya da dosyası kaldırıldıktan sonra
+tamamlanmış küçük resim satırı kendi başına okunmaz. Geçerli anahtar biçiminde olmayan ya da `tmp/`, `files/`, `probe/`
+dışındaki dosyalar listelenmez. Zararlı satırlar bilerek kalır (K7).
+
+**Log ve ölçüler.** Bir geçiş bitmeden durduğunda olay **4070** (Warning): hangi geçiş, neden (`share-unavailable`,
+`sql-error`, `failed`), o ana kadar kaç nesne kaldırdığı; yöneticinin arayacağı satır budur. Bir şey kaldıran ya da onaran geçiş
+**4071** (Information), satırsız son dosyalar **4072** (Warning, yalnız sayı), çözülemeyen nesneler **4073** (Warning: iki
+dosyalı, dosyasız, yabancı anahtarlı). Ölçüler `Yanki.Files` ölçerinde: `yanki.files.sweep.items{pass, result}` ve
+`yanki.files.sweep.passes{pass, result}`; `pass` ∈ `sessions`, `unbound`, `deleted`, `harmful`, `unstored`, `temporary`,
+`final-listing`; nesne `result` ∈ `removed`, `repaired`, `changed`, `busy`, `waiting`, `conflict`, `missing`, `orphan`,
+`foreign`; geçiş `result` ∈ `complete`, `partial`, `share-unavailable`, `sql-error`, `failed`. Loglarda anahtar, kimlik ve dosya
+adı yoktur.
