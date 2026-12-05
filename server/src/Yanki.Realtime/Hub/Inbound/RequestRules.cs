@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Yanki.Core.Conversations;
+using Yanki.Core.Files;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Contracts;
 using Yanki.Realtime.Protocol;
@@ -80,6 +81,38 @@ internal static class RequestRules
         return true;
     }
 
+    /// <summary>
+    /// M4 step 1 of the attachment ids (docs/protocol.md "Gönderim (M4)"): every id valid, none repeated (compared in
+    /// canonical form), at most <see cref="FileContract.MaxAttachmentsPerMessage"/>. <paramref name="list"/> is null for an
+    /// empty list (a send without attachments). False on the first invalid or repeated id, or on a longer list.
+    /// </summary>
+    public static bool TryParseAttachmentIds(IReadOnlyList<string> ids, out IReadOnlyList<Guid>? list)
+    {
+        list = null;
+        int count = ids.Count;
+        if (count == 0)
+        {
+            return true;
+        }
+
+        if (count > FileContract.MaxAttachmentsPerMessage)
+        {
+            return false;
+        }
+
+        var parsed = new Guid[count];
+        for (int i = 0; i < count; i++)
+        {
+            if (!TryParseId(ids[i], out parsed[i]) || Array.IndexOf(parsed, parsed[i], 0, i) >= 0)
+            {
+                return false;
+            }
+        }
+
+        list = parsed;
+        return true;
+    }
+
     /// <summary><c>metadata</c> is empty or a JSON object.</summary>
     public static bool IsMetadataWellFormed(string metadata)
     {
@@ -105,13 +138,17 @@ internal static class RequestRules
     /// <paramref name="maxFrameBytes"/> (docs/protocol.md "Gönderim" step 2: the server accepts no message it cannot
     /// deliver in one frame). The bound is <see cref="MessageStateSize"/>'s: its envelope, the mention list the request
     /// carries and six bytes per UTF-16 unit; only a message close to the limit is encoded once to measure it exactly.
-    /// A reaction summary is not counted: a reaction checks its own fit under the lock ("Reaksiyon" step 8).
+    /// A reaction summary is not counted: a reaction checks its own fit under the lock ("Reaksiyon" step 8). M4 ("Gönderim
+    /// (M4)" step 2): a file message adds <see cref="MessageStateSize.AttachmentListBytes"/> of its attachment count, the
+    /// attachments at their worst (the send knows only their ids), to both the bound and the exact measure.
     /// </summary>
-    public static bool FitsInOneFrame(string body, string metadata, int mentionCount, bool everyone, bool reply, int maxFrameBytes)
+    public static bool FitsInOneFrame(string body, string metadata, int mentionCount, bool everyone, bool reply, int maxFrameBytes, int attachmentCount = 0)
     {
+        long attachmentBytes = MessageStateSize.AttachmentListBytes(attachmentCount);
         long upperBound = MessageStateSize.EnvelopeBytes
             + (mentionCount > 0 || everyone ? MessageStateSize.MentionListBytes(mentionCount) : 0)
-            + ((long)MessageStateSize.MaxEscapedBytesPerUnit * (body.Length + metadata.Length));
+            + ((long)MessageStateSize.MaxEscapedBytesPerUnit * (body.Length + metadata.Length))
+            + attachmentBytes;
         if (upperBound <= maxFrameBytes)
         {
             return true;
@@ -138,7 +175,7 @@ internal static class RequestRules
             Thread: reply ? null : new ThreadSummaryRecord(int.MaxValue, long.MaxValue, latest));
         ServerFrame frame = ChatFrames.MessageChanged(largest, DeliveryPath.Rebroadcast);
         using PooledUtf8Payload payload = FrameCodec.FormatServerFrame(frame);
-        return payload.Span.Length <= maxFrameBytes;
+        return payload.Span.Length + attachmentBytes <= maxFrameBytes;
     }
 
     /// <summary>UTF-8 size of the metadata text.</summary>
