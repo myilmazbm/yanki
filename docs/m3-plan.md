@@ -2315,8 +2315,8 @@ Güvenlik:
 
 ## 7. Maliyet tahmini
 
-M2 bugüne kadar yaklaşık 15M alt ajan belirteci tuttu (on dört paket, ölçümler ve iki düzeltme adımı; üçüncüsü sürüyor). M3 daha
-geniştir: yirmi dokuz paket, bunların dokuzu web. Kaba tahmin 30–45M alt ajan belirteci; en belirsiz kalemler web ekranları (görünüş
+M2 on dört paket, ölçümler ve üç düzeltme adımı tuttu. M3 daha geniştir: yirmi dokuz paket, bunların dokuzu web; iş hacmi
+M2'nin iki ile üç katıdır. En belirsiz kalemler web ekranları (görünüş
 düzeltmeleri) ve aramadır (ön çalışmanın sonucu tasarımı değiştirebilir). Paket başına tek inceleme ve tek düzeltme kuralı sürer;
 planlama, kararlar, birleştirme ve doğrulama liderindir.
 

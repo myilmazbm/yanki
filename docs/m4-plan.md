@@ -370,8 +370,7 @@ hakkında bir şey taşımaz.
 ## 7. Maliyet tahmini
 Yirmi iki planlı paket, üç isteğe bağlı paket ve iki kanıt paketi. M3'ün dersi: 29 paket planlandı, 2026-11-30 ile
 2026-12-04 arasında yüze yakın dal birleşti; fazlasının çoğu düzeltme ve izleme paketiydi. Aynı oranla M4'te 60–80 dal beklenir.
-Planlı paketler 20–30 milyon Opus belirteci tutar (paket başına 0,5–1,5 milyon); düzeltme ve izleme paketleriyle toplam
-60–90 milyon olabilir; yönetim Fable'dadır. Süre iki ile üç
+Süre iki ile üç
 haftadır ve laboratuvar pencerelerine bağlıdır; M4'te M3'ten fazla yeni zemin vardır (Rust kabuk, masaüstü paketi,
 güncelleyici, laboratuvar).
 
