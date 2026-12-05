@@ -9,7 +9,7 @@ interface Bridge {
 /** The shell dispatches this once it confirmed the origin and granted the bridge. */
 const READY_EVENT = 'yanki-desktop-ready';
 /** The only paths the shell asks the page to open (a notice was clicked, a `yanki://` link was opened). */
-const APP_PATH = /^\/(chat|teams)\/[0-9a-f-]{36}(\?seq=\d+)?$/;
+const APP_PATH = /^\/(chat|teams)\/(\w{8}(-\w{4}){3}-\w{12})(\?seq=\d+)?$/;
 
 let active = false;
 let unread = 0;
