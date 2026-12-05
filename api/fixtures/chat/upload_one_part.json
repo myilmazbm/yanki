@@ -1,0 +1,111 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T8). The upload protocol of a one-part file over HTTP: the open answers 201 with the upload (part size 8 MiB, no part received, the name, the time it ends); a part whose bytes do not match Content-Digest is 422 part_digest_mismatch and records nothing; the right part is 204 and its repeat is 204 from SQL, another digest for it is 409 conflict; the state lists the received part; complete answers the attachment (state omitted while the check runs) and its repeat answers the same; another member of the conversation sees none of it (404); a completed upload no message carries can be cancelled, after which it is 404.",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "merhaba.txt", "mediaType": "text/plain", "size": "13" } },
+      "response": {
+        "status": 201,
+        "json": {
+          "upload": {
+            "{{exact}}": true,
+            "id": "{{bind:upload}}",
+            "conversationId": "{{conv:c1}}",
+            "mediaType": "text/plain",
+            "size": "13",
+            "partBytes": 8388608,
+            "receivedParts": [],
+            "expiresAt": "…",
+            "name": "merhaba.txt"
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:upload}}/parts/1", "headers": { "content-digest": "sha-256=:7imjlexol+yoDt5uVMEpNYfThRgeBVvBHXwP/YrXWjc=:" }, "body": { "text": "merhaba yanki" } },
+      "response": { "status": 422, "json": { "code": "part_digest_mismatch" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:upload}}/parts/1", "headers": { "content-digest": "sha-256=:oT2SDte17X4/06f6jouRsZmnK053ehW2OhSFOGAbDhY=:" }, "body": { "text": "merhaba yanki" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:upload}}/parts/1", "headers": { "content-digest": "sha-256=:oT2SDte17X4/06f6jouRsZmnK053ehW2OhSFOGAbDhY=:" }, "body": { "text": "merhaba yanki" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:upload}}/parts/1", "headers": { "content-digest": "sha-256=:7imjlexol+yoDt5uVMEpNYfThRgeBVvBHXwP/YrXWjc=:" }, "body": { "text": "baska icerik!" } },
+      "response": { "status": 409, "json": { "code": "conflict" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/uploads/{{ref:upload}}" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:upload}}", "receivedParts": [1], "completed": "{{absent}}" } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:upload}}/complete" },
+      "response": { "status": 404, "json": { "code": "not_found" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:upload}}/complete" },
+      "response": {
+        "status": 200,
+        "json": {
+          "upload": {
+            "id": "{{ref:upload}}",
+            "receivedParts": [1],
+            "completed": true,
+            "bound": "{{absent}}",
+            "attachment": { "{{exact}}": true, "id": "{{ref:upload}}", "name": "merhaba.txt", "mediaType": "text/plain", "size": "13" }
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:upload}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:upload}}", "completed": true, "attachment": { "id": "{{ref:upload}}", "state": "{{absent}}" } } } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/uploads/{{ref:upload}}" },
+      "response": { "status": 404, "json": { "code": "not_found" } }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/uploads/{{ref:upload}}" },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/uploads/{{ref:upload}}" },
+      "response": { "status": 404, "json": { "code": "not_found" } }
+    }
+  ]
+}

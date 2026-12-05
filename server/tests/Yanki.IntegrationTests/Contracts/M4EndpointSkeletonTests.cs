@@ -8,23 +8,14 @@ namespace Yanki.IntegrationTests.Contracts;
 
 /// <summary>
 /// The M4 routes (m4-contracts) are mapped behind their requirement (a session; org_admin and an action for the admin
-/// panel's; none for the desktop updates, whose bodies m4-updates-server filled); the client routes answer <c>501 not_implemented</c> until their
-/// wave-1 package fills the body: nothing behind a frozen signature does anything yet. The tables are the M4 HTTP surface; a route
-/// missing here is missing from the frozen OpenAPI document too. A package that fills a body moves its row out of the
-/// 501 check (as M3's skeleton test did), never out of the requirement check.
+/// panel's; none for the desktop updates). Wave 1 filled every client route's body, so none answers
+/// <c>501 not_implemented</c> any more; the admin panel's routes keep that answer until wave 2. The tables are the M4
+/// HTTP surface; a route missing here is missing from the frozen OpenAPI document too. A package that fills a body
+/// moves its row out of a 501 check (as M3's skeleton test did), never out of the requirement check.
 /// </summary>
 public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : IClassFixture<YankiApplicationFactory>
 {
     private const string Id = "0190f0a1-0000-7000-8000-000000000001";
-
-    public static TheoryData<string, string> ClientRoutes => new()
-    {
-        { "POST", "/api/v1/uploads" },
-        { "PUT", $"/api/v1/uploads/{Id}/parts/1" },
-        { "GET", $"/api/v1/uploads/{Id}" },
-        { "POST", $"/api/v1/uploads/{Id}/complete" },
-        { "DELETE", $"/api/v1/uploads/{Id}" },
-    };
 
     /// <summary>Client routes whose bodies are filled: still behind a session (their answers are their packages' tests).</summary>
     public static TheoryData<string, string> FilledClientRoutes => new()
@@ -32,6 +23,16 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
         { "PATCH", $"/api/v1/conversations/{Id}" },
+    };
+
+    /// <summary>The upload routes, filled by m4-files-upload: behind a session they answer (an unknown upload is 404, an empty open 400).</summary>
+    public static TheoryData<string, string, int> UploadRoutes => new()
+    {
+        { "POST", "/api/v1/uploads", 400 },
+        { "PUT", $"/api/v1/uploads/{Id}/parts/1", 404 },
+        { "GET", $"/api/v1/uploads/{Id}", 404 },
+        { "POST", $"/api/v1/uploads/{Id}/complete", 404 },
+        { "DELETE", $"/api/v1/uploads/{Id}", 404 },
     };
 
     public static TheoryData<string, string> AnonymousRoutes => new()
@@ -47,23 +48,31 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", "/api/v1/admin/files?state=harmful" },
     };
 
+    [Fact]
+    public async Task The_group_rename_answers_from_its_filled_body_behind_the_session()
+    {
+        // m4-contract-list: no such conversation for this caller, the protocol's first answer (the flows pin the rest).
+        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
+        using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
+        using HttpResponseMessage answered = await SendAsync(member, "PATCH", $"/api/v1/conversations/{Id}");
+
+        Assert.Equal(HttpStatusCode.NotFound, answered.StatusCode);
+        Assert.Contains("\"code\":\"not_found\"", await answered.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+    }
+
     [Theory]
-    [MemberData(nameof(ClientRoutes))]
-    public async Task Every_m4_client_route_requires_a_session_and_answers_501_behind_it(string method, string path)
+    [MemberData(nameof(UploadRoutes))]
+    public async Task Every_upload_route_requires_a_session_and_answers_behind_it(string method, string path, int status)
     {
         using HttpClient anonymous = factory.CreateClient();
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
         using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
 
         using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
-        using HttpResponseMessage pending = await SendAsync(member, method, path);
+        using HttpResponseMessage answered = await SendAsync(member, method, path);
 
         Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
-        Assert.Equal(
-            """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
-            await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
-        Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
-        Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+        Assert.Equal(status, (int)answered.StatusCode);
     }
 
     [Theory]
@@ -77,18 +86,6 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         Assert.Equal(
             """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task The_group_rename_answers_from_its_filled_body_behind_the_session()
-    {
-        // m4-contract-list: no such conversation for this caller, the protocol's first answer (the flows pin the rest).
-        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
-        using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
-        using HttpResponseMessage answered = await SendAsync(member, "PATCH", $"/api/v1/conversations/{Id}");
-
-        Assert.Equal(HttpStatusCode.NotFound, answered.StatusCode);
-        Assert.Contains("\"code\":\"not_found\"", await answered.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
     }
 
     [Theory]

@@ -65,9 +65,18 @@ internal sealed class ServerFlowHostBuilder
         bool search = fixture.Steps.Any(s => s is { Dir: "server-action", Action: "index-sync" });
         string? indexDirectory = search ? Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-" + Guid.NewGuid().ToString("N")) : null;
 
+        // M4 (m4-files-upload): an M4 flow gets a local folder as its file share, removed with the host.
+        string? shareDirectory = fixture.FeatureLevel >= FlowFixture.M4FeatureLevel
+            ? Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "share-" + Guid.NewGuid().ToString("N"))
+            : null;
+        if (shareDirectory is not null)
+        {
+            Directory.CreateDirectory(shareDirectory);
+        }
+
         var pauses = new FlowReplayPauses();
         var faults = new FlowFaults();
-        var factory = new FlowApplicationFactory(this, fixture, pauses, faults, indexDirectory);
+        var factory = new FlowApplicationFactory(this, fixture, pauses, faults, indexDirectory, shareDirectory);
         await BuildGate.WaitAsync();
         try
         {
@@ -82,6 +91,7 @@ internal sealed class ServerFlowHostBuilder
         {
             await factory.DisposeAsync();
             DeleteIndex(indexDirectory);
+            DeleteIndex(shareDirectory);
             throw;
         }
         finally
@@ -90,7 +100,7 @@ internal sealed class ServerFlowHostBuilder
             BuildGate.Release();
         }
 
-        return new ServerFlowHost(factory, Seeder, pauses, faults, indexDirectory);
+        return new ServerFlowHost(factory, Seeder, pauses, faults, indexDirectory, shareDirectory);
     }
 
     /// <summary>The roles of every flow host but a searching one: the default role is all, and its index would go under %ProgramData%.</summary>
@@ -148,7 +158,7 @@ internal sealed class ServerFlowHostBuilder
     }
 
     private sealed class FlowApplicationFactory(
-        ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory)
+        ServerFlowHostBuilder owner, FlowFixture fixture, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory, string? shareDirectory)
         : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -182,6 +192,11 @@ internal sealed class ServerFlowHostBuilder
                     });
                 }
 
+                if (shareDirectory is not null)
+                {
+                    services.PostConfigure<FilesOptions>(o => o.ShareUnc = shareDirectory);
+                }
+
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
                 // T14: the node announces the flow's own level, so a frozen flow keeps its bytes when the default moves.
@@ -206,9 +221,11 @@ internal sealed class ServerFlowHost : IFlowHost
     private readonly IFlowSeeder _seeder;
 
     private readonly string? _indexDirectory;
+    private readonly string? _shareDirectory;
 
-    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory)
+    internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory, string? shareDirectory = null)
     {
+        _shareDirectory = shareDirectory;
         _factory = factory;
         _seeder = seeder;
         _indexDirectory = indexDirectory;
@@ -279,5 +296,6 @@ internal sealed class ServerFlowHost : IFlowHost
     {
         await _factory.DisposeAsync();
         ServerFlowHostBuilder.DeleteIndex(_indexDirectory);
+        ServerFlowHostBuilder.DeleteIndex(_shareDirectory);
     }
 }

@@ -118,43 +118,185 @@ public static partial class FileEndpoints
 
     /// <summary>Opens an upload of a file, or of a file's thumbnail.</summary>
     // M4 (T8, T9): 201; order of answers: docs/protocol.md "Yükleme (T8)". The body is m4-files-upload's.
-    internal static Task<Results<Created<UploadResponse>, ProblemHttpResult>> OpenUploadAsync(
+    internal static async Task<Results<Created<UploadResponse>, ProblemHttpResult>> OpenUploadAsync(
         HttpContext context,
         [FromServices] UploadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<Created<UploadResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        ChatHttp.RequestBody body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using System.Text.Json.JsonDocument? document = body.Document;
+        if (body.TooLarge)
+        {
+            return ChatProblems.BodyTooLarge();
+        }
+
+        if (document is null || !Yanki.Files.Uploads.OpenUploadParser.TryParse(document.RootElement, out Yanki.Files.Uploads.OpenUpload? request))
+        {
+            return ChatProblems.BadRequest();
+        }
+
+        try
+        {
+            Yanki.Files.Uploads.UploadOutcome outcome = await services.Uploads.OpenAsync(principal.UserId, request, cancellationToken);
+            return outcome.Upload is { } upload
+                ? TypedResults.Created(UploadAnswers.Location(upload.Id), new UploadResponse(UploadAnswers.ToDto(upload)))
+                : UploadAnswers.Problem(outcome.Refusal);
+        }
+        catch (Yanki.Core.Data.DataUnavailableException ex)
+        {
+            return UploadAnswers.Unavailable(services, "POST /api/v1/uploads", ex);
+        }
+    }
 
     /// <summary>Stores one part of an upload.</summary>
     // M4 (T8): 204; the body is m4-files-upload's.
-    internal static Task<Results<NoContent, ProblemHttpResult>> PutPartAsync(
+    internal static async Task<Results<NoContent, ProblemHttpResult>> PutPartAsync(
         string id,
         string part,
         HttpContext context,
         [FromServices] UploadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<NoContent>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid uploadId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        // The endpoint's body limit is the part size (Kestrel answers a larger body 413); the body is streamed, never buffered.
+        if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        {
+            limit.MaxRequestBodySize = Yanki.Core.Files.FileContract.PartBytes;
+        }
+
+        Microsoft.Extensions.Primitives.StringValues digest = context.Request.Headers[PartDigestHeader];
+        try
+        {
+            Yanki.Files.Uploads.UploadRefusal refusal = await services.Uploads.PutPartAsync(
+                principal.UserId,
+                uploadId,
+                part,
+                digest.Count == 1 ? digest[0] : null,
+                context.Request.ContentLength,
+                context.Request.Body,
+                cancellationToken);
+            return refusal == Yanki.Files.Uploads.UploadRefusal.None ? TypedResults.NoContent() : UploadAnswers.Problem(refusal);
+        }
+        catch (BadHttpRequestException ex)
+        {
+            // The body broke the endpoint's limit or ended early; nothing of it was recorded.
+            return ex.StatusCode == StatusCodes.Status413PayloadTooLarge ? ChatProblems.BodyTooLarge() : ChatProblems.BadRequest();
+        }
+        catch (IOException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client went away mid-body; nobody reads this answer and nothing was recorded.
+            return ChatProblems.BadRequest();
+        }
+        catch (Yanki.Core.Data.DataUnavailableException ex)
+        {
+            return UploadAnswers.Unavailable(services, "PUT /api/v1/uploads/{id}/parts/{n}", ex);
+        }
+    }
 
     /// <summary>The upload as the server holds it.</summary>
     // M4 (T8): the body is m4-files-upload's.
-    internal static Task<Results<Ok<UploadResponse>, ProblemHttpResult>> GetUploadAsync(
+    internal static async Task<Results<Ok<UploadResponse>, ProblemHttpResult>> GetUploadAsync(
         string id,
         HttpContext context,
         [FromServices] UploadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<UploadResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid uploadId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            Yanki.Files.Uploads.UploadOutcome outcome = await services.Uploads.GetAsync(principal.UserId, uploadId, cancellationToken);
+            return outcome.Upload is { } upload
+                ? TypedResults.Ok(new UploadResponse(UploadAnswers.ToDto(upload)))
+                : UploadAnswers.Problem(outcome.Refusal);
+        }
+        catch (Yanki.Core.Data.DataUnavailableException ex)
+        {
+            return UploadAnswers.Unavailable(services, "GET /api/v1/uploads/{id}", ex);
+        }
+    }
 
     /// <summary>Completes an upload.</summary>
     // M4 (T8): repeatable; the body is m4-files-upload's.
-    internal static Task<Results<Ok<UploadResponse>, ProblemHttpResult>> CompleteUploadAsync(
+    internal static async Task<Results<Ok<UploadResponse>, ProblemHttpResult>> CompleteUploadAsync(
         string id,
         HttpContext context,
         [FromServices] UploadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<Ok<UploadResponse>>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid uploadId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            Yanki.Files.Uploads.UploadOutcome outcome = await services.Uploads.CompleteAsync(principal.UserId, uploadId, cancellationToken);
+            return outcome.Upload is { } upload
+                ? TypedResults.Ok(new UploadResponse(UploadAnswers.ToDto(upload)))
+                : UploadAnswers.Problem(outcome.Refusal);
+        }
+        catch (Yanki.Core.Data.DataUnavailableException ex)
+        {
+            return UploadAnswers.Unavailable(services, "POST /api/v1/uploads/{id}/complete", ex);
+        }
+    }
 
     /// <summary>Cancels an upload no message carries.</summary>
     // M4 (T8, T12): 204; the body is m4-files-upload's.
-    internal static Task<Results<NoContent, ProblemHttpResult>> CancelUploadAsync(
+    internal static async Task<Results<NoContent, ProblemHttpResult>> CancelUploadAsync(
         string id,
         HttpContext context,
         [FromServices] UploadEndpointServices services,
-        CancellationToken cancellationToken) => Pending<NoContent>();
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        if (!ChatHttp.TryParseId(id, out Guid uploadId))
+        {
+            return ChatProblems.NotFound();
+        }
+
+        try
+        {
+            Yanki.Files.Uploads.UploadRefusal refusal = await services.Uploads.CancelAsync(principal.UserId, uploadId, cancellationToken);
+            return refusal == Yanki.Files.Uploads.UploadRefusal.None ? TypedResults.NoContent() : UploadAnswers.Problem(refusal);
+        }
+        catch (Yanki.Core.Data.DataUnavailableException ex)
+        {
+            return UploadAnswers.Unavailable(services, "DELETE /api/v1/uploads/{id}", ex);
+        }
+    }
 
     /// <summary>The wave-0 answer of a body its package has not written yet.</summary>
     private static Task<Results<TOk, ProblemHttpResult>> Pending<TOk>()
