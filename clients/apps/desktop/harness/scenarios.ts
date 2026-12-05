@@ -468,15 +468,41 @@ export const scenarios: Record<string, Scenario> = {
             expect(found !== undefined, `no page at ${prefix}`);
             return found;
           };
-          const state = await invoke(await pageAt(LOCAL), 'local_state');
+          // The unreachable page reloads the address on its schedule, and setting the address navigates away
+          // before the command's answer arrives: a call is retried while the page is being replaced, and setting
+          // the address is confirmed from the shell's log.
+          const onLocal = async (cmd: string, a: Record<string, unknown> = {}) => {
+            for (let i = 0; ; i++) {
+              try {
+                return await invoke(await pageAt(LOCAL), cmd, a);
+              } catch (error) {
+                if (i >= 20 || !String(error).includes('context was destroyed')) throw error;
+                await sleep(100);
+              }
+            }
+          };
+          const setAddress = async (address: string) => {
+            const at = Date.now();
+            try {
+              await invoke(await pageAt(LOCAL), 'local_set_address', { address });
+            } catch (error) {
+              if (!String(error).includes('context was destroyed')) throw error;
+            }
+            if (!kinds(shell, 'address.user-set').some((e) => e.t >= at)) {
+              // The page was replaced before the command reached the shell: once more.
+              await sleep(200);
+              if (!kinds(shell, 'address.user-set').some((e) => e.t >= at))
+                await onLocal('local_set_address', { address }).catch(() => undefined);
+            }
+            await shell.waitFor('address.user-set', (e) => e.t >= at, 10_000);
+          };
+          const state = await onLocal('local_state');
           expect(
             state.ok && (state.value as { canChange?: boolean }).canChange === true,
             'the unreachable page does not offer to change the address',
           );
           // The node: pinned.
-          await invoke(await pageAt(LOCAL), 'local_set_address', {
-            address: `${rig.front.origin}/`,
-          });
+          await setAddress(`${rig.front.origin}/`);
           const first = await shell.waitFor('bridge.granted');
           // The node goes away; a reload ends on the unreachable page.
           await rig.front.down();
@@ -487,18 +513,14 @@ export const scenarios: Record<string, Scenario> = {
           // The user types the address of a page that is no Yankı node: the pin goes, the page is not pinned,
           // and the unreachable page comes back.
           const setAt = Date.now();
-          await invoke(await pageAt(LOCAL), 'local_set_address', {
-            address: `${side.origin}/portal`,
-          });
+          await setAddress(`${side.origin}/portal`);
           const reset = await shell.waitFor('origin.reset', (e) => e.t >= setAt);
           const notNode = await shell.waitFor('origin.not-a-node', (e) => e.t >= setAt);
           await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= notNode.t);
           // The node again: pinned anew in the same run, and its page has the bridge.
           await rig.front.up();
           const backAt = Date.now();
-          await invoke(await pageAt(LOCAL), 'local_set_address', {
-            address: `${rig.front.origin}/`,
-          });
+          await setAddress(`${rig.front.origin}/`);
           const second = await shell.waitFor('bridge.granted', (e) => e.t >= backAt);
           const node = await pageAt(rig.front.origin);
           await node.waitForLoadState('load');

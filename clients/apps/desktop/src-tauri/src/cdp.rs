@@ -83,11 +83,16 @@ pub fn fetch(core: ICoreWebView2, url: String, done: Done<(u16, Vec<u8>)>) {
                         Ok(v) => v["resource"].clone(),
                         Err(e) => return done(Err(FetchError::Protocol(e))),
                     };
+                    let status = resource["httpStatusCode"].as_f64().unwrap_or(0.0) as u16;
                     if resource["success"].as_bool() != Some(true) {
+                        // An HTTP error status arrives as a failure (ERR_HTTP_RESPONSE_CODE_FAILURE) with its status
+                        // code: that is the server's answer, not the network's, and the caller needs the status.
+                        if status > 0 {
+                            return done(Ok((status, Vec::new())));
+                        }
                         let name = resource["netErrorName"].as_str().unwrap_or("failed").to_string();
                         return done(Err(FetchError::Network(name)));
                     }
-                    let status = resource["httpStatusCode"].as_f64().unwrap_or(0.0) as u16;
                     match resource["stream"].as_str() {
                         Some(handle) => read_stream(core3, handle.to_string(), Vec::new(), status, done),
                         None => done(Ok((status, Vec::new()))),

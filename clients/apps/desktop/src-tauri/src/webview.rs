@@ -560,8 +560,14 @@ fn probe(app: &AppHandle, generation: u64) {
             if shell.retry.lock().map(|r| r.generation != generation).unwrap_or(true) {
                 return;
             }
-            match result {
-                Err(FetchError::Network(e)) => {
+            // A 5xx (a front proxy without its node) is no node yet: wait longer, as for a network failure.
+            let failure = match &result {
+                Err(FetchError::Network(e)) => Some(e.clone()),
+                Ok((status, _)) if *status >= 500 => Some(format!("http {status}")),
+                _ => None,
+            };
+            match failure {
+                Some(e) => {
                     shell.log.event("unreachable.probe", json!({ "reachable": false, "error": e }));
                     let (next_generation, delay) = {
                         let mut r = shell.retry.lock().expect("retry lock");
@@ -573,9 +579,11 @@ fn probe(app: &AppHandle, generation: u64) {
                     };
                     schedule_probe(&a, next_generation, delay);
                 }
-                other => {
+                None => {
                     // An answer, or a protocol failure that says nothing about the server: try the page itself.
-                    shell.log.event("unreachable.probe", json!({ "reachable": true, "protocolError": other.is_err() }));
+                    shell
+                        .log
+                        .event("unreachable.probe", json!({ "reachable": true, "protocolError": result.is_err() }));
                     if let Ok(mut r) = shell.retry.lock() {
                         r.next_at = None;
                     }
