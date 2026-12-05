@@ -136,14 +136,12 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     }
     let args = policy::browser_args(allowlist.as_deref(), &shell.config.test_args);
 
-    // The address is loaded only after the shell's navigation handlers are in place (webview::install); until then
-    // the window holds a blank page, or the setup page when there is no address.
-    let (initial, first) = match &state {
-        AddressState::Configured(url, _) => {
-            (WebviewUrl::External("about:blank".parse().expect("about:blank")), Some(url.clone()))
-        }
-        _ => (WebviewUrl::External(webview::start_url(&shell)), None),
-    };
+    // The first page (the address, or the setup or unreachable page) is loaded by the shell itself once its
+    // navigation handlers are in place (webview::install); until then the window holds a blank page. The local pages
+    // too: wry starts the builder's url only after the handlers are registered, and the policy refuses a local page
+    // the shell did not navigate to itself (a blank window that was never shown).
+    let initial = WebviewUrl::External("about:blank".parse().expect("about:blank"));
+    let first = Some(webview::start_url(&shell));
     let mut builder = WebviewWindowBuilder::new(app, WINDOW, initial)
         .title(shell.strings.app_name)
         .inner_size(1200.0, 800.0)
