@@ -374,9 +374,9 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 |---|---|---|
 | `m4-web-files` | Yazma alanı ve zaman çizelgesi (T9, T12), küçük resmin istemcide üretimi (yön bilgisine uyan boyutlar), PDF kararı ve bütçesi, liste / etkinlik / bildirim metinleri, iki dil, kriter 9'un akışları | `clients/apps/web/src/features`, `e2e` |
 | `m4-desktop-msi` | WiX paketi (T4), imzalama betiği (deneme sertifikası), çıkarma denetimi | `deploy/desktop` |
-| `m4-desktop-update` | Güncelleyici (T5), güncelleme arayüzü, güncelleme turu betiği (olumlu ve üç olumsuz durum) | `clients/apps/desktop`, betikler |
-| `m4-desktop-e2e` | WebView2'de akışlar ve yükleme kesintisi akışı; masaüstü ölçüm aracı (açılış, bellek) | `clients/apps/web/e2e`, `clients/tools` |
-| `m4-admin-files` | Dosya politikası ekranı ve ucu, dosya ölçüleri, zararlı ve taranamayanların listesi | `Endpoints/Admin`, web admin |
+| `m4-desktop-update` | Güncelleyici (T5), güncelleme arayüzü, güncelleme turu betiği (olumlu ve üç olumsuz durum); bildirimi ve paketi indirmenin, köken doğrulamasının dayandığı deneysel DevTools yöntemine bağlı olmayan ikinci yolu | `clients/apps/desktop`, betikler |
+| `m4-desktop-e2e` | WebView2'de akışlar ve yükleme kesintisi akışı (deneme derlemesiyle; kendi vekilini kullanan koşular kabuğun deneme anahtarını verir); ilk kurulum sayfası senaryosu; masaüstü ölçüm aracı (açılış, bellek) | `clients/apps/web/e2e`, `clients/tools` |
+| `m4-admin-files` | Dosya politikası ekranı ve ucu, dosya ölçüleri, zararlı ve taranamayanların listesi; denetim görünümünde kullanıcısı olmayan satırın (güncelleme yayını) hesap adıyla gösterilmesi | `Endpoints/Admin`, web admin |
 | `m4-ci-desktop` | Rust, Tauri ve MSI işi; koşucuda güncelleme turu; çekme isteklerinde gizli anahtar yok; etiket dışında paket yüklenmez | `.github/workflows` |
 | `m4-notices` | Bildirim üreticisinin Rust paketlerini kapsaması, ilk masaüstü MSI'ından önce | `scripts` |
 | isteğe bağlı | `m4-search-has-file`, `m4-avatars`, `m4-list-row` | — |
@@ -384,7 +384,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 ### Dalga 3: kanıt
 | Paket | Hedef |
 |---|---|
-| `m4-measure` | Kriterin 2 (tarayıcı ayakları), 7 ve 8. satırları; yük aracına yükleme kipi; kayıt |
+| `m4-measure` | Kriterin 2 (tarayıcı ayakları), 7 ve 8. satırları; yük aracına yükleme kipi; M4 göçünün büyük veritabanındaki süresi (üyelik dizininin yeniden kurulması); 500 dosya mesajlık yakalama okuması; kayıt |
 | `m4-lab` | Laboratuvar penceresi (K2b): kriterin 5 (laboratuvar ayağı) ve 6. satırları, gerçek pay, gerçek AMSI; kayıt |
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
 
@@ -409,17 +409,68 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
   (yalnız iptal edilmiş oturumu üzerinden silinir): böyle bir dosya eski bir veritabanı yedeğinden, paya bağlanmış yanlış
   veritabanından ya da elle silinmiş satırdan gelir ve son ikisinde doğru veritabanı ona hâlâ başvurur; yöneticinin
   silme komutu M4'te yoktur. Paket satırındaki "satırı yazılmadan yerine alınmış dosya" durumu buna göre okunur.
-- `m4-updates-server` yazıldı, okundu, düzeltildi; liderin kararları işleniyor: düğüm, masaüstlerinin güvendiği anahtar
+- `m4-updates-server` birleşti (2026-12-06). Kararlar: düğüm, masaüstlerinin güvendiği anahtar
   kimliklerini bilir (`Yanki:Updates:TrustedKeyIds`; `publish` ve `withdraw` listede olmayan anahtarı, liste boşsa hepsini
   reddeder: yanlış anahtarla yayın sürüm numarasını boşa harcar); yayın ve geri çekme denetim günlüğüne komutu çalıştıran
   Windows hesabıyla yazılır. Paket ucu sunulan sürümü düğüm başına önbellekten, öteki yayımlanmış sürümleri iki eşzamanlı
   akışla verir (fazlası 503): oturumsuz biri düğüme paketleri yeniden okutamaz, yavaş indirmeler sohbetin bağlantı
-  havuzunu tutamaz.
+  havuzunu tutamaz. İşletim belgesindeki bölümü 15'tir.
+- `m4-files-download` birleşti (2026-12-06; kayıt gerektirmez, uçlar canlıdır ama düzey 4 kapalıyken hiçbir istemci
+  ek göremez). Bütünleştirme turuna kalan kararlar: dosya adındaki Unicode biçim karakterleri (yön değiştirenler)
+  `filename*` içinde "_" olur; taranamamış dosyanın önizlemesi verilmez; taranmamış küçük resim K5'e dosya gibi uyar.
+- `m4-files-scan` birleşti (2026-12-06; sunucuya henüz bağlı değil). Kararlar (T13'e ek): (a) **tarayıcı kanıtının en uzun
+  ömrü vardır** (`Yanki:Files:ScannerProofMaxAgeDays`, varsayılan 30 gün; bitişten yedi gün önce `doctor` ve günlük
+  uyarır); (b) **sağlayıcı yalnız Defender ise Defender'ın kendi durumu da okunur** (salt okunur; gerçek zamanlı koruma
+  kapalıysa ya da Defender edilgen kipteyse kanıt geçersiz sayılır, dosyalar "taranmadı" biter); durum okunamıyorsa
+  kanıt geçerli kalır ve `doctor` uyarır (okuyamamak Defender'ın kapalı olduğunu göstermez; okuma hakkı olmayan her
+  düğümü kalıcı "taranmadı"ya düşürmek daha kötüdür); (c) kanıtın kendiliğinden yenilenmesi **yapılmadı**: yenileme
+  operatörün komutudur, karar laboratuvardan sonra yeniden okunur. Laboratuvar listesine eklenenler: hizmet hesabının
+  Defender durumunu okuyabilmesi, edilgen kipte AMSI'nin yanıtı.
+- `m4-files-message` birleşti (2026-12-06; sunucuya henüz bağlı değil; sıcak yola dokunan tek paket). Karar: **tarama
+  sonucunun duyuru işi, sonucun yazıldığı işlemin içinde yazılır**; sonucu yazıp duyuramadan duran düğüm duyuruyu
+  kaybetmez (okuyucunun bulduğu açık). Eksiz mesaj M3'ün sorgularını aynen çalıştırır; tanı amaçlı önce/sonra (iki
+  milyon mesajlık veritabanı, tek bağlantı, paylaşılan makine): metin gönderimi 0,33–0,51 / 0,40–0,52 ms, `/sync`
+  0,37–0,41 / 0,36–0,41 ms, geçmiş sayfası 0,42–0,44 / 0,44–0,50 ms, 500 mesajlık yakalama 2,80–3,40 / 2,88–3,81 ms.
+  Yük altındaki ölçüm ve 500 dosya mesajlık yakalama okuması `m4-measure`'ındır (ölçüm kodu dalda hazır).
+- `m4-contract-list` birleşti (2026-12-06). Karar (T16'ya ek): `/sync` satırına `joinedAt` eklemek üyelik başına bir
+  anahtar araması getiriyordu (4,49 milyon üyelikte tanı ölçümü: mantıksal okuma +%67, işlemci +%50; plan kararlılığı
+  testi de düşüyordu); **`IX_conversation_members_user_id` dizininin INCLUDE listesine `joined_at` eklendi**, M4'ün tek
+  göçünün içinde (göç hiçbir kalıcı veritabanına uygulanmamıştı). Okuma eski bedeline döndü (ağır kullanıcıda 107.559
+  mantıksal okuma, değişmeyen sınır 186.042). Göç büyük tablo göçleri listesindedir: 100.000 üyelik satırının üstünde
+  düğüm onu açılışta uygulamaz, `yanki migrate` ister; süresini büyük veritabanında `m4-measure` kaydeder. Kanal adı
+  çakışmasında (409) oluşturma kovası geri verilir, yeniden adlandırmada yönetim kovası harcanmış kalır (protokolün iki
+  kovası böyle sayar).
+- `m4-files-upload` birleşti (2026-12-06; kayıt gerektirmez). Kararlar (T8'e ek): (a) iptal önce işaretler, sonra
+  içeriği, en son satırı siler (yukarıdaki kural uygulandı); (b) dosyası ne canlı satır ne açık oturum olan küçük resmin
+  tamamlanması 404'tür; (c) **bilinen sınır**: aynı kaydedilmemiş parçanın iki düğümden aynı anda farklı baytlarla
+  gönderilmesi sıraya sokulmaz (depo sözleşmesine aralık kilidi eklenmedi): bizim istemcimiz yinelemede baytları
+  değiştirmez, sonuç güvenlidir (dosya "taranamadı" biter, asla "temiz" olmaz); (d) bitmiş bir yüklemeye gönderilen
+  parça, özeti ne olursa olsun 204 alır (durum ucuyla aynı şeyi söyler). (c) ve (d) düzey 4 dondurulurken protokole
+  yazılır.
+- `m4-desktop-shell` yazıldı, okundu, düzeltildi; liderin kararları işleniyor. Kararlar (T1'e ek): (a) kabuk vekil
+  sunucu çözümünü Windows'a bıraktıran WebView2 anahtarını **varsayılan olarak kullanır** (otomatik vekil algılaması açık
+  makinelerde her açılışta yaklaşık bir saniyelik beklemeyi kaldırır; üretici bu anahtarları üretim için önermez;
+  anahtar ileride kalkarsa sonuç o beklemenin dönmesidir, bozulma değil) ve operatör onu makine politikasıyla
+  kapatabilir (`UseSystemProxyResolver` = 0); PAC ve WPAD, anahtar açık ve kapalı, laboratuvarda sınanır; (b)
+  **kullanıcının tıkladığı bağlantı kabukta tüketilmez** (tek kullanımlık bağlantı sistem tarayıcısına kullanılmamış
+  ulaşır): ölçülür, gerekiyorsa düzeltilir, senaryoyla sabitlenir; T1 (a)'nın "ileri gitmez" sözü belge içindir:
+  sayfanın kendi başlattığı gezinmede WebView2 o tek isteği göndermiş olabilir; (c) bilinen ve kabul edilen: sabitlenmiş
+  sayfa Tauri'nin pencere olaylarını dinleyebilir; köken doğrulaması deneysel sayılan bir DevTools yöntemine dayanır ve o
+  yoksa köprüyü vermez; (d) bu yüzden **güncelleyicinin indirmesi o yönteme bağlı olmayan ikinci bir yola sahip olur**
+  (`m4-desktop-update`): kendini güncelleyemeyen kabuk güncellemeyle onarılamaz. İşletim belgesindeki bölümü 16'dır.
+- **Karar turlarında tam test koşulmaz** (2026-12-06): paketlerin tam koşuları tek sırada birbirini bekliyordu; karar
+  turu derler ve hedefli testleri koşar, birleşmeden sonra `main`'i lider bütün olarak doğrular.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
   toplayıcıya bağlı çalışma zamanı testi. Paketler `main`'e "bağlanmamış" olarak girer (kodu vardır, sunucu çağırmaz); her
-  birleşmeden sonra `main` bütün olarak doğrulanır (son: 2026-12-05 22:49Z, 1.728 .NET testi, web 37 akış, kalan yok).
+  birleşmeden sonra `main` bütün olarak doğrulanır (son: 2026-12-05 23:46Z, tarama, güncelleme sunucusu ve dosya mesajı
+  birleştikten sonra: 1.817 .NET testi, web 37 akış, kalan yok). Tura eklenenler: temizliğin bekleme süresi yalnız bir
+  mesaja bağlanmış satırlar içindir (bağlanmamış, işaretli satır bir sonraki geçişte gider); tarama işi işaretli ya da
+  yok olmuş satırı "bitti" sayar ve duyuru işini kendisi yazmaz; sonuç yazıcısı işaretli küçük resim satırını yok sayar
+  (iptal edilmiş küçük resim dosyasına "önizlemesi var" koyduramaz); akışlarda tarama sonucunu belirleyen adım; hiçbir
+  paketin tek başına koşamadığı bütün yolun (açılıştan indirmeye, silmeye ve temizliğe) gerçek düğümde birer kez
+  sınanması.
 
 ### Dalga 0'ın durumu
 - `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
