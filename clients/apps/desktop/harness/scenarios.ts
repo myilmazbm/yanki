@@ -403,6 +403,134 @@ export const scenarios: Record<string, Scenario> = {
     );
   },
 
+  /**
+   * A link in a message reaches the system's browser unused: for every way the user opens it, the outside address
+   * receives no request from the shell before (or after) the hand-over. The links are drawn by the web application
+   * itself from a real message; a counting server stands for the outside address (a link that works only once).
+   */
+  async links(ctx) {
+    const { rig } = ctx;
+    const port = await freePort();
+    const outside = await startSide();
+    const conversation = (await conversationsOf(rig, 2))[0];
+    expect(conversation !== undefined, 'user 2 has no conversation');
+    try {
+      return await withShell(
+        {
+          name: 'links',
+          data: await freshData(ctx, 'links'),
+          args: args(`${rig.front.origin}/`, port),
+        },
+        async (shell) => {
+          await shell.waitFor('bridge.granted');
+          const { browser, context, page } = await attach(port, rig.front.origin);
+          await signIn(context, rig, 2);
+          const mark = Date.now();
+          await page.goto(`${rig.front.origin}/chat/${conversation}`);
+          await shell.waitFor('bridge.hello', (e) => e.t >= mark, 30_000);
+          const names = ['left', 'keyboard', 'ctrl', 'shift', 'middle'] as const;
+          const href = (way: string) => `${outside.origin}/once/${way}?token=${way}-one-time`;
+          const field = page.getByRole('textbox', { name: /^(Mesaj yaz|Write a message)$/ });
+          const body = names.map((w) => `[${w}](${href(w)})`).join(' ');
+          // As the web end-to-end flows send: the field is enabled once the conversation is loaded, and a sent
+          // message empties it (a draft typed while the view is still settling can be replaced).
+          await waitUntil('the writing field is enabled', () => field.isEnabled(), 30_000);
+          await waitUntil(
+            'the message is sent',
+            async () => {
+              if ((await field.inputValue()) !== body) await field.fill(body);
+              await field.press('Enter');
+              await sleep(500);
+              return (await field.inputValue()) === '';
+            },
+            30_000,
+          );
+          const link = (way: string) => page.locator(`a[href="${href(way)}"]`).last();
+          await link('middle').waitFor({ timeout: 30_000 });
+          const drawn = await link('left').evaluate((a) => ({
+            target: a.getAttribute('target'),
+            rel: a.getAttribute('rel'),
+          }));
+
+          const opened = (url: string) =>
+            shell.entries().filter((e) => e.kind === 'seam.open-url' && e.url === url).length;
+          const observe = async (way: string, url: string, act: () => Promise<void>) => {
+            await act();
+            // Long enough for a request WebView2 would send after a cancelled navigation or a refused window.
+            await sleep(2_000);
+            return {
+              requests: outside.hits.filter((h) => h.path === `/once/${way}`).length,
+              handedOver: opened(url),
+              stillOnNode: page.url().startsWith(rig.front.origin),
+            };
+          };
+          const ways: Record<string, Record<string, unknown>> = {};
+          ways.left = await observe('left', href('left'), () => link('left').click());
+          ways.keyboard = await observe('keyboard', href('keyboard'), async () => {
+            await link('keyboard').focus();
+            await page.keyboard.press('Enter');
+          });
+          ways.ctrl = await observe('ctrl', href('ctrl'), () =>
+            link('ctrl').click({ modifiers: ['Control'] }),
+          );
+          ways.shift = await observe('shift', href('shift'), () =>
+            link('shift').click({ modifiers: ['Shift'] }),
+          );
+          ways.middle = await observe('middle', href('middle'), () =>
+            link('middle').click({ button: 'middle' }),
+          );
+
+          // Not drawn by the application for a message, measured all the same: a same-window link to another
+          // origin, and a navigation started by page script. The shell cancels both in NavigationStarting (the
+          // document never loads, nothing is handed over); WebView2 may already have sent that one request.
+          const plain = `${outside.origin}/once/plain?token=plain-one-time`;
+          const scripted = `${outside.origin}/once/script?token=script-one-time`;
+          const others: Record<string, Record<string, unknown>> = {};
+          others.plain = await observe('plain', plain, async () => {
+            await page.evaluate((h) => {
+              const a = document.createElement('a');
+              a.id = 'plain-link';
+              a.href = h;
+              a.textContent = 'plain';
+              document.body.append(a);
+            }, plain);
+            await page.locator('#plain-link').click();
+          });
+          others.script = await observe('script', scripted, async () => {
+            await page.evaluate((h) => {
+              window.location.href = h;
+            }, scripted);
+          });
+          await browser.close();
+
+          const wrong: string[] = [];
+          for (const [way, r] of Object.entries(ways)) {
+            if (r.requests !== 0)
+              wrong.push(`${way}: ${String(r.requests)} request(s) at the outside address`);
+            if (r.handedOver !== 1)
+              wrong.push(`${way}: handed over ${String(r.handedOver)} time(s)`);
+            if (r.stillOnNode !== true) wrong.push(`${way}: the window left the node`);
+          }
+          for (const [way, r] of Object.entries(others)) {
+            if (typeof r.requests !== 'number' || r.requests > 1)
+              wrong.push(`${way}: ${String(r.requests)} request(s) at the outside address`);
+            if (r.handedOver !== 0) wrong.push(`${way}: handed over`);
+            if (r.stillOnNode !== true) wrong.push(`${way}: the window left the node`);
+          }
+          const result = { drawn, ways, others, allHits: outside.hits.map((h) => h.path) };
+          expect(
+            drawn.target === '_blank' && drawn.rel === 'noopener noreferrer',
+            `the message link is drawn differently: ${JSON.stringify(drawn)}`,
+          );
+          expect(wrong.length === 0, `${wrong.join('; ')} ${JSON.stringify(result)}`);
+          return result;
+        },
+      );
+    } finally {
+      await outside.close();
+    }
+  },
+
   /** A ping that fails after a good load (a 503 of a front proxy) is tried again until the origin is pinned. */
   async confirmretry(ctx) {
     const { rig } = ctx;
