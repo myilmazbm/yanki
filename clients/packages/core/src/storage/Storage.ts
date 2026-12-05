@@ -1,10 +1,12 @@
 /**
- * Local persistence contract, version 2 (docs/client-core.md "Depolama sözleşmesi v1";
- * docs/protocol.md "Depolama sürümü v2", docs/m3-plan.md T14). Version 2 adds optional fields
- * (absent means the protocol's default), the message-local records, thread reads, the
- * operation queue, detached ranges (jump to a `seq`) and the Activity log (docs/m3-plan.md
- * P19 f, h); an adapter that opens a version-1 store upgrades it by the rule of
- * {@link STORAGE_SCHEMA_VERSION}.
+ * Local persistence contract, version 3 (docs/client-core.md "Depolama sözleşmesi v1";
+ * docs/protocol.md "Depolama sürümü v2", "Depolama sürümü v3", docs/m3-plan.md T14, docs/m4-plan.md
+ * T12). Version 2 adds optional fields (absent means the protocol's default), the message-local
+ * records, thread reads, the operation queue, detached ranges (jump to a `seq`) and the Activity
+ * log (docs/m3-plan.md P19 f, h); version 3 adds the attachments of a message and of a queued send
+ * (M4) and the join moment of the `/sync` row. An adapter that opens an older store upgrades it by
+ * the rule of {@link STORAGE_SCHEMA_VERSION}; one that finds a NEWER store refuses to open it with
+ * {@link StorageNewerError} (the client asks the user and wipes it, T12).
  *
  * The sync engine is the only writer. Every state change it makes reaches the store as ONE
  * {@link WriteBatch} through {@link Storage.write}, which an adapter applies atomically: either
@@ -36,15 +38,62 @@ export interface KvStore {
 
 /**
  * The schema version this contract describes. Upgrade rule (docs/protocol.md "Depolama sürümü
- * v2"), applied by the adapter inside {@link Storage.open} as ONE atomic store operation (an
- * interrupted upgrade starts over at the next open): every stored message, every
- * {@link StoredMessageLocal} and every hole record is deleted, and every conversation's `H`, `W`
- * and `Wr` are reset as on a first load (`historyFrontier`, `seqWatermark`, `revWatermark` back
- * to the initial values, `seqApplied`/`revApplied` empty); the conversation rows (the last
- * `/sync` rows), the outbox, the operations and the {@link KvStore} stay. Every later version
- * that adds a field to message state follows the same rule.
+ * v2", "Depolama sürümü v3"), applied by the adapter inside {@link Storage.open} as ONE atomic
+ * store operation (an interrupted upgrade starts over at the next open): every stored message,
+ * every {@link StoredMessageLocal}, every hole record and every detached range is deleted, and
+ * every conversation's `H`, `W` and `Wr` are reset as on a first load (`historyFrontier`,
+ * `seqWatermark`, `revWatermark` back to the initial values, `seqApplied`/`revApplied` empty); the
+ * conversation rows (the last `/sync` rows), the outbox, the operations, the Activity items and the
+ * {@link KvStore} stay. v3 (M4) applies the same rule: message state gained `attachments`, so a
+ * held message is fetched again once. An older store is upgraded step by step (v1 → v2 → v3).
  */
-export const STORAGE_SCHEMA_VERSION = 2;
+export const STORAGE_SCHEMA_VERSION = 3;
+
+/**
+ * Thrown by {@link Storage.open} when the store on disk was written by a NEWER client (its schema
+ * version is above {@link STORAGE_SCHEMA_VERSION}, typically after a server rollback, T12). The
+ * adapter changed nothing. `pendingSends` is the number of queued sends the newer store holds, when
+ * the adapter could count them without reading their shape (`undefined`: unknown); the client tells
+ * the user that wiping the store loses them.
+ */
+export class StorageNewerError extends Error {
+  override readonly name = 'StorageNewerError';
+  constructor(readonly pendingSends?: number) {
+    super('storage open rejected: the local schema is newer than this client');
+  }
+}
+
+/**
+ * `yanki.v1.AttachmentState` (docs/protocol.md "Dosya mesajı (T10)"): absent (0) = scanning,
+ * 1 clean, 2 harmful, 3 could not be scanned, 4 not scanned. A value this client does not know is
+ * kept as it came and shown as scanning (nothing is downloadable in it).
+ */
+export type AttachmentStateValue = number;
+
+/**
+ * One file of a message (`yanki.v1.Attachment`, docs/protocol.md "Dosya mesajı (T10)"). Every field
+ * but `state` and `hasPreview` is fixed when the upload is opened. Part of the message state (the
+ * `rev` rule): a scan result or a preview arrives as a new `rev`.
+ */
+export interface StoredAttachment {
+  /** The upload's id; also the id of the download route. */
+  id: string;
+  /** The name the sender gave (1–100 UTF-16 units). Shown, never used as a path. */
+  name: string;
+  /** `type/subtype`, lower case, no parameters. */
+  mediaType: string;
+  /** Bytes (at most 128 MiB: a safe number). */
+  size: number;
+  /** An image's pixel size as the sender read it; both or neither, each 1–65,535. */
+  width?: number;
+  height?: number;
+  /** The sender's blurhash (base83, 1–64). */
+  placeholder?: string;
+  /** Absent = scanning; see {@link AttachmentStateValue}. */
+  state?: AttachmentStateValue;
+  /** A clean thumbnail exists: the preview route serves it. */
+  hasPreview?: boolean;
+}
 
 /** `dm`, `group` or `channel` (docs/protocol.md "HTTP API (M2)"). */
 export type ConversationType = 'dm' | 'group' | 'channel';
@@ -221,6 +270,10 @@ export interface StoredConversation {
    * or evicts their messages. The v2 upgrade drops them with the messages.
    */
   detachedRanges?: DetachedRange[];
+
+  // ---- v3: the M4 field of the `/sync` row (docs/protocol.md "`/sync` satırının M4 alanı").
+  /** When the caller's current membership began (server time); absent = unknown (level < 4). */
+  joinedAt?: number;
 }
 
 /** A message in its current state (the stored form of `yanki.v1.ChatMessage`). */
@@ -254,6 +307,10 @@ export interface StoredMessage {
   reactions?: ReactionGroup[];
   /** `true`: deleted by someone other than the sender (K5). */
   deletedByModerator?: boolean;
+
+  // ---- v3 (M4, docs/protocol.md "Dosya mesajı (T10)"); absent = none.
+  /** The files of a `MESSAGE_KIND_FILE` message, in the send's order; emptied by a delete. */
+  attachments?: StoredAttachment[];
 }
 
 /**
@@ -321,6 +378,15 @@ export interface OutboxEntry {
    * `false`.
    */
   transmitted?: boolean;
+
+  // ---- v3 (docs/protocol.md "Depolama sürümü v3")
+  /**
+   * The files of a file message, their full description (the completed uploads' attachment
+   * objects): the send carries their ids and the sender's own row shows them before and after the
+   * `Ack` in the same shape. A non-empty list makes the send an M4 request (level 4) whose body
+   * may be empty.
+   */
+  attachments?: StoredAttachment[];
 }
 
 /** An operation of the queue other than a send (docs/protocol.md "İşlem kuyruğu (T14)"). */
@@ -526,7 +592,11 @@ export interface MessageQuery {
  */
 export interface Storage {
   readonly kv: KvStore;
-  /** Open or migrate the underlying store. Safe to call more than once. */
+  /**
+   * Open or migrate the underlying store. Safe to call more than once. Rejects with
+   * {@link StorageNewerError} when the store was written by a newer schema; {@link Storage.destroy}
+   * then removes it and a later `open()` creates an empty store.
+   */
   open(): Promise<void>;
   close(): Promise<void>;
   /**

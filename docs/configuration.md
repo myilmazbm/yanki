@@ -421,13 +421,26 @@ ya da kapalı olması ise düğüm yapılandırmasıdır ve her düğümde aynı
 | `Yanki:Files:ScanWithAmsi` | bool | `true` | – | `worker` düğümlerinde her tamamlanan dosyayı AMSI ile tara (T13). Kapalıyken dosyalar "taranmadı" biter; politika izin vermedikçe indirilemez (K5). Dosya sınırı tarama kapalıyken de en çok 128 MiB'dır |
 | `Yanki:Files:ScanDeadlineMinutes` | int | `60` | 1–1.440 | Tamamlandıktan bu kadar sonra hâlâ denetlenmemiş dosya kalıcı "taranamadı" (süre aşımı) olur (T13) |
 | `Yanki:Files:ScanJobStaleSeconds` | int | `300` | 30–86.400 | Tarama işinin kendi bayatlık süresi: talebi bundan eski iş geri alınır (T13) |
+| `Yanki:Files:ScannerProofMaxAgeDays` | int | `30` | 1–365 | Tarayıcı kanıtının en uzun ömrü: bundan eski kanıt geçerli değildir ve operatör kanıtı yenileyene kadar o düğümdeki dosyalar "taranmadı" biter. `doctor` ve olay 4313 bitişten yedi gün önce uyarır (T13; `docs/operations.md` §14.3) |
 | `Yanki:Files:ShareProbeIntervalSeconds` | int | `15` | 5–3.600 | `api` ve `worker` düğümlerinin payı denetleme aralığı (yaz, boşalt, adlandır, oku, sil) |
 | `Yanki:Files:ShareProbeTimeoutSeconds` | int | `5` | 1–120 | Bundan uzun süren denetim payı "erişilemez" yapar |
+| `Yanki:Files:DeletedContentGraceDays` | int | `7` | 0–3.650 | Silinen mesajın eklerinin içeriği, silmeden bu kadar gün sonra paydan kaldırılır (ardından satırları): daha eski bir veritabanı yedeğine dönüldüğünde geri gelen mesajların dosyaları payda bulunsun diye. İki veritabanı yedeği arasındaki en uzun süreden (yalnız veritabanını geri yükleyebilecekseniz, geri yükleyeceğiniz en eski yedeğin yaşından) uzun olmalıdır. 0: bir sonraki süpürmede. Bu süre boyunca dosya payda durur, ürün içinden okunamaz. Süresi geçen bağlanmamış yüklemeler ve zararlı dosyalar beklemez (`docs/operations.md` §13.6). Süpürücünün öteki süreleri sözleşmenin ya da kodun sabitleridir |
 
 Sabitler (ayar değildir, sözleşmenin parçasıdır; tek evleri `Yanki.Core/Files/FileContract.cs`): parça 8 MiB
 (`PartBytes`), tamamlanmamış oturumun ömrü 24 saat (`UploadSessionLifetime`), bağlanmamış yüklemenin ömrü yedi gün
 (`UnboundUploadLifetime`), mesaj başına en çok on ek; ad, tür, yer tutucu ve görsel boyutlarının sınırları
 `docs/protocol.md`'dedir.
+
+### `Yanki:Updates` (M4, `m4-updates-server`)
+
+`yanki updates publish` ve `withdraw`'un düğümde okuduğu tek ayar (kod: `Yanki.Server/Cli/Updates/UpdatesOptions.cs`, doğrulama
+`ValidateUpdatesOptions`; kayıt `AddYankiUpdateEndpoints`). Geçersiz değer açılışı durdurur (çıkış kodu 3) ve
+`yanki config validate` aynısını söyler. `yanki updates sign` bu ayarı okumaz (anahtarın bulunduğu makinede, düğümün
+yapılandırması olmadan çalışır); `/updates` uçları da denetlemez (saklananı verirler).
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Updates:TrustedKeyIds` | string listesi | boş | her biri 16 küçük harf onaltılık rakam | Masaüstü kabuğuna derlenmiş güncelleme anahtarlarının kimlikleri (zarfın `keyId`'si; `docs/operations.md` §15.1). `publish` ve `withdraw`, `keyId`'si listede olmayan zarfı hiçbir şey yazmadan reddeder; liste boşken her zarfı reddeder. `yanki updates list` verilen zarfın anahtarının listede olup olmadığını yazar. Komutları çalıştıran her düğümde ayarlanır. Ortam değişkeniyle: `Yanki__Updates__TrustedKeyIds__0`, `__1`, … |
 
 ---
 

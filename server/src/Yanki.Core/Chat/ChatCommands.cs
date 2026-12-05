@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
+using Yanki.Core.Files;
 using Yanki.Core.Identity;
 
 namespace Yanki.Core.Chat;
@@ -55,7 +56,11 @@ internal sealed class ChatCommands(
 
         // M3 fields only when present: an empty list is no list (an M2 send), a parent or a list makes it an M3 send.
         MessageMentions? mentions = command.Mentions is { IsEmpty: false } listed ? Checked(listed) : null;
-        ChatAppendRequest request = command.ParentId is null && mentions is null
+
+        // M4 (T10): attachments only when present; an empty list is none.
+        IReadOnlyList<Guid>? attachments = command.AttachmentIds is { Count: > 0 } ids ? CheckedAttachments(ids) : null;
+
+        ChatAppendRequest request = command.ParentId is null && mentions is null && attachments is null
             ? new ChatAppendRequest(command.ConversationId, command.SenderId, command.ClientMsgId, command.Body, command.Metadata)
             : new ChatAppendRequest(
                 command.ConversationId,
@@ -65,7 +70,8 @@ internal sealed class ChatCommands(
                 command.Metadata,
                 command.ParentId,
                 mentions,
-                mentions is { Everyone: true } ? _everyone : null);
+                mentions is { Everyone: true } ? _everyone : null,
+                attachments);
 
         int budgetMembers = BudgetMemberCount(command.ConversationId);
         AppendResult result;
@@ -116,6 +122,9 @@ internal sealed class ChatCommands(
 
             case AppendStatus.Archived:
                 return new SendOutcome(ChatCommandStatus.Forbidden, Refusal: ChatRefusal.Archived);
+
+            case AppendStatus.AttachmentRejected:
+                return new SendOutcome(ChatCommandStatus.AttachmentRejected);
 
             default:
                 throw new InvalidOperationException($"The message writer answered an append with {result.Status}.");
@@ -173,7 +182,9 @@ internal sealed class ChatCommands(
     public async ValueTask<EditOutcome> EditAsync(EditCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        ArgumentException.ThrowIfNullOrEmpty(command.Body);
+
+        // M4: an empty body is a file message's emptied caption; the batch refuses it for any other message (step 5b).
+        ArgumentNullException.ThrowIfNull(command.Body);
 
         // A caller that forgets MaxFrameBytes would otherwise get a fit bound of 0 and every edit would look like a
         // normal LIMIT_EXCEEDED; fail loudly instead.
@@ -233,6 +244,9 @@ internal sealed class ChatCommands(
 
             case MessageWriteStatus.TooLarge:
                 return new EditOutcome(ChatCommandStatus.LimitExceeded);
+
+            case MessageWriteStatus.BodyRequired:
+                return new EditOutcome(ChatCommandStatus.InvalidFrame);
 
             default:
                 throw new InvalidOperationException($"The message writer answered an edit with {result.Status}.");
@@ -379,11 +393,12 @@ internal sealed class ChatCommands(
 
     /// <summary>
     /// Whether an append outcome passed membership and so keeps its budget token: a write, a member's re-broadcast, and
-    /// every M3 refusal after the membership step (root, mention of everyone, archive).
+    /// every M3 refusal after the membership step (root, mention of everyone, archive), M4's attachment refusal too.
     /// </summary>
     private static bool SpendsBudget(AppendResult result) => result.Status switch
     {
-        AppendStatus.Appended or AppendStatus.RootNotFound or AppendStatus.EveryoneNotAllowed or AppendStatus.Archived => true,
+        AppendStatus.Appended or AppendStatus.RootNotFound or AppendStatus.EveryoneNotAllowed or AppendStatus.Archived
+            or AppendStatus.AttachmentRejected => true,
         AppendStatus.Duplicate => result.SenderIsMember,
         _ => false,
     };
@@ -422,6 +437,36 @@ internal sealed class ChatCommands(
         }
 
         return mentions;
+    }
+
+    /// <summary>
+    /// M4: the caller's frame check holds for the attachment ids (1 to <see cref="FileContract.MaxAttachmentsPerMessage"/>,
+    /// distinct, non-zero; step 1 answers <c>INVALID_FRAME</c> before the use case); a list that breaks it is a caller's bug.
+    /// </summary>
+    private static IReadOnlyList<Guid> CheckedAttachments(IReadOnlyList<Guid> ids)
+    {
+        if (ids.Count > FileContract.MaxAttachmentsPerMessage)
+        {
+            throw new ArgumentException("The attachment list is longer than the contract allows; the caller checks it first.", nameof(ids));
+        }
+
+        for (int i = 0; i < ids.Count; i++)
+        {
+            if (ids[i] == Guid.Empty)
+            {
+                throw new ArgumentException("The attachment list holds an empty id; the caller checks it first.", nameof(ids));
+            }
+
+            for (int j = 0; j < i; j++)
+            {
+                if (ids[i] == ids[j])
+                {
+                    throw new ArgumentException("The attachment list holds a duplicate id; the caller checks it first.", nameof(ids));
+                }
+            }
+        }
+
+        return ids;
     }
 
     private static SendOutcome Ack(ChatMessageRecord message, bool duplicate) =>

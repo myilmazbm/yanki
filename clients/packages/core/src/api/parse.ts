@@ -197,6 +197,9 @@ export function parseConversation(raw: unknown): SyncConversation {
     const level = oneOf<NotifyLevel>(notifyLevel, NOTIFY_LEVELS, 'notifyLevel');
     if (level !== 'all') row.notifyLevel = level;
   }
+  // M4 ("`/sync` satırının M4 alanı").
+  const joinedAt = optionalTime(body, 'joinedAt');
+  if (joinedAt !== undefined) row.joinedAt = joinedAt;
   return row;
 }
 

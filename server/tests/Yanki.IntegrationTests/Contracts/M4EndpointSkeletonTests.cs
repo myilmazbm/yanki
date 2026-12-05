@@ -8,7 +8,7 @@ namespace Yanki.IntegrationTests.Contracts;
 
 /// <summary>
 /// The M4 routes (m4-contracts) are mapped behind their requirement (a session; org_admin and an action for the admin
-/// panel's; none for the desktop updates); the client and update routes answer <c>501 not_implemented</c> until their
+/// panel's; none for the desktop updates, whose bodies m4-updates-server filled); the client routes answer <c>501 not_implemented</c> until their
 /// wave-1 package fills the body: nothing behind a frozen signature does anything yet. The tables are the M4 HTTP surface; a route
 /// missing here is missing from the frozen OpenAPI document too. A package that fills a body moves its row out of the
 /// 501 check (as M3's skeleton test did), never out of the requirement check.
@@ -19,9 +19,14 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
 
     public static TheoryData<string, string> ClientRoutes => new()
     {
+        { "PATCH", $"/api/v1/conversations/{Id}" },
+    };
+
+    /// <summary>Client routes whose bodies are filled: still behind a session (their answers are their packages' tests).</summary>
+    public static TheoryData<string, string> FilledClientRoutes => new()
+    {
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
-        { "PATCH", $"/api/v1/conversations/{Id}" },
     };
 
     /// <summary>The upload routes, filled by m4-files-upload: behind a session they answer (an unknown upload is 404, an empty open 400).</summary>
@@ -82,13 +87,28 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
     }
 
     [Theory]
-    [MemberData(nameof(AnonymousRoutes))]
-    public async Task The_update_routes_need_no_session_and_answer_501(string method, string path)
+    [MemberData(nameof(FilledClientRoutes))]
+    public async Task Every_filled_m4_client_route_still_requires_a_session(string method, string path)
     {
         using HttpClient anonymous = factory.CreateClient();
-        using HttpResponseMessage pending = await SendAsync(anonymous, method, path);
+        using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
 
-        Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Equal(
+            """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
+            await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
+    }
+
+    [Theory]
+    [MemberData(nameof(AnonymousRoutes))]
+    public async Task The_update_routes_need_no_session(string method, string path)
+    {
+        // m4-updates-server filled both bodies: the host's database holds no release, so an anonymous request is answered
+        // 404 by the body (not 401 by a requirement). The answers themselves: Updates/UpdateRouteTests.
+        using HttpClient anonymous = factory.CreateClient();
+        using HttpResponseMessage answer = await SendAsync(anonymous, method, path);
+
+        Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
     }
 
     [Theory]

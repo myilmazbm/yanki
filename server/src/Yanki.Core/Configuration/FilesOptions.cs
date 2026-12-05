@@ -1,11 +1,11 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Options;
 
 namespace Yanki.Core.Configuration;
 
 /// <summary>
 /// <c>Yanki:Files</c> (M4, m4-files-store): what is truly per node: the share, the scan switch, the scan job's own
-/// durations (T13) and the share probe.
+/// durations and the scanner proof's maximum age (T13) and the share probe.
 /// Documented in docs/configuration.md "<c>Yanki:Files</c>". Bound by
 /// <see cref="YankiOptionsRegistration.AddYankiFilesOptions"/>, validated by <see cref="ValidateFilesOptions"/>.
 /// </summary>
@@ -38,6 +38,15 @@ public sealed class FilesOptions
     [Range(30, 86_400)]
     public int ScanJobStaleSeconds { get; set; } = 300;
 
+    /// <summary>
+    /// T13 (review F3): a scanner proof older than this many days is not valid; files end "not scanned" until an operator
+    /// proves the scanner again (<c>yanki doctor --prove-scanner</c>). Fails closed on purpose: a provider that silently
+    /// stopped scanning (real-time protection off, an engine update) leaves the registration a proof is matched to
+    /// unchanged. Doctor and event 4313 warn seven days before (docs/operations.md §14.3).
+    /// </summary>
+    [Range(1, 365)]
+    public int ScannerProofMaxAgeDays { get; set; } = 30;
+
     /// <summary>How often <c>api</c> and <c>worker</c> nodes probe the share (write, flush, rename, read, delete).</summary>
     [Range(5, 3_600)]
     public int ShareProbeIntervalSeconds { get; set; } = 15;
@@ -45,6 +54,15 @@ public sealed class FilesOptions
     /// <summary>A probe that takes longer marks the share unavailable.</summary>
     [Range(1, 120)]
     public int ShareProbeTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// m4-files-sweeper: the content of a deleted message's attachments stays on the share this many days after the
+    /// delete before the sweeper removes it (then the row), so a restore of an older database backup finds the files of
+    /// the messages it brings back. Longer than the longest gap between two database backups. 0: removed on the next
+    /// sweep. Unbound uploads past their seven days and harmful files do not wait (docs/operations.md §13.6).
+    /// </summary>
+    [Range(0, 3_650)]
+    public int DeletedContentGraceDays { get; set; } = 7;
 }
 
 /// <summary>Validates <c>Yanki:Files</c> beyond its annotations.</summary>

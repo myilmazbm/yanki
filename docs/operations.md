@@ -1033,9 +1033,10 @@ Bugün var olan denetimler (tam liste):
 | `search-feed` | (`search` rolünde) `Yanki:Search:FeedRecheckMarginMs` `Yanki:Cluster:MaxClockSkewMs`'ten büyük ve `FeedMarginMs`'ten küçük mü (değilse Warning: sıra dışı commit olan satır yaklaşık `FeedMarginMs` sonra aranabilir olur; 0 bilerek kapatmadır) |
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `files-share` | (M4; `api` ya da `worker` rolünde) Dosya payı (§13): `doctor`'ın çalıştığı kimlikle kök, yazma, diske boşaltma, yeniden adlandırma, geri okuma, silme ve gecikme (bir adım başarısızsa Error, 500 ms'den yavaşsa Warning); çalışan hizmetin kendi kimliğiyle kaydettiği son denetim (`file_share_checks`: başarısızsa Error, kayıt yoksa ya da 5 dakikadan eskiyse Warning). Pay yazılmamışsa Warning |
+| `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
 | `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
-Mesh eşleri ve `jobs` gecikmesi (M2), AMSI (M4, `m4-files-scan`) ve LiveKit (M5) denetimleri ilgili
+Mesh eşleri ve `jobs` gecikmesi (M2) ve LiveKit (M5) denetimleri ilgili
 özellikle gelir; SQL'e göre saat kayması denetimi M2 için açık bir iştir. Disk alanı ve saat
 kaynağı bugün yalnızca kurulum öncesinde `Test-YankiPrerequisites.ps1` ile denetlenir. Çıkış kodu 0 sağlıklı, 0 dışı bir şey bozuk
 demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğümü havuza almadan önce
@@ -1068,6 +1069,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | LiveKit servisi durmuş ama 7880 hâlâ yanıt veriyor | Çöken sarmalayıcıdan kalan sahipsiz `livekit-server.exe` | `Install-LiveKitService.ps1` (yeniden kurulum) ya da `-Remove` onu durdurur |
 | Yük testinde her katılımcı `could not connect … not found` | Oda yok: `room.auto_create: false` | `Invoke-LiveKitLoadTest.ps1` odayı kendisi oluşturur; `lk load-test`'i elle çalıştırıyorsanız önce `lk room create <oda>` |
 | (M4) Dosya yüklenmiyor | Pay erişimi ya da AMSI karantinası | Pay denetimi (M4 ile `doctor`'a gelir); `jobs` tablosunda tarama işleri |
+| (M4) Dosya ya da önizleme inmiyor; sohbet çalışıyor | `503`: düğüm payı okuyamıyor (kapalı, ayarlanmamış ya da bu düğümün denetimi başarısız); `409 file_unavailable`: dosyanın durumu izin vermiyor (taranıyor, zararlı, taranamadı, ya da taranmadı ve politika taranmamış indirmeye kapalı, K5) ya da paydaki dosya nesnesi satırıyla uyuşmuyor (yok ya da boyu farklı); önizlemede nesne uyuşmazlığı `404` döner | `doctor` (`files-share`); düğüm logunda olay 4040 (pay okunamadı ya da nesne o an açılamadı, `503`) ve 4041 (nesne satırıyla uyuşmuyor; dosyada `409`, önizlemede `404`; ekin kimliğini yazar, adını yazmaz), saniyede en çok birer satır. 4041 çoğunlukla payın veritabanından eski bir yedekten geri yüklendiğini gösterir (§13.4). Üye olmayana, görünürlük sınırının altındakine ve silinmiş mesajın dosyasına yanıt her zaman `404`'tür; log yazılmaz |
 | Yeniden başlatmadan sonra herkes aynı anda bağlanıyor | `Reconnect{delayMs}` gönderilmeden servis durdurulmuş | Boşaltmayı bölüm 6'daki sıraya göre yapın |
 | (M3) Bir yeniden bağlanma dalgasında (bir düğüm düştü, ağ kesildi) gönderimler yavaşlıyor ya da istemciler geç yetişiyor | Yetişme işi SQL'in ya da düğümün işlemcisini dolduruyor; ya da yakalama kabulünün sınırı bu SQL Server ve düğüm sayısı için yanlış | Ölçü aleti dökümünde `yanki.realtime.inbound.catch_up_wait` (`kind`: `resume`, `sync`, `changes`), `catch_up_in_flight`, `catch_up_queued`, `catch_up_rejected`; dakikalık metriklerde `catch_up.wait_ms`, `catch_up.queued`, `ws.replay_ms`, `http.request_ms{route=/api/v1/sync}`, `delivery.resyncs`. Boyut ve yorum: aşağıda "Yakalama kabulü" |
 
@@ -1527,8 +1529,9 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
   `probe/` denetimin birkaç saniyelik dosyaları. Dosya adları kimliktir; kullanıcının verdiği ad payda hiçbir yerde geçmez.
   Geçici ve son dosyalar aynı paydadır, yerine alma sunucu tarafında bir yeniden adlandırmadır.
-- **Kapasite**: en çok dosya sınırı (varsayılan 100 MiB) × eşzamanlı yükleme kadar geçici alan, artı tutulan dosyalar.
-  Bağlanmamış yüklemeler yedi gün, süresi geçen oturumlar bir gün sonra süpürülür.
+- **Kapasite**: en çok dosya sınırı (varsayılan 100 MiB) × eşzamanlı yükleme kadar geçici alan, artı tutulan dosyalar,
+  artı silinen mesajların bekleme süresindeki (`DeletedContentGraceDays`, 7 gün) dosyaları. Süresi geçen oturumların geçici
+  dosyaları açılıştan yaklaşık 25 saat, bağlanmamış yüklemeler tamamlanmadan yedi gün bir saat sonra süpürülür (§13.6).
 
 ### 13.2 `doctor`'ın `files-share` satırı ve hazır olma
 
@@ -1553,8 +1556,11 @@ davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapal�
 ### 13.3 Pay kesintisinde ne olur
 
 - Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
-- Tarama ve süpürme işleri payı erişilemez bulunca yeniden denenir; süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye
-  okumaz (depo kesintiyi ayrı bir hata olarak verir), satır silmez.
+- İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
+  durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
+- Tarama işleri payı erişilemez bulunca yeniden denenir. Süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye okumaz
+  (depo kesintiyi ayrı bir hata olarak verir): o turu bırakır, olay **4070**'i yazar ve on dakika sonraki turda kaldığı yerden
+  başlar; içeriği silinmemiş hiçbir satırı silmez (§13.6).
 
 ### 13.4 Yedek sırası
 
@@ -1562,17 +1568,379 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 **dosya satırdan önce silinir** (süpürücü önce içeriği, sonra satırı siler). Bu yüzden:
 
 1. Önce veritabanı yedeği, **sonra** pay yedeği alınır, aralarındaki süre olabildiğince kısa tutulur. Veritabanı yedeğindeki
-   her ek satırının dosyası, sonra alınan pay yedeğinde vardır; **istisna** iki yedek arasında silinen mesajların ve süresi
-   geçen yüklemelerin dosyalarıdır: süpürücü onları pay yedeğinden önce silmiş olabilir. Geri yüklenen veritabanı daha eski
-   olduğu için o mesajlar silinmemiş ve okunabilir döner, ama dosyaları payda yoktur: mesaj görünür, dosyasının indirmesi
-   başarısız olur (süresi geçmiş yükleme de bağlanmamış olarak döner, dosyası yoktur). Bu açığın büyüklüğü iki yedek
-   arasındaki süredir; M4'te kapatılmaz. Kapatmak süpürücünün kuralıdır (`m4-files-sweeper`): silinmek üzere işaretlenen
-   satırın dosyası, iki yedek arasındaki en uzun süreden daha uzun bir bekleme geçmeden silinmez.
-2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır:
-   süpürücü satırı olmayan dosyayı ve oturumu olmayan geçici dosyayı siler.
+   her ek satırının dosyası, sonra alınan pay yedeğinde vardır. İki yedek arasında silinen bir mesajın dosyası da oradadır:
+   süpürücü silinen mesajın içeriğini silmeden `Yanki:Files:DeletedContentGraceDays` (varsayılan 7) gün sonra kaldırır, bu süre
+   iki yedek arasındaki en uzun süreden uzun olduğu sürece pay yedeği dosyayı hâlâ içerir. Geri yüklenen daha eski veritabanında
+   o mesaj silinmemiş döner ve dosyası indirilebilir. **Bu yüzden bekleme süresi, iki yedek arasındaki en uzun süreden uzun
+   tutulur**; yalnız veritabanını canlı paya karşı geri yükleme ihtimaliniz varsa, geri yükleyeceğiniz en eski veritabanı
+   yedeğinin yaşından da uzun. Süre 0 ya da kısa ayarlıysa açık geri gelir: süreden önce silinen mesaj geri yüklemeden sonra
+   görünür, ama dosyasının indirmesi başarısız olur.
+   Beklemeyen iki tür bu açığı doğurmaz: süresi geçen bağlanmamış yükleme geri yüklenen veritabanında da süresi geçmiş olarak
+   döner (yaşı tamamlandığı andan sayılır) ve hiçbir mesaja bağlanamaz; zararlı bulunan dosyanın içeriği beklemeden silinir,
+   daha eski veritabanında satırı "taranıyor" ya da "temiz" dönebilir ama dosyası payda olmadığı için indirme başarısız olur:
+   zararlı baytlar hiçbir yoldan geri gelmez.
+2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır ve
+   kendiliğinden kısmen temizlenir: oturumu ya da satırı olmayan, bir oturumun yaşayabileceğinden eski geçici dosyaları süpürücü
+   siler. **Satırı olmayan son dosyaları (`files/…`) süpürücü silmez**; günde bir sayar ve olay **4072**'yi yazar (§13.6).
+   Satırsız bir son dosya daha eski bir veritabanı yedeğinin geri yüklenmesinden, paya bağlanmış başka bir veritabanından ya
+   da elle silinmiş bir satırdan gelir (son ikisinde dosya doğru veritabanında hâlâ bir mesajındır). Bir yolu da kodun
+   kendisidir: tamamlanmış bir yüklemenin iptali önce satırı siler, sonra dosyayı; pay o silmeyi reddederse oturum "iptal"
+   olarak kalır ve süpürücü dosyayı oturumla birlikte kaldırır (§13.6), ama tamamlanmış oturum denetim işince çoktan
+   silinmişse SQL'de dosyayı adlandıran bir şey kalmaz ve dosya burada sayılır. Yönetici, veritabanının bu payın doğru
+   veritabanı olduğundan emin olduktan sonra bu dosyaları elle siler (M4'te bunun için komut yoktur).
 3. Geri yüklemede aynı sıra: veritabanı, sonra aynı ya da daha sonraki ana ait pay yedeği (§7, 3. adım).
 
 ### 13.5 M4'ten M3'e dönüş
 
 M4'ün göçünün geri yönü (`M4Files`'ın `Down`'ı) dosya tablolarını ve satırlarını düşürür; M3 kodu onları okumaz. Paydaki
 `tmp/`, `files/` ve `probe/` klasörleri ondan sonra elle silinir (satırsız dosyalardır).
+
+### 13.6 Süpürücü: payda ne ne kadar kalır
+
+`worker` rolündeki her düğümde çalışan süpürücü payı ve veritabanını aynı hikâyeyi anlatır tutar: artık kimsenin
+ulaşamayacağını kaldırır, yarıda kalmış bir tamamlamanın işini bitirir. Düğüm açıldıktan üç dakika sonra, sonra on dakikada
+bir tur atar; son dosyaların listesini açılıştan bir saat sonra, sonra günde bir okur. Birden çok `worker` düğümü aynı anda
+süpürebilir.
+
+| Ne | Ne zaman gider | Nasıl |
+|---|---|---|
+| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık ya da iptal edilmiş) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya ve (o kimlikte ek satırı yoksa) aynı kimliğin son dosyası, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider. Son dosya, tamamlandıktan sonra iptal edilmiş ve payın silmeyi reddettiği yüklemenindir; satırı yoktur, oturum iptal işaretlidir ve artık tamamlanamaz |
+| Tamamlanmış yüklemenin oturum satırı ve parçaları | 25 saat dolduktan ve dosyanın denetim işi sonucunu yazdıktan sonra | yalnız satırlar (dosya ekindir) |
+| Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur |
+| Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
+| Zararlı bulunan dosyanın ve küçük resminin içeriği (tarama silemediyse) | bir sonraki turda | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7); küçük resmin satırı da kalır, içeriği gitti diye işaretlenir. Zararlı satırları süpürücü hiç silmez |
+| Yerine alması yarım kalmış ek (`stored_at` boş) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer; ikisi de varsa ya da hiçbiri yoksa dokunulmaz ve olay 4073 sayar (hiçbiri yoksa içerik kayıptır; bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider) |
+| Hiçbir oturumun ve satırın adlandırmadığı geçici dosya | kimliğinin zamanı da son yazımı da 25 saatten eskiyse | silinir (açılış her zaman yeni bir kimlik alır: o kadar eski bir kimliğe artık oturum açılamaz) |
+| Hiçbir satırın ve hiçbir oturumun adlandırmadığı son dosya (`files/…`) | **hiç** | günde bir sayılır, olay 4072; nereden geldiği, neden silinmediği ve ne yapılacağı §13.4, 2. madde |
+
+**Kurallar.** Silinen her anahtar veritabanının kendi değeridir: satırın kaydettiği son anahtar (yalnız satırın kimliğinden
+yapılan anahtarla birebir aynıysa; değilse satıra dokunulmaz ve 4073 sayar), veritabanının bildiği bir kimliğin geçici
+anahtarı ya da iptal işaretlenmiş, süresi geçmiş, ek satırı olmayan bir oturumun kimliğinin son anahtarı; tek istisna
+yukarıdaki eski, adsız geçici dosyadır. Sıra her yerde önce içerik, sonra satırdır ve hiçbir pay
+çağrısı bir SQL işleminin içinde yapılmaz: satır önce kısa bir SQL deyimiyle sahiplenilir, pay işlemi işlem açık değilken
+yapılır, satır sonra sahiplenmeyi yeniden denetleyen kısa bir işlemde silinir. Pay ulaşılamaz ya da listelenemezse tur durur
+(boş liste ya da "dosya yok" sayılmaz). Bir yazıcının hâlâ açık tuttuğu dosya bir sonraki tura kalır. Ömürler başka bir
+düğümün saatiyle yazılır; süpürücü her ömre bir saat ekler, saati bir saate kadar ileride olan düğüm de hiçbir şeyi erken
+silmez (bekleme süresi bir ömür değil, silinmiş bir mesajın olgusudur; ona pay eklenmez).
+
+**Yük.** Her geçiş yalnız kendi süzgeçli indeksinin aralığını okur, 100'lük sayfalarla, nesneleri tek tek işler, sayfalar
+arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır. 5.000 nesne, nesne başına iki dört
+pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Zararlı
+dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
+aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Dosya içeriği
+hiçbir zaman okunmaz. Bir milyon son dosyalık payda günlük liste yalnız dizin kayıtlarını okur: ay ay listeleme (birkaç dakika,
+SMB'nin dizin sorgusu başına birkaç yüz kayıt), 500 anahtarlık 2.000 SQL araması (`UQ (object_key)`'de birer arama; toplam on
+saniyeler) ve aralarında 2.000 × 100 ms bekleme: yaklaşık 5–8 dakika, günde bir, her `worker` düğümünde.
+
+**Görmediği yetimler.** Kaydedilmiş (`stored_at` dolu) ama dosyası paydan kaybolmuş satır aranmaz (indirme başarısız olur).
+Dosyası süpürücüden geçmeden silinmiş (oturumu yükleme yolunca doğrudan silinmiş) ya da dosyası kaldırıldıktan sonra
+tamamlanmış küçük resim satırı kendi başına okunmaz. Geçerli anahtar biçiminde olmayan ya da `tmp/`, `files/`, `probe/`
+dışındaki dosyalar listelenmez. Zararlı satırlar bilerek kalır (K7).
+
+**Log ve ölçüler.** Bir geçiş bitmeden durduğunda olay **4070** (Warning): hangi geçiş, neden (`share-unavailable`,
+`sql-error`, `failed`), o ana kadar kaç nesne kaldırdığı; yöneticinin arayacağı satır budur. Bir şey kaldıran ya da onaran geçiş
+**4071** (Information), satırsız son dosyalar **4072** (Warning, yalnız sayı), çözülemeyen nesneler **4073** (Warning: iki
+dosyalı, dosyasız, yabancı anahtarlı). Ölçüler `Yanki.Files` ölçerinde: `yanki.files.sweep.items{pass, result}` ve
+`yanki.files.sweep.passes{pass, result}`; `pass` ∈ `sessions`, `unbound`, `deleted`, `harmful`, `unstored`, `temporary`,
+`final-listing`; nesne `result` ∈ `removed`, `repaired`, `changed`, `busy`, `waiting`, `conflict`, `missing`, `orphan`,
+`foreign`; geçiş `result` ∈ `complete`, `partial`, `share-unavailable`, `sql-error`, `failed`. Bu ölçüler henüz dakikalık
+serilere (`metrics_1m`) ve yönetim paneline yazılmaz; o zamana kadar süpürücünün ne yaptığını loglar söyler. Loglarda anahtar,
+kimlik ve dosya adı yoktur.
+
+## 14. Kötü amaçlı yazılım taraması (M4)
+
+Her tamamlanan yüklemeden sonra `worker` rolündeki bir düğüm dosyayı **bir kez** okur: her parçanın SHA-256'sını SQL'deki
+kaydıyla karşılaştırır, bütün dosyanın SHA-256'sını eke yazar ve tarama açıksa aynı baytları Windows'un kötü amaçlı yazılım
+tarama arayüzüne (AMSI; sunucuda Microsoft Defender ya da AMSI sağlayıcısı olan başka bir ürün) **tek arabellek** olarak verir.
+Bir düğüm aynı anda en çok iki dosya tarar. Tarayıcı dördüncü bir ürün değildir: Windows Server'ın kendi bileşenidir.
+
+### 14.1 Neden kanıt gerekir
+
+AMSI, sağlayıcıya özgü bir boyutun üstündeki arabelleği **taramadan** "algılanmadı" diye yanıtlayabilir (ön çalışma: bu
+makinedeki Defender yapısı 128 MiB'a kadar tarıyor, üstünü 3–5 ms'de geçiriyor); sağlayıcı yokken ya da kapalıyken ne
+döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına "temiz" değildir. Düğüm bir dosyaya **yalnız geçerli bir
+kanıtı varken** "temiz" der: standart antivirüs sınama metni, dosya sınırı büyüklüğündeki bir bellek arabelleğinin **sonunda**
+algılanmıştır ve kanıt, şu an kayıtlı sağlayıcının kimliği ve sürümüyle (`scanner_proofs`) saklanmıştır. Kanıt yoksa, başka bir
+sağlayıcı ya da sürümle yapılmışsa, dosya sınırını (ya da dosyayı) kapsamıyorsa ya da tarama sırasında sağlayıcı değiştiyse
+dosya **taranmadı** biter.
+
+### 14.2 Kurulumdan sonra operatörün yapacakları
+
+1. Sunucuda Defender (ya da AMSI sağlayıcısı olan ürün) kurulu ve gerçek zamanlı koruma açık olmalıdır. Yankı Defender'ın
+   hiçbir ayarını değiştirmez. Sağlayıcının kaydına (`HKLM\SOFTWARE\Microsoft\AMSI\Providers`) ve DLL'inin dosya sürümüne
+   bakar; kayıtlı tek sağlayıcı Defender ise Defender'ın kendi durumunu da yalnız okur (§14.3).
+2. `Yanki:Node:Id` sabit olmalıdır (`Install-Yanki.ps1` yazar). Kanıt düğüm kimliğiyle saklanır; kimlik her açılışta
+   üretilirse hizmet `doctor`'ın yazdığı kanıtı göremez ve komut bunu reddeder.
+3. Her `worker` düğümünde, yönetici olarak:
+
+   ```powershell
+   & 'C:\Program Files\Yanki\yanki.exe' doctor --prove-scanner --data-dir C:\ProgramData\Yanki
+   ```
+
+   Komut dosya sınırı (varsayılan 100 MiB) büyüklüğünde bir bellek arabelleği ayırır, sonuna standart sınama metnini koyar,
+   tek çağrıyla taratır ve sonucu (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu
+   basar. Diske hiçbir şey yazılmaz. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
+   yazabilir ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Algılanmazsa çıkış kodu 0 değildir
+   ve o düğümdeki dosyalar "taranmadı" biter.
+4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
+
+Hizmet sınama metnini **kendiliğinden taramaz** (her açılışta bir algılama olayı üretmesin diye). Kanıtı yalnız operatör
+yeniler; **kendiliğinden yenileme yapılmamıştır**. Yapılıp yapılmayacağına, laboratuvar sınama metninin bir algılamasının olay
+günlüğünde ne bıraktığını gösterdikten sonra karar verilecektir (`docs/m4-plan.md` T13, K8).
+
+### 14.3 Sağlayıcı değişince ve dosya sınırı büyüyünce
+
+Kanıt şu durumlarda bayatlar ve yenilenene kadar o düğümdeki yeni dosyalar **taranmadı** biter: Defender platform
+güncellemesi (sağlayıcı DLL'inin sürümü değişir), başka bir antivirüs ürününün kurulması ya da kaldırılması, sağlayıcının
+kaydının değişmesi; ayrıca yönetici admin panelinde dosya sınırını kanıtın boyutunun üstüne çıkarırsa. Düğüm bunu ilk
+etkilenen dosyada olay **4303** (Warning) ile yazar, `doctor` Error verir. Yapılacak: §14.2'nin 3. adımı. Defender platform
+güncellemeleri olağan Windows güncellemesiyle gelir; güncelleme penceresinin son adımı olarak her `worker` düğümünde `doctor`
+çalıştırılır, kanıt bayatsa yenilenir.
+
+**En uzun ömür.** Kanıt `Yanki:Files:ScannerProofMaxAgeDays` (varsayılan 30, 1–365) günden eskiyse geçerli değildir ve o
+düğümdeki dosyalar, operatör kanıtı yenileyene kadar **taranmadı** biter. Bu bilerek kapalı tarafa düşer: duran bir indirme
+görülür, hiç taranmamış bir dosyaya "temiz" denmesi görülmez. Sağlayıcı sessizce taramayı bırakırsa (gerçek zamanlı koruma
+kapatılır, motor güncellenir) kaydı ve sürümü değişmez; kanıtın yaşı bu durumu en geç bu kadar günde sınırlar.
+
+- Bitişten **yedi gün önce** başlayarak `doctor` Warning verir ve bitiş anını yazar (`proofExpiresAt`); her `worker` düğümü
+  günde bir olay **4313** (Warning) yazar. Bittiğinde `doctor` Error verir ve açıkça "EXPIRED" der; düğüm olay **4303**'ü
+  (Warning) dosya beklemeden, kuyruk bakımında (30 sn) yazar.
+- Yapılacak: bitişten önce, olağan bakım penceresinde her `worker` düğümünde §14.2'nin 3. adımı. Bitmişse aynı adım; ondan
+  sonra tamamlanan dosyalar yeniden taranır, arada "taranmadı" biten dosyalar yeniden taranmaz (§14.5).
+
+**Defender'ın kendi durumu.** Kayıtlı tek AMSI sağlayıcısı Microsoft Defender ise düğüm Defender'ın durumunu belgelenmiş
+yönetim sınıfından, **yalnız okuyarak** alır: WMI ad alanı `root\Microsoft\Windows\Defender`, sınıf `MSFT_MpComputerStatus`,
+alanlar `AMRunningMode`, `AMServiceEnabled`, `AntivirusEnabled`, `RealTimeProtectionEnabled`. Bir tarama kanıta güvenmeden önce
+okunur (en çok dakikada bir; `doctor` her çalışmada yeniden okur). Gerçek zamanlı koruma ya da virüs koruması kapalıysa
+(`RealTimeProtectionEnabled` / `AntivirusEnabled` false) ya da kötü amaçlı yazılım hizmeti normal çalışmıyorsa
+(`AMServiceEnabled` false ya da `AMRunningMode` `Normal` dışında: `Passive`, `EDR Block Mode` ve tanınmayan her değer) kanıt
+geçerli sayılmaz, dosyalar **taranmadı** biter, `doctor` Error verir ve nedeni `defenderStatus`'ta yazar; durum her
+değiştiğinde olay **4314** yazılır. Durum düzelince (koruma açılınca) aynı kanıt yeniden geçerlidir; yeni bir kanıt gerekmez,
+ama yaşı işlemeye devam eder.
+
+Durum **okunamıyorsa** (hizmet hesabının ad alanında okuma hakkı yok, sınıf ya da ad alanı yok, beklenen alanlar eksik)
+düğüm bunu "bilinmiyor" sayar: kanıt bu yüzden geçersiz sayılmaz, tek güvence kanıtın en uzun ömrüdür, `doctor` Warning verir
+ve `defenderStatus` "status unknown" ile nedenini yazar. Nedeni: okuma hakkı hizmet hesabına ve ortama göre değişir;
+okunamaması Defender'ın kapalı olduğunu göstermez ve kapalı tarafa düşmek her böyle düğümde bütün dosyaları kalıcı olarak
+"taranmadı" bırakırdı. Kurulumdan sonra `doctor`'da `defenderStatus`'ın "active" olduğuna bakın; "status unknown" ise hizmet
+hesabına `root\Microsoft\Windows\Defender` ad alanında okuma hakkı verin.
+
+**Sınırları.** Kural yalnız kayıtlı **tek** sağlayıcı Defender iken uygulanır. Başka bir ürünün AMSI sağlayıcısı kayıtlıysa
+(Defender'la birlikte de) Defender'ın durumu kuralı belirlemez; o zaman güvence yalnız kanıt ve en uzun ömrüdür (`doctor`
+`defenderStatus`'ta "not applicable" yazar). Durumun "açık" demesi AMSI'nin her arabelleği taradığını kanıtlamaz (onu kanıt
+kanıtlar); imza ya da motor güncellemesi kaydı değiştirmez ve durumda görünmez. AMSI'nin gerçek zamanlı koruma kapalıyken ya
+da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir (K8).
+
+### 14.4 `doctor`'ın `files-scanner` satırı
+
+| Ayrıntı | Anlamı |
+|---|---|
+| `scanning` | `Yanki:Files:ScanWithAmsi` (`on`/`off`) |
+| `provider`, `providerVersion` | Şu an kayıtlı sağlayıcı(lar): CLSID ve ad; DLL'in dosya sürümü ve adı |
+| `proof`, `provenBytes`, `proofCheckedAt`, `proofAgeDays` | Bu düğümün kanıtı: geçerli mi, değilse neden; hangi boyutta, ne zaman, kaç gün önce |
+| `proofMaxAgeDays`, `proofExpiresAt` | Kanıtın en uzun ömrü (`Yanki:Files:ScannerProofMaxAgeDays`) ve kanıtın biteceği an (§14.3) |
+| `defenderStatus` | Defender'ın durumu: `active`, `real-time protection off`, `not running normally`, `status unknown (neden)` ya da sağlayıcı tek başına Defender değilse `not applicable` (§14.3) |
+| `fileLimitBytes` | Yürürlükteki dosya sınırı (politika) |
+| `thisNodeScans`, `thisNodePublishes` | Bu düğüm tarar mı; sonucu kendisi mi yayınlar (`api` rolü) yoksa `api` düğümlerinin aldığı `file-verdict-publish` işine mi devreder |
+| `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla, canlı `api` düğümleri |
+| `failedLast24h`, `notScannedLast24h` | Son 24 saatte "taranamadı" ve "taranmadı" biten dosya sayısı |
+
+Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
+Defender'ın durumu kapalı/pasif diyorsa Error; kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24
+saatte taranamayan dosya varsa Warning.
+
+### 14.5 Kullanıcılar için durumlar
+
+- **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
+- **Temiz**: indirilebilir.
+- **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
+  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
+  (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
+  süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
+- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
+  ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi ya da iş ölü kutusuna
+  düştü. Kalıcıdır ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
+  dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
+- **Taranmadı**: tarama kapalı ya da düğümün geçerli kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif). Dosya her yerde "taranmadı" diye işaretli görünür ve yalnız
+  yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa indirilebilir (K5); varsayılan olarak indirilemez.
+  Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.
+
+### 14.6 Kuyruk, olaylar ve metrikler
+
+- Tarama işinin talebi `Yanki:Files:ScanJobStaleSeconds`'tan (300 sn) eskiyse geri alınır; beş denemeden sonra iş ölü kutusuna
+  düşer ve dosya "taranamadı" olur. Her `worker` düğümü 30 saniyede bir canlı işi olmayan bekleyen dosyaları bulur: süresi
+  geçmişse "taranamadı (süre)", son işi ölü kutusundaysa "taranamadı (ölü kutusu)" yazar, değilse yeni iş ekler.
+- Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
+  dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı
+  (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
+- Olaylar 4300–4314: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+  kanıt yok, 4304 bir deneme başarısız, 4305 yayın `api` düğümüne devredilemedi (istemciler bir sonraki eşitlemede görür),
+  4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
+  geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
+  kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
+  Warning). Hiçbiri
+  dosya adı, kullanıcı ya da konuşma taşımaz.
+- Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
+  `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
+  sağlayıcı çağrısı; ms).
+
+---
+
+## 15. Masaüstü güncellemeleri (M4)
+
+Masaüstü uygulaması (ince Tauri kabuğu) kendini sunucudaki iki oturumsuz uçtan günceller: `GET /updates/desktop/manifest`
+(imzalı bildirim) ve `GET /updates/desktop/packages/{sürüm}` (paket). Tel kuralları `docs/protocol.md` "Güncellemeler (M4; T5,
+T6)"tedir; tablolar `docs/data-model.md`'de (`desktop_releases`, `desktop_update_envelopes`). Masaüstünün **neyi kuracağına
+imzalar karar verir**, sunucu değil: düğüm yalnız saklananı verir. İki ayrı imza vardır ve ikisi de kabukta doğrulanır:
+
+- **Paketin Authenticode imzası** (MSI'ın kendisinde; `m4-desktop-msi`'ın imzalama adımı): kabuk beklenen imzalayanı kimliğiyle
+  denetler.
+- **Bildirimin güncelleme imzası** (ECDSA P-256 / SHA-256): sürümü, paketin boyutunu ve SHA-256'sını ve geri gitmeyen bir sıra
+  numarasını (`sequence`) imzalar. Kabuk yalnız içine derlenmiş açık anahtarlardan birinin imzasını kabul eder.
+
+### 15.1 Güncelleme anahtarı (K3)
+
+- **Anahtar sunucuda durmaz.** Ne düğümde, ne depoda, ne CI'da. `yanki updates sign` anahtarın bulunduğu makinede çalışır,
+  hiçbir veritabanına bağlanmaz ve yapılandırma okumaz; çıktısı bir zarf dosyasıdır (birkaç yüz bayt, gizli değildir).
+- Anahtar Windows'un elindedir: bir sertifikanın özel anahtarı, `My` deposunda (`--store CurrentUser` varsayılan ya da
+  `LocalMachine`), parmak iziyle bulunur (`--thumbprint`). Anahtar yazılım anahtar deposunda ya da CNG sağlayıcısı olan bir
+  donanım modülünde (akıllı kart, HSM) durabilir; komut onu dışa aktarmaz, modül PIN isteyebilir. Anahtar **ECDSA P-256**
+  olmalıdır. Sertifikanın kendisi önemsizdir (kabuk sertifikayı değil açık anahtarı taşır): süresi, vereni ve zinciri
+  denetlenmez, kendinden imzalı olabilir.
+- Zarftaki `keyId` açık anahtarın kimliğidir (SubjectPublicKeyInfo'nun SHA-256'sının ilk 8 baytı, 16 küçük harf onaltılık
+  rakam). `sign` onu imzaladıktan hemen sonra yazar; zarf dosyasında da `keyId` alanı olarak durur.
+- **Düğüm hangi anahtarlara güvenildiğini bilir**: `Yanki:Updates:TrustedKeyIds` (`docs/configuration.md`). Liste, masaüstü
+  kabuğuna derlenmiş anahtarların kimlikleridir: kabuğu derleyen, içine koyduğu her açık anahtarın `keyId`'sini buraya aynen
+  verir (deneme anahtarınınki M4'te; üretim anahtarı kararlaştırılınca onunki). Liste `publish`, `withdraw` ya da `list`
+  çalıştırılan **her düğümde** ayarlanır. `publish` ve `withdraw`, `keyId`'si listede olmayan zarfı hiçbir şey yazmadan
+  reddeder ve ayarın adını ve zarfın `keyId`'sini yazar; liste boş ya da ayarlanmamışsa her zarfı reddeder ve önce listenin
+  ayarlanmasını ister. Gerekçe: yanlış anahtarla (ör. deneme anahtarı ya da değiştirilmiş eski anahtar) imzalanmış bir zarf
+  yayımlansaydı her kabuk onu reddederdi ve o sürüm bir daha yayımlanamazdı. `list`, verilen zarfın anahtarının yanında listede
+  olup olmadığını yazar. Anahtar değiştirilirken (aşağıda) yeni anahtarın kimliği, onu taşıyan kabuk sürümünü masaüstleri kurduktan
+  sonra, yeni anahtarla ilk imzadan önce listeye eklenir; eskisi, onunla imza bittiğinde çıkarılır.
+- **M4'te deneme anahtarı** kullanılır (laboratuvar ve CI turu). Üretim anahtarının türü ve kimde, hangi makinede ya da modülde
+  duracağı M7'nin sürüm adayından önce kararlaştırılır. Anahtar değiştirmek iki adımdır: önce yeni anahtarı da taşıyan bir kabuk
+  sürümü eski anahtarla imzalanıp yayımlanır, masaüstleri onu kurduktan sonra yeni anahtarla imzalanmaya başlanır.
+- Anahtar ele geçirildiyse: o anahtarla imzalanmış her bildirim kabuğa geçerli görünür; kabuğu koruyan yalnız paketin
+  Authenticode denetimi kalır (beklenen imzalayan). Yeni anahtarı taşıyan ve eskisini bırakan bir kabuk sürümü, henüz
+  ele geçirilmemiş Authenticode imzasıyla hemen yayımlanır. Anahtarı bu yüzden bir modülde ve tek bir yerde tutun.
+
+### 15.2 Yeni sürüm yayımlamak
+
+Sıra (her adımda kimin ne yaptığı):
+
+1. **Derleme**: masaüstü MSI'ı yeni bir `MAJOR.MINOR.BUILD` sürümüyle derlenir ve Authenticode ile imzalanır. Bir sürüm
+   yalnız bir kez yayımlanır; hatalı çıkanın yerine her zaman daha yüksek bir sürüm gelir.
+2. **Sıra numarası** (bir düğümde, SQL'e erişebilen bir hesapla): `yanki updates list`. Son satır "Next sequence: N"dir.
+3. **İmza** (anahtarın bulunduğu makinede, anahtarın sahibi):
+
+   ```powershell
+   yanki updates sign --thumbprint <parmak izi> --sequence <N> `
+       --version 1.4.0 --package .\yanki-desktop-1.4.0.msi --out .\yanki-update-<N>.json
+   ```
+
+   Boyut ve SHA-256 paketten hesaplanır; `publishedAt` imza anıdır. Komut imzayı yazmadan önce kendisi doğrular, var olan bir
+   dosyanın üstüne yazmaz.
+4. **Yayın** (bir düğümde): zarf dosyasını ve **aynı** paketi düğüme kopyalayın, sonra
+
+   ```powershell
+   yanki updates publish --envelope .\yanki-update-<N>.json --package .\yanki-desktop-1.4.0.msi
+   ```
+
+   `publish` zarfın `keyId`'sinin `Yanki:Updates:TrustedKeyIds`'te olduğunu (15.1), imzanın dosyanın kendi açık anahtarıyla
+   doğrulandığını, bildirimin kanonik biçimde olduğunu, bir sürüm
+   sunduğunu, paketin boyutunun ve SHA-256'sının bildirimdekiyle aynı olduğunu, sürümün daha önce yayımlanmadığını (geri
+   çekilmiş olsa da) ve sırasının saklanan her zarfınkinden büyük olduğunu denetler; paketi ve zarfı **tek işlemde** SQL'e
+   yazar ve yazılan baytların uzunluğunu ve SHA-256'sını SQL'in içinde yeniden denetler. Paket en çok 64 MiB olabilir.
+5. **Denetim**: `yanki updates list` yeni sürümü ve "Served envelope: sequence N"i gösterir. Bütün düğümler onu hemen verir;
+   masaüstleri bir sonraki bakışlarında (açılışta, sonra 6 saatte bir) kurar.
+
+Kabuk paketi `yanki-desktop-<sürüm>.bin` adıyla, `application/octet-stream` olarak alır (WebView2 `.msi` indirmesini
+bitirmez; kabuk dosyayı kurarken adlandırır).
+
+### 15.3 Geri çekme
+
+Geri çekme **imzalı bir ifadedir**, silme değildir: sırası daha yüksek yeni bir zarf yayımlanır ve geri çekilen sürüm işaretlenir.
+Kabuk kabul ettiği en yüksek sırayı saklar; geri çekmeyi gören bir kabuk, geri çekilen sürümün eski bildirimini bir daha kabul
+etmez. Geri çekilen sürümün paketi her düğümde hemen `404` olur. Geri çekilen sürüm **hiçbir zaman yeniden sunulmaz** (ne
+yayımlamayla ne başka bir geri çekmenin geri dönüşü olarak).
+
+Zarf iki türlüdür:
+
+- **Hiçbir sürüm sunmayan** (masaüstleri oldukları sürümde kalır):
+
+  ```powershell
+  yanki updates sign --thumbprint <parmak izi> --sequence <N> --offer-none --out .\yanki-withdraw-<N>.json
+  ```
+
+- **Önceki bir sürüme dönen** (yayımlanmış, geri çekilmemiş başka bir sürüm; onu henüz kurmamış masaüstlerine sunulur): o sürümün
+  **kendi paketi** ve `yanki updates list`'in o sürüm için yazdığı `published-at` değeri **aynen** verilir:
+
+  ```powershell
+  yanki updates sign --thumbprint <parmak izi> --sequence <N> --version 1.3.0 `
+      --package .\yanki-desktop-1.3.0.msi --published-at 2026-11-20T08:15:00.000Z --out .\yanki-withdraw-<N>.json
+  ```
+
+Sonra düğümde: `yanki updates withdraw 1.4.0 --envelope .\yanki-withdraw-<N>.json`. `withdraw` sıranın en yüksek olduğunu,
+geri çekilenin yayımlanmış ve henüz geri çekilmemiş olduğunu, zarfın sunduğu sürümün (varsa) yayımlanmış, geri çekilmemiş ve
+geri çekilenden başka olduğunu ve zarfın onu saklanan boyut, SHA-256 ve yayım anıyla anlattığını denetler; hepsini tek işlemde
+yazar.
+
+**Şu an sunulan sürüm dışında eski bir sürümü geri çekmek** (ör. 1.5.0 sunulurken hatalı eski 1.3.0'ı temizlemek): zarf
+**şu an sunulan sürümü** (1.5.0'ı, kendi paketi ve `published-at`'iyle) sunmalıdır; yoksa geri çekme 1.5.0'ın dağıtımını da
+durdururdu. `withdraw` sunulan sürüm yayımda kalırken hiçbir şey sunmayan ya da daha düşük bir sürüm sunan zarfı reddeder ve
+imzalanacak değerleri yazar. 1.5.0'ın sunulması da durdurulacaksa önce 1.5.0 geri çekilir.
+
+### 15.4 Hatalı bir sürüm çıktıysa
+
+1. Hemen geri çekin (15.3; çoğu zaman "hiçbir sürüm sunmayan" zarfla). Kurmamış masaüstleri artık kurmaz.
+2. **Kurmuş olanlar o sürümde kalır**: kabuk kendi sürümünden küçük ya da ona eşit bir sürümü kurmaz, MSI da sürüm düşürmeyi
+   reddeder. Düzeltmeyi **daha yüksek** bir sürümle (ör. 1.4.1) ve bir sonraki sırayla yayımlayın (15.2); hatalı sürümdeki
+   masaüstleri onu kurar.
+3. Hatalı sürüm güncelleyicinin kendisini bozduysa masaüstleri kendiliğinden düzelemez: düzeltilmiş MSI'ı BT, makine kapsamındaki
+   kurulumlar gibi kendi dağıtımıyla verir.
+
+### 15.5 Komutların davranışı
+
+- Reddedilen ya da yarıda kalan bir komut **hiçbir şeyi değiştirmez** (çıkış kodu 1, ne bulunduğunu ve ne yapılacağını söyleyen
+  bir paragraf): örneğin "sıra 5 en yüksek saklanan sıra 7'den büyük değil; `--sequence 8` ya da daha büyüğüyle yeniden imzalayın".
+- Aynı komutu yeniden çalıştırmak güvenlidir: aynı zarf zaten saklandıysa komut "zaten yapıldı, bir şey değişmedi" der ve 0 ile
+  biter (bağlantı koptu ve işlemin tamamlanıp tamamlanmadığı bilinmiyorsa yeniden çalıştırın). O sürüm o arada geri çekildiyse
+  ya da masaüstlerine artık daha yüksek bir sıra veriliyorsa `publish` bunu ayrıca yazar: eski bir `publish`'i yeniden çalıştırmak
+  sürümü yeniden yayına almaz.
+- İki operatör ya da iki düğüm aynı anda yayımlarsa işlemler SQL'deki bir uygulama kilidiyle sıraya girer ve sıra karar verir:
+  ikincisi birincinin yazdığını görür, sırası artık büyük değilse reddedilir. Kilit 30 sn'de alınamazsa komut "SQL'e
+  ulaşılamadı" gibi biter ve yeniden çalıştırılabilir.
+- Her başarılı `publish` ve `withdraw`, zarfı yazdığı işlemin içinde denetim günlüğüne (`audit_logs`) bir satır yazar:
+  `desktop_update.publish` ya da `desktop_update.withdraw`, hedef `desktop_release` / sürüm, verisinde sürüm, sıra ve `keyId`
+  (geri çekmede zarfın sunduğu sürüm ya da `null`); aktör komutu çalıştıran Windows hesabıdır (`actor_name` `DOMAIN\hesap`,
+  kullanıcı kimliği yoktur). Hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/data-model.md`).
+- `publish`, `withdraw` ve `list` düğümün yapılandırmasıyla SQL'e bağlanır (`--data-dir`, `--set` diğer komutlardaki gibi); düğümü
+  başlatmaz, hiçbir şey dinlemez, herhangi bir rolde çalışır.
+
+### 15.6 Uçların bedeli ve düğümün korunması
+
+- **Bildirim**: istek başına `desktop_update_envelopes`'te tek bir geriye doğru anahtar araması (birkaç satırlık tablo); ölçüm:
+  istek başına ~0,5 ms (işlem içi sınama sunucusu, LocalDB, tanı amaçlı). On bin masaüstü 6 saatte bir bakar: ortalama saniyede
+  ~0,5 istek; pazartesi sabahı on bin açılış yarım saate yayılsa saniyede ~6 istek.
+- **Paket**: istek başına `desktop_releases`'te tek bir anahtar araması (paket sütunu okunmaz); aynı sorgu sürümün en yüksek
+  iki zarftan biri tarafından sunulup sunulmadığını da söyler. **Sunulan sürümler** (masaüstlerine şimdi ve hemen önce sunulan)
+  düğümün belleğindeki önbellekten verilir: her düğüm böyle bir sürümün paketini SQL'den **bir kez** okur (15 MB'ta ~70–80 ms;
+  okuma isteğe değil düğümün ömrüne bağlıdır, vazgeçen istemci okumayı durdurmaz), uzunluğunu ve SHA-256'sını satırınkiyle
+  denetler (olay **4901**, Information); tutmuyorsa paketi vermez ve o sürümü SQL'den bir daha okumaz (olay **4902**, Error; o
+  sürümü geri çekip yeni sürüm yayımlayın). Önbellek en çok iki sürüm tutar (en çok 2 × 64 MiB, pratikte ~30 MB). Paket her
+  isteğe aynı arabellekten yazılır; istek başına kopya yoktur (ölçüm: aynı anda on 15 MB indirme süreçte toplam ~3,3 MiB ayırdı).
+  **Neden doğrudan SQL'den akıtılmıyor**: akıtma, her indirme boyunca bir SQL bağlantısını ve bir SQL işçisini istemcinin
+  hızına bağlar (yavaş bağlantıdaki bir masaüstünde onlarca saniye); sabah açılışında yüzlerce eşzamanlı indirme, sohbetin
+  kullandığı bağlantı havuzunu boşaltırdı. Önbellekten verilen indirme hiçbir SQL bağlantısı tutmaz.
+- **Sunulmayan eski sürümler** (yayımlanmış, geri çekilmemiş, ama en yüksek iki zarfın hiçbiri sunmuyor) önbelleğe girmez: SQL'den
+  akıtılır, düğüm başına aynı anda en çok **iki** tane; fazlası hemen `503` alır (olay 1091, tür `update_streams_busy`). Kabuk
+  yalnız kendisine sunulanı indirir, bu yüzden bu yol seyrektir; sırayla eski sürümleri isteyen biri önbelleği döndüremez,
+  düğüme kopya tutturamaz, SQL'den en çok iki akış okutabilir.
+- Geri çekme her düğümde commit'iyle geçerlidir: paket isteği her seferinde satırı okur.
+- Uçlar oturumsuzdur ve yalnız `api` düğümlerinde açıktır; sürüm bilgisi gizli değildir. SQL'e ulaşılamazken ikisi de `503`
+  verir (olay 1091, saniyede en çok bir satır).
+- **Kalan risk** (M4'te bildirimin bitiş zamanı yoktur): daha yeni sırayı henüz görmemiş bir kabuğa, sunucunun yanıtlarını
+  denetleyen biri eski imzalı bir bildirimi verebilir (aynı kişi güncellemeyi hiç vermeyebilir de). Bitiş zamanı M7'nin
+  sertleştirme işidir.

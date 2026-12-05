@@ -107,10 +107,19 @@ public interface IChatMessageWriter
 /// M3 (T4, T5, K6): who may mention everyone, from <c>IAuthz.RequiredRoles(ConversationAction.MentionEveryone)</c> and
 /// <c>ChatOptions.EveryoneMaxMembers</c>; read only when <paramref name="Mentions"/> mentions everyone.
 /// </param>
+/// <param name="AttachmentIds">
+/// M4 (T10, docs/protocol.md "Gönderim (M4)"): the completed uploads the message binds, in order, 1 to
+/// <c>FileContract.MaxAttachmentsPerMessage</c> distinct non-zero ids (validated by the caller); null for a message
+/// without attachments. When set, the message's kind is <c>File</c>, <paramref name="Body"/> may be empty, and the batch
+/// checks every attachment under its row lock after the conversation lock (the sender's file upload of this
+/// conversation, stored, bound to no message, not found harmful, not expired); one that fails refuses the whole send
+/// (<see cref="AppendStatus.AttachmentRejected"/>, no seq spent). A duplicate ignores the list (the original wins).
+/// </param>
 /// <remarks>
 /// A root send without mentions (both null) is the M2 batch: no extra statement, no extra branch in SQL (plan §8
 /// item 2). On a root send the batch also sets the sender's <c>mention_count</c> to 0 in the statement that moves
-/// their cursor (T4). The archive check sits in the condition of the <c>UPDATE</c> that allocates the seq.
+/// their cursor (T4). The archive check sits in the condition of the <c>UPDATE</c> that allocates the seq. M4: a send
+/// without <paramref name="AttachmentIds"/> runs no statement more than in M3.
 /// </remarks>
 public sealed record ChatAppendRequest(
     Guid ConversationId,
@@ -120,7 +129,8 @@ public sealed record ChatAppendRequest(
     string? Metadata,
     Guid? ParentId = null,
     MessageMentions? Mentions = null,
-    EveryoneMentionRule? Everyone = null)
+    EveryoneMentionRule? Everyone = null,
+    IReadOnlyList<Guid>? AttachmentIds = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"ChatAppendRequest {{ ConversationId = {ConversationId}, ClientMsgId = {ClientMsgId} }}";
@@ -162,6 +172,12 @@ public enum AppendStatus
 
     /// <summary>M3 (T6): the conversation is archived. No seq was spent (<c>FORBIDDEN</c>, "The conversation is archived.").</summary>
     Archived = 7,
+
+    /// <summary>
+    /// M4 (T10): an attachment of <see cref="ChatAppendRequest.AttachmentIds"/> failed its check (step 8 of "Gönderim
+    /// (M4)"). No seq was spent, nothing was bound (<c>ATTACHMENT_REJECTED</c>).
+    /// </summary>
+    AttachmentRejected = 8,
 }
 
 /// <summary>
@@ -249,8 +265,10 @@ public sealed record MessageDeleteRequest(
 /// <param name="MaxTextUnits">
 /// The fit check (step 11): <see cref="MessageStateSize.MaxTextUnits"/> of the hub's <c>MaxFrameBytes</c> and the
 /// mention and reaction limits, computed by the caller. The batch compares the new body's length plus the stored
-/// metadata's UTF-16 units (<c>ISNULL(DATALENGTH(metadata), 0) / 2</c>) with it and nothing else (the formula's remarks);
-/// above it the result is <see cref="MessageWriteStatus.TooLarge"/>.
+/// metadata's UTF-16 units (<c>ISNULL(DATALENGTH(metadata), 0) / 2</c>), plus <see cref="MessageStateSize.AttachmentUnits"/>
+/// of a file message's attachments (M4), with it and nothing else (the formula's remarks); above it the result is
+/// <see cref="MessageWriteStatus.TooLarge"/>. M4: <paramref name="Body"/> may be empty; the batch then answers
+/// <see cref="MessageWriteStatus.BodyRequired"/> unless the message is a file message (step 5b).
 /// </param>
 public sealed record MessageEditRequest(
     Guid ConversationId,
@@ -321,6 +339,12 @@ public enum MessageWriteStatus
 
     /// <summary>The new state would not fit (<c>MaxTextUnits</c>, <see cref="MessageStateSize"/>); no rev was spent.</summary>
     TooLarge = 9,
+
+    /// <summary>
+    /// M4 (docs/protocol.md "Düzenleme (M4)" step 5b): edit only: the new body is empty and the message is not a file
+    /// message (<c>INVALID_FRAME</c>); nothing written.
+    /// </summary>
+    BodyRequired = 10,
 }
 
 /// <summary>M3: result of an edit or a reaction write.</summary>

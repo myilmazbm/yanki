@@ -271,8 +271,16 @@ internal static class YankiCommandLine
         var migrate = new Command("migrate", "Show and apply pending database migrations, then exit.");
         migrate.SetAction((parseResult, token) => MigrateCommand.RunAsync(Arguments(parseResult), token));
 
+        var proveScannerOption = new Option<bool>(DoctorCommand.ProveScannerOption)
+        {
+            Description = "First make this worker node's scanner proof: scan the standard test string in memory at the end of a "
+                + "buffer of the file limit's size and record the result (M4 T13). Run after installation and after the "
+                + "antimalware provider changes.",
+        };
         var doctor = new Command("doctor", "Run every environment check and print a report.");
-        doctor.SetAction((parseResult, token) => DoctorCommand.RunAsync(Arguments(parseResult), token));
+        doctor.Options.Add(proveScannerOption);
+        doctor.SetAction((parseResult, token) =>
+            DoctorCommand.RunAsync(Arguments(parseResult), parseResult.GetValue(proveScannerOption), token));
 
         var version = new Command("version", "Print the yanki.exe version and runtime information.");
         version.SetAction(_ => VersionCommand.Run());
@@ -306,6 +314,7 @@ internal static class YankiCommandLine
         root.Subcommands.Add(AdminCommand.Create(Arguments));
         root.Subcommands.Add(IdentitySourceCommand.Create(Arguments));
         root.Subcommands.Add(SearchCommand.Create(Arguments));
+        root.Subcommands.Add(UpdatesCommand.Create(Arguments));
 
         // No command means serve, so the service command line needs no command, only options.
         root.SetAction((parseResult, token) => ServeCommand.RunAsync(Arguments(parseResult), token));

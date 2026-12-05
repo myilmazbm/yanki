@@ -8,8 +8,13 @@ import { composer, messageRows, send, serverHistory, startDirectChat, textsOf } 
 import { PEOPLE } from './people.ts';
 import { product } from './text.ts';
 
-/** The next schema of the local store: Dexie stores schema n as native version n x 10. */
-const NEXT_NATIVE_VERSION = 30;
+/**
+ * The next schema of the local store: Dexie stores schema n as native version n x 10, and the store's
+ * schema today is 3 (`STORAGE_SCHEMA_VERSION` in `@yanki/core`, raised for M4's attachments). This number
+ * must stay above the current schema's native version, or the open below is no upgrade and the old tab is
+ * never asked to close: raise it together with the schema.
+ */
+const NEXT_NATIVE_VERSION = 40;
 
 test('a storage upgrade while an old tab is open', async ({ pair }) => {
   const [ada, can] = await pair(PEOPLE.upgrade);

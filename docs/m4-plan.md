@@ -1,6 +1,6 @@
 # M4 Masaüstü + Dosyalar — iş paketi planı
 
-Durum: **onaylandı (2026-12-05); dalga 0 başladı.** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
+Durum: **onaylandı (2026-12-05); dalga 0 bitti, dalga 1 sürüyor (2026-12-06).** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
 dayanır. Taslağı beş okuyucu koda ve (masaüstü kararları için) üreticilerin belgelerine karşı inceledi: 54 bulgu; kanıtıyla
 gösterilenler bu metne işlendi, belgenin karara bağlamadığı olgular ön çalışmanın sınama listesine girdi (§4, dalga 0).
 M3 kapanış listesindedir (`docs/m3-plan.md` P22):
@@ -366,6 +366,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-desktop-shell` | Kabuk ve köprü (T1, T2, T7), ilk kurulum ve ulaşılamıyor sayfaları | `clients/apps/desktop` |
 | `m4-updates-server` | Yayınlama ve imzalama komutları (`sign` sunucu dışında çalışır), imzalı bildirim ve sıra kuralı, `/updates` (`desktop_releases` tablosu dalga 0'ın göçündedir) | `Yanki.Server`, `Yanki.Data` |
 | `m4-contract-list` | T16'nın üç işinin uygulaması, `/sync` ölçümüyle | `Yanki.Data/Teams`, `Yanki.Data/Chat`, çekirdek |
+| `m4-files-integration` | Dokuz paket birleşince: kayıt çağrıları, ortak ölçü ve olay listeleri, paketler arası kurallar, M4 akışlarının iki koşucuda koşması ("Dalga 1'in durumu") | `Modules.cs`, dosya modülünün kaydı, ortak Core listeleri |
 | `m4-level4` | T14'ün son adımı; lider sıralar | iki yandaki düzey sabitleri, kilit |
 
 ### Dalga 2: arayüz, paketleme, güncelleme
@@ -387,11 +388,47 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-lab` | Laboratuvar penceresi (K2b): kriterin 5 (laboratuvar ayağı) ve 6. satırları, gerçek pay, gerçek AMSI; kayıt |
 | kapanış denetimi | Kriterin on iki satırı bağımsız okuyuculara, depodaki kanıta karşı |
 
+### Dalga 1'in durumu ve liderin kararları
+- `m4-client-core-files` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Kararlar: (a) **çekirdek bütçesi 35
+  kB'tan 36 kB'a çıktı** (T12'nin öngördüğü durum; ölçülen 35,53 kB: ek alanı ve dosya gönderim kuralları ~0,5 kB, grup
+  adı, katılma anı, daha yeni depo yolu ve bekleyen iş kancası ~0,2 kB; yükleme yolunun kendisi ayrı, tembel giriştir:
+  6,56 kB, bütçesi 7 kB); web'in ilk yükü değişmedi (248,07 / 250 kB) ve o bütçe aynen durur; sahibe bildirildi. (b)
+  Dosya mesajı bir dizinin yanıtı olabilir ve açıklamasında bahsetme taşıyabilir: çekirdek ikisini de taşır, `m4-web-files`
+  yazma alanı nerede açıksa orada dosya ekletir. (c) **M4 akışları**: her sunucu paketi kendi alanının akışını getirir
+  (düzey 4, kilit kendiliğinden dışarıda sayar); akışlardaki ham yükleme adımları istemci koşucusu için "yalnız sunucu"
+  adımlarıdır (istemcinin yükleme yolu kendi testleriyle, başvuru sunucusuna karşı sabitlenir: kesinti üç yerde, parça
+  yinelenmeden); `m4-level4` bütün M4 akışlarını iki koşucuda (SQL'li düğüm ve başvuru sunucusu) birlikte koşturur, farkı
+  kapatır ve dondurur. Birleşmeden sonraki doğrulama bir web akışını düşürdü (depolama yükseltmesi akışı "yeni sürüm"ü sabit
+  bir yerel sürüm numarasıyla taklit ediyordu; şema 3'e çıkınca o numara güncel sürüm oldu): akış düzeltildi, paketlerin
+  denetim listesine web'in uçtan uca akışları ve boyut denetimi eklendi.
+- `m4-files-sweeper` birleşti (2026-12-06; aynı sırayla; sunucuya henüz bağlı değil). Okuyucusu kardeş paketlerin çalışma
+  ağaçlarını okuyup paralel yazılan paketlerin ayrıştığı yerleri buldu. Kararlar: (a) **silinecek diye işaretlenmiş ek
+  bağlanamaz** (bağlama kuralı "işaretlenmemiş" koşulunu da taşır); (b) **yüklemenin iptali satırı silmez, işaretler**;
+  içeriği sonra satırı temizlik kaldırır (bağlanmamış satırda bekleme süresi yoktur); (c) dosyası ne satır ne açık oturum
+  olarak duran küçük resmin tamamlanması reddedilir; (d) **hiçbir satırın adlandırmadığı son dosya sayılır, silinmez**
+  (yalnız iptal edilmiş oturumu üzerinden silinir): böyle bir dosya eski bir veritabanı yedeğinden, paya bağlanmış yanlış
+  veritabanından ya da elle silinmiş satırdan gelir ve son ikisinde doğru veritabanı ona hâlâ başvurur; yöneticinin
+  silme komutu M4'te yoktur. Paket satırındaki "satırı yazılmadan yerine alınmış dosya" durumu buna göre okunur.
+- `m4-updates-server` yazıldı, okundu, düzeltildi; liderin kararları işleniyor: düğüm, masaüstlerinin güvendiği anahtar
+  kimliklerini bilir (`Yanki:Updates:TrustedKeyIds`; `publish` ve `withdraw` listede olmayan anahtarı, liste boşsa hepsini
+  reddeder: yanlış anahtarla yayın sürüm numarasını boşa harcar); yayın ve geri çekme denetim günlüğüne komutu çalıştıran
+  Windows hesabıyla yazılır. Paket ucu sunulan sürümü düğüm başına önbellekten, öteki yayımlanmış sürümleri iki eşzamanlı
+  akışla verir (fazlası 503): oturumsuz biri düğüme paketleri yeniden okutamaz, yavaş indirmeler sohbetin bağlantı
+  havuzunu tutamaz.
+- **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
+  (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
+  yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
+  toplayıcıya bağlı çalışma zamanı testi. Paketler `main`'e "bağlanmamış" olarak girer (kodu vardır, sunucu çağırmaz); her
+  birleşmeden sonra `main` bütün olarak doğrulanır (son: 2026-12-05 22:49Z, 1.728 .NET testi, web 37 akış, kalan yok).
+
 ### Dalga 0'ın durumu
 - `m4-contracts` birleşti (2026-12-05; yazıldı, bağımsız okundu, düzeltildi, sonra liderin kararları için bir tur):
-  sözleşme dondu, düzey 3'te kalır. `m4-files-store` yazıldı, okundu, düzeltildi; birleşmeden önce liderin kararları
-  işleniyor (imzalı bildirimler için tablo, görsel boyutu sınırı, modülün sunucuya bağlanması, tarama işinin kendi
-  bayatlık kuralı için iş kuyruğuna ek). Dalga 1 o birleşince kesilir.
+  sözleşme dondu, düzey 3'te kalır. `m4-files-store` da birleşti (aynı sırayla; liderin turu imzalı bildirimler için
+  tabloyu, modülün sunucuya bağlanmasını, tarama işinin kendi bayatlık kuralı için iş kuyruğuna eki ve dalga 1'in beş dosya
+  paketinin paylaştığı dikişleri getirdi: tamamlamadan sonraki iş, sonucun yazılması, sonucun yayını). **Dalga 0 bitti:**
+  `main` bütün olarak doğrulandı (2026-12-05 21:29Z: istemci denetimleri, bütçeler 34,82 / 35 ve 248,07 / 250 kB, web
+  uçtan uca 37 akış, sunucu derlemesi 0 uyarı, 1.716 .NET testi geçti, kalan yok). Dalga 1'in dokuz paketi yazılıyor;
+  `m4-level4` hepsi birleşince gelir.
 - Plan dışı bir onarım birleşti (`m4-validate-cert`, 2026-12-05): geliştirme makinesindeki geliştirme sertifikasının süresi
   dolunca bir test kaldı ve gerçek bir kusuru gösterdi: küme düğümü dinleyicilerini her komutta, denetimden önce
   bağlıyordu; kullanılabilir sunucu sertifikası olmayan düğümde `config validate` ayarı adlandırmak yerine yığın iziyle
