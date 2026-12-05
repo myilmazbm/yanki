@@ -2,17 +2,17 @@ namespace Yanki.Files.Uploads;
 
 /// <summary>
 /// One writer per (upload, part) on this node: a client that resends a part while its first request is still being
-/// written on the same node waits for it, then is answered from SQL. Writers of the same part on two nodes are not
-/// serialized here (see <see cref="FileUploads"/>: identical bytes are harmless, different bytes end in the check job's
-/// "could not be scanned").
+/// written on the same node waits for it. Whoever enters reads the part's row again before writing (the entry is gone
+/// once its last user left, so having waited says nothing about whether the part was recorded meanwhile). Writers of
+/// the same part on two nodes are not serialized here (see <see cref="FileUploads"/>).
 /// </summary>
 internal sealed class PartWriteGate
 {
     private readonly Dictionary<(Guid Upload, int Part), Entry> _entries = [];
     private readonly Lock _lock = new();
 
-    /// <summary>Enters the gate of the part; <c>Waited</c> is true when another writer held it first.</summary>
-    public async ValueTask<(IDisposable Release, bool Waited)> EnterAsync(Guid upload, int part, CancellationToken cancellationToken)
+    /// <summary>Enters the gate of the part; disposing the result leaves it.</summary>
+    public async ValueTask<IDisposable> EnterAsync(Guid upload, int part, CancellationToken cancellationToken)
     {
         Entry entry;
         lock (_lock)
@@ -26,8 +26,7 @@ internal sealed class PartWriteGate
             entry.Users++;
         }
 
-        bool waited = !entry.Semaphore.Wait(0, CancellationToken.None);
-        if (waited)
+        if (!entry.Semaphore.Wait(0, CancellationToken.None))
         {
             try
             {
@@ -40,7 +39,7 @@ internal sealed class PartWriteGate
             }
         }
 
-        return (new Releaser(this, upload, part, entry), waited);
+        return new Releaser(this, upload, part, entry);
     }
 
     private void Leave(Guid upload, int part, Entry entry, bool release)

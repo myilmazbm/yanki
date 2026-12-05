@@ -213,17 +213,14 @@ public sealed partial class FileUploads(
             return UploadRefusal.BadRequest;
         }
 
-        (IDisposable release, bool waited) = await _gate.EnterAsync(id, part, cancellationToken).ConfigureAwait(false);
-        using (release)
+        using (await _gate.EnterAsync(id, part, cancellationToken).ConfigureAwait(false))
         {
-            if (waited)
+            // Read the row again inside the gate, always: a request of this node may have recorded the part between the
+            // read above and this entry and left the gate already (a recorded part is never written again).
+            UploadRefusal? answered = await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false);
+            if (answered is { } done)
             {
-                // Another request of this node wrote the same part meanwhile: answer from SQL if it is recorded now.
-                UploadRefusal? answered = await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false);
-                if (answered is { } done)
-                {
-                    return done;
-                }
+                return done;
             }
 
             ReceiveResult received = await ReceiveAsync(id, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
