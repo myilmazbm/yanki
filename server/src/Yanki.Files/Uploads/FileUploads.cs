@@ -452,17 +452,24 @@ public sealed partial class FileUploads(
         return ExpiresAt(upload) is { } expires && Now() >= expires ? UploadRefusal.Expired : null;
     }
 
-    /// <summary>Cancelled, or condemned (cancelled, or with its or its file's deleted message).</summary>
+    /// <summary>
+    /// Cancelled; condemned (cancelled, or with its or its file's deleted message); or a thumbnail whose file has neither
+    /// an attachment row nor an open session (the file was cancelled, or expired and was fenced or removed by the sweeper:
+    /// the thumbnail follows its file, docs/protocol.md "İptal edilmiş yükleme sonra 404 alır" and "temizlendikten sonra 404").
+    /// </summary>
     private static bool IsGone(UploadRecord upload) =>
         upload.SessionState == UploadSessionState.Cancelled
         || upload.Attachment?.DeletedAt is not null
-        || upload.FileAttachment?.DeletedAt is not null;
+        || upload.FileAttachment?.DeletedAt is not null
+        || (upload.Kind == AttachmentKind.Thumbnail
+            && upload.FileAttachment is null
+            && upload.FileSession is not { State: UploadSessionState.Open });
 
     /// <summary>
     /// When the upload ends (T8): an open session 24 hours after its open; a completed file seven days after its
     /// completion unless a message binds it (then never). A thumbnail follows its file (it is never bound itself): a
     /// completed one ends with its file, an open one at the earlier of its own 24 hours and its file's end; with its file
-    /// gone, it ends now.
+    /// gone, it is gone (<see cref="IsGone"/>).
     /// </summary>
     private static DateTime? ExpiresAt(UploadRecord upload)
     {
@@ -486,6 +493,7 @@ public sealed partial class FileUploads(
             return file.MessageId is null ? file.CreatedAt + FileContract.UnboundUploadLifetime : null;
         }
 
+        // Without a file row only an open file session is left here (IsGone answers the rest first).
         return upload.FileSession is { State: UploadSessionState.Open } fileSession ? fileSession.ExpiresAt : DateTime.MinValue;
     }
 

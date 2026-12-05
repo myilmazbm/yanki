@@ -8,6 +8,7 @@ using Yanki.Core.Files;
 using Yanki.Data;
 using Yanki.Data.Modeling;
 using Yanki.Files.Sweeping;
+using Yanki.Files.Uploads;
 using Yanki.IntegrationTests.Data;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
@@ -324,6 +325,30 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         Assert.Equal(1, report.Count(FileSweepResult.Removed));
         Assert.False(File.Exists(final));
         Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id", CancellationToken.None, IdParameter(id)));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_thumbnail_whose_file_is_gone_cannot_complete()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        Guid file = await OpenFileAsync(alice, setup.Conversation, 10, "resim.png", "image/png");
+        Answer opened = await OpenAsync(alice, new { previewOf = file, mediaType = "image/png", size = "10" });
+        Guid thumbnail = opened.Upload.GetProperty("id").GetGuid();
+        Assert.Equal(204, (await PutPartAsync(alice, thumbnail, 1, Content(10, seed: 10))).Status);
+
+        // The file's session ends without a row (as the sweeper fences an expired one); the thumbnail's stays open.
+        await ExecuteAsync("UPDATE upload_sessions SET state = 2 WHERE id = @id", file);
+
+        // 404 on the route, and in the complete's own transaction too (where a cancel or a fence racing the route's read
+        // is caught); nothing is written.
+        Assert.Equal(404, (await CompleteAsync(alice, thumbnail)).Status);
+        var store = new UploadStore(setup.Node.App.Services.GetRequiredService<SqlConnectionSource>());
+        Guid user = await fixture.ScalarAsync<Guid>("SELECT uploader_id FROM upload_sessions WHERE id = @id", CancellationToken.None, IdParameter(thumbnail));
+        Assert.Equal(
+            BeginComplete.NotFound,
+            await store.BeginCompleteAsync(thumbnail, user, BlobKeys.Final(thumbnail), DateTime.UtcNow, insert: true, CancellationToken.None));
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id", CancellationToken.None, IdParameter(thumbnail)));
     }
 
     private static (int, string?) Pair(Answer answer) => (answer.Status, answer.Code);

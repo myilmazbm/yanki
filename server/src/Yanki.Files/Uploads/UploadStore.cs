@@ -123,7 +123,11 @@ public sealed class UploadStore(SqlConnectionSource connections)
 
     // The first half of a complete (T8): under the session's lock, the parts' completeness from SQL (count and sizes),
     // one completed thumbnail per file, then the attachment row with its final key and no stored_at, and the session
-    // marked completed. Results: 0 started (or, with @insert = 0, would start), 1 not found, 2 expired, 3 parts missing, 4 a thumbnail of
+    // marked completed. A thumbnail whose file has neither a live attachment row nor an open session (cancelled,
+    // expired and fenced or removed by the sweeper) is not found: it follows its file. Its file's rows are read with
+    // shared locks held to the end (a cancel or a fence of the file waits, and is not missed), never update locks, so a
+    // cancel of the file that holds them and waits for this session's lock lets this finish (see CancelApplySql).
+    // Results: 0 started (or, with @insert = 0, would start), 1 not found, 2 expired, 3 parts missing, 4 a thumbnail of
     // the file is already completed, 5 already started (the attachment row exists).
     private const string BeginCompleteSql = """
         SET XACT_ABORT ON;
@@ -141,6 +145,9 @@ public sealed class UploadStore(SqlConnectionSource connections)
             RETURN;
         END;
         IF @state IS NULL OR @state = 2 OR @uploader <> @user
+           OR (@kind = 1
+               AND NOT EXISTS (SELECT 1 FROM dbo.attachments WITH (HOLDLOCK) WHERE id = @thumbnail_of AND deleted_at IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM dbo.upload_sessions WITH (HOLDLOCK) WHERE id = @thumbnail_of AND state = 0))
         BEGIN
             ROLLBACK;
             SELECT CONVERT(tinyint, 1);
