@@ -1,0 +1,199 @@
+using System.Collections.Frozen;
+
+namespace Yanki.Core.Files;
+
+/// <summary>
+/// M4 (docs/protocol.md "M4: dosyalar"; docs/m4-plan.md T8, T10, T11, T13, K5, K7, K12): the constants of the file
+/// contract and the three pure checks of an attachment's text fields, one home for the upload route (m4-files-upload),
+/// the send (m4-files-message), the frame-size formula (<see cref="Conversations.MessageStateSize"/>) and their tests.
+/// The bounds are what keeps the largest file message inside one frame: <see cref="MaxNameLength"/> units of any
+/// character but a control character, <see cref="MaxMediaTypeLength"/> characters of the RFC 6838 restricted-name
+/// alphabet, <see cref="MaxPlaceholderLength"/> characters of the blurhash base83 alphabet. Widening an alphabet or a
+/// length is a contract change (the frame-size term and its test change with it). Pure; no I/O.
+/// </summary>
+public static class FileContract
+{
+    /// <summary>Attachments per message (K7). Fixed by the contract, not an option: the frame-size term is computed for it.</summary>
+    public const int MaxAttachmentsPerMessage = 10;
+
+    /// <summary>Most UTF-16 units of an attachment's name (T10).</summary>
+    public const int MaxNameLength = 100;
+
+    /// <summary>Most characters of an attachment's media type (T10).</summary>
+    public const int MaxMediaTypeLength = 100;
+
+    /// <summary>Most characters of an attachment's placeholder (T10, K12).</summary>
+    public const int MaxPlaceholderLength = 64;
+
+    /// <summary>Largest width or height of an image attachment, in pixels.</summary>
+    public const int MaxImageDimension = 65_535;
+
+    /// <summary>Size of every part of an upload but the last (T8): 8 MiB.</summary>
+    public const int PartBytes = 8 * 1024 * 1024;
+
+    /// <summary>The default file limit (K7): 100 MiB.</summary>
+    public const long DefaultMaxFileBytes = 100L * 1024 * 1024;
+
+    /// <summary>The largest file limit while scanning is on (T13): 128 MiB, the size the scanner was shown to read.</summary>
+    public const long MaxFileBytesWhileScanning = 128L * 1024 * 1024;
+
+    /// <summary>The largest file limit a node may be configured with at all (scanning off): 2 GiB, 256 parts.</summary>
+    public const long MaxConfigurableFileBytes = 2L * 1024 * 1024 * 1024;
+
+    /// <summary>Largest thumbnail upload (T9, K12): 256 KiB, one part.</summary>
+    public const int MaxThumbnailBytes = 256 * 1024;
+
+    /// <summary>Open upload sessions (opened, not completed, cancelled or expired) one user may hold (T8 "count").</summary>
+    public const int MaxOpenUploadsPerUser = 100;
+
+    /// <summary>An upload session that is not completed ends this long after it was opened (T8).</summary>
+    public static readonly TimeSpan UploadSessionLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>A completed upload that no message bound ends this long after its completion (T8).</summary>
+    public static readonly TimeSpan UnboundUploadLifetime = TimeSpan.FromDays(7);
+
+    /// <summary>The media types a thumbnail may have (T9): images every supported browser decodes.</summary>
+    public static readonly FrozenSet<string> ThumbnailMediaTypes =
+        new[] { "image/jpeg", "image/png", "image/webp" }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The media types the download route serves as themselves (T11's allow-list); every other file is served as
+    /// <c>application/octet-stream</c>. No type here is executed by a browser (no <c>text/html</c>, no <c>image/svg+xml</c>).
+    /// </summary>
+    public static readonly FrozenSet<string> ServedMediaTypes =
+        new[] { "image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf" }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The default list of blocked extensions (K7: executables and scripts), lower case without the dot. The
+    /// administrator replaces it through the file policy.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultBlockedExtensions =
+    [
+        "appx", "bat", "chm", "cmd", "com", "cpl", "dll", "exe", "gadget", "hta", "inf", "jar", "js", "jse", "lnk",
+        "msi", "msix", "msp", "pif", "ps1", "psd1", "psm1", "reg", "scr", "sys", "vbe", "vbs", "wsf", "wsh",
+    ];
+
+    /// <summary>
+    /// The name rule (T10): 1 to <see cref="MaxNameLength"/> UTF-16 units of well-formed UTF-16 (no unpaired surrogate:
+    /// the wire's encoder cannot write one), no control character (Unicode category Cc: U+0000–U+001F, U+007F–U+009F).
+    /// Anything else is allowed; the name is shown, never used as a path.
+    /// </summary>
+    public static bool IsValidName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > MaxNameLength)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (char.IsControl(c) || char.IsLowSurrogate(c))
+            {
+                return false;
+            }
+
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 == name.Length || !char.IsLowSurrogate(name[i + 1]))
+                {
+                    return false;
+                }
+
+                i++;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The media type rule (T10): <c>type/subtype</c>, each a restricted name of RFC 6838 section 4.2 in lower case (a
+    /// letter or digit, then letters, digits and <c>! # $ &amp; - ^ _ . +</c>), no parameters, at most
+    /// <see cref="MaxMediaTypeLength"/> characters. No conversion: an upper-case letter fails.
+    /// </summary>
+    public static bool IsValidMediaType(string? mediaType)
+    {
+        if (string.IsNullOrEmpty(mediaType) || mediaType.Length > MaxMediaTypeLength)
+        {
+            return false;
+        }
+
+        int slash = mediaType.IndexOf('/', StringComparison.Ordinal);
+        return slash > 0
+            && IsRestrictedName(mediaType.AsSpan(0, slash))
+            && IsRestrictedName(mediaType.AsSpan(slash + 1));
+    }
+
+    /// <summary>The placeholder rule (T10, K12): 1 to <see cref="MaxPlaceholderLength"/> characters of the blurhash base83 alphabet.</summary>
+    public static bool IsValidPlaceholder(string? placeholder)
+    {
+        if (string.IsNullOrEmpty(placeholder) || placeholder.Length > MaxPlaceholderLength)
+        {
+            return false;
+        }
+
+        foreach (char c in placeholder)
+        {
+            if (!IsBase83(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The extension the block list is compared with (K7): the text after the name's last dot once trailing dots and
+    /// spaces are removed, lower-cased with the invariant culture; empty when there is none (<c>a.EXE. </c> → <c>exe</c>).
+    /// </summary>
+    public static string Extension(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        string trimmed = name.TrimEnd('.', ' ');
+        int dot = trimmed.LastIndexOf('.');
+        return dot < 0 ? string.Empty : trimmed[(dot + 1)..].ToLowerInvariant();
+    }
+
+    /// <summary>Number of parts of an upload of <paramref name="size"/> bytes (size ≥ 1): every part is <see cref="PartBytes"/> but the last.</summary>
+    public static int PartCount(long size)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(size, 1);
+        return (int)((size + PartBytes - 1) / PartBytes);
+    }
+
+    /// <summary>Length in bytes of part <paramref name="part"/> (1-based) of an upload of <paramref name="size"/> bytes.</summary>
+    public static int PartLength(long size, int part)
+    {
+        int count = PartCount(size);
+        ArgumentOutOfRangeException.ThrowIfLessThan(part, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(part, count);
+        return part < count ? PartBytes : (int)(size - ((long)(count - 1) * PartBytes));
+    }
+
+    private static bool IsRestrictedName(ReadOnlySpan<char> name)
+    {
+        if (name.IsEmpty || name.Length > 127 || !IsLowerAlphaNumeric(name[0]))
+        {
+            return false;
+        }
+
+        foreach (char c in name[1..])
+        {
+            if (!IsLowerAlphaNumeric(c) && c is not ('!' or '#' or '$' or '&' or '-' or '^' or '_' or '.' or '+'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsLowerAlphaNumeric(char c) => c is (>= 'a' and <= 'z') or (>= '0' and <= '9');
+
+    private static bool IsBase83(char c) =>
+        c is (>= '0' and <= '9') or (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')
+            or '#' or '$' or '%' or '*' or '+' or ',' or '-' or '.' or ':' or ';' or '=' or '?' or '@' or '[' or ']'
+            or '^' or '_' or '{' or '|' or '}' or '~';
+}

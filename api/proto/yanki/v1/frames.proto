@@ -15,6 +15,11 @@
 // sends an M3 request only on a connection whose Welcome announced it (docs/protocol.md
 // "Duyuru ve sürüm uyumu (T8)"). A client ignores a server frame whose body it does not know.
 //
+// M4 (files) adds attachments to the message state, attachment ids to SendMessage and the file
+// limits to ServerLimits, again additively: a node announces M4 with Welcome.feature_level = 4 and
+// a client sends an M4 request only on a connection whose Welcome announced it (docs/protocol.md
+// "M4: dosyalar"). The upload, the download and the update routes are HTTP only.
+//
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
 //   * Every client→server frame that expects a reply carries `rid`; the server answers with
@@ -137,6 +142,9 @@ message Welcome {
   // connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
   // after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
   // "Duyuru ve sürüm uyumu (T8)").
+  // M4: 4 on an M4 node, which also fills the M4 fields of `limits`; a client sends a SendMessage
+  // with attachment_ids or an empty-bodied EditMessage, and calls the upload routes, only after a
+  // Welcome with feature_level >= 4 (docs/protocol.md "M4: dosyalar").
   uint32 feature_level = 8;
 }
 
@@ -174,6 +182,13 @@ message ServerLimits {
   // life of the process (a page load) and does not remember it beyond (docs/protocol.md
   // "Kayıp denetimi özeti (T12)").
   bool loss_audit_enabled = 12;
+  // M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
+  // default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+  uint32 max_file_bytes = 13;
+  // M4 (K5). Not a limit: a file whose state is ATTACHMENT_STATE_NOT_SCANNED may be downloaded
+  // from this node (the administrator turned it on). Absent or false: such a file is not served.
+  // The download route's answer is the truth; this only lets the client show or hide the action.
+  bool unscanned_download_allowed = 14;
 }
 
 message Ping {
@@ -234,6 +249,11 @@ enum ErrorCode {
   ERROR_CODE_CONFLICT = 11;
   // M2. A static size or count limit (ServerLimits) was exceeded. Not retryable as is.
   ERROR_CODE_LIMIT_EXCEEDED = 12;
+  // M4 (T10). Only on a SendMessage with attachment_ids, permanent: an attachment is not the
+  // sender's or not in this conversation (or does not exist), its upload is not complete, it is
+  // bound to another message, it was found harmful, or its upload expired. One code on purpose;
+  // the uploader reads the reason from GET /api/v1/uploads/{id} (docs/protocol.md "Gönderim (M4)").
+  ERROR_CODE_ATTACHMENT_REJECTED = 13;
 }
 
 // The server could not replay the gap (too large, node restarted, bus partition).
@@ -280,6 +300,7 @@ message ChatMessage {
   // M3 (T1). Id of the thread root when this message is a reply; absent on a root. Never changes.
   string parent_id = 11;
   // M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+  // M4 (T10): MESSAGE_KIND_FILE for a message sent with attachment_ids.
   MessageKind kind = 12;
   // M3 (T2). Set by the latest edit; cleared when the message is deleted.
   google.protobuf.Timestamp edited_at = 13;
@@ -294,6 +315,10 @@ message ChatMessage {
   ThreadSummary thread = 16;
   // M3 (K5). The message was deleted by someone other than its sender (a moderator).
   bool deleted_by_moderator = 17;
+  // M4 (T10). The files of a MESSAGE_KIND_FILE message, in the order of SendMessage.attachment_ids;
+  // at most 10. Part of the message state (rev rule): a scan result or a preview of a bound file
+  // stamps a new rev. Emptied when the message is deleted; never changed by an edit.
+  repeated Attachment attachments = 18;
 }
 
 // M3 (T6). messages.kind. The zero value is the text message.
@@ -301,8 +326,52 @@ enum MessageKind {
   // A text message (the only kind M3 produces). Omitted on the wire.
   MESSAGE_KIND_UNSPECIFIED = 0;
   MESSAGE_KIND_SYSTEM = 1;
+  // M4 (T10): a message with attachments; its body is an optional caption.
   MESSAGE_KIND_FILE = 2;
   MESSAGE_KIND_CALL = 3;
+}
+
+// M4 (T10). One file of a message. Every field is fixed when the upload is opened, except `state`
+// and `has_preview`. The bounds keep the largest message inside one frame (docs/protocol.md
+// "Dosya mesajı (T10)", the frame-size term).
+message Attachment {
+  // The upload's id (UUID); also the id of the download route.
+  string id = 1;
+  // The name the sender gave: 1 to 100 UTF-16 units, no control character. Shown, never used as a
+  // path on the server.
+  string name = 2;
+  // `type/subtype` in RFC 6838 restricted-name characters (a-z 0-9 ! # $ & - ^ _ . +), lower case,
+  // no parameters, at most 100 characters.
+  string media_type = 3;
+  // Bytes.
+  int64 size = 4;
+  // M4 (K12). An image's pixel size as the sending client read it (orientation applied); both or
+  // neither, each 1 to 65535. Absent (0) for other files.
+  uint32 width = 5;
+  uint32 height = 6;
+  // M4 (K12). A blurhash the sending client computed: at most 64 characters of the base83
+  // alphabet. Absent when none.
+  string placeholder = 7;
+  // The result of the check that runs after the upload completes.
+  AttachmentState state = 8;
+  // A thumbnail of this file was uploaded, completed and found clean: the preview route serves it.
+  bool has_preview = 9;
+}
+
+// M4 (T8, T10, T13, K5). Stored as attachments.scan_status (the same numbers).
+enum AttachmentState {
+  // Scanning: the check after the upload's completion has not ended yet. Omitted on the wire.
+  ATTACHMENT_STATE_UNSPECIFIED = 0;
+  // Scanned on a node with a valid scanner proof; no threat found. Downloadable.
+  ATTACHMENT_STATE_CLEAN = 1;
+  // The scanner found a threat. The content is deleted; never served to anyone.
+  ATTACHMENT_STATE_HARMFUL = 2;
+  // Could not be scanned: the scanner failed or timed out, or a part's bytes did not match their
+  // recorded SHA-256. Never served.
+  ATTACHMENT_STATE_FAILED = 3;
+  // Not scanned: the node has no valid scanner proof or scanning is off. Served only while the
+  // node allows it (ServerLimits.unscanned_download_allowed, K5).
+  ATTACHMENT_STATE_NOT_SCANNED = 4;
 }
 
 // M3 (T4). The typed mention list. The body holds the tokens `<@user-id>` and `<@everyone>`
@@ -360,6 +429,10 @@ message SendMessage {
   string parent_id = 5;
   // M3 (T4). Only when Welcome.feature_level >= 3.
   Mentions mentions = 6;
+  // M4 (T10). Ids of completed uploads of the sender in this conversation, at most 10, no
+  // duplicate; makes the message a MESSAGE_KIND_FILE message whose body is an optional caption
+  // (the body may then be empty). Only when Welcome.feature_level >= 4.
+  repeated string attachment_ids = 7;
 }
 
 // Client → server. K5: the sender deletes their own message; M3: a channel owner or admin, or
@@ -371,7 +444,8 @@ message DeleteMessage {
 }
 
 // M3 (T2). Client → server. The sender replaces the body and the mention list of their message
-// (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+// (metadata and parent_id do not change). M4 (T10): the body of a MESSAGE_KIND_FILE message may be
+// emptied (only when Welcome.feature_level >= 4); its attachments never change. Reply: Ack{id, rev} or Error. The Ack is NOT a source
 // of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
 // change page carries that rev.
 message EditMessage {

@@ -20,7 +20,7 @@ namespace Yanki.Realtime.Contracts;
 /// <see cref="UuidV7.Shared"/>, which is also the event id the frame is published under. Pure functions,
 /// thread-safe.
 /// <para>M3 (docs/protocol.md "Mesaj nesnesinin M3 alanları"): <c>parentId</c>, <c>kind</c>, <c>editedAt</c>,
-/// <c>mentions</c>, <c>reactions</c> and <c>deletedByModerator</c> are written only when the record carries a
+/// <c>mentions</c>, <c>reactions</c>, <c>deletedByModerator</c> and (M4) <c>attachments</c> are written only when the record carries a
 /// non-default value, so an M2 record keeps its M2 bytes. <c>thread</c> is the exception the protocol makes: a record
 /// that carries a summary writes it even when it is empty (<c>thread: {}</c>, P8), because "no replies" and "not
 /// carried" differ; a record without one (<see cref="ChatMessageRecord.Thread"/> null) writes nothing. The mapping
@@ -92,6 +92,38 @@ public static class ChatFrames
             wire.DeletedByModerator = true;
         }
 
+        // M4 (T10): a deleted message carries no attachment.
+        if (!message.IsDeleted && message.Attachments is { Count: > 0 } attachments)
+        {
+            for (int i = 0; i < attachments.Count; i++)
+            {
+                wire.Attachments.Add(Attachment(attachments[i]));
+            }
+        }
+
+        return wire;
+    }
+
+    /// <summary>
+    /// M4 (T10): the wire form of one attachment; the dimensions, the placeholder, the state while scanning and a false
+    /// preview flag are absent. The text fields' bounds (<c>FileContract</c>) keep it inside
+    /// <see cref="MessageStateSize.AttachmentBytes"/>.
+    /// </summary>
+    public static Attachment Attachment(AttachmentRecord attachment)
+    {
+        ArgumentNullException.ThrowIfNull(attachment);
+        var wire = new Attachment
+        {
+            Id = attachment.Id.ToString("D"),
+            Name = attachment.Name,
+            MediaType = attachment.MediaType,
+            Size = attachment.Size,
+            Width = (uint)Math.Max(0, attachment.Width ?? 0),
+            Height = (uint)Math.Max(0, attachment.Height ?? 0),
+            Placeholder = attachment.Placeholder ?? string.Empty,
+            State = (AttachmentState)(int)attachment.State,
+            HasPreview = attachment.HasPreview,
+        };
         return wire;
     }
 

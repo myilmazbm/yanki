@@ -26,6 +26,16 @@ public sealed record NodeFeatureLevel(int Level)
     /// <summary>The level of M3: edits, reactions, threads, mentions, teams and channels, and the M3 HTTP routes.</summary>
     public const int M3 = 3;
 
+    /// <summary>
+    /// The level of M4: file messages, uploads, downloads and the M4 fields of <c>Welcome.limits</c> (docs/protocol.md
+    /// "M4: dosyalar"). Defined by m4-contracts; <see cref="Current"/> moves to it in m4-level4 (docs/m4-plan.md T14),
+    /// until then only a test announces it (the contract flows announce a flow's own level).
+    /// </summary>
+    public const int M4 = 4;
+
     /// <summary>Whether this node announces M3 (<see cref="Level"/> ≥ <see cref="M3"/>).</summary>
     public bool AnnouncesM3 => Level >= M3;
+
+    /// <summary>Whether this node announces M4 (<see cref="Level"/> ≥ <see cref="M4"/>): it fills the M4 fields of <c>Welcome.limits</c>.</summary>
+    public bool AnnouncesM4 => Level >= M4;
 }

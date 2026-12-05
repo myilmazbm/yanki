@@ -15,6 +15,11 @@
 // sends an M3 request only on a connection whose Welcome announced it (docs/protocol.md
 // "Duyuru ve sürüm uyumu (T8)"). A client ignores a server frame whose body it does not know.
 //
+// M4 (files) adds attachments to the message state, attachment ids to SendMessage and the file
+// limits to ServerLimits, again additively: a node announces M4 with Welcome.feature_level = 4 and
+// a client sends an M4 request only on a connection whose Welcome announced it (docs/protocol.md
+// "M4: dosyalar"). The upload, the download and the update routes are HTTP only.
+//
 // Rules (see docs/protocol.md):
 //   * Only additive changes inside a major version. Never renumber or reuse field numbers.
 //   * Every client→server frame that expects a reply carries `rid`; the server answers with
@@ -36,7 +41,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file yanki/v1/frames.proto.
  */
 export const file_yanki_v1_frames: GenFile = /*@__PURE__*/
-  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIqEECgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAEi0KDGVkaXRfbWVzc2FnZRgTIAEoCzIVLnlhbmtpLnYxLkVkaXRNZXNzYWdlSAASLQoMYWRkX3JlYWN0aW9uGBQgASgLMhUueWFua2kudjEuQWRkUmVhY3Rpb25IABIzCg9yZW1vdmVfcmVhY3Rpb24YFSABKAsyGC55YW5raS52MS5SZW1vdmVSZWFjdGlvbkgAQgYKBGJvZHkiqwYKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIABI+ChVvd25fcmVhY3Rpb25zX3VwZGF0ZWQYFyABKAsyHS55YW5raS52MS5Pd25SZWFjdGlvbnNVcGRhdGVkSAASPQoUY29udmVyc2F0aW9uX3VwZGF0ZWQYGCABKAsyHS55YW5raS52MS5Db252ZXJzYXRpb25VcGRhdGVkSAASLQoMdGVhbV91cGRhdGVkGBkgASgLMhUueWFua2kudjEuVGVhbVVwZGF0ZWRIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAki5gEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMSFQoNZmVhdHVyZV9sZXZlbBgIIAEoDSLuAgoMU2VydmVyTGltaXRzEhcKD21heF9ib2R5X2xlbmd0aBgBIAEoDRIaChJtYXhfbWV0YWRhdGFfYnl0ZXMYAiABKA0SEQoJbWF4X2ZvY3VzGAMgASgNEiIKGm1heF9wcmVzZW5jZV9zdWJzY3JpcHRpb25zGAQgASgNEiAKGG1heF9yZXN1bWVfY29udmVyc2F0aW9ucxgFIAEoDRIgChhtYXhfbWVudGlvbnNfcGVyX21lc3NhZ2UYBiABKA0SIQoZbWF4X3JlYWN0aW9uc19wZXJfbWVzc2FnZRgHIAEoDRIbChNlZGl0X3dpbmRvd19zZWNvbmRzGAggASgNEhwKFGV2ZXJ5b25lX21heF9tZW1iZXJzGAkgASgNEhwKFHJlYWN0aW9uc19wZXJfc2Vjb25kGAogASgNEhYKDnJlYWN0aW9uX2J1cnN0GAsgASgNEhoKEmxvc3NfYXVkaXRfZW5hYmxlZBgMIAEoCCISCgRQaW5nEgoKAnRzGAEgASgDIkMKBFBvbmcSCgoCdHMYASABKAMSLwoLc2VydmVyX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIgUKA0J5ZSJoCgNBY2sSCwoDcmlkGAEgASgJEgoKAmlkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiYAoFRXJyb3ISCwoDcmlkGAEgASgJEiEKBGNvZGUYAiABKA4yEy55YW5raS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgDIAEoCRIWCg5yZXRyeV9hZnRlcl9tcxgEIAEoDSI4Cg5SZXN5bmNSZXF1aXJlZBIYChBjb252ZXJzYXRpb25faWRzGAEgAygJEgwKBGZ1bGwYAiABKAgiLQoJUmVjb25uZWN0EhAKCGRlbGF5X21zGAEgASgNEg4KBnJlYXNvbhgCIAEoCSL2AwoLQ2hhdE1lc3NhZ2USCgoCaWQYASABKAkSFwoPY29udmVyc2F0aW9uX2lkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSEQoJc2VuZGVyX2lkGAUgASgJEhUKDWNsaWVudF9tc2dfaWQYBiABKAkSDAoEYm9keRgHIAEoCRIQCghtZXRhZGF0YRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpkZWxldGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglwYXJlbnRfaWQYCyABKAkSIwoEa2luZBgMIAEoDjIVLnlhbmtpLnYxLk1lc3NhZ2VLaW5kEi0KCWVkaXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJAoIbWVudGlvbnMYDiABKAsyEi55YW5raS52MS5NZW50aW9ucxIqCglyZWFjdGlvbnMYDyADKAsyFy55YW5raS52MS5SZWFjdGlvbkdyb3VwEicKBnRocmVhZBgQIAEoCzIXLnlhbmtpLnYxLlRocmVhZFN1bW1hcnkSHAoUZGVsZXRlZF9ieV9tb2RlcmF0b3IYESABKAgiLgoITWVudGlvbnMSEAoIdXNlcl9pZHMYASADKAkSEAoIZXZlcnlvbmUYAiABKAgiPwoNUmVhY3Rpb25Hcm91cBINCgVlbW9qaRgBIAEoCRINCgVjb3VudBgCIAEoDRIQCgh1c2VyX2lkcxgDIAMoCSJvCg1UaHJlYWRTdW1tYXJ5EhMKC3JlcGx5X2NvdW50GAEgASgNEhYKDmxhc3RfcmVwbHlfc2VxGAIgASgDEjEKDWxhc3RfcmVwbHlfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIpYBCgtTZW5kTWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNY2xpZW50X21zZ19pZBgCIAEoCRIMCgRib2R5GAMgASgJEhAKCG1ldGFkYXRhGAQgASgJEhEKCXBhcmVudF9pZBgFIAEoCRIkCghtZW50aW9ucxgGIAEoCzISLnlhbmtpLnYxLk1lbnRpb25zIjwKDURlbGV0ZU1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkibgoLRWRpdE1lc3NhZ2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDAoEYm9keRgDIAEoCRIkCghtZW50aW9ucxgEIAEoCzISLnlhbmtpLnYxLk1lbnRpb25zIkkKC0FkZFJlYWN0aW9uEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEg0KBWVtb2ppGAMgASgJIkwKDlJlbW92ZVJlYWN0aW9uEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEg0KBWVtb2ppGAMgASgJIjAKCE1hcmtSZWFkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRILCgNzZXEYAiABKAMiIQoFRm9jdXMSGAoQY29udmVyc2F0aW9uX2lkcxgBIAMoCSIhCgZUeXBpbmcSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJIiUKEVByZXNlbmNlU3Vic2NyaWJlEhAKCHVzZXJfaWRzGAEgAygJIl8KD01lc3NhZ2VBcHBlbmRlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCJeCg5NZXNzYWdlQ2hhbmdlZBImCgdtZXNzYWdlGAEgASgLMhUueWFua2kudjEuQ2hhdE1lc3NhZ2USJAoEcGF0aBgCIAEoDjIWLnlhbmtpLnYxLkRlbGl2ZXJ5UGF0aCI9CgtSZWFkVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSFQoNbGFzdF9yZWFkX3NlcRgCIAEoAyJzChFNZW1iZXJzaGlwQ2hhbmdlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEwoLbWVtYmVyc19yZXYYAiABKAMSFgoOYWRkZWRfdXNlcl9pZHMYAyADKAkSGAoQcmVtb3ZlZF91c2VyX2lkcxgEIAMoCSI7Cg9UeXBpbmdJbmRpY2F0b3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEg8KB3VzZXJfaWQYAiABKAkiSgoNUHJlc2VuY2VFbnRyeRIPCgd1c2VyX2lkGAEgASgJEigKBnN0YXR1cxgCIAEoDjIYLnlhbmtpLnYxLlByZXNlbmNlU3RhdHVzIjoKDlByZXNlbmNlVXBkYXRlEigKB2VudHJpZXMYASADKAsyFy55YW5raS52MS5QcmVzZW5jZUVudHJ5IjkKDlJlcGxheUNvbXBsZXRlEicKB2N1cnNvcnMYASADKAsyFi55YW5raS52MS5SZXBsYXlDdXJzb3IiewoMUmVwbGF5Q3Vyc29yEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIYCgt0aHJvdWdoX3NlcRgCIAEoA0gAiAEBEhgKC3Rocm91Z2hfcmV2GAMgASgDSAGIAQFCDgoMX3Rocm91Z2hfc2VxQg4KDF90aHJvdWdoX3JldiJfChNPd25SZWFjdGlvbnNVcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEgsKA3JldhgDIAEoAxIOCgZlbW9qaXMYBCADKAkiLgoTQ29udmVyc2F0aW9uVXBkYXRlZBIXCg9jb252ZXJzYXRpb25faWQYASABKAkiHgoLVGVhbVVwZGF0ZWQSDwoHdGVhbV9pZBgBIAEoCSqVAwoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIeChpFUlJPUl9DT0RFX1VOQVVUSEVOVElDQVRFRBABEisKJ0VSUk9SX0NPREVfUFJPVE9DT0xfVkVSU0lPTl9VTlNVUFBPUlRFRBACEhwKGEVSUk9SX0NPREVfSU5WQUxJRF9GUkFNRRADEh0KGUVSUk9SX0NPREVfSEVMTE9fUkVRVUlSRUQQBBIkCiBFUlJPUl9DT0RFX0FMUkVBRFlfQVVUSEVOVElDQVRFRBAFEhsKF0VSUk9SX0NPREVfUkFURV9MSU1JVEVEEAYSGAoURVJST1JfQ09ERV9GT1JCSURERU4QBxIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAIEhoKFkVSUk9SX0NPREVfVU5BVkFJTEFCTEUQCRIXChNFUlJPUl9DT0RFX0lOVEVSTkFMEAoSFwoTRVJST1JfQ09ERV9DT05GTElDVBALEh0KGUVSUk9SX0NPREVfTElNSVRfRVhDRUVERUQQDCpyCgtNZXNzYWdlS2luZBIcChhNRVNTQUdFX0tJTkRfVU5TUEVDSUZJRUQQABIXChNNRVNTQUdFX0tJTkRfU1lTVEVNEAESFQoRTUVTU0FHRV9LSU5EX0ZJTEUQAhIVChFNRVNTQUdFX0tJTkRfQ0FMTBADKp4BCgxEZWxpdmVyeVBhdGgSHQoZREVMSVZFUllfUEFUSF9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1BBVEhfR0FQX0ZJTEwQARIaChZERUxJVkVSWV9QQVRIX0NBVENIX1VQEAISGAoUREVMSVZFUllfUEFUSF9SRVBMQVkQAxIdChlERUxJVkVSWV9QQVRIX1JFQlJPQURDQVNUEAQqagoOUHJlc2VuY2VTdGF0dXMSHwobUFJFU0VOQ0VfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGgoWUFJFU0VOQ0VfU1RBVFVTX09OTElORRABEhsKF1BSRVNFTkNFX1NUQVRVU19PRkZMSU5FEAJCFKoCEVlhbmtpLlByb3RvY29sLlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("ChV5YW5raS92MS9mcmFtZXMucHJvdG8SCHlhbmtpLnYxIqEECgtDbGllbnRGcmFtZRILCgNyaWQYASABKAkSIAoFaGVsbG8YCiABKAsyDy55YW5raS52MS5IZWxsb0gAEh4KBHBpbmcYCyABKAsyDi55YW5raS52MS5QaW5nSAASHAoDYnllGAwgASgLMg0ueWFua2kudjEuQnllSAASLQoMc2VuZF9tZXNzYWdlGA0gASgLMhUueWFua2kudjEuU2VuZE1lc3NhZ2VIABIxCg5kZWxldGVfbWVzc2FnZRgOIAEoCzIXLnlhbmtpLnYxLkRlbGV0ZU1lc3NhZ2VIABInCgltYXJrX3JlYWQYDyABKAsyEi55YW5raS52MS5NYXJrUmVhZEgAEiAKBWZvY3VzGBAgASgLMg8ueWFua2kudjEuRm9jdXNIABIiCgZ0eXBpbmcYESABKAsyEC55YW5raS52MS5UeXBpbmdIABI5ChJwcmVzZW5jZV9zdWJzY3JpYmUYEiABKAsyGy55YW5raS52MS5QcmVzZW5jZVN1YnNjcmliZUgAEi0KDGVkaXRfbWVzc2FnZRgTIAEoCzIVLnlhbmtpLnYxLkVkaXRNZXNzYWdlSAASLQoMYWRkX3JlYWN0aW9uGBQgASgLMhUueWFua2kudjEuQWRkUmVhY3Rpb25IABIzCg9yZW1vdmVfcmVhY3Rpb24YFSABKAsyGC55YW5raS52MS5SZW1vdmVSZWFjdGlvbkgAQgYKBGJvZHkiqwYKC1NlcnZlckZyYW1lEgoKAmlkGAEgASgJEiQKB3dlbGNvbWUYCiABKAsyES55YW5raS52MS5XZWxjb21lSAASHgoEcG9uZxgLIAEoCzIOLnlhbmtpLnYxLlBvbmdIABIcCgNhY2sYDCABKAsyDS55YW5raS52MS5BY2tIABIgCgVlcnJvchgNIAEoCzIPLnlhbmtpLnYxLkVycm9ySAASMwoPcmVzeW5jX3JlcXVpcmVkGA4gASgLMhgueWFua2kudjEuUmVzeW5jUmVxdWlyZWRIABIoCglyZWNvbm5lY3QYDyABKAsyEy55YW5raS52MS5SZWNvbm5lY3RIABI1ChBtZXNzYWdlX2FwcGVuZGVkGBAgASgLMhkueWFua2kudjEuTWVzc2FnZUFwcGVuZGVkSAASMwoPbWVzc2FnZV9jaGFuZ2VkGBEgASgLMhgueWFua2kudjEuTWVzc2FnZUNoYW5nZWRIABItCgxyZWFkX3VwZGF0ZWQYEiABKAsyFS55YW5raS52MS5SZWFkVXBkYXRlZEgAEjkKEm1lbWJlcnNoaXBfY2hhbmdlZBgTIAEoCzIbLnlhbmtpLnYxLk1lbWJlcnNoaXBDaGFuZ2VkSAASNQoQdHlwaW5nX2luZGljYXRvchgUIAEoCzIZLnlhbmtpLnYxLlR5cGluZ0luZGljYXRvckgAEjMKD3ByZXNlbmNlX3VwZGF0ZRgVIAEoCzIYLnlhbmtpLnYxLlByZXNlbmNlVXBkYXRlSAASMwoPcmVwbGF5X2NvbXBsZXRlGBYgASgLMhgueWFua2kudjEuUmVwbGF5Q29tcGxldGVIABI+ChVvd25fcmVhY3Rpb25zX3VwZGF0ZWQYFyABKAsyHS55YW5raS52MS5Pd25SZWFjdGlvbnNVcGRhdGVkSAASPQoUY29udmVyc2F0aW9uX3VwZGF0ZWQYGCABKAsyHS55YW5raS52MS5Db252ZXJzYXRpb25VcGRhdGVkSAASLQoMdGVhbV91cGRhdGVkGBkgASgLMhUueWFua2kudjEuVGVhbVVwZGF0ZWRIAEIGCgRib2R5IqICCgVIZWxsbxIVCg1wcm90b192ZXJzaW9uGAEgASgNEg0KBXRva2VuGAIgASgJEhEKCWRldmljZV9pZBgDIAEoCRIkCgZjbGllbnQYBCABKAsyFC55YW5raS52MS5DbGllbnRJbmZvEikKBXNpbmNlGAUgAygLMhoueWFua2kudjEuSGVsbG8uU2luY2VFbnRyeRIwCglzaW5jZV9yZXYYBiADKAsyHS55YW5raS52MS5IZWxsby5TaW5jZVJldkVudHJ5GiwKClNpbmNlRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgDOgI4ARovCg1TaW5jZVJldkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoAzoCOAEiTwoKQ2xpZW50SW5mbxIQCghwbGF0Zm9ybRgBIAEoCRITCgthcHBfdmVyc2lvbhgCIAEoCRIKCgJvcxgDIAEoCRIOCgZsb2NhbGUYBCABKAki5gEKB1dlbGNvbWUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJEg8KB25vZGVfaWQYAyABKAkSLwoLc2VydmVyX3RpbWUYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFWhlYXJ0YmVhdF9pbnRlcnZhbF9tcxgFIAEoDRIWCg5zZXJ2ZXJfdmVyc2lvbhgGIAEoCRImCgZsaW1pdHMYByABKAsyFi55YW5raS52MS5TZXJ2ZXJMaW1pdHMSFQoNZmVhdHVyZV9sZXZlbBgIIAEoDSKqAwoMU2VydmVyTGltaXRzEhcKD21heF9ib2R5X2xlbmd0aBgBIAEoDRIaChJtYXhfbWV0YWRhdGFfYnl0ZXMYAiABKA0SEQoJbWF4X2ZvY3VzGAMgASgNEiIKGm1heF9wcmVzZW5jZV9zdWJzY3JpcHRpb25zGAQgASgNEiAKGG1heF9yZXN1bWVfY29udmVyc2F0aW9ucxgFIAEoDRIgChhtYXhfbWVudGlvbnNfcGVyX21lc3NhZ2UYBiABKA0SIQoZbWF4X3JlYWN0aW9uc19wZXJfbWVzc2FnZRgHIAEoDRIbChNlZGl0X3dpbmRvd19zZWNvbmRzGAggASgNEhwKFGV2ZXJ5b25lX21heF9tZW1iZXJzGAkgASgNEhwKFHJlYWN0aW9uc19wZXJfc2Vjb25kGAogASgNEhYKDnJlYWN0aW9uX2J1cnN0GAsgASgNEhoKEmxvc3NfYXVkaXRfZW5hYmxlZBgMIAEoCBIWCg5tYXhfZmlsZV9ieXRlcxgNIAEoDRIiChp1bnNjYW5uZWRfZG93bmxvYWRfYWxsb3dlZBgOIAEoCCISCgRQaW5nEgoKAnRzGAEgASgDIkMKBFBvbmcSCgoCdHMYASABKAMSLwoLc2VydmVyX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIgUKA0J5ZSJoCgNBY2sSCwoDcmlkGAEgASgJEgoKAmlkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiYAoFRXJyb3ISCwoDcmlkGAEgASgJEiEKBGNvZGUYAiABKA4yEy55YW5raS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgDIAEoCRIWCg5yZXRyeV9hZnRlcl9tcxgEIAEoDSI4Cg5SZXN5bmNSZXF1aXJlZBIYChBjb252ZXJzYXRpb25faWRzGAEgAygJEgwKBGZ1bGwYAiABKAgiLQoJUmVjb25uZWN0EhAKCGRlbGF5X21zGAEgASgNEg4KBnJlYXNvbhgCIAEoCSKhBAoLQ2hhdE1lc3NhZ2USCgoCaWQYASABKAkSFwoPY29udmVyc2F0aW9uX2lkGAIgASgJEgsKA3NlcRgDIAEoAxILCgNyZXYYBCABKAMSEQoJc2VuZGVyX2lkGAUgASgJEhUKDWNsaWVudF9tc2dfaWQYBiABKAkSDAoEYm9keRgHIAEoCRIQCghtZXRhZGF0YRgIIAEoCRIuCgpjcmVhdGVkX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpkZWxldGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCglwYXJlbnRfaWQYCyABKAkSIwoEa2luZBgMIAEoDjIVLnlhbmtpLnYxLk1lc3NhZ2VLaW5kEi0KCWVkaXRlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASJAoIbWVudGlvbnMYDiABKAsyEi55YW5raS52MS5NZW50aW9ucxIqCglyZWFjdGlvbnMYDyADKAsyFy55YW5raS52MS5SZWFjdGlvbkdyb3VwEicKBnRocmVhZBgQIAEoCzIXLnlhbmtpLnYxLlRocmVhZFN1bW1hcnkSHAoUZGVsZXRlZF9ieV9tb2RlcmF0b3IYESABKAgSKQoLYXR0YWNobWVudHMYEiADKAsyFC55YW5raS52MS5BdHRhY2htZW50IrsBCgpBdHRhY2htZW50EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKbWVkaWFfdHlwZRgDIAEoCRIMCgRzaXplGAQgASgDEg0KBXdpZHRoGAUgASgNEg4KBmhlaWdodBgGIAEoDRITCgtwbGFjZWhvbGRlchgHIAEoCRIoCgVzdGF0ZRgIIAEoDjIZLnlhbmtpLnYxLkF0dGFjaG1lbnRTdGF0ZRITCgtoYXNfcHJldmlldxgJIAEoCCIuCghNZW50aW9ucxIQCgh1c2VyX2lkcxgBIAMoCRIQCghldmVyeW9uZRgCIAEoCCI/Cg1SZWFjdGlvbkdyb3VwEg0KBWVtb2ppGAEgASgJEg0KBWNvdW50GAIgASgNEhAKCHVzZXJfaWRzGAMgAygJIm8KDVRocmVhZFN1bW1hcnkSEwoLcmVwbHlfY291bnQYASABKA0SFgoObGFzdF9yZXBseV9zZXEYAiABKAMSMQoNbGFzdF9yZXBseV9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAirgEKC1NlbmRNZXNzYWdlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1jbGllbnRfbXNnX2lkGAIgASgJEgwKBGJvZHkYAyABKAkSEAoIbWV0YWRhdGEYBCABKAkSEQoJcGFyZW50X2lkGAUgASgJEiQKCG1lbnRpb25zGAYgASgLMhIueWFua2kudjEuTWVudGlvbnMSFgoOYXR0YWNobWVudF9pZHMYByADKAkiPAoNRGVsZXRlTWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCSJuCgtFZGl0TWVzc2FnZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIMCgRib2R5GAMgASgJEiQKCG1lbnRpb25zGAQgASgLMhIueWFua2kudjEuTWVudGlvbnMiSQoLQWRkUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiTAoOUmVtb3ZlUmVhY3Rpb24SFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSDQoFZW1vamkYAyABKAkiMAoITWFya1JlYWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEgsKA3NlcRgCIAEoAyIhCgVGb2N1cxIYChBjb252ZXJzYXRpb25faWRzGAEgAygJIiEKBlR5cGluZxIXCg9jb252ZXJzYXRpb25faWQYASABKAkiJQoRUHJlc2VuY2VTdWJzY3JpYmUSEAoIdXNlcl9pZHMYASADKAkiXwoPTWVzc2FnZUFwcGVuZGVkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIl4KDk1lc3NhZ2VDaGFuZ2VkEiYKB21lc3NhZ2UYASABKAsyFS55YW5raS52MS5DaGF0TWVzc2FnZRIkCgRwYXRoGAIgASgOMhYueWFua2kudjEuRGVsaXZlcnlQYXRoIj0KC1JlYWRVcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIVCg1sYXN0X3JlYWRfc2VxGAIgASgDInMKEU1lbWJlcnNoaXBDaGFuZ2VkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgttZW1iZXJzX3JldhgCIAEoAxIWCg5hZGRlZF91c2VyX2lkcxgDIAMoCRIYChByZW1vdmVkX3VzZXJfaWRzGAQgAygJIjsKD1R5cGluZ0luZGljYXRvchIXCg9jb252ZXJzYXRpb25faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCSJKCg1QcmVzZW5jZUVudHJ5Eg8KB3VzZXJfaWQYASABKAkSKAoGc3RhdHVzGAIgASgOMhgueWFua2kudjEuUHJlc2VuY2VTdGF0dXMiOgoOUHJlc2VuY2VVcGRhdGUSKAoHZW50cmllcxgBIAMoCzIXLnlhbmtpLnYxLlByZXNlbmNlRW50cnkiOQoOUmVwbGF5Q29tcGxldGUSJwoHY3Vyc29ycxgBIAMoCzIWLnlhbmtpLnYxLlJlcGxheUN1cnNvciJ7CgxSZXBsYXlDdXJzb3ISFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhgKC3Rocm91Z2hfc2VxGAIgASgDSACIAQESGAoLdGhyb3VnaF9yZXYYAyABKANIAYgBAUIOCgxfdGhyb3VnaF9zZXFCDgoMX3Rocm91Z2hfcmV2Il8KE093blJlYWN0aW9uc1VwZGF0ZWQSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSCwoDcmV2GAMgASgDEg4KBmVtb2ppcxgEIAMoCSIuChNDb252ZXJzYXRpb25VcGRhdGVkEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCSIeCgtUZWFtVXBkYXRlZBIPCgd0ZWFtX2lkGAEgASgJKrkDCglFcnJvckNvZGUSGgoWRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEh4KGkVSUk9SX0NPREVfVU5BVVRIRU5USUNBVEVEEAESKwonRVJST1JfQ09ERV9QUk9UT0NPTF9WRVJTSU9OX1VOU1VQUE9SVEVEEAISHAoYRVJST1JfQ09ERV9JTlZBTElEX0ZSQU1FEAMSHQoZRVJST1JfQ09ERV9IRUxMT19SRVFVSVJFRBAEEiQKIEVSUk9SX0NPREVfQUxSRUFEWV9BVVRIRU5USUNBVEVEEAUSGwoXRVJST1JfQ09ERV9SQVRFX0xJTUlURUQQBhIYChRFUlJPUl9DT0RFX0ZPUkJJRERFThAHEhgKFEVSUk9SX0NPREVfTk9UX0ZPVU5EEAgSGgoWRVJST1JfQ09ERV9VTkFWQUlMQUJMRRAJEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQChIXChNFUlJPUl9DT0RFX0NPTkZMSUNUEAsSHQoZRVJST1JfQ09ERV9MSU1JVF9FWENFRURFRBAMEiIKHkVSUk9SX0NPREVfQVRUQUNITUVOVF9SRUpFQ1RFRBANKnIKC01lc3NhZ2VLaW5kEhwKGE1FU1NBR0VfS0lORF9VTlNQRUNJRklFRBAAEhcKE01FU1NBR0VfS0lORF9TWVNURU0QARIVChFNRVNTQUdFX0tJTkRfRklMRRACEhUKEU1FU1NBR0VfS0lORF9DQUxMEAMqrAEKD0F0dGFjaG1lbnRTdGF0ZRIgChxBVFRBQ0hNRU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASGgoWQVRUQUNITUVOVF9TVEFURV9DTEVBThABEhwKGEFUVEFDSE1FTlRfU1RBVEVfSEFSTUZVTBACEhsKF0FUVEFDSE1FTlRfU1RBVEVfRkFJTEVEEAMSIAocQVRUQUNITUVOVF9TVEFURV9OT1RfU0NBTk5FRBAEKp4BCgxEZWxpdmVyeVBhdGgSHQoZREVMSVZFUllfUEFUSF9VTlNQRUNJRklFRBAAEhoKFkRFTElWRVJZX1BBVEhfR0FQX0ZJTEwQARIaChZERUxJVkVSWV9QQVRIX0NBVENIX1VQEAISGAoUREVMSVZFUllfUEFUSF9SRVBMQVkQAxIdChlERUxJVkVSWV9QQVRIX1JFQlJPQURDQVNUEAQqagoOUHJlc2VuY2VTdGF0dXMSHwobUFJFU0VOQ0VfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGgoWUFJFU0VOQ0VfU1RBVFVTX09OTElORRABEhsKF1BSRVNFTkNFX1NUQVRVU19PRkZMSU5FEAJCFKoCEVlhbmtpLlByb3RvY29sLlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * Client → Server.
@@ -679,6 +684,9 @@ export type Welcome = Message<"yanki.v1.Welcome"> & {
    * connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
    * after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
    * "Duyuru ve sürüm uyumu (T8)").
+   * M4: 4 on an M4 node, which also fills the M4 fields of `limits`; a client sends a SendMessage
+   * with attachment_ids or an empty-bodied EditMessage, and calls the upload routes, only after a
+   * Welcome with feature_level >= 4 (docs/protocol.md "M4: dosyalar").
    *
    * @generated from field: uint32 feature_level = 8;
    */
@@ -742,6 +750,9 @@ export type WelcomeJson = {
    * connection whose Welcome carried feature_level >= 3, and calls the HTTP routes M3 adds only
    * after such a Welcome; otherwise those operations wait in its queue (docs/protocol.md
    * "Duyuru ve sürüm uyumu (T8)").
+   * M4: 4 on an M4 node, which also fills the M4 fields of `limits`; a client sends a SendMessage
+   * with attachment_ids or an empty-bodied EditMessage, and calls the upload routes, only after a
+   * Welcome with feature_level >= 4 (docs/protocol.md "M4: dosyalar").
    *
    * @generated from field: uint32 feature_level = 8;
    */
@@ -851,6 +862,23 @@ export type ServerLimits = Message<"yanki.v1.ServerLimits"> & {
    * @generated from field: bool loss_audit_enabled = 12;
    */
   lossAuditEnabled: boolean;
+
+  /**
+   * M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
+   * default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+   *
+   * @generated from field: uint32 max_file_bytes = 13;
+   */
+  maxFileBytes: number;
+
+  /**
+   * M4 (K5). Not a limit: a file whose state is ATTACHMENT_STATE_NOT_SCANNED may be downloaded
+   * from this node (the administrator turned it on). Absent or false: such a file is not served.
+   * The download route's answer is the truth; this only lets the client show or hide the action.
+   *
+   * @generated from field: bool unscanned_download_allowed = 14;
+   */
+  unscannedDownloadAllowed: boolean;
 };
 
 /**
@@ -949,6 +977,23 @@ export type ServerLimitsJson = {
    * @generated from field: bool loss_audit_enabled = 12;
    */
   lossAuditEnabled?: boolean;
+
+  /**
+   * M4 (K7). The largest file this node accepts for upload, in bytes (100 MiB = 104857600 by
+   * default; at most 128 MiB while scanning is on). An upload opened with a larger size is refused.
+   *
+   * @generated from field: uint32 max_file_bytes = 13;
+   */
+  maxFileBytes?: number;
+
+  /**
+   * M4 (K5). Not a limit: a file whose state is ATTACHMENT_STATE_NOT_SCANNED may be downloaded
+   * from this node (the administrator turned it on). Absent or false: such a file is not served.
+   * The download route's answer is the truth; this only lets the client show or hide the action.
+   *
+   * @generated from field: bool unscanned_download_allowed = 14;
+   */
+  unscannedDownloadAllowed?: boolean;
 };
 
 /**
@@ -1385,6 +1430,7 @@ export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
 
   /**
    * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+   * M4 (T10): MESSAGE_KIND_FILE for a message sent with attachment_ids.
    *
    * @generated from field: yanki.v1.MessageKind kind = 12;
    */
@@ -1427,6 +1473,15 @@ export type ChatMessage = Message<"yanki.v1.ChatMessage"> & {
    * @generated from field: bool deleted_by_moderator = 17;
    */
   deletedByModerator: boolean;
+
+  /**
+   * M4 (T10). The files of a MESSAGE_KIND_FILE message, in the order of SendMessage.attachment_ids;
+   * at most 10. Part of the message state (rev rule): a scan result or a preview of a bound file
+   * stamps a new rev. Emptied when the message is deleted; never changed by an edit.
+   *
+   * @generated from field: repeated yanki.v1.Attachment attachments = 18;
+   */
+  attachments: Attachment[];
 };
 
 /**
@@ -1507,6 +1562,7 @@ export type ChatMessageJson = {
 
   /**
    * M3 (T6). Absent (MESSAGE_KIND_UNSPECIFIED) is a text message; M3 produces nothing else.
+   * M4 (T10): MESSAGE_KIND_FILE for a message sent with attachment_ids.
    *
    * @generated from field: yanki.v1.MessageKind kind = 12;
    */
@@ -1549,6 +1605,15 @@ export type ChatMessageJson = {
    * @generated from field: bool deleted_by_moderator = 17;
    */
   deletedByModerator?: boolean;
+
+  /**
+   * M4 (T10). The files of a MESSAGE_KIND_FILE message, in the order of SendMessage.attachment_ids;
+   * at most 10. Part of the message state (rev rule): a scan result or a preview of a bound file
+   * stamps a new rev. Emptied when the message is deleted; never changed by an edit.
+   *
+   * @generated from field: repeated yanki.v1.Attachment attachments = 18;
+   */
+  attachments?: AttachmentJson[];
 };
 
 /**
@@ -1557,6 +1622,161 @@ export type ChatMessageJson = {
  */
 export const ChatMessageSchema: GenMessage<ChatMessage, {jsonType: ChatMessageJson}> = /*@__PURE__*/
   messageDesc(file_yanki_v1_frames, 13);
+
+/**
+ * M4 (T10). One file of a message. Every field is fixed when the upload is opened, except `state`
+ * and `has_preview`. The bounds keep the largest message inside one frame (docs/protocol.md
+ * "Dosya mesajı (T10)", the frame-size term).
+ *
+ * @generated from message yanki.v1.Attachment
+ */
+export type Attachment = Message<"yanki.v1.Attachment"> & {
+  /**
+   * The upload's id (UUID); also the id of the download route.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The name the sender gave: 1 to 100 UTF-16 units, no control character. Shown, never used as a
+   * path on the server.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * `type/subtype` in RFC 6838 restricted-name characters (a-z 0-9 ! # $ & - ^ _ . +), lower case,
+   * no parameters, at most 100 characters.
+   *
+   * @generated from field: string media_type = 3;
+   */
+  mediaType: string;
+
+  /**
+   * Bytes.
+   *
+   * @generated from field: int64 size = 4;
+   */
+  size: bigint;
+
+  /**
+   * M4 (K12). An image's pixel size as the sending client read it (orientation applied); both or
+   * neither, each 1 to 65535. Absent (0) for other files.
+   *
+   * @generated from field: uint32 width = 5;
+   */
+  width: number;
+
+  /**
+   * @generated from field: uint32 height = 6;
+   */
+  height: number;
+
+  /**
+   * M4 (K12). A blurhash the sending client computed: at most 64 characters of the base83
+   * alphabet. Absent when none.
+   *
+   * @generated from field: string placeholder = 7;
+   */
+  placeholder: string;
+
+  /**
+   * The result of the check that runs after the upload completes.
+   *
+   * @generated from field: yanki.v1.AttachmentState state = 8;
+   */
+  state: AttachmentState;
+
+  /**
+   * A thumbnail of this file was uploaded, completed and found clean: the preview route serves it.
+   *
+   * @generated from field: bool has_preview = 9;
+   */
+  hasPreview: boolean;
+};
+
+/**
+ * M4 (T10). One file of a message. Every field is fixed when the upload is opened, except `state`
+ * and `has_preview`. The bounds keep the largest message inside one frame (docs/protocol.md
+ * "Dosya mesajı (T10)", the frame-size term).
+ *
+ * @generated from message yanki.v1.Attachment
+ */
+export type AttachmentJson = {
+  /**
+   * The upload's id (UUID); also the id of the download route.
+   *
+   * @generated from field: string id = 1;
+   */
+  id?: string;
+
+  /**
+   * The name the sender gave: 1 to 100 UTF-16 units, no control character. Shown, never used as a
+   * path on the server.
+   *
+   * @generated from field: string name = 2;
+   */
+  name?: string;
+
+  /**
+   * `type/subtype` in RFC 6838 restricted-name characters (a-z 0-9 ! # $ & - ^ _ . +), lower case,
+   * no parameters, at most 100 characters.
+   *
+   * @generated from field: string media_type = 3;
+   */
+  mediaType?: string;
+
+  /**
+   * Bytes.
+   *
+   * @generated from field: int64 size = 4;
+   */
+  size?: string;
+
+  /**
+   * M4 (K12). An image's pixel size as the sending client read it (orientation applied); both or
+   * neither, each 1 to 65535. Absent (0) for other files.
+   *
+   * @generated from field: uint32 width = 5;
+   */
+  width?: number;
+
+  /**
+   * @generated from field: uint32 height = 6;
+   */
+  height?: number;
+
+  /**
+   * M4 (K12). A blurhash the sending client computed: at most 64 characters of the base83
+   * alphabet. Absent when none.
+   *
+   * @generated from field: string placeholder = 7;
+   */
+  placeholder?: string;
+
+  /**
+   * The result of the check that runs after the upload completes.
+   *
+   * @generated from field: yanki.v1.AttachmentState state = 8;
+   */
+  state?: AttachmentStateJson;
+
+  /**
+   * A thumbnail of this file was uploaded, completed and found clean: the preview route serves it.
+   *
+   * @generated from field: bool has_preview = 9;
+   */
+  hasPreview?: boolean;
+};
+
+/**
+ * Describes the message yanki.v1.Attachment.
+ * Use `create(AttachmentSchema)` to create a new message.
+ */
+export const AttachmentSchema: GenMessage<Attachment, {jsonType: AttachmentJson}> = /*@__PURE__*/
+  messageDesc(file_yanki_v1_frames, 14);
 
 /**
  * M3 (T4). The typed mention list. The body holds the tokens `<@user-id>` and `<@everyone>`
@@ -1607,7 +1827,7 @@ export type MentionsJson = {
  * Use `create(MentionsSchema)` to create a new message.
  */
 export const MentionsSchema: GenMessage<Mentions, {jsonType: MentionsJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 14);
+  messageDesc(file_yanki_v1_frames, 15);
 
 /**
  * M3 (T3). One emoji of a message's reaction summary. The summary carries no recipient-specific
@@ -1666,7 +1886,7 @@ export type ReactionGroupJson = {
  * Use `create(ReactionGroupSchema)` to create a new message.
  */
 export const ReactionGroupSchema: GenMessage<ReactionGroup, {jsonType: ReactionGroupJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 15);
+  messageDesc(file_yanki_v1_frames, 16);
 
 /**
  * M3 (T1). thread_meta of a root. A deleted reply still counts.
@@ -1721,7 +1941,7 @@ export type ThreadSummaryJson = {
  * Use `create(ThreadSummarySchema)` to create a new message.
  */
 export const ThreadSummarySchema: GenMessage<ThreadSummary, {jsonType: ThreadSummaryJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 16);
+  messageDesc(file_yanki_v1_frames, 17);
 
 /**
  * Client → server. Reply: Ack{id, seq, created_at} or Error.
@@ -1767,6 +1987,15 @@ export type SendMessage = Message<"yanki.v1.SendMessage"> & {
    * @generated from field: yanki.v1.Mentions mentions = 6;
    */
   mentions?: Mentions | undefined;
+
+  /**
+   * M4 (T10). Ids of completed uploads of the sender in this conversation, at most 10, no
+   * duplicate; makes the message a MESSAGE_KIND_FILE message whose body is an optional caption
+   * (the body may then be empty). Only when Welcome.feature_level >= 4.
+   *
+   * @generated from field: repeated string attachment_ids = 7;
+   */
+  attachmentIds: string[];
 };
 
 /**
@@ -1813,6 +2042,15 @@ export type SendMessageJson = {
    * @generated from field: yanki.v1.Mentions mentions = 6;
    */
   mentions?: MentionsJson;
+
+  /**
+   * M4 (T10). Ids of completed uploads of the sender in this conversation, at most 10, no
+   * duplicate; makes the message a MESSAGE_KIND_FILE message whose body is an optional caption
+   * (the body may then be empty). Only when Welcome.feature_level >= 4.
+   *
+   * @generated from field: repeated string attachment_ids = 7;
+   */
+  attachmentIds?: string[];
 };
 
 /**
@@ -1820,7 +2058,7 @@ export type SendMessageJson = {
  * Use `create(SendMessageSchema)` to create a new message.
  */
 export const SendMessageSchema: GenMessage<SendMessage, {jsonType: SendMessageJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 17);
+  messageDesc(file_yanki_v1_frames, 18);
 
 /**
  * Client → server. K5: the sender deletes their own message; M3: a channel owner or admin, or
@@ -1865,11 +2103,12 @@ export type DeleteMessageJson = {
  * Use `create(DeleteMessageSchema)` to create a new message.
  */
 export const DeleteMessageSchema: GenMessage<DeleteMessage, {jsonType: DeleteMessageJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 18);
+  messageDesc(file_yanki_v1_frames, 19);
 
 /**
  * M3 (T2). Client → server. The sender replaces the body and the mention list of their message
- * (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+ * (metadata and parent_id do not change). M4 (T10): the body of a MESSAGE_KIND_FILE message may be
+ * emptied (only when Welcome.feature_level >= 4); its attachments never change. Reply: Ack{id, rev} or Error. The Ack is NOT a source
  * of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
  * change page carries that rev.
  *
@@ -1901,7 +2140,8 @@ export type EditMessage = Message<"yanki.v1.EditMessage"> & {
 
 /**
  * M3 (T2). Client → server. The sender replaces the body and the mention list of their message
- * (metadata and parent_id do not change). Reply: Ack{id, rev} or Error. The Ack is NOT a source
+ * (metadata and parent_id do not change). M4 (T10): the body of a MESSAGE_KIND_FILE message may be
+ * emptied (only when Welcome.feature_level >= 4); its attachments never change. Reply: Ack{id, rev} or Error. The Ack is NOT a source
  * of the rev rule: the client shows its edit as a pending layer until a MessageChanged or a
  * change page carries that rev.
  *
@@ -1936,7 +2176,7 @@ export type EditMessageJson = {
  * Use `create(EditMessageSchema)` to create a new message.
  */
 export const EditMessageSchema: GenMessage<EditMessage, {jsonType: EditMessageJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 19);
+  messageDesc(file_yanki_v1_frames, 20);
 
 /**
  * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
@@ -1987,7 +2227,7 @@ export type AddReactionJson = {
  * Use `create(AddReactionSchema)` to create a new message.
  */
 export const AddReactionSchema: GenMessage<AddReaction, {jsonType: AddReactionJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 20);
+  messageDesc(file_yanki_v1_frames, 21);
 
 /**
  * M3 (T3). Client → server, idempotent. Reply: Ack{id, rev} or Error; not a source of the rev rule.
@@ -2038,7 +2278,7 @@ export type RemoveReactionJson = {
  * Use `create(RemoveReactionSchema)` to create a new message.
  */
 export const RemoveReactionSchema: GenMessage<RemoveReaction, {jsonType: RemoveReactionJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 21);
+  messageDesc(file_yanki_v1_frames, 22);
 
 /**
  * Client → server. Moves the caller's read cursor forward (never back). Reply: Ack or Error.
@@ -2079,7 +2319,7 @@ export type MarkReadJson = {
  * Use `create(MarkReadSchema)` to create a new message.
  */
 export const MarkReadSchema: GenMessage<MarkRead, {jsonType: MarkReadJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 22);
+  messageDesc(file_yanki_v1_frames, 23);
 
 /**
  * Client → server. Replaces the connection's focus set (empty clears it). Reply: Ack or Error.
@@ -2110,7 +2350,7 @@ export type FocusJson = {
  * Use `create(FocusSchema)` to create a new message.
  */
 export const FocusSchema: GenMessage<Focus, {jsonType: FocusJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 23);
+  messageDesc(file_yanki_v1_frames, 24);
 
 /**
  * Client → server, fire-and-forget. Accepted only for a conversation in the connection's
@@ -2143,7 +2383,7 @@ export type TypingJson = {
  * Use `create(TypingSchema)` to create a new message.
  */
 export const TypingSchema: GenMessage<Typing, {jsonType: TypingJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 24);
+  messageDesc(file_yanki_v1_frames, 25);
 
 /**
  * Client → server. Replaces the connection's presence subscription set. Reply: Ack, then one
@@ -2178,7 +2418,7 @@ export type PresenceSubscribeJson = {
  * Use `create(PresenceSubscribeSchema)` to create a new message.
  */
 export const PresenceSubscribeSchema: GenMessage<PresenceSubscribe, {jsonType: PresenceSubscribeJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 25);
+  messageDesc(file_yanki_v1_frames, 26);
 
 /**
  * Server → client: a message with a new seq (or, on replay, any message above the cursor, in
@@ -2221,7 +2461,7 @@ export type MessageAppendedJson = {
  * Use `create(MessageAppendedSchema)` to create a new message.
  */
 export const MessageAppendedSchema: GenMessage<MessageAppended, {jsonType: MessageAppendedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 26);
+  messageDesc(file_yanki_v1_frames, 27);
 
 /**
  * Server → client: an existing message changed (M2: deleted; M3: edited, reacted to). Carries the current state and
@@ -2264,7 +2504,7 @@ export type MessageChangedJson = {
  * Use `create(MessageChangedSchema)` to create a new message.
  */
 export const MessageChangedSchema: GenMessage<MessageChanged, {jsonType: MessageChangedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 27);
+  messageDesc(file_yanki_v1_frames, 28);
 
 /**
  * Server → every connection of the reader: the read cursor moved forward. A hint; the truth is
@@ -2307,7 +2547,7 @@ export type ReadUpdatedJson = {
  * Use `create(ReadUpdatedSchema)` to create a new message.
  */
 export const ReadUpdatedSchema: GenMessage<ReadUpdated, {jsonType: ReadUpdatedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 28);
+  messageDesc(file_yanki_v1_frames, 29);
 
 /**
  * Server → every member after the change and every removed user. A hint; the truth is
@@ -2372,7 +2612,7 @@ export type MembershipChangedJson = {
  * Use `create(MembershipChangedSchema)` to create a new message.
  */
 export const MembershipChangedSchema: GenMessage<MembershipChanged, {jsonType: MembershipChangedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 29);
+  messageDesc(file_yanki_v1_frames, 30);
 
 /**
  * Server → connections focused on the conversation (ephemeral).
@@ -2413,7 +2653,7 @@ export type TypingIndicatorJson = {
  * Use `create(TypingIndicatorSchema)` to create a new message.
  */
 export const TypingIndicatorSchema: GenMessage<TypingIndicator, {jsonType: TypingIndicatorJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 30);
+  messageDesc(file_yanki_v1_frames, 31);
 
 /**
  * @generated from message yanki.v1.PresenceEntry
@@ -2450,7 +2690,7 @@ export type PresenceEntryJson = {
  * Use `create(PresenceEntrySchema)` to create a new message.
  */
 export const PresenceEntrySchema: GenMessage<PresenceEntry, {jsonType: PresenceEntryJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 31);
+  messageDesc(file_yanki_v1_frames, 32);
 
 /**
  * Server → subscribed connections: the snapshot right after the PresenceSubscribe Ack (part of
@@ -2483,7 +2723,7 @@ export type PresenceUpdateJson = {
  * Use `create(PresenceUpdateSchema)` to create a new message.
  */
 export const PresenceUpdateSchema: GenMessage<PresenceUpdate, {jsonType: PresenceUpdateJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 32);
+  messageDesc(file_yanki_v1_frames, 33);
 
 /**
  * Server → client, once, after the resume replay of a Hello that carried since or since_rev.
@@ -2522,7 +2762,7 @@ export type ReplayCompleteJson = {
  * Use `create(ReplayCompleteSchema)` to create a new message.
  */
 export const ReplayCompleteSchema: GenMessage<ReplayComplete, {jsonType: ReplayCompleteJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 33);
+  messageDesc(file_yanki_v1_frames, 34);
 
 /**
  * The replay read every visible seq in (since, through_seq] and every change in
@@ -2583,7 +2823,7 @@ export type ReplayCursorJson = {
  * Use `create(ReplayCursorSchema)` to create a new message.
  */
 export const ReplayCursorSchema: GenMessage<ReplayCursor, {jsonType: ReplayCursorJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 34);
+  messageDesc(file_yanki_v1_frames, 35);
 
 /**
  * M3 (T3). Server → every connection of the user whose own reactions on a message changed (the
@@ -2650,7 +2890,7 @@ export type OwnReactionsUpdatedJson = {
  * Use `create(OwnReactionsUpdatedSchema)` to create a new message.
  */
 export const OwnReactionsUpdatedSchema: GenMessage<OwnReactionsUpdated, {jsonType: OwnReactionsUpdatedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 35);
+  messageDesc(file_yanki_v1_frames, 36);
 
 /**
  * M3 (T6). Server → every member of the conversation when its title, topic or archived state
@@ -2685,7 +2925,7 @@ export type ConversationUpdatedJson = {
  * Use `create(ConversationUpdatedSchema)` to create a new message.
  */
 export const ConversationUpdatedSchema: GenMessage<ConversationUpdated, {jsonType: ConversationUpdatedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 36);
+  messageDesc(file_yanki_v1_frames, 37);
 
 /**
  * M3 (T6). Server → every member of the team when the team itself changed (name, description),
@@ -2726,7 +2966,7 @@ export type TeamUpdatedJson = {
  * Use `create(TeamUpdatedSchema)` to create a new message.
  */
 export const TeamUpdatedSchema: GenMessage<TeamUpdated, {jsonType: TeamUpdatedJson}> = /*@__PURE__*/
-  messageDesc(file_yanki_v1_frames, 37);
+  messageDesc(file_yanki_v1_frames, 38);
 
 /**
  * M3: a server never answers a request defined at feature level N with a code added after N; a
@@ -2804,6 +3044,16 @@ export enum ErrorCode {
    * @generated from enum value: ERROR_CODE_LIMIT_EXCEEDED = 12;
    */
   LIMIT_EXCEEDED = 12,
+
+  /**
+   * M4 (T10). Only on a SendMessage with attachment_ids, permanent: an attachment is not the
+   * sender's or not in this conversation (or does not exist), its upload is not complete, it is
+   * bound to another message, it was found harmful, or its upload expired. One code on purpose;
+   * the uploader reads the reason from GET /api/v1/uploads/{id} (docs/protocol.md "Gönderim (M4)").
+   *
+   * @generated from enum value: ERROR_CODE_ATTACHMENT_REJECTED = 13;
+   */
+  ATTACHMENT_REJECTED = 13,
 }
 
 /**
@@ -2813,7 +3063,7 @@ export enum ErrorCode {
  *
  * @generated from enum yanki.v1.ErrorCode
  */
-export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICATED" | "ERROR_CODE_PROTOCOL_VERSION_UNSUPPORTED" | "ERROR_CODE_INVALID_FRAME" | "ERROR_CODE_HELLO_REQUIRED" | "ERROR_CODE_ALREADY_AUTHENTICATED" | "ERROR_CODE_RATE_LIMITED" | "ERROR_CODE_FORBIDDEN" | "ERROR_CODE_NOT_FOUND" | "ERROR_CODE_UNAVAILABLE" | "ERROR_CODE_INTERNAL" | "ERROR_CODE_CONFLICT" | "ERROR_CODE_LIMIT_EXCEEDED";
+export type ErrorCodeJson = "ERROR_CODE_UNSPECIFIED" | "ERROR_CODE_UNAUTHENTICATED" | "ERROR_CODE_PROTOCOL_VERSION_UNSUPPORTED" | "ERROR_CODE_INVALID_FRAME" | "ERROR_CODE_HELLO_REQUIRED" | "ERROR_CODE_ALREADY_AUTHENTICATED" | "ERROR_CODE_RATE_LIMITED" | "ERROR_CODE_FORBIDDEN" | "ERROR_CODE_NOT_FOUND" | "ERROR_CODE_UNAVAILABLE" | "ERROR_CODE_INTERNAL" | "ERROR_CODE_CONFLICT" | "ERROR_CODE_LIMIT_EXCEEDED" | "ERROR_CODE_ATTACHMENT_REJECTED";
 
 /**
  * Describes the enum yanki.v1.ErrorCode.
@@ -2840,6 +3090,8 @@ export enum MessageKind {
   SYSTEM = 1,
 
   /**
+   * M4 (T10): a message with attachments; its body is an optional caption.
+   *
    * @generated from enum value: MESSAGE_KIND_FILE = 2;
    */
   FILE = 2,
@@ -2862,6 +3114,63 @@ export type MessageKindJson = "MESSAGE_KIND_UNSPECIFIED" | "MESSAGE_KIND_SYSTEM"
  */
 export const MessageKindSchema: GenEnum<MessageKind, MessageKindJson> = /*@__PURE__*/
   enumDesc(file_yanki_v1_frames, 1);
+
+/**
+ * M4 (T8, T10, T13, K5). Stored as attachments.scan_status (the same numbers).
+ *
+ * @generated from enum yanki.v1.AttachmentState
+ */
+export enum AttachmentState {
+  /**
+   * Scanning: the check after the upload's completion has not ended yet. Omitted on the wire.
+   *
+   * @generated from enum value: ATTACHMENT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Scanned on a node with a valid scanner proof; no threat found. Downloadable.
+   *
+   * @generated from enum value: ATTACHMENT_STATE_CLEAN = 1;
+   */
+  CLEAN = 1,
+
+  /**
+   * The scanner found a threat. The content is deleted; never served to anyone.
+   *
+   * @generated from enum value: ATTACHMENT_STATE_HARMFUL = 2;
+   */
+  HARMFUL = 2,
+
+  /**
+   * Could not be scanned: the scanner failed or timed out, or a part's bytes did not match their
+   * recorded SHA-256. Never served.
+   *
+   * @generated from enum value: ATTACHMENT_STATE_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * Not scanned: the node has no valid scanner proof or scanning is off. Served only while the
+   * node allows it (ServerLimits.unscanned_download_allowed, K5).
+   *
+   * @generated from enum value: ATTACHMENT_STATE_NOT_SCANNED = 4;
+   */
+  NOT_SCANNED = 4,
+}
+
+/**
+ * M4 (T8, T10, T13, K5). Stored as attachments.scan_status (the same numbers).
+ *
+ * @generated from enum yanki.v1.AttachmentState
+ */
+export type AttachmentStateJson = "ATTACHMENT_STATE_UNSPECIFIED" | "ATTACHMENT_STATE_CLEAN" | "ATTACHMENT_STATE_HARMFUL" | "ATTACHMENT_STATE_FAILED" | "ATTACHMENT_STATE_NOT_SCANNED";
+
+/**
+ * Describes the enum yanki.v1.AttachmentState.
+ */
+export const AttachmentStateSchema: GenEnum<AttachmentState, AttachmentStateJson> = /*@__PURE__*/
+  enumDesc(file_yanki_v1_frames, 2);
 
 /**
  * How a message event reached the client. Diagnostics and measurement only: a client MUST NOT
@@ -2918,7 +3227,7 @@ export type DeliveryPathJson = "DELIVERY_PATH_UNSPECIFIED" | "DELIVERY_PATH_GAP_
  * Describes the enum yanki.v1.DeliveryPath.
  */
 export const DeliveryPathSchema: GenEnum<DeliveryPath, DeliveryPathJson> = /*@__PURE__*/
-  enumDesc(file_yanki_v1_frames, 2);
+  enumDesc(file_yanki_v1_frames, 3);
 
 /**
  * @generated from enum yanki.v1.PresenceStatus
@@ -2949,5 +3258,5 @@ export type PresenceStatusJson = "PRESENCE_STATUS_UNSPECIFIED" | "PRESENCE_STATU
  * Describes the enum yanki.v1.PresenceStatus.
  */
 export const PresenceStatusSchema: GenEnum<PresenceStatus, PresenceStatusJson> = /*@__PURE__*/
-  enumDesc(file_yanki_v1_frames, 3);
+  enumDesc(file_yanki_v1_frames, 4);
 
