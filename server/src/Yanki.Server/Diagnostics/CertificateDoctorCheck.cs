@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
@@ -8,11 +9,14 @@ namespace Yanki.Server.Diagnostics;
 
 /// <summary>
 /// Verifies that the configured TLS certificate can be found, is not expired and is not the
-/// development certificate on a node that will serve real users.
+/// development certificate on a node that will serve real users. A development certificate Kestrel would not
+/// find is an error, as serve refuses it (<see cref="YankiHostFactory.DevelopmentCertificateProblem"/>).
 /// </summary>
 internal sealed class CertificateDoctorCheck(
     IOptions<ServerOptions> server,
     IHostEnvironment environment,
+    IServer listener,
+    DevelopmentCertificateProbe developmentCertificate,
     TimeProvider timeProvider) : IDoctorCheck
 {
     /// <summary>Certificates expiring within this window are reported as a warning.</summary>
@@ -54,6 +58,11 @@ internal sealed class CertificateDoctorCheck(
 
         if (resolution.Source == CertificateSource.DevCert)
         {
+            if (YankiHostFactory.DevelopmentCertificateProblem(options, listener, developmentCertificate, timeProvider) is { } problem)
+            {
+                return Task.FromResult(DoctorResult.Error(problem, details));
+            }
+
             return Task.FromResult(DoctorResult.Warning(
                 "Using the ASP.NET Core development certificate; browsers and clients outside this machine will reject it.",
                 details));
