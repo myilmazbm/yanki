@@ -143,7 +143,10 @@ public sealed class DesktopRelease
     /// <summary>SHA-256 of <see cref="Package"/> (32 bytes; the manifest's <c>package.sha256</c> and the ETag).</summary>
     public byte[] PackageSha256 { get; set; } = [];
 
-    /// <summary>When <c>yanki updates publish</c> stored it.</summary>
+    /// <summary>
+    /// The signed manifest's <c>publishedAt</c> (the time of signing, not when <c>yanki updates publish</c> stored it); a
+    /// withdrawal's manifest that falls back to this release repeats it byte for byte.
+    /// </summary>
     public DateTime PublishedAt { get; set; }
 
     /// <summary>Set by <c>yanki updates withdraw</c>; a withdrawn version's package GET answers 404 and no later envelope may name it.</summary>
