@@ -19,7 +19,9 @@ namespace Yanki.IntegrationTests.Data;
 /// file messages among those, every user in about fifty conversations. Runs only with <c>YANKI_BENCH=1</c> and
 /// <c>YANKI_BENCH_DB</c> (a database name on the test server that this benchmark creates, fills once and keeps, so that
 /// the same rows serve the build before the change and the build after it); prints its numbers. The same file runs on
-/// both builds; file sends are measured by <c>FileSendBenchmark</c> (after only).
+/// both builds; file sends are measured by <c>FileSendBenchmark</c> (after only). The catch-up read is also measured over
+/// 500 file messages of ten attachments each, beside the 500 text rows, both with their logical reads (after only: the
+/// build before has no file message; on the build before, that part fails at its first send).
 /// </summary>
 public sealed class HotPathBenchmark(ITestOutputHelper output)
 {
@@ -68,8 +70,71 @@ public sealed class HotPathBenchmark(ITestOutputHelper output)
             await MeasureAsync($"r{round} /sync rows of a user in {population.SyncRows} conversations", () => reader.ReadSyncAsync(population.SyncUser, ct));
             await MeasureAsync($"r{round} history page, latest 50, text", () => reader.ReadHistoryAsync(hot, members[1], new HistoryQuery(HistoryDirection.Latest, 0, 50), ct));
             await MeasureAsync($"r{round} history page, 50 of 1M, file messages", () => reader.ReadHistoryAsync(hot, members[1], new HistoryQuery(HistoryDirection.Before, FileRangeFrom + 50, 50), ct));
+            (long Reads, long Executions) before = await CatchUpReadsAsync(ct);
             await MeasureAsync($"r{round} catch-up read, 500 recent", () => delivery.ReadRecentAsync(sendStart, null, 500, ct));
+            WriteReads($"r{round} catch-up read, 500 recent", before, await CatchUpReadsAsync(ct));
+
+            // The same read over 500 file messages of ten attachments each (the most a message carries): the last 500
+            // messages after fileStart are exactly these sends (after only: the build before has no file message).
+            Guid[] pool = await FileMessageSeed.InsertAsync(
+                BenchDatabase.ConnectionString,
+                DateTime.UtcNow,
+                ct,
+                [.. Enumerable.Range(0, CatchUpFiles * FilesPerMessage).Select(i => new FileMessageSeed.Row(hot, members[i / FilesPerMessage % members.Length]))]);
+            DateTime fileStart = DateTime.UtcNow.AddMilliseconds(-5);
+            for (int i = 0; i < CatchUpFiles; i++)
+            {
+                AppendResult sent = await writer.AppendAsync(
+                    new ChatAppendRequest(hot, members[i % members.Length], Guid.NewGuid(), "Çalışma planı ekte.", null, AttachmentIds: pool[(i * FilesPerMessage)..((i + 1) * FilesPerMessage)]),
+                    ct);
+                if (sent.Status != AppendStatus.Appended)
+                {
+                    throw new InvalidOperationException(sent.Status.ToString());
+                }
+            }
+
+            before = await CatchUpReadsAsync(ct);
+            await MeasureAsync($"r{round} catch-up read, 500 recent file messages x {FilesPerMessage} attachments", async () =>
+            {
+                RecentPage page = await delivery.ReadRecentAsync(fileStart, null, CatchUpFiles, ct);
+                return page.Messages.Count == CatchUpFiles && page.Messages[^1].Message.Attachments is { Count: FilesPerMessage }
+                    ? page
+                    : throw new InvalidOperationException("The catch-up read did not return the file messages.");
+            });
+            WriteReads($"r{round} catch-up read, 500 recent file messages", before, await CatchUpReadsAsync(ct));
         }
+    }
+
+    private const int CatchUpFiles = 500;
+    private const int FilesPerMessage = 10;
+
+    // The catch-up statement's logical reads and executions so far (sys.dm_exec_query_stats; its text is unique; the plan's
+    // own database attribute keeps other databases' runs of the same statement on the shared instance out).
+    private static async Task<(long Reads, long Executions)> CatchUpReadsAsync(CancellationToken ct)
+    {
+        await using var connection = new SqlConnection(BenchDatabase.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var command = new SqlCommand(
+            """
+            SELECT ISNULL(SUM(qs.total_logical_reads), 0), ISNULL(SUM(qs.execution_count), 0)
+            FROM sys.dm_exec_query_stats AS qs
+            CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS t
+            CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
+            WHERE pa.attribute = N'dbid' AND CONVERT(int, pa.value) = DB_ID()
+              AND t.text LIKE N'%WHERE i.id >= @bound%' AND t.text NOT LIKE N'%dm_exec_query_stats%';
+            """,
+            connection);
+        await using SqlDataReader row = await command.ExecuteReaderAsync(ct);
+        await row.ReadAsync(ct);
+        return (row.GetInt64(0), row.GetInt64(1));
+    }
+
+    private void WriteReads(string name, (long Reads, long Executions) before, (long Reads, long Executions) after)
+    {
+        long executions = Math.Max(1, after.Executions - before.Executions);
+        output.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{name}: logical reads per read {(after.Reads - before.Reads) / (double)executions:F0} ({after.Executions - before.Executions} reads)"));
     }
 
     internal async Task MeasureAsync<T>(string name, Func<Task<T>> operation)
