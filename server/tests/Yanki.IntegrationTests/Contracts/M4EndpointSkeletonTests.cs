@@ -19,14 +19,19 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
 
     public static TheoryData<string, string> ClientRoutes => new()
     {
-        { "POST", "/api/v1/uploads" },
-        { "PUT", $"/api/v1/uploads/{Id}/parts/1" },
-        { "GET", $"/api/v1/uploads/{Id}" },
-        { "POST", $"/api/v1/uploads/{Id}/complete" },
-        { "DELETE", $"/api/v1/uploads/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}" },
         { "GET", $"/api/v1/conversations/{Id}/attachments/{Id}/preview" },
         { "PATCH", $"/api/v1/conversations/{Id}" },
+    };
+
+    /// <summary>The upload routes, filled by m4-files-upload: behind a session they answer (an unknown upload is 404, an empty open 400).</summary>
+    public static TheoryData<string, string, int> UploadRoutes => new()
+    {
+        { "POST", "/api/v1/uploads", 400 },
+        { "PUT", $"/api/v1/uploads/{Id}/parts/1", 404 },
+        { "GET", $"/api/v1/uploads/{Id}", 404 },
+        { "POST", $"/api/v1/uploads/{Id}/complete", 404 },
+        { "DELETE", $"/api/v1/uploads/{Id}", 404 },
     };
 
     public static TheoryData<string, string> AnonymousRoutes => new()
@@ -59,6 +64,21 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
         Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(UploadRoutes))]
+    public async Task Every_upload_route_requires_a_session_and_answers_behind_it(string method, string path, int status)
+    {
+        using HttpClient anonymous = factory.CreateClient();
+        using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
+        using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);
+
+        using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
+        using HttpResponseMessage answered = await SendAsync(member, method, path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Equal(status, (int)answered.StatusCode);
     }
 
     [Theory]

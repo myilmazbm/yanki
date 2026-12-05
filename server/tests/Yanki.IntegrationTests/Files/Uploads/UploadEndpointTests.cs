@@ -1,0 +1,353 @@
+using System.Security.Cryptography;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Yanki.Core.Files;
+using Yanki.Data.Modeling;
+using Yanki.IntegrationTests.Data;
+using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
+
+namespace Yanki.IntegrationTests.Files.Uploads;
+
+/// <summary>
+/// The upload routes (docs/protocol.md "Yükleme (T8)") on a real node, real SQL and a local folder as the share: the
+/// cases where a regression would hide (a part twice and out of order, a wrong digest, complete twice, complete with a
+/// part missing, complete finding the file in place, another user's upload, the unbound limit, expiry, the share gone).
+/// </summary>
+public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+{
+    private const int P = FileContract.PartBytes;
+
+    [RequiresSqlServerFact]
+    public async Task Parts_arrive_in_any_order_and_twice_and_complete_is_repeatable_and_never_reads_the_file()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        HttpClient bob = setup.Clients[1];
+        byte[] file = Content((2 * P) + 1_048_576, seed: 1);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, file.Length);
+
+        // Out of order, then the same part again: the repeat is answered from SQL (another digest is a conflict and
+        // writes nothing: the stored file's hash below proves it).
+        Assert.Equal(204, (await PutPartAsync(alice, id, 3, Part(file, 3))).Status);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, Part(file, 1))).Status);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, Part(file, 1))).Status);
+        byte[] other = Content(P, seed: 2);
+        Answer conflict = await PutPartAsync(alice, id, 1, other);
+        Assert.Equal((409, "conflict"), (conflict.Status, conflict.Code));
+
+        // The part's own 400s: number out of range, digest not in the exact form, a body of another length.
+        Assert.Equal(400, (await PutPartAsync(alice, id, 0, Part(file, 1))).Status);
+        Assert.Equal(400, (await PutPartAsync(alice, id, 4, Part(file, 3))).Status);
+        Assert.Equal(400, (await PutPartAsync(alice, id, 2, Part(file, 2), digest: "sha-256=" + Convert.ToBase64String(SHA256.HashData(Part(file, 2).Span)))).Status);
+        Assert.Equal(400, (await PutPartAsync(alice, id, 2, Part(file, 2)[..1000])).Status);
+
+        // Complete before every part is recorded; the state says what is missing.
+        Assert.Equal((409, "parts_missing"), Pair(await CompleteAsync(alice, id)));
+        Assert.Equal(new[] { 1, 3 }, ReceivedParts(await GetAsync(alice, id)));
+
+        // A wrong digest records nothing; the next correct send of that part succeeds.
+        Answer mismatch = await PutPartAsync(alice, id, 2, Part(file, 2), Digest(other));
+        Assert.Equal((422, "part_digest_mismatch"), (mismatch.Status, mismatch.Code));
+        Assert.Equal(new[] { 1, 3 }, ReceivedParts(await GetAsync(alice, id)));
+        Assert.Equal(204, (await PutPartAsync(alice, id, 2, Part(file, 2))).Status);
+
+        // Another user, even a member of the conversation, sees nothing of it.
+        Assert.Equal(404, (await GetAsync(bob, id)).Status);
+        Assert.Equal(404, (await PutPartAsync(bob, id, 1, Part(file, 1))).Status);
+        Assert.Equal(404, (await CompleteAsync(bob, id)).Status);
+        Assert.Equal(404, (await CancelAsync(bob, id)).Status);
+
+        Answer completed = await CompleteAsync(alice, id);
+        Assert.Equal(200, completed.Status);
+        Assert.True(completed.Upload.GetProperty("completed").GetBoolean());
+        Assert.Equal(new[] { 1, 2, 3 }, ReceivedParts(completed));
+        Assert.Equal(id, completed.Upload.GetProperty("attachment").GetProperty("id").GetGuid());
+        Assert.False(completed.Upload.GetProperty("attachment").TryGetProperty("state", out _));
+        Assert.Equal(completed.Body, (await CompleteAsync(alice, id)).Body);
+
+        // The stored file is the source; the temporary object is gone; one check job, also after the repeat.
+        string final = PathOf(setup.Share, BlobKeys.Final(id));
+        Assert.Equal(SHA256.HashData(file), SHA256.HashData(await File.ReadAllBytesAsync(final)));
+        Assert.False(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(id))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(id))));
+
+        // A complete that stopped after the move and before its row: the repeat finds the file in place and finishes it.
+        await ExecuteAsync("UPDATE attachments SET stored_at = NULL WHERE id = @id", id);
+        Assert.False((await GetAsync(alice, id)).Upload.TryGetProperty("completed", out _));
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND stored_at IS NOT NULL", CancellationToken.None, IdParameter(id)));
+
+        // A bound file lives with its message: no cancel. Unbound, the cancel removes rows and object.
+        await ExecuteAsync("UPDATE attachments SET message_id = CONVERT(binary(16), NEWID()), position = 0 WHERE id = @id", id);
+        Assert.Equal((409, "conflict"), Pair(await CancelAsync(alice, id)));
+        Assert.True((await GetAsync(alice, id)).Upload.GetProperty("bound").GetBoolean());
+        await ExecuteAsync("UPDATE attachments SET message_id = NULL, position = NULL WHERE id = @id", id);
+        Assert.Equal(204, (await CancelAsync(alice, id)).Status);
+        Assert.Equal(404, (await GetAsync(alice, id)).Status);
+        Assert.False(File.Exists(final));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT (SELECT COUNT(*) FROM attachments WHERE id = @id) + (SELECT COUNT(*) FROM upload_sessions WHERE id = @id)",
+            CancellationToken.None,
+            IdParameter(id)));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Open_answers_in_the_protocols_order()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 3);
+        HttpClient alice = setup.Clients[0];
+        HttpClient carol = setup.Clients[2];
+        Guid conversation = setup.Conversation;
+        string size = "10";
+
+        // The format step.
+        foreach (object body in new object[]
+        {
+            new { conversationId = conversation, name = "a.txt", mediaType = "text/plain" },
+            new { conversationId = conversation, name = "a.txt", mediaType = "text/plain", size = "0" },
+            new { conversationId = conversation, name = "a.txt", mediaType = "Text/Plain", size },
+            new { conversationId = conversation, name = "a\u0007.txt", mediaType = "text/plain", size },
+            new { conversationId = conversation, name = "a.png", mediaType = "image/png", size, width = 10 },
+            new { conversationId = conversation, name = "a.png", mediaType = "image/png", size, previewOf = Guid.NewGuid() },
+            new { previewOf = Guid.NewGuid(), mediaType = "image/gif", size },
+        })
+        {
+            Assert.Equal((400, "bad_request"), Pair(await OpenAsync(alice, body)));
+        }
+
+        // Not a member: 404 whatever follows; archived: 403; then the limits and the block list.
+        Assert.Equal(404, (await OpenAsync(carol, new { conversationId = conversation, name = "a.exe", mediaType = "text/plain", size })).Status);
+        Assert.Equal(404, (await OpenAsync(alice, new { conversationId = Guid.NewGuid(), name = "a.txt", mediaType = "text/plain", size })).Status);
+        Assert.Equal((422, "limit_exceeded"), Pair(await OpenAsync(alice, new { conversationId = conversation, name = "a.exe", mediaType = "text/plain", size = FileContract.DefaultMaxFileBytes + 1 })));
+        Assert.Equal((422, "file_type_blocked"), Pair(await OpenAsync(alice, new { conversationId = conversation, name = "kur.EXE. ", mediaType = "application/octet-stream", size })));
+
+        // A thumbnail: of the caller's own file only, at most 256 KiB, and one completed thumbnail per file.
+        Guid fileId = await OpenFileAsync(alice, conversation, 10, "resim.png", "image/png");
+        Assert.Equal(404, (await OpenAsync(carol, new { previewOf = fileId, mediaType = "image/png", size })).Status);
+        Assert.Equal((422, "limit_exceeded"), Pair(await OpenAsync(alice, new { previewOf = fileId, mediaType = "image/webp", size = FileContract.MaxThumbnailBytes + 1 })));
+        Guid[] thumbnails = new Guid[2];
+        byte[] small = Content(10, seed: 3);
+        for (int i = 0; i < 2; i++)
+        {
+            Answer opened = await OpenAsync(alice, new { previewOf = fileId, mediaType = "image/webp", size });
+            Assert.Equal(201, opened.Status);
+            Assert.Equal(fileId, opened.Upload.GetProperty("previewOf").GetGuid());
+            Assert.False(opened.Upload.TryGetProperty("name", out _));
+            thumbnails[i] = opened.Upload.GetProperty("id").GetGuid();
+            Assert.Equal(204, (await PutPartAsync(alice, thumbnails[i], 1, small)).Status);
+        }
+
+        Assert.Equal(200, (await CompleteAsync(alice, thumbnails[0])).Status);
+        Assert.Equal((409, "conflict"), Pair(await CompleteAsync(alice, thumbnails[1])));
+
+        // The file's expiry is the thumbnail's 410; an archived conversation is 403 (after 404 and 410).
+        await ExecuteAsync("UPDATE upload_sessions SET expires_at = DATEADD(minute, -1, SYSUTCDATETIME()) WHERE id = @id", fileId);
+        Assert.Equal((410, "upload_expired"), Pair(await OpenAsync(alice, new { previewOf = fileId, mediaType = "image/png", size })));
+        await ExecuteAsync("UPDATE conversations SET archived = 1 WHERE id = @conversation", conversation);
+        Assert.Equal((403, "forbidden"), Pair(await OpenAsync(alice, new { conversationId = conversation, name = "a.exe", mediaType = "text/plain", size = FileContract.DefaultMaxFileBytes + 1 })));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_unbound_limit_counts_files_and_thumbnails_by_number_and_by_bytes()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        HttpClient bob = setup.Clients[1];
+        const long Hundred = 100L * 1024 * 1024;
+
+        // Bytes: 40 files of 100 MiB and a completed thumbnail of 256 KiB; 4 GiB is 4,096 MiB.
+        var files = new List<Guid>();
+        for (int i = 0; i < 40; i++)
+        {
+            files.Add(await OpenFileAsync(alice, setup.Conversation, Hundred, $"film{i}.mp4", "video/mp4"));
+        }
+
+        Answer thumbnail = await OpenAsync(alice, new { previewOf = files[0], mediaType = "image/jpeg", size = FileContract.MaxThumbnailBytes });
+        Guid thumbnailId = thumbnail.Upload.GetProperty("id").GetGuid();
+        byte[] picture = Content(FileContract.MaxThumbnailBytes, seed: 4);
+        Assert.Equal(204, (await PutPartAsync(alice, thumbnailId, 1, picture)).Status);
+        Assert.Equal(200, (await CompleteAsync(alice, thumbnailId)).Status);
+        Assert.Equal((422, "limit_exceeded"), Pair(await OpenAsync(alice, new { conversationId = setup.Conversation, name = "b.bin", mediaType = "application/octet-stream", size = 96L * 1024 * 1024 })));
+        _ = await OpenFileAsync(alice, setup.Conversation, (96L * 1024 * 1024) - FileContract.MaxThumbnailBytes, "c.bin", "application/octet-stream");
+
+        // Number: 99 files and a thumbnail are 100; a cancel frees a place.
+        Guid first = await OpenFileAsync(bob, setup.Conversation, 1, "0.txt", "text/plain");
+        for (int i = 1; i < 99; i++)
+        {
+            _ = await OpenFileAsync(bob, setup.Conversation, 1, $"{i}.txt", "text/plain");
+        }
+
+        Assert.Equal(201, (await OpenAsync(bob, new { previewOf = first, mediaType = "image/png", size = 1 })).Status);
+        Assert.Equal((422, "limit_exceeded"), Pair(await OpenAsync(bob, new { conversationId = setup.Conversation, name = "x.txt", mediaType = "text/plain", size = 1 })));
+        Assert.Equal(204, (await CancelAsync(bob, first)).Status);
+        _ = await OpenFileAsync(bob, setup.Conversation, 1, "y.txt", "text/plain");
+    }
+
+    [RequiresSqlServerFact]
+    public async Task An_expired_upload_is_refused_everywhere_and_can_still_be_cancelled()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(100, seed: 5);
+
+        Guid open = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        await ExecuteAsync("UPDATE upload_sessions SET expires_at = DATEADD(second, -1, SYSUTCDATETIME()) WHERE id = @id", open);
+        Assert.Equal((410, "upload_expired"), Pair(await PutPartAsync(alice, open, 1, bytes)));
+        Assert.Equal((410, "upload_expired"), Pair(await GetAsync(alice, open)));
+        Assert.Equal((410, "upload_expired"), Pair(await CompleteAsync(alice, open)));
+        Assert.Equal(204, (await CancelAsync(alice, open)).Status);
+        Assert.Equal(404, (await GetAsync(alice, open)).Status);
+
+        // A completed upload no message bound ends seven days after its completion.
+        Guid done = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, done, 1, bytes)).Status);
+        Answer completed = await CompleteAsync(alice, done);
+        DateTimeOffset expires = completed.Upload.GetProperty("expiresAt").GetDateTimeOffset();
+        Assert.InRange(expires - DateTimeOffset.UtcNow, TimeSpan.FromDays(7) - TimeSpan.FromMinutes(5), TimeSpan.FromDays(7) + TimeSpan.FromMinutes(5));
+        await ExecuteAsync("UPDATE attachments SET created_at = DATEADD(day, -8, created_at) WHERE id = @id", done);
+        Assert.Equal((410, "upload_expired"), Pair(await CompleteAsync(alice, done)));
+        Assert.Equal(204, (await CancelAsync(alice, done)).Status);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task With_the_share_gone_open_part_and_complete_answer_503_and_go_on_once_it_is_back()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 6);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+
+        // A part while the share is gone: the order still holds (a wrong digest is 422), then 503; nothing recorded.
+        await setup.TakeShareAwayAsync();
+        Assert.Equal(422, (await PutPartAsync(alice, id, 1, bytes, Digest(Content(1000, seed: 7)))).Status);
+        Assert.Equal((503, "unavailable"), Pair(await PutPartAsync(alice, id, 1, bytes)));
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM upload_parts WHERE session_id = @id", CancellationToken.None, IdParameter(id)));
+
+        // An open while the share is gone leaves no session behind.
+        int sessions = await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM upload_sessions", CancellationToken.None);
+        Assert.Equal(503, (await OpenAsync(alice, new { conversationId = setup.Conversation, name = "a.txt", mediaType = "text/plain", size = 1 })).Status);
+        Assert.Equal(sessions, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM upload_sessions", CancellationToken.None));
+
+        await setup.BringShareBackAsync();
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+
+        // A complete while the share is gone: 503 (its final key may be recorded already); the repeat finishes it.
+        await setup.TakeShareAwayAsync();
+        Assert.Equal((503, "unavailable"), Pair(await CompleteAsync(alice, id)));
+        await setup.BringShareBackAsync();
+        Answer completed = await CompleteAsync(alice, id);
+        Assert.Equal(200, completed.Status);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(PathOf(setup.Share, BlobKeys.Final(id))));
+    }
+
+    private static (int, string?) Pair(Answer answer) => (answer.Status, answer.Code);
+
+    private static SqlParameter IdParameter(Guid id) => new("@id", System.Data.SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) };
+
+    private async Task ExecuteAsync(string sql, Guid id)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(CancellationToken.None);
+        await using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add(IdParameter(id));
+        command.Parameters.Add(new SqlParameter("@conversation", System.Data.SqlDbType.UniqueIdentifier) { Value = id });
+        await command.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
+    /// <summary>A node, a share folder, users with sessions (at least two) and a group of the first two.</summary>
+    private sealed class Setup : IAsyncDisposable
+    {
+        private UploadNode _node = null!;
+
+        public string Share { get; } = Path.Combine(Path.GetTempPath(), "yanki-tests", "share-" + Guid.NewGuid().ToString("N"));
+
+        public List<HttpClient> Clients { get; } = [];
+
+        public Guid Conversation { get; private set; }
+
+        private string Away => Share + "-away";
+
+        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users)
+        {
+            var setup = new Setup();
+            Directory.CreateDirectory(setup.Share);
+            try
+            {
+                setup._node = await UploadNode.StartAsync(fixture.ConnectionString, setup.Share, "upload-" + Guid.NewGuid().ToString("N")[..8]);
+                Guid[] ids = await fixture.CreateUsersAsync(users, "up-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
+                foreach (Guid user in ids)
+                {
+                    setup.Clients.Add(setup._node.Http(await setup._node.IssueTokenAsync(user)));
+                }
+
+                setup.Conversation = await CreateGroupAsync(setup.Clients[0], ids[1]);
+                return setup;
+            }
+            catch
+            {
+                await setup.DisposeAsync();
+                throw;
+            }
+        }
+
+        /// <summary>The share's root disappears (an outage: the store reports it, the probe sees it).</summary>
+        public async Task TakeShareAwayAsync()
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Directory.Move(Share, Away);
+                    return;
+                }
+                catch (IOException) when (attempt < 50)
+                {
+                    // The probe's object may be open for a moment.
+                    await Task.Delay(100);
+                }
+            }
+        }
+
+        /// <summary>The root is back; waits until the node's probe saw it.</summary>
+        public async Task BringShareBackAsync()
+        {
+            Directory.Move(Away, Share);
+            IFileShareStatus status = _node.App.Services.GetRequiredService<IFileShareStatus>();
+            for (int i = 0; i < 200 && status.State != FileShareState.Available; i++)
+            {
+                await Task.Delay(100);
+            }
+
+            Assert.Equal(FileShareState.Available, status.State);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (HttpClient client in Clients)
+            {
+                client.Dispose();
+            }
+
+            if (_node is not null)
+            {
+                await _node.DisposeAsync();
+            }
+
+            foreach (string folder in new[] { Share, Away })
+            {
+                try
+                {
+                    if (Directory.Exists(folder))
+                    {
+                        Directory.Delete(folder, recursive: true);
+                    }
+                }
+                catch (IOException)
+                {
+                    // Best effort, under temp.
+                }
+            }
+        }
+    }
+}
