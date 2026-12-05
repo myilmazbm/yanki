@@ -69,6 +69,22 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
             Ct,
             new SqlParameter("@m", MessageIdStorage.ToBytes(message.Id)),
             new SqlParameter("@a", MessageIdStorage.ToBytes(ids[0]))));
+
+        // Every other shape of the batch with attachments (reply, mentioned users, everyone) binds the same way.
+        var rule = new EveryoneMentionRule(100, ConversationRoleRequirement.Nobody);
+        for (int shape = 1; shape < 8; shape++)
+        {
+            Guid[] one = await SeedAsync(new FileMessageSeed.Row(conversation, sender));
+            ChatAppendRequest request = FileSend(conversation, sender, "shape", one[0]) with
+            {
+                ParentId = (shape & 4) != 0 ? message.Id : null,
+                Mentions = (shape & 3) == 0 ? null : new MessageMentions((shape & 2) != 0 ? [reader] : [], Everyone: (shape & 1) != 0),
+                Everyone = (shape & 1) != 0 ? rule : null,
+            };
+            AppendResult shaped = await Writer.AppendAsync(request, Ct);
+            Assert.Equal(AppendStatus.Appended, shaped.Status);
+            Assert.Equal(one[0], shaped.Message!.Attachments!.Single().Id);
+        }
     }
 
     /// <summary>

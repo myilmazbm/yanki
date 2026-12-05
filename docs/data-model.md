@@ -753,6 +753,38 @@ istemci hataları, denetim kaydı, işler; ölçüm adları ad başına bir aram
 yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test: `PlanStabilityTests` (önce ağır, sonra sıradan
 çağıran ve tersi; ikinci çağrının mantıksal okuması bir taramanın tutturamayacağı sınırın altında kalır).
 
+### Dosya mesajı (M4, `m4-files-message`)
+
+`docs/protocol.md` "Gönderim (M4)", "Düzenleme (M4)", "Tarama sonucunun yazımı"; tablolar "Dosyalar (M4)".
+
+- **Gönderim.** Parti biçimlerine dördüncü bir bit eklenir (ekli / eksiz): eksiz biçimler M3'ün ifadelerini koşar. Ekli biçim
+  kök, herkese seslenme ve üyelik denetimlerinden sonra, konuşma satırının kilidi tutulurken tek bir `UPDATE attachments … FROM
+  (VALUES (0)…(9)) INNER LOOP JOIN attachments WITH (FORCESEEK, ROWLOCK)` ile her eki kendi satırının kilidi altında okur ve
+  bağlar (`message_id`, `position`); koşul adım 8'in altı maddesidir (gönderenin, bu konuşmanın, dosya, `stored_at` dolu,
+  bağsız, zararlı değil, `created_at` yedi günden yeni). Bağlanan satır sayısı istekteki kimlik sayısından azsa durum 8
+  (`AttachmentRejected`), işlem geri alınır: `seq` harcanmaz, hiçbir ek bağlanmaz. Kimlikler `varbinary(160)` tek parametrede
+  16 baytlık mesaj kimliği gösterimiyle gelir (mention listesi gibi 0–9 konumlarıyla açılır; tablo değişkeni yok). Bağlanan
+  eklerin durumu aynı kilit altında bir değişkene okunur ve canlı olay onu taşır. Arşivli konuşmanın kilitsiz yolunda adım 8
+  arşivden önce aynı koşulla kilitsiz sayılır. Mesajın türü `File` (2) yazılır.
+- **Okuma.** Her mesaj okumasının sütunlarına (`ChatSql.MessageColumns`) bir sütun eklenir: `CASE WHEN m.kind = 2 AND
+  m.deleted_at IS NULL THEN (SELECT … FROM attachments WITH (FORCESEEK (IX_attachments_message_id_position (message_id)))
+  WHERE a.message_id = m.id ORDER BY a.position FOR JSON PATH) END`. CASE'in alt sorgusu yalnız koşulu tutan satır için
+  koşar (birleştirmenin geçiş koşulu): metin mesajı için `attachments`'a hiç dokunulmaz. Ekler mesaj satırıyla aynı ifadeden,
+  aynı RCSI görüntüsünden gelir: eklerin durumu mesajın `rev`'inin durumudur. Geçmiş, değişiklikler, thread sayfası, iletme,
+  yakalama, oynatma, tekrar gönderimin yeniden okuması ve düzenleme / tepki / silme sonuçları hep bu sütunu taşır.
+  `/sync` `messages`'a dokunmadığı için değişmez.
+- **Düzenleme ve tepki.** Mesaj `File` ise ek sayısı aynı indekste bir aralıkla sayılır ve sığma denetimi
+  `MessageStateSize.AttachmentUnits(n)`'i ekler (formül C#'tan T-SQL'e `CASE` olarak üretilir). Boş gövde 5b'de yalnız `File`
+  mesajında kabul edilir (`BodyRequired`). **Silme** `File` mesajının eklerine aynı işlemde `deleted_at` yazar; bağ kalır.
+- **Tarama sonucu** (`SqlAttachmentVerdictWriter`, `IAttachmentVerdictWriter`): ekin konuşması kilitsiz okunur (satırda
+  değişmez), konuşma satırı `UPDLOCK` ile alınır, sonra dosya ve küçük resim satırları `UPDLOCK` ile, bağ ancak ondan sonra
+  okunur. Durum yalnız `Pending`'den ya da başka bir son durumdan zararlıya değişir (zararlı hiçbir şeye dönmez); zararlı
+  dosyanın küçük resmi de zararlı olur ve `has_preview` 0'a iner; temiz küçük resim dosyaya `has_preview = 1` yazar.
+  Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
+  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur.
+- **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
+  politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer.
+
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
 SQL Server `uniqueidentifier` değerlerini **son bayt grubundan** başlayarak karşılaştırır. Buna göre:
