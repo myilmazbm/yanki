@@ -1,0 +1,24 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "DRAFT (M4, T10). Refusals of the file message that need no upload, on a node announcing level 4: Welcome carries maxFileBytes (the policy's default, 100 MiB) and no unscannedDownloadAllowed; an attachment id that is no completed upload of the sender is ATTACHMENT_REJECTED (step 8); step 1 refuses an empty body without attachments, a repeated attachment id (compared in canonical form) and more than ten ids (INVALID_FRAME); an empty-bodied edit of a text message is INVALID_FRAME at step 5b, after the message step (an unknown message is NOT_FOUND); nothing spends a seq or a rev.",
+  "seed": {"users": ["alice", "bob"], "conversations": [{"name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"], "messages": [{"sender": "alice", "count": 1}]}]},
+  "steps": [
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000001", "hello": {"protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "welcome": {"sessionId": "…", "userId": "{{user:alice}}", "nodeId": "…", "serverTime": "…", "heartbeatIntervalMs": 25000, "featureLevel": 4, "limits": {"maxBodyLength": 4000, "maxMetadataBytes": 4096, "maxFileBytes": 104857600, "unscannedDownloadAllowed": "{{absent}}"}}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000002", "sendMessage": {"conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-410000000002", "body": "ek", "attachmentIds": ["0190f0a1-0000-7000-8000-4f0000000001"]}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000002", "code": "ERROR_CODE_ATTACHMENT_REJECTED", "message": "…"}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000003", "sendMessage": {"conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-410000000003", "body": ""}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000003", "code": "ERROR_CODE_INVALID_FRAME", "message": "…"}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000004", "sendMessage": {"conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-410000000004", "body": "", "attachmentIds": ["0190f0a1-0000-7000-8000-4f0000000002", "0190F0A1-0000-7000-8000-4F0000000002"]}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000004", "code": "ERROR_CODE_INVALID_FRAME", "message": "…"}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000005", "sendMessage": {"conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-410000000005", "body": "x", "attachmentIds": ["0190f0a1-0000-7000-8000-4e0000000000", "0190f0a1-0000-7000-8000-4e0000000001", "0190f0a1-0000-7000-8000-4e0000000002", "0190f0a1-0000-7000-8000-4e0000000003", "0190f0a1-0000-7000-8000-4e0000000004", "0190f0a1-0000-7000-8000-4e0000000005", "0190f0a1-0000-7000-8000-4e0000000006", "0190f0a1-0000-7000-8000-4e0000000007", "0190f0a1-0000-7000-8000-4e0000000008", "0190f0a1-0000-7000-8000-4e0000000009", "0190f0a1-0000-7000-8000-4e0000000010"]}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000005", "code": "ERROR_CODE_INVALID_FRAME", "message": "…"}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000006", "editMessage": {"conversationId": "{{conv:c1}}", "messageId": "{{msg:c1:1}}", "body": ""}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000006", "code": "ERROR_CODE_INVALID_FRAME", "message": "…"}}},
+    {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000007", "editMessage": {"conversationId": "{{conv:c1}}", "messageId": "0190f0a1-0000-7000-8000-4f0000000003", "body": ""}}},
+    {"actor": "alice", "dir": "s2c", "json": {"id": "…", "error": {"rid": "0190f0a1-0000-7000-8000-400000000007", "code": "ERROR_CODE_NOT_FOUND", "message": "…"}}},
+    {"actor": "alice", "dir": "barrier"},
+    {"actor": "alice", "dir": "http", "request": {"method": "GET", "path": "/api/v1/sync"}, "response": {"status": 200, "json": {"conversations": ["{{unordered}}", {"id": "{{conv:c1}}", "lastSeq": "1", "lastRev": "0"}]}}}
+  ]
+}

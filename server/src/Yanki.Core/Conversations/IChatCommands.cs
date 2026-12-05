@@ -76,9 +76,14 @@ public interface IChatCommands
 /// <param name="Metadata">A JSON object text within <c>MaxMetadataBytes</c>, or null.</param>
 /// <param name="ParentId">M3 (T1): the thread root when the message is a reply (a valid, non-zero id); null for a root.</param>
 /// <param name="Mentions">M3 (T4): the typed list, distinct ids within <c>MaxMentionsPerMessage</c>; null when it mentions nobody.</param>
+/// <param name="AttachmentIds">
+/// M4 (T10): the uploads the message binds, 1 to <c>FileContract.MaxAttachmentsPerMessage</c> distinct non-zero ids in
+/// the request's order (the caller's frame check); null for a message without attachments. With attachments
+/// <paramref name="Body"/> may be empty (an optional caption).
+/// </param>
 /// <remarks>
 /// A send with neither <paramref name="ParentId"/> nor <paramref name="Mentions"/> is an M2 send and runs no extra
-/// statement (docs/protocol.md "Gönderim (M3)").
+/// statement (docs/protocol.md "Gönderim (M3)"); M4: nor does one without <paramref name="AttachmentIds"/>.
 /// </remarks>
 public sealed record SendCommand(
     Guid SenderId,
@@ -87,7 +92,8 @@ public sealed record SendCommand(
     string Body,
     string? Metadata,
     Guid? ParentId = null,
-    MessageMentions? Mentions = null)
+    MessageMentions? Mentions = null,
+    IReadOnlyList<Guid>? AttachmentIds = null)
 {
     /// <summary>Never the body or the metadata.</summary>
     public override string ToString() => $"SendCommand {{ ConversationId = {ConversationId}, ClientMsgId = {ClientMsgId} }}";
@@ -133,6 +139,15 @@ public enum ChatCommandStatus
     /// <c>MaxFrameBytes</c>, or a new emoji above <c>MaxReactionsPerMessage</c>). No rev was spent.
     /// </summary>
     LimitExceeded = 5,
+
+    /// <summary>M4 (T10): <c>Error{ATTACHMENT_REJECTED}</c>: an attachment of the send failed its check; permanent, no seq spent.</summary>
+    AttachmentRejected = 6,
+
+    /// <summary>
+    /// M4: <c>Error{INVALID_FRAME}</c> that only the stored message can show: an empty-bodied edit of a message that is not
+    /// a file message (docs/protocol.md "Düzenleme (M4)" step 5b).
+    /// </summary>
+    InvalidFrame = 7,
 }
 
 /// <summary>
@@ -198,7 +213,11 @@ public sealed record DeleteOutcome(
 /// <param name="Advanced">On Ok: the cursor moved (then a <see cref="ReadAdvancedEvent"/> was published).</param>
 public sealed record MarkReadOutcome(ChatCommandStatus Status, long LastReadSeq = 0, bool Advanced = false);
 
-/// <summary>M3 (T2): a validated <c>EditMessage</c> (ids valid, body non-empty within <c>MaxBodyLength</c>, mentions distinct within <c>MaxMentionsPerMessage</c>).</summary>
+/// <summary>
+/// M3 (T2): a validated <c>EditMessage</c> (ids valid, body within <c>MaxBodyLength</c>, mentions distinct within
+/// <c>MaxMentionsPerMessage</c>). The body is non-empty, except (M4, "Düzenleme (M4)") on a node announcing level 4: an empty
+/// body is then a file message's emptied caption, refused under the lock for any other message (step 5b).
+/// </summary>
 /// <param name="EditorId">The connection's user.</param>
 /// <param name="ConversationId">The conversation.</param>
 /// <param name="MessageId">The message.</param>

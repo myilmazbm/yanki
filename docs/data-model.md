@@ -449,12 +449,15 @@ eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeri
   satırı (durum, ayrıntı, bütün dosyanın SHA-256'sı, tarayan düğüm, an); temiz bulunan küçük resimde dosyanın
   `has_preview`'ı (zararlı dosyada küçük resminin durumu ve `has_preview = 0`); ilgili dosya silinmemiş bir mesaja bağlıysa ve
   yazım mesajın görünüşünü değiştirdiyse o mesajın yeni `rev`'i. Dönüş yayınlanacak `(ConversationId, MessageId, Rev)`'dir;
-  bağlanmamış ek, silinmiş mesaj ya da değişiklik yapmayan sonuç için `null` (`rev` harcanmaz).
+  bağlanmamış ek, silinmiş mesaj ya da değişiklik yapmayan sonuç için `null` (`rev` harcanmaz). `rev` alan yazım aynı işlemde
+  o `rev`'in `file-verdict-publish` işini de yazar (yük `FileJobs.VerdictPublishPayload` / `TryReadVerdictPublishPayload`:
+  konuşma, mesaj, `rev`; tekil anahtar `file-verdict-publish:{messageId:N}:{rev}`): `WriteAsync` döndükten sonra yayın
+  güvencededir.
 - **Yazılmış sonucun yayını** (`IAttachmentVerdictPublisher.PublishAsync(VerdictPublication, ct)`): uygulayan
-  m4-files-message; yalnız veri yoluna katılan (`api`) düğümde çalışır. `api` taşıyan düğümde tarama onu doğrudan çağırır;
-  `worker` taşıyıp `api` taşımayan düğüm `FileJobs.EnqueueVerdictPublishAsync` ile `file-verdict-publish` işini ekler (yük
-  `FileJobs.VerdictPublishPayload` / `TryReadVerdictPublishPayload`: konuşma, mesaj, `rev`; tekil anahtar
-  `file-verdict-publish:{messageId:N}:{rev}`), `api` düğümündeki işleyicisi yayıncıyı çağırır. Bu dalgada iki arayüzün
+  m4-files-message; yalnız veri yoluna katılan (`api`) düğümde çalışır. Güvenceli çağıranı `api` düğümündeki
+  `file-verdict-publish` işleyicisidir. `api` taşıyan düğümde tarama onu ayrıca doğrudan çağırabilir (yalnız daha erken yayın;
+  işin tekrarı istemciye zararsızdır); `worker` taşıyıp `api` taşımayan düğüm yazımdan sonra hiçbir şey yapmaz. Hiçbir
+  çağıran işi kendisi kuyruğa eklemez (`FileJobs.EnqueueVerdictPublishAsync` gerekmez). Bu dalgada iki arayüzün
   gerçek uygulaması kaydedilmez; hiçbir kod onları çözmediği için ana makine onlarsız açılır, varsayılan kayıt yoktur.
 
 #### Dosya deposu (`IBlobStore`)
@@ -762,6 +765,72 @@ erişimi, takım satırı) birincil anahtar ya da benzersiz indeks aramasıdır.
 istemci hataları, denetim kaydı, işler; ölçüm adları ad başına bir arama, kayıp denetimi sayfası gün anahtarında aramadır); takım yönetimi okumaları
 yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test: `PlanStabilityTests` (önce ağır, sonra sıradan
 çağıran ve tersi; ikinci çağrının mantıksal okuması bir taramanın tutturamayacağı sınırın altında kalır).
+
+### Dosya mesajı (M4, `m4-files-message`)
+
+`docs/protocol.md` "Gönderim (M4)", "Düzenleme (M4)", "Tarama sonucunun yazımı"; tablolar "Dosyalar (M4)".
+
+- **Gönderim.** Parti biçimlerine dördüncü bir bit eklenir (ekli / eksiz): eksiz biçimler M3'ün ifadelerini koşar. Ekli biçim
+  kök, herkese seslenme ve üyelik denetimlerinden sonra, konuşma satırının kilidi tutulurken tek bir `UPDATE attachments … FROM
+  (VALUES (0)…(9)) INNER LOOP JOIN attachments WITH (FORCESEEK, ROWLOCK)` ile her eki kendi satırının kilidi altında okur ve
+  bağlar (`message_id`, `position`); koşul adım 8'in altı maddesidir (gönderenin, bu konuşmanın, dosya, `stored_at` dolu,
+  bağsız, zararlı değil, `created_at` yedi günden yeni), ayrıca satır silinmek üzere işaretlenmemiştir (`deleted_at` boş:
+  süpürücü süresi geçen bağsız dosyayı içeriğini kaldırmadan önce işaretler; ret aynı tek koddur).
+  Bağlanan satır sayısı istekteki kimlik sayısından azsa durum 8
+  (`AttachmentRejected`), işlem geri alınır: `seq` harcanmaz, hiçbir ek bağlanmaz. Kimlikler `varbinary(160)` tek parametrede
+  16 baytlık mesaj kimliği gösterimiyle gelir (mention listesi gibi 0–9 konumlarıyla açılır; tablo değişkeni yok). Bağlanan
+  eklerin durumu aynı kilit altında bir değişkene okunur ve canlı olay onu taşır. Arşivli konuşmanın kilitsiz yolunda adım 8
+  arşivden önce aynı koşulla kilitsiz sayılır. Mesajın türü `File` (2) yazılır.
+- **Okuma.** Her mesaj okumasının sütunlarına (`ChatSql.MessageColumns`) bir sütun eklenir: `CASE WHEN m.kind = 2 AND
+  m.deleted_at IS NULL THEN (SELECT … FROM attachments WITH (FORCESEEK (IX_attachments_message_id_position (message_id)))
+  WHERE a.message_id = m.id ORDER BY a.position FOR JSON PATH) END`. CASE'in alt sorgusu yalnız koşulu tutan satır için
+  koşar (birleştirmenin geçiş koşulu): metin mesajı için `attachments`'a hiç dokunulmaz. Ekler mesaj satırıyla aynı ifadeden,
+  aynı RCSI görüntüsünden gelir: eklerin durumu mesajın `rev`'inin durumudur. Geçmiş, değişiklikler, thread sayfası, iletme,
+  yakalama, oynatma, tekrar gönderimin yeniden okuması ve düzenleme / tepki / silme sonuçları hep bu sütunu taşır.
+  `/sync` `messages`'a dokunmadığı için değişmez.
+- **Düzenleme ve tepki.** Mesaj `File` ise ek sayısı aynı indekste bir aralıkla sayılır ve sığma denetimi
+  `MessageStateSize.AttachmentUnits(n)`'i ekler (formül C#'tan T-SQL'e `CASE` olarak üretilir). Boş gövde 5b'de yalnız `File`
+  mesajında kabul edilir (`BodyRequired`). **Silme** `File` mesajının eklerine aynı işlemde `deleted_at` yazar; bağ kalır.
+- **Tarama sonucu** (`SqlAttachmentVerdictWriter`, `IAttachmentVerdictWriter`): ekin konuşması kilitsiz okunur (satırda
+  değişmez), konuşma satırı `UPDLOCK` ile alınır, sonra dosya ve küçük resim satırları `UPDLOCK` ile, bağ ancak ondan sonra
+  okunur. Durum yalnız `Pending`'den ya da başka bir son durumdan zararlıya değişir (zararlı hiçbir şeye dönmez); zararlı
+  dosyanın küçük resmi de zararlı olur ve `has_preview` 0'a iner (dosyadan sonra tamamlanan küçük resim de kendi sonucu ne olursa
+  olsun zararlı yazılır); temiz küçük resim dosyaya `has_preview = 1` yazar. Küçük resim dosyası tamamlanmadan temiz bulunduysa
+  işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu (her zaman tamamlamadan sonra gelir) küçük resmin temiz durumunu
+  okur ve `has_preview = 1`'i o yazar.
+  Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
+  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur. **Yayın
+  kaybolmaz** (liderin kararı, plan riski 7): parti `rev` aldığında `file-verdict-publish` işinin satırını aynı işlemde yazar
+  (`IJobQueue` kendi bağlantısını açtığı için çağıranın işlemine katılamaz; satır `SqlJobQueue`'nun eklemesiyle aynı sütunlarla
+  ve `FileJobs`'un anahtarı ve yüküyle yazılır; anahtar mesaj kimliği ve yeni `rev`'dir, canlı bir satırda bulunamaz, tekillik
+  okuması gerekmez). `api` düğümünün işleyicisi onu yayınlar; doğrudan yayın yalnız daha erkendir ve işin tekrarı zararsızdır
+  (`rev` kuralı: istemci saklanan `rev`'den küçük olmayan durumu uygular; aynı `rev` aynı durumdur).
+- **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
+  politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer
+  (satırı lider ekler; o satıra kadar yalnız testler çağırır).
+
+**Ölçüm** (2026-12-05, bu paket; LocalDB, aynı makinede pilot 24–31'de çalışırken, ölçüm 0–23'te; `HotPathBenchmark`,
+`YANKI_BENCH=1`, `YANKI_BENCH_DB`). Veritabanı 2.033.000 mesaj (1M mesajlı bir sıcak konuşma, 2.000 × 500), 206.700 bağlı ek,
+1,6 GB; aynı satırlar önceki yapıda (`f3347ec`) ve bu pakette sırayla koşuldu: önce, sonra, önce, sonra; her koşuda iki tur,
+her ölçüm 300 ısınma + 3.000 ardışık çağrı, tek bağlantı. Sayılar p50 / p99 ms, dört koşunun en düşüğü ile en yükseği:
+
+| Okuma / yazma | Önce | Sonra |
+|---|---|---|
+| Gönderim, metin, sıcak konuşma | 0,33–0,51 / 0,59–0,78 | 0,40–0,52 / 0,61–4,75 (tek turda; öteki üç tur ≤ 0,87) |
+| `/sync`, 81 konuşmalı kullanıcı (kod değişmedi) | 0,37–0,41 / 0,53–0,66 | 0,36–0,41 / 0,55–4,02 (tek turda) |
+| Geçmiş sayfası, son 50, metin | 0,42–0,44 / 0,56–0,63 | 0,44–0,50 / 0,62–4,24 (tek turda) |
+| Geçmiş sayfası, 50 dosya mesajı (önce: ekler okunmuyordu) | 0,42–0,44 / 0,59–0,65 | 0,68–0,75 / 0,96–1,09 |
+| Yakalama okuması, son 500 mesaj (metin) | 2,80–3,40 / 3,98–9,37 | 2,88–3,81 / 4,27–8,89 |
+| Gönderim, tek ekli (yalnız sonra) | — | 0,47–0,53 / 0,74–0,79 |
+
+Sonraki yapının ilk turundaki 4 ms'lik p99'lar aynı dakikada üç okumada birden görüldü (makine paylaşımı; ikinci turda yok).
+Metin yolunun ek okuma yapmadığı mantıksal okumayla da sınandı: yakalamanın 500 metin satırında `attachments` hiç okunmaz
+(`STATISTICS IO`'da tablo yok); 50 dosya mesajlı sayfada 50 arama, 200 okuma. Sayılar tanı amaçlıdır.
+**Dosya mesajlarından oluşan yakalama okuması**: `HotPathBenchmark` aynı koşullarda, 500 metin satırının yanında, her biri on
+ekli 500 dosya mesajı üzerinde yakalamayı mantıksal okumasıyla ölçer (yalnız sonra; önceki yapıda dosya mesajı yoktur). Sayı
+henüz koşulmadı (liderin doğrulamasına bırakıldı).
+**Ölçülmeyenler**: M3'ün karışık yükü saniyede beş dosya mesajıyla (onay ve dağıtım yüzdelikleri) ve dağıtım sayıları sonraki
+bir paketindir (pilot haftasından sonra, yük aracının dosya kipiyle). Yukarıdaki sayılar tek bağlantılı ardışık çağrılardır.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
