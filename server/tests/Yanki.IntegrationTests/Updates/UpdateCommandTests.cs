@@ -93,6 +93,35 @@ public sealed class UpdateCommandTests(YankiDatabaseFixture fixture) : IClassFix
     }
 
     [RequiresSqlServerFact]
+    public async Task Withdrawing_an_older_release_keeps_offering_the_current_one_and_a_rerun_publish_says_what_is_served()
+    {
+        await _kit.ResetAsync();
+        await _kit.ReleaseAsync(1, "1.0.0");
+        string package110 = await _kit.ReleaseAsync(2, "1.1.0");
+        string package120 = _kit.Package(1_000, out _);
+        string envelope120 = await _kit.SignAsync(3, "1.2.0", package120);
+        Assert.Equal(ExitCode.Success, (await _kit.PublishAsync(envelope120, package120)).Code);
+        string publishedAt = _kit.Fixture.Clock.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
+        // 1.2.0 is offered; withdrawing 1.0.0 with an envelope that offers nothing, or the lower 1.1.0, would stop its rollout.
+        (int code, string text) = await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(4, version: null, package: null));
+        Assert.Equal((ExitCode.Failure, true), (code, text.Contains("Sign the withdrawal offering 1.2.0: --version 1.2.0", StringComparison.Ordinal)));
+        (code, _) = await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(4, "1.1.0", package110, publishedAt));
+        Assert.Equal(ExitCode.Failure, code);
+        Assert.Equal(ExitCode.Success, (await _kit.WithdrawAsync("1.0.0", await _kit.SignAsync(4, "1.2.0", package120, publishedAt))).Code);
+
+        // Then 1.2.0 itself is withdrawn; rerunning its old publish succeeds as before but says it is not what is served.
+        Assert.Equal(ExitCode.Success, (await _kit.WithdrawAsync("1.2.0", await _kit.SignAsync(5, "1.1.0", package110, publishedAt))).Code);
+        (code, text) = await _kit.PublishAsync(envelope120, package120);
+        Assert.Equal(ExitCode.Success, code);
+        Assert.Contains("1.2.0 was withdrawn at", text, StringComparison.Ordinal);
+        Assert.Contains("desktops are served sequence 5", text, StringComparison.Ordinal);
+
+        DesktopUpdateListing listing = await _kit.Store.ListAsync(CancellationToken.None);
+        Assert.Equal((5L, "1.1.0"), (listing.Latest!.Sequence, listing.Latest.Version));
+    }
+
+    [RequiresSqlServerFact]
     public async Task The_commands_are_on_the_command_line_and_need_no_running_node()
     {
         await _kit.ResetAsync();

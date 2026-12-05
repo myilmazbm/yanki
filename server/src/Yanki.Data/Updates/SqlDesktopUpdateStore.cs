@@ -176,7 +176,8 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
                         same.Manifest.AsSpan().SequenceEqual(envelope.Manifest) && same.Signature.AsSpan().SequenceEqual(envelope.Signature)
                             ? UpdateChangeOutcome.AlreadyDone
                             : UpdateChangeOutcome.SequenceNotGreater,
-                        state.Highest);
+                        state.Highest,
+                        state.First);
                 }
 
                 if (state.Highest >= envelope.Sequence)
@@ -257,9 +258,12 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
                 UpdateChangeOutcome? refusal = Refuse(withdrawn, fallback, envelope, state);
                 if (refusal is { } outcome)
                 {
-                    DesktopReleaseRow? about = outcome is UpdateChangeOutcome.FallbackWithdrawn or UpdateChangeOutcome.FallbackMismatch
-                        ? state.Second
-                        : state.First;
+                    DesktopReleaseRow? about = outcome switch
+                    {
+                        UpdateChangeOutcome.FallbackWithdrawn or UpdateChangeOutcome.FallbackMismatch => state.Second,
+                        UpdateChangeOutcome.WouldStopCurrentOffer => state.Served,
+                        _ => state.First,
+                    };
                     return new UpdateChange(outcome, state.Highest, about);
                 }
 
@@ -328,31 +332,38 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
             return UpdateChangeOutcome.AlreadyWithdrawn;
         }
 
-        if (fallback is null)
+        if (fallback is not null)
         {
-            return null;
+            if (fallback.Version == withdrawn)
+            {
+                return UpdateChangeOutcome.FallbackIsWithdrawn;
+            }
+
+            if (state.Second is not { } offered)
+            {
+                return UpdateChangeOutcome.FallbackUnknown;
+            }
+
+            if (offered.WithdrawnAt is not null)
+            {
+                return UpdateChangeOutcome.FallbackWithdrawn;
+            }
+
+            if (offered.Size != fallback.Size
+                || !offered.Sha256.AsSpan().SequenceEqual(fallback.Sha256)
+                || offered.PublishedAt != fallback.PublishedAt)
+            {
+                return UpdateChangeOutcome.FallbackMismatch;
+            }
         }
 
-        if (fallback.Version == withdrawn)
-        {
-            return UpdateChangeOutcome.FallbackIsWithdrawn;
-        }
-
-        if (state.Second is not { } offered)
-        {
-            return UpdateChangeOutcome.FallbackUnknown;
-        }
-
-        if (offered.WithdrawnAt is not null)
-        {
-            return UpdateChangeOutcome.FallbackWithdrawn;
-        }
-
-        return offered.Size == fallback.Size
-            && offered.Sha256.AsSpan().SequenceEqual(fallback.Sha256)
-            && offered.PublishedAt == fallback.PublishedAt
-                ? null
-                : UpdateChangeOutcome.FallbackMismatch;
+        // Withdrawing an older release must not stop the rollout of the release desktops are offered now: when the served
+        // envelope offers another release that stays published, the withdrawal's envelope offers that one (or a higher one).
+        return state.Served is { WithdrawnAt: null } served
+            && served.Version != withdrawn
+            && (fallback is null || fallback.Version < served.Version)
+                ? UpdateChangeOutcome.WouldStopCurrentOffer
+                : null;
     }
 
     private async Task LockAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
@@ -389,10 +400,12 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     {
         await using SqlCommand command = _connections.NewCommand(
             """
+            DECLARE @served varchar(13) = (SELECT TOP (1) version FROM dbo.desktop_update_envelopes ORDER BY sequence DESC);
             SELECT manifest, signature FROM dbo.desktop_update_envelopes WHERE sequence = @sequence;
             SELECT TOP (1) sequence FROM dbo.desktop_update_envelopes ORDER BY sequence DESC;
             SELECT version, package_size, package_sha256, published_at, withdrawn_at FROM dbo.desktop_releases
-            WHERE version = @first OR version = @second;
+            WHERE version = @first OR version = @second OR version = @served;
+            SELECT @served;
             """,
             connection);
         command.Transaction = transaction;
@@ -407,22 +420,21 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
         await reader.NextResultAsync(cancellationToken);
         long highest = await reader.ReadAsync(cancellationToken) ? reader.GetInt64(0) : 0;
         await reader.NextResultAsync(cancellationToken);
-        DesktopReleaseRow? firstRow = null;
-        DesktopReleaseRow? secondRow = null;
+        var rows = new List<DesktopReleaseRow>(3);
         while (await reader.ReadAsync(cancellationToken))
         {
-            DesktopReleaseRow row = ReadRelease(reader, 0);
-            if (string.Equals(row.Version.ToString(), first, StringComparison.Ordinal))
-            {
-                firstRow = row;
-            }
-            else
-            {
-                secondRow = row;
-            }
+            rows.Add(ReadRelease(reader, 0));
         }
 
-        return new State(same, highest, firstRow, secondRow);
+        await reader.NextResultAsync(cancellationToken);
+        string? served = await reader.ReadAsync(cancellationToken) && !await reader.IsDBNullAsync(0, cancellationToken)
+            ? reader.GetString(0)
+            : null;
+
+        DesktopReleaseRow? Row(string? version) =>
+            version is null ? null : rows.Find(row => string.Equals(row.Version.ToString(), version, StringComparison.Ordinal));
+
+        return new State(same, highest, Row(first), Row(second), Row(served));
     }
 
     private async Task InsertEnvelopeAsync(
@@ -759,11 +771,17 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
     [LoggerMessage(EventId = 4902, Level = LogLevel.Error, Message = "The stored desktop package {Version} does not match its recorded SHA-256; it is not served. Publish a new version and withdraw this one.")]
     private static partial void LogPackageCorrupted(ILogger logger, string version);
 
+    /// <param name="SameSequence">The stored envelope with the new envelope's sequence, if any.</param>
+    /// <param name="Highest">The highest stored sequence (0 when none).</param>
+    /// <param name="First">The release published or withdrawn.</param>
+    /// <param name="Second">The release a withdrawal's envelope offers.</param>
+    /// <param name="Served">The release the envelope with the highest sequence offers (null when it offers none).</param>
     private sealed record State(
         (byte[] Manifest, byte[] Signature)? SameSequence,
         long Highest,
         DesktopReleaseRow? First,
-        DesktopReleaseRow? Second);
+        DesktopReleaseRow? Second,
+        DesktopReleaseRow? Served);
 
     /// <summary>One cached package; <see cref="Id"/> is the version and the row's SHA-256 (hex), so a cached copy is only served for that row.</summary>
     private sealed class CacheEntry(string id, byte[] bytes)

@@ -1669,6 +1669,11 @@ geri çekilenin yayımlanmış ve henüz geri çekilmemiş olduğunu, zarfın su
 geri çekilenden başka olduğunu ve zarfın onu saklanan boyut, SHA-256 ve yayım anıyla anlattığını denetler; hepsini tek işlemde
 yazar.
 
+**Şu an sunulan sürüm dışında eski bir sürümü geri çekmek** (ör. 1.5.0 sunulurken hatalı eski 1.3.0'ı temizlemek): zarf
+**şu an sunulan sürümü** (1.5.0'ı, kendi paketi ve `published-at`'iyle) sunmalıdır; yoksa geri çekme 1.5.0'ın dağıtımını da
+durdururdu. `withdraw` sunulan sürüm yayımda kalırken hiçbir şey sunmayan ya da daha düşük bir sürüm sunan zarfı reddeder ve
+imzalanacak değerleri yazar. 1.5.0'ın sunulması da durdurulacaksa önce 1.5.0 geri çekilir.
+
 ### 14.4 Hatalı bir sürüm çıktıysa
 
 1. Hemen geri çekin (14.3; çoğu zaman "hiçbir sürüm sunmayan" zarfla). Kurmamış masaüstleri artık kurmaz.
@@ -1683,7 +1688,9 @@ yazar.
 - Reddedilen ya da yarıda kalan bir komut **hiçbir şeyi değiştirmez** (çıkış kodu 1, ne bulunduğunu ve ne yapılacağını söyleyen
   bir paragraf): örneğin "sıra 5 en yüksek saklanan sıra 7'den büyük değil; `--sequence 8` ya da daha büyüğüyle yeniden imzalayın".
 - Aynı komutu yeniden çalıştırmak güvenlidir: aynı zarf zaten saklandıysa komut "zaten yapıldı, bir şey değişmedi" der ve 0 ile
-  biter (bağlantı koptu ve işlemin tamamlanıp tamamlanmadığı bilinmiyorsa yeniden çalıştırın).
+  biter (bağlantı koptu ve işlemin tamamlanıp tamamlanmadığı bilinmiyorsa yeniden çalıştırın). O sürüm o arada geri çekildiyse
+  ya da masaüstlerine artık daha yüksek bir sıra veriliyorsa `publish` bunu ayrıca yazar: eski bir `publish`'i yeniden çalıştırmak
+  sürümü yeniden yayına almaz.
 - İki operatör ya da iki düğüm aynı anda yayımlarsa işlemler SQL'deki bir uygulama kilidiyle sıraya girer ve sıra karar verir:
   ikincisi birincinin yazdığını görür, sırası artık büyük değilse reddedilir. Kilit 30 sn'de alınamazsa komut "SQL'e
   ulaşılamadı" gibi biter ve yeniden çalıştırılabilir.

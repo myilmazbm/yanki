@@ -128,7 +128,7 @@ internal static class UpdatesCommand
         var version = new Argument<string>("version") { Description = "The published version to withdraw." };
         var envelope = new Option<string>("--envelope")
         {
-            Description = "The withdrawal's envelope file: signed with a higher sequence, offering an earlier release or none.",
+            Description = "The withdrawal's envelope file: signed with a higher sequence, offering the release desktops are offered now (when that is not the one withdrawn), an earlier release, or none.",
             HelpName = "file",
             Required = true,
         };
@@ -357,6 +357,16 @@ internal static class UpdatesCommand
                 return ExitCode.Success;
             case UpdateChangeOutcome.AlreadyDone:
                 await output.WriteLineAsync($"This envelope (sequence {manifest.Sequence}, {offer.Version}) was already published by an earlier run; nothing changed.");
+                if (change.Release?.WithdrawnAt is { } withdrawnAt)
+                {
+                    await output.WriteLineAsync($"Note: {offer.Version} was withdrawn at {Time(withdrawnAt)}; its package is not served.");
+                }
+
+                if (change.HighestSequence != manifest.Sequence)
+                {
+                    await output.WriteLineAsync($"Note: desktops are served sequence {change.HighestSequence}, not this envelope; 'yanki updates list' shows what it offers.");
+                }
+
                 return ExitCode.Success;
             case UpdateChangeOutcome.SequenceNotGreater:
                 await error.WriteLineAsync(
@@ -453,6 +463,10 @@ internal static class UpdatesCommand
                 return ExitCode.Failure;
             case UpdateChangeOutcome.FallbackWithdrawn:
                 await error.WriteLineAsync($"yanki updates withdraw: the envelope offers {fallback!.Version}, which was withdrawn at {Time(about!.WithdrawnAt!.Value)}. A withdrawn release is never offered again. Nothing was changed. Offer another published release, or none (--offer-none).");
+                return ExitCode.Failure;
+            case UpdateChangeOutcome.WouldStopCurrentOffer:
+                await error.WriteLineAsync(
+                    $"yanki updates withdraw: desktops are offered {about!.Version} now (sequence {change.HighestSequence}), and it stays published; this envelope offers {(fallback is null ? "no version" : fallback.Version.ToString())}, so the withdrawal would stop {about.Version}'s rollout. Nothing was changed. Sign the withdrawal offering {about.Version}: --version {about.Version} --package <its package> --published-at {Time(about.PublishedAt)} --sequence {NextSequence(change.HighestSequence)}. To stop offering {about.Version} as well, withdraw it first.");
                 return ExitCode.Failure;
             case UpdateChangeOutcome.FallbackMismatch:
                 await error.WriteLineAsync(

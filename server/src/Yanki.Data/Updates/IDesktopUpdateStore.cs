@@ -126,10 +126,20 @@ public enum UpdateChangeOutcome
     /// was rolled back.
     /// </summary>
     PackageCorrupted = 10,
+
+    /// <summary>
+    /// Withdraw: the served envelope offers another release that stays published (<see cref="UpdateChange.Release"/>), and
+    /// the new envelope offers nothing or a lower version, so the withdrawal would stop that release's rollout. The
+    /// withdrawal's envelope must offer that release (or the operator withdraws that one as well, first).
+    /// </summary>
+    WouldStopCurrentOffer = 11,
 }
 
 /// <summary>The result of a publish or a withdrawal.</summary>
 /// <param name="Outcome">How it ended.</param>
 /// <param name="HighestSequence">The highest stored sequence when it ended (0 when none).</param>
-/// <param name="Release">The stored release the outcome is about, when there is one.</param>
+/// <param name="Release">
+/// The stored release the outcome is about, when there is one (for a publish's <see cref="UpdateChangeOutcome.AlreadyDone"/>:
+/// the release, which may have been withdrawn since).
+/// </param>
 public sealed record UpdateChange(UpdateChangeOutcome Outcome, long HighestSequence, DesktopReleaseRow? Release = null);
