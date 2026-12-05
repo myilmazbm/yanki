@@ -75,9 +75,11 @@ internal static class CertificateResolver
 
     /// <summary>
     /// Whether this account has a development certificate Kestrel can serve with: one in CurrentUser\My, valid at
-    /// <paramref name="utcNow"/>, with a private key. Kestrel's own lookup (it binds HTTPS with no certificate of its
-    /// own on <see cref="CertificateSource.DevCert"/>) refuses a missing or expired one only when the listener is
-    /// bound, as an unexplained exception; start-up asks this first so the refusal names the setting.
+    /// <paramref name="utcNow"/>, with a private key and at least <see cref="MinimumDevelopmentCertificateVersion"/>.
+    /// Kestrel's own lookup (it binds HTTPS with no certificate of its own on <see cref="CertificateSource.DevCert"/>)
+    /// refuses any other one only when the listener is bound, as an unexplained exception; start-up and
+    /// <c>yanki doctor</c> ask this first (through <see cref="DevelopmentCertificateProbe"/>) so the refusal names the
+    /// setting.
     /// </summary>
     /// <param name="utcNow">The current time, from the host's <see cref="TimeProvider"/>.</param>
     public static bool HasUsableDevelopmentCertificate(DateTime utcNow)
@@ -92,11 +94,34 @@ internal static class CertificateResolver
                 certificate.NotBefore.ToUniversalTime() <= utcNow &&
                 utcNow <= certificate.NotAfter.ToUniversalTime() &&
                 certificate.Extensions.Any(extension =>
-                    string.Equals(extension.Oid?.Value, DevelopmentCertificateOid, StringComparison.Ordinal));
+                    string.Equals(extension.Oid?.Value, DevelopmentCertificateOid, StringComparison.Ordinal) &&
+                    DevelopmentCertificateVersion(extension.RawData) >= MinimumDevelopmentCertificateVersion);
             certificate.Dispose();
         }
 
         return usable;
+    }
+
+    /// <summary>
+    /// The oldest development certificate format Kestrel accepts: ASP.NET Core 10's
+    /// <c>CertificateManager.CurrentMinimumAspNetCoreCertificateVersion</c>. A certificate made by an older SDK
+    /// carries a lower one, and Kestrel ignores it as if it were missing.
+    /// </summary>
+    private const int MinimumDevelopmentCertificateVersion = 4;
+
+    /// <summary>
+    /// The format version stored in the development certificate's marker extension, read the way Kestrel reads it:
+    /// the first byte, except for the oldest format, whose value is the extension's ASCII friendly name (version 0).
+    /// </summary>
+    private static int DevelopmentCertificateVersion(byte[] rawData)
+    {
+        const string FriendlyName = "ASP.NET Core HTTPS development certificate";
+        if (rawData.Length == 0 || (rawData.Length == FriendlyName.Length && rawData[0] == (byte)'A'))
+        {
+            return 0;
+        }
+
+        return rawData[0];
     }
 
     private static CertificateResolution ResolveFromStore(CertificateOptions options, string section)
