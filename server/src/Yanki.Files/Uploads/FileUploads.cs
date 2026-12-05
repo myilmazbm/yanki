@@ -28,8 +28,8 @@ namespace Yanki.Files.Uploads;
 /// <para>The job after a complete (<see cref="FileJobs.CheckJobType"/>) is enqueued through the seam, on its own
 /// connection, after the attachment row says the move is done; it is not in that transaction because the queue opens
 /// its own connection. If the enqueue fails transiently the complete answers 503 and its repeat enqueues again (the
-/// dedupe key keeps one live job); if the client never repeats, the scan package's sweep finds the pending attachment without a live job
-/// (<c>IX_attachments_pending</c>, docs/data-model.md "Tarama kuyruğu").</para>
+/// dedupe key keeps one live job); if the client never repeats, the scan package's sweep finds the pending attachment
+/// without a live job (<c>IX_attachments_pending</c>, docs/data-model.md "Tarama kuyruğu").</para>
 /// </remarks>
 public sealed partial class FileUploads(
     UploadStore store,
