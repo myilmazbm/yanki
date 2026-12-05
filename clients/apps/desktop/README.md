@@ -1,0 +1,92 @@
+# `@yanki/desktop`
+
+Yankı'nın Windows masaüstü uygulaması (M4, `docs/m4-plan.md` T1, T2, T7): web uygulamasını kurumun kendi düğümünden yükleyen
+ince bir Tauri 2 kabuğu ve web uygulamasının tarayıcı sekmesinin yapamadığı birkaç şey için kullandığı küçük köprü. İşletim
+tarafı (adres, ilkeler, dışarıya giden bağlantılar, kullanıcı verisi): `docs/operations.md` bölüm 13.
+
+## Klasörler
+
+| Yol                       | Ne                                                                                                  |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `src-tauri/`              | Kabuk (Rust). `Cargo.lock` depodadır, sürümler sabittir; `target/` git dışıdır                      |
+| `src-tauri/src/`          | Modüller, aşağıda                                                                                   |
+| `src-tauri/capabilities/` | Yerel sayfaların yetkisi (yalnız `local_*` komutları; uzak kökene asla)                             |
+| `local/`                  | Kabuğun kendi iki sayfası: sunucu adresi (`setup.html`), sunucuya ulaşılamıyor (`unreachable.html`) |
+| `harness/`                | Senaryolar: derlenmiş kabuk ve gerçek bir düğüm, Playwright WebView2'nin hata ayıklama kapısından   |
+
+`src-tauri/src/`: `origin.rs` (T1 (a) kuralı, saf mantık ve birim testleri), `webview.rs` (WebView2 olayları: gezinme,
+doğrulama ve sabitleme, yerel sayfalar ve yeniden deneme, indirmeler, izinler, ilk boyama), `cdp.rs` (WebView2'nin kendi
+DevTools çağrısı: `Network.loadNetworkResource` ile ağ yığınından GET, ilk boyama olayı), `bridge.rs` (köprünün komutları,
+sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, T2 izin listesi), `seams.rs`
+(bildirim, sistem tarayıcısı, Gezgin, evet/hayır sorusu; gerçek ve kayıtlı), `ui.rs` (tepsi, sayaç, görev çubuğu işareti,
+pencere konumu), `downloads.rs`, `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` (güncelleyicinin dikişi),
+`i18n.rs`, `log.rs`, `config.rs`, `shell.rs`.
+
+## Köprü (sürüm 1)
+
+Yalnız sabitlenen kökendeki sayfa çağırabilir (Tauri ACL'i çalışma anında tek kökene verilir; her komut kökeni yeniden
+denetler): `desktop_hello`, `desktop_notify`, `desktop_clear_notifications`, `desktop_set_unread`, `desktop_open_external`,
+`desktop_update_status`, `desktop_update_check`. Kabuktan sayfaya: `desktop://open { path }` olayı ve
+`yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak yoktur. Web tarafı:
+`clients/apps/web/src/platform/desktop.ts` (ilk yükte) ve `desktopBridge.ts` (yalnız kabukta yüklenir).
+
+## Denetimler
+
+`pnpm` görevleri (typecheck, lint) Rust istemez; CI onları her yerde koşar. Rust denetimleri ve senaryolar elle:
+
+```bash
+cd clients/apps/desktop/src-tauri
+CARGO_BUILD_JOBS=12 cargo fmt --check
+CARGO_BUILD_JOBS=12 cargo clippy --release --all-targets -- -D warnings
+CARGO_BUILD_JOBS=12 cargo test --release
+CARGO_BUILD_JOBS=12 cargo build --release        # kurulmaz; target/release/yanki-desktop.exe yerinde çalışır
+```
+
+Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start /b /wait /affinity FFFFFF …` ile koşar.
+
+## Senaryolar
+
+Önce düğüm ve tohum aracı (`dotnet build server/src/Yanki.Server/Yanki.Server.csproj -c Debug` ve
+`server/tools/Yanki.Seed`), sonra `clients/` içinde `pnpm install --frozen-lockfile`:
+
+```bash
+cd clients/apps/desktop
+DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin csp download basics
+DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
+```
+
+Bir koşu tek düğüm başlatır (web uçtan uca düzeneğinin `rig`'i: kendi LocalDB örneği, tohum, üretim ortamı ve CSP'si,
+yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "ön" (`harness/servers.ts`) durur ve düğümün
+`PublicUrl`'i odur: kapanabilir, bir misafir ağı sayfası döndürebilir, ilk ziyareti bir kimlik sağlayıcısına yollayabilir,
+`/api/v1/ping`'i geciktirip değiştirebilir. Kabuk `--test-*` anahtarlarıyla çalışır (`config.rs`): veri klasörü
+`DESKTOP_OUT` altındadır, kayıt defteri bellektedir, bildirim, sistem tarayıcısı ve indirme sorusu açılmaz, loga yazılır;
+pencere gizlidir (`basics`'in ikinci yarısı birkaç saniye görünür, odak almadan). Her kabuk `--quit` ile kapatılır, düğüm,
+LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo>.json`.
+
+| Senaryo        | Gösterdiği                                                                                                                                                                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pin`          | Ping 4 sn geciktirilince köprü o süre boyunca her komutu reddeder; sabitleme doğrulamadan sonra, kabuğun kendi ping'iyle                                                                                                                                             |
+| `errorpage`    | Düğüm kapalıyken hata sayfası sabitlenmez, kabuğun sayfası gelir ve geri sayar; düğüm açılınca kabuk kendiliğinden yükler                                                                                                                                            |
+| `redirects`    | Yapılandırılan kökende 200 dönen misafir ağı sayfası ve yönlendirmeyle varılan kimlik sağlayıcısı köprü alamaz; geri dönüşte düğüm sabitlenir; sabitlemeden sonra kimlik sağlayıcısında yine ret; hiç varılmamış köken ve kabuğun kendi sayfası gezinmede reddedilir |
+| `spelling`     | `http://localhost:<kapı>` verilir, düğüm `127.0.0.1`'e yönlendirir, sabitlenen köken `PublicUrl`'dir                                                                                                                                                                 |
+| `publicorigin` | `publicOrigin` yoksa ya da başka bir kökense köprü yok                                                                                                                                                                                                               |
+| `csp`          | Oturum açık uygulamada köprü çağrıları: sayfada CSP ihlali 0, düğümde rapor 0; köprü dışı komutlar reddedilir                                                                                                                                                        |
+| `download`     | İndirme kabuğun seçtiği klasöre iner (SHA-256 aynı); `.exe` yalnız "evet"te kaydedilir; WebView2'nin indirme penceresi kapalı                                                                                                                                        |
+| `basics`       | Tek örnek, tepsi sayacı, pencere konumu, odak almadan gösterme                                                                                                                                                                                                       |
+| `network`      | Kabuğun ping'i WebView2'nin proxy'sinden geçer; WebView2'nin düğüm dışında denediği adresler (T1 (c))                                                                                                                                                                |
+| `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                  |
+| `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                             |
+
+## Sonraki paketler için
+
+- **`m4-desktop-msi`**: adres kurulumda `HKLM\SOFTWARE\Yanki\Desktop\ServerUrl` (makine) ya da
+  `HKCU\Software\Yanki\Desktop\ServerUrl` (kullanıcı) olarak yazılır, ilke `HKLM\SOFTWARE\Policies\Yanki\Desktop` (`ServerUrl`,
+  `AuthServerAllowlist`). Başlat menüsü kısayolunun uygulama kimliği `Yanki.Desktop`'tır (`seams.rs`, `AUMID`): kabuk sürecine
+  bunu verir, kısayol başka kimlik taşırsa bildirim çıkmaz. `yanki://` kaydının değerleri `links.rs`'deki `registration`'dır
+  (`--open-link "%1"`). Kabuk kendisi kayıt defterine yalnız oturum açılınca başlatma değerini yazar (HKCU `Run`, `Yanki`).
+- **`m4-desktop-update`**: `update.rs` dikiştir (`status`, `look`); bildirimi ve paketi WebView2'nin ağ yığınıyla almak için
+  `cdp::fetch` ve indirmeyi `webview.rs` hazırdır (hedef dosyayı kabuk seçer; `SaveFileSecurityCheckStarting` işleyicisi
+  var, güncelleyicinin kendi indirmesi için bir dal eklenmeli). Köprü komutu değişmeden kalır; sayfa yalnız "bak" der.
+- **`m4-desktop-e2e`**: `harness/lib.ts` (kabuğu başlatma, ikinci başlatma, `attach`) ve `harness/servers.ts` (ön, ileri
+  proxy) yeniden kullanılabilir. Playwright bağlanınca indirmeler `Browser.setDownloadBehavior default` ile kabuğa geri
+  verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi).

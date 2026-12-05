@@ -549,27 +549,26 @@ export const scenarios: Record<string, Scenario> = {
     const { rig } = ctx;
     const proxy = await startForwardProxy();
     const port = await freePort();
+    // With the shell's WinHTTP resolver (policy.rs) WebView2 ignores a command-line proxy altogether (observed: nothing
+    // reached the proxy), so this run takes WebView2's own resolver back; which services WebView2 calls does not
+    // depend on the resolver. The loopback exception is taken away: the node's traffic, the shell's ping included,
+    // passes the proxy, and everything else is refused there and recorded.
+    const extra = [
+      '--test-own-proxy-resolver',
+      '--test-proxy-server',
+      `127.0.0.1:${String(proxy.port)}`,
+      '--test-proxy-bypass',
+      '<-loopback>',
+    ];
     try {
       return await withShell(
         {
           name: 'network',
           data: await freshData(ctx, 'network'),
-          args: args(`${rig.front.origin}/`, port, [
-            '--test-proxy-server',
-            `127.0.0.1:${String(proxy.port)}`,
-            '--test-proxy-bypass',
-            '<-loopback>',
-          ]),
+          args: args(`${rig.front.origin}/`, port, extra),
         },
         async (shell) => {
           const grant = await shell.waitFor('bridge.granted', () => true, 60_000);
-          const { browser, context, page } = await attach(port, rig.front.origin);
-          await signIn(context, rig, 3);
-          await page.goto(`${rig.front.origin}/`);
-          await page.waitForSelector('nav', { timeout: 30_000 });
-          await browser.close();
-          // Long enough for the background services a fresh profile starts.
-          await sleep(45_000);
           const shellPing = rig.front.pings.find(
             (p) => p.at >= shell.spawnedAt && !p.cookie && p.at <= grant.t,
           );
@@ -577,13 +576,18 @@ export const scenarios: Record<string, Scenario> = {
             shellPing?.via === 'test-proxy',
             "the shell's ping did not go through WebView2's proxy",
           );
-          const hosts = [...new Set(proxy.refused.map((r) => r.host))].sort((a, b) =>
-            a < b ? -1 : 1,
-          );
+          const { browser, context, page } = await attach(port, rig.front.origin);
+          await signIn(context, rig, 3);
+          await page.goto(`${rig.front.origin}/`);
+          await page.waitForSelector('nav', { timeout: 30_000 });
+          await browser.close();
+          // Long enough for the background services a fresh profile starts.
+          await sleep(45_000);
           return {
-            pingThroughProxy: shellPing.via,
-            pingFetchMode: shellPing.fetchMode,
-            refusedHosts: hosts,
+            ping: { via: shellPing.via, fetchMode: shellPing.fetchMode, cookie: shellPing.cookie },
+            refusedHosts: [...new Set(proxy.refused.map((r) => r.host))].sort((a, b) =>
+              a < b ? -1 : 1,
+            ),
             refusedCount: proxy.refused.length,
             forwardedCount: proxy.forwarded.length,
           };
@@ -599,14 +603,15 @@ export const scenarios: Record<string, Scenario> = {
     return measureStartup(ctx);
   },
 
-  /** The ~0.95 s start-up stall of the study: navigation start to the first response, per proxy resolution mode. */
+  /** The ~0.95 s start-up stall of the study: navigation start to the first response, per proxy resolution kind. */
   async stall(ctx) {
     const { rig } = ctx;
     const template = await signedInTemplate(ctx, 'stall-template', 5);
+    // The shell passes --use-system-proxy-resolver; `webview2-resolver` takes it away, `no-proxy` drops proxies.
     const variants: Record<string, string[]> = {
-      default: [],
-      'no-proxy-server': ['--test-browser-arg', '--no-proxy-server'],
-      'system-proxy-resolver': ['--test-browser-arg', '--use-system-proxy-resolver'],
+      shell: [],
+      'webview2-resolver': ['--test-own-proxy-resolver'],
+      'no-proxy': ['--test-own-proxy-resolver', '--test-browser-arg', '--no-proxy-server'],
     };
     const runs: Record<string, { navToContentMs: number; startToFirstPaintMs: number }[]> = {};
     const rounds = Number(process.env.DESKTOP_STALL_ROUNDS ?? '8');

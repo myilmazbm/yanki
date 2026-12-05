@@ -1506,3 +1506,56 @@ ayarlıyken Error verir. Prova `deploy\windows\Invoke-YankiFaultDrill.ps1` ile y
 değişkeni yalnız durmuş servisin ortamına koyar, servisin 1067 ile bitip yeni bir süreçte yeniden başladığını görür,
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
 -RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
+
+## 13. Masaüstü uygulaması (M4)
+
+Masaüstü uygulaması (`yanki-desktop.exe`, Tauri 2 ve WebView2) web uygulamasını kurumun kendi Yankı sunucusundan yükleyen ince
+bir penceredir; arayüzün sürümü sunucununkidir. Paketleme ve sessiz kurulum `m4-desktop-msi`'nin, güncelleme
+`m4-desktop-update`'in işidir; bu bölüm kabuğun kendisini anlatır.
+
+**Sunucu adresi.** Sırayla: ilke anahtarı `HKLM\SOFTWARE\Policies\Yanki\Desktop`, değer `ServerUrl` (REG_SZ); kurulumun
+yazdığı `HKLM\SOFTWARE\Yanki\Desktop\ServerUrl` (makine kapsamı) ya da `HKCU\Software\Yanki\Desktop\ServerUrl` (kullanıcı
+kapsamı); hiçbiri yoksa ilk açılışta kullanıcıya sorulur. Yalnız `https` adresi kabul edilir (`http` yalnız loopback'te,
+geliştirme için). İlkedeki adres geçersizse uygulama bunu söyler ve kullanıcıya sormaz; kurulumun değeri geçersizse
+kullanıcıya sorulur.
+
+**Köken ve köprü.** Uygulama adresi yükler, sunucunun yönlendirmelerini izler; hata olmayan bir sayfa yüklendiğinde o
+kökenin `GET /api/v1/ping` yanıtını **kendisi**, WebView2'nin ağ yığınından (aynı proxy, PAC ve sertifika deposuyla) alır
+ve yalnız `publicOrigin` o kökene eşitse kökeni sabitler; masaüstü özellikleri (bildirim, tepsi sayacı, dış bağlantı)
+yalnız o kökendeki sayfaya açıktır. Bu yüzden `Yanki:Server:PublicUrl` istemcilerin gördüğü https adresi olmalıdır;
+ayarlanmamışsa masaüstü uygulaması çalışır ama bildirim ve sayaç vermez. Kimlik sağlayıcısının sayfası (ADFS) aynı
+pencerede açılır; oraya köprü verilmez.
+
+**Proxy.** Uygulama Windows'un proxy ayarlarını (açık proxy, PAC, otomatik algılama) WinHTTP'nin çözümleyicisiyle kullanır
+(WebView2'nin belgeli `--use-system-proxy-resolver` anahtarı): WebView2'nin kendi çözümleyicisi "Ayarları otomatik algıla"
+açık makinede her açılışta WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir; WinHTTP sistemin paylaşılan
+önbelleğini kullanır. Kökenin doğrulanması da (yukarıda) aynı yoldan geçer.
+
+**Windows ile oturum açma.** Tarayıcıdaki gibi Windows'un bölge ayarı belirler: sunucu ve ADFS "Yerel intranet"
+bölgesindeyse oturum sessiz açılır. Bölge ayarı kullanılmayan kurumlar için isteğe bağlı ilke değeri
+`HKLM\SOFTWARE\Policies\Yanki\Desktop\AuthServerAllowlist` (REG_SZ; virgülle ayrılmış ana makine adları ya da `*.alan`
+desenleri, ör. `yanki.corp.example,adfs.corp.example`) uygulamaya WebView2'nin `--auth-server-allowlist` anahtarını
+verdirir. Bu, Microsoft'un WebView2 için desteklediği bir ayar değildir; her WebView2 ana sürümünde yeniden sınanır.
+Geçersiz bir değer (boşluk, şema, kapı, başka bir anahtar) bütünüyle yok sayılır ve uygulama logunda görünür.
+
+**Sunucudan başka yere giden bağlantılar.** Uygulamanın kendisi yalnız yapılandırılan sunucuya (ve yönlendirdiği kimlik
+sağlayıcısına) gider. Kabuk WebView2'de belgeli yollarla kapatabildiğini kapatır: SmartScreen itibar denetimi
+(`IsReputationCheckingRequired = false`; indirilen dosyalar Microsoft'a sorulmaz) ve tarayıcı eklentileri. Bir test
+proxy'siyle gözlenen (WebView2 158, yeni profil, oturum açık uygulama, 45 sn): WebView2 açılışta Microsoft'un yapılandırma
+ve deney hizmetine (`config.edge.skype.com:443`) bağlanmayı dener; kabuk bunu kapatamaz. Kapalı ağda bu bağlantı yalnız
+başarısız olur, uygulamayı etkilemez. Durdurmak için WebView2 ilkesi: `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2`,
+`ExperimentationAndConfigurationServiceControl` = `0` (REG_DWORD, "RestrictedMode"; Microsoft önermez, ama yapılandırma
+yükünü de kapatır). WebView2'nin ağ yığını dışında kalan ve bu gözlemin göremediği iki yol: WebView2 çalışma zamanının
+güncellemesi (Microsoft Edge Update hizmeti; Edge güncelleme ilkeleriyle yönetilir) ve çökme raporları (Windows Hata
+Bildirimi; Windows'un kendi ilkesiyle kapatılır).
+
+**Pencere, tepsi, indirme.** Pencereyi kapatmak uygulamayı tepside bırakır; tepsi menüsündeki "Çık" uygulamayı bitirir.
+Tepsi simgesi ve görev çubuğu düğmesi okunmamış konuşma sayısını gösterir. Tepsi menüsündeki "Oturum açılınca başlat"
+kullanıcının `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` anahtarına `Yanki` değerini yazar (uygulama tepside,
+pencere açılmadan başlar). İndirmeler kullanıcının İndirilenler klasörüne gider, ilerleme görev çubuğu düğmesinde görünür;
+çalıştırılabilir türler (exe, msi, ps1 ve benzerleri) ancak kullanıcı onaylarsa kaydedilir.
+
+**Kullanıcı verisi.** `%LOCALAPPDATA%\Yanki\Desktop`: WebView2 profili (`WebView2\`: oturum çerezi, IndexedDB, önbellek),
+`settings.json` (kullanıcının verdiği adres), `state.json` (sabitlenen köken), `window-state.json`, `logs\shell.jsonl`
+(kabuğun logu: köken ve olay türleri; belirteç, mesaj, dosya adı ya da tam adres yazılmaz). Uygulamayı sıfırlamak için
+uygulama kapalıyken bu klasör silinir.

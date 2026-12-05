@@ -55,6 +55,7 @@ pub fn parse(args: &[String]) -> Config {
                     c.test_args.extra.push(v);
                 }
             }
+            "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
             "--test-download-dir" => c.test_download_dir = Some(PathBuf::from(value())),
             "--test-download-answer" => c.test_download_answer = Some(value()),
             "--test-policy-url" => c.test_policy_url = Some(value()),

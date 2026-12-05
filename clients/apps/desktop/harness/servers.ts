@@ -263,6 +263,10 @@ export interface ForwardProxy {
   close(): Promise<void>;
 }
 
+const CRLF = String.fromCharCode(13, 10);
+const FORBIDDEN = `HTTP/1.1 403 Forbidden${CRLF}${CRLF}`;
+const ESTABLISHED = `HTTP/1.1 200 Connection Established${CRLF}${CRLF}`;
+
 const isLoopback = (host: string) =>
   host === '127.0.0.1' || host === 'localhost' || host === '[::1]';
 
@@ -313,11 +317,25 @@ export async function startForwardProxy(): Promise<ForwardProxy> {
     });
     pipeUpgrade(forwardedReq, socket, head, Number(target.port || 80), sockets);
   });
-  server.on('connect', (req: IncomingMessage, socket: Socket) => {
-    const [host = ''] = (req.url ?? '').split(':');
-    // https through the proxy: never forwarded (the scenarios use http on loopback only).
-    refused.push({ at: Date.now(), host });
-    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  server.on('connect', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+    const [host = '', p = '443'] = (req.url ?? '').split(':');
+    if (!isLoopback(host)) {
+      refused.push({ at: Date.now(), host });
+      socket.end(FORBIDDEN);
+      return;
+    }
+    // A tunnel to loopback: Chromium sends ws:// through an explicit proxy this way.
+    forwarded.push({ at: Date.now(), host: req.url ?? '', path: '(tunnel)' });
+    const upstream = connect(Number(p), '127.0.0.1', () => {
+      socket.write(ESTABLISHED);
+      if (head.length > 0) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    sockets.add(upstream);
+    upstream.on('close', () => sockets.delete(upstream));
+    upstream.on('error', () => socket.destroy());
+    socket.on('error', () => upstream.destroy());
   });
   await new Promise<void>((ok) => server.listen(port, '127.0.0.1', ok));
   return {

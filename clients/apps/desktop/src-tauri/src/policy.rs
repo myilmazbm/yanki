@@ -9,6 +9,13 @@
 /// The value under `address::POLICY_KEY` that names the hosts Windows sign-in may answer.
 pub const AUTH_ALLOWLIST_VALUE: &str = "AuthServerAllowlist";
 
+/// Proxy resolution through WinHTTP (documented WebView2 browser flag). With "automatically detect settings" on,
+/// WebView2's own resolver runs WPAD discovery afresh in every new browser process before the first request, about
+/// 0.95 s on the machine it was measured on (`stall` scenario: 6 of 8 starts 0.95-0.97 s from navigation start to the
+/// first response, 0.05-0.06 s with this flag); WinHTTP's resolver uses the system's shared auto-proxy cache. Proxy,
+/// PAC and WPAD settings are honoured either way.
+pub const SYSTEM_PROXY_RESOLVER_ARG: &str = "--use-system-proxy-resolver";
+
 /// Edge features wry turns off by default. `additional_browser_args` replaces wry's default, so they are repeated.
 pub const WRY_DEFAULT_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
@@ -72,11 +79,16 @@ pub struct TestArgs {
     pub proxy_server: Option<String>,
     pub proxy_bypass: Option<String>,
     pub extra: Vec<String>,
+    /// Leave proxy resolution to WebView2's own resolver (the `stall` scenario's comparison).
+    pub own_proxy_resolver: bool,
 }
 
 /// The whole `AdditionalBrowserArguments` string.
 pub fn browser_args(allowlist: Option<&[String]>, test: &TestArgs) -> String {
     let mut args = vec![WRY_DEFAULT_ARGS.to_string()];
+    if !test.own_proxy_resolver {
+        args.push(SYSTEM_PROXY_RESOLVER_ARG.to_string());
+    }
     if let Some(entries) = allowlist {
         args.push(allowlist_arg(entries));
     }
@@ -127,7 +139,7 @@ mod tests {
     #[test]
     fn no_signin_switch_by_default() {
         let args = browser_args(None, &TestArgs::default());
-        assert_eq!(args, WRY_DEFAULT_ARGS);
+        assert_eq!(args, format!("{WRY_DEFAULT_ARGS} {SYSTEM_PROXY_RESOLVER_ARG}"));
         assert!(!args.contains("auth-server"));
         let with = browser_args(Some(&["yanki.corp.example".to_string()]), &TestArgs::default());
         assert!(with.ends_with(" --auth-server-allowlist=yanki.corp.example"));
