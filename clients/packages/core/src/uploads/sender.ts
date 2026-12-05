@@ -303,8 +303,8 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
                 maxAttempts: 3,
                 allowed,
                 onOpened: (thumbnailId) => {
-                  // The file was cancelled or restarted while the thumbnail opened.
-                  if (file.controller !== controller) {
+                  // The file was cancelled, failed or restarted while the thumbnail opened.
+                  if (file.controller !== controller || controller.signal.aborted) {
                     cancel(thumbnailId);
                     return;
                   }
@@ -355,6 +355,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         // A session that cannot continue is opened afresh by a retry; the old one (and its
         // thumbnail) is given up on the server rather than left to hold the unsent limit.
         if (reason !== 'network') {
+          controller.abort(); // its thumbnail stops too
           cancel(file.uploadId);
           cancel(file.thumbnailId);
           delete file.uploadId;
