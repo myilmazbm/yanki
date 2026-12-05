@@ -10,6 +10,10 @@ namespace Yanki.Server.FileMessages;
 /// <c>api</c> node claims it and publishes through <see cref="IAttachmentVerdictPublisher"/>. Every <c>api</c> node runs
 /// one; the queue hands each job to one of them. The rev is in SQL already, so a late publication only delays what the
 /// clients' reconciliation would find anyway; a repeated one is harmless.
+/// <para>Open (for the lead, not settled): the job is written after the verdict's transaction commits, and an <c>api</c>
+/// node publishes directly without one. A publication lost between that commit and the publish or the enqueue (the node
+/// stops, or the publish fails once) is never retried: connected clients see the new state only at their next
+/// reconciliation. Writing this job inside the verdict's batch whenever a rev is taken would close it.</para>
 /// </summary>
 /// <remarks>
 /// The loop claims a batch, publishes each, completes it, and polls again after <see cref="IdleDelay"/> when the queue

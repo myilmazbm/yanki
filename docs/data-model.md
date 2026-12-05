@@ -784,9 +784,12 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu (her zaman tamamlamadan sonra gelir) küçük resmin temiz durumunu
   okur ve `has_preview = 1`'i o yazar.
   Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
-  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur.
+  değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur. Açık (liderin
+  kararı): yayın ve `file-verdict-publish` işi sonucun işlemi commit edildikten sonra yapılır; arada kaybolan yayın (düğüm
+  durur ya da yayın bir kez hata verir) yeniden denenmez, bağlı istemci yeni durumu ancak sonraki uzlaştırmasında görür.
 - **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
-  politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer.
+  politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer
+  (satırı lider ekler; o satıra kadar yalnız testler çağırır).
 
 **Ölçüm** (2026-12-05, bu paket; LocalDB, aynı makinede pilot 24–31'de çalışırken, ölçüm 0–23'te; `HotPathBenchmark`,
 `YANKI_BENCH=1`, `YANKI_BENCH_DB`). Veritabanı 2.033.000 mesaj (1M mesajlı bir sıcak konuşma, 2.000 × 500), 206.700 bağlı ek,
@@ -805,6 +808,10 @@ her ölçüm 300 ısınma + 3.000 ardışık çağrı, tek bağlantı. Sayılar 
 Sonraki yapının ilk turundaki 4 ms'lik p99'lar aynı dakikada üç okumada birden görüldü (makine paylaşımı; ikinci turda yok).
 Metin yolunun ek okuma yapmadığı mantıksal okumayla da sınandı: yakalamanın 500 metin satırında `attachments` hiç okunmaz
 (`STATISTICS IO`'da tablo yok); 50 dosya mesajlı sayfada 50 arama, 200 okuma. Sayılar tanı amaçlıdır.
+**Ölçülmeyenler** (açık, liderin kararı): M3'ün karışık yükü saniyede beş dosya mesajıyla (onay ve dağıtım yüzdelikleri),
+dosya mesajlarından oluşan bir yakalama okuması ve eşzamanlı gönderim. Yukarıdaki sayılar tek bağlantılı ardışık
+çağrılardır; dosya mesajlarının M3 sınırlarına (onay p99 < 30 ms, 10 bin bağlantıda dağıtım < 150 ms) maliyeti henüz
+gösterilmedi.
 
 ## Neden sıralı GUID (ve neden `Guid.NewGuid()` değil)
 
