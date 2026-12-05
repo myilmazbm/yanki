@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Domain;
+using Yanki.Core.Files;
 using Yanki.Core.Identity;
 using Yanki.Core.Ids;
 using Yanki.Data.Modeling;
@@ -76,6 +77,7 @@ public sealed class SqlChatMessageWriter(
     private const byte StatusRootNotFound = 5;
     private const byte StatusEveryoneNotAllowed = 6;
     private const byte StatusArchived = 7;
+    private const byte StatusAttachmentRejected = 8;
 
     // The numbers 0..19: the positions of the user ids in a stored mention list (docs/data-model.md "Mention listesi").
     private const string MentionPositions =
@@ -83,11 +85,16 @@ public sealed class SqlChatMessageWriter(
 
     // The result of an append or classification, always one row: status, seq, members_rev, sender_is_member, then
     // the stored message (duplicate only). @existing_* come from the duplicate lookup.
-    private const string ResultSql = $"""
+    private static readonly string ResultSql = BuildResultSql(attachments: false);
+
+    // M4: the same, with the attachments the bind read (@attachments) after the message columns of the status row.
+    private static readonly string AttachmentResultSql = BuildResultSql(attachments: true);
+
+    private static string BuildResultSql(bool attachments) => $"""
         IF @status IS NOT NULL
         BEGIN
             SELECT @status, @seq, @members_rev, CONVERT(bit, CASE WHEN @status = 0 THEN 1 ELSE 0 END),
-                   {ChatSql.NullMessageColumns};
+                   {ChatSql.NullMessageColumns}{(attachments ? ", @attachments" : string.Empty)};
         END
         ELSE IF @existing_conversation <> @conversation_id
         BEGIN
@@ -113,7 +120,7 @@ public sealed class SqlChatMessageWriter(
         WHERE m.sender_id = @sender_id AND m.client_msg_id = @client_msg_id;
         """;
 
-    private const string ClassifySql = $"""
+    private static readonly string ClassifySql = $"""
         SET NOCOUNT ON;
 
         DECLARE @status tinyint, @seq bigint, @members_rev bigint;
@@ -131,10 +138,24 @@ public sealed class SqlChatMessageWriter(
         {ResultSql}
         """;
 
-    // Every append shape: index (reply ? 4 : 0) | (users ? 2 : 0) | (everyone ? 1 : 0). Shape 0, the root send without
-    // mentions, is the M2 statements plus the archive check in the condition of the UPDATE that allocates the seq and the
-    // sender's mention counter in the statement that moves their cursor (T4, T6).
+    // Every append shape: index (attachments ? 8 : 0) | (reply ? 4 : 0) | (users ? 2 : 0) | (everyone ? 1 : 0). Shape 0,
+    // the root send without mentions, is the M2 statements plus the archive check in the condition of the UPDATE that
+    // allocates the seq and the sender's mention counter in the statement that moves their cursor (T4, T6). The shapes
+    // without attachments (0 to 7) run M3's statements (M4: "attachmentIds taşımayan gönderim M3'e göre hiçbir ek ifade
+    // çalıştırmaz"); only a duplicate's read-back carries the guarded attachment column every message read has.
     private static readonly string[] AppendSqlByShape = BuildAppendShapes();
+
+    // M4 (T10): the attachment units of a file message's n attachments (MessageStateSize.AttachmentUnits, the one
+    // formula), as a T-SQL expression of @attachment_count; 0 for none.
+    private static readonly string AttachmentUnitsSql = BuildAttachmentUnitsSql();
+
+    // M4: the number of a message's attachments, for the fit checks of an edit and a reaction (a file message only): one
+    // range on the index the reads use. A bound attachment never changes its binding, so no lock is needed.
+    private const string AttachmentCountSql = $"""
+        SELECT @attachment_count = COUNT(*)
+        FROM dbo.attachments AS a WITH (FORCESEEK ({ChatSql.AttachmentIndex} (message_id)))
+        WHERE a.message_id IS NOT NULL AND a.message_id = @message_id;
+        """;
 
     // Edit (T2), in the protocol's order after the per-conversation budget. Statuses are MessageWriteStatus values.
     private static readonly string EditSql = $"""
@@ -144,7 +165,7 @@ public sealed class SqlChatMessageWriter(
         DECLARE @status tinyint, @members_rev bigint, @rev bigint, @visible_from bigint, @role tinyint;
         DECLARE @type tinyint, @archived bit, @member_count int, @team_id uniqueidentifier, @required tinyint;
         DECLARE @seq bigint, @sender uniqueidentifier, @deleted_at datetime2(3), @created_at datetime2(3);
-        DECLARE @same bit, @metadata_units int;
+        DECLARE @same bit, @metadata_units int, @kind tinyint, @attachment_count int = 0;
 
         BEGIN TRANSACTION;
 
@@ -169,7 +190,7 @@ public sealed class SqlChatMessageWriter(
             -- "No change": the body equal unit for unit (binary, with its length: a string comparison ignores trailing
             -- spaces) and the mention list equal as a set (same flag, same length, every new id stored).
             SELECT @seq = m.seq, @sender = m.sender_id, @deleted_at = m.deleted_at, @created_at = m.created_at,
-                   @metadata_units = ISNULL(DATALENGTH(m.metadata), 0) / 2,
+                   @metadata_units = ISNULL(DATALENGTH(m.metadata), 0) / 2, @kind = m.kind,
                    @same = CASE
                        WHEN DATALENGTH(m.body) = DATALENGTH(@body)
                             AND CONVERT(varbinary(8000), m.body) = CONVERT(varbinary(8000), @body)
@@ -187,8 +208,10 @@ public sealed class SqlChatMessageWriter(
             FROM dbo.messages AS m
             WHERE m.id = @message_id AND m.conversation_id = @conversation_id;
 
+            -- M4 step 5b: an empty body only for a file message (its caption), right after the message step.
             SET @status = CASE
                 WHEN @seq IS NULL OR @seq < @visible_from OR @deleted_at IS NOT NULL THEN 2
+                WHEN DATALENGTH(@body) = 0 AND @kind <> 2 THEN 10
                 WHEN @sender <> @actor_id THEN 3
                 WHEN @same = 1 THEN 4
                 WHEN @archived = 1 THEN 5
@@ -200,7 +223,13 @@ public sealed class SqlChatMessageWriter(
                 {EveryoneCheckSql(statusCode: 7, actor: "@actor_id", writeCount: true)}
             END;
 
-            IF @status IS NULL AND DATALENGTH(@body) / 2 + @metadata_units > @max_units
+            -- M4: a file message's attachments count in the fit (MessageStateSize.AttachmentUnits).
+            IF @status IS NULL AND @kind = 2
+            BEGIN
+                {AttachmentCountSql}
+            END;
+
+            IF @status IS NULL AND DATALENGTH(@body) / 2 + @metadata_units + {AttachmentUnitsSql} > @max_units
             BEGIN
                 SET @status = 9;
             END;
@@ -235,12 +264,13 @@ public sealed class SqlChatMessageWriter(
     // order they were added, at most 5 ids per entry and 20 over the summary, an entry leaves at count 0, an empty
     // summary is NULL. Strings are built unescaped (only STRING_ESCAPE's JSON escapes on the emoji, which a standard
     // emoji never needs); the nvarchar text reaches the UTF-8 column through SQL Server's own conversion.
-    private const string ReactSql = $"""
+    private static readonly string ReactSql = $"""
         SET XACT_ABORT ON;
         SET NOCOUNT ON;
 
         DECLARE @status tinyint, @members_rev bigint, @rev bigint, @visible_from bigint, @archived bit;
         DECLARE @seq bigint, @deleted_at datetime2(3), @text_units int, @summary nvarchar(4000), @has bit;
+        DECLARE @kind tinyint, @attachment_count int = 0;
         DECLARE @idx int, @entry nvarchar(4000), @count int, @entry_ids int, @ids int, @listed nvarchar(4000);
         DECLARE @new_entry nvarchar(4000), @new_summary nvarchar(4000);
 
@@ -263,10 +293,17 @@ public sealed class SqlChatMessageWriter(
         END
         ELSE
         BEGIN
-            SELECT @seq = m.seq, @deleted_at = m.deleted_at, @summary = m.reaction_summary,
+            SELECT @seq = m.seq, @deleted_at = m.deleted_at, @summary = m.reaction_summary, @kind = m.kind,
                    @text_units = (ISNULL(DATALENGTH(m.body), 0) + ISNULL(DATALENGTH(m.metadata), 0)) / 2
             FROM dbo.messages AS m
             WHERE m.id = @message_id AND m.conversation_id = @conversation_id;
+
+            -- M4: a file message's attachments count in the fit (MessageStateSize.AttachmentUnits).
+            IF @kind = 2 AND @deleted_at IS NULL
+            BEGIN
+                {AttachmentCountSql}
+                SET @text_units = @text_units + {AttachmentUnitsSql};
+            END;
 
             IF @seq IS NULL OR @seq < @visible_from OR @deleted_at IS NOT NULL
             BEGIN
@@ -394,7 +431,7 @@ public sealed class SqlChatMessageWriter(
 
         DECLARE @status tinyint, @members_rev bigint, @rev bigint, @visible_from bigint, @role tinyint;
         DECLARE @type tinyint, @archived bit, @team_id uniqueidentifier, @required tinyint, @moderator bit;
-        DECLARE @seq bigint, @sender uniqueidentifier, @deleted_at datetime2(3);
+        DECLARE @seq bigint, @sender uniqueidentifier, @deleted_at datetime2(3), @kind tinyint;
 
         BEGIN TRANSACTION;
 
@@ -419,7 +456,7 @@ public sealed class SqlChatMessageWriter(
         END
         ELSE
         BEGIN
-            SELECT @seq = m.seq, @sender = m.sender_id, @deleted_at = m.deleted_at
+            SELECT @seq = m.seq, @sender = m.sender_id, @deleted_at = m.deleted_at, @kind = m.kind
             FROM dbo.messages AS m
             WHERE m.id = @message_id AND m.conversation_id = @conversation_id;
 
@@ -466,6 +503,17 @@ public sealed class SqlChatMessageWriter(
 
             -- The summary is empty now; the rows go with it, so the summary and the reactions table agree.
             DELETE FROM dbo.reactions WHERE message_id = @message_id;
+
+            -- M4 (T10): a deleted message carries no attachment; its files are condemned for the sweeper (the binding
+            -- stays, so no other message can bind them). Under the conversation lock, after the message (lock order
+            -- conversations, then attachments).
+            IF @kind = 2
+            BEGIN
+                UPDATE a
+                   SET deleted_at = @now
+                  FROM dbo.attachments AS a WITH (FORCESEEK ({ChatSql.AttachmentIndex} (message_id)))
+                 WHERE a.message_id IS NOT NULL AND a.message_id = @message_id AND a.deleted_at IS NULL;
+            END;
 
             INSERT INTO dbo.message_changes (conversation_id, seq, message_id, rev, kind, changed_at)
             VALUES (@conversation_id, @seq, @message_id, @rev, 1, SYSUTCDATETIME());
@@ -517,13 +565,20 @@ public sealed class SqlChatMessageWriter(
             throw new ArgumentException("A mention of everyone needs the rule (ChatAppendRequest.Everyone).", nameof(request));
         }
 
+        // M4 (T10): the caller validated the list (1 to 10 distinct non-zero ids); an empty list is none.
+        byte[]? attachmentIds = request.AttachmentIds is { Count: > 0 } listed ? MessageStateCodec.EncodeAttachmentIds(listed) : null;
+        if (attachmentIds is { Length: > 16 * FileContract.MaxAttachmentsPerMessage })
+        {
+            throw new ArgumentException("A message binds at most 10 attachments.", nameof(request));
+        }
+
         Guid id = ids.Next();
         DateTime createdAt = SqlTime.UtcNow(timeProvider);
 
         // The stage timing (finding 3) rides on ChatSql's own stamps; the body stays the plain result read.
         return ChatSql.RunAsync(
             connections,
-            AppendSqlByShape[(reply ? 4 : 0) | (users ? 2 : 0) | (everyone ? 1 : 0)],
+            AppendSqlByShape[(attachmentIds is not null ? 8 : 0) | (reply ? 4 : 0) | (users ? 2 : 0) | (everyone ? 1 : 0)],
             command =>
             {
                 AddKeyParameters(command, request);
@@ -544,6 +599,14 @@ public sealed class SqlChatMessageWriter(
                 if (everyone)
                 {
                     AddEveryoneRule(command, request.Everyone!);
+                }
+
+                if (attachmentIds is not null)
+                {
+                    command.Parameters.Add("@attachment_ids", SqlDbType.VarBinary, 16 * FileContract.MaxAttachmentsPerMessage).Value = attachmentIds;
+
+                    // Completed more than UnboundUploadLifetime ago: expired (T8), refused by the bind.
+                    SqlTime.AddTimestamp(command, "@unbound_after", createdAt - FileContract.UnboundUploadLifetime);
                 }
             },
             (command, ct) => ReadResultAsync(command, request, id, createdAt, ct),
@@ -739,20 +802,52 @@ public sealed class SqlChatMessageWriter(
 
     private static string[] BuildAppendShapes()
     {
-        var shapes = new string[8];
-        for (int shape = 0; shape < 8; shape++)
+        var shapes = new string[16];
+        for (int shape = 0; shape < 16; shape++)
         {
-            shapes[shape] = BuildAppendSql(reply: (shape & 4) != 0, users: (shape & 2) != 0, everyone: (shape & 1) != 0);
+            shapes[shape] = BuildAppendSql(
+                attachments: (shape & 8) != 0,
+                reply: (shape & 4) != 0,
+                users: (shape & 2) != 0,
+                everyone: (shape & 1) != 0);
         }
 
         return shapes;
     }
 
+    /// <summary>M4: <see cref="MessageStateSize.AttachmentUnits"/> of <c>@attachment_count</c> (0 to 10), as T-SQL.</summary>
+    private static string BuildAttachmentUnitsSql()
+    {
+        var sql = new StringBuilder("(CASE @attachment_count");
+        for (int count = 1; count <= FileContract.MaxAttachmentsPerMessage; count++)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" WHEN {count} THEN {MessageStateSize.AttachmentUnits(count)}");
+        }
+
+        return sql.Append(" ELSE 0 END)").ToString();
+    }
+
+    /// <summary>
+    /// The condition an attachment row <c>a</c> meets to be bound by this send (docs/protocol.md "Gönderim (M4)" step 8):
+    /// the sender's file upload (not a thumbnail) of this conversation, stored (its move to the final key finished),
+    /// bound to no message, not found harmful, and not expired (completed less than <c>UnboundUploadLifetime</c> ago).
+    /// </summary>
+    private const string BindableSql = """
+        a.kind = 0 AND a.uploader_id = @sender_id AND a.conversation_id = @conversation_id
+                                 AND a.stored_at IS NOT NULL AND a.message_id IS NULL AND a.scan_status <> 2
+                                 AND a.created_at > @unbound_after
+        """;
+
+    // The positions 0..9 of the ids in @attachment_ids (16 bytes each, request order).
+    private const string AttachmentPositions =
+        "(VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9))";
+
     /// <summary>
     /// The append batch of one request shape. Statuses: 0 appended, 3 not member, 5 root not found, 6 mention of
-    /// everyone not allowed, 7 archived (AppendStatus values); 1 and 2 come from the duplicate lookup.
+    /// everyone not allowed, 7 archived, 8 attachment rejected (AppendStatus values); 1 and 2 come from the duplicate
+    /// lookup.
     /// </summary>
-    private static string BuildAppendSql(bool reply, bool users, bool everyone)
+    private static string BuildAppendSql(bool attachments, bool reply, bool users, bool everyone)
     {
         var sql = new StringBuilder();
         sql.Append("""
@@ -763,6 +858,11 @@ public sealed class SqlChatMessageWriter(
             DECLARE @existing_conversation uniqueidentifier, @existing_seq bigint;
 
             """);
+        if (attachments)
+        {
+            sql.Append("DECLARE @attachments nvarchar(max);\n");
+        }
+
         if (reply)
         {
             sql.Append("DECLARE @visible_from bigint;\n");
@@ -858,6 +958,37 @@ public sealed class SqlChatMessageWriter(
             """);
         }
 
+        if (attachments)
+        {
+            // M4 step 8, under the conversation lock: each attachment is read under its own row lock (the UPDATE's
+            // update lock on a key seek, then the exclusive lock of the bind) and bound to the new message at its
+            // position; one that fails the check leaves the count short and the whole send rolls back (no seq, no bind).
+            // Its state is then read under that lock into @attachments: the state the event carries. A scan result
+            // takes the conversation lock first, so it cannot change between the bind and the commit.
+            sql.Append(CultureInfo.InvariantCulture, $"""
+                        IF @seq IS NOT NULL AND @status IS NULL
+                        BEGIN
+                            UPDATE a
+                               SET message_id = @id, position = n.i
+                              FROM {AttachmentPositions} AS n (i)
+                              INNER LOOP JOIN dbo.attachments AS a WITH (FORCESEEK, ROWLOCK)
+                                ON a.id = CONVERT(binary(16), SUBSTRING(@attachment_ids, 1 + 16 * n.i, 16))
+                             WHERE 16 * n.i < DATALENGTH(@attachment_ids)
+                               AND {BindableSql};
+
+                            IF @@ROWCOUNT <> DATALENGTH(@attachment_ids) / 16
+                            BEGIN
+                                SET @status = {StatusAttachmentRejected};
+                            END
+                            ELSE
+                            BEGIN
+                                SET @attachments = {ChatSql.AttachmentsJson("@id")};
+                            END;
+                        END;
+
+            """);
+        }
+
         sql.Append("""
                     END;
 
@@ -909,12 +1040,13 @@ public sealed class SqlChatMessageWriter(
         string mentionColumn = users || everyone ? ", mentions" : string.Empty;
         string mentionValue = users || everyone ? ", @mentions" : string.Empty;
         string parentValue = reply ? "@parent_id" : "NULL";
+        int kind = attachments ? (int)MessageKind.File : (int)MessageKind.Text;
         sql.Append(CultureInfo.InvariantCulture, $"""
                         INSERT INTO dbo.messages
                             (conversation_id, seq, id, sender_id, kind, parent_id, body, metadata,
                              client_msg_id, rev, edited_at, deleted_at, created_at{mentionColumn})
                         VALUES
-                            (@conversation_id, @seq, @id, @sender_id, 0, {parentValue}, @body, @metadata,
+                            (@conversation_id, @seq, @id, @sender_id, {kind}, {parentValue}, @body, @metadata,
                              @client_msg_id, NULL, NULL, NULL, @created_at{mentionValue});
 
                         COMMIT TRANSACTION;
@@ -1000,6 +1132,24 @@ public sealed class SqlChatMessageWriter(
             """);
         }
 
+        if (attachments)
+        {
+            // Step 8 before the archive (step 9): the same check without locks, as the rest of this path.
+            sql.Append(CultureInfo.InvariantCulture, $"""
+                    IF @status IS NULL
+                       AND (SELECT COUNT(*)
+                            FROM {AttachmentPositions} AS n (i)
+                            INNER LOOP JOIN dbo.attachments AS a WITH (FORCESEEK)
+                              ON a.id = CONVERT(binary(16), SUBSTRING(@attachment_ids, 1 + 16 * n.i, 16))
+                            WHERE 16 * n.i < DATALENGTH(@attachment_ids)
+                              AND {BindableSql}) <> DATALENGTH(@attachment_ids) / 16
+                    BEGIN
+                        SET @status = {StatusAttachmentRejected};
+                    END;
+
+            """);
+        }
+
         sql.Append("""
                     IF @status IS NULL
                     BEGIN
@@ -1009,7 +1159,9 @@ public sealed class SqlChatMessageWriter(
             END;
 
             """);
-        sql.Append(ResultSql);
+
+        // M4: the appended row of a file message carries its attachments as the bind read them.
+        sql.Append(attachments ? AttachmentResultSql : ResultSql);
         return sql.ToString();
     }
 
@@ -1064,6 +1216,7 @@ public sealed class SqlChatMessageWriter(
         switch (status)
         {
             case StatusAppended:
+                bool file = request.AttachmentIds is { Count: > 0 };
                 var message = new ChatMessageRecord(
                     id,
                     request.ConversationId,
@@ -1076,7 +1229,12 @@ public sealed class SqlChatMessageWriter(
                     createdAt,
                     null,
                     request.ParentId,
-                    Mentions: request.Mentions is { IsEmpty: false } mentions ? mentions : null);
+                    file ? MessageKind.File : MessageKind.Text,
+                    Mentions: request.Mentions is { IsEmpty: false } mentions ? mentions : null,
+                    Attachments: file
+                        ? MessageStateCodec.DecodeAttachments(ChatSql.GetStringOrNull(reader, 4 + ChatSql.MessageColumnCount))
+                          ?? throw new InvalidOperationException("The append batch bound no attachment of a file message.")
+                        : null);
                 return new AppendResult(AppendStatus.Appended, message, reader.GetInt64(2), SenderIsMember: true);
 
             case StatusDuplicate:
@@ -1103,6 +1261,9 @@ public sealed class SqlChatMessageWriter(
 
             case StatusArchived:
                 return new AppendResult(AppendStatus.Archived, null, 0, SenderIsMember: true);
+
+            case StatusAttachmentRejected:
+                return new AppendResult(AppendStatus.AttachmentRejected, null, 0, SenderIsMember: true);
 
             default:
                 throw new InvalidOperationException($"The message append batch returned an unknown status {status}.");
