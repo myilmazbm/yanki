@@ -1637,7 +1637,7 @@ sonra kanıt yeniden yapılır.
 |---|---|
 | `scanning` | `Yanki:Files:ScanWithAmsi` (`on`/`off`) |
 | `provider`, `providerVersion` | Şu an kayıtlı sağlayıcı(lar): CLSID ve ad; DLL'in dosya sürümü ve adı |
-| `proof`, `provenBytes`, `proofCheckedAt` | Bu düğümün kanıtı: geçerli mi, değilse neden; hangi boyutta, ne zaman |
+| `proof`, `provenBytes`, `proofCheckedAt`, `proofAgeDays` | Bu düğümün kanıtı: geçerli mi, değilse neden; hangi boyutta, ne zaman, kaç gün önce (bir üst yaş sınırı henüz uygulanmaz, §14.3 "Bilinen sınır") |
 | `fileLimitBytes` | Yürürlükteki dosya sınırı (politika) |
 | `thisNodeScans`, `thisNodePublishes` | Bu düğüm tarar mı; sonucu kendisi mi yayınlar (`api` rolü) yoksa `api` düğümlerinin aldığı `file-verdict-publish` işine mi devreder |
 | `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla, canlı `api` düğümleri |

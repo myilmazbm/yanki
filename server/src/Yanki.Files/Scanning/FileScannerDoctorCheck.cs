@@ -77,6 +77,11 @@ public sealed class FileScannerDoctorCheck(
         {
             details["provenBytes"] = own.ProvenSizeBytes.ToString(CultureInfo.InvariantCulture);
             details["proofCheckedAt"] = own.CheckedAt.ToString("u", CultureInfo.InvariantCulture);
+
+            // Shown only: no maximum age is enforced yet (a decision of the lead after the laboratory, K8). The registration a
+            // proof is matched to does not change when real-time protection is turned off or the engine is updated.
+            TimeSpan age = time.GetUtcNow().UtcDateTime - DateTime.SpecifyKind(own.CheckedAt, DateTimeKind.Utc);
+            details["proofAgeDays"] = Math.Max(0, (int)age.TotalDays).ToString(CultureInfo.InvariantCulture);
         }
 
         if (!worker)

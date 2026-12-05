@@ -117,9 +117,13 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
          ORDER BY j.completed_at DESC;
         """;
 
-    // IX_attachments_by_state (scan_status, created_at): one range.
-    private const string CountSinceSql =
-        "SELECT COUNT_BIG(*) FROM attachments WHERE scan_status = @state AND created_at >= @since;";
+    // IX_attachments_by_state (scan_status, created_at) WHERE scan_status IN (2, 3, 4): one range. The state is a literal
+    // on purpose: SQL Server does not match a parameterized predicate to a filtered index, and would scan the table.
+    private const string CountFailedSinceSql =
+        "SELECT COUNT_BIG(*) FROM attachments WHERE scan_status = 3 AND created_at >= @since;";
+
+    private const string CountSkippedSinceSql =
+        "SELECT COUNT_BIG(*) FROM attachments WHERE scan_status = 4 AND created_at >= @since;";
 
     /// <summary>The attachment with its session and parts, or null when the row is gone.</summary>
     public async Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken)
@@ -253,12 +257,21 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         return state is null or DBNull ? null : (JobState)Convert.ToInt32(state, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>How many attachments completed since <paramref name="since"/> are in <paramref name="state"/> (doctor's signal).</summary>
+    /// <summary>
+    /// How many attachments completed since <paramref name="since"/> are in <paramref name="state"/> (doctor's signal):
+    /// <see cref="ScanStatus.Failed"/> or <see cref="ScanStatus.Skipped"/> only.
+    /// </summary>
     public async Task<long> CountSinceAsync(ScanStatus state, DateTime since, CancellationToken cancellationToken)
     {
+        string sql = state switch
+        {
+            ScanStatus.Failed => CountFailedSinceSql,
+            ScanStatus.Skipped => CountSkippedSinceSql,
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Only the failed and not-scanned states are counted."),
+        };
+
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using SqlCommand command = Command(CountSinceSql, connection);
-        command.Parameters.Add("@state", SqlDbType.TinyInt).Value = (byte)state;
+        await using SqlCommand command = Command(sql, connection);
         AddTime(command, "@since", since);
         object? count = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return Convert.ToInt64(count, CultureInfo.InvariantCulture);
