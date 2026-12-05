@@ -229,11 +229,11 @@ namespace Yanki.Data.Migrations
                 filter: "[scan_status] = 0");
 
             migrationBuilder.CreateIndex(
-                name: "IX_attachments_scan_status_scanned_at",
+                name: "IX_attachments_by_state",
                 table: "attachments",
-                columns: new[] { "scan_status", "scanned_at" },
-                filter: "[scan_status] IN (2, 3)")
-                .Annotation("SqlServer:Include", new[] { "conversation_id", "content_deleted_at" });
+                columns: new[] { "scan_status", "created_at" },
+                filter: "[scan_status] IN (2, 3, 4)")
+                .Annotation("SqlServer:Include", new[] { "kind", "conversation_id", "uploader_id", "message_id", "media_type", "size_bytes", "sha256", "scanned_at", "content_deleted_at" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_attachments_thumbnail_of",
@@ -247,6 +247,13 @@ namespace Yanki.Data.Migrations
                 table: "attachments",
                 column: "created_at",
                 filter: "[message_id] IS NULL AND [kind] = 0");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_attachments_uploader_unbound",
+                table: "attachments",
+                columns: new[] { "uploader_id", "created_at" },
+                filter: "[message_id] IS NULL")
+                .Annotation("SqlServer:Include", new[] { "kind", "thumbnail_of", "size_bytes", "deleted_at" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_attachments_unstored",
@@ -270,6 +277,13 @@ namespace Yanki.Data.Migrations
                 name: "IX_upload_sessions_expires_at",
                 table: "upload_sessions",
                 column: "expires_at");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_upload_sessions_uploader_open",
+                table: "upload_sessions",
+                columns: new[] { "uploader_id", "expires_at" },
+                filter: "[state] = 0")
+                .Annotation("SqlServer:Include", new[] { "size_bytes" });
         }
 
         /// <inheritdoc />

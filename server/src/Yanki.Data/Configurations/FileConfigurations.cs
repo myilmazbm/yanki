@@ -89,10 +89,30 @@ internal sealed class AttachmentConfiguration : IEntityTypeConfiguration<Attachm
         // Sweeper: rows condemned by a message delete (content first, then the row).
         builder.HasIndex(x => x.DeletedAt).HasFilter("[deleted_at] IS NOT NULL");
 
-        // Admin lists of harmful and unscannable files, newest first; the sweeper's harmful files whose content is still there.
-        builder.HasIndex(x => new { x.ScanStatus, x.ScannedAt })
-            .IncludeProperties(x => new { x.ConversationId, x.ContentDeletedAt })
-            .HasFilter("[scan_status] IN (2, 3)");
+        // The admin file list (state harmful, failed or not-scanned; newest first, a cursor on (created_at, id)) reads one
+        // range per page with every field of its File object; the sweeper's harmful files whose content is still there.
+        builder.HasIndex(x => new { x.ScanStatus, x.CreatedAt }, "IX_attachments_by_state")
+            .IncludeProperties(x => new
+            {
+                x.Kind,
+                x.ConversationId,
+                x.UploaderId,
+                x.MessageId,
+                x.MediaType,
+                x.SizeBytes,
+                x.Sha256,
+                x.ScannedAt,
+                x.ContentDeletedAt,
+            })
+            .HasFilter("[scan_status] IN (2, 3, 4)");
+
+        // The per-user unbound upload limit (T8; checked on every upload open): the caller's completed files and
+        // thumbnails no message bound, a range on (uploader_id, created_at) that starts where the unbound lifetime (plus
+        // the 24 hours a file may complete after its thumbnail) ends. A thumbnail counts until its file is bound: its
+        // thumbnail_of leads to the file's row by the key.
+        builder.HasIndex(x => new { x.UploaderId, x.CreatedAt }, "IX_attachments_uploader_unbound")
+            .IncludeProperties(x => new { x.Kind, x.ThumbnailOf, x.SizeBytes, x.DeletedAt })
+            .HasFilter("[message_id] IS NULL");
 
         builder.ToTable(t =>
         {
@@ -127,6 +147,13 @@ internal sealed class UploadSessionConfiguration : IEntityTypeConfiguration<Uplo
         // Sweeper: sessions past their 24 hours (open or cancelled: temporary object, parts, row) and completed sessions
         // left behind by a job that did not delete them.
         builder.HasIndex(x => x.ExpiresAt);
+
+        // The per-user unbound upload limit (T8; checked on every upload open): the caller's open sessions not yet expired,
+        // their count and declared sizes, one range on (uploader_id, expires_at). Completed sessions are counted from
+        // attachments, cancelled ones not at all.
+        builder.HasIndex(x => new { x.UploaderId, x.ExpiresAt }, "IX_upload_sessions_uploader_open")
+            .IncludeProperties(x => x.SizeBytes)
+            .HasFilter("[state] = 0");
 
         builder.ToTable(t =>
         {

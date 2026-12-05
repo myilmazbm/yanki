@@ -336,6 +336,9 @@ tersi), aradaki yarım durumu süpürücü tamamlar.
   `part_count int` (`ceil(size / part_size)`, en az 1).
 - `created_at`, `expires_at` (açılış + `UploadSessionHours`, 24 sa). `IX (expires_at)`: süpürücü süresi geçen açık ve iptal
   edilmiş oturumları (geçici nesne, parçalar, satır) ve işi silmeyen tamamlanmış oturumları bulur.
+  `IX_upload_sessions_uploader_open (uploader_id, expires_at) INCLUDE (size_bytes) WHERE state = 0`: kullanıcı başına
+  bağlanmamış yükleme sınırının açık oturum yarısı (T8; her yükleme açılışında): çağıranın süresi geçmemiş açık oturumlarının
+  sayısı ve beyan edilen boyut toplamı, tek aralık. Tamamlanmış oturum `attachments`'tan sayılır, iptal edilen hiç sayılmaz.
 - `CHECK`'ler: boyutlar negatif değil, `part_count >= 1`; `kind = 1` ancak ve ancak `thumbnail_of` doluysa.
 - Satır ve parçaları tamamlamadan sonra da durur: parçaları denetleyen iş onları okur, işini bitirince oturumu siler
   (parçalar `ON DELETE CASCADE` ile gider); silmeyen işin artığını süpürücü `expires_at`'ten bulur.
@@ -373,7 +376,8 @@ aralığın orada olduğunun tek kanıtıdır.
 | `IX_attachments_pending (created_at) WHERE scan_status = 0` | Tarama kuyruğu (T13): canlı işi olmayan Pending ekler (her biri için `jobs`'un `UQ (dedupe_key)`'inde bir arama) ve tarama süresini aşanlar |
 | `IX_attachments_unstored (created_at) WHERE stored_at IS NULL` | Süpürücü: yarıda kalmış yerine alma (anahtar yazılmış, taşımanın bittiği bilinmiyor) |
 | `IX (deleted_at) WHERE deleted_at IS NOT NULL` | Süpürücü: silinen mesajın ekleri |
-| `IX (scan_status, scanned_at) INCLUDE (conversation_id, content_deleted_at) WHERE scan_status IN (2, 3)` | Admin panelinin zararlı ve taranamayan dosya listeleri, en yenisi önce; süpürücü: içeriği henüz silinmemiş zararlı dosyalar |
+| `IX_attachments_by_state (scan_status, created_at) INCLUDE (kind, conversation_id, uploader_id, message_id, media_type, size_bytes, sha256, scanned_at, content_deleted_at) WHERE scan_status IN (2, 3, 4)` | Admin panelinin dosya listesi (`state` = `harmful`, `failed`, `not-scanned`; yeniden eskiye, imleç `(created_at, id)`): sayfa başına tek aralık, Dosya nesnesinin bütün alanlarıyla; süpürücü: içeriği henüz silinmemiş zararlı dosyalar |
+| `IX_attachments_uploader_unbound (uploader_id, created_at) INCLUDE (kind, thumbnail_of, size_bytes, deleted_at) WHERE message_id IS NULL` | Kullanıcı başına bağlanmamış yükleme sınırı (T8; her yükleme açılışında, m4-files-upload): çağıranın tamamlanmış ve bağlanmamış dosyaları ve küçük resimleri, sayıları ve boyut toplamları. Aralık `created_at > şimdi − 7 gün − 24 sa`'ten başlar (küçük resim dosyasından en çok 24 saat önce tamamlanabilir); küçük resim dosyası bağlanana kadar sayılır: `thumbnail_of` dosyanın satırına anahtarla gider. Açık oturumlar `upload_sessions`'tan eklenir |
 
 **`scanner_proofs`** — Düğüm başına bir satır, PK `node_id nvarchar(128)`: tarayıcının kanıtı (T13 (b)). `provider` (kayıttan
 okunan sağlayıcı kimliği), `provider_version`, `proven_size_bytes` (sınama metninin sonunda bulunduğu arabelleğin boyutu),

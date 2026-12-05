@@ -162,10 +162,10 @@ namespace Yanki.Data.Migrations
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MessageId", "Position"), new[] { "Kind", "FileName", "MediaType", "SizeBytes", "Width", "Height", "Placeholder", "ScanStatus", "HasPreview" });
 
-                    b.HasIndex("ScanStatus", "ScannedAt")
-                        .HasFilter("[scan_status] IN (2, 3)");
+                    b.HasIndex(new[] { "ScanStatus", "CreatedAt" }, "IX_attachments_by_state")
+                        .HasFilter("[scan_status] IN (2, 3, 4)");
 
-                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ScanStatus", "ScannedAt"), new[] { "ConversationId", "ContentDeletedAt" });
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ScanStatus", "CreatedAt" }, "IX_attachments_by_state"), new[] { "Kind", "ConversationId", "UploaderId", "MessageId", "MediaType", "SizeBytes", "Sha256", "ScannedAt", "ContentDeletedAt" });
 
                     b.HasIndex(new[] { "CreatedAt" }, "IX_attachments_pending")
                         .HasFilter("[scan_status] = 0");
@@ -175,6 +175,11 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex(new[] { "CreatedAt" }, "IX_attachments_unstored")
                         .HasFilter("[stored_at] IS NULL");
+
+                    b.HasIndex(new[] { "UploaderId", "CreatedAt" }, "IX_attachments_uploader_unbound")
+                        .HasFilter("[message_id] IS NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "UploaderId", "CreatedAt" }, "IX_attachments_uploader_unbound"), new[] { "Kind", "ThumbnailOf", "SizeBytes", "DeletedAt" });
 
                     b.ToTable("attachments", t =>
                         {
@@ -1935,6 +1940,11 @@ namespace Yanki.Data.Migrations
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
 
                     b.HasIndex("ExpiresAt");
+
+                    b.HasIndex(new[] { "UploaderId", "ExpiresAt" }, "IX_upload_sessions_uploader_open")
+                        .HasFilter("[state] = 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "UploaderId", "ExpiresAt" }, "IX_upload_sessions_uploader_open"), new[] { "SizeBytes" });
 
                     b.ToTable("upload_sessions", null, t =>
                         {
