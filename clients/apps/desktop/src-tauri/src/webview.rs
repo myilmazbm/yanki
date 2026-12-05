@@ -552,7 +552,11 @@ unsafe fn on_download_starting(
         .or_else(crate::seams::downloads_folder)
         .unwrap_or_else(|| shell.paths.data.join("Downloads"));
     let _ = std::fs::create_dir_all(&dir);
-    let path = downloads::free_path(&dir, &name, |p| p.exists());
+    // A path is taken when it is on disk or held by a download still in flight (WebView2 writes to a temporary
+    // file and creates the final one only at the end).
+    let path = downloads::free_path(&dir, &name, |p| {
+        p.exists() || DOWNLOADS.with(|d| d.borrow().values().any(|dl| dl.path.as_path() == p))
+    });
     args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
     // Handled: WebView2's own download window stays closed; the shell shows the progress.
     args.SetHandled(true)?;
