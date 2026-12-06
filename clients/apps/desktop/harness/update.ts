@@ -845,13 +845,14 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
             })
           : null;
         const r = await fetch('/api/v1/auth/session', { credentials: 'same-origin' });
-        const body = r.ok ? ((await r.json()) as { userId?: unknown }) : {};
+        const body = r.ok ? ((await r.json()) as { userId?: unknown; sessionId?: unknown }) : {};
         return {
           names,
           fromDb,
           fromStorage: localStorage.getItem(key),
           status: r.status,
           userId: typeof body.userId === 'string' ? body.userId : null,
+          sessionId: typeof body.sessionId === 'string' ? body.sessionId : null,
         };
       },
       [MARKER_DB, MARKER_KEY] as const,
@@ -888,7 +889,11 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     names.filter((n) => n.startsWith('yanki-chat-')).sort();
 
   // 1. Signed in inside the installed shell, as the shell's scenarios sign a user in (the session cookie).
-  let before: { userId: string | null; databases: string[] } = { userId: null, databases: [] };
+  let before: { userId: string | null; sessionId: string | null; databases: string[] } = {
+    userId: null,
+    sessionId: null,
+    databases: [],
+  };
   let signedInAt = Date.now();
   await attempt(
     'signedin',
@@ -931,7 +936,11 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           );
           await writeMarker(page);
           const written = await origin(page);
-          before = { userId: seen.userId, databases: appDatabases(seen.names) };
+          before = {
+            userId: seen.userId,
+            sessionId: seen.sessionId,
+            databases: appDatabases(seen.names),
+          };
           return {
             observed: `session answered ${String(seen.status)} as a user: ${seen.userId === null ? 'no' : 'yes'}; application databases ${String(before.databases.length)}; marker written: ${written.fromDb === marker && written.fromStorage === marker ? 'yes' : 'no'}; window process exit: ${p.exitCode() === null ? 'running' : String(p.exitCode())}`,
             ok:
@@ -1160,7 +1169,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   // 9. The local data: B started once more, its origin read over the DevTools port.
   await attempt(
     'localdatakept',
-    "B's origin still holds the run's marker (IndexedDB and localStorage) and the application's own database, and answers as the same user",
+    "B's origin still holds the run's marker (IndexedDB and localStorage) and the application's own database, and answers with the same user's same session",
     async () => {
       const port = await freePort();
       const p = start('localdatakept', port);
@@ -1171,7 +1180,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           const databases = appDatabases(seen.names);
           const kept = before.databases.every((n) => databases.includes(n));
           return {
-            observed: `marker in IndexedDB: ${seen.fromDb === marker ? 'yes' : 'no'}, in localStorage: ${seen.fromStorage === marker ? 'yes' : 'no'}; application databases before ${String(before.databases.length)}, now ${String(databases.length)}, all kept: ${kept ? 'yes' : 'no'}; session ${String(seen.status)}, same user: ${seen.userId !== null && seen.userId === before.userId ? 'yes' : 'no'}; version ${text(p.entries().find((e) => e.kind === 'process.start')?.version)}`,
+            observed: `marker in IndexedDB: ${seen.fromDb === marker ? 'yes' : 'no'}, in localStorage: ${seen.fromStorage === marker ? 'yes' : 'no'}; application databases before ${String(before.databases.length)}, now ${String(databases.length)}, all kept: ${kept ? 'yes' : 'no'}; session ${String(seen.status)}, same user: ${seen.userId !== null && seen.userId === before.userId ? 'yes' : 'no'}, same session: ${seen.sessionId !== null && seen.sessionId === before.sessionId ? 'yes' : 'no'}; version ${text(p.entries().find((e) => e.kind === 'process.start')?.version)}`,
             ok:
               seen.fromDb === marker &&
               seen.fromStorage === marker &&
@@ -1179,7 +1188,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
               kept &&
               seen.status === 200 &&
               seen.userId !== null &&
-              seen.userId === before.userId,
+              seen.userId === before.userId &&
+              seen.sessionId !== null &&
+              seen.sessionId === before.sessionId,
           };
         } finally {
           await browser.close();
