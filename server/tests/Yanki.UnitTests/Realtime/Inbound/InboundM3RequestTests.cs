@@ -21,25 +21,29 @@ public sealed class InboundM3RequestTests
     private static readonly string M = Guid.CreateVersion7().ToString();
     private static readonly string Bob = Guid.CreateVersion7().ToString();
 
-    public static TheoryData<string, ErrorCode> EditOrder => new()
+    public static TheoryData<string, int, ErrorCode> EditOrder => new()
     {
         // Step 1 before step 2: a list that is both too long and repeats an id is a frame error.
-        { "repeated-mention-over-limit", ErrorCode.InvalidFrame },
-        { "invalid-message-id", ErrorCode.InvalidFrame },
-        { "empty-body", ErrorCode.InvalidFrame },
+        { "repeated-mention-over-limit", NodeFeatureLevel.Current, ErrorCode.InvalidFrame },
+        { "invalid-message-id", NodeFeatureLevel.Current, ErrorCode.InvalidFrame },
+        // An empty body is a frame error at step 1 on a level-3 node only; a level-4 node lets it through to the budget
+        // (and refuses it for a message that is no file at step 5b, after the message step: "Düzenleme (M4)").
+        { "empty-body", NodeFeatureLevel.M3, ErrorCode.InvalidFrame },
+        { "empty-body", NodeFeatureLevel.M4, ErrorCode.RateLimited },
         // Step 2 before step 3: the budget is empty in every case below, yet size answers first.
-        { "body-too-long", ErrorCode.LimitExceeded },
-        { "mentions-over-limit", ErrorCode.LimitExceeded },
-        { "budget", ErrorCode.RateLimited },
+        { "body-too-long", NodeFeatureLevel.Current, ErrorCode.LimitExceeded },
+        { "mentions-over-limit", NodeFeatureLevel.Current, ErrorCode.LimitExceeded },
+        { "budget", NodeFeatureLevel.Current, ErrorCode.RateLimited },
     };
 
     [Theory]
     [MemberData(nameof(EditOrder))]
-    public async Task An_edit_is_answered_by_its_first_failing_step_without_reaching_the_use_case(string scenario, ErrorCode expected)
+    public async Task An_edit_is_answered_by_its_first_failing_step_without_reaching_the_use_case(string scenario, int level, ErrorCode expected)
     {
         using var harness = new InboundHarness(
             o => { o.UserSendBurst = 1; o.UserSendPerSecond = 0.001; },
-            c => { c.MaxBodyLength = 10; c.MaxMentionsPerMessage = 2; });
+            c => { c.MaxBodyLength = 10; c.MaxMentionsPerMessage = 2; },
+            featureLevel: level);
         FakeConnection connection = await harness.ConnectAsync(Alice);
         await connection.NextAsync();
 
