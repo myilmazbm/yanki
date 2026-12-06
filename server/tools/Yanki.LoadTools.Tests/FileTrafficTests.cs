@@ -166,6 +166,80 @@ public sealed class FileTrafficTests
     }
 
     [Fact]
+    public async Task The_summary_sums_the_real_clocks_stalls_and_the_lag_probes_over_the_phase_window()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        LoadOptions options = LoadOptions.Parse(["--endpoints", "ws://127.0.0.1:1/ws"], TextWriter.Null)!;
+
+        // The file traffic hands its release clock's stalls to the metrics the summary reads.
+        var wired = new FileMetrics(options);
+        var runMetrics = new RunMetrics("stall-sums");
+        using (var invoker = new HttpMessageInvoker(new SocketsHttpHandler()))
+        {
+            await using var traffic = new FileTraffic(options, new RunContext(options, runMetrics, [], invoker), wired);
+            Assert.NotNull(wired.ClockStalls);
+            Assert.Empty(wired.ClockStalls());
+        }
+
+        // The real clock thread held up once (its tick blocked inside the phase test, as a collection or a preempted
+        // thread would): two blocks become due meanwhile, and the next tick, one the phase test does not count, releases
+        // both late. The stall is still kept, from the earliest block's due + 100 ms.
+        using var hold = new ManualResetEventSlim();
+        using var holding = new ManualResetEventSlim();
+        int calls = 0;
+        using var clock = new ReleaseClock(_ =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                holding.Set();
+                hold.Wait(TimeSpan.FromSeconds(10));
+            }
+
+            return false;
+        });
+        Task first = clock.WaitUntilAsync(Stopwatch.GetTimestamp() + (5 * ms));
+        Assert.True(holding.Wait(TimeSpan.FromSeconds(10)));
+        long early = Stopwatch.GetTimestamp() + (2 * ms);
+        Task second = clock.WaitUntilAsync(early);
+        Task third = clock.WaitUntilAsync(early + (20 * ms));
+        await Task.Delay(300);
+        hold.Set();
+        await Task.WhenAll(first, second, third);
+        (long From, long To) real = Assert.Single(clock.StallsSnapshot());
+        Assert.Equal(early + (100 * ms), real.From);
+        Assert.True(real.To - real.From >= 150 * ms, "the tick came about 300 ms after the earliest due");
+        Assert.Equal(0, clock.TickLateness.Count);
+
+        // The phase: nominal 300 s around the real stall; the steady window narrower, so a cut by it would differ.
+        var files = new FileMetrics(options) { ClockStalls = clock.StallsSnapshot };
+        long from = early - (10_000 * ms);
+        long nominalTo = from + (300_000 * ms);
+        files.SetPhase(from, nominalTo);
+        var metrics = new RunMetrics("stall-sums", TimeSpan.FromHours(2));
+        metrics.SetSteady(from + (60_000 * ms), from + (120_000 * ms));
+
+        // Clock stretches before the phase and after its tail do not count; one between the nominal end and the tail does.
+        clock.Stalled(from - (5_000 * ms), from - (4_000 * ms));
+        clock.Stalled(nominalTo, nominalTo + (400 * ms));
+        clock.Stalled(files.PhaseTo, files.PhaseTo + (1_000 * ms));
+
+        // The lag probe without a sample in the window: no sum (NaN), not zero.
+        metrics.LagTimeline = new LagTimeline(from - (60_000 * ms), TimeSpan.FromMinutes(30), 5);
+        metrics.LagTimeline.Add(from - (30_000 * ms), 2_000 * ms);
+        FileSummary none = FileSummary.From(files, metrics);
+        Assert.True(double.IsNaN(none.SchedulerStallMs));
+
+        // With samples: 50 ms inside the nominal window, 200 ms between its end and the tail; the one before stays out.
+        metrics.LagTimeline.Add(from + (10_000 * ms), 150 * ms);
+        metrics.LagTimeline.Add(nominalTo + (1_000 * ms), 300 * ms);
+        FileSummary summary = FileSummary.From(files, metrics);
+        double expectedClock = ((real.To - real.From) + (300 * ms)) * 1000.0 / Stopwatch.Frequency;
+        Assert.Equal(expectedClock, summary.ClockStallMs, 6);
+        Assert.Equal(250, summary.SchedulerStallMs, 6);
+        Assert.Equal(1_500, summary.StallBoundMs, 6);
+    }
+
+    [Fact]
     public void A_configuration_with_too_few_chat_senders_is_refused_and_an_idle_slot_is_reported()
     {
         // Fewer welcomed chat senders than twice the slots: refused before the traffic, with the sentence.
