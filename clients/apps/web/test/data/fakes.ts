@@ -8,7 +8,7 @@ import type {
   SessionEndReason,
   Storage,
 } from '@yanki/core';
-import { MemoryStorage } from '@yanki/core';
+import { MemoryStorage, STORAGE_SCHEMA_VERSION, StorageNewerError } from '@yanki/core';
 import { TabLock } from '../../src/data/activeTab.ts';
 import type { ChannelLike, LockManagerLike } from '../../src/data/activeTab.ts';
 import { DataLayer } from '../../src/data/controller.ts';
@@ -98,8 +98,10 @@ export class FakeLocks implements LockManagerLike {
 /** `BroadcastChannel` between the tabs of a test (delivery is asynchronous, as in browsers). */
 export class FakeBus {
   private readonly channels = new Set<FakeChannel>();
+  /** Every message any tab posted, in order. */
+  readonly posted: unknown[] = [];
   channel(): ChannelLike {
-    const channel = new FakeChannel(this.channels);
+    const channel = new FakeChannel(this.channels, this.posted);
     this.channels.add(channel);
     return channel;
   }
@@ -107,8 +109,12 @@ export class FakeBus {
 
 class FakeChannel implements ChannelLike {
   private readonly listeners = new Set<(event: { data: unknown }) => void>();
-  constructor(private readonly all: Set<FakeChannel>) {}
+  constructor(
+    private readonly all: Set<FakeChannel>,
+    private readonly posted: unknown[],
+  ) {}
   postMessage(message: unknown): void {
+    this.posted.push(message);
     for (const other of this.all) {
       if (other === this) continue;
       setTimeout(() => {
@@ -227,7 +233,8 @@ export interface FakeClient {
   setWsState(state: string): void;
 }
 
-export function fakeClient(storage: Storage, startFails = false): FakeClient {
+/** `startFails`: the start throws (`'newer'`: as the adapter does on a store of a newer schema). */
+export function fakeClient(storage: Storage, startFails: boolean | 'newer' = false): FakeClient {
   const listeners = new Map<string, Set<Listener>>();
   const on = (event: string, listener: Listener) => {
     let set = listeners.get(event);
@@ -267,6 +274,7 @@ export function fakeClient(storage: Storage, startFails = false): FakeClient {
       directoryApi: { resolve: () => Promise.resolve([]) },
       on,
       start: async () => {
+        if (startFails === 'newer') throw new StorageNewerError(0);
         if (startFails) throw new Error('quota exceeded');
         await storage.open();
         fake.setWsState('open');
@@ -335,7 +343,14 @@ export function world(): World {
 export function tab(
   w: World,
   name: string,
-  options: { startFails?: boolean; sessionCopy?: { value: string | undefined } } = {},
+  options: {
+    startFails?: boolean | 'newer';
+    sessionCopy?: { value: string | undefined };
+    /** The tab's store schema (default today's; `null`: named nowhere, as an M3 tab). */
+    schema?: number | null;
+    /** What "use here" reads of the store on disk (absent: not asked). */
+    storeIsNewer?: () => Promise<boolean | undefined>;
+  } = {},
 ): Tab {
   const clients: FakeClient[] = [];
   const ended: SessionEndReason[] = [];
@@ -365,7 +380,14 @@ export function tab(
     confirm: true,
     check: { status: 'active', session: session(ALICE) },
     layer: new DataLayer({
-      lock: new TabLock({ locks: w.locks, channel, tabId: name, repeatMs: 10 }),
+      lock: new TabLock({
+        locks: w.locks,
+        channel,
+        tabId: name,
+        repeatMs: 10,
+        ...(options.schema === null ? {} : { schema: options.schema ?? STORAGE_SCHEMA_VERSION }),
+      }),
+      ...(options.storeIsNewer === undefined ? {} : { storeIsNewer: options.storeIsNewer }),
       local: new LocalData({
         store: w.store,
         host: {

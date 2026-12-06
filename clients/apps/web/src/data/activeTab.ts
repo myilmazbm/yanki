@@ -21,6 +21,12 @@
  *   stolen, so two engines never write the same store.
  * - **No Web Locks** (an old browser, an insecure context): there is no guard; every tab is
  *   active, as in M2. The app is served over https by `yanki.exe`, where the API exists.
+ * - **A tab of an older version** (its page loaded before the server was upgraded). From M4 on a
+ *   request names the requesting tab's store schema. A holder whose own schema is lower hands over
+ *   exactly as for any request, then knows it is out of date (the gate offers the reload). A
+ *   request without the number (an M3 tab's) or with the same number is answered as before. And
+ *   "use here" looks first: a store on disk that is newer than the tab's code ({@link newerOnDisk})
+ *   means no request is sent, so an out-of-date tab never takes the app from a working one.
  */
 
 /** What this module uses of `navigator.locks`. */
@@ -47,6 +53,11 @@ export interface TabLockOptions {
   channel: ChannelLike | undefined;
   /** This tab's id in the channel's messages. */
   tabId: string;
+  /**
+   * This tab's local store schema (`STORAGE_SCHEMA_VERSION`), named in its requests and compared
+   * with the requester's. Absent: not named, and no request makes this tab out of date.
+   */
+  schema?: number;
   /** How often a waiting tab repeats its request. Default 1 s. */
   repeatMs?: number;
   setInterval?: (run: () => void, ms: number) => () => void;
@@ -57,6 +68,8 @@ export const ACTIVE_TAB_LOCK = 'yanki.active-tab';
 interface ReleaseRequest {
   readonly type: 'yanki.release';
   readonly from: string;
+  /** The requesting tab's store schema (M4 on; an M3 tab's request has none and reads only the two above). */
+  readonly schema?: number;
 }
 
 function isReleaseRequest(data: unknown): data is ReleaseRequest {
@@ -80,9 +93,10 @@ export class TabLock {
   private readonly locks: LockManagerLike | undefined;
   private readonly channel: ChannelLike | undefined;
   private readonly tabId: string;
+  private readonly schema: number | undefined;
   private readonly repeatMs: number;
   private readonly setInterval: (run: () => void, ms: number) => () => void;
-  private readonly releaseListeners = new Set<() => void>();
+  private readonly releaseListeners = new Set<(fromNewer: boolean) => void>();
   private letGo: (() => void) | null = null;
   private unguarded = false;
 
@@ -90,6 +104,7 @@ export class TabLock {
     this.locks = options.locks;
     this.channel = options.channel;
     this.tabId = options.tabId;
+    this.schema = options.schema;
     this.repeatMs = options.repeatMs ?? 1_000;
     this.setInterval = options.setInterval ?? defaultInterval;
     this.channel?.addEventListener('message', this.onMessage);
@@ -137,6 +152,7 @@ export class TabLock {
       this.channel?.postMessage({
         type: 'yanki.release',
         from: this.tabId,
+        ...(this.schema === undefined ? {} : { schema: this.schema }),
       } satisfies ReleaseRequest);
     };
     ask();
@@ -162,8 +178,11 @@ export class TabLock {
     letGo?.();
   }
 
-  /** `listener` runs when another tab asks the holder to release. */
-  onReleaseRequest(listener: () => void): () => void {
+  /**
+   * `listener` runs when another tab asks the holder to release; `fromNewer` when that tab's store
+   * schema is above this tab's (this tab is out of date once it has handed over).
+   */
+  onReleaseRequest(listener: (fromNewer: boolean) => void): () => void {
     this.releaseListeners.add(listener);
     return () => {
       this.releaseListeners.delete(listener);
@@ -187,6 +206,30 @@ export class TabLock {
 
   private readonly onMessage = (event: { data: unknown }): void => {
     if (!isReleaseRequest(event.data) || event.data.from === this.tabId || !this.held) return;
-    for (const listener of [...this.releaseListeners]) listener();
+    const asked: unknown = event.data.schema;
+    const fromNewer = typeof asked === 'number' && this.schema !== undefined && asked > this.schema;
+    for (const listener of [...this.releaseListeners]) listener(fromNewer);
   };
+}
+
+/** Native IndexedDB versions per store schema: the adapter keeps schema n at n x 10 (`@yanki/storage-idb`). */
+const NATIVE_PER_SCHEMA = 10;
+
+/**
+ * Whether the browser holds the store `name` at a schema above `schema` (the code's own), read
+ * from `indexedDB.databases()` without opening it (the adapter refuses such a store the same way).
+ * `false` when the store is not there; `undefined` where the browser cannot tell.
+ */
+export async function newerOnDisk(
+  factory: { databases?: () => Promise<{ name?: string; version?: number }[]> } | undefined,
+  name: string,
+  schema: number,
+): Promise<boolean | undefined> {
+  if (typeof factory?.databases !== 'function') return undefined;
+  try {
+    const found = (await factory.databases()).find((info) => info.name === name);
+    return (found?.version ?? 0) > schema * NATIVE_PER_SCHEMA;
+  } catch {
+    return undefined;
+  }
 }

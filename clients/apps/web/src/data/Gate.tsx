@@ -1,11 +1,11 @@
 import { ChatClientProvider, DirectoryProvider, DraftProvider } from '@yanki/hooks';
 import { brand } from '@yanki/tokens';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { AppPending } from '../shell/AppPending.tsx';
 import { OtherTabScreen } from '../shell/OtherTabScreen.tsx';
-import { Banner, Button, Dialog, DialogClose, useT } from '../ui/index.ts';
+import { Banner, Button, Dialog, DialogClose, Logo, useT } from '../ui/index.ts';
 import type { DataLayer } from './controller.ts';
 import { dataMessages } from './messages.ts';
 import { OutdatedContext } from './outdated.ts';
@@ -27,6 +27,39 @@ function Notice({
         {children}
       </Banner>
     </div>
+  );
+}
+
+function reload(): void {
+  window.location.reload();
+}
+
+/**
+ * In place of the other-tab screen when this tab is out of date: the reload instead of "use here"
+ * (laid out like that screen, and it takes focus the same way).
+ */
+function OutdatedScreen({
+  title,
+  body,
+  action,
+}: Readonly<Record<'title' | 'body' | 'action', string>>) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-fg">
+      <div className="flex w-full max-w-(--yk-layout-dialog-sm) flex-col items-center gap-4 rounded-xl border border-line bg-surface p-6 text-center shadow-popover">
+        <Logo decorative className="size-(--yk-size-control-lg)" />
+        <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold">
+          {title}
+        </h1>
+        <p className="text-md text-fg-muted">{body}</p>
+        <Button variant="primary" onClick={reload}>
+          {action}
+        </Button>
+      </div>
+    </main>
   );
 }
 
@@ -61,12 +94,7 @@ export function DataGate({
         {state.outdated ? (
           <Notice
             action={
-              <Button
-                size="sm"
-                onClick={() => {
-                  window.location.reload();
-                }}
-              >
+              <Button size="sm" onClick={reload}>
                 {t('reload')}
               </Button>
             }
@@ -109,6 +137,16 @@ export function DataGate({
           {null}
         </Dialog>
       </>
+    );
+  }
+
+  if (state.phase === 'other-tab' && state.outdated) {
+    return (
+      <OutdatedScreen
+        title={t('outdatedTitle')}
+        body={t('outdatedTab', product)}
+        action={t('reload')}
+      />
     );
   }
 

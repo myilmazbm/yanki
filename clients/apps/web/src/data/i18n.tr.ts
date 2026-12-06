@@ -23,5 +23,8 @@ export default defineCatalog({
   userUnknown: 'Bilinmeyen kullanıcı',
   outdated:
     '{product} bu tarayıcıda başka bir sekmede yeni bir sürüme geçti; bu sekme eski kaldı ve buradan mesaj gönderilemez. Yazdığınız bir şey varsa kopyalayın, sonra sayfayı yeniden yükleyin.',
+  outdatedTitle: 'Bu sekme eski kaldı',
+  outdatedTab:
+    '{product} bu tarayıcıda yeni bir sürüme geçti; bu sekme eski kaldı. Burada kullanmak için sayfayı yeniden yükleyin.',
   reload: 'Sayfayı yeniden yükle',
 });

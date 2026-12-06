@@ -1,0 +1,130 @@
+// A tab of an older version and the single active tab (T13, the lead's decision of 2026-12-06): it
+// learns it is out of date before it takes the app from a working tab, and says so.
+import { waitFor } from '@testing-library/react';
+import { STORAGE_SCHEMA_VERSION } from '@yanki/core';
+import { describe, expect, test } from 'vitest';
+import { newerOnDisk } from '../../src/data/activeTab.ts';
+import { databaseName } from '../../src/data/localData.ts';
+import { ALICE, BOB, signIn, tab, world } from './fakes.ts';
+
+const NOW = STORAGE_SCHEMA_VERSION;
+
+function releaseRequests(posted: readonly unknown[]): unknown[] {
+  return posted.filter((m) => (m as { type?: unknown }).type === 'yanki.release');
+}
+
+describe('an out-of-date tab', () => {
+  test('a holder asked by a tab of a newer schema hands over as usual, then is out of date', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const next = tab(w, 'N', { schema: NOW + 1 });
+    await signIn(a, ALICE);
+    await signIn(next, ALICE);
+    next.layer.takeOver();
+    await waitFor(() => {
+      expect(next.layer.state.getState().phase).toBe('active');
+    });
+    expect(releaseRequests(w.bus.posted)[0]).toMatchObject({ schema: NOW + 1 });
+    expect(w.dbs.log).toEqual(['A:open', 'A:close', 'N:open']);
+    expect(a.clients[0]?.stopped).toBe(true);
+    expect(a.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: true });
+    // No "use here" from an out-of-date tab.
+    a.layer.takeOver();
+    expect(a.layer.state.getState().phase).toBe('other-tab');
+  });
+
+  test('a request with the same schema, or with none (an M3 tab), is answered as before', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B');
+    const m3 = tab(w, 'M3', { schema: null });
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    await signIn(m3, ALICE);
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState().phase).toBe('active');
+    });
+    expect(a.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: false });
+    m3.layer.takeOver();
+    await waitFor(() => {
+      expect(m3.layer.state.getState().phase).toBe('active');
+    });
+    expect(releaseRequests(w.bus.posted).at(-1)).not.toHaveProperty('schema');
+    expect(b.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: false });
+  });
+
+  test('"use here" against a newer store asks nothing of the working tab and is out of date', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B', { storeIsNewer: () => Promise.resolve(true) });
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: true });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(releaseRequests(w.bus.posted)).toEqual([]);
+    expect(a.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
+    expect(a.clients[0]?.stopped).toBe(false);
+    expect(b.clients).toHaveLength(0);
+  });
+
+  test('where the disk cannot be read first, the request goes; a store found newer at the open is out of date', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B', { storeIsNewer: () => Promise.resolve(undefined), startFails: 'newer' });
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState()).toMatchObject({
+        phase: 'other-tab',
+        outdated: true,
+        takeoverFailed: false,
+      });
+    });
+    expect(releaseRequests(w.bus.posted)).not.toEqual([]);
+    // The lock went with the failed start: the working tab takes the app back with "use here".
+    expect(a.layer.state.getState().phase).toBe('other-tab');
+    a.layer.takeOver();
+    await waitFor(() => {
+      expect(a.layer.state.getState().phase).toBe('active');
+    });
+  });
+
+  test('a failed open for any other reason still says it could not open in this tab', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    const b = tab(w, 'B', { startFails: true });
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(b.layer.state.getState()).toMatchObject({
+        phase: 'other-tab',
+        outdated: false,
+        takeoverFailed: true,
+      });
+    });
+  });
+});
+
+test("the store on disk: newer only above this code's schema, and only this name", async () => {
+  const name = databaseName(ALICE);
+  const disk = (version: number) => ({
+    databases: () =>
+      Promise.resolve([
+        { name, version },
+        { name: databaseName(BOB), version: (NOW + 1) * 10 },
+      ]),
+  });
+  expect(await newerOnDisk(disk(NOW * 10), name, NOW)).toBe(false);
+  expect(await newerOnDisk(disk((NOW + 1) * 10), name, NOW)).toBe(true);
+  expect(await newerOnDisk(disk(NOW * 10), databaseName('nobody'), NOW)).toBe(false);
+  expect(await newerOnDisk({}, name, NOW)).toBeUndefined();
+  expect(
+    await newerOnDisk({ databases: () => Promise.reject(new Error('denied')) }, name, NOW),
+  ).toBeUndefined();
+});
