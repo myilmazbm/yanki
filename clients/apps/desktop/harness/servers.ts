@@ -5,11 +5,13 @@
 // - the side server: a second origin with an identity provider's page and a portal page.
 // - the forward proxy: given to the shell's WebView2 with the loopback exception removed; it forwards loopback and
 //   refuses (and records) everything else, so nothing leaves the machine while we see what would.
+import { createHash } from 'node:crypto';
 import { connect } from 'node:net';
 import type { Socket } from 'node:net';
 import { createServer, request as httpRequest } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { SESSION_COOKIE } from '../../web/e2e/rig/rig-info.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 
 export interface Front {
@@ -29,13 +31,39 @@ export interface Front {
     fetchMode: string | undefined;
     via: string | undefined;
   }[];
-  readonly requests: { at: number; method: string; path: string }[];
+  /**
+   * Every plain request (not a WebSocket upgrade): `session` names the session cookie it carried by the first 16 hex
+   * digits of the value's SHA-256 (`sessionTag`; the value itself is never kept), `status` is the answer's status
+   * once it was sent.
+   */
+  readonly requests: FrontRequest[];
   readonly files: Map<string, { bytes: Buffer; name: string }>;
   /** Answers a path in place of the node (the update round's altered manifests and packages); `undefined` passes. */
   intercept: ((path: string) => { status: number; body: Buffer; type: string } | undefined) | null;
   down(): Promise<void>;
   up(): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface FrontRequest {
+  readonly at: number;
+  readonly method: string;
+  readonly path: string;
+  readonly session: string | undefined;
+  status: number | undefined;
+}
+
+/** The name the front records for a session cookie's value. */
+export const sessionTag = (value: string) =>
+  createHash('sha256').update(value).digest('hex').slice(0, 16);
+
+function sessionOf(cookie: string | undefined): string | undefined {
+  for (const part of (cookie ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === SESSION_COOKIE)
+      return sessionTag(part.slice(at + 1).trim());
+  }
+  return undefined;
 }
 
 function pipeUpgrade(
@@ -142,7 +170,17 @@ export async function startFront(upstreamPort: number): Promise<Front> {
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/', front.origin);
-    front.requests.push({ at: Date.now(), method: req.method ?? '', path: url.pathname });
+    const seen: FrontRequest = {
+      at: Date.now(),
+      method: req.method ?? '',
+      path: url.pathname,
+      session: sessionOf(req.headers.cookie),
+      status: undefined,
+    };
+    front.requests.push(seen);
+    res.on('finish', () => {
+      seen.status = res.statusCode;
+    });
     if (front.portal) {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',

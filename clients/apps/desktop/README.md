@@ -136,10 +136,15 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   `--test-update-busy-retry-ms <n>` (1618'den sonraki 15 dakika yerine). İkinci bir test başlatması `--test-tray-item <kimlik>`
   ile tepsi menüsünde o an bulunan bir öğeyi kullanıcı seçmiş gibi seçer. Sınama derlemesi `msiexec`'i hiçbir zaman
   çalıştırmaz: devri loga yazar (`update.installer-recorded`), kayıt defterine dokunmaz (kurulum türü anahtardan gelir).
-- **CI'daki gerçek tur** (`updatereal`, yalnız `CI=true` ve `DESKTOP_UPDATE_REAL=1`): A sürümünün MSI'ını koşucunun
-  kullanıcısına kurar, B'yi yayımlar, kurulu kabuğu (ürün derlemesi) açar ve B'nin `--after-update` ile açıldığını
-  bekler. Girdiler `harness/update.ts`'in başında yazılıdır (iki MSI, B'nin sürümü, bu koşu için üretilmiş anahtarın
-  PKCS#8'i, kurucunun kullanıcı kapsamı özellikleri). Bu makinede koşturulmaz.
+- **CI'daki gerçek tur** (`updatereal`, yalnız `CI=true` ve `DESKTOP_UPDATE_REAL=1`; `.github/workflows/desktop.yml`'nin
+  `desktop-install` işi, `docs/operations.md` 17.8): A sürümünün MSI'ını koşucunun kullanıcısına kurar, kurulu ürün
+  derlemesini `--background` ile açar ve tohumlanmış bir kullanıcıyla oturum açar (oturum çerezi, yalnız o açılışta
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` ile açılan DevTools kapısından); sırayla değiştirilmiş paketi, bilinmeyen
+  anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, B'ye güncellemeyi (oturum ve yerel veri
+  durmalı) ve B'ye sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
+  (`yanki updates sign --thumbprint`, anahtar Windows'un deposunda, dışa aktarılamaz). Her durum
+  `<out>/updatereal/cases.json`'a yazılır, `harness/summary.ts` işin özetine çevirir. Girdiler `updateReal`'in başında
+  yazılıdır (üç MSI, iki sürüm, güvenilen açık anahtar ve anahtarın sertifika parmak izi). Bu makinede koşturulmaz.
 
 ## Bilinen ve kabul edilenler
 
@@ -202,15 +207,18 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   (`/qn`'de olmaz). Başarısız kurulum eski sürümü yerinde bırakır ve `RELAUNCH` hiçbir şey başlatmaz:
   güncelleyici hatayı kendisi gösterir: kurulum başlamadan dönen kodu (1618, 1625 gibi) devirden sonraki beş saniyelik
   izlemede görür ve kapanmaz; kabuk kapandıktan sonraki bir hatayı bir sonraki açılışta, sürüm değişmediyse. Paket sürümü kabuğun `CARGO_PKG_VERSION`'ının aynısıdır.
-- **CI (`m4-ci-desktop`) için**: derleme `pwsh ./deploy/desktop/Build-DesktopMsi.ps1` (Rust araç zinciri,
-  `dotnet tool restore` ile WiX 6.0.2; uzantı yok); denetim `./deploy/desktop/Test-DesktopMsi.ps1` (`msiexec` çalıştırmaz: veritabanını
-  salt okunur açar, `wix msi validate` ve `wix msi decompile -x`; çıkış kodu 0/1). Prova: aynı ikili daha düşük sürümle
-  bir kez daha paketlenir (`Build-DesktopMsi.ps1 -SkipCargo -RehearsalVersion 0.0.1` → `artifacts/rehearsal/`), sonra
-  `Test-DesktopMsi.ps1 -Rehearse -AcknowledgeInstall -OlderMsiPath artifacts/rehearsal/Yanki.Desktop-0.0.1.msi`:
-  yükseltilmiş oturum, WebView2 runtime'ı kurulu koşucu (yoksa kurulum WebView2 iletisiyle durur), temiz makine (önceden
-  `SOFTWARE\Yanki\Desktop` yok). Prova, makine kopyasının yanına eski sürümün kullanıcı kopyasını kurup yeni paketle
-  güncellemeyi dener ve ne olduğunu loga yazar (beklenen: makine ürününün bakım kipi, kullanıcı kopyası eski sürümde);
-  ayrıca `REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...` ile adres değişikliğini sınar. Prova ürün ikilisini gerçekten başlatır (yalnız atılabilir makinede). İmza
-  (K3) ancak deneme sertifikası verilirse: `-CertificateFile <pfx> -CertificatePassword <SecureString> -AllowUntrustedRoot`
-  (Windows SDK'nın `signtool`'u gerekir; çekme isteklerinde gizli anahtar yoktur, o zaman imzasız derlenir), denetim
-  `-RequireSignature -ExpectedSigner <parmak izi> -AllowUntrustedRoot`. Paket ve `artifacts/` yalnız sürüm etiketinde yüklenir.
+- **CI**: `.github/workflows/desktop.yml`'deki `desktop` ve `desktop-install` işleri; neyi gösterip neyi göstermedikleri
+  `docs/operations.md` 17.8'dedir. Derleme `pwsh ./deploy/desktop/Build-DesktopMsi.ps1` (Rust araç zinciri,
+  `dotnet tool restore` ile WiX 6.0.2; uzantı yok); denetim `./deploy/desktop/Test-DesktopMsi.ps1` (`msiexec` çalıştırmaz:
+  veritabanını salt okunur açar, `wix msi validate` ve `wix msi decompile -x`; çıkış kodu 0/1). Prova
+  `Test-DesktopMsi.ps1 -Rehearse -AcknowledgeInstall -OlderMsiPath <daha eski paket>`: yükseltilmiş oturum, WebView2
+  runtime'ı kurulu koşucu (yoksa kurulum WebView2 iletisiyle durur), temiz makine (önceden `SOFTWARE\Yanki\Desktop` yok).
+  CI'da eski paket gerçekten daha eski bir ikilidir (`Set-DesktopVersion.ps1 -BelowCurrent` ile koşucunun kopyasında
+  derlenen A); elle prova için `Build-DesktopMsi.ps1 -SkipCargo -RehearsalVersion 0.0.1` aynı ikiliyi düşük sürümle
+  paketler. Prova, makine kopyasının yanına eski sürümün kullanıcı kopyasını kurup yeni paketle güncellemeyi dener ve ne
+  olduğunu loga yazar (beklenen: makine ürününün bakım kipi, kullanıcı kopyası eski sürümde); ayrıca
+  `REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...` ile adres değişikliğini sınar. Prova ürün ikilisini gerçekten başlatır
+  (yalnız atılabilir makinede). İmza (K3) bir sertifika adıyla: CI'da koşucuda üretilen deneme sertifikasının parmak
+  iziyle (`-CertificateThumbprint`), elle `-CertificateFile <pfx> -CertificatePassword <SecureString> -AllowUntrustedRoot`
+  (Windows SDK'nın `signtool`'u gerekir; çekme isteklerinde imza yoktur); denetim
+  `-RequireSignature -ExpectedSigner <parmak izi>`. Paket ve `artifacts/` yalnız sürüm etiketinde yüklenir.

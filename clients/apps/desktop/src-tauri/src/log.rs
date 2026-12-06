@@ -21,6 +21,16 @@ pub fn now_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 
+/// One line of the log: `fields` with the time (`t`) and the event's name (`kind`) added. Both are the log's own keys
+/// and replace a field of the same name, so no event names a field `t` or `kind`.
+pub fn line(kind: &str, mut fields: Value) -> String {
+    if let Value::Object(map) = &mut fields {
+        map.insert("t".into(), json!(now_ms()));
+        map.insert("kind".into(), json!(kind));
+    }
+    fields.to_string()
+}
+
 impl Log {
     pub fn open(dir: &Path, verbose: bool) -> Log {
         let _ = std::fs::create_dir_all(dir);
@@ -32,12 +42,8 @@ impl Log {
         Log { file: Mutex::new(file), verbose }
     }
 
-    pub fn event(&self, kind: &str, mut fields: Value) {
-        if let Value::Object(map) = &mut fields {
-            map.insert("t".into(), json!(now_ms()));
-            map.insert("kind".into(), json!(kind));
-        }
-        let line = fields.to_string();
+    pub fn event(&self, kind: &str, fields: Value) {
+        let line = line(kind, fields);
         if let Ok(mut guard) = self.file.lock() {
             if let Some(file) = guard.as_mut() {
                 let _ = writeln!(file, "{line}");

@@ -12,7 +12,8 @@ process.env.YANKIE2E_WORK ??= join(out, 'e2e-work');
 const { scenarios } = await import('./scenarios.ts');
 const { startRig } = await import('./rig.ts');
 
-if (!existsSync(shellExe))
+// `updatereal` starts the installed product build, not the test build.
+if (process.argv.slice(2).some((n) => n !== 'updatereal') && !existsSync(shellExe))
   throw new Error(
     'build the shell first: cargo build --release --features test-run --target-dir target/test-run in src-tauri',
   );

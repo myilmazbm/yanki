@@ -2236,7 +2236,7 @@ taşımaz; düğümün kökenini taşır). `update.` ile başlayan satırlar:
 
 | Satır | Anlamı |
 |---|---|
-| `update.start` | Açılış: kurulum türü (`kind`: `user`, `machine`, `none`), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
+| `update.start` | Açılış: kurulum türü (`installKind`: `user`, `machine`, `none`; `kind` günlüğün kendi anahtarıdır, olayın adı), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
 | `update.off` | Bakmıyor: `not installed` (kurulum klasöründe çalışmıyor) ya da `no trusted key` (anahtarsız derleme) |
 | `update.manifest` | Bildirim isteği: neden (`trigger`: `schedule`, `page`, devirden önceki `hand-over`), köken, yol (`devtools`, `winhttp`), birinci yolun hatası, HTTP durumu |
 | `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`, `refused before`: aynı paket daha önce reddedildi) |
@@ -2489,3 +2489,88 @@ ve her dosyanın imzalayanının adı verilen sertifika olduğunu doğrular. Bet
 almaz, hiçbir şeye güven vermez, `signtool`'a otomatik seçim (`/a`) vermez. Deneme sertifikasıyla imzalanmış paket o
 sertifikaya güvenmeyen makinede `-AllowUntrustedRoot` ister. Üretim anahtarı ve sertifikası hiçbir zaman depoya ya da CI'a
 konmaz; türü ve yeri M7'nin sürüm adayından önce kararlaştırılır.
+
+### 17.8 CI'daki masaüstü işleri: ne gösterir, ne göstermez
+
+Masaüstünün işleri kendi iş akışındadır: `.github/workflows/desktop.yml` (`ci.yml`'den ayrı; kendi eşzamanlılık
+grubu vardır, uzun bir masaüstü koşusu bir gönderimin sözleşme denetimlerini hiçbir zaman iptal ettiremez). Çekme
+isteğinde istek başına bir grup vardır ve yeni gönderim eskisini durdurur; `main`'de, etikette, haftalık koşuda ve elle
+başlatmada her işlemenin (commit) kendi grubu vardır, hiçbir koşu iptal edilmez ya da yerine başkası konmaz. Kurma,
+imzalama ve gerçek güncelleme yalnız GitHub'ın her işten sonra attığı Windows koşucusunda yapılır; geliştirme makinesinde
+bunların hiçbiri yapılmaz (K13).
+
+- **`desktop-scope`** (Linux, saniyeler): olaya göre diğer iki işin koşup koşmayacağına karar verir. "Masaüstüne
+  dokunur": çekme isteğinde birleştirme işlemesinin tabana göre farkı, `main`'e gönderimde gönderimden önceki işlemeye
+  göre fark, şu yollardan birine değiyorsa: `clients/apps/desktop`, `deploy/desktop`, web'in `src/platform`'u, uçtan uca
+  düzeneğin `rig`'i, güncelleme uçları, komutları ve deposu, kilit dosyası, bildirim dosyası, `desktop.yml`. Önceki
+  işleme bilinmiyorsa (yeni dal, zorla gönderim) dokunmuş sayılır. Yol süzgeci yerine iş: süzgeçle atlanan bir iş akışı
+  zorunlu denetimi "bekliyor"da bırakır ve çekme isteğini kilitler, koşulla atlanan iş ise "skipped" görünür ve geçmiş
+  sayılır; kurma işinin tetikleri (etiket, haftalık koşu, elle başlatma) zaten yol süzgeciyle yazılamaz.
+- **`desktop`** (Windows; önbellekle yaklaşık 25, önbelleksiz yaklaşık 40 dakika): masaüstüne dokunan çekme isteğinde ve
+  `main`'e gönderimde, her sürüm etiketinde ve elle başlatmada. Rust araç zinciri burada ve yalnız burada tam sürümle
+  sabitlenir (1.99.1). Kabuğun biçim, uyarı ve test denetimleri (ürün ve deneme derlemesi), deneme derlemesiyle
+  senaryolar (README'deki liste; `network`, `stall`, `startup` gözlem ve ölçümdür, koşmaz), ürün MSI'ının derlenmesi ve
+  kurmadan denetimi (Rust standart kütüphanesinin bildirimleri dahil). Önbellek (indirilen kutular ve derleme çıktıları)
+  yalnız `main`'e gönderimde yazılır, etikette hiç okunmaz; çekme isteğinin yazabileceği önbellek GitHub'ın kuralıyla
+  yalnız o isteğe görünür. Paket yalnız sürüm etiketinde yüklenir: imzasızdır ve içindeki kabuk hiçbir güncelleme
+  anahtarına güvenmez (kendini hiç güncellemez); sürüm, `THIRD-PARTY-NOTICES.md`'deki "Decision pending" kararını bekler.
+- **`desktop-install`** (Windows; yaklaşık 50–65 dakika; masaüstüne dokunan `main` gönderiminde, her sürüm etiketinde,
+  elle başlatmada ve haftada bir (pazartesi 04:23 UTC, varsayılan dalda: barındırılan görüntünün değişmesi gönderim
+  olmadan da görünsün); çekme isteğinde hiçbir zaman): çıkış kriterinin 5. satırının kanıtı. Koşucuda yalnız o koşu için
+  bir imza kimliği üretilir (`New-DesktopCiIdentity.ps1`): bir kök (yalnız o koşucunun makine kök deposuna güvenilir
+  olarak eklenir, özel anahtarı hemen silinir), altında iki kod imzalama sertifikası (koşunun imzalayanı ve "başka
+  imzalayan") ve bir güncelleme anahtarı: Windows'un tuttuğu, dışa aktarılamayan bir P-256 anahtarı (CurrentUser\My'de,
+  kendi imzalı bir sertifikanın içinde; üretim anahtarının bir donanım modülünde bulunduğu gibi parmak iziyle bulunur).
+  Derlemeye yalnız açık değerler girer (`YANKI_UPDATE_KEYS`, `YANKI_UPDATE_SIGNERS`). A sürümü (depo sürümünün bir altı,
+  yalnız koşucunun kopyasında) ve B sürümü (depodaki) bu değerlerle derlenip imzalanır, B bir de başka imzalayanla
+  imzalanır (`Build-DesktopCiPackages.ps1`). Sonra: imzası zorunlu tutularak kurmadan denetim; kurulum paketinin provası
+  (kullanıcıya ve makineye kurulum, güncelleme, sürüm düşürmenin reddi, onarım, adres değişikliği, kaldırma, karışık
+  durum; satırları adımın günlüğündedir); gerçek güncelleme turu (`harness/main.ts updatereal`):
+  - A kullanıcıya kurulur ve oturum açılınca başlatılır gibi (`--background`) açılır; kabuk kurulum türünü `user` okumalıdır.
+  - **Oturum açma** (`signedin`): düğümün tohumlanmış bir kullanıcısı kurulu kabukta oturum açar (senaryoların yaptığı
+    gibi oturum çereziyle; çerez, yalnız bu açılışta WebView2'nin `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` değişkeniyle
+    127.0.0.1'de açılan DevTools kapısından konur). Uygulama düğüme oturumunu sorar ve o kullanıcı olarak 200 alır,
+    kendi yerel veritabanını (`yanki-chat-…`) açar; koşu, kökenin deposuna (IndexedDB ve localStorage) bir işaret yazar.
+  - Değiştirilmiş paket, bilinmeyen anahtarla imzalanmış bildirim ve güvenilir ama sabitlenmemiş imzalayanlı paket
+    reddedilir. Güvenilen anahtarla imzalanan bütün zarfları ürünün komutu yazar: `yanki updates sign --thumbprint`,
+    anahtarı Windows deposunda bularak (yalnız bilinmeyen anahtarın zarfını düzenek kendisi yapar).
+  - B'nin zarfı aynı komutla imzalanır ve düğümde `yanki updates publish` ile yayımlanır.
+  - Windows Installer makine ilkesiyle bir anlığına kapatılır (`DisableMSI` = 2): kabuğun beş saniyelik izlemesi
+    kurucunun gerçek ret kodunu görür, uygulama açık kalır; ilke kaldırılır.
+  - Oturumu açık A, B'yi bulur, WebView2'nin yığınıyla indirir (WinHTTP'ye düşerse durum başarısızdır), imzaları
+    doğrular, dosyayı tutarken `msiexec`'e verir, B kurulur ve `--after-update` ile tepside açılır; kabuğun verisi
+    (sabitlenen köken, WebView2 profili) yerinde kalır.
+  - **Oturum durur** (`sessionkept`): kurucunun başlattığı B'nin penceresi düğüme oturumunu aynı çerezle sorar ve 200
+    alır; kullanıcının oturum açtığı andan beri oturum açma sayfasının ya da bir oturum açmanın hiçbir isteği yoktur
+    (`/api/v1/auth/` altında `session` dışındaki her yol). Ön uç çerezin değerini değil, SHA-256'sının ilk 16 onaltılık
+    hanesini kaydeder.
+  - **Yerel veri durur** (`localdatakept`): B bir kez daha DevTools kapısıyla açılır: işaret IndexedDB'de ve
+    localStorage'da, uygulamanın kendi veritabanı yerinde, oturum aynı kullanıcıya aittir.
+  - Geçerli imzalı ama eski sürüm (A, daha büyük sırayla "en yeni" diye) B'ye sunulur ve hiçbir şey indirilmez; B kaldırılır.
+
+  Her durum sert denetimdir: biri düşerse iş kırmızıdır. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
+  beklenen ve görülen sonucuyla işin özet sayfasına yazılır (ad, yol, anahtar yok). Bu iş hiçbir sır okumaz (okuyacak
+  sır yoktur), önbellek kullanmaz, hiçbir şey yüklemez.
+
+**WebView2 çalışma zamanı.** Barındırılan görüntünün yazılım listesi WebView2 Runtime'ı anmaz. Her iki iş
+`Confirm-WebView2Runtime.ps1 -InstallIfMissing` ile bakar: makine kapsamında çalışma zamanı yoksa, yalnız o koşucuda,
+Microsoft'un Evergreen Bootstrapper'ı Microsoft'un adresinden indirilir (WebView2 indirme sayfasındaki "Get the Link",
+`https://go.microsoft.com/fwlink/p/?LinkId=2124703`), Authenticode imzasının Microsoft'a ait ve geçerli olduğu
+denetlenir ve satıcının "Distribute your app and the WebView2 Runtime" sayfasındaki gibi yükseltilmiş süreçten
+`/silent /install` ile makineye kurulur. Bulunan ya da kurulan sürüm adımın günlüğüne yazılır. Ürün çalışma zamanını
+taşımaz ve kurmaz (K6); bu kural sevk edilen paketle ilgilidir, deneme makinesiyle değil.
+
+**Çatallanmış depodan gelen çekme isteği** yalnız `desktop-scope` ve `desktop`'ı koşturur: iş tanımı `secrets.` içermez,
+`GITHUB_TOKEN` salt okunurdur (`permissions: contents: read`), imzalama ve kurma işi çekme isteğinde koşmaz, isteğin
+önbelleği `main`'e görünmez, yüklenen tek şey başarısızlıkta senaryoların sonuç dosyalarıdır.
+
+**Gösterilmeyenler** (laboratuvarın işi, K2b): alan gerektirenler, yani alan üyesi makinede sessiz Windows oturumu ve
+kimlik sağlayıcısıyla oturum açma (koşucudaki oturum tohumlanmış kullanıcının oturum çerezidir); kurumsal proxy, PAC ve
+WPAD (iki indirme yolu, vekil çözümleyici anahtarı açık ve kapalı, kimlik soran vekil); özel CA'lı https düğüm
+(koşucuda düğüm 127.0.0.1 üzerinde http'dir); standart (yönetici olmayan) hesapla yükseltme istemeden kurulum
+(koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup İlkesi, makine kapsamında güncellemenin BT'ce yapılması);
+1618 (başka kurulum sürerken) ve kabuk kapandıktan sonra başarısız olan bir kurulumdan sonra eski sürümün açılması;
+imza anahtarının gerçek bir donanım modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki anahtar Windows'un
+yazılım anahtar deposundadır; bulunuşu ve kullanılışı aynı yoldandır); gerçek bildirimler ve sistem tarayıcısı;
+internete çıkışı olmayan makine. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
+(adımın günlüğünde yazılır). Haftalık koşu, depoda 60 gün hiçbir etkinlik olmazsa GitHub tarafından kapatılır.

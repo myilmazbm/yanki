@@ -424,9 +424,14 @@ pub fn start(app: &AppHandle) {
     let last = rules::last_attempt(saved.attempt.as_ref(), &up.running);
     up.log.event(
         "update.start",
-        json!({ "kind": up.kind.name(), "keys": up.keys.len(), "signers": signer_count(&up.trust),
-                "afterUpdate": up.after_update, "background": app.state::<Shell>().config.background,
-                "last": format!("{last:?}") }),
+        start_fields(
+            up.kind,
+            up.keys.len(),
+            signer_count(&up.trust),
+            up.after_update,
+            app.state::<Shell>().config.background,
+            &format!("{last:?}"),
+        ),
     );
     match last {
         LastAttempt::Applied => {
@@ -477,6 +482,19 @@ pub fn start(app: &AppHandle) {
             };
         }
     });
+}
+
+/// The `update.start` entry. The installation kind is `installKind`: `kind` is the log's own key, the event's name.
+fn start_fields(
+    kind: InstallKind,
+    keys: usize,
+    signers: i64,
+    after_update: bool,
+    background: bool,
+    last: &str,
+) -> serde_json::Value {
+    json!({ "installKind": kind.name(), "keys": keys, "signers": signers, "afterUpdate": after_update,
+            "background": background, "last": last })
 }
 
 fn signer_count(trust: &PackageTrust) -> i64 {
@@ -1043,6 +1061,15 @@ fn winhttp_package(url: &str, mut w: Writer) -> Result<(u16, Writer), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_entry_keeps_the_installation_kind_beside_the_event_name() {
+        let line = crate::log::line("update.start", start_fields(InstallKind::User, 1, 1, false, true, "None"));
+        let entry: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(entry["kind"], "update.start");
+        assert_eq!(entry["installKind"], "user");
+        assert_eq!((entry["keys"].as_u64(), entry["signers"].as_i64()), (Some(1), Some(1)));
+    }
 
     #[test]
     fn the_second_path_takes_over_only_when_the_first_fails() {

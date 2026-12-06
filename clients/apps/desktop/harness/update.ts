@@ -12,23 +12,24 @@
 // the package and hands it over again later; 1625 keeps the application, says "failed" and offers one more try in the
 // tray menu, once a day.
 //
-// `updatereal` (a CI runner only, where installing is allowed): the real installation. It needs the MSI of version A
-// and the signed MSI of version B built with this run's key and signer, and installs A for the runner's user.
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-  sign,
-} from 'node:crypto';
+// `updatereal` (a CI runner only, where installing is allowed): the real installation, the real signatures and the
+// real installer (exit line 5): version A installed for the runner's user and signed in, refusals, the installer
+// refusing under a machine policy, the update to B with the session and the local data kept, and an older version
+// offered to B; the envelopes of the trusted key written by `yanki updates sign` with the key Windows holds. Its
+// inputs and cases: `updateReal` below.
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
-import { expect, readLog, waitUntil, withShell } from './lib.ts';
+import type { Page } from 'playwright-core';
+import { freePort } from '../../web/e2e/rig/server.ts';
+import { attach, expect, profileProcesses, readLog, waitUntil, withShell } from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
+import { SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Context } from './scenarios.ts';
+import { sessionTag } from './servers.ts';
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const PACKAGE_PREFIX = '/updates/desktop/packages/';
@@ -538,12 +539,35 @@ function randomish(size: number): Uint8Array {
 }
 
 /**
- * The real round, on a CI runner only (`CI=true` and `DESKTOP_UPDATE_REAL=1`): installs version A for the runner's
- * user, publishes version B, starts the installed shell (the product build, no test switch) and waits until the
- * installer has started B with `--after-update`. Inputs: `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B` (signed by the
- * certificate the build pins), `DESKTOP_UPDATE_VERSION_B`, `DESKTOP_UPDATE_KEY` (the PKCS#8 DER, base64, of the key
- * whose public half the build trusts; made by the CI job for this run), `DESKTOP_UPDATE_INSTALL_ARGS` (the installer's
- * per-user properties, space-separated). Never run on a developer's machine: it installs.
+ * The real round (exit line 5 of docs/m4-plan.md), on a CI runner only (`CI=true` and `DESKTOP_UPDATE_REAL=1`; it
+ * installs, changes a machine policy for a moment and starts the product build). Version A (an older build of the
+ * shell, signed) is installed for the runner's user and started as start at sign-in starts it (`--background`, so the
+ * hand-over does not wait for a quiet moment); the release build looks 20 s to 3 min after it starts. Every envelope
+ * signed by the builds' trusted key is written by the product's own command, `yanki updates sign --thumbprint`, with
+ * the key Windows holds for the run (not exportable); only the unknown key's envelope is made here. In order:
+ * 1. `signedin`: a seeded user of the run's node is signed in inside the installed shell (its session cookie set over
+ *    WebView2's DevTools port, opened for this one start by `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`); the application
+ *    answers as that user and opens its local database; a marker of the run is written into the origin's storage.
+ * 2. `changedpackage`: a signed manifest whose package arrives with one byte changed: refused on its SHA-256.
+ * 3. `unknownkey`: a manifest signed by a key the build does not trust: refused.
+ * 4. `othersigner`: a package validly signed and trusted on this runner, by a certificate the build does not pin:
+ *    refused by the real Authenticode check and the pin.
+ * 5. `published`: B's envelope signed by `yanki updates sign` and published with `yanki updates publish`.
+ * 6. `installrefused`: Windows Installer disabled by machine policy (`DisableMSI` = 2): the installer refuses at once,
+ *    the five-second watch sees the real code, the application stays. The policy is removed and the attempt is
+ *    forgotten (the shell's update state is deleted) before the next case.
+ * 7. `positive`: A (signed in) finds B, verifies it (manifest signature, SHA-256, Authenticode and pinned signer),
+ *    hands it to `msiexec` while it holds the file; B is installed and started with `--after-update`.
+ * 8. `sessionkept`: B's window, started by the installer, asks the node for its session with the same cookie and is
+ *    answered as the signed-in user; nothing asked for a sign-in since `signedin`.
+ * 9. `localdatakept`: B started once more with the DevTools port: the marker, the application's own database and the
+ *    same user are there.
+ * 10. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: nothing is downloaded.
+ * Then B is uninstalled. Each case is written to `<out>/cases.json` as it ends (the job's summary reads it).
+ * Inputs (environment): `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B`, `DESKTOP_UPDATE_MSI_OTHER` (B signed by the
+ * other certificate), `DESKTOP_UPDATE_VERSION_A`, `DESKTOP_UPDATE_VERSION_B`, `YANKI_UPDATE_KEYS` (the public key the
+ * builds trust) and `DESKTOP_CI_UPDATE_KEY` (the thumbprint of its certificate in CurrentUser\My); made by the job for
+ * this run. Never on a developer's machine.
  */
 export async function updateReal(ctx: Context): Promise<Record<string, unknown>> {
   const env = process.env;
@@ -558,81 +582,715 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   };
   const msiA = need('DESKTOP_UPDATE_MSI_A');
   const msiB = need('DESKTOP_UPDATE_MSI_B');
+  const msiOther = need('DESKTOP_UPDATE_MSI_OTHER');
+  const versionA = need('DESKTOP_UPDATE_VERSION_A');
   const versionB = need('DESKTOP_UPDATE_VERSION_B');
-  const privateKey = createPrivateKey({
-    key: Buffer.from(need('DESKTOP_UPDATE_KEY'), 'base64'),
-    format: 'der',
-    type: 'pkcs8',
-  });
-  const spki = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
-  const key = keyOf(privateKey, spki);
+  const trustedSpki = need('YANKI_UPDATE_KEYS');
+  const thumbprint = need('DESKTOP_CI_UPDATE_KEY');
+  expect(!trustedSpki.includes(','), 'the run trusts exactly one update key');
+  const trustedKeyId = sha256(Buffer.from(trustedSpki, 'base64')).slice(0, 16);
+  const stranger = makeKey();
   const { rig } = ctx;
-  const run = (file: string, args: readonly string[]) =>
-    new Promise<number>((ok) => {
-      const p = spawn(file, args, { stdio: 'ignore', windowsHide: true });
-      p.on('exit', (code) => {
-        ok(code ?? -1);
-      });
-    });
-  const system = join(env.SystemRoot ?? 'C:\\Windows', 'System32');
-  const extra = (env.DESKTOP_UPDATE_INSTALL_ARGS ?? '').split(' ').filter((s) => s !== '');
-  const installed = await run(join(system, 'msiexec.exe'), [
-    '/i',
-    msiA,
-    '/qn',
-    '/norestart',
-    `SERVER_URL=${rig.front.origin}/`,
-    ...extra,
-  ]);
-  expect(installed === 0, `installing A: msiexec ${String(installed)}`);
-  const bytes = readFileSync(msiB);
-  const release: Release = { version: versionB, bytes, publishedAt: new Date().toISOString() };
-  const env1 = envelope(key, manifest(1, release));
-  const envelopePath = join(ctx.out, 'envelope-1.json');
-  writeFileSync(envelopePath, env1.file);
-  const published = await rig.cli(
-    ['updates', 'publish', '--envelope', envelopePath, '--package', msiB],
-    [`Yanki:Updates:TrustedKeyIds:0=${key.keyId}`],
-  );
-  expect(published.code === 0, `publish: ${published.output}`);
-  const local = join(env.LOCALAPPDATA ?? '', 'Yanki', 'Desktop');
-  const installDir = await regValue('HKCU\\Software\\Yanki\\Desktop', 'InstallDir');
-  const exe = join(installDir, 'yanki-desktop.exe');
-  const startedAt = Date.now();
-  const shell = launchProduct(exe);
-  const log = join(local, 'logs', 'shell.jsonl');
-  const entries = () => readLog(log).filter((e) => e.t >= startedAt);
-  // The product build looks between 20 s and 3 min after start, then downloads, verifies and hands over.
-  await waitUntil(
-    'the new version started after the update',
-    () => entries().some((e) => e.kind === 'update.applied' && e.version === versionB),
-    15 * 60_000,
-  );
-  const seen = entries().filter((e) => e.kind.startsWith('update.'));
-  await run(exe, ['--quit']);
-  await sleep(2000);
-  shell.kill();
-  return {
-    handedOver: seen.some((e) => e.kind === 'update.handed-over'),
-    applied: versionB,
-    events: seen.map((e) => e.kind),
+  const bytesA = readFileSync(msiA);
+  const bytesB = readFileSync(msiB);
+  const bytesOther = readFileSync(msiOther);
+  const releaseB: Release = {
+    version: versionB,
+    bytes: bytesB,
+    publishedAt: new Date().toISOString(),
   };
+  // The seeded user who is signed in inside the installed shell, and the name the front records for that session.
+  const user = 5;
+  const session = sessionTag(rig.token(user));
+
+  const cases: { name: string; expected: string; observed: string; ok: boolean }[] = [];
+  let installKind = '';
+  const casesFile = join(ctx.out, 'cases.json');
+  const save = () => {
+    writeFileSync(casesFile, JSON.stringify({ versionA, versionB, installKind, cases }, null, 2));
+  };
+  const record = (name: string, expected: string, observed: string, ok: boolean) => {
+    cases.push({ name, expected, observed, ok });
+    save();
+    ctx.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${observed}`);
+    expect(ok, `${name}: expected ${expected}; observed ${observed}`);
+  };
+  /** Runs one case; a wait that times out or a step that throws is recorded as the case's failure. */
+  const attempt = async (
+    name: string,
+    expected: string,
+    body: () => Promise<{ observed: string; ok: boolean }>,
+  ) => {
+    let outcome: { observed: string; ok: boolean };
+    try {
+      outcome = await body();
+    } catch (error) {
+      outcome = { observed: error instanceof Error ? error.message : String(error), ok: false };
+    }
+    record(name, expected, outcome.observed, outcome.ok);
+  };
+
+  /**
+   * `yanki updates sign` with the run's key held by Windows: the envelope file it writes, and the envelope as the
+   * node's route serves it (the same without `publicKey`).
+   */
+  let signedFiles = 0;
+  const signed = async (sequence: number, version: string, packagePath: string) => {
+    signedFiles += 1;
+    const file = join(ctx.out, `envelope-${String(signedFiles)}-sequence-${String(sequence)}.json`);
+    const r = await rig.cli([
+      'updates',
+      'sign',
+      '--thumbprint',
+      thumbprint,
+      '--sequence',
+      String(sequence),
+      '--version',
+      version,
+      '--package',
+      packagePath,
+      '--out',
+      file,
+    ]);
+    expect(r.code === 0, `yanki updates sign (sequence ${String(sequence)}) failed:\n${r.output}`);
+    const written = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(
+      written.keyId === trustedKeyId && written.publicKey === trustedSpki,
+      `yanki updates sign used another key (${String(written.keyId)}, expected ${trustedKeyId})`,
+    );
+    const served = Buffer.from(
+      JSON.stringify({
+        format: written.format,
+        keyId: written.keyId,
+        manifest: written.manifest,
+        signature: written.signature,
+      }),
+    );
+    return { file, served };
+  };
+
+  // The rehearsal before this round leaves the user's data folder on purpose (docs/operations.md 17.6): start clean.
+  const local = join(env.LOCALAPPDATA ?? '', 'Yanki', 'Desktop');
+  // Its WebView2 processes may still be letting go of the profile for a moment.
+  rmSync(local, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  const logFile = join(local, 'logs', 'shell.jsonl');
+  expect(
+    (await command('reg', ['query', 'HKCU\\Software\\Yanki\\Desktop'])).code !== 0,
+    'an earlier installation is still registered (HKCU\\Software\\Yanki\\Desktop)',
+  );
+
+  const msiexec = async (args: readonly string[], name: string) =>
+    (
+      await command(join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'msiexec.exe'), [
+        ...args,
+        '/l*v',
+        join(ctx.out, `msiexec-${name}.log`),
+      ])
+    ).code;
+  const installedA = await msiexec(
+    ['/i', msiA, '/qn', '/norestart', `SERVER_URL=${rig.front.origin}/`],
+    'install-a',
+  );
+  const installDir =
+    installedA === 0 ? await regValue('HKCU\\Software\\Yanki\\Desktop', 'InstallDir') : '';
+  const exe = join(installDir, 'yanki-desktop.exe');
+  const runningA = installedA === 0 ? await fileVersion(exe) : '';
+  record(
+    'installed',
+    `msiexec 0, version ${versionA} installed for this user`,
+    `msiexec ${String(installedA)}, ${runningA === '' ? 'nothing installed' : `version ${runningA} installed for this user`}`,
+    installedA === 0 && runningA === versionA,
+  );
+
+  /**
+   * The installed product build, started as start at sign-in starts it; its entries in the shell's own log. With
+   * `debugPort`, WebView2 also opens its DevTools endpoint on 127.0.0.1 for this start only: the vendor's variable
+   * `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` is appended to the arguments the shell passes (CreateCoreWebView2-
+   * EnvironmentWithOptions); every other start runs without it.
+   */
+  const start = (name: string, debugPort?: number) => {
+    ctx.log(`${name}: starting the installed shell`);
+    const startedAt = Date.now();
+    const childEnv: NodeJS.ProcessEnv = { ...env };
+    delete childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+    if (debugPort !== undefined)
+      childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${String(debugPort)}`;
+    const child = spawn(exe, ['--background'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      env: childEnv,
+    });
+    let exited: number | null = null;
+    child.on('exit', (code) => {
+      exited = code ?? -1;
+    });
+    const entries = () => readLog(logFile).filter((e) => e.t >= startedAt - 5);
+    const waitFor = async (kind: string, predicate: (e: Entry) => boolean, timeoutMs: number) => {
+      let hit: Entry | undefined;
+      await waitUntil(
+        `${name}: ${kind}`,
+        () => {
+          hit = entries().find((e) => e.kind === kind && predicate(e));
+          return hit !== undefined;
+        },
+        timeoutMs,
+      );
+      if (hit === undefined) throw new Error('unreachable');
+      return hit;
+    };
+    return { startedAt, entries, waitFor, exitCode: () => exited };
+  };
+  type Product = ReturnType<typeof start>;
+  // A look ends 20 s to 3 min after the start, then the download and the checks: eight minutes is generous.
+  const lookTimeout = 8 * 60_000;
+  const endOfLook = async (p: Product) => {
+    const ends = new Set([
+      'update.refused',
+      'update.current',
+      'update.handed-over',
+      'update.not-installing',
+      'update.store-failed',
+      'update.offer-changed',
+      'update.off',
+    ]);
+    let hit: Entry | undefined;
+    await waitUntil(
+      'the look ended',
+      () => {
+        hit = p.entries().find((e) => ends.has(e.kind));
+        return hit !== undefined;
+      },
+      lookTimeout,
+    );
+    if (hit === undefined) throw new Error('unreachable');
+    return hit;
+  };
+  /** Asks every running copy to quit (the single-instance channel), then waits for it and its WebView2 processes. */
+  const quit = async () => {
+    await command(exe, ['--quit'], 30_000);
+    await waitUntil('the shell exited', async () => (await desktopProcesses()) === 0, 60_000);
+    const profile = join(local, 'WebView2');
+    await waitUntil(
+      'its WebView2 processes exited',
+      async () => (await profileProcesses(profile)) === 0,
+      60_000,
+    );
+  };
+  const handedOver = (p: Product) => p.entries().some((e) => e.kind === 'update.handed-over');
+  const text = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
+  const describe = (e: Entry) =>
+    `${e.kind}${e.step === undefined ? '' : ` at ${text(e.step)}`}${e.reason === undefined ? '' : `: ${text(e.reason)}`}`;
+  const served = (manifestBody: Buffer, packageBody?: Buffer) => {
+    rig.front.intercept = (path) => {
+      if (path === MANIFEST) return json(manifestBody);
+      if (packageBody !== undefined && path === `${PACKAGE_PREFIX}${versionB}`)
+        return { status: 200, body: packageBody, type: 'application/octet-stream' };
+      return undefined;
+    };
+  };
+
+  // The session as the front sees it: the application's own question (`GET /api/v1/auth/session`) with the signed-in
+  // user's cookie, answered 200; and the sign-in page's or a sign-in's requests (every other `/api/v1/auth/` path: the
+  // sign-in page lists the OIDC sources, a sign-in posts to its method's path).
+  const SESSION_PATH = '/api/v1/auth/session';
+  const sessionAnswered = (from: number, to = Number.POSITIVE_INFINITY) =>
+    rig.front.requests.find(
+      (r) =>
+        r.at >= from &&
+        r.at <= to &&
+        r.method === 'GET' &&
+        r.path === SESSION_PATH &&
+        r.session === session &&
+        r.status === 200,
+    );
+  const signInRequests = (from: number) =>
+    rig.front.requests.filter(
+      (r) => r.at >= from && r.path.startsWith('/api/v1/auth/') && r.path !== SESSION_PATH,
+    );
+  // The run's marker in the origin's storage: an IndexedDB database of its own (the application deletes only its own
+  // `yanki-chat-` databases) and a localStorage key.
+  const MARKER_DB = 'yanki-ci-update-marker';
+  const MARKER_KEY = 'yanki.ci.updateMarker';
+  const marker = randomBytes(16).toString('hex');
+  /** What the page's origin holds: the database names, the marker in both places, and the session's user id. */
+  const origin = (page: Page) =>
+    page.evaluate(
+      async ([db, key]) => {
+        const names = (await indexedDB.databases()).flatMap((d) =>
+          d.name === undefined ? [] : [d.name],
+        );
+        const fromDb = names.includes(db)
+          ? await new Promise<string | null>((ok) => {
+              const open = indexedDB.open(db);
+              open.onerror = () => {
+                ok(null);
+              };
+              open.onsuccess = () => {
+                const conn = open.result;
+                try {
+                  const get = conn.transaction('m', 'readonly').objectStore('m').get('run');
+                  get.onsuccess = () => {
+                    conn.close();
+                    ok(typeof get.result === 'string' ? get.result : null);
+                  };
+                  get.onerror = () => {
+                    conn.close();
+                    ok(null);
+                  };
+                } catch {
+                  conn.close();
+                  ok(null);
+                }
+              };
+            })
+          : null;
+        const r = await fetch('/api/v1/auth/session', { credentials: 'same-origin' });
+        const body = r.ok ? ((await r.json()) as { userId?: unknown; sessionId?: unknown }) : {};
+        return {
+          names,
+          fromDb,
+          fromStorage: localStorage.getItem(key),
+          status: r.status,
+          userId: typeof body.userId === 'string' ? body.userId : null,
+          sessionId: typeof body.sessionId === 'string' ? body.sessionId : null,
+        };
+      },
+      [MARKER_DB, MARKER_KEY] as const,
+    );
+  const writeMarker = (page: Page) =>
+    page.evaluate(
+      async ([db, key, value]) => {
+        localStorage.setItem(key, value);
+        await new Promise<void>((ok, fail) => {
+          const open = indexedDB.open(db, 1);
+          open.onupgradeneeded = () => {
+            open.result.createObjectStore('m');
+          };
+          open.onerror = () => {
+            fail(new Error('marker database'));
+          };
+          open.onsuccess = () => {
+            const conn = open.result;
+            const tx = conn.transaction('m', 'readwrite');
+            tx.objectStore('m').put(value, 'run');
+            tx.oncomplete = () => {
+              conn.close();
+              ok();
+            };
+            tx.onerror = () => {
+              fail(new Error('marker write'));
+            };
+          };
+        });
+      },
+      [MARKER_DB, MARKER_KEY, marker] as const,
+    );
+  const appDatabases = (names: readonly string[]) =>
+    names.filter((n) => n.startsWith('yanki-chat-')).sort();
+
+  // 1. Signed in inside the installed shell, as the shell's scenarios sign a user in (the session cookie).
+  let before: { userId: string | null; sessionId: string | null; databases: string[] } = {
+    userId: null,
+    sessionId: null,
+    databases: [],
+  };
+  let signedInAt = Date.now();
+  await attempt(
+    'signedin',
+    `seeded user ${String(user)} signed in inside the installed shell: the application answered as that user and opened its local database`,
+    async () => {
+      const port = await freePort();
+      const p = start('signedin', port);
+      try {
+        const { browser, context, page } = await attach(port, rig.front.origin, 90_000);
+        try {
+          await context.addCookies([
+            {
+              name: SESSION_COOKIE,
+              value: rig.token(user),
+              domain: '127.0.0.1',
+              path: '/',
+              httpOnly: true,
+              secure: true,
+              sameSite: 'Lax',
+              expires: Math.floor(Date.now() / 1000) + (SESSION_HOURS - 1) * 3600,
+            },
+          ]);
+          const cookieSetAt = Date.now();
+          await page.reload();
+          await waitUntil(
+            'the application asked for its session with the cookie',
+            () => sessionAnswered(cookieSetAt) !== undefined,
+            60_000,
+          );
+          // From here on the application is signed in: a request of the sign-in page or a sign-in is a new sign-in.
+          signedInAt = sessionAnswered(cookieSetAt)?.at ?? cookieSetAt;
+          let seen = await origin(page);
+          await waitUntil(
+            "the application's local database",
+            async () => {
+              seen = await origin(page);
+              return appDatabases(seen.names).length > 0;
+            },
+            90_000,
+          );
+          await writeMarker(page);
+          const written = await origin(page);
+          before = {
+            userId: seen.userId,
+            sessionId: seen.sessionId,
+            databases: appDatabases(seen.names),
+          };
+          return {
+            observed: `session answered ${String(seen.status)} as a user: ${seen.userId === null ? 'no' : 'yes'}; application databases ${String(before.databases.length)}; marker written: ${written.fromDb === marker && written.fromStorage === marker ? 'yes' : 'no'}; window process exit: ${p.exitCode() === null ? 'running' : String(p.exitCode())}`,
+            ok:
+              seen.status === 200 &&
+              seen.userId !== null &&
+              before.databases.length > 0 &&
+              written.fromDb === marker &&
+              written.fromStorage === marker,
+          };
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await quit();
+      }
+    },
+  );
+
+  /** One look of the installed shell against what the front serves, ended by a refusal; nothing is handed over. */
+  const refusal = (name: string, expected: string, step: string, reason: string) =>
+    attempt(name, expected, async () => {
+      const p = start(name);
+      try {
+        const begin = await p.waitFor('update.start', () => true, 60_000);
+        installKind = text(begin.installKind);
+        save();
+        const end = await endOfLook(p);
+        return {
+          observed: `${describe(end)}; installation kind ${installKind}; the build trusts ${String(begin.keys)} key(s) and pins ${String(begin.signers)} signer(s); handed over: ${handedOver(p) ? 'yes' : 'no'}`,
+          ok:
+            begin.installKind === 'user' &&
+            begin.keys === 1 &&
+            begin.signers === 1 &&
+            end.kind === 'update.refused' &&
+            end.step === step &&
+            end.reason === reason &&
+            !handedOver(p),
+        };
+      } finally {
+        await quit();
+      }
+    });
+
+  // 2. The bytes that arrive are not the signed ones (one byte changed, same length). The manifest names A's package
+  // bytes (not B's), so that the refusal it leaves behind (the same hash is not downloaded again for a day) does not
+  // touch B.
+  const changed = Buffer.from(bytesA);
+  changed[4096] = (changed[4096] ?? 0) ^ 1;
+  served((await signed(1, versionB, msiA)).served, changed);
+  await refusal(
+    'changedpackage',
+    'refused at package: sha256; nothing handed over',
+    'package',
+    'sha256',
+  );
+
+  // 3. Signed by a key the build does not trust.
+  served(envelope(stranger, manifest(2, releaseB)).served, bytesB);
+  await refusal('unknownkey', 'refused at manifest: unknown key', 'manifest', 'unknown key');
+
+  // 4. Signed by another certificate under the same trusted root: the chain is good, the signer is not the pinned one.
+  served((await signed(2, versionB, msiOther)).served, bytesOther);
+  await refusal(
+    'othersigner',
+    'refused at package: signer (Authenticode valid, signer not pinned)',
+    'package',
+    'signer',
+  );
+  rig.front.intercept = null;
+
+  // 5. B on the node, as an operator publishes it (docs/operations.md 15.2): signed where the key is, then published.
+  let published = { code: -1, output: '' };
+  await attempt(
+    'published',
+    'yanki updates sign (the key Windows holds) and yanki updates publish exit 0',
+    async () => {
+      const envelopeB = await signed(3, versionB, msiB);
+      published = await rig.cli(
+        ['updates', 'publish', '--envelope', envelopeB.file, '--package', msiB],
+        [`Yanki:Updates:TrustedKeyIds:0=${trustedKeyId}`],
+      );
+      return {
+        observed: `sign exit 0 with the run's key (not exportable, found by thumbprint); publish exit ${String(published.code)}`,
+        ok: published.code === 0,
+      };
+    },
+  );
+
+  // 6. The installer refuses at once (Windows Installer disabled by machine policy): the five-second watch sees the
+  // real code and the application stays open.
+  const policyKey = 'HKLM\\Software\\Policies\\Microsoft\\Windows\\Installer';
+  const policySet = await command('reg', [
+    'add',
+    policyKey,
+    '/v',
+    'DisableMSI',
+    '/t',
+    'REG_DWORD',
+    '/d',
+    '2',
+    '/f',
+  ]);
+  expect(policySet.code === 0, 'could not set the DisableMSI policy');
+  try {
+    await attempt(
+      'installrefused',
+      'handed over; the installer refuses within the 5 s watch (Windows Installer disabled by policy); the application stays open, state failed',
+      async () => {
+        const p = start('installrefused');
+        try {
+          const end = await endOfLook(p);
+          const refused =
+            end.kind === 'update.handed-over'
+              ? await p.waitFor('update.install-refused', () => true, 60_000).catch(() => undefined)
+              : undefined;
+          const running = p.entries().find((e) => e.kind === 'update.installer-running');
+          const failed = p.entries().some((e) => e.kind === 'update.state' && e.state === 'failed');
+          const observed =
+            refused !== undefined
+              ? `installer ended with ${String(refused.code)} after ${String(refused.ms)} ms; application open: ${p.exitCode() === null ? 'yes' : 'no'}; state failed: ${failed ? 'yes' : 'no'}`
+              : running !== undefined
+                ? `the installer was still running after ${String(running.ms)} ms (code ${String(running.code)}); the shell quit`
+                : describe(end);
+          return { observed, ok: refused !== undefined && p.exitCode() === null && failed };
+        } finally {
+          await quit();
+        }
+      },
+    );
+  } finally {
+    await command('reg', ['delete', policyKey, '/v', 'DisableMSI', '/f']);
+  }
+  // Forget the attempt, so that the next case starts as a copy that never failed (the rule "not again for that
+  // version without the user" would otherwise hold B back).
+  rmSync(join(local, 'update-state.json'), { force: true });
+  rmSync(join(local, 'updates'), { recursive: true, force: true });
+
+  // 7. The update itself. 8. B's window keeps the session (checked while B, started by the installer, runs).
+  let sessionAfter: { observed: string; ok: boolean } = {
+    observed: 'not reached (the update did not complete)',
+    ok: false,
+  };
+  await attempt(
+    'positive',
+    `${versionA} -> ${versionB}: A signed in; downloaded through WebView2 (route devtools), handed over while the shell held the package, installed, started with --after-update in the tray; the shell's data kept`,
+    async () => {
+      const pinBefore = readJson(join(local, 'state.json'))?.pin;
+      const profileBefore = existsSync(join(local, 'WebView2'));
+      const p = start('positive');
+      try {
+        const handed = await p.waitFor('update.handed-over', () => true, lookTimeout);
+        const signedInA = sessionAnswered(p.startedAt, handed.t) !== undefined;
+        const underWay = await p.waitFor('update.installer-running', () => true, 60_000);
+        // T5: WebView2's own network stack carries the package; WinHTTP is only the fallback after the first path
+        // errors, so a fallback here fails the case and names that error.
+        const download = p
+          .entries()
+          .find((e) => e.kind === 'update.package' && e.route !== undefined);
+        const route = download?.route;
+        const firstPathError = download?.firstPathError;
+        await waitUntil('version A quit for the installer', () => p.exitCode() !== null, 60_000);
+        const applied = await p.waitFor(
+          'update.applied',
+          (e) => e.version === versionB,
+          10 * 60_000,
+        );
+        const restarted = p
+          .entries()
+          .find((e) => e.kind === 'update.start' && e.afterUpdate === true);
+        const runningB = await fileVersion(exe);
+        const pinAfter = readJson(join(local, 'state.json'))?.pin;
+        const pinKept =
+          pinAfter !== undefined && JSON.stringify(pinBefore) === JSON.stringify(pinAfter);
+        const profileKept = profileBefore && existsSync(join(local, 'WebView2'));
+
+        // B's window (hidden, in the tray) loads the application, which asks for its session with the cookie A had.
+        const answered = await waitUntil(
+          "B's application asked for its session",
+          () => sessionAnswered(applied.t) !== undefined,
+          90_000,
+        ).then(
+          () => true,
+          () => false,
+        );
+        const signIns = signInRequests(signedInAt);
+        const otherSessions = rig.front.requests.filter(
+          (r) =>
+            r.at >= applied.t &&
+            r.path === SESSION_PATH &&
+            (r.session !== session || r.status !== 200),
+        );
+        sessionAfter = {
+          observed: `B (${text(applied.version)}, started by the installer) asked for its session with the signed-in user's cookie: ${answered ? 'answered 200' : 'not within 90 s'}; other session answers after the update: ${String(otherSessions.length)}; requests of the sign-in page or a sign-in since the user was signed in: ${String(signIns.length)}`,
+          ok: answered && otherSessions.length === 0 && signIns.length === 0,
+        };
+        return {
+          observed: [
+            `A signed in before the update: ${signedInA ? 'yes' : 'no'}`,
+            `handed over ${text(handed.version)} (download route ${text(route)}${firstPathError === undefined || firstPathError === null ? '' : `, first path failed: ${text(firstPathError)}`})`,
+            `installer under way at ${text(underWay.ms)} ms`,
+            `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}, installation kind ${text(restarted?.installKind)}`,
+            `applied ${text(applied.version)}, installed file version ${runningB}`,
+            `pinned origin kept: ${pinKept ? 'yes' : 'no'}`,
+            `WebView2 profile kept: ${profileKept ? 'yes' : 'no'}`,
+          ].join('; '),
+          ok:
+            signedInA &&
+            route === 'devtools' &&
+            restarted?.background === true &&
+            restarted.installKind === 'user' &&
+            runningB === versionB &&
+            pinKept &&
+            profileKept,
+        };
+      } finally {
+        await quit();
+      }
+    },
+  );
+  await attempt(
+    'sessionkept',
+    `B's window is user ${String(user)}'s signed-in application without a new sign-in: the same session cookie, answered 200; no sign-in request`,
+    () => Promise.resolve(sessionAfter),
+  );
+
+  // 9. The local data: B started once more, its origin read over the DevTools port.
+  await attempt(
+    'localdatakept',
+    "B's origin still holds the run's marker (IndexedDB and localStorage) and the application's own database, and answers with the same user's same session",
+    async () => {
+      const port = await freePort();
+      const p = start('localdatakept', port);
+      try {
+        const { browser, page } = await attach(port, rig.front.origin, 90_000);
+        try {
+          const seen = await origin(page);
+          const databases = appDatabases(seen.names);
+          const kept = before.databases.every((n) => databases.includes(n));
+          return {
+            observed: `marker in IndexedDB: ${seen.fromDb === marker ? 'yes' : 'no'}, in localStorage: ${seen.fromStorage === marker ? 'yes' : 'no'}; application databases before ${String(before.databases.length)}, now ${String(databases.length)}, all kept: ${kept ? 'yes' : 'no'}; session ${String(seen.status)}, same user: ${seen.userId !== null && seen.userId === before.userId ? 'yes' : 'no'}, same session: ${seen.sessionId !== null && seen.sessionId === before.sessionId ? 'yes' : 'no'}; version ${text(p.entries().find((e) => e.kind === 'process.start')?.version)}`,
+            ok:
+              seen.fromDb === marker &&
+              seen.fromStorage === marker &&
+              before.databases.length > 0 &&
+              kept &&
+              seen.status === 200 &&
+              seen.userId !== null &&
+              seen.userId === before.userId &&
+              seen.sessionId !== null &&
+              seen.sessionId === before.sessionId,
+          };
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await quit();
+      }
+    },
+  );
+
+  // 10. An older version, validly signed and offered as the newest (a higher sequence): nothing is downloaded.
+  served((await signed(4, versionA, msiA)).served);
+  const since = Date.now();
+  await attempt(
+    'olderversion',
+    `${versionA} offered to ${versionB} as the newest: not newer, nothing downloaded or handed over`,
+    async () => {
+      const old = start('olderversion');
+      try {
+        const end = await endOfLook(old);
+        const packages = rig.front.requests.filter(
+          (r) => r.at >= since && r.path.startsWith(PACKAGE_PREFIX),
+        );
+        return {
+          observed: `${describe(end)}${end.offered === undefined ? '' : ` (offered ${text(end.offered)})`}; package requests ${String(packages.length)}; handed over: ${handedOver(old) ? 'yes' : 'no'}`,
+          ok:
+            end.kind === 'update.current' &&
+            end.offered === versionA &&
+            packages.length === 0 &&
+            !handedOver(old),
+        };
+      } finally {
+        await quit();
+      }
+    },
+  );
+  rig.front.intercept = null;
+
+  const removed = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-b');
+  record('uninstalled', 'msiexec /x exits 0', `exit ${String(removed)}`, removed === 0);
+  return { versionA, versionB, installKind, cases };
 }
 
-function launchProduct(exe: string) {
-  return spawn(exe, [], { stdio: 'ignore', windowsHide: true, detached: false });
+/** Runs a program to its end (or `timeoutMs`); its exit code and its output. */
+function command(
+  file: string,
+  args: readonly string[],
+  timeoutMs = 10 * 60_000,
+): Promise<{ code: number; output: string }> {
+  return new Promise((ok) => {
+    const p = spawn(file, args, { windowsHide: true });
+    let output = '';
+    p.stdout.on('data', (d: Buffer) => (output += d.toString()));
+    p.stderr.on('data', (d: Buffer) => (output += d.toString()));
+    const timer = setTimeout(() => p.kill(), timeoutMs);
+    p.on('exit', (code) => {
+      clearTimeout(timer);
+      ok({ code: code ?? -1, output });
+    });
+    p.on('error', () => {
+      clearTimeout(timer);
+      ok({ code: -1, output });
+    });
+  });
+}
+
+/** The ProductVersion of an executable, as Windows reads it. */
+async function fileVersion(exe: string): Promise<string> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.ProductVersion`,
+  ]);
+  return r.code === 0 ? r.output.trim() : '';
+}
+
+/** How many yanki-desktop.exe processes run. */
+async function desktopProcesses(): Promise<number> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'").Count',
+  ]);
+  const n = Number.parseInt(r.output.trim(), 10);
+  return Number.isNaN(n) ? -1 : n;
+}
+
+function readJson(path: string): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }
 
 async function regValue(keyPath: string, name: string): Promise<string> {
-  const out = await new Promise<string>((ok) => {
-    const p = spawn('reg', ['query', keyPath, '/v', name], { windowsHide: true });
-    let text = '';
-    p.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    p.on('exit', () => {
-      ok(text);
-    });
-  });
-  const line = out.split(/\r?\n/).find((l) => l.includes(name));
+  const r = await command('reg', ['query', keyPath, '/v', name]);
+  const line = r.output.split(/\r?\n/).find((l) => l.includes(name));
   const value = line?.split('REG_SZ')[1]?.trim();
   expect(value !== undefined && value !== '', `${keyPath}\\${name} is not set`);
   return value;
