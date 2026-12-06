@@ -26,6 +26,9 @@ const string Usage = """
       load    §1.3 item 3: node 0 alone. [--users] [--fanout-rate 200] [--chat-rate 500] [--warmup 2m] [--duration 20m]
               [--min-steady 20m] [--ramp 500] [--source-addresses 127.0.0.1-127.0.0.16] [--source-ports 20000-44999|system] [--wsload:<opt> <v>]...
               [--search] (the search processes run during the load; see 'search up')
+              [--files [--file-rate 5] [--upload-at <t>] [--upload-duration 5m] [--upload-concurrency 10] [--upload-bytes 104857600]
+               [--upload-rate 12500000] [--scanner amsi|stand-in] [--blob-root <dir on the system disk>] [--min-free-gb 80]
+               [--scan-drain-timeout 10m]]   M4 line 8: node 0 as yanki-testnode in roles api,worker, files on (docs/load-tools.md)
       chaos   §1.3 item 4: every node. Same traffic options, and [--kills 3] [--required-kills 3] [--seed <n>]
               [--canaries 30] [--canary-chat-rate 2] [--min-gap 10s] [--restart-delay 0s] [--recover-timeout 120s]
               [--rehome-spread 60s] [--probe <chat-probe.mjs> [--passengers 20] [--passenger-rate 1] [--probe:<opt> <v>]...]
@@ -33,6 +36,8 @@ const string Usage = """
       data    §1.3 item 5 against any node: --node <http url> --users <n> --phase history-warm|history-cold|sync-periodic|sync-wave
               [--rate <req/s>] [--warmup 1m] [--duration 5m] [--source-addresses ..] [--insecure] [--out <dir>]
       cold-cache [--database yanki_load]   prints the SQL-side cold-cache step (it never runs it)
+      migration [--expect <id>]... [--poll-ms 250] [--report <file>]   M4: stops the nodes, applies the pending migration
+              (only those --expect names; default M4's one) with 'yanki migrate', records its duration, steps and log bytes
 
     Search processes (M3; their own index directories in the cluster folder; mesh off unless --mesh on):
       search up [--count 2] [--search-cores 6-7] [--ready-timeout 4h] [--mesh on|off]   starts them and waits until ready (the first start
@@ -76,6 +81,7 @@ try
         "chaos-verdict" => ChaosCommand.Verdict(arguments),
         "data" => await DataCommand.RunAsync(arguments, cancellation.Token),
         "cold-cache" => DataCommand.PrintColdCache(arguments),
+        "migration" => await MigrationCommand.RunAsync(arguments, cancellation.Token),
         "search" => await SearchNodes.CommandAsync(arguments, cancellation.Token),
         _ => throw new UsageException($"Unknown command '{arguments.Command}'. Run with --help."),
     };

@@ -203,13 +203,13 @@ internal static class ClusterCommands
     }
 
     /// <summary>Starts nodes, waits for each to be ready and, with the mesh on, for every link between them.</summary>
-    public static async Task StartNodesAsync(ClusterDescription cluster, IReadOnlyList<NodeInfo> nodes, byte[] secret, bool mesh, string? label, string? affinity, CancellationToken cancellationToken)
+    public static async Task StartNodesAsync(ClusterDescription cluster, IReadOnlyList<NodeInfo> nodes, byte[] secret, bool mesh, string? label, string? affinity, CancellationToken cancellationToken, NodeLaunch? launch = null)
     {
         var started = new List<(NodeInfo Node, Process Process, Dictionary<string, long> Marks)>();
         foreach (NodeInfo node in nodes)
         {
             Dictionary<string, long> marks = NodeHost.LogMarks(node);
-            started.Add((node, NodeHost.Start(cluster, node, secret, mesh, label, affinity), marks));
+            started.Add((node, NodeHost.Start(cluster, node, secret, mesh, label, affinity, launch), marks));
         }
 
         cluster.Write();
@@ -224,7 +224,7 @@ internal static class ClusterCommands
                 foreach ((NodeInfo node, Process process, _) in started.Where(s => s.Process.HasExited))
                 {
                     await Console.Error.WriteLineAsync($"{node.NodeId} exited with {process.ExitCode.ToString(CultureInfo.InvariantCulture)}; its output on a second start:");
-                    await Console.Error.WriteLineAsync(await NodeHost.DiagnoseAsync(cluster, node, secret, cancellationToken));
+                    await Console.Error.WriteLineAsync(await NodeHost.DiagnoseAsync(cluster, node, secret, cancellationToken, launch));
                 }
 
                 throw;

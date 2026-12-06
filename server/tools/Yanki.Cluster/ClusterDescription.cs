@@ -189,6 +189,9 @@ internal sealed record NodeInfo
     /// <summary>The mesh is on for this start (off for the one-node load run).</summary>
     public bool Mesh { get; set; } = true;
 
+    /// <summary>The program of the current (or last) start: <c>yanki</c>, or <c>yanki-testnode</c> for M4's file load run.</summary>
+    public string ProgramName { get; set; } = "yanki";
+
     /// <summary>The node's role (<c>api</c>; <c>search</c> for <see cref="ClusterDescription.SearchNodes"/>).</summary>
     public string Role { get; init; } = "api";
 

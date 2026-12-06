@@ -33,6 +33,8 @@
     <Compile Include="..\Yanki.Cluster\RateLimitRule.cs" Link="Cluster\RateLimitRule.cs" />
     <!-- The chaos verdict's ResyncRequired rule (P14 (c)). -->
     <Compile Include="..\Yanki.Cluster\ResyncRule.cs" Link="Cluster\ResyncRule.cs" />
+    <!-- M4 line 8: the scan side of the file load's decision. -->
+    <Compile Include="..\Yanki.Cluster\FilesRule.cs" Link="Cluster\FilesRule.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\YankiDatabaseFixture.cs" Link="Data\YankiDatabaseFixture.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerFactAttribute.cs" Link="Data\RequiresSqlServerFactAttribute.cs" />
     <Compile Include="..\..\tests\Yanki.IntegrationTests\Data\RequiresSqlServerTheoryAttribute.cs" Link="Data\RequiresSqlServerTheoryAttribute.cs" />
