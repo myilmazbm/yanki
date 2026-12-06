@@ -82,9 +82,12 @@ export interface DataState {
   /** The sign-out waits for the user's answer to the pending-operations warning. */
   readonly confirmingSignOut: boolean;
   /**
-   * A newer version took the local store over while this tab was `active` (its upgrade closed the
-   * store under it): the engine is stopped, the shell stays as it was (what was typed can still be
-   * read and copied) and the gate says the tab is out of date and offers the reload.
+   * This tab's code is older than the local store's: the gate says it is out of date and offers the
+   * reload. While `active`: a newer version took the store over under it (its upgrade closed the
+   * store); the engine is stopped, the shell stays as it was (what was typed can still be read and
+   * copied). While `other-tab`: it handed the app to a tab of a newer schema, or its "use here"
+   * found the store newer (`newerOnDisk`, or the open refused it); it holds no lock and offers no
+   * "use here".
    */
   readonly outdated: boolean;
 }
@@ -116,6 +119,11 @@ export interface DataLayerDeps {
     network: NetworkMonitor;
     logger: Logger;
   }) => () => void;
+  /**
+   * Whether this user's store on disk was written by a newer schema than this code's
+   * (`newerOnDisk`); `undefined` where the browser cannot tell. Absent: never asked.
+   */
+  storeIsNewer?: (name: string) => Promise<boolean | undefined>;
   /** The session's error reporter (reports need a session). */
   createReporter: (services: AppServices) => ErrorReporter;
   /** The warning without the shell's dialog (a sign-out from an error screen). */
@@ -199,6 +207,8 @@ export class DataLayer {
   private blockedTimer: unknown = null;
   private wiring: (() => void)[] = [];
   private releaseAfterStart = false;
+  /** A release asked for while starting came from a tab of a newer schema. */
+  private releaseToNewer = false;
   /** A sign-out keeps the lock until the app is signed out (see teardownStep). */
   private releaseOnSignedOut = false;
   /** The page load's clean-up (P18 (b)), once started. */
@@ -214,8 +224,8 @@ export class DataLayer {
     this.deps = deps;
     this.blockedGraceMs = deps.blockedGraceMs ?? 2_000;
     this.takeoverWaitMs = deps.takeoverWaitMs ?? 5_000;
-    deps.lock.onReleaseRequest(() => {
-      this.onReleaseRequest();
+    deps.lock.onReleaseRequest((fromNewer, fromOlder) => {
+      this.onReleaseRequest(fromNewer, fromOlder);
     });
   }
 
@@ -347,12 +357,14 @@ export class DataLayer {
 
   // ---- The gate (Gate.tsx) -------------------------------------------------------------------
 
-  /** "Use here" on the other-tab screen. */
+  /**
+   * "Use here" on the other-tab screen. It looks at the store on disk first: when that is newer
+   * than this code, nothing is asked of the working tab and this tab says it is out of date.
+   */
   readonly takeOver = (): void => {
     const { session, services } = this;
-    if (this.state.getState().phase !== 'other-tab' || session === null || services === null) {
-      return;
-    }
+    const { phase, outdated } = this.state.getState();
+    if (phase !== 'other-tab' || outdated || session === null || services === null) return;
     const controller = new AbortController();
     this.takeover = controller;
     this.set({ phase: 'taking-over', takeoverFailed: false, takeoverWaiting: false });
@@ -361,7 +373,16 @@ export class DataLayer {
     }, this.takeoverWaitMs);
     void (async () => {
       try {
-        await this.deps.lock.acquire(controller.signal);
+        // Looked at before the first request and again before every repeat: a store that became
+        // newer while this tab waited (a newer tab upgraded it) ends the wait as out of date.
+        const storeIsNewer = this.deps.storeIsNewer;
+        const name = databaseName(session.userId);
+        await this.deps.lock.acquire(
+          controller.signal,
+          storeIsNewer === undefined
+            ? undefined
+            : async () => (await storeIsNewer(name).catch(() => undefined)) !== true,
+        );
         this.deps.timers.clearTimeout(waiting);
         this.set({ takeoverWaiting: false });
         // The session may have ended while this tab waited (signed out or revoked elsewhere).
@@ -383,7 +404,13 @@ export class DataLayer {
         await this.starting;
       } catch (error) {
         this.deps.timers.clearTimeout(waiting);
-        if (!controller.signal.aborted) {
+        if (controller.signal.aborted) {
+          // Left or signed out meanwhile: nothing to say here.
+        } else if (isNewerStore(error)) {
+          // Found newer on disk before a request (nothing was asked of the working tab), or at the
+          // open (no `databases()` to look first; the lock went with the failed start).
+          this.becomeOutdated('use here: the local store is newer; this tab is out of date');
+        } else {
           this.deps.logger.warn('use here failed', { error: describe(error) });
           this.set({ phase: 'other-tab', takeoverFailed: true, takeoverWaiting: false });
         }
@@ -519,6 +546,7 @@ export class DataLayer {
       // The lock goes with the failure, and with it any hand-over asked for meanwhile: a later
       // start must not give the lock away for a request this one already answered.
       this.releaseAfterStart = false;
+      this.releaseToNewer = false;
       if (client !== null) await client.shutdown().catch(() => undefined);
       await storage?.close().catch(() => undefined);
       this.storage = null;
@@ -530,8 +558,10 @@ export class DataLayer {
       this.clearBlocked();
     }
     if (this.releaseAfterStart) {
+      const toNewer = this.releaseToNewer;
       this.releaseAfterStart = false;
-      this.onReleaseRequest();
+      this.releaseToNewer = false;
+      this.onReleaseRequest(toNewer);
     }
   }
 
@@ -726,7 +756,11 @@ export class DataLayer {
     }
   }
 
-  private onReleaseRequest(): void {
+  /**
+   * Another tab asked for the app; `fromNewer`: its store schema is above this tab's, `fromOlder`:
+   * below it.
+   */
+  private onReleaseRequest(fromNewer: boolean, fromOlder = false): void {
     const { phase, outdated } = this.state.getState();
     if (outdated) {
       // Nothing runs here any more; the shell stays until the user reloads.
@@ -734,10 +768,17 @@ export class DataLayer {
       return;
     }
     if (phase === 'starting') {
+      // A tab of a lower schema is not answered after the start: the start may be the upgrade that
+      // makes it out of date. It repeats its request, and only if the store is still not newer.
+      if (fromOlder) return;
       this.releaseAfterStart = true;
+      this.releaseToNewer ||= fromNewer;
       return;
     }
     if (phase !== 'active') return;
+    if (fromNewer) {
+      this.deps.logger.warn('handing over to a tab of a newer version; this tab is out of date');
+    }
     // The uploads stop and keep their record (not cancelled here): the tab that takes over cancels
     // them on the server and says which files to add again, as after a reload (M4 T12).
     void this.deactivate(false, false)
@@ -745,8 +786,16 @@ export class DataLayer {
         this.deps.logger.error('hand-over to another tab failed', { error: describe(error) });
       })
       .finally(() => {
-        if (this.state.getState().phase === 'stopping') this.set({ phase: 'other-tab' });
+        if (this.state.getState().phase !== 'stopping') return;
+        // Handed to a newer version: this tab's code cannot open its store any more.
+        this.set(fromNewer ? { phase: 'other-tab', outdated: true } : { phase: 'other-tab' });
       });
+  }
+
+  /** Not active and out of date: the gate offers the reload instead of "use here". */
+  private becomeOutdated(line: string): void {
+    this.deps.logger.warn(line);
+    this.set({ phase: 'other-tab', outdated: true, takeoverFailed: false, takeoverWaiting: false });
   }
 
   /**
@@ -841,6 +890,18 @@ function parseRecords(text: string): DirectoryRecord[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * The store on disk was written by a newer schema (`StorageNewerError` from the adapter's open, by
+ * name so the class stays out of the first load), found along the error's causes.
+ */
+function isNewerStore(error: unknown): boolean {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth += 1) {
+    if (cause.name === 'StorageNewerError') return true;
+    cause = cause.cause;
+  }
+  return false;
 }
 
 /** An error for a log line: its type and message, never data. */

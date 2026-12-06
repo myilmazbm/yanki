@@ -23,6 +23,7 @@
     "api/fixtures/chat/m3_welcome_announces.json": "a660a611be59b7901eada384db9eedbca3d7052a6fc2eaced9d70771ad0be2ec",
     "api/fixtures/chat/m4_channel_name_conflict.json": "02b842820b102cf19d7e983a7380b83e973ea2f7fdf5e50539a45fd012963e4a",
     "api/fixtures/chat/m4_download_authorization.json": "6866e57753bb097d5f81e5ca93cece262ed6caa06d6827b9a19ec58791d2afec",
+    "api/fixtures/chat/m4_file_message_read.json": "57e92e30f687092a93b32faa7e143ca2cfe59f8a64a253d0facc86db8cb36859",
     "api/fixtures/chat/m4_group_rename.json": "093566692519b3b83f1f67441acb785032e7763f866cd95b18da9c5d80fa76ed",
     "api/fixtures/chat/m4_preview_rules.json": "e8944be8e1b1b673cf6ae3e937d2abe93e7769afa935bf1ac3dcbafbc2b659c6",
     "api/fixtures/chat/m4_search_files.json": "484252d907eac487ae119d53cebb5415606ae010b3a3b1e8c579c818527a5dcf",

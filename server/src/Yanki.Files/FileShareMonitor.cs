@@ -57,8 +57,8 @@ public sealed partial class FileShareMonitor(
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
-    /// <summary>One probe, its status and its record. Internal for tests.</summary>
-    internal async Task ProbeOnceAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    /// <summary>One probe, its status and its record (the loop calls it every interval; tests call it directly).</summary>
+    public async Task ProbeOnceAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (_running is { IsCompleted: false })
         {

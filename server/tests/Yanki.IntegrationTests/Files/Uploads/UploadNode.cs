@@ -84,6 +84,22 @@ internal sealed class UploadNode : IAsyncDisposable
         return client;
     }
 
+    /// <summary>
+    /// The orderly stop a service stop or Ctrl+C gives: the drain, then the web server waits for the requests in flight up
+    /// to the node's shutdown time and cuts the rest. The node is disposed afterwards with <see cref="CrashAsync"/>.
+    /// </summary>
+    public Task StopAsync() => App.StopAsync(CancellationToken.None);
+
+    /// <summary>
+    /// The node goes away as a process that dies does: no orderly stop (no drain, no wait for requests in flight); its
+    /// listener and every connection end at once, and nothing of its memory (gates, timers) survives.
+    /// </summary>
+    public async ValueTask CrashAsync()
+    {
+        await App.DisposeAsync();
+        RoleHost.DeleteDataDirectory(_dataDirectory);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await App.StopAsync(CancellationToken.None);

@@ -187,7 +187,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
+      # The upgrade flow (A16) builds the web application of an earlier milestone from its commit
+      # (git archive), so the full history is needed.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       # Same job-private SDK directory as the server job.
       - name: Set up .NET 10 SDK

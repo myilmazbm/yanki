@@ -10,40 +10,68 @@ namespace Yanki.TestNode;
 /// the modules, the configuration, Kestrel, the web application and its security headers.
 /// </summary>
 /// <remarks>
-/// Its own options come first and are taken off before the product parses the rest: <c>--testnode-scanner
-/// fake|amsi-measure</c> (fake: the marker scanner, which reads every byte of the buffer and calls nothing harmful but the
-/// marker) and <c>--testnode-files-dump &lt;file&gt;</c> (the files module's instruments, written after the node stopped;
-/// <see cref="FilesInstrumentDump"/>).
+/// The test node's own options are taken off wherever they stand before the product parses the rest:
+/// <c>--testnode-scanner fake|amsi-measure</c> (fake: the marker scanner, which reads every byte of the buffer and calls
+/// nothing harmful but the marker), <c>--testnode-files-dump &lt;file&gt;</c> (the files module's instruments, written
+/// after the node stopped; <see cref="FilesInstrumentDump"/>) and <c>--scan-hold-file &lt;path&gt;</c>, the file whose
+/// presence holds the fake scanner's verdicts (<see cref="FakeScanning"/>; the web flows use it to see a file "scanning"
+/// before its verdict). The hold belongs to the fake scanner only: with <c>amsi-measure</c> it is refused, so a
+/// measurement can never be held and a hold can never silently replace the measurement scanner.
 /// </remarks>
 internal static class Program
 {
+    /// <summary>The test node's own option: the verdict hold's file.</summary>
+    internal const string HoldFileOption = "--scan-hold-file";
+
     /// <summary>Process entry point.</summary>
-    /// <param name="args">The test node's own options, then the arguments of <c>yanki.exe</c>.</param>
+    /// <param name="args">The test node's own options and the arguments of <c>yanki.exe</c>.</param>
     /// <returns>The product's exit code; 2 when the test node's own options are wrong.</returns>
     public static async Task<int> Main(string[] args)
     {
+        ArgumentNullException.ThrowIfNull(args);
         string scanner = "fake";
         string? filesDump = null;
+        string? holdFile = null;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
-            switch (args[i])
+            string name = args[i];
+            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption))
             {
-                case "--testnode-scanner" when i + 1 < args.Length:
-                    scanner = args[++i];
+                rest.Add(name);
+                continue;
+            }
+
+            if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+            {
+                await Console.Error.WriteLineAsync($"{name} needs a value.").ConfigureAwait(false);
+                return 2;
+            }
+
+            string value = args[++i];
+            switch (name)
+            {
+                case "--testnode-scanner":
+                    scanner = value;
                     break;
-                case "--testnode-files-dump" when i + 1 < args.Length:
-                    filesDump = args[++i];
+                case "--testnode-files-dump":
+                    filesDump = value;
                     break;
                 default:
-                    rest.Add(args[i]);
+                    holdFile = value;
                     break;
             }
         }
 
         if (scanner is not ("fake" or "amsi-measure"))
         {
-            await Console.Error.WriteLineAsync("--testnode-scanner must be fake or amsi-measure.");
+            await Console.Error.WriteLineAsync("--testnode-scanner must be fake or amsi-measure.").ConfigureAwait(false);
+            return 2;
+        }
+
+        if (scanner == "amsi-measure" && holdFile is not null)
+        {
+            await Console.Error.WriteLineAsync($"{HoldFileOption} holds the fake scanner only; it cannot be used with amsi-measure.").ConfigureAwait(false);
             return 2;
         }
 
@@ -59,7 +87,7 @@ internal static class Program
             }
             else
             {
-                FakeScanning.Register(services);
+                FakeScanning.Register(services, holdFile);
             }
         }))
         {

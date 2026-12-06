@@ -104,5 +104,19 @@ export const PEOPLE_SEARCH_FILES = {
   byName: [78, 79],
 } as const;
 
-// 79 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 80): a new flow raises
+/** The storage upgrade with an open M3 tab (A16): the person with the M3 tab, and the one they write to. */
+export const PEOPLE_UPGRADE_M3 = {
+  m3Tab: [80, 81],
+} as const;
+
+/**
+ * A tab of an older version (A17, A18): the person whose second tab finds the store newer, and the one
+ * they write to from the working tab; then a person whose active tab hands over to a newer one.
+ */
+export const PEOPLE_OUTDATED_TAB = {
+  useHere: [82, 83],
+  handOver: 84,
+} as const;
+
+// 84 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 85): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

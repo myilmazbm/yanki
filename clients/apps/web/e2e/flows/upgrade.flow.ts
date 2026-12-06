@@ -1,6 +1,7 @@
-// Flow 5 (flows.md): a newer version upgrades the local store while a tab of the old version is
-// still open. The newer version's open stands in as a raw IndexedDB open at a higher version from
-// a page of the same origin (one build exists; docs: e2e/flows.md, "what this flow cannot do").
+// Flow 5 (flows.md): a future version upgrades the local store while an active tab of today's
+// build still holds it open, without waiting for the tab lock. The future version's open stands in
+// as a raw IndexedDB open at a higher version from a page of the same origin (flows.md, "A5 ve
+// A16"; the real upgrade from the M3 build, through the tab lock, is A16: upgrade-m3.flow.ts).
 // The upgrade must not wait for the old tab; the old tab says it is out of date and offers the
 // reload, and what the person writes there afterwards is neither queued nor sent.
 import { expect, test } from './fixtures.ts';

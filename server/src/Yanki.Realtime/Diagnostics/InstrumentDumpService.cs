@@ -60,13 +60,15 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
 
         try
         {
-            // Written next to the target first, then moved over it: a reader never sees half a dump.
+            // Written next to the target first, then moved over it: a reader never sees half a dump. The write does not
+            // follow the stop's token, so that a requested stop whose time ran out still leaves the run's evidence.
             string temporary = _path + ".tmp";
-            await File.WriteAllTextAsync(temporary, _dump.ToJson(), cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(temporary, _dump.ToJson(), CancellationToken.None).ConfigureAwait(false);
             File.Move(temporary, _path, overwrite: true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // A dump that cannot be written is given up; nothing leaves the host's stop.
             LogWriteFailed(logger, ex);
         }
     }

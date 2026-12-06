@@ -63,6 +63,20 @@ public interface IJobQueue
     Task<bool> CompleteAsync(ClaimedJob claim, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Renews a claim its worker still holds: sets the claim's time to now, so the stale sweeps
+    /// (<see cref="RequeueStaleAsync(TimeSpan, CancellationToken)"/>) leave the job of a live, busy worker alone. Fenced as
+    /// <see cref="CompleteAsync"/> is, and on the worker as well: the update applies only while the row is still running
+    /// with the <see cref="ClaimedJob.Attempts"/> value of <paramref name="claim"/> and is locked by
+    /// <paramref name="workerId"/>. A worker renews the claims it holds in memory, one by one; a claim left by an earlier
+    /// process under the same worker id is not renewed and goes stale. Returns false, changing nothing, when the claim is
+    /// no longer held.
+    /// </summary>
+    /// <param name="claim">The claim as <see cref="ClaimAsync"/> returned it.</param>
+    /// <param name="workerId">The worker id the claim was taken with.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<bool> RenewAsync(ClaimedJob claim, string workerId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Marks the pending job that holds <paramref name="dedupeKey"/> as succeeded without running it, when nobody holds it:
     /// a job already claimed (running), finished or absent is left alone. For a caller that did the job's work itself and
     /// wants to spare the queue a repeat (M4: a verdict published directly completes its publication job). A claimer that
