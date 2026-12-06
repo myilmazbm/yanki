@@ -1711,6 +1711,72 @@ koduna aittir.
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
 | 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
+### 13.8 Dosya politikası ve dosya listeleri (admin paneli)
+
+Admin panelinin **Dosyalar ve tarama** ekranı (`FilesRead`; yazmak için `FilesPolicyWrite`, ikisi de kurum yöneticisinindir)
+dört şey gösterir: dosyaların taranıp taranmadığı, politika, listeler ve dosya sayıları. Uçlar `docs/protocol.md` "Dosya
+yönetimi (M4)"dür. Hiçbir yanıt dosyanın adını ya da içeriğini taşımaz (K11 (a)): kullanıcının verdiği ad yöneticiye de
+gösterilmez, çünkü ad bir mesajın parçasıdır ve yönetici mesaj içeriği görmez; dosyayı gönderen, konuşma, mesaj, tür, boyut
+ve SHA-256 gösterilir (SHA-256 bir dosyayı başka bir yerdeki kopyasıyla, örneğin güvenlik ekibinin elindeki örnekle,
+içeriği açmadan karşılaştırmaya yarar).
+
+**Politika** SQL'de tek satırdır (`file_policy`) ve bütün düğümler aynısını uygular. Satır yoksa ürünün varsayılanları
+geçerlidir. Üç değer:
+
+| Değer | Kullanıcı için anlamı | Varsayılan |
+|---|---|---|
+| Dosya sınırı (`maxFileBytes`) | Bundan büyük dosya gönderilemez; yükleme başlamadan `422 limit_exceeded` ile reddedilir. 1 bayt ile 128 MiB arasıdır, tarama açık da kapalı da (tarayıcının okuduğu gösterilen boyut, §14.1); üstü `400` | 100 MiB |
+| Yasaklı uzantılar (`blockedExtensions`) | Adı bu uzantılardan biriyle biten dosya yüklenemez (`422 file_type_blocked`); büyük-küçük harf ve addaki sondaki nokta ya da boşluk fark etmez. Liste küçük harf, noktasızdır; en çok 200 öğe, her biri 1–32 karakter (`a-z 0-9 - _`, ilki harf ya da rakam) | Çalıştırılabilirler ve betikler: `appref-ms appx bat chm cmd com cpl dll exe gadget hta inf jar js jse lnk msi msix msp pif ps1 psd1 psm1 reg scr settingcontent-ms sys vbe vbs wsf wsh` |
+| Taranmadan indirilebilir (`unscannedDownloadAllowed`) | Açıkken "taranmadı" durumundaki dosyalar indirilebilir ve önizlemeleri görünür (her yerde öyle işaretli); kapalıyken kimse indiremez. **Açmak daha önce gönderilmiş mesajlardaki taranmamış dosyaları ve önizlemelerini de açar**; ekran bunu söyler ve onay ister | kapalı |
+
+- **Yazım** nesnenin tamamıdır: üç alan da vardır ve geçerlidir, yoksa `400` ve hiçbir şey yazılmaz. Yazım ve denetim kaydı
+  aynı işlemdedir: `audit_logs`'ta eylem `file_policy.update`, hedef `file_policy` / `1`, yapan yönetici ve istemci adresi,
+  verisinde önceki ve yeni değerler (`from`, `to`, satır yokken `fromDefault`, listeye eklenen ve çıkarılanlar). Değerleri
+  değiştirmeyen yazım satır yazmaz. Log olay **3910**'u yazar (yalnız "değişti" ya da "değişmedi"; değerler denetim
+  kaydındadır).
+- **İki yönetici**: uç bütün nesneyi değiştirir, sürüm denetimi yoktur. Ekran kaydetmeden önce saklanan politikayı yeniden
+  okur; açıldığından beri değiştiyse hiçbir şey yazmaz, "başka bir yönetici değiştirdi" der ve kaydedilmiş değerleri
+  yüklemeyi önerir. İki kaydın aynı saniyede birbirini ezmesi bu denetimin dışında kalır; ikisi de denetim kaydındadır.
+- **Ne zaman uygulanır**: yazımı yapan düğüm hemen; öteki düğümler en geç **30 sn** içinde (her düğüm politikayı 30 sn
+  önbellekler). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
+  bir sonraki bağlantısında, en geç 60 sn içinde ulaşır. Sunucu her yükleme açılışında ve her indirmede politikayı yeniden
+  denetler; uygulamanın eski değeri yalnız uyarı metnini etkiler.
+- **Sınırı yükseltmek kanıtı geçersiz kılabilir**: tarayıcı kanıtı dosya sınırını kapsamalıdır (§14.1). Kanıtın boyutundan
+  büyük bir sınır kaydedilirse o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Sınırı yükselttikten sonra her
+  `worker` düğümünde `yanki doctor --prove-scanner` çalıştırın (§14.2, 3. adım); ekran yükseltmede bunu hatırlatır.
+- Taramanın açık olması politikanın parçası değildir: düğüm yapılandırmasıdır (`Yanki:Files:ScanWithAmsi`), panelden
+  okunmaz ve değiştirilmez.
+
+**Dosyalar taranıyor mu?** Panel düğüm başına tarayıcı durumunu henüz okuyamaz (bunun için bir uç yoktur); o bilgi her
+`worker` düğümünde `yanki doctor`'ın `files-scanner` satırındadır (§14.4). Ekranın en üstü listelerden çıkan sinyali
+gösterir: son 24 saatte "taranmadı" ve "taranamadı" biten dosya sayısı (100'den çoksa "100+"). Son 24 saatte "taranmadı"
+biten dosya varsa bu kurulumda tarama kapalıdır ya da bir `worker` düğümünün geçerli kanıtı yoktur (yok, bayat, süresi dolmuş,
+Defender kapalı ya da sınır kanıtın boyutunu aşmış); "taranmadan indirilebilir" kapalıyken kullanıcılar o dosyaları
+indiremez. Hiç yoksa bu taramanın çalıştığını tek başına kanıtlamaz (o sürede dosya yüklenmemiş olabilir).
+
+**Listeler**: zararlı bulunanlar, taranamayanlar, taranmayanlar; tamamlanma zamanına göre yeniden eskiye, 100'lük sayfalar.
+Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur).
+Bir mesaja bağlı satırdan mesaj kaldırılabilir (M3'ün moderasyon ucu; onay ister, denetim kaydına yazılır); başka işlem
+yoktur. Liste dolduğunda:
+
+- **Zararlı**: satırlar kalıcıdır (K7), içerik silinmiştir ("İçerik: Silindi"); "Silinecek" görünen satırın içeriğini pay o an
+  silememiştir ve süpürücü bir sonraki turda siler (§13.6, olay 4302). Aynı gönderenden ya da aynı SHA-256'dan tekrar eden
+  satırlar güvenlik ekibine bildirilir; mesaj gerekiyorsa satırdan kaldırılır.
+- **Taranamayan**: kalıcıdır ve dosya hiç indirilemez; kullanıcı dosyayı yeniden yükleyebilir. Çoğalıyorsa nedeni
+  `yanki doctor` ve olay 4300'ün ayrıntısıdır: parça uyuşmazlığı (pay ya da ağ), tarayıcı hatası, süre (`ScanDeadlineMinutes`) ya da
+  ölü kutusu (§14.5, §14.6).
+- **Taranmayan**: tarama kapalı ya da kanıt geçersizdi (yukarıda). Önce `yanki doctor`'la nedeni giderin; kanıt
+  yenilendikten sonra tamamlanan dosyalar taranır, önceden "taranmadı" bitenler yeniden taranmaz. Bu dosyaların
+  indirilmesine izin vermek ancak riskin bilinerek kabul edildiği durumda "taranmadan indirilebilir"le yapılır.
+
+**Sayılar**: ekranın sonunda dakikalık dosya serileri son 24 saat için, Metrikler ekranındaki gibi düğüm başına çizilir:
+zararlı ve taranamayan dosyalar (`files.verdicts{outcome=…}`), denetim süresi (`files.check_ms`, p99), yükleme parçası süresi
+(`http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}`, p99) ve bitmeden duran temizlik geçişleri
+(`files.sweep_stopped`).
+
+**Denetim kaydı ekranı**: kullanıcısı olmayan satırı "Sistem ya da komut satırı" diye gösterir; satır bir hesap adı
+taşıyorsa (masaüstü güncellemesini yayımlayan ve geri çeken komutlar, §15.5) o adı "Windows hesabı" notuyla gösterir.
+
 ## 14. Kötü amaçlı yazılım taraması (M4)
 
 Her tamamlanan yüklemeden sonra `worker` rolündeki bir düğüm dosyayı **bir kez** okur: her parçanın SHA-256'sını SQL'deki
