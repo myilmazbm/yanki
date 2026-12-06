@@ -3,47 +3,108 @@ import type { Page, PageQuery } from '@yanki/core';
 import type { AppServices } from '../platform/services.tsx';
 
 /**
- * The admin panel's three file routes (docs/protocol.md "Dosya yönetimi (M4)"). The core's
- * `AdminApi` does not carry them (its signatures are frozen for M4), so the panel calls them here,
- * on the app's origin with the cookie session, and fails with the same `YankiApiError` the core
- * raises, so `adminProblem` words it. The shapes mirror the frozen OpenAPI document
- * (`FilePolicyDto`, `AdminFileDto`, `AdminFilesResponse`).
+ * The admin panel's file routes (docs/protocol.md "Dosya yönetimi (M4)"). The core's `AdminApi`
+ * does not carry them (its signatures are frozen for M4), so the panel calls them here, on the
+ * app's origin with the cookie session, and fails with the same `YankiApiError` the core raises,
+ * so `adminProblem` words it. The shapes mirror the OpenAPI document (`FilePolicyDto`,
+ * `FilePolicyConflictDto`, `AdminFileDto`, `AdminFilesResponse`, `AdminFileScannersResponse`).
  */
 
-/** `GET`/`PUT /api/v1/admin/files/policy`. `maxFileBytes` is an int64 decimal string. */
-export interface FilePolicy {
+/** The policy as written: `maxFileBytes` is an int64 decimal string. */
+export interface FilePolicyValues {
   readonly maxFileBytes: string;
   readonly blockedExtensions: readonly string[];
   readonly unscannedDownloadAllowed: boolean;
 }
 
+/**
+ * `GET`/`PUT /api/v1/admin/files/policy`: the values and the stored policy's `revision`. A write
+ * names the revision it was based on; the server refuses it (409) when that is no longer stored.
+ */
+export interface FilePolicy extends FilePolicyValues {
+  readonly revision: string;
+}
+
 /** The lists' states (the wire's `state` query). */
 export type AdminFileState = 'harmful' | 'failed' | 'not-scanned';
 
-/** One file of a list: never its name or content (K11 (a)). */
+/**
+ * One file of a list: never its name, content, conversation or message (K11 (a)). The harmful
+ * list carries the sender, the SHA-256 and the content's state; the other two the reason and the
+ * node, never the sender.
+ */
 export interface AdminFile {
   readonly id: string;
-  readonly conversationId: string;
-  readonly uploaderId: string;
   readonly mediaType: string;
   /** Bytes, an int64 decimal string. */
   readonly size: string;
   readonly state: string;
-  /** When the upload completed (RFC 3339). */
+  /** When the upload completed (RFC 3339); the lists are ordered by it. */
   readonly createdAt: string;
-  readonly sha256?: string;
-  /** Absent: no message carries the file. */
-  readonly messageId?: string;
   /** When the state was written. */
   readonly scannedAt?: string;
-  /** The content is gone from the share (a harmful file's). */
+  /** Harmful list only. */
+  readonly uploaderId?: string;
+  /** Harmful list only. */
+  readonly sha256?: string;
+  /** Harmful list only: the content is gone from the share. */
   readonly contentDeleted?: boolean;
+  /** The other lists only: why (`no-proof`, `scanning-off`, `scanner-error`, …). */
+  readonly detail?: string;
+  /** The other lists only: the node that wrote the state. */
+  readonly node?: string;
+}
+
+/** A worker node's scanner proof (`scanner_proofs`). */
+export interface ScannerProof {
+  readonly detected: boolean;
+  readonly provider: string;
+  readonly providerVersion: string;
+  /** An int64 decimal string. */
+  readonly provenBytes: string;
+  readonly checkedAt: string;
+  readonly expiresAt: string;
+  readonly expired: boolean;
+  readonly coversLimit: boolean;
+}
+
+/** One worker node of `GET /api/v1/admin/files/scanners`. */
+export interface ScannerNode {
+  readonly nodeId: string;
+  readonly alive: boolean;
+  readonly lastSeenAt: string;
+  /** False: files checked on this node end "not scanned". */
+  readonly proofHolds: boolean;
+  readonly proof?: ScannerProof;
+}
+
+/** `GET /api/v1/admin/files/scanners`: the scanner's state per worker node, as SQL holds it. */
+export interface ScannerState {
+  /** An int64 decimal string. */
+  readonly fileLimitBytes: string;
+  readonly proofMaxAgeDays: number;
+  readonly nodes: readonly ScannerNode[];
+}
+
+/**
+ * The write was refused because the stored policy is no longer the one it was based on (409);
+ * `current` is the stored policy, so the screen can show it.
+ */
+export class PolicyConflictError extends Error {
+  readonly current: FilePolicy;
+  constructor(current: FilePolicy) {
+    super('admin files: the stored policy changed');
+    this.name = 'PolicyConflictError';
+    this.current = current;
+  }
 }
 
 export interface FilesApi {
   policy(): Promise<FilePolicy>;
-  setPolicy(policy: FilePolicy): Promise<FilePolicy>;
+  /** Writes `values` based on the stored policy `basedOn`; throws `PolicyConflictError` on 409. */
+  setPolicy(values: FilePolicyValues, basedOn: string): Promise<FilePolicy>;
   files(state: AdminFileState, page?: PageQuery): Promise<Page<AdminFile>>;
+  scanners(): Promise<ScannerState>;
 }
 
 /** The ceiling of `maxFileBytes` in M4 (`FileContract.MaxFileBytesCeiling`, T13): 128 MiB. */
@@ -111,14 +172,31 @@ function parsePolicy(body: unknown): FilePolicy {
     !/^\d{1,19}$/.test(body.maxFileBytes) ||
     !Array.isArray(body.blockedExtensions) ||
     !body.blockedExtensions.every((item) => typeof item === 'string') ||
-    typeof body.unscannedDownloadAllowed !== 'boolean'
+    typeof body.unscannedDownloadAllowed !== 'boolean' ||
+    typeof body.revision !== 'string'
   )
     throw protocolError('the policy is not a policy');
   return {
     maxFileBytes: body.maxFileBytes,
     blockedExtensions: body.blockedExtensions,
     unscannedDownloadAllowed: body.unscannedDownloadAllowed,
+    revision: body.revision,
   };
+}
+
+function parseScanners(body: unknown): ScannerState {
+  if (
+    !isRecord(body) ||
+    typeof body.fileLimitBytes !== 'string' ||
+    typeof body.proofMaxAgeDays !== 'number' ||
+    !Array.isArray(body.nodes) ||
+    !body.nodes.every(
+      (node) =>
+        isRecord(node) && typeof node.nodeId === 'string' && typeof node.proofHolds === 'boolean',
+    )
+  )
+    throw protocolError('the scanner state is not a scanner state');
+  return body as unknown as ScannerState;
 }
 
 function parseFiles(body: unknown): Page<AdminFile> {
@@ -152,6 +230,16 @@ export function createFilesApi(services: AppServices): FilesApi {
       });
     }
     const text = await response.text();
+    if (response.status === 409 && method === 'PUT') {
+      let current: FilePolicy;
+      try {
+        const body = JSON.parse(text) as unknown;
+        current = parsePolicy(isRecord(body) ? body.current : undefined);
+      } catch {
+        throw protocolError('the conflict carries no policy');
+      }
+      throw new PolicyConflictError(current);
+    }
     if (response.status !== 200)
       throw new YankiApiError({
         reason: 'http',
@@ -167,12 +255,13 @@ export function createFilesApi(services: AppServices): FilesApi {
 
   return {
     policy: async () => parsePolicy(await call('GET', '/api/v1/admin/files/policy')),
-    setPolicy: async (policy) =>
+    setPolicy: async (values, basedOn) =>
       parsePolicy(
         await call('PUT', '/api/v1/admin/files/policy', {
-          maxFileBytes: policy.maxFileBytes,
-          blockedExtensions: policy.blockedExtensions,
-          unscannedDownloadAllowed: policy.unscannedDownloadAllowed,
+          maxFileBytes: values.maxFileBytes,
+          blockedExtensions: values.blockedExtensions,
+          unscannedDownloadAllowed: values.unscannedDownloadAllowed,
+          revision: basedOn,
         }),
       ),
     files: async (state, page = {}) => {
@@ -181,11 +270,12 @@ export function createFilesApi(services: AppServices): FilesApi {
       if (page.cursor !== undefined) query.set('cursor', page.cursor);
       return parseFiles(await call('GET', `/api/v1/admin/files?${query.toString()}`));
     },
+    scanners: async () => parseScanners(await call('GET', '/api/v1/admin/files/scanners')),
   };
 }
 
 /** Two policies say the same (the list compared as a set). */
-export function samePolicy(a: FilePolicy, b: FilePolicy): boolean {
+export function samePolicy(a: FilePolicyValues, b: FilePolicyValues): boolean {
   if (
     a.maxFileBytes !== b.maxFileBytes ||
     a.unscannedDownloadAllowed !== b.unscannedDownloadAllowed

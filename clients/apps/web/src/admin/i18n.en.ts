@@ -282,16 +282,36 @@ export default {
   filesHint:
     'The one file policy every node applies; the files the scanner found harmful, could not scan or did not scan; file numbers. A file’s name and content are never shown here.',
   scanningHeading: 'Are files scanned?',
-  atLeast: '{value}+',
-  scanningOffTitle: '{count} files were left not scanned in the last 24 hours.',
-  scanningOffBody:
-    'On this installation scanning is off or a worker node holds no valid scanner proof (newest file not scanned: {newest}). These files are marked “not scanned”; while “Downloadable without a scan” below is off nobody can download them and image previews do not show. On each worker node, “yanki doctor” says which (its files-scanner line); “yanki doctor --prove-scanner” renews the proof.',
-  scanningQuietTitle: 'No file was left not scanned in the last 24 hours.',
-  scanningQuietBody:
-    'This alone does not prove that scanning works: no file may have been uploaded in that time. With scanning on and a valid proof, files end “clean” or “harmful”.',
-  scanningFailed: 'Files that could not be scanned in the last 24 hours: {count}.',
-  scanningPerNode:
-    'The panel cannot yet read the scanner’s state per node (is scanning on, is the proof valid, until when); that is the files-scanner line of “yanki doctor” on each worker node.',
+  scannersNoneTitle: 'No node is registered with the worker role.',
+  scannersNoneBody:
+    'Worker nodes check and scan files. While none runs, uploaded files stay “scanning” and nobody can download them.',
+  scannersFailingTitle: {
+    one: '{count} worker node holds no valid scanner proof: {nodes}.',
+    other: '{count} worker nodes hold no valid scanner proof: {nodes}.',
+  },
+  scannersFailingBody:
+    'Files checked on these nodes end “not scanned”: while “Downloadable without a scan” below is off nobody can download them and image previews do not show. “yanki doctor --prove-scanner” on the node makes the proof.',
+  scannersHoldTitle: {
+    one: 'The scanner proof is valid on the {count} worker node.',
+    other: 'The scanner proof is valid on all {count} worker nodes.',
+  },
+  scannersHoldBody:
+    'Each proof shows that the scanner saw a file at the {limit} limit and is valid for {days} days; renew it before then with “yanki doctor --prove-scanner” on the node.',
+  scannersCaption: 'Worker nodes and their scanner proofs',
+  colProof: 'Proof',
+  colProvider: 'Scanner',
+  colProvenSize: 'Proven size',
+  colProofMade: 'Proof made',
+  colProofUntil: 'Valid until',
+  nodeAlive: 'Running now',
+  nodeNotSeen: 'Not seen (last: {at})',
+  proofHolds: 'Valid',
+  proofNone: 'No proof: files end “not scanned”',
+  proofNotDetected: 'Last attempt failed: files end “not scanned”',
+  proofExpired: 'Expired: files end “not scanned”',
+  proofBelowLimit: 'Does not cover the file limit: files end “not scanned”',
+  scannersDoctor:
+    'The panel shows only what the database knows. Whether scanning is switched on in the node’s configuration, the scanner registered on the node now and Microsoft Defender’s own status are shown by “yanki doctor” on the node (its files-scanner line); with scanning off or Defender passive, files end “not scanned” even if the proof looks valid here.',
   policyHeading: 'File policy',
   policySize: 'File limit',
   policySizeMeaning:
@@ -339,7 +359,7 @@ export default {
     'Every node applies a change within 30 seconds. Users’ apps learn the limit and the download setting at their next connection (within a minute); the server checks again on every upload and download.',
   policyConflictTitle: 'Another administrator changed the policy.',
   policyConflictBody:
-    'The policy changed after this screen was opened (now: limit {size}, {count} blocked extensions, downloadable without a scan: {unscanned}). Nothing was saved. Load the saved values and make your change again.',
+    'Someone else saved the policy after this screen was opened (now: limit {size}, {count} blocked extensions, downloadable without a scan: {unscanned}). The server refuses a save based on an older policy; nothing was saved. Load the saved values and make your change again.',
   policyReload: 'Load the saved values',
   filesListsHeading: 'File lists',
   filesListState: 'List',
@@ -353,22 +373,23 @@ export default {
   filesStateHint_notScanned:
     'Scanning was off or the node held no valid proof. Downloadable only while “Downloadable without a scan” is on.',
   filesListHint:
-    'Newest first by completion. A file’s name and content are not shown; the sender, conversation and message ids are.',
+    'Newest first by completion. No list shows a file’s name, content, conversation or message. The harmful list is a security record (sender, SHA-256); the other two are an operational signal (why, which node) and do not show the sender. Nothing is done from the lists: a harmful file’s content is already deleted and the members see its state; a message is removed from the moderation screen with a link a participant copied.',
   colCompletedAt: 'Completed',
   colSender: 'Sender',
-  colWhere: 'Conversation and message',
   colMediaType: 'Type',
   colSize: 'Size',
   colStateAt: 'Result time',
   colContent: 'Content',
   colSha256: 'SHA-256',
-  fileUnsent: 'not in a message yet',
-  fileMessage: 'message {message}',
+  colReason: 'Reason',
   fileContentDeleted: 'Deleted',
   fileContentPending: 'To be deleted',
-  fileContentKept: 'On the share',
-  removeFileMessageConfirmBody:
-    'The message carrying this file is removed for everyone and shows “removed by a moderator” in its place; its content is not shown to you. This cannot be undone. The action goes to the audit log.',
+  detail_partMismatch: 'The file arrived damaged (a part did not match)',
+  detail_scannerError: 'The scanner returned an error',
+  detail_timedOut: 'The scan did not finish in time',
+  detail_deadLettered: 'The scan job failed repeatedly',
+  detail_noProof: 'The node held no valid scanner proof',
+  detail_scanningOff: 'Scanning is off on the node',
   filesNumbersHeading: 'File numbers (last 24 hours)',
   filesNumbersEmpty: 'This series has no rows in the last 24 hours.',
   seriesHarmful: 'Files found harmful',

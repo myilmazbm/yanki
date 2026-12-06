@@ -290,16 +290,32 @@ export default defineCatalog({
   filesHint:
     'Bütün düğümlerin uyguladığı tek dosya politikası; tarayıcının zararlı bulduğu, tarayamadığı ya da taramadığı dosyalar; dosya sayıları. Bir dosyanın adı ve içeriği burada hiçbir zaman gösterilmez.',
   scanningHeading: 'Dosyalar taranıyor mu?',
-  atLeast: '{value}+',
-  scanningOffTitle: 'Son 24 saatte {count} dosya taranmadan kaldı.',
-  scanningOffBody:
-    'Bu kurulumda tarama kapalı ya da bir worker düğümünün geçerli tarayıcı kanıtı yok (en yeni taranmamış dosya: {newest}). Bu dosyalar "taranmadı" diye işaretlenir; aşağıdaki "Taranmadan indirilebilir" ayarı kapalıyken kimse onları indiremez ve görsellerin önizlemesi görünmez. Hangi düğümde ne olduğunu her worker düğümünde "yanki doctor" söyler (files-scanner satırı); kanıtı "yanki doctor --prove-scanner" yeniler.',
-  scanningQuietTitle: 'Son 24 saatte taranmadan kalan dosya yok.',
-  scanningQuietBody:
-    'Bu tek başına taramanın çalıştığını kanıtlamaz: o sürede hiç dosya yüklenmemiş olabilir. Tarama açık ve kanıt geçerliyse dosyalar "temiz" ya da "zararlı" biter.',
-  scanningFailed: 'Son 24 saatte taranamayan dosya: {count}.',
-  scanningPerNode:
-    'Panel düğüm başına tarayıcı durumunu (tarama açık mı, kanıt geçerli mi, ne zamana kadar) henüz okuyamıyor; o bilgi her worker düğümünde "yanki doctor" çıktısının files-scanner satırındadır.',
+  scannersNoneTitle: 'Worker rolüyle kayıtlı düğüm yok.',
+  scannersNoneBody:
+    'Dosyaları denetleyen ve tarayan worker düğümleridir. Hiçbiri çalışmıyorsa yüklenen dosyalar "taranıyor" durumunda kalır ve kimse indiremez.',
+  scannersFailingTitle: {
+    other: '{count} worker düğümünün geçerli tarayıcı kanıtı yok: {nodes}.',
+  },
+  scannersFailingBody:
+    'Bu düğümlerde denetlenen dosyalar "taranmadı" biter: aşağıdaki "Taranmadan indirilebilir" ayarı kapalıyken kimse onları indiremez ve görsellerin önizlemesi görünmez. Kanıtı düğümde "yanki doctor --prove-scanner" yapar.',
+  scannersHoldTitle: { other: '{count} worker düğümünün hepsinde tarayıcı kanıtı geçerli.' },
+  scannersHoldBody:
+    'Her kanıt tarayıcının {limit} sınırındaki bir dosyayı gördüğünü gösterir ve {days} gün geçerlidir; süresi dolmadan düğümde "yanki doctor --prove-scanner" ile yenilenir.',
+  scannersCaption: 'Worker düğümleri ve tarayıcı kanıtları',
+  colProof: 'Kanıt',
+  colProvider: 'Tarayıcı',
+  colProvenSize: 'Kanıtlanan boyut',
+  colProofMade: 'Kanıt zamanı',
+  colProofUntil: 'Geçerlilik sonu',
+  nodeAlive: 'Şu an çalışıyor',
+  nodeNotSeen: 'Görülmüyor (son: {at})',
+  proofHolds: 'Geçerli',
+  proofNone: 'Kanıt yok: dosyalar "taranmadı" biter',
+  proofNotDetected: 'Son deneme başarısız: dosyalar "taranmadı" biter',
+  proofExpired: 'Süresi doldu: dosyalar "taranmadı" biter',
+  proofBelowLimit: 'Dosya sınırını kapsamıyor: dosyalar "taranmadı" biter',
+  scannersDoctor:
+    'Panel yalnız veritabanının bildiğini gösterir. Taramanın düğümün yapılandırmasında açık olup olmadığını, düğümde şu an kayıtlı tarayıcıyı ve Microsoft Defender\'ın kendi durumunu düğümde "yanki doctor" gösterir (files-scanner satırı); tarama kapalı ya da Defender pasifse kanıt burada geçerli görünse de dosyalar "taranmadı" biter.',
   policyHeading: 'Dosya politikası',
   policySize: 'Dosya sınırı',
   policySizeMeaning:
@@ -344,7 +360,7 @@ export default defineCatalog({
     'Her düğüm değişikliği en geç 30 saniye içinde uygular. Kullanıcıların uygulamaları sınırı ve indirme ayarını bir sonraki bağlantılarında öğrenir (en geç bir dakika); sunucu her yüklemede ve indirmede yeniden denetler.',
   policyConflictTitle: 'Politikayı başka bir yönetici değiştirdi.',
   policyConflictBody:
-    'Bu ekran açıldıktan sonra politika değişti (şimdi: sınır {size}, {count} yasaklı uzantı, taranmadan indirilebilir: {unscanned}). Hiçbir şey kaydedilmedi. Kaydedilmiş değerleri yükleyip değişikliğinizi yeniden yapın.',
+    'Bu ekran açıldıktan sonra politikayı başka biri kaydetti (şimdi: sınır {size}, {count} yasaklı uzantı, taranmadan indirilebilir: {unscanned}). Sunucu eski politikaya dayanan kaydı reddeder; hiçbir şey kaydedilmedi. Kaydedilmiş değerleri yükleyip değişikliğinizi yeniden yapın.',
   policyReload: 'Kaydedilmiş değerleri yükle',
   filesListsHeading: 'Dosya listeleri',
   filesListState: 'Liste',
@@ -358,22 +374,23 @@ export default defineCatalog({
   filesStateHint_notScanned:
     'Tarama kapalıydı ya da düğümün geçerli kanıtı yoktu. Yalnız "Taranmadan indirilebilir" açıkken indirilir.',
   filesListHint:
-    'Tamamlanma zamanına göre yeniden eskiye. Dosyanın adı ve içeriği gösterilmez; gönderen, konuşma ve mesaj kimlikleri gösterilir.',
+    'Tamamlanma zamanına göre yeniden eskiye. Hiçbir listede dosyanın adı, içeriği, konuşması ya da mesajı yoktur. Zararlı listesi bir güvenlik kaydıdır (gönderen, SHA-256); diğer ikisi işletim sinyalidir (neden, hangi düğüm) ve göndereni göstermez. Listelerden işlem yapılmaz: zararlı dosyanın içeriği zaten silinmiştir ve üyeler durumunu görür; bir mesajı kaldırmak, bir katılımcının kopyaladığı bağlantıyla moderasyon ekranından yapılır.',
   colCompletedAt: 'Tamamlanma',
   colSender: 'Gönderen',
-  colWhere: 'Konuşma ve mesaj',
   colMediaType: 'Tür',
   colSize: 'Boyut',
   colStateAt: 'Sonuç zamanı',
   colContent: 'İçerik',
   colSha256: 'SHA-256',
-  fileUnsent: 'henüz bir mesajda değil',
-  fileMessage: 'mesaj {message}',
+  colReason: 'Neden',
   fileContentDeleted: 'Silindi',
   fileContentPending: 'Silinecek',
-  fileContentKept: 'Payda',
-  removeFileMessageConfirmBody:
-    'Bu dosyayı taşıyan mesaj herkes için kaldırılır ve yerinde "yönetici tarafından kaldırıldı" yazar; mesajın içeriği size gösterilmez. Geri alınamaz. İşlem denetim kaydına yazılır.',
+  detail_partMismatch: 'Dosya bozuk geldi (parça uyuşmadı)',
+  detail_scannerError: 'Tarayıcı hata verdi',
+  detail_timedOut: 'Tarama süresinde bitmedi',
+  detail_deadLettered: 'Tarama işi defalarca başarısız oldu',
+  detail_noProof: 'Düğümün geçerli tarayıcı kanıtı yoktu',
+  detail_scanningOff: 'Düğümde tarama kapalı',
   filesNumbersHeading: 'Dosya sayıları (son 24 saat)',
   filesNumbersEmpty: 'Bu seride son 24 saatte satır yok.',
   seriesHarmful: 'Zararlı bulunan dosyalar',

@@ -20,9 +20,17 @@ import {
   isValidExtension,
   MAX_BLOCKED_EXTENSIONS,
   MAX_FILE_BYTES_CEILING,
+  PolicyConflictError,
   samePolicy,
 } from '../files-api.ts';
-import type { AdminFile, AdminFileState, FilePolicy, FilesApi } from '../files-api.ts';
+import type {
+  AdminFile,
+  AdminFileState,
+  FilePolicy,
+  FilePolicyValues,
+  FilesApi,
+  ScannerNode,
+} from '../files-api.ts';
 import { adminMessages } from '../messages.ts';
 import type { AdminTranslate } from '../messages.ts';
 import {
@@ -34,13 +42,12 @@ import {
   useAdminFormat,
   useAsync,
 } from '../parts.tsx';
+import type { Column } from '../parts.tsx';
 import { Chart, readWindow } from './Metrics.tsx';
 import type { Statistic } from './Metrics.tsx';
 import { UserCell } from './records.tsx';
 
 const DAY = 86_400_000;
-/** The signal reads one page of each list: enough to say "100 or more" and the newest. */
-const SIGNAL_PAGE = 100;
 const UNITS = { B: 1, KiB: 1024, MiB: 1024 * 1024 } as const;
 type Unit = keyof typeof UNITS;
 
@@ -58,10 +65,10 @@ const FILE_SERIES = [
 type FileSeries = (typeof FILE_SERIES)[number];
 
 /**
- * Files (K5, K7, T13; docs/operations.md 13.8): whether files are scanned on this installation, as
- * far as the panel can tell; the one file policy every node applies; the files the scanner found
- * harmful, could not scan or did not scan; and the file series. No file's name or content is ever
- * shown (the API returns none).
+ * Files (K5, K7, T13; docs/operations.md 13.8): the scanner's state on every worker node; the one
+ * file policy every node applies; the files the scanner found harmful, could not scan or did not
+ * scan; and the file series. No file's name, content, conversation or message is ever shown (the
+ * API returns none).
  */
 export function FilesScreen() {
   const t = useT(adminMessages);
@@ -77,7 +84,7 @@ export function FilesScreen() {
           setRound((value) => value + 1);
         }}
       />
-      <ScanningSignal key={`signal:${String(round)}`} files={files} />
+      <ScannerStatus key={`scanners:${String(round)}`} files={files} />
       <PolicyForm key={`policy:${String(round)}`} files={files} />
       <FileLists key={`lists:${String(round)}`} files={files} />
       <FileNumbers key={`numbers:${String(round)}`} />
@@ -86,54 +93,97 @@ export function FilesScreen() {
 }
 
 /**
- * What the panel can say about scanning without a per-node read (none exists in M4's admin API):
- * how many files ended "not scanned" or "could not be scanned" in the last 24 hours, from the
- * lists' first pages. A file that ends "not scanned" means scanning is off or a worker node holds
- * no valid scanner proof; `yanki doctor` says which, node by node.
+ * The scanner's state per worker node, as SQL holds it (`GET /api/v1/admin/files/scanners`):
+ * whether the node holds a scanner proof that holds (detected, not past its maximum age, covering
+ * the file limit), until when, and when the node was last seen. A worker node whose proof does not
+ * hold is said in plain words: files checked there end "not scanned". What SQL does not hold
+ * (scanning switched on in the node's configuration, Defender's own status) is left to
+ * `yanki doctor` on the node, and the screen says so.
  */
-function ScanningSignal({ files }: { readonly files: FilesApi }) {
+function ScannerStatus({ files }: { readonly files: FilesApi }) {
   const t = useT(adminMessages);
   const f = useAdminFormat();
-  const signal = useAsync(async () => {
-    const since = Date.now() - DAY;
-    const [skipped, failed] = await Promise.all([
-      files.files('not-scanned', { limit: SIGNAL_PAGE }),
-      files.files('failed', { limit: SIGNAL_PAGE }),
-    ]);
-    const recent = (items: readonly AdminFile[]) =>
-      items.filter((item) => Date.parse(item.createdAt) >= since);
-    const count = (items: readonly AdminFile[], full: boolean) => {
-      const n = recent(items).length;
-      return n === items.length && full ? t('atLeast', { value: f.number(n) }) : f.number(n);
-    };
-    return {
-      skipped: recent(skipped.items).length,
-      skippedText: count(skipped.items, skipped.nextCursor !== undefined),
-      newestSkipped: skipped.items.at(0)?.createdAt,
-      failedText: count(failed.items, failed.nextCursor !== undefined),
-    };
-  }, 'signal');
+  const state = useAsync(() => files.scanners(), 'scanners');
+  const nodes = state.data?.nodes ?? [];
+  const failing = nodes.filter((node) => !node.proofHolds);
   return (
     <section aria-labelledby="files-scanning" className="flex flex-col gap-2">
       <h3 id="files-scanning" className="text-md font-semibold">
         {t('scanningHeading')}
       </h3>
-      <AsyncStatus loading={signal.loading} error={signal.error} onRetry={signal.reload} />
-      {signal.data === undefined ? null : signal.data.skipped > 0 ? (
-        <Banner tone="warning" title={t('scanningOffTitle', { count: signal.data.skippedText })}>
-          {t('scanningOffBody', { newest: f.time(signal.data.newestSkipped) })}
+      <AsyncStatus loading={state.loading} error={state.error} onRetry={state.reload} />
+      {state.data === undefined ? null : nodes.length === 0 ? (
+        <Banner tone="warning" title={t('scannersNoneTitle')}>
+          {t('scannersNoneBody')}
+        </Banner>
+      ) : failing.length > 0 ? (
+        <Banner
+          tone="warning"
+          title={t('scannersFailingTitle', {
+            count: failing.length,
+            nodes: failing.map((node) => node.nodeId).join(', '),
+          })}
+        >
+          {t('scannersFailingBody')}
         </Banner>
       ) : (
-        <Banner tone="info" title={t('scanningQuietTitle')}>
-          {t('scanningQuietBody')}
+        <Banner tone="info" title={t('scannersHoldTitle', { count: nodes.length })}>
+          {t('scannersHoldBody', {
+            limit: f.bytes(state.data.fileLimitBytes),
+            days: state.data.proofMaxAgeDays,
+          })}
         </Banner>
       )}
-      {signal.data === undefined ? null : (
-        <p className="text-sm">{t('scanningFailed', { count: signal.data.failedText })}</p>
+      {nodes.length === 0 ? null : (
+        <DataTable<ScannerNode>
+          caption={t('scannersCaption')}
+          rows={nodes}
+          rowKey={(node) => node.nodeId}
+          columns={[
+            { header: t('colNode'), cell: (node) => <code>{node.nodeId}</code> },
+            {
+              header: t('colLastSeen'),
+              cell: (node) =>
+                node.alive ? t('nodeAlive') : t('nodeNotSeen', { at: f.time(node.lastSeenAt) }),
+            },
+            { header: t('colProof'), cell: (node) => proofText(t, node) },
+            {
+              header: t('colProvider'),
+              cell: (node) =>
+                node.proof === undefined
+                  ? t('none')
+                  : `${node.proof.provider} ${node.proof.providerVersion}`,
+            },
+            {
+              header: t('colProvenSize'),
+              numeric: true,
+              cell: (node) =>
+                node.proof === undefined ? t('none') : f.bytes(node.proof.provenBytes),
+            },
+            {
+              header: t('colProofMade'),
+              cell: (node) => (node.proof === undefined ? t('none') : f.time(node.proof.checkedAt)),
+            },
+            {
+              header: t('colProofUntil'),
+              cell: (node) => (node.proof === undefined ? t('none') : f.time(node.proof.expiresAt)),
+            },
+          ]}
+        />
       )}
-      <p className="text-sm text-fg-muted">{t('scanningPerNode')}</p>
+      <p className="text-sm text-fg-muted">{t('scannersDoctor')}</p>
     </section>
   );
+}
+
+/** One node's proof in words: holds, or the first reason it does not. */
+function proofText(t: AdminTranslate, node: ScannerNode): string {
+  const proof = node.proof;
+  if (proof === undefined) return t('proofNone');
+  if (!proof.detected) return t('proofNotDetected');
+  if (proof.expired) return t('proofExpired');
+  if (!proof.coversLimit) return t('proofBelowLimit');
+  return t('proofHolds');
 }
 
 /** A byte count as the largest unit that holds it whole (the form edits whole units). */
@@ -163,10 +213,11 @@ function sortedList(list: readonly string[]): string[] {
 
 /**
  * The policy (docs/protocol.md "Dosya yönetimi (M4)"): the size limit, the blocked extensions and
- * the unscanned-download switch, each with what it means for a user. Saving reads the stored
- * policy first: if another administrator changed it since this form was loaded, nothing is
- * written and the screen says so (the route itself replaces the whole object). Turning the switch
- * on is confirmed, because it lowers protection.
+ * the unscanned-download switch, each with what it means for a user. Every write names the
+ * revision this form loaded, and the server refuses it (409, with the stored policy) when another
+ * administrator or a script wrote since: the screen then shows the stored policy and writes
+ * nothing. Saving also reads the stored policy first, the friendlier check before a confirmation.
+ * Turning the switch on is confirmed, because it lowers protection.
  */
 function PolicyForm({ files }: { readonly files: FilesApi }) {
   const t = useT(adminMessages);
@@ -205,13 +256,13 @@ function PolicyEditor({
   const [problem, setProblem] = useState<string | null>(null);
   const [conflict, setConflict] = useState<FilePolicy | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<FilePolicy | null>(null);
+  const [confirming, setConfirming] = useState<FilePolicyValues | null>(null);
   const sizeId = useId();
   const unitId = useId();
   const addId = useId();
 
   const bytes = formBytes(amount, unit);
-  const next: FilePolicy | undefined =
+  const next: FilePolicyValues | undefined =
     bytes === undefined
       ? undefined
       : {
@@ -228,8 +279,24 @@ function PolicyEditor({
     { ...loaded, blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS },
   );
 
-  const write = async (policy: FilePolicy): Promise<string> => {
-    const stored = await files.setPolicy(policy);
+  const showConflict = (stored: FilePolicy) => {
+    setConflict(stored);
+    announce(t('policyConflictTitle'), 'assertive');
+  };
+
+  /**
+   * Writes based on the loaded revision and answers the saved text; null when the server refused
+   * it (409) because the stored policy changed, which the conflict banner then shows.
+   */
+  const write = async (values: FilePolicyValues): Promise<string | null> => {
+    let stored: FilePolicy;
+    try {
+      stored = await files.setPolicy(values, loaded.revision);
+    } catch (error) {
+      if (!(error instanceof PolicyConflictError)) throw error;
+      showConflict(error.current);
+      return null;
+    }
     setLoaded(stored);
     const split = splitBytes(Number(stored.maxFileBytes));
     setAmount(split.amount);
@@ -243,13 +310,13 @@ function PolicyEditor({
 
   /**
    * Reads the stored policy again: if another administrator wrote since this form was loaded, the
-   * conflict banner shows and the caller writes nothing (the route replaces the whole object).
+   * conflict banner shows and the caller writes nothing. The friendlier first check (before a
+   * confirmation is even asked); the rule is the server's, which refuses a write of an old revision.
    */
   const changedElsewhere = async (): Promise<boolean> => {
     const stored = await files.policy();
-    if (samePolicy(stored, loaded)) return false;
-    setConflict(stored);
-    announce(t('policyConflictTitle'), 'assertive');
+    if (stored.revision === loaded.revision) return false;
+    showConflict(stored);
     return true;
   };
 
@@ -264,7 +331,8 @@ function PolicyEditor({
         setConfirming(next);
         return;
       }
-      announce(await write(next));
+      const text = await write(next);
+      if (text !== null) announce(text);
     } catch (error) {
       const text = adminProblem(t, error, true);
       setProblem(text);
@@ -510,7 +578,7 @@ function PolicyEditor({
           onConfirm={async () => {
             // The dialog can stay open for any length of time: read again before the write.
             if (await changedElsewhere()) return t('policyConflictTitle');
-            return write(confirming);
+            return (await write(confirming)) ?? t('policyConflictTitle');
           }}
         />
       )}
@@ -531,23 +599,61 @@ const STATE_HINT = {
 } as const;
 
 /**
- * The lists: who sent a file, in which conversation and message, when, its kind and size, never
- * its name. From a harmful file's row bound to a message, the administrator can remove that
- * message (the M3 moderation route); the other lists offer nothing (docs/admin-api.md K11 (a):
- * removal elsewhere starts from a link a participant copies).
+ * The lists (docs/admin-api.md K11 (a): an administrator sees no conversation and no message).
+ * The harmful list is a security record: who sent the file, when, its type, size and SHA-256 (to
+ * look it up elsewhere), and whether its content is gone. The other two are an operational signal:
+ * when, type, size, why and which node; no sender, so that the not-scanned list (every file, where
+ * nothing scans) never becomes a log of who sends what. No row offers an action: a harmful file's
+ * content is already gone and the members see its state; removing a message keeps its M3 path.
  */
 function FileLists({ files }: { readonly files: FilesApi }) {
   const t = useT(adminMessages);
   const f = useAdminFormat();
-  const api = useAdminApi();
   const [state, setState] = useState<AdminFileState>('harmful');
-  const [round, setRound] = useState(0);
-  const [removing, setRemoving] = useState<AdminFile | null>(null);
-  const list = usePaged<AdminFile>(
-    `files:${state}:${String(round)}`,
-    (page) => files.files(state, page),
-    100,
-  );
+  const list = usePaged<AdminFile>(`files:${state}`, (page) => files.files(state, page), 100);
+  const completed: Column<AdminFile> = {
+    header: t('colCompletedAt'),
+    cell: (row) => f.time(row.createdAt),
+  };
+  const common: Column<AdminFile>[] = [
+    { header: t('colMediaType'), cell: (row) => <code>{row.mediaType}</code> },
+    { header: t('colSize'), numeric: true, cell: (row) => f.bytes(row.size) },
+    { header: t('colStateAt'), cell: (row) => f.time(row.scannedAt) },
+  ];
+  const columns: Column<AdminFile>[] =
+    state === 'harmful'
+      ? [
+          completed,
+          {
+            header: t('colSender'),
+            cell: (row) =>
+              row.uploaderId === undefined ? t('none') : <UserCell userId={row.uploaderId} />,
+          },
+          ...common,
+          {
+            header: t('colContent'),
+            cell: (row) =>
+              row.contentDeleted === true ? t('fileContentDeleted') : t('fileContentPending'),
+          },
+          {
+            header: t('colSha256'),
+            cell: (row) =>
+              row.sha256 === undefined ? (
+                t('none')
+              ) : (
+                <code className="text-xs break-all">{row.sha256}</code>
+              ),
+          },
+        ]
+      : [
+          completed,
+          ...common,
+          { header: t('colReason'), cell: (row) => detailText(t, row.detail) },
+          {
+            header: t('colNode'),
+            cell: (row) => (row.node === undefined ? t('none') : <code>{row.node}</code>),
+          },
+        ];
   return (
     <section aria-labelledby="files-lists" className="flex flex-col gap-2">
       <h3 id="files-lists" className="text-md font-semibold">
@@ -569,89 +675,26 @@ function FileLists({ files }: { readonly files: FilesApi }) {
           caption={t(STATE_KEY[state])}
           rows={list.items}
           rowKey={(row) => row.id}
-          columns={[
-            { header: t('colCompletedAt'), cell: (row) => f.time(row.createdAt) },
-            { header: t('colSender'), cell: (row) => <UserCell userId={row.uploaderId} /> },
-            {
-              header: t('colWhere'),
-              cell: (row) => (
-                <span className="flex flex-col">
-                  <code className="text-xs">{row.conversationId}</code>
-                  {row.messageId === undefined ? (
-                    <span className="text-xs text-fg-muted">{t('fileUnsent')}</span>
-                  ) : (
-                    <code className="text-xs text-fg-muted">
-                      {t('fileMessage', { message: row.messageId })}
-                    </code>
-                  )}
-                </span>
-              ),
-            },
-            { header: t('colMediaType'), cell: (row) => <code>{row.mediaType}</code> },
-            { header: t('colSize'), numeric: true, cell: (row) => f.bytes(row.size) },
-            { header: t('colStateAt'), cell: (row) => f.time(row.scannedAt) },
-            {
-              header: t('colContent'),
-              cell: (row) =>
-                row.contentDeleted === true
-                  ? t('fileContentDeleted')
-                  : state === 'harmful'
-                    ? t('fileContentPending')
-                    : t('fileContentKept'),
-            },
-            {
-              header: t('colSha256'),
-              cell: (row) =>
-                row.sha256 === undefined ? (
-                  t('none')
-                ) : (
-                  <code className="text-xs break-all">{row.sha256}</code>
-                ),
-            },
-            // Removal only where it is the point: a message that carried a harmful file.
-            ...(state === 'harmful'
-              ? [
-                  {
-                    header: t('colActions'),
-                    cell: (row: AdminFile) =>
-                      row.messageId === undefined ? null : (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          onClick={() => {
-                            setRemoving(row);
-                          }}
-                        >
-                          {t('removeMessage')}
-                        </Button>
-                      ),
-                  },
-                ]
-              : []),
-          ]}
+          columns={columns}
         />
       </PagedStatus>
-      {removing?.messageId === undefined ? null : (
-        <ConfirmAction
-          open
-          onOpenChange={(open) => {
-            if (!open) setRemoving(null);
-          }}
-          title={t('removeMessageConfirmTitle')}
-          description={t('removeFileMessageConfirmBody')}
-          confirm={t('removeMessage')}
-          onConfirm={async () => {
-            const answer = await api.removeMessage(
-              removing.conversationId,
-              removing.messageId ?? '',
-            );
-            setRound((value) => value + 1);
-            return t('messageRemoved', { rev: answer.rev.toString() });
-          }}
-        />
-      )}
     </section>
   );
+}
+
+/** The words of a list row's reason (the wire's `detail`). */
+const DETAIL_KEY = {
+  'part-mismatch': 'detail_partMismatch',
+  'scanner-error': 'detail_scannerError',
+  'timed-out': 'detail_timedOut',
+  'dead-lettered': 'detail_deadLettered',
+  'no-proof': 'detail_noProof',
+  'scanning-off': 'detail_scanningOff',
+} as const;
+
+function detailText(t: AdminTranslate, detail: string | undefined): string {
+  if (detail === undefined || !(detail in DETAIL_KEY)) return t('none');
+  return t(DETAIL_KEY[detail as keyof typeof DETAIL_KEY]);
 }
 
 /** The five file series over the last 24 hours, one series at a time, one chart per node. */

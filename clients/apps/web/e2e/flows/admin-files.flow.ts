@@ -74,12 +74,16 @@ test('admin files: a new limit set on the panel judges the next upload', async (
     );
     expect(audit.rows.at(0)).toMatchObject({ action: 'file_policy.update', actorId: admin.userId });
   } finally {
+    // A write names the revision it is based on (the server refuses an older one with 409).
+    const stored = await admin.api.get<{ blockedExtensions: string[]; revision: string }>(
+      policyUrl,
+    );
     await admin.context.request.put(policyUrl, {
       data: {
         maxFileBytes: DEFAULT_POLICY_BYTES,
-        blockedExtensions: (await admin.api.get<{ blockedExtensions: string[] }>(policyUrl))
-          .blockedExtensions,
+        blockedExtensions: stored.blockedExtensions,
         unscannedDownloadAllowed: false,
+        revision: stored.revision,
       },
     });
   }
