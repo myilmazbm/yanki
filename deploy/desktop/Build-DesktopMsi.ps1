@@ -18,14 +18,24 @@
     package and the binary inside it must say the same. tauri.conf.json must carry the same version.
 
     LICENSE (installed as LICENSE.txt) and THIRD-PARTY-NOTICES.md are packaged next to the binary; the build stops
-    when either is missing. Everything is written under <repo>\artifacts, which is git-ignored. Nothing is installed
+    when either is missing. Next to them goes THIRD-PARTY-NOTICES-rust-std.html: the notices of the Rust standard
+    library linked into the binary and of what it is built from, copied unchanged at build time from the toolchain
+    that builds yanki-desktop.exe (share\doc\rust\COPYRIGHT-library.html under `rustc --print sysroot`, asked in the
+    shell's folder, where cargo builds). The build stops when rustc is not found, when that file is missing, or when
+    the binary was not built by that toolchain (the binary names its toolchain's commit, `rustc -vV` names the
+    toolchain's; they must be equal). Everything is written under <repo>\artifacts, which is git-ignored. Nothing is installed
     and no certificate is created, imported or trusted by this script.
 
 .PARAMETER OutputDir
     Where the .msi is written. Defaults to <repo>\artifacts.
 
 .PARAMETER SkipCargo
-    Reuse clients\apps\desktop\src-tauri\target\release\yanki-desktop.exe instead of building it.
+    Reuse clients\apps\desktop\src-tauri\target\release\yanki-desktop.exe instead of building it. The Rust standard
+    library's notices are then taken from the toolchain that rustc selects in the shell's folder NOW, which need not
+    be the one that built the binary earlier (a toolchain updated or switched since). The build therefore compares the
+    commit the binary names with that toolchain's commit and stops when they differ: the caller either builds again
+    without -SkipCargo or selects the toolchain that built the binary (for example with a rustup override). When they
+    are equal, the file is that toolchain's own, the same file a build without -SkipCargo would have shipped.
 
 .PARAMETER RehearsalVersion
     Package the same binary under this LOWER ProductVersion into artifacts\rehearsal\, as the older package the
@@ -184,7 +194,49 @@ foreach ($marker in $TestBuildMarkers) {
         throw "$builtExe contains '$marker': it is a test build (feature test-run). Build the product binary without it."
     }
 }
+# The standard library's panic locations name the commit of the toolchain that compiled it: /rustc/<commit-hash>/.
+$exeToolchains = @([regex]::Matches($text, '/rustc/([0-9a-f]{40})/') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 $bytes = $null; $text = $null
+
+# --- 2b. The Rust standard library's notices ---------------------------------------------------------------------
+# The toolchain that builds the binary carries the notices of the standard library linked into it and of what that is
+# built from (share\doc\rust\COPYRIGHT-library.html under `rustc --print sysroot`, part of rustup's rustc component).
+# It is shipped unchanged as THIRD-PARTY-NOTICES-rust-std.html (THIRD-PARTY-NOTICES.md, "The desktop application:
+# what is not a crate"). rustc is asked in the shell's folder, the folder cargo builds in, so a rustup override there
+# applies to both; and its commit must be the one the binary names, so -SkipCargo cannot pair the binary with the
+# notices of another toolchain.
+if (-not (Get-Command rustc -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'rustc not found: the package ships the notices file of the Rust toolchain that built yanki-desktop.exe.'
+}
+Push-Location $ShellDir
+try {
+    $rustcInfo = @(& rustc -vV)
+    if ($LASTEXITCODE -ne 0) { throw "rustc -vV failed with exit code $LASTEXITCODE." }
+    $sysroot = @(& rustc --print sysroot)[0]
+    if ($LASTEXITCODE -ne 0) { throw "rustc --print sysroot failed with exit code $LASTEXITCODE." }
+}
+finally {
+    Pop-Location
+}
+$commitLine = @($rustcInfo | Where-Object { $_ -match '^commit-hash:\s*([0-9a-f]{40})\s*$' })
+if ($commitLine.Count -ne 1) {
+    throw "rustc -vV names no commit hash; the build cannot tell whether this toolchain built $builtExe."
+}
+$rustcCommit = ([regex]::Match($commitLine[0], '[0-9a-f]{40}')).Value
+if ($exeToolchains.Count -ne 1 -or $exeToolchains[0] -ne $rustcCommit) {
+    throw ("$builtExe was built by the Rust toolchain of commit(s) '$($exeToolchains -join ', ')', but rustc in $ShellDir " +
+        "is commit $rustcCommit. The package ships the notices of the toolchain that built the binary: build again " +
+        'without -SkipCargo, or select that toolchain.')
+}
+$rustStdNoticesSource = Join-Path $sysroot.Trim() 'share\doc\rust\COPYRIGHT-library.html'
+if (-not (Test-Path -LiteralPath $rustStdNoticesSource -PathType Leaf)) {
+    throw "$rustStdNoticesSource not found: the Rust toolchain that built yanki-desktop.exe must carry the standard library's notices; the package ships them."
+}
+$rustStdNoticesFile = Join-Path $StageDir 'THIRD-PARTY-NOTICES-rust-std.html'
+if ($PSCmdlet.ShouldProcess($rustStdNoticesFile, "Copy the standard library's notices of the building toolchain")) {
+    Copy-Item -LiteralPath $rustStdNoticesSource -Destination $rustStdNoticesFile
+}
+Write-Verbose "Rust standard library notices: $rustStdNoticesSource (toolchain commit $rustcCommit)"
 
 $licenseFile = Join-Path $RepoRoot 'LICENSE'
 $noticesFile = Join-Path $RepoRoot 'THIRD-PARTY-NOTICES.md'
@@ -234,6 +286,7 @@ $wixArgs = @(
     '-d', "ProductVersion=$PackageVersion",
     '-d', "LicenseFile=$licenseFile",
     '-d', "NoticesFile=$noticesFile",
+    '-d', "RustStdNoticesFile=$rustStdNoticesFile",
     '-d', "IconFile=$iconFile",
     '-out', $msiPath, $WxsPath
 )

@@ -8,6 +8,9 @@
     ProductVersion  MSI ProductVersion = the shell's own version (Cargo.toml), e.g. 0.1.0
     LicenseFile     absolute path of the repository's LICENSE (installed as LICENSE.txt)
     NoticesFile     absolute path of the repository's THIRD-PARTY-NOTICES.md
+    RustStdNoticesFile
+                    absolute path of the building toolchain's share\doc\rust\COPYRIGHT-library.html, copied by the
+                    build (installed unchanged as THIRD-PARTY-NOTICES-rust-std.html)
     IconFile        absolute path of the application icon (Add/Remove Programs only)
 
   Kinds of installation (Windows Installer 5.0 single package authoring; ALLUSERS=2, MSIINSTALLPERUSER=1 by default):
@@ -145,6 +148,7 @@
       <ComponentRef Id="DesktopExe" />
       <ComponentRef Id="LicenseFile" />
       <ComponentRef Id="ThirdPartyNoticesFile" />
+      <ComponentRef Id="RustStdNoticesFile" />
       <ComponentRef Id="InstallRecord" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="ServerAddress" />
@@ -160,6 +164,10 @@
     </Component>
     <Component Id="ThirdPartyNoticesFile" Directory="INSTALLDIR" Guid="A33E59EC-CF63-4AE5-BCAC-02B07224C89F">
       <File Id="ThirdPartyNoticesMd" Name="THIRD-PARTY-NOTICES.md" Source="$(var.NoticesFile)" KeyPath="yes" />
+    </Component>
+    <!-- The Rust standard library's notices: the building toolchain's own file, unchanged (THIRD-PARTY-NOTICES.md). -->
+    <Component Id="RustStdNoticesFile" Directory="INSTALLDIR" Guid="35F48A16-F2BE-4ADC-9EC2-3EAE521B8AC9">
+      <File Id="RustStdNoticesHtml" Name="THIRD-PARTY-NOTICES-rust-std.html" Source="$(var.RustStdNoticesFile)" KeyPath="yes" />
     </Component>
 
     <!-- Where the application is installed (the updater decides from it which kind of installation it runs in). -->

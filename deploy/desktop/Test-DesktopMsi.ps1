@@ -14,7 +14,8 @@
         ALLUSERS=1), no custom action that runs elevated (no deferred or non-impersonated type), no reference to a
         system folder, every registry row on a context-redirected root (HKMU -1 or HKCR 0), nothing under a
         policy key or the Run key, no service, no firewall, environment, file-association or COM table;
-      * the payload: exactly yanki-desktop.exe, LICENSE.txt and THIRD-PARTY-NOTICES.md under
+      * the payload: exactly yanki-desktop.exe, LICENSE.txt, THIRD-PARTY-NOTICES.md and
+        THIRD-PARTY-NOTICES-rust-std.html (the building toolchain's notices for the Rust standard library) under
         ProgramFiles64Folder\Yanki\Desktop; the extracted binary is the product build (none of the test build's
         switches), its version is the package's, and its Authenticode state is printed (-RequireSignature makes a
         signature by -ExpectedSigner mandatory, for the binary and the package);
@@ -114,7 +115,8 @@ $UpgradeCode = '{6E423D71-28D7-4925-B131-F375A45BD205}'
 $ProductName = 'Yank' + [char]0x131
 $Aumid = 'Yanki.Desktop'
 $ExeName = 'yanki-desktop.exe'
-$ExpectedFiles = @($ExeName, 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md')
+$RustStdNotices = 'THIRD-PARTY-NOTICES-rust-std.html'
+$ExpectedFiles = @($ExeName, 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', $RustStdNotices)
 $TestBuildMarkers = @('--test-browser-arg', '--test-policy-url', '--test-own-proxy')
 $WebView2Client = 'EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $ExeRef = '[INSTALLDIR]yanki-desktop.exe'
@@ -423,11 +425,17 @@ try {
     else {
         Assert-True $false "yanki-desktop.exe extracted to $exeOut"
     }
-    foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') {
+    foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', $RustStdNotices) {
         $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $name } | ForEach-Object { $_[0] })
         $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
         Assert-True ($path -and (Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 0) "$name is shipped and not empty"
     }
+    # The Rust toolchain's own share\doc\rust\COPYRIGHT-library.html, shipped unchanged (Build-DesktopMsi.ps1).
+    $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $RustStdNotices } | ForEach-Object { $_[0] })
+    $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
+    $head = if ($path -and (Test-Path -LiteralPath $path)) { [IO.File]::ReadAllText($path) } else { '' }
+    $head = $head.Substring(0, [Math]::Min(400, $head.Length))
+    Assert-True ($head.Contains('<title>Copyright notices for The Rust Standard Library</title>')) "$RustStdNotices is the Rust toolchain's notices file for the standard library"
 
     # --- Policy templates -----------------------------------------------------------------------------------------
     Write-Host '--- policy templates'
