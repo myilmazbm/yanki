@@ -114,6 +114,39 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   oturum kapatılınca ya da iptal edilince kapanır. Dil ve tema tarayıcı başınadır. Sekme başlığındaki sayaç bildirim
   düzeyine uyar (`countsAsUnread`).
 
+## Dosyalar (M4, `src/files`)
+
+`docs/m4-plan.md` T9–T12; yükleme kuralları çekirdeğin `@yanki/core/uploads` girişindedir (`docs/client-core.md` "Dosyalar (M4)").
+
+- **İlk yükte yalnız**: ekleme düğmesi (`Attach.tsx`), sohbette ve thread panelinde bırakma alanı, yazma alanına yapıştırma,
+  pencere düzeyinde dosya bırakmanın sayfayı terk ettirmesini önleyen iki dinleyici (`attach.ts`) ve verilen dosyaları tembel
+  parça yüklenene kadar tutan liste (`hand.ts`; parça yüklenemezse dosyalar sayfa boyunca bekler). Bir mesajın dosyalarının
+  kapladığı yer de ilk yüktedir (`box.tsx`): görselin kutusu mesajdaki boyutlardan önceden bellidir, kod yüklenirken boş kutular
+  çizilir, hiçbir şey kaymaz. Tembel parçalar ilk yükün hiçbir modülünü içe aktarmaz (aktarırsa o modül ayrı bir paylaşılan parça
+  olur ve ilk yükü büyütür); gerekeni `FilesBridge` ve bileşen özellikleriyle alırlar.
+- **Tembel parçalar** ve bütçeleri (`scripts/measure-size.mjs`): yüklemeler, küçük resim üretimi ve yazma alanının parçası
+  (`runtime/`, 14,5 kB), dosya kutuları (`view/`, 5,5 kB), görsel görüntüleyici (`viewer/`, 2,5 kB), blurhash (1,25 kB).
+- **Bir seçim, bırakma ya da yapıştırma bir mesajdır.** On dosyadan fazlası, boş dosya ve duyurulan sınırdan büyük dosya hiçbir
+  şey açılmadan nedeniyle reddedilir; yasaklı tür politikası duyurulmaz, açmada (dosyanın hiçbir baytı gitmeden) sunucu reddeder
+  ve dosya yalnız "çıkar" seçeneğiyle kalır. Yazma alanındaki metin açıklamadır: yüklemeler bitip mesaj sıraya girene kadar
+  alanı izler, sonra alan boşalır; o sırada Enter metni tek başına göndermez. Bir alanın yalnız en eski kümesi açıklama taşır.
+- **Önizleme ve indirme kuralı** (`view/rule.ts`): dosyanın baytları yalnız temiz ya da (politika izin verirken) taranmadı
+  durumunda; önizleme yalnız "önizlemesi var" iken ve dosya temizken ya da politika izin verirken taranıyor/taranmadı iken
+  istenir; önizlemenin `404`'ü o görünüm için kesindir (durum ya da politika değişmedikçe yeniden istenmez). Önizleme kutusu
+  ekranda görününce istenir ve `blob:` adresiyle çizilir; yer tutucu (blurhash) tuvale çizilir.
+- **Küçük resim** (`runtime/thumbnail.ts`): `createImageBitmap` yön bilgisini uygular ve tarayıcının görsel çözücüsünde çözer ve
+  küçültür; JPEG (en uzun kenar 480 px) ve blurhash (4 × 3) üretilir; dosyalar sırayla, bellekte bir görselin çözülmüş hâli
+  durur; 50 MiB'tan büyük ya da çözülemeyen görsel önizlemesiz gider. Edge'de (bu makine, başsız) 6000 × 4000 bir fotoğraf
+  (19 MB JPEG) 181 ms, 4000 × 3000 ~110 ms sürdü; sayfanın iş parçacığındaki en uzun bekleme ~30 ms, uzun görev yok; geçici
+  bellek çözülmüş görsel kadardır (6000 × 4000 × 4 = 96 MB).
+- **PDF M4'te yalnız iner.** Uygulama içi çizici (pdf.js 6.5, npm paketinden ölçüldü) tembel olarak 504 kB (gzip; ana parça
+  133,5 + çalışan 370,4 kB) getirirdi: dosya arayüzünün bütün tembel parçalarının 20 katından fazla; önerilen bütçe 25 kB'tı.
+  Bütçe koşulu tutmadığı için üretim CSP'si altında çalıştırılmadı (çalışan dosyası ve WebAssembly çözücüleri ayrıca
+  sınanmalıydı); bağımlılık eklemek de kilit dosyası donmuş olduğundan bu paketin dışında.
+- **Ayrılırken ve yenilerken**: süren yükleme çıkış uyarısında ve sekme devrinde bekleyen iş sayılır, sayfadan ayrılırken
+  tarayıcı sorar; yenilemeden sonra yeni sayfa yüklemeyi sunucuda iptal eder ve "yükleme iptal oldu, yeniden ekleyin" der.
+  Oturum kapatma ve sekme devri yüklemeleri sunucuda da siler.
+
 ## Veri katmanının bağlanması (P17 (g))
 
 `main.tsx`, varsa `src/data/attach.ts`'i ilk çizimden önce içe aktarır; o modül `platform/lifecycle.ts` üzerinden kaydolur

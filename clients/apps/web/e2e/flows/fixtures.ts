@@ -3,7 +3,13 @@
 // the production content security policy is on every document, and a violation or an uncaught
 // page error fails the flow.
 import { expect, test as base } from '@playwright/test';
-import type { APIRequestContext, BrowserContext, Page, WebSocket } from '@playwright/test';
+import type {
+  APIRequestContext,
+  APIResponse,
+  BrowserContext,
+  Page,
+  WebSocket,
+} from '@playwright/test';
 import type { Locale } from '@yanki/i18n';
 import type { RigInfo } from '../rig/rig-info.ts';
 import { readRigInfo, SESSION_COOKIE, sessionToken } from '../rig/rig-info.ts';
@@ -18,6 +24,11 @@ export interface PersonOptions {
    * Playwright route that forwards it to the node unchanged until it is cut.
    */
   readonly cuttable?: boolean;
+  /**
+   * Which node the person uses: the product's (`yanki.exe`, default) or the test node, whose fake
+   * scanner gives files a verdict (`rig/global-setup.ts`; its own database, the same seeded users).
+   */
+  readonly node?: 'product' | 'test';
 }
 
 export interface Person {
@@ -55,7 +66,13 @@ export interface ServerView {
   /** A JSON write; fails unless the answer is 2xx. */
   post<T>(path: string, body: unknown): Promise<T>;
   /** Status only (a request that must fail, or a write). */
-  status(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<number>;
+  status(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<number>;
+  /** The whole answer (a file's bytes and headers, a refusal's body). */
+  fetch(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown,
+  ): Promise<APIResponse>;
 }
 
 interface Guard {
@@ -88,6 +105,8 @@ function serverView(request: APIRequestContext): ServerView {
       });
       return response.status();
     },
+    fetch: (method, path, body) =>
+      request.fetch(path, { method, ...(body === undefined ? {} : { data: body }) }),
   };
 }
 
@@ -141,7 +160,7 @@ interface Fixtures {
   /** A browser context with no session (the sign-in page). */
   stranger: () => Promise<Page>;
   /** The server's view of a seeded user without a browser (the administrator's calls). */
-  serverAs: (ordinal: number) => Promise<ServerView>;
+  serverAs: (ordinal: number, node?: 'product' | 'test') => Promise<ServerView>;
 }
 
 // A fixture hands its value on through its second argument; it is named `provide` here, not
@@ -168,13 +187,14 @@ export const test = base.extend<Fixtures>({
     const opened: { context: BrowserContext; request: APIRequestContext }[] = [];
     await provide(async (ordinal, options = {}) => {
       const token = sessionToken(ordinal);
+      const baseUrl = options.node === 'test' ? rig.testNodeUrl : rig.baseUrl;
       const request = await playwright.request.newContext({
-        baseURL: rig.baseUrl,
+        baseURL: baseUrl,
         extraHTTPHeaders: { Authorization: `Bearer ${token}` },
       });
       const locale = options.locale ?? 'tr';
       const context = await browser.newContext({
-        baseURL: rig.baseUrl,
+        baseURL: baseUrl,
         locale: locale === 'tr' ? 'tr-TR' : 'en-US',
         colorScheme: options.colorScheme ?? 'light',
       });
@@ -221,7 +241,7 @@ export const test = base.extend<Fixtures>({
           value: token,
           // Host-only on the node's host (a `url` with a Secure cookie over http is refused by
           // the protocol; the browser still sends it to 127.0.0.1, a secure context).
-          domain: new URL(rig.baseUrl).hostname,
+          domain: new URL(baseUrl).hostname,
           path: '/',
           httpOnly: true,
           secure: true,
@@ -278,9 +298,9 @@ export const test = base.extend<Fixtures>({
   },
   serverAs: async ({ playwright, rig }, provide) => {
     const requests: APIRequestContext[] = [];
-    await provide(async (ordinal) => {
+    await provide(async (ordinal, node = 'product') => {
       const request = await playwright.request.newContext({
-        baseURL: rig.baseUrl,
+        baseURL: node === 'test' ? rig.testNodeUrl : rig.baseUrl,
         extraHTTPHeaders: { Authorization: `Bearer ${sessionToken(ordinal)}` },
       });
       requests.push(request);

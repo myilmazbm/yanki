@@ -88,5 +88,16 @@ export const PEOPLE_F = {
   adminFiles: 68,
 } as const;
 
-// 68 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 69): a new flow raises
+/**
+ * The file flows (m4-web-files). The first two use the product node (scanning off: "not scanned"
+ * under both values of the policy, and a reload during an upload); the others the test node, which
+ * has a database of its own with the same seeded users.
+ */
+export const PEOPLE_FILES = {
+  unscanned: [69, 70],
+  verdicts: [71, 72],
+  keyboard: [73, 74],
+} as const;
+
+// 79 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 80): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

@@ -3,7 +3,7 @@
 // run ends (teardown, watchdog, or the next run's sweep).
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { workRoot } from './paths.ts';
 import { cleanUp, createRun, killNode, readState, sweep, updateState } from './run-state.ts';
@@ -12,6 +12,8 @@ import { RIG_USERS, RUN_DIR_VARIABLE, writeRigInfo } from './rig-info.ts';
 import {
   buildServer,
   createDatabase,
+  createSecondDatabase,
+  DATABASE,
   freePort,
   seed,
   serverPrograms,
@@ -42,8 +44,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   updateState(runDir, { ...(watchdog.pid === undefined ? {} : { watchdog: watchdog.pid }) });
 
   const teardown = async () => {
-    const node = readState(runDir)?.nodePid;
-    await killNode(node);
+    const state = readState(runDir);
+    await killNode(state?.nodePid);
+    await killNode(state?.testNodePid, 'yanki-testnode.exe');
     // The node's log is kept with the test results (in the work root, outside the checkout) for a look
     // after a failure; it holds no token, no message body and no personal data (logging rules).
     const logs = join(runDir, 'logs');
@@ -69,16 +72,65 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         cpSync(builtWeb, webDir, { recursive: true });
       }),
       timed('server build', async () => {
-        if (!(skipBuild && existsSync(serverPrograms().yanki))) await buildServer(log);
+        const programs = serverPrograms();
+        if (!(skipBuild && existsSync(programs.yanki) && existsSync(programs.testNode)))
+          await buildServer(log, { testNode: true });
       }),
     ]);
     const instance = await timed('LocalDB instance and database', () =>
       createDatabase(runDir, runId),
     );
     await timed(`seed (${String(RIG_USERS)} users)`, () => seed(runDir, instance, RIG_USERS));
+    const testDatabase = `${DATABASE}_files`;
+    await timed('test node database and seed', async () => {
+      await createSecondDatabase(runDir, instance, testDatabase);
+      await seed(runDir, instance, RIG_USERS, { database: testDatabase });
+    });
     const port = await freePort();
-    await timed('node start', () => startNode({ runDir, instance, port, webDir }));
-    const info: RigInfo = { baseUrl: `http://127.0.0.1:${String(port)}`, runDir, webDir, instance };
+    const testPort = await freePort();
+    // The shares are folders of the run (removed with it).
+    mkdirSync(join(runDir, 'share'), { recursive: true });
+    mkdirSync(join(runDir, 'share-test'), { recursive: true });
+    await Promise.all([
+      // The product node: files on a share folder of the run, scanning off (no development machine
+      // proves a scanner: every file ends "not scanned", K5).
+      timed('node start', () =>
+        startNode({
+          runDir,
+          instance,
+          port,
+          webDir,
+          settings: [
+            `Yanki:Files:ShareUnc=${join(runDir, 'share')}`,
+            'Yanki:Files:ScanWithAmsi=false',
+          ],
+        }),
+      ),
+      // The test node: the same composition with the fake scanner and its proof (FilePathTests' way),
+      // its own database and share; a file there ends clean, or harmful when it holds the marker.
+      timed('test node start', () =>
+        startNode({
+          runDir,
+          instance,
+          port: testPort,
+          webDir,
+          program: serverPrograms().testNode,
+          database: testDatabase,
+          pidKey: 'testNodePid',
+          settings: [
+            `Yanki:Files:ShareUnc=${join(runDir, 'share-test')}`,
+            'Yanki:Node:Id=e2e-test-node',
+          ],
+        }),
+      ),
+    ]);
+    const info: RigInfo = {
+      baseUrl: `http://127.0.0.1:${String(port)}`,
+      runDir,
+      webDir,
+      instance,
+      testNodeUrl: `http://127.0.0.1:${String(testPort)}`,
+    };
     writeRigInfo(info);
     process.env[RUN_DIR_VARIABLE] = runDir;
     log(`node ready at ${info.baseUrl}`);

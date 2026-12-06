@@ -17,20 +17,32 @@ export function configuration(): string {
   return process.env.YANKIE2E_CONFIGURATION === 'Release' ? 'Release' : 'Debug';
 }
 
-export function serverPrograms(): { yanki: string; seed: string } {
+export function serverPrograms(): { yanki: string; seed: string; testNode: string } {
   const bin = (project: string, name: string) =>
     join(repoRoot, 'server', project, 'bin', configuration(), 'net10.0', `${name}.exe`);
   return {
     yanki: bin(join('src', 'Yanki.Server'), 'yanki'),
     seed: bin(join('tools', 'Yanki.Seed'), 'yanki-seed'),
+    // The file flows' test node (m4-web-files): yanki.exe's composition with a fake scanner.
+    testNode: bin(join('tools', 'Yanki.TestNode'), 'yanki-testnode'),
   };
 }
 
-/** `dotnet build` of the node and the seed tool (incremental; warnings are errors as in CI). */
-export async function buildServer(log: (line: string) => void): Promise<void> {
+/** The image name of the test node's process (`killNode`). */
+export const TEST_NODE_IMAGE = 'yanki-testnode.exe';
+
+/**
+ * `dotnet build` of the node and the seed tool, and of the test node when `testNode` (incremental;
+ * warnings are errors as in CI).
+ */
+export async function buildServer(
+  log: (line: string) => void,
+  options: { testNode?: boolean } = {},
+): Promise<void> {
   for (const project of [
     'src/Yanki.Server/Yanki.Server.csproj',
     'tools/Yanki.Seed/Yanki.Seed.csproj',
+    ...(options.testNode === true ? ['tools/Yanki.TestNode/Yanki.TestNode.csproj'] : []),
   ]) {
     log(`dotnet build ${project}`);
     const result = await run(
@@ -86,6 +98,22 @@ export async function sql(instance: string, database: string, query: string): Pr
 export interface DatabaseNames {
   readonly instance?: string;
   readonly database?: string;
+}
+
+/** Another database on the run's instance, its files in the run folder (the test node's). */
+export async function createSecondDatabase(
+  runDir: string,
+  instance: string,
+  database: string,
+): Promise<void> {
+  const files = join(runDir, 'db');
+  mkdirSync(files, { recursive: true });
+  await sql(
+    instance,
+    'master',
+    `CREATE DATABASE [${database}] ON (NAME = N'${database}', FILENAME = N'${join(files, `${database}.mdf`)}') ` +
+      `LOG ON (NAME = N'${database}_log', FILENAME = N'${join(files, `${database}_log.ldf`)}');`,
+  );
 }
 
 /**
@@ -185,6 +213,10 @@ export interface NodeSpec {
   readonly program?: string;
   /** The database on `instance`; default the flows' own. */
   readonly database?: string;
+  /** More `--set` settings (the file flows' share and scanning). */
+  readonly settings?: readonly string[];
+  /** The state file's key of its process; default `nodePid`. */
+  readonly pidKey?: 'nodePid' | 'testNodePid';
 }
 
 /** The production node: production environment and policy, loopback only, all in the run folder. */
@@ -208,6 +240,7 @@ export function nodeArguments(spec: NodeSpec): string[] {
     // The loss audit is on, as in the pilot (it is off by default): B12 follows a person's audit
     // to the panel, B10 reads "on".
     'Yanki:Operations:LossAuditEnabled=true',
+    ...(spec.settings ?? []),
   ];
   return [
     'serve',
@@ -248,7 +281,10 @@ export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
   const yanki = spec.program ?? serverPrograms().yanki;
   const logs = join(spec.runDir, 'logs');
   mkdirSync(logs, { recursive: true });
-  const out = openSync(join(logs, 'node-console.txt'), 'a');
+  const out = openSync(
+    join(logs, spec.pidKey === 'testNodePid' ? 'testnode-console.txt' : 'node-console.txt'),
+    'a',
+  );
   const child = spawn(yanki, nodeArguments(spec), {
     env: nodeEnvironment(spec.instance, spec.database),
     cwd: spec.runDir,
@@ -257,7 +293,7 @@ export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
   });
   closeSync(out);
   if (child.pid === undefined) throw new Error('yanki.exe did not start');
-  updateState(spec.runDir, { nodePid: child.pid });
+  updateState(spec.runDir, { [spec.pidKey ?? 'nodePid']: child.pid });
   const exited = new Promise<number>((resolve) => {
     child.on('exit', (code) => {
       resolve(code ?? -1);
