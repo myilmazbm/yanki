@@ -1,6 +1,8 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Files;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
 using Yanki.Server;
@@ -77,6 +79,29 @@ public sealed class HostCompositionTests : IDisposable
         Assert.IsType<Yanki.Realtime.Hub.Delivery.MemberCache>(app.Services.GetRequiredService<Yanki.Core.Conversations.IConversationMembership>());
         Assert.IsType<Yanki.Data.Chat.SqlChatMessageWriter>(app.Services.GetRequiredService<Yanki.Core.Data.IChatMessageWriter>());
         Assert.IsType<Yanki.Data.Chat.SqlDeliveryReader>(app.Services.GetRequiredService<Yanki.Core.Data.IDeliveryReader>());
+    }
+
+    [Fact]
+    public async Task A_worker_node_without_the_verdict_writer_stops_at_start_and_not_at_the_first_file()
+    {
+        // The node above (all roles) resolves the file seams of both lists; here one is missing on a worker-only node.
+        var arguments = new HostStartupArguments(
+            ConfigFile: null,
+            Roles: "worker",
+            Urls: ["http://127.0.0.1:0"],
+            Settings: ["Yanki:Database:MigrateOnStartup=false", "Yanki:Server:AllowInsecureHttp=true"],
+            HostSettings: ["--environment", "Development"])
+        {
+            DataDirectory = _dataDirectory,
+        };
+
+        var builder = YankiHostFactory.CreateBuilder(arguments);
+        Modules.AddModules(builder);
+        builder.Services.RemoveAll<IAttachmentVerdictWriter>();
+        await using var app = builder.Build();
+
+        var failure = Assert.Throws<YankiStartupException>(() => YankiHostFactory.ValidateComposition(app));
+        Assert.Contains(nameof(IAttachmentVerdictWriter), failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
