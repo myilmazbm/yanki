@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Seeded users; each flow uses its own (`flows/people.ts`), user 0 is the administrator. */
-export const RIG_USERS = 82;
+export const RIG_USERS = 85;
 
 /** Not `YANKI_`: the node maps those into its configuration. */
 export const RUN_DIR_VARIABLE = 'YANKIE2E_RUN_DIR';

@@ -5,11 +5,12 @@
 // code it loaded. A second tab opens the M4 build and takes the app over; its upgrade of the store
 // to schema 3 does not wait for the M3 tab; the waiting message leaves once, from the M4 tab; the
 // M3 tab sends nothing more; after a reload it is an M4 tab.
-// What this flow pins of the M3 tab after the upgrade is what the M3 code does, not what M4's exit
-// line 9 asks ("says it is out of date and offers the reload"): the M3 tab only says "open in
-// another tab", and its "use here" fails and leaves no tab working until the M4 tab takes the app
-// back. Whether that is changed on the M4 side, written into the operations notes or accepted is
-// the lead's open decision (review finding F1 of m4-audit-fixes-web); the flow follows it.
+// What this flow pins of the M3 tab after the upgrade is what the M3 code does: it only says "open
+// in another tab", and its "use here" fails and leaves no tab working until the M4 tab takes the app
+// back. By the lead's decision of 2026-12-06 that is the accepted behaviour of M3 tabs (their code
+// cannot change, they exist only in the pilot, the way out is one click or a reload); the newer tab
+// does not take the app back by itself. From M4 on an older tab learns it is out of date before it
+// takes the app (A17 and A18, outdated-tab.flow.ts).
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -123,7 +124,7 @@ test('the storage upgrade with an open M3 tab', async ({ pair, rig }) => {
     expect(history.map((message) => message.body)).toEqual(['M3 sekmesinden', 'yolda kalan']);
 
     // The M3 tab cannot take the app back: its code cannot open a schema-3 store. It says it could
-    // not open here and sends nothing (see the header: not what line 9 asks; F1, the lead's).
+    // not open here and sends nothing (see the header: accepted for M3 tabs by the lead's decision).
     // Its attempt took the app from the M4 tab, which now says "open in another tab" too; no tab
     // works until the M4 tab's "use here" takes the app back while the M3 tab is still open.
     await m3Tab.getByRole('button', { name: t.shell('useHere') }).click();

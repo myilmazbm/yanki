@@ -33,7 +33,7 @@ yoktur, tarayıcı `msedge` kanalıyla sürülür.
 4. Kendi LocalDB örneğini (`YankiWebE2E-<koşu>`) ve dosyaları koşu klasöründe olan veritabanını kurar. Paylaşılan
    `MSSQLLocalDB` kullanılmaz: makinedeki öteki paketlerin yükünden ve adlarından ayrıdır, koşunun sonunda örnekle birlikte
    bütünüyle silinir.
-5. `yanki-seed run` ile şemayı, 82 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
+5. `yanki-seed run` ile şemayı, 85 yük kullanıcısını (`load-000000` …, uydurma) ve her birinin oturumunu yazar; oturum
    belirteçleri koşu başına üretilen sırdan türer (`YANKILOAD_RUN_SECRET`, `docs/load-tools.md`), hiçbir yere yazılmaz,
    düğümün ortamına girmez. Kullanıcı 0 kurum yöneticisidir.
 6. Düğümü başlatır: `--environment Production`, roller `api,worker,search`, yalnız `127.0.0.1` üzerinde boş bir port,
@@ -56,7 +56,7 @@ görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'�
 
 ## Süre
 
-Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 43 akış). Hazırlık yaklaşık
+Bu makinede (16 çekirdek, öteki paketlerin derlemeleriyle paylaşılan): bütün koşu yaklaşık 3 dk (27 akış; bugün 45 akış). Hazırlık yaklaşık
 20 sn (web derlemesi 9 sn, artımlı sunucu derlemesi 2 sn, LocalDB 2 sn, tohum 2 sn, düğüm 1 sn); akışların her biri 1–7 sn;
 bilinen kusuru `test.fail` ile sabitleyen akışlar beklenen öğe gelmediği için zaman aşımına kadar ~16 sn sürer.
 `YANKIE2E_SKIP_BUILD=1` son derlemeleri yeniden kullanır.
