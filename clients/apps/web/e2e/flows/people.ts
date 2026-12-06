@@ -83,5 +83,10 @@ export const PEOPLE_U = {
   seen: [66, 67],
 } as const;
 
-// 67 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 68): a new flow raises
+/** The file policy on the admin panel (B20): the user whose uploads the new limit judges. */
+export const PEOPLE_F = {
+  adminFiles: 68,
+} as const;
+
+// 68 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 69): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

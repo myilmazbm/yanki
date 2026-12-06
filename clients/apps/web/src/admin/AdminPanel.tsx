@@ -9,12 +9,13 @@ import { AdminApiContext, createPanelApi } from './api.ts';
 import { adminMessages } from './messages.ts';
 import { timeZone } from './parts.tsx';
 import { IdentitySourcesScreen, SessionsScreen } from './screens/identity.tsx';
+import { FilesScreen } from './screens/Files.tsx';
 import { MetricsScreen } from './screens/Metrics.tsx';
 import { ModerationScreen } from './screens/Moderation.tsx';
 import { AuditLogScreen, ClientErrorsScreen, LossAuditScreen } from './screens/records.tsx';
 import { JobsScreen, NodesScreen, SearchIndexScreen } from './screens/system.tsx';
 
-/** The screens of admin panel v1 (K10), in the order of the panel's list. */
+/** The screens of admin panel v1 (K10; files: M4), in the order of the panel's list. */
 const SCREENS = {
   nodes: NodesScreen,
   metrics: MetricsScreen,
@@ -26,6 +27,7 @@ const SCREENS = {
   jobs: JobsScreen,
   sessions: SessionsScreen,
   moderation: ModerationScreen,
+  files: FilesScreen,
 } satisfies Record<string, ComponentType>;
 type ScreenName = keyof typeof SCREENS;
 const ORDER = Object.keys(SCREENS) as ScreenName[];

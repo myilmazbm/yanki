@@ -1197,6 +1197,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/admin/files/scanners': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The scanner's state per worker node. */
+    get: operations['AdminListFileScanners'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1277,23 +1294,18 @@ export interface components {
       errors: components['schemas']['AdminClientErrorDto'][];
       nextCursor?: null | string;
     };
-    /** @description M4 (K11 a): one file of the admin panel's lists: never its name or content. */
+    /**
+     * @description M4 (K11 a): one file of the admin panel's lists: never its name, content, conversation or message. Each list carries
+     *     only what its purpose needs: the harmful list is a security record (who sent it, its SHA-256, whether the content is
+     *     gone); the could-not-be-scanned and not-scanned lists are an operational signal (why, which node), with no sender and
+     *     no SHA-256. A field a list does not fill is omitted.
+     */
     AdminFileDto: {
       /**
        * Format: uuid
        * @description The attachment's id.
        */
       id: string;
-      /**
-       * Format: uuid
-       * @description Where it was uploaded.
-       */
-      conversationId: string;
-      /**
-       * Format: uuid
-       * @description Who uploaded it.
-       */
-      uploaderId: string;
       /** @description As opened. */
       mediaType: string;
       /**
@@ -1305,26 +1317,71 @@ export interface components {
       state: components['schemas']['AttachmentState'];
       /**
        * Format: date-time
-       * @description When the upload was opened.
+       * @description When the upload completed (`attachments.created_at`, the completion time); the lists are ordered by it.
        */
       createdAt: string;
-      /** @description Lower-case hex SHA-256 of the content, when the check after completion computed it. */
-      sha256?: null | string;
-      /**
-       * Format: uuid
-       * @description The message that carries it; omitted when unbound.
-       */
-      messageId?: null | string;
       /**
        * Format: date-time
        * @description When the state was written; omitted when never.
        */
       scannedAt?: null | string;
       /**
-       * @description The content is gone from the share (a harmful file's, K7); omitted when false.
+       * Format: uuid
+       * @description Harmful list only: who sent it.
+       */
+      uploaderId?: null | string;
+      /** @description Harmful list only: lower-case hex SHA-256 of the content, when the check computed it. */
+      sha256?: null | string;
+      /**
+       * @description Harmful list only: the content is gone from the share (K7); omitted when false.
        * @default false
        */
       contentDeleted?: boolean;
+      /**
+       * @description The other two lists only: why (`part-mismatch`, `scanner-error`, `timed-out`, `dead-lettered`,
+       *     `no-proof`, `scanning-off`); omitted when not recorded.
+       */
+      detail?: null | string;
+      /** @description The other two lists only: the node that wrote the state; omitted when not recorded. */
+      node?: null | string;
+    };
+    /** @description M4: one worker node of AdminFileScannersResponse. */
+    AdminFileScannerNodeDto: {
+      /** @description The node (`cluster_nodes.node_id`). */
+      nodeId: string;
+      /** @description Its heartbeat is recent (the cluster's liveness window, by the SQL Server clock). */
+      alive: boolean;
+      /**
+       * Format: date-time
+       * @description Its last heartbeat.
+       */
+      lastSeenAt: string;
+      /**
+       * @description The node's proof holds by what SQL records: the test string was detected, the proof is not older than the maximum age
+       *     and it covers the file limit. False: files checked on this node end "not scanned".
+       */
+      proofHolds: boolean;
+      proof?: null | components['schemas']['AdminScannerProofDto'];
+    };
+    /**
+     * @description M4 (T13 (b)): response of `GET /api/v1/admin/files/scanners`, the scanner's state per worker node as SQL holds it
+     *     (`cluster_nodes` and `scanner_proofs`). What SQL does not hold is not here: whether scanning is switched on
+     *     in a node's configuration (`Yanki:Files:ScanWithAmsi`), the provider registered on the node now and Microsoft
+     *     Defender's own status; `yanki doctor` on the node shows them.
+     */
+    AdminFileScannersResponse: {
+      /**
+       * Format: int64
+       * @description The stored policy's file limit (an int64 string), the size a proof must cover.
+       */
+      fileLimitBytes: string;
+      /**
+       * Format: int32
+       * @description The maximum age the expiry times are computed with (`Yanki:Files:ScannerProofMaxAgeDays` of the answering node).
+       */
+      proofMaxAgeDays: number;
+      /** @description Every node registered with the worker role (at most 100), by node id. */
+      nodes: components['schemas']['AdminFileScannerNodeDto'][];
     };
     /** @description M4: response of `GET /api/v1/admin/files`. */
     AdminFilesResponse: {
@@ -1502,6 +1559,34 @@ export interface components {
     /** @description Response of `GET /api/v1/admin/nodes`. */
     AdminNodesResponse: {
       nodes: components['schemas']['AdminNodeDto'][];
+    };
+    /** @description M4: a node's scanner proof (`scanner_proofs`). */
+    AdminScannerProofDto: {
+      /** @description The scanner detected the test string (a failed attempt is stored too). */
+      detected: boolean;
+      /** @description The antimalware provider the proof was made with. */
+      provider: string;
+      /** @description Its version then. */
+      providerVersion: string;
+      /**
+       * Format: int64
+       * @description The size of the buffer the test string ended (an int64 string).
+       */
+      provenBytes: string;
+      /**
+       * Format: date-time
+       * @description When the proof was made.
+       */
+      checkedAt: string;
+      /**
+       * Format: date-time
+       * @description When it stops being valid by age.
+       */
+      expiresAt: string;
+      /** @description It is older than the maximum age now. */
+      expired: boolean;
+      /** @description ProvenBytes is at least the file limit. */
+      coversLimit: boolean;
     };
     /** @description One search node's index state (`search_nodes`); optional fields are omitted when unknown. */
     AdminSearchNodeDto: {
@@ -1987,6 +2072,23 @@ export interface components {
     /** @description M3: the empty object some writes answer with (`200 {}`). */
     EmptyResponse: Record<string, unknown>;
     /**
+     * @description M4: the `409` of `PUT /api/v1/admin/files/policy` (`application/problem+json`): the stored policy is not
+     *     the one the write named; nothing was written. Current is the stored policy with its revision.
+     */
+    FilePolicyConflictDto: {
+      /** @description "Conflict". */
+      title: string;
+      /**
+       * Format: int32
+       * @description 409.
+       */
+      status: number;
+      /** @description A fixed English sentence. */
+      detail: string;
+      /** @description The policy stored now. */
+      current: components['schemas']['FilePolicyDto'];
+    };
+    /**
      * @description M4 (K5, K7, T13): the file policy (`/api/v1/admin/files/policy`, read and write), one SQL row every node reads.
      *     Whether scanning is on is node configuration (`Yanki:Files`), not part of the policy.
      */
@@ -2000,6 +2102,12 @@ export interface components {
       blockedExtensions: string[];
       /** @description A not scanned file may be downloaded (K5); marked as such everywhere. */
       unscannedDownloadAllowed: boolean;
+      /**
+       * @description Names the stored policy: 32 lower-case hex digits derived from its three values (the defaults have one too). A read
+       *     answers it; a write must carry the revision it was based on and is refused with `409` (the stored policy in the
+       *     body) when the stored policy is no longer that one, so two writers never overwrite each other silently.
+       */
+      revision: string;
     };
     /** @description A highlight range of a snippet: [Start, End) in UTF-16 units. */
     HighlightDto: {
@@ -7628,6 +7736,15 @@ export interface operations {
           'application/problem+json': components['schemas']['ProblemDetails'];
         };
       };
+      /** @description Conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['FilePolicyConflictDto'];
+        };
+      };
       /** @description Service Unavailable */
       503: {
         headers: {
@@ -7668,6 +7785,53 @@ export interface operations {
         };
         content: {
           'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['ProblemDetails'];
+        };
+      };
+    };
+  };
+  AdminListFileScanners: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdminFileScannersResponse'];
         };
       };
       /** @description Unauthorized */

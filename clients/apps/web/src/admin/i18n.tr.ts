@@ -13,6 +13,7 @@ export default defineCatalog({
   screen_jobs: 'Arka plan işleri',
   screen_sessions: 'Oturumlar',
   screen_moderation: 'Takım ve kanal moderasyonu',
+  screen_files: 'Dosyalar ve tarama',
   timeZoneNote:
     'Saatler bu tarayıcının saat dilimindedir ({zone}); kayıp denetiminin günleri UTC günüdür.',
   loading: 'Yükleniyor…',
@@ -155,6 +156,7 @@ export default defineCatalog({
   colTargetId: 'Hedef',
   colData: 'Veri',
   actorSystem: 'Sistem ya da komut satırı',
+  actorAccount: 'Windows hesabı (komut satırı)',
 
   // Identity sources.
   sourcesTitle: 'Kimlik kaynakları ve eşitleme',
@@ -283,4 +285,125 @@ export default defineCatalog({
   removeMessageConfirmBody:
     'Mesaj herkes için kaldırılır ve yerinde "yönetici tarafından kaldırıldı" yazar. Geri alınamaz. İşlem denetim kaydına yazılır.',
   messageRemoved: 'Mesaj kaldırıldı (rev {rev}).',
+  // Files (M4).
+  filesTitle: 'Dosyalar ve virüs taraması',
+  filesHint:
+    'Bütün düğümlerin uyguladığı tek dosya politikası; tarayıcının zararlı bulduğu, tarayamadığı ya da taramadığı dosyalar; dosya sayıları. Bir dosyanın adı ve içeriği burada hiçbir zaman gösterilmez.',
+  scanningHeading: 'Dosyalar taranıyor mu?',
+  scannersNoneTitle: 'Worker rolüyle kayıtlı düğüm yok.',
+  scannersNoneBody:
+    'Dosyaları denetleyen ve tarayan worker düğümleridir. Hiçbiri çalışmıyorsa yüklenen dosyalar "taranıyor" durumunda kalır ve kimse indiremez.',
+  scannersFailingTitle: {
+    other: '{count} worker düğümünün geçerli tarayıcı kanıtı yok: {nodes}.',
+  },
+  scannersFailingBody:
+    'Bu düğümlerde denetlenen dosyalar "taranmadı" biter: aşağıdaki "Taranmadan indirilebilir" ayarı kapalıyken kimse onları indiremez ve görsellerin önizlemesi görünmez. Kanıtı düğümde "yanki doctor --prove-scanner" yapar.',
+  scannersHoldTitle: { other: '{count} worker düğümünün hepsinde tarayıcı kanıtı geçerli.' },
+  scannersHoldBody:
+    'Her kanıt tarayıcının {limit} sınırındaki bir dosyayı gördüğünü gösterir ve {days} gün geçerlidir; süresi dolmadan düğümde "yanki doctor --prove-scanner" ile yenilenir.',
+  scannersCaption: 'Worker düğümleri ve tarayıcı kanıtları',
+  colProof: 'Kanıt',
+  colProvider: 'Tarayıcı',
+  colProvenSize: 'Kanıtlanan boyut',
+  colProofMade: 'Kanıt zamanı',
+  colProofUntil: 'Geçerlilik sonu',
+  nodeAlive: 'Şu an çalışıyor',
+  nodeNotSeen: 'Görülmüyor (son: {at})',
+  proofHolds: 'Geçerli',
+  proofNone: 'Kanıt yok: dosyalar "taranmadı" biter',
+  proofNotDetected: 'Son deneme başarısız: dosyalar "taranmadı" biter',
+  proofExpired: 'Süresi doldu: dosyalar "taranmadı" biter',
+  proofBelowLimit: 'Dosya sınırını kapsamıyor: dosyalar "taranmadı" biter',
+  scannersDoctor:
+    'Panel yalnız veritabanının bildiğini gösterir. Taramanın düğümün yapılandırmasında açık olup olmadığını, düğümde şu an kayıtlı tarayıcıyı ve Microsoft Defender\'ın kendi durumunu düğümde "yanki doctor" gösterir (files-scanner satırı); tarama kapalı ya da Defender pasifse kanıt burada geçerli görünse de dosyalar "taranmadı" biter.',
+  policyHeading: 'Dosya politikası',
+  policySize: 'Dosya sınırı',
+  policySizeMeaning:
+    'Kullanıcı bu boyuttan büyük bir dosyayı gönderemez; yükleme başlamadan reddedilir.',
+  policySizeAmount: 'Boyut',
+  policySizeUnit: 'Birim',
+  policySizeIs: 'Sınır: {size} ({bytes} bayt).',
+  policySizeInvalid: 'Bir tam sayı girin: en az 1 bayt, en çok {max}.',
+  policyRaisedTitle: 'Sınırı yükseltiyorsunuz.',
+  policyRaisedBody:
+    'Bir worker düğümünün tarayıcı kanıtı yeni sınırdan küçük bir boyutla yapıldıysa o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Kaydettikten sonra her worker düğümünde "yanki doctor --prove-scanner" çalıştırın.',
+  policyLoweredTitle: 'Sınırı çok düşürüyorsunuz.',
+  policyLoweredBody:
+    'Kaydederseniz bu boyuttan büyük her dosyanın yüklenmesi reddedilir: {size}. Birimin doğru olduğundan emin olun.',
+  policyBlocked: 'Yasaklı uzantılar',
+  policyBlockedMeaning:
+    'Adı bu uzantılardan biriyle biten dosya yüklenemez (büyük-küçük harf ve sondaki nokta ya da boşluk fark etmez). Varsayılan liste çalıştırılabilir dosyaları ve betikleri yasaklar.',
+  policyBlockedNone: 'Yasaklı uzantı yok: her türden dosya yüklenebilir.',
+  extensionRemove: '{extension} uzantısını listeden çıkar',
+  extensionAdd: 'Eklenecek uzantı (noktasız)',
+  extensionAddButton: 'Ekle',
+  extensionDefaults: 'Varsayılan listeye dön',
+  extensionDefaultList: { other: 'Ürünün varsayılan listesi ({count} uzantı)' },
+  extensionInvalid:
+    'Uzantı 1–32 karakterdir: küçük harf, rakam, - ve _; ilk karakter harf ya da rakam.',
+  extensionDuplicate: '{extension} zaten listede.',
+  extensionTooMany: 'Listede en çok {max} uzantı olabilir.',
+  policyUnscanned: 'Taranmamış dosyalar',
+  policyUnscannedLabel: 'Taranmadan indirilebilir',
+  policyUnscannedMeaning:
+    'Açıkken "taranmadı" durumundaki dosyalar indirilebilir ve önizlemeleri görünür (her yerde "taranmadı" diye işaretli); kapalıyken kimse onları indiremez.',
+  policyUnscannedOn:
+    'Açık: hiçbir virüs tarayıcısının görmediği dosyalar indirilebilir. Bu, daha önce gönderilmiş mesajlardaki taranmamış dosyaları ve görsel önizlemelerini de açar.',
+  policyUnscannedConfirmTitle: 'Taranmamış dosyaların indirilmesine izin verilsin mi?',
+  policyUnscannedConfirmBody:
+    'Hiçbir virüs tarayıcısının görmediği dosyalar, eski mesajlardakiler dahil, herkesin indirmesine ve önizlemesine açılır. Zararlı bir dosya bu yoldan yayılabilir. Değişiklik denetim kaydına yazılır.',
+  policyUnscannedConfirm: 'İzin ver ve kaydet',
+  policySave: 'Politikayı kaydet',
+  policyUnchanged: 'Değişiklik yok.',
+  policySaved: 'Politika kaydedildi ve denetim kaydına yazıldı.',
+  policyReach:
+    'Her düğüm değişikliği en geç 30 saniye içinde uygular. Kullanıcıların uygulamaları sınırı ve indirme ayarını bir sonraki bağlantılarında öğrenir (en geç bir dakika); sunucu her yüklemede ve indirmede yeniden denetler.',
+  policyConflictTitle: 'Politikayı başka bir yönetici değiştirdi.',
+  policyConflictBody:
+    'Bu ekran açıldıktan sonra politikayı başka biri kaydetti (şimdi: sınır {size}, {count} yasaklı uzantı, taranmadan indirilebilir: {unscanned}). Sunucu eski politikaya dayanan kaydı reddeder; hiçbir şey kaydedilmedi. Kaydedilmiş değerleri yükleyip değişikliğinizi yeniden yapın.',
+  policyReload: 'Kaydedilmiş değerleri yükle',
+  filesListsHeading: 'Dosya listeleri',
+  filesListState: 'Liste',
+  filesState_harmful: 'Zararlı bulunanlar',
+  filesState_failed: 'Taranamayanlar',
+  filesState_notScanned: 'Taranmayanlar',
+  filesStateHint_harmful:
+    'Tarayıcı kötü amaçlı yazılım buldu: içerik silinir, kayıt kalır; kimse indiremez.',
+  filesStateHint_failed:
+    'Dosya bozuk geldi, tarayıcı hata verdi ya da tarama süresinde bitmedi. Kalıcıdır; kimse indiremez.',
+  filesStateHint_notScanned:
+    'Tarama kapalıydı ya da düğümün geçerli kanıtı yoktu. Yalnız "Taranmadan indirilebilir" açıkken indirilir.',
+  filesListHint:
+    'Tamamlanma zamanına göre yeniden eskiye. Hiçbir listede dosyanın adı, içeriği, konuşması ya da mesajı yoktur. Zararlı listesi bir güvenlik kaydıdır (gönderen, SHA-256); diğer ikisi işletim sinyalidir (neden, hangi düğüm) ve göndereni göstermez. Listelerden işlem yapılmaz: zararlı dosyanın içeriği zaten silinmiştir ve üyeler durumunu görür; bir mesajı kaldırmak, bir katılımcının kopyaladığı bağlantıyla moderasyon ekranından yapılır.',
+  colCompletedAt: 'Tamamlanma',
+  colSender: 'Gönderen',
+  colMediaType: 'Tür',
+  colSize: 'Boyut',
+  colStateAt: 'Sonuç zamanı',
+  colContent: 'İçerik',
+  colSha256: 'SHA-256',
+  colReason: 'Neden',
+  fileContentDeleted: 'Silindi',
+  fileContentPending: 'Silinecek',
+  detail_partMismatch: 'Dosya bozuk geldi (parça uyuşmadı)',
+  detail_scannerError: 'Tarayıcı hata verdi',
+  detail_timedOut: 'Tarama süresinde bitmedi',
+  detail_deadLettered: 'Tarama işi defalarca başarısız oldu',
+  detail_noProof: 'Düğümün geçerli tarayıcı kanıtı yoktu',
+  detail_scanningOff: 'Düğümde tarama kapalı',
+  filesNumbersHeading: 'Dosya sayıları (son 24 saat)',
+  filesNumbersEmpty: 'Bu seride son 24 saatte satır yok.',
+  seriesHarmful: 'Zararlı bulunan dosyalar',
+  seriesHarmfulHint:
+    'Dakikada zararlı bulunan dosya sayısı (her biri denetim kaydına file.harmful yazar).',
+  seriesFailed: 'Taranamayan dosyalar',
+  seriesFailedHint:
+    'Dakikada taranamayan dosya sayısı: parça uyuşmazlığı, tarayıcı hatası ya da süre.',
+  seriesCheck: 'Denetim süresi',
+  seriesCheckHint:
+    'Bir dosyanın worker düğümünde okunması, özetlenmesi ve taranması (p99); yükselirse pay ya da tarayıcı yavaştır.',
+  seriesUploadPart: 'Yükleme parçası süresi',
+  seriesUploadPartHint: 'Bir 8 MiB yükleme parçasının alınıp yazılması (p99).',
+  seriesSweep: 'Duran temizlik geçişleri',
+  seriesSweepHint: 'Bitmeden duran temizlik geçişleri (pay erişilemez, SQL hatası; olay 4070).',
 });
