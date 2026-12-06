@@ -63,10 +63,13 @@ if (!existsSync(indexPath)) {
   process.exit(1);
 }
 
+/** A workspace package's folders that no build of the app reads. */
+const PACKAGE_SKIP = new Set(['test', 'dist', 'coverage']);
+
 /**
  * The newest file among what the build reads: the app's sources and settings, the workspace
- * packages' sources and manifests, the lockfile. A checkout or an edit gives a file the time it
- * was written, so a build from before it is older than it.
+ * packages' files (sources, manifests, the tokens' CSS), the lockfile. A checkout or an edit gives
+ * a file the time it was written, so a build from before it is older than it.
  */
 function newestInput() {
   const clients = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -76,13 +79,16 @@ function newestInput() {
     const time = statSync(path).mtimeMs;
     if (time > newest.time) newest = { path, time };
   };
-  const walk = (dir) => {
+  const walk = (dir, skip = new Set()) => {
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === 'node_modules') continue;
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path);
-      else consider(path);
+      if (entry.isDirectory()) {
+        // Tool caches (.turbo's logs are written after a build) and what only tests read.
+        if (entry.name.startsWith('.') || skip.has(entry.name)) continue;
+        walk(path, skip);
+      } else consider(path);
     }
   };
   walk(join(web, 'src'));
@@ -92,9 +98,9 @@ function newestInput() {
   const packages = join(clients, 'packages');
   for (const entry of readdirSync(packages, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    walk(join(packages, entry.name, 'src'));
-    if (existsSync(join(packages, entry.name, 'package.json')))
-      consider(join(packages, entry.name, 'package.json'));
+    // The whole package (sources, manifests, and what sits beside them such as the tokens' CSS
+    // that the first load imports), less what no build reads.
+    walk(join(packages, entry.name), PACKAGE_SKIP);
   }
   if (existsSync(join(clients, 'pnpm-lock.yaml'))) consider(join(clients, 'pnpm-lock.yaml'));
   return { path: relative(clients, newest.path).replace(/\\/g, '/'), time: newest.time };
