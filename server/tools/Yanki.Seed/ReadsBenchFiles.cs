@@ -40,7 +40,7 @@ internal static partial class ReadsBench
             bench.FileMessagesWritten++;
         }
 
-        (long Reads, long Executions) before = await bench.CatchUpReadsAsync(cancellationToken);
+        Dictionary<string, (long Reads, long Executions)> before = await bench.CatchUpReadsAsync(cancellationToken);
         await bench.MeasureAsync(round, "catch-up read, 500 recent file messages x 10 attachments", Context.CatchUp, async () =>
         {
             RecentPage page = await bench.Delivery.ReadRecentAsync(fileStart, null, Context.CatchUp, cancellationToken);

@@ -241,7 +241,7 @@ internal static partial class ReadsBench
         {
             // As the benchmark: from the start of this round's sends, whose first 500 the read returns.
             DateTime since = SendStartUtc;
-            (long Reads, long Executions) before = await CatchUpReadsAsync(cancellationToken);
+            Dictionary<string, (long Reads, long Executions)> before = await CatchUpReadsAsync(cancellationToken);
             await MeasureAsync(round, "catch-up read, 500 recent", CatchUp, () => Delivery.ReadRecentAsync(since, null, CatchUp, cancellationToken));
             Note(await CatchUpReadsAsync(cancellationToken), before);
         }
@@ -269,29 +269,43 @@ internal static partial class ReadsBench
                 $"r{round} {name}: p50 {result.At(0.5):F3} ms p90 {result.At(0.9):F3} ms p99 {result.At(0.99):F3} ms mean {samples.Average():F3} ms"));
         }
 
-        /// <summary>Puts the logical reads of the catch-up statement since <paramref name="before"/> on the last result.</summary>
-        public void Note((long Reads, long Executions) after, (long Reads, long Executions) before)
+        /// <summary>
+        /// Puts the logical reads of the catch-up statement between two readings on the last result. Counted per cache
+        /// entry (plan and its creation time): an entry that appeared between the readings counts whole (the statement
+        /// recompiled after the rows it reads changed), one in both counts its difference.
+        /// </summary>
+        public void Note(Dictionary<string, (long Reads, long Executions)> after, Dictionary<string, (long Reads, long Executions)> before)
         {
-            long executions = after.Executions - before.Executions;
+            long reads = 0;
+            long executions = 0;
+            foreach ((string entry, (long Reads, long Executions) now) in after)
+            {
+                (long Reads, long Executions) then = before.GetValueOrDefault(entry);
+                reads += now.Reads - then.Reads;
+                executions += now.Executions - then.Executions;
+            }
+
             StepResult last = Results[^1];
             Results[^1] = last with
             {
-                LogicalReadsPerRead = executions > 0 ? (after.Reads - before.Reads) / (double)executions : null,
+                LogicalReadsPerRead = executions > 0 ? reads / (double)executions : null,
                 Executions = executions,
             };
         }
 
         /// <summary>
-        /// The catch-up statement's logical reads and executions so far (<c>sys.dm_exec_query_stats</c>; its text is unique;
-        /// the plan's database attribute keeps other databases' runs of the same statement on a shared instance out).
+        /// The catch-up statement's logical reads and executions so far, per plan cache entry (<c>sys.dm_exec_query_stats</c>;
+        /// its text is unique; the plan's database attribute keeps other databases' runs of the same statement out).
         /// </summary>
-        public async Task<(long Reads, long Executions)> CatchUpReadsAsync(CancellationToken cancellationToken)
+        public async Task<Dictionary<string, (long Reads, long Executions)>> CatchUpReadsAsync(CancellationToken cancellationToken)
         {
             await using var connection = new SqlConnection(connectionString);
             await connection.OpenAsync(cancellationToken);
             await using var command = new SqlCommand(
                 """
-                SELECT ISNULL(SUM(qs.total_logical_reads), 0), ISNULL(SUM(qs.execution_count), 0)
+                SELECT CONVERT(varchar(130), qs.plan_handle, 1) + '|' + CONVERT(varchar(40), qs.creation_time, 126) + '|'
+                       + CONVERT(varchar(12), qs.statement_start_offset),
+                       qs.total_logical_reads, qs.execution_count
                 FROM sys.dm_exec_query_stats AS qs
                 CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS t
                 CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
@@ -299,9 +313,14 @@ internal static partial class ReadsBench
                   AND t.text LIKE N'%WHERE i.id >= @bound%' AND t.text NOT LIKE N'%dm_exec_query_stats%';
                 """,
                 connection);
+            var entries = new Dictionary<string, (long Reads, long Executions)>(StringComparer.Ordinal);
             await using SqlDataReader row = await command.ExecuteReaderAsync(cancellationToken);
-            await row.ReadAsync(cancellationToken);
-            return (row.GetInt64(0), row.GetInt64(1));
+            while (await row.ReadAsync(cancellationToken))
+            {
+                entries[row.GetString(0)] = (row.GetInt64(1), row.GetInt64(2));
+            }
+
+            return entries;
         }
     }
 }
