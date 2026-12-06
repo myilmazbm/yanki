@@ -2024,3 +2024,119 @@ pencere açılmadan başlar). İndirmeler kullanıcının İndirilenler klasör�
 `settings.json` (kullanıcının verdiği adres), `state.json` (sabitlenen köken), `window-state.json`, `logs\shell.jsonl`
 (kabuğun logu: köken ve olay türleri; belirteç, mesaj, dosya adı ya da tam adres yazılmaz). Uygulamayı sıfırlamak için
 uygulama kapalıyken bu klasör silinir.
+
+## 17. Masaüstü kurulumu (M4)
+
+Masaüstü uygulaması tek bir MSI paketiyle dağıtılır: `Yanki.Desktop-<sürüm>.msi` (WiX 6, x64; kaynak `deploy/desktop`). Aynı
+paket iki türlü kurulur (Windows Installer 5.0'ın "tek paket, iki kapsam" yazımı; `ALLUSERS=2`, `MSIINSTALLPERUSER=1`).
+Paket yalnız dosyaları, kayıt değerlerini, Başlat menüsü kısayolunu ve `yanki://` bağlantısını yazar; hizmet kurmaz,
+güvenlik duvarına, proxy'ye, sertifika deposuna ve ilke anahtarına dokunmaz; yükseltilmiş çalışan özel eylemi yoktur.
+
+### 17.1 İki kurulum türü
+
+| | Kullanıcı kapsamı (varsayılan) | Makine kapsamı |
+|---|---|---|
+| Komut | `msiexec /i Yanki.Desktop-<sürüm>.msi /qn SERVER_URL=https://yanki.corp.example` | `msiexec /i Yanki.Desktop-<sürüm>.msi /qn ALLUSERS=1 SERVER_URL=https://yanki.corp.example` |
+| Kim çalıştırır | Kullanıcının kendisi; yönetici hakkı gerekmez, UAC sorusu çıkmaz | Yükseltilmiş komut satırı ya da SYSTEM (yazılım dağıtım aracı) |
+| Dosyalar | `%LOCALAPPDATA%\Programs\Yanki\Desktop` | `%ProgramFiles%\Yanki\Desktop` |
+| Kayıt | `HKCU\Software\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `HKCU\Software\Classes\yanki` | `HKLM\SOFTWARE\Yanki\Desktop`, `HKLM\SOFTWARE\Classes\yanki` |
+| Kısayol | Kullanıcının Başlat menüsü | Ortak Başlat menüsü |
+| Güncelleme | Uygulama kendini günceller (bölüm 15; paketi aynı kullanıcı olarak yeniden çalıştırır) | Uygulama yalnız "yeni sürüm var" der; BT yeni paketi aynı komutla dağıtır |
+
+Varsayılan kullanıcı kapsamıdır: SYSTEM olarak çalışan bir dağıtım aracı `ALLUSERS=1` vermezse paket SYSTEM hesabına
+kurulur ve hiçbir kullanıcı görmez. Makine kapsamı için `ALLUSERS=1` her zaman açıkça verilir.
+
+Kısayolun adı "Yankı"dır ve uygulamanın kimliğini (`System.AppUserModel.ID` = `Yanki.Desktop`) taşır: Windows bildirimleri
+uygulamanın adıyla bu kısayol sayesinde gösterir. Grup İlkesi ile yazılım ataması (önyüklemede, SYSTEM olarak) M4'te
+sınanmaz (M7).
+
+**İkisi aynı makinede.** Windows Installer iki kurulumu ayrı ürünler gibi tutar: makine kopyası kullanıcı kopyasını
+güncellemez, kaldırmaz, engellemez (ve tersi). O kullanıcı için `yanki://` bağlantısını kullanıcı kopyası açar
+(`HKCU\Software\Classes` önce gelir), Başlat menüsünde iki "Yankı" görünür; sunucu adresini uygulama önce `HKLM`'den okur.
+BT makine kapsamına geçerken kullanıcıların kendi kurdukları kopyayı "Yüklü uygulamalar"dan kaldırmalarını ister.
+
+### 17.2 Sunucu adresi (`SERVER_URL`)
+
+- Kurulum `SERVER_URL`'ü kurulum türünün kovanında `SOFTWARE\Yanki\Desktop\ServerUrl` değerine yazar; paket adresi
+  denetlemez, uygulama açılışta denetler (yalnız `https`; geçersiz değeri atlar ve kullanıcıya sorar, bölüm 16).
+- `SERVER_URL` verilmeyen kurulum (güncelleme, onarım, BT'nin adres vermeden dağıttığı yeni sürüm) aynı türdeki önceki
+  kurulumun yazdığı adresi korur. Adresi değiştirmek için yeni sürüm ya da aynı paket yeni `SERVER_URL` ile kurulur.
+- Hiç adres yoksa uygulama ilk açılışta kullanıcıya sorar.
+- **İlke her ikisinden önce gelir**: `HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl`. Paket ilke anahtarını hiçbir zaman
+  yazmaz; o yöneticinindir (17.4).
+
+### 17.3 Ön koşul: WebView2 Runtime (K6)
+
+Uygulama Microsoft Edge WebView2 Runtime içinde çalışır; paket onu taşımaz ve kurmaz. Kurulum, Microsoft'un "Distribute your
+app and the WebView2 Runtime" sayfasındaki yolla runtime'ın kayıtlı sürümünü (`pv`) arar ve bulamazsa Türkçe ve İngilizce
+bir iletiyle durur (`/qn`'de ileti kurulum logundadır, çıkış kodu 1603). Makine kapsamı yalnız makineye kurulmuş runtime'ı
+kabul eder (kurulumu çalıştıran hesabın, ör. SYSTEM'in, kullanıcıya özel runtime'ı uygulamayı kullanacak kişilerde
+yoktur); kullanıcı kapsamı ikisinden birini kabul eder. Windows 11'de ve güncel Windows 10'da runtime vardır. Olmayan
+makineye BT, Microsoft'un "Evergreen Standalone Installer"ını yükseltilmiş olarak dağıtır
+(`MicrosoftEdgeWebView2RuntimeInstallerX64.exe /silent /install`), sonra Yankı'yı. Runtime'ın kendi güncellemesi Microsoft
+Edge Update'in işidir (bölüm 16).
+
+### 17.4 İlke şablonları
+
+`deploy/desktop/policy`: `Yanki.admx` ile `en-US\Yanki.adml` ve `tr-TR\Yanki.adml`. Merkezi depoya
+(`\\<alan>\SYSVOL\<alan>\Policies\PolicyDefinitions`) ya da `%SystemRoot%\PolicyDefinitions`'a kopyalanır; Grup İlkesi
+Düzenleyicisi'nde "Bilgisayar Yapılandırması → Yönetim Şablonları → Yankı → Masaüstü uygulaması" altında görünür. Üç ilke,
+hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama açılırken okur:
+
+| İlke | Değer | Ne yapar |
+|---|---|---|
+| Sunucu adresi | `ServerUrl` (REG_SZ) | Kurulumun ve kullanıcının adresinden önce gelir; kullanıcı değiştiremez (bölüm 16) |
+| Windows ile oturum açmaya izin verilen sunucular | `AuthServerAllowlist` (REG_SZ) | Yerel intranet bölgesi kullanılmayan kurumlarda sessiz oturum açma (bölüm 16) |
+| Proxy'yi Windows (WinHTTP) ile çözümle | `UseSystemProxyResolver` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış ya da Etkin: WinHTTP; Devre dışı: WebView2'nin kendi çözümleyicisi (bölüm 16) |
+
+### 17.5 Güncelleme, sürüm düşürme, onarım
+
+- **Kendini güncelleyen kopya** (yalnız kullanıcı kapsamı): uygulama doğruladığı paketi `msiexec /i <dosya> /qn /norestart
+  RELAUNCH=1` ile çalıştırır ve kapanır. Eski sürüm yeni dosyalardan önce, aynı kurulum işlemi içinde kaldırılır (yarıda
+  kalan güncelleme eski sürüme döner). Kapanmakta olan eski süreç dosyaları tutuyorsa Windows Installer onu Yeniden Başlatma
+  Yöneticisi ile kapatır (sessiz kurulumda her zaman; `RELAUNCH=1` ile yanıt vermeyen süreç de sonlandırılır,
+  `MSIRMSHUTDOWN=1`). Kurulum bitince paket yeni sürümü aynı kullanıcı olarak, beklemeden, `--after-update` ile başlatır.
+  `RELAUNCH` makine kapsamında ve SYSTEM hesabıyla yapılan kurulumda hiçbir şey başlatmaz. "Otomatik uygulama kapatmayı devre dışı bırak" ilkesi
+  (`DisableAutomaticApplicationShutdown`) açık olan makinede güncelleme yeniden başlatma isteyebilir (3010).
+- **Makine kapsamının güncellemesi** (BT, `msiexec /i <yeni paket> /qn ALLUSERS=1`): uygulamayı açık tutan oturumlarda
+  Windows Installer onu Yeniden Başlatma Yöneticisi ile kapatır (sessiz kurulumda her zaman); uygulama kendiliğinden yeniden
+  açılmaz, kullanıcı açar (ya da oturum açılınca başlarsa bir sonraki oturumda). Kapanmayı yanıtlamayan bir süreç varsa
+  dosya yeniden başlatmada değişir ve çıkış kodu 3010'dur. Güncellemeyi kullanıcıların çalışmadığı saatte dağıtmak bunu
+  önler.
+- **Sürüm düşürme reddedilir**: daha yeni bir sürüm kuruluyken eski paket Türkçe ve İngilizce bir iletiyle durur (1603).
+  Eski sürüme dönmek için önce kaldırılır, sonra eski paket kurulur. Aynı sürümün paketi yeniden kurulabilir.
+- **Onarım**: `msiexec /fa Yanki.Desktop-<sürüm>.msi /qn` (makine kapsamında yükseltilmiş). Adres korunur, uygulama
+  başlatılmaz.
+- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız bir dosya değiştirilemediyse); 1603
+  başarısız (WebView2 yok, daha yeni sürüm kurulu ya da başka hata; ayrıntı `/l*v <log>` ile alınan logdadır); 1618 başka
+  bir kurulum sürüyor (sonra yeniden denenir). Makine kapsamı yükseltme ister: yükseltilmemiş bir oturumdan `/qn
+  ALLUSERS=1` başarısız olur.
+
+### 17.6 Kaldırma ve kalanlar
+
+`msiexec /x Yanki.Desktop-<sürüm>.msi /qn` (ya da "Yüklü uygulamalar"). Paketin yazdığı her şey gider: dosyalar ve klasör,
+`SOFTWARE\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `yanki://` anahtarının tamamı, kısayol. Bilerek kalanlar:
+
+- **Kullanıcı verisi** `%LOCALAPPDATA%\Yanki\Desktop` (oturum çerezi, yerel veri, ayarlar, log; bölüm 16), uygulamayı
+  kullanan her kullanıcıda. Yeniden kurulumda oturum ve yerel veri yerinde bulunur. Silmek için uygulama kapalıyken klasör
+  silinir.
+- Kullanıcı "Oturum açılınca başlat"ı açtıysa uygulamanın kendisinin yazdığı `HKCU\...\CurrentVersion\Run\Yanki` değeri
+  (kurulum onu yazmadığı için kaldırmaz; artık olmayan dosyayı gösterir, Windows açılışta atlar; Görev Yöneticisi'nin
+  "Başlangıç uygulamaları" sekmesinden ya da yeniden kurup ayarı kapatarak silinir).
+- İlke anahtarı (`HKLM\SOFTWARE\Policies\Yanki\Desktop`): yöneticinindir.
+
+### 17.7 Paketin üretilmesi ve imza (K3)
+
+`.\deploy\desktop\Build-DesktopMsi.ps1`: kabuğu ürün derlemesiyle (`cargo build --release`, deneme özelliği olmadan) derler,
+ikilinin deneme derlemesi olmadığını denetler ve paketi `artifacts\Yanki.Desktop-<sürüm>.msi` olarak üretir. Sürüm kabuğun
+kendi sürümüdür (`Cargo.toml`; `tauri.conf.json` aynı olmalı); paket ile içindeki ikili hep aynı sürümü söyler.
+`.\deploy\desktop\Test-DesktopMsi.ps1` paketi kurmadan denetler; `-Rehearse` yalnız atılabilir bir makinede (CI koşucusu,
+laboratuvar) gerçekten kurar.
+
+İmza: derleme bir sertifika adıyla çağrılırsa (`-CertificateThumbprint` ile `My` deposundan, ör. donanım anahtarındaki
+üretim sertifikası; ya da `-CertificateFile` ile bir PFX, ör. derleme makinesindeki atılabilir deneme sertifikası) önce
+ikiliyi, sonra paketi `Sign-DesktopPackage.ps1` ile imzalar (SHA-256, isteğe bağlı RFC 3161 zaman damgası `-TimestampUrl`)
+ve her dosyanın imzalayanının adı verilen sertifika olduğunu doğrular. Betik sertifika ya da anahtar üretmez, depoya bir şey
+almaz, hiçbir şeye güven vermez, `signtool`'a otomatik seçim (`/a`) vermez. Deneme sertifikasıyla imzalanmış paket o
+sertifikaya güvenmeyen makinede `-AllowUntrustedRoot` ister. Üretim anahtarı ve sertifikası hiçbir zaman depoya ya da CI'a
+konmaz; türü ve yeri M7'nin sürüm adayından önce kararlaştırılır.

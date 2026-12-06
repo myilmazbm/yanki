@@ -136,3 +136,34 @@ veren test koşuları `--test-own-proxy-resolver` da verir.
 - **`m4-desktop-e2e`**: `harness/lib.ts` (kabuğu başlatma, ikinci başlatma, `attach`) ve `harness/servers.ts` (ön, ileri
   proxy) yeniden kullanılabilir. Playwright bağlanınca indirmeler `Browser.setDownloadBehavior default` ile kabuğa geri
   verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi). Kabuğu senaryolar gibi test derlemesinden (`--features test-run`, ayrı hedef klasörü) çalıştırın; ürün ikilisi `--test-*` ile başlamaz.
+
+## Kurulum paketi (`m4-desktop-msi`)
+
+`deploy/desktop`: `Yanki.Desktop.wxs` (tek paket, kullanıcı ya da makine kapsamı), `Build-DesktopMsi.ps1`,
+`Test-DesktopMsi.ps1`, `Sign-DesktopPackage.ps1`, `policy/` (ADMX ve iki ADML). İşletim tarafı: `docs/operations.md` bölüm 17.
+Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Desktop` altında `InstallDir` (ikilinin klasörü, sonda
+`\` ile) ve `ServerUrl`, kullanıcı kapsamında `HKCU`'da, makine kapsamında `HKLM`'de (64 bit görünüm); `yanki://` için
+`registration`'ın dört değeri; Başlat menüsünde `Yanki.Desktop` kimlikli "Yankı" kısayolu.
+
+- **Güncelleyici (`m4-desktop-update`) için**: kurulum türü `InstallDir`'den okunur, ama ikisi aynı makinede olabilir: kabuk
+  kendi `current_exe()` klasörünü `HKCU` ve `HKLM`'deki `InstallDir` ile karşılaştırır (büyük-küçük harf duyarsız, sondaki
+  `\` yok sayılarak); `HKCU`'daki eşleşirse kullanıcı kopyasıdır ve kendini günceller, `HKLM`'deki eşleşirse yalnız "yeni sürüm
+  var" der, hiçbiri eşleşmiyorsa (kurulmadan çalışan ikili) güncellemez. Güncelleme:
+  `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve
+  çıkar; beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
+  olan süreci bitirir. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
+  yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1603
+  başarısız (daha yeni sürüm kurulu, WebView2 yok, başka hata), 1618 başka bir kurulum sürüyor (sonra yeniden dene); 1602
+  kullanıcı iptal etti (`/qn`'de olmaz). Başarısız kurulum eski sürümü yerinde bırakır ve `RELAUNCH` hiçbir şey başlatmaz:
+  güncelleyici hatayı kendisi gösterir, kabuk o sırada kapandığı için bunu bir sonraki açılışta yapar (ör. `/l*v` ile
+  kendi veri klasörüne yazdırdığı logdan ya da sürüm değişmediyse). Paket sürümü kabuğun `CARGO_PKG_VERSION`'ının aynısıdır.
+- **CI (`m4-ci-desktop`) için**: derleme `pwsh ./deploy/desktop/Build-DesktopMsi.ps1` (Rust araç zinciri,
+  `dotnet tool restore` ile WiX 6.0.2; uzantı yok); denetim `./deploy/desktop/Test-DesktopMsi.ps1` (`msiexec` çalıştırmaz: veritabanını
+  salt okunur açar, `wix msi validate` ve `wix msi decompile -x`; çıkış kodu 0/1). Prova: aynı ikili daha düşük sürümle
+  bir kez daha paketlenir (`Build-DesktopMsi.ps1 -SkipCargo -RehearsalVersion 0.0.1` → `artifacts/rehearsal/`), sonra
+  `Test-DesktopMsi.ps1 -Rehearse -AcknowledgeInstall -OlderMsiPath artifacts/rehearsal/Yanki.Desktop-0.0.1.msi`:
+  yükseltilmiş oturum, WebView2 runtime'ı kurulu koşucu (yoksa kurulum WebView2 iletisiyle durur), temiz makine (önceden
+  `SOFTWARE\Yanki\Desktop` yok). Prova ürün ikilisini gerçekten başlatır (yalnız atılabilir makinede). İmza
+  (K3) ancak deneme sertifikası verilirse: `-CertificateFile <pfx> -CertificatePassword <SecureString> -AllowUntrustedRoot`
+  (Windows SDK'nın `signtool`'u gerekir; çekme isteklerinde gizli anahtar yoktur, o zaman imzasız derlenir), denetim
+  `-RequireSignature -ExpectedSigner <parmak izi> -AllowUntrustedRoot`. Paket ve `artifacts/` yalnız sürüm etiketinde yüklenir.
