@@ -1,5 +1,8 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Data;
@@ -254,8 +257,11 @@ internal sealed class SeedDatabase
         }
     }
 
-    /// <summary>Applies the product's migrations through its own runner (<c>IMigrationRunner</c>).</summary>
-    public async Task MigrateAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Applies the product's migrations through its own runner (<c>IMigrationRunner</c>); with <paramref name="target"/>,
+    /// only up to that migration, through EF Core's migrator (a database at an older schema, to measure the next migration).
+    /// </summary>
+    public async Task MigrateAsync(CancellationToken cancellationToken, string? target = null)
     {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -274,6 +280,20 @@ internal sealed class SeedDatabase
 
         // The first migration turns on RCSI, which wants to be the only connection in the database.
         SqlConnection.ClearAllPools();
+        if (target is not null)
+        {
+            YankiDbContext context = scope.ServiceProvider.GetRequiredService<YankiDbContext>();
+            context.Database.SetCommandTimeout(TimeSpan.FromMinutes(30));
+            await context.GetService<IMigrator>().MigrateAsync(target, cancellationToken);
+            List<string> applied = [.. await context.Database.GetAppliedMigrationsAsync(cancellationToken)];
+            if (applied.Count == 0 || applied[^1] != target)
+            {
+                throw new InvalidOperationException($"The schema is not at {target} after the migration run.");
+            }
+
+            return;
+        }
+
         await runner.MigrateAsync(cancellationToken);
         MigrationStatus status = await runner.GetStatusAsync(cancellationToken);
         if (status.Pending.Count != 0)

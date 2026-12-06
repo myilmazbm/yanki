@@ -34,6 +34,12 @@ internal sealed record MessagePage(IReadOnlyList<PageMessage> Messages, long Ran
 /// </summary>
 internal sealed class ChatHttp(HttpClient client, Uri baseAddress)
 {
+    /// <summary>The HTTP client (the upload traffic of M4 sends its own requests through it; <see cref="FileTraffic"/>).</summary>
+    public HttpClient Client => client;
+
+    /// <summary>The origin the requests go to.</summary>
+    public Uri BaseAddress => baseAddress;
+
     public async Task<HttpOutcome<List<SyncRow>>> SyncAsync(string token, long startTicks, CancellationToken cancellationToken)
     {
         (HttpStatusCode status, long elapsed, byte[]? body, int retry) = await GetAsync("api/v1/sync", token, startTicks, cancellationToken);

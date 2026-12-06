@@ -91,7 +91,7 @@ internal static class FakeScanning
         }
     }
 
-    private sealed class MarkerSample : IScannerTestSample
+    internal sealed class MarkerSample : IScannerTestSample
     {
         public byte[] CreateBytes() => (byte[])Marker.Clone();
     }
@@ -100,7 +100,7 @@ internal static class FakeScanning
     /// The proof, before any hosted service starts (so before the node answers): what an operator runs once after
     /// installation. A node with scanning on that cannot make it stops, rather than calling every file "not scanned".
     /// </summary>
-    private sealed class ProofAtStart(ScannerProofAction action, IConfiguration configuration) : IHostedLifecycleService
+    internal sealed class ProofAtStart(ScannerProofAction action, IConfiguration configuration) : IHostedLifecycleService
     {
         public async Task StartingAsync(CancellationToken cancellationToken)
         {

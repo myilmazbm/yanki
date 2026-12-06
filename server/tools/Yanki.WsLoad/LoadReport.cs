@@ -17,6 +17,12 @@ internal sealed record Verdict(IReadOnlyList<string> InvalidReasons, IReadOnlyLi
     public int ExitCode => !Valid ? 3 : Passed ? 0 : 1;
 }
 
+/// <summary>
+/// How the upload phase's load was decided (<see cref="LoadReport.DecideUploadLoad"/>): the rule that decided, what the
+/// generator's own lateness was, and the invalid reasons or checks it gives.
+/// </summary>
+internal sealed record UploadLoadDecision(string Rule, string Generator, IReadOnlyList<string> Invalid, IReadOnlyList<Check> Checks);
+
 /// <summary>Judges a <see cref="RunSummary"/> and writes the JSON report.</summary>
 internal static class LoadReport
 {
@@ -47,7 +53,7 @@ internal static class LoadReport
             invalid.Add(Text($"steady state {s.SteadySeconds:F0} s < {t.MinSteady.TotalSeconds:F0} s"));
         }
 
-        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.FileFanout, s.FileChat }.OfType<StreamSummary>().Where(static x => x.TargetRate > 0))
         {
             if (Math.Abs(stream.AchievedRate - stream.TargetRate) > t.RateTolerance * stream.TargetRate)
             {
@@ -139,6 +145,11 @@ internal static class LoadReport
             checks.Add(new Check("rev.changes.errors", rev.ChangesErrors, 0, rev.ChangesErrors == 0));
         }
 
+        if (s.Files is { } files)
+        {
+            EvaluateFiles(s, files, t, invalid, checks);
+        }
+
         // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
@@ -171,6 +182,162 @@ internal static class LoadReport
         checks.Add(new Check("idMismatches", s.IdMismatches, 0, s.IdMismatches == 0));
         return new Verdict(invalid, checks);
     }
+
+    /// <summary>
+    /// M4 line 8 (docs/load-tools.md "M4 eklemeleri"; the lead's decisions of 2026-12-06 on the review's F4). A run is
+    /// invalid only when the load was not applied for a reason of the generator or the machine; when the node did not take
+    /// the load, the run failed. The upload phase's load symptoms (fewer uploads in flight than slots, the slots' pace on
+    /// the wire outside the rate tolerance, an upload bound after the phase's window) are therefore decided by
+    /// <see cref="DecideUploadLoad"/>: invalid when the generator itself was late, a failed check named for the symptom
+    /// otherwise; the bytes a slot's clock gave up are reported, not judged. Checks (the product): no upload and no file message failed or was left unfinished (a
+    /// failed or lost file message is a failed check, never an invalid run), the file streams have no error, timeout or
+    /// skipped send, and the base streams' limits hold in the upload phase and outside it, each its own check (a phase
+    /// without a sample fails).
+    /// </summary>
+    internal static void EvaluateFiles(RunSummary s, FileSummary files, Thresholds t, List<string> invalid, List<Check> checks)
+    {
+        if (files.HasPhase)
+        {
+            UploadLoadDecision decision = DecideUploadLoad(s, files, t);
+            invalid.AddRange(decision.Invalid);
+            checks.AddRange(decision.Checks);
+
+            long unfinished = files.UploadsStarted - files.UploadsBound - files.UploadsFailed;
+            checks.Add(new Check("files.uploads.failed", files.UploadsFailed, 0, files.UploadsFailed == 0));
+            checks.Add(new Check("files.uploads.unfinished", unfinished, 0, unfinished == 0));
+            (string Name, int Phase)[] phases = [("inUploadPhase", FileMetrics.InPhase), ("outsideUploadPhase", FileMetrics.Outside)];
+            foreach ((string name, int phase) in phases)
+            {
+                if (s.Fanout is not null)
+                {
+                    Dist ack = files.FanoutAck[phase];
+                    Dist live = files.FanoutLive[phase];
+                    checks.Add(new Check($"files.{name}.fanout.ack.p99Ms", ack.P99, t.AckP99Ms, ack.Count > 0 && ack.P99 < t.AckP99Ms));
+                    checks.Add(new Check($"files.{name}.fanout.liveDelivery.p99Ms", live.P99, t.FanoutP99Ms, live.Count > 0 && live.P99 < t.FanoutP99Ms));
+                }
+
+                if (s.Chat is not null)
+                {
+                    Dist ack = files.ChatAck[phase];
+                    checks.Add(new Check($"files.{name}.chat.ack.p99Ms", ack.P99, t.AckP99Ms, ack.Count > 0 && ack.P99 < t.AckP99Ms));
+                }
+            }
+        }
+
+        if (s.FileFanout is not null || s.FileChat is not null)
+        {
+            checks.Add(new Check("files.fileMessages.failed", files.FileMessageFailures, 0, files.FileMessageFailures == 0));
+            checks.Add(new Check("files.fileMessages.unfinished", files.FileMessagesUnfinished, 0, files.FileMessagesUnfinished == 0));
+        }
+
+        foreach (StreamSummary stream in new[] { s.FileFanout, s.FileChat, s.Upload }.OfType<StreamSummary>())
+        {
+            AddStreamZeros(checks, stream, s.HasWave);
+        }
+    }
+
+    /// <summary>
+    /// The share of the nominal window the generator's stalls may cover before it counts as late (0.5 %: 1.5 s of five
+    /// minutes; the lead's second decisions of 2026-12-06).
+    /// </summary>
+    public const double GeneratorStallShare = 0.005;
+
+    /// <summary>The invalid reason when the thread-pool probe measured nothing in the upload phase.</summary>
+    public const string ThreadPoolNoSample =
+        "the thread-pool probe took no sample in the upload phase: whether the generator's thread pool stalled is not known";
+
+    /// <summary>
+    /// The lead's rule for the upload phase's load (decisions of 2026-12-06, the first round's 2 and the second round's
+    /// 1 and 2). The generator was late when M3's saturation rule trips (scheduler lag p99 or CPU, as in
+    /// <see cref="Evaluate"/>), when the release clock's own lateness (each clock tick against the due time of the blocks
+    /// it released, in the phase) has a p99 above <see cref="Thresholds.MaxReleaseClockLatenessP99Ms"/>, or when its own
+    /// stalls could explain a missed pace: the release clock's lateness above 100 ms summed over the phase's window, the
+    /// same of M3's scheduler-lag probe, or the same of the thread-pool probe (<see cref="ThreadPoolProbe"/>: the upload
+    /// slots run on the thread pool, which neither other sum sees), exceeds <see cref="GeneratorStallShare"/> of the
+    /// nominal window. A late
+    /// generator makes the run invalid, with or without a symptom; so does a thread-pool probe that took no sample in the
+    /// phase (<see cref="ThreadPoolNoSample"/>: whether the generator stalled is not known). Otherwise each symptom of a load the node did not take
+    /// is a failed check named for it: <c>files.upload.inFlight</c>, <c>files.upload.pace</c>,
+    /// <c>files.upload.boundInWindow</c>. The bytes a slot's clock gave up are no check: they are reported (a short stall
+    /// of the generator gives some up and the pace still holds). Failed uploads (their pauses lower the pace) are failed
+    /// checks of their own and do not turn the run invalid. The rule that decided is written into the report.
+    /// </summary>
+    internal static UploadLoadDecision DecideUploadLoad(RunSummary s, FileSummary f, Thresholds t)
+    {
+        var late = new List<string>();
+        var own = new List<string>();
+        if (s.SchedulerLag.Count > 0 && s.SchedulerLag.P99 > t.MaxSchedulerLagP99Ms)
+        {
+            late.Add(Text($"scheduler lag p99 {s.SchedulerLag.P99:F2} ms > {t.MaxSchedulerLagP99Ms} ms"));
+        }
+
+        if (!double.IsNaN(s.CpuPercentOfAllotted) && s.CpuPercentOfAllotted > t.MaxCpuPercent)
+        {
+            late.Add(Text($"CPU {s.CpuPercentOfAllotted:F1} % of {s.AllottedCores} allotted cores > {t.MaxCpuPercent} %"));
+        }
+
+        if (f.ClockTickLateness.Count > 0 && f.ClockTickLateness.P99 > t.MaxReleaseClockLatenessP99Ms)
+        {
+            own.Add(Text($"release clock lateness p99 {f.ClockTickLateness.P99:F2} ms in the phase > {t.MaxReleaseClockLatenessP99Ms} ms"));
+        }
+
+        if (f.ClockStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"release clock stalls above 100 ms sum to {f.ClockStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window)"));
+        }
+
+        if (!double.IsNaN(f.SchedulerStallMs) && f.SchedulerStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"scheduler lag above 100 ms sums to {f.SchedulerStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window)"));
+        }
+
+        if (f.ThreadPoolStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"thread pool lateness above 100 ms sums to {f.ThreadPoolStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window; the upload slots run on the thread pool)"));
+        }
+
+        late.AddRange(own);
+        double target = f.Concurrency * f.SlotBytesPerSecond;
+        Check[] symptoms =
+        [
+            new("files.upload.inFlight", f.MinInFlight, f.Concurrency, f.UploadsStarted > 0 && f.MinInFlight >= f.Concurrency),
+            new("files.upload.pace", f.AchievedBytesPerSecond, target, Math.Abs(f.AchievedBytesPerSecond - target) <= t.RateTolerance * target),
+            new("files.upload.boundInWindow", f.UploadsBoundAfterWindow, 0, f.UploadsBoundAfterWindow == 0),
+        ];
+        Check[] seen = [.. symptoms.Where(static c => !c.Passed)];
+        string generator = late.Count == 0 ? "on time" : string.Join("; ", late);
+        if (late.Count > 0)
+        {
+            // The load was not applied for a reason of the generator: no verdict on the product. M3's saturation reasons are
+            // already invalid reasons of their own (Evaluate); the release clock's and the stall sums are added here, and
+            // every symptom with them.
+            var invalid = new List<string>(own.Select(reason => Text($"generator late in the upload phase: {reason}")));
+            invalid.AddRange(seen.Select(c => Text($"upload phase not applied (the generator was late: {generator}): {Describe(c)}")));
+            return new UploadLoadDecision("invalid: generator late", generator, invalid, []);
+        }
+
+        if (f.HasPhase && double.IsNaN(f.ThreadPoolStallMs))
+        {
+            // A run that could not tell whether its generator stalled is not a measurement: no verdict on the product.
+            return new UploadLoadDecision("invalid: generator not measured", ThreadPoolNoSample, [ThreadPoolNoSample], []);
+        }
+
+        string rule = seen.Length == 0
+            ? "held"
+            : f.UploadsFailed > 0
+                ? Text($"failed: {f.UploadsFailed} upload(s) failed (their pauses count against the pace; the generator was on time)")
+                : f.SenderIdleEpisodes > 0 && seen.Any(static c => c.Name == "files.upload.inFlight")
+                    ? Text($"failed: the node did not take the load (the generator was on time; a slot found no welcomed free chat sender {f.SenderIdleEpisodes} time(s), {f.SenderIdleSeconds:F1} s in all)")
+                    : "failed: the node did not take the load (the generator was on time)";
+        return new UploadLoadDecision(rule, generator, [], symptoms);
+    }
+
+    private static string Describe(Check c) => c.Name switch
+    {
+        "files.upload.inFlight" => Text($"{c.Value} uploads in flight at the least in the nominal window, not {c.Limit}"),
+        "files.upload.pace" => Text($"{c.Value / 1e6:F2} MB/s on the wire in the nominal window, not within the tolerance of {c.Limit / 1e6:F2} MB/s"),
+        _ => Text($"{c.Value} upload(s) bound after the phase's window ended"),
+    };
 
     /// <summary>The share of first arrivals that came neither live nor live during a replay window (0 when none arrived).</summary>
     internal static double OffLiveShare(long[] firstArrivals)
@@ -279,7 +446,7 @@ internal static class LoadReport
         s.Ports?.Write(json);
 
         json.WriteStartObject("streams");
-        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.Reaction, s.Edit }.OfType<StreamSummary>())
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.Reaction, s.Edit, s.FileFanout, s.FileChat, s.Upload }.OfType<StreamSummary>())
         {
             json.WriteStartObject(stream.Name);
             json.WriteNumber("targetRate", stream.TargetRate);
@@ -345,6 +512,11 @@ internal static class LoadReport
         if (s.Rev is { } rev)
         {
             WriteRev(json, s, options, rev);
+        }
+
+        if (s.Files is { } files)
+        {
+            WriteFiles(json, s, files, options.Thresholds);
         }
 
         if (s.WaveSplit is { } split)
@@ -453,7 +625,7 @@ internal static class LoadReport
         json.WriteEndObject();
     }
 
-    public static void WriteConsole(RunSummary s, Verdict verdict, TextWriter output)
+    public static void WriteConsole(RunSummary s, Verdict verdict, Thresholds thresholds, TextWriter output)
     {
         output.WriteLine();
         output.WriteLine("=== yanki-wsload ===");
@@ -463,6 +635,23 @@ internal static class LoadReport
         {
             output.WriteLine(Text(
                 $"{stream.Name}: {stream.AchievedRate:F2}/s of {stream.TargetRate}/s, ack p99 {stream.Ack.P99:F2} ms, live delivery p99 {stream.LiveDelivery.P99:F2} ms ({stream.LiveDelivery.Count} deliveries)"));
+        }
+
+        if (s.Files is { HasPhase: true } files)
+        {
+            output.WriteLine(Text(
+                $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
+            UploadLoadDecision load = DecideUploadLoad(s, files, thresholds);
+            output.WriteLine(Text($"upload phase load: {load.Rule} (generator: {load.Generator}); release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; thread pool lateness p99 {files.ThreadPoolLateness.P99:F2} ms, max {files.ThreadPoolLateness.Max:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))}, thread pool {(double.IsNaN(files.ThreadPoolStallMs) ? "no samples" : Text($"{files.ThreadPoolStallMs:F0} ms"))} (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
+            if (files.SenderIdleEpisodes > 0)
+            {
+                output.WriteLine(Text($"upload phase: a slot found no welcomed free chat sender {files.SenderIdleEpisodes} time(s), {files.SenderIdleSeconds:F1} s in all (longest {files.MaxSenderIdleMs:F0} ms)"));
+            }
+        }
+
+        if (s.Files is { } f && f.Unavailable.Values.Sum() is > 0 and long unavailable)
+        {
+            output.WriteLine(Text($"files: {unavailable} unavailable answer(s) ({string.Join(", ", f.Unavailable.Where(static p => p.Value > 0).OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => Text($"{p.Key} {p.Value}")))})"));
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
@@ -495,6 +684,114 @@ internal static class LoadReport
         }
 
         output.WriteLine(verdict.Passed ? "PASSED" : verdict.Valid ? "FAILED" : "INVALID");
+    }
+
+    /// <summary>The M4 file traffic: the upload phase (its windows, uploads, bytes, pace, in flight) and the cut base streams.</summary>
+    private static void WriteFiles(Utf8JsonWriter json, RunSummary s, FileSummary f, Thresholds t)
+    {
+        json.WriteStartObject("files");
+
+        // Every 503 (HTTP) or UNAVAILABLE (the bind's SendMessage) the generator received, by step, both flows together.
+        json.WriteStartObject("unavailableAnswers");
+        json.WriteNumber("total", f.Unavailable.Values.Sum());
+        foreach (string step in FileMetrics.UnavailableSteps)
+        {
+            json.WriteNumber(step, f.Unavailable.GetValueOrDefault(step));
+        }
+
+        json.WriteEndObject();
+        json.WriteStartObject("fileMessages");
+        json.WriteNumber("failed", f.FileMessageFailures);
+        json.WriteNumber("unfinished", f.FileMessagesUnfinished);
+        json.WriteNumber("bodyBytes", f.FileBodyBytes);
+        WriteDist(json, "uploadTimeMs", f.FileUploadTime);
+        json.WriteString("note", "a file message's ack and live delivery are its stream's (streams.fileFanout, streams.fileChat), timed from the moment its uploads were done");
+        json.WriteEndObject();
+        json.WriteStartObject("uploadPhase");
+        json.WriteBoolean("configured", f.HasPhase);
+        if (f.HasPhase)
+        {
+            json.WriteString("nominalFromUtc", f.NominalFromUtc);
+            json.WriteString("nominalToUtc", f.NominalToUtc);
+            json.WriteString("phaseToUtc", f.PhaseToUtc);
+            json.WriteNumber("nominalSeconds", Math.Round(f.NominalSeconds, 1));
+            json.WriteNumber("phaseSeconds", Math.Round(f.PhaseSeconds, 1));
+            json.WriteString("window", "latencies are cut by intended time: [nominalFrom, phaseTo) is the upload phase, the rest of the steady window is outside it");
+            json.WriteNumber("concurrency", f.Concurrency);
+            json.WriteNumber("uploadBytes", f.UploadBytes);
+            json.WriteNumber("slotBytesPerSecond", f.SlotBytesPerSecond);
+            json.WriteNumber("started", f.UploadsStarted);
+            json.WriteNumber("bound", f.UploadsBound);
+            json.WriteNumber("failed", f.UploadsFailed);
+            json.WriteNumber("boundAfterWindow", f.UploadsBoundAfterWindow);
+            json.WriteNumber("bodyBytes", f.UploadBodyBytes);
+            json.WriteNumber("bytesInNominalWindow", f.UploadBytesInWindow);
+            json.WriteNumber("achievedBytesPerSecond", Math.Round(f.AchievedBytesPerSecond));
+            json.WriteNumber("targetBytesPerSecond", f.Concurrency * f.SlotBytesPerSecond);
+            json.WriteNumber("partsSent", f.PartsSent);
+            json.WriteNumber("partsResent", f.PartsResent);
+            json.WriteNumber("minInFlight", f.MinInFlight);
+            json.WriteStartArray("inFlightMinPerSecond");
+            foreach (int value in f.InFlightMinPerSecond)
+            {
+                json.WriteNumberValue(value == int.MaxValue ? 0 : value);
+            }
+
+            json.WriteEndArray();
+            WriteNumber(json, "maxReplaceGapMs", f.MaxReplaceGapMs);
+            json.WriteNumber("clockSkips", f.ClockSkips);
+            json.WriteNumber("clockShortfallBytes", f.ClockShortfallBytes);
+            json.WriteNumber("maxClockSkipBytes", f.MaxClockSkipBytes);
+            json.WriteStartObject("noFreeSender");
+            json.WriteNumber("times", f.SenderIdleEpisodes);
+            WriteNumber(json, "seconds", f.SenderIdleSeconds);
+            WriteNumber(json, "longestMs", f.MaxSenderIdleMs);
+            json.WriteString("note", "a slot that found no welcomed, free chat sender (one time lasts until it found one); the run refuses to start with fewer than twice as many welcomed chat senders as slots");
+            json.WriteEndObject();
+            WriteDist(json, "uploadDurationMs", f.UploadDuration);
+            WriteDist(json, "pacerLatenessMs", f.PacerLateness);
+            WriteDist(json, "releaseClockLatenessMs", f.ClockTickLateness);
+            UploadLoadDecision decision = DecideUploadLoad(s, f, t);
+            json.WriteStartObject("loadDecision");
+            json.WriteString("rule", decision.Rule);
+            json.WriteString("generator", decision.Generator);
+            json.WriteNumber("releaseClockLatenessP99LimitMs", t.MaxReleaseClockLatenessP99Ms);
+            WriteNumber(json, "releaseClockLatenessP99Ms", f.ClockTickLateness.P99);
+            WriteNumber(json, "releaseClockStallMs", f.ClockStallMs);
+            WriteNumber(json, "schedulerLagStallMs", f.SchedulerStallMs);
+            WriteNumber(json, "threadPoolStallMs", f.ThreadPoolStallMs);
+            WriteNumber(json, "threadPoolLatenessP99Ms", f.ThreadPoolLateness.P99);
+            WriteNumber(json, "threadPoolLatenessMaxMs", f.ThreadPoolLateness.Max);
+            WriteNumber(json, "stallBoundMs", f.StallBoundMs);
+            json.WriteString("stallWindow", "[nominalFrom, phaseTo); a stall is the part of a lateness above 100 ms, each moment counted once; the bound is 0.5 % of the nominal window; the thread pool has its own sum because the upload slots run there");
+            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or any of the three stall sums over its bound) or not measured (the thread-pool probe took no sample in the phase: threadPoolStallMs null); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
+            json.WriteEndObject();
+            json.WriteStartObject("uploadPaceMBps");
+            json.WriteNumber("count", f.UploadPaceMBps.Length);
+            WriteNumber(json, "min", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[0] : double.NaN);
+            WriteNumber(json, "p50", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[f.UploadPaceMBps.Length / 2] : double.NaN);
+            WriteNumber(json, "max", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[^1] : double.NaN);
+            json.WriteEndObject();
+            foreach ((string name, int phase) in new[] { ("inUploadPhase", FileMetrics.InPhase), ("outsideUploadPhase", FileMetrics.Outside) })
+            {
+                json.WriteStartObject(name);
+                WriteDist(json, "fanoutAckMs", f.FanoutAck[phase]);
+                WriteDist(json, "fanoutLiveDeliveryMs", f.FanoutLive[phase]);
+                WriteDist(json, "chatAckMs", f.ChatAck[phase]);
+                WriteDist(json, "chatLiveDeliveryMs", f.ChatLive[phase]);
+                json.WriteEndObject();
+            }
+        }
+
+        json.WriteEndObject();
+        json.WriteStartObject("failures");
+        foreach ((string reason, long count) in f.Failures.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(reason, count);
+        }
+
+        json.WriteEndObject();
+        json.WriteEndObject();
     }
 
     private static void WritePaths(Utf8JsonWriter json, string name, long[] values)

@@ -409,6 +409,32 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
     }
 
     /// <summary>
+    /// M4: a file message binding <paramref name="attachments"/> (completed uploads of this client in
+    /// <paramref name="conversation"/>), posted like <see cref="TrySend"/>; <paramref name="intended"/> is the moment the
+    /// uploads were done (the client sends then), the ack and the deliveries are timed from it. <paramref name="done"/>
+    /// completes with the outcome (true on the ack; false on an error, a rate limit or a timeout). False when the client
+    /// is not connected.
+    /// </summary>
+    public bool TrySendFile(StreamKind stream, Guid conversation, long intended, long sequence, IReadOnlyList<Guid> attachments, TaskCompletionSource<bool>? done)
+    {
+        Outbox? outbox = _out;
+        if (!_welcomed || _rehomeClosing || outbox is null)
+        {
+            return false;
+        }
+
+        Guid rid = Yanki.Core.Ids.UuidV7.Shared.Next();
+        string metadata = FrameCodec.FileMetadata(context.Metrics.RunId, intended, sequence, upload: stream == StreamKind.Upload);
+        byte[] payload = FrameCodec.SendFileMessage(rid, conversation, Yanki.Core.Ids.UuidV7.Shared.Next(), BodyText.Next(), metadata, attachments);
+        lock (_gate)
+        {
+            _pending[rid] = new PendingSend(intended, stream, conversation, Endpoint, Volatile.Read(ref _generation), Done: done);
+        }
+
+        return outbox.Post(new Outgoing(payload, intended, stream));
+    }
+
+    /// <summary>
     /// One open-loop change of the rev scenario (an edit of this client's own message, or a reaction toggled on or off),
     /// posted like <see cref="TrySend"/>; false when the client is not connected at its intended time.
     /// </summary>
@@ -467,6 +493,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
         foreach (PendingSend pending in expired ?? [])
         {
+            pending.Done?.TrySetResult(false);
             if (context.Metrics.InSteady(pending.Intended))
             {
                 Interlocked.Increment(ref context.Metrics.Streams[(int)pending.Stream].Timeouts);
@@ -1295,7 +1322,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         }
 
         record.FirstArrival(path, now, exempt);
-        if (FrameCodec.TryReadMetadata(metadata, out string? run, out long intended) && run == metrics.RunId)
+        if (FrameCodec.TryReadMetadata(metadata, out string? run, out long intended, out int fileKind) && run == metrics.RunId)
         {
             if (record.Intended == 0)
             {
@@ -1309,13 +1336,25 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 metrics.DeliveryByPath[path].RecordTicks(latency);
                 if (path == DeliveryPaths.Live)
                 {
-                    StreamKind stream = conversation == context.FanoutConversation ? StreamKind.Fanout : StreamKind.Chat;
-                    metrics.Streams[(int)stream].LiveDelivery.RecordTicks(latency);
-                    record.LiveLatency(latency);
-                    if (context.Options.HasRev)
+                    bool fanout = conversation == context.FanoutConversation;
+                    if (fileKind != 0)
                     {
-                        int phase = metrics.Rev.PhaseOf(intended);
-                        (stream == StreamKind.Fanout ? metrics.Rev.FanoutLive : metrics.Rev.ChatLive)[phase].RecordTicks(latency);
+                        // M4: a file message's delivery is its own flow, never part of the base streams' numbers.
+                        StreamKind fileStream = fileKind == 2 ? StreamKind.Upload : fanout ? StreamKind.FileFanout : StreamKind.FileChat;
+                        metrics.Streams[(int)fileStream].LiveDelivery.RecordTicks(latency);
+                    }
+                    else
+                    {
+                        StreamKind stream = fanout ? StreamKind.Fanout : StreamKind.Chat;
+                        metrics.Streams[(int)stream].LiveDelivery.RecordTicks(latency);
+                        record.LiveLatency(latency);
+                        if (context.Options.HasRev)
+                        {
+                            int phase = metrics.Rev.PhaseOf(intended);
+                            (stream == StreamKind.Fanout ? metrics.Rev.FanoutLive : metrics.Rev.ChatLive)[phase].RecordTicks(latency);
+                        }
+
+                        metrics.Files?.LiveDelivery(stream, intended, latency);
                     }
                 }
             }
@@ -1338,6 +1377,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
             }
         }
 
+        pending.Done?.TrySetResult(true);
         RunMetrics metrics = context.Metrics;
         if (pending.Stream is StreamKind.Reaction or StreamKind.Edit)
         {
@@ -1380,6 +1420,10 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         {
             stream.AckLatency.RecordTicks(now - pending.Intended);
             Interlocked.Increment(ref stream.Acked);
+            if (pending.Stream is StreamKind.Fanout or StreamKind.Chat)
+            {
+                metrics.Files?.Ack(pending.Stream, pending.Intended, now - pending.Intended);
+            }
         }
 
         if (pending.Stream is StreamKind.Fanout or StreamKind.Chat
@@ -1578,6 +1622,14 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 {
                     _sendFailures.Add((pending.Intended, Stopwatch.GetTimestamp(), pending.Endpoint, code == "ERROR_CODE_RATE_LIMITED" ? 2 : 0));
                 }
+
+                pending.Done?.TrySetResult(false);
+
+                // M4: the bind of a file message or an upload refused as unavailable (counted with the uploads' 503s).
+                if (code == "ERROR_CODE_UNAVAILABLE" && pending.Stream is StreamKind.FileFanout or StreamKind.FileChat or StreamKind.Upload)
+                {
+                    metrics.Files?.CountUnavailable("bind");
+                }
             }
 
             if (found && metrics.InSteady(pending.Intended))
@@ -1745,7 +1797,7 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
     // Written (rev fan-out and chat sends only): the cell set when the frame is taken for writing (0 until then), for
     // the rev report's ack from the write. Outgoing carries the same cell.
-    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null);
+    private readonly record struct PendingSend(long Intended, StreamKind Stream, Guid Conversation, int Endpoint, int Generation, Guid Message = default, StrongBox<long>? Written = null, TaskCompletionSource<bool>? Done = null);
 
     /// <summary>Why a client that was never welcomed failed its last attempt (report <c>connections.neverWelcomedBy</c>).</summary>
     internal enum NotWelcomedCause

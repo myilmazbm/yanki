@@ -14,6 +14,15 @@ internal enum StreamKind
 
     /// <summary>M3 edits of the fan-out channel's messages by their senders (rev scenario).</summary>
     Edit = 3,
+
+    /// <summary>M4 file messages (a small file and its thumbnail, then the message) in the fan-out channel.</summary>
+    FileFanout = 4,
+
+    /// <summary>M4 file messages in the clients' DMs and groups.</summary>
+    FileChat = 5,
+
+    /// <summary>M4 upload phase: the message that binds each large upload (line 8's ten uploads in flight).</summary>
+    Upload = 6,
 }
 
 /// <summary>Counters and histograms of one send stream (only sends intended inside the steady window count).</summary>
@@ -129,7 +138,10 @@ internal sealed class RunMetrics
 
     public long TrafficStartTicks { get; set; }
 
-    public StreamMetrics[] Streams { get; } = [new(), new(), new(), new()];
+    public StreamMetrics[] Streams { get; } = [new(), new(), new(), new(), new(), new(), new()];
+
+    /// <summary>M4 file traffic: file messages, the upload phase and the base streams cut by that phase; null without it.</summary>
+    public FileMetrics? Files { get; set; }
 
     /// <summary>The rev scenario's phases, changes and <c>/changes</c> reads (docs/m3-plan.md §6).</summary>
     public RevMetrics Rev { get; } = new();
@@ -251,12 +263,14 @@ internal sealed class RunMetrics
 
 /// <summary>
 /// Scheduler lag samples, those above a limit and the largest lag, per 100 ms bucket of the intended time (the chaos
-/// verdict's rule on the generator's stops, lead decision 2 of 2026-11-30, reads the largest). Lock-free.
+/// verdict's rule on the generator's stops, lead decision 2 of 2026-11-30, reads the largest); and per bucket the stretch
+/// in which a send of it was more than <see cref="Stalls.Above"/> late (M4 line 8's stall sum). Lock-free.
 /// </summary>
 internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
 {
     private readonly long _bucketTicks = Stopwatch.Frequency * ArrivalTimeline.BucketMs / 1000;
     private readonly long _limitTicks = (long)(limitMs * Stopwatch.Frequency / 1000);
+    private readonly long _stallTicks = Ticks.Of(Stalls.Above);
 
     public long Origin { get; } = origin;
 
@@ -269,6 +283,12 @@ internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
     /// <summary>The largest lag of each bucket, in Stopwatch ticks.</summary>
     public long[] Max { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
 
+    /// <summary>Per bucket, the earliest <c>intended + 100 ms</c> of a send more than 100 ms late (0: none).</summary>
+    public long[] StallFrom { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
+
+    /// <summary>Per bucket, the latest moment a send more than 100 ms late was taken (<c>intended + lag</c>).</summary>
+    public long[] StallTo { get; } = new long[Math.Max(1, (int)Math.Ceiling(span.TotalMilliseconds / ArrivalTimeline.BucketMs))];
+
     public void Add(long intended, long lagTicks)
     {
         long index = Math.Clamp((intended - Origin) / _bucketTicks, 0, Samples.Length - 1);
@@ -276,6 +296,35 @@ internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
         if (lagTicks > _limitTicks)
         {
             Interlocked.Increment(ref Over[index]);
+        }
+
+        if (lagTicks > _stallTicks)
+        {
+            long from = intended + _stallTicks;
+            long seenFrom = Volatile.Read(ref StallFrom[index]);
+            while (seenFrom == 0 || from < seenFrom)
+            {
+                long previous = Interlocked.CompareExchange(ref StallFrom[index], from, seenFrom);
+                if (previous == seenFrom)
+                {
+                    break;
+                }
+
+                seenFrom = previous;
+            }
+
+            long to = intended + lagTicks;
+            long seenTo = Volatile.Read(ref StallTo[index]);
+            while (to > seenTo)
+            {
+                long previous = Interlocked.CompareExchange(ref StallTo[index], to, seenTo);
+                if (previous == seenTo)
+                {
+                    break;
+                }
+
+                seenTo = previous;
+            }
         }
 
         long seen = Volatile.Read(ref Max[index]);
@@ -288,6 +337,24 @@ internal sealed class LagTimeline(long origin, TimeSpan span, double limitMs)
             }
 
             seen = previous;
+        }
+    }
+
+    /// <summary>
+    /// The stretches in which the generator's sends were more than <see cref="Stalls.Above"/> late: per bucket, from the
+    /// earliest such send's <c>intended + 100 ms</c> to the latest such send's write (one stall of 150 ms gives about
+    /// 50 ms; the report cuts them by a window with <see cref="Stalls.Within"/>).
+    /// </summary>
+    public IEnumerable<(long From, long To)> StallStretches()
+    {
+        for (int b = 0; b < StallTo.Length; b++)
+        {
+            long to = Volatile.Read(ref StallTo[b]);
+            long from = Volatile.Read(ref StallFrom[b]);
+            if (to != 0 && from != 0 && to > from)
+            {
+                yield return (from, to);
+            }
         }
     }
 

@@ -3,52 +3,98 @@ namespace Yanki.TestNode;
 /// <summary>
 /// <c>yanki-testnode</c>: runs <c>yanki.exe</c>'s own entry point with the same arguments (<c>serve</c> and its options),
 /// after one hook is installed: when the product builds its host, the antimalware scanner and the scanner proof's sample
-/// are replaced by fakes (<see cref="FakeScanning"/>), and the host refuses to start when it would listen beyond loopback
+/// are replaced (<see cref="FakeScanning"/> by default, <see cref="MeasureScanning"/> with
+/// <c>--testnode-scanner amsi-measure</c>), and the host refuses to start when it would listen beyond loopback
 /// (<see cref="Server.Hosting.LoopbackGuardService"/>: the test node runs on development machines only, where Windows
 /// Firewall asks about every new program path that does). Everything else is the product's composition root unchanged:
 /// the modules, the configuration, Kestrel, the web application and its security headers.
 /// </summary>
 /// <remarks>
-/// One argument is the test node's own and is taken off before the product sees the command line:
-/// <c>--scan-hold-file &lt;path&gt;</c>, the file whose presence holds the fake scanner's verdicts
-/// (<see cref="FakeScanning"/>; the web flows use it to see a file "scanning" before its verdict).
+/// The test node's own options are taken off wherever they stand before the product parses the rest:
+/// <c>--testnode-scanner fake|amsi-measure</c> (fake: the marker scanner, which reads every byte of the buffer and calls
+/// nothing harmful but the marker), <c>--testnode-files-dump &lt;file&gt;</c> (the files module's instruments, written
+/// after the node stopped; <see cref="FilesInstrumentDump"/>) and <c>--scan-hold-file &lt;path&gt;</c>, the file whose
+/// presence holds the fake scanner's verdicts (<see cref="FakeScanning"/>; the web flows use it to see a file "scanning"
+/// before its verdict). The hold belongs to the fake scanner only: with <c>amsi-measure</c> it is refused, so a
+/// measurement can never be held and a hold can never silently replace the measurement scanner.
 /// </remarks>
 internal static class Program
 {
-    /// <summary>Process entry point.</summary>
-    /// <param name="args">The arguments of <c>yanki.exe</c>.</param>
-    /// <returns>The product's exit code.</returns>
-    public static async Task<int> Main(string[] args)
-    {
-        ArgumentNullException.ThrowIfNull(args);
-        string? holdFile = TakeOption(ref args, HoldFileOption);
-        using var hook = HostBuildingHook.Install(services =>
-        {
-            Server.Hosting.LoopbackGuardService.AddFirst(services, static _ => true);
-            FakeScanning.Register(services, holdFile);
-        });
-        return await Server.Program.Main(args).ConfigureAwait(false);
-    }
-
     /// <summary>The test node's own option: the verdict hold's file.</summary>
     internal const string HoldFileOption = "--scan-hold-file";
 
-    /// <summary>Removes <paramref name="name"/> and its value from <paramref name="args"/>; returns the value.</summary>
-    private static string? TakeOption(ref string[] args, string name)
+    /// <summary>Process entry point.</summary>
+    /// <param name="args">The test node's own options and the arguments of <c>yanki.exe</c>.</param>
+    /// <returns>The product's exit code; 2 when the test node's own options are wrong.</returns>
+    public static async Task<int> Main(string[] args)
     {
-        int at = Array.IndexOf(args, name);
-        if (at < 0)
+        ArgumentNullException.ThrowIfNull(args);
+        string scanner = "fake";
+        string? filesDump = null;
+        string? holdFile = null;
+        var rest = new List<string>();
+        for (int i = 0; i < args.Length; i++)
         {
-            return null;
+            string name = args[i];
+            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption))
+            {
+                rest.Add(name);
+                continue;
+            }
+
+            if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+            {
+                await Console.Error.WriteLineAsync($"{name} needs a value.").ConfigureAwait(false);
+                return 2;
+            }
+
+            string value = args[++i];
+            switch (name)
+            {
+                case "--testnode-scanner":
+                    scanner = value;
+                    break;
+                case "--testnode-files-dump":
+                    filesDump = value;
+                    break;
+                default:
+                    holdFile = value;
+                    break;
+            }
         }
 
-        if (at + 1 >= args.Length || string.IsNullOrWhiteSpace(args[at + 1]))
+        if (scanner is not ("fake" or "amsi-measure"))
         {
-            throw new ArgumentException($"{name} needs a file path.", nameof(args));
+            await Console.Error.WriteLineAsync("--testnode-scanner must be fake or amsi-measure.").ConfigureAwait(false);
+            return 2;
         }
 
-        string value = args[at + 1];
-        args = [.. args[..at], .. args[(at + 2)..]];
-        return value;
+        if (scanner == "amsi-measure" && holdFile is not null)
+        {
+            await Console.Error.WriteLineAsync($"{HoldFileOption} holds the fake scanner only; it cannot be used with amsi-measure.").ConfigureAwait(false);
+            return 2;
+        }
+
+        using FilesInstrumentDump? files = filesDump is null ? null : new FilesInstrumentDump();
+        int code;
+        using (HostBuildingHook.Install(services =>
+        {
+            Server.Hosting.LoopbackGuardService.AddFirst(services, static _ => true);
+            files?.Share.Register(services);
+            if (scanner == "amsi-measure")
+            {
+                MeasureScanning.Register(services);
+            }
+            else
+            {
+                FakeScanning.Register(services, holdFile);
+            }
+        }))
+        {
+            code = await Server.Program.Main([.. rest]).ConfigureAwait(false);
+        }
+
+        files?.Write(filesDump!);
+        return code;
     }
 }

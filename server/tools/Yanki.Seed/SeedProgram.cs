@@ -36,6 +36,7 @@ internal static class SeedProgram
         Func<Task<int>>? command = arguments.Command switch
         {
             "run" => () => RunSeedAsync(database, arguments, output, error, cancellationToken),
+            "reads" => () => ReadsBench.RunAsync(database, arguments, output, error, cancellationToken),
             "sessions" => () => SessionsAsync(database, arguments, output, error, cancellationToken),
             "report" => () => ReportAsync(database, arguments, output, cancellationToken),
             "backup" => () => BackupAsync(database, arguments, output, error, cancellationToken),
@@ -65,6 +66,7 @@ internal static class SeedProgram
         int batchRows = arguments.Int("--batch-rows", 200_000);
         int tailBatch = arguments.Int("--tail-batch", 2_000);
         bool keepIndexes = arguments.Has("--keep-indexes");
+        string? schemaTo = arguments.String("--schema-to");
         string? reportPath = arguments.String("--report");
         if (Unused(arguments, error)
             || (requested.Validate() is { } invalid && Fail(error, invalid))
@@ -99,7 +101,7 @@ internal static class SeedProgram
             await output.WriteLineAsync($"Resuming '{database.DatabaseName}' at phase {state.Phase.ToString(CultureInfo.InvariantCulture)}.");
         }
 
-        await database.MigrateAsync(cancellationToken);
+        await database.MigrateAsync(cancellationToken, schemaTo);
         await database.AssertOnlySeededIdentitiesAsync(ids, cancellationToken);
         DateTime anchor = state.Anchor ?? DateTime.UtcNow;
         if (state.Parameters is null)

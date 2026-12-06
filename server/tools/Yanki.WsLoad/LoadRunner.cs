@@ -38,6 +38,12 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             : [.. options.Endpoints.Select(e => new ChatHttp(httpClient, HttpOrigin(e)))];
         var context = new RunContext(options, _metrics, http, wsInvoker);
         Context = context;
+        if (options.HasFiles || options.HasUploads)
+        {
+            _metrics.Files = new FileMetrics(options);
+        }
+
+        await using FileTraffic? files = _metrics.Files is { } fileMetrics ? new FileTraffic(options, context, fileMetrics) : null;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var statusStop = new CancellationTokenSource();
         Task status = options.StatusPath is { } statusPath
@@ -72,6 +78,20 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             CultureInfo.InvariantCulture,
             $"ramp: {welcomed}/{_clients.Length} welcomed, {_clients.Count(c => c.Synced)} synced in {Stopwatch.GetElapsedTime(_metrics.StartedTicks).TotalSeconds:F1} s"));
 
+        if (options.HasUploads
+            && UploadSendersRefusal(_clients.Count(static c => c.Welcomed && c.ChatTargets.Length > 0), options.UploadConcurrency) is { } refusal)
+        {
+            // A configuration that cannot apply the load is not a run: nothing is sent, the clients leave.
+            _phase = "refused";
+            await context.Stopping.CancelAsync();
+            await Task.WhenAll(_clients.Select(c => c.CloseAsync()));
+            await run.CancelAsync();
+            await Task.WhenAll(workers.Select(w => w.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ContinueWith(static _ => { }, TaskScheduler.Default)));
+            await statusStop.CancelAsync();
+            await Quiet(status);
+            throw new RunRefusedException(refusal);
+        }
+
         long freq = Stopwatch.Frequency;
         long trafficStart = Stopwatch.GetTimestamp() + freq;
         long steadyStart = trafficStart + (long)(options.Warmup.TotalSeconds * freq);
@@ -83,6 +103,11 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         {
             long from = steadyStart + Ticks.Of(burst);
             _metrics.Rev.SetBurst(from, from + Ticks.Of(options.ReactBurstWindow + RevPhase.BurstTail));
+        }
+
+        if (options.HasUploads && options.UploadAt is { } uploadAt)
+        {
+            _metrics.Files!.SetPhase(steadyStart + Ticks.Of(uploadAt), steadyStart + Ticks.Of(uploadAt + options.UploadDuration));
         }
 
         if (options.ReconnectAt is { } splitAt)
@@ -108,9 +133,14 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             : Task.CompletedTask;
         Task control = options.ControlPath is { } controlPath ? ControlAsync(controlPath, background.Token) : Task.CompletedTask;
 
-        var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd);
+        var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd, files);
         _phase = "traffic";
         bool highResolution = await schedule.RunAsync(cancellationToken);
+        if (files is not null)
+        {
+            // File messages still uploading and the upload phase's last uploads finish before the settle (each judged).
+            await files.DrainAsync(TimeSpan.FromMinutes(2), cancellationToken);
+        }
 
         _phase = "settle";
         await output.WriteLineAsync("traffic stopped; settling.");
@@ -140,6 +170,18 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         double cpuPercent = wall > 0 ? 100.0 * cpuTime.TotalSeconds / (wall * cores) : double.NaN;
         return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation);
     }
+
+    /// <summary>
+    /// The start check of the upload phase (the lead's second decisions of 2026-12-06, 2): a slot takes a welcomed chat
+    /// sender that is free, so with fewer than twice as many welcomed chat senders as slots the generator's own pool could
+    /// leave a slot idle; the run refuses to start. Null when the configuration can apply the load.
+    /// </summary>
+    internal static string? UploadSendersRefusal(int welcomedChatSenders, int concurrency) =>
+        welcomedChatSenders >= 2L * concurrency
+            ? null
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Refused before the traffic: {welcomedChatSenders} welcomed chat senders at the start are fewer than twice --upload-concurrency ({2L * concurrency}); a configuration that cannot apply the load is not a run.");
 
     /// <summary>The HTTP origin of a WebSocket endpoint (ws → http, wss → https).</summary>
     internal static Uri HttpOrigin(Uri endpoint) =>
@@ -324,7 +366,7 @@ internal sealed class ConnectionSampler
 /// for the earliest one with <see cref="Pacer"/> and hands the send to its client's queue without waiting for
 /// anything. A send's scheduler lag (actual socket write − intended time) is recorded by the client's writer.
 /// </summary>
-internal sealed class TrafficSchedule(LoadOptions options, RunContext context, VirtualClient[] clients, long start, long end)
+internal sealed class TrafficSchedule(LoadOptions options, RunContext context, VirtualClient[] clients, long start, long end, FileTraffic? files = null)
 {
     private VirtualClient[] _fanoutSenders = [];
     private VirtualClient[] _chatSenders = [];
@@ -377,6 +419,16 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
                 _burstOrder = [.. _members];
                 Random.Shared.Shuffle(_burstOrder);
                 streams.Add(new Lane(times, (intended, k) => SendBurst(intended, k)));
+            }
+        }
+
+        if (files is not null)
+        {
+            // M4: the file messages share the base streams' senders; the upload phase starts at its own moment.
+            files.Start(_fanoutSenders, _chatSenders);
+            if (options.HasFiles)
+            {
+                streams.Add(new Lane(options.FileRate, start, (intended, k) => files.Issue(intended, k)));
             }
         }
 
@@ -681,3 +733,6 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         }
     }
 }
+
+/// <summary>The run did not start its traffic: its configuration cannot apply the load (the message says why).</summary>
+internal sealed class RunRefusedException(string message) : Exception(message);

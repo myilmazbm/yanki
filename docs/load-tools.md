@@ -899,6 +899,197 @@ paylaşılmaması gereken bir argüman taşıyabilir, çıktı koşu klasöründ
 karşılaştırması (`[uint64]` ile `ProcessorAffinity`, bir `IntPtr`) PowerShell'de hata veriyordu; `[uint64][int64]` ile
 düzeltildi.
 
+### M4 eklemeleri (`m4-measure-tools`, 2026-12-06)
+
+Çıkış kriterinin sayı olan satırlarının araçlarıdır (`docs/m4-plan.md` §1.3 satır 2, 7 ve 8; kayıt
+`docs/m4-measurements.md`). Satır 8'in yükünü liderin kararı tanımlar (`docs/m4-measurements.md` 3.1). Araçlar bunu uygular.
+
+**Dosya mesajları** (`yanki-wsload --file-rate n [--file-bytes 262144] [--thumbnail-bytes 4096]`). Açık döngü bir akıştır.
+Mesajlar fan-out kanalına ve sohbetlere taban akışların oranında gider. Dağıtım rastgele değildir: ilk n mesajın tam
+`⌊n · pay⌋`'i kanala gider. Gönderen taban akışlarınkidir: kanalda sıradaki fan-out göndereni, sohbette rastgele bir
+istemci ve onun rastgele bir DM'i ya da grubu. Her mesajda istemcinin yaptığı yapılır (`docs/protocol.md` "Yükleme (T8)"):
+`POST /api/v1/uploads` ile dosya açılır (`image/jpeg`, boyutlar ve yer tutucu, sıkıştırılamayan üretilmiş baytlar). Yanıtın
+söylediği parça boyutunda her parça `Content-Digest: sha-256=:…:` ile gönderilir, sonra tamamlanır. Aynısı küçük resim için
+(`previewOf`) yapılır. En son eki bağlayan `SendMessage` (`attachmentIds`) gider. Parçalar hız sınırı olmadan gider (LAN
+hızı). Gönderim ve teslim, yüklemelerin bittiği andan (istemcinin göndereceği an) ölçülür. Amaçlanan andan o ana kadarki süre
+ayrıca yazılır (`files.fileMessages.uploadTimeMs`). Mesajın metadata'sı `k` alanıyla akışını söyler: `"f"` dosya mesajı,
+`"u"` yükleme evresinin mesajı. Alıcı onların teslimini taban akışlardan ayrı sayar (`streams.fileFanout`, `fileChat`,
+`upload`). Fan-out'un en yavaş alıcısı ve `rev` evreleri yalnız taban mesajlardandır. Akışların kendi sınırı yoktur. Hızları
+taban akışlarınki gibi ±%1 içinde olmalıdır (geçerlilik). Hata, zaman aşımı ve atlanan gönderim başarısızlıktır.
+
+**Yükleme evresi** (`--upload-at t [--upload-duration 5m] [--upload-concurrency 10] [--upload-bytes 104857600]
+[--upload-rate 12500000]`). Kararlı pencerenin `t`'nci anından nominal sürenin sonuna kadar her **yuva** bir yüklemeyi
+uçuşta tutar. Yüklemenin uçuşu açma isteğinden bağlayan mesajın onayına kadardır. Biten yüklemenin yerine yenisi aynı adımda
+açılır: önceki onayın geldiği an, sonrakinin başladığı andır. Açma isteğinin çıkmasına kadarki fark ayrıca yazılır
+(`maxReplaceGapMs`; başarısız yüklemeden sonraki bekleme bu farka girmez). Yükleme, hoş gelmiş ve serbest bir sohbet
+göndereninindir (aynı kişi aynı anda iki yuvada olmaz). Rampadan sonra hoş gelmiş sohbet gönderenleri `--upload-concurrency`'nin
+iki katından azsa üreteç trafiği başlatmaz: bunu söyleyen cümleyle 4 koduyla çıkar (yükü uygulayamayan yapılandırma koşu
+değildir; sürücü bunu "koşu değil" diyen bir geçersizlik nedeni olarak yazar). Koşu sırasında serbest gönderen bulamayan yuva
+10 ms'de bir yeniden bakar; her boşta kalış (bulana kadar) sayılır: kaç kez, toplam ve en uzun süre
+(`uploadPhase.noFreeSender`); konsol, kural ve sürücünün özet satırı onu adıyla söyler. Konuşması kişinin
+rastgele bir DM'i ya da grubudur. Akış dosya mesajınınkiyle aynıdır, yalnız ad ve tür başkadır (`application/octet-stream`)
+ve küçük resim yoktur. Açmadan sonraki herhangi bir adım (parça, tamamlama, durum okuma, bağlama) başarısız olursa yükleme sayılır ve açılmış
+oturumu iptal edilir (`DELETE`, en iyi çabayla: oturum payda kalmaz, kişinin bağlanmamış yükleme sınırına da sayılmaz).
+Gönderilemeyen dosya mesajı da açtığı dosya ve küçük resim yüklemelerini iptal eder. Başarısız yüklemeden sonra yuva 1 sn
+bekler, sonra yenisini açar: hemen başarısız olan bir açma (örneğin pay kullanılamazken 503) düğüme döngüyle istek
+yağdırmaz. Bekleme yuvanın aralığında sayılır (uçuştaki sayı değişmez); başarısız yükleme koşuyu zaten başarısız yapar.
+
+**Hız telde ölçülür.** Her yuva, evrenin başından işleyen `--upload-rate` bayt/sn'lik bir bayt saatidir. Parçanın gövdesi 64
+KiB'lık bloklarla yazılır ve her blok ancak kendi zamanında yazılır. Zamanı, yuvanın o ana kadarki baytları bölü hızıdır.
+Blokları ayrı bir iş parçacığı yüksek çözünürlüklü saatle salar (`Pacer`; en az milisaniyede bir bakar). Her salışın
+gecikmesi tutulur (`pacerLatenessMs`; zamanı geçmiş olarak istenen, yani yuvası isteğiyle geride kalmış bloklar dahil).
+**Saatin kendi gecikmesi** ayrıca tutulur (`releaseClockLatenessMs`): yalnız saat iş parçacığının kendi tıkında saldığı
+blokların, tıkın blokların zamanına göre gecikmesi, yalnız evre penceresinde. Üretecin geç kalıp kalmadığına bu karar verir
+(aşağıda "Karar"). Saat yüklemeler arasında sürer: iki parça ya da iki yükleme arasındaki istek
+gidiş-dönüşünde biriken bloklar hemen ardından yazılır, yuvanın hızı düşmez. Saat duvar saatinin en çok 100 ms gerisinde
+kalabilir: daha uzun bir duraklamadan sonra (yeniden gönderim, yavaş tamamlama ya da bağlama, başarısız yüklemenin
+beklemesi) o sınıra ilerletilir, atlanan baytlar yazılmaz ve açık olarak sayılır (`clockSkips`, `clockShortfallBytes`, en büyük
+tek atlama `maxClockSkipBytes`). Açık bir denetim değildir, raporlanır: üretecin 150 ms'lik tek bir duraklaması 50 ms'lik bayt
+bıraktırır, hız yine tutar.
+Bir yuva tek seferde hızının 100 ms'lik payından (12,5 MB/sn'de 1,25 MB) fazlasını yazmaz; açık, ulaşılan hızı düşürür. Düğüm yavaş okursa yazma bekler ve ulaşılan hız
+düşer. Ulaşılan hız, nominal pencerede telde yazılan baytlar bölü pencerenin uzunluğudur (`achievedBytesPerSecond`; yükleme
+başına hız da `uploadPaceMBps`'tedir). Parça göndermeden önce baytlar üretilir: her yüklemede ve her 4 KiB'lık blokta farklı
+ve sıkıştırılamaz (sabit rastgele bir havuz, her blok yüklemenin sıra numarası ve konumuyla damgalı; aynı parça yeniden
+gönderilirse aynı baytlar). Aktarımda biten bir parça yalnız yüklemenin durumu onu listelemiyorsa yeniden gönderilir
+(`partsResent`). `409 parts_missing` durumu okutur, eksik parçaları gönderir.
+
+**Pencereler.** Nominal pencere `[t, t + süre)`'dir. Taban akışların gecikmelerini bölen **evre penceresi**
+`[t, t + süre + bir yüklemenin kendi hızındaki süresi + 5 sn)`'dir (varsayılanlarla 13,4 sn; sondaki yüklemeler biter).
+Bölme, gönderimin amaçlanan anına göredir: amaçlanan anı evre penceresinde olan gönderimin ack'i ve canlı teslimi "evrede",
+kararlı pencerenin geri kalanındakiler "dışında" sayılır (`files.uploadPhase.inUploadPhase`, `outsideUploadPhase`). Evre
+`--duration`'ın içinde bitmelidir, yoksa seçenekler reddedilir.
+
+**Karar** (`docs/m4-measurements.md` bölüm 2; liderin 2026-12-06 kararları). İlke: koşu yalnız yük üretecin ya da makinenin
+bir nedeniyle uygulanmadığında **geçersizdir**; düğüm yükü almadığında ya da taşımadığında koşu **başarısızdır**.
+- Yükleme evresinin yükü (`DecideUploadLoad`): nominal pencerenin bir anında uçuştaki yükleme `--upload-concurrency`'den az
+  (yükleme aralıklarından tam süpürme, saniye başına en az `inFlightMinPerSecond`), ulaşılan hız hedefin
+  `--rate-tolerance`'ı dışında ya da evre penceresinden sonra bağlanan yükleme. Üreteç geç kaldıysa koşu **geçersizdir**:
+  M3'ün doygunluk kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci, `--max-sched-lag-ms`, `--max-cpu-percent`), saatin
+  kendi gecikmesinin (`releaseClockLatenessMs`) evredeki p99'u 50 ms'yi aştı (`--max-clock-lateness-ms`), ya da üretecin
+  kendi duraklamaları kaçan bir hızı açıklayabilecek kadar uzundu (liderin ikinci kararları, 2026-12-06). Duraklama, bir
+  gecikmenin 100 ms'yi aşan kısmıdır (yuvanın bayt bıraktığı kısım; 150 ms'lik tek duraklama 50 ms verir). Üç toplam
+  tutulur, üçü de evre penceresinde `[nominal başlangıç, evre sonu)` kesilir ve her an bir kez sayılır: saatin her
+  tıkının, saldığı en erken bloğun zamanı artı 100 ms'den tıka kadarki aralığı (`releaseClockStallMs`), M3'ün
+  zamanlayıcı gecikmesi yoklamasının amaçlanan zamanın 100 ms'lik dilimleri başına aynı aralığı (`schedulerLagStallMs`;
+  yoklama yalnız kararlı penceredeki gönderimlerden örnek alır, örneği pencereye düşmezse `null` yazılır ve yalnız M3'ün
+  kuralı geçerlidir), ve iş parçacığı havuzu yoklamasının aynı aralığı (`threadPoolStallMs`). Havuzun kendi toplamı
+  vardır, çünkü yükleme yuvaları üretecin iş parçacığı havuzunda koşar (saat her yuvayı orada koşan bir devamla salar):
+  havuzun kuyruğu tıkandığında yuvalar bloklarını geç ister ve bayt bırakır, oysa saatin kendi iş parçacığı ve M3'ün
+  yoklaması (çoğunu hızlandırıcı iş parçacığı besler) zamanında kalır. Yoklama trafik boyunca koşar: kendi arka plan iş
+  parçacığı 20 ms'de bir uyanır, bekleyen yoklama işi yoksa havuza bir iş koyar ve koyduğu anı aynı Stopwatch saatiyle
+  tutar; iş koştuğunda gecikmesi koyulmasından bu yana geçen süredir, 100 ms'yi aşarsa (koyulma + 100 ms)'den koşmaya
+  kadarki aralık bir duraklamadır. Aynı anda tek iş bekler, uzun bir tıkanma tek aralıktır ve yoklama yük eklemez;
+  gecikmelerin p99'u ve en büyüğü de rapordadır (`threadPoolLatenessP99Ms`, `threadPoolLatenessMaxMs`, evrede koyulan
+  işler). Yoklama evrede hiç örnek almadıysa (evrede koyulmuş ve koşmuş iş yok, bekleyen aralık da yok) toplamı `null` yazılır ve koşu geçersizdir (`invalid: generator not measured`): üretecin duraklayıp duraklamadığını bilemeyen koşu ölçüm değildir. Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
+  kalmıştır. Geç kalmış üreteç koşuyu belirti olmasa da geçersiz yapar ve ne geçen ne kalan bir karar verir (belirtiler
+  denetim olarak yazılmaz). Üreteç zamanındaysa her belirti adını taşıyan **başarısız** bir denetimdir:
+  `files.upload.inFlight`, `files.upload.pace`, `files.upload.boundInWindow`. Yani üretecin kısa bir duraklaması hiçbir şeye
+  zarar vermez (hız tutar), uzun duraklamaları koşuyu geçersiz yapar, okumayan bir düğüm üreteç zamanındayken hızı kaçırır
+  ve koşu başarısız olur. Başarısız yüklemelerin beklemesi hızı düşürdüyse koşu yüklemelerle (`files.uploads.failed`)
+  ve hızla başarısızdır, geçersiz olmaz. Hangi kuralın karar verdiği rapordadır (`uploadPhase.loadDecision.rule`: `held`,
+  `failed: … upload(s) failed …`, `failed: the node did not take the load …` (serbest gönderen bulamayan yuva varsa onu da
+  söyler), `invalid: generator late`; `generator` üretecin gecikmesini ve hangi toplamın karar verdiğini, yanında saatin p99'u, üç toplam, havuz yoklamasının
+  p99'u ve en büyüğü ve sınırları; konsoldaki `upload phase load` satırı da kuralı `generator` ile birlikte yazar).
+- Dosya mesajları: başarısız ya da kaybolan dosya mesajı **başarısız** bir denetimdir (`files.fileMessages.failed`,
+  `unfinished` 0), koşuyu geçersiz yapmaz; başarısız mesaj akışının sunulan hızına sayılır, hızın ±%1 kuralı onunla düşmez.
+  Dosya akışlarının hızı yine ±%1 içinde olmalıdır (üretecin hızı, geçerlilik). Dosya akışlarında hata, zaman aşımı ve
+  atlanan gönderim 0.
+- Denetimler ayrıca: `files.uploads.failed` ve `files.uploads.unfinished` 0. Fan-out ve sohbet ack p99 < 30 ms ile canlı
+  fan-out p99 < 150 ms evrede ve dışında ayrı ayrı denetlenir (`files.inUploadPhase.*`, `files.outsideUploadPhase.*`;
+  örneği olmayan evre kalır). Bütün pencerenin taban denetimleri de durur.
+- Üreteç aldığı her 503'ü (bağlamada WebSocket'in `ERROR_CODE_UNAVAILABLE`'ını) adıma göre sayar: `open`, `part`, `state`,
+  `complete`, `bind`, `cancel` (`files.unavailableAnswers`). Yüklemede hangi adımda gelirse gelsin 503 başarısız yüklemedir
+  (parça da 503'te yeniden gönderilmez; aktarımda kopan parça, durum onu listelemiyorsa, en çok üç kez yeniden gönderilir).
+
+**Sürücü: `yanki-cluster load --files`** (`[--file-rate 5] [--upload-at <t>] [--upload-duration 5m] [--upload-concurrency
+10] [--upload-bytes 104857600] [--upload-rate 12500000] [--scanner amsi|stand-in] [--blob-root <dizin>] [--min-free-gb 80]
+[--scan-drain-timeout 10m]`). `--upload-at` verilmezse evre kararlı pencerenin ortasına konur. Düğüm 0, ürünün komut satırı ve
+bileşim kökünü taşıyan **sınama düğümü** olarak başlar (`yanki-testnode`, `server/tools/Yanki.TestNode`). Rolleri
+`api,worker`'dır, dosyalar açıktır (`Yanki:Files:ShareUnc`, `ScanWithAmsi=true`), düzey yapınınkidir. Pay aracın sistem
+diskindeki yeni klasörüdür (varsayılan kümenin kendi klasöründe `files\<koşu>`; küme klasörü sistem diskinde değilse
+`--blob-root` verilir). Başka bir disk ve dolu bir klasör reddedilir. Sürücü koşunun paya en çok yazacağını başta hesaplar ve
+yazar (yuva sayısı × hız × evre süresi + yuva başına bir yükleme + dosya mesajları; varsayılanlarla ~40 GB). Boş yer
+`--min-free-gb`'den ve bu planın iki katından azsa koşu başlamaz: `--min-free-gb` planın iki katının altına indirilemez.
+`down` kümenin varsayılan pay klasörlerini de siler (öldürülmüş bir sürücünün bıraktığı; `--keep-database` ile de). Payın yolu rapora girmez. Koşu sürerken sürücü saniyede bir dosya
+denetimlerinin kuyruğunu (`jobs`, `file-check`, bekleyen ve çalışan; `READUNCOMMITTED`) ve düğüm sürecinin çalışma kümesini
+ve özel belleğini okur. Üreteç bitince kuyruk boşalana ve koşunun hiçbir eki "taranıyor" kalmayana kadar bekler
+(`--scan-drain-timeout`). Sonra düğümü düzgün durdurur (döküm ve sınama düğümünün dosya ölçüleri). Ardından koşunun bütün
+eklerini SQL'den okur: tür, durum, ayrıntı, bağlı mı, silinmiş mi. Taramaları (`yanki.files.scan_duration`, her biri bitiş
+anıyla), sonuçları ve durgun parçaları sınama düğümünün dökümünden alır. Bunları, düğüm dökümünün çöp toplama günlüğünü ve
+örnekleri iki evreye böler. Payı siler (silinemezse yolunu yazar). Rapor ve karar `docs/m4-measurements.md` 3.3 ve 2'dedir.
+Sınama düğümü düğümün kendi pay durumunu (`IFileShareStatus`, dosya uç noktalarının 503 vermeden önce sorduğu nesne) 10 ms'de
+bir okur ve her değişikliği dosya ölçüleriyle yazar (ürünün bunun için ölçüsü yoktur; 4000/4001 günlük olayları yalnız
+yoklamanın kendi değişikliklerini yazar). Sürücü kullanılamaz aralıkları koşuya (üretecin trafiğinin başından sonuna),
+kararlı pencereye ve yükleme evresine böler ve üretecin adım adım 503'leriyle `files.share`'e yazar. Pay kullanılamaz
+sayıldıysa ya da 503 alındıysa özet satırı (konsol ve raporun `summary`'si) bunu her kararda söyler; bir yuva serbest sohbet
+göndereni bulamadıysa onu da söyler. Durumu okunmamış bir
+koşu geçersizdir. Kayıtlı koşu `--min-free-gb` vermeden (varsayılan tabanla) ve satır 8 için `--search` ile başlar
+(`docs/m4-measurements.md` 3.2).
+Koşu yarıda kalırsa da düğüm durdurulur ve pay silinir. Sürücü kesilirse (`Ctrl+C`) aynı yol işler.
+
+**Tarayıcı.** Ürün "temiz" sonucunu yalnız kanıtlanmış sağlayıcıdan verir. Kanıtı olmayan düğüm dosyayı hiç taramaz, yalnız
+özetini alır. Kanıt standart sınama metnini ister ve bu metin bu makinede oluşturulmaz (K8). Bu yüzden sınama düğümünün
+**ölçüm tarayıcısı** (`--testnode-scanner amsi-measure`, `MeasureScanning`) kullanılır. Her arabellek ürünün `AmsiScanner`'ına
+gider, yani kayıtlı sağlayıcıya, gerçek çağrıyla ve bütün arabellekle; yanıt değiştirilmez. Değiştirilen tek şey kanıttır:
+kanıtın örneği web akışlarının zararsız işaretidir. Arabelleği bu işaretle **biten** tarama, gerçek tarama koştuktan sonra
+zararlı sayılır. Kanıt düğüm başlarken bir kez yapılır (operatörün `doctor --prove-scanner`'ı gibi). Sağlayıcının kimliği ve
+sürümü `scanner_proofs`'tan rapora yazılır. Sağlayıcı yoksa kanıt yapılamaz ve düğüm başlamaz. O durumda koşu
+`--scanner stand-in` ile yapılır: arabelleğin her baytını okuyan, hiçbir sağlayıcıyı çağırmayan yedektir ve sapma olarak
+yazılır. Makinenin kendi gerçek zamanlı koruması paya yazılan dosyaları da tarar. Bu makinenin durumudur, rapor onu ayırmaz.
+
+**Göç süresi: `yanki-cluster migration [--expect <göç>]... [--poll-ms 250] [--report <dosya>]`.** Kümenin düğümlerini
+durdurur. Bu yapının bekleyen göçlerinin tam olarak `--expect`'in adladıkları olduğunu denetler (varsayılan M4'ünkü; değilse
+hiçbir şey uygulamaz). Ürünün `yanki migrate`'ini çalıştırır (bağlantı dizesi ortamdan). Okumaları `master`'a açılan tek
+bağlantıdan yapar, veritabanının kendisine bağlantı açmaz. `--poll-ms`'de bir `sys.dm_exec_requests` okunur. Göç eden
+oturumun her deyimi bir adımdır: görüldüğü ilk ve son an, en büyük işlemci, okuma ve yazma, işleminin veritabanında kullandığı
+günlük. Yoklamadan kısa deyim kaçabilir, toplam süre kesindir. Önce ve sonra okunanlar: dosyalara yazılan bayt
+(`sys.dm_io_virtual_file_stats`), günlüğün boyutu ve kullanımı, kurtarma modeli, dosya boyutları, `conversation_members`,
+`messages`, `conversations` ve `attachments`'ın satırları. Rapor `yanki-e2e-migration/1`'dir. Göçün uygulanacağı veritabanı
+`yanki-seed run --schema-to <göç>` ile o göçün öncesindeki şemada tohumlanabilir. Düğümleri o şemada başlamayacağı için
+`up --no-start` ile kaldırılır.
+
+**Değişen okumalar: `yanki-seed reads [--warmup 300] [--measured 3000] [--rounds 2] [--report <dosya>]`.** `m4-files-message`'ın
+`HotPathBenchmark`'ının yöntemiyle çalışır. Yalnız bu aracın işaretlediği bir veritabanında koşar ve hiç göç etmez. Adımlar
+`docs/m4-measurements.md` 4.1'dedir. Yakalama okumalarının mantıksal okumaları `sys.dm_exec_query_stats`'tan alınır, plan
+önbelleğinin girdisi başına (dosya adımının eklediği satırlar deyimi yeniden derletir). Adımın arasında önbellekten düşen
+girdinin okumaları sayılmaz, rapor kaç okumanın sayıldığını yazar (`readsCounted`). Dosya adımı ayrı bir dosyadadır
+(`ReadsBenchFiles.cs`). "Önce" ölçümü için M3'ün yapısına `ReadsBench.cs` ve dağıtım satırı alınır, o dosya alınmaz
+(`docs/m4-measurements.md` 4.2).
+
+**Küçük ölçekli tanı** (2026-12-06, geliştirme makinesi, işlemci 0-23, kendi LocalDB'si; tanı içindir, kayda geçmez). Tek
+düğüm, 400 tohumlanmış kullanıcı, fan-out 20/s, sohbet 50/s, ısınma 30 sn, kararlı pencere 2 dk, saniyede 5 dosya mesajı,
+kararlı pencerenin 30'uncu saniyesinden 1 dk'lık yükleme evresi, 3 yuva. Gerçek sağlayıcı (Windows Defender'ın AMSI
+sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
+- Birincide düğümün pay yoklaması 5 sn'yi aştı, pay 10 sn kullanılamaz sayıldı, o arada açılan yüklemeler ve dosya
+  mesajları 503 aldı. Bu, ürünün yoklamasının yerel diskte ve Defender altında gördüğüdür, araç bunu başarısızlık olarak
+  saydı. Ardından başarısız dosya mesajlarının hızı düşürüp koşuyu geçersiz yapmaması düzeltildi (sunulan sayılır).
+- İkincide her akış tamamlandı: 24/24 yükleme bağlandı, 0 başarısız, telde 37,50 MB/sn, en az 3 uçuşta, 600 dosya mesajı,
+  hepsi bağlı, 1.524 tarama (774 dosya, 750 küçük resim), hepsi temiz, durgun parça 0, kuyruk boşaldı, pay silindi. Makine
+  o sırada meşguldü: ack p99 her iki evrede ~35-40 ms, karar "başarısız" (sınır 30 ms), denetimler evre evre adlandırıldı.
+- Üçüncüde ack sınırı bu makine için 100 ms'ye gevşetildi ve koşu geçti. Fan-out ack p99 evrede 33,3 / dışında 1,8 ms,
+  canlı p99 33,7 / 2,7 ms. Tarama p50 4,5 / p99 144 ms, evrede kuyruk en çok 93 bekleyen. Çalışma kümesi ort. 242 / 228 MB.
+- Dördüncüde canlı teslim sınırı atılacak bir değerle 10 ms yapıldı. Makine sakindi (canlı p99 evrede 2,8 / dışında 4,5
+  ms), koşu geçti. Beşincide sınır 1 ms yapıldı ve karar "başarısız" oldu. Bütün pencerenin, evrenin ve evre dışının canlı
+  teslim denetimleri ayrı ayrı adlandırıldı. Evre içi ile dışı arasındaki fark yerleşik bir sonuç değildir: üçüncü koşuda
+  bütün taban dağılımları evrede sıçradı (fan-out ack p99 33,2 / dışında 1,8 ms, sohbet ack 29,9 / 1,9, canlı fan-out 33,7 /
+  2,7, canlı sohbet 32,5 / 2,4 ms; 3 yuva, 37,5 MB/sn), ikincide iki pencere de 30 ms'nin üstündeydi, dördüncüde fark tersti.
+- İnceleme turundan sonra (aynı ölçek, 10 yuva, telde 125,01 MB/sn, 80/80 yükleme bağlandı, saat açığı 0) iki koşu daha
+  yapıldı. Birincide fark yine tersti (fan-out ack p99 evrede 3,2 / dışında 23,1 ms, canlı 5,6 / 24,6 ms), ikincide evre
+  biraz yüksekti (ack 2,9 / 1,8 ms, canlı 5,0 / 2,7 ms). Sıçrama yuva sayısıyla büyümedi; bu ölçekte iki yönde de görülen
+  onlarca milisaniyelik kuyruklar makinenin paylaşılan yükünden ayrılamıyor. Tam ölçekte (15.000 istemci, 10 yuva) evrenin
+  kuyruğu büyütüp büyütmediği ancak kayıtlı koşuların ayrı evre denetimleriyle görülür. İki koşuda tarama p99'u 157-240
+  ms, en uzun tarama ~10 sn'ydi; saat gecikmesi p99 ~14 ms, en çok 93 ms.
+- Liderin kararlarından sonra (aynı ölçek, 3 yuva, 1 dk evre) dört tanı koşusu kuralların ayırdığını gösterdi. Değiştirilmemiş
+  koşu geçti (24/24 bağlandı, telde 37,50 MB/sn, kural `held`, saatin kendi gecikmesi p99 0,52 ms, pay hiç kullanılamaz
+  sayılmadı, 503 yok). Üç koşu atılacak birer değişiklikle yapıldı, değişiklikler sonra silindi: sınama düğümü 1 MiB'tan
+  büyük parçaları okumadan önce 2 sn bekletildi (düğüm yavaş): hız 9,94 / 37,50 MB/sn, saat açığı 1,73 GB, karar
+  **başarısız** (`files.upload.pace`, `clockShortfallBytes`; kural "the node did not take the load", saat gecikmesi p99 0,45
+  ms; o turun kuralında açık da bir denetimdi, bugün yalnız raporlanır ve karar hızla verilir). Üretecin saati her tıkta 80 ms uyutuldu (üreteç geç): hız 37,48 MB/sn, saat gecikmesi p99 79,5 ms, karar
+  **geçersiz** ("generator late"), hiçbir `files.upload.*` denetimi yazılmadı. Sınama düğümü payı evrenin içinde bir kez
+  kullanılamaz saydırdı (ürünün `ReportUnavailable`'ı; sonraki yoklama geri açtı): pay 4,8 sn kullanılamazdı, üreteç 31 kez
+  503 aldı (açma 25, parça 3, iptal 3), 4 yükleme ve 24 dosya mesajı başarısız oldu, hız 34,18 MB/sn; karar **başarısız**
+  (kural "4 upload(s) failed", geçersiz değil) ve özet satırı payı adıyla söyledi.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,

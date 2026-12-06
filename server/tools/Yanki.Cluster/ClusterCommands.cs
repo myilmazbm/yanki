@@ -46,6 +46,7 @@ internal static class ClusterCommands
         string databaseName = arguments.String("--database", SqlSide.DatabaseFor(name));
         int users = arguments.Int("--users", 3_000);
         bool seed = !arguments.Has("--no-seed");
+        bool start = !arguments.Has("--no-start");
         List<string> settings = [.. arguments.All("--set")];
         List<string> seedOptions = arguments.PassThrough("--seed:");
         (AffinityInfo affinity, string?[] masks) = CoreLayout.Plan(arguments, Math.Max(1, nodes));
@@ -197,19 +198,27 @@ internal static class ClusterCommands
 
         cluster = cluster with { Users = cluster.Users with { LargeChannels = LargeChannels(cluster) } };
         cluster.Write();
+        if (!start)
+        {
+            // A database left at an older schema (yanki-seed --schema-to): the nodes of this build start after 'migration'.
+            Console.WriteLine("Nodes not started (--no-start).");
+            PrintSummary(cluster);
+            return Ok;
+        }
+
         await StartNodesAsync(cluster, cluster.Nodes, secret, mesh: nodes > 1, label: null, affinity: null, cancellationToken);
         PrintSummary(cluster);
         return Ok;
     }
 
     /// <summary>Starts nodes, waits for each to be ready and, with the mesh on, for every link between them.</summary>
-    public static async Task StartNodesAsync(ClusterDescription cluster, IReadOnlyList<NodeInfo> nodes, byte[] secret, bool mesh, string? label, string? affinity, CancellationToken cancellationToken)
+    public static async Task StartNodesAsync(ClusterDescription cluster, IReadOnlyList<NodeInfo> nodes, byte[] secret, bool mesh, string? label, string? affinity, CancellationToken cancellationToken, NodeLaunch? launch = null)
     {
         var started = new List<(NodeInfo Node, Process Process, Dictionary<string, long> Marks)>();
         foreach (NodeInfo node in nodes)
         {
             Dictionary<string, long> marks = NodeHost.LogMarks(node);
-            started.Add((node, NodeHost.Start(cluster, node, secret, mesh, label, affinity), marks));
+            started.Add((node, NodeHost.Start(cluster, node, secret, mesh, label, affinity, launch), marks));
         }
 
         cluster.Write();
@@ -224,7 +233,7 @@ internal static class ClusterCommands
                 foreach ((NodeInfo node, Process process, _) in started.Where(s => s.Process.HasExited))
                 {
                     await Console.Error.WriteLineAsync($"{node.NodeId} exited with {process.ExitCode.ToString(CultureInfo.InvariantCulture)}; its output on a second start:");
-                    await Console.Error.WriteLineAsync(await NodeHost.DiagnoseAsync(cluster, node, secret, cancellationToken));
+                    await Console.Error.WriteLineAsync(await NodeHost.DiagnoseAsync(cluster, node, secret, cancellationToken, launch));
                 }
 
                 throw;
@@ -379,6 +388,16 @@ internal static class ClusterCommands
         }
 
         await StopAllAsync(cluster, cancellationToken);
+
+        // The file load's default share folders, in the cluster folder (load --files removes its own; a driver that was
+        // killed cannot). Removed here also when the database and the folder are kept: they are gigabytes of test bytes.
+        string shares = FilesLoad.DefaultShares(root);
+        if (Directory.Exists(shares))
+        {
+            DeleteFolder(shares);
+            Console.WriteLine("Removed the cluster's file share folders.");
+        }
+
         DatabaseInfo database = cluster.Database;
         if (database.CreatedDatabase)
         {

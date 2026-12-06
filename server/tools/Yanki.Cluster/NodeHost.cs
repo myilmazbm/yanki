@@ -9,6 +9,12 @@ using System.Text.Json;
 
 namespace Yanki.Cluster;
 
+/// <summary>
+/// How one start of a node differs from the cluster's own (M4 line 8's load run): another program of this build (the
+/// test node, <c>yanki-testnode</c>, with its own options first), another role, extra settings.
+/// </summary>
+internal sealed record NodeLaunch(string Program, string Role, IReadOnlyList<string> ProgramOptions, IReadOnlyList<string> Settings);
+
 /// <summary>A moment taken on both clocks (docs/load-tools.md "Ortak kurallar": every event on both).</summary>
 internal readonly record struct Stamp(long Ticks, DateTime Utc)
 {
@@ -45,6 +51,7 @@ internal static class NodeHost
             "yanki-wsload" => Path.Combine(server, "tools", "Yanki.WsLoad"),
             "yanki-seed" => Path.Combine(server, "tools", "Yanki.Seed"),
             "yanki-cluster" => Path.Combine(server, "tools", "Yanki.Cluster"),
+            "yanki-testnode" => Path.Combine(server, "tools", "Yanki.TestNode"),
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
         string path = Path.Combine(project, "bin", configuration, tfm.Name, name + ".exe");
@@ -72,9 +79,9 @@ internal static class NodeHost
     }
 
     /// <summary>Starts node <paramref name="node"/>; returns once the process runs (not yet ready).</summary>
-    public static Process Start(ClusterDescription cluster, NodeInfo node, byte[] secret, bool mesh, string? dumpLabel, string? affinity = null)
+    public static Process Start(ClusterDescription cluster, NodeInfo node, byte[] secret, bool mesh, string? dumpLabel, string? affinity = null, NodeLaunch? launch = null)
     {
-        ProcessStartInfo start = Prepare(cluster, node, secret, mesh, dumpLabel);
+        ProcessStartInfo start = Prepare(cluster, node, secret, mesh, dumpLabel, launch);
         Native.KeepStandardHandles();
         Native.AllowCtrlC();
         Process process = Process.Start(start) ?? throw new InvalidOperationException($"{node.NodeId} did not start.");
@@ -93,9 +100,9 @@ internal static class NodeHost
     /// Runs the node's start once more with its output captured, for a start that ended at once: a configuration
     /// refusal is printed to the console before the file log exists. The output names settings, never their secrets.
     /// </summary>
-    public static async Task<string> DiagnoseAsync(ClusterDescription cluster, NodeInfo node, byte[] secret, CancellationToken cancellationToken)
+    public static async Task<string> DiagnoseAsync(ClusterDescription cluster, NodeInfo node, byte[] secret, CancellationToken cancellationToken, NodeLaunch? launch = null)
     {
-        ProcessStartInfo start = Prepare(cluster, node, secret, node.Mesh, "diagnose");
+        ProcessStartInfo start = Prepare(cluster, node, secret, node.Mesh, "diagnose", launch);
         start.RedirectStandardOutput = true;
         start.RedirectStandardError = true;
         using Process process = Process.Start(start) ?? throw new InvalidOperationException($"{node.NodeId} did not start.");
@@ -116,8 +123,9 @@ internal static class NodeHost
         return (await output + await error).Trim();
     }
 
-    private static ProcessStartInfo Prepare(ClusterDescription cluster, NodeInfo node, byte[] secret, bool mesh, string? dumpLabel)
+    private static ProcessStartInfo Prepare(ClusterDescription cluster, NodeInfo node, byte[] secret, bool mesh, string? dumpLabel, NodeLaunch? launch)
     {
+        node.ProgramName = launch?.Program ?? "yanki";
         Directory.CreateDirectory(node.DataDirectory);
         Directory.CreateDirectory(node.LogDirectory);
         node.Starts++;
@@ -131,19 +139,24 @@ internal static class NodeHost
             File.Delete(node.DumpPath);
         }
 
-        var start = new ProcessStartInfo(Program("yanki"))
+        var start = new ProcessStartInfo(Program(node.ProgramName))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = node.DataDirectory,
         };
+        foreach (string option in launch?.ProgramOptions ?? [])
+        {
+            start.ArgumentList.Add(option);
+        }
+
         string port = new Uri(node.HttpUrl).Port.ToString(CultureInfo.InvariantCulture);
         string[] arguments =
         [
             "serve",
             "--environment", "Production",
             "--data-dir", node.DataDirectory,
-            "--role", node.Role,
+            "--role", launch?.Role ?? node.Role,
             "--urls", $"http://127.0.0.1:{port}",
             "--set", "Yanki:Database:MigrateOnStartup=false",
             "--set", "Yanki:Server:AllowInsecureHttp=true",
@@ -189,7 +202,7 @@ internal static class NodeHost
             start.ArgumentList.Add($"Yanki:Cluster:AllowedPeerThumbprints:{(cluster.Nodes.Count + i).ToString(CultureInfo.InvariantCulture)}={cluster.SearchNodes[i].Thumbprint}");
         }
 
-        foreach (string setting in cluster.NodeSettings)
+        foreach (string setting in cluster.NodeSettings.Concat(launch?.Settings ?? []))
         {
             start.ArgumentList.Add("--set");
             start.ArgumentList.Add(setting);
@@ -224,7 +237,7 @@ internal static class NodeHost
         try
         {
             Process process = Process.GetProcessById(node.Pid);
-            if (process.HasExited || !string.Equals(process.ProcessName, "yanki", StringComparison.OrdinalIgnoreCase)
+            if (process.HasExited || !string.Equals(process.ProcessName, node.ProgramName, StringComparison.OrdinalIgnoreCase)
                 || (node.StartedUtc is { } started && Math.Abs((process.StartTime.ToUniversalTime() - started).TotalSeconds) > 30))
             {
                 process.Dispose();
