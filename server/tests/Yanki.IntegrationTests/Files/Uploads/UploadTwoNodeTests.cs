@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
 using Yanki.Core.Files;
+using Yanki.Files;
 using Yanki.IntegrationTests.Data;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
@@ -27,7 +29,16 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         UploadNode? b = null;
         try
         {
-            a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix);
+            // Node A's share tells when it writes, so the node is known to be receiving the part when it goes.
+            WriteSignalStore? storeOfA = null;
+            a = await UploadNode.StartAsync(
+                fixture.ConnectionString,
+                share,
+                "two-a-" + suffix,
+                "api",
+                services => services.AddSingleton<IBlobStore>(sp =>
+                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp))));
+            _ = a.App.Services.GetRequiredService<IBlobStore>();
             b = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-b-" + suffix);
             Guid[] users = await fixture.CreateUsersAsync(2, "two-" + suffix + "-", CancellationToken.None);
             string token = await a.IssueTokenAsync(users[0]);
@@ -48,7 +59,8 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
 
             // Node A dies while it is receiving part 2 (half of it sent, its gate held, half a range written on the
             // share): the client asks the state on node B and sends part 2 there; nothing only node A could free stops it.
-            (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2));
+            Task writing = storeOfA!.NextWrite();
+            (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2), writing);
             sent += half;
             await a.CrashAsync();
             a = null;
@@ -126,7 +138,8 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
     /// Sends half of a part over a connection of its own and keeps the request open (the client is still there; the node
     /// is about to go). Returns the request in flight and the bytes sent.
     /// </summary>
-    private static async Task<(Task<HttpResponseMessage> Sending, int Sent)> SendHalfAsync(Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes)
+    private static async Task<(Task<HttpResponseMessage> Sending, int Sent)> SendHalfAsync(
+        Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes, Task nodeWrote)
     {
         var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.Zero };
         var http = new HttpClient(handler) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(120) };
@@ -141,7 +154,7 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         request.Headers.TryAddWithoutValidation("Content-Digest", Digest(bytes.Span));
         Task<HttpResponseMessage> sending = SendAndDisposeAsync(http, request);
         await cut.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        await Task.Delay(500); // the node reads and writes what came
+        await nodeWrote.WaitAsync(TimeSpan.FromSeconds(30)); // the node holds the part's gate and has written to the share
         return (sending, half);
 
         static async Task<HttpResponseMessage> SendAndDisposeAsync(HttpClient http, HttpRequestMessage request)
@@ -151,6 +164,55 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             {
                 return await http.SendAsync(request, CancellationToken.None);
             }
+        }
+    }
+
+    /// <summary>
+    /// The node's share: a local folder whose writes to an upload's temporary object complete <see cref="NextWrite"/>.
+    /// </summary>
+    private sealed class WriteSignalStore(IBlobStore inner) : IBlobStore
+    {
+        private TaskCompletionSource _write = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsConfigured => inner.IsConfigured;
+
+        /// <summary>A task that completes at the next write to an upload's temporary object from now on.</summary>
+        public Task NextWrite()
+        {
+            var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _write, next);
+            return next.Task;
+        }
+
+        public Task CreateTemporaryAsync(string key, CancellationToken cancellationToken) => inner.CreateTemporaryAsync(key, cancellationToken);
+
+        public async Task<IBlobWriter> OpenWriterAsync(string key, CancellationToken cancellationToken) =>
+            key.StartsWith(BlobKeys.TemporaryPrefix, StringComparison.Ordinal)
+                ? new Writer(this, await inner.OpenWriterAsync(key, cancellationToken))
+                : await inner.OpenWriterAsync(key, cancellationToken);
+
+        public Task<Stream> OpenReadAsync(string key, CancellationToken cancellationToken) => inner.OpenReadAsync(key, cancellationToken);
+
+        public Task<BlobInfo?> GetInfoAsync(string key, CancellationToken cancellationToken) => inner.GetInfoAsync(key, cancellationToken);
+
+        public Task<BlobMoveResult> MoveAsync(string sourceKey, string destinationKey, CancellationToken cancellationToken) =>
+            inner.MoveAsync(sourceKey, destinationKey, cancellationToken);
+
+        public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken) => inner.DeleteAsync(key, cancellationToken);
+
+        public IAsyncEnumerable<BlobInfo> ListAsync(string prefix, CancellationToken cancellationToken) => inner.ListAsync(prefix, cancellationToken);
+
+        private sealed class Writer(WriteSignalStore store, IBlobWriter inner) : IBlobWriter
+        {
+            public async ValueTask WriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+            {
+                await inner.WriteAsync(offset, data, cancellationToken);
+                Volatile.Read(ref store._write).TrySetResult();
+            }
+
+            public ValueTask FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
         }
     }
 
