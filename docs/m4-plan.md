@@ -848,6 +848,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   bitiyor).
 - **`main` doğrulandı** (2026-12-06 16:51Z, `6ff50c0`: web düzeltmeleri ve `ci.yml` ile): web uçtan uca 45 akış, .NET
   1.901 test ve 20 atlanan, kabuk 62 test iki özellik kümesiyle, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
+  Sunucu düzeltmeleri ve kilitle yeniden (2026-12-06 17:14Z, `2794fad`): web 45 akış, .NET 1.915 test ve 20 atlanan
+  (sözleşme 150, bütünleştirme 810, arama 103, birim 792, yük araçları 60), kabuk 62 test iki kez, ilk yük 246,85 kB;
+  kalan yok. Kapanış denetiminin birinci bölümünde duran 24 eksiğin hepsi iki paketle kapandı.
 - **`m4-measure-tools` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; yalnız araçlar ve iki belge, hiçbir
   sonuç kaydı yok). Yük üreteci dosya mesajı ve yükleme evresi kazandı (yükleme telde, 64 KiB'lik bloklarla, kendi
   saatinde ayarlanır; geride kalan yuva en çok 100 ms'lik birikimi yazar, fazlasını eksik sayar); sürücü
@@ -897,7 +900,17 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (A16 M3 commit'ini ister). Geçmiş yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve
   yeniden sabitlenir. İzleme listesine: `files-unscanned` akışı bütün koşuda bir kez düştü (yenilemeden sonra küçük
   resim yok), tek başına geçti.
-- Çalışıyor: `m4-measure-tools` (karar turu). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
+- `m4-measure-tools`, ilk karar turundan sonra (2026-12-06): sınıflandırma kuralı, bırakma saatinin kendi gecikmesi,
+  test düğümünde pay durumunun kaydı (üründe pay durumu için ölçü yok), adım adım 503 sayımı ve `load --files --search`
+  yerinde; küçük ölçekte dört tanı koşusu kuralı gösterdi (düğüm yavaş: BAŞARISIZ; üreteç geç: GEÇERSİZ; pay düştü:
+  BAŞARISIZ ve özet satırı payı adlandırıyor). Bağımsız okuyucu kuralın iki yerde düğümü üretecin kusuru için
+  suçlayabildiğini gösterdi; **liderin ikinci ve son kararları** (bir tur uyguluyor): (1) eksik bayt artık kendi başına
+  bir denetim değildir, denetim hızdır (planın ±%1'i); üretecin 150 ms'lik tek takılması koşuyu bozmaz; üreteç, kendi
+  takılmalarının toplamı (bırakma saatinin 100 ms'yi aşan gecikmeleri) evrenin %0,5'ini aşarsa da "geç" sayılır;
+  (2) araç, bağlı sohbet göndereni yükleme eşzamanlılığının iki katından azsa başlamaz; boş gönderen bulamayan yuva
+  sayılır ve raporlanır. Tur ayrıca `main`'i dala alır (test düğümünün `Program.cs`'i iki pakette de değişti) ve .NET
+  takımı ile web akışlarını koşar.
+- Çalışıyor: `m4-measure-tools` (ikinci karar turu). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
   vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
