@@ -1,4 +1,5 @@
 using System.Text;
+using Xunit.Abstractions;
 using Yanki.ContractTests.Flows.Runner;
 
 namespace Yanki.ContractTests.Flows;
@@ -6,24 +7,35 @@ namespace Yanki.ContractTests.Flows;
 /// <summary>
 /// T15's freeze rig on the server side (<see cref="ContractLock"/>): the lock holds, every frozen flow is one a runner
 /// runs, and the check itself notices a changed fixture, proto and OpenAPI document, an unlisted fixture, and takes an
-/// update made on purpose.
+/// update made on purpose (digests only; a flow is frozen only by the second, explicit switch).
 /// </summary>
-public sealed class ContractLockTests
+public sealed class ContractLockTests(ITestOutputHelper output)
 {
     private static readonly string RepositoryRoot = Path.GetFullPath(Path.Combine(Realtime.WsFixture.Directory, "..", "..", ".."));
 
     [Fact]
     public void TheV1LockHolds()
     {
-        if (string.Equals(Environment.GetEnvironmentVariable(ContractLock.UpdateVariable), "1", StringComparison.Ordinal))
+        if (IsSet(ContractLock.UpdateVariable))
         {
-            ContractLock.UpdateDigests(RepositoryRoot);
+            bool freeze = IsSet(ContractLock.FreezeVariable);
+            IReadOnlyList<string> frozen = ContractLock.UpdateDigests(RepositoryRoot, freeze);
+            output.WriteLine(freeze
+                ? $"{ContractLock.LockPath}: digests rewritten; flows frozen by {ContractLock.FreezeVariable}: {(frozen.Count == 0 ? "none" : string.Join(", ", frozen))}"
+                : $"{ContractLock.LockPath}: digests rewritten; no flow frozen (without {ContractLock.FreezeVariable}=1)");
+            foreach (string flow in frozen)
+            {
+                output.WriteLine($"frozen: {flow}");
+            }
         }
 
         IReadOnlyList<string> problems = ContractLock.Check(RepositoryRoot);
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
+
+    private static bool IsSet(string variable) =>
+        string.Equals(Environment.GetEnvironmentVariable(variable), "1", StringComparison.Ordinal);
 
     [Fact]
     public void EveryFrozenFlowIsOneARunnerRuns()
@@ -50,9 +62,9 @@ public sealed class ContractLockTests
         {
             CopyDirectory(Path.Combine(RepositoryRoot, "api"), Path.Combine(copy, "api"));
 
-            // The copy starts from a lock that holds: the update freezes the flows of the build's level that the lock does
-            // not list yet (m4-level4's raise, before the lead's lock commit; nothing once that commit is in).
-            ContractLock.UpdateDigests(copy);
+            // The copy starts from a lock that holds: the explicit freeze lists the flows of the build's level that the lock
+            // does not list yet (m4-level4's raise, before the lead's lock commit; nothing once that commit is in).
+            ContractLock.UpdateDigests(copy, freezeFlows: true);
             Assert.Empty(ContractLock.Check(copy));
 
             Append(copy, "api/fixtures/chat/send_ack_fanout.json", " ");
@@ -78,16 +90,31 @@ public sealed class ContractLockTests
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/chat/zz_m4_flow.json: neither frozen nor excluded", StringComparison.Ordinal));
             Assert.Equal(8, problems.Count);
 
-            // CRLF line ends are no change; the update rewrites the digests of what changed and freezes the unlisted flow of
-            // the build's level (zz_m4_flow), never one of another level or another kind of fixture.
+            // CRLF line ends are no change; the ordinary update rewrites the digests of what changed and freezes nothing: the
+            // unlisted flow of the build's level stays a problem whose message names both ways out.
+            const string Freeze = " (the lead freezes it with YANKI_UPDATE_CONTRACT_LOCK=1 and YANKI_FREEZE_CONTRACT_FLOWS=1, or excludes it by hand with a reason)";
+            const string ByHand = " (the lead lists it by hand: frozen, or excluded with a reason)";
             string proto = Path.Combine(copy, "api", "proto", "yanki", "v1", "frames.proto");
-            ContractLock.UpdateDigests(copy);
+            Assert.Empty(ContractLock.UpdateDigests(copy));
             File.WriteAllText(proto, File.ReadAllText(proto).Replace("\n", "\r\n", StringComparison.Ordinal));
+            Assert.Equal(
+                [
+                    "api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + ByHand,
+                    "api/fixtures/chat/zz_m3_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + ByHand,
+                    "api/fixtures/chat/zz_m4_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + Freeze,
+                    "api/fixtures/chat/zz_new_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + ByHand,
+                    "api/fixtures/ws/ping_pong.json: frozen but missing (a frozen flow or file is never removed in v1)",
+                ],
+                ContractLock.Check(copy).Order(StringComparer.Ordinal));
+
+            // The explicit freeze lists the unlisted flow of the build's level and names it, never one of another level or
+            // another kind of fixture.
+            Assert.Equal(["api/fixtures/chat/zz_m4_flow.json"], ContractLock.UpdateDigests(copy, freezeFlows: true));
             File.Delete(Path.Combine(copy, "api", "fixtures", "chat", "zz_m3_flow.json"));
             Assert.Equal(
                 [
-                    "api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded in api/fixtures/v1.lock.json (the lead decides which)",
-                    "api/fixtures/chat/zz_new_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json (the lead decides which)",
+                    "api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + ByHand,
+                    "api/fixtures/chat/zz_new_flow.json: neither frozen nor excluded in api/fixtures/v1.lock.json" + ByHand,
                     "api/fixtures/ws/ping_pong.json: frozen but missing (a frozen flow or file is never removed in v1)",
                 ],
                 ContractLock.Check(copy).Order(StringComparer.Ordinal));

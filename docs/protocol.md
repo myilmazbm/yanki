@@ -2248,10 +2248,13 @@ belirlediği için M4 akışı, düğümün varsayılanı 3 iken de koşar); ba�
 olarak atlar (`m4-client-core-files` onu 4'e çıkarır); istemci koşucusu M3'teki gibi istemcinin düzeyine bakar.
 
 **Kilit.** Bir M4 akışı onu geçiren paketle gelir; hiçbir paket onun için `api/fixtures/v1.lock.json`'u değiştirmez.
-`ContractLockTests`, `api/fixtures/chat`'teki kendi düzeyi (`featureLevel`) 4 olan ve kilitte adı geçmeyen akışı, yapının düzeyi
-(`NodeFeatureLevel.Current`) 4'ün altında kaldıkça kendiliğinden "dışarıda, M4" sayar; düzeyi 4'ün altındaki her akış ve
-`chat` dışındaki her fixture için denetim değişmeden katıdır (kilitte yoksa hata). `m4-level4` düzeyi 4'e çıkarırken M4 akışları
-liderin kilit commit'iyle `flows` listesine girer ve dondurulur; o andan sonra kilitte adı geçmeyen düzey 4 akışı da hatadır.
+`api/fixtures`'teki her fixture kilitte ya dondurulmuş ya da gerekçesiyle dışarıda bırakılmıştır; ikisi de olmayan fixture,
+düzeyi ne olursa olsun, `ContractLockTests`'i kırmızı tutar (yapının düzeyi 4'e çıkınca M4 akışlarının "dışarıda, M4" sayılması
+bitti). Bir akışı dondurmak açık bir eylemdir: olağan kilit güncellemesi (`YANKI_UPDATE_CONTRACT_LOCK=1`) yalnız kilitte zaten adı
+geçenlerin özetlerini yeniden yazar. Kilitte adı geçmeyen, `internal_` olmayan ve kendi düzeyi yapının düzeyi
+(`NodeFeatureLevel.Current`) olan `chat` akışları yalnız ikinci, açık bir anahtar da verildiğinde (`YANKI_FREEZE_CONTRACT_FLOWS=1`)
+`flows` listesine girer; güncelleme eklediği her akışı adıyla yazar. Lider böyle bir akışı ya bu iki anahtarla dondurur ya da
+elle, gerekçesiyle `excluded`'a yazar.
 
 **Yüklemeler akışta.** Akış biçimi küçük bir ikili gövde biçimi kazanır; yüklemenin kesinti, düğüm değişimi ve çok parçalı
 yolları akışların değil `m4-files-upload`'ın bütünleştirme testlerinin işidir (parça 8 MiB'dır; bir akış en çok tek parçalı bir
