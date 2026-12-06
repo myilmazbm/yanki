@@ -1833,9 +1833,14 @@ akış `RST_STREAM` ile sıfırlanır, aynı bağlantının öteki istekleri sü
 parça için tuttuğu sıra (aynı düğümde aynı parçanın ikinci gönderimi birincisini bekler) boşalır. Paydaki geçici dosyada parçanın
 aralığına yazılmış bloklar kalabilir; kaydedilmedikleri için sayılmazlar, parçanın sonraki gönderimi aralığın tamamını baştan yazar
 ve ancak sonra kaydeder. Saat yalnız düğüm istemciyi beklerken işler: paya yazarken ya da özet hesaplarken geçen süre sayılmaz
-(yavaş pay sağlıklı istemciyi kesmez), gelen her bayt saati yeniden başlatır (birkaç saniyede bir birkaç bayt gönderen yavaş hat
-canlıdır). Sınıra ulaşan bekleme bir saniye sonra yeniden bakılır ve ancak aynı okuma hâlâ bekliyorsa kesilir (bütün sürecin
-duraklaması, örneğin çöp toplayıcı, sağlıklı bir isteği kesmesin diye). Kesmenin sebebi: Kestrel'in en düşük gövde hızı bütün
+(yavaş pay, yazdığı isteğin istemcisini kesmez), gelen her bayt saati yeniden başlatır (birkaç saniyede bir birkaç bayt gönderen
+yavaş hat canlıdır). Sınıra ulaşan bekleme bir saniye sonra yeniden bakılır ve ancak aynı okuma hâlâ bekliyorsa kesilir (bütün
+sürecin duraklaması, örneğin çöp toplayıcı, sağlıklı bir isteği kesmesin diye). **HTTP/2'de sınır**: bir bağlantının akışları
+bağlantının alma penceresini paylaşır ve düğüm bir akışın baytlarını pencereye ancak o akışın gövdesini okudukça geri verir. O an
+gövdesini okumayan akışlar (paya yazan ya da parçanın sırasında bekleyen) aldıkları baytlarla pencereyi tutar; pencere dolarsa aynı
+bağlantıda gövdesini bekleyen bir akışa bayt gelmez ve istemcisi canlı olsa da 30 saniye sonra bu kuralla kesilir (istemci parçayı
+yeniden gönderir; olay ve sayaç bunu da sayar). Bu, bağlantı penceresi o bağlantıda aynı anda açık parça akışlarının akış
+pencerelerinin toplamından küçükken olabilir; düğüm bugün Kestrel'in varsayılanlarıyla çalışır (bağlantı 1 MiB, akış 768 KiB). Kesmenin sebebi: Kestrel'in en düşük gövde hızı bütün
 gövdenin ortalamasıdır; ağı sıfırlama olmadan giden istemcinin (ağ değiştiren dizüstü, sessizce düşen yol) dört megabaytı hızla
 göndermiş isteği saatlerce yarım okunmuş kalabilir ve parçanın sırasını tutarak istemcinin aynı parçayı yeni bağlantıdan yeniden
 gönderişini bekletir. Sırada bekleyen ve kendi istemcisi de gitmiş bir istek, sıra kendisine geçip gövdesini beklemeye başladıktan

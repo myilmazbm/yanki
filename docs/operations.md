@@ -1462,7 +1462,7 @@ zaten kaydettiği aletleri okur.
 | `files.verdicts{outcome=failed}` | toplam | (M4) Taranamayan dosyalar (parça uyuşmazlığı, tarayıcı hatası, süre): hiçbir zaman indirilemez |
 | `files.check_ms` | dağılım | (M4) `worker` düğümünde bir dosyanın denetimi: okuma, özet ve tarama (yavaş pay ya da tarayıcı burada görünür) |
 | `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
-| `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır |
+| `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): çoğunlukla istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır. Yavaş pay ya da kesintisiyle birlikte yükselirse HTTP/2'de aynı bağlantının okumayan akışlarının alma penceresini tutması da olabilir (`docs/protocol.md` "HTTP/2'de sınır"): istemci canlıdır, parçayı yeniden gönderir |
 | `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
 | `process.cpu_ms` | artış | Sürecin dakikada kullandığı işlemci süresi (60.000 = bir çekirdek tam dolu) |
 | `process.working_set_bytes` | anlık değer | Sürecin fiziksel belleği |

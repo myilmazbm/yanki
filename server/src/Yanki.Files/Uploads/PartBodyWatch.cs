@@ -10,6 +10,11 @@ namespace Yanki.Files.Uploads;
 /// <remarks>
 /// <para>The clock runs only while a read is pending: the time the node spends hashing and writing to the share between
 /// reads never counts, and every read that returns a byte starts the clock again, so a line that trickles is alive.</para>
+/// <para>The rule holds per request. On HTTP/2 the streams of one connection share its receive window, and Kestrel gives a
+/// stream's bytes back to that window only as the application reads them: streams that are not reading (writing to a slow
+/// share, waiting at a part's gate) can hold the whole window, and a sibling stream that is in a read then gets no byte and
+/// is cut here although its client is alive. With Kestrel's defaults (connection 1 MiB, stream 768 KiB) two such streams
+/// suffice (docs/protocol.md "Durgun parça", "HTTP/2'de sınır").</para>
 /// <para>Cost: one timer per request, which re-arms itself at most once per limit (it never moves per read); a read
 /// costs two timestamps and two volatile writes.</para>
 /// <para>A long pause of the whole process (the garbage collector, a starved thread pool) could let the timer run before
