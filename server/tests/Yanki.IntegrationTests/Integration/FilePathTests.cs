@@ -140,17 +140,24 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Assert.Equal(409, (await GetAsync(bobHttp, download, ct)).Status);
         Assert.Equal(404, (await GetAsync(bobHttp, download + "/preview", ct)).Status);
 
-        // The administrator allows unscanned downloads (the admin route invalidates the node's cache the same way).
-        await SetUnscannedDownloadAsync(true, ct);
-        node.App.Services.GetRequiredService<FilePolicyReader>().Invalidate();
-        (int status, byte[] body) = await GetAsync(bobHttp, download, ct);
-        Assert.Equal(200, status);
-        Assert.Equal(content, body);
-        (int previewStatus, byte[] preview) = await GetAsync(bobHttp, download + "/preview", ct);
-        Assert.Equal(200, previewStatus);
-        Assert.Equal(thumbnailBytes, preview);
+        // The administrator allows unscanned downloads (the admin route invalidates the node's cache the same way). The
+        // policy row is shared by the class's tests: it is turned off again whatever happens here.
+        try
+        {
+            await SetUnscannedDownloadAsync(true, ct);
+            node.App.Services.GetRequiredService<FilePolicyReader>().Invalidate();
+            (int status, byte[] body) = await GetAsync(bobHttp, download, ct);
+            Assert.Equal(200, status);
+            Assert.Equal(content, body);
+            (int previewStatus, byte[] preview) = await GetAsync(bobHttp, download + "/preview", ct);
+            Assert.Equal(200, previewStatus);
+            Assert.Equal(thumbnailBytes, preview);
+        }
+        finally
+        {
+            await SetUnscannedDownloadAsync(false, CancellationToken.None);
+        }
 
-        await SetUnscannedDownloadAsync(false, ct);
         node.App.Services.GetRequiredService<FilePolicyReader>().Invalidate();
         Assert.Equal(409, (await GetAsync(bobHttp, download, ct)).Status);
     }
