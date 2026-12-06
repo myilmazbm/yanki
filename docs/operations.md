@@ -794,7 +794,7 @@ bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sür
 sonra silinir. *Biçim değişikliği:* indeks biçimi 5'tir (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
 listesine eklenen teknik sözcükler, P20 (eg), (er); 4 ile gönderen de bir terimdir, `from` süzgeci kendi kayıt listesinden
 okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır; 5 ile, M4'te
-(`m4-search-files`), dosya mesajının eklerinin adları metin alanlarına girer, ekleri saklanır ve `has=file` süzgecinin terimi
+(`m4-search-files`), dosya mesajının eklerinin adları metin alanlarına girer (her ad iki kez: sözcüklerine kesilmiş ve olduğu gibi), ekleri saklanır ve `has=file` süzgecinin terimi
 eklenir: biçim 4 ile kurulmuş bir indeks dosya mesajlarının adlarını ve süzgecini bilmezdi, bu yüzden M4'e yükseltilen her arama
 düğümü indeksini ilk açılışta baştan kurar). Kök kuralındaki ya
 da listesindeki her değişiklik biçimi artırır (bir test bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
