@@ -869,11 +869,18 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Yapılmayan: yeni sekmenin, eski sekmenin başarısız devralmasından sonra uygulamayı kendiliğinden geri alması (bunu
   yalnız M3 sekmeleri yapabilir; çıkış bir tıklama ya da yenilemedir). A16 gerçek M3 sekmesinin davranışını kabul
   edilmiş olarak sabitler. Çıkış ölçütünün 9. satırı ("açık bir M3 sekmesiyle depolama yükseltmesi bir akıştır")
-  A16 ile karşılanır. Bir karar turu uyguluyor (uygula, bağımsız oku, düzelt). **Gönderimden önce liderin işi:**
-  `ci.yml`'in e2e işi sığ kopya alıyor; A16 M3 commit'ini ister: o işe tam geçmiş (`fetch-depth: 0`) eklenir. Geçmiş
-  yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve yeniden sabitlenir.
-- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web` (karar turu).
-  Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+  A16 ile karşılanır. **Karar turu bitti ve paket birleşti** (2026-12-06, `85023be`): iki yeni akış (A17: etkin olmayan
+  sekme depo daha yeniyken "burada kullan"a basar, çalışan sekme hiçbir istek duymaz ve çalışmayı sürdürür; A18: daha
+  yüksek şemalı istek alan etkin sekme bırakır ve "eski" der), web 45 akış. Bağımsız okuyucu bir yarış buldu ve
+  düzeltildi: bakış yalnız ilk istekten önce yapılıyordu; artık her yinelenen istekten önce yapılır ve hâlâ açılmakta olan
+  (yükseltmeyi yapıyor olabilecek) sahip, daha düşük şemalı isteği açılıştan sonraya saklamaz. Kabul: yerel sürüm
+  kuralının (şema × 10) uygulamadaki kopyası kalır; bir birim testi onu depo bağdaştırıcısının reddiyle eşler. İlk yük
+  246,85 / 250 kB (+0,95), çekirdek 35,60 / 36. `ci.yml`'in e2e işine tam geçmiş (`fetch-depth: 0`) liderce eklendi
+  (A16 M3 commit'ini ister). Geçmiş yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve
+  yeniden sabitlenir. İzleme listesine: `files-unscanned` akışı bütün koşuda bir kez düştü (yenilemeden sonra küçük
+  resim yok), tek başına geçti.
+- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu). Bekleyenler: `m4-measure`
+  (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
