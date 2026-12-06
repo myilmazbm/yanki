@@ -9,6 +9,9 @@
 //   arrives at once.
 // - `draftquit`: a draft typed just before a quit from the tray is there at the next start; what the page needs of the
 //   bounded moment is measured (the local store's writes after the page became hidden).
+// - `sessionend`: Windows sign-out and shutdown through the shell's handler (a test switch): an end called off gives
+//   the page back; a draft typed just before an end that goes ahead (the process then ended the hard way) is there at
+//   the next start.
 // - `updatewait`: the updater postpones its restart while an upload runs and goes ahead when it ends; a page whose
 //   work never ends holds it only up to the bound (shortened here), and the next start names the file to add again.
 // - `focus` (a CI runner only, `DESKTOP_REAL_FOCUS=1`): the window really takes the foreground and loses it to another
@@ -551,6 +554,134 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
 }
 
 /**
+ * Windows sign-out and shutdown (README "Çıkış"). The test switch calls the shell's own handler of `WM_QUERYENDSESSION`
+ * and `WM_ENDSESSION` (`--test-presence session-query|session-end|session-called-off`); nothing is sent to Windows.
+ * 1. An end called off gives the page back: hidden and not active at the query, visible and active after the call-off
+ *    (the case that could leave the window stuck in "leaving").
+ * 2. An end that goes ahead: a draft typed just before, the query and the end, then the process ended the hard way as
+ *    Windows ends it at the end of a session (no quit, no grace): the draft is there at the next start. The page is busy
+ *    for a moment on its way out (`DRAFT_BUSY_MS`, as in `draftquit`). A build without the handler (`DESKTOP_SHELL_EXE`)
+ *    ignores the switch, the page stays visible until the process is gone, and the draft is lost.
+ */
+async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
+  const { rig } = ctx;
+  const ordinal = PEOPLE.draft;
+  const conversationId = (await conversationsOf(rig, ordinal))[0];
+  expect(conversationId !== undefined, 'the user has no conversation');
+  const data = copyOf(
+    ctx,
+    await template(ctx, 'sessionend-template', ordinal, false),
+    'sessionend',
+  );
+  const busy = Number(process.env.DRAFT_BUSY_MS ?? '150');
+  const draft = `oturum kapanmadan hemen önce ${String(Date.now())}`;
+  const port = await freePort();
+  const first = await withShell(
+    { name: 'sessionend-1', data, args: args(rig, port, `/chat/${conversationId}`) },
+    async (shell) => {
+      await shell.waitFor('bridge.hello', () => true, 60_000);
+      const observer = await Observer.open(port, rig.front.origin);
+      try {
+        const selector = await field(observer);
+        await ready(observer, selector);
+        await showOffScreen(shell);
+        await say(shell, 'unlock');
+        const frontAt = await say(shell, 'foreground');
+        await presenceAfter(shell, frontAt, (e) => e.active === true);
+        const pageIs = async (visibility: string) => {
+          await waitUntil(
+            `the page is ${visibility}`,
+            async () => (await observer.state()).visibilityState === visibility,
+            10_000,
+          ).catch(() => undefined);
+          return (await observer.state()).visibilityState;
+        };
+        const word = (since: number) =>
+          kinds(shell, 'presence', since)
+            .map((e) => ({ active: e.active, webviewVisible: e.webviewVisible }))
+            .at(-1);
+        // 1. Asked, then called off.
+        const queryAt = await say(shell, 'session-query');
+        const handled = await shell
+          .waitFor('presence.session-end', (e) => e.t >= queryAt, 5_000)
+          .then(() => true)
+          .catch(() => false);
+        if (handled)
+          await presenceAfter(
+            shell,
+            queryAt,
+            (e) => e.active === false && e.webviewVisible === false,
+          );
+        const asked = { shell: word(queryAt), page: await pageIs('hidden') };
+        const offAt = await say(shell, 'session-called-off');
+        if (handled)
+          await presenceAfter(shell, offAt, (e) => e.active === true && e.webviewVisible === true);
+        const calledOff = { shell: word(offAt), page: await pageIs('visible') };
+        // 2. A draft, the end, the process ended.
+        await observer.eval(
+          `addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') return; const end = performance.now() + ${String(busy)}; while (performance.now() < end); }, true)`,
+        );
+        await observer.eval(`${selector}.focus()`);
+        await observer.send('Input.insertText', { text: draft });
+        const typed = await observer.eval(`${selector}.value`);
+        expect(typed === draft, `typed: ${String(typed)}`);
+        const typedAt = Date.now();
+        await say(shell, 'session-query');
+        await say(shell, 'session-end');
+        // As Windows ends a process at the end of the session: at once, without asking it.
+        const killedAt = Date.now();
+        shell.child.kill();
+        await waitUntil('the shell ended', () => shell.exitCode() !== null, 10_000);
+        const hidden = observer.events.find(
+          (e) => e.name === 'visibilitychange' && e.vis === 'hidden' && e.t >= typedAt,
+        );
+        return {
+          handled,
+          asked,
+          calledOff,
+          busyMs: busy,
+          typedToKillMs: killedAt - typedAt,
+          hiddenToKillMs: hidden === undefined ? null : Math.round(killedAt - hidden.t),
+        };
+      } finally {
+        observer.close();
+      }
+    },
+  );
+  const port2 = await freePort();
+  const kept = await withShell(
+    { name: 'sessionend-2', data, args: args(rig, port2, `/chat/${conversationId}`) },
+    async (shell) => {
+      await shell.waitFor('bridge.hello', () => true, 60_000);
+      const observer = await Observer.open(port2, rig.front.origin);
+      try {
+        const selector = await field(observer);
+        await ready(observer, selector);
+        return String(await observer.eval(`${selector}.value`));
+      } finally {
+        observer.close();
+      }
+    },
+  );
+  const result = { ...first, kept: kept === draft };
+  ctx.log(JSON.stringify(result));
+  expect(result.kept, `the draft was lost: ${JSON.stringify({ ...result, found: kept })}`);
+  expect(
+    result.asked.shell?.active === false &&
+      result.asked.shell.webviewVisible === false &&
+      result.asked.page === 'hidden',
+    `asked whether the session may end, the page is not left: ${JSON.stringify(result)}`,
+  );
+  expect(
+    result.calledOff.shell?.active === true &&
+      result.calledOff.shell.webviewVisible === true &&
+      result.calledOff.page === 'visible',
+    `the end called off did not give the page back: ${JSON.stringify(result)}`,
+  );
+  return result;
+}
+
+/**
  * The updater waits for the page's work in hand: an upload held at the test proxy postpones the restart; when it ends,
  * the restart goes ahead. Then a page whose upload never ends: the restart goes ahead after the bound (15 s here, four
  * hours in the product), and the next start names the file to add again.
@@ -884,6 +1015,7 @@ export const presenceFlows: Record<string, (ctx: Context) => Promise<Record<stri
   presence,
   traylong: trayLong,
   draftquit: draftQuit,
+  sessionend: sessionEnd,
   updatewait: updateWait,
   focus,
 };
