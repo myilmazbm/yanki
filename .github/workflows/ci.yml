@@ -612,7 +612,8 @@ jobs:
       - name: WebView2 runtime of the runner
         run: ./deploy/desktop/Confirm-WebView2Runtime.ps1 -RequireMachine
 
-      # After every third-party action of the job: no action code runs once the run's keys exist.
+      # After every action of the job: no action's main code runs once the run's keys exist, and the actions' post
+      # steps (checkout, pnpm and node caches) run only after the last step below has removed them (always()).
       - name: Make the run's throw-away signing identity
         run: ./deploy/desktop/New-DesktopCiIdentity.ps1 -AcknowledgeThrowAwayRunner
 
