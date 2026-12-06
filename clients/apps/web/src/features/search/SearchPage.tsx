@@ -538,7 +538,13 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
             {format.dateTime(result.createdAt)}
           </time>
         </span>
-        <Snippet text={result.snippet} highlights={result.highlights} />
+        {result.snippet === '' ? (
+          // A hit of a query without text (only filters) may be a file message without a caption:
+          // the hit carries no attachments, so the row says there is no text to show.
+          <span className="text-md text-fg-muted italic">{t('noText')}</span>
+        ) : (
+          <Snippet text={result.snippet} highlights={result.highlights} />
+        )}
       </Link>
     </li>
   );
