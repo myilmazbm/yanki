@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Seeded users; each flow uses its own (`flows/people.ts`), user 0 is the administrator. */
-export const RIG_USERS = 80;
+export const RIG_USERS = 82;
 
 /** Not `YANKI_`: the node maps those into its configuration. */
 export const RUN_DIR_VARIABLE = 'YANKIE2E_RUN_DIR';
@@ -25,6 +25,16 @@ export interface RigInfo {
    * "clean" or "harmful" verdict run there.
    */
   readonly testNodeUrl: string;
+  /**
+   * The test node's verdict hold (`server/tools/Yanki.TestNode`, `--scan-hold-file`): while this
+   * file exists its fake scanner gives no verdict (flows/files.ts, `holdVerdicts`).
+   */
+  readonly scanHoldFile: string;
+  /**
+   * The M3 web build (`rig/old-build.ts`, `M3_COMMIT`) for the upgrade flow (A16), or why it could
+   * not be built: that flow fails with the reason, the others run.
+   */
+  readonly m3Web: { readonly dir: string } | { readonly error: string };
 }
 
 export function writeRigInfo(info: RigInfo): void {

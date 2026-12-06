@@ -2,6 +2,7 @@
 // the server's view (the HTTP API with the same user's token), and the guard every page carries:
 // the production content security policy is on every document, and a violation or an uncaught
 // page error fails the flow.
+import { rmSync, writeFileSync } from 'node:fs';
 import { expect, test as base } from '@playwright/test';
 import type {
   APIRequestContext,
@@ -57,7 +58,13 @@ export interface Person {
    * with `cut`.
    */
   deafen(): void;
-  /** Ends the cut: the app reconnects by itself. */
+  /**
+   * From now on the person's sockets pass nothing either way (`cuttable` people only): frames wait
+   * in the rig, as on a connection that stalled; `restore` lets them go in order. A frame the page
+   * sent on a socket that closed meanwhile never reaches the node.
+   */
+  hold(): void;
+  /** Ends the cut, the deafness or the hold: the app reconnects by itself. */
   restore(): Promise<void>;
 }
 
@@ -148,8 +155,19 @@ async function guard(context: BrowserContext, state: Guard): Promise<void> {
   await context.route('**/api/v1/auth/negotiate', (route) => route.fulfill({ status: 401 }));
 }
 
+/**
+ * The test node's verdict hold (`server/tools/Yanki.TestNode`): while held, its fake scanner gives
+ * no verdict, so a file stays "scanning" until `release`. Released after every flow whatever its
+ * end (and the test node lets a forgotten hold go by itself after a minute).
+ */
+export interface Verdicts {
+  hold(): void;
+  release(): void;
+}
+
 interface Fixtures {
   rig: RigInfo;
+  verdicts: Verdicts;
   /** The policy and error guard of every context the flow opens; checked when the flow ends. */
   pageGuard: Guard;
   /** Signs a seeded user in, in a context of their own. */
@@ -171,6 +189,25 @@ export const test = base.extend<Fixtures>({
   rig: async ({}, provide) => {
     await provide(readRigInfo());
   },
+  verdicts: [
+    async ({ rig }, provide) => {
+      const release = () => {
+        rmSync(rig.scanHoldFile, { force: true });
+      };
+      try {
+        await provide({
+          hold: () => {
+            writeFileSync(rig.scanHoldFile, 'held by a flow');
+          },
+          release,
+        });
+      } finally {
+        release();
+      }
+    },
+    // Every flow: a hold one flow left can never hold the verdicts of the next.
+    { auto: true },
+  ],
   // eslint-disable-next-line no-empty-pattern -- Playwright's fixture signature
   pageGuard: async ({}, provide) => {
     const state: Guard = { violations: [], pageErrors: [], policyProblems: [], allowed: [] };
@@ -203,6 +240,13 @@ export const test = base.extend<Fixtures>({
       await guard(context, pageGuard);
       let cutOff = false;
       let deaf = false;
+      let held = false;
+      // Frames a hold keeps, in the order they came (both directions, every socket).
+      const waiting: (() => void)[] = [];
+      const pass = (go: () => void) => {
+        if (held) waiting.push(go);
+        else go();
+      };
       const routed: { close: () => Promise<void> }[] = [];
       if (options.cuttable === true) {
         await context.routeWebSocket(
@@ -215,10 +259,15 @@ export const test = base.extend<Fixtures>({
             const server = route.connectToServer();
             // Forwarded by hand so the node's frames can be held back (`deafen`).
             route.onMessage((message) => {
-              server.send(message);
+              pass(() => {
+                server.send(message);
+              });
             });
             server.onMessage((message) => {
-              if (!deaf) route.send(message);
+              if (!deaf)
+                pass(() => {
+                  route.send(message);
+                });
             });
             routed.push({
               close: async () => {
@@ -275,9 +324,21 @@ export const test = base.extend<Fixtures>({
           if (options.cuttable !== true) throw new Error('person was not made cuttable');
           deaf = true;
         },
+        hold() {
+          if (options.cuttable !== true) throw new Error('person was not made cuttable');
+          held = true;
+        },
         async restore() {
           cutOff = false;
           deaf = false;
+          held = false;
+          for (const go of waiting.splice(0)) {
+            try {
+              go();
+            } catch {
+              // The socket closed meanwhile: its frames are gone, as on a real connection.
+            }
+          }
           await context.setOffline(false);
         },
         async newTab(path = '/') {
