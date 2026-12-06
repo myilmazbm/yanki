@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Group Policy template of the Yanki desktop application (docs/operations.md, section 17). Machine policies only,
+  under HKLM\SOFTWARE\Policies\Yanki\Desktop; the application reads them at start and never writes them, and the
+  installer never writes this key. Copy Yanki.admx and the language folders (en-US, tr-TR) into the central store
+  (\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions) or into %SystemRoot%\PolicyDefinitions.
+-->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0" schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="yanki" namespace="Yanki.Policies.Desktop" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_YankiDesktop" displayName="$(string.SUPPORTED_YankiDesktop)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="Yanki" displayName="$(string.Category_Yanki)" />
+    <category name="YankiDesktop" displayName="$(string.Category_YankiDesktop)">
+      <parentCategory ref="Yanki" />
+    </category>
+  </categories>
+  <policies>
+    <!-- REG_SZ ServerUrl. Enabled: the address; Disabled or not configured: the value is absent. -->
+    <policy name="ServerUrl" class="Machine"
+            displayName="$(string.ServerUrl)" explainText="$(string.ServerUrl_Help)"
+            presentation="$(presentation.ServerUrl)"
+            key="SOFTWARE\Policies\Yanki\Desktop">
+      <parentCategory ref="YankiDesktop" />
+      <supportedOn ref="SUPPORTED_YankiDesktop" />
+      <elements>
+        <text id="ServerUrl_Value" valueName="ServerUrl" required="true" maxLength="2048" />
+      </elements>
+    </policy>
+    <!-- REG_SZ AuthServerAllowlist. Enabled: the list; Disabled or not configured: the value is absent. -->
+    <policy name="AuthServerAllowlist" class="Machine"
+            displayName="$(string.AuthServerAllowlist)" explainText="$(string.AuthServerAllowlist_Help)"
+            presentation="$(presentation.AuthServerAllowlist)"
+            key="SOFTWARE\Policies\Yanki\Desktop">
+      <parentCategory ref="YankiDesktop" />
+      <supportedOn ref="SUPPORTED_YankiDesktop" />
+      <elements>
+        <text id="AuthServerAllowlist_Value" valueName="AuthServerAllowlist" required="true" maxLength="2048" />
+      </elements>
+    </policy>
+    <!-- REG_DWORD UseSystemProxyResolver. Enabled: 1; Disabled: 0; not configured: absent (the application's default, on). -->
+    <policy name="UseSystemProxyResolver" class="Machine"
+            displayName="$(string.UseSystemProxyResolver)" explainText="$(string.UseSystemProxyResolver_Help)"
+            key="SOFTWARE\Policies\Yanki\Desktop" valueName="UseSystemProxyResolver">
+      <parentCategory ref="YankiDesktop" />
+      <supportedOn ref="SUPPORTED_YankiDesktop" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>
