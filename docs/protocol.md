@@ -1557,13 +1557,26 @@ Yanıt:
 > - **Dosya adları** (M4, T15). Dosya mesajının eklerinin adları gövdenin (açıklamanın) ardından aynı zincirden geçer; önce
 >   adın her noktalama, ayırıcı ve denetim karakteri ile matematik, para ve değiştirici simgesi boşluk olur (Unicode sözcük
 >   sınırları `_`, `.`, `:`, `'`, `,` gibi karakterleri sözcüğün içinde tutar; adda bunlar ayırır): `rapor_2024.final.xlsx`
->   `rapor`, `2024`, `final` ve `xlsx` ile bulunur. Ad ayrıca kesilmeden, olduğu gibi bir kez daha aynı zincirden geçer (kesmek
->   adı değiştirmiyorsa bu ikinci biçim yazılmaz): sorgu terimi kesilmediğinden adın tamamı, uzantılı adı ve birleştirici
->   içeren parçası da bulunur (`rapor_2024.final.xlsx`, `final.xlsx`, `rapor_2024`; `rapor.pdf`). Bilinen ve kabul edilmiş
->   sınır: birleşik bir sözcüğün içinde biten, ne kesilmiş sözcüklerin dizisi ne kesilmemiş adın bir sözcüğü olan parça
->   bulunmaz (`rapor_2024.final.xlsx` dosyası `rapor_2024.final` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar
->   gövdedekiyle aynıdır (bir terim gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada, bir addan
->   ötekine ya da bir adın kesilmiş biçiminden kesilmemiş biçimine geçmez (bir biçimin içinde geçer: `"2024 final"`).
+>   `rapor`, `2024`, `final` ve `xlsx` ile bulunur. Sorgu terimi kesilmez; bu yüzden ad, bir kişinin yazabileceği
+>   biçimleriyle de aynı zincirden geçer. Adın *parçaları* boşluk olan karakterlerin arasında kalanlardır; *biçim*, bir
+>   parçanın başında başlayıp bir parçanın sonunda biten alt dizgidir. Kesilmiş addan sonra yazılan biçimler, sırayla: adın
+>   tamamı; son uzantısı olmadan ad (son parçanın hemen önünde `.` varsa); yalnız birleştiricilerle ayrılan her parça
+>   dizisinin içinde (soldan sağa; başlangıca, sonra uzunluğa göre) iki ve daha çok parçalı her biçim (dizi en çok 6
+>   parçaysa; daha uzunsa yalnız dizinin başında başlayan ya da sonunda biten biçimler). *Birleştiriciler*, zincirin sözcük
+>   bölücüsünün iki parça arasında sözcüğün içinde tuttuğu karakterlerdir: `_` ve öteki bağlayıcı noktalama; `.`, `'` ve
+>   tipografik kesme işaretleri (U+2018, U+2019); harfler arasında `:` ve `·`; rakamlar arasında `,` ve `;`; İbranice harfler
+>   arasında `"`; Unicode'un bu sınıflardaki benzerleri (tam liste koddadır ve bölücüye karşı test edilir). Bir şey katmayan
+>   biçim yazılmaz: sözcükleri kesilmiş adın aynı yerdeki sözcükleriyle aynıysa ya da daha önce yazılmış bir biçimle aynı
+>   dizgiyse (adın tamamı da böyleyse yazılmaz). Ad başına kesilmiş ad ve adın tamamı dışında en çok 16 biçim yazılır. Böylece
+>   `ik_izin_formu.docx` `ik_izin_formu`, `izin_formu`, `izin_formu.docx`, `formu.docx` ve `ik_izin` ile; `rapor_2024.final.xlsx`
+>   `rapor_2024.final.xlsx`, `rapor_2024`, `rapor_2024.final`, `2024.final.xlsx` ve `final.xlsx` ile; `proje_rapor.pdf`
+>   `proje_rapor` ve `rapor.pdf` ile bulunur. Kalan sınır: bir sözcüğün parçası (`rapor`un yarısı) burada da yalnız yazım
+>   toleransıyla bulunur; bir birleşik diziden ötekine geçen tırnaklı öbek adı yalnız adın tamamının ya da uzantısız adın
+>   sözcükleri yan yana duruyorsa bulur (`"izin_formu ozet.pdf"` `ik_izin_formu ozet.pdf`'yi bulmaz, `"ik_izin_formu ozet.pdf"`
+>   bulur); 16 sınırının ötesindeki ve 6 parçadan uzun bir dizinin ortasındaki biçimler yazılmaz (`a_b_c_d_e_f_g.txt` `c_d`
+>   ile, `a_b_c_d_e_f g_h_i_j_k_l.txt` `g_h` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar gövdedekiyle aynıdır (bir
+>   terim gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada, bir addan ötekine ya da bir adın bir
+>   biçiminden ötekine geçmez (bir biçimin içinde geçer: `"2024 final"`).
 > - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
 >   böldüğü bir terim (ör. `ön-ek`) ve tırnaklı öbek, sözcükleri yan yana ve sırayla geçen mesajla eşleşir (her sözcük tam
 >   biçimiyle ya da köküyle). **Tırnaklı tek sözcük** yalnız tam biçimiyle eşleşir: kökle ve yazım toleransıyla eşleşmez. Hiç
@@ -1591,8 +1604,8 @@ Yanıt:
 >   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
 >   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim). Toleranslı seçenek yalnız yazım toleransıyla
 >   eşleşmiş sonuçta vurgulanır; tam biçimiyle ya da köküyle eşleşen sonuç sorgunun yalnız kendi sözcüklerini ve köklerini vurgular.
->   Bir dosyanın `highlights`'ı adının tamamında (en çok 100 birim, pencere yok) aynı kuralla, adın iki biçiminin (kesilmiş ve
->   kesilmemiş) sözcüklerinde işaretlenir; örtüşen ya da bitişen aralıklar birleşir, aralıklar artan sıradadır ve örtüşmez
+>   Bir dosyanın `highlights`'ı adının tamamında (en çok 100 birim, pencere yok) aynı kuralla, adın yazılan her biçiminin
+>   sözcüklerinde işaretlenir (bir sözcüğün addaki yeri, biçimi yazılırken bilinir); örtüşen ya da bitişen aralıklar birleşir, aralıklar artan sıradadır ve örtüşmez
 >   (`final final.xlsx` sorgusu `rapor_2024.final.xlsx` adında tek aralık verir: 11–21).
 
 ### Kayıp denetimi özeti (T12)

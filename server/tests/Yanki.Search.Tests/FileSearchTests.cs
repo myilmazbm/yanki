@@ -159,6 +159,31 @@ public sealed class FileSearchTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task The_limit_that_remains_is_the_one_the_protocol_states()
+    {
+        await using TestIndex index = await TestIndex.OpenAsync();
+        Guid conversation = Guid.NewGuid();
+        SearchScope[] scopes = [TestIndex.Scope(conversation)];
+        SearchDocument two = FileDoc(conversation, 1, string.Empty, At, ("ik_izin_formu ozet.pdf", 1));
+        SearchDocument seven = FileDoc(conversation, 2, string.Empty, At.AddMinutes(1), ("a_b_c_d_e_f_g.txt", 1));
+        Guid other = Guid.NewGuid(); // the bound's name has the forms of a_b_c_d_e_f: kept apart from the seven-part run
+        SearchScope[] otherScopes = [TestIndex.Scope(other)];
+        SearchDocument bound = FileDoc(other, 1, string.Empty, At.AddMinutes(2), ("a_b_c_d_e_f g_h_i_j_k_l.txt", 1));
+        await index.ApplyAsync([two, seven, bound]);
+
+        // A phrase from one joined run into the next: only where the whole name's (or the stem's) tokens stand adjacent.
+        Assert.Empty((await index.SearchAsync("\"izin_formu ozet.pdf\"", scopes)).Hits);
+        Assert.Equal([two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet.pdf\"", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Equal([two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet\"", scopes)).Hits.Select(h => h.MessageId));
+
+        // The middle of a run longer than six parts, and forms beyond the bound, are not written.
+        Assert.Empty((await index.SearchAsync("c_d", scopes)).Hits);
+        Assert.Equal([seven.MessageId], (await index.SearchAsync("c_d_e_f_g.txt", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Empty((await index.SearchAsync("g_h", otherScopes)).Hits);
+        Assert.Equal([bound.MessageId], (await index.SearchAsync("e_f", otherScopes)).Hits.Select(h => h.MessageId));
+    }
+
+    [Fact]
     public async Task Names_with_letters_outside_the_basic_plane_only_separators_or_a_hundred_units_are_indexed_and_marked_in_place()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
