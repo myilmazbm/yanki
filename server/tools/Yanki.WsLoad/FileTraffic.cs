@@ -137,7 +137,8 @@ internal sealed class FileTraffic : IAsyncDisposable
 
         if (!_phase.IsCompleted)
         {
-            // Still not done: the run says so (an upload not bound in its window makes it invalid); nothing waits for ever.
+            // Still not done: the run says so (an upload bound after its window is the failed check
+            // files.upload.boundInWindow, invalid only when the generator was late); nothing waits for ever.
             await _stop.CancelAsync();
             await Task.WhenAny(_phase, Task.Delay(TimeSpan.FromSeconds(20), cancellationToken));
         }
