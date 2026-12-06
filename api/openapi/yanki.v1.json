@@ -4570,7 +4570,7 @@
         "tags": [
           "search"
         ],
-        "summary": "Query: `q`, `from` (repeatable, at most 20), `in`, `after`, `before` (RFC 3339 with\n`Z` or an offset), `limit` (1–50, default 20), `cursor`. Order of answers: docs/protocol.md\n\"Arama (M3)\".",
+        "summary": "Query: `q`, `from` (repeatable, at most 20), `in`, `after`, `before` (RFC 3339 with\n`Z` or an offset), `has` (M4: `file`, only messages with attachments), `limit` (1–50, default\n20), `cursor`. Order of answers: docs/protocol.md \"Arama (M3)\".",
         "operationId": "Search",
         "parameters": [
           {
@@ -4606,6 +4606,13 @@
           },
           {
             "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "has",
             "in": "query",
             "schema": {
               "type": "string"
@@ -8910,6 +8917,39 @@
         },
         "description": "Body of `POST /api/v1/users/resolve`."
       },
+      "SearchAttachmentDto": {
+        "required": [
+          "name",
+          "mediaType",
+          "size",
+          "highlights"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name the sender gave (1–100 UTF-16 units)."
+          },
+          "mediaType": {
+            "type": "string",
+            "description": "Its media type."
+          },
+          "size": {
+            "pattern": "^-?(?:0|[1-9][0-9]*)$",
+            "type": "string",
+            "description": "Bytes (an int64 string).",
+            "format": "int64"
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HighlightDto"
+            },
+            "description": "[start, end) ranges in UTF-16 units of the name that matched the query, ascending, not overlapping (the snippet's rule); empty when none did."
+          }
+        },
+        "description": "M4: one file of a hit. No scan state: the timeline shows it."
+      },
       "SearchResponse": {
         "required": [
           "results"
@@ -8989,6 +9029,16 @@
             ],
             "description": "The thread root of a reply; omitted on a root.",
             "format": "uuid"
+          },
+          "attachments": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SearchAttachmentDto"
+            },
+            "description": "M4: the message's files in position order, each with the ranges of its name that matched; omitted when it has none."
           }
         },
         "description": "One hit."
