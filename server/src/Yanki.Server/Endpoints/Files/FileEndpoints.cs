@@ -196,6 +196,15 @@ public static partial class FileEndpoints
             // The body broke the endpoint's limit or ended early; nothing of it was recorded.
             return ex.StatusCode == StatusCodes.Status413PayloadTooLarge ? ChatProblems.BodyTooLarge() : ChatProblems.BadRequest();
         }
+        catch (Yanki.Files.Uploads.UploadPartStalledException)
+        {
+            // The body brought no byte for FileContract.PartStallTimeout (docs/protocol.md "Durgun parça"). The part's gate
+            // was left and nothing was recorded before this point. Aborting ends this request only: on HTTP/1.1 its
+            // connection closes, on HTTP/2 only its stream is reset (RST_STREAM), the connection's other requests go on.
+            // Nobody reads the answer below.
+            context.Abort();
+            return ChatProblems.BadRequest();
+        }
         catch (IOException) when (context.RequestAborted.IsCancellationRequested)
         {
             // The client went away mid-body; nobody reads this answer and nothing was recorded.

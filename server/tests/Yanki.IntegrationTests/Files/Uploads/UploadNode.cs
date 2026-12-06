@@ -33,13 +33,18 @@ internal sealed class UploadNode : IAsyncDisposable
     public Uri Address => RoleHost.ClientAddress(App);
 
     /// <summary>Starts a node with <paramref name="roles"/> on <paramref name="connectionString"/> and <paramref name="share"/>.</summary>
-    public static async Task<UploadNode> StartAsync(string connectionString, string share, string nodeId, string roles = "api", params string[] settings)
+    public static Task<UploadNode> StartAsync(string connectionString, string share, string nodeId, string roles = "api", params string[] settings) =>
+        StartAsync(connectionString, share, nodeId, roles, services: null, settings);
+
+    /// <summary>As above, with <paramref name="services"/> registered before the modules' own (fakes the modules keep).</summary>
+    public static async Task<UploadNode> StartAsync(string connectionString, string share, string nodeId, string roles, Action<IServiceCollection>? services, params string[] settings)
     {
         string data = Path.Combine(Path.GetTempPath(), "yanki-tests", "upload-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(data);
         WebApplication app = RoleHost.Build(
             roles,
             data,
+            services,
             [
                 $"Yanki:Database:ConnectionString={connectionString}",
                 "Yanki:Database:CommandTimeoutSeconds=30",

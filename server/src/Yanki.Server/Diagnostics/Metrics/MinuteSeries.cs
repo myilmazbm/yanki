@@ -157,6 +157,8 @@ public static class MinuteSeriesCatalog
         new("files.check_ms", YankiInstruments.Meters.Files, YankiInstruments.Files.CheckDuration, MinuteSeriesKind.Distribution,
             "One file check on a worker node: read, hash and scan (a slow share or scanner shows here)."),
         HttpRoute("/api/v1/uploads/{id}/parts/{part}", "One upload part (8 MiB): received, written, flushed and recorded before the answer."),
+        new("files.upload_stalled_parts", YankiInstruments.Meters.Files, YankiInstruments.Files.StalledParts, MinuteSeriesKind.Total,
+            "Part requests ended because their body brought no byte for 30 s (event 4012): mostly clients whose network went away silently; on HTTP/2 also siblings holding the connection's receive window."),
         new("files.sweep_stopped", YankiInstruments.Meters.Files, YankiInstruments.Files.SweepPasses, MinuteSeriesKind.Total,
             "Sweeper passes stopped before their end (share unavailable, SQL error, other failure; event 4070).", "result",
             static v => Is(v, "share-unavailable") || Is(v, "sql-error") || Is(v, "failed")),

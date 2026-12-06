@@ -40,7 +40,7 @@ public static class YankiInstruments
         /// <summary>M3: minute metrics, client error intake, retention and loss audit (m3-ops).</summary>
         public const string Operations = "Yanki.Operations";
 
-        /// <summary>M4: the files module: the check job and scanner (m4-files-scan), the sweeper (m4-files-sweeper).</summary>
+        /// <summary>M4: the files module: the check job and scanner (m4-files-scan), the sweeper (m4-files-sweeper), the upload's stalled parts (m4-upload-stall).</summary>
         public const string Files = "Yanki.Files";
     }
 
@@ -67,6 +67,12 @@ public static class YankiInstruments
 
         /// <summary>m4-files-sweeper: counter, <c>{pass}</c>: sweeper passes ended. Tags <c>pass</c>, <c>result</c> (the pass's outcome).</summary>
         public const string SweepPasses = "yanki.files.sweep.passes";
+
+        /// <summary>
+        /// m4-upload-stall: counter, <c>{request}</c>: part requests the node ended because their body brought no byte for
+        /// <c>FileContract.PartStallTimeout</c> (event 4012). Tag <c>kind</c> (<c>file</c>, <c>thumbnail</c>).
+        /// </summary>
+        public const string StalledParts = "yanki.files.upload.stalled_parts";
     }
 
     /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>
