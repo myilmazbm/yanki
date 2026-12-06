@@ -104,6 +104,41 @@ public sealed class FileSearchTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task The_whole_name_and_its_parts_with_joiners_are_found_through_the_uncut_value()
+    {
+        await using TestIndex index = await TestIndex.OpenAsync();
+        Guid conversation = Guid.NewGuid();
+        SearchScope[] scopes = [TestIndex.Scope(conversation)];
+        SearchDocument file = FileDoc(conversation, 1, string.Empty, At, ("rapor_2024.final.xlsx", 1), ("rapor.pdf", 1));
+        SearchDocument captioned = FileDoc(conversation, 2, "aylik", At.AddMinutes(1), ("ozet.pdf", 1), ("butce.xlsx", 1));
+        await index.ApplyAsync([file, captioned]);
+
+        // A query is not cut: each of these is a token (or a phrase of tokens) of the uncut name only.
+        foreach (string query in (string[])["rapor.pdf", "rapor_2024.final.xlsx", "final.xlsx", "rapor_2024"])
+        {
+            Assert.Equal(file.MessageId, Assert.Single((await index.SearchAsync(query, scopes)).Hits).MessageId);
+        }
+
+        // The accepted limit (docs/protocol.md): a part that ends inside a joined token is neither.
+        Assert.Empty((await index.SearchAsync("rapor_2024.final", scopes)).Hits);
+
+        // No phrase runs from the cut value into the uncut one, from a name into the next, or from the caption into a name.
+        Assert.Empty((await index.SearchAsync("\"pdf rapor.pdf\"", scopes)).Hits);
+        Assert.Empty((await index.SearchAsync("\"final.xlsx rapor\"", scopes)).Hits);
+        Assert.Empty((await index.SearchAsync("\"ozet.pdf butce\"", scopes)).Hits);
+        Assert.Empty((await index.SearchAsync("\"aylik ozet.pdf\"", scopes)).Hits);
+        Assert.Empty((await index.SearchAsync("\"aylik ozet\"", scopes)).Hits);
+
+        // Highlights: a match of the uncut value alone, and matches of both values merged into ascending ranges.
+        SearchHitRecord uncut = Assert.Single((await index.SearchAsync("final.xlsx", scopes)).Hits);
+        Assert.Equal([new SearchHighlight(11, 21)], uncut.Attachments![0].Highlights!);
+        Assert.Empty(uncut.Attachments[1].Highlights!);
+        SearchHitRecord both = Assert.Single((await index.SearchAsync("rapor rapor_2024 final final.xlsx", scopes)).Hits);
+        Assert.Equal([new SearchHighlight(0, 10), new SearchHighlight(11, 21)], both.Attachments![0].Highlights!);
+        Assert.Equal([new SearchHighlight(0, 5)], both.Attachments[1].Highlights!);
+    }
+
+    [Fact]
     public async Task Names_with_letters_outside_the_basic_plane_only_separators_or_a_hundred_units_are_indexed_and_marked_in_place()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
