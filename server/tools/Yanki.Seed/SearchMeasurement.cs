@@ -347,7 +347,7 @@ internal static class FeedReadBench
             BEGIN TRAN;
             SELECT TOP (@n) m.id, m.conversation_id, m.seq, m.sender_id, m.created_at
             INTO #f
-            FROM dbo.messages AS m WITH (FORCESEEK (IX_messages_id (id)))
+            FROM dbo.messages AS m
             WHERE m.kind = 0 AND m.deleted_at IS NULL
             ORDER BY m.id;
             INSERT INTO dbo.attachments
