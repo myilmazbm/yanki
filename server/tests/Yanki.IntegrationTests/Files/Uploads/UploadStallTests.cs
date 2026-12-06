@@ -1,8 +1,14 @@
 using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -12,6 +18,7 @@ using Yanki.Data.Modeling;
 using Yanki.Files;
 using Yanki.Files.Uploads;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.Diagnostics.Metrics;
 using Yanki.Server.Endpoints.Files;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
@@ -34,6 +41,10 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
         byte[] file = Content(Size, seed: 41);
         Guid id = await OpenFileAsync(setup.Alice, setup.Conversation, file.Length);
         using var stalls = new StallCount();
+
+        // The node's minute writer reads the same counter through the catalog's series (closing audit, line 2c G2).
+        using var minute = new MinuteMetricsCollector([.. MinuteSeriesCatalog.All.Where(static s => s.Name == "files.upload_stalled_parts")]);
+        minute.Start();
 
         // A client sends half of the part and then nothing, without a reset (its network went away silently).
         using var silent = new TcpClient();
@@ -67,6 +78,9 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
 
         Assert.True(ended, "the silent part request was not ended");
         Assert.True(stalls.Value >= 1);
+        Core.Operations.MetricRow row = Assert.Single(minute.Rotate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), "stall-node"));
+        Assert.Equal("files.upload_stalled_parts", row.Name);
+        Assert.True(row.Sum >= 1, $"files.upload_stalled_parts sum {row.Sum}");
 
         // The gate is free: the resend is stored and recorded once, and the file completes whole.
         Assert.Equal(204, (await resend.WaitAsync(TimeSpan.FromSeconds(60))).Status);
@@ -77,6 +91,87 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
             new SqlParameter("@id", System.Data.SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) }));
         Assert.Equal(200, (await CompleteAsync(setup.Alice, id)).Status);
         Assert.Equal(SHA256.HashData(file), SHA256.HashData(await File.ReadAllBytesAsync(PathOf(setup.Share, BlobKeys.Final(id)))));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Over_http2_a_silent_part_resets_only_its_stream_and_the_connection_goes_on()
+    {
+        // docs/protocol.md "Durgun parça": on HTTP/2 the node ends a stalled part by resetting its stream only. Two part
+        // requests on one HTTP/2 connection (TLS, as clients reach a node), one silent: the sibling is answered, the silent one is reset,
+        // and the same connection carries the resend.
+        using X509Certificate2 certificate = CreateTlsCertificate();
+        await using var setup = await Setup.StartAsync(fixture, certificate);
+        byte[] silentFile = Content(Size, seed: 43);
+        byte[] siblingFile = Content(Size, seed: 44);
+        Guid silentId = await OpenFileAsync(setup.Alice, setup.Conversation, silentFile.Length);
+        Guid siblingId = await OpenFileAsync(setup.Alice, setup.Conversation, siblingFile.Length);
+        using var stalls = new StallCount();
+
+        int connections = 0;
+        string thumbprint = certificate.Thumbprint;
+        using var sockets = new SocketsHttpHandler
+        {
+            SslOptions =
+            {
+                RemoteCertificateValidationCallback = (_, presented, _, _) =>
+                    presented is not null && string.Equals(presented.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase),
+            },
+            ConnectCallback = async (context, cancellationToken) =>
+            {
+                Interlocked.Increment(ref connections);
+                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await socket.ConnectAsync(context.DnsEndPoint, cancellationToken);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            },
+        };
+        using var h2 = new HttpClient(new Http2Only(sockets))
+        {
+            BaseAddress = setup.TlsAddress,
+            Timeout = TimeSpan.FromSeconds(120),
+        };
+        h2.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", setup.AliceToken);
+
+        var sentHalf = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var silentRequest = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v1/uploads/{silentId:D}/parts/1", UriKind.Relative))
+        {
+            Content = new HalfThenSilentContent(silentFile, sentHalf),
+        };
+        silentRequest.Headers.TryAddWithoutValidation("Content-Digest", Digest(silentFile));
+        Task<HttpResponseMessage> silent = h2.SendAsync(silentRequest, CancellationToken.None);
+        await Task.WhenAny(sentHalf.Task, silent, Task.Delay(TimeSpan.FromSeconds(30)));
+        Assert.True(sentHalf.Task.IsCompleted, $"half of the part was not sent: {(silent.IsFaulted ? silent.Exception!.GetBaseException().ToString() : silent.Status.ToString())}");
+        await setup.Store.FirstWrite.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // The sibling, on the same connection, while the silent stream is open.
+        Assert.Equal(204, (await PutPartAsync(h2, siblingId, 1, siblingFile)).Status);
+        Assert.False(silent.IsCompleted);
+
+        for (int step = 0; step < 10 && !silent.IsCompleted; step++)
+        {
+            setup.Clock.Advance(FileContract.PartStallTimeout + PartBodyWatch.Confirmation);
+            await Task.WhenAny(silent, Task.Delay(TimeSpan.FromSeconds(2)));
+        }
+
+        Assert.True(silent.IsCompleted, $"the silent part's stream was not ended (stalls counted: {stalls.Value})");
+        Exception reset = await Assert.ThrowsAnyAsync<Exception>(() => silent);
+        Assert.True(
+            reset is HttpRequestException { InnerException: HttpProtocolException } or HttpProtocolException,
+            $"the silent stream ended with {reset.GetType().Name} ({reset.InnerException?.GetType().Name}): {reset.Message}");
+        Assert.True(stalls.Value >= 1);
+
+        // The connection is still there: the resend of the silent part goes on it and is stored.
+        Assert.Equal(204, (await PutPartAsync(h2, silentId, 1, silentFile)).Status);
+        Assert.Equal(1, Volatile.Read(ref connections));
+        Assert.Equal(new[] { 1 }, ReceivedParts(await GetAsync(setup.Alice, silentId)));
+        Assert.Equal(new[] { 1 }, ReceivedParts(await GetAsync(setup.Alice, siblingId)));
     }
 
     [RequiresSqlServerFact]
@@ -121,6 +216,54 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
         }
         catch (IOException)
         {
+            return true;
+        }
+    }
+
+    /// <summary>A throw-away TLS certificate for 127.0.0.1; nothing is written to a certificate store.</summary>
+    private static X509Certificate2 CreateTlsCertificate()
+    {
+        using RSA key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(names.Build());
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], critical: false));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        using X509Certificate2 ephemeral = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
+
+        // SChannel cannot use an ephemeral key for a server credential; a PKCS#12 round trip gives it one.
+        return X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), password: null);
+    }
+
+    /// <summary>Sends every request as HTTP/2 and nothing else.</summary>
+    private sealed class Http2Only(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Version = System.Net.HttpVersion.Version20;
+            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>Half of the bytes, then nothing until the request is ended (a client whose network went silent).</summary>
+    private sealed class HalfThenSilentContent(byte[] bytes, TaskCompletionSource sentHalf) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await stream.WriteAsync(bytes.AsMemory(0, bytes.Length / 2), cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            sentHalf.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
             return true;
         }
     }
@@ -219,7 +362,10 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
 
         public Guid Conversation { get; private set; }
 
-        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture)
+        /// <summary>The node's HTTPS listener (HTTP/1.1 and HTTP/2, ALPN), when it was started with a certificate.</summary>
+        public Uri? TlsAddress { get; private set; }
+
+        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, X509Certificate2? tls = null)
         {
             var setup = new Setup();
             Directory.CreateDirectory(setup.Share);
@@ -236,7 +382,28 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
                         services.AddSingleton<IBlobStore>(sp =>
                             setup.Store = new WatchedBlobStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp)));
                         services.AddSingleton(sp => ActivatorUtilities.CreateInstance<UploadEndpointServices>(sp, (TimeProvider)setup.Clock));
+                        if (tls is not null)
+                        {
+                            // HTTP/2 needs TLS (ALPN): on plain http the host's Http1AndHttp2 answers HTTP_1_1_REQUIRED.
+                            // Both listeners in code (one bound in code replaces the urls), on loopback, with the
+                            // host's protocols; the certificate is a throw-away one, in no store.
+                            services.Configure<KestrelServerOptions>(kestrel =>
+                            {
+                                kestrel.Listen(IPAddress.Loopback, 0, listen => listen.Protocols = HttpProtocols.Http1AndHttp2);
+                                kestrel.Listen(IPAddress.Loopback, 0, listen =>
+                                {
+                                    listen.Protocols = HttpProtocols.Http1AndHttp2;
+                                    listen.UseHttps(tls);
+                                });
+                            });
+                        }
                     });
+                if (tls is not null)
+                {
+                    setup.TlsAddress = new Uri(setup._node.App.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses
+                        .Single(static a => a.StartsWith("https://", StringComparison.Ordinal)));
+                }
+
                 _ = setup._node.App.Services.GetRequiredService<IBlobStore>();
                 Guid[] ids = await fixture.CreateUsersAsync(2, "stall-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
                 setup.AliceToken = await setup._node.IssueTokenAsync(ids[0]);

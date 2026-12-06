@@ -9,8 +9,8 @@ namespace Yanki.IntegrationTests.Files.Uploads;
 
 /// <summary>
 /// M4 exit criterion 2, the node change (docs/m4-plan.md §1.3): two nodes share SQL and the share; the parts of one
-/// upload alternate between them, one part is cut by the network in the middle, one node is restarted in the middle,
-/// and the complete lands on the other. Nothing finished is sent again (bytes sent ≤ file + two parts) and the stored
+/// upload alternate between them, one part is cut by the network in the middle, one node goes away while it is receiving
+/// a part (whose resend the other node accepts) and comes back, and the complete lands on the other. Nothing finished is sent again (bytes sent ≤ file + two parts) and the stored
 /// file's SHA-256 is the source's.
 /// </summary>
 public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
@@ -18,7 +18,7 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
     private const int P = FileContract.PartBytes;
 
     [RequiresSqlServerFact]
-    public async Task An_upload_survives_a_cut_part_and_a_node_restart_and_completes_on_the_other_node()
+    public async Task An_upload_survives_a_cut_part_and_a_node_going_away_mid_part_and_completes_on_the_other_node()
     {
         string share = Path.Combine(Path.GetTempPath(), "yanki-tests", "share-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(share);
@@ -46,15 +46,22 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             // Part 2 on node B, cut by the network half way: nothing of it is recorded.
             sent += await SendCutAsync(b.Address, token, id, 2, Part(file, 2), cutAfter: 4 * 1024 * 1024);
 
-            // Node A restarts; the client asks the state (here, on the restarted node) and sends only what is missing.
-            await a.DisposeAsync();
+            // Node A dies while it is receiving part 2 (half of it sent, its gate held, half a range written on the
+            // share): the client asks the state on node B and sends part 2 there; nothing only node A could free stops it.
+            (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2));
+            sent += half;
+            await a.CrashAsync();
+            a = null;
+            await Assert.ThrowsAnyAsync<Exception>(() => onDyingNode.WaitAsync(TimeSpan.FromSeconds(60)));
+            Assert.Equal(new[] { 1 }, ReceivedParts(await GetAsync(onB, id)));
+            Assert.Equal(204, (await PutPartAsync(onB, id, 2, Part(file, 2))).Status);
+            sent += P;
+            Assert.Equal(new[] { 1, 2 }, ReceivedParts(await GetAsync(onB, id)));
+
+            // Node A is back; the client sends only what is missing, there.
             a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix);
             using HttpClient onA = a.Http(token);
-            Answer state = await GetAsync(onA, id);
-            Assert.Equal(new[] { 1 }, ReceivedParts(state));
-            Assert.Equal(204, (await PutPartAsync(onA, id, 2, Part(file, 2))).Status);
-            sent += P;
-            Assert.Equal(204, (await PutPartAsync(onB, id, 3, Part(file, 3))).Status);
+            Assert.Equal(204, (await PutPartAsync(onA, id, 3, Part(file, 3))).Status);
             sent += Part(file, 3).Length;
 
             // The complete lands on node B; its repeat on node A answers the same attachment.
@@ -113,6 +120,38 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
         return cutAfter;
+    }
+
+    /// <summary>
+    /// Sends half of a part over a connection of its own and keeps the request open (the client is still there; the node
+    /// is about to go). Returns the request in flight and the bytes sent.
+    /// </summary>
+    private static async Task<(Task<HttpResponseMessage> Sending, int Sent)> SendHalfAsync(Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes)
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.Zero };
+        var http = new HttpClient(handler) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(120) };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        int half = bytes.Length / 2;
+        var cut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v1/uploads/{id:D}/parts/{part}", UriKind.Relative))
+        {
+            Content = new CutContent(bytes, half, cut),
+            Version = HttpVersion.Version11,
+        };
+        request.Headers.TryAddWithoutValidation("Content-Digest", Digest(bytes.Span));
+        Task<HttpResponseMessage> sending = SendAndDisposeAsync(http, request);
+        await cut.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.Delay(500); // the node reads and writes what came
+        return (sending, half);
+
+        static async Task<HttpResponseMessage> SendAndDisposeAsync(HttpClient http, HttpRequestMessage request)
+        {
+            using (http)
+            using (request)
+            {
+                return await http.SendAsync(request, CancellationToken.None);
+            }
+        }
     }
 
     private sealed class CutContent(ReadOnlyMemory<byte> bytes, int cutAfter, TaskCompletionSource cut) : HttpContent
