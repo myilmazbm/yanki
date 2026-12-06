@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Options;
 
 namespace Yanki.Core.Configuration;
@@ -41,6 +43,15 @@ public sealed class ClusterOptions
     /// </summary>
     [Range(1, 65_535)]
     public int MeshPort { get; set; } = DefaultMeshPort;
+
+    /// <summary>
+    /// The one address the mesh listener binds, an IP address literal of this machine (<c>10.0.0.5</c>, <c>::1</c>).
+    /// Absent (the default), the listener binds every address, which nodes on separate machines need. Given, the
+    /// listener binds that address only, and the node publishes it in <c>cluster_nodes.host_name</c> as the host its
+    /// peers dial instead of the machine name (see <see cref="DialHost"/>). A cluster whose nodes all run on one
+    /// machine sets <c>127.0.0.1</c>: the mesh then never listens beyond loopback.
+    /// </summary>
+    public string? MeshListenAddress { get; set; }
 
     /// <summary>
     /// The certificate this node presents on the mesh, as server and as client. K4 (mutual TLS): it must
@@ -158,6 +169,63 @@ public sealed class ClusterOptions
 
     /// <summary>How long a <c>cluster_nodes</c> row counts as alive.</summary>
     public TimeSpan NodeAliveWindow => TimeSpan.FromMilliseconds(NodeAliveWindowMs);
+
+    /// <summary>
+    /// The host this node's peers dial, published in <c>cluster_nodes.host_name</c>: <see cref="MeshListenAddress"/>
+    /// when it is set, else <paramref name="machineName"/>.
+    /// </summary>
+    /// <param name="machineName">The machine name (<c>INodeInfo.HostName</c>).</param>
+    public string DialHost(string machineName) =>
+        string.IsNullOrWhiteSpace(MeshListenAddress) ? machineName : MeshListenAddress.Trim();
+
+    /// <summary>
+    /// Reads <see cref="MeshListenAddress"/>: null (every address) when absent, else the one address it names.
+    /// </summary>
+    /// <param name="value">The configured value.</param>
+    /// <param name="address">The address, or null for every address.</param>
+    /// <param name="error">Why the value is refused, worded for an operator; null when it is accepted.</param>
+    /// <returns>True when the value is accepted.</returns>
+    public static bool TryParseMeshListenAddress(string? value, out IPAddress? address, out string? error)
+    {
+        address = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        string text = value.Trim();
+        const string Hint = "give one IP address of this machine (for example 10.0.0.5, or 127.0.0.1 for a cluster on one machine), " +
+            "or leave it unset to listen on every address";
+
+        // IPAddress.TryParse also reads "1" and "10.5" as IPv4 addresses; an operator who wrote those meant something
+        // else. A dotted address must be the four-part form it reads back as; a host name never parses; the brackets of
+        // a url's IPv6 host are not part of the address.
+        if (text.StartsWith('[') ||
+            !IPAddress.TryParse(text, out IPAddress? parsed) ||
+            (parsed.AddressFamily == AddressFamily.InterNetwork && !string.Equals(parsed.ToString(), text, StringComparison.Ordinal)) ||
+            (parsed.AddressFamily == AddressFamily.InterNetworkV6 && !text.Contains(':', StringComparison.Ordinal)))
+        {
+            error = $"Yanki:Cluster:MeshListenAddress '{text}' is not an IP address: {Hint}. Host names (also 'localhost') and brackets are not accepted.";
+            return false;
+        }
+
+        if (parsed.Equals(IPAddress.Any) || parsed.Equals(IPAddress.IPv6Any))
+        {
+            error = $"Yanki:Cluster:MeshListenAddress '{text}' names no single address: {Hint}.";
+            return false;
+        }
+
+        if (parsed.Equals(IPAddress.Broadcast) || parsed.IsIPv6Multicast ||
+            (parsed.AddressFamily == AddressFamily.InterNetwork && (parsed.GetAddressBytes()[0] & 0xF0) == 0xE0))
+        {
+            error = $"Yanki:Cluster:MeshListenAddress '{text}' is a broadcast or multicast address: {Hint}.";
+            return false;
+        }
+
+        address = parsed;
+        return true;
+    }
 }
 
 /// <summary>Intrinsic validation of <see cref="ClusterOptions"/>.</summary>
@@ -203,6 +271,11 @@ public sealed class ValidateClusterOptions : IValidateOptions<ClusterOptions>
             {
                 failures.Add("Yanki:Cluster:Enabled requires Yanki:Cluster:Certificate (Store or Pfx); the mesh never runs on the development certificate.");
             }
+        }
+
+        if (!ClusterOptions.TryParseMeshListenAddress(options.MeshListenAddress, out _, out string? addressError))
+        {
+            failures.Add(addressError!);
         }
 
         foreach (string thumbprint in options.AllowedPeerThumbprints)

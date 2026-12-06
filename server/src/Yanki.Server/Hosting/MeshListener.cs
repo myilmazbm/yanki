@@ -100,7 +100,11 @@ internal static class MeshListener
         var policy = services.GetRequiredService<MeshPeerCertificatePolicy>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(MeshListener).FullName!);
 
-        kestrel.ListenAnyIP(plan.MeshPort, listen =>
+        // Reading the options validates them: a refused Yanki:Cluster:MeshListenAddress stops here with its message,
+        // never falls back to every address.
+        var address = MeshAddress(services.GetRequiredService<IOptions<ClusterOptions>>().Value);
+
+        void Configure(ListenOptions listen)
         {
             listen.Protocols = HttpProtocols.Http2;
             listen.UseHttps(new HttpsConnectionAdapterOptions
@@ -111,7 +115,89 @@ internal static class MeshListener
                 ClientCertificateValidation = (peer, chain, errors) =>
                     policy.Accept(peer, chain, errors, MeshCertificatePurpose.Client, logger),
             });
-        });
+        }
+
+        if (address is null)
+        {
+            kestrel.ListenAnyIP(plan.MeshPort, Configure);
+        }
+        else
+        {
+            kestrel.Listen(address, plan.MeshPort, Configure);
+        }
+    }
+
+    /// <summary>
+    /// The address the mesh port binds: <c>Yanki:Cluster:MeshListenAddress</c>, or null for every address of the
+    /// machine (the default).
+    /// </summary>
+    /// <param name="cluster">Validated cluster options.</param>
+    public static IPAddress? MeshAddress(ClusterOptions cluster)
+    {
+        ArgumentNullException.ThrowIfNull(cluster);
+
+        return ClusterOptions.TryParseMeshListenAddress(cluster.MeshListenAddress, out var address, out var error)
+            ? address
+            : throw new YankiStartupException(error!);
+    }
+
+    /// <summary>
+    /// The endpoints this node would bind beyond loopback, one readable line each (<c>mesh port 9443 on every
+    /// address</c>): every client url whose host is not <c>localhost</c> or a loopback address, and the mesh port
+    /// unless <c>Yanki:Cluster:MeshListenAddress</c> is a loopback address. Empty when the node listens on loopback
+    /// only. The same reading of an address as <see cref="Bind"/> and Kestrel's own binder; the development
+    /// machine's test hosts refuse to start on anything but an empty list, because Windows Firewall asks about every
+    /// new program path that listens beyond loopback.
+    /// </summary>
+    /// <param name="urls">The client urls (<c>Yanki:Server:Urls</c> after <c>--urls</c>).</param>
+    /// <param name="plan">The hosting plan.</param>
+    /// <param name="cluster">Validated cluster options.</param>
+    public static IReadOnlyList<string> EndpointsBeyondLoopback(IEnumerable<string> urls, HostingPlan plan, ClusterOptions cluster)
+    {
+        ArgumentNullException.ThrowIfNull(urls);
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(cluster);
+
+        var beyond = new List<string>();
+        foreach (var url in urls)
+        {
+            if (!IsLoopbackUrl(url))
+            {
+                beyond.Add($"client url '{url}'");
+            }
+        }
+
+        if (plan.MeshListener)
+        {
+            var address = MeshAddress(cluster);
+            if (address is null || !IPAddress.IsLoopback(address))
+            {
+                beyond.Add(string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"mesh port {plan.MeshPort} on {address?.ToString() ?? "every address"}"));
+            }
+        }
+
+        return beyond;
+    }
+
+    /// <summary>
+    /// True when a url or a bound address Kestrel reports (<c>http://127.0.0.1:5000</c>, <c>http://[::]:9443</c>)
+    /// listens on loopback only: <c>localhost</c> or a loopback address. A unix socket is local too.
+    /// </summary>
+    /// <param name="url">The url or address.</param>
+    public static bool IsLoopbackUrl(string url)
+    {
+        ArgumentNullException.ThrowIfNull(url);
+
+        var address = BindingAddress.Parse(url);
+        if (address.IsUnixPipe)
+        {
+            return true;
+        }
+
+        return string.Equals(address.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            (IPAddress.TryParse(address.Host.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip));
     }
 
     /// <summary>

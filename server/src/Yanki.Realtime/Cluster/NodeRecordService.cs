@@ -19,7 +19,8 @@ namespace Yanki.Realtime.Cluster;
 /// <remarks>
 /// <para>The row carries the node's roles and its mesh port when it runs the mesh listener (a search node with the mesh:
 /// api nodes dial it for search requests, docs/protocol.md "Mesh (M3)"), else <c>0</c>: nothing listens, and nothing
-/// dials it either (the mesh dials api nodes only, search requests go to search nodes only). Nothing here starts the
+/// dials it either (the mesh dials api nodes only, search requests go to search nodes only). With a mesh port the host
+/// name is the one its peers dial (<see cref="ClusterOptions.DialHost"/>: the listen address when one is set). Nothing here starts the
 /// mesh, so a search-only node opens no <c>MeshService.Stream</c> and refuses every one.</para>
 /// <para>On a node with the mesh listener the first write is awaited at start (api nodes may dial a search node as soon
 /// as it runs); elsewhere it is the loop's first step, so the start never waits on SQL for a row nobody dials. A failed
@@ -115,7 +116,9 @@ internal sealed class NodeRecordService(
     {
         try
         {
-            await _registry!.UpsertHeartbeatAsync(node.NodeId, node.HostName, Port, node.Version, node.Roles, ct);
+            int port = Port;
+            string host = port == 0 ? node.HostName : _options.DialHost(node.HostName);
+            await _registry!.UpsertHeartbeatAsync(node.NodeId, host, port, node.Version, node.Roles, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
