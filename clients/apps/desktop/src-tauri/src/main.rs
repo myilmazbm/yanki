@@ -98,7 +98,15 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         if other.test_probe {
             webview::probe_state(app);
         }
-        if other.test_bounds.is_some() || other.test_show || other.test_probe {
+        if let Some(id) = other.test_tray_item.as_deref() {
+            // As the user's click: only an item the menu has now.
+            let present = ui::menu_has(id);
+            shell.log.event("test.tray-item", json!({ "id": id, "present": present }));
+            if present {
+                ui::on_menu(app, id);
+            }
+        }
+        if other.test_bounds.is_some() || other.test_show || other.test_probe || other.test_tray_item.is_some() {
             return;
         }
     }
@@ -204,13 +212,17 @@ impl NewWindowDecision {
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
-    let config = config::parse(&argv);
+    let mut config = config::parse(&argv);
     if config.refused_test_switch {
         // A product build given a test switch: start nothing, write nothing (not even the log).
         std::process::exit(2);
     }
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
+    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
+    if update::starts_in_tray(&config, &paths.data) {
+        config.background = true;
+    }
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",
@@ -258,11 +270,13 @@ fn main() {
         paths,
         config,
     };
+    let updater = update::Updater::new(&shell);
 
     let app = tauri::Builder::default()
         // First: a second launch hands its arguments over and exits before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| second_instance(app, argv)))
         .manage(shell)
+        .manage(updater)
         .invoke_handler(tauri::generate_handler![
             bridge::desktop_hello,
             bridge::desktop_notify,
@@ -291,6 +305,7 @@ fn main() {
             if let Some(Ok(links::Route::Path(path))) = link.as_deref().map(links::parse) {
                 webview::open_path(&handle, path);
             }
+            update::start(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -31,6 +31,8 @@ export interface Front {
   }[];
   readonly requests: { at: number; method: string; path: string }[];
   readonly files: Map<string, { bytes: Buffer; name: string }>;
+  /** Answers a path in place of the node (the update round's altered manifests and packages); `undefined` passes. */
+  intercept: ((path: string) => { status: number; body: Buffer; type: string } | undefined) | null;
   down(): Promise<void>;
   up(): Promise<void>;
   close(): Promise<void>;
@@ -108,6 +110,7 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     pings: [],
     requests: [],
     files: new Map(),
+    intercept: null,
     async down() {
       const s = server;
       server = null;
@@ -175,6 +178,16 @@ export async function startFront(upstreamPort: number): Promise<Front> {
         return;
       }
       passThrough(req, res);
+      return;
+    }
+    const answer = front.intercept?.(url.pathname);
+    if (answer !== undefined) {
+      res.writeHead(answer.status, {
+        'Content-Type': answer.type,
+        'Content-Length': String(answer.body.length),
+        'Cache-Control': 'no-store',
+      });
+      res.end(answer.body);
       return;
     }
     const file = url.pathname.startsWith('/test-files/')

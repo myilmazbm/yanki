@@ -56,7 +56,7 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-fn core() -> Option<ICoreWebView2> {
+pub(crate) fn core() -> Option<ICoreWebView2> {
     CORE.with(|c| c.borrow().clone())
 }
 

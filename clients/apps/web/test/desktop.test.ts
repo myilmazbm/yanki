@@ -13,19 +13,27 @@ interface Call {
 
 function fakeShell(granted: () => boolean) {
   const calls: Call[] = [];
-  let listener: ((event: { payload?: unknown }) => void) | undefined;
+  // One listener per event the page listens to (`desktop://open`, `desktop://update`).
+  const callbacks = new Map<number, (event: { payload?: unknown }) => void>();
+  const events = new Map<string, number>();
   const internals = {
     invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
       calls.push({ cmd, args });
+      if (cmd === 'plugin:event|listen' && args !== undefined)
+        events.set(args.event as string, args.handler as number);
       if (!granted()) return Promise.reject(new Error(`Command ${cmd} not allowed by ACL`));
       return Promise.resolve(cmd === 'desktop_hello' ? { version: 1 } : null);
     },
     transformCallback(callback: (event: { payload?: unknown }) => void): number {
-      listener = callback;
-      return 1;
+      callbacks.set(callbacks.size + 1, callback);
+      return callbacks.size;
     },
   };
-  return { internals, calls, emit: (payload: unknown) => listener?.({ payload }) };
+  const emit = (payload: unknown) => {
+    const id = events.get('desktop://open');
+    if (id !== undefined) callbacks.get(id)?.({ payload });
+  };
+  return { internals, calls, emit };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

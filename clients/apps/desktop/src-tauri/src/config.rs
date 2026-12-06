@@ -1,5 +1,5 @@
 //! Command line. Product switches: `--background` (start at sign-in: tray only), `--open-link <yanki://…>`, `--quit`
-//! (asks a running shell to exit).
+//! (asks a running shell to exit), `--after-update` (the installer started the new version after an update).
 //!
 //! `--open-link` is the last switch read: everything after its value is ignored. The installer registers the
 //! protocol as `"<exe>" --open-link "%1"`, so whatever a link smuggles past `%1` (a quote, more switches) lands
@@ -19,6 +19,7 @@ use crate::policy::TestArgs;
 pub struct Config {
     pub background: bool,
     pub quit: bool,
+    pub after_update: bool,
     pub open_link: Option<String>,
     /// Any `--test-*` switch was given.
     pub test: bool,
@@ -36,8 +37,37 @@ pub struct Config {
     pub test_bounds: Option<(i32, i32, u32, u32)>,
     pub test_probe: bool,
     pub test_show: bool,
+    /// A tray menu item's id: chosen as if the user had clicked it, if the menu has it now (a second test launch).
+    pub test_tray_item: Option<String>,
+    /// The updater's test switches (update.rs).
+    pub test_update: TestUpdate,
     /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
     pub refused_test_switch: bool,
+}
+
+/// The updater's test switches (test build only; each one is named in update.rs where it is read).
+#[derive(Debug, Default, Clone)]
+pub struct TestUpdate {
+    /// More trusted manifest keys (SubjectPublicKeyInfo DER, standard base64): the scenario's key made in memory.
+    pub keys: Vec<String>,
+    /// More pinned package signers (SHA-256 of the certificate's SubjectPublicKeyInfo, hex).
+    pub signers: Vec<String>,
+    /// The package's Authenticode check is not made (the round's positive case; a signed package is the CI's). Read
+    /// only in a test build: the product build has no variant it could select (`package::PackageTrust`).
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub trust_package: bool,
+    /// `user`, `machine` or `none` in place of the installer's registry values.
+    pub install_kind: Option<String>,
+    /// The first path (`Network.loadNetworkResource`) fails at once: the second path takes over.
+    pub no_devtools: bool,
+    pub first_look_ms: Option<u64>,
+    /// The running version, in place of the build's (the start after an update).
+    pub version: Option<String>,
+    /// How the recorded installer's successive hand-overs end: an exit code each, `None` (`running`) still running
+    /// at the end of the watch; after the list, still running.
+    pub installer_exits: Vec<Option<i32>>,
+    /// The wait after a 1618 (ms), in place of fifteen minutes.
+    pub busy_retry_ms: Option<u64>,
 }
 
 pub fn parse(args: &[String]) -> Config {
@@ -52,6 +82,7 @@ pub fn parse(args: &[String]) -> Config {
         match a {
             "--background" => c.background = true,
             "--quit" => c.quit = true,
+            "--after-update" => c.after_update = true,
             "--open-link" => {
                 c.open_link = Some(value());
                 // Terminal: nothing after the link is read.
@@ -103,6 +134,16 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
         }
         "--test-probe" => c.test_probe = true,
         "--test-show" => c.test_show = true,
+        "--test-update-key" => c.test_update.keys.push(value()),
+        "--test-update-signer" => c.test_update.signers.push(value()),
+        "--test-update-trust-package" => c.test_update.trust_package = true,
+        "--test-update-install-kind" => c.test_update.install_kind = Some(value()),
+        "--test-update-no-devtools" => c.test_update.no_devtools = true,
+        "--test-update-first-look-ms" => c.test_update.first_look_ms = value().parse().ok(),
+        "--test-update-version" => c.test_update.version = Some(value()),
+        "--test-update-installer-exit" => c.test_update.installer_exits.push(value().parse().ok()),
+        "--test-update-busy-retry-ms" => c.test_update.busy_retry_ms = value().parse().ok(),
+        "--test-tray-item" => c.test_tray_item = Some(value()),
         _ => {}
     }
 }
