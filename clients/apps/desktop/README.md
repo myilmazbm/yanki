@@ -104,9 +104,10 @@ veren test koşuları `--test-own-proxy-resolver` da verir.
 ## Güncelleyici
 
 `update.rs` (düzen, zamanlama, iki yol, devir), `update/verify.rs` (bildirimin kuralı, saf mantık; sunucunun
-`ReferenceShellVerifier.cs`'iyle adım adım ve gerekçe gerekçe aynı), `update/store.rs` (kabul edilen sıra ve son deneme,
-`update-state.json`), `update/rules.rs` (kurulum türü, bakış zamanları, sayfanın "bak"ının sınırı, yeniden deneme,
-sessiz an), `update/package.rs` (kilitli tanıtıcı, SHA-256, Authenticode ve imzalayan, `msiexec` devri), `update/winhttp.rs`
+`ReferenceShellVerifier.cs`'iyle adım adım ve gerekçe gerekçe aynı), `update/store.rs` (kabul edilen sıra, son deneme ve indirildikten
+sonra reddedilen paket, `update-state.json`), `update/rules.rs` (kurulum türü: makinede makine kurulumu varsa yalnız "yeni
+sürüm var"; bakış zamanları, sayfanın "bak"ının sınırı, sürümü değiştirmemiş bir devrin tekrarlanmaması, reddedilen
+paketin yeniden indirilmesi, sessiz an), `update/package.rs` (kilitli tanıtıcı, SHA-256, Authenticode ve imzalayan, `msiexec` devri), `update/winhttp.rs`
 (ikinci yol). İşletim tarafı ve günlük satırları: `docs/operations.md` 15.7.
 
 - **Anahtarlar ve imzalayanlar derlemede verilir**: `YANKI_UPDATE_KEYS` (P-256 SubjectPublicKeyInfo DER, base64, virgülle) ve

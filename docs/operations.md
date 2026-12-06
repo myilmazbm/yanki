@@ -2009,23 +2009,30 @@ kimlik doğrulaması isteyen (407) bir proxy'de ikinci yol sınanmadı (laboratu
 2. Kabul ettiği sırayı **önce saklar**, sonra davranır: `%LOCALAPPDATA%\Yanki\Desktop\update-state.json` (yalnız kabuk
    yazar; sayfanın dosya sistemine yolu yoktur). Saklayamazsa (disk dolu) hiçbir şey yapmaz.
 3. Sürüm çalışandan büyük değilse ya da bildirim sürüm sunmuyorsa (geri çekme) bir şey yapmaz.
-4. **Kurulum türü** (kurucunun `SOFTWARE\Yanki\Desktop\InstallDir` değeri): kabuk HKLM'nin klasöründe çalışıyorsa (BT'nin
-   makineye kurduğu) yalnız "yeni sürüm var" der, hiçbir şey indirmez; güncellemeyi BT aynı MSI ile dağıtır (K4). HKCU'nun
+4. **Kurulum türü** (kurucunun `SOFTWARE\Yanki\Desktop\InstallDir` değeri): makinede makine kurulumu varsa (HKLM'de
+   `InstallDir` mevcut) kabuk hangi klasörden çalışırsa çalışsın yalnız "yeni sürüm var" der, hiçbir şey indirmez;
+   güncellemeyi BT aynı MSI ile dağıtır (K4; kullanıcının kendi kopyası da böyle, 17.1). Makine kurulumu yokken HKCU'nun
    klasöründe çalışıyorsa (kullanıcının kendine kurduğu) kendini günceller. İkisi de değilse (kurulmamış, kopyalanmış
    klasör) hiç bakmaz.
 5. Paketi kabuğun kendi klasörüne (`...\Desktop\updates\`) indirir; boyutu ve SHA-256'yı imzalı bildirimle karşılaştırır.
+   Reddettiği bir paketi her bakışta yeniden indirmez: imzalayanı reddedilen paket (aynı SHA-256) bir daha indirilmez,
+   imzalı olmayan baytlar geldiyse aynı paket bir gün sonra yeniden indirilir; yeni bir zarf (başka SHA-256) hemen.
 6. Dosyayı kimsenin yazamayacağı, adını değiştiremeyeceği ve silemeyeceği biçimde açar; aynı tanıtıcıdan boyutu, SHA-256'yı
    ve **Authenticode** imzasını (dosyanın kendi gömülü imzası, Windows'un güvendiği bir köke zincir, kod imzalama; iptal
    listesi çevrimiçi denetlenmez) yeniden denetler ve imzalayanı **kimliğiyle** karşılaştırır: imzalayan sertifikanın açık
    anahtarının SHA-256'sı kabuğa derlenmiş listede olmalıdır (görünen ad değil; liste sertifika değişimine izin verir).
-7. Kullanıcı uzaktayken (pencere kapalı, tepside; ya da on dakikadır klavye ve fare kullanılmamış) aynı denetimi bir kez
-   daha yapar, tanıtıcı açıkken `msiexec /i <dosya> /qn /norestart RELAUNCH=1`'i başlatır ve kapanır. Kurucu dosyaları
-   değiştirir ve yeni sürümü `--after-update` ile açar.
+7. Kullanıcı uzaktayken (pencere kapalı, tepside; ya da on dakikadır klavye ve fare kullanılmamış) bildirimi bir kez daha
+   alır: paket hâlâ sunuluyorsa (aynı sürüm, aynı SHA-256; arada geri çekilmemiş ve daha yenisi çıkmamış) aynı denetimi bir
+   kez daha yapar, tanıtıcı açıkken `msiexec /i <dosya> /qn /norestart RELAUNCH=1`'i başlatır ve kapanır. Kurucu dosyaları
+   değiştirir ve yeni sürümü `--after-update` ile açar; devir pencere tepsideyken yapıldıysa yeni sürüm de tepside açılır.
+   Paket artık sunulmuyorsa silinir ve hiçbir şey kurulmaz.
 
-**Kurulum başarısız olursa** eski sürüm yerinde kalır ve çalışır. Aynı paket ancak bir gün sonra ve en çok üç kez yeniden
-denenir; daha yeni bir paket (yeni sürüm) hemen denenir. Böylece başarısız bir kurulum döngüye girmez, geçici bir engel
-(dolu disk, kapanmamış süreç) ertesi gün aşılır. Üç denemeden sonra o masaüstü bir sonraki sürümü bekler ya da BT'nin
-dağıtımıyla güncellenir.
+**Kurulum başarısız olursa** eski sürüm kurulu kalır, ama kabuk devirde kapandığı için kullanıcı onu yeniden açana kadar
+kapalıdır; açıldığında köşedeki not yeni sürümün kurulamadığını ve BT'ye başvurulmasını söyler. Sonunda sürümü değişmemiş
+bir deneme o paket için kullanıcı istemeden yeniden denenmez (17.1, liderin ikinci kuralı): kabuk `msiexec`'in çıkış kodunu
+göremez, ve 0, 3010 ve 1618 dışındaki her kod o paket için kalıcıdır (sık görülen 1625: kullanıcı kurulumu sistem ilkesiyle
+yasak). Daha yeni bir paket (yeni sürüm ya da yeniden yayımlanmış paket) hemen denenir. Kullanıcının yeniden denemeyi
+başlatabileceği bir yol M4'te yoktur; o masaüstü bir sonraki sürümü bekler ya da BT'nin dağıtımıyla güncellenir.
 
 **Sürüm değerleri derlemede verilir, depoda durmaz.** Kabuğun güvendiği bildirim anahtarları `YANKI_UPDATE_KEYS` (açık
 anahtarların SubjectPublicKeyInfo DER'i, standart base64, virgülle), beklenen imzalayanlar `YANKI_UPDATE_SIGNERS`
@@ -2038,28 +2045,30 @@ MSI'ın sürümüyle aynı olmalıdır.
 
 **Kullanıcı ne görür.** Pencerenin köşesinde küçük, odak almayan bir not (yalnız masaüstü uygulamasında): BT'nin kopyasında
 "yeni sürüm çıktı, BT güncelleyecek"; kendi kopyasında "yeni sürüm hazırlanıyor", "hazır, uzaklaştığınızda yeniden
-başlayacak", "yeniden başlıyor"; yeni sürüm açıldığında "güncellendi". Soru sormaz, onay istemez. **Yönetici** ne gördüğünü
+başlayacak", "yeniden başlıyor"; yeni sürüm açıldığında "güncellendi"; kurulum olmadıysa "yeni sürüm kurulamadı,
+kullandığınız sürüm çalışıyor, BT'ye başvurun". Soru sormaz, onay istemez. **Yönetici** ne gördüğünü
 `yanki updates list` ve denetim günlüğüyle bilir; masaüstlerinin hangi sürümde olduğu sunucuya bildirilmez (M4'te yok).
 
-**Bir masaüstü neden güncellenmedi.** Kabuğun günlüğü `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'dir (adres ya da
-kişisel veri taşımaz). `update.` ile başlayan satırlar:
+**Bir masaüstü neden güncellenmedi.** Kabuğun günlüğü `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'dir (kişisel veri
+taşımaz; düğümün kökenini taşır). `update.` ile başlayan satırlar:
 
 | Satır | Anlamı |
 |---|---|
 | `update.start` | Açılış: kurulum türü (`kind`: `user`, `machine`, `none`), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
 | `update.off` | Bakmıyor: `not installed` (kurulum klasöründe çalışmıyor) ya da `no trusted key` (anahtarsız derleme) |
-| `update.manifest` | Bildirim isteği: köken, yol (`devtools`, `winhttp`), birinci yolun hatası, HTTP durumu |
-| `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`) |
+| `update.manifest` | Bildirim isteği: neden (`trigger`: `schedule`, `page`, devirden önceki `hand-over`), köken, yol (`devtools`, `winhttp`), birinci yolun hatası, HTTP durumu |
+| `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`, `refused before`: aynı paket daha önce reddedildi) |
 | `update.current` | Kurulacak bir şey yok (sürüm çalışandan büyük değil ya da geri çekme) |
 | `update.not-installing` | Yeni sürüm var ama bu kopya kurmuyor: `installed for the machine`, `no pinned signer in this build`, `earlier attempts failed` |
 | `update.package` | Paket indirmesi: yol, süre, hata |
-| `update.handed-over` | `msiexec`'e verildi (`attempt`: bu paketin kaçıncı denemesi) |
+| `update.offer-changed` / `update.recheck-failed` | Devirden hemen önce: paket artık sunulmuyor (geri çekildi ya da daha yenisi var; paket silindi) / bildirim alınamadı (devir bir sonraki bakışa kaldı) |
+| `update.handed-over` | `msiexec`'e verildi |
 | `update.applied` / `update.install-failed` | Açılışta son devrin sonucu: yeni sürüm çalışıyor / eski sürüm hâlâ çalışıyor |
 | `update.store-failed` | Sıra ya da deneme kaydı yazılamadı (disk); bu bakışta hiçbir şey yapılmadı |
 
 Bildirim reddi çoğu zaman yayın tarafını gösterir (`unknown key`: kabuğa derlenmemiş anahtarla imza; `sequence`: daha eski bir
 zarf ya da elle silinip yeniden kurulmuş bir veritabanı); `signer` ve `authenticode` MSI'ın imzasını ya da kabuğa derlenmiş
-imzalayan listesini. `update-state.json`'u silmek kabuğun kabul ettiği sırayı unutturur (yalnız o kullanıcının kendisi
+imzalayan listesini. `update-state.json`'u silmek kabuğun kabul ettiği sırayı, son denemeyi ve reddedilen paketi unutturur (yalnız o kullanıcının kendisi
 yapabilir); masaüstü bir sonraki bakışta sunulan zarfı yeniden kabul eder.
 
 **Laboratuvarın ve CI koşucusunun sınayacakları** (bu makinede kurulum yapılmaz, K13): gerçek `msiexec` devri ve yeniden
