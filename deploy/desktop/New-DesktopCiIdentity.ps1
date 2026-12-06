@@ -114,7 +114,9 @@ $signer = New-RunSigner 'CN=Yanki CI throw-away signer'
 $other = New-RunSigner 'CN=Yanki CI throw-away other signer'
 
 # --- 2. Trust the root, then delete its private key -----------------------------------------------------------------
-$public = [Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadCertificate($root.RawData)
+# The public part only. X509Certificate2(byte[]) rather than X509CertificateLoader (.NET 9, PowerShell 7.5 and later):
+# the runner image's pwsh may still be 7.4 (.NET 8).
+$public = [Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]] $root.RawData)
 $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
 $store.Open('ReadWrite')
 try { $store.Add($public) } finally { $store.Close() }
