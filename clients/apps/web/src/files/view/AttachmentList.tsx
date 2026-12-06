@@ -145,8 +145,11 @@ function Tile({
   const name = shownName(attachment.name);
   const size = formatSize(attachment.size, format);
   const state = shownState(attachment, allowed);
-  // What the server said when the person tried to download a file the announced policy forbids.
-  const [tried, setTried] = useState<'notScannedRefused' | 'tryDownloadFailed'>();
+  // What the server said when the person tried to download a file the announced policy forbids,
+  // and whether it is being asked (a second press meanwhile asks nothing).
+  const [tried, setTried] = useState<Tried>();
+  const [checking, setChecking] = useState(false);
+  const asking = useRef(false);
   const words =
     pending && state === 'scanning'
       ? t('sending')
@@ -177,14 +180,20 @@ function Tile({
       className="shrink-0"
       tabIndex={tabIndex}
       aria-label={t('tryDownloadFile', { name })}
+      aria-busy={checking}
       onClick={() => {
+        if (asking.current) return;
+        asking.current = true;
+        setChecking(true);
         void tryDownload(url).then((answer) => {
+          asking.current = false;
+          setChecking(false);
           setTried(answer);
-          if (answer !== undefined) announce(t(answer));
+          announce(t(answer));
         });
       }}
     >
-      {t('tryDownload')}
+      {t(checking ? 'tryDownloadChecking' : 'tryDownload')}
     </Button>
   ) : null;
 
@@ -263,14 +272,24 @@ function Tile({
   );
 }
 
+/** The words for what a "try to download" found. */
+type Tried =
+  | 'notScannedStarted'
+  | 'notScannedRefused'
+  | 'tryDownloadFailed'
+  | 'tryDownloadSignIn'
+  | 'tryDownloadGone';
+
 /**
  * Asks the server whether a file the announced policy forbids may be downloaded now (one ranged read
- * of its first byte) and, when it may, starts the download. `undefined`: started; otherwise the
- * words for what happened (`409`: this server does not allow unscanned files).
+ * of its first byte) and, when it may, starts the download; returns the words for what happened.
+ * `409`: the file's state does not allow it (on this server: not scanned; a share object that no
+ * longer matches its row answers the same, T11). `401`: the session ended. `403`/`404`: the file is
+ * out of reach (the message deleted, the person no longer a member). The download that follows an
+ * allowed answer is a second request the tile does not see: if it fails (the session ended in
+ * between, another node's policy not yet changed), the browser's download list says so.
  */
-async function tryDownload(
-  url: string,
-): Promise<'notScannedRefused' | 'tryDownloadFailed' | undefined> {
+async function tryDownload(url: string): Promise<Tried> {
   try {
     const response = await fetch(url, {
       credentials: 'same-origin',
@@ -278,6 +297,8 @@ async function tryDownload(
     });
     void response.body?.cancel();
     if (response.status === 409) return 'notScannedRefused';
+    if (response.status === 401) return 'tryDownloadSignIn';
+    if (response.status === 403 || response.status === 404) return 'tryDownloadGone';
     if (!response.ok) return 'tryDownloadFailed';
   } catch {
     return 'tryDownloadFailed';
@@ -286,7 +307,7 @@ async function tryDownload(
   link.href = url;
   link.download = '';
   link.click();
-  return undefined;
+  return 'notScannedStarted';
 }
 
 /** The inside of a picture's box: the placeholder, then the preview once it is there. */

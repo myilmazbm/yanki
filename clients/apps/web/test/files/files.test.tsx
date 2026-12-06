@@ -162,6 +162,47 @@ test('a file not scanned under a forbidding policy: nothing is asked until "try 
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=0-0');
 });
 
+test('"try to download" allowed now: one probe for two presses, the download starts, the tile says so', async () => {
+  let answer: (response: Response) => void = () => undefined;
+  const fetch = vi.fn(
+    (_url: string, _init?: RequestInit) =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  const tv = createTranslator(viewMessages, 'tr');
+  render(
+    <AttachmentList
+      layout={LAYOUT}
+      box={pictureBox}
+      conversationId={CONVERSATION}
+      attachments={[attachment({ state: 4 })]}
+      tabIndex={0}
+    />,
+    { wrapper: timeline.providers(new timeline.FakeChat()) },
+  );
+  const button = screen.getByRole('button', { name: tv('tryDownloadFile', { name: 'foto.jpg' }) });
+  act(() => {
+    button.click();
+  });
+  act(() => {
+    button.click();
+  });
+  expect(button.textContent).toBe(tv('tryDownloadChecking'));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=0-0');
+  await act(async () => {
+    answer(new Response('x', { status: 206 }));
+    await Promise.resolve();
+  });
+  await screen.findByText(tv('notScannedStarted'), { exact: false });
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(button.textContent).toBe(tv('tryDownload'));
+  click.mockRestore();
+});
+
 test('a pasted picture keeps its own name; only a nameless one gets the generated name', () => {
   expect(hasOwnName('tatil.jpg')).toBe(true);
   for (const generic of ['', ' ', 'image.png', 'Image.JPG', 'image.jpeg'])

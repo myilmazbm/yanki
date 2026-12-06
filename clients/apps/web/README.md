@@ -153,8 +153,12 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   ekranda görününce istenir ve `blob:` adresiyle çizilir; yer tutucu (blurhash) tuvale çizilir. Duyurulan politika taranmamış
   dosyayı yasaklarken kutu "taranmadı" sözlerini korur, önizleme istemez, görüntüleyici açmaz ve tek eylem sunar: "İndirmeyi
   dene". Basılınca sunucuya tek küçük istek gider (ilk baytın aralıklı okuması, `Range: bytes=0-0`); izin varsa asıl indirme
-  başlar, `409`'da kutu bu sunucunun taranmamış dosyaların indirilmesine izin vermediğini söyler. Basılmadan hiçbir şey
-  istenmez; politika izin verirken her şey yukarıdaki gibidir.
+  başlar ve kutu "bu sunucu indirmeye izin verdi, dikkatle açın" der, `409`'da bu sunucunun taranmamış dosyaların
+  indirilmesine izin vermediğini söyler (paydaki nesnesi satırıyla uyuşmayan dosya da `409` alır, T11; ayırt edilmez),
+  `401`'de oturumun bittiğini, `403`/`404`'te dosyaya artık erişilemediğini; ağ hatası ve `5xx` "yeniden deneyin" der. Soru
+  sürerken düğme "Soruluyor" der ve ikinci basış bir şey sormaz. İzinli yanıttan sonraki asıl indirme ikinci bir istektir;
+  arada oturum biter ya da başka bir düğüm eski politikayı tutarsa başarısızlığı tarayıcının indirme listesi söyler, kutu
+  görmez (kabul edilen boşluk). Basılmadan hiçbir şey istenmez; politika izin verirken her şey yukarıdaki gibidir.
 - **Küçük resim** (`runtime/thumbnail.ts`): `createImageBitmap` yön bilgisini uygular ve tarayıcının görsel çözücüsünde çözer ve
   küçültür; JPEG (en uzun kenar 480 px) ve blurhash (4 × 3) üretilir; dosyalar sırayla, bellekte bir görselin çözülmüş hâli
   durur; 50 MiB'tan büyük ya da çözülemeyen görsel önizlemesiz gider. Çözmeden önce boyut görsel öğesinin başlık okumasıyla
