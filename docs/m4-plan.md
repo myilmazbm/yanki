@@ -659,7 +659,37 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
 - `main` doğrulamaları: 89f9f98 (07:59Z) yük altında bilinen tek testle (yüz kullanıcılı sıra testi; tek başına 3/3 geçti);
   829d0db (08:36Z) bütünüyle yeşil (web 41 akış, .NET 1.867 test, kabuk 56 test, ilk yük 245,69 kB).
-- Çalışıyor: `m4-search-files`, `m4-mixseam` (o testin nedeni ve düzeltmesi), `m4-desktop-leave`.
+- `m4-search-files` yazıldı, okundu, ölçümü yinelendi; birleşmedi. İnceleme: ad yalnız kesilmiş kelimeleriyle dizine
+  giriyor, sorgu ise kesilmiyor (`_ . : ' ,` kelimenin içinde kalır); `rapor.pdf` ya da adın tamamı yazılınca sonuç
+  çıkmıyor. Karar: her ad bir kez de **kesilmeden** dizine yazılır (aynı alanların bir değeri daha, aynı konum boşluğuyla);
+  sorgular değişmez, gövdeler M3'teki gibi eşleşir; biçim 5 kalır. Bilinen sınır protokole yazılır: birleşik bir
+  parçanın ortasında biten ad parçası bulunmaz (`rapor_2024.final`). Ölçüm (tanılama; 10 milyon mesaj, taban ve yeni
+  dönüşümlü dört çift): p50 oranı 0,97–1,03, p99'da yeni dört çiftte de daha düşük; dosyalı dizin +%1,6; besleme
+  okumasında dosya mesajı başına ~4 µs. Karar turu çalışıyor (uygula, bağımsız oku, düzelt).
+- **Liderin üç kaydı (2026-12-06)**: (a) pilot 08:04–08:06Z arasında benim hatamla durdu: sıra ayırmak için
+  oluşturduğum `machine-reserved.flag` pilotun durdurma dosyasıdır; o günün satırına gerçek nedeniyle yazılır; dosya
+  yalnız kayıtlı ölçüm içindir, sıra betiğim artık onu kullanmaz. (b) `m4-web-files` birleştikten sonraki üç "bütünüyle
+  yeşil" doğrulama tam değildi: pilot aracının tür denetimi `main`de düşüyordu (web'in tembel kataloglara taşınan
+  metinlerini eski yerinde arıyor) ve derleme önbelleği eski başarıyı geri oynatıyordu (araç web kaynaklarını bildirmeden
+  okuyor); çalışan pilot etkilenmedi (kendi klasöründeki derlenmiş kopyadan çalışır). Doğrulama betiği artık önbelleksiz
+  koşar; düzeltme `m4-pilot-keys`. (c) Sahibin ekranındaki 32 "Windows Güvenliği" penceresi güvenlik duvarı bildirimidir
+  ve bizim bütünleştirme testlerimizden gelir: ağ dinleyicisi bütün adresleri dinler, her yeni çalışma klasöründe iki
+  program için Windows bir kez sorar. Pencerelere ve kurallara dokunulmadı (sahibin); neden `m4-loopback-mesh` ile
+  kalkar: ağ dinleyicisine isteğe bağlı dinleme adresi, geliştirme makinesinde her düğüm yalnız yerel adreste, bunu
+  koruyan bir denetim.
+- `m4-mixseam` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Haftalardır "nedeni belirsiz" diye izlenen
+  yüz kullanıcılı sıra testi: **sunucu doğruydu, test yanlış yerde düşüyordu**. Okuyucusu geride kalan bağlantının
+  gönderim kuyruğu (256 çerçeve) taşar; sunucu o konuşmanın kuyruktaki çerçevelerini atar ve ilk atılanın yerine
+  "yeniden eşitle" koyar (protokolün "Sınırlar ve hız" kuralı). Test bunu hata sayıyordu; artık bir istemcinin yaptığını
+  yapıyor (iki su işaretini tutar, geçmişi ve değişiklikleri onlardan sonra okur, canlı okumaya döner). Denetimi
+  gevşemedi, iki yerde sıkılaştı: canlıda iki kez görülen değişiklik düşürür; ilk "yeniden eşitle" geldiğinde elde sıra
+  boşluğu tutulamaz. Bilerek açılan boşlukla düştüğü gösterildi. O günkü düşüşte hangi bağlantıların taştığı bilinmiyor
+  (sayaç taşma olaylarını sayıyor, çerçeveleri değil; test artık bağlantı başına aldığı çerçeveyi yazıyor). Kalan küçük iş
+  (bir sonraki küçük düzeltme paketine): `yanki.realtime.delivery.resync_required` sayacı belgelendiği gibi yalnız
+  gerçekten kuyruğa konan çerçeveyi saysın (bugün her taşma olayını sayıyor).
+- Çalışıyor: `m4-search-files` (karar turu), `m4-desktop-leave`, `m4-loopback-mesh`, `m4-pilot-keys`.
+- Sıradaki küçük düzeltme paketi (`m4-followups-2`): yeniden eşitleme sayacının anlamı; yönetici dosya ekranında
+  `files.upload_stalled_parts` serisi (iki dilde).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

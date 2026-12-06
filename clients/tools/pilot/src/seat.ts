@@ -139,7 +139,7 @@ const BOTH = [CATALOGS.tr, CATALOGS.en] as const;
  * is revoked, and the pilot has no sign-in page to come back through (P21 (b)).
  */
 const SIGN_OUT = BOTH.flatMap((t) => [
-  t.settings('signOut'),
+  t.settingsPage('signOut'),
   t.shell('signOut'),
   // "Yine de oturumu kapat": signing out with sends still waiting, after the first ask.
   t.data('pendingSignOut'),
@@ -1110,13 +1110,13 @@ export class Seat extends Person {
     const page = this.page;
     const t = this.t;
     await this.#step(`type @${name}`, () => typeInto(field, `@${name}`));
-    const list = page.getByRole('listbox', { name: t.composer('mentionListLabel') });
+    const list = page.getByRole('listbox', { name: t.composerParts('mentionListLabel') });
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
     const option = list.getByRole('option', { name: new RegExp(`^\\s*@?${escaped}(\\s|$)`, 'i') });
     const quiet = [
-      t.composer('mentionNone'),
-      t.composer('mentionFailed'),
-      t.composer('mentionTypeName'),
+      t.composerParts('mentionNone'),
+      t.composerParts('mentionFailed'),
+      t.composerParts('mentionTypeName'),
     ];
     const status = page.getByRole('status').filter({
       hasText: new RegExp(
@@ -1186,7 +1186,9 @@ export class Seat extends Person {
           `after typing, ${what} held ${String(value.length)} characters where ${String(expected.length)} were meant`,
         );
       // A list the text opened by itself (an "@" in plain text) would take the Enter.
-      const lists = this.page.getByRole('listbox', { name: this.t.composer('mentionListLabel') });
+      const lists = this.page.getByRole('listbox', {
+        name: this.t.composerParts('mentionListLabel'),
+      });
       if (await isShown(lists)) await field.press('Escape');
       this.#inTime();
       await field.press('Enter');
@@ -1565,7 +1567,7 @@ export class Seat extends Person {
         const text = rest(1);
         if (text.trim() === '') throw new SeatError('edit to what? give the new text');
         await this.#menu(row, t.actions('edit'));
-        const editor = this.page.getByRole('textbox', { name: t.composer('editLabel') });
+        const editor = this.page.getByRole('textbox', { name: t.composerParts('editLabel') });
         await this.#step('reach the edit field', () => visible(editor));
         const list = pieces(text);
         try {
