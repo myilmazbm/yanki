@@ -233,13 +233,36 @@ export async function measureBudgets(
       const start = await shell.waitFor('process.start');
       await shell.waitFor('bridge.granted', () => true, 60_000);
       const { browser, page } = await attach(memPort, rig.front.origin);
+      // Each conversation counts as opened once its own timeline is in: the timeline is keyed by the conversation
+      // (Timeline.tsx), so the previous one's feed leaves the document first; its history answer is awaited when the
+      // page asks for one (a conversation the local store already holds may not ask).
+      const opened: { history: boolean; rows: number }[] = [];
       for (const id of conversations.slice(0, 5)) {
-        await page.evaluate((path) => {
-          history.pushState({}, '', path);
+        const path = `/chat/${id}`;
+        const previous =
+          new URL(page.url()).pathname === path ? null : await page.$('[role="feed"]');
+        const history = page
+          .waitForResponse(
+            (r) => r.url().includes(`/api/v1/conversations/${id}/messages`) && r.ok(),
+            { timeout: 10_000 },
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+        await page.evaluate((to) => {
+          window.history.pushState({}, '', to);
           dispatchEvent(new PopStateEvent('popstate'));
-        }, `/chat/${id}`);
+        }, path);
+        if (previous !== null)
+          await page.waitForFunction((el) => !el.isConnected, previous, { timeout: 30_000 });
         await page.waitForSelector('[role="feed"] [data-row]', { timeout: 30_000 });
+        const asked = await history;
         await sleep(800);
+        opened.push({
+          history: asked,
+          rows: await page.locator('[role="feed"] [data-row]').count(),
+        });
       }
       const cdp = await browser.newBrowserCDPSession();
       const gpu = (await cdp.send('SystemInfo.getInfo')) as {
@@ -255,6 +278,7 @@ export async function measureBudgets(
       const mb = (n: number) => +(n / 1048576).toFixed(1);
       return {
         processes: tree.length,
+        opened,
         webview2InTree: inTree,
         webview2OfProfile: ofProfile,
         privateWorkingSetMB: mb(tree.reduce((a, p) => a + p.privateWorkingSet, 0)),

@@ -96,9 +96,10 @@ const conditions: Record<string, unknown> = {
     sha256: createHash('sha256').update(exe).digest('hex'),
     builtAt: statSync(shellExe).mtime.toISOString(),
     differsFromProduct:
-      'test switches (data folder under the run, in-memory registry, recorded notifications and links), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is never shown (--test-hidden), the product shows it at the first paint',
+      'test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every timed start (--test-debug-port; the harness attaches through it after the first paint to read the time), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is never shown (--test-hidden), the product shows it (without activation) at the first paint. None of these differences is quantified by this tool.',
   },
-  window: 'hidden (--test-hidden): WebView2 paints, the host window is not shown',
+  window:
+    'hidden (--test-hidden): WebView2 paints, the host window is never shown, so presenting to a shown window is not part of the measured time (the product shows it at the first paint)',
   machine: {
     cpuModel: cpus()[0]?.model,
     logicalProcessors: cpus().length,
