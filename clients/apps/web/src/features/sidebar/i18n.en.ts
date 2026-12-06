@@ -7,13 +7,6 @@ export default {
   listLabel: 'Chats',
   newChat: 'New chat',
   jumpTo: 'Go to a chat',
-  jumpShortcut:
-    'Ctrl+G opens it from anywhere, the message field included (Ctrl+K when not typing).',
-  jumpTitle: 'Go to a chat',
-  jumpDescription: 'Type its name; Enter opens the selected chat.',
-  jumpField: 'Chat name',
-  jumpResults: 'Matching chats',
-  jumpNoMatch: 'No chat has this name.',
   empty: 'You have no chats yet.',
   emptyAction: 'Start a new chat',
   notReady: 'Loading chats…',

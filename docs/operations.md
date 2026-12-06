@@ -1465,6 +1465,7 @@ zaten kaydettiği aletleri okur.
 | `files.verdicts{outcome=failed}` | toplam | (M4) Taranamayan dosyalar (parça uyuşmazlığı, tarayıcı hatası, süre): hiçbir zaman indirilemez |
 | `files.check_ms` | dağılım | (M4) `worker` düğümünde bir dosyanın denetimi: okuma, özet ve tarama (yavaş pay ya da tarayıcı burada görünür) |
 | `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
+| `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): çoğunlukla istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır. Yavaş pay ya da kesintisiyle birlikte yükselirse HTTP/2'de aynı bağlantının okumayan akışlarının alma penceresini tutması da olabilir (`docs/protocol.md` "HTTP/2'de sınır"): istemci canlıdır, parçayı yeniden gönderir |
 | `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
 | `process.cpu_ms` | artış | Sürecin dakikada kullandığı işlemci süresi (60.000 = bir çekirdek tam dolu) |
 | `process.working_set_bytes` | anlık değer | Sürecin fiziksel belleği |
@@ -1753,7 +1754,7 @@ koduna aittir.
 | Aralık | Sahibi | Kullanılan | Ayrıntı |
 |---|---|---|---|
 | 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay geri geldi, 4002 denetim SQL'e yazılamadı | §13.2 |
-| 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu | `docs/protocol.md` "Yükleme (T8)" |
+| 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu, 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
 | 4300–4399 | Tarama işi ve tarayıcı | 4300–4315 | §14.6 |

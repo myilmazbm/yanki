@@ -21,11 +21,12 @@ import { ActivityPage } from '../../src/features/activity/ActivityPage.tsx';
 import { Composer } from '../../src/features/composer/index.ts';
 import { validateSearchParams } from '../../src/features/search/routes.ts';
 import { SearchPage } from '../../src/features/search/SearchPage.tsx';
-import { describe as describeNotification } from '../../src/features/settings/TabNotifier.tsx';
+import { describe as describeNotification } from '../../src/features/settings/notifications.tsx';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { Body } from '../../src/features/timeline/Body.tsx';
 import { textMessages } from '../../src/text/messages.ts';
+import { plainText } from '../../src/text/plainText.ts';
 import { UiProvider } from '../../src/ui/index.ts';
 import * as nav from '../nav/fake-chat.ts';
 import { renderAt } from '../teams/render.tsx';
@@ -98,6 +99,7 @@ const PLACES: readonly (readonly [string, (locale: Locale) => Promise<string>])[
         createTranslator(settingsMessages, locale),
         createTranslator(textMessages, locale)('everyone'),
         'full',
+        plainText,
       );
       return Promise.resolve(said.body);
     },

@@ -7,15 +7,15 @@ import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { useSignOut } from '../../shell/useSignOut.ts';
 import {
   Button,
-  RadioGroup,
   setLocalePreference,
   setThemePreference,
   Spinner,
-  Switch,
   useLocalePreference,
   useT,
   useThemePreference,
 } from '../../ui/index.ts';
+import { RadioGroup } from '../../ui/RadioGroup.tsx';
+import { Switch } from '../../ui/Switch.tsx';
 import { settingsPageMessages } from './page/messages.ts';
 import {
   requestNotifyPermission,

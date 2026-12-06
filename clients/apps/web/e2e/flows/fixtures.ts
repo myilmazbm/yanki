@@ -86,7 +86,8 @@ interface Guard {
 /** The production policy's script rule (server/src/Yanki.Server/Hosting/SecurityHeaders.cs). */
 const SCRIPT_RULE = "script-src 'self';";
 
-function serverView(request: APIRequestContext): ServerView {
+/** The server's view over a request context that carries a session (also the desktop harness's, harness/people.ts). */
+export function serverView(request: APIRequestContext): ServerView {
   return {
     async get<T>(path: string): Promise<T> {
       const response = await request.get(path);

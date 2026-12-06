@@ -74,7 +74,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
 2. **Yükleme kesintiden kurtulur**: 100 MB'lık dosya web'de ve masaüstünde yüklenirken ağ üç kez kesilir (parçanın ortasında,
    iki parça arasında, tamamlama isteğinde; her biri 30 sn). Yükleme tamamlanmış parçaları yeniden göndermeden sürer (gönderilen
    bayt ≤ dosya + iki parça), paydaki dosyanın SHA-256'sı kaynağınkine eşittir, tam bir mesaj oluşur, tarama biter ve önizleme
-   görünür. Her yüzeyde beş koşu, hepsi geçer (bu makinede, kurulum gerektirmeden). **Düğüm değişimi** ayrı gösterilir: aynı SQL'i
+   görünür. Her yüzeyde beş koşu, hepsi geçer (bu makinede, kurulum gerektirmeden). Kesintinin iki türü de gösterilir
+   (2026-12-06'da eklendi): düğümün haberdar olduğu kesinti (beş koşu budur) ve **sessiz kesinti** (düğüme haber gitmez;
+   düğüm bayt gelmeyen parça isteğini 30 sn sonra kendisi keser; her yüzeyde en az bir koşu, kesilen parçanın yeniden
+   gönderiminin kabulü kuralsız hâlde ölçülenin belirgin altında bir sürede). **Düğüm değişimi** ayrı gösterilir: aynı SQL'i
    ve payı paylaşan iki düğümde parçalar düğümler arasında dönüşümlü gider, biri yüklemenin ortasında yeniden başlatılır ve
    tamamlama öteki düğüme düşer (sunucu bütünleştirme testi; tarayıcı tek kökenlidir, iki düğümü ancak bir yük dengeleyici
    arkasında görür).
@@ -97,7 +100,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
 7. **Masaüstü bütçeleri** (plan-v1 §6): açılıştan boyanmış arayüze ≤ 1,0 sn (pencere ilk boyamaya kadar gizli; ılık açılış,
    beş koşunun ortancası; arayüz T1 gereği ağdan gelir), mesajlaşmada bellek ≤ 300 MB (uygulamanın süreç ağacının özel çalışma kümelerinin toplamı:
    Görev Yöneticisi'nin uygulama için gösterdiği sayı; beş konuşma açıldıktan sonra; çalışma kümesi toplamı ve özel bayt
-   yanında yazılır). Bu makinede, derlenmiş kabuk kurulmadan çalıştırılarak, pilot haftası bittikten sonra ölçülür;
+   yanında yazılır). Bu makinede, kabuğun **deneme derlemesiyle** (2026-12-06'da düzeltildi: ürün derlemesi bu makinede
+   başlatılmaz ve sürülecek kapısı yoktur; deneme derlemesinin ürününkinden farkını araç çıktısına yazar; açılış, ürün de
+   ilk boyamaya kadar gizli olduğu için pencere gizliyken; bellek, pencere ekran dışında ve odaksız gösterildikten sonra),
+   pilot haftası bittikten sonra ölçülür;
    çizimin donanımla mı yazılımla mı yapıldığı kayda yazılır. Sınırı aşan satır sağlanmamış sayılır.
 8. **Sıcak yol korunur**: `api,worker` rollerini taşıyan düğümde on eşzamanlı 100 MB yükleme, taramaları (gerçek boyutta
    arabellekle) ve saniyede beş dosya mesajı sürerken M3 madde 3'ün yükü tutar (send→ack p99 < 30 ms, fan-out p99 < 150 ms; üç
@@ -391,7 +397,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-ci-desktop` | Rust, Tauri ve MSI işi; koşucuda güncelleme turu; çekme isteklerinde gizli anahtar yok; etiket dışında paket yüklenmez | `.github/workflows` |
 | `m4-notices` | Bildirim üreticisinin Rust paketlerini kapsaması, ilk masaüstü MSI'ından önce | `scripts` |
 | `m4-search-files` | Dosya adıyla arama, `has=file` süzgeci, sonuçta ek bilgisi ve sonuç satırı, dizin biçimi 5 (T15; isteğe bağlı `m4-search-has-file`'ın genişletilmişi, 2026-12-06'da alındı) | `Yanki.Search`, `Yanki.Data/Search`, arama ucu ve ağ mesajları, çekirdek ve web arama |
-| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (ilk yükte yer yok: 250 kB'ın 0,3 kB'ı boş) | — |
+| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (karar verildiğinde ilk yükte yer yoktu; yer açıldıktan sonra da M4'ün kapsamına alınmadı) | — |
 
 ### Dalga 3: kanıt
 | Paket | Hedef |
@@ -594,12 +600,66 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kullanıcının metnini yalnız bellekte tutmaz); parça, sayfa boşta kalınca önceden istenir, böylece pencere pratikte
   kapanır. (c) **PDF M4'te yalnız iner** (uygulama içi önizleme kitaplığı sıkıştırılmış ~504 kB ve kilit dosyası
   değişikliği demekti). (d) ilk yükte yer açmak için yalnız tembel parçaların kullandığı metinler tembel kataloglara
-  taşındı; **ilk yükte ~0,3 kB yer kaldı**: ilk yüke bir şey ekleyecek paket önce yer açar, sınır yükseltilmez.
+  taşındı; **ilk yükte 0,06 kB yer kaldı** (`main`de ölçülen 249,94 kB; dalda bildirilen 249,72 kB eski bir derlemeden
+  ölçülmüştü: `apps/web` içinde `pnpm size` derlemez, `clients/` kökünden çalıştırılan derler). İlk yüke bir şey ekleyecek paket
+  önce yer açar, sınır yükseltilmez; yer açmak için ayrı bir paket açıldı (`m4-first-load-room`).
   (e) bilinen ve kabul edilen sınırlar: sekme devrinde henüz hazırlanan seçim düşer; kullanıcının onayladığı yenilemede
   giden kümenin açıklaması kaybolur; `409`'un "pay nesnesi uyuşmuyor" hâli "izin yok" metnini alır (istemci ayıramaz).
   (f) `m4-desktop-e2e`'ye devredilen: kabukta pencere kapanırken, tepsiden çıkarken, güncelleme yeniden başlatırken
   süren yüklemeye ne olduğu (tarayıcıda sayfa sorar; kabukta hiç denenmedi).
-- Sırada: `m4-desktop-e2e` ve `m4-search-files` (birlikte; alanları ayrıdır).
+- `main` bu birleşmeden sonra bütünüyle doğrulandı (3f84b75, 2026-12-06 05:53Z: web 41 akış, .NET 1.860 test, kabuk 56
+  test, kalan yok).
+- `m4-first-load-room` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi): **ilk yük 249,94 kB'tan 245,69 kB'a indi**
+  (sınır 250; aynı 13 parça). İlk yükten çıkanlar: yalnız tembel ekranların kullandığı iki denetim; "Sohbete git" penceresi
+  ve sekmenin mesaj bildirimleri (ikisi de sayfanın ilk boş anında istenen tembel parçalar). Kararlar: bildirimlerin kodu
+  yüklenemezse 5 sn'den başlayıp 5 dakikaya kadar katlanarak, bağlantı dönünce hemen yeniden denenir; arada kaçanı sonradan
+  topluca duyurmaz; yerine bir not gösterilmez (konacak yer yok, deneme sürer). "Sohbete git" kodunu beklerken basılan Enter
+  tutulur, mesaj olarak gitmez. İlk yükte bilerek kalanlar: oturum açma sayfası, hata ekranları, menüler, ikinci dil.
+  Boyut komutu artık girdilerinden eski bir derlemeyi ölçmeyi reddeder. Kural (web README, "İlk yük"): tembel parça
+  yönlendiriciyi ya da metin biçimleyiciyi ilk yükten içe aktarmaz, onları özellik olarak alır (aktarırsa ilk yük bölünür).
+  Gerekirse sıradaki adaylar (bedelleriyle; şimdi yapılmadı): tembel oturum açma sayfası (~5,7 kB; oturumu olmayan
+  kullanıcıya daha geç gelir), tembel menü içeriği (~6,7 kB; klavyeyle açılış riske girer).
+- `m4-upload-stall` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). **Kusur** (masaüstü akışlarını yazan
+  mühendis buldu, okuyucu kodda doğruladı): ağı sıfırlama olmadan kaybolan istemcinin parça isteği düğümde yarım okunmuş
+  kalıyor, parçanın kapısını tutuyor (Kestrel'in en düşük gövde hızı ortalamadır: dört megabaytı hızlı gelmiş istek
+  saatlerce susabilir) ve istemcinin yeniden gönderimi o kapının arkasında bekliyordu. **Karar**: düğüm, istemciden bayt
+  beklerken 30 sn hiç bayt gelmeyen parça isteğini keser (sözleşme sabiti, ayar değil; saat yalnız düğüm istemciyi
+  beklerken işler: paya yazma ve özet süresi sayılmaz, damlayan hat kesilmez; kesme bir saniye sonra doğrulanır; HTTP/2'de
+  yalnız o akış sıfırlanır); yarım parçadan hiçbir şey kaydedilmez, kapı açılır. İstemci değişmez (`fetch` makineden kaç
+  bayt çıktığını göremez; yavaş hattı ölü hattan ayıramaz). Olay **4012** (yüklemenin kendi aralığı; görev dosyasında
+  yazdığım 4316 tarayıcının aralığındaydı, yanlıştı), sayaç ve dakikalık seri `files.upload_stalled_parts`. Ölçüm
+  (tanılama): 100 MiB'lık yükleme kuralla 204–224 ms, kuralsız 220–237 ms; fark yok. **Bilinen sınır, kabul edildi**:
+  HTTP/2'de aynı bağlantıdaki okumayan iki akış (yavaş paya yazan ya da kapıda bekleyen) bağlantının alma penceresini
+  (varsayılan 1 MiB) tutabilir; o sırada bayt bekleyen kardeş akış aç kalır ve kural onu, istemcisi canlıyken keser; istemci
+  parçayı yeniden gönderir, günlük satırı iki nedeni de söyler. Pencereyi büyütmek bütün HTTP/2 trafiğini etkileyen bir
+  sunucu ayarıdır, ölçümsüz değiştirilmez: **M7'nin izleme listesinde** (ağ bozulma matrisi). Kalan küçük iş: yönetici
+  dosya ekranı yeni seriyi göstermiyor (bir sonraki küçük düzeltme paketine).
+- `m4-desktop-e2e` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; koşuları, turlar makine sırası alamadığı için
+  lider yaptı: bütün senaryolar ve akışlar geçti). Getirdikleri: ürünün kendi akışlarının kabuğun deneme derlemesinde
+  koşması (yeniden başlatmadan sonra süren oturum, iki yönlü mesaj ve dikişten geçen bildirim, düğmeyle ve bırakarak dosya,
+  indirme, gerçek kesintiden sonra yeniden bağlanma, ayrılma), üç yeni kabuk senaryosu, iki yüzeyde kesinti tatbikatı
+  (kendi vekiliyle; gönderilen bayt vekilde, kabul edilen parça düğümün yanıtından sayılır) ve masaüstü bütçe aracı.
+  Tanılama sayıları (pilot çalışırken): 30 sn'lik üç kesintiyle 100 MB masaüstünde 104,19 MB, web'de 104,26 MB parça
+  baytıyla geçti (sınır 116,78 MB), her parça bir kez kabul edildi; açılış ortancası 872 ms (sınır 1.000); bellek, pencere
+  gösterilmişken 136,8 MB (sınır 300). Kararlar: 7. satırın kayıtlı ölçümü deneme derlemesiyledir (1.3'te düzeltildi);
+  kesinti tatbikatının sessiz kipi 2. satırın kanıtına eklendi (1.3'te); sessiz kip, düğümün kuralı olmayan dalda da
+  10 sn'lik kesintilerle 366 sn'de geçti: tatbikat henüz kuralı sınamıyor, `m4-desktop-leave` bunu sıkılaştırır.
+  CI satırı (kabuk akışlarının koşucuda koşması) ilk CI koşusu okunduktan sonra eklenir.
+- **Kabukta bulunan kusur** (paketin ardından liderin yaptırdığı saptama; deneme derlemesi): pencere tepsiye kapanınca
+  sayfa `visibilityState: visible` ve `hasFocus(): true` kalıyor, hiçbir olay almıyor; o sırada açık sohbete gelen mesaj
+  **okundu sayıldı**, tepsi sayacı artmadı. Pencere etkinleştirilmeden gösterildiğinde de sayfa odakta olduğunu sanıyor.
+  Tepsiden çıkışta süreç ~160 ms'de bitiyor; sayfa yalnız `blur` ve gizlenme olayını alıyor (`pagehide` yok). Karar
+  (`m4-desktop-leave`): **kullanıcının pencereyi görüp görmediğine kabuk karar verir, sayfa uyar**: WebView'in görünürlüğü
+  pencereyi izler; kabuk pencerenin etkin olup olmadığını (önde, oturum kilitli değil ve bağlı) köprüden bildirir; kabukta
+  "bakılıyor" = sayfa görünür VE kabuk etkin diyor (motorun kendi odağına güvenilmez; tarayıcıda hiçbir şey değişmez).
+  Çıkış düzenlidir: süreç bitmeden WebView gizlenir ve sayfaya elindekini kaydetmesi için sınırlı bir an tanınır; çıkışta
+  soru sorulmaz. Güncelleme, sayfanın bekleyen işi (süren yükleme, gönderilmemiş mesaj) varken yeniden başlatmaz: her
+  dakika bakar, en çok dört saat erteler. Yarıda kalan yüklemenin metni neden söylemez.
+- Makine sırası: ağır koşuların tek anahtarı adil değildir (dört paket beklerken en seyrek yoklayan hiç alamadı); lider
+  gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
+- `main` doğrulamaları: 89f9f98 (07:59Z) yük altında bilinen tek testle (yüz kullanıcılı sıra testi; tek başına 3/3 geçti);
+  829d0db (08:36Z) bütünüyle yeşil (web 41 akış, .NET 1.867 test, kabuk 56 test, ilk yük 245,69 kB).
+- Çalışıyor: `m4-search-files`, `m4-mixseam` (o testin nedeni ve düzeltmesi), `m4-desktop-leave`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

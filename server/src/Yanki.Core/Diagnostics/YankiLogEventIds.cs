@@ -47,7 +47,10 @@ public static class YankiLogEventIds
     /// </summary>
     public const int FilesStoreFirst = 4000;
 
-    /// <summary>M4, m4-files-upload: the upload endpoints and protocol (4010–4039, <see cref="FilesSubRangeSize"/> ids).</summary>
+    /// <summary>
+    /// M4, m4-files-upload: the upload endpoints and protocol (4010–4039, <see cref="FilesSubRangeSize"/> ids): 4010 a share
+    /// failure, 4011 a complete that found neither object, 4012 a part request ended for a stalled body (m4-upload-stall).
+    /// </summary>
     public const int FileUploadsFirst = 4010;
 
     /// <summary>M4, m4-files-download: the download and preview endpoints (4040–4069, <see cref="FilesSubRangeSize"/> ids).</summary>

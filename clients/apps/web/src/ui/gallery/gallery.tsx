@@ -21,11 +21,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
-  RadioGroup,
   setLocalePreference,
   setThemePreference,
   Spinner,
-  Switch,
   TextField,
   UiProvider,
   useFormatters,
@@ -33,6 +31,8 @@ import {
   useLocalePreference,
   useThemePreference,
 } from '../index.ts';
+import { RadioGroup } from '../RadioGroup.tsx';
+import { Switch } from '../Switch.tsx';
 
 const people = ['Ayşe Yılmaz', 'İlker Şahin', 'Can Öztürk', 'Irmak Çelik', 'Ömer Güneş'];
 
