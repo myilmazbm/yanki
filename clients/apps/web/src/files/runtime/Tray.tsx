@@ -6,7 +6,7 @@ import { announce, Button, cx, IconButton, useFormatters, useT } from '../../ui/
 import type { FileTarget } from '../hand.ts';
 import { formatSize, shownName } from '../size.ts';
 import { runtimeMessages } from './messages.ts';
-import { drainHandoffs, filesRuntime, setKey, targetKey } from './runtime.ts';
+import { drainHandoffs, failedIn, filesRuntime, setKey, targetKey } from './runtime.ts';
 export { connectFiles } from './runtime.ts';
 import type { FilesRuntime, FilesSnapshot, Refusal } from './runtime.ts';
 
@@ -168,7 +168,7 @@ function SetView({
           {set.caption === '' ? null : (
             <span className="min-w-0 truncate text-fg">“{shownName(set.caption)}”</span>
           )}
-          <span className="shrink-0">{t('outgoing')}</span>
+          <span className="shrink-0">{t(failedIn(set) ? 'outgoingStopped' : 'outgoing')}</span>
         </li>
       ) : null}
       {set.files.map((file) => (

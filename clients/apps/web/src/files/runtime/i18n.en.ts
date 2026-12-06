@@ -10,6 +10,7 @@ export default {
   uploaded: 'Uploaded',
   waitingOthers: 'Uploaded; waiting for the other files',
   outgoing: 'Will be sent when the upload finishes',
+  outgoingStopped: 'A file could not be uploaded: will be sent once it is tried again or removed',
   remove: 'Remove',
   removeFile: 'Remove {name}',
   retry: 'Try again',

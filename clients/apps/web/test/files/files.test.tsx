@@ -443,8 +443,10 @@ test('a failed file of a draft set refuses the send, at that file; removed, the 
   act(() => {
     screen.getByRole('button', { name: t('removeFile', { name: 'kötü.txt' }) }).click();
   });
-  // Removing the failed file sends nothing by itself; the next send takes the rest.
+  // Removing the failed file sends nothing by itself and ends the refusal's words; the next send
+  // takes the rest.
   expect(sends).toEqual([]);
+  expect(screen.queryByText(t('sendBlocked'))).toBeNull();
   act(() => {
     expect(sendFiles(FIELD, sending('bekle'))).toBe(true);
   });
@@ -452,6 +454,104 @@ test('a failed file of a draft set refuses the send, at that file; removed, the 
     expect(sends).toEqual(['bekle']);
   });
   expect(refused.backs()).toBe(0);
+});
+
+test('a refusal is said only for a send that was tried; an outgoing set with a failed file waits', async () => {
+  const { runtime, choose } = field();
+  choose(text('kötü.txt'));
+  await screen.findByText(t('failedRejected'));
+  act(() => {
+    expect(sendFiles(FIELD, sending('bekle'))).toBeNull();
+  });
+  act(() => {
+    screen.getByRole('button', { name: t('removeFile', { name: 'kötü.txt' }) }).click();
+  });
+  // The field held nothing more; plain text went. A new file of the field fails: no send was
+  // tried for it, so no refusal is said.
+  expect(sendFiles(FIELD, sending('düz'))).toBe(false);
+  choose(text('kötü.txt'));
+  await screen.findByText(t('failedRejected'));
+  expect(screen.queryByText(t('sendBlocked'))).toBeNull();
+  act(() => {
+    runtime.cancelSet(runtime.sender.sets()[0]?.id ?? '');
+  });
+
+  // Sent while being prepared, then its file fails: it does not say it will go by itself.
+  act(() => {
+    runtime.take([{ target: FIELD, files: [text('kötü.txt')], pasted: false }]);
+    expect(sendFiles(FIELD, sending('gidecek mi'))).toBe(true);
+  });
+  await screen.findByText(t('failedRejected'));
+  expect(screen.getByText(t('outgoingStopped'))).toBeTruthy();
+  expect(screen.queryByText(t('outgoing'))).toBeNull();
+});
+
+test('the oldest selection carries the text, also while it is still being prepared', async () => {
+  // The picture's header waits; the text file chosen after it is a draft set before it.
+  let header: () => void = () => undefined;
+  const read = new Promise<void>((resolve) => (header = resolve));
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL(): string {
+        return 'blob:x';
+      }
+      static override revokeObjectURL(): void {
+        // Nothing held.
+      }
+    },
+  );
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      removeAttribute(): void {
+        // Nothing held.
+      }
+      set src(_url: string) {
+        void read.then(() => this.onerror?.());
+      }
+    },
+  );
+  const { runtime, sends } = field();
+  act(() => {
+    runtime.take([
+      {
+        target: FIELD,
+        files: [new File([new Uint8Array(10)], 'ekran.png', { type: 'image/png' })],
+        pasted: false,
+      },
+    ]);
+    runtime.take([{ target: FIELD, files: [text('not.txt')], pasted: false }]);
+  });
+  await screen.findByText(t('uploaded'));
+  act(() => {
+    expect(sendFiles(FIELD, sending('iki dosya'))).toBe(true);
+  });
+  header();
+  await waitFor(() => {
+    expect(sends).toHaveLength(2);
+  });
+  // The text file went at once without a caption; the picture, chosen first, with the text.
+  expect(sends).toEqual(['', 'iki dosya']);
+});
+
+test('a text refused when its prepared selection becomes a set goes back; the files stay', async () => {
+  const { runtime, sends } = field();
+  const id = '0193a2b4-0000-7000-a000-000000000001';
+  // Mentions the send's checks refuse by the time the set is made (here: one person twice).
+  const refused = { ...sending('herkese'), mentions: { userIds: [id, id], everyone: false } };
+  act(() => {
+    runtime.take([{ target: FIELD, files: [text('dosya.txt')], pasted: false }]);
+    expect(sendFiles(FIELD, refused)).toBe(true);
+  });
+  await screen.findByText(t('uploaded'));
+  expect(refused.backs()).toBe(1);
+  expect(runtime.sender.sets().map((set) => set.held)).toEqual([true]);
+  expect(sends).toEqual([]);
 });
 
 test('an Enter while a selection is still being prepared applies to it', async () => {

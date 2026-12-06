@@ -34,7 +34,8 @@ import { blobSource, pictureFields } from './thumbnail.ts';
 
 /** Why a selection was refused before any upload was opened. */
 export interface Refusal {
-  readonly reason: FileInputErrorReason;
+  /** `not-accepted`: the server's rules for a message refuse what was sent with the files. */
+  readonly reason: FileInputErrorReason | 'not-accepted';
   /** The file at fault, when one is. */
   readonly name?: string;
 }
@@ -122,6 +123,8 @@ export class FilesRuntime {
   private readonly blocked = new Map<string, number>();
   private interruptedSets: readonly InterruptedSet[] = [];
   private nextPreparing = 1;
+  /** The selection number of each set (its preparing job's id): the order the person chose them in. */
+  private readonly order = new Map<string, number>();
   /** The sets the person sent and that are not queued yet: their field, and what they carry. */
   private readonly outgoing = new Map<string, { key: string; sending: Sending }>();
   /** Per field on the page: how it says what happened to its sets. */
@@ -206,8 +209,15 @@ export class FilesRuntime {
   getSnapshot = (): FilesSnapshot => this.snapshot;
 
   private update(): void {
+    const sets = this.sender.sets();
+    // A refused send is said at its failed file until no draft of the field holds one.
+    for (const key of this.blocked.keys())
+      if (!sets.some((set) => set.held === true && setKey(set) === key && failedIn(set)))
+        this.blocked.delete(key);
+    for (const id of this.order.keys())
+      if (!sets.some((set) => set.id === id)) this.order.delete(id);
     this.snapshot = {
-      sets: this.sender.sets(),
+      sets,
       preparing: [...this.preparing.values()]
         .filter((job) => !job.cancelled)
         .map(({ id, key, names, sending }) => ({ id, key, names, sending })),
@@ -223,7 +233,7 @@ export class FilesRuntime {
     for (const handoff of handoffs) void this.attach(handoff);
   }
 
-  private refuse(key: string, reason: FileInputErrorReason, name?: string): void {
+  private refuse(key: string, reason: Refusal['reason'], name?: string): void {
     this.refusals.set(key, name === undefined ? { reason } : { reason, name });
     this.update();
   }
@@ -274,24 +284,37 @@ export class FilesRuntime {
       this.preparing.delete(job.id);
     }
     // A draft until the person sends; sent already while it was being prepared: it goes as is.
-    const sent = job.sending;
-    try {
-      const setId = this.sender.select(
+    let sent = job.sending;
+    const select = (with_: Sending | undefined): string =>
+      this.sender.select(
         target.conversationId,
         inputs,
-        sent?.caption ?? '',
-        extrasOf(target, sent?.mentions),
-        { hold: sent === undefined },
+        with_?.caption ?? '',
+        extrasOf(target, with_?.mentions),
+        { hold: with_ === undefined },
       );
+    try {
+      let setId: string;
+      try {
+        setId = select(sent);
+      } catch (error) {
+        // What was sent with the files is refused now (limits announced since the send): the
+        // files stay as a draft and the text goes back to its field, to be sent again.
+        if (sent === undefined || error instanceof FileInputError) throw error;
+        const back = sent.back;
+        sent = undefined;
+        back();
+        setId = select(undefined);
+      }
+      this.order.set(setId, job.id);
       if (sent !== undefined) this.outgoing.set(setId, { key, sending: sent });
     } catch (error) {
+      sent?.back();
       if (error instanceof FileInputError) {
-        sent?.back();
         const at = error.index === undefined ? undefined : names[error.index];
         this.refuse(key, error.reason, at);
-        return;
-      }
-      throw error;
+      } else this.refuse(key, 'not-accepted');
+      return;
     }
     this.update();
   }
@@ -319,16 +342,26 @@ export class FilesRuntime {
       (job) => job.key === key && !job.cancelled && job.sending === undefined,
     );
     if (drafts.length === 0 && jobs.length === 0) return false;
-    if (drafts.some((set) => set.files.some((file) => file.state === 'failed'))) {
+    if (drafts.some(failedIn)) {
       this.blocked.set(key, (this.blocked.get(key) ?? 0) + 1);
       this.update();
       this.notices.get(key)?.('blocked');
       return null;
     }
     this.blocked.delete(key);
+    // In the order the person chose them: the oldest selection carries the text.
+    const chosen = [
+      ...drafts.map((set) => ({ at: this.order.get(set.id) ?? 0, set, job: undefined })),
+      ...jobs.map((job) => ({ at: job.id, set: undefined, job })),
+    ].sort((a, b) => a.at - b.at);
     let carried: Sending | undefined;
-    for (const set of drafts) {
+    for (const { set, job } of chosen) {
       const own = carried === undefined ? sending : NO_CAPTION;
+      if (job !== undefined) {
+        job.sending = own;
+        carried = own;
+        continue;
+      }
       try {
         this.sender.send(set.id, own.caption, extrasOf(target, own.mentions));
       } catch {
@@ -338,10 +371,6 @@ export class FilesRuntime {
       }
       carried = own;
       this.outgoing.set(set.id, { key, sending: own });
-    }
-    for (const job of jobs) {
-      job.sending = carried === undefined ? sending : NO_CAPTION;
-      carried = job.sending;
     }
     this.update();
     if (jobs.length > 0 || drafts.some((set) => set.files.some((file) => file.state !== 'done')))
@@ -396,6 +425,11 @@ export function refusalOf(files: readonly File[], featureLevel: number): Refusal
     if (file.size > MAX_FILE_BYTES_CEILING) return { reason: 'file-too-large', name: file.name };
   }
   return undefined;
+}
+
+/** A set holding a failed file. */
+export function failedIn(set: Pick<FileSetView, 'files'>): boolean {
+  return set.files.some((file) => file.state === 'failed');
 }
 
 function extrasOf(

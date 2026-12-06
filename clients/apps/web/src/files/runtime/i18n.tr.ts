@@ -9,6 +9,7 @@ export default defineCatalog({
   uploaded: 'Yüklendi',
   waitingOthers: 'Yüklendi; öteki dosyalar bekleniyor',
   outgoing: 'Yükleme bitince gönderilecek',
+  outgoingStopped: 'Bir dosya yüklenemedi: yeniden denenince ya da çıkarılınca gönderilecek',
   remove: 'Çıkar',
   removeFile: '{name} dosyasını çıkar',
   retry: 'Yeniden dene',
