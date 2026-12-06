@@ -3,16 +3,9 @@ import { X } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { usePaged } from '../../data/paged.ts';
 import { useServices } from '../../platform/services.tsx';
-import {
-  announce,
-  Banner,
-  Button,
-  IconButton,
-  RadioGroup,
-  Spinner,
-  Switch,
-  useT,
-} from '../../ui/index.ts';
+import { announce, Banner, Button, IconButton, Spinner, useT } from '../../ui/index.ts';
+import { RadioGroup } from '../../ui/RadioGroup.tsx';
+import { Switch } from '../../ui/Switch.tsx';
 import { adminProblem, useAdminApi } from '../api.ts';
 import {
   createFilesApi,

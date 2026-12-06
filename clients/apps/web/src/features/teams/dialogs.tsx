@@ -18,11 +18,11 @@ import {
   Button,
   Dialog,
   DialogClose,
-  RadioGroup,
   Spinner,
   TextField,
   useT,
 } from '../../ui/index.ts';
+import { RadioGroup } from '../../ui/RadioGroup.tsx';
 import { teamsMessages } from './messages.ts';
 import { problemText } from './problems.ts';
 import type { TeamAction } from './problems.ts';
