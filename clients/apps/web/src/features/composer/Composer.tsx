@@ -22,6 +22,7 @@ import {
   useFilesWanted,
 } from '../../files/index.ts';
 import { fromDraft, putBack, toDraft } from './mentionText.ts';
+import type { FieldText } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { mentionPickerPart } from './parts.ts';
 import { useMentionField } from './useMentionField.ts';
@@ -40,6 +41,13 @@ export const MENTION_NOTE =
 
 /** The counter appears when this share of the length limit is used. */
 const COUNTER_FROM = 0.9;
+
+/**
+ * The field on the page per draft key: a text that comes back (a failed send, a file set given up)
+ * goes to the field the person sees, which may be a newer one than the field that sent it (leaving
+ * and coming back mounts a new field).
+ */
+const liveFields = new Map<string, (returned: FieldText) => void>();
 
 /**
  * The writing field of a conversation, or of a thread when `parentId` names its root (the thread
@@ -109,12 +117,21 @@ function Field({
 
   // Whether this field is still on the page (a send's failure may come after the user left).
   const mounted = useRef(false);
+  const putBackNow = useRef(mention.putBack);
+  useLayoutEffect(() => {
+    putBackNow.current = mention.putBack;
+  });
   useEffect(() => {
     mounted.current = true;
+    const own = (returned: FieldText): void => {
+      putBackNow.current(returned);
+    };
+    liveFields.set(draftKey, own);
     return () => {
       mounted.current = false;
+      if (liveFields.get(draftKey) === own) liveFields.delete(draftKey);
     };
-  }, []);
+  }, [draftKey]);
 
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
@@ -148,11 +165,13 @@ function Field({
     const listed = mentions.everyone || mentions.userIds.length > 0;
     const sent = { text, picked: mention.picked };
     // Not sent after all: the text comes back so nothing the user wrote is lost, above what was
-    // typed since. A field no longer on the page (the user left the conversation or the thread)
-    // gets it in its draft, where the field finds it on return. `false`: it went to the draft.
+    // typed since, in the field of this conversation or thread now on the page (a newer one when
+    // the user left and came back). With none on the page it goes to the draft, where the field
+    // finds it on return. `false`: this field is gone (it says nothing more).
     const back = (): boolean => {
       if (body === '') return mounted.current;
-      if (mounted.current) mention.putBack(sent);
+      const live = liveFields.get(draftKey);
+      if (live !== undefined) live(sent);
       else {
         const kept = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
         drafts?.set(draftKey, toDraft(kept.text, kept.picked));
