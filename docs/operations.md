@@ -2088,10 +2088,29 @@ sınanmaz (M7).
 **İkisi aynı makinede: desteklenmez.** Her derlenen paketin tek bir ürün kodu (`ProductCode`) vardır ve Windows Installer
 bir ürünü kurulduğu bağlamda sürdürür (Microsoft, "Single Package Authoring": sonraki güncelleme, onarım ve kaldırma aynı
 bağlamda yapılır). Bir sürüm makine kapsamında kuruluyken aynı paketi bir kullanıcının çalıştırması büyük olasılıkla
-ikinci bir kopya kurmaz, makine ürününün bakım kipine girer. Bu yüzden kullanıcı kopyası eski sürümdeyken BT yeni sürümü
-makineye kurarsa kullanıcı kopyası kendini güncelleyemeyebilir. İki kopyanın yan yana nasıl davrandığını laboratuvardaki
-prova gösterecek (bölüm 17.7, `-Rehearse`); o zamana kadar BT makine kapsamına geçmeden **önce** kullanıcıların kendi
-kurdukları kopyayı "Yüklü uygulamalar"dan kaldırmalarını ister (ya da kaldırmayı dağıtım aracıyla kullanıcı olarak yapar).
+ikinci bir kopya kurmaz, makine ürününün bakım kipine girer. Uygulama buna iki kuralla uyar: makinede makine kurulumu
+varsa (`HKLM\SOFTWARE\Yanki\Desktop\InstallDir` mevcut) kullanıcının kendi kurduğu kopya kendini güncellemez, yalnız yeni
+sürüm olduğunu söyler; ve sonunda sürümü değişmemiş bir güncelleme denemesi o sürüm için kullanıcı istemeden yeniden
+denenmez (uygulama her açılışta kapanıp aynı denemeyi tekrarlamaz).
+
+Kullanıcının gördüğü: kendi kurduğu eski bir kopyası olan kişi, BT uygulamayı makineye kurduktan sonra Başlat menüsünde iki
+"Yankı" görür. Kendi kopyasını açarsa o kopya güncellenmez, yalnız yeni sürüm olduğunu söyler; `yanki://` bağlantıları da
+onun kopyasını açar (kullanıcının kaydı makinenin kaydından önce gelir). Makine kopyası yeni sürümdür ve düzgün çalışır.
+
+BT'nin yapacağı: makine kapsamına geçmeden **önce** (olmadıysa hemen sonra) kullanıcı kopyalarını kaldırmak. Bulmak için,
+yükseltilmiş PowerShell'de makinedeki her profilin kullanıcı kopyası listelenir (paket kullanıcı kapsamında hep bu klasöre
+kurar):
+
+```powershell
+Get-ChildItem -Path "$env:SystemDrive\Users\*\AppData\Local\Programs\Yanki\Desktop\yanki-desktop.exe" -ErrorAction SilentlyContinue |
+    Select-Object FullName, @{ n = 'Version'; e = { $_.VersionInfo.ProductVersion } }
+```
+
+Yazılım envanteri tutan dağıtım aracı da kullanıcı kapsamındaki kurulumları kullanıcı başına raporlar. Kaldırma o
+kullanıcının kendi oturumunda yapılır: kullanıcı "Yüklü uygulamalar"dan kaldırır, ya da dağıtım aracı kullanıcı olarak
+`msiexec /x Yanki.Desktop-<o kopyanın sürümü>.msi /qn` çalıştırır (kurulmuş olan paketin kendisiyle; ürün kodu pakete
+bağlıdır). Kullanıcı verisi (17.6) kalır; makine kopyası da aynı veri klasörünü kullanır. İki kopyanın yan yana
+gerçekte nasıl davrandığını laboratuvardaki prova kaydeder (bölüm 17.7, `-Rehearse`).
 
 ### 17.2 Sunucu adresi (`SERVER_URL`)
 
@@ -2134,7 +2153,7 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 
 ### 17.5 Güncelleme, sürüm düşürme, onarım
 
-- **Kendini güncelleyen kopya** (yalnız kullanıcı kapsamı): uygulama doğruladığı paketi `msiexec /i <dosya> /qn /norestart
+- **Kendini güncelleyen kopya** (yalnız kullanıcı kapsamı ve makinede makine kurulumu yokken, 17.1): uygulama doğruladığı paketi `msiexec /i <dosya> /qn /norestart
   RELAUNCH=1` ile çalıştırır ve kapanır. Eski sürüm yeni dosyalardan önce, aynı kurulum işlemi içinde kaldırılır (yarıda
   kalan güncelleme eski sürüme döner). Kapanmakta olan eski süreç dosyaları tutuyorsa Windows Installer onu Yeniden Başlatma
   Yöneticisi ile kapatır (sessiz kurulumda her zaman; `RELAUNCH=1` ile yanıt vermeyen süreç de sonlandırılır,

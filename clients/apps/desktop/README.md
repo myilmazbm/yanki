@@ -148,14 +148,17 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
 - **Güncelleyici (`m4-desktop-update`) için**: kurulum türü `InstallDir`'den okunur; kabuk kendi `current_exe()` klasörünü
   `HKCU` ve `HKLM`'deki `InstallDir` ile karşılaştırır (büyük-küçük harf duyarsız, sondaki `\` yok sayılarak); `HKCU`'daki
   eşleşirse kullanıcı kopyasıdır ve kendini günceller, `HKLM`'deki eşleşirse yalnız "yeni sürüm var" der, hiçbiri eşleşmiyorsa
-  (kurulmadan çalışan ikili) güncellemez. **Açık nokta (liderin kararı)**: makinede hem kullanıcı kopyası hem makine kopyası
-  varsa kullanıcı kopyasının güncellemesi çalışmayabilir. Her derlenen paketin tek bir `ProductCode`'u vardır ve Windows
-  Installer bir ürünü kurulduktan sonra onun bağlamında sürdürür ("Single Package Authoring": aynı bağlam sonraki
-  güncelleme, onarım ve kaldırmada kullanılır); yeni sürüm makineye kurulmuşsa kullanıcının aynı paketle `msiexec /i`'si büyük
-  olasılıkla makine ürününün bakım kipine girer: çıkış 0, kullanıcı kopyası eski sürümde kalır, hiçbir şey başlatılmaz. Prova
-  bunu gösterecek (aşağıda). Önerilen kural (karar bekliyor): `HKLM\SOFTWARE\Yanki\Desktop\InstallDir` varsa kullanıcı kopyası
-  da yalnız "yeni sürüm var" der ve `msiexec` çalıştırmaz. Kurala bakılmaksızın: güncellemeden sonra sürüm değişmemişse
-  güncelleyici aynı sürümü kendiliğinden yeniden denemez (her açılışta uygulamayı kapatmamak için). Güncelleme:
+  (kurulmadan çalışan ikili) güncellemez. **İki kural (liderin kararı; güncelleyici uygular)**: (1) Makinede makine kurulumu
+  varsa (`HKLM\SOFTWARE\Yanki\Desktop\InstallDir` mevcut) kullanıcı kopyası kendini güncellemez, yalnız yeni sürüm olduğunu
+  söyler. (2) Sonunda sürümü değişmemiş bir güncelleme denemesi, o sürüm için kullanıcı istemeden yeniden denenmez. Neden:
+  iki kurulum türü aynı makinede desteklenmez (bölüm 17.1); her derlenen paketin tek bir `ProductCode`'u vardır ve Windows
+  Installer bir ürünü kurulduğu bağlamda sürdürür ("Single Package Authoring"), bu yüzden yeni sürüm makineye kurulmuşken
+  kullanıcının aynı paketle `msiexec /i`'si büyük olasılıkla makine ürününün bakım kipine girer: çıkış 0, kullanıcı kopyası
+  eski sürümde kalır, hiçbir şey başlatılmaz (prova bunu kaydeder, aşağıda). Eski bir kullanıcı kopyası olan kişi, BT
+  uygulamayı makineye kurduktan sonra Başlat menüsünde iki "Yankı" görür; kendi kopyası açılınca güncellenmez, yalnız yeni
+  sürüm olduğunu söyler, ve `yanki://` bağlantıları onun kopyasını açar (`HKCU`'daki kayıt `HKLM`'dekinden önce gelir). BT
+  makine kurulumundan önce, olmadıysa hemen sonra, kullanıcı kopyalarını kaldırır (bölüm 17.1 nasıl bulunacağını söyler).
+  Güncelleme:
   `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve
   çıkar; beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
   olan süreci bitirir. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
