@@ -68,6 +68,8 @@ export interface Shell {
   waitFor(kind: string, predicate?: (e: Entry) => boolean, timeoutMs?: number): Promise<Entry>;
   second(extra: readonly string[], timeoutMs?: number): Promise<number | 'timeout'>;
   quit(): Promise<void>;
+  /** The exit code once the shell process ended on its own or was asked to, else `null`. */
+  exitCode(): number | null;
 }
 
 /** How many WebView2 processes still use `profile` as their user data folder. */
@@ -158,7 +160,17 @@ export function launchShell(spec: ShellSpec): Shell {
     const quitAt = Date.now();
     while (Date.now() - quitAt < 20_000 && (await profileProcesses(profile)) > 0) await sleep(200);
   };
-  return { name: spec.name, data: spec.data, child, spawnedAt, entries, waitFor, second, quit };
+  return {
+    name: spec.name,
+    data: spec.data,
+    child,
+    spawnedAt,
+    entries,
+    waitFor,
+    second,
+    quit,
+    exitCode: () => exited,
+  };
 }
 
 /** Runs `body` with a shell and always asks it to quit. */

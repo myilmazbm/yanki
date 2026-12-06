@@ -45,7 +45,53 @@ async function hello(): Promise<void> {
     .invoke('plugin:event|listen', { event: 'desktop://open', target: { kind: 'Any' }, handler })
     .catch(() => undefined);
   call('desktop_set_unread', { count: unread });
+  watchUpdates(shell);
   onActive();
+}
+
+/**
+ * The updater's state (T5): read once, then followed through the shell's event. The note's own chunk is loaded only
+ * when there is something to show. The page never asks the shell to look here: the shell looks on its own schedule.
+ */
+function watchUpdates(shell: Bridge): void {
+  const show = (status: unknown) => {
+    if (!isUpdateStatus(status)) return;
+    // Nothing to show and nothing shown yet: the note's chunk is not fetched.
+    if (!noteLoaded && !SHOWN_UPDATE_STATES.has(status.state)) return;
+    noteLoaded = true;
+    void import('./update/DesktopUpdate.tsx').then((m) => {
+      m.showDesktopUpdate(status);
+    });
+  };
+  const handler = shell.transformCallback((event) => {
+    show(event.payload);
+  });
+  shell
+    .invoke('plugin:event|listen', { event: 'desktop://update', target: { kind: 'Any' }, handler })
+    .catch(() => undefined);
+  shell
+    .invoke('desktop_update_status')
+    .then(show)
+    .catch(() => undefined);
+}
+
+const SHOWN_UPDATE_STATES = new Set(['available', 'downloading', 'ready', 'restarting', 'updated']);
+let noteLoaded = false;
+
+interface UpdateStatusShape {
+  state: string;
+  currentVersion: string;
+  version?: string;
+}
+
+function isUpdateStatus(value: unknown): value is UpdateStatusShape {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.state === 'string' &&
+    typeof v.currentVersion === 'string' &&
+    (v.version === undefined || typeof v.version === 'string')
+  );
 }
 
 /** A link that would open a new window goes to the system's browser instead (the shell opens no second window). */

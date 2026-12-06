@@ -72,10 +72,15 @@ impl Store for FileStore {
     }
 
     fn save(&self, saved: &Saved) -> Result<(), String> {
-        // Through a temporary file and a rename (shell.rs), then flushed: a crash never leaves half a file, and a
-        // full disk fails here, before the shell acts on what it could not remember.
-        crate::shell::write_json(&self.path, saved).map_err(|e| e.to_string())?;
-        std::fs::File::open(&self.path).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+        // Written to a temporary file, flushed to the disk, then renamed over the old one: a crash never leaves half
+        // a file, and a full disk fails here, before the shell acts on what it could not remember.
+        use std::io::Write;
+        let tmp = self.path.with_extension("tmp");
+        let bytes = serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
     }
 }
 
