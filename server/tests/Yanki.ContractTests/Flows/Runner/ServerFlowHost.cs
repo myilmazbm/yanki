@@ -191,9 +191,15 @@ internal sealed class ServerFlowHostBuilder
 
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
-                // T14: the node announces the flow's own level, so a frozen flow keeps its bytes when the default moves.
-                services.RemoveAll<NodeFeatureLevel>();
-                services.AddSingleton(new NodeFeatureLevel(FlowServerSupport.AnnouncedLevel(fixture)));
+                // T14: the node announces the flow's own level, so a frozen flow keeps its bytes when the default moves. A flow
+                // of the build's own level (M4 since m4-level4; M2 and v1 flows, which name none) runs on the product's
+                // registration, without this seam.
+                int announced = FlowServerSupport.AnnouncedLevel(fixture);
+                if (announced != NodeFeatureLevel.Current)
+                {
+                    services.RemoveAll<NodeFeatureLevel>();
+                    services.AddSingleton(new NodeFeatureLevel(announced));
+                }
 
                 // The fault decorators only for a flow that arms one: every other flow runs on the product's services alone.
                 if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "unavailable-next" or "lose-next-live" }))

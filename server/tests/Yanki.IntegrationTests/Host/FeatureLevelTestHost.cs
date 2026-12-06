@@ -8,9 +8,10 @@ using Yanki.Server;
 namespace Yanki.IntegrationTests.Host;
 
 /// <summary>
-/// The one way a test raises the announced feature level (P1; m3-contracts-seams fix round): it replaces the
+/// The one way a test sets the announced feature level (P1; m3-contracts-seams fix round): it replaces the
 /// <see cref="NodeFeatureLevel"/> that <c>Modules.AddModules</c> registered with <see cref="NodeFeatureLevel.Current"/>.
-/// Every wave-1 package uses this helper, so all of them raise it the same way.
+/// Every package uses this helper, so all of them set it the same way: once to raise it above the build's level, since
+/// m4-level4 mostly to lower it (a node of the previous level, <see cref="NodeFeatureLevel.M3"/>).
 /// </summary>
 internal static class FeatureLevelTestHost
 {

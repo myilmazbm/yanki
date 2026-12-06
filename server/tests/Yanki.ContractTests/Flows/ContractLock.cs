@@ -10,10 +10,10 @@ namespace Yanki.ContractTests.Flows;
 /// The v1 freeze (T15; docs/m3-plan.md §1.3 item 1): <c>api/fixtures/v1.lock.json</c> names every frozen flow and every
 /// frozen contract file (the client wire's proto, the OpenAPI document, the emoji set, the loss-audit vectors) with the
 /// SHA-256 of its content, and names every fixture that is not frozen with the reason. The check fails when a frozen
-/// file changed or disappeared, when a fixture is neither frozen nor excluded (an unlisted M4 flow excepted until the
-/// build announces level 4, <see cref="IsOutsideM4"/>), and when the lock lists something twice.
+/// file changed or disappeared, when a fixture is neither frozen nor excluded, and when the lock lists something twice.
 /// Changing a frozen file is a separate, explicit commit that also rewrites the digests: run the check with
-/// <see cref="UpdateVariable"/>=1 (it rewrites the digests of the entries already listed, never the lists).
+/// <see cref="UpdateVariable"/>=1 (it rewrites the digests of the entries already listed and freezes the unlisted flows
+/// of the build's own level, <see cref="IsUnlistedFlowOfBuildLevel"/>; it never removes or moves an entry).
 /// </summary>
 internal static class ContractLock
 {
@@ -71,11 +71,6 @@ internal static class ContractLock
         {
             bool frozen = contract.Frozen.ContainsKey(fixture);
             bool excluded = contract.Excluded.ContainsKey(fixture);
-            if (!frozen && !excluded && IsOutsideM4(repositoryRoot, fixture))
-            {
-                continue;
-            }
-
             if (!frozen && !excluded)
             {
                 problems.Add($"{fixture}: neither frozen nor excluded in {LockPath} (the lead decides which)");
@@ -96,15 +91,17 @@ internal static class ContractLock
     }
 
     /// <summary>
-    /// Whether <paramref name="fixture"/> is an unlisted M4 flow, which the check counts as "outside, M4" without an entry
-    /// (docs/protocol.md "M4 ekleri", Kilit): a chat flow whose own <c>featureLevel</c> is <see cref="NodeFeatureLevel.M4"/>
-    /// while the build's level (<see cref="NodeFeatureLevel.Current"/>) is below it. When m4-level4 raises the build's
-    /// level, the lead's lock commit lists these flows and the rule stops applying; every flow below level 4, and every
-    /// fixture outside <c>api/fixtures/chat</c>, stays strict.
+    /// Whether <paramref name="fixture"/> is a chat flow of the build's own level (<see cref="NodeFeatureLevel.Current"/>)
+    /// and not an internal one: the flows a level raise freezes (docs/protocol.md "M4 ekleri", Kilit). Until m4-level4 the
+    /// check counted an unlisted level-4 flow as "outside, M4"; the raise ended that (every unlisted fixture is now a
+    /// problem), and the rule became the selection of the lead's update run, which lists these flows in <c>flows</c>.
     /// </summary>
-    public static bool IsOutsideM4(string repositoryRoot, string fixture)
+    public static bool IsUnlistedFlowOfBuildLevel(string repositoryRoot, string fixture)
     {
-        if (NodeFeatureLevel.Current >= NodeFeatureLevel.M4 || !fixture.StartsWith("api/fixtures/chat/", StringComparison.Ordinal))
+        ArgumentNullException.ThrowIfNull(repositoryRoot);
+        ArgumentNullException.ThrowIfNull(fixture);
+        if (!fixture.StartsWith("api/fixtures/chat/", StringComparison.Ordinal)
+            || Path.GetFileName(fixture).StartsWith("internal_", StringComparison.Ordinal))
         {
             return false;
         }
@@ -116,7 +113,7 @@ internal static class ContractLock
                 && document.RootElement.TryGetProperty("featureLevel", out JsonElement level)
                 && level.ValueKind == JsonValueKind.Number
                 && level.TryGetInt32(out int value)
-                && value == NodeFeatureLevel.M4;
+                && value == NodeFeatureLevel.Current;
         }
         catch (JsonException)
         {
@@ -124,12 +121,33 @@ internal static class ContractLock
         }
     }
 
-    /// <summary>Rewrites the digests of the frozen entries that exist; the lists stay as the lead wrote them.</summary>
+    /// <summary>
+    /// Rewrites the digests of the frozen entries that exist, and lists in <c>flows</c> every flow that is neither frozen
+    /// nor excluded and is of the build's own level (<see cref="IsUnlistedFlowOfBuildLevel"/>; the lead's commit after a
+    /// level raise). No entry is removed or moved, and every other fixture stays as the lead wrote the lists.
+    /// </summary>
     public static void UpdateDigests(string repositoryRoot)
     {
         ArgumentNullException.ThrowIfNull(repositoryRoot);
         string lockFile = Path.Combine(repositoryRoot, LockPath);
         JsonNode root = JsonNode.Parse(File.ReadAllText(lockFile, Encoding.UTF8))!;
+        Lock contract = Read(repositoryRoot);
+        List<string> freeze = [.. Fixtures(repositoryRoot).Where(f =>
+            !contract.Frozen.ContainsKey(f) && !contract.Excluded.ContainsKey(f) && IsUnlistedFlowOfBuildLevel(repositoryRoot, f))];
+        if (freeze.Count > 0)
+        {
+            // Placed in order among the frozen flows (the lists are kept sorted by path).
+            JsonObject flows = root["flows"]!.AsObject();
+            List<KeyValuePair<string, JsonNode?>> entries = [.. flows];
+            flows.Clear();
+            foreach (KeyValuePair<string, JsonNode?> entry in entries
+                .Concat(freeze.Select(f => new KeyValuePair<string, JsonNode?>(f, JsonValue.Create(string.Empty))))
+                .OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                flows.Add(entry.Key, entry.Value);
+            }
+        }
+
         foreach (string section in new[] { "flows", "files" })
         {
             JsonObject entries = root[section]!.AsObject();

@@ -394,9 +394,10 @@ internal sealed class FlowRunner
 internal static class FlowServerSupport
 {
     /// <summary>
-    /// The highest <c>featureLevel</c> the server runner runs: M4 (docs/m4-plan.md T14). The level gates the announcement
-    /// only (P19 b), so the host announces each flow's own level (<see cref="AnnouncedLevel"/>) and a frozen flow stays
-    /// byte-identical when <c>NodeFeatureLevel.Current</c> moves; an M4 flow runs before the node announces M4 by default.
+    /// The highest <c>featureLevel</c> the server runner runs: M4 (docs/m4-plan.md T14), the build's own level since
+    /// m4-level4. The level gates the announcement only (P19 b), so the host announces each flow's own level
+    /// (<see cref="AnnouncedLevel"/>) and a frozen flow stays byte-identical when <c>NodeFeatureLevel.Current</c> moves: an
+    /// M3 flow meets a node that announces 3, an M4 flow the build's default.
     /// </summary>
     public const int SupportedFeatureLevel = FlowFixture.M4FeatureLevel;
 

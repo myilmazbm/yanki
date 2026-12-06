@@ -1,6 +1,5 @@
 using System.Text;
 using Yanki.ContractTests.Flows.Runner;
-using Yanki.Core.Hosting;
 
 namespace Yanki.ContractTests.Flows;
 
@@ -50,6 +49,10 @@ public sealed class ContractLockTests
         try
         {
             CopyDirectory(Path.Combine(RepositoryRoot, "api"), Path.Combine(copy, "api"));
+
+            // The copy starts from a lock that holds: the update freezes the flows of the build's level that the lock does
+            // not list yet (m4-level4's raise, before the lead's lock commit; nothing once that commit is in).
+            ContractLock.UpdateDigests(copy);
             Assert.Empty(ContractLock.Check(copy));
 
             Append(copy, "api/fixtures/chat/send_ack_fanout.json", " ");
@@ -58,7 +61,7 @@ public sealed class ContractLockTests
             File.WriteAllText(Path.Combine(copy, "api", "fixtures", "chat", "zz_new_flow.json"), "{}");
             File.WriteAllText(Path.Combine(copy, "api", "fixtures", "audit", "zz_new_vectors.json"), "{}");
 
-            // An unlisted chat flow of level 4 is "outside, M4" until the build announces level 4; level 3 stays strict.
+            // An unlisted chat flow is a problem whatever its level (an M4 flow was "outside, M4" only until m4-level4).
             File.WriteAllText(Path.Combine(copy, "api", "fixtures", "chat", "zz_m4_flow.json"), """{"format":2,"featureLevel":4}""");
             File.WriteAllText(Path.Combine(copy, "api", "fixtures", "chat", "zz_m3_flow.json"), """{"format":2,"featureLevel":3}""");
             File.Delete(Path.Combine(copy, "api", "fixtures", "ws", "ping_pong.json"));
@@ -72,13 +75,14 @@ public sealed class ContractLockTests
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/audit/zz_new_vectors.json: neither frozen nor excluded", StringComparison.Ordinal));
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/ws/ping_pong.json: frozen but missing", StringComparison.Ordinal));
             Assert.Contains(problems, p => p.StartsWith("api/fixtures/chat/zz_m3_flow.json: neither frozen nor excluded", StringComparison.Ordinal));
-            Assert.Equal(NodeFeatureLevel.Current < NodeFeatureLevel.M4 ? 7 : 8, problems.Count);
+            Assert.Contains(problems, p => p.StartsWith("api/fixtures/chat/zz_m4_flow.json: neither frozen nor excluded", StringComparison.Ordinal));
+            Assert.Equal(8, problems.Count);
 
-            // CRLF line ends are no change; the update rewrites the digests of what changed, not the lists.
+            // CRLF line ends are no change; the update rewrites the digests of what changed and freezes the unlisted flow of
+            // the build's level (zz_m4_flow), never one of another level or another kind of fixture.
             string proto = Path.Combine(copy, "api", "proto", "yanki", "v1", "frames.proto");
             ContractLock.UpdateDigests(copy);
             File.WriteAllText(proto, File.ReadAllText(proto).Replace("\n", "\r\n", StringComparison.Ordinal));
-            File.Delete(Path.Combine(copy, "api", "fixtures", "chat", "zz_m4_flow.json"));
             File.Delete(Path.Combine(copy, "api", "fixtures", "chat", "zz_m3_flow.json"));
             Assert.Equal(
                 [

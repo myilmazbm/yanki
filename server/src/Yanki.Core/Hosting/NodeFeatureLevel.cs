@@ -19,17 +19,19 @@ public sealed record NodeFeatureLevel(int Level)
 {
     /// <summary>
     /// The level every node of this build announces; the one constant of P1. It was 0 (M2's meaning: no
-    /// <c>featureLevel</c>, no <c>feature_level</c>) until wave 1 of M3 was merged.
+    /// <c>featureLevel</c>, no <c>feature_level</c>) until wave 1 of M3 was merged, and <see cref="M3"/> until wave 1 of M4
+    /// was merged (docs/m4-plan.md T14, m4-level4).
     /// </summary>
-    public const int Current = M3;
+    public const int Current = M4;
 
     /// <summary>The level of M3: edits, reactions, threads, mentions, teams and channels, and the M3 HTTP routes.</summary>
     public const int M3 = 3;
 
     /// <summary>
-    /// The level of M4: file messages, uploads, downloads and the M4 fields of <c>Welcome.limits</c> (docs/protocol.md
-    /// "M4: dosyalar"). Defined by m4-contracts; <see cref="Current"/> moves to it in m4-level4 (docs/m4-plan.md T14),
-    /// until then only a test announces it (the contract flows announce a flow's own level).
+    /// The level of M4: file messages, uploads, downloads, the group rename and the M4 fields of <c>Welcome.limits</c>
+    /// (docs/protocol.md "M4: dosyalar"). Defined by m4-contracts; <see cref="Current"/> since m4-level4 (docs/m4-plan.md
+    /// T14). A node at this level refuses a mesh peer below it (<c>MeshHandshake.Validate</c>), as an M3 node refuses an
+    /// M2 node: a cluster runs one build ("Duyuru ve sürüm uyumu (T8)").
     /// </summary>
     public const int M4 = 4;
 
