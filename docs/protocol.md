@@ -1838,8 +1838,8 @@ başvuru adlı kalıcı hatadır: HTTP'de `410 upload_expired`, gönderimde `ATT
 çözmez. Küçük resim dosyaya `previewOf` ile bağlı ikinci, tek parçalı bir yüklemedir (en çok 262.144 bayt), ayrıca taranır ve
 hiçbir zaman bir mesajın eki değildir. Bir dosyanın en çok bir tamamlanmış küçük resmi olur. Dosyanın `hasPreview`'ı küçük resim
 **temiz** ya da **taranmadı** bittiğinde `true` olur (dosya zararlı ya da taranamadı değilse; dosya tamamlanmadan biten küçük resmin
-bayrağı dosyanın kendi sonucuyla gelir); küçük resim zararlı ya da taranamadı biterse, dosya zararlı ya da taranamadı biterse
-`false` olur (zararlı dosyanın küçük resmi de zararlı sayılır ve silinir). Taranmadı durumundaki küçük resmi önizleme ucu dosya
+bayrağı dosyanın kendi sonucuyla gelir); küçük resim ya da dosya zararlı ya da taranamadı biterse `false` olur (zararlı
+dosyanın küçük resmi de zararlı sayılır ve silinir). Taranmadı durumundaki küçük resmi önizleme ucu dosya
 gibi K5'e göre verir; bayrak politikaya göre değişmez, böylece izin sonradan açılınca önceden gönderilmiş mesajların önizlemeleri de
 gelir (politika değişikliği `rev` almaz).
 
