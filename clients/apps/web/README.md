@@ -197,9 +197,10 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
 ## İlk yük (bütçe 250 kB gzip)
 
 Tarayıcının ilk ekrandan önce indirdiği: giriş betiği, `index.html`'in `modulepreload` ettiği parçalar ve stil dosyası
-(`scripts/measure-size.mjs`). **245,49 / 250 kB** (`m4-first-load-room`, 2026-12-06, `clients/`'tan `pnpm size`;
-öncesi 249,94). Sınır yükseltilmez: ilk yüke bir şey ekleyen önce yer açar. Kaynak haritalarıyla ölçülen dökümü (JS 238,00 kB +
-CSS 7,49 kB; bir parçanın gzip'i kaynaklarına sıkıştırılmış paylarıyla bölündü, yaklaşıktır):
+(`scripts/measure-size.mjs`). **245,69 / 250 kB**, 13 parça (`m4-first-load-room`, 2026-12-06, `clients/`'tan `pnpm size`;
+öncesi 249,94, yine 13 parça). Sınır yükseltilmez: ilk yüke bir şey ekleyen önce yer açar. Kaynak haritalarıyla ölçülen dökümü
+(245,49 kB'lık ara ölçümden; JS 238,00 kB + CSS 7,49 kB; bir parçanın gzip'i kaynaklarına sıkıştırılmış paylarıyla bölündü,
+yaklaşıktır):
 
 | Ne                                          |    kB | Ne                                    |    kB |
 | ------------------------------------------- | ----: | ------------------------------------- | ----: |
@@ -218,15 +219,19 @@ CSS 7,49 kB; bir parçanın gzip'i kaynaklarına sıkıştırılmış paylarıyl
   da ilk yüke girebilir (`RadioGroup` ile `Switch` girmişti, `messageLink.ts` girmedi; paketlerin `sideEffects: false`'ı
   uygulamanın kendi modüllerinde yoktur). Yalnız tembel ekranların kullandığı modül kendi yolundan içe aktarılır: `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`, `data/paged.ts`.
 - **Yalnız bir etkileşimden sonra gereken tembel parçadır**: "Sohbete git" (`features/sidebar/parts.ts`, kendi kataloğu
-  `jump/`; ilk istendiğinde ya da konuşmanın parçalarıyla boşta yüklenir) ve sekmenin mesaj bildirimleri
-  (`features/settings/parts.ts`, sayfanın ilk boş anında çizilir; başlangıç noktası ilk çizimde alınır, kodu gelmeden varan mesaj
-  da bildirilir). Sayfa başlığı, masaüstü köprüsünün başlatılması ve oturum kapanınca bildirimlerin kapatılması ilk yükte kaldı.
+  `jump/`; kısayol kapısının ilk boş anında, her bölümde yüklenir; kodu beklenen bir istekte Enter tutulur, yazılan gönderilmez)
+  ve sekmenin mesaj bildirimleri (`features/settings/parts.ts`, sayfanın ilk boş anında yüklenir, kodu gelince çizilir;
+  başlangıç noktası ilk çizimde alınır, kodu gelmeden varan mesaj da bildirilir; yüklenemeyen kod 5 sn'den 5 dk'ya artan
+  aralıklarla, bağlantı gelince hemen yeniden denenir ve o anki durumdan başlar, arada birikenleri topluca bildirmez). Sayfa başlığı, masaüstü köprüsünün başlatılması ve oturum kapanınca bildirimlerin kapatılması ilk yükte kaldı.
 - **Bilerek ilk yükte kalanlar**: oturum açma sayfası (oturumu olmayanın ilk ekranı), öteki sekme ekranı, oturum kapatırken
   gönderilmemiş işler sorusu (çevrimdışıyken çıkar), hata ekranları ve hata raporlayıcı (parça yüklenemediğinde de çalışmalı),
   menüler ve ipuçları (açılınca odak ilk öğeye hemen gider), ikinci dil (dil çalışırken bilinir; CSP satır içi betiğe izin
   vermediğinden yalnız gösterilen dili önceden yükletmenin yolu yok, tembel katalog İngilizce ekranı bir gidiş dönüş geciktirirdi).
-- Bu paketteki tembel parçalar ilk yükün modüllerini (`index` parçası) doğrudan içe aktarıyor ve ilk yük bölünmedi; bölünme
-  olduysa `pnpm size`'ın listesinde yeni bir ilk yük parçası olarak görünür: her taşımadan sonra ölçün.
+- **Tembel parça ilk yükün modülünü içe aktarınca ilk yük bölünebilir.** Bu paketin ilk hâlinde "Sohbete git" `useNavigate`'i,
+  bildirimler `useParams`/`useRouter`'ı ve `text/plainText.ts`'i içe aktarıyordu: `text/format.ts` (3,53 kB), kabuğun kataloğu
+  ve yönlendiricinin bir parçası ayrı ilk yük parçalarına bölündü (13 yerine 16 parça). Şimdi ikisi de bunları ilk yükteki
+  sahiplerinden props ile alıyor (`openConversation`, `open`, `lines`). Bölünme `pnpm size`'ın listesinde yeni bir ilk yük parçası
+  olarak görünür: her taşımadan sonra parça sayısına da bakın.
 
 ## Veri katmanının bağlanması (P17 (g))
 
