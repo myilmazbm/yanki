@@ -103,12 +103,14 @@ internal sealed class OutboundQueue
     /// <summary>
     /// Adds <paramref name="item"/>. Returns <see cref="EnqueueResult.Queued"/> or the reason it was not queued;
     /// on overflow the policy has already been applied and <paramref name="dropped"/> says how many queued
-    /// frames it removed (the item itself not counted).
+    /// frames it removed (the item itself not counted) and <paramref name="resyncPlaced"/> whether this overflow put
+    /// a <c>ResyncRequired</c> into the queue (false when the conversation's resync was already waiting there).
     /// </summary>
-    public EnqueueResult TryEnqueue(in OutboundItem item, Func<Guid, ServerFrame> conversationResync, Func<ServerFrame> fullResync, out OverflowOutcome outcome, out int dropped)
+    public EnqueueResult TryEnqueue(in OutboundItem item, Func<Guid, ServerFrame> conversationResync, Func<ServerFrame> fullResync, out OverflowOutcome outcome, out int dropped, out bool resyncPlaced)
     {
         outcome = OverflowOutcome.None;
         dropped = 0;
+        resyncPlaced = false;
         bool wake;
         lock (_gate)
         {
@@ -133,7 +135,7 @@ internal sealed class OutboundQueue
                     return EnqueueResult.EphemeralDropped;
                 }
 
-                outcome = Overflow(item.ConversationId, conversationResync, fullResync, out dropped);
+                outcome = Overflow(item.ConversationId, conversationResync, fullResync, out dropped, out resyncPlaced);
                 if (outcome == OverflowOutcome.None)
                 {
                     return EnqueueResult.Closing;
@@ -295,9 +297,10 @@ internal sealed class OutboundQueue
         return true;
     }
 
-    private OverflowOutcome Overflow(Guid conversationId, Func<Guid, ServerFrame> conversationResync, Func<ServerFrame> fullResync, out int dropped)
+    private OverflowOutcome Overflow(Guid conversationId, Func<Guid, ServerFrame> conversationResync, Func<ServerFrame> fullResync, out int dropped, out bool resyncPlaced)
     {
         dropped = 0;
+        resyncPlaced = false;
         if (conversationId != Guid.Empty)
         {
             bool resyncPending = _pendingResync.Contains(conversationId);
@@ -334,6 +337,7 @@ internal sealed class OutboundQueue
 
                 _items = kept;
                 dropped = ofConversation;
+                resyncPlaced = !resyncPending;
                 return OverflowOutcome.Conversation;
             }
 
@@ -348,6 +352,7 @@ internal sealed class OutboundQueue
         _items.Clear();
         _pendingResync.Clear();
         _items.Enqueue(OutboundItem.ForFrame(fullResync(), Guid.Empty, ephemeral: false));
+        resyncPlaced = true;
         return OverflowOutcome.Full;
     }
 

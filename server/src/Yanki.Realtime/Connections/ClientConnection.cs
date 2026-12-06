@@ -297,7 +297,7 @@ public sealed class ClientConnection : IRealtimeConnection
 
     private bool Add(in OutboundItem item, string typeTag)
     {
-        EnqueueResult result = _outbound.TryEnqueue(item, ConversationResyncFrame, FullResyncFrame, out OverflowOutcome outcome, out int dropped);
+        EnqueueResult result = _outbound.TryEnqueue(item, ConversationResyncFrame, FullResyncFrame, out OverflowOutcome outcome, out int dropped, out bool resyncPlaced);
         switch (result)
         {
             case EnqueueResult.Queued:
@@ -308,7 +308,7 @@ public sealed class ClientConnection : IRealtimeConnection
                 return false;
 
             case EnqueueResult.Overflowed:
-                OnOverflow(item.ConversationId, outcome, dropped);
+                OnOverflow(item.ConversationId, outcome, dropped, resyncPlaced);
                 return false;
 
             default:
@@ -317,17 +317,24 @@ public sealed class ClientConnection : IRealtimeConnection
         }
     }
 
-    private void OnOverflow(Guid conversationId, OverflowOutcome outcome, int dropped)
+    private void OnOverflow(Guid conversationId, OverflowOutcome outcome, int dropped, bool resyncPlaced)
     {
         // +1 for the frame that triggered the overflow and was itself dropped.
         _metrics.FramesDropped(OverflowTypeTag, dropped + 1);
+
+        // The resync counter counts ResyncRequired frames really put on the queue: a conversation whose resync
+        // still waits there gets no second one.
+        if (resyncPlaced)
+        {
+            _deliveryMetrics?.Resync(DeliveryMetrics.Values.QueueOverflow);
+        }
+
         IOutboundResyncObserver? observer = _resyncObserver;
         if (outcome == OverflowOutcome.Conversation)
         {
             _deliveryMetrics?.QueueOverflow(DeliveryMetrics.Values.ScopeConversation);
             if (dropped > 0)
             {
-                _deliveryMetrics?.Resync(DeliveryMetrics.Values.QueueOverflow);
                 DeliveryLog.ConversationOverflow(_logger, ConnectionId, dropped + 1);
             }
 
@@ -336,7 +343,6 @@ public sealed class ClientConnection : IRealtimeConnection
         else
         {
             _deliveryMetrics?.QueueOverflow(DeliveryMetrics.Values.ScopeFull);
-            _deliveryMetrics?.Resync(DeliveryMetrics.Values.QueueOverflow);
             RealtimeLog.OutboundOverflow(_logger, ConnectionId, dropped + 1);
             observer?.OnFullResync();
         }
