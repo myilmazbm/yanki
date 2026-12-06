@@ -190,7 +190,7 @@ internal static partial class FlowFixtureParser
     private static readonly HashSet<string> ServerActions = new(StringComparer.Ordinal)
     {
         "drain", "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay",
-        "unavailable-next", "lose-next-live", "index-sync", "scan-settle",
+        "unavailable-next", "lose-next-live", "index-sync", "scan-settle", "file-policy",
     };
 
     /// <summary>The verdicts of <c>scan-settle</c> (docs/protocol.md "M4 ekleri").</summary>
@@ -824,6 +824,14 @@ internal static partial class FlowFixtureParser
                     Require(action == "scan-settle", where, "\"verdict\" belongs to scan-settle");
                     Require(verdict.ValueKind == JsonValueKind.String && ScanVerdicts.Contains(verdict.GetString()!), where, "\"verdict\" must be clean, harmful, failed or not-scanned");
                 }
+
+                // M4 ("M4 ekleri"): file-policy sets the policy's unscanned-downloads value, and nothing else carries it.
+                bool hasPolicyValue = raw.TryGetProperty("unscannedDownloadAllowed", out JsonElement allowed);
+                Require(action == "file-policy" || !hasPolicyValue, where, "\"unscannedDownloadAllowed\" belongs to file-policy");
+                Require(
+                    action != "file-policy" || (hasPolicyValue && allowed.ValueKind is JsonValueKind.True or JsonValueKind.False),
+                    where,
+                    "file-policy needs \"unscannedDownloadAllowed\": true or false");
 
                 return new FlowStep(dir, actor, action, raw);
 

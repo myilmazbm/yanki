@@ -777,7 +777,7 @@ duyurdu) gösterilir. Çağrı türlerine göre: kuyruğa giren M3 işlemi (düz
 **açık bağlantının kendi `Welcome`'ının** düzeyiyle gönderilir (kural 6; `Outbox`'ın `level`'ı budur), yani çevrimdışı
 yazılan işlem bağlantı 3 duyurana kadar bekler; M3 HTTP okuması saklanan düzeyle çağrılır ve çevrimdışıyken her okuma gibi
 ağ hatasıyla düşer (özellik hatasıyla değil); düzey düşerse kapı yine yerelde reddeder. Desteklenen düzey
-`CLIENT_FEATURE_LEVEL`'dır (3); başka paketlerin testleri onu tek istemci
+`CLIENT_FEATURE_LEVEL`'dır (M3'te 3, `m4-level4`'ten beri 4); başka paketlerin testleri onu tek istemci
 için `ChatClientOptions.supportedFeatureLevel` ile yükseltir, ürün bu seçeneği vermez. Kapı tektir ve çekirdektedir:
 `ChatClient`'ın M3 uç modülleri (`teamsApi`, `directoryApi`, `searchApi` ve `api.thread`, `api.reactionUsers`,
 `api.auditDigest`) etkin düzey 3'ün altındayken isteği göndermeden `YankiFeatureLevelError` ile reddeder. Kullanıcı dizini de
@@ -842,8 +842,9 @@ listelenmez (P20 (hc) (3); silinen mesajdaki kuralın aynısı, günlük değiş
 
 `docs/m4-plan.md` T8–T12, T16; normatif metin `docs/protocol.md` "M4: dosyalar". Çekirdek yalnız ek alanını ve durumunu
 taşır; yükleme modülü ayrı, tembel yüklenen bir giriştir (`@yanki/core/uploads`) ve `createChatClient` girişine hiçbir şey
-taşımaz. Düzey 4 akışı ürünce `m4-level4` ile açılır (`CLIENT_FEATURE_LEVEL` 3 kalır; testler
-`supportedFeatureLevel: 4` verir).
+taşımaz. Düzey 4 üründe `m4-level4`'ten beri açıktır (`CLIENT_FEATURE_LEVEL` 4): ekli gönderim ve boş gövdeli düzenleme
+açık bağlantının `Welcome`'ı 4 duyurana kadar kuyrukta bekler, grup adı ucu etkin düzey 4'ün altındayken
+`YankiFeatureLevelError` ile, yükleme modülü yeni dosyayı yerelde reddeder.
 
 **Mesajdaki ek** (depolama v3). `StoredMessage.attachments` (`StoredAttachment`: `id`, `name`, `mediaType`, `size` (sayı;
 en çok 128 MiB), `width`/`height`, `placeholder`, `state` (yoksa taranıyor; 1 temiz, 2 zararlı, 3 taranamadı, 4
@@ -933,7 +934,8 @@ altında yerel `YankiFeatureLevelError`; dönen satır uygulanır). Kanal adı �
 **Başvuru sunucusu** (`@yanki/test-utils`). `REFERENCE_FEATURE_LEVEL` 4'tür (akışın kendi düzeyi duyurulur). Yükleme,
 parça, durum, tamamlama ve iptal uçları "Yükleme (T8)"in sırasıyla; gönderimin ek adımı (adım 8, `ATTACHMENT_REJECTED`),
 çerçeve terimi (`attachmentListBytes`), boş gövdeli düzenleme (adım 5b), `scanSettle(verdict)` (akışın `scan-settle`'ı:
-bağlı dosyada yeni `rev` ve `MessageChanged`, temiz küçük resim `hasPreview`'ı açar, zararlı dosyanın içeriği ve önizlemesi
+bağlı dosyada yeni `rev` ve `MessageChanged`, temiz ya da taranmadı biten küçük resim, dosya zararlı ya da taranamadı değilse,
+`hasPreview`'ı açar (taranmadı küçük resmi önizleme ucu `filePolicy`'ye göre verir), zararlı dosyanın içeriği ve önizlemesi
 gider), indirme ve önizleme (üyelik, görünürlük, silinmişlik, durum, `Range` (son baytı ilkinden önce gelen biçimsiz aralık
 yok sayılır, `200`; RFC 9110), başlıklar), grup adı, kanal adı çakışması ve
 `joinedAt`. Test kancaları: `filePolicy` seçeneği, `shareUnavailable` (`503`). Sahte sohbet sunucusu `uploadFetch`'i (ikili

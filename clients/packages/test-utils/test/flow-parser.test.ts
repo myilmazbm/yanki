@@ -387,6 +387,16 @@ describe('v2 flow parser', () => {
     expect(() =>
       parseFlowFixture(write('b6', action({ action: 'drain', verdict: 'clean' }))),
     ).toThrow(/belongs to scan-settle/);
+    expect(() =>
+      parseFlowFixture(
+        write('b7', action({ action: 'file-policy', unscannedDownloadAllowed: 'yes' })),
+      ),
+    ).toThrow(/file-policy needs/);
+    expect(() =>
+      parseFlowFixture(
+        write('b8', action({ action: 'scan-settle', unscannedDownloadAllowed: true })),
+      ),
+    ).toThrow(/belongs to file-policy/);
   });
 
   it('reads v1 and v2 directories side by side', () => {

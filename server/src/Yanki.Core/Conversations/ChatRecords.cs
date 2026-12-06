@@ -118,7 +118,8 @@ public sealed record ReactionGroupRecord(string Emoji, int Count, IReadOnlyList<
 /// <param name="Height">An image's height; null when <paramref name="Width"/> is.</param>
 /// <param name="Placeholder">The sender's blurhash; null when none.</param>
 /// <param name="State">The check after completion: pending, clean, harmful (infected), could not be scanned (failed), not scanned (skipped).</param>
-/// <param name="HasPreview">A thumbnail of the file completed and was found clean.</param>
+/// <param name="HasPreview">A thumbnail of the file ended clean or not scanned, and the file is neither harmful nor failed
+/// (the preview route serves a not-scanned thumbnail only while unscanned downloads are allowed, K5).</param>
 public sealed record AttachmentRecord(
     Guid Id,
     string Name,

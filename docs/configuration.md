@@ -400,9 +400,10 @@ Bütün kovalar düğüm başınadır. Aralık dışı değer açılışı durdu
 | `Yanki:Operations:FaultDrillAfterSeconds` | int | `0` | 0–3.600 | m3-fault-drill | **Yalnız yeniden başlatma provası içindir; normal işletimde asla ayarlanmaz.** 0'dan büyükse düğüm açıldıktan bu kadar saniye sonra bilerek düşer: bir arka plan hizmeti hata verir, host kendini durdurur ve süreç gerçek bir arızadaki gibi **4** koduyla biter (`docs/operations.md` §12.5). 0 (varsayılan) hiçbir şey kaydetmez. Ayarlıysa düğüm açılışta olay 3852'yi (Warning, Olay Günlüğüne de gider) yazar, `yanki doctor`'ın `config` satırı Error olur ve `yanki config validate` sonuna bir `WARNING` satırı ekler. Prova betikleri onu yalnız servisin ortamına (`YANKI_Operations__FaultDrillAfterSeconds`) ve yalnız o adım için koyar |
 
 **Özellik düzeyi bir seçenek değildir** (P1). Düğümün duyurduğu düzey koddaki tek bir sabittir
-(`Yanki.Core.Hosting.NodeFeatureLevel.Current`); dalga 1 birleşince lider onu tek bir commit'te 3 yapar. Testler test
-host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her isteği kabul eder, üründe hiçbir
-istek düzey yüzünden reddedilmez.
+(`Yanki.Core.Hosting.NodeFeatureLevel.Current`): M3'te 3'tü, M4'ün `m4-level4` paketinden beri 4'tür (`docs/protocol.md`
+"Düzey 4 (T14)"). Testler test host'unda kendi değerini kaydeder. Düzey yalnız duyuruyu kapılar (P19 (b)): düğüm uyguladığı her
+isteği kabul eder, üründe hiçbir istek düzey yüzünden reddedilmez. Mesh'te düğüm kendi düzeyinin altındaki eşi reddeder; bu
+yüzden M3'ten M4'e yükseltme tek bir bakım penceresidir (`docs/operations.md` §6).
 
 
 ### `Yanki:Files` (M4, `m4-files-store`)

@@ -120,12 +120,14 @@ export function describe(
           view.type === 'channel' ? teamName : undefined,
         );
   if (content === 'sender') return { title: conversation, body: t('notifyNewMessage') };
-  const text = plainText(
-    message.body,
-    message.mentions,
-    { user: (id) => nameOf(lookup(id), t), everyone },
-    MAX_BODY,
-  );
+  // A file message may carry no caption (M4): its notice says a message came rather than nothing.
+  const text =
+    plainText(
+      message.body,
+      message.mentions,
+      { user: (id) => nameOf(lookup(id), t), everyone },
+      MAX_BODY,
+    ) || t('notifyNewMessage');
   return {
     title: known ? conversation : brand.name,
     body: view.type === 'dm' ? text : t('notifySender', { name: sender, text }),

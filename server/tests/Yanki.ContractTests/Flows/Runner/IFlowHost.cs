@@ -64,6 +64,13 @@ internal interface IFlowHost : IAsyncDisposable
     /// returns once the results and their revs are committed. Implemented by m4-files-scan with the fake scanner.
     /// </summary>
     Task ScanSettleAsync(string verdict, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M4: the <c>file-policy</c> server action (docs/protocol.md "M4 ekleri"): the file policy's "unscanned downloads
+    /// allowed" value becomes <paramref name="allowed"/>, and every later step of the flow (a download, a preview, a
+    /// <c>Welcome</c>) meets the new value: no cache of the host stands between.
+    /// </summary>
+    Task SetUnscannedDownloadAllowedAsync(bool allowed, CancellationToken cancellationToken);
 }
 
 /// <summary>

@@ -101,7 +101,7 @@ export interface FakeChatServerOptions {
   now?: () => number;
   limits?: Partial<ReferenceLimits>;
   chaos?: FakeChatChaos;
-  /** The node's feature level (default 3); see {@link FakeChatServer.setFeatureLevel}. */
+  /** The node's feature level (default `REFERENCE_FEATURE_LEVEL`, 4); see {@link FakeChatServer.setFeatureLevel}. */
   featureLevel?: number;
   /** The reference server's other switches. */
   server?: Pick<

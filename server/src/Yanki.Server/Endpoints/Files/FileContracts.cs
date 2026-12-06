@@ -19,7 +19,7 @@ namespace Yanki.Server.Endpoints.Files;
 /// <param name="Height">An image's height in pixels; omitted when <paramref name="Width"/> is.</param>
 /// <param name="Placeholder">The sender's blurhash (base83, at most 64); omitted when none.</param>
 /// <param name="State">The check after completion; omitted while scanning (<c>ATTACHMENT_STATE_UNSPECIFIED</c>).</param>
-/// <param name="HasPreview">A clean thumbnail exists (the preview route serves it); omitted when false.</param>
+/// <param name="HasPreview">A thumbnail that ended clean or not scanned exists and the file is neither harmful nor failed (the preview route serves a not scanned one only while the policy allows unscanned downloads, K5); omitted when false.</param>
 public sealed record AttachmentDto(
     Guid Id,
     string Name,

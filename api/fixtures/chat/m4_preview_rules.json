@@ -1,0 +1,234 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T9, T11; the protocol as amended at the level-4 freeze). What has a preview and what the preview route serves, under both values of the policy (K5): a thumbnail that was not scanned gives a clean file hasPreview (a new rev and MessageChanged); its preview is the route's 404 while the policy refuses unscanned downloads, is served once the policy allows them (file-policy; the next Welcome announces it), with no rev and no event (hasPreview does not follow the policy), and is the 404 again when the policy refuses once more; a part sent for a finished upload, after the check, is 204 whatever its bytes; a file that could not be scanned gets no preview from a clean thumbnail (no rev, no event), its preview is 404 and its download 409; a format character (Cf) in a file's name becomes _ in both forms of the download's file name; the complete of a thumbnail whose file was cancelled is 404.",
+  "seed": {
+    "users": ["alice", "bob"],
+    "conversations": [
+      { "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "foto.png", "mediaType": "image/png", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f1}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f1}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f1}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f1}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005001", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a5001" } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "featureLevel": 4, "limits": { "unscannedDownloadAllowed": "{{absent}}" } } } },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005002", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000005002", "body": "", "attachmentIds": ["{{ref:f1}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000005002", "id": "{{bind:m1}}", "seq": "1" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m1}}", "seq": "1", "kind": "MESSAGE_KIND_FILE", "attachments": [{ "id": "{{ref:f1}}", "state": "{{absent}}", "hasPreview": "{{absent}}" }] } } }
+      ]
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m1}}", "rev": "1", "attachments": [{ "id": "{{ref:f1}}", "state": "ATTACHMENT_STATE_CLEAN", "hasPreview": "{{absent}}" }] } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "previewOf": "{{ref:f1}}", "mediaType": "image/png", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:t1}}", "previewOf": "{{ref:f1}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:t1}}/parts/1", "headers": { "content-digest": "sha-256=:Be7sLXCEVpTTuomtnhw0trTYBidcPGO4QkGkCuRZHKQ=:" }, "body": { "text": "thumb" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:t1}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:t1}}", "completed": true, "attachment": "{{absent}}" } } }
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "not-scanned" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m1}}", "rev": "2", "attachments": [{ "id": "{{ref:f1}}", "state": "ATTACHMENT_STATE_CLEAN", "hasPreview": true }] } } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{bind:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": { "status": 200, "text": "hello", "headers": { "content-type": "image/png" } }
+    },
+    { "dir": "server-action", "action": "file-policy", "unscannedDownloadAllowed": true },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 200, "text": "thumb" }
+    },
+    {
+      "actor": "bob", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005011", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a5011" } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "welcome": { "featureLevel": 4, "limits": { "unscannedDownloadAllowed": true } } } },
+    { "actor": "bob", "dir": "drop" },
+    { "actor": "alice", "dir": "barrier" },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=2" },
+      "response": { "status": 200, "json": { "changes": [], "rangeFromRev": "3", "rangeToRev": "2", "hasMore": false } }
+    },
+    { "dir": "server-action", "action": "file-policy", "unscannedDownloadAllowed": false },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f1}}/parts/1", "headers": { "content-digest": "sha-256=:NzPNl3/46xi5hzV+Is7Zn0YJfzHssjnoeK5jdg6D5NU=:" }, "body": { "text": "HELLO" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "belge.pdf", "mediaType": "application/pdf", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f2}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f2}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f2}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f2}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005003", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000005003", "body": "rapor", "attachmentIds": ["{{ref:f2}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000005003", "id": "{{bind:m2}}", "seq": "2" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m2}}", "seq": "2" } } }
+      ]
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "failed" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m2}}", "rev": "3", "attachments": [{ "id": "{{ref:f2}}", "state": "ATTACHMENT_STATE_FAILED", "hasPreview": "{{absent}}" }] } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "previewOf": "{{ref:f2}}", "mediaType": "image/jpeg", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:t2}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:t2}}/parts/1", "headers": { "content-digest": "sha-256=:Be7sLXCEVpTTuomtnhw0trTYBidcPGO4QkGkCuRZHKQ=:" }, "body": { "text": "thumb" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:t2}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:t2}}", "completed": true } } }
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    { "actor": "alice", "dir": "barrier" },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f2}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f2}}" },
+      "response": { "status": 409, "json": { "status": 409, "code": "file_unavailable" } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "fatura\u202efdp.zip", "mediaType": "application/zip", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f3}}", "name": "fatura\u202efdp.zip" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f3}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f3}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f3}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005004", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000005004", "body": "", "attachmentIds": ["{{ref:f3}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000005004", "id": "{{bind:m3}}", "seq": "3" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m3}}", "seq": "3", "attachments": [{ "id": "{{ref:f3}}", "name": "fatura\u202efdp.zip" }] } } }
+      ]
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m3}}", "rev": "4", "attachments": [{ "id": "{{ref:f3}}", "state": "ATTACHMENT_STATE_CLEAN" }] } } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f3}}" },
+      "response": {
+        "status": 200,
+        "text": "hello",
+        "headers": {
+          "content-type": "application/octet-stream",
+          "content-disposition": "attachment; filename=\"fatura_fdp.zip\"; filename*=UTF-8''fatura_fdp.zip"
+        }
+      }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "taslak.png", "mediaType": "image/png", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f4}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "previewOf": "{{ref:f4}}", "mediaType": "image/png", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:t4}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:t4}}/parts/1", "headers": { "content-digest": "sha-256=:Be7sLXCEVpTTuomtnhw0trTYBidcPGO4QkGkCuRZHKQ=:" }, "body": { "text": "thumb" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "DELETE", "path": "/api/v1/uploads/{{ref:f4}}" },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:t4}}/complete" },
+      "response": { "status": 404, "json": { "status": 404, "code": "not_found" } }
+    }
+  ]
+}

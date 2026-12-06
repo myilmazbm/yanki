@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 4,
-  "description": "DRAFT (M4, T10). Refusals of the file message that need no upload, on a node announcing level 4: Welcome carries maxFileBytes (the policy's default, 100 MiB) and no unscannedDownloadAllowed; an attachment id that is no completed upload of the sender is ATTACHMENT_REJECTED (step 8); step 1 refuses an empty body without attachments, a repeated attachment id (compared in canonical form) and more than ten ids (INVALID_FRAME); an empty-bodied edit of a text message is INVALID_FRAME at step 5b, after the message step (an unknown message is NOT_FOUND); nothing spends a seq or a rev.",
+  "description": "M4 (T10). Refusals of the file message that need no upload, on a node announcing level 4: Welcome carries maxFileBytes (the policy's default, 100 MiB) and no unscannedDownloadAllowed; an attachment id that is no completed upload of the sender is ATTACHMENT_REJECTED (step 8); step 1 refuses an empty body without attachments, a repeated attachment id (compared in canonical form) and more than ten ids (INVALID_FRAME); an empty-bodied edit of a text message is INVALID_FRAME at step 5b, after the message step (an unknown message is NOT_FOUND); nothing spends a seq or a rev.",
   "seed": {"users": ["alice", "bob"], "conversations": [{"name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"], "messages": [{"sender": "alice", "count": 1}]}]},
   "steps": [
     {"actor": "alice", "dir": "c2s", "json": {"rid": "0190f0a1-0000-7000-8000-400000000001", "hello": {"protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"}}},

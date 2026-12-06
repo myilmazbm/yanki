@@ -138,7 +138,14 @@ export type FlowStep =
   | { dir: 'http'; actor: string; request: FlowHttpRequest; response: FlowHttpResponse }
   | { dir: 'barrier'; actor: string }
   | { dir: 'drop'; actor: string }
-  | { dir: 'server-action'; action: FlowServerAction; actor?: string; verdict?: FlowScanVerdict };
+  | {
+      dir: 'server-action';
+      action: FlowServerAction;
+      actor?: string;
+      verdict?: FlowScanVerdict;
+      /** M4: the value `file-policy` sets ("M4 ekleri"). */
+      unscannedDownloadAllowed?: boolean;
+    };
 
 export type FlowServerAction =
   | 'drain'
@@ -149,7 +156,8 @@ export type FlowServerAction =
   | 'unavailable-next'
   | 'lose-next-live'
   | 'index-sync'
-  | 'scan-settle';
+  | 'scan-settle'
+  | 'file-policy';
 
 /** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök", "M3 ekleri"). */
 export const FLOW_LIMIT_KEYS = [
@@ -203,6 +211,7 @@ const SERVER_ACTIONS: ReadonlySet<string> = new Set([
   'lose-next-live',
   'index-sync',
   'scan-settle',
+  'file-policy',
 ]);
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set([
   'revoke-session',
@@ -729,6 +738,14 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
         if (typeof raw.verdict !== 'string' || !SCAN_VERDICTS.has(raw.verdict))
           fail(where, '"verdict" must be clean, harmful, failed or not-scanned');
         step.verdict = raw.verdict as FlowScanVerdict;
+      }
+      // M4 ("M4 ekleri"): file-policy sets the policy's unscanned-downloads value; nothing else carries it.
+      if (raw.unscannedDownloadAllowed !== undefined && action !== 'file-policy')
+        fail(where, '"unscannedDownloadAllowed" belongs to file-policy');
+      if (action === 'file-policy') {
+        if (typeof raw.unscannedDownloadAllowed !== 'boolean')
+          fail(where, 'file-policy needs "unscannedDownloadAllowed": true or false');
+        step.unscannedDownloadAllowed = raw.unscannedDownloadAllowed;
       }
       return step;
     }

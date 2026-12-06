@@ -91,7 +91,11 @@ export interface StoredAttachment {
   placeholder?: string;
   /** Absent = scanning; see {@link AttachmentStateValue}. */
   state?: AttachmentStateValue;
-  /** A clean thumbnail exists: the preview route serves it. */
+  /**
+   * "Has a preview": a clean or not-scanned thumbnail, the file neither harmful nor failed. The
+   * preview route serves a not-scanned one only while the node allows unscanned downloads
+   * (`Welcome.limits.unscannedDownloadAllowed`, K5); its 404 is final for the view.
+   */
   hasPreview?: boolean;
 }
 

@@ -9,16 +9,15 @@ import {
 
 /**
  * Every golden flow — the nine v1 files of `api/fixtures/ws`, normalised, and the files of
- * `api/fixtures/chat` (M2 and M3) — parses with the v2 parser and runs once against the reference
- * server (docs/protocol.md "Koşucular", "M3 ekleri"). The reference server implements feature
- * level 3. A fixture that the reference server cannot execute is either wrong or describes
- * behaviour the protocol text does not define.
+ * `api/fixtures/chat` (M2, M3 and M4) — parses with the v2 parser and runs once against the
+ * reference server (docs/protocol.md "Koşucular", "M3 ekleri", "M4 ekleri"). The reference server
+ * implements feature level 4 (`REFERENCE_FEATURE_LEVEL`). A fixture that the reference server
+ * cannot execute is either wrong or describes behaviour the protocol text does not define.
  *
  * Not run here: `serverReplay: false` flows (only the client runner replays them), `internal_`
- * flows (they test the real host's sequencer, which the reference server does not have), and (M4)
- * flows above the level the reference server implements: they wait for m4-client-core-files,
- * which brings the reference server's uploads and raises `REFERENCE_FEATURE_LEVEL`. A flow is
- * served at its own level (`ReferenceServer.forFlow`).
+ * flows (they test the real host's sequencer, which the reference server does not have), and
+ * flows above the level the reference server implements (none today). A flow is served at its own
+ * level (`ReferenceServer.forFlow`): an M3 flow meets a node that announces 3.
  */
 const root = findFixturesRoot();
 const flows = loadFlowFixtures(root);
@@ -37,7 +36,7 @@ describe('golden flows against the reference server', () => {
     } else if (flow.name.startsWith('internal_')) {
       it.skip(`${label} (internal: needs the real host's sequencer)`, () => undefined);
     } else if (flow.featureLevel > REFERENCE_FEATURE_LEVEL) {
-      it.skip(`${label} (waiting for m4-client-core-files: the reference server implements level ${REFERENCE_FEATURE_LEVEL.toString()})`, () =>
+      it.skip(`${label} (above the level the reference server implements, ${REFERENCE_FEATURE_LEVEL.toString()})`, () =>
         undefined);
     } else {
       it(label, async () => {

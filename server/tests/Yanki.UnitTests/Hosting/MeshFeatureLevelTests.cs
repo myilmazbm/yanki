@@ -34,6 +34,14 @@ public sealed class MeshFeatureLevelTests
         // A node that announces 0 (a build before NodeFeatureLevel.Current was raised to M3) links with both.
         Assert.Null(MeshHandshake.Validate(m2Hello, self, 0, Cluster, null, out _));
         Assert.Null(MeshHandshake.Validate(m3Hello, self, 0, Cluster, null, out _));
+
+        // The build's level (m4-level4): an M4 node refuses an M3 peer as an M3 node refuses an M2 one (a cluster runs
+        // one build, docs/protocol.md "Duyuru ve sürüm uyumu (T8)"), and the M3 node accepts the M4 peer.
+        Assert.Equal(NodeFeatureLevel.M4, NodeFeatureLevel.Current);
+        NodeHello m4Hello = MeshHandshake.Hello(peer, NodeFeatureLevel.Current, Cluster, Guid.CreateVersion7().ToString("D"), 0).Hello;
+        Assert.Equal("feature_level", MeshHandshake.Validate(m3Hello, self, NodeFeatureLevel.M4, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m4Hello, self, NodeFeatureLevel.M4, Cluster, null, out _));
+        Assert.Null(MeshHandshake.Validate(m4Hello, self, NodeFeatureLevel.M3, Cluster, null, out _));
     }
 
     private sealed class Node(string nodeId) : INodeInfo
