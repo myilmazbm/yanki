@@ -292,7 +292,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
             }
 
-            // Whose queues overflowed (the server's counter says how often, not where; docs/protocol.md "Sınırlar ve hız").
+            // Whose queues overflowed: the frames each connection received. The nodes' counter says neither where nor how many
+            // frames (for queue_overflow it counts overflows that dropped frames, also those that placed no new frame).
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"actor connections that got ResyncRequired: {actors.Count(a => a.ResyncsReceived > 0)} of {Actors} ({actors.Sum(a => a.ResyncsReceived)} frames); ResyncRequired the nodes counted: {resyncs.Describe()}"));
@@ -439,13 +440,18 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     }
 
     /// <summary>
-    /// Reads one watcher the way a client of docs/protocol.md does ("İstemcinin imleçleri: bitişik su işareti", "Uzlaşma ve
-    /// jitter"). It keeps the two contiguous watermarks, W for seq (from the warm-up probe: the pump has every frame since)
-    /// and Wr for rev (from 0: the set-up made the conversation's first change). On a <c>ResyncRequired</c> naming the
-    /// conversation (or full) it reads the history after W and the changes after Wr, every page, applies each page's
-    /// authoritative range to its watermark, and goes on with the live stream. Every seq and rev above the baseline is
-    /// counted once, from where it came first. A live frame that repeats what a catch-up already read is what a client
-    /// drops (counted apart); a live append out of seq order or twice, or a change twice live, fails.
+    /// Reads one watcher with the watermarks of a client of docs/protocol.md ("İstemcinin imleçleri: bitişik su işareti",
+    /// "Uzlaşma ve jitter"). It keeps the two contiguous watermarks, W for seq (from the warm-up probe: the pump has every
+    /// frame since) and Wr for rev (from 0: the set-up made the conversation's first change). On a <c>ResyncRequired</c>
+    /// naming the conversation (or full) it reads the history after W and the changes after Wr, every page, as a client
+    /// does after <c>GET /api/v1/sync</c>; it does not call <c>/sync</c> (the conversation is known), so the sync side of a
+    /// resync (lastSeq and lastRev against the watermarks) is not checked here. It applies each page's authoritative range
+    /// to its watermark and goes on with the live stream. Every seq and rev above the baseline is counted once, from where
+    /// it came first. A live frame that repeats what a catch-up already read is what a client drops (counted apart); a live
+    /// append out of seq order or twice, a change twice live, or a seq hole held when the first resync comes, fails.
+    /// The watchers are read only after the mix and the SQL checks, so every catch-up reads the final state and every
+    /// live frame after it is a repeat: this covers what is read and counted (nothing skipped, nothing twice), not the
+    /// timing of a catch-up while writes still land and live frames newer than it follow.
     /// </summary>
     private sealed class Watch(
         SeamCluster cluster,
@@ -534,6 +540,18 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     Assert.True(
                         frame.ResyncRequired.Full || frame.ResyncRequired.ConversationIds.Contains(conversationId),
                         $"node {node}: a ResyncRequired that does not name the conversation: {frame}");
+                    if (_resyncs == 0)
+                    {
+                        // The first resync takes the place of the first frame the server dropped (docs/protocol.md "Sınırlar
+                        // ve hız"; a gap fill that gives up sends its resync before the appends it held, ConversationPipeline
+                        // in Yanki.Realtime), so every live
+                        // append before it was delivered, in seq order: a seq hole held here was lost without a resync.
+                        // Later resyncs may follow drops made while one was still waiting in the queue, so only the first.
+                        Assert.True(
+                            _seqsAboveW.Count == 0,
+                            string.Create(CultureInfo.InvariantCulture, $"node {node}: {_seqsAboveW.Count} seqs ({_seqsAboveW.Min} to {_seqsAboveW.Max}) held above W = {_w} when the first ResyncRequired came: an append before them was lost live without a resync"));
+                    }
+
                     _resyncs++;
                     await CatchUpAsync(ct);
                     break;
