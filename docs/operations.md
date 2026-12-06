@@ -2407,5 +2407,7 @@ makinede sessiz oturum ve pencerede gerçek oturum açma (oturumun güncellemede
 ürün derlemesinde oturum açılmaz, yalnız kabuğun verisinin durduğu gösterilir); standart (yönetici olmayan) hesapla
 yükseltme istemeden kurulum (koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup İlkesi, makine kapsamında
 güncellemenin BT'ce yapılması); 1618 (başka kurulum sürerken) ve kabuk kapandıktan sonra başarısız olan bir kurulumdan
-sonra eski sürümün açılması; gerçek bildirimler ve sistem tarayıcısı; internete çıkışı olmayan makine. Koşucunun Windows
+sonra eski sürümün açılması; operatörün imzalama yolu (`yanki updates sign --thumbprint`, anahtarın Windows deposundan
+bulunması ve yazdığı bildirim: koşucudaki bütün zarfları düzenek kendi koduyla imzalar); gerçek bildirimler ve sistem
+tarayıcısı; internete çıkışı olmayan makine. Koşucunun Windows
 sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir (adımın günlüğünde yazılır).
