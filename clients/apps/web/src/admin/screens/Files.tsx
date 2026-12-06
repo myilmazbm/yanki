@@ -221,6 +221,9 @@ function PolicyEditor({
         };
   const changed = next !== undefined && !samePolicy(next, loaded);
   const raised = bytes !== undefined && bytes > Number(loaded.maxFileBytes);
+  /** A limit under 1 MiB refuses nearly every file: most likely a wrong unit. */
+  const lowered =
+    bytes !== undefined && bytes < Number(loaded.maxFileBytes) && bytes < UNITS.MiB;
   const isDefault = samePolicy(
     { ...loaded, blockedExtensions: blocked },
     { ...loaded, blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS },
@@ -357,7 +360,16 @@ function PolicyEditor({
               value={unit}
               className="h-(--yk-size-control-md) rounded-md border border-line-strong bg-surface px-2 text-md"
               onChange={(event) => {
-                setUnit(event.currentTarget.value as Unit);
+                const nextUnit = event.currentTarget.value as Unit;
+                // The size stays what it was when it is whole in the new unit (100 MiB never
+                // silently becomes 100 B); otherwise the typed number is read in the new unit.
+                const typed = /^\d{1,12}$/.test(amount.trim())
+                  ? Number(amount.trim()) * UNITS[unit]
+                  : undefined;
+                if (typed !== undefined && typed % UNITS[nextUnit] === 0) {
+                  setAmount(String(typed / UNITS[nextUnit]));
+                }
+                setUnit(nextUnit);
               }}
             >
               {(Object.keys(UNITS) as Unit[]).map((value) => (
@@ -376,6 +388,11 @@ function PolicyEditor({
         {raised ? (
           <Banner tone="warning" title={t('policyRaisedTitle')}>
             {t('policyRaisedBody')}
+          </Banner>
+        ) : null}
+        {lowered ? (
+          <Banner tone="warning" title={t('policyLoweredTitle')}>
+            {t('policyLoweredBody', { size: f.bytes(bytes) })}
           </Banner>
         ) : null}
       </fieldset>

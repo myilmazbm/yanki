@@ -303,6 +303,9 @@ export default {
   policyRaisedTitle: 'You are raising the limit.',
   policyRaisedBody:
     'If a worker node’s scanner proof was made at a size below the new limit, files completed on that node from now on end “not scanned”. After saving, run “yanki doctor --prove-scanner” on each worker node.',
+  policyLoweredTitle: 'You are lowering the limit a long way.',
+  policyLoweredBody:
+    'If you save, every upload of a file larger than this is refused: {size}. Make sure the unit is right.',
   policyBlocked: 'Blocked extensions',
   policyBlockedMeaning:
     'A file whose name ends in one of these extensions cannot be uploaded (case and a trailing dot or space do not matter). The default list blocks executables and scripts.',

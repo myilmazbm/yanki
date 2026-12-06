@@ -94,6 +94,18 @@ test('turning downloads without a scan on writes only after the confirmation', a
   expect(written).toEqual([{ ...POLICY, unscannedDownloadAllowed: true }]);
 });
 
+test('changing the unit keeps the size instead of reading the number in the new unit', async () => {
+  const user = userEvent.setup();
+  renderPanel({ 'GET /api/v1/admin/files/policy': [() => respond(200, POLICY)] });
+
+  await user.click(screen.getByRole('button', { name: t('screen_files') }));
+  const size = await screen.findByLabelText(t('policySizeAmount'));
+  await user.selectOptions(screen.getByLabelText(t('policySizeUnit')), 'B');
+
+  expect((size as HTMLInputElement).value).toBe('104857600');
+  expect(screen.getByRole('button', { name: t('policySave') })).toHaveProperty('disabled', true);
+});
+
 test('a policy changed while the confirmation was open is not overwritten', async () => {
   const user = userEvent.setup();
   const theirs = { ...POLICY, blockedExtensions: ['exe', 'js'] };

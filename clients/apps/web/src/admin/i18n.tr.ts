@@ -311,6 +311,9 @@ export default defineCatalog({
   policyRaisedTitle: 'Sınırı yükseltiyorsunuz.',
   policyRaisedBody:
     'Bir worker düğümünün tarayıcı kanıtı yeni sınırdan küçük bir boyutla yapıldıysa o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Kaydettikten sonra her worker düğümünde "yanki doctor --prove-scanner" çalıştırın.',
+  policyLoweredTitle: 'Sınırı çok düşürüyorsunuz.',
+  policyLoweredBody:
+    'Kaydederseniz bu boyuttan büyük her dosyanın yüklenmesi reddedilir: {size}. Birimin doğru olduğundan emin olun.',
   policyBlocked: 'Yasaklı uzantılar',
   policyBlockedMeaning:
     'Adı bu uzantılardan biriyle biten dosya yüklenemez (büyük-küçük harf ve sondaki nokta ya da boşluk fark etmez). Varsayılan liste çalıştırılabilir dosyaları ve betikleri yasaklar.',
