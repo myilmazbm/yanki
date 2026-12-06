@@ -278,13 +278,32 @@ açmada yüklenir; SQL Server'a Integrated Security ile bağlanan bir düğüm o
 kopyalamaz (yayın klasöründe olsa bile kurulum klasöründen siler); iki yol aynı dosyaları taşır.
 
 **Üçüncü taraf bildirimleri.** `THIRD-PARTY-NOTICES.md` yanki.exe'nin içindeki ve yanındaki her NuGet paketini, yayımlanan
-web uygulamasının her npm paketini sürümü, lisansı ve lisansın çoğaltılmasını istediği metinlerle listeler; bağımlılık
-kısmı `node scripts/gen-third-party-notices.mjs` ile kilit dosyalarından üretilir (`--check` dosya kilit dosyalarının
+web uygulamasının her npm paketini ve masaüstü uygulaması (`yanki-desktop.exe`, `x86_64-pc-windows-msvc`) için derlenen
+her Rust paketini (crate) sürümü, lisansı ve lisansın çoğaltılmasını istediği metinlerle listeler; bağımlılık kısmı
+`node scripts/gen-third-party-notices.mjs` ile kilit dosyalarından üretilir (`--check` dosya kilit dosyalarının
 gerisindeyse başarısız olur). MSI ve `Install-Yanki.ps1` dosyayı projenin lisansıyla (`LICENSE.txt`) birlikte
-yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar. Yayın ön koşulu **henüz karşılanmadı**:
+yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar.
+
+*Ne zaman çalıştırılır.* Üç kilit dosyasından biri değiştiğinde (bir NuGet paketi, `clients/pnpm-lock.yaml`,
+`clients/apps/desktop/src-tauri/Cargo.lock`), değişikliği getiren commit'le birlikte. Üretim için sunucu geri yüklenmiş
+(`dotnet restore server/Yanki.slnx`), `clients` içinde `pnpm install` yapılmış ve kabuk bir kez derlenmiş ya da
+`src-tauri` içinde `cargo fetch` çalışmış olmalıdır; betik paket kaynaklarını yerelden okur, ağa çıkmaz (Rust paketlerinin
+listesini cargo'nun kendi `metadata` ve `tree` komutlarından `--offline --locked` ile alır). CI'daki `--check` yalnız kilit
+dosyalarına bakar: Rust tarafında `Cargo.lock`'taki her paket ya masaüstü tablosunda ya da "crates of other targets"
+tablosunda olmalı ve dosyada yazan parmak izi (paketler, kaynaklar, sağlama toplamları ve bağımlılık listeleri) kilit
+dosyasınınkiyle aynı olmalıdır; bir bağımlılık ilişkisinin değişmesi de bu yüzden yakalanır.
+
+*Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor: lisansı açıkça serbest (permissive) değil; Rust paketi için
+ayrıca pakette lisans metni yok ya da paket kendi lisansından başka koşullarla gelen kod veya ikili dosya taşıyor. Bu
+paketler dosyada "Not plainly permissive: decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod
+2 bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez;
+her paket için karar (değiştirmek, çıkarmak ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz
+karşılanmadı**:
 
 - Dosyada "Not plainly permissive" başlığı altında karar bekleyen paketler var (Microsoft.Data.SqlClient SNI kütüphanesi
-  ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`). Karar
+  ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`; masaüstü
+  uygulamasında MPL-2.0 lisanslı beş paket, lisans metni taşımayan dört paket (WebView2 yükleyicisini ikili olarak
+  getiren `webview2-com-sys` dahil) ve CC-BY-3.0 metni taşıyan `crossbeam-channel`). Karar
   verilene kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı yapıtı olarak
   yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak yükler; karar
   gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
