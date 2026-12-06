@@ -677,7 +677,19 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   program için Windows bir kez sorar. Pencerelere ve kurallara dokunulmadı (sahibin); neden `m4-loopback-mesh` ile
   kalkar: ağ dinleyicisine isteğe bağlı dinleme adresi, geliştirme makinesinde her düğüm yalnız yerel adreste, bunu
   koruyan bir denetim.
-- Çalışıyor: `m4-search-files` (karar turu), `m4-mixseam`, `m4-desktop-leave`, `m4-loopback-mesh`, `m4-pilot-keys`.
+- `m4-mixseam` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Haftalardır "nedeni belirsiz" diye izlenen
+  yüz kullanıcılı sıra testi: **sunucu doğruydu, test yanlış yerde düşüyordu**. Okuyucusu geride kalan bağlantının
+  gönderim kuyruğu (256 çerçeve) taşar; sunucu o konuşmanın kuyruktaki çerçevelerini atar ve ilk atılanın yerine
+  "yeniden eşitle" koyar (protokolün "Sınırlar ve hız" kuralı). Test bunu hata sayıyordu; artık bir istemcinin yaptığını
+  yapıyor (iki su işaretini tutar, geçmişi ve değişiklikleri onlardan sonra okur, canlı okumaya döner). Denetimi
+  gevşemedi, iki yerde sıkılaştı: canlıda iki kez görülen değişiklik düşürür; ilk "yeniden eşitle" geldiğinde elde sıra
+  boşluğu tutulamaz. Bilerek açılan boşlukla düştüğü gösterildi. O günkü düşüşte hangi bağlantıların taştığı bilinmiyor
+  (sayaç taşma olaylarını sayıyor, çerçeveleri değil; test artık bağlantı başına aldığı çerçeveyi yazıyor). Kalan küçük iş
+  (bir sonraki küçük düzeltme paketine): `yanki.realtime.delivery.resync_required` sayacı belgelendiği gibi yalnız
+  gerçekten kuyruğa konan çerçeveyi saysın (bugün her taşma olayını sayıyor).
+- Çalışıyor: `m4-search-files` (karar turu), `m4-desktop-leave`, `m4-loopback-mesh`, `m4-pilot-keys`.
+- Sıradaki küçük düzeltme paketi (`m4-followups-2`): yeniden eşitleme sayacının anlamı; yönetici dosya ekranında
+  `files.upload_stalled_parts` serisi (iki dilde).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
