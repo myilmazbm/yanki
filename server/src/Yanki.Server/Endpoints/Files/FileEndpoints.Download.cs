@@ -23,8 +23,9 @@ public static partial class FileEndpoints
     //
     // Order (docs/protocol.md "İndirme ve önizleme (T11)"), every request, nothing cached but the policy reader's own:
     //  1. one SQL read (SqlAttachmentDownloadReader) that returns a row only for a member who may see a bound file of a
-    //     live message at or above the visibility bound (and, for the preview, a clean thumbnail) -> otherwise 404, the
-    //     same body and the same work for every reason;
+    //     live message at or above the visibility bound (and, for the preview, a clean or not-scanned thumbnail of a file
+    //     that is neither harmful nor unscannable) -> otherwise 404, the same body and the same work for every reason;
+    //     a not-scanned thumbnail is then served only while the policy allows unscanned downloads, else the same 404;
     //  2. the file's state (download only): clean, or not scanned while the policy allows it (K5, read now), and its
     //     content present -> otherwise 409 file_unavailable;
     //  3. the share -> 503 (down, not configured, the object busy or any other share error at the open);
