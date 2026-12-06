@@ -898,7 +898,10 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
   `send(setId, açıklama, ekstralar?)` çağrılana kadar sıraya koymaz (web'in taslak kümesi: kişi gönderince gider, T12);
   `FileSetView.held` o sırada `true`'dur, küme bekleyen iş sayılır. `send` açıklamayı ve ekstraları `select` gibi denetler
   (ret atar ve hiçbir şeyi değiştirmez), tutmayı bırakır; dosyalar bitmişse mesaj hemen, bitmemişse bitince sıraya girer.
-  Tutulmayan kümede `send` bir şey yapmaz; `hold` verilmezse gönderici eskisi gibi davranır.
+  Tutulmayan kümede `send` bir şey yapmaz; `hold` verilmezse gönderici eskisi gibi davranır. `send` dosyaların durumuna
+  bakmaz: başarısız dosyası olan kümede de tutmayı bırakır (dosya çıkarılınca mesaj o dosya olmadan gider); böyle bir
+  kümede gönderimi reddetmek çağıranın işidir (web reddeder). Dosyaları bitmiş tutulan küme de `sets()`'te durur ve
+  `hasPending()`'i `true` yapar.
 - **Sürdürme** (`Transfer`, çıkış satırı 2). Parçalar sırayla, her biri SHA-256'sı `Content-Digest`'te gider. Her geçici
   hatadan sonra (yanıt yok, `429`, `5xx`, `503`) 1 sn → ×2 → 30 sn (sapmalı) beklenir ve bir şey göndermeden önce durum
   okunur: kaydedilmiş parça (`receivedParts`, sunucunun sözü) hiçbir zaman yeniden gönderilmez; kesinti parçanın ortasında,

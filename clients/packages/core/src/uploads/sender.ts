@@ -140,10 +140,11 @@ export interface FileSender extends EventSubscriber<FileSenderEvents> {
   /**
    * Send a held set: its caption and extras (checked as in `select`; a refusal throws and changes
    * nothing), then its message is queued once every file completed (at once if they have). A set
-   * that is not held is left alone.
+   * that is not held is left alone. File states are not looked at: a set holding a failed file is
+   * released too (it goes without that file once it is removed); refusing it is the caller's job.
    */
   send(setId: string, caption: string, extras?: FileSetExtras): void;
-  /** The sets in progress (uploading, holding a failed file, or not queued), oldest first. */
+  /** The sets in progress (uploading, holding a failed file, held, or not queued), oldest first. */
   sets(): FileSetView[];
   /**
    * Replace a set's caption (the composer's text) and, when given, its extras before it is
@@ -158,7 +159,7 @@ export interface FileSender extends EventSubscriber<FileSenderEvents> {
   retrySet(setId: string): void;
   /** Cancel every file of a set; the set is gone. */
   cancelSet(setId: string): void;
-  /** An upload is in flight or a set waits for a retry. */
+  /** An upload is in flight, a set waits for a retry, or a held set waits for `send`. */
   hasPending(): boolean;
   /** What a previous page left unfinished (read when the sender was created). */
   interrupted(): Promise<readonly InterruptedSet[]>;
