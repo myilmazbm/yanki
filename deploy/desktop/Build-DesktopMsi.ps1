@@ -20,11 +20,11 @@
     LICENSE (installed as LICENSE.txt) and THIRD-PARTY-NOTICES.md are packaged next to the binary; the build stops
     when either is missing. Next to them goes THIRD-PARTY-NOTICES-rust-std.html: the notices of the Rust standard
     library linked into the binary and of what it is built from, copied unchanged at build time from the toolchain
-    that builds yanki-desktop.exe (share\doc\rust\COPYRIGHT-library.html under `rustc --print sysroot`, asked in the
+    that builds yanki-desktop.exe (`share/doc/rust/COPYRIGHT-library.html` under `rustc --print sysroot`, asked in the
     shell's folder, where cargo builds). The build stops when rustc is not found, when that file is missing, or when
     the binary was not built by that toolchain (the binary names its toolchain's commit, `rustc -vV` names the
-    toolchain's; they must be equal). Everything is written under <repo>\artifacts, which is git-ignored. Nothing is installed
-    and no certificate is created, imported or trusted by this script.
+    toolchain's; they must be equal). Everything is written under <repo>\artifacts, which is git-ignored. Nothing is
+    installed and no certificate is created, imported or trusted by this script.
 
 .PARAMETER OutputDir
     Where the .msi is written. Defaults to <repo>\artifacts.
@@ -200,7 +200,7 @@ $bytes = $null; $text = $null
 
 # --- 2b. The Rust standard library's notices ---------------------------------------------------------------------
 # The toolchain that builds the binary carries the notices of the standard library linked into it and of what that is
-# built from (share\doc\rust\COPYRIGHT-library.html under `rustc --print sysroot`, part of rustup's rustc component).
+# built from (`share/doc/rust/COPYRIGHT-library.html` under `rustc --print sysroot`, part of rustup's rustc component).
 # It is shipped unchanged as THIRD-PARTY-NOTICES-rust-std.html (THIRD-PARTY-NOTICES.md, "The desktop application:
 # what is not a crate"). rustc is asked in the shell's folder, the folder cargo builds in, so a rustup override there
 # applies to both; and its commit must be the one the binary names, so -SkipCargo cannot pair the binary with the

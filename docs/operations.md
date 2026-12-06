@@ -2195,7 +2195,12 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 
 `.\deploy\desktop\Build-DesktopMsi.ps1`: kabuğu ürün derlemesiyle (`cargo build --release`, deneme özelliği olmadan) derler,
 ikilinin deneme derlemesi olmadığını denetler ve paketi `artifacts\Yanki.Desktop-<sürüm>.msi` olarak üretir. Sürüm kabuğun
-kendi sürümüdür (`Cargo.toml`; `tauri.conf.json` aynı olmalı); paket ile içindeki ikili hep aynı sürümü söyler.
+kendi sürümüdür (`Cargo.toml`; `tauri.conf.json` aynı olmalı); paket ile içindeki ikili hep aynı sürümü söyler. Paket
+ikilinin yanına `LICENSE.txt`, `THIRD-PARTY-NOTICES.md` ve `THIRD-PARTY-NOTICES-rust-std.html`'i kurar. Sonuncusu Rust
+standart kütüphanesinin bildirimleridir (bölüm 4.1): ikiliyi derleyen araç zincirinin kendi dosyası
+(`rustc --print sysroot` altında `share/doc/rust/COPYRIGHT-library.html`), derleme sırasında değiştirilmeden kopyalanır.
+Dosya yoksa, ya da ikili o araç zinciriyle derlenmemişse (ikili, onu derleyen araç zincirinin sürüm kimliğini taşır;
+`-SkipCargo` ile önceden derlenmiş ikili başka bir araç zincirinden kalmış olabilir) derleme durur.
 `.\deploy\desktop\Test-DesktopMsi.ps1` paketi kurmadan denetler; `-Rehearse` yalnız atılabilir bir makinede (CI koşucusu,
 laboratuvar) gerçekten kurar.
 

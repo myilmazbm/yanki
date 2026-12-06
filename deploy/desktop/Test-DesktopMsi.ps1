@@ -430,7 +430,7 @@ try {
         $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
         Assert-True ($path -and (Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 0) "$name is shipped and not empty"
     }
-    # The Rust toolchain's own share\doc\rust\COPYRIGHT-library.html, shipped unchanged (Build-DesktopMsi.ps1).
+    # The Rust toolchain's own share/doc/rust/COPYRIGHT-library.html, shipped unchanged (Build-DesktopMsi.ps1).
     $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $RustStdNotices } | ForEach-Object { $_[0] })
     $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
     $head = if ($path -and (Test-Path -LiteralPath $path)) { [IO.File]::ReadAllText($path) } else { '' }

@@ -9,7 +9,7 @@
     LicenseFile     absolute path of the repository's LICENSE (installed as LICENSE.txt)
     NoticesFile     absolute path of the repository's THIRD-PARTY-NOTICES.md
     RustStdNoticesFile
-                    absolute path of the building toolchain's share\doc\rust\COPYRIGHT-library.html, copied by the
+                    absolute path of the building toolchain's share/doc/rust/COPYRIGHT-library.html, copied by the
                     build (installed unchanged as THIRD-PARTY-NOTICES-rust-std.html)
     IconFile        absolute path of the application icon (Add/Remove Programs only)
 
