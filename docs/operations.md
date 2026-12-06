@@ -1805,7 +1805,8 @@ saatte taranamayan dosya varsa Warning.
   (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
 - Sonucu yazan işlem, `rev` aldığında o `rev`'in yayın işini (`file-verdict-publish`) aynı işlemde yazar; işi bir `api`
   düğümü alır ve yayınlar (olay 4701, 4702: başarısız tur ve deneme). Tarama `api` rolünü de taşıyan düğümde ayrıca hemen
-  yayınlar, yalnız daha erken olsun diye; aynı `rev`'in ikinci kez gelmesi istemciye zararsızdır. Sonucu yazıp yayınlayamadan
+  yayınlar, yalnız daha erken olsun diye; aynı `rev`'in ikinci kez gelmesi istemcinin vardığı durumu değiştirmez, ama böyle bir
+  düğümde `rev` alan her sonuç iki kez SQL'den okunur ve konuşmanın üyelerine iki kez yayılır (ölçülmedi). Sonucu yazıp yayınlayamadan
   duran düğüm yayını kaybetmez. İşaretli (`deleted_at`: iptal edilmiş, mesajı silinmiş) ya da silinmiş satırın işi sonuç
   yazmadan biter; bakım ona yeni iş vermez.
 - Olaylar 4300–4314: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli

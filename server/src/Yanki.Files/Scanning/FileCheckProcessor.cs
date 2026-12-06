@@ -414,7 +414,9 @@ public sealed class FileCheckProcessor(
     /// <summary>
     /// The publication is guaranteed by the verdict's write: it committed <see cref="FileJobs.VerdictPublishJobType"/> with
     /// the revision, and an <c>api</c> node's handler publishes it (plan T10 "Yayın"). On a node that takes part in the bus
-    /// (<c>api</c>) this publishes at once as well, only to be earlier; a failure here loses nothing.
+    /// (<c>api</c>) this publishes at once as well, only to be earlier; a failure here loses nothing. The job still runs
+    /// afterwards, so on such a node every verdict that takes a revision is read and fanned out twice (not measured; open
+    /// for the lead, m4-files-integration fix round F3).
     /// </summary>
     private async Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
     {
