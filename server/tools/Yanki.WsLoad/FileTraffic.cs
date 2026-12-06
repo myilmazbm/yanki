@@ -150,13 +150,16 @@ internal sealed class FileTraffic : IAsyncDisposable
     {
         RunMetrics metrics = _context.Metrics;
         string stage = "open";
+        UploadClient? fileUpload = null;
+        UploadClient? thumbnailUpload = null;
         try
         {
-            var upload = new UploadClient(_context.HttpFor(sender.Endpoint), sender.Token, _metrics);
+            ChatHttp http = _context.HttpFor(sender.Endpoint);
+            fileUpload = new UploadClient(http, sender.Token, _metrics);
             byte[] file = new byte[_options.FileBytes];
             Random.Shared.NextBytes(file);
             stage = "file";
-            Guid fileId = await upload.RunAsync(
+            Guid fileId = await fileUpload.RunAsync(
                 OpenFileBody(conversation, "load.jpg", "image/jpeg", file.Length, image: true),
                 (_, buffer, _) => file.AsSpan(0, buffer.Length).CopyTo(buffer),
                 file.Length,
@@ -165,7 +168,8 @@ internal sealed class FileTraffic : IAsyncDisposable
             byte[] thumbnail = new byte[_options.ThumbnailBytes];
             Random.Shared.NextBytes(thumbnail);
             stage = "thumbnail";
-            await upload.RunAsync(
+            thumbnailUpload = new UploadClient(http, sender.Token, _metrics);
+            await thumbnailUpload.RunAsync(
                 OpenThumbnailBody(fileId, thumbnail.Length),
                 (_, buffer, _) => thumbnail.AsSpan(0, buffer.Length).CopyTo(buffer),
                 thumbnail.Length,
@@ -194,6 +198,10 @@ internal sealed class FileTraffic : IAsyncDisposable
                 Interlocked.Increment(ref metrics.Streams[(int)stream].Errors);
                 Interlocked.Increment(ref _metrics.FileMessageFailures);
             }
+
+            // The message was not sent: whatever was opened is cancelled, as a client that gives up does.
+            await CancelOpenedAsync(thumbnailUpload);
+            await CancelOpenedAsync(fileUpload);
         }
         finally
         {
@@ -267,12 +275,11 @@ internal sealed class FileTraffic : IAsyncDisposable
         long sequence = Interlocked.Increment(ref _sequence);
         Guid conversation = client.ChatTargets[Random.Shared.Next(client.ChatTargets.Length)];
         var upload = new UploadClient(_context.HttpFor(client.Endpoint), client.Token, _metrics);
-        Guid id = Guid.Empty;
         try
         {
             long openAt = Stopwatch.GetTimestamp();
             _metrics.ReplaceGap(openAt - start);
-            id = await upload.RunAsync(
+            Guid id = await upload.RunAsync(
                 OpenFileBody(conversation, "load.bin", "application/octet-stream", _options.UploadBytes, image: false),
                 (offset, buffer, _) => UploadData.Fill(buffer, sequence, offset),
                 _options.UploadBytes,
@@ -299,15 +306,16 @@ internal sealed class FileTraffic : IAsyncDisposable
             long end = Stopwatch.GetTimestamp();
             string reason = ex is UploadFailedException failed ? failed.Message : "transfer:" + ex.GetType().Name;
             _metrics.Failed(slot.Index, start, end, reason);
-            if (id != Guid.Empty)
-            {
-                // Not bound: cancel it, as a client that gives up does (nothing of it stays unbound on the share).
-                await upload.CancelAsync(id);
-            }
 
+            // Not bound, whichever step failed after the open: cancel it, as a client that gives up does (its session
+            // and parts do not stay on the share or count toward the uploader's bound on unbound uploads).
+            await CancelOpenedAsync(upload);
             return end;
         }
     }
+
+    private static Task CancelOpenedAsync(UploadClient? upload) =>
+        upload?.Id is { } id ? upload.CancelAsync(id) : Task.CompletedTask;
 
     private static string OpenFileBody(Guid conversation, string name, string mediaType, long size, bool image)
     {
@@ -353,13 +361,16 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
     /// <summary>The bytes of a part: (offset in the file, destination, part number).</summary>
     public delegate void Source(long offset, Span<byte> destination, int part);
 
+    /// <summary>The upload's id from the moment the open answered (null before, or when the open failed).</summary>
+    public Guid? Id { get; private set; }
+
     public long BodyBytes { get; private set; }
 
     public long FirstByte { get; private set; }
 
     public long LastByte { get; private set; }
 
-    /// <summary>Opens, sends every part, completes; returns the upload's id.</summary>
+    /// <summary>Opens, sends every part, completes; returns the upload's id (also in <see cref="Id"/> from the open on). One upload per instance.</summary>
     public async Task<Guid> RunAsync(string openBody, Source source, long size, UploadSlot? slot, CancellationToken cancellationToken)
     {
         (HttpStatusCode openStatus, JsonDocument? opened) = await SendAsync(HttpMethod.Post, "api/v1/uploads", new StringContent(openBody, Encoding.UTF8, "application/json"), cancellationToken);
@@ -368,6 +379,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
             : throw new UploadFailedException(Text($"open:{(int)openStatus}"));
         JsonElement upload = open.RootElement.GetProperty("upload");
         Guid id = Guid.Parse(upload.GetProperty("id").GetString()!, CultureInfo.InvariantCulture);
+        Id = id;
         int partBytes = upload.GetProperty("partBytes").GetInt32();
         int parts = (int)((size + partBytes - 1) / partBytes);
         byte[] buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(partBytes, size));
