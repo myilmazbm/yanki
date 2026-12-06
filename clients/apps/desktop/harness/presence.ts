@@ -559,21 +559,19 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
  * 1. An end called off gives the page back: hidden and not active at the query, visible and active after the call-off
  *    (the case that could leave the window stuck in "leaving").
  * 2. An end that goes ahead: a draft typed just before, the query and the end, then the process ended the hard way as
- *    Windows ends it at the end of a session (no quit, no grace): the draft is there at the next start. The page is busy
- *    for a moment on its way out (`DRAFT_BUSY_MS`, as in `draftquit`). A build without the handler (`DESKTOP_SHELL_EXE`)
- *    ignores the switch, the page stays visible until the process is gone, and the draft is lost.
+ *    Windows ends it at the end of a session (no quit, no grace): the draft is there at the next start. A build without
+ *    the handler (`DESKTOP_SHELL_EXE`) ignores the switch, the page stays visible until the process is gone, and the
+ *    draft is lost. The page is idle here: the shell adds no wait at a session end, so a page busy on its way out
+ *    (`SESSION_BUSY_MS`, as `DRAFT_BUSY_MS` in `draftquit`) keeps its draft only if Windows leaves it the time.
  */
 async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
   const { rig } = ctx;
   const ordinal = PEOPLE.draft;
   const conversationId = (await conversationsOf(rig, ordinal))[0];
   expect(conversationId !== undefined, 'the user has no conversation');
-  const data = copyOf(
-    ctx,
-    await template(ctx, 'sessionend-template', ordinal, false),
-    'sessionend',
-  );
-  const busy = Number(process.env.DRAFT_BUSY_MS ?? '150');
+  // Short folder names: the WebView2 profile's deepest files come near the 260-character path limit.
+  const data = copyOf(ctx, await template(ctx, 'end-template', ordinal, false), 'end');
+  const busy = Number(process.env.SESSION_BUSY_MS ?? '0');
   const draft = `oturum kapanmadan hemen önce ${String(Date.now())}`;
   const port = await freePort();
   const first = await withShell(
