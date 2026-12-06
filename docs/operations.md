@@ -2459,6 +2459,12 @@ gerçekte nasıl davrandığını laboratuvardaki prova kaydeder (bölüm 17.7, 
   `/i ... SERVER_URL=...` ile yeniden çalıştırmak **adresi değiştirmez**: Windows Installer bakım kipine girer, hiçbir
   bileşeni yeniden kurmaz ve 0 ile çıkar. Çok kullanıcıyı yeni adrese taşımanın en kolay yolu ilkedir (aşağıda).
 - Hiç adres yoksa uygulama ilk açılışta kullanıcıya sorar.
+- **Kurumun kendi sertifika yetkilisi.** Sunucunun sertifikasını kurumun kendi CA'sı verdiyse, o CA'nın kökü (ve varsa ara
+  sertifikaları) istemci makinelerin güvenilen depolarında olmalıdır: kök "Güvenilen Kök Sertifika Yetkilileri"nde, ara
+  sertifikalar "Ara Sertifika Yetkilileri"nde, olağan yolla ilkeyle (Grup İlkesi) dağıtılmış. Paket hiçbir sertifika
+  kurmaz; uygulama (WebView2) da güncelleyicisi de (WinHTTP) yalnız Windows'un sertifika deposuna bakar, kendi güven
+  listeleri yoktur. Kök eksikse uygulama sunucuya bağlanamaz ve güncelleme indirilemez; kurulumdan önce bir istemcide
+  tarayıcıyla sunucu adresinin uyarısız açıldığına bakmak yeterlidir.
 - **İlke her ikisinden önce gelir**: `HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl`. Paket ilke anahtarını hiçbir zaman
   yazmaz; o yöneticinindir (17.4).
 

@@ -102,14 +102,20 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         Assert.Equal(nowhere, await GetAsync(s.Bob, $"/api/v1/conversations/{s.Other}/attachments/{clean}")); // another conversation of his
 
         Guid early = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        await AddThumbnailAsync(s, early, s.AliceId, bytes, ScanStatus.Clean, "image/png");
         await AddMemberAsync(s.Conversation, s.Late, visibleFromSeq: _seq + 1);
         Assert.Equal(200, (await GetAsync(s.Bob, Url(s, early))).Status);
+        Assert.Equal(200, (await GetAsync(s.Bob, Url(s, early) + "/preview")).Status);
         Assert.Equal(nowhere, await GetAsync(s.Client(s.Late), Url(s, early)));                                  // below the bound
+        Assert.Equal(nowhere, await GetAsync(s.Client(s.Late), Url(s, early) + "/preview"));
         Assert.Equal(200, (await GetAsync(s.Client(s.Late), Url(s, await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean)))).Status);
 
         Guid deleted = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean, messageDeleted: true);
+        await AddThumbnailAsync(s, deleted, s.AliceId, bytes, ScanStatus.Clean, "image/png");
         Assert.Equal(nowhere, await GetAsync(s.Alice, Url(s, deleted)));                               // message deleted
         Assert.Equal(nowhere, await GetAsync(s.Bob, Url(s, deleted)));
+        Assert.Equal(nowhere, await GetAsync(s.Alice, Url(s, deleted) + "/preview"));
+        Assert.Equal(nowhere, await GetAsync(s.Bob, Url(s, deleted) + "/preview"));
 
         Guid unbound = await AddFileAsync(s, s.BobId, bytes, ScanStatus.Clean, bound: false);
         Assert.Equal(nowhere, await GetAsync(s.Alice, Url(s, unbound)));                               // never bound
