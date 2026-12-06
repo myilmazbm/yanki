@@ -1787,9 +1787,12 @@ geçerlidir. Üç değer:
   okur ki onay istenmeden önce fark edilsin. Betik yazarken önce `GET` yapar ve `revision`'ı aynen gönderir; `409` alırsa
   yeniden okur ve kararını yeni değerlere göre verir.
 - **Ne zaman uygulanır**: her düğüm, yazımı yapan da, en geç **30 sn** içinde (her düğüm politikayı 30 sn önbellekler;
-  yazan düğüm önbelleğini boşaltır, ama o anda süren bir okuma eski değeri yeniden önbelleğe koyabilir). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
-  bir sonraki bağlantısında, en geç 60 sn içinde ulaşır. Sunucu her yükleme açılışında ve her indirmede politikayı yeniden
-  denetler; uygulamanın eski değeri yalnız uyarı metnini etkiler.
+  yazan düğüm önbelleğini boşaltır, ama o anda süren bir okuma eski değeri yeniden önbelleğe koyabilir). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir ve
+  bağlantı boyunca değiştirmez: duyurulan değerler en çok 60 sn eskidir (düğümün 30 sn'lik önbelleğinin üstünde duyurunun
+  kendi 30 sn'si), değişiklik uygulamaya değişiklikten en geç 60 sn sonra açtığı ilk bağlantıda ulaşır. Sunucu her yükleme
+  açılışında ve her indirmede politikayı (30 sn'lik önbellekten) yeniden denetler, ama uygulama bildiği sınırdan büyük
+  dosyayı sunucuya sormadan reddeder: **sınır yükseltildiyse kullanıcı, uygulaması yeniden bağlanana kadar (değişiklikten
+  60 sn sonra sayfayı yenilemek ya da uygulamayı yeniden açmak yeter) büyük dosyayı gönderemez**. Sınır düşürüldüyse sunucu reddeder.
 - **Sınırı yükseltmek kanıtı geçersiz kılabilir**: tarayıcı kanıtı dosya sınırını kapsamalıdır (§14.1). Kanıtın boyutundan
   büyük bir sınır kaydedilirse o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Sınırı yükselttikten sonra her
   `worker` düğümünde `yanki doctor --prove-scanner` çalıştırın (§14.2, 3. adım); ekran yükseltmede bunu hatırlatır.
