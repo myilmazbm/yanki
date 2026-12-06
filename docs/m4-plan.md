@@ -800,8 +800,38 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   önce lidere gelir (M3 kodu sahadadır, değişemez). İki paket: `m4-audit-fixes-server`, `m4-audit-fixes-web`. Tam sonuç
   çalışma klasöründedir; kapanış kaydına özetiyle girer. Denetimin ikinci bölümü (2'nin koşuları, 5, 6, 7, 8, 11, 12)
   ölçüm ve laboratuvardan sonradır.
-- Çalışıyor: `m4-measure-tools`, `m4-audit-fixes-server`, `m4-audit-fixes-web`. Bekleyenler: `m4-measure` (2026-12-10'dan
-  sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+- **`m4-audit-fixes-server` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Takılan tarama düzeltildi: bakım
+  kendi döngüsünde ve kendi saatinde koşar; süresi dolan dosya çağrı hâlâ takılıyken "taranamadı" olur; takılı çağrı olay
+  4316, sayaç `yanki.files.scan.stuck_calls`, dakikalık seri `files.scan_stuck_calls`, sağlıkta `files-scanner` (bozulmuş,
+  hazır kalır) ve doktor satırıyla söylenir; atılan geç karar olay 4317'dir. Listedeki iddiaların testleri yazıldı; yeni
+  düzey-4 akışı `m4_file_message_read` iki koşucuda geçiyor (dondurması birleşmeden sonra liderin kilit commit'idir).
+  Kusur çıkmayanlar: düğüm bir parçayı alırken ölürse yalnız o düğümün açabileceği bir kapı ya da durum yok; takılan payda
+  yükleme ve indirme uçları beklemeden 503 verir. **İncelemenin lidere bıraktığı üç karar** (bir karar turu uyguluyor:
+  uygula, bağımsız oku, düzelt):
+  1. **Yaşayan işçi talebini tazeler.** Bugün tarama sürerken talebi kimse tazelemiyor; 300 sn sonra iş kuyruğa dönüyor
+     ve başka bir düğüm aynı dosyaya ikinci çağrıyı başlatıyor: sağlayıcıyı takan tek dosya düğümden düğüme yuva
+     tüketir. Bayatlık penceresi ölen işçi içindir. İş kuyruğuna talep tazeleme eklenir (tamamlama gibi çitli); tarama
+     işçisinin bakımı her geçişte, bayat süpürmeden önce, o an yürüttüğü işlerin taleplerini tazeler: bellekte tuttuğu
+     talepleri tek tek, "işçi kimliğim olan bütün işleri" değil (kimlik yeniden başlatmadan sağ çıkar; önceki sürecin
+     talepleri bayatlamalıdır). `ScanJobStaleSeconds`'ın alt sınırı 90 olur (üç bakım aralığı). Yan kazanç: 300 sn'den
+     uzun süren ama süresinde biten bir taramanın kararı artık yazılır.
+  2. **Geç gelen "zararlı" yazılır; başka her geç yanıt atılır.** İlk kararım "ne derse desin yazılmaz" idi; yanlıştı.
+     Karar yazıcısının kuralı zaten "zararlı her durumun yerini alır, zararlının yerini hiçbir şey almaz"dır ve doğrudur:
+     taranamayan dosya iki durumda da indirilemez, ama zararlı olduğu bilinen içerik paydan silinmeli ve yöneticiye
+     denetim satırı düşmelidir. Kural açık yazılınca bakım ile yazmanın sırası da önemsizleşir (okuyucunun bulduğu yarış
+     iki sırada da zararlı biter).
+  3. **Parça gelirken düğümü durdurmak.** Düzenli durdurma, süren bir parça isteğini kapanma süresinin sonuna dek
+     bekliyor, sonra düğüm kaydı servisinin durdurması iptal istisnasını dışarı kaçırıyordu. M4'ten beri düğümde uzun
+     istekler var (yavaş istemcinin parçası, indirme): süresi dolan durdurma artık seyrek değil. Kural: hiçbir
+     servisimizin durdurması iptali dışarı kaçırmaz (kaydı silmekten vazgeçilir, satır yaşlanır); süresi dolan istenmiş
+     durdurma yine istenmiş durdurmadır (istisnasız, çıkış kodu 0); iki düğümlü yükleme testinin düzenli durdurma biçimi
+     geri gelir; işletim belgesi süren aktarımın kapanma süresi dolunca kesildiğini ve istemcinin parçayı başka düğüme
+     yeniden gönderdiğini söyler. Önce bugünkü davranışın ne olduğu (çıkış kodu, hizmet yöneticisine bildirilen) saptanır.
+  Olduğu gibi kabul: `FileShareMonitor.ProbeOnceAsync` açık; admin ekranı takılı çağrı serisini göstermez (doktor ve
+  sağlık yeter). M7'nin izleme listesine: boşaltma bitince süren aktarımları (parça, indirme) kesmek, böylece durdurma
+  onları kapanma süresinin sonuna dek beklemez.
+- Çalışıyor: `m4-measure-tools`, `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web`. Bekleyenler: `m4-measure`
+  (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
