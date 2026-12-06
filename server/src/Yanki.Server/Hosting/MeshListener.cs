@@ -168,7 +168,8 @@ internal static class MeshListener
             "give an IP address one of its network cards holds (ipconfig lists them), or leave it unset to listen on every address.");
     }
 
-    private static IEnumerable<IPAddress> MachineAddresses() =>
+    /// <summary>The unicast addresses of this machine's network interfaces (also read by <c>yanki doctor</c>).</summary>
+    public static IEnumerable<IPAddress> MachineAddresses() =>
         NetworkInterface.GetAllNetworkInterfaces()
             .SelectMany(static card => card.GetIPProperties().UnicastAddresses)
             .Select(static unicast => unicast.Address);

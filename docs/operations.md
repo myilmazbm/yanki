@@ -380,7 +380,10 @@ o kartın IP adresini alır: port yalnız orada dinler ve kayda bu adres yazıl�
 (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`, bölüm 4.3) yine gereklidir: ayar, kuralın kimin
 erişeceğini sınırlamasının yerini tutmaz. Bütün düğümleri tek makinede olan bir küme (geliştirme, ölçüm
 araçları, testler) `127.0.0.1` verir: loopback dışında dinleyen bir program Windows Güvenlik Duvarı'nın
-o program yolu için bir kez izin sormasına yol açar, loopback'te dinleyen açmaz.
+o program yolu için bir kez izin sormasına yol açar, loopback'te dinleyen açmaz. `yanki doctor`'ın `mesh` satırı
+adresi `meshListenAddress` ayrıntısında yazar (verilmemişse `every address`), bu makinenin hiçbir kartında olmayan
+bir adresi düğümün açılışta verdiği iletiyle Error sayar ve portun boş olup olmadığına dinleyicinin bağlanacağı yerde
+bakar (o adreste ya da ailesinin joker adresinde; adres verilmemişse portu tutan herhangi bir dinleyici).
 
 Kurulumdan önce her mesh düğümünde:
 
@@ -1444,8 +1447,8 @@ zaten kaydettiği aletleri okur.
 | `delivery.fanout_ms{kind=message_appended}` | dağılım | Yeni mesajın yerel bağlantılara dağıtılması (uçtan uca fan-out p99 bütçesi 150 ms) |
 | `delivery.fanout_ms{kind=message_changed}` | dağılım | Düzenleme, tepki ya da silmenin dağıtılması |
 | `delivery.frames` | toplam | Bağlantılara kuyruklanan olay çerçeveleri: düğümün teslim hacmi |
-| `delivery.queue_overflows` | toplam | Çıkış kuyruğu taşmaları (0 olmalı; her biri bir `ResyncRequired` demektir) |
-| `delivery.resyncs` | toplam | Gönderilen `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar) |
+| `delivery.queue_overflows` | toplam | Çıkış kuyruğu taşmaları (0 olmalı; konuşmanın `ResyncRequired`'ı kuyrukta beklerken gelen taşma ikincisini koymaz) |
+| `delivery.resyncs` | toplam | Bağlantıların kuyruğuna gerçekten konan `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar) |
 | `delivery.gap_fills` | toplam | Sıralayıcının SQL'den doldurduğu boşluklar (sırasız gelen olaylar) |
 | `sql.append_wait_ms{operation=append}` | dağılım | Gönderimde açık SQL bağlantısı bekleme (havuz baskısı) |
 | `sql.statement_ms{operation=append}` | dağılım | Gönderim partisinin kendisi (send→ack'in SQL Server payı) |
