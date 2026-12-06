@@ -23,8 +23,8 @@ test('two teams, two Generals: told apart in the list, in Ctrl+K and in the head
 
   // Ctrl+K finds a General by its team's name, and only that one.
   await ada.page.keyboard.press('Control+K');
-  const jump = ada.page.getByRole('dialog', { name: t.sidebar('jumpTitle') });
-  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
+  const jump = ada.page.getByRole('dialog', { name: t.jump('jumpTitle') });
+  await expect(jump.getByRole('combobox', { name: t.jump('jumpField') })).toBeFocused();
   await ada.page.keyboard.type('güney');
   const options = jump.getByRole('option');
   await expect(options).toHaveCount(1);

@@ -16,7 +16,7 @@ import { setLocalePreference } from '@yanki/i18n/web';
 import { VirtuosoMockContext } from 'react-virtuoso';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { attachmentListPart } from '../../src/files/box.tsx';
-import { describe as describeNotification } from '../../src/features/settings/TabNotifier.tsx';
+import { describe as describeNotification } from '../../src/features/settings/notifications.tsx';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
@@ -24,7 +24,7 @@ import { ConversationTimeline } from '../../src/features/timeline/index.ts';
 import { timelineMessages } from '../../src/features/timeline/messages.ts';
 import { viewMessages } from '../../src/files/view/messages.ts';
 import { textMessages } from '../../src/text/messages.ts';
-import { fileLine } from '../../src/text/plainText.ts';
+import { fileLine, plainText } from '../../src/text/plainText.ts';
 import { UiProvider } from '../../src/ui/index.ts';
 import * as nav from '../nav/fake-chat.ts';
 import * as timeline from './chat.tsx';
@@ -126,6 +126,7 @@ test.each(['tr', 'en'] as const)(
         t,
         words('everyone'),
         'full',
+        plainText,
         undefined,
         (attachments, caption) => fileLine(words, attachments, caption),
       ).body;

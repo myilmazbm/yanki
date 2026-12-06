@@ -19,6 +19,11 @@
  *   `sort()` or `toUpperCase()` (enforced by the `localeBlindText` lint rules of `@yanki/config`).
  *
  * A gallery of every component in both themes runs in development at `/src/ui/gallery/`.
+ *
+ * Two components only lazily loaded screens use (settings, the admin panel, team dialogs) are
+ * imported from their own modules, not from here, so they stay out of the first load (anything
+ * this file exports is in the first load, used there or not): `./RadioGroup.tsx` (`RadioGroup`)
+ * and `./Switch.tsx` (`Switch`).
  */
 export { announce, mountAnnouncer } from './announcer.ts';
 export type { Politeness } from './announcer.ts';
@@ -61,12 +66,8 @@ export {
   useT,
   useThemePreference,
 } from './preferences.ts';
-export { RadioGroup } from './RadioGroup.tsx';
-export type { RadioGroupProps, RadioOption } from './RadioGroup.tsx';
 export { Spinner } from './Spinner.tsx';
 export type { SpinnerProps } from './Spinner.tsx';
-export { Switch } from './Switch.tsx';
-export type { SwitchProps } from './Switch.tsx';
 export { TextField } from './TextField.tsx';
 export type { TextFieldProps } from './TextField.tsx';
 export { Tooltip } from './Tooltip.tsx';

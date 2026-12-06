@@ -1,4 +1,3 @@
-import { useNavigate } from '@tanstack/react-router';
 import type { ChatState, ConversationView } from '@yanki/core';
 import { useChatSelector, useDirectoryUser } from '@yanki/hooks';
 import { foldForMatch } from '@yanki/i18n';
@@ -12,7 +11,7 @@ import {
 } from '../../data/index.ts';
 import type { ConversationTitle } from '../../data/index.ts';
 import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
-import { sidebarMessages } from './messages.ts';
+import { jumpMessages } from './jump/messages.ts';
 
 /** At most this many matches are drawn; typing more narrows them. */
 const MAX_RESULTS = 50;
@@ -31,13 +30,18 @@ const allConversations = (state: ChatState): readonly ConversationView[] => stat
 export function JumpDialog({
   open,
   onOpenChange,
+  openConversation,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /**
+   * Opens a conversation: given by the shortcut gate, so this lazy part imports nothing of the
+   * router (a lazy chunk importing a first-load module splits the first load, README "İlk yük").
+   */
+  readonly openConversation: (conversationId: string) => void;
 }) {
-  const t = useT(sidebarMessages);
+  const t = useT(jumpMessages);
   const locale = useLocale();
-  const navigate = useNavigate();
   const directory = useDirectoryCache();
   const conversationTitle = useConversationTitler();
   const conversations = useChatSelector(allConversations);
@@ -96,7 +100,7 @@ export function JumpDialog({
 
   function go(id: string) {
     close();
-    void navigate({ to: '/chat/$conversationId', params: { conversationId: id } });
+    openConversation(id);
   }
 
   const navigation = useListNavigation({

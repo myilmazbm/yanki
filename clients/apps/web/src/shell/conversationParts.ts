@@ -5,6 +5,7 @@
 // from the local store. Once per page; a run cut short by the network resumes at the next open.
 import { mentionPickerPart } from '../features/composer/index.ts';
 import { groupDetailsPart } from '../features/people/parts.ts';
+import { jumpDialogPart } from '../features/sidebar/parts.ts';
 import { preloadReactionParts } from '../features/reactions/index.ts';
 import { preloadTimelineParts } from '../features/timeline/index.ts';
 import { preloadActivitySection } from '../features/activity/routes.ts';
@@ -39,6 +40,8 @@ const STEPS: readonly (() => Promise<boolean>)[] = [
   threadPanelPart.preload,
   messageListPart.preload,
   groupDetailsPart.preload,
+  // "Go to a chat" works from the local store too.
+  jumpDialogPart.preload,
   // The sections whose screens work from the local store (search, a new chat and the admin panel
   // need the server; they load when opened).
   preloadSettingsSection,

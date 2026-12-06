@@ -12,17 +12,23 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createTranslator } from '@yanki/i18n';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { JumpShortcutGate } from '../../src/features/sidebar/JumpShortcut.tsx';
-import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
+import { jumpDialogPart } from '../../src/features/sidebar/parts.ts';
+import { jumpMessages } from '../../src/features/sidebar/jump/messages.ts';
 import { FakeChat, providers } from '../timeline/chat.tsx';
 
+// The dialog is a lazy part; the app fetches it on idle. Loaded once here, so the first test's
+// wait is not the transform of its module.
+beforeAll(async () => {
+  await jumpDialogPart.preload();
+});
 beforeEach(() => {
   window.scrollTo = () => undefined;
 });
 afterEach(cleanup);
 
-const t = createTranslator(sidebarMessages, 'tr');
+const t = createTranslator(jumpMessages, 'tr');
 
 function renderGate(chat = new FakeChat()) {
   const root = createRootRoute({
