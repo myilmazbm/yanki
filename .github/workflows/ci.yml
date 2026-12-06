@@ -51,7 +51,8 @@ jobs:
         run: dotnet restore server/Yanki.slnx
 
       # THIRD-PARTY-NOTICES.md is generated from the lock files and the restored packages
-      # (scripts/gen-third-party-notices.mjs); a dependency change without regenerating it fails here.
+      # (scripts/gen-third-party-notices.mjs: the NuGet restore, clients/pnpm-lock.yaml, and the desktop
+      # shell's Cargo.lock and Cargo.toml); a dependency change without regenerating it fails here.
       - name: Check the third-party notices
         run: node scripts/gen-third-party-notices.mjs --check
 
@@ -334,7 +335,7 @@ jobs:
       # Only release tags publish the package. A manual run is a rehearsal: on a public
       # repository its artifact would be a public download of an MSI. The package carries the
       # licence and the third-party notices; a release still waits for the owner's decision on
-      # the dependencies the notices name as not plainly permissive (docs/pilot.md, section 0).
+      # the dependencies under "Decision pending" in THIRD-PARTY-NOTICES.md (docs/pilot.md, section 0).
       - name: Upload MSI
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7

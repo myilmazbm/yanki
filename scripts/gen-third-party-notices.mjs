@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Generates the dependency part of THIRD-PARTY-NOTICES.md: every NuGet package that ends up in yanki.exe or next to it,
-// every npm package that ends up in the published web application, with version, licence and the licence and notice
-// texts. Everything above the generated marker in the file is kept as written (the hand-written entries, such as the
-// emoji data).
+// every npm package that ends up in the published web application, every Rust crate that is compiled for the desktop
+// application, with version, licence and the licence and notice texts. Everything above the generated marker in the
+// file is kept as written (the hand-written entries, such as the emoji data).
 //
 //   node scripts/gen-third-party-notices.mjs           rewrite the generated part
 //   node scripts/gen-third-party-notices.mjs --check   exit 1 when the file's package lists differ from the inputs
@@ -11,17 +11,37 @@
 //   server/src/Yanki.Server/obj/project.assets.json    the restore output of yanki.exe (`dotnet restore server/Yanki.slnx`)
 //   clients/pnpm-lock.yaml                             the npm lock file; the closure of @yanki/web's dependencies and
 //                                                      the build tools that write code into the bundle (BUILD_INJECTED)
+//   clients/apps/desktop/src-tauri/Cargo.lock          the desktop shell's lock file
 //   the platform manifests of the shared frameworks    <dotnet root>/packs/<framework>.Ref/<version>/data
 //   (generation only) the NuGet package folder         licence metadata (.nuspec) and licence and notice files
 //   (generation only) clients/node_modules             licence field and licence and notice files (`pnpm install`)
+//   (generation only) cargo's registry sources         `cargo metadata` and `cargo tree` with --offline --locked
+//                                                      (cargo's own commands, told not to touch the network) give the
+//                                                      crates of the desktop target, their use and where their sources
+//                                                      are; a build or `cargo fetch` of the shell has put them there
 //
-// --check needs only the first three (no node_modules, no package folder): it compares the package names and versions
-// the inputs give with the tables in the file, so CI can run it right after `dotnet restore`.
+// --check needs only the first four and the shell's Cargo.toml (no node_modules, no package folder, no cargo): it
+// compares the package names and versions the inputs give with the tables in the file, and the fingerprint of
+// Cargo.lock and Cargo.toml with the one the file records (the manifest's features decide which crates are built and how
+// each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
-// needs a decision (a licence that is not plainly permissive, or a licence text that is not in the package): the
-// report names each one and where it is used.
+// is pending: the owner must decide on it before a release. One rule for NuGet, npm and crates: a package is pending
+// only when it is distributed (it ends up in yanki.exe or next to it, in the published web application, or compiled
+// into the desktop executable) AND either its licence is not plainly permissive, or it brings material or binaries
+// under other or unstated terms into the distributed program. Everything else that deserves a look is reported and
+// leaves the exit code alone:
+//   - a package whose licence is plainly permissive but that carries no licence text gets the standard text, with a note
+//     that says whether the package names a holder;
+//   - a crate that is used only at build time or is not built is listed with its text and reported when its licence is
+//     not plainly permissive or it carries material under other terms, but it is not distributed;
+//   - material under other terms inside a crate (a third-party licence file, vendored sources, binaries) that a reading
+//     found to be tests, examples, benches or build-machine tools only (REVIEWED_OTHER_TERMS, REVIEWED_BUNDLED).
+// Material inside a crate that is compiled into the executable and has not been read yet counts as unstated terms:
+// pending until someone reads it and records the reading in one of those two lists.
 
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
@@ -34,12 +54,20 @@ const lockPath = join(repoRoot, 'clients/pnpm-lock.yaml');
 const webImporter = 'apps/web';
 const clientsRoot = join(repoRoot, 'clients');
 const licenseDir = join(repoRoot, 'scripts/licenses');
+const desktopDir = join(repoRoot, 'clients/apps/desktop/src-tauri');
+const cargoLockPath = join(desktopDir, 'Cargo.lock');
+const cargoManifestPath = join(desktopDir, 'Cargo.toml');
+// The target the desktop application is built for: Windows on x64 (the shell's build names no other).
+const DESKTOP_TARGET = 'x86_64-pc-windows-msvc';
 
 const MARKER =
-  '<!-- Generated by scripts/gen-third-party-notices.mjs from server/src/Yanki.Server/obj/project.assets.json and ' +
-  'clients/pnpm-lock.yaml. Do not edit below this line; run the script. -->';
+  '<!-- Generated by scripts/gen-third-party-notices.mjs from server/src/Yanki.Server/obj/project.assets.json, ' +
+  'clients/pnpm-lock.yaml and clients/apps/desktop/src-tauri/Cargo.lock. Do not edit below this line; run the script. -->';
 const SERVER_HEADING = '## yanki.exe and the files next to it';
 const WEB_HEADING = '## The web application';
+const DESKTOP_HEADING = '## The desktop application';
+const DESKTOP_OTHER_HEADING = '## The desktop application: crates of other targets';
+const FINGERPRINT_LABEL = 'Cargo.lock and Cargo.toml fingerprint';
 
 // Licences that need nothing but their text (and a NOTICE file where the package has one) to be redistributed.
 const PERMISSIVE = new Set([
@@ -408,6 +436,405 @@ function describeNpmPackage(pkg) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Cargo: the desktop application
+
+/** The [[package]] entries of a Cargo.lock (version 3 or 4): name, version, source, checksum, dependencies. */
+function parseCargoLock(text) {
+  const packages = [];
+  let current;
+  let inDependencies = false;
+  const unquote = (value) => /^"(.*)"$/.exec(value)?.[1] ?? value;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '').trim();
+    if (line === '' || line.startsWith('#')) continue;
+    if (inDependencies) {
+      if (line === ']') inDependencies = false;
+      else current.dependencies.push(unquote(line.replace(/,$/, '')));
+      continue;
+    }
+    if (line.startsWith('[')) {
+      current = line === '[[package]]' ? { dependencies: [] } : undefined;
+      if (current) packages.push(current);
+      continue;
+    }
+    const pair = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+    if (!current || !pair) continue;
+    if (pair[1] === 'dependencies') {
+      if (pair[2] === '[') inDependencies = true;
+      else current.dependencies.push(...[...pair[2].matchAll(/"([^"]*)"/g)].map((match) => match[1]));
+    } else {
+      current[pair[1]] = unquote(pair[2]);
+    }
+  }
+  return packages;
+}
+
+/**
+ * The lock file's crates (everything with a source: the registry or git; the shell itself has none) and a fingerprint
+ * of every entry with its dependency list and of the shell's manifest, so that --check notices a change that keeps the
+ * set of versions without building anything: an edge that moves a crate onto the Windows target, or a feature in
+ * Cargo.toml that builds a crate the lock already holds for another target or changes how one is used. The manifest is
+ * hashed as text with its line endings normalised, so any edit to it asks for a regeneration.
+ */
+function readCargoLock() {
+  if (!existsSync(cargoLockPath)) fail(`${relative(repoRoot, cargoLockPath)} is missing.`);
+  const entries = parseCargoLock(readFileSync(cargoLockPath, 'utf8'));
+  if (entries.length === 0) fail(`no [[package]] entry in ${relative(repoRoot, cargoLockPath)}.`);
+  if (!existsSync(cargoManifestPath)) fail(`${relative(repoRoot, cargoManifestPath)} is missing.`);
+  const lines = entries.map((entry) =>
+    [entry.name, entry.version, entry.source ?? '', entry.checksum ?? '', [...entry.dependencies].sort(compareOrdinal).join(',')].join(' '),
+  );
+  lines.sort(compareOrdinal);
+  const fingerprint = createHash('sha256')
+    .update(`${lines.join('\n')}\n\0Cargo.toml\n${readText(cargoManifestPath)}`, 'utf8')
+    .digest('hex');
+  const crates = entries
+    .filter((entry) => entry.source)
+    .map((entry) => ({ name: entry.name, version: entry.version }))
+    .sort((a, b) => compareOrdinal(`${a.name}@${a.version}`, `${b.name}@${b.version}`));
+  return { crates, fingerprint };
+}
+
+/**
+ * Cargo's own commands for the desktop crates (`cargo metadata`, `cargo tree`), with --offline (cargo reads its local
+ * index cache and the unpacked sources and never opens a connection; without them it fails) and --locked (the lock file
+ * as it is, never rewritten). Nothing is built.
+ *
+ * The uses: "compiled in" is a crate `cargo tree --edges normal,no-proc-macro` reaches from the shell: its code is
+ * linked into the executable. "Build time" is one more that `--edges normal,build` reaches: a build script, a
+ * procedural macro or their dependencies. They run on the build machine, not on the desk, but a procedural macro or a
+ * build script writes code and data into the executable (serde's derives, Tauri's context and resources), so they are
+ * listed too, with their texts. "Not built" is a crate cargo's resolver names for the target that the features in use
+ * do not build; listed too, so that a feature change cannot build something unlisted. Crates the lock file names only
+ * for other targets are compiled for none of it and are listed by name only (DESKTOP_OTHER_HEADING), so that --check
+ * accounts for every lock entry.
+ */
+function cargo(args) {
+  try {
+    return execFileSync('cargo', [...args, '--offline', '--locked', '--manifest-path', join(desktopDir, 'Cargo.toml')], {
+      cwd: desktopDir,
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, CARGO_NET_OFFLINE: 'true' },
+    });
+  } catch (error) {
+    const detail = String(error.stderr ?? error.message).trim().split('\n').slice(-3).join(' ');
+    return fail(
+      `cargo ${args[0]} failed for ${relative(repoRoot, desktopDir)} (${detail}). The crate sources must be on this machine: ` +
+        'build the shell once (`cargo build --release` there) or run `cargo fetch` there.',
+    );
+  }
+}
+
+/** name@version of every crate `cargo tree` prints for the desktop target over the given edge kinds. */
+function cargoTree(edges) {
+  const lines = cargo(['tree', '--edges', edges, '--target', DESKTOP_TARGET, '--prefix', 'none', '--format', '{p}']).split('\n');
+  return new Set(lines.map((line) => /^(\S+) v(\S+)/.exec(line.trim())).filter(Boolean).map((match) => `${match[1]}@${match[2]}`));
+}
+
+function readDesktopCrates(lockCrates) {
+  // The list: every crate cargo's resolver names for the target. Its graph unifies features across the build, so it can
+  // name a crate that is not built at all; the use comes from `cargo tree`, which applies the feature resolver the
+  // build uses (resolver 2: a feature a build script or macro turns on does not reach the executable's copy).
+  const metadata = JSON.parse(cargo(['metadata', '--format-version', '1', '--filter-platform', DESKTOP_TARGET]));
+  const linked = cargoTree('normal,no-proc-macro');
+  const built = cargoTree('normal,build');
+  const inLock = new Set(lockCrates.map((crate) => `${crate.name}@${crate.version}`));
+  const crates = [];
+  for (const pkg of metadata.packages) {
+    if (!pkg.source) continue; // the shell itself
+    const id = `${pkg.name}@${pkg.version}`;
+    if (!inLock.has(id)) fail(`cargo metadata names ${id}, which ${relative(repoRoot, cargoLockPath)} does not list.`);
+    crates.push({
+      ecosystem: 'cargo',
+      name: pkg.name,
+      version: pkg.version,
+      use: linked.has(id) ? 'compiled in' : built.has(id) ? 'build time' : 'not built',
+      expression: pkg.license ?? undefined,
+      licenseFile: pkg.license_file ?? undefined,
+      authors: pkg.authors ?? [],
+      dir: dirname(pkg.manifest_path),
+    });
+  }
+  const listed = new Set(crates.map((crate) => `${crate.name}@${crate.version}`));
+  for (const id of built) {
+    if (inLock.has(id) && !listed.has(id)) fail(`cargo tree builds ${id} for ${DESKTOP_TARGET}, but cargo metadata does not name it.`);
+  }
+  crates.sort((a, b) => compareOrdinal(`${a.name}@${a.version}`, `${b.name}@${b.version}`));
+  const shipped = new Set(crates.map((crate) => `${crate.name}@${crate.version}`));
+  const other = lockCrates.filter((crate) => !shipped.has(`${crate.name}@${crate.version}`));
+  return { crates, other };
+}
+
+// The licences the generator recognises from a file's text (whitespace collapsed), to pick the file of the licence the
+// project takes and to recognise material under other terms. A file can carry several (chrono's LICENSE.txt).
+const TEXT_SIGNATURES = [
+  ['Apache-2.0', /TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION/i],
+  ['MIT', /Permission is hereby granted, free of charge, to any person obtaining a copy.*The above copyright notice and this permission notice (\(including the next paragraph\) )?shall be included/is],
+  ['MIT-0', /Permission is hereby granted, free of charge, to any person obtaining a copy.*to permit persons to whom the Software is furnished to do so\. THE SOFTWARE IS PROVIDED/is],
+  ['BSD-3-Clause', /Redistribution and use in source and binary forms.*(Neither the name|names of its contributors may be used)/is],
+  ['BSD-2-Clause', /^(?!.*(Neither the name|names of its contributors may be used)).*Redistribution and use in source and binary forms/is],
+  ['ISC', /Permission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted, provided that/i],
+  ['0BSD', /Permission to use, copy, modify, and\/or distribute this software for any purpose with or without fee is hereby granted\./i],
+  ['Zlib', /This software is provided ['‘]as-is['’], without any express or implied warranty/i],
+  ['Unicode-3.0', /UNICODE LICENSE V3|UNICODE, INC\. LICENSE AGREEMENT|Unicode Data Files include all data files under the directories/i],
+  ['Unlicense', /This is free and unencumbered software released into the public domain/i],
+  ['CC0-1.0', /CC0 1\.0 Universal|Creative Commons Legal Code CC0/i],
+  ['CC-BY-3.0', /creativecommons\.org\/licenses\/by\/3\.0|Attribution 3\.0 Unported/i],
+  ['MPL-2.0', /Mozilla Public License,? (Version|v\.?) ?2\.0/i],
+  ['BSL-1.0', /Boost Software License - Version 1\.0/i],
+  ['GPL', /GNU (LESSER |AFFERO )?GENERAL PUBLIC LICENSE/i],
+];
+
+function licensesInText(text) {
+  const flat = text.replace(/\s+/g, ' ');
+  return TEXT_SIGNATURES.filter(([, pattern]) => pattern.test(flat)).map(([id]) => id);
+}
+
+// Native code or binaries inside a crate (outside its tests, examples, benches and fuzz targets, which Cargo never
+// builds into a dependent). Each one is reported; a crate whose files were read is named here with the exact list, so
+// that a new or changed file counts as unread again. `linked` records that the reading found them compiled or linked
+// into the executable: the crate is pending when it is compiled in.
+const BUNDLED_FILE = /\.(c|cc|cpp|cxx|m|mm|asm|s|dll|lib|a|o|obj|exe|so|dylib|wasm)$/i;
+const SKIPPED_DIRS = new Set(['tests', 'examples', 'benches', 'fuzz', 'target', '.github']);
+const REVIEWED_BUNDLED = new Map([
+  ['brotli-decompressor', { files: ['scripts/dict_corpus/harness.c'], note: 'a fuzzing harness that Cargo does not build' }],
+  [
+    'cc',
+    {
+      files: ['src/detect_compiler_family.c', 'src/detect_cpp_stdlib.cpp'],
+      note: 'probes the crate preprocesses on the build machine to identify the C compiler; nothing of them is in the executable',
+    },
+  ],
+  [
+    'vswhom-sys',
+    {
+      files: ['ext/vswhom.cpp'],
+      note: 'C++ source (MIT, its header says) compiled into the build-time helper that finds the resource compiler; nothing of it is in the executable',
+    },
+  ],
+  ['walkdir', { files: ['compare/nftw.c'], note: 'a comparison program that Cargo does not build' }],
+  [
+    'webview2-com-sys',
+    {
+      files: [
+        'arm64/WebView2Loader.dll',
+        'arm64/WebView2Loader.dll.lib',
+        'arm64/WebView2LoaderStatic.lib',
+        'x64/WebView2Loader.dll',
+        'x64/WebView2Loader.dll.lib',
+        'x64/WebView2LoaderStatic.lib',
+        'x86/WebView2Loader.dll',
+        'x86/WebView2Loader.dll.lib',
+        'x86/WebView2LoaderStatic.lib',
+      ],
+      linked: true,
+      note:
+        "Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is " +
+        'linked statically into the executable. The crate states no licence for them and carries no licence text',
+    },
+  ],
+]);
+
+// Licence files inside a crate that cover material under terms other than the crate's own and not plainly permissive,
+// read by hand: the file's path and the other licences the generator finds in it, so that a changed file counts as
+// unread again. `linked` as in REVIEWED_BUNDLED.
+const REVIEWED_OTHER_TERMS = new Map([
+  [
+    'crossbeam-channel',
+    {
+      path: 'LICENSE-THIRD-PARTY',
+      ids: ['BSD-3-Clause', 'CC-BY-3.0'],
+      note:
+        "covers ports of Go's and Rust's channel tests and of a Go example (tests/golang.rs, tests/mpsc.rs, " +
+        'examples/matching.rs), which Cargo does not build into a dependent; the compiled src/ cites only a published ' +
+        'queue algorithm',
+    },
+  ],
+]);
+
+/** Files under a crate's folder (relative, with forward slashes, sorted), outside SKIPPED_DIRS at the top. */
+function crateFiles(dir, filter) {
+  const found = [];
+  const walk = (current, rel) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!(rel === '' && SKIPPED_DIRS.has(entry.name))) walk(join(current, entry.name), path);
+      } else if (filter(entry.name, path)) {
+        found.push(path);
+      }
+    }
+  };
+  walk(dir, '');
+  return found.sort(compareOrdinal);
+}
+
+const LICENSE_FILE = /^(licen[cs]e|copying|unlicen[cs]e|copyright|notice|third[-_]?party[-_]?notices?)([-_.].*)?$/i;
+
+/** A parsed SPDX expression: { id, exception } or { op: 'AND' | 'OR', items }. crates.io's old "A/B" is "A OR B". */
+function parseSpdx(expression) {
+  const tokens = expression.replace(/\//g, ' OR ').match(/\(|\)|[^\s()]+/g) ?? [];
+  let at = 0;
+  const atom = () => {
+    if (tokens[at] === '(') {
+      at++;
+      const inner = or();
+      if (tokens[at++] !== ')') throw new Error('unbalanced');
+      return inner;
+    }
+    const id = tokens[at++];
+    if (!id || ['AND', 'OR', 'WITH', ')'].includes(id)) throw new Error('expected a licence');
+    if (tokens[at] === 'WITH') {
+      at++;
+      return { id, exception: tokens[at++] };
+    }
+    return { id };
+  };
+  const chain = (op, next) => () => {
+    const items = [next()];
+    while (tokens[at] === op) {
+      at++;
+      items.push(next());
+    }
+    return items.length === 1 ? items[0] : { op, items };
+  };
+  const and = chain('AND', atom);
+  const or = chain('OR', and);
+  const tree = or();
+  if (at !== tokens.length) throw new Error('trailing tokens');
+  return tree;
+}
+
+/** The ways an expression can be satisfied, in the crate's own order: each a list of licences that all apply. */
+function spdxOptions(node) {
+  if (node.id) return [[node.exception ? `${node.id} WITH ${node.exception}` : node.id]];
+  const parts = node.items.map(spdxOptions);
+  if (node.op === 'OR') return parts.flat();
+  return parts.reduce((acc, options) => acc.flatMap((left) => options.map((right) => [...left, ...right])), [[]]);
+}
+
+function spdxIds(node) {
+  return node.id ? [node.id] : node.items.flatMap(spdxIds);
+}
+
+/**
+ * The end of the note before a standard text: who the holder line names. Only MIT and BSD-3-Clause have one; when the
+ * package names nobody, the note says so instead of promising a holder.
+ */
+function holderNote(ids, holder, field) {
+  if (!ids.some((id) => id === 'MIT' || id === 'BSD-3-Clause')) return '';
+  return holder ? `, with the holder its ${field} field names` : `; its ${field} field is empty, so it names no copyright holder`;
+}
+
+function standardLicenseText(id, holder) {
+  const line = holder ?? 'Copyright holder: not named in the package.';
+  if (id === 'MIT') return `MIT License\n\n${line}\n\n${MIT_TEXT}`;
+  if (id === 'BSD-3-Clause') return `BSD 3-Clause License\n\n${line}\n\n${BSD3_TEXT}`;
+  if (id === 'Apache-2.0') return readText(join(licenseDir, 'Apache-2.0.txt'));
+  return undefined;
+}
+
+/**
+ * Licence, texts and the reasons for a decision, from the crate's unpacked source. Under a choice the project takes the
+ * first plainly permissive option in the crate's own order whose text the crate carries (the npm and NuGet rule, with
+ * the text as the tie-breaker); the files of the other options are left out. Licence files that belong to none of the
+ * crate's own licences (another project's code inside it) are reproduced as notices and reported.
+ */
+function describeCrate(crate) {
+  const reasons = [];
+  const looks = [];
+  const files = crateFiles(crate.dir, (name) => LICENSE_FILE.test(name) && !/\.spdx$/i.test(name)).map((path) => {
+    const text = readText(join(crate.dir, path));
+    return { path, text, ids: licensesInText(text) };
+  });
+  const top = files.filter((file) => !file.path.includes('/'));
+  const nested = files.filter((file) => file.path.includes('/'));
+
+  let license = crate.expression;
+  let tree;
+  if (!license) {
+    license = crate.licenseFile ? `see ${crate.licenseFile} in the crate` : 'none declared';
+  } else {
+    try {
+      tree = parseSpdx(license);
+    } catch {
+      license = `${license} (not a valid SPDX expression)`;
+    }
+  }
+  const own = new Set(tree ? spdxIds(tree) : []);
+  // A file that also carries a licence outside the crate's own expression (crossbeam's LICENSE-THIRD-PARTY) is about
+  // other material, never the crate's own text, even where it quotes one of the crate's licences.
+  const ownFiles = top.filter((file) => file.ids.length > 0 && file.ids.every((id) => own.has(id)));
+  const textsFor = (id) => ownFiles.filter((file) => file.ids.includes(id));
+  const permissive = tree ? spdxOptions(tree).filter((option) => option.every((id) => PERMISSIVE.has(id))) : [];
+  const option = permissive.find((ids) => ids.every((id) => textsFor(id).length > 0)) ?? permissive[0];
+  const used = option?.join(' AND ');
+  if (!used) reasons.push(tree ? 'not plainly permissive' : `no SPDX expression (${license})`);
+
+  const chosen = [];
+  const notices = [];
+  let text;
+  if (option) {
+    for (const id of option) {
+      for (const file of textsFor(id)) if (!chosen.includes(file)) chosen.push(file);
+    }
+    const missing = option.filter((id) => textsFor(id).length === 0);
+    if (missing.length > 0) {
+      looks.push(`the crate carries no ${missing.join(' or ')} licence text; the standard text is reproduced`);
+      const authors = crate.authors.map((author) => author.replace(/\s*[<(].*$/, '').trim()).filter(Boolean);
+      const holder = authors.length > 0 ? `Copyright (c) ${authors.join(', ')}` : undefined;
+      const standard = missing.map((id) => standardLicenseText(id, holder));
+      if (standard.every(Boolean)) {
+        const note = `(The crate carries no ${missing.join(' or ')} licence file; the standard text follows${holderNote(missing, holder, 'authors')}.)`;
+        text = [...chosen.map((file) => file.text), note, ...standard].join('\n\n');
+      }
+    }
+    if (text === undefined && chosen.length > 0 && missing.length === 0) text = chosen.map((file) => file.text).join('\n\n');
+  } else {
+    // Not plainly permissive: every licence file is reproduced, so that the file stays complete while it waits.
+    chosen.push(...top.filter((file) => file.ids.length > 0 || file.path === crate.licenseFile));
+    if (crate.licenseFile && !chosen.some((file) => file.path === crate.licenseFile) && existsSync(join(crate.dir, crate.licenseFile))) {
+      chosen.push({ path: crate.licenseFile, text: readText(join(crate.dir, crate.licenseFile)), ids: [] });
+    }
+    if (chosen.length > 0) text = chosen.map((file) => file.text).join('\n\n');
+  }
+
+  // Material under other terms is reported; it counts towards a decision unless its terms are plainly permissive or a
+  // reading found it outside what the executable is built from.
+  const otherTerms = (file, ids, message) => {
+    if (ids.length > 0 && ids.every((id) => PERMISSIVE.has(id))) return looks.push(message);
+    const reviewed = REVIEWED_OTHER_TERMS.get(crate.name);
+    const same = reviewed && reviewed.path === file.path && reviewed.ids.join(',') === ids.join(',');
+    if (!same) return reasons.push(`${message}, not read yet`);
+    return (reviewed.linked ? reasons : looks).push(`${message}: ${reviewed.note}`);
+  };
+  for (const file of top) {
+    if (chosen.includes(file)) continue;
+    if (file.ids.length > 0 && file.ids.every((id) => own.has(id))) continue; // an option the project does not take
+    notices.push(file.text);
+    const foreign = file.ids.filter((id) => !own.has(id));
+    if (foreign.length > 0) otherTerms(file, foreign, `${file.path} carries material under ${foreign.join(', ')}`);
+  }
+  for (const file of nested) {
+    notices.push(`${crate.name} ${crate.version}, ${file.path}:\n\n${file.text}`);
+    otherTerms(file, file.ids, `${file.path} (${file.ids.join(', ') || 'licence not recognised'}) covers material inside the crate`);
+  }
+
+  const bundled = crateFiles(crate.dir, (name) => BUNDLED_FILE.test(name));
+  if (bundled.length > 0) {
+    const reviewed = REVIEWED_BUNDLED.get(crate.name);
+    const same = reviewed && reviewed.files.length === bundled.length && reviewed.files.every((path, i) => path === bundled[i]);
+    if (!same) reasons.push(`bundles native code or binaries, not read yet: ${bundled.join(', ')}`);
+    else (reviewed.linked ? reasons : looks).push(`${bundled.join(', ')}: ${reviewed.note}`);
+  }
+
+  // Pending only when distributed: a crate used at build time or not built keeps its reasons in the report.
+  return { ...crate, license, used, text, notices, reasons, looks, pending: crate.use === 'compiled in' && reasons.length > 0 };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Licences
 
 /** The licence a package is used under when its expression is plainly permissive; undefined otherwise. */
@@ -473,7 +900,7 @@ function licenseTextOf(pkg, used) {
   if (texts.some((text) => text === undefined)) return undefined;
   // A NuGet package that declares an SPDX expression carries no file by design: its nuspec names the holder. An npm
   // package without a licence file is named in the report.
-  return { text: texts.join('\n\n'), own: pkg.ecosystem === 'nuget' && (holder !== undefined || used === 'Apache-2.0') };
+  return { text: texts.join('\n\n'), holder, own: pkg.ecosystem === 'nuget' && (holder !== undefined || used === 'Apache-2.0') };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -489,8 +916,14 @@ function table(packages) {
   return ['| Package | Version | Licence |', '|---|---|---|', ...rows].join('\n');
 }
 
-function render(server, web, runtime) {
-  const all = [...server, ...web];
+function desktopTable(crates) {
+  const cell = (value) => value.replace(/\|/g, '\\|');
+  const rows = crates.map((crate) => `| \`${crate.name}\` | ${crate.version} | ${cell(crate.license)} | ${cell(crate.used ?? (crate.pending ? 'decision pending' : 'none needed: not distributed'))} | ${crate.use} |`);
+  return ['| Crate | Version | Licence | Taken under | Use |', '|---|---|---|---|---|', ...rows].join('\n');
+}
+
+function render(server, web, desktop, runtime) {
+  const all = [...server, ...web, ...desktop.crates];
   const lines = [MARKER, ''];
   lines.push(SERVER_HEADING, '');
   lines.push(
@@ -511,17 +944,51 @@ function render(server, web, runtime) {
     table(web),
     '',
   );
+  lines.push(DESKTOP_HEADING, '');
+  lines.push(
+    'The Windows desktop application (`clients/apps/desktop`, the executable `yanki-desktop.exe`) is built for',
+    `\`${DESKTOP_TARGET}\` from \`clients/apps/desktop/src-tauri/Cargo.lock\`. Every crate Cargo's resolver names for that`,
+    'target is listed. "Compiled in": its code is linked into the executable. "Build time": a build script, a procedural',
+    'macro or one of their dependencies; it runs while the executable is built and can write code or data into it.',
+    '"Not built": the features in use do not build it; listed so that a feature change cannot bring in an unlisted crate.',
+    'Where a crate offers a choice, "Taken under" is the licence the project uses: the first plainly permissive one in the',
+    'crate\'s own order whose text the crate carries. The Rust standard library and the C runtime in the executable are',
+    'described in the hand-written part above.',
+    `${FINGERPRINT_LABEL} (SHA-256 of the lock file's entries with their dependency lists and of the manifest's text):`,
+    `\`${desktop.fingerprint}\`. The crates:`,
+    '',
+    desktopTable(desktop.crates),
+    '',
+  );
+  lines.push(DESKTOP_OTHER_HEADING, '');
+  lines.push(
+    `\`Cargo.lock\` also names these crates. Cargo compiles none of them for \`${DESKTOP_TARGET}\` (they serve other`,
+    'operating systems), so nothing of them is distributed; they are listed so that the check can account for every entry',
+    'of the lock file without building the shell.',
+    '',
+    ['| Crate | Version |', '|---|---|', ...desktop.other.map((crate) => `| \`${crate.name}\` | ${crate.version} |`)].join('\n'),
+    '',
+  );
 
   const pending = all.filter((pkg) => pkg.pending);
   if (pending.length > 0) {
-    lines.push('## Not plainly permissive: decision pending', '');
+    lines.push('## Decision pending', '');
     lines.push(
-      'These packages are in the build today. Their licence is not one of the plainly permissive ones the generator accepts',
-      '(it names the package and where it is used when it runs); their texts are reproduced below so that the file stays',
-      'complete. Each one waits for a decision: replace, remove or accept with its conditions.',
+      'These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the',
+      'desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or',
+      'they bring material or binaries under other or unstated terms into the distributed program (for a crate the reason',
+      'follows its licence). Each one waits for the owner\'s decision before a release: replace, remove or accept with its',
+      'conditions. Their texts are reproduced below so that the file stays complete. A package that only lacks a licence',
+      'text gets the standard text and is not listed here, nor is a crate that is used only at build time or not built.',
       '',
     );
-    for (const pkg of pending) lines.push(`- \`${pkg.name}\` ${pkg.version} (${pkg.ecosystem === 'nuget' ? 'yanki.exe' : 'web application'}): ${pkg.license}`);
+    for (const pkg of pending) {
+      if (pkg.ecosystem === 'cargo') {
+        lines.push(`- \`${pkg.name}\` ${pkg.version} (desktop application, ${pkg.use}): ${pkg.license}; ${pkg.reasons.join('; ')}`);
+      } else {
+        lines.push(`- \`${pkg.name}\` ${pkg.version} (${pkg.ecosystem === 'nuget' ? 'yanki.exe' : 'web application'}): ${pkg.license}`);
+      }
+    }
     lines.push('');
   }
 
@@ -570,8 +1037,17 @@ function difference(expected, actual) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** The fingerprint the file records for Cargo.lock and Cargo.toml, or undefined. */
+function recordedFingerprint(text) {
+  const start = text.indexOf(`\n${DESKTOP_HEADING}\n`);
+  if (start < 0) return undefined;
+  const escaped = FINGERPRINT_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`${escaped} \\([^)]*\\):\\s+\`([0-9a-f]{64})\``).exec(text.slice(start))?.[1];
+}
+
 const server = readServerPackages();
 const webPackages = readWebPackages(!check);
+const cargoLock = readCargoLock();
 const current = existsSync(noticesPath) ? readFileSync(noticesPath, 'utf8').replace(/\r\n?/g, '\n') : '';
 
 if (check) {
@@ -591,8 +1067,29 @@ if (check) {
     for (const id of extra) console.error(`no longer distributed, still under "${heading}": ${id}`);
     stale ||= missing.length > 0 || extra.length > 0;
   }
+  // The crates: every lock entry is in one of the two desktop tables, once; and the lock file is the one the tables were
+  // generated from (its fingerprint covers what the rows do not show: sources, checksums, dependency edges, and the
+  // manifest's features).
+  const compiled = tableRows(generated, DESKTOP_HEADING);
+  const otherTargets = tableRows(generated, DESKTOP_OTHER_HEADING);
+  const listed = [...compiled, ...otherTargets];
+  const { missing, extra } = difference(
+    cargoLock.crates.map((crate) => `${crate.name}@${crate.version}`),
+    listed,
+  );
+  for (const id of missing) console.error(`missing under "${DESKTOP_HEADING}" (or "${DESKTOP_OTHER_HEADING}"): ${id}`);
+  for (const id of extra) console.error(`no longer in Cargo.lock, still under "${DESKTOP_HEADING}" or "${DESKTOP_OTHER_HEADING}": ${id}`);
+  const twice = compiled.filter((id) => otherTargets.includes(id));
+  for (const id of twice) console.error(`listed under both desktop tables: ${id}`);
+  const recorded = recordedFingerprint(generated);
+  const moved = missing.length === 0 && extra.length === 0 && recorded !== cargoLock.fingerprint;
+  if (moved) console.error(`Cargo.lock or Cargo.toml changed (fingerprint ${cargoLock.fingerprint}, the file records ${recorded ?? 'none'})`);
+  stale ||= missing.length > 0 || extra.length > 0 || twice.length > 0 || recorded !== cargoLock.fingerprint;
   if (stale) fail('THIRD-PARTY-NOTICES.md is behind the lock files: run node scripts/gen-third-party-notices.mjs and commit.');
-  console.log(`THIRD-PARTY-NOTICES.md is up to date (${server.packages.length} NuGet, ${webPackages.length} npm packages).`);
+  console.log(
+    `THIRD-PARTY-NOTICES.md is up to date (${server.packages.length} NuGet, ${webPackages.length} npm packages, ` +
+      `${compiled.length} crates for ${DESKTOP_TARGET} and ${otherTargets.length} of other targets).`,
+  );
   process.exit(0);
 }
 
@@ -602,17 +1099,27 @@ const classify = (pkg, where) => {
   const found = licenseTextOf(pkg, used);
   const text =
     found && !found.own
-      ? `(The package carries no licence file; the standard ${used} text follows, with the holder its author field names.)\n\n${found.text}`
+      ? `(The package carries no licence file; the standard ${used} text follows${holderNote(used.split(/\s+AND\s+/), found.holder, 'author')}.)\n\n${found.text}`
       : found?.text;
   if (pkg.problem) report.push(`${pkg.name} ${pkg.version} (${where}): ${pkg.problem}`);
   if (!used) report.push(`${pkg.name} ${pkg.version} (${where}): licence '${pkg.license}' is not plainly permissive`);
   else if (!found) report.push(`${pkg.name} ${pkg.version} (${where}): no licence text in the package and no standard ${used} text in the generator`);
   else if (!found.own) report.push(`${pkg.name} ${pkg.version} (${where}): no licence file in the package; the standard ${used} text is reproduced`);
   if (pkg.natives?.length) report.push(`${pkg.name} ${pkg.version} (${where}): native files ${pkg.natives.join(', ')}`);
+  // The one rule: every NuGet and npm package listed is distributed, and its native files come under its own licence,
+  // so it is pending exactly when that licence is not plainly permissive. A missing text is only reported.
   return { ...pkg, used, text, pending: !used };
 };
 const serverDescribed = server.packages.map((pkg) => classify(describeNugetPackage(pkg), 'yanki.exe'));
 const webDescribed = webPackages.map((pkg) => classify(describeNpmPackage(pkg), 'web application'));
+const desktopCrates = readDesktopCrates(cargoLock.crates);
+const desktopDescribed = desktopCrates.crates.map(describeCrate);
+for (const crate of desktopDescribed) {
+  const where = `desktop application, ${crate.use}`;
+  const tail = crate.pending ? '' : ' (not distributed, so no decision is needed)';
+  for (const reason of crate.reasons) report.push(`${crate.name} ${crate.version} (${where}): ${reason}${tail}`);
+  for (const look of crate.looks) report.push(`${crate.name} ${crate.version} (${where}): ${look}`);
+}
 
 // The runtime packs' licence and notices: the newest pack of the target's major.minor in the package folder.
 const runtimeTexts = [];
@@ -625,11 +1132,19 @@ for (const framework of server.frameworks) {
 }
 
 const head = current.includes(MARKER) ? current.slice(0, current.indexOf(MARKER)).trimEnd() : current.trimEnd();
-const output = `${head}\n\n${render(serverDescribed, webDescribed, { version: server.tfmVersion, frameworks: server.frameworks, texts: runtimeTexts })}`;
+const desktop = { crates: desktopDescribed, other: desktopCrates.other, fingerprint: cargoLock.fingerprint };
+const output = `${head}\n\n${render(serverDescribed, webDescribed, desktop, { version: server.tfmVersion, frameworks: server.frameworks, texts: runtimeTexts })}`;
 writeFileSync(noticesPath, output.endsWith('\n') ? output : `${output}\n`);
-console.log(`THIRD-PARTY-NOTICES.md written: ${serverDescribed.length} NuGet, ${webDescribed.length} npm packages.`);
+console.log(
+  `THIRD-PARTY-NOTICES.md written: ${serverDescribed.length} NuGet, ${webDescribed.length} npm packages, ` +
+    `${desktopDescribed.length} crates for ${DESKTOP_TARGET} (${desktopCrates.other.length} of other targets).`,
+);
 if (report.length > 0) {
-  console.error('Needs a decision or a look:');
+  console.error('Reported (each line deserves a look):');
   for (const line of report) console.error(`  ${line}`);
-  process.exit(serverDescribed.some((pkg) => pkg.pending) || webDescribed.some((pkg) => pkg.pending) ? 2 : 0);
+  const pending = [...serverDescribed, ...webDescribed, ...desktopDescribed].filter((pkg) => pkg.pending);
+  if (pending.length > 0) {
+    console.error(`Pending, the owner must decide before a release: ${pending.map((pkg) => `${pkg.name} ${pkg.version}`).join(', ')}`);
+    process.exit(2);
+  }
 }
