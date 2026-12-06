@@ -22,9 +22,9 @@ Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni kü
 | Yazılım | (Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6)) |
 | Veritabanı | (K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli) |
 | Oturumlar | (tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions`) |
-| Dosya payı | (sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; koşu başında boş alan, en az 80 GB ve planlanan yazmanın iki katı: varsayılanlarla ~81 GB) |
+| Dosya payı | (sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb`) |
 | Tarayıcı | (gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar) |
-| Arama süreçleri | (çalışıyor mu, dizin biçimi, hazır mı; bölüm 3.1'deki soru) |
+| Arama süreçleri | (iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7) |
 | Yanında çalışan | (pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag`) |
 | Güç planı | (okunur, değiştirilmez) |
 | Günlük düzeyi | (`Information`) |
@@ -32,24 +32,40 @@ Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni kü
 ## 2. Geçerlilik ve başarısızlık
 
 M3 kaydının 8.1'indeki kurallar (yabancı süreç kuralı evre başına, diskin tek yönlü kuralı, üretecin doygunluğu, kayıt dışı
-ilk koşu) aynen geçerlidir. Satır 8'in kendi kuralları araçtadır (`docs/load-tools.md` "M4 eklemeleri"). Ayrım şudur:
+ilk koşu) aynen geçerlidir. Satır 8'in kendi kuralları araçtadır (`docs/load-tools.md` "M4 eklemeleri"). Liderin ilkesi
+(2026-12-06): koşu **yalnız** yük üretecin ya da makinenin bir nedeniyle uygulanmadığında geçersizdir; düğüm yükü almadığında
+ya da taşımadığında koşu başarısızdır. Kayıt "ölçülemedi"yi "tutmadı"nın yerine yazmaz ve bir şeyi dışarıda bırakarak geçmez.
+Ayrım şudur:
 
-- **Geçersiz** (yük uygulanmadı ya da ölçülemedi): yükleme evresinde bir an bile yapılandırılan sayıda yükleme uçuşta
-  değildi; yuvaların birlikte telde ulaştığı hız hedefin ±%1'inin dışında; bir yükleme evrenin penceresinden sonra bağlandı;
-  dosya mesajlarının hızı ±%1'in dışında; bir ek "taranmadı" bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz
-  sonuç sayısından az tarama ölçüldü; sınama düğümü dosya ölçülerini yazmadı. M3'ün geçersizlik nedenleri de geçerlidir.
-- **Başarısız** (ürün tutmadı): taban akışların sınırı yükleme evresinde ya da dışında aşıldı (her biri ayrı denetim; içinde
-  hiç örnek olmayan evre de kalır); bir yükleme ya da dosya mesajı başarısız oldu ya da bitmedi; dosya akışlarında hata, zaman
-  aşımı ya da atlanan gönderim var; bir ek boşaltma beklemesinden sonra hâlâ taranıyor, ya da taranamadı ya da zararlı bitti;
-  durgun parça sayısı 0 değil; koşunun bir dosyası hiçbir mesaja bağlanmadı. M3'ün başarısızlık nedenleri de geçerlidir.
-- **Açık soru (liderin): iki sınıflama liderin metninden ayrılıyor; araç bugün yukarıdaki gibi karar verir.**
-  (a) Liderin tanımı başarısız ya da kaybolan dosya mesajının koşuyu "her akış gibi" geçersiz yaptığını söyler. Araç onu
-  sunulmuş sayar ve koşuyu **başarısız** yapar (hız kuralı düşmez; ürün aleyhine daha katı). (b) Tersine, yuvaların telde
-  ulaştığı hız ±%1 dışında kalırsa ya da bir yükleme evre penceresinden sonra bağlanırsa koşu **geçersizdir**; oysa düğüm
-  yüklemeleri bir gigabitten yavaş okuduğunda bu ürünün sonucudur. Önerilen ayrım: üretecin doymadığı gösterildiğinde
-  (saat gecikmesi düşük, `clockShortfallBytes` yalnız ürünün yanıtlarından) bu ikisi başarısızlık, yalnız üreteç geç
-  kaldığında geçersizlik. Lider karar verene kadar kayıtlı koşuda bu iki durumdan biri görülürse "ölçülemedi" diye kapatılmaz,
-  nedeni ayrıca yazılır.
+- **Geçersiz** (yük üretecin ya da makinenin nedeniyle uygulanmadı, ya da ölçülemedi): üreteç geç kaldı, yani M3'ün doygunluk
+  kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci) ya da yükleme saatinin kendi gecikmesinin evredeki p99'u 50 ms'yi
+  aştı; dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
+  bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz sonuç sayısından az tarama ölçüldü; sınama düğümü dosya
+  ölçülerini ya da payın durumunu yazmadı. M3'ün geçersizlik nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
+  belirtileri (aşağıdaki ilk madde) de geçersizlik nedeni olarak yazılır, denetim olarak yazılmaz: geç kalmış üreteç ne geçen
+  ne kalan bir karar verir.
+- **Başarısız** (ürün tutmadı):
+  - Üreteç zamanındayken yükleme evresinin yükü tutmadı: bir an bile yapılandırılan sayıda yükleme uçuşta değildi
+    (`files.upload.inFlight`), yuvaların birlikte telde ulaştığı hız hedefin ±%1'inin dışında (`files.upload.pace`), yuva
+    saatleri bayt bıraktı (`files.upload.clockShortfallBytes`), bir yükleme evrenin penceresinden sonra bağlandı
+    (`files.upload.boundInWindow`). Düğüm saniyede bir gigabiti taban yükün yanında almadı demektir. Yüklemeler başarısız
+    olup beklemeleri hızı düşürdüyse koşu başarısız yüklemelerle başarısızdır; hız onu geçersiz yapmaz. Hangi kuralın karar
+    verdiği raporda yazar (`generator.files.uploadPhase.loadDecision`).
+  - Bir yükleme başarısız oldu ya da bitmedi; bir dosya mesajı başarısız oldu ya da kayboldu (bitmedi): bu bir denetimdir,
+    koşuyu geçersiz yapmaz.
+  - Taban akışların sınırı yükleme evresinde ya da dışında aşıldı (her biri ayrı denetim; içinde hiç örnek olmayan evre de
+    kalır); dosya akışlarında hata, zaman aşımı ya da atlanan gönderim var; bir ek boşaltma beklemesinden sonra hâlâ
+    taranıyor, ya da taranamadı ya da zararlı bitti; durgun parça sayısı 0 değil; koşunun bir dosyası hiçbir mesaja
+    bağlanmadı. M3'ün başarısızlık nedenleri de geçerlidir.
+- **Pay.** Koşunun özet satırı, düğüm payı koşu içinde kullanılamaz saydığında ya da üreteç 503 aldığında bunu her kararda
+  yazar: kaç kez, toplam ve en uzun kaç saniye, üretecin adım adım (`open`, `part`, `state`, `complete`, `bind`, `cancel`)
+  aldığı 503'ler. Kaynak düğümün kendi pay durumudur (uç noktaların 503 vermeden önce sorduğu nesne), sınama düğümünün içinden
+  10 ms'de bir okunur; pencere üretecin trafiğinin başından sonuna kadardır, kararlı pencere ve yükleme evresi ayrıca yazılır
+  (`files.share`). Yüklemede hangi adımda gelirse gelsin 503 başarısız yüklemedir.
+- **Değişmeyen (yeniden açılmasın diye).** Ürünün pay yoklaması değişmez: beş saniyelik tek bir zaman aşımı payı, bir
+  yoklama geçene kadar kullanılamaz sayar. Sohbeti korur: en küçük işlemi beş saniyeyi aşan bir pay dosya sisteminde iş
+  parçacıklarını bloklar, 503 alan dosya trafiği yeniden gönderilir. Tam ölçekte olup olmadığını kayıtlı koşular gösterir ve
+  yukarıdaki satırla adını koyar.
 
 ## 3. Satır 8: sıcak yol, dosya yükü altında
 
@@ -57,7 +73,10 @@ ilk koşu) aynen geçerlidir. Satır 8'in kendi kuralları araçtadır (`docs/lo
 
 - **Taban.** M3 kaydının 5. bölümündeki madde 3 yükü: 15.000 istemci, `load-1k-0`'a 200 msg/s (50 gönderen), sohbet 500 msg/s,
   ısınma 2 dk, kararlı pencere 20 dk. İşlemci düzeni ve geçerlilik kuralları M3'teki gibidir. Düğüm `api,worker` rollerinde
-  koşar, dosyalar açık, düzey 4.
+  koşar, dosyalar açık, düzey 4. M3'ün 5. bölümü gibi **arama rolü çalışırken** koşar (liderin kararı, 2026-12-06): iki `search`
+  süreci canlı beslemeyi uygular, sorgu almaz (`load --files --search`). `m3pair`'in iki dizini biçim 4'tür, M4'ün yapısı
+  biçim 5 okur: dizinler ilk yük koşusundan önce biçim 5'e yeniden kurulur. Bu, kayıtlı sıranın sabit bir adımıdır, isteğe
+  bağlı değildir (bölüm 8, adım 7).
 - **Dosya mesajları.** Bütün kararlı pencere boyunca saniyede beş dosya mesajı, metin mesajlarının kanal ve sohbet oranında
   (200 : 500). Her biri bir istemcinin yaptığı gibi gider: 256 KiB'lık sıkıştırılamayan bir dosya ve birkaç KiB'lık küçük
   resim açılır, parçaları gönderilir, tamamlanır, ardından eki bağlayan mesaj gider. Gönderimden onaya süresi ve canlı teslimi
@@ -73,21 +92,19 @@ ilk koşu) aynen geçerlidir. Satır 8'in kendi kuralları araçtadır (`docs/lo
   sağlayıcıya gider ve yanıtı değiştirilmez. Kanıtı yalnız arabelleğinin sonunda zararsız işaret olan tarama yapar (sapma,
   `docs/load-tools.md`). Gerçek sağlayıcı kullanılamazsa koşu `--scanner stand-in` ile yapılır. Bu yedek her baytı okur,
   hiçbir sağlayıcıyı çağırmaz ve sapma olarak adıyla yazılır.
-- **Açık soru (liderin).** M3'ün 5. bölümü arama rolü çalışırken koştu (`load --search`). M4'ün dizin biçimi 5'tir ve
-  `m3pair`'in iki dizini biçim 4'tür. Arama süreçleri o koşulla ancak dizinleri yeniden kurduktan sonra çalışır (50M mesaj).
-  Taban "arama rolü çalışırken" mi olacak, yoksa onsuz mu (sapma olarak yazılır), bu liderin kararıdır.
-
 ### 3.2 Komut
 
 ```powershell
 $env:YANKILOAD_RUN_SECRET = '<koşunun sırrı>'
 $c = 'server\tools\Yanki.Cluster\bin\Release\net10.0\yanki-cluster.exe'
-& $c load --name m3pair --root <küme klasörü> --files [--search]
+& $c load --name m3pair --root <küme klasörü> --files --search
 ```
 
 Varsayılanlar satır 8'inkilerdir. Bunlar: `--users` 15.000 (en çok), `--fanout-rate 200`, `--chat-rate 500`, `--warmup 2m`,
 `--duration 20m`, `--file-rate 5`, `--upload-duration 5m`, `--upload-at 7m30s` (kararlı pencerenin ortası),
-`--upload-concurrency 10`, `--upload-bytes 104857600`, `--upload-rate 12500000`, `--scanner amsi`, `--min-free-gb 80`.
+`--upload-concurrency 10`, `--upload-bytes 104857600`, `--upload-rate 12500000`, `--scanner amsi`, boş alan tabanı 80 GB.
+Kayıtlı koşu varsayılan tabanla başlar: `--min-free-gb` verilmez (taban 80 GB ile planlanan yazmanın iki katının büyüğüdür;
+rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsload:max-clock-lateness-ms` verilmez, 50 ms).
 
 ### 3.3 Raporun alanları
 
@@ -97,22 +114,27 @@ Varsayılanlar satır 8'inkilerdir. Bunlar: `--users` 15.000 (en çok), `--fanou
   ve kesim pencereleri, başlayan, bağlanan, başarısız, pencereden sonra bağlanan yükleme, gövde baytları, nominal penceredeki
   bayt ve ulaşılan hız, gönderilen ve yeniden gönderilen parça, en az uçuştaki yükleme ve saniye başına, yerine koyma
   aralığının en büyüğü, yuva saatlerinin 100 ms'yi aşan gerilemede bıraktığı açık (`clockSkips`, `clockShortfallBytes`),
-  yükleme süresi, saat gecikmesi, yükleme başına hız), evrenin içinde ve dışında taban akışların ack ve
-  canlı teslim dağılımları, başarısızlıklar aşamalarına göre.
+  yükleme süresi, blok başına gecikme (`pacerLatenessMs`) ve saatin kendi gecikmesi evrede (`releaseClockLatenessMs`),
+  yükleme başına hız, yükün kararını veren kural (`loadDecision`: `rule`, üretecin gecikmesi `generator`)), evrenin içinde
+  ve dışında taban akışların ack ve canlı teslim dağılımları, başarısızlıklar aşamalarına göre, üretecin aldığı 503'ler
+  adıma göre (`unavailableAnswers`).
 - `generator.streams.fileFanout`, `fileChat`, `upload`: dosya akışlarının hedef ve ulaşılan hızı, ack ve canlı teslim
   dağılımları.
 - `files`: tarayıcı ve kanıtlanmış sağlayıcı, boşaltma süresi, koşunun bütün ekleri türe, duruma, ayrıntıya, bağlanmışlığa
   göre, taramalar (sayı, p50, p99, en büyük; evrenin içinde ve dışında), sonuçlar, durgun parçalar, düğümün çalışma kümesi
   ve özel belleği, tarama kuyruğunun derinliği, çöp toplama (iki evrede), saniyelik zaman çizelgesi, payın sondaki boyutu
-  ve silindiği.
+  ve silindiği; `files.share`: düğümün payı kullanılamaz saydığı aralıklar (koşu, kararlı pencere, yükleme evresi: kaç kez,
+  toplam ve en uzun saniye), koşu içindeki durum değişiklikleri, üretecin 503'leri adıma göre.
+- Raporun başında `summary`: karar ve, pay kullanılamaz sayıldıysa ya da 503 alındıysa, bunu söyleyen cümle (konsoldaki özet
+  satırı da aynıdır).
 
 ### 3.4 Sonuçlar
 
 Henüz kaydedilmedi.
 
-| Koşu | Başlangıç (UTC) | Karar | Fan-out ack p99 içinde / dışında (ms) | Sohbet ack p99 içinde / dışında (ms) | Canlı fan-out p99 içinde / dışında (ms) | Yükleme bağlanan / başarısız | Telde hız (MB/sn) | En az uçuşta | Tarama p50 / p99 (ms) | Durgun parça | Not |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | |
+| Koşu | Başlangıç (UTC) | Karar | Yükün kuralı | Fan-out ack p99 içinde / dışında (ms) | Sohbet ack p99 içinde / dışında (ms) | Canlı fan-out p99 içinde / dışında (ms) | Yükleme bağlanan / başarısız | Telde hız (MB/sn) | En az uçuşta | Saat gecikmesi p99 (ms) | Pay kullanılamaz (kez / sn), 503 | Tarama p50 / p99 (ms) | Durgun parça | Not |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | | | | |
 
 ## 4. Eklerin mesaja girmesiyle değişen okumalar, önce ve sonra
 
@@ -230,7 +252,7 @@ kullanımı tahmindir. Küçük ölçekteki tanı ve M3'ün kaydı bunlara dayan
 | 4 | `reads` (önce, M3 yapısı) | ~2 dk | ~6.600 mesaj |
 | 5 | Yedek kararı (liderin), sonra `migration` | ~1–10 dk | Günlükte geçici büyüme (rapor yazar) |
 | 6 | `reads` (sonra) | ~3 dk | ~7.600 mesaj, 10.000 ek satırı |
-| 7 | Arama dizinleri (bölüm 3.1'deki soru; seçilirse `search up`, biçim 5'e yeniden kurma) | ~30–45 dk | Dizin başına ~1 kez dizin boyutu |
-| 8 | `load --files` × 4 (ilki kayıt dışı; üç geçerli gerekir, en çok sekiz) | Koşu başına ~25 dk | Koşu başına ~38 GB geçici, en çok ~40 GB (silinir; ≥ ~81 GB boş), veritabanına koşu başına ~0,93M mesaj |
+| 7 | **Sabit adım** (liderin başlattığı): arama dizinlerini biçim 5'e yeniden kurmak, M4'ün yapısıyla `& $c search up --name m3pair --root <küme klasörü> --count 2` (süreçler biçim 4 dizini reddeder, SQL'den yeniden kurar; `up` ikisi de hazır olana kadar bekler). İlk yük koşusundan önce | ~30–45 dk | Dizin başına ~1 kez dizin boyutu |
+| 8 | `load --name m3pair --root <küme klasörü> --files --search` × 4 (`--min-free-gb` verilmez; ilki kayıt dışı; üç geçerli gerekir, en çok sekiz) | Koşu başına ~25 dk | Koşu başına ~38 GB geçici, en çok ~40 GB (silinir; ≥ ~81 GB boş), veritabanına koşu başına ~0,93M mesaj |
 | 9 | Masaüstü `measure.ts --recorded` | ~5 dk | — |
 | 10 | `cut-desktop` × 5, `cut-web` × 5, sessiz birer | Koşu başına ~3–5 dk | Koşu başına ~0,2 GB geçici |
