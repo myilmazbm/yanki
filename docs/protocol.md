@@ -1557,9 +1557,13 @@ Yanıt:
 > - **Dosya adları** (M4, T15). Dosya mesajının eklerinin adları gövdenin (açıklamanın) ardından aynı zincirden geçer; önce
 >   adın her noktalama, ayırıcı ve denetim karakteri ile matematik, para ve değiştirici simgesi boşluk olur (Unicode sözcük
 >   sınırları `_`, `.`, `:`, `'`, `,` gibi karakterleri sözcüğün içinde tutar; adda bunlar ayırır): `rapor_2024.final.xlsx`
->   `rapor`, `2024`, `final` ve `xlsx` ile bulunur. Eşleşme, yazım toleransı ve sınıflar gövdedekiyle aynıdır (bir terim
->   gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada ya da bir addan ötekine geçmez (bir adın
->   içinde geçer: `"2024 final"`).
+>   `rapor`, `2024`, `final` ve `xlsx` ile bulunur. Ad ayrıca kesilmeden, olduğu gibi bir kez daha aynı zincirden geçer (kesmek
+>   adı değiştirmiyorsa bu ikinci biçim yazılmaz): sorgu terimi kesilmediğinden adın tamamı, uzantılı adı ve birleştirici
+>   içeren parçası da bulunur (`rapor_2024.final.xlsx`, `final.xlsx`, `rapor_2024`; `rapor.pdf`). Bilinen ve kabul edilmiş
+>   sınır: birleşik bir sözcüğün içinde biten, ne kesilmiş sözcüklerin dizisi ne kesilmemiş adın bir sözcüğü olan parça
+>   bulunmaz (`rapor_2024.final.xlsx` dosyası `rapor_2024.final` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar
+>   gövdedekiyle aynıdır (bir terim gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada, bir addan
+>   ötekine ya da bir adın kesilmiş biçiminden kesilmemiş biçimine geçmez (bir biçimin içinde geçer: `"2024 final"`).
 > - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
 >   böldüğü bir terim (ör. `ön-ek`) ve tırnaklı öbek, sözcükleri yan yana ve sırayla geçen mesajla eşleşir (her sözcük tam
 >   biçimiyle ya da köküyle). **Tırnaklı tek sözcük** yalnız tam biçimiyle eşleşir: kökle ve yazım toleransıyla eşleşmez. Hiç
@@ -1587,7 +1591,9 @@ Yanıt:
 >   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
 >   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim). Toleranslı seçenek yalnız yazım toleransıyla
 >   eşleşmiş sonuçta vurgulanır; tam biçimiyle ya da köküyle eşleşen sonuç sorgunun yalnız kendi sözcüklerini ve köklerini vurgular.
->   Bir dosyanın `highlights`'ı adının tamamında (en çok 100 birim, pencere yok) aynı kuralla işaretlenir.
+>   Bir dosyanın `highlights`'ı adının tamamında (en çok 100 birim, pencere yok) aynı kuralla, adın iki biçiminin (kesilmiş ve
+>   kesilmemiş) sözcüklerinde işaretlenir; örtüşen ya da bitişen aralıklar birleşir, aralıklar artan sıradadır ve örtüşmez
+>   (`final final.xlsx` sorgusu `rapor_2024.final.xlsx` adında tek aralık verir: 11–21).
 
 ### Kayıp denetimi özeti (T12)
 
