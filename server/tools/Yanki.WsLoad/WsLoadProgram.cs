@@ -39,7 +39,7 @@ internal static class WsLoadProgram
             RunEvents.WriteEvents(options, runner.Metrics, context, runner.Clients, file);
         }
 
-        LoadReport.WriteConsole(summary, verdict, output);
+        LoadReport.WriteConsole(summary, verdict, options.Thresholds, output);
         return verdict.ExitCode;
     }
 }

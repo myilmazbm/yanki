@@ -1624,6 +1624,12 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 }
 
                 pending.Done?.TrySetResult(false);
+
+                // M4: the bind of a file message or an upload refused as unavailable (counted with the uploads' 503s).
+                if (code == "ERROR_CODE_UNAVAILABLE" && pending.Stream is StreamKind.FileFanout or StreamKind.FileChat or StreamKind.Upload)
+                {
+                    metrics.Files?.CountUnavailable("bind");
+                }
             }
 
             if (found && metrics.InSteady(pending.Intended))

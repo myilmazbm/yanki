@@ -19,11 +19,6 @@ public sealed class FileTrafficTests
         Assert.Empty(Judge(Held()).Invalid);
         Assert.All(Judge(Held()).Checks, static c => Assert.True(c.Passed, c.Name));
 
-        // The load was not applied: invalid (the run says nothing about the product).
-        Assert.Contains(Judge(Held() with { MinInFlight = 9 }).Invalid, static r => r.Contains("in flight", StringComparison.Ordinal));
-        Assert.Contains(Judge(Held() with { AchievedBytesPerSecond = 120e6 }).Invalid, static r => r.Contains("MB/s", StringComparison.Ordinal));
-        Assert.Contains(Judge(Held() with { UploadsBoundAfterWindow = 1 }).Invalid, static r => r.Contains("window", StringComparison.Ordinal));
-
         // The product did not hold: a failed check, the run stays valid.
         (List<string> invalid, List<Check> checks) = Judge(Held() with { UploadsFailed = 1, UploadsStarted = 41 });
         Assert.Empty(invalid);
@@ -38,6 +33,75 @@ public sealed class FileTrafficTests
         // A phase without a sample cannot hold.
         (_, checks) = Judge(Held() with { FanoutLive = [Fast, Dist.Empty] });
         Assert.False(checks.Single(static c => c.Name == "files.inUploadPhase.fanout.liveDelivery.p99Ms").Passed);
+    }
+
+    [Fact]
+    public void A_load_the_upload_phase_did_not_reach_is_invalid_only_when_the_generator_was_late()
+    {
+        // The node slow, the generator on time: each symptom is a failed check named for it, the run stays valid.
+        foreach ((FileSummary slow, string name) in new[]
+        {
+            (Held() with { AchievedBytesPerSecond = 120e6, ClockShortfallBytes = 0 }, "files.upload.pace"),
+            (Held() with { ClockShortfallBytes = 2_000_000 }, "files.upload.clockShortfallBytes"),
+            (Held() with { UploadsBoundAfterWindow = 1 }, "files.upload.boundInWindow"),
+            (Held() with { MinInFlight = 9 }, "files.upload.inFlight"),
+        })
+        {
+            (List<string> invalid, List<Check> checks) = Judge(slow);
+            Assert.Empty(invalid);
+            Assert.False(checks.Single(c => c.Name == name).Passed, name);
+            Assert.Equal("failed: the node did not take the load (the generator was on time)", Decide(slow).Rule);
+        }
+
+        // Uploads failed and their pauses lowered the pace: failed by the uploads and by the pace, never invalid.
+        FileSummary failedUploads = Held() with { UploadsStarted = 44, UploadsBound = 40, UploadsFailed = 4, AchievedBytesPerSecond = 110e6, ClockShortfallBytes = 4_000_000 };
+        (List<string> afterFailures, List<Check> failedChecks) = Judge(failedUploads);
+        Assert.Empty(afterFailures);
+        Assert.False(failedChecks.Single(static c => c.Name == "files.uploads.failed").Passed);
+        Assert.False(failedChecks.Single(static c => c.Name == "files.upload.pace").Passed);
+        Assert.StartsWith("failed: 4 upload(s) failed", Decide(failedUploads).Rule, StringComparison.Ordinal);
+
+        // The generator late, by the release clock's own lateness in the phase: invalid, with or without a symptom, and
+        // no pace check is judged (a late generator gives neither a pass nor a fail).
+        Dist lateClock = new(10_000, 1, 60, 80, 120);
+        FileSummary late = Held() with { ClockTickLateness = lateClock, AchievedBytesPerSecond = 120e6 };
+        (List<string> lateInvalid, List<Check> lateChecks) = Judge(late);
+        Assert.Contains(lateInvalid, static r => r.Contains("release clock lateness", StringComparison.Ordinal));
+        Assert.Contains(lateInvalid, static r => r.Contains("MB/s", StringComparison.Ordinal));
+        Assert.DoesNotContain(lateChecks, static c => c.Name.StartsWith("files.upload.", StringComparison.Ordinal));
+        Assert.Equal("invalid: generator late", Decide(late).Rule);
+        Assert.NotEmpty(Judge(Held() with { ClockTickLateness = lateClock }).Invalid);
+
+        // The generator late by M3's saturation rule (scheduler lag): Evaluate already says so; the symptom is invalid too.
+        var saturated = new RunSummary { SchedulerLag = new Dist(10_000, 1, 8, 9, 12), Files = Held() with { AchievedBytesPerSecond = 120e6 } };
+        Assert.Equal("invalid: generator late", LoadReport.DecideUploadLoad(saturated, saturated.Files, Limits).Rule);
+        Assert.Empty(LoadReport.DecideUploadLoad(saturated, saturated.Files, Limits).Checks);
+
+        // A clock that ticked on time in the phase (p99 under the limit) is not a late generator.
+        Assert.Equal("held", Decide(Held() with { ClockTickLateness = new Dist(10_000, 1, 14, 30, 93) }).Rule);
+    }
+
+    [Fact]
+    public async Task The_generator_lateness_is_the_clock_ticks_own_and_only_in_the_phase()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        using (var clock = new ReleaseClock())
+        {
+            // A block already due (its slot was held up by its request) is not the clock's lateness.
+            await clock.WaitUntilAsync(Stopwatch.GetTimestamp() - (500 * ms));
+            Assert.Equal(1, clock.Lateness.Count);
+            Assert.Equal(0, clock.TickLateness.Count);
+
+            // A block the clock thread released at its tick is.
+            await clock.WaitUntilAsync(Stopwatch.GetTimestamp() + (5 * ms));
+            Assert.Equal(1, clock.TickLateness.Count);
+        }
+
+        // Outside the phase the tick is not kept.
+        using var outside = new ReleaseClock(static _ => false);
+        await outside.WaitUntilAsync(Stopwatch.GetTimestamp() + (5 * ms));
+        Assert.Equal(0, outside.TickLateness.Count);
+        Assert.Equal(1, outside.Lateness.Count);
     }
 
     [Fact]
@@ -171,6 +235,9 @@ public sealed class FileTrafficTests
         LoadReport.EvaluateFiles(summary, files, Limits, invalid, checks);
         return (invalid, checks);
     }
+
+    private static UploadLoadDecision Decide(FileSummary files) =>
+        LoadReport.DecideUploadLoad(new RunSummary { Files = files }, files, Limits);
 
     private static (int Invalid, int Failures) Rule(FilesFacts facts)
     {

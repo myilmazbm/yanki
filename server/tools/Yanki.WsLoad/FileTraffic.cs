@@ -36,7 +36,7 @@ internal sealed class FileTraffic : IAsyncDisposable
     private readonly LoadOptions _options;
     private readonly RunContext _context;
     private readonly FileMetrics _metrics;
-    private readonly ReleaseClock _clock = new();
+    private readonly ReleaseClock _clock;
     private readonly ConcurrentDictionary<long, byte> _busy = new();
     private readonly CancellationTokenSource _stop = new();
     private VirtualClient[] _fanoutSenders = [];
@@ -51,7 +51,9 @@ internal sealed class FileTraffic : IAsyncDisposable
         _options = options;
         _context = context;
         _metrics = metrics;
+        _clock = new ReleaseClock(at => metrics.PhaseOf(at) == FileMetrics.InPhase);
         metrics.PacerLateness = _clock.Lateness;
+        metrics.ClockTickLateness = _clock.TickLateness;
     }
 
     /// <summary>The share of file messages that go to the fan-out channel (the base streams' proportion).</summary>
@@ -393,7 +395,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
     /// <summary>Opens, sends every part, completes; returns the upload's id (also in <see cref="Id"/> from the open on). One upload per instance.</summary>
     public async Task<Guid> RunAsync(string openBody, Source source, long size, UploadSlot? slot, CancellationToken cancellationToken)
     {
-        (HttpStatusCode openStatus, JsonDocument? opened) = await SendAsync(HttpMethod.Post, "api/v1/uploads", new StringContent(openBody, Encoding.UTF8, "application/json"), cancellationToken);
+        (HttpStatusCode openStatus, JsonDocument? opened) = await SendAsync("open", HttpMethod.Post, "api/v1/uploads", new StringContent(openBody, Encoding.UTF8, "application/json"), cancellationToken);
         using JsonDocument open = openStatus == HttpStatusCode.Created && opened is not null
             ? opened
             : throw new UploadFailedException(Text($"open:{(int)openStatus}"));
@@ -412,7 +414,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
 
             for (int attempt = 0; ; attempt++)
             {
-                (HttpStatusCode status, JsonDocument? completed) = await SendAsync(HttpMethod.Post, Text($"api/v1/uploads/{id:D}/complete"), null, cancellationToken);
+                (HttpStatusCode status, JsonDocument? completed) = await SendAsync("complete", HttpMethod.Post, Text($"api/v1/uploads/{id:D}/complete"), null, cancellationToken);
                 completed?.Dispose();
                 if (status == HttpStatusCode.OK)
                 {
@@ -443,7 +445,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
     {
         try
         {
-            (_, JsonDocument? body) = await SendAsync(HttpMethod.Delete, Text($"api/v1/uploads/{id:D}"), null, CancellationToken.None);
+            (_, JsonDocument? body) = await SendAsync("cancel", HttpMethod.Delete, Text($"api/v1/uploads/{id:D}"), null, CancellationToken.None);
             body?.Dispose();
         }
         catch (Exception)
@@ -475,6 +477,10 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
                 request.Headers.TryAddWithoutValidation("Content-Digest", digest);
                 using HttpResponseMessage response = await http.Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
                 status = response.StatusCode;
+                if (status == HttpStatusCode.ServiceUnavailable)
+                {
+                    metrics.CountUnavailable("part");
+                }
             }
             catch (HttpRequestException)
             {
@@ -506,7 +512,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
 
     private async Task<List<int>> MissingAsync(Guid id, int parts, CancellationToken cancellationToken)
     {
-        (HttpStatusCode status, JsonDocument? state) = await SendAsync(HttpMethod.Get, Text($"api/v1/uploads/{id:D}"), null, cancellationToken);
+        (HttpStatusCode status, JsonDocument? state) = await SendAsync("state", HttpMethod.Get, Text($"api/v1/uploads/{id:D}"), null, cancellationToken);
         using JsonDocument document = status == HttpStatusCode.OK && state is not null ? state : throw new UploadFailedException(Text($"state:{(int)status}"));
         var received = new HashSet<int>();
         foreach (JsonElement part in document.RootElement.GetProperty("upload").GetProperty("receivedParts").EnumerateArray())
@@ -517,11 +523,16 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
         return [.. Enumerable.Range(1, parts).Where(p => !received.Contains(p))];
     }
 
-    private async Task<(HttpStatusCode, JsonDocument?)> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken cancellationToken)
+    private async Task<(HttpStatusCode, JsonDocument?)> SendAsync(string step, HttpMethod method, string path, HttpContent? content, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, new Uri(http.BaseAddress, path)) { Content = content };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using HttpResponseMessage response = await http.Client.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            metrics.CountUnavailable(step);
+        }
+
         byte[] body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         return (response.StatusCode, response.IsSuccessStatusCode && body.Length > 0 ? JsonDocument.Parse(body) : null);
     }
@@ -627,16 +638,25 @@ internal sealed class ReleaseClock : IDisposable
     private readonly PriorityQueue<TaskCompletionSource, long> _queue = new();
     private readonly Lock _gate = new();
     private readonly Thread _thread;
+    private readonly Func<long, bool>? _counts;
     private volatile bool _stopped;
 
-    public ReleaseClock()
+    /// <param name="counts">Which tick moments <see cref="TickLateness"/> keeps (the upload phase); null keeps every tick.</param>
+    public ReleaseClock(Func<long, bool>? counts = null)
     {
+        _counts = counts;
         _thread = new Thread(Loop) { IsBackground = true, Name = "wsload-upload-clock", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
     }
 
     /// <summary>Release time − due time of every block (a block due in the past is released at once and counted late).</summary>
     public Histogram Lateness { get; } = new();
+
+    /// <summary>
+    /// The clock's own lateness: for every block the clock thread released, its tick against the block's due time (blocks
+    /// already due when asked are not here: a slot behind its clock was held up by its request, not by the clock).
+    /// </summary>
+    public Histogram TickLateness { get; } = new();
 
     public Task WaitUntilAsync(long due)
     {
@@ -689,9 +709,15 @@ internal sealed class ReleaseClock : IDisposable
                 next = _queue.TryPeek(out _, out long first) ? first : long.MaxValue;
             }
 
+            bool counted = due.Count > 0 && (_counts?.Invoke(now) ?? true);
             foreach ((TaskCompletionSource waiter, long at) in due)
             {
                 Lateness.RecordTicks(now - at);
+                if (counted)
+                {
+                    TickLateness.RecordTicks(now - at);
+                }
+
                 waiter.TrySetResult();
             }
 
@@ -786,6 +812,15 @@ internal sealed class FileMetrics
 
     public Histogram? PacerLateness { get; set; }
 
+    /// <summary>The release clock's own ticks against their blocks' due time, in the phase (the generator's lateness).</summary>
+    public Histogram? ClockTickLateness { get; set; }
+
+    /// <summary>The steps an unavailable answer is counted by (HTTP 503; the bind's WebSocket ERROR_CODE_UNAVAILABLE).</summary>
+    public static readonly string[] UnavailableSteps = ["open", "part", "state", "complete", "bind", "cancel"];
+
+    /// <summary>503 and UNAVAILABLE answers by step, the phase's uploads and the file messages together.</summary>
+    public ConcurrentDictionary<string, long> Unavailable { get; } = new(StringComparer.Ordinal);
+
     public ConcurrentQueue<double> UploadPaceMBps { get; } = new();
 
     public ConcurrentDictionary<string, long> Failures { get; } = new(StringComparer.Ordinal);
@@ -820,6 +855,9 @@ internal sealed class FileMetrics
         (stream == StreamKind.Fanout ? FanoutLiveByPhase : ChatLiveByPhase)[PhaseOf(intended)].RecordTicks(ticks);
 
     public void CountFailure(string reason) => Failures.AddOrUpdate(reason, 1, static (_, n) => n + 1);
+
+    /// <summary>The node answered 503 (or UNAVAILABLE) to a request of <paramref name="step"/>.</summary>
+    public void CountUnavailable(string step) => Unavailable.AddOrUpdate(step, 1, static (_, n) => n + 1);
 
     public void Wrote(int bytes, long now, bool upload)
     {

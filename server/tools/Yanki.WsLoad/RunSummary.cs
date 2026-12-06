@@ -500,7 +500,14 @@ internal sealed record FileSummary
 
     public Dist UploadDuration { get; init; } = Dist.Empty;
 
+    /// <summary>Every block's release against its due time, including blocks already due when asked (a slot behind its clock).</summary>
     public Dist PacerLateness { get; init; } = Dist.Empty;
+
+    /// <summary>The release clock's own lateness: each tick against the due time of the blocks it released, in the phase.</summary>
+    public Dist ClockTickLateness { get; init; } = Dist.Empty;
+
+    /// <summary>503 (HTTP) and UNAVAILABLE (bind) answers the generator received, by step (<see cref="FileMetrics.UnavailableSteps"/>).</summary>
+    public IReadOnlyDictionary<string, long> Unavailable { get; init; } = new Dictionary<string, long>();
 
     public double[] UploadPaceMBps { get; init; } = [];
 
@@ -554,6 +561,8 @@ internal sealed record FileSummary
             ClockSkips = Interlocked.Read(ref f.ClockSkips),
             UploadDuration = Dist.Of(f.UploadDuration),
             PacerLateness = f.PacerLateness is { } lateness ? Dist.Of(lateness) : Dist.Empty,
+            ClockTickLateness = f.ClockTickLateness is { } ticks ? Dist.Of(ticks) : Dist.Empty,
+            Unavailable = new Dictionary<string, long>(f.Unavailable),
             UploadPaceMBps = [.. f.UploadPaceMBps.Order()],
             FileUploadTime = Dist.Of(f.FileUploadTime),
             FileMessageFailures = Interlocked.Read(ref f.FileMessageFailures),

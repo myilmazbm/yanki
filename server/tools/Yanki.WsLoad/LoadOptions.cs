@@ -25,6 +25,12 @@ internal sealed record Thresholds
     public double MaxCpuPercent { get; init; } = 80;
 
     /// <summary>
+    /// M4 upload phase: the release clock's own lateness (a tick against the due time of the blocks it released) above
+    /// this p99 (ms) in the phase means the generator was late, and the run is invalid (the lead's decision of 2026-12-06).
+    /// </summary>
+    public double MaxReleaseClockLatenessP99Ms { get; init; } = 50;
+
+    /// <summary>
     /// Steady load run (no reconnect wave, no <c>--allow-resync</c>): the largest share of the steady window's first
     /// arrivals that may come off the live path (plan §1.3 item 3: one in ten thousand).
     /// </summary>
@@ -211,6 +217,7 @@ internal sealed record LoadOptions
         Judgement (defaults: plan §1.3)
           --fanout-p99-ms 150  --ack-p99-ms 30  --history-p99-ms 50  --sync-p99-ms 100
           --reconnect-max-ms 5000  --reconnect-sync-max-ms 15000  --max-sched-lag-ms 5  --max-cpu-percent 80
+          --max-clock-lateness-ms 50 (upload phase: the release clock's lateness p99 above it = the generator was late)
           --min-steady <t> (20m)  --rate-tolerance <x> (0.01)  --allow-resync  --cores <n> (process affinity)
 
         Output
@@ -325,6 +332,7 @@ internal sealed record LoadOptions
             ReconnectSyncMaxMs = Number("--reconnect-sync-max-ms", 15_000),
             MaxSchedulerLagP99Ms = Number("--max-sched-lag-ms", 5),
             MaxCpuPercent = Number("--max-cpu-percent", 80),
+            MaxReleaseClockLatenessP99Ms = Number("--max-clock-lateness-ms", 50),
             MinSteady = Duration("--min-steady", TimeSpan.FromMinutes(20)),
             RateTolerance = Number("--rate-tolerance", 0.01),
         };

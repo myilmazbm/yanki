@@ -17,6 +17,12 @@ internal sealed record Verdict(IReadOnlyList<string> InvalidReasons, IReadOnlyLi
     public int ExitCode => !Valid ? 3 : Passed ? 0 : 1;
 }
 
+/// <summary>
+/// How the upload phase's load was decided (<see cref="LoadReport.DecideUploadLoad"/>): the rule that decided, what the
+/// generator's own lateness was, and the invalid reasons or checks it gives.
+/// </summary>
+internal sealed record UploadLoadDecision(string Rule, string Generator, IReadOnlyList<string> Invalid, IReadOnlyList<Check> Checks);
+
 /// <summary>Judges a <see cref="RunSummary"/> and writes the JSON report.</summary>
 internal static class LoadReport
 {
@@ -178,31 +184,23 @@ internal static class LoadReport
     }
 
     /// <summary>
-    /// M4 line 8 (docs/load-tools.md "M4 eklemeleri"). Validity (the load was applied): every moment of the nominal window
-    /// had the configured uploads in flight, the slots together reached their pace on the wire (within the rate tolerance),
-    /// and every upload was bound inside the window the latencies are cut by. Checks (the product): no upload and no file
-    /// message failed or was left unfinished, the file streams have no error, timeout or skipped send, and the base
-    /// streams' limits hold in the upload phase and outside it, each its own check (a phase without a sample fails).
+    /// M4 line 8 (docs/load-tools.md "M4 eklemeleri"; the lead's decisions of 2026-12-06 on the review's F4). A run is
+    /// invalid only when the load was not applied for a reason of the generator or the machine; when the node did not take
+    /// the load, the run failed. The upload phase's load symptoms (fewer uploads in flight than slots, the slots' pace on
+    /// the wire outside the rate tolerance, a slot clock that gave up bytes, an upload bound after the phase's window) are
+    /// therefore decided by <see cref="DecideUploadLoad"/>: invalid when the generator itself was late, a failed check named
+    /// for the symptom otherwise. Checks (the product): no upload and no file message failed or was left unfinished (a
+    /// failed or lost file message is a failed check, never an invalid run), the file streams have no error, timeout or
+    /// skipped send, and the base streams' limits hold in the upload phase and outside it, each its own check (a phase
+    /// without a sample fails).
     /// </summary>
     internal static void EvaluateFiles(RunSummary s, FileSummary files, Thresholds t, List<string> invalid, List<Check> checks)
     {
         if (files.HasPhase)
         {
-            if (files.UploadsStarted == 0 || files.MinInFlight < files.Concurrency)
-            {
-                invalid.Add(Text($"upload phase: {files.MinInFlight} uploads in flight at the least in the nominal window, not {files.Concurrency}"));
-            }
-
-            double target = files.Concurrency * files.SlotBytesPerSecond;
-            if (Math.Abs(files.AchievedBytesPerSecond - target) > t.RateTolerance * target)
-            {
-                invalid.Add(Text($"upload phase: {files.AchievedBytesPerSecond / 1e6:F2} MB/s on the wire in the nominal window is not within {t.RateTolerance:P0} of {target / 1e6:F2} MB/s"));
-            }
-
-            if (files.UploadsBoundAfterWindow > 0)
-            {
-                invalid.Add(Text($"upload phase: {files.UploadsBoundAfterWindow} upload(s) bound after the phase's window ended (the window does not hold their traffic)"));
-            }
+            UploadLoadDecision decision = DecideUploadLoad(s, files, t);
+            invalid.AddRange(decision.Invalid);
+            checks.AddRange(decision.Checks);
 
             long unfinished = files.UploadsStarted - files.UploadsBound - files.UploadsFailed;
             checks.Add(new Check("files.uploads.failed", files.UploadsFailed, 0, files.UploadsFailed == 0));
@@ -237,6 +235,75 @@ internal static class LoadReport
             AddStreamZeros(checks, stream, s.HasWave);
         }
     }
+
+    /// <summary>
+    /// The lead's rule for the upload phase's load (decision 2 of 2026-12-06). The generator was late when M3's saturation
+    /// rule trips (scheduler lag p99 or CPU, as in <see cref="Evaluate"/>) or when the release clock's own lateness (each
+    /// clock tick against the due time of the blocks it released, in the phase) has a p99 above
+    /// <see cref="Thresholds.MaxReleaseClockLatenessP99Ms"/>. A late generator makes the run invalid, with or without a
+    /// symptom. Otherwise each symptom of a load the node did not take is a failed check named for it:
+    /// <c>files.upload.inFlight</c>, <c>files.upload.pace</c>, <c>files.upload.clockShortfallBytes</c>,
+    /// <c>files.upload.boundInWindow</c>. Failed uploads (their pauses lower the pace) are failed checks of their own and
+    /// do not turn the run invalid. The rule that decided is written into the report.
+    /// </summary>
+    internal static UploadLoadDecision DecideUploadLoad(RunSummary s, FileSummary f, Thresholds t)
+    {
+        var late = new List<string>();
+        if (s.SchedulerLag.Count > 0 && s.SchedulerLag.P99 > t.MaxSchedulerLagP99Ms)
+        {
+            late.Add(Text($"scheduler lag p99 {s.SchedulerLag.P99:F2} ms > {t.MaxSchedulerLagP99Ms} ms"));
+        }
+
+        if (!double.IsNaN(s.CpuPercentOfAllotted) && s.CpuPercentOfAllotted > t.MaxCpuPercent)
+        {
+            late.Add(Text($"CPU {s.CpuPercentOfAllotted:F1} % of {s.AllottedCores} allotted cores > {t.MaxCpuPercent} %"));
+        }
+
+        bool clockLate = f.ClockTickLateness.Count > 0 && f.ClockTickLateness.P99 > t.MaxReleaseClockLatenessP99Ms;
+        if (clockLate)
+        {
+            late.Add(Text($"release clock lateness p99 {f.ClockTickLateness.P99:F2} ms in the phase > {t.MaxReleaseClockLatenessP99Ms} ms"));
+        }
+
+        double target = f.Concurrency * f.SlotBytesPerSecond;
+        Check[] symptoms =
+        [
+            new("files.upload.inFlight", f.MinInFlight, f.Concurrency, f.UploadsStarted > 0 && f.MinInFlight >= f.Concurrency),
+            new("files.upload.pace", f.AchievedBytesPerSecond, target, Math.Abs(f.AchievedBytesPerSecond - target) <= t.RateTolerance * target),
+            new("files.upload.clockShortfallBytes", f.ClockShortfallBytes, 0, f.ClockShortfallBytes == 0),
+            new("files.upload.boundInWindow", f.UploadsBoundAfterWindow, 0, f.UploadsBoundAfterWindow == 0),
+        ];
+        Check[] seen = [.. symptoms.Where(static c => !c.Passed)];
+        string generator = late.Count == 0 ? "on time" : string.Join("; ", late);
+        if (late.Count > 0)
+        {
+            // The load was not applied for a reason of the generator: no verdict on the product. M3's saturation reasons are
+            // already invalid reasons of their own (Evaluate); the release clock's is added here, and every symptom with it.
+            var invalid = new List<string>();
+            if (clockLate)
+            {
+                invalid.Add(Text($"generator late in the upload phase: {late[^1]}"));
+            }
+
+            invalid.AddRange(seen.Select(c => Text($"upload phase not applied (the generator was late: {generator}): {Describe(c)}")));
+            return new UploadLoadDecision("invalid: generator late", generator, invalid, []);
+        }
+
+        string rule = seen.Length == 0
+            ? "held"
+            : f.UploadsFailed > 0
+                ? Text($"failed: {f.UploadsFailed} upload(s) failed (their pauses count against the pace; the generator was on time)")
+                : "failed: the node did not take the load (the generator was on time)";
+        return new UploadLoadDecision(rule, generator, [], symptoms);
+    }
+
+    private static string Describe(Check c) => c.Name switch
+    {
+        "files.upload.inFlight" => Text($"{c.Value} uploads in flight at the least in the nominal window, not {c.Limit}"),
+        "files.upload.pace" => Text($"{c.Value / 1e6:F2} MB/s on the wire in the nominal window, not within the tolerance of {c.Limit / 1e6:F2} MB/s"),
+        "files.upload.clockShortfallBytes" => Text($"the slots' clocks gave up {c.Value} bytes"),
+        _ => Text($"{c.Value} upload(s) bound after the phase's window ended"),
+    };
 
     /// <summary>The share of first arrivals that came neither live nor live during a replay window (0 when none arrived).</summary>
     internal static double OffLiveShare(long[] firstArrivals)
@@ -415,7 +482,7 @@ internal static class LoadReport
 
         if (s.Files is { } files)
         {
-            WriteFiles(json, files);
+            WriteFiles(json, s, files, options.Thresholds);
         }
 
         if (s.WaveSplit is { } split)
@@ -524,7 +591,7 @@ internal static class LoadReport
         json.WriteEndObject();
     }
 
-    public static void WriteConsole(RunSummary s, Verdict verdict, TextWriter output)
+    public static void WriteConsole(RunSummary s, Verdict verdict, Thresholds thresholds, TextWriter output)
     {
         output.WriteLine();
         output.WriteLine("=== yanki-wsload ===");
@@ -540,6 +607,12 @@ internal static class LoadReport
         {
             output.WriteLine(Text(
                 $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
+            output.WriteLine(Text($"upload phase load: {DecideUploadLoad(s, files, thresholds).Rule}; release clock lateness p99 {files.ClockTickLateness.P99:F2} ms"));
+        }
+
+        if (s.Files is { } f && f.Unavailable.Values.Sum() is > 0 and long unavailable)
+        {
+            output.WriteLine(Text($"files: {unavailable} unavailable answer(s) ({string.Join(", ", f.Unavailable.Where(static p => p.Value > 0).OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => Text($"{p.Key} {p.Value}")))})"));
         }
 
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
@@ -575,9 +648,19 @@ internal static class LoadReport
     }
 
     /// <summary>The M4 file traffic: the upload phase (its windows, uploads, bytes, pace, in flight) and the cut base streams.</summary>
-    private static void WriteFiles(Utf8JsonWriter json, FileSummary f)
+    private static void WriteFiles(Utf8JsonWriter json, RunSummary s, FileSummary f, Thresholds t)
     {
         json.WriteStartObject("files");
+
+        // Every 503 (HTTP) or UNAVAILABLE (the bind's SendMessage) the generator received, by step, both flows together.
+        json.WriteStartObject("unavailableAnswers");
+        json.WriteNumber("total", f.Unavailable.Values.Sum());
+        foreach (string step in FileMetrics.UnavailableSteps)
+        {
+            json.WriteNumber(step, f.Unavailable.GetValueOrDefault(step));
+        }
+
+        json.WriteEndObject();
         json.WriteStartObject("fileMessages");
         json.WriteNumber("failed", f.FileMessageFailures);
         json.WriteNumber("unfinished", f.FileMessagesUnfinished);
@@ -621,6 +704,14 @@ internal static class LoadReport
             json.WriteNumber("clockShortfallBytes", f.ClockShortfallBytes);
             WriteDist(json, "uploadDurationMs", f.UploadDuration);
             WriteDist(json, "pacerLatenessMs", f.PacerLateness);
+            WriteDist(json, "releaseClockLatenessMs", f.ClockTickLateness);
+            UploadLoadDecision decision = DecideUploadLoad(s, f, t);
+            json.WriteStartObject("loadDecision");
+            json.WriteString("rule", decision.Rule);
+            json.WriteString("generator", decision.Generator);
+            json.WriteNumber("releaseClockLatenessP99LimitMs", t.MaxReleaseClockLatenessP99Ms);
+            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, or the release clock's lateness p99 in the phase over the limit); otherwise a symptom of the load is a failed check named for it");
+            json.WriteEndObject();
             json.WriteStartObject("uploadPaceMBps");
             json.WriteNumber("count", f.UploadPaceMBps.Length);
             WriteNumber(json, "min", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[0] : double.NaN);
