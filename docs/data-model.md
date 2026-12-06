@@ -370,10 +370,15 @@ aralığın orada olduğunun tek kanıtıdır.
   `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
   Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
-- `has_preview bit`: dosyanın küçük resmi var ve temiz ya da taranmadı (telin "önizlemesi var"ı; taranmadı durumundaki küçük
-  resmi önizleme ucu dosya gibi K5'e göre verir, `m4-files-integration`); küçük resmin taraması bitince iş dosyanın satırına
-  yazar, okuma yolları birleştirme yapmaz. Zararlı ya da taranamadı durumundaki dosyada ve işaretlenmiş (`deleted_at`) küçük
-  resimden hiçbir zaman 1 olmaz.
+- `has_preview bit`: telin "önizlemesi var"ı. Anlamı: dosyanın ne zararlı ne taranamadı durumunda bir küçük resmi var ve dosyanın
+  kendisi taranamadı durumunda değil. Önizleme ucunun onu verip vermediği dosyanın kendi indirmesiyle aynı kurala bağlıdır:
+  taranmadı durumundaki küçük resim yalnız politika taranmamış indirmeye izin verdiği sürece verilir (K5), bu her istekte yeniden
+  denetlenir; izin yokken uç 404 döner. İstemci önizlemeyi isteyip istemeyeceğine elindekiyle karar verir (ekin durumu ve
+  bağlantıda duyurulan politika değeri); önizleme ucunun 404'ünü o görünüm için kesin sayar, yer tutucuyu çizer ve yeniden
+  denemez. Bayrak sonuç anında 0 yazılmaz, çünkü yönetici taranmamış indirmeye sonradan izin verirse önceden gönderilmiş
+  mesajların önizlemeleri de gelir; sonuç anında yazılan 0 bir daha 1 olamazdı (`m4-files-integration`, liderin kararı).
+  Küçük resmin taraması bitince iş dosyanın satırına yazar, okuma yolları birleştirme yapmaz. Zararlı ya da taranamadı
+  durumundaki dosyada ve işaretlenmiş (`deleted_at`) küçük resimden hiçbir zaman 1 olmaz.
 - `created_at` (tamamlama anı), `deleted_at NULL` (silinmek üzere işaretli: bağlı olduğu mesaj silindi, yükleme iptal edildi ya
   da bağlanmamış yüklemenin süresi geçti; içeriği sonra süpürücü ya da iptalin kendisi kaldırır, ardından satırı siler; tarama
   işi işaretli satırı denetlemez),
@@ -819,8 +824,11 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   kaybolmaz** (liderin kararı, plan riski 7): parti `rev` aldığında `file-verdict-publish` işinin satırını aynı işlemde yazar
   (`IJobQueue` kendi bağlantısını açtığı için çağıranın işlemine katılamaz; satır `SqlJobQueue`'nun eklemesiyle aynı sütunlarla
   ve `FileJobs`'un anahtarı ve yüküyle yazılır; anahtar mesaj kimliği ve yeni `rev`'dir, canlı bir satırda bulunamaz, tekillik
-  okuması gerekmez). `api` düğümünün işleyicisi onu yayınlar; doğrudan yayın yalnız daha erkendir ve işin tekrarı zararsızdır
-  (`rev` kuralı: istemci saklanan `rev`'den küçük olmayan durumu uygular; aynı `rev` aynı durumdur).
+  okuması gerekmez). İş güvenlik ağıdır ve yalnız `worker` rolündeki düğümün sonucu için tek yoldur: `api` düğümünün işleyicisi
+  onu yayınlar. Tarama `api` rolünü de taşıyan düğümde sonucu hemen kendisi yayınlar ve yayın başarılıysa aynı `rev`'in işini
+  anahtarıyla tamamlar (`IJobQueue.CompletePendingAsync`: yalnız bekleyen, kimsenin almadığı satır); olağan durumda sonuç bir
+  kez yayınlanır. İş yazımla tamamlama arasında başka bir `api` düğümünce alınmışsa aynı `rev` ikinci kez yayınlanır; bu
+  zararsızdır (`rev` kuralı: istemci saklanan `rev`'den küçük olmayan durumu uygular; aynı `rev` aynı durumdur).
 - **Kayıt.** İki dikişin uygulaması, `file-verdict-publish` işinin `api` düğümlerindeki işleyicisi ve `Welcome`'ın dosya
   politikası `Yanki.Server/FileMessages`'taki tek kayıt yöntemindedir (`AddYankiFileMessages`); `Modules`'a bir satırla girer
   (satırı lider ekler; o satıra kadar yalnız testler çağırır).
