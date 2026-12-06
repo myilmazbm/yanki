@@ -47,8 +47,35 @@ const COOKIE_DAYS = 30;
 
 export type Language = 'tr' | 'en';
 
+type Lookup = (key: string, ...args: unknown[]) => string;
+
+/**
+ * The app's texts in one language, where a key the catalog does not have throws. A catalog
+ * answers a missing key with the key itself; the types forbid such a lookup, but the rig runs
+ * without them, and a text that moved to another catalog would have the rig look for a control
+ * named "editLabel" and find nothing. A key is missing when the source (Turkish) catalog also
+ * answers with the key: an English text may equal its key ("edited"), a Turkish one never does.
+ */
+export function checkedTexts(language: Language): Texts {
+  const own = texts(language) as unknown as Record<string, Lookup>;
+  const source = texts('tr') as unknown as Record<string, Lookup>;
+  const groups = Object.entries(own).map(([group, lookup]): [string, Lookup] => [
+    group,
+    (key, ...args) => {
+      const text = lookup(key, ...args);
+      if (text === key && source[group]?.(key, ...args) === key)
+        throw new Error(`the app's text catalog '${group}' has no key '${key}'`);
+      return text;
+    },
+  ]);
+  return Object.fromEntries(groups) as unknown as Texts;
+}
+
 /** The app's texts in both its languages, built once. */
-export const CATALOGS: Readonly<Record<Language, Texts>> = { tr: texts('tr'), en: texts('en') };
+export const CATALOGS: Readonly<Record<Language, Texts>> = {
+  tr: checkedTexts('tr'),
+  en: checkedTexts('en'),
+};
 
 /** The app's navigation rail, named in either language: the app is up and signed in. */
 export function appNavigation(page: Page): Locator {

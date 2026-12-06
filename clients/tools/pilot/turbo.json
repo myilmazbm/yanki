@@ -1,0 +1,12 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "../../apps/web/src/**", "../../apps/web/e2e/**"]
+    },
+    "test": {
+      "inputs": ["$TURBO_DEFAULT$", "../../../api/fixtures/**", "../../apps/web/src/**", "../../apps/web/e2e/**"]
+    }
+  }
+}
