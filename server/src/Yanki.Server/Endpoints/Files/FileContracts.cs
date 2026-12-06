@@ -135,35 +135,63 @@ public sealed record UploadResponse(UploadStateDto Upload);
 /// <param name="MaxFileBytes">The file limit in bytes (an int64 string): 1 to 128 MiB (134217728), whether scanning is on or off.</param>
 /// <param name="BlockedExtensions">Extensions refused at upload, lower case, without the dot, no duplicate; at most 200, each 1 to 32 characters: a lower-case letter or digit, then letters, digits, - and _.</param>
 /// <param name="UnscannedDownloadAllowed">A not scanned file may be downloaded (K5); marked as such everywhere.</param>
+/// <param name="Revision">
+/// Names the stored policy: 32 lower-case hex digits derived from its three values (the defaults have one too). A read
+/// answers it; a write must carry the revision it was based on and is refused with <c>409</c> (the stored policy in the
+/// body) when the stored policy is no longer that one, so two writers never overwrite each other silently.
+/// </param>
 public sealed record FilePolicyDto(
     [property: JsonNumberHandling(ChatJson.LongAsString)] long MaxFileBytes,
     IReadOnlyList<string> BlockedExtensions,
-    bool UnscannedDownloadAllowed);
+    bool UnscannedDownloadAllowed,
+    string Revision);
 
-/// <summary>M4 (K11 a): one file of the admin panel's lists: never its name or content.</summary>
+/// <summary>
+/// M4: the <c>409</c> of <c>PUT /api/v1/admin/files/policy</c> (<c>application/problem+json</c>): the stored policy is not
+/// the one the write named; nothing was written. <paramref name="Current"/> is the stored policy with its revision.
+/// </summary>
+/// <param name="Title">"Conflict".</param>
+/// <param name="Status">409.</param>
+/// <param name="Detail">A fixed English sentence.</param>
+/// <param name="Current">The policy stored now.</param>
+public sealed record FilePolicyConflictDto(
+    string Title,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Status,
+    string Detail,
+    FilePolicyDto Current);
+
+/// <summary>
+/// M4 (K11 a): one file of the admin panel's lists: never its name, content, conversation or message. Each list carries
+/// only what its purpose needs: the harmful list is a security record (who sent it, its SHA-256, whether the content is
+/// gone); the could-not-be-scanned and not-scanned lists are an operational signal (why, which node), with no sender and
+/// no SHA-256. A field a list does not fill is omitted.
+/// </summary>
 /// <param name="Id">The attachment's id.</param>
-/// <param name="ConversationId">Where it was uploaded.</param>
-/// <param name="UploaderId">Who uploaded it.</param>
 /// <param name="MediaType">As opened.</param>
 /// <param name="Size">Bytes (an int64 string).</param>
 /// <param name="State">The scan result (<c>ATTACHMENT_STATE_HARMFUL</c>, <c>_FAILED</c> or <c>_NOT_SCANNED</c>).</param>
-/// <param name="CreatedAt">When the upload was opened.</param>
-/// <param name="Sha256">Lower-case hex SHA-256 of the content, when the check after completion computed it.</param>
-/// <param name="MessageId">The message that carries it; omitted when unbound.</param>
+/// <param name="CreatedAt">When the upload completed (<c>attachments.created_at</c>, the completion time); the lists are ordered by it.</param>
 /// <param name="ScannedAt">When the state was written; omitted when never.</param>
-/// <param name="ContentDeleted">The content is gone from the share (a harmful file's, K7); omitted when false.</param>
+/// <param name="UploaderId">Harmful list only: who sent it.</param>
+/// <param name="Sha256">Harmful list only: lower-case hex SHA-256 of the content, when the check computed it.</param>
+/// <param name="ContentDeleted">Harmful list only: the content is gone from the share (K7); omitted when false.</param>
+/// <param name="Detail">
+/// The other two lists only: why (<c>part-mismatch</c>, <c>scanner-error</c>, <c>timed-out</c>, <c>dead-lettered</c>,
+/// <c>no-proof</c>, <c>scanning-off</c>); omitted when not recorded.
+/// </param>
+/// <param name="Node">The other two lists only: the node that wrote the state; omitted when not recorded.</param>
 public sealed record AdminFileDto(
     Guid Id,
-    Guid ConversationId,
-    Guid UploaderId,
     string MediaType,
     [property: JsonNumberHandling(ChatJson.LongAsString)] long Size,
     [property: JsonConverter(typeof(AttachmentStateConverter))] AttachmentState State,
     [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset CreatedAt,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MessageId = null,
     [property: JsonConverter(typeof(ChatTimestampConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ScannedAt = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ContentDeleted = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? UploaderId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Sha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ContentDeleted = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Detail = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Node = null);
 
 /// <summary>M4: response of <c>GET /api/v1/admin/files</c>.</summary>
 /// <param name="Files">Newest first.</param>
@@ -171,3 +199,52 @@ public sealed record AdminFileDto(
 public sealed record AdminFilesResponse(
     IReadOnlyList<AdminFileDto> Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NextCursor = null);
+
+/// <summary>
+/// M4 (T13 (b)): response of <c>GET /api/v1/admin/files/scanners</c>, the scanner's state per worker node as SQL holds it
+/// (<c>cluster_nodes</c> and <c>scanner_proofs</c>). What SQL does not hold is not here: whether scanning is switched on
+/// in a node's configuration (<c>Yanki:Files:ScanWithAmsi</c>), the provider registered on the node now and Microsoft
+/// Defender's own status; <c>yanki doctor</c> on the node shows them.
+/// </summary>
+/// <param name="FileLimitBytes">The stored policy's file limit (an int64 string), the size a proof must cover.</param>
+/// <param name="ProofMaxAgeDays">The maximum age the expiry times are computed with (<c>Yanki:Files:ScannerProofMaxAgeDays</c> of the answering node).</param>
+/// <param name="Nodes">Every node registered with the worker role (at most 100), by node id.</param>
+public sealed record AdminFileScannersResponse(
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long FileLimitBytes,
+    [property: JsonNumberHandling(JsonNumberHandling.Strict)] int ProofMaxAgeDays,
+    IReadOnlyList<AdminFileScannerNodeDto> Nodes);
+
+/// <summary>M4: one worker node of <see cref="AdminFileScannersResponse"/>.</summary>
+/// <param name="NodeId">The node (<c>cluster_nodes.node_id</c>).</param>
+/// <param name="Alive">Its heartbeat is recent (the cluster's liveness window, by the SQL Server clock).</param>
+/// <param name="LastSeenAt">Its last heartbeat.</param>
+/// <param name="ProofHolds">
+/// The node's proof holds by what SQL records: the test string was detected, the proof is not older than the maximum age
+/// and it covers the file limit. False: files checked on this node end "not scanned".
+/// </param>
+/// <param name="Proof">The node's last proof attempt; omitted when it never made one.</param>
+public sealed record AdminFileScannerNodeDto(
+    string NodeId,
+    bool Alive,
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset LastSeenAt,
+    bool ProofHolds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AdminScannerProofDto? Proof = null);
+
+/// <summary>M4: a node's scanner proof (<c>scanner_proofs</c>).</summary>
+/// <param name="Detected">The scanner detected the test string (a failed attempt is stored too).</param>
+/// <param name="Provider">The antimalware provider the proof was made with.</param>
+/// <param name="ProviderVersion">Its version then.</param>
+/// <param name="ProvenBytes">The size of the buffer the test string ended (an int64 string).</param>
+/// <param name="CheckedAt">When the proof was made.</param>
+/// <param name="ExpiresAt">When it stops being valid by age.</param>
+/// <param name="Expired">It is older than the maximum age now.</param>
+/// <param name="CoversLimit"><paramref name="ProvenBytes"/> is at least the file limit.</param>
+public sealed record AdminScannerProofDto(
+    bool Detected,
+    string Provider,
+    string ProviderVersion,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long ProvenBytes,
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset CheckedAt,
+    [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset ExpiresAt,
+    bool Expired,
+    bool CoversLimit);

@@ -1992,9 +1992,10 @@ da içeriğini taşımaz):
 
 | Uç | Eylem | Gövde → yanıt |
 |---|---|---|
-| `GET /api/v1/admin/files/policy` | `FilesRead` | → `200 {"maxFileBytes", "blockedExtensions", "unscannedDownloadAllowed"}` |
-| `PUT /api/v1/admin/files/policy` | `FilesPolicyWrite` | aynı nesnenin tamamı → `200` saklanan politika; denetim kaydı yazılır |
+| `GET /api/v1/admin/files/policy` | `FilesRead` | → `200 {"maxFileBytes", "blockedExtensions", "unscannedDownloadAllowed", "revision"}` |
+| `PUT /api/v1/admin/files/policy` | `FilesPolicyWrite` | aynı nesnenin tamamı, `revision` okunan politikanınki → `200` saklanan politika (yeni `revision`'ıyla); denetim kaydı yazılır. Saklanan politika o `revision` değilse `409 {"title", "status", "detail", "current"}` (`current`: saklanan politika), hiçbir şey yazılmaz |
 | `GET /api/v1/admin/files?state=&limit=&cursor=` | `FilesRead` | `state`: `harmful`, `failed`, `not-scanned` (zorunlu); `limit` 1–500 (varsayılan 100) → `200 {"files": [Dosya], "nextCursor"?}`, yeniden eskiye |
+| `GET /api/v1/admin/files/scanners` | `FilesRead` | → `200 {"fileLimitBytes", "proofMaxAgeDays", "nodes": [Tarayıcı düğümü]}`, düğüm kimliğine göre, en çok 100 |
 
 Politika SQL'de tek satırdır, bütün düğümler aynı satırı görür (tablo `m4-files-store`'un göçüyle gelir); satır yoksa
 varsayılanlar geçerlidir (100 MiB, varsayılan liste, `false`). M4'te `maxFileBytes` tarama açık da kapalı da **her zaman** 1 ile
@@ -2003,8 +2004,24 @@ varsayılanlar geçerlidir (100 MiB, varsayılan liste, `false`). M4'te `maxFile
 aynıdır, operatör ayarlar; yönetim API'siyle okunmaz ve yazılmaz. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en
 çok 200 öğe, her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan
 `400`. Düğüm politikayı en çok 60 sn'de bir yenilenen bir önbellekten okur: değişiklik yeni açmalara ve indirmelere en geç 60 sn
-içinde uygulanır, bir istemcinin `Welcome`'ına önbellek yenilendikten sonraki ilk bağlantısında girer ("Düzey 4 (T14)"). **Dosya** nesnesi: `{"id", "conversationId", "uploaderId", "mediaType", "size",
-"state", "createdAt", "sha256"?, "messageId"?, "scannedAt"?, "contentDeleted"?}`.
+içinde uygulanır, bir istemcinin `Welcome`'ına önbellek yenilendikten sonraki ilk bağlantısında girer ("Düzey 4 (T14)").
+
+`revision` saklanan politikayı adlandırır: üç değerinden türetilen 32 küçük onaltılık rakam (satır yokken varsayılanların da
+vardır; şema değişmez). Yazım okuduğu politikanın `revision`'ını taşımak zorundadır (yoksa ya da biçimi bozuksa `400`);
+karşılaştırma yazımın kendi kilidi altında yapılır, iki yazıcıdan ikincisi `409` alır ve sessizce ezmez.
+
+**Dosya** nesnesi (K11 (a): hiçbir listede ad, içerik, konuşma ya da mesaj yoktur; her liste amacının gerektirdiğini taşır):
+`{"id", "mediaType", "size", "state", "createdAt", "scannedAt"?}`; zararlı listesinde ayrıca `"uploaderId"`, `"sha256"`?,
+`"contentDeleted"`?; taranamadı ve taranmadı listelerinde ayrıca `"detail"`? (`part-mismatch`, `scanner-error`, `timed-out`,
+`dead-lettered`, `no-proof`, `scanning-off`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
+sıralanır.
+
+**Tarayıcı düğümü** (SQL'in tuttuğu kadarıyla, `cluster_nodes` ve `scanner_proofs`; tek sorgu): `{"nodeId", "alive",
+"lastSeenAt", "proofHolds", "proof"?: {"detected", "provider", "providerVersion", "provenBytes", "checkedAt", "expiresAt",
+"expired", "coversLimit"}}`. İşçi rolüyle kayıtlı her düğüm listelenir; `proofHolds` kanıtın tespit ettiğini, en büyük yaştan
+genç olduğunu ve dosya sınırını kapsadığını söyler, `false` ise o düğümde denetlenen dosyalar "taranmadı" biter. Taramanın
+düğümün yapılandırmasında açık olup olmadığı, düğümde şu an kayıtlı sağlayıcı ve Defender'ın kendi durumu SQL'de yoktur;
+düğümde `yanki doctor` gösterir.
 
 ## Altın fixture biçimi (v1)
 
