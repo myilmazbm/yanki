@@ -13,23 +13,34 @@ namespace Yanki.TestNode;
 /// sample at the end of a buffer of the file limit's size, scanned once, recorded for this node). No antivirus test string
 /// exists anywhere in this process.
 /// </summary>
+/// <remarks>
+/// <para>The verdict hold (the test node's only control; the product has nothing like it): while the file named by
+/// <c>--scan-hold-file</c> exists, a scan waits before it reads the buffer, so a flow sees a file "scanning" for as long as
+/// it needs and then its verdict arriving live when it deletes the file. A hold left behind ends by itself after
+/// <see cref="MostHeld"/> (a line on the console says so), so a flow that failed before its release cannot stop the verdicts of
+/// the flows after it; the flows' fixture also deletes the file after every flow.</para>
+/// </remarks>
 internal static class FakeScanning
 {
     /// <summary>The harmless bytes the fake scanner calls harmful (a flow writes them into a file of its own).</summary>
     public static readonly byte[] Marker = Encoding.ASCII.GetBytes("YANKI-FAKE-HARMFUL-MARKER");
 
+    /// <summary>The longest a hold keeps one scan waiting.</summary>
+    public static readonly TimeSpan MostHeld = TimeSpan.FromSeconds(60);
+
     /// <summary>Replaces the scanner and the sample, and makes the proof when the node starts.</summary>
     /// <param name="services">The host's services.</param>
-    public static void Register(IServiceCollection services)
+    /// <param name="holdFile">The verdict hold's file, or null for no hold.</param>
+    public static void Register(IServiceCollection services, string? holdFile)
     {
         services.RemoveAll<IMalwareScanner>();
-        services.AddSingleton<IMalwareScanner, MarkerScanner>();
+        services.AddSingleton<IMalwareScanner>(_ => new MarkerScanner(holdFile, TimeProvider.System));
         services.RemoveAll<IScannerTestSample>();
         services.AddSingleton<IScannerTestSample, MarkerSample>();
         services.AddHostedService<ProofAtStart>();
     }
 
-    private sealed class MarkerScanner : IMalwareScanner
+    private sealed class MarkerScanner(string? holdFile, TimeProvider time) : IMalwareScanner
     {
         private static readonly ScannerProvider Provider = new("{00000000-0000-0000-0000-0000000000AB} Test node fake provider", "1.0.0.0 fake.dll");
 
@@ -37,6 +48,7 @@ internal static class FakeScanning
 
         public ScanResult Scan(ScanBuffer buffer, string contentName)
         {
+            WaitWhileHeld();
             byte[] block = new byte[1 << 20];
             long overlap = Marker.Length - 1;
             for (long offset = 0; offset < buffer.Length; offset += block.Length - overlap)
@@ -55,6 +67,27 @@ internal static class FakeScanning
             }
 
             return new ScanResult(ScanVerdict.NoDetection, 0, AmsiResults.NotDetected);
+        }
+
+        /// <summary>Waits while the hold file exists, at most <see cref="MostHeld"/> (the scanner's call is synchronous).</summary>
+        private void WaitWhileHeld()
+        {
+            if (holdFile is null)
+            {
+                return;
+            }
+
+            long started = time.GetTimestamp();
+            while (File.Exists(holdFile))
+            {
+                if (time.GetElapsedTime(started) >= MostHeld)
+                {
+                    Console.WriteLine("yanki-testnode: a verdict hold was not released; the scan goes on");
+                    return;
+                }
+
+                Thread.Sleep(50);
+            }
         }
     }
 

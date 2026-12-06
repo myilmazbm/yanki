@@ -2,12 +2,15 @@
 // product node cannot: a "clean" needs a proven scanner, and the proof needs the antivirus test
 // string, never created on a development machine). The sender in a hurry (a small file uploaded
 // before its caption is typed: it waits for Enter); several files on a held connection with their
-// progress, cancelling one, Enter while they upload (the field is free at once, a plain message
-// overtakes the file message), scanning to clean, the preview, the viewer with its next picture,
-// the download (the bytes compared); then a drop that ends harmful (nothing to open, for the
-// sender too) and a pasted picture that gets a name, sent with Enter right after the paste.
+// progress, cancelling one (its upload is gone on the server), Enter while they upload (the field
+// is free at once, a plain message overtakes the file message), scanning to clean (the verdict is
+// held, so both pages show "scanning" first and the verdict arrives live), the preview, the viewer
+// with its next picture, the download (the bytes compared); then a drop that ends harmful, seen
+// scanning first too (nothing to open, for the sender too) and a pasted picture that gets a name,
+// sent with Enter right after the paste.
 import { join } from 'node:path';
 import { expect, test } from './fixtures.ts';
+import type { ServerView } from './fixtures.ts';
 import { composer, messageRows, send, startDirectChat, textsOf, timeline } from './chat.ts';
 import {
   bytes,
@@ -27,8 +30,19 @@ import { PEOPLE_FILES } from './people.ts';
 
 const MIB = 1024 * 1024;
 
+/** The newest message's files as the server holds them: `scanning` while it has no verdict. */
+async function statesOf(api: ServerView, conversationId: string): Promise<string[]> {
+  const files = (await newestMessage(api, conversationId))?.attachments ?? [];
+  return files.map((file) =>
+    file.state === undefined || file.state === 'ATTACHMENT_STATE_UNSPECIFIED'
+      ? 'scanning'
+      : file.state,
+  );
+}
+
 test('files: choose, progress, cancel, clean, preview, viewer, download; harmful; paste', async ({
   person,
+  verdicts,
 }, testInfo) => {
   test.setTimeout(150_000);
   const [first, second] = PEOPLE_FILES.verdicts;
@@ -65,10 +79,18 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
 
   // A slow connection: every part waits until the flow lets it go.
   const parts = await holdParts(ada.page);
-  const deletes: string[] = [];
-  ada.page.on('request', (request) => {
-    if (request.method() === 'DELETE' && request.url().includes('/api/v1/uploads/'))
-      deletes.push(request.url());
+  // The note's upload, as the page opened it, and what the page's removals were answered.
+  let noteUpload = '';
+  const deletes: { url: string; status: number }[] = [];
+  ada.page.on('response', async (response) => {
+    const request = response.request();
+    if (request.method() === 'POST' && response.url().endsWith('/api/v1/uploads')) {
+      const asked = request.postDataJSON() as { name?: string };
+      if (asked.name === 'iptal.txt')
+        noteUpload = ((await response.json()) as { upload: { id: string } }).upload.id;
+    }
+    if (request.method() === 'DELETE' && response.url().includes('/api/v1/uploads/'))
+      deletes.push({ url: response.url(), status: response.status() });
   });
 
   // The files first, the text in the field is the caption when Ada sends.
@@ -79,11 +101,18 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   await expect(progress).toHaveAttribute('aria-valuenow', '0');
   await composer(ada.page, t).fill('tatil dosyaları');
 
-  // Ada removes the note while its part is on its way: it leaves the set, its upload is removed.
+  // Ada removes the note while its part is on its way: it leaves the set, and the server forgets
+  // its upload (the page's removal answered, the upload's state then 404).
   await expect.poll(() => parts.held()).toBeGreaterThan(0);
+  await expect.poll(() => noteUpload).not.toBe('');
   await tray.getByRole('button', { name: t.files('removeFile', { name: 'iptal.txt' }) }).click();
   await expect(tray.getByText('iptal.txt')).toHaveCount(0);
-  await expect.poll(() => deletes.length).toBeGreaterThan(0);
+  await expect
+    .poll(
+      () => deletes.find((entry) => entry.url.endsWith(`/api/v1/uploads/${noteUpload}`))?.status,
+    )
+    .toBe(204);
+  expect(await ada.api.status('GET', `/api/v1/uploads/${noteUpload}`)).toBe(404);
 
   // Enter while the uploads run: the field empties at once, the set is outgoing with its caption.
   await composer(ada.page, t).press('Enter');
@@ -95,6 +124,9 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   await expect(messageRows(bora.page, t, 'dosyalar yolda')).toBeVisible();
   expect(parts.held()).toBeGreaterThan(0);
 
+  // The scanner gives no verdict until the flow lets it (the test node's hold): both pages must
+  // show "scanning" first and the verdict when it comes, without a reload.
+  verdicts.hold();
   // The connection lets every first part go: the recording's (8 of 9 MiB) shows as progress.
   parts.allow(/\/parts\/1$/);
   await expect(progress).toHaveAttribute('aria-valuenow', '88');
@@ -103,9 +135,16 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   // The set completes and its message is queued with the caption.
   await expect(tray).toHaveCount(0);
 
-  // Bora: the message with its caption and three files, scanning, then clean.
+  // Bora and Ada: the message with its caption and three files, scanning (the server agrees: no
+  // verdict yet), then clean when the verdicts come, on the same pages.
   const row = messageRows(bora.page, t, 'tatil dosyaları');
-  await expect(row).toBeVisible();
+  const own = messageRows(ada.page, t, 'tatil dosyaları');
+  for (const shown of [row, own]) {
+    await expect(shown.getByText(t.fileView('scanning'))).toHaveCount(3);
+    await expect(shown.getByText(t.fileView('clean'))).toHaveCount(0);
+  }
+  expect(await statesOf(bora.api, conversationId)).toEqual(['scanning', 'scanning', 'scanning']);
+  verdicts.release();
   const files = await filesSettled(bora.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
   expect(files.map((file) => file.name)).toEqual(['kayit.mp4', 'manzara.png', 'dikey.jpg']);
   // The picture's size as the browser read it: the upright photograph is taller than wide.
@@ -115,7 +154,10 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
     [20, 40],
   ]);
   expect(files.slice(1).every((file) => file.placeholder !== undefined)).toBe(true);
-  await expect(row.getByText(t.fileView('clean')).first()).toBeVisible();
+  for (const shown of [row, own]) {
+    await expect(shown.getByText(t.fileView('clean'))).toHaveCount(3);
+    await expect(shown.getByText(t.fileView('scanning'))).toHaveCount(0);
+  }
   // The previews arrive once their thumbnails are clean.
   await expect
     .poll(
@@ -159,16 +201,25 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   expect(parts.sent()).toBeLessThanOrEqual(2 + 2 + 2 + 1);
 
   // A drop anywhere in the conversation: one file the (fake) scanner calls harmful. Nobody gets
-  // it, Ada included: no preview, no link, the route answers 409.
+  // it, Ada included: no preview, no link, the route answers 409. Its verdict is held too: both
+  // pages show it scanning, then harmful when the verdict comes.
+  verdicts.hold();
   await dropFiles(timeline(ada.page, t), [
     bytes('fatura.pdf', 20_000, 'application/pdf', HARMFUL_MARKER),
   ]);
   // Files alone are a message: the send button takes them with an empty field.
   await ada.page.getByRole('button', { name: t.composer('send') }).click();
+  const harmfulTile = (view: typeof ada) =>
+    view.page.getByRole('group', { name: new RegExp(`^fatura\\.pdf, `) });
+  for (const view of [ada, bora])
+    await expect(harmfulTile(view).getByText(t.fileView('scanning'))).toBeVisible();
+  expect(await statesOf(ada.api, conversationId)).toEqual(['scanning']);
+  verdicts.release();
   const harmful = await filesSettled(ada.api, conversationId, 'ATTACHMENT_STATE_HARMFUL');
   for (const view of [ada, bora]) {
-    const tile = view.page.getByRole('group', { name: new RegExp(`^fatura\\.pdf, `) });
+    const tile = harmfulTile(view);
     await expect(tile.getByText(t.fileView('harmful'))).toBeVisible();
+    await expect(tile.getByText(t.fileView('scanning'))).toHaveCount(0);
     await expect(tile.getByRole('link')).toHaveCount(0);
     expect(await view.api.status('GET', downloadPath(conversationId, harmful[0]?.id ?? ''))).toBe(
       409,

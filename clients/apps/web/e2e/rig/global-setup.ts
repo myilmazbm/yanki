@@ -19,6 +19,7 @@ import {
   serverPrograms,
   startNode,
 } from './server.ts';
+import { M3_COMMIT, oldWebBuild } from './old-build.ts';
 import { buildWeb } from './web-build.ts';
 
 /** Suffix of the test node's own folders in the run folder (`logs-test`, `search-test`, `node-test`). */
@@ -72,6 +73,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     const skipBuild = process.env.YANKIE2E_SKIP_BUILD === '1';
     const builtWeb = join(workRoot(), 'build', 'web');
     const webDir = join(runDir, 'web');
+    let m3Web: RigInfo['m3Web'] = { error: 'not built' };
     await Promise.all([
       timed('web build', async () => {
         if (!(skipBuild && existsSync(join(builtWeb, 'index.html'))))
@@ -83,6 +85,20 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
         const programs = serverPrograms();
         if (!(skipBuild && existsSync(programs.yanki) && existsSync(programs.testNode)))
           await buildServer(log, { testNode: true });
+      }),
+      // The M3 build of the upgrade flow (A16): kept in the work root once built. A failure is
+      // that flow's, with its reason; the other flows still run.
+      timed('M3 web build', async () => {
+        try {
+          m3Web = {
+            dir: await oldWebBuild(M3_COMMIT, (line) => {
+              log(`M3 web build: ${line}`);
+            }),
+          };
+        } catch (error) {
+          m3Web = { error: error instanceof Error ? error.message : String(error) };
+          log(`M3 web build failed: ${m3Web.error}`);
+        }
       }),
     ]);
     const instance = await timed('LocalDB instance and database', () =>
@@ -96,6 +112,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     });
     const port = await freePort();
     const testPort = await freePort();
+    // The test node's verdict hold: a flow creates the file to hold the fake scanner's verdicts.
+    const scanHoldFile = join(runDir, 'scan-hold');
     // The shares are folders of the run (removed with it).
     mkdirSync(join(runDir, 'share'), { recursive: true });
     mkdirSync(join(runDir, 'share-test'), { recursive: true });
@@ -132,6 +150,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
             `Yanki:Files:ShareUnc=${join(runDir, 'share-test')}`,
             'Yanki:Node:Id=e2e-test-node',
           ],
+          extraArguments: ['--scan-hold-file', scanHoldFile],
         }),
       ),
     ]);
@@ -141,6 +160,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       webDir,
       instance,
       testNodeUrl: `http://127.0.0.1:${String(testPort)}`,
+      scanHoldFile,
+      m3Web,
     };
     writeRigInfo(info);
     process.env[RUN_DIR_VARIABLE] = runDir;

@@ -3,7 +3,7 @@
 // was open, and the server's 409 on a write of an older revision), turning "downloadable without
 // a scan" on writes nothing until the consequence is confirmed, and a worker node without a valid
 // scanner proof is named in plain words.
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpRequestInitLike } from '@yanki/core';
 import { ChatClientProvider, DirectoryProvider } from '@yanki/hooks';
@@ -220,4 +220,41 @@ test('a worker node without a valid scanner proof is named in plain words', asyn
     await screen.findByText(t('scannersFailingTitle', { count: 1, nodes: 'worker-b' })),
   ).toBeTruthy();
   expect(screen.getByText(t('proofNone'))).toBeTruthy();
+});
+
+test('a file that could not be scanned is listed with its reason and node, without a sender', async () => {
+  const user = userEvent.setup();
+  const node = renderPanel({
+    'GET /api/v1/admin/files/policy': [() => respond(200, POLICY)],
+    'GET /api/v1/admin/files?state=failed&limit=100': [
+      () =>
+        respond(200, {
+          files: [
+            {
+              id: '0193a1b2-0000-7000-8000-000000000001',
+              mediaType: 'application/pdf',
+              size: '20000',
+              state: 'failed',
+              createdAt: '2026-12-06T09:00:00Z',
+              scannedAt: '2026-12-06T10:00:00Z',
+              detail: 'timed-out',
+              node: 'worker-a',
+            },
+          ],
+        }),
+    ],
+  });
+
+  await user.click(screen.getByRole('button', { name: t('screen_files') }));
+  // The option's name is its label and its hint.
+  const failed = t('filesState_failed');
+  await user.click(await screen.findByRole('radio', { name: (name) => name.startsWith(failed) }));
+
+  const table = await screen.findByRole('table', { name: failed });
+  const [header, row] = within(table).getAllByRole('row');
+  expect(within(row ?? table).getByText(t('detail_timedOut'))).toBeTruthy();
+  expect(within(row ?? table).getByText('worker-a')).toBeTruthy();
+  expect(within(row ?? table).getByText('application/pdf')).toBeTruthy();
+  expect(within(header ?? table).queryByText(t('colSender'))).toBeNull();
+  expect(node.calls).toContain('GET /api/v1/admin/files?state=failed&limit=100');
 });

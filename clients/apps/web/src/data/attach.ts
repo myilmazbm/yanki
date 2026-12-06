@@ -1,6 +1,6 @@
 // The chat data layer's attachment to the app (P17 (g)): `main.tsx` imports this module before the
 // first render; everything below registers through `platform/lifecycle.ts`.
-import { systemTimerHost, uuidv7 } from '@yanki/core';
+import { STORAGE_SCHEMA_VERSION, systemTimerHost, uuidv7 } from '@yanki/core';
 import { createTranslator } from '@yanki/i18n';
 import { getLocale } from '@yanki/i18n/web';
 import { createElement } from 'react';
@@ -18,7 +18,7 @@ import {
 } from '../platform/lifecycle.ts';
 import { desktopPendingChanged, setDesktopPending } from '../platform/desktop.ts';
 import { appOrigin, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
-import { TabLock } from './activeTab.ts';
+import { newerOnDisk, TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
 import { DataLayer } from './controller.ts';
 import type * as EngineModuleNs from './engine.ts';
@@ -124,7 +124,9 @@ const channel: ChannelLike | undefined =
 
 export const dataLayer = new DataLayer({
   ready,
-  lock: new TabLock({ locks, channel, tabId: uuidv7() }),
+  // The store schema is the engine's own number (`@yanki/core`), named in this tab's requests.
+  lock: new TabLock({ locks, channel, tabId: uuidv7(), schema: STORAGE_SCHEMA_VERSION }),
+  storeIsNewer: (name) => newerOnDisk(indexedDB, name, STORAGE_SCHEMA_VERSION),
   local: new LocalData({
     store: browserStore,
     host: {

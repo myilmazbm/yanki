@@ -21,6 +21,12 @@
  *   stolen, so two engines never write the same store.
  * - **No Web Locks** (an old browser, an insecure context): there is no guard; every tab is
  *   active, as in M2. The app is served over https by `yanki.exe`, where the API exists.
+ * - **A tab of an older version** (its page loaded before the server was upgraded). From M4 on a
+ *   request names the requesting tab's store schema. A holder whose own schema is lower hands over
+ *   exactly as for any request, then knows it is out of date (the gate offers the reload). A
+ *   request without the number (an M3 tab's) or with the same number is answered as before. And
+ *   "use here" looks first: a store on disk that is newer than the tab's code ({@link newerOnDisk})
+ *   means no request is sent, so an out-of-date tab never takes the app from a working one.
  */
 
 /** What this module uses of `navigator.locks`. */
@@ -47,6 +53,11 @@ export interface TabLockOptions {
   channel: ChannelLike | undefined;
   /** This tab's id in the channel's messages. */
   tabId: string;
+  /**
+   * This tab's local store schema (`STORAGE_SCHEMA_VERSION`), named in its requests and compared
+   * with the requester's. Absent: not named, and no request makes this tab out of date.
+   */
+  schema?: number;
   /** How often a waiting tab repeats its request. Default 1 s. */
   repeatMs?: number;
   setInterval?: (run: () => void, ms: number) => () => void;
@@ -57,6 +68,8 @@ export const ACTIVE_TAB_LOCK = 'yanki.active-tab';
 interface ReleaseRequest {
   readonly type: 'yanki.release';
   readonly from: string;
+  /** The requesting tab's store schema (M4 on; an M3 tab's request has none and reads only the two above). */
+  readonly schema?: number;
 }
 
 function isReleaseRequest(data: unknown): data is ReleaseRequest {
@@ -66,6 +79,17 @@ function isReleaseRequest(data: unknown): data is ReleaseRequest {
     (data as { type?: unknown }).type === 'yanki.release' &&
     typeof (data as { from?: unknown }).from === 'string'
   );
+}
+
+/** The store on disk is newer than this code (named as the adapter names its own refusal). */
+function newerStore(): Error {
+  const error = new Error('the local store is newer than this code');
+  error.name = 'StorageNewerError';
+  return error;
+}
+
+function toError(value: unknown): Error {
+  return value instanceof Error ? value : new Error(String(value));
 }
 
 const defaultInterval = (run: () => void, ms: number): (() => void) => {
@@ -80,9 +104,10 @@ export class TabLock {
   private readonly locks: LockManagerLike | undefined;
   private readonly channel: ChannelLike | undefined;
   private readonly tabId: string;
+  private readonly schema: number | undefined;
   private readonly repeatMs: number;
   private readonly setInterval: (run: () => void, ms: number) => () => void;
-  private readonly releaseListeners = new Set<() => void>();
+  private readonly releaseListeners = new Set<(fromNewer: boolean, fromOlder: boolean) => void>();
   private letGo: (() => void) | null = null;
   private unguarded = false;
 
@@ -90,6 +115,7 @@ export class TabLock {
     this.locks = options.locks;
     this.channel = options.channel;
     this.tabId = options.tabId;
+    this.schema = options.schema;
     this.repeatMs = options.repeatMs ?? 1_000;
     this.setInterval = options.setInterval ?? defaultInterval;
     this.channel?.addEventListener('message', this.onMessage);
@@ -125,33 +151,74 @@ export class TabLock {
 
   /**
    * Waits until this tab holds the lock, asking the holder to release it (repeatedly, see the
-   * module comment). Rejects with the signal's reason when aborted.
+   * module comment). Rejects with the signal's reason when aborted. `mayAsk`, when given, runs
+   * before every request, the first included: when it answers `false` (the store on disk is newer
+   * than this code) nothing more is asked, the wait ends and the promise rejects with a
+   * `StorageNewerError`.
    */
-  acquire(signal: AbortSignal): Promise<void> {
+  async acquire(signal: AbortSignal, mayAsk?: () => Promise<boolean>): Promise<void> {
     const locks = this.locks;
     if (locks === undefined || this.held) {
       this.unguarded = locks === undefined;
-      return Promise.resolve();
+      return;
     }
-    const ask = () => {
+    if (mayAsk !== undefined && !(await mayAsk().catch(() => true))) throw newerStore();
+    signal.throwIfAborted();
+    const waiting = new AbortController();
+    const stopWaiting = () => {
+      waiting.abort(signal.reason);
+    };
+    signal.addEventListener('abort', stopWaiting, { once: true });
+    let granted = false;
+    let checking = false;
+    let refused = false;
+    const post = () => {
       this.channel?.postMessage({
         type: 'yanki.release',
         from: this.tabId,
+        ...(this.schema === undefined ? {} : { schema: this.schema }),
       } satisfies ReleaseRequest);
     };
-    ask();
-    const stop = this.setInterval(ask, this.repeatMs);
-    return new Promise<void>((resolve, reject) => {
-      locks
-        .request(ACTIVE_TAB_LOCK, { signal }, () => {
-          stop();
-          return this.hold(resolve);
-        })
-        .catch((error: unknown) => {
-          stop();
-          reject(error instanceof Error ? error : new Error(String(error)));
+    const ask = () => {
+      if (mayAsk === undefined) {
+        post();
+        return;
+      }
+      if (checking || granted || refused) return;
+      checking = true;
+      void mayAsk()
+        .catch(() => true)
+        .then((ok) => {
+          checking = false;
+          if (granted || refused || waiting.signal.aborted) return;
+          if (ok) {
+            post();
+          } else {
+            refused = true;
+            waiting.abort(newerStore());
+          }
         });
-    });
+    };
+    post();
+    const stop = this.setInterval(ask, this.repeatMs);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        locks
+          .request(ACTIVE_TAB_LOCK, { signal: waiting.signal }, () => {
+            granted = true;
+            stop();
+            return this.hold(resolve);
+          })
+          .catch((error: unknown) => {
+            stop();
+            if (refused) reject(newerStore());
+            else if (signal.aborted) reject(toError(signal.reason));
+            else reject(toError(error));
+          });
+      });
+    } finally {
+      signal.removeEventListener('abort', stopWaiting);
+    }
   }
 
   /** Lets go of the lock (after the store is closed). */
@@ -162,8 +229,12 @@ export class TabLock {
     letGo?.();
   }
 
-  /** `listener` runs when another tab asks the holder to release. */
-  onReleaseRequest(listener: () => void): () => void {
+  /**
+   * `listener` runs when another tab asks the holder to release; `fromNewer` when that tab's store
+   * schema is above this tab's (this tab is out of date once it has handed over), `fromOlder` when
+   * it is below (that tab repeats its request and looks at the store before each repeat).
+   */
+  onReleaseRequest(listener: (fromNewer: boolean, fromOlder: boolean) => void): () => void {
     this.releaseListeners.add(listener);
     return () => {
       this.releaseListeners.delete(listener);
@@ -187,6 +258,35 @@ export class TabLock {
 
   private readonly onMessage = (event: { data: unknown }): void => {
     if (!isReleaseRequest(event.data) || event.data.from === this.tabId || !this.held) return;
-    for (const listener of [...this.releaseListeners]) listener();
+    const asked: unknown = event.data.schema;
+    const known = typeof asked === 'number' && this.schema !== undefined;
+    const fromNewer = known && asked > this.schema;
+    const fromOlder = known && asked < this.schema;
+    for (const listener of [...this.releaseListeners]) listener(fromNewer, fromOlder);
   };
+}
+
+/**
+ * Native IndexedDB versions per store schema: the adapter keeps schema n at n x 10
+ * (`@yanki/storage-idb`; a unit test pins this copy to the adapter's refusal at the open).
+ */
+const NATIVE_PER_SCHEMA = 10;
+
+/**
+ * Whether the browser holds the store `name` at a schema above `schema` (the code's own), read
+ * from `indexedDB.databases()` without opening it (the adapter refuses such a store the same way).
+ * `false` when the store is not there; `undefined` where the browser cannot tell.
+ */
+export async function newerOnDisk(
+  factory: { databases?: () => Promise<{ name?: string; version?: number }[]> } | undefined,
+  name: string,
+  schema: number,
+): Promise<boolean | undefined> {
+  if (typeof factory?.databases !== 'function') return undefined;
+  try {
+    const found = (await factory.databases()).find((info) => info.name === name);
+    return (found?.version ?? 0) > schema * NATIVE_PER_SCHEMA;
+  } catch {
+    return undefined;
+  }
 }

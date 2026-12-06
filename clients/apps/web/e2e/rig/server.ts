@@ -223,6 +223,11 @@ export interface NodeSpec {
    * rebuild lock and one may serve the other's database.
    */
   readonly folderSuffix?: string;
+  /**
+   * Arguments after the node's own (the test node's `--scan-hold-file`, which it takes off before
+   * the product's command line sees them).
+   */
+  readonly extraArguments?: readonly string[];
 }
 
 /** The node's own folders in the run folder. */
@@ -270,6 +275,7 @@ export function nodeArguments(spec: NodeSpec): string[] {
     '--urls',
     url,
     ...settings.flatMap((setting) => ['--set', setting]),
+    ...(spec.extraArguments ?? []),
   ];
 }
 
