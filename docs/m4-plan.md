@@ -301,8 +301,11 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   - İlk yükte düğme, pencere düzeyinde bırakmanın sayfayı terk ettirmesini önleyen iki satır ve bırakılanı tembel parçaya
     devreden el durur; gerisi tembeldir. Parça yüklenmeden bırakılan ya da yapıştırılan dosya kaybolmaz.
   - **Bir seçim ya da bırakma bir mesajdır**: en çok on ek (fazlası yüklemeden önce reddedilir); kutudaki metin açıklamadır;
-    mesaj bütün yüklemeler bitince sıraya girer ve o ana kadar gönderim sırasını tutmaz; iptal edilen dosya kümeden çıkar;
-    başarısız olan kümeyi yazma alanında yeniden dene / çıkar seçenekleriyle tutar. Yapıştırılan görsel adsızdır, ad verilir.
+    yükleme seçimle başlar, **mesaj kullanıcı gönderince (Enter) ve bütün yüklemeler bitince sıraya girer** ve o ana kadar
+    gönderim sırasını tutmaz (2026-12-06'da düzeltildi: ilk yazımda mesaj yüklemeler bitince kendiliğinden gidiyordu; küçük
+    dosya, kullanıcı açıklamasını yazmadan gidiyordu. Ayrıntısı "Bütünleştirme turu ve dalga 2" bölümünde); iptal edilen
+    dosya kümeden çıkar; başarısız olan kümeyi yazma alanında yeniden dene / çıkar seçenekleriyle tutar. Yapıştırılan
+    görsel adsızdır, ad verilir.
   - Süren yükleme çıkış uyarısında ve sekme devralmada bekleyen iş sayılır; sayfadan ayrılırken sorulur; yenilemeden sonra
     "yükleme iptal oldu, dosyayı yeniden ekleyin" görünür.
   - Görsel satırının yüksekliği mesajla gelen boyutlardan önceden bellidir.
@@ -329,7 +332,13 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   dondurur (liderin kilit commit'i) ve pilot düğümü tek adımda yükseltilir. Dondurulmuş eski akışlar bayt bayt kalır: akış
   sunucusu akışın kendi düzeyini duyurur (ön çalışma M2 akışlarının buna dayanmadığını sınar).
 - **T15. `has:file`**: M4'ten önce hiçbir mesajın eki olmadığı için yeniden kurma gerekmez; alan yalnız ekli mesajın
-  belgesine yazılır. İkinci dalgada, isteğe bağlı.
+  belgesine yazılır. İkinci dalgada, isteğe bağlı. **2026-12-06'da genişletildi ve M4'e alındı (`m4-search-files`)**:
+  ön çalışma, dosya mesajının yalnız açıklamasıyla bulunduğunu, dosya adının dizine girmediğini ve arama sonucunun ek
+  bilgisi taşımadığını gösterdi. Karar: ek adları gövdenin kendi alanlarına (kendi kelime ayırma adımıyla, araya konum
+  boşluğu konarak) yazılır; süzgeç `has=file` parametresidir (`q` sorgu dili değildir); sonuç ekleri (ad, tür, boyut,
+  adda eşleşen aralıklar) taşır; **dizin biçimi 5 olur** (alanlar ve çözümleme değişiyor; düzey 4'te kurulmuş biçim 4
+  dizini dosya mesajlarını sessizce kaçırırdı; dağıtılmış kurulum yokken yeniden kurma ucuzdur). Gönderim yoluna yeni iş
+  girmez; arama sıcak yoldur, önce/sonra ölçülür (10 milyon mesajda tanılama; kayıtlı ölçüm `m4-measure`'ındır).
 - **T16. Devreden sözleşme işleri.** Kanal adı tekilliği: oluşturmada ve yeniden adlandırmada; liste sıralamasının kullandığı
   katlanmış adla; takım başına sıraya sokulmuş; yanıt 409 `conflict` (hata tablosunda yeni satır); çağıranın göremediği özel
   kanalla çakışma serbest kalır (o kanalın varlığı sızmaz) ve var olan çiftlere dokunulmaz. M3'ün "görülemeyen özel kanalın adı
@@ -381,7 +390,8 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-admin-files` | Dosya politikası ekranı ve ucu, dosya ölçüleri, zararlı ve taranamayanların listesi; denetim görünümünde kullanıcısı olmayan satırın (güncelleme yayını) hesap adıyla gösterilmesi | `Endpoints/Admin`, web admin |
 | `m4-ci-desktop` | Rust, Tauri ve MSI işi; koşucuda güncelleme turu; çekme isteklerinde gizli anahtar yok; etiket dışında paket yüklenmez | `.github/workflows` |
 | `m4-notices` | Bildirim üreticisinin Rust paketlerini kapsaması, ilk masaüstü MSI'ından önce | `scripts` |
-| isteğe bağlı | `m4-search-has-file`, `m4-avatars`, `m4-list-row` | — |
+| `m4-search-files` | Dosya adıyla arama, `has=file` süzgeci, sonuçta ek bilgisi ve sonuç satırı, dizin biçimi 5 (T15; isteğe bağlı `m4-search-has-file`'ın genişletilmişi, 2026-12-06'da alındı) | `Yanki.Search`, `Yanki.Data/Search`, arama ucu ve ağ mesajları, çekirdek ve web arama |
+| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (ilk yükte yer yok: 250 kB'ın 0,3 kB'ı boş) | — |
 
 ### Dalga 3: kanıt
 | Paket | Hedef |
@@ -547,11 +557,15 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   çok 30 sn'lik önbellekten okur (yükleme açılışı, indirme, tarama); bağlantıda duyurulan değerler en çok 60 sn
   eskidir; **açık bağlantı kendisine duyurulan değerleri ömrü boyunca tutar**. Sonucu: sınır yükseltilince istemci
   yeniden bağlanana kadar (saatler sürebilir) büyük dosyayı sunucuya sormadan reddeder. Karar (`m4-web-files`'ın karar
-  turunda uygulanır): istemci yalnız hiçbir zaman kabul edilemeyecek dosyayı (128 MiB tavanının üstü) kendi başına
-  reddeder; duyurulan sınırın üstündeki dosyada yükleme açılışını sunucuya sorar (dosyadan bayt gitmez) ve sunucunun
-  yanıtına uyar; taranmamış dosyada duyurulan politika yasaklıyorsa indirme ve önizleme yine de denenebilir, karar
-  sunucunundur. Açık bağlantılara politika değişikliğini duyuran bir çerçeve M4'te eklenmez (tel sözleşmesi dondu;
-  M7'nin izleme listesinde).
+  turunda uygulandı; `docs/protocol.md` "Düzey 4 (T14)" ve "İndirme ve önizleme (T11)", **Deneme**): istemci yalnız hiçbir
+  zaman kabul edilemeyecek dosyayı (128 MiB tavanının üstü) kendi başına reddeder; duyurulan sınırın üstündeki dosyada
+  yükleme açılışını sunucuya sorar (dosyadan bayt gitmez) ve sunucunun yanıtına uyar; taranmamış dosyada duyurulan politika
+  yasaklıyorsa istemci kendiliğinden hiçbir şey istemez (önizleme de), kullanıcıya tek bir "İndirmeyi dene" eylemi sunar:
+  tek baytlık bir aralık isteği sunucuya sorar, izin varsa indirme başlar, yoksa nedeni söylenir. Açık bağlantılara
+  politika değişikliğini duyuran bir çerçeve M4'te eklenmez (tel sözleşmesi dondu; M7'nin izleme listesinde). Duyuru eski
+  olabileceği için metinler de buna göredir: istemcinin kendi reddi bağlantının bildiği sınırı (tavanı aşmadan) söyler;
+  sunucunun reddinde dosya bilinen sınırın üstündeyse "izin verilenden büyük (bilinen sınır …)", altındaysa iki olası
+  neden birlikte söylenir (gönderilmemiş yüklemeler sınırda ya da dosya bugünkü sınırdan büyük).
 - `m4-ci-desktop` birleşti: masaüstü işleri kendi iş dosyasındadır (`desktop.yml`, kendi eşzamanlılık grubu; `ci.yml`
   değişmedi). Denetim işi masaüstüne dokunan çekme isteklerinde ve gönderimlerde; kurulum işi masaüstüne dokunan
   gönderimlerde, sürüm etiketlerinde, elle ve haftada bir koşar. Kararlar: (a) **çıkış kriterinin 5. satırı koşucuda
@@ -563,10 +577,29 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   değer okunmaz; (c) koşucuda WebView2 yoksa Microsoft'un kendi kurucusuyla kurulur (paketlememe kuralı dağıttığımız
   şey içindir). **Kuran ve imzalayan adımlar henüz hiçbir yerde koşmadı: ilk koşu ilk gönderimdir** (K1, sahibin
   yanıtını bekliyor); o koşuda sırayla bakılacaklar paketin raporundadır.
-- Sırada: `m4-web-files` (uçtan uca akışlarda "temiz" ve "zararlı" sonuçları
-  için ürünün kendi sunucu bileşimini sahte tarayıcıyla kuran bir **sınama düğümü** getirir; ürünle dağıtılmaz: bu
-  makinede gerçek düğüm bir dosyaya "temiz" ya da "zararlı" diyemez, çünkü kanıt standart sınama metnini gerektirir),
-  `m4-desktop-e2e`, `m4-ci-desktop`.
+- `m4-web-files` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; liderin kararları bir turda uygulandı,
+  o turun kodu üç okuyucuyla ayrıca okundu ve düzeltildi, kalan dört küçük seçim son bir turda uygulandı). Getirdikleri:
+  web dosya arayüzü (`clients/apps/web/src/files`: düğme, bırakma, yapıştırma; yazma alanında ilerleme, iptal, yeniden
+  dene; görsel kutuları, önizleme, görüntüleyici, indirme; her durumun iki dilde kendi metni), üç akış ve uçtan uca
+  akışlarda "temiz" ve "zararlı" sonuçları için ürünün kendi giriş noktasını sahte tarayıcıyla çalıştıran **sınama
+  düğümü** (`server/tools/Yanki.TestNode`; ürünle dağıtılmaz, kurulum paketine girmez: bu makinede gerçek düğüm bir
+  dosyaya "temiz" ya da "zararlı" diyemez, çünkü kanıt standart sınama metnini gerektirir). Kararlar:
+  (a) **dosya kümesi kullanıcı gönderince gider** (T12 düzeltildi): seçim alanda bir taslak kümedir, yüklemesi hemen
+  başlar; Enter alandaki metni açıklama olarak alır, alanı boşaltır, taslak kümeleri gönderir (en eskisi açıklamayı ve
+  anmaları taşır); yüklemesi süren küme "giden" olarak tepside bekler ve alanı tutmaz; gönderim yalnız taslak kümede
+  başarısız dosya varken reddedilir (metin kalır, neden o dosyada söylenir); vazgeçilen giden kümenin açıklaması alana,
+  o arada yazılanın üstüne döner; küçük resimler hazırlanırken basılan Enter o seçime uygulanır. Çekirdeğin eki küçüktür:
+  `select`'e `hold`, `send(setId, caption, extras?)`, görünümde `held`; `hold` verilmeden gönderici eskisi gibidir.
+  (b) tembel yükleme parçası yokken dosya bekleyen alanda Enter bir şey yapmaz, metin alanda kalır (ilk yük kodu
+  kullanıcının metnini yalnız bellekte tutmaz); parça, sayfa boşta kalınca önceden istenir, böylece pencere pratikte
+  kapanır. (c) **PDF M4'te yalnız iner** (uygulama içi önizleme kitaplığı sıkıştırılmış ~504 kB ve kilit dosyası
+  değişikliği demekti). (d) ilk yükte yer açmak için yalnız tembel parçaların kullandığı metinler tembel kataloglara
+  taşındı; **ilk yükte ~0,3 kB yer kaldı**: ilk yüke bir şey ekleyecek paket önce yer açar, sınır yükseltilmez.
+  (e) bilinen ve kabul edilen sınırlar: sekme devrinde henüz hazırlanan seçim düşer; kullanıcının onayladığı yenilemede
+  giden kümenin açıklaması kaybolur; `409`'un "pay nesnesi uyuşmuyor" hâli "izin yok" metnini alır (istemci ayıramaz).
+  (f) `m4-desktop-e2e`'ye devredilen: kabukta pencere kapanırken, tepsiden çıkarken, güncelleme yeniden başlatırken
+  süren yüklemeye ne olduğu (tarayıcıda sayfa sorar; kabukta hiç denenmedi).
+- Sırada: `m4-desktop-e2e` ve `m4-search-files` (birlikte; alanları ayrıdır).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
