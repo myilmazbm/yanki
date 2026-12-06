@@ -7,6 +7,7 @@ import { announce, Avatar, Button, cx, useFormatters, useT } from '../../ui/inde
 import { NamePlaceholder, useChatClient, useDirectoryUser, useUserName } from '../../data/index.ts';
 import type { FailureNote as FailureNoteData, TimelineEntry } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
+import { Attachments } from '../../files/box.tsx';
 import { Body } from './Body.tsx';
 import type { RowActionHandlers } from './MessageActions.tsx';
 import { timelineMessages } from './messages.ts';
@@ -302,6 +303,11 @@ function StoredContent({
   const known = isKnownKind(message.kind);
   const { Editor, Reactions, ThreadSummary, openThread } = slots;
   const thread = view.thread;
+  // A file message's caption may be empty: then only its files are drawn.
+  const body =
+    view.displayBody === '' && view.attachments !== undefined ? null : (
+      <Body body={view.displayBody} mentions={view.displayMentions} />
+    );
   return (
     <>
       <div id={bodyId}>
@@ -320,19 +326,26 @@ function StoredContent({
           </>
         ) : !known ? (
           <p className="text-sm text-fg-muted italic">{t('unsupportedKind')}</p>
-        ) : editing && Editor !== undefined ? (
-          <PartBoundary
-            className="mt-1"
-            keep={<Body body={view.displayBody} mentions={view.displayMentions} />}
-          >
-            <Suspense fallback={<Body body={view.displayBody} mentions={view.displayMentions} />}>
-              <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
-            </Suspense>
-          </PartBoundary>
         ) : (
           <>
-            <Body body={view.displayBody} mentions={view.displayMentions} />
-            <Status view={view} message={message} own={own} offline={offline} />
+            {editing && Editor !== undefined ? (
+              <PartBoundary className="mt-1" keep={body}>
+                <Suspense fallback={body}>
+                  <Editor conversationId={conversationId} view={view} onDone={onEditDone} />
+                </Suspense>
+              </PartBoundary>
+            ) : (
+              body
+            )}
+            {view.attachments === undefined ? null : (
+              <Attachments
+                conversationId={conversationId}
+                attachments={view.attachments}
+                tabIndex={tabIndex}
+                seq={message.seq}
+              />
+            )}
+            {editing ? null : <Status view={view} message={message} own={own} offline={offline} />}
           </>
         )}
       </div>
@@ -466,8 +479,18 @@ function PendingContent({ entry, offline }: { entry: TimelineEntry; offline: boo
   return (
     <>
       <div className="text-fg-muted">
-        <Body body={send.body} mentions={send.mentions} />
+        {send.body === '' && send.attachments !== undefined ? null : (
+          <Body body={send.body} mentions={send.mentions} />
+        )}
       </div>
+      {send.attachments === undefined ? null : (
+        <Attachments
+          conversationId={send.conversationId}
+          attachments={send.attachments}
+          tabIndex={-1}
+          pending
+        />
+      )}
       {send.state === 'failed' ? (
         <FailedSend clientMsgId={send.clientMsgId} error={send.error} />
       ) : (

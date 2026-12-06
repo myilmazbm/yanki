@@ -16,6 +16,8 @@ initUi();
 // (m3-web-data owns src/data/**): imported for its registrations only. An eager glob is a static
 // import, so the module runs before this file's body.
 import.meta.glob('./data/attach.ts', { eager: true });
+// The file interface's first load (M4): the window's drop guard, the uploads' engine and stop.
+import.meta.glob('./files/attach.ts', { eager: true });
 // Features that attach the same way (m3-web-nav: the browser tab's title and notifications),
 // after the data layer: their gates sit inside its gate.
 import.meta.glob('./features/*/attach.ts', { eager: true });

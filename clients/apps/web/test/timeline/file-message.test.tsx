@@ -1,6 +1,6 @@
-// The web application at feature level 4 before its file interface exists (m4-level4): a file
-// message, which this build cannot draw yet, is the existing "unsupported" row in the timeline,
-// and a file message without a caption has a list line and a notification that are not empty.
+// A file message outside its tiles (m4-web-files): the timeline draws it (its caption, if any, and
+// its files; never the "unsupported" row), and the chat list's last line and the notification name
+// its files, then its caption.
 import {
   createMemoryHistory,
   createRootRoute,
@@ -15,13 +15,16 @@ import { createTranslator } from '@yanki/i18n';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { VirtuosoMockContext } from 'react-virtuoso';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { attachmentListPart } from '../../src/files/box.tsx';
 import { describe as describeNotification } from '../../src/features/settings/TabNotifier.tsx';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
 import { ConversationTimeline } from '../../src/features/timeline/index.ts';
 import { timelineMessages } from '../../src/features/timeline/messages.ts';
+import { viewMessages } from '../../src/files/view/messages.ts';
 import { textMessages } from '../../src/text/messages.ts';
+import { fileLine } from '../../src/text/plainText.ts';
 import { UiProvider } from '../../src/ui/index.ts';
 import * as nav from '../nav/fake-chat.ts';
 import * as timeline from './chat.tsx';
@@ -42,7 +45,10 @@ const fileMessage = (patch: Partial<StoredMessage>): Partial<StoredMessage> => (
   ...patch,
 });
 
-beforeAll(timeline.loadParts);
+beforeAll(async () => {
+  await timeline.loadParts();
+  await attachmentListPart.preload();
+});
 beforeEach(() => {
   window.scrollTo = () => undefined;
   HTMLElement.prototype.scrollBy = () => undefined;
@@ -59,20 +65,23 @@ afterAll(() => {
 });
 
 test.each(['tr', 'en'] as const)(
-  'a file message is the unsupported row, its list line and notice are not empty (%s)',
+  'a file message is drawn with its files; its list line and notice name them (%s)',
   async (locale) => {
     setLocalePreference(locale);
+    const words = createTranslator(textMessages, locale);
 
-    // The timeline: the row says this build cannot show it; the message keeps its place.
+    // The timeline: the file's tile (name, state), no "unsupported" row.
     const chat = new timeline.FakeChat();
     chat.add(timeline.message(1), timeline.message(2, fileMessage({})));
     render(<ConversationTimeline conversationId={timeline.CONVERSATION} />, {
       wrapper: timeline.providers(chat),
     });
     await screen.findByText('message 1');
+    expect(await screen.findByText('rapor.pdf')).toBeTruthy();
+    expect(screen.getByText(createTranslator(viewMessages, locale)('clean'))).toBeTruthy();
     expect(
-      screen.getByText(createTranslator(timelineMessages, locale)('unsupportedKind')),
-    ).toBeTruthy();
+      screen.queryByText(createTranslator(timelineMessages, locale)('unsupportedKind')),
+    ).toBeNull();
     cleanup();
 
     // The chat list's last line.
@@ -102,26 +111,30 @@ test.each(['tr', 'en'] as const)(
         </ChatClientProvider>
       </UiProvider>,
     );
+    expect(await screen.findByText(words('fileOne', { name: 'rapor.pdf' }))).toBeTruthy();
     expect(
-      await screen.findByText(createTranslator(sidebarMessages, locale)('previewUnknown')),
-    ).toBeTruthy();
+      screen.queryByText(createTranslator(sidebarMessages, locale)('previewUnknown')),
+    ).toBeNull();
 
-    // The notification, in a direct conversation and in a group.
+    // The notification, in a direct conversation and in a group, without and with a caption.
     const t = createTranslator(settingsMessages, locale);
-    const notice = (type: 'dm' | 'group', body: string): string =>
+    const notice = (type: 'dm' | 'group', body: string, files = [ATTACHMENT]): string =>
       describeNotification(
         nav.view('a', { type, title: 'Satış' }),
-        nav.message('a', 1, fileMessage({ body })),
+        nav.message('a', 1, fileMessage({ body, attachments: files })),
         () => ({ displayName: 'Kerem' }) as never,
         t,
-        createTranslator(textMessages, locale)('everyone'),
+        words('everyone'),
         'full',
+        undefined,
+        (attachments, caption) => fileLine(words, attachments, caption),
       ).body;
-    expect(notice('dm', '')).toBe(t('notifyNewMessage'));
-    expect(notice('group', '')).toBe(
-      t('notifySender', { name: 'Kerem', text: t('notifyNewMessage') }),
+    const one = words('fileOne', { name: 'rapor.pdf' });
+    expect(notice('dm', '')).toBe(one);
+    expect(notice('group', '')).toBe(t('notifySender', { name: 'Kerem', text: one }));
+    expect(notice('dm', 'son hâli')).toBe(`${one} · son hâli`);
+    expect(notice('dm', '', [ATTACHMENT, { ...ATTACHMENT, id: 'x' }])).toBe(
+      words('fileMany', { count: 2 }),
     );
-    // A caption is the text, as for any message.
-    expect(notice('dm', 'son hâli')).toBe('son hâli');
   },
 );

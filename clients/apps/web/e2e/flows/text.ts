@@ -12,14 +12,19 @@ import { threadMessages } from '../../src/features/threads/messages.ts';
 import { threadPanelMessages } from '../../src/features/threads/panel/messages.ts';
 import { authMessages } from '../../src/features/auth/messages.ts';
 import { composerMessages } from '../../src/features/composer/messages.ts';
+import { composerPartMessages } from '../../src/features/composer/picker/messages.ts';
+import { runtimeMessages } from '../../src/files/runtime/messages.ts';
+import { viewMessages } from '../../src/files/view/messages.ts';
 import { peopleMessages } from '../../src/features/people/messages.ts';
 import { searchMessages } from '../../src/features/search/messages.ts';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
+import { settingsPageMessages } from '../../src/features/settings/page/messages.ts';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
 import { teamsMessages } from '../../src/features/teams/messages.ts';
 import { timelineActionMessages } from '../../src/features/timeline/actions/messages.ts';
 import { timelineMessages } from '../../src/features/timeline/messages.ts';
 import { shellMessages } from '../../src/shell/messages.ts';
+import { textMessages } from '../../src/text/messages.ts';
 
 export const product = { product: brand.name };
 
@@ -30,15 +35,20 @@ export function texts(locale: Locale) {
     admin: createTranslator(adminMessages, locale),
     auth: createTranslator(authMessages, locale),
     composer: createTranslator(composerMessages, locale),
+    composerParts: createTranslator(composerPartMessages, locale),
     data: createTranslator(dataMessages, locale),
+    files: createTranslator(runtimeMessages, locale),
+    fileView: createTranslator(viewMessages, locale),
     people: createTranslator(peopleMessages, locale),
     reactions: createTranslator(reactionMessages, locale),
     reactionPicker: createTranslator(reactionPickerMessages, locale),
     search: createTranslator(searchMessages, locale),
     settings: createTranslator(settingsMessages, locale),
+    settingsPage: createTranslator(settingsPageMessages, locale),
     shell: createTranslator(shellMessages, locale),
     sidebar: createTranslator(sidebarMessages, locale),
     teams: createTranslator(teamsMessages, locale),
+    text: createTranslator(textMessages, locale),
     threads: createTranslator(threadMessages, locale),
     threadPanel: createTranslator(threadPanelMessages, locale),
     timeline: createTranslator(timelineMessages, locale),
@@ -57,12 +67,16 @@ export function turkishOnlyPhrases(): string[] {
     adminMessages,
     authMessages,
     composerMessages,
+    composerPartMessages,
     dataMessages,
     peopleMessages,
     reactionMessages,
     reactionPickerMessages,
     searchMessages,
     settingsMessages,
+    settingsPageMessages,
+    runtimeMessages,
+    viewMessages,
     shellMessages,
     sidebarMessages,
     teamsMessages,

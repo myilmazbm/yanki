@@ -1,5 +1,5 @@
 import { useParams, useRouter } from '@tanstack/react-router';
-import type { ChatState, ConversationView, StoredMessage } from '@yanki/core';
+import type { ChatState, ConversationView, StoredAttachment, StoredMessage } from '@yanki/core';
 import { useChatSelector } from '@yanki/hooks';
 import type { Translate } from '@yanki/i18n';
 import { brand } from '@yanki/tokens';
@@ -22,7 +22,7 @@ import {
 import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
 import type { SessionState } from '../../platform/lifecycle.ts';
 import { textMessages } from '../../text/messages.ts';
-import { plainText } from '../../text/plainText.ts';
+import { fileLine, plainText } from '../../text/plainText.ts';
 import { useFormatters, useT } from '../../ui/index.ts';
 import type settingsCatalog from './i18n.tr.ts';
 import { settingsMessages } from './messages.ts';
@@ -95,6 +95,8 @@ export function describe(
   content: NotifyContent,
   /** The name of a channel's team when the team list holds it: the title carries it (P20 (fz)). */
   teamName?: string,
+  /** A file message's line (`fileLine` with the shared words; M4): its files, then its caption. */
+  files?: (attachments: readonly StoredAttachment[], caption: string) => string,
 ): { title: string; body: string } {
   if (content === 'hidden') return { title: brand.name, body: t('notifyHiddenBody') };
   const senderLookup = lookup(message.senderId);
@@ -120,14 +122,17 @@ export function describe(
           view.type === 'channel' ? teamName : undefined,
         );
   if (content === 'sender') return { title: conversation, body: t('notifyNewMessage') };
-  // A file message may carry no caption (M4): its notice says a message came rather than nothing.
+  const caption = plainText(
+    message.body,
+    message.mentions,
+    { user: (id) => nameOf(lookup(id), t), everyone },
+    MAX_BODY,
+  );
+  // A file message names its files, then its caption (M4); a line is never empty.
   const text =
-    plainText(
-      message.body,
-      message.mentions,
-      { user: (id) => nameOf(lookup(id), t), everyone },
-      MAX_BODY,
-    ) || t('notifyNewMessage');
+    (message.attachments !== undefined && files !== undefined
+      ? files(message.attachments, caption)
+      : caption) || t('notifyNewMessage');
   return {
     title: known ? conversation : brand.name,
     body: view.type === 'dm' ? text : t('notifySender', { name: sender, text }),
@@ -139,16 +144,17 @@ function useMessageNotifications(): void {
   const directory = useDirectoryCache();
   const router = useRouter();
   const t = useT(settingsMessages);
-  const everyone = useT(textMessages)('everyone');
+  const words = useT(textMessages);
+  const everyone = words('everyone');
   const readable = usePageReadable();
   const { conversationId: open } = useParams({ strict: false });
   const conversations = useChatSelector(allConversations);
 
   // What the notifier reads at the moment it decides, not when it was made.
-  const live = useRef({ readable, open, t, everyone });
+  const live = useRef({ readable, open, t, everyone, words });
   useEffect(() => {
-    live.current = { readable, open, t, everyone };
-  }, [readable, open, t, everyone]);
+    live.current = { readable, open, t, everyone, words };
+  }, [readable, open, t, everyone, words]);
 
   // One notifier per running client (a new session is a new client with its own baseline). It
   // lives in effects only: it reads refs when it decides, never while rendering.
@@ -196,6 +202,7 @@ function useMessageNotifications(): void {
           live.current.everyone,
           content,
           team,
+          (files, caption) => fileLine(live.current.words, files, caption),
         );
         if (desktopNotify(view.id, title, body, view.id)) return;
         let shown: Notification;

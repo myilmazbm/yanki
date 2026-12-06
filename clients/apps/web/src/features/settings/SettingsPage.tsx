@@ -16,7 +16,7 @@ import {
   useT,
   useThemePreference,
 } from '../../ui/index.ts';
-import { settingsMessages } from './messages.ts';
+import { settingsPageMessages } from './page/messages.ts';
 import {
   requestNotifyPermission,
   setNotifyPrefs,
@@ -27,7 +27,7 @@ import type { NotifyContent } from './notifyPrefs.ts';
 
 /** `/settings`: language, theme, notifications and signing out. Every change applies at once. */
 export function SettingsPage() {
-  const t = useT(settingsMessages);
+  const t = useT(settingsPageMessages);
   const ids = { general: useId(), notifications: useId(), account: useId() };
   const sections = [
     { id: ids.general, label: t('general') },
@@ -66,7 +66,7 @@ export function SettingsPage() {
 }
 
 function General({ id }: { readonly id: string }) {
-  const t = useT(settingsMessages);
+  const t = useT(settingsPageMessages);
   const locale = useLocalePreference();
   const theme = useThemePreference();
   return (
@@ -100,7 +100,7 @@ function General({ id }: { readonly id: string }) {
 }
 
 function Notifications({ id }: { readonly id: string }) {
-  const t = useT(settingsMessages);
+  const t = useT(settingsPageMessages);
   const session = useSession();
   // The choice is the signed-in user's (P20 (bk)), not the browser's.
   const userId = session.status === 'signed-in' ? session.session.userId : null;
@@ -161,7 +161,7 @@ function Notifications({ id }: { readonly id: string }) {
 }
 
 function Account({ id }: { readonly id: string }) {
-  const t = useT(settingsMessages);
+  const t = useT(settingsPageMessages);
   const session = useSession();
   const { busy, signOut } = useSignOut();
   const name = session.status === 'signed-in' ? session.session.displayName : '';

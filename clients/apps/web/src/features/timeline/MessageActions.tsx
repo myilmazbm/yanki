@@ -12,6 +12,7 @@ import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, IconButton, Menu, MenuItem, MenuSeparator, useT } from '../../ui/index.ts';
 import { timelineActionMessages } from './actions/messages.ts';
 import { isModerator, withinEditWindow } from './permissions.ts';
+import { isKnownKind } from './rows.ts';
 import { MessageSlotsContext } from './slots.ts';
 
 /** What the row does when an action is chosen (its dialogs and its editor live in the row). */
@@ -51,7 +52,7 @@ export function MessageActions({
   const conversation = useConversation(conversationId);
   const limits = useMessageLimits();
   const deleted = message.deletedAt !== undefined || view.pending.includes('delete');
-  const known = message.kind === undefined || message.kind === 0;
+  const known = isKnownKind(message.kind);
   const moderator = m3 && !own && isModerator(conversation);
   const archived = conversation?.archived === true;
   const ReactButton = slots.ReactButton;

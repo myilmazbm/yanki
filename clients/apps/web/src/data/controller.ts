@@ -26,6 +26,7 @@ import { FEATURE_LEVEL_M3, uuidv7 } from '@yanki/core';
 import type {
   ChatClient,
   CurrentSessionResponse,
+  KvStore,
   Logger,
   NetworkMonitor,
   SessionEndReason,
@@ -70,6 +71,8 @@ export interface DataState {
   readonly directory: DirectoryCache | null;
   /** The writing fields' drafts while `active` (in the user's local store, `@yanki/hooks`). */
   readonly drafts: DraftStore | null;
+  /** The user's local key/value area while `active` (the file uploads remember unfinished sets there). */
+  readonly kv: KvStore | null;
   /** Opening the store waits for another tab's connection (P20 h: tell the user to close it). */
   readonly blocked: boolean;
   /** "Use here" has waited a while: the other tab does not answer (frozen); tell the user. */
@@ -174,6 +177,7 @@ const INITIAL: DataState = {
   client: null,
   directory: null,
   drafts: null,
+  kv: null,
   blocked: false,
   takeoverWaiting: false,
   takeoverFailed: false,
@@ -204,6 +208,7 @@ export class DataLayer {
   private reporter: ErrorReporter | null = null;
   private gates = 0;
   private answer: ((ok: boolean) => void) | null = null;
+  private readonly stopping = new Set<(cancel: boolean) => Promise<void>>();
 
   constructor(deps: DataLayerDeps) {
     this.deps = deps;
@@ -212,6 +217,16 @@ export class DataLayer {
     deps.lock.onReleaseRequest(() => {
       this.onReleaseRequest();
     });
+  }
+
+  /**
+   * `hook` runs when the engine stops, before the store closes (M4 T12: the file uploads stop;
+   * `cancel` when the user signs out or another tab takes over: they are also removed on the
+   * server). Returns the unregister.
+   */
+  onStopping(hook: (cancel: boolean) => Promise<void>): () => void {
+    this.stopping.add(hook);
+    return () => this.stopping.delete(hook);
   }
 
   /** The session's error reporter; `null` without a session. */
@@ -494,6 +509,7 @@ export class DataLayer {
         client,
         directory,
         drafts,
+        kv: storage.kv,
         blocked: false,
         takeoverWaiting: false,
         takeoverFailed: false,
@@ -591,6 +607,7 @@ export class DataLayer {
     const { client, drafts } = state;
     void (async () => {
       try {
+        for (const hook of this.stopping) await hook(false).catch(() => undefined);
         await drafts?.close();
         await client?.shutdown();
         await storage.close();
@@ -685,7 +702,7 @@ export class DataLayer {
    * Stops the engine and closes the store, then lets another tab have the lock, unless
    * `keepLock`: the caller still deletes the store and releases the lock itself afterwards.
    */
-  private async deactivate(keepLock = false): Promise<void> {
+  private async deactivate(keepLock = false, cancel = keepLock): Promise<void> {
     const { client } = this.state.getState();
     if (client === null) {
       if (!keepLock) this.deps.lock.release();
@@ -696,6 +713,7 @@ export class DataLayer {
     // The wiring goes first: the close this causes is not a session end.
     for (const off of this.wiring.splice(0)) off();
     try {
+      for (const hook of this.stopping) await hook(cancel).catch(() => undefined);
       // What was typed last is written before the store closes (an expired session keeps it).
       await drafts?.close();
       await client.shutdown();
@@ -703,7 +721,7 @@ export class DataLayer {
     } finally {
       this.storage = null;
       if (!keepLock) this.deps.lock.release();
-      this.set({ client: null, directory: null, drafts: null });
+      this.set({ client: null, directory: null, drafts: null, kv: null });
     }
   }
 
@@ -719,7 +737,7 @@ export class DataLayer {
       return;
     }
     if (phase !== 'active') return;
-    void this.deactivate()
+    void this.deactivate(false, true)
       .catch((error: unknown) => {
         this.deps.logger.error('hand-over to another tab failed', { error: describe(error) });
       })
@@ -740,7 +758,7 @@ export class DataLayer {
       this.takeover?.abort();
       // Revoked: the lock is kept until the store is deleted, so no waiting tab opens it meanwhile.
       try {
-        await this.deactivate(reason === 'revoked');
+        await this.deactivate(reason === 'revoked', false);
       } catch (error) {
         this.deps.logger.error('engine stop failed', { error: describe(error) });
       }

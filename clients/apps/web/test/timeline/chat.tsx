@@ -372,6 +372,7 @@ export function viewOf(message: StoredMessage): MessageView {
     stored: message,
     displayBody: message.body,
     ...(message.mentions === undefined ? {} : { displayMentions: message.mentions }),
+    ...(message.attachments === undefined ? {} : { attachments: message.attachments }),
     displayReactions: message.reactions ?? [],
     myReactions: new Map(),
     pending: [],

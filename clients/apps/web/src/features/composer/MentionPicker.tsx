@@ -11,7 +11,7 @@ import {
 } from '../../data/index.ts';
 import { cx, Spinner, useLocale, useT } from '../../ui/index.ts';
 import { textMessages } from '../../text/messages.ts';
-import { composerMessages } from './messages.ts';
+import { composerPartMessages } from './picker/messages.ts';
 import type { MentionChoice, PickerProps } from './useMentionField.ts';
 
 /** Suggestions shown at most. */
@@ -85,7 +85,7 @@ export default function MentionPicker({
   onPick,
   onActiveChange,
 }: PickerProps) {
-  const t = useT(composerMessages);
+  const t = useT(composerPartMessages);
   const words = useT(textMessages);
   const locale = useLocale();
   const client = useChatClient();

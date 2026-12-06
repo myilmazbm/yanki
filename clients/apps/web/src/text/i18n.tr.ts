@@ -8,4 +8,7 @@ export default defineCatalog({
    * picker and the search snippet all read it here; no other catalog holds it.
    */
   everyone: '@kanal',
+  /** A file message as one line (the chat list, the notification, the activity view; M4). */
+  fileOne: 'Dosya: {name}',
+  fileMany: { other: '{count} dosya' },
 });

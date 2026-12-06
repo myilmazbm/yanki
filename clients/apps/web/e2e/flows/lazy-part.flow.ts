@@ -30,5 +30,5 @@ test('a missing lazy part after an upgrade: the reload offer', async ({ person, 
 
   // The reload loads the page again; the part is there.
   await page.getByRole('button', { name: t.shell('reload') }).click();
-  await expect(page.getByRole('heading', { name: t.settings('title') })).toBeVisible();
+  await expect(page.getByRole('heading', { name: t.settingsPage('title') })).toBeVisible();
 });

@@ -6,6 +6,7 @@ import {
   useConnectionState,
   useConversation,
   useDrafts,
+  useFeatureLevel,
   useM3Gate,
   useMessageLimits,
   useOutdated,
@@ -13,6 +14,7 @@ import {
 } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
+import { AttachButton, filesTrayPart, pasteFiles, useFilesWanted } from '../../files/index.ts';
 import { fromDraft, putBack, toDraft } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { mentionPickerPart } from './parts.ts';
@@ -24,6 +26,8 @@ import { useMentionField } from './useMentionField.ts';
  * it stay.
  */
 export const MentionPicker = mentionPickerPart.Component;
+/** The files of the field's sets (lazy: drawn once files were given in this page). */
+const FilesTray = filesTrayPart.Component;
 /** The place of the picker's note: where the picker opens, above the field. */
 export const MENTION_NOTE =
   'absolute inset-x-0 bottom-full mb-1 rounded-md border border-line bg-raised p-2 shadow-popover';
@@ -80,6 +84,10 @@ function Field({
   const field = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionField(conversationId, field, { draft: drafts?.get(draftKey) ?? '' });
   const [error, setError] = useState<string>();
+  // The field's text waits to go with files as their caption (T12): it is not sent alone.
+  const [filesBusy, setFilesBusy] = useState(false);
+  const filesWanted = useFilesWanted();
+  const m4 = useFeatureLevel() >= 4;
   const counterId = useId();
   const hintId = useId();
   const { text } = mention;
@@ -123,8 +131,9 @@ function Field({
   const tooManyMentions = wire.mentions.userIds.length > maxMentionsPerMessage;
   const showCounter = body.length >= maxBodyLength * COUNTER_FROM;
 
+  const target = { conversationId, parentId };
   const send = (): void => {
-    if (body === '' || over || closed) return;
+    if (body === '' || over || closed || filesBusy) return;
     if (tooManyMentions) {
       setError(t('tooManyMentions', { max: maxMentionsPerMessage }));
       return;
@@ -194,6 +203,22 @@ function Field({
             : t('offlineHint')));
   return (
     <div className="border-t border-line bg-surface px-4 pt-2 pb-3">
+      {filesWanted ? (
+        <PartBoundary className="mb-2">
+          <Suspense fallback={null}>
+            <FilesTray
+              target={target}
+              caption={body}
+              mentions={wire.mentions}
+              draft={draft}
+              onCaptionSent={(sent) => {
+                if (mention.draft() === sent) mention.setText('');
+              }}
+              onBusy={setFilesBusy}
+            />
+          </Suspense>
+        </PartBoundary>
+      ) : null}
       <div
         className={cx(
           'relative flex items-end gap-2 rounded-lg border bg-canvas px-3 py-2 focus-within:border-accent',
@@ -207,8 +232,7 @@ function Field({
             </Suspense>
           </PartBoundary>
         )}
-        {/* Extension point: the formatting and attachment controls of later waves. */}
-        <div data-composer-extensions className="contents" />
+        {m4 && !closed ? <AttachButton target={target} label={t('attach')} /> : null}
         <textarea
           ref={field}
           rows={1}
@@ -217,6 +241,9 @@ function Field({
           readOnly={outdated}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            if (m4 && !closed) pasteFiles(event, target);
+          }}
           aria-label={parentId === undefined ? t('fieldLabel') : t('replyLabel')}
           aria-describedby={describedBy}
           aria-invalid={over}
@@ -228,7 +255,7 @@ function Field({
           icon={<SendHorizontal aria-hidden />}
           variant="primary"
           size="sm"
-          disabled={body === '' || over || closed}
+          disabled={body === '' || over || closed || filesBusy}
           onClick={send}
         />
       </div>

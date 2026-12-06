@@ -33,7 +33,7 @@ test('edit, delete, moderator removal, administrator removal by link', async ({
 
   // Ada edits her message (the menu, opened with the mouse): Can sees the new text, "edited".
   await rowMenu(ada.page, t, 'Toplantı saat 9', t.actions('edit'));
-  const editor = ada.page.getByRole('textbox', { name: t.composer('editLabel') });
+  const editor = ada.page.getByRole('textbox', { name: t.composerParts('editLabel') });
   await editor.fill('Toplantı saat 10');
   await editor.press('Enter');
   await expect(messageRows(can.page, t, 'Toplantı saat 10')).toContainText(t.timeline('edited'));

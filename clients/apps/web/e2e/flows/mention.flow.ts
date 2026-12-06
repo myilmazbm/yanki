@@ -27,8 +27,10 @@ test('mention: the @ picker, the mark, Activity, cleared on reading', async ({ p
   const field = composer(ada.page, t);
   await field.fill('');
   await field.pressSequentially('@');
-  const picker = ada.page.getByRole('listbox', { name: t.composer('mentionListLabel') });
-  await expect(picker.getByRole('option', { name: t.composer('everyoneDetail') })).toBeVisible();
+  const picker = ada.page.getByRole('listbox', { name: t.composerParts('mentionListLabel') });
+  await expect(
+    picker.getByRole('option', { name: t.composerParts('everyoneDetail') }),
+  ).toBeVisible();
   await field.pressSequentially(can.displayName);
   await picker.getByRole('option', { name: can.displayName }).click();
   await field.pressSequentially('notlara bakar mısın?');
@@ -73,5 +75,7 @@ test('mention: the @ picker, the mark, Activity, cleared on reading', async ({ p
   await startDirectChat(ada.page, t, can.displayName);
   await composer(ada.page, t).pressSequentially('@');
   await expect(picker.getByRole('option').first()).toBeVisible();
-  await expect(picker.getByRole('option', { name: t.composer('everyoneDetail') })).toHaveCount(0);
+  await expect(picker.getByRole('option', { name: t.composerParts('everyoneDetail') })).toHaveCount(
+    0,
+  );
 });

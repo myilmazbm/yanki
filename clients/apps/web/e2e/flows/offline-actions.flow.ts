@@ -140,7 +140,7 @@ test('offline after the idle preload: a reaction, an edit and a delete queue and
 
   // An edit: the new text with "will be saved when the connection is back".
   await rowMenu(ada.page, t, EDIT_ME, t.actions('edit'));
-  const editor = ada.page.getByRole('textbox', { name: t.composer('editLabel') });
+  const editor = ada.page.getByRole('textbox', { name: t.composerParts('editLabel') });
   await editor.fill(EDITED);
   await editor.press('Enter');
   await expect(messageRows(ada.page, t, EDITED)).toContainText(t.timeline('savingOffline'));

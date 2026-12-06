@@ -54,14 +54,14 @@ test('English and the dark theme from the browser, changed and kept in the setti
 
   // Settings: no Turkish there either; then light and Turkish, kept over a reload.
   await page.getByRole('link', { name: t.shell('navSettings') }).click();
-  await expect(page.getByRole('heading', { name: t.settings('title') })).toBeVisible();
+  await expect(page.getByRole('heading', { name: t.settingsPage('title') })).toBeVisible();
   expect(await turkishOnScreen(page, phrases)).toEqual([]);
-  await page.getByRole('radio', { name: t.settings('themeLight') }).check();
-  await page.getByRole('radio', { name: t.settings('languageTr') }).check();
+  await page.getByRole('radio', { name: t.settingsPage('themeLight') }).check();
+  await page.getByRole('radio', { name: t.settingsPage('languageTr') }).check();
   const tr = texts('tr');
-  await expect(page.getByRole('heading', { name: tr.settings('title') })).toBeVisible();
+  await expect(page.getByRole('heading', { name: tr.settingsPage('title') })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'tr');
   await page.reload();
-  await expect(page.getByRole('heading', { name: tr.settings('title') })).toBeVisible();
+  await expect(page.getByRole('heading', { name: tr.settingsPage('title') })).toBeVisible();
   expect(await canvasLuminance(page)).toBeGreaterThan(0.6);
 });
