@@ -44,9 +44,14 @@ test('files not scanned: refused while the policy forbids, served once it allows
   const conversationId = await startDirectChat(eren.page, t, fatma.displayName);
   await fatma.page.goto(`/chat/${conversationId}`);
   await expect(composer(fatma.page, t)).toBeEnabled();
-  const previews: string[] = [];
+  const previews: { url: string; method: string; range: string | undefined }[] = [];
   fatma.page.on('request', (request) => {
-    if (request.url().includes('/attachments/')) previews.push(request.url());
+    if (request.url().includes('/attachments/'))
+      previews.push({
+        url: request.url(),
+        method: request.method(),
+        range: request.headers().range,
+      });
   });
 
   const before = await admin.get<Policy>(POLICY);
@@ -79,7 +84,9 @@ test('files not scanned: refused while the policy forbids, served once it allows
   await tryDownload.click();
   await expect(row.getByText(t.fileView('notScannedRefused'))).toBeVisible();
   expect(previews).toHaveLength(1);
-  expect(previews[0]).toMatch(new RegExp(`/attachments/${file.id}$`));
+  expect(previews[0]?.url).toMatch(new RegExp(`/attachments/${file.id}$`));
+  expect(previews[0]?.method).toBe('GET');
+  expect(previews[0]?.range).toBe('bytes=0-0');
 
   try {
     // The administrator allows unscanned downloads. Fatma's connection still holds the old

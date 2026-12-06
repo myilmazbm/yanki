@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { FileChooser } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { composer, send, startDirectChat, textsOf, timeline, turkishOnScreen } from './chat.ts';
-import { bytes, filesSettled, moveFocusTo, picture, sha256 } from './files.ts';
+import { bytes, filesSettled, moveFocusTo, newestMessage, picture, sha256 } from './files.ts';
 import { PEOPLE_FILES } from './people.ts';
 import { turkishOnlyPhrases } from './text.ts';
 
@@ -68,6 +68,8 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await expect(field).toHaveValue('');
   const files = await filesSettled(carl.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
   expect(files.map((file) => file.name)).toEqual(['harbour.png', 'notes.txt']);
+  // One message: the text is the files' caption, not a message of its own.
+  expect((await newestMessage(carl.api, conversationId))?.body).toBe('the harbour and my notes');
 
   // The picture, reached with the timeline's keys: the feed, End (the newest row), then Tab.
   const feed = timeline(page, t);

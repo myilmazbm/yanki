@@ -181,12 +181,11 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   await pastePicture(composer(ada.page, t), await picture(ada.page, 'x.png', 64, 48));
   await composer(ada.page, t).press('Enter');
   await expect(composer(ada.page, t)).toHaveValue('');
+  // One message carries both: the text as the caption of the pasted picture.
   await expect
-    .poll(async () => (await newestMessage(bora.api, conversationId))?.body ?? '')
-    .toBe('ekran görüntüsü');
-  await expect
-    .poll(
-      async () => (await newestMessage(bora.api, conversationId))?.attachments?.at(0)?.name ?? '',
-    )
-    .toMatch(/^Görsel \d{4}-\d{2}-\d{2} \d{6}\.png$/);
+    .poll(async () => {
+      const newest = await newestMessage(bora.api, conversationId);
+      return `${newest?.body ?? ''} | ${newest?.attachments?.at(0)?.name ?? ''}`;
+    })
+    .toMatch(/^ekran görüntüsü \| Görsel \d{4}-\d{2}-\d{2} \d{6}\.png$/);
 });
