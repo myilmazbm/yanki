@@ -27,7 +27,8 @@ export interface RigInfo {
   readonly testNodeUrl: string;
   /**
    * The test node's verdict hold (`server/tools/Yanki.TestNode`, `--scan-hold-file`): while this
-   * file exists its fake scanner gives no verdict (flows/files.ts, `holdVerdicts`).
+   * file exists its fake scanner gives no verdict (flows/fixtures.ts, `verdicts.hold()` and
+   * `verdicts.release()`).
    */
   readonly scanHoldFile: string;
   /**
