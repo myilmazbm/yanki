@@ -24,7 +24,11 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(180);
 
-    /// <summary>How long a watcher waits for its next live event of the mix before it asks <c>/changes</c>.</summary>
+    /// <summary>
+    /// How long a watcher that has every append waits for its next live frame before it asks <c>/changes</c> for the
+    /// changes it lacks (a client's hole timer; the protocol's is 1 s). It decides only where a change is read from, never
+    /// whether the test passes.
+    /// </summary>
     private static readonly TimeSpan LiveQuiet = TimeSpan.FromSeconds(10);
 
     /// <summary>The kinds whose overlap in time the test measures.</summary>
@@ -62,10 +66,10 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         using var cts = new CancellationTokenSource(Deadline);
         CancellationToken ct = cts.Token;
 
-        // m4-files-integration D: a ResyncRequired under load failed this test once (2026-12-05, a whole-suite run) and the
-        // frame does not say why; the nodes' counter does (one closed reason per send path). Recorded so the next failure
-        // names its cause, this test's three nodes apart from any other node in the process; the assertion is unchanged.
-        // Whether the failure can be made deterministic stays open until a failure has named its reason.
+        // The resync reasons the nodes count (one closed reason per send path), this test's three nodes apart from any other
+        // node in the process: a failure names why a watcher was told to resync. Under a busy machine a watcher's outbound
+        // queue can overflow (queue_overflow, the documented behaviour); the watcher then catches up as a client does
+        // (Watch), with the same exactly-once assertions.
         using var resyncs = new ResyncReasonRecorder();
         Guid[] users = await fixture.CreateUsersAsync(Actors + 3, "mix-", ct);
         Guid[] observers = users[Actors..];
@@ -270,13 +274,15 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 Assert.Empty(reactions[seqOf[deleted[i]]]);
             }
 
-            // Every node: the appended messages in seq order (the sequencer, T2), and every change once at least, in any
-            // order (MessageChanged does not pass the sequencer, docs/protocol.md "Abonelik ve teslim"). Nothing else:
-            // a refused request made no event, neither with a new rev (the sets above) nor with its current one: the watcher
-            // has read every frame since before the set-up, so a change at or below the baseline seen twice is a stray
-            // re-broadcast (WatchAsync). Blind spot: a stray whose original set-up event this node never got (a mesh drop
-            // loses live changes by design, docs/m3-plan.md §1.2) is indistinguishable from that original. A rev that did not
-            // come live is asked of /changes, as a client does after such a drop (CatchUpAsync).
+            // Every node's watcher, read as a client reads (Watch): every appended seq and every change of the mix
+            // exactly once, from the live stream or from the catch-up a client makes when the server tells it to resync
+            // (a connection that cannot keep up gets ResyncRequired, docs/protocol.md "Sınırlar ve hız"). Live appends
+            // come in seq order (the sequencer, T2), never twice; changes in any order (MessageChanged does not pass the
+            // sequencer, docs/protocol.md "Abonelik ve teslim"), never twice live. Nothing else: a refused request made no
+            // event, neither with a new rev (the sets above) nor with its current one: the watcher has read every frame
+            // since before the set-up, so a change at or below the baseline seen twice live is a stray re-broadcast. Blind
+            // spot: a stray whose original set-up event this node never got (a mesh drop or a queue overflow loses live
+            // frames by design) is indistinguishable from that original.
             var messageOfRev = new Dictionary<long, string>();
             foreach ((string message, ConcurrentBag<long> revs) in ackedRevsOf)
             {
@@ -286,19 +292,19 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
             }
 
+            // Whose queues overflowed (the server's counter says how often, not where; docs/protocol.md "Sınırlar ve hız").
+            output.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"actor connections that got ResyncRequired: {actors.Count(a => a.ResyncsReceived > 0)} of {Actors} ({actors.Sum(a => a.ResyncsReceived)} frames); ResyncRequired the nodes counted: {resyncs.Describe()}"));
             for (int node = 0; node < watchers.Count; node++)
             {
-                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, resyncs.Describe, ct);
-                Assert.Equal(expectedSeqs, appended);
-                var missing = new HashSet<long>(expectedRevs);
-                missing.ExceptWith(live);
-                HashSet<long> caughtUp = missing.Count == 0
-                    ? []
-                    : await CatchUpAsync(cluster, node, watcherTokens[node], conversationId, missing, messageOfRev, ct);
+                var watch = new Watch(cluster, node, watcherTokens[node], conversationId, probes, baseSeq, baseRev, messageOfRev, resyncs.Describe);
+                WatchResult seen = await watch.RunAsync(watchers[node], expectedSeqs, expectedRevs, ct);
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"watcher on node {node}: {live.Count} revs live, {caughtUp.Count} through /changes{(caughtUp.Count == 0 ? string.Empty : $" ({string.Join(", ", caughtUp.Order())})")}"));
-                Assert.Equal(expectedRevs, live.Concat(caughtUp).Order());
+                    $"watcher on node {node}: {seen.Resyncs} ResyncRequired; seqs {WatchResult.Count(seen.SeqSources, Source.Live)} live, {WatchResult.Count(seen.SeqSources, Source.CatchUp)} through the history; revs {WatchResult.Count(seen.RevSources, Source.Live)} live, {WatchResult.Count(seen.RevSources, Source.CatchUp)} through /changes; {seen.LiveAfterCatchUp} live frames repeated what a catch-up had read (a client drops them)"));
+                Assert.Equal(expectedSeqs, seen.SeqSources.Keys.Order());
+                Assert.Equal(expectedRevs, seen.RevSources.Keys.Order());
             }
         }
         finally
@@ -419,130 +425,259 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         }
     }
 
-    /// <summary>
-    /// Reads a watcher until it has every expected seq and rev above the baseline, or until it has read nothing of them
-    /// for <see cref="LiveQuiet"/>: the appended seqs in arrival order and the set of revs received live. A
-    /// <c>ResyncRequired</c> fails the test, and so does a change at or below the baseline seen twice: the watcher's pump
-    /// has read every frame since before the set-up, so the second one is a stray re-broadcast.
-    /// </summary>
-    private static async Task<(List<long> Appended, HashSet<long> Live)> WatchLiveAsync(
-        FramePump watcher,
-        string conversationId,
-        long baseSeq,
-        long baseRev,
-        int appendCount,
-        long[] expectedRevs,
-        Func<string> resyncReasons,
-        CancellationToken ct)
+    /// <summary>Where a watcher first got a seq or a rev of the mix.</summary>
+    private enum Source
     {
-        var appended = new List<long>(appendCount);
-        var live = new HashSet<long>();
-        var missing = new HashSet<long>(expectedRevs);
-        var setUpChanges = new HashSet<long>();
+        Live = 0,
+        CatchUp = 1,
+    }
 
-        void Take(ServerFrame frame)
-        {
-            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O} (ResyncRequired the nodes counted: {resyncReasons()}): {frame}");
-            if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended
-                && frame.MessageAppended.Message.ConversationId == conversationId
-                && frame.MessageAppended.Message.Seq > baseSeq)
-            {
-                appended.Add(frame.MessageAppended.Message.Seq);
-            }
-            else if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageChanged
-                && frame.MessageChanged.Message.ConversationId == conversationId)
-            {
-                long rev = frame.MessageChanged.Message.Rev;
-                if (rev <= baseRev)
-                {
-                    Assert.True(setUpChanges.Add(rev), $"a set-up change seen twice: {frame}");
-                }
-                else
-                {
-                    live.Add(rev);
-                    missing.Remove(rev);
-                }
-            }
-        }
-
-        while (appended.Count < appendCount || missing.Count > 0)
-        {
-            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            quiet.CancelAfter(LiveQuiet);
-            ServerFrame frame;
-            try
-            {
-                frame = await watcher.NextAsync(quiet.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                // Nothing more is coming live; a client asks /changes for what it lacks (the caller).
-                break;
-            }
-
-            Take(frame);
-        }
-
-        // Whatever else the server had queued for this watcher up to now (a stray event would be here).
-        foreach (ServerFrame frame in await DrainAsync(watcher, ct))
-        {
-            Take(frame);
-        }
-
-        return (appended, live);
+    /// <summary>What one watcher saw: the first source of every seq and rev above the baseline, each counted once.</summary>
+    private sealed record WatchResult(IReadOnlyDictionary<long, Source> SeqSources, IReadOnlyDictionary<long, Source> RevSources, int Resyncs, int LiveAfterCatchUp)
+    {
+        public static int Count(IReadOnlyDictionary<long, Source> sources, Source source) => sources.Values.Count(s => s == source);
     }
 
     /// <summary>
-    /// What a client does for the revs it did not receive live (docs/protocol.md: a live change lost after a mesh drop is
-    /// caught up through <c>/changes</c>, not re-sent): asks the watcher's node for the changes after its last complete rev,
-    /// every page. A missing rev counts as caught up when its message comes back at that rev or a later one (the endpoint
-    /// returns a message once, at its current state); otherwise the test fails naming the rev.
+    /// Reads one watcher the way a client of docs/protocol.md does ("İstemcinin imleçleri: bitişik su işareti", "Uzlaşma ve
+    /// jitter"). It keeps the two contiguous watermarks, W for seq (from the warm-up probe: the pump has every frame since)
+    /// and Wr for rev (from 0: the set-up made the conversation's first change). On a <c>ResyncRequired</c> naming the
+    /// conversation (or full) it reads the history after W and the changes after Wr, every page, applies each page's
+    /// authoritative range to its watermark, and goes on with the live stream. Every seq and rev above the baseline is
+    /// counted once, from where it came first. A live frame that repeats what a catch-up already read is what a client
+    /// drops (counted apart); a live append out of seq order or twice, or a change twice live, fails.
     /// </summary>
-    private static async Task<HashSet<long>> CatchUpAsync(
+    private sealed class Watch(
         SeamCluster cluster,
         int node,
         string token,
         string conversationId,
-        HashSet<long> missing,
-        Dictionary<long, string> messageOfRev,
-        CancellationToken ct)
+        long probes,
+        long baseSeq,
+        long baseRev,
+        IReadOnlyDictionary<long, string> messageOfRev,
+        Func<string> resyncReasons)
     {
-        long since = missing.Min() - 1;
-        var current = new Dictionary<Guid, long>();
-        using HttpClient http = cluster.Http(node, token);
-        while (true)
+        private readonly Dictionary<long, Source> _seqs = [];
+        private readonly Dictionary<long, Source> _revs = [];
+        private readonly HashSet<long> _liveRevs = [];
+        private readonly SortedSet<long> _seqsAboveW = [];
+        private readonly SortedSet<long> _revsAboveWr = [];
+        private HashSet<long> _seqsToCome = [];
+        private HashSet<long> _revsToCome = [];
+        private long _w = probes;
+        private long _wr;
+        private long _lastLiveSeq;
+        private int _resyncs;
+        private int _liveAfterCatchUp;
+
+        /// <summary>
+        /// Reads until every expected seq and rev is in. Appends come live, gap-filled or after a resync, so the watcher waits
+        /// for them (up to the test's deadline). A change lost live without a resync (a mesh drop loses live changes by
+        /// design, docs/m3-plan.md §1.2) leaves no signal on the stream: once the appends are complete and nothing of the mix
+        /// has come for <see cref="LiveQuiet"/>, the watcher fills the rev hole over HTTP as a client does (rule 4); a change
+        /// still on its way then arrives as a repeat. Finally a Ping barrier takes whatever else the node had queued (a stray
+        /// event would be there).
+        /// </summary>
+        public async Task<WatchResult> RunAsync(FramePump watcher, long[] expectedSeqs, long[] expectedRevs, CancellationToken ct)
         {
-            var path = new Uri(
-                string.Create(CultureInfo.InvariantCulture, $"/api/v1/conversations/{conversationId}/changes?sinceRev={since}"),
-                UriKind.Relative);
-            using HttpResponseMessage response = await http.GetAsync(path, ct);
+            _lastLiveSeq = baseSeq;
+            _seqsToCome = [.. expectedSeqs];
+            _revsToCome = [.. expectedRevs];
+            while (_seqsToCome.Count > 0 || _revsToCome.Count > 0)
+            {
+                using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                quiet.CancelAfter(LiveQuiet);
+                ServerFrame frame;
+                try
+                {
+                    frame = await watcher.NextAsync(quiet.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    if (_seqsToCome.Count == 0)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    Assert.Fail(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"node {node}: by the deadline seqs {string.Join(", ", _seqsToCome.Order())} had come neither live nor through a catch-up (ResyncRequired the nodes counted: {resyncReasons()})"));
+                    throw;
+                }
+
+                await TakeAsync(frame, ct);
+            }
+
+            foreach (ServerFrame frame in await DrainAsync(watcher, ct))
+            {
+                await TakeAsync(frame, ct);
+            }
+
+            if (_revsToCome.Count > 0)
+            {
+                await CatchUpAsync(ct);
+            }
+
+            return new WatchResult(_seqs, _revs, _resyncs, _liveAfterCatchUp);
+        }
+
+        private async Task TakeAsync(ServerFrame frame, CancellationToken ct)
+        {
+            switch (frame.BodyCase)
+            {
+                case ServerFrame.BodyOneofCase.ResyncRequired:
+                    Assert.True(
+                        frame.ResyncRequired.Full || frame.ResyncRequired.ConversationIds.Contains(conversationId),
+                        $"node {node}: a ResyncRequired that does not name the conversation: {frame}");
+                    _resyncs++;
+                    await CatchUpAsync(ct);
+                    break;
+
+                case ServerFrame.BodyOneofCase.MessageAppended when frame.MessageAppended.Message.ConversationId == conversationId:
+                    long seq = frame.MessageAppended.Message.Seq;
+                    if (seq > baseSeq)
+                    {
+                        Assert.True(
+                            seq > _lastLiveSeq,
+                            string.Create(CultureInfo.InvariantCulture, $"node {node}: live seq {seq} after live seq {_lastLiveSeq} (out of order or twice): {frame}"));
+                        _lastLiveSeq = seq;
+                        Count(_seqs, _seqsToCome, seq, Source.Live);
+                    }
+
+                    Hold(ref _w, _seqsAboveW, seq);
+                    break;
+
+                case ServerFrame.BodyOneofCase.MessageChanged when frame.MessageChanged.Message.ConversationId == conversationId:
+                    long rev = frame.MessageChanged.Message.Rev;
+                    Assert.True(
+                        _liveRevs.Add(rev),
+                        rev <= baseRev ? $"node {node}: a set-up change seen twice: {frame}" : $"node {node}: a change of the mix seen twice live: {frame}");
+                    if (rev > baseRev)
+                    {
+                        Count(_revs, _revsToCome, rev, Source.Live);
+                    }
+
+                    Hold(ref _wr, _revsAboveWr, rev);
+                    break;
+            }
+        }
+
+        /// <summary>First source wins; a live frame after a catch-up read the same value is the repeat a client drops.</summary>
+        private void Count(Dictionary<long, Source> sources, HashSet<long> toCome, long value, Source source)
+        {
+            if (sources.TryAdd(value, source))
+            {
+                toCome.Remove(value);
+            }
+            else if (source == Source.Live)
+            {
+                _liveAfterCatchUp++;
+            }
+        }
+
+        /// <summary>
+        /// The catch-up of a client told to resync: <c>GET /messages?afterSeq=W</c> and <c>GET /changes?sinceRev=Wr</c>, every
+        /// page. A history page's range is authoritative: every seq in it is returned (all are visible to this member), and
+        /// W moves to its upper end. A changes page returns each message once, at its current rev; a change of the mix in
+        /// the range that did not come live counts as caught up only when its message came back at that rev or a later one
+        /// (a later change overwrote it, rule 2), otherwise the test fails naming the rev.
+        /// </summary>
+        private async Task CatchUpAsync(CancellationToken ct)
+        {
+            using HttpClient http = cluster.Http(node, token);
+            while (true)
+            {
+                using JsonDocument page = await GetAsync(http, string.Create(CultureInfo.InvariantCulture, $"/api/v1/conversations/{conversationId}/messages?afterSeq={_w}&limit=100"), ct);
+                long rangeFrom = Int64Of(page.RootElement.GetProperty("rangeFrom"));
+                long rangeTo = Int64Of(page.RootElement.GetProperty("rangeTo"));
+                long[] seqs = [.. page.RootElement.GetProperty("messages").EnumerateArray().Select(m => Int64Of(m.GetProperty("seq")))];
+                Assert.Equal(_w + 1, rangeFrom);
+                Assert.Equal(LongRange(rangeFrom, rangeTo), seqs);
+                foreach (long seq in seqs.Where(s => s > baseSeq))
+                {
+                    Count(_seqs, _seqsToCome, seq, Source.CatchUp);
+                }
+
+                Authoritative(ref _w, _seqsAboveW, rangeTo);
+                if (!page.RootElement.GetProperty("hasMore").GetBoolean())
+                {
+                    break;
+                }
+            }
+
+            long from = _wr;
+            long through = from;
+            var current = new Dictionary<string, long>(StringComparer.Ordinal);
+            while (true)
+            {
+                using JsonDocument page = await GetAsync(http, string.Create(CultureInfo.InvariantCulture, $"/api/v1/conversations/{conversationId}/changes?sinceRev={through}"), ct);
+                Assert.Equal(through + 1, Int64Of(page.RootElement.GetProperty("rangeFromRev")));
+                foreach (JsonElement message in page.RootElement.GetProperty("changes").EnumerateArray())
+                {
+                    current[message.GetProperty("id").GetString()!] = message.TryGetProperty("rev", out JsonElement r) ? Int64Of(r) : 0;
+                }
+
+                through = Int64Of(page.RootElement.GetProperty("rangeToRev"));
+                if (!page.RootElement.GetProperty("hasMore").GetBoolean())
+                {
+                    break;
+                }
+            }
+
+            foreach ((long rev, string message) in messageOfRev.Where(p => p.Key > from && p.Key <= through && !_revs.ContainsKey(p.Key)).OrderBy(p => p.Key))
+            {
+                Assert.True(
+                    current.TryGetValue(message, out long now) && now >= rev,
+                    string.Create(CultureInfo.InvariantCulture, $"node {node}: rev {rev} (message {message}) came neither live nor through /changes after {from}"));
+                Count(_revs, _revsToCome, rev, Source.CatchUp);
+            }
+
+            Authoritative(ref _wr, _revsAboveWr, through);
+        }
+
+        private async Task<JsonDocument> GetAsync(HttpClient http, string path, CancellationToken ct)
+        {
+            using HttpResponseMessage response = await http.GetAsync(new Uri(path, UriKind.Relative), ct);
             string text = await response.Content.ReadAsStringAsync(ct);
-            Assert.True(response.IsSuccessStatusCode, $"node {node} /changes since {since}: {(int)response.StatusCode} {text}");
-            using JsonDocument body = JsonDocument.Parse(text);
-            foreach (JsonElement message in body.RootElement.GetProperty("changes").EnumerateArray())
-            {
-                long rev = message.TryGetProperty("rev", out JsonElement r) ? long.Parse(r.GetString()!, CultureInfo.InvariantCulture) : 0;
-                current[message.GetProperty("id").GetGuid()] = rev;
-            }
-
-            since = long.Parse(body.RootElement.GetProperty("rangeToRev").GetString()!, CultureInfo.InvariantCulture);
-            if (!body.RootElement.GetProperty("hasMore").GetBoolean())
-            {
-                break;
-            }
+            Assert.True(response.IsSuccessStatusCode, $"node {node} {path}: {(int)response.StatusCode} {text}");
+            return JsonDocument.Parse(text);
         }
 
-        var caughtUp = new HashSet<long>();
-        foreach (long rev in missing.Order())
+        /// <summary>Rule 1: a value above the watermark is held; the watermark moves over the contiguous run.</summary>
+        private static void Hold(ref long watermark, SortedSet<long> above, long value)
         {
-            Guid message = Guid.Parse(messageOfRev[rev]);
-            Assert.True(
-                current.TryGetValue(message, out long now) && now >= rev,
-                string.Create(CultureInfo.InvariantCulture, $"node {node}: rev {rev} (message {message:D}) came neither live nor through /changes"));
-            caughtUp.Add(rev);
+            if (value > watermark)
+            {
+                above.Add(value);
+            }
+
+            while (above.Remove(watermark + 1))
+            {
+                watermark++;
+            }
         }
 
-        return caughtUp;
+        /// <summary>Rule 2: an authoritative range starting at or below the watermark + 1 moves it to the range's upper end.</summary>
+        private static void Authoritative(ref long watermark, SortedSet<long> above, long rangeTo)
+        {
+            if (rangeTo > watermark)
+            {
+                watermark = rangeTo;
+                above.RemoveWhere(v => v <= rangeTo);
+            }
+
+            Hold(ref watermark, above, watermark);
+        }
+
+        private static long[] LongRange(long from, long to) => from > to ? [] : [.. Enumerable.Range(0, checked((int)(to - from + 1))).Select(i => from + i)];
+
+        private static long Int64Of(JsonElement value) =>
+            value.ValueKind == JsonValueKind.String ? long.Parse(value.GetString()!, CultureInfo.InvariantCulture) : value.GetInt64();
     }
 
     /// <summary>A Ping barrier on a pumped connection: every frame queued before its Pong.</summary>
