@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   findFixturesRoot,
+  loadContractLock,
   loadFlowFixtures,
+  lockPath,
   REFERENCE_FEATURE_LEVEL,
   referenceFlowTarget,
   runFlow,
@@ -27,6 +29,23 @@ describe('golden flows against the reference server', () => {
     expect(root).not.toBeNull();
     expect(flows.filter((f) => f.format === 1).length).toBe(9);
     expect(flows.filter((f) => f.format === 2).length).toBeGreaterThan(0);
+  });
+
+  it('skips no frozen flow that both runners must run for its level', () => {
+    // A frozen flow the server replays runs on the reference server too; were the reference
+    // server's level ever lowered (or a frozen flow above it), the loop below would skip it and
+    // stay green. The lock names what is frozen (closing audit, line 1).
+    const fixturesRoot = root ?? '';
+    const lock = loadContractLock(fixturesRoot);
+    const byPath = new Map(flows.map((flow) => [lockPath(fixturesRoot, flow), flow]));
+    const skipped: string[] = [];
+    for (const path of Object.keys(lock.flows)) {
+      const flow = byPath.get(path);
+      expect(flow, `frozen flow ${path} is not among the loaded flows`).toBeDefined();
+      if (flow === undefined || !flow.serverReplay || flow.name.startsWith('internal_')) continue;
+      if (flow.featureLevel > REFERENCE_FEATURE_LEVEL) skipped.push(path);
+    }
+    expect(skipped).toEqual([]);
   });
 
   for (const flow of flows) {
