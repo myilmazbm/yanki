@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    The SQL-side cold-cache step of the M2 data run (docs/load-tools.md, "§1.3 madde 5"): prints exactly what it runs,
+    The SQL-side cold-cache step of the M2 data run (docs/load-tools.md, section 1.3, item 5): prints exactly what it runs,
     then runs it. Never part of the load tool.
 
 .DESCRIPTION

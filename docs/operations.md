@@ -278,16 +278,51 @@ açmada yüklenir; SQL Server'a Integrated Security ile bağlanan bir düğüm o
 kopyalamaz (yayın klasöründe olsa bile kurulum klasöründen siler); iki yol aynı dosyaları taşır.
 
 **Üçüncü taraf bildirimleri.** `THIRD-PARTY-NOTICES.md` yanki.exe'nin içindeki ve yanındaki her NuGet paketini, yayımlanan
-web uygulamasının her npm paketini sürümü, lisansı ve lisansın çoğaltılmasını istediği metinlerle listeler; bağımlılık
-kısmı `node scripts/gen-third-party-notices.mjs` ile kilit dosyalarından üretilir (`--check` dosya kilit dosyalarının
+web uygulamasının her npm paketini ve masaüstü uygulaması (`yanki-desktop.exe`, `x86_64-pc-windows-msvc`) için derlenen
+her Rust paketini (crate) sürümü, lisansı ve lisansın çoğaltılmasını istediği metinlerle listeler; bağımlılık kısmı
+`node scripts/gen-third-party-notices.mjs` ile kilit dosyalarından üretilir (`--check` dosya kilit dosyalarının
 gerisindeyse başarısız olur). MSI ve `Install-Yanki.ps1` dosyayı projenin lisansıyla (`LICENSE.txt`) birlikte
-yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar. Yayın ön koşulu **henüz karşılanmadı**:
+yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar.
 
-- Dosyada "Not plainly permissive" başlığı altında karar bekleyen paketler var (Microsoft.Data.SqlClient SNI kütüphanesi
-  ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`). Karar
-  verilene kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı yapıtı olarak
-  yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak yükler; karar
-  gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
+*Ne zaman çalıştırılır.* Üç kilit dosyasından biri değiştiğinde (bir NuGet paketi, `clients/pnpm-lock.yaml`,
+`clients/apps/desktop/src-tauri/Cargo.lock`), değişikliği getiren commit'le birlikte. Üretim için sunucu geri yüklenmiş
+(`dotnet restore server/Yanki.slnx`), `clients` içinde `pnpm install` yapılmış ve kabuk bir kez derlenmiş ya da
+`src-tauri` içinde `cargo fetch` çalışmış olmalıdır; betik paket kaynaklarını yerelden okur, ağa çıkmaz (Rust paketlerinin
+listesini cargo'nun kendi `metadata` ve `tree` komutlarından `--offline --locked` ile alır). CI'daki `--check` yalnız kilit
+dosyalarına bakar: Rust tarafında `Cargo.lock`'taki her paket ya masaüstü tablosunda ya da "crates of other targets"
+tablosunda olmalı ve dosyada yazan parmak izi (`Cargo.lock`'taki paketler, kaynaklar, sağlama toplamları ve bağımlılık
+listeleri ile kabuğun `Cargo.toml` metni) güncel dosyalarınkiyle aynı olmalıdır; bir bağımlılık ilişkisinin ya da
+yalnızca bir özelliğin (feature) değişmesi de bu yüzden yakalanır. Bu yüzden `Cargo.toml`'a dokunan her commit üreteci de
+çalıştırır.
+
+*Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor; "karar bekliyor", sahibin karar vermesi gerekiyor demektir,
+başka bir şey değil. Üç ekosistem (NuGet, npm, Rust) için kural birdir: bir paket yalnızca **dağıtılıyorsa**
+(yanki.exe'nin içinde ya da yanında, yayımlanan web uygulamasında ya da masaüstü yürütülebilir dosyasına derlenmiş) **ve**
+lisansı açıkça serbest (permissive) değilse ya da dağıtılan programa başka veya belirtilmemiş koşullarla gelen kod veya
+ikili dosya getiriyorsa karar bekler. Lisansı açıkça serbest olup lisans metni taşımayan paket yalnız raporlanır ve
+lisansın standart metni, telif hakkı sahibinin adının pakette geçip geçmediğini söyleyen bir notla konur. Yalnız derleme sırasında
+kullanılan (derleme betiği, yordamsal makro ve bağımlılıkları) ya da hiç derlenmeyen Rust paketi tablosunda metniyle
+listelenir ve lisansı serbest değilse raporlanır, ama dağıtılmadığı için karar beklemez. Bir Rust paketinin içinde başka
+koşullarla gelen malzeme (üçüncü taraf lisans dosyası, gömülü kaynak, ikili dosya) okunarak değerlendirilir: yürütülebilir
+dosyaya derleniyor ya da bağlanıyorsa karar bekler (statik bağlanan WebView2 yükleyicisi gibi); yalnız testler, örnekler
+ya da ölçümlerdeyse raporlanır ve metni çoğaltılır. Okunmamış malzeme okunana kadar karar bekler; okuma, üreteçteki iki
+listeden birine (`REVIEWED_OTHER_TERMS`, `REVIEWED_BUNDLED`) dosya adlarıyla yazılır. Karar bekleyen paketler dosyada
+"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık
+altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her paket için karar (değiştirmek, çıkarmak
+ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz karşılanmadı**: dosyada "Decision pending" başlığı
+altında paketler var (yanki.exe'de Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı;
+web uygulamasında `isbot`; masaüstü uygulamasında MPL-2.0 lisanslı `option-ext` ve WebView2 yükleyicisini statik
+bağlanan ikili olarak getiren `webview2-com-sys`).
+
+Rust standart kütüphanesinin bildirimleri bir kişinin hatırlamasına bırakılmaz: masaüstü kurulum paketinin derlemesi,
+yürütülebilir dosyayı derleyen araç zincirinin kendi dosyasını (`rustc --print sysroot` altında
+`share/doc/rust/COPYRIGHT-library.html`) derleme sırasında kopyalar, `THIRD-PARTY-NOTICES.md`'nin yanına
+`THIRD-PARTY-NOTICES-rust-std.html` adıyla kurar ve dosya yoksa durur. Böylece dağıtılan dosya her zaman yayını derleyen
+araç zincirine aittir; elle güncel tutulacak bir sürüm yoktur (bunu M4'ün masaüstü kurulum paketi getirir).
+
+Karar bekleyen paketler karara bağlanana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi
+derler ve iş akışı yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak
+yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
 
 **Kabul testi.** `deploy\windows\Test-YankiInstall.ps1` her iki yolu gerçekten kurar ve
 `/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,
@@ -2054,3 +2089,155 @@ pencere açılmadan başlar). İndirmeler kullanıcının İndirilenler klasör�
 `settings.json` (kullanıcının verdiği adres), `state.json` (sabitlenen köken), `window-state.json`, `logs\shell.jsonl`
 (kabuğun logu: köken ve olay türleri; belirteç, mesaj, dosya adı ya da tam adres yazılmaz). Uygulamayı sıfırlamak için
 uygulama kapalıyken bu klasör silinir.
+
+## 17. Masaüstü kurulumu (M4)
+
+Masaüstü uygulaması tek bir MSI paketiyle dağıtılır: `Yanki.Desktop-<sürüm>.msi` (WiX 6, x64; kaynak `deploy/desktop`). Aynı
+paket iki türlü kurulur (Windows Installer 5.0'ın "tek paket, iki kapsam" yazımı; `ALLUSERS=2`, `MSIINSTALLPERUSER=1`).
+Paket yalnız dosyaları, kayıt değerlerini, Başlat menüsü kısayolunu ve `yanki://` bağlantısını yazar; hizmet kurmaz,
+güvenlik duvarına, proxy'ye, sertifika deposuna ve ilke anahtarına dokunmaz; yükseltilmiş çalışan özel eylemi yoktur.
+
+### 17.1 İki kurulum türü
+
+| | Kullanıcı kapsamı (varsayılan) | Makine kapsamı |
+|---|---|---|
+| Komut | `msiexec /i Yanki.Desktop-<sürüm>.msi /qn SERVER_URL=https://yanki.corp.example` | `msiexec /i Yanki.Desktop-<sürüm>.msi /qn ALLUSERS=1 SERVER_URL=https://yanki.corp.example` |
+| Kim çalıştırır | Kullanıcının kendisi; yönetici hakkı gerekmez, UAC sorusu çıkmaz | Yükseltilmiş komut satırı ya da SYSTEM (yazılım dağıtım aracı) |
+| Dosyalar | `%LOCALAPPDATA%\Programs\Yanki\Desktop` | `%ProgramFiles%\Yanki\Desktop` |
+| Kayıt | `HKCU\Software\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `HKCU\Software\Classes\yanki` | `HKLM\SOFTWARE\Yanki\Desktop`, `HKLM\SOFTWARE\Classes\yanki` |
+| Kısayol | Kullanıcının Başlat menüsü | Ortak Başlat menüsü |
+| Güncelleme | Uygulama kendini günceller (bölüm 15; paketi aynı kullanıcı olarak yeniden çalıştırır) | Uygulama yalnız "yeni sürüm var" der; BT yeni paketi aynı komutla dağıtır |
+
+Varsayılan kullanıcı kapsamıdır: SYSTEM olarak çalışan bir dağıtım aracı `ALLUSERS=1` vermezse paket SYSTEM hesabına
+kurulur ve hiçbir kullanıcı görmez. Makine kapsamı için `ALLUSERS=1` her zaman açıkça verilir.
+
+Kısayolun adı "Yankı"dır ve uygulamanın kimliğini (`System.AppUserModel.ID` = `Yanki.Desktop`) taşır: Windows bildirimleri
+uygulamanın adıyla bu kısayol sayesinde gösterir. Grup İlkesi ile yazılım ataması (önyüklemede, SYSTEM olarak) M4'te
+sınanmaz (M7).
+
+**İkisi aynı makinede: desteklenmez.** Her derlenen paketin tek bir ürün kodu (`ProductCode`) vardır ve Windows Installer
+bir ürünü kurulduğu bağlamda sürdürür (Microsoft, "Single Package Authoring": sonraki güncelleme, onarım ve kaldırma aynı
+bağlamda yapılır). Bir sürüm makine kapsamında kuruluyken aynı paketi bir kullanıcının çalıştırması büyük olasılıkla
+ikinci bir kopya kurmaz, makine ürününün bakım kipine girer. Uygulama buna iki kuralla uyar: makinede makine kurulumu
+varsa (`HKLM\SOFTWARE\Yanki\Desktop\InstallDir` mevcut) kullanıcının kendi kurduğu kopya kendini güncellemez, yalnız yeni
+sürüm olduğunu söyler; ve sonunda sürümü değişmemiş bir güncelleme denemesi o sürüm için kullanıcı istemeden yeniden
+denenmez (uygulama her açılışta kapanıp aynı denemeyi tekrarlamaz).
+
+Kullanıcının gördüğü: kendi kurduğu eski bir kopyası olan kişi, BT uygulamayı makineye kurduktan sonra Başlat menüsünde iki
+"Yankı" görür. Kendi kopyasını açarsa o kopya güncellenmez, yalnız yeni sürüm olduğunu söyler; `yanki://` bağlantıları da
+onun kopyasını açar (kullanıcının kaydı makinenin kaydından önce gelir). Makine kopyası yeni sürümdür ve düzgün çalışır.
+
+BT'nin yapacağı: makine kapsamına geçmeden **önce** (olmadıysa hemen sonra) kullanıcı kopyalarını kaldırmak. Bulmak için,
+yükseltilmiş PowerShell'de makinedeki her profilin kullanıcı kopyası listelenir (paket kullanıcı kapsamında hep bu klasöre
+kurar):
+
+```powershell
+Get-ChildItem -Path "$env:SystemDrive\Users\*\AppData\Local\Programs\Yanki\Desktop\yanki-desktop.exe" -ErrorAction SilentlyContinue |
+    Select-Object FullName, @{ n = 'Version'; e = { $_.VersionInfo.ProductVersion } }
+```
+
+Yazılım envanteri tutan dağıtım aracı da kullanıcı kapsamındaki kurulumları kullanıcı başına raporlar. Kaldırma o
+kullanıcının kendi oturumunda yapılır: kullanıcı "Yüklü uygulamalar"dan kaldırır, ya da dağıtım aracı kullanıcı olarak
+`msiexec /x Yanki.Desktop-<o kopyanın sürümü>.msi /qn` çalıştırır (kurulmuş olan paketin kendisiyle; ürün kodu pakete
+bağlıdır). Kullanıcı verisi (17.6) kalır; makine kopyası da aynı veri klasörünü kullanır. İki kopyanın yan yana
+gerçekte nasıl davrandığını laboratuvardaki prova kaydeder (bölüm 17.7, `-Rehearse`).
+
+### 17.2 Sunucu adresi (`SERVER_URL`)
+
+- Kurulum `SERVER_URL`'ü kurulum türünün kovanında `SOFTWARE\Yanki\Desktop\ServerUrl` değerine yazar; paket adresi
+  denetlemez, uygulama açılışta denetler (yalnız `https`; geçersiz değeri atlar ve kullanıcıya sorar, bölüm 16).
+- `SERVER_URL` verilmeyen kurulum (güncelleme, onarım, BT'nin adres vermeden dağıttığı yeni sürüm) aynı türdeki önceki
+  kurulumun yazdığı adresi korur.
+- **Adresi değiştirmek**: yeni bir sürüm `SERVER_URL` ile kurulur, ya da kurulu paket kayıt değerleri yeniden yazılarak
+  yeniden kurulur: `msiexec /i Yanki.Desktop-<sürüm>.msi /qn REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=https://yeni.corp.example`
+  (makine kapsamında yükseltilmiş; kullanıcı kapsamında her kullanıcı kendi oturumunda). Kurulu paketi yalnız
+  `/i ... SERVER_URL=...` ile yeniden çalıştırmak **adresi değiştirmez**: Windows Installer bakım kipine girer, hiçbir
+  bileşeni yeniden kurmaz ve 0 ile çıkar. Çok kullanıcıyı yeni adrese taşımanın en kolay yolu ilkedir (aşağıda).
+- Hiç adres yoksa uygulama ilk açılışta kullanıcıya sorar.
+- **İlke her ikisinden önce gelir**: `HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl`. Paket ilke anahtarını hiçbir zaman
+  yazmaz; o yöneticinindir (17.4).
+
+### 17.3 Ön koşul: WebView2 Runtime (K6)
+
+Uygulama Microsoft Edge WebView2 Runtime içinde çalışır; paket onu taşımaz ve kurmaz. Kurulum, Microsoft'un "Distribute your
+app and the WebView2 Runtime" sayfasındaki yolla runtime'ın kayıtlı sürümünü (`pv`) arar ve bulamazsa Türkçe ve İngilizce
+bir iletiyle durur (`/qn`'de ileti kurulum logundadır, çıkış kodu 1603). Makine kapsamı yalnız makineye kurulmuş runtime'ı
+kabul eder (kurulumu çalıştıran hesabın, ör. SYSTEM'in, kullanıcıya özel runtime'ı uygulamayı kullanacak kişilerde
+yoktur); kullanıcı kapsamı ikisinden birini kabul eder. Windows 11'de ve güncel Windows 10'da runtime vardır. Olmayan
+makineye BT, Microsoft'un "Evergreen Standalone Installer"ını yükseltilmiş olarak dağıtır
+(`MicrosoftEdgeWebView2RuntimeInstallerX64.exe /silent /install`), sonra Yankı'yı. Runtime'ın kendi güncellemesi Microsoft
+Edge Update'in işidir (bölüm 16).
+
+### 17.4 İlke şablonları
+
+`deploy/desktop/policy`: `Yanki.admx` ile `en-US\Yanki.adml` ve `tr-TR\Yanki.adml`. Merkezi depoya
+(`\\<alan>\SYSVOL\<alan>\Policies\PolicyDefinitions`) ya da `%SystemRoot%\PolicyDefinitions`'a kopyalanır; Grup İlkesi
+Düzenleyicisi'nde "Bilgisayar Yapılandırması → Yönetim Şablonları → Yankı → Masaüstü uygulaması" altında görünür. Üç ilke,
+hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama açılırken okur:
+
+| İlke | Değer | Ne yapar |
+|---|---|---|
+| Sunucu adresi | `ServerUrl` (REG_SZ) | Kurulumun ve kullanıcının adresinden önce gelir; kullanıcı değiştiremez (bölüm 16) |
+| Windows ile oturum açmaya izin verilen sunucular | `AuthServerAllowlist` (REG_SZ) | Yerel intranet bölgesi kullanılmayan kurumlarda sessiz oturum açma (bölüm 16) |
+| Proxy'yi Windows (WinHTTP) ile çözümle | `UseSystemProxyResolver` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış ya da Etkin: WinHTTP; Devre dışı: WebView2'nin kendi çözümleyicisi (bölüm 16) |
+
+### 17.5 Güncelleme, sürüm düşürme, onarım
+
+- **Kendini güncelleyen kopya** (yalnız kullanıcı kapsamı ve makinede makine kurulumu yokken, 17.1): uygulama doğruladığı paketi `msiexec /i <dosya> /qn /norestart
+  RELAUNCH=1` ile çalıştırır ve kapanır. Eski sürüm yeni dosyalardan önce, aynı kurulum işlemi içinde kaldırılır (yarıda
+  kalan güncelleme eski sürüme döner). Kapanmakta olan eski süreç dosyaları tutuyorsa Windows Installer onu Yeniden Başlatma
+  Yöneticisi ile kapatır (sessiz kurulumda her zaman; `RELAUNCH=1` ile yanıt vermeyen süreç de sonlandırılır,
+  `MSIRMSHUTDOWN=1`). Kurulum bitince paket yeni sürümü aynı kullanıcı olarak, beklemeden, `--after-update` ile başlatır.
+  `RELAUNCH` makine kapsamında ve SYSTEM hesabıyla yapılan kurulumda hiçbir şey başlatmaz. "Otomatik uygulama kapatmayı devre dışı bırak" ilkesi
+  (`DisableAutomaticApplicationShutdown`) açık olan makinede güncelleme yeniden başlatma isteyebilir (3010).
+- **Makine kapsamının güncellemesi** (BT, `msiexec /i <yeni paket> /qn ALLUSERS=1`): uygulamayı açık tutan oturumlarda
+  Windows Installer onu Yeniden Başlatma Yöneticisi ile kapatır (sessiz kurulumda her zaman); uygulama kendiliğinden yeniden
+  açılmaz, kullanıcı açar (ya da oturum açılınca başlarsa bir sonraki oturumda). Kapanmayı yanıtlamayan bir süreç varsa
+  dosya yeniden başlatmada değişir ve çıkış kodu 3010'dur. Güncellemeyi kullanıcıların çalışmadığı saatte dağıtmak bunu
+  önler.
+- **Sürüm düşürme reddedilir**: daha yeni bir sürüm kuruluyken eski paket Türkçe ve İngilizce bir iletiyle durur (1603).
+  Eski sürüme dönmek için önce kaldırılır, sonra eski paket kurulur. Aynı sürümden yeniden derlenmiş bir paket (yeni ürün
+  kodu) kurulu olanı yükseltir; kurulu paketin kendisini yeniden çalıştırmak ise bakım kipidir ve bir şey değiştirmez
+  (değer yeniden yazmak için 17.2'deki `REINSTALL` komutu).
+- **Onarım**: `msiexec /fa Yanki.Desktop-<sürüm>.msi /qn` (makine kapsamında yükseltilmiş). Adres korunur, uygulama
+  başlatılmaz.
+- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız bir dosya değiştirilemediyse); 1618 başka
+  bir kurulum sürüyor (sonra yeniden denenir). Diğer her kod kalıcı başarısızlıktır ve aynı koşulda yeniden denemek
+  sonucu değiştirmez: 1603 (WebView2 yok, daha yeni sürüm kurulu ya da başka hata; ayrıntı `/l*v <log>` ile alınan
+  logdadır), 1625 (kurulum sistem ilkesiyle yasak: `DisableUserInstalls` ya da `DisableMSI` ilkesi kullanıcı kapsamını
+  engeller; o makinelerde makine kapsamı kullanılır), 1730 ve diğerleri. Kendini güncelleyen kopya bu durumda yalnız
+  "yeni sürüm var" der. Makine kapsamı yükseltme ister: yükseltilmemiş bir oturumdan `/qn ALLUSERS=1` başarısız olur.
+
+### 17.6 Kaldırma ve kalanlar
+
+`msiexec /x Yanki.Desktop-<sürüm>.msi /qn` (ya da "Yüklü uygulamalar"). Paketin yazdığı her şey gider: dosyalar ve klasör,
+`SOFTWARE\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `yanki://` anahtarının tamamı, kısayol. Bilerek kalanlar:
+
+- **Kullanıcı verisi** `%LOCALAPPDATA%\Yanki\Desktop` (oturum çerezi, yerel veri, ayarlar, log; bölüm 16), uygulamayı
+  kullanan her kullanıcıda. Yeniden kurulumda oturum ve yerel veri yerinde bulunur. Silmek için uygulama kapalıyken klasör
+  silinir.
+- Kullanıcı "Oturum açılınca başlat"ı açtıysa uygulamanın kendisinin yazdığı `HKCU\...\CurrentVersion\Run\Yanki` değeri
+  (kurulum onu yazmadığı için kaldırmaz; artık olmayan dosyayı gösterir, Windows açılışta atlar; Görev Yöneticisi'nin
+  "Başlangıç uygulamaları" sekmesinden ya da yeniden kurup ayarı kapatarak silinir).
+- İlke anahtarı (`HKLM\SOFTWARE\Policies\Yanki\Desktop`): yöneticinindir.
+
+### 17.7 Paketin üretilmesi ve imza (K3)
+
+`.\deploy\desktop\Build-DesktopMsi.ps1`: kabuğu ürün derlemesiyle (`cargo build --release`, deneme özelliği olmadan) derler,
+ikilinin deneme derlemesi olmadığını denetler ve paketi `artifacts\Yanki.Desktop-<sürüm>.msi` olarak üretir. Sürüm kabuğun
+kendi sürümüdür (`Cargo.toml`; `tauri.conf.json` aynı olmalı); paket ile içindeki ikili hep aynı sürümü söyler. Paket
+ikilinin yanına `LICENSE.txt`, `THIRD-PARTY-NOTICES.md` ve `THIRD-PARTY-NOTICES-rust-std.html`'i kurar. Sonuncusu Rust
+standart kütüphanesinin bildirimleridir (bölüm 4.1): ikiliyi derleyen araç zincirinin kendi dosyası
+(`rustc --print sysroot` altında `share/doc/rust/COPYRIGHT-library.html`), derleme sırasında değiştirilmeden kopyalanır.
+Dosya yoksa, ya da ikili o araç zinciriyle derlenmemişse (ikili, onu derleyen araç zincirinin sürüm kimliğini taşır;
+`-SkipCargo` ile önceden derlenmiş ikili başka bir araç zincirinden kalmış olabilir) derleme durur.
+`.\deploy\desktop\Test-DesktopMsi.ps1` paketi kurmadan denetler; `-Rehearse` yalnız atılabilir bir makinede (CI koşucusu,
+laboratuvar) gerçekten kurar.
+
+İmza: derleme bir sertifika adıyla çağrılırsa (`-CertificateThumbprint` ile `My` deposundan, ör. donanım anahtarındaki
+üretim sertifikası; ya da `-CertificateFile` ile bir PFX, ör. derleme makinesindeki atılabilir deneme sertifikası) önce
+ikiliyi, sonra paketi `Sign-DesktopPackage.ps1` ile imzalar (SHA-256, isteğe bağlı RFC 3161 zaman damgası `-TimestampUrl`)
+ve her dosyanın imzalayanının adı verilen sertifika olduğunu doğrular. Betik sertifika ya da anahtar üretmez, depoya bir şey
+almaz, hiçbir şeye güven vermez, `signtool`'a otomatik seçim (`/a`) vermez. Deneme sertifikasıyla imzalanmış paket o
+sertifikaya güvenmeyen makinede `-AllowUntrustedRoot` ister. Üretim anahtarı ve sertifikası hiçbir zaman depoya ya da CI'a
+konmaz; türü ve yeri M7'nin sürüm adayından önce kararlaştırılır.

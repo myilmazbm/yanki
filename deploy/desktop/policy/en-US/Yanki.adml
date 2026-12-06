@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Yanki desktop application</displayName>
+  <description>Machine policies of the Yanki desktop application.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_YankiDesktop">Yanki desktop application (M4) and later</string>
+      <string id="Category_Yanki">Yanki</string>
+      <string id="Category_YankiDesktop">Desktop application</string>
+
+      <string id="ServerUrl">Server address</string>
+      <string id="ServerUrl_Help">The address of your organization's Yanki server, for example https://yanki.corp.example. The address users see in their browser; it must use https.
+
+Enabled: the application connects to this address. It takes precedence over the address the installer wrote (the SERVER_URL property) and over an address a user typed; users cannot change it in the application. If the value is not a valid https address, the application says so and does not ask the user for another one: correct the policy.
+
+Disabled or not configured: the application uses the address the installer wrote; if there is none, it asks the user when it first starts.
+
+The application reads the value when it starts.</string>
+
+      <string id="AuthServerAllowlist">Servers allowed to receive Windows sign-in</string>
+      <string id="AuthServerAllowlist_Help">Host names to which the application may answer a Windows sign-in (Kerberos or NTLM) request without asking, separated by commas: the Yanki server and, if sign-in goes through it, the identity provider (AD FS). A name may begin with *. to cover a domain, for example yanki.corp.example,adfs.corp.example or *.corp.example. No scheme (https://), no port, no spaces.
+
+Use this policy only where the Local intranet zone setting of Windows is not used. Where the server and AD FS are in the Local intranet zone, sign-in is already silent, as in a browser, and this policy is not needed.
+
+Enabled: the application passes the list to WebView2. This is not a setting Microsoft supports for WebView2; it is checked again with every major WebView2 version. A value that is not a valid list is ignored as a whole and recorded in the application's log.
+
+Disabled or not configured: the Windows zone setting decides, as in a browser.
+
+The application reads the value when it starts.</string>
+
+      <string id="UseSystemProxyResolver">Resolve the proxy through Windows (WinHTTP)</string>
+      <string id="UseSystemProxyResolver_Help">How the application finds the proxy for an address. The application always follows the Windows proxy settings (explicit proxy, PAC file, automatic detection); this policy only chooses which component evaluates them.
+
+Not configured or Enabled: Windows' own resolver (WinHTTP) is used. With "Automatically detect settings" on, it avoids a wait of about one second at every start, because it uses the system's shared cache. The application does this with a WebView2 browser flag that Microsoft does not recommend for production applications; if a later WebView2 drops the flag, the cost is that wait, not a failure.
+
+Disabled: WebView2's own resolver is used. Choose this if proxy resolution through WinHTTP does not work in your network.
+
+The application reads the value when it starts.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ServerUrl">
+        <textBox refId="ServerUrl_Value">
+          <label>Server address (https://...):</label>
+        </textBox>
+      </presentation>
+      <presentation id="AuthServerAllowlist">
+        <textBox refId="AuthServerAllowlist_Value">
+          <label>Host names, separated by commas:</label>
+        </textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>
