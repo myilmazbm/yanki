@@ -69,6 +69,10 @@ sayfanın betiği yazmayı başlatana kadar yaşamasıdır: gizlenince 150 ms me
 sonra süreç bitiyordu) taslağını yitirir, 300 ms'lik sınırla korur. Sınır bu yüzden meşgul bir sayfaya pay bırakır ve yarım
 saniyenin altındadır. Sınama anahtarı: `--test-leave-grace-ms <n>`.
 
+Windows'un oturum kapatması ve kapanışı (`WM_QUERYENDSESSION` / `WM_ENDSESSION`) bugün bu yoldan geçmez: kabuk o
+iletilerde WebView'i görünmez yapmaz, sayfaya pay tanımaz; kapanıştan hemen önce yazılan bir taslak kaybolabilir. Bu
+durumun da düzenli çıkışa alınması açık bir karardır (henüz verilmedi).
+
 ## Denetimler
 
 `pnpm` görevleri (typecheck, lint) Rust istemez; CI onları her yerde koşar. Rust denetimleri ve senaryolar elle:
