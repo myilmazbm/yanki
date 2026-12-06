@@ -1734,9 +1734,10 @@ geçerlidir. Üç değer:
   verisinde önceki ve yeni değerler (`from`, `to`, satır yokken `fromDefault`, listeye eklenen ve çıkarılanlar). Değerleri
   değiştirmeyen yazım satır yazmaz. Log olay **3910**'u yazar (yalnız "değişti" ya da "değişmedi"; değerler denetim
   kaydındadır).
-- **İki yönetici**: uç bütün nesneyi değiştirir, sürüm denetimi yoktur. Ekran kaydetmeden önce saklanan politikayı yeniden
-  okur; açıldığından beri değiştiyse hiçbir şey yazmaz, "başka bir yönetici değiştirdi" der ve kaydedilmiş değerleri
-  yüklemeyi önerir. İki kaydın aynı saniyede birbirini ezmesi bu denetimin dışında kalır; ikisi de denetim kaydındadır.
+- **İki yönetici**: uç bütün nesneyi değiştirir, sürüm denetimi yoktur. Ekran her yazımdan hemen önce saklanan politikayı
+  yeniden okur (onay penceresinden sonra da); açıldığından beri değiştiyse hiçbir şey yazmaz, "başka bir yönetici değiştirdi"
+  der ve kaydedilmiş değerleri yüklemeyi önerir. Bu denetimin dışında kalanlar: yeniden okuma ile yazım arasındaki kısa anda
+  gelen bir başka yazım ve ekranı kullanmayan bir istemcinin (örneğin bir betiğin) yazımı. İkisi de denetim kaydındadır.
 - **Ne zaman uygulanır**: yazımı yapan düğüm hemen; öteki düğümler en geç **30 sn** içinde (her düğüm politikayı 30 sn
   önbellekler). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
   bir sonraki bağlantısında, en geç 60 sn içinde ulaşır. Sunucu her yükleme açılışında ve her indirmede politikayı yeniden

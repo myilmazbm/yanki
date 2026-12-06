@@ -239,19 +239,25 @@ function PolicyEditor({
     return text;
   };
 
+  /**
+   * Reads the stored policy again: if another administrator wrote since this form was loaded, the
+   * conflict banner shows and the caller writes nothing (the route replaces the whole object).
+   */
+  const changedElsewhere = async (): Promise<boolean> => {
+    const stored = await files.policy();
+    if (samePolicy(stored, loaded)) return false;
+    setConflict(stored);
+    announce(t('policyConflictTitle'), 'assertive');
+    return true;
+  };
+
   const save = async () => {
     if (next === undefined) return;
     setBusy(true);
     setProblem(null);
     setSaved(null);
     try {
-      // Another administrator's write since this form was loaded is not overwritten silently.
-      const stored = await files.policy();
-      if (!samePolicy(stored, loaded)) {
-        setConflict(stored);
-        announce(t('policyConflictTitle'), 'assertive');
-        return;
-      }
+      if (await changedElsewhere()) return;
       if (next.unscannedDownloadAllowed && !loaded.unscannedDownloadAllowed) {
         setConfirming(next);
         return;
@@ -485,7 +491,11 @@ function PolicyEditor({
           title={t('policyUnscannedConfirmTitle')}
           description={t('policyUnscannedConfirmBody')}
           confirm={t('policyUnscannedConfirm')}
-          onConfirm={() => write(confirming)}
+          onConfirm={async () => {
+            // The dialog can stay open for any length of time: read again before the write.
+            if (await changedElsewhere()) return t('policyConflictTitle');
+            return write(confirming);
+          }}
         />
       )}
     </form>

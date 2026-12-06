@@ -1,6 +1,7 @@
 // The file policy screen's two guards (m4-admin-files): a policy another administrator saved after
-// this screen loaded is never overwritten silently (the route replaces the whole object), and
-// turning "downloadable without a scan" on writes nothing until the consequence is confirmed.
+// this screen loaded is never overwritten silently (the route replaces the whole object), also
+// when it was saved while the confirmation was open, and turning "downloadable without a scan" on
+// writes nothing until the consequence is confirmed.
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpRequestInitLike } from '@yanki/core';
@@ -91,4 +92,26 @@ test('turning downloads without a scan on writes only after the confirmation', a
   await user.click(screen.getByRole('button', { name: t('policyUnscannedConfirm') }));
   expect(await screen.findByText(t('policySaved'))).toBeTruthy();
   expect(written).toEqual([{ ...POLICY, unscannedDownloadAllowed: true }]);
+});
+
+test('a policy changed while the confirmation was open is not overwritten', async () => {
+  const user = userEvent.setup();
+  const theirs = { ...POLICY, blockedExtensions: ['exe', 'js'] };
+  const node = renderPanel({
+    // The screen's load, the save's re-read, then the confirmation's re-read sees the other write.
+    'GET /api/v1/admin/files/policy': [
+      () => respond(200, POLICY),
+      () => respond(200, POLICY),
+      () => respond(200, theirs),
+    ],
+  });
+
+  await user.click(screen.getByRole('button', { name: t('screen_files') }));
+  await user.click(await screen.findByRole('switch', { name: t('policyUnscannedLabel') }));
+  await user.click(screen.getByRole('button', { name: t('policySave') }));
+  await screen.findByRole('dialog', { name: t('policyUnscannedConfirmTitle') });
+  await user.click(screen.getByRole('button', { name: t('policyUnscannedConfirm') }));
+
+  expect(await screen.findByText(t('policyConflictTitle'))).toBeTruthy();
+  expect(node.calls.filter((call) => call.startsWith('PUT '))).toEqual([]);
 });
