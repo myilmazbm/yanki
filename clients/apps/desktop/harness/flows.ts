@@ -79,7 +79,13 @@ function saved(folder: string): { name: string; sha256: string }[] {
   }));
 }
 
-/** Drops files from disk on `selector` through WebView2's own drag pipeline (DevTools `Input.dispatchDragEvent`). */
+/**
+ * Drops files from disk on `selector` with DevTools `Input.dispatchDragEvent`. The event enters Chromium's input
+ * pipeline inside WebView2; it does not pass through the window's OS drop target, where a drop handler of the shell
+ * (WRY's) would sit. So it checks the page's path for files from disk, not the shell: the shell's part is guarded by
+ * the probe (`allowExternalDrop`). That guard holds because WRY (0.58, src/webview2/mod.rs) turns WebView2's external
+ * drop off whenever its own drop handler is on; a WRY that stopped doing so would leave the flow green.
+ */
 async function dropFromDisk(page: Page, selector: string, paths: readonly string[]): Promise<void> {
   const box = await page.locator(selector).first().boundingBox();
   expect(box !== null, `nothing to drop on: ${selector}`);
@@ -231,8 +237,9 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
 
 /**
  * Attaching by button, by drop and by paste; the viewer; the download. Guards: the shell turned its own drop handler
- * off (WebView2 takes outside drops: the probe) and a drop of files from disk through WebView2's drag pipeline reaches
- * the page; the picker of the attach button is WebView2's; a download goes where the shell chose, through the shell
+ * off (WebView2 takes outside drops: the probe, which is the only guard of the shell's part here) and files from disk
+ * dropped into the page reach it (a DevTools drag event: it does not go through the OS drop target, so a drop the shell
+ * swallowed there would not show in this step); the picker of the attach button is WebView2's; a download goes where the shell chose, through the shell
  * (its log; WebView2's own download window stays closed) with a free name for a second file of the same name.
  * The paste is the page's own path (a synthetic paste event): the shell has no part in it, and it is here only so the
  * three ways are checked in one place.
@@ -269,7 +276,8 @@ async function files(ctx: Context): Promise<Record<string, unknown>> {
         await composer(page, t).press('Enter');
         const [byButton] = await filesSettled(api.view, conversationId, 'ATTACHMENT_STATE_CLEAN');
 
-        // 2. A drop: the shell leaves outside drops to WebView2, and files dropped from disk reach the page.
+        // 2. A drop: the probe shows the shell leaves outside drops to WebView2 (the shell's guard); the DevTools drop
+        // then shows files from disk reach the page (the page's path; it does not pass the OS drop target).
         const before = await probe(shell);
         expect(
           before.allowExternalDrop === 1,
