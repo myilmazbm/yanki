@@ -1,11 +1,7 @@
-using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
-
-// The web flows' test node (server/tools/Yanki.TestNode) adds LoopbackGuardService to the host it starts.
-[assembly: InternalsVisibleTo("yanki-testnode")]
 
 namespace Yanki.Server.Hosting;
 

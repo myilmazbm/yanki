@@ -687,9 +687,26 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (sayaç taşma olaylarını sayıyor, çerçeveleri değil; test artık bağlantı başına aldığı çerçeveyi yazıyor). Kalan küçük iş
   (bir sonraki küçük düzeltme paketine): `yanki.realtime.delivery.resync_required` sayacı belgelendiği gibi yalnız
   gerçekten kuyruğa konan çerçeveyi saysın (bugün her taşma olayını sayıyor).
-- Çalışıyor: `m4-search-files` (karar turu), `m4-desktop-leave`, `m4-loopback-mesh`, `m4-pilot-keys`.
+- `m4-pilot-keys` birleşti (2026-12-06): pilot aracı web'in taşınan metinlerini yeni yerinde arıyor, eksik anahtar artık
+  açık bir hatadır; araç ve masaüstü koşumu web'in kaynaklarını kullandığını bildirir. `main` bundan sonra ilk kez
+  önbelleksiz, bütünüyle doğrulandı (32880a1, 09:55Z).
+- `m4-loopback-mesh` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). **Geliştirme makinesinde bizim hiçbir
+  programımız yerel adres dışında dinlemez.** Ağ dinleyicisi isteğe bağlı bir dinleme adresi aldı
+  (`Yanki:Cluster:MeshListenAddress`): verilmezse eskisi gibi her adreste dinler (ayrı makinelerdeki düğümler); verilirse
+  yalnız o adreste dinler ve düğüm eşlerinin arayacağı ad olarak kayda bu adresi yazar (aksi halde tek makinedeki küme
+  kurulamıyordu: eşler makine adını arıyordu). Reddedilenler, hepsi ayarın adıyla ve açılışta: ana bilgisayar adı,
+  belirsiz/yayın adresi, bağlantı yerel adres, bu makinenin hiçbir ağ kartında olmayan adres. Test düğümleri ve küme
+  aracı `127.0.0.1` verir. Koruma: bütünleştirme testlerinin kurduğu her sunucu ve akışların test düğümü, yerel adres
+  dışında dinleyecekse bir şey bağlanmadan önce açılmayı reddeder; testin başlattığı `yanki.exe` hem bağımsız değişkenleriyle
+  hem açtığı soketlerle denetlenir. Kanıt: güvenlik duvarının hiç görmediği bir çalışma klasöründe bütün .NET testleri ve
+  web akışları koştu; o klasörü anan kural sayısı önce de sonra da 0, pencere yok. Liderin kararları: koruma sınıfı ürün
+  derlemesinde durur ama ürün onu hiç kaydetmez (test düğümü ürünün kendi giriş noktasını çalıştırdığı için); test düğümüne
+  tanınan iç erişim öteki test projeleriyle aynı yerde, proje dosyasında; yönetim API belgesindeki düğüm satırı düzeltildi.
+  `yanki doctor`'a dinleme adresi satırı küçük düzeltme paketine kaldı.
+- Çalışıyor: `m4-search-files` (karar turu), `m4-desktop-leave`.
 - Sıradaki küçük düzeltme paketi (`m4-followups-2`): yeniden eşitleme sayacının anlamı; yönetici dosya ekranında
-  `files.upload_stalled_parts` serisi (iki dilde).
+  `files.upload_stalled_parts` serisi (iki dilde); `yanki doctor`'ın ağ satırında dinleme adresi (verilmişse; bu makinede
+  yoksa uyarı).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
