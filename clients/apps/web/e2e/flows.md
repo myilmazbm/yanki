@@ -86,6 +86,7 @@ indirmesi, ağ kesintisinden dönüş, pencere giderken süren yükleme) masaüs
 adımlarını (`flows/chat.ts`, `flows/files.ts`, `flows/text.ts`, `serverView`) kullanır: `clients/apps/desktop/README.md`,
 "Ürünün akışları kabukta". Çıkış kriterinin 2. satırının **kesinti akışı** (100 MB, üç gerçek kesinti) iki yüzeyde de oradan
 koşar: `node harness/main.ts cut-desktop` kabukta, `cut-web` kurulu Edge'de; `pnpm e2e`'ye girmez (bir koşusu ~2 dk'dır).
+Bugün yalnız düğüme haber verilen kesintilerde geçer; sessiz kesinti türü ve açık karar oradaki README'dedir.
 
 ## Bilerek yazılmayanlar
 
