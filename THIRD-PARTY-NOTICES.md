@@ -6136,7 +6136,7 @@ Applies to: `utf8_iter` 1.1.0, `utf_types` 1.0.0.
 Applies to: `@bufbuild/protobuf` 2.14.1.
 
 ```text
-(The package carries no licence file; the standard Apache-2.0 AND BSD-3-Clause text follows, with the holder its author field names.)
+(The package carries no licence file; the standard Apache-2.0 AND BSD-3-Clause text follows; its author field is empty, so it names no copyright holder.)
 
                                  Apache License
                            Version 2.0, January 2004
@@ -12305,7 +12305,7 @@ SOFTWARE.
 Applies to: `webview2-com-macros` 0.8.1, `webview2-com-sys` 0.39.1, `webview2-com` 0.39.1.
 
 ```text
-(The crate carries no MIT licence file; the standard text follows, with the holder its authors field names.)
+(The crate carries no MIT licence file; the standard text follows; its authors field is empty, so it names no copyright holder.)
 
 MIT License
 

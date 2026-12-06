@@ -691,6 +691,15 @@ function spdxIds(node) {
   return node.id ? [node.id] : node.items.flatMap(spdxIds);
 }
 
+/**
+ * The end of the note before a standard text: who the holder line names. Only MIT and BSD-3-Clause have one; when the
+ * package names nobody, the note says so instead of promising a holder.
+ */
+function holderNote(ids, holder, field) {
+  if (!ids.some((id) => id === 'MIT' || id === 'BSD-3-Clause')) return '';
+  return holder ? `, with the holder its ${field} field names` : `; its ${field} field is empty, so it names no copyright holder`;
+}
+
 function standardLicenseText(id, holder) {
   const line = holder ?? 'Copyright holder: not named in the package.';
   if (id === 'MIT') return `MIT License\n\n${line}\n\n${MIT_TEXT}`;
@@ -750,7 +759,7 @@ function describeCrate(crate) {
       const holder = authors.length > 0 ? `Copyright (c) ${authors.join(', ')}` : undefined;
       const standard = missing.map((id) => standardLicenseText(id, holder));
       if (standard.every(Boolean)) {
-        const note = `(The crate carries no ${missing.join(' or ')} licence file; the standard text follows, with the holder its authors field names.)`;
+        const note = `(The crate carries no ${missing.join(' or ')} licence file; the standard text follows${holderNote(missing, holder, 'authors')}.)`;
         text = [...chosen.map((file) => file.text), note, ...standard].join('\n\n');
       }
     }
@@ -857,7 +866,7 @@ function licenseTextOf(pkg, used) {
   if (texts.some((text) => text === undefined)) return undefined;
   // A NuGet package that declares an SPDX expression carries no file by design: its nuspec names the holder. An npm
   // package without a licence file is named in the report.
-  return { text: texts.join('\n\n'), own: pkg.ecosystem === 'nuget' && (holder !== undefined || used === 'Apache-2.0') };
+  return { text: texts.join('\n\n'), holder, own: pkg.ecosystem === 'nuget' && (holder !== undefined || used === 'Apache-2.0') };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1054,7 +1063,7 @@ const classify = (pkg, where) => {
   const found = licenseTextOf(pkg, used);
   const text =
     found && !found.own
-      ? `(The package carries no licence file; the standard ${used} text follows, with the holder its author field names.)\n\n${found.text}`
+      ? `(The package carries no licence file; the standard ${used} text follows${holderNote(used.split(/\s+AND\s+/), found.holder, 'author')}.)\n\n${found.text}`
       : found?.text;
   if (pkg.problem) report.push(`${pkg.name} ${pkg.version} (${where}): ${pkg.problem}`);
   if (!used) report.push(`${pkg.name} ${pkg.version} (${where}): licence '${pkg.license}' is not plainly permissive`);
