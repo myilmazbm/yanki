@@ -22,7 +22,9 @@ import type { Sha256, TransferFailure } from './transfer.js';
  * at once, at most ten, with the composer's text as the caption (and its typed mentions, and the
  * thread root when the composer is a thread's: {@link FileSetExtras}). Every file uploads on its own
  * (resuming from network cuts); the message enters the send queue only once every file of the
- * set has completed, so it never holds the conversation's send order while it uploads. A cancelled
+ * set has completed, so it never holds the conversation's send order while it uploads. A set
+ * selected with `hold` (the web's draft: the uploads start when the files are chosen, the message
+ * goes when the person sends) also waits for `send`, which gives it its caption. A cancelled
  * file leaves the set; a failed one keeps the set with retry and remove. Uploads in flight count as
  * pending work for the sign-out warning and the tab take-over (`ChatClient.addPendingWork`). A
  * reload cannot resume a set (T12): the next page finds it in the key/value area, cancels its
@@ -62,6 +64,11 @@ export interface FileSetView {
   /** The thread root, when the set answers in a thread. */
   parentId?: string;
   files: readonly FileView[];
+  /**
+   * Selected with `hold` and not sent yet (a draft): its uploads run, its message waits for
+   * {@link FileSender.send}. Absent once sent, and for a set selected without `hold`.
+   */
+  held?: true;
   /**
    * Every file completed but the message could not be queued (`notQueued`): the set stays;
    * `setCaption` and then `retrySet` queue it again, `cancelSet` gives it up.
@@ -107,9 +114,19 @@ export interface FileSenderOptions {
   api?: UploadApi;
 }
 
+/** How a set starts. */
+export interface FileSelectOptions {
+  /**
+   * The uploads start at once but the message waits for {@link FileSender.send} (the person sends
+   * when they are ready, T12); without it the message is queued as soon as every file completed.
+   */
+  hold?: boolean;
+}
+
 export interface FileSender extends EventSubscriber<FileSenderEvents> {
   /**
-   * Start a set: validates every file against the contract's bounds and the node's limit, the
+   * Start a set: validates every file against the contract's bounds (the size against M4's ceiling:
+   * the node's own limit, possibly changed since it was announced, is the server's to apply), the
    * caption's length (throws {@link FileInputError}) and `extras` (throws `YankiSendError`, as
    * `ChatClient.send`) before anything is opened, then uploads them. Feature level 4 only.
    */
@@ -118,7 +135,14 @@ export interface FileSender extends EventSubscriber<FileSenderEvents> {
     files: readonly FileInput[],
     caption?: string,
     extras?: FileSetExtras,
+    options?: FileSelectOptions,
   ): string;
+  /**
+   * Send a held set: its caption and extras (checked as in `select`; a refusal throws and changes
+   * nothing), then its message is queued once every file completed (at once if they have). A set
+   * that is not held is left alone.
+   */
+  send(setId: string, caption: string, extras?: FileSetExtras): void;
   /** The sets in progress (uploading, holding a failed file, or not queued), oldest first. */
   sets(): FileSetView[];
   /**
@@ -164,6 +188,8 @@ interface SetRecord {
   caption: string;
   extras: FileSetExtras;
   files: FileRecord[];
+  /** Waits for `send` (`FileSelectOptions.hold`). */
+  held?: boolean;
   /** The message is being queued: no second send, no more changes. */
   queuing?: boolean;
   notQueued?: NotQueuedReason;
@@ -371,7 +397,8 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
    * pending) until the queued send is durable, so no moment exists where neither holds the work.
    */
   async function queueIfDone(set: SetRecord): Promise<void> {
-    if (sets.get(set.id) !== set || set.queuing === true || set.files.length === 0) return;
+    if (sets.get(set.id) !== set || set.queuing === true || set.held === true) return;
+    if (set.files.length === 0) return;
     if (!set.files.every((f) => f.state === 'done')) return;
     set.queuing = true;
     delete set.notQueued;
@@ -431,7 +458,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
     },
     listenerCount: (event) => emitter.listenerCount(event),
 
-    select(conversationId, files, caption = '', extras) {
+    select(conversationId, files, caption = '', extras, selectOptions) {
       const state = chat.store.getState();
       if (state.featureLevel < FEATURE_LEVEL_M4) throw new FileInputError('feature-level');
       if (files.length === 0) throw new FileInputError('no-files');
@@ -441,13 +468,14 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
       // Every file is checked before anything is opened.
       const requests = files.map((input, index) => ({
         input,
-        request: fileRequest(cid, input, state.limits.maxFileBytes, index),
+        request: fileRequest(cid, input, index),
       }));
       const set: SetRecord = {
         id: `set-${(nextId++).toString()}`,
         conversationId: cid,
         caption,
         extras: setExtras,
+        ...(selectOptions?.hold === true ? { held: true } : {}),
         files: requests.map(({ input, request }, index) => {
           return {
             key: index.toString(),
@@ -474,6 +502,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         conversationId: set.conversationId,
         caption: set.caption,
         ...(set.extras.parentId === undefined ? {} : { parentId: set.extras.parentId }),
+        ...(set.held === true ? { held: true as const } : {}),
         ...(set.notQueued === undefined ? {} : { notQueued: set.notQueued }),
         files: set.files.map((f) => {
           const view: FileView = {
@@ -495,6 +524,16 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
       const next = checked(caption, extras ?? set.extras);
       set.caption = caption;
       set.extras = next;
+    },
+
+    send(setId, caption, extras) {
+      const set = sets.get(setId);
+      if (set?.held !== true) return;
+      set.extras = checked(caption, extras ?? set.extras);
+      set.caption = caption;
+      delete set.held;
+      changed();
+      void queueIfDone(set);
     },
 
     retrySet(setId) {

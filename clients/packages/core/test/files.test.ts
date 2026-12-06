@@ -349,6 +349,80 @@ describe('one selection is one message (T12)', () => {
     await next.dispose();
   });
 
+  it('holds a set until it is sent, before or after its uploads complete', async () => {
+    const w = await world();
+    const queued: string[] = [];
+    w.sender.on('queued', (setId) => queued.push(setId));
+    const file = (seed: number) => ({ source: sourceOf(bytesOf(10, seed)), name: 'a.txt' });
+    const done = w.sender.select(w.conversationId, [file(1)], '', {}, { hold: true });
+    await until(w, () => w.sender.sets()[0]?.files[0]?.state === 'done', 'the held file completes');
+    await w.settle();
+    // Completed, not queued: a draft that still counts as pending work.
+    expect(w.sender.sets().map((set) => set.held)).toEqual([true]);
+    expect(queued).toEqual([]);
+    expect(w.chat.outbox.list()).toEqual([]);
+    expect(w.chat.hasPendingOperations()).toBe(true);
+
+    // A caption over the limit changes nothing.
+    expect(() => {
+      w.sender.send(done, 'x'.repeat(4_001));
+    }).toThrow(/caption-too-long/);
+    await w.settle();
+    expect(w.sender.sets()[0]?.held).toBe(true);
+    expect(queued).toEqual([]);
+
+    // Sent after completing: queued at once, with its caption.
+    w.sender.send(done, 'sonra yazdım');
+    await until(w, () => queued.length === 1, 'queued');
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    expect((await ownFileMessage(w))?.displayBody).toBe('sonra yazdım');
+
+    // Sent before completing: no longer held, queued when its upload completes.
+    let lets: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (lets = resolve));
+    const slow = w.sender.select(
+      w.conversationId,
+      [
+        {
+          source: { size: 10, read: (s, e) => gate.then(() => bytesOf(10, 2).slice(s, e)) },
+          name: 'b.txt',
+        },
+      ],
+      '',
+      {},
+      { hold: true },
+    );
+    w.sender.send(slow, 'önce yazdım');
+    expect(w.sender.sets()[0]?.held).toBeUndefined();
+    expect(queued).toHaveLength(1);
+    lets();
+    await until(w, () => queued.length === 2, 'queued when done');
+    await until(w, () => w.chat.outbox.list().length === 0, 'acked');
+    const views = await w.chat.messageViews(w.conversationId, { limit: 10 });
+    expect(views.filter((v) => v.attachments !== undefined).map((v) => v.displayBody)).toEqual([
+      'sonra yazdım',
+      'önce yazdım',
+    ]);
+    expect(w.chat.hasPendingOperations()).toBe(false);
+  });
+
+  it('opens a file over the announced limit and follows the answer; refuses one over the ceiling', async () => {
+    const w = await world();
+    const sized = (size: number) => ({
+      source: { size, read: (s: number, e: number) => Promise.resolve(new Uint8Array(e - s)) },
+      name: 'büyük.bin',
+    });
+    // Over M4's ceiling: refused before anything is opened.
+    expect(() => w.sender.select(w.conversationId, [sized(134_217_729)])).toThrow(/file-too-large/);
+    expect(w.server.uploads).toEqual([]);
+    // Over the announced 100 MiB, under the ceiling: the open goes (no file byte), the node's
+    // answer decides; this one still refuses it, named against the announced limit.
+    w.sender.select(w.conversationId, [sized(110 * 1024 * 1024)]);
+    await until(w, () => w.sender.sets()[0]?.files[0]?.state === 'failed', 'refused');
+    expect(w.sender.sets()[0]?.files[0]?.failure).toBe('too-large');
+    expect(w.server.uploads.map((r) => [r.method, r.status])).toEqual([['POST', 422]]);
+  });
+
   it('refuses what the contract refuses before anything is opened', async () => {
     const w = await world();
     const file = { source: sourceOf(bytesOf(4)), name: 'a.png' };

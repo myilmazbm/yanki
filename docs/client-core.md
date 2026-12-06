@@ -877,7 +877,9 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
 
 - **Bir seçim bir mesajdır.** `select(c, dosyalar, açıklama)` her dosyayı (`FileInput`: `source` (`UploadSource`: `size`,
   `read(start, end)`), `name`, `mediaType`, `width`/`height`, `placeholder`, `thumbnail`) hiçbir şey açılmadan sözleşmenin
-  sınırlarına karşı denetler (`FileInputError`: düzey 4 değil, dosya yok, 10'dan fazla, boş, `maxFileBytes`'tan büyük,
+  sınırlarına karşı denetler (`FileInputError`: düzey 4 değil, dosya yok, 10'dan fazla, boş, M4'ün tavanından
+  (`MAX_FILE_BYTES_CEILING`, 128 MiB) büyük; duyurulan `maxFileBytes` eski olabileceğinden ondan büyük ama tavanın altındaki
+  dosyanın açma isteği gider ve sunucunun yanıtı geçerlidir,
   boyutlardan biri ya da aralık dışı, yer tutucu blurhash değil, küçük resim JPEG/PNG/WebP değil ya da 262.144 bayttan büyük,
   açıklama uzun). Ad 100 UTF-16 birimine ortasından `…` ile kısaltılır (uzantı kalır), denetim karakteri ve eşsiz vekil `_`
   olur; tür küçük harfe ve parametresize çevrilir, kullanılamazsa `application/octet-stream`. Dosyalar ayrı ayrı yüklenir;
@@ -892,6 +894,11 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
   (ve verilirse ekstraları) aynı denetimle değiştirir (`caption-too-long`). Gönderim kuyruğa giremezse (`send`'in reddi ya da
   depo hatası) küme kalır: `notQueued(setId, neden)` olayı, `FileSetView.notQueued`; kullanıcı açıklamayı düzeltip `retrySet`
   ile yeniden dener ya da `cancelSet` ile vazgeçer.
+- **Tutulan küme.** `select(c, dosyalar, açıklama, ekstralar, { hold: true })` yüklemeleri hemen başlatır ama mesajı
+  `send(setId, açıklama, ekstralar?)` çağrılana kadar sıraya koymaz (web'in taslak kümesi: kişi gönderince gider, T12);
+  `FileSetView.held` o sırada `true`'dur, küme bekleyen iş sayılır. `send` açıklamayı ve ekstraları `select` gibi denetler
+  (ret atar ve hiçbir şeyi değiştirmez), tutmayı bırakır; dosyalar bitmişse mesaj hemen, bitmemişse bitince sıraya girer.
+  Tutulmayan kümede `send` bir şey yapmaz; `hold` verilmezse gönderici eskisi gibi davranır.
 - **Sürdürme** (`Transfer`, çıkış satırı 2). Parçalar sırayla, her biri SHA-256'sı `Content-Digest`'te gider. Her geçici
   hatadan sonra (yanıt yok, `429`, `5xx`, `503`) 1 sn → ×2 → 30 sn (sapmalı) beklenir ve bir şey göndermeden önce durum
   okunur: kaydedilmiş parça (`receivedParts`, sunucunun sözü) hiçbir zaman yeniden gönderilmez; kesinti parçanın ortasında,
@@ -918,10 +925,10 @@ kaybolacağını söyler. M3 istemcisi bunu yapamaz (`docs/operations.md`).
   `retryFile` düzey dönünce sürdürür); iptal edilemeyen oturum sunucuda süresi dolunca düşer.
 
 **`m4-web-files`'ın çağırabildikleri ve vermesi gerekenler.** Çağırır: `createFileSender` ve `FileSender`'ın üyeleri
-(`select`, `sets`, `setCaption`, `cancelFile`, `retryFile`, `retrySet`, `cancelSet`, `hasPending`, `interrupted`, `dispose`,
+(`select` (`hold` dahil), `send`, `sets`, `setCaption`, `cancelFile`, `retryFile`, `retrySet`, `cancelSet`, `hasPending`, `interrupted`, `dispose`,
 olaylar `changed`, `queued`, `notQueued`), `MessageView.attachments`, `ChatState.limits.maxFileBytes` / `unscannedDownloadAllowed`,
 `ChatClient.renameGroup`, `ConversationView.joinedAt`, `storeNewer` + `wipeNewerStore`, `shortenFileName`,
-`normalizeMediaType`, `MAX_THUMBNAIL_BYTES`. Verir: `UploadFetch` (ikili gövde, `signal`), `UploadSource` (`File`'ın
+`normalizeMediaType`, `MAX_THUMBNAIL_BYTES`, `MAX_FILE_BYTES_CEILING`. Verir: `UploadFetch` (ikili gövde, `signal`), `UploadSource` (`File`'ın
 `slice().arrayBuffer()`'ı), küçük resim, boyutlar (yönü uygulanmış) ve blurhash, `kv`; metinler (i18n) ve
 `FileInputError.reason` / `TransferFailure` karşılıkları. İndirme ve önizleme adresleri aynı kökenden GET'tir
 (`/api/v1/conversations/{c}/attachments/{id}`, `…/preview`); çekirdek onları çağırmaz.
