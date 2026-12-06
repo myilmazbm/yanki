@@ -41,6 +41,9 @@ internal sealed class SeedArguments
           feed-bench The search feed's rebuild read page by page, with the file messages per page (m4-search-files;
                      a seed that wrote its messages): [--prepare-files n (once: the n oldest text messages become
                      file messages)] [--pages n (40)] [--limit n (FeedBatchSize)] [--rounds n (5)] [--report <file>]
+          reads      The reads M4 changed, before and after (m4-measure; in process, the product's data layer, one call at a
+                     time; writes into the busiest group): [--warmup n (300)] [--measured n (3000)] [--rounds n (2)]
+                     [--report <file>]. Never migrates; on M4's build it adds the 500-file-message catch-up read.
 
         Plan (run; stored at the first run, a resume must pass the same values):
           --seed <n> (1)  --users <n> (1000)  --dm-min <n> (5)  --dm-max <n> (200)  --dm-alpha <x> (1.2)
@@ -59,6 +62,8 @@ internal sealed class SeedArguments
 
         Writing (run):
           --batch-rows <n> (200000)  --tail-batch <n> (2000)  --keep-indexes  --report <file>
+          --schema-to <migration id>  Migrates only up to that migration (a database at an older schema, e.g. M3's last,
+                                      to measure the next migration on; m4-measure-tools)
 
         Sessions (run, sessions):
           --session-hours <n> (48)          How long seeded sessions stay usable.
