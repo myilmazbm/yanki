@@ -45,8 +45,8 @@ export interface Person {
   newTab(path?: string): Promise<Page>;
   /** The server's view with this person's session (`Authorization: Bearer`). */
   readonly api: ServerView;
-  /** WebSockets of this person's tabs that are open now. */
-  openSockets(): number;
+  /** WebSockets of this person's tabs that are open now (of `tab` only, when given). */
+  openSockets(tab?: Page): number;
   /**
    * Cuts the connection like a lost network (`cuttable` people only): the open WebSockets close
    * abnormally, new ones fail, the browser reports itself offline and HTTP fails.
@@ -278,10 +278,11 @@ export const test = base.extend<Fixtures>({
           },
         );
       }
-      const sockets = new Set<WebSocket>();
+      // Each open socket with the tab it belongs to.
+      const sockets = new Map<WebSocket, Page>();
       context.on('page', (tab) =>
         tab.on('websocket', (socket) => {
-          sockets.add(socket);
+          sockets.set(socket, tab);
           socket.on('close', () => sockets.delete(socket));
         }),
       );
@@ -313,7 +314,10 @@ export const test = base.extend<Fixtures>({
         context,
         page,
         api,
-        openSockets: () => sockets.size,
+        openSockets: (tab?: Page) =>
+          tab === undefined
+            ? sockets.size
+            : [...sockets.values()].filter((owner) => owner === tab).length,
         async cut() {
           if (options.cuttable !== true) throw new Error('person was not made cuttable');
           cutOff = true;
