@@ -2023,16 +2023,35 @@ kimlik doğrulaması isteyen (407) bir proxy'de ikinci yol sınanmadı (laboratu
    anahtarının SHA-256'sı kabuğa derlenmiş listede olmalıdır (görünen ad değil; liste sertifika değişimine izin verir).
 7. Kullanıcı uzaktayken (pencere kapalı, tepside; ya da on dakikadır klavye ve fare kullanılmamış) bildirimi bir kez daha
    alır: paket hâlâ sunuluyorsa (aynı sürüm, aynı SHA-256; arada geri çekilmemiş ve daha yenisi çıkmamış) aynı denetimi bir
-   kez daha yapar, tanıtıcı açıkken `msiexec /i <dosya> /qn /norestart RELAUNCH=1`'i başlatır ve kapanır. Kurucu dosyaları
-   değiştirir ve yeni sürümü `--after-update` ile açar; devir pencere tepsideyken yapıldıysa yeni sürüm de tepside açılır.
-   Paket artık sunulmuyorsa silinir ve hiçbir şey kurulmaz.
+   kez daha yapar ve tanıtıcı açıkken `msiexec /i <dosya> /qn /norestart RELAUNCH=1`'i başlatır. Paket artık sunulmuyorsa
+   silinir ve hiçbir şey kurulmaz.
+8. Başlattığı `msiexec`'i **beş saniye** izler (tanıtıcı hâlâ açık). Kurulum başlamadan gelen retler bu sürede döner:
+   kurulumun yasak olduğu paket açılırken, başka bir kurulumun sürdüğü kurulumun ilk adımında; Windows Installer hizmetinin
+   soğuk başlaması bir iki saniye ekler. Daha uzun beklemek yalnız sürmekte olan kurulumu geciktirirdi (paketin Yeniden
+   Başlatma Yöneticisi `InstallValidate`'te hâlâ bekleyen kabuğu kapatır). Kimse beklemez: devir yalnız kullanıcı uzaktayken
+   yapılır. Sonuç `msiexec`'in çıkış kodudur:
 
-**Kurulum başarısız olursa** eski sürüm kurulu kalır, ama kabuk devirde kapandığı için kullanıcı onu yeniden açana kadar
-kapalıdır; açıldığında köşedeki not yeni sürümün kurulamadığını ve BT'ye başvurulmasını söyler. Sonunda sürümü değişmemiş
-bir deneme o paket için kullanıcı istemeden yeniden denenmez (17.1, liderin ikinci kuralı): kabuk `msiexec`'in çıkış kodunu
-göremez, ve 0, 3010 ve 1618 dışındaki her kod o paket için kalıcıdır (sık görülen 1625: kullanıcı kurulumu sistem ilkesiyle
-yasak). Daha yeni bir paket (yeni sürüm ya da yeniden yayımlanmış paket) hemen denenir. Kullanıcının yeniden denemeyi
-başlatabileceği bir yol M4'te yoktur; o masaüstü bir sonraki sürümü bekler ya da BT'nin dağıtımıyla güncellenir.
+   | `msiexec` | Kabuk ne yapar | Kullanıcı ne görür | Günlük |
+   |---|---|---|---|
+   | Beş saniyenin sonunda hâlâ çalışıyor, ya da 0, 3010 (1641) ile bitti | Kurulum sürüyor: kabuk kapanır; kurucu dosyaları değiştirir ve yeni sürümü `--after-update` ile açar (devir pencere tepsideyken yapıldıysa yeni sürüm de tepside açılır) | "Yeniden başlıyor", sonra "güncellendi" | `update.installer-running` (`code` yoksa süreç sürüyordu) |
+   | 1618 (başka bir kurulum sürüyor: Windows Update, yazılım dağıtımı, başka bir MSI) | Hiçbir şey kurulmadı, paket sağlam: uygulama açık kalır, doğrulanmış paket saklanır, deneme sayılmaz. En erken **15 dakika** sonra (15–20 dk arası rastgele bir anda) yeniden bakar ve yine kullanıcı uzaktayken devreder; arada sayfanın "bak"ı devri öne almaz. Döngü olmaz: her deneme sessiz anı ve bildirimin yeniden alınmasını bekler | "Hazır, uzaklaştığınızda yeniden başlayacak" kalır | `update.install-busy`, sonra `update.not-installing` (`another installation was running`) ya da yeni devir |
+   | Başka her kod (ör. 1625: kullanıcı kurulumu ilkeyle yasak; 1603) | Kurulum başlamadan reddedildi: uygulama açık kalır, durum "kurulamadı" olur, kod kaydedilir; o paket kullanıcı istemeden yeniden denenmez (aşağıda) | "Kurulamadı; tepsi menüsünden yeniden deneyin ya da BT'ye başvurun" | `update.install-refused` (`code`) |
+
+**Kurulum başarısız olursa** eski sürüm kurulu kalır. Kurulum başlamadan reddedildiyse (8. adım) uygulama hiç kapanmaz.
+Kabuk kapandıktan sonra başarısız olduysa uygulama kullanıcı yeniden açana kadar kapalıdır; açılışta sürüm değişmemişse
+(`update.install-failed`) durum "kurulamadı" olur. Her iki durumda da o paket kullanıcı istemeden yeniden denenmez (17.1,
+liderin ikinci kuralı); daha yeni bir paket (yeni sürüm ya da yeniden yayımlanmış paket) hemen denenir.
+
+**Kullanıcının yeniden denemesi.** Durum "kurulamadı" iken (yalnız kullanıcının kendi kopyasında) tepsi simgesinin menüsünde
+**"Güncellemeyi yeniden dene"** (İngilizce Windows'ta "Try the update again") bulunur. Seçilince o paketin bir kez daha
+devredilmesine izin verilir ve kabuk hemen bakar; devir yine kullanıcı uzaktayken (pencere tepsideyken hemen) yapılır ve
+uygulama kurulum için kapanır. Aynı paket için günde en çok bir kez: deneme yine başarısız olursa öğe ertesi güne kadar
+menüde görünmez, böylece kurulumun hiç olamayacağı bir makinede uygulama tekrar tekrar kapanmaz. Sayfanın bu yola erişimi
+yoktur (köprü değişmedi). **Yöneticinin yapacağı**: kodu günlükten okuyun (`update.install-refused` ya da açılıştaki
+`update.install-failed`'in `code`'u; kabuk kapandıktan sonraki bir hatanın kodu kabukta yoktur, Windows Uygulama
+günlüğünde MsiInstaller kaynağının 1033 olayındadır). 1625'te kullanıcı kurulumuna izin verin ya da uygulamayı makineye
+kurun (17.1); 1603'te `msiexec /i <paket> /l*v <log>` ile aynı makinede kurulumu elle deneyip logu okuyun; düzeltmeden
+sonra kullanıcıya menüden yeniden denemesini söyleyin ya da düzeltilmiş paketi yayımlayın (yeni SHA-256 hemen denenir).
 
 **Sürüm değerleri derlemede verilir, depoda durmaz.** Kabuğun güvendiği bildirim anahtarları `YANKI_UPDATE_KEYS` (açık
 anahtarların SubjectPublicKeyInfo DER'i, standart base64, virgülle), beklenen imzalayanlar `YANKI_UPDATE_SIGNERS`
@@ -2046,7 +2065,8 @@ MSI'ın sürümüyle aynı olmalıdır.
 **Kullanıcı ne görür.** Pencerenin köşesinde küçük, odak almayan bir not (yalnız masaüstü uygulamasında): BT'nin kopyasında
 "yeni sürüm çıktı, BT güncelleyecek"; kendi kopyasında "yeni sürüm hazırlanıyor", "hazır, uzaklaştığınızda yeniden
 başlayacak", "yeniden başlıyor"; yeni sürüm açıldığında "güncellendi"; kurulum olmadıysa "yeni sürüm kurulamadı,
-kullandığınız sürüm çalışıyor, BT'ye başvurun". Soru sormaz, onay istemez. **Yönetici** ne gördüğünü
+kullandığınız sürüm çalışıyor; tepsi menüsündeki 'Güncellemeyi yeniden dene' ile tekrar deneyebilir ya da BT'ye
+başvurabilirsiniz". Başka bir kurulum sürdüğü için ertelenen devirde not "hazır" kalır. Soru sormaz, onay istemez. **Yönetici** ne gördüğünü
 `yanki updates list` ve denetim günlüğüyle bilir; masaüstlerinin hangi sürümde olduğu sunucuya bildirilmez (M4'te yok).
 
 **Bir masaüstü neden güncellenmedi.** Kabuğun günlüğü `%LOCALAPPDATA%\Yanki\Desktop\logs\shell.jsonl`'dir (kişisel veri
@@ -2062,8 +2082,13 @@ taşımaz; düğümün kökenini taşır). `update.` ile başlayan satırlar:
 | `update.not-installing` | Yeni sürüm var ama bu kopya kurmuyor: `installed for the machine`, `no pinned signer in this build`, `earlier attempts failed` |
 | `update.package` | Paket indirmesi: yol, süre, hata |
 | `update.offer-changed` / `update.recheck-failed` | Devirden hemen önce: paket artık sunulmuyor (geri çekildi ya da daha yenisi var; paket silindi) / bildirim alınamadı (devir bir sonraki bakışa kaldı) |
-| `update.handed-over` | `msiexec`'e verildi |
-| `update.applied` / `update.install-failed` | Açılışta son devrin sonucu: yeni sürüm çalışıyor / eski sürüm hâlâ çalışıyor |
+| `update.handed-over` | `msiexec`'e verildi (`attempt`: o paketin kaçıncı devri) |
+| `update.installer-running` | İzlemenin sonu: kurulum sürüyor (`code` yok) ya da başarıyla bitti (`code` 0, 3010); kabuk kapanıyor |
+| `update.install-busy` | `msiexec` 1618 döndü: başka bir kurulum sürüyor; deneme sayılmadı, paket saklandı, `retryMs` sonra yeniden |
+| `update.install-refused` | `msiexec` kurulum başlamadan başka bir kodla döndü (`code`); uygulama açık, durum "kurulamadı" |
+| `update.applied` / `update.install-failed` | Açılışta son devrin sonucu: yeni sürüm çalışıyor / eski sürüm hâlâ çalışıyor (`code`: devirde döndüyse `msiexec`'in kodu; `granted`: kullanıcının izni kullanılmadı) |
+| `update.user-retry` | Kullanıcı tepsi menüsünden yeniden denemeyi seçti (`accepted`: izin verildi mi) |
+| `tray.menu` | Tepsi menüsü yeniden kuruldu (`items`; `update-retry` yeniden deneme öğesidir) |
 | `update.store-failed` | Sıra ya da deneme kaydı yazılamadı (disk); bu bakışta hiçbir şey yapılmadı |
 
 Bildirim reddi çoğu zaman yayın tarafını gösterir (`unknown key`: kabuğa derlenmemiş anahtarla imza; `sequence`: daha eski bir
@@ -2073,8 +2098,9 @@ yapabilir); masaüstü bir sonraki bakışta sunulan zarfı yeniden kabul eder.
 
 **Laboratuvarın ve CI koşucusunun sınayacakları** (bu makinede kurulum yapılmaz, K13): gerçek `msiexec` devri ve yeniden
 açılma (`--after-update`), tanıtıcı açıkken `msiexec`'in paketi okuyabilmesi, imzalı bir pakette Authenticode kabulü
-(deneme sertifikasının kökü koşucuda güvenilir olmalıdır), başarısız bir kurulumdan sonra eski sürümün açılması, PAC/WPAD
-ve proxy kimlik doğrulamasıyla iki yol. Senaryo: `node harness/main.ts updatereal` (yalnız CI; README).
+(deneme sertifikasının kökü koşucuda güvenilir olmalıdır), başarısız bir kurulumdan sonra eski sürümün açılması, beş
+saniyelik izlemenin gerçek kodları yakalaması (başka bir kurulum sürerken 1618, `DisableUserInstalls` ilkesiyle 1625 ve
+`msiexec`'in `InstallValidate`'e kaç saniyede vardığı), PAC/WPAD ve proxy kimlik doğrulamasıyla iki yol. Senaryo: `node harness/main.ts updatereal` (yalnız CI; README).
 
 ---
 
