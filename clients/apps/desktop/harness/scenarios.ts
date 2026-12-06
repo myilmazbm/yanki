@@ -69,11 +69,18 @@ async function freshData(ctx: Context, name: string): Promise<string> {
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
 export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
 
-/** Scenarios that need files to end clean: the run gets the test node (rig.ts). */
+/**
+ * Scenarios that need files to end clean: a run naming one of them gets the test node (rig.ts) for all its scenarios.
+ * `setup`, `earlylink` and `samename` live in flows.ts but need no file of the node: they stay on the product node.
+ */
 export const TEST_NODE: ReadonlySet<string> = new Set([
   'cut-desktop',
   'cut-web',
-  ...Object.keys(flows),
+  'session',
+  'message',
+  'files',
+  'reconnect',
+  'leaving',
 ]);
 
 export const scenarios: Record<string, Scenario> = {
