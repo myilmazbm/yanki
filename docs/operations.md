@@ -2107,7 +2107,7 @@ taşımaz; düğümün kökenini taşır). `update.` ile başlayan satırlar:
 
 | Satır | Anlamı |
 |---|---|
-| `update.start` | Açılış: kurulum türü (`kind`: `user`, `machine`, `none`), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
+| `update.start` | Açılış: kurulum türü (`installKind`: `user`, `machine`, `none`; `kind` günlüğün kendi anahtarıdır, olayın adı), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
 | `update.off` | Bakmıyor: `not installed` (kurulum klasöründe çalışmıyor) ya da `no trusted key` (anahtarsız derleme) |
 | `update.manifest` | Bildirim isteği: neden (`trigger`: `schedule`, `page`, devirden önceki `hand-over`), köken, yol (`devtools`, `winhttp`), birinci yolun hatası, HTTP durumu |
 | `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`, `refused before`: aynı paket daha önce reddedildi) |
