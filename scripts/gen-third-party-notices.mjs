@@ -26,11 +26,19 @@
 // each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
-// needs a decision: the report names each one and where it is used. What needs a decision differs by ecosystem: for
-// every package, a licence that is not plainly permissive; for a crate also a missing licence text and material bundled
-// under other terms (a licence file of its own inside the crate, native code or binaries). An npm or NuGet package
-// without a licence text is only reported (exit 0 when nothing else is pending) and gets the standard text of its
-// licence.
+// is pending: the owner must decide on it before a release. One rule for NuGet, npm and crates: a package is pending
+// only when it is distributed (it ends up in yanki.exe or next to it, in the published web application, or compiled
+// into the desktop executable) AND either its licence is not plainly permissive, or it brings material or binaries
+// under other or unstated terms into the distributed program. Everything else that deserves a look is reported and
+// leaves the exit code alone:
+//   - a package whose licence is plainly permissive but that carries no licence text gets the standard text, with a note
+//     that says whether the package names a holder;
+//   - a crate that is used only at build time or is not built is listed with its text and reported when its licence is
+//     not plainly permissive or it carries material under other terms, but it is not distributed;
+//   - material under other terms inside a crate (a third-party licence file, vendored sources, binaries) that a reading
+//     found to be tests, examples, benches or build-machine tools only (REVIEWED_OTHER_TERMS, REVIEWED_BUNDLED).
+// Material inside a crate that is compiled into the executable and has not been read yet counts as unstated terms:
+// pending until someone reads it and records the reading in one of those two lists.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -586,7 +594,8 @@ function licensesInText(text) {
 
 // Native code or binaries inside a crate (outside its tests, examples, benches and fuzz targets, which Cargo never
 // builds into a dependent). Each one is reported; a crate whose files were read is named here with the exact list, so
-// that a new or changed file is reported again. `pending` keeps it in the decision list whatever the reading said.
+// that a new or changed file counts as unread again. `linked` records that the reading found them compiled or linked
+// into the executable: the crate is pending when it is compiled in.
 const BUNDLED_FILE = /\.(c|cc|cpp|cxx|m|mm|asm|s|dll|lib|a|o|obj|exe|so|dylib|wasm)$/i;
 const SKIPPED_DIRS = new Set(['tests', 'examples', 'benches', 'fuzz', 'target', '.github']);
 const REVIEWED_BUNDLED = new Map([
@@ -620,10 +629,27 @@ const REVIEWED_BUNDLED = new Map([
         'x86/WebView2Loader.dll.lib',
         'x86/WebView2LoaderStatic.lib',
       ],
-      pending: true,
+      linked: true,
       note:
         "Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is " +
         'linked statically into the executable. The crate states no licence for them and carries no licence text',
+    },
+  ],
+]);
+
+// Licence files inside a crate that cover material under terms other than the crate's own and not plainly permissive,
+// read by hand: the file's path and the other licences the generator finds in it, so that a changed file counts as
+// unread again. `linked` as in REVIEWED_BUNDLED.
+const REVIEWED_OTHER_TERMS = new Map([
+  [
+    'crossbeam-channel',
+    {
+      path: 'LICENSE-THIRD-PARTY',
+      ids: ['BSD-3-Clause', 'CC-BY-3.0'],
+      note:
+        "covers ports of Go's and Rust's channel tests and of a Go example (tests/golang.rs, tests/mpsc.rs, " +
+        'examples/matching.rs), which Cargo does not build into a dependent; the compiled src/ cites only a published ' +
+        'queue algorithm',
     },
   ],
 ]);
@@ -756,7 +782,7 @@ function describeCrate(crate) {
     }
     const missing = option.filter((id) => textsFor(id).length === 0);
     if (missing.length > 0) {
-      reasons.push(`the crate carries no ${missing.join(' or ')} licence text`);
+      looks.push(`the crate carries no ${missing.join(' or ')} licence text; the standard text is reproduced`);
       const authors = crate.authors.map((author) => author.replace(/\s*[<(].*$/, '').trim()).filter(Boolean);
       const holder = authors.length > 0 ? `Copyright (c) ${authors.join(', ')}` : undefined;
       const standard = missing.map((id) => standardLicenseText(id, holder));
@@ -775,31 +801,37 @@ function describeCrate(crate) {
     if (chosen.length > 0) text = chosen.map((file) => file.text).join('\n\n');
   }
 
+  // Material under other terms is reported; it counts towards a decision unless its terms are plainly permissive or a
+  // reading found it outside what the executable is built from.
+  const otherTerms = (file, ids, message) => {
+    if (ids.length > 0 && ids.every((id) => PERMISSIVE.has(id))) return looks.push(message);
+    const reviewed = REVIEWED_OTHER_TERMS.get(crate.name);
+    const same = reviewed && reviewed.path === file.path && reviewed.ids.join(',') === ids.join(',');
+    if (!same) return reasons.push(`${message}, not read yet`);
+    return (reviewed.linked ? reasons : looks).push(`${message}: ${reviewed.note}`);
+  };
   for (const file of top) {
     if (chosen.includes(file)) continue;
     if (file.ids.length > 0 && file.ids.every((id) => own.has(id))) continue; // an option the project does not take
     notices.push(file.text);
     const foreign = file.ids.filter((id) => !own.has(id));
-    if (foreign.length > 0) {
-      const terms = foreign.every((id) => PERMISSIVE.has(id)) ? looks : reasons;
-      terms.push(`${file.path} carries material under ${foreign.join(', ')}`);
-    }
+    if (foreign.length > 0) otherTerms(file, foreign, `${file.path} carries material under ${foreign.join(', ')}`);
   }
   for (const file of nested) {
     notices.push(`${crate.name} ${crate.version}, ${file.path}:\n\n${file.text}`);
-    const terms = file.ids.length > 0 && file.ids.every((id) => PERMISSIVE.has(id)) ? looks : reasons;
-    terms.push(`${file.path} (${file.ids.join(', ') || 'licence not recognised'}) covers material inside the crate`);
+    otherTerms(file, file.ids, `${file.path} (${file.ids.join(', ') || 'licence not recognised'}) covers material inside the crate`);
   }
 
   const bundled = crateFiles(crate.dir, (name) => BUNDLED_FILE.test(name));
   if (bundled.length > 0) {
     const reviewed = REVIEWED_BUNDLED.get(crate.name);
     const same = reviewed && reviewed.files.length === bundled.length && reviewed.files.every((path, i) => path === bundled[i]);
-    if (!same) reasons.push(`bundles native code or binaries: ${bundled.join(', ')}`);
-    else (reviewed.pending ? reasons : looks).push(`${bundled.join(', ')}: ${reviewed.note}`);
+    if (!same) reasons.push(`bundles native code or binaries, not read yet: ${bundled.join(', ')}`);
+    else (reviewed.linked ? reasons : looks).push(`${bundled.join(', ')}: ${reviewed.note}`);
   }
 
-  return { ...crate, license, used, text, notices, reasons, looks, pending: reasons.length > 0 };
+  // Pending only when distributed: a crate used at build time or not built keeps its reasons in the report.
+  return { ...crate, license, used, text, notices, reasons, looks, pending: crate.use === 'compiled in' && reasons.length > 0 };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -886,7 +918,7 @@ function table(packages) {
 
 function desktopTable(crates) {
   const cell = (value) => value.replace(/\|/g, '\\|');
-  const rows = crates.map((crate) => `| \`${crate.name}\` | ${crate.version} | ${cell(crate.license)} | ${cell(crate.used ?? 'decision pending')} | ${crate.use} |`);
+  const rows = crates.map((crate) => `| \`${crate.name}\` | ${crate.version} | ${cell(crate.license)} | ${cell(crate.used ?? (crate.pending ? 'decision pending' : 'none needed: not distributed'))} | ${crate.use} |`);
   return ['| Crate | Version | Licence | Taken under | Use |', '|---|---|---|---|---|', ...rows].join('\n');
 }
 
@@ -940,12 +972,14 @@ function render(server, web, desktop, runtime) {
 
   const pending = all.filter((pkg) => pkg.pending);
   if (pending.length > 0) {
-    lines.push('## Not plainly permissive: decision pending', '');
+    lines.push('## Decision pending', '');
     lines.push(
-      'These packages are in the build today. Their licence is not one of the plainly permissive ones the generator accepts',
-      '(it names the package and where it is used when it runs); their texts are reproduced below so that the file stays',
-      'complete. Each one waits for a decision: replace, remove or accept with its conditions. A crate is also listed when',
-      'it carries no licence text or carries material under terms other than its own (the reason follows its licence).',
+      'These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the',
+      'desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or',
+      'they bring material or binaries under other or unstated terms into the distributed program (for a crate the reason',
+      'follows its licence). Each one waits for the owner\'s decision before a release: replace, remove or accept with its',
+      'conditions. Their texts are reproduced below so that the file stays complete. A package that only lacks a licence',
+      'text gets the standard text and is not listed here, nor is a crate that is used only at build time or not built.',
       '',
     );
     for (const pkg of pending) {
@@ -1072,6 +1106,8 @@ const classify = (pkg, where) => {
   else if (!found) report.push(`${pkg.name} ${pkg.version} (${where}): no licence text in the package and no standard ${used} text in the generator`);
   else if (!found.own) report.push(`${pkg.name} ${pkg.version} (${where}): no licence file in the package; the standard ${used} text is reproduced`);
   if (pkg.natives?.length) report.push(`${pkg.name} ${pkg.version} (${where}): native files ${pkg.natives.join(', ')}`);
+  // The one rule: every NuGet and npm package listed is distributed, and its native files come under its own licence,
+  // so it is pending exactly when that licence is not plainly permissive. A missing text is only reported.
   return { ...pkg, used, text, pending: !used };
 };
 const serverDescribed = server.packages.map((pkg) => classify(describeNugetPackage(pkg), 'yanki.exe'));
@@ -1080,7 +1116,8 @@ const desktopCrates = readDesktopCrates(cargoLock.crates);
 const desktopDescribed = desktopCrates.crates.map(describeCrate);
 for (const crate of desktopDescribed) {
   const where = `desktop application, ${crate.use}`;
-  for (const reason of crate.reasons) report.push(`${crate.name} ${crate.version} (${where}): ${reason}`);
+  const tail = crate.pending ? '' : ' (not distributed, so no decision is needed)';
+  for (const reason of crate.reasons) report.push(`${crate.name} ${crate.version} (${where}): ${reason}${tail}`);
   for (const look of crate.looks) report.push(`${crate.name} ${crate.version} (${where}): ${look}`);
 }
 
@@ -1103,7 +1140,11 @@ console.log(
     `${desktopDescribed.length} crates for ${DESKTOP_TARGET} (${desktopCrates.other.length} of other targets).`,
 );
 if (report.length > 0) {
-  console.error('Needs a decision or a look:');
+  console.error('Reported (each line deserves a look):');
   for (const line of report) console.error(`  ${line}`);
-  process.exit([...serverDescribed, ...webDescribed, ...desktopDescribed].some((pkg) => pkg.pending) ? 2 : 0);
+  const pending = [...serverDescribed, ...webDescribed, ...desktopDescribed].filter((pkg) => pkg.pending);
+  if (pending.length > 0) {
+    console.error(`Pending, the owner must decide before a release: ${pending.map((pkg) => `${pkg.name} ${pkg.version}`).join(', ')}`);
+    process.exit(2);
+  }
 }

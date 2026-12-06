@@ -292,8 +292,8 @@ Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with t
 | `crossbeam-channel` | 0.5.17 | MIT OR Apache-2.0 | MIT | compiled in |
 | `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | MIT | compiled in |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | MIT | build time |
-| `cssparser-macros` | 0.7.1 | MPL-2.0 | decision pending | build time |
-| `cssparser` | 0.38.0 | MPL-2.0 | decision pending | build time |
+| `cssparser-macros` | 0.7.1 | MPL-2.0 | none needed: not distributed | build time |
+| `cssparser` | 0.38.0 | MPL-2.0 | none needed: not distributed | build time |
 | `ctor` | 1.0.14 | Apache-2.0 OR MIT | Apache-2.0 | compiled in |
 | `darling` | 0.24.1 | MIT | MIT | build time |
 | `darling_core` | 0.24.1 | MIT | MIT | build time |
@@ -307,7 +307,7 @@ Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with t
 | `displaydoc` | 0.2.7 | MIT OR Apache-2.0 | MIT | build time |
 | `dom_query` | 0.30.0 | MIT | MIT | build time |
 | `dpi` | 0.1.2 | Apache-2.0 AND MIT | Apache-2.0 AND MIT | compiled in |
-| `dtoa-short` | 0.3.5 | MPL-2.0 | decision pending | build time |
+| `dtoa-short` | 0.3.5 | MPL-2.0 | none needed: not distributed | build time |
 | `dtoa` | 1.0.11 | MIT OR Apache-2.0 | MIT | build time |
 | `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | CC0-1.0 | compiled in |
 | `dyn-clone` | 1.0.20 | MIT OR Apache-2.0 | MIT | build time |
@@ -404,7 +404,7 @@ Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with t
 | `schemars` | 1.2.3 | MIT | MIT | not built |
 | `schemars_derive` | 0.8.22 | MIT | MIT | build time |
 | `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | MIT | compiled in |
-| `selectors` | 0.41.0 | MPL-2.0 | decision pending | build time |
+| `selectors` | 0.41.0 | MPL-2.0 | none needed: not distributed | build time |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | MIT | compiled in |
 | `serde-untagged` | 0.1.9 | MIT OR Apache-2.0 | MIT | compiled in |
 | `serde` | 1.0.229 | MIT OR Apache-2.0 | MIT | compiled in |
@@ -709,26 +709,20 @@ of the lock file without building the shell.
 | `zvariant_derive` | 5.15.1 |
 | `zvariant_utils` | 4.2.0 |
 
-## Not plainly permissive: decision pending
+## Decision pending
 
-These packages are in the build today. Their licence is not one of the plainly permissive ones the generator accepts
-(it names the package and where it is used when it runs); their texts are reproduced below so that the file stays
-complete. Each one waits for a decision: replace, remove or accept with its conditions. A crate is also listed when
-it carries no licence text or carries material under terms other than its own (the reason follows its licence).
+These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the
+desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or
+they bring material or binaries under other or unstated terms into the distributed program (for a crate the reason
+follows its licence). Each one waits for the owner's decision before a release: replace, remove or accept with its
+conditions. Their texts are reproduced below so that the file stays complete. A package that only lacks a licence
+text gets the standard text and is not listed here, nor is a crate that is used only at build time or not built.
 
 - `Microsoft.Data.SqlClient.SNI.runtime` 6.0.3 (yanki.exe): see LICENSE.txt in the package
 - `Microsoft.Identity.Client.NativeInterop` 0.20.6 (yanki.exe): see LICENSE in the package
 - `isbot` 5.2.4 (web application): Unlicense
-- `alloc-stdlib` 0.3.0 (desktop application, compiled in): BSD-3-Clause; the crate carries no BSD-3-Clause licence text
-- `crossbeam-channel` 0.5.17 (desktop application, compiled in): MIT OR Apache-2.0; LICENSE-THIRD-PARTY carries material under BSD-3-Clause, CC-BY-3.0
-- `cssparser-macros` 0.7.1 (desktop application, build time): MPL-2.0; not plainly permissive
-- `cssparser` 0.38.0 (desktop application, build time): MPL-2.0; not plainly permissive
-- `dtoa-short` 0.3.5 (desktop application, build time): MPL-2.0; not plainly permissive
 - `option-ext` 0.2.0 (desktop application, compiled in): MPL-2.0; not plainly permissive
-- `selectors` 0.41.0 (desktop application, build time): MPL-2.0; not plainly permissive
-- `webview2-com-macros` 0.8.1 (desktop application, build time): MIT; the crate carries no MIT licence text
-- `webview2-com-sys` 0.39.1 (desktop application, compiled in): MIT; the crate carries no MIT licence text; arm64/WebView2Loader.dll, arm64/WebView2Loader.dll.lib, arm64/WebView2LoaderStatic.lib, x64/WebView2Loader.dll, x64/WebView2Loader.dll.lib, x64/WebView2LoaderStatic.lib, x86/WebView2Loader.dll, x86/WebView2Loader.dll.lib, x86/WebView2LoaderStatic.lib: Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is linked statically into the executable. The crate states no licence for them and carries no licence text
-- `webview2-com` 0.39.1 (desktop application, compiled in): MIT; the crate carries no MIT licence text
+- `webview2-com-sys` 0.39.1 (desktop application, compiled in): MIT; arm64/WebView2Loader.dll, arm64/WebView2Loader.dll.lib, arm64/WebView2LoaderStatic.lib, x64/WebView2Loader.dll, x64/WebView2Loader.dll.lib, x64/WebView2LoaderStatic.lib, x86/WebView2Loader.dll, x86/WebView2Loader.dll.lib, x86/WebView2LoaderStatic.lib: Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is linked statically into the executable. The crate states no licence for them and carries no licence text
 
 ## Licence and notice texts
 
