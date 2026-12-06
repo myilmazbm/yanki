@@ -1,0 +1,105 @@
+// The browser tab's notifications are a lazy part drawn in the page's first idle period
+// (settings/TabNotifier.tsx): the starting point is what the device held at the tab notifier's
+// first render, so a message that arrives before the part's code is announced, and what the
+// device caught up on before is not.
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { TabNotifier } from '../../src/features/settings/TabNotifier.tsx';
+import { setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
+import { FakeChat, message, providers, SELF } from '../timeline/chat.tsx';
+
+const shown: { title: string; body: string | undefined }[] = [];
+
+class FakeNotification extends EventTarget {
+  static permission: NotificationPermission = 'granted';
+  onclick: (() => void) | null = null;
+  constructor(title: string, options?: NotificationOptions) {
+    super();
+    shown.push({ title, body: options?.body });
+  }
+  close(): void {
+    this.dispatchEvent(new Event('close'));
+  }
+}
+
+const original = globalThis.Notification;
+/** The page's idle periods, run by the test. */
+const idleCallbacks: (() => void)[] = [];
+beforeEach(() => {
+  shown.length = 0;
+  idleCallbacks.length = 0;
+  window.requestIdleCallback = (callback: IdleRequestCallback) => {
+    idleCallbacks.push(() => {
+      callback({ didTimeout: false, timeRemaining: () => 50 });
+    });
+    return idleCallbacks.length;
+  };
+  globalThis.Notification = FakeNotification as unknown as typeof Notification;
+  setNotifyPrefs(SELF, { enabled: true, content: 'full' });
+});
+afterEach(() => {
+  cleanup();
+  setNotifyPrefs(SELF, { enabled: false });
+  globalThis.Notification = original;
+  // jsdom has none: the app falls back to a timer there.
+  Reflect.deleteProperty(window, 'requestIdleCallback');
+});
+
+function renderTab(chat: FakeChat) {
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <TabNotifier />
+        <Outlet />
+      </>
+    ),
+  });
+  const activity = createRoute({
+    getParentRoute: () => root,
+    path: 'activity',
+    component: () => <main />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([activity]),
+    history: createMemoryHistory({ initialEntries: ['/activity'] }),
+  });
+  const Providers = providers(chat);
+  render(
+    <Providers>
+      <RouterProvider router={router} />
+    </Providers>,
+  );
+}
+
+test('a message that arrives before the notifications code is announced; the catch-up is not', async () => {
+  const chat = new FakeChat();
+  // What the device caught up on before the first render.
+  chat.add(message(1, { body: 'caught up' }));
+  renderTab(chat);
+  // The tab notifier is drawn (the page title), the page has not been idle yet: the notifications
+  // part is not drawn.
+  await waitFor(() => {
+    expect(idleCallbacks).toHaveLength(1);
+  });
+  chat.add(message(2, { body: 'arrived early' }));
+  for (const run of idleCallbacks) run();
+
+  await waitFor(() => {
+    expect(shown).toHaveLength(1);
+  });
+  expect(shown[0]?.body).toBe('arrived early');
+
+  chat.add(message(3, { body: 'arrived later' }));
+  await waitFor(() => {
+    expect(shown).toHaveLength(2);
+  });
+  expect(shown[1]?.body).toBe('arrived later');
+});

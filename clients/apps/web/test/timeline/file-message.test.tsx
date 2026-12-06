@@ -16,7 +16,7 @@ import { setLocalePreference } from '@yanki/i18n/web';
 import { VirtuosoMockContext } from 'react-virtuoso';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { attachmentListPart } from '../../src/files/box.tsx';
-import { describe as describeNotification } from '../../src/features/settings/TabNotifier.tsx';
+import { describe as describeNotification } from '../../src/features/settings/notifications.tsx';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { ConversationList } from '../../src/features/sidebar/ConversationList.tsx';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
