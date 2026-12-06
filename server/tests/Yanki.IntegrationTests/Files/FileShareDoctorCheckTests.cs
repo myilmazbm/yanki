@@ -1,9 +1,13 @@
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Domain;
+using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 using Yanki.Data;
 using Yanki.Files;
@@ -59,6 +63,84 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
     }
 
     [RequiresSqlServerFact]
+    public async Task The_check_carries_its_latency_and_warns_when_the_share_is_slow()
+    {
+        Directory.CreateDirectory(_root);
+        var store = new GatedBlobStore(new ShareBlobStore(_root));
+        (FileShareDoctorCheck check, FileShareCheckStore records, string nodeId) = Create(_root, store);
+        await records.WriteAsync(nodeId, @"EXAMPLE\yanki-svc$", await FileShareProbe.RunAsync(store, CancellationToken.None), CancellationToken.None);
+
+        DoctorResult fast = await check.RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Ok, fast.Severity);
+        Assert.InRange(int.Parse(fast.Details!["latencyMs"], System.Globalization.CultureInfo.InvariantCulture), 0, (int)FileShareDoctorCheck.SlowLatency.TotalMilliseconds);
+        Assert.True(int.TryParse(fast.Details["serviceLatencyMs"], System.Globalization.CultureInfo.InvariantCulture, out _));
+
+        // Each of the probe's calls (root, create, open, rename, read, delete) a little slower: the whole check passes
+        // SlowLatency, and the warning names the time.
+        store.Delay = FileShareDoctorCheck.SlowLatency / 4;
+        DoctorResult slow = await check.RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Warning, slow.Severity);
+        int latency = int.Parse(slow.Details!["latencyMs"], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(latency > FileShareDoctorCheck.SlowLatency.TotalMilliseconds, $"latency {latency} ms");
+        Assert.Contains($"one check took {latency} ms", slow.Message, StringComparison.Ordinal);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_share_that_hangs_is_unavailable_at_the_probes_time_out_and_a_second_probe_does_not_pile_up()
+    {
+        // A dead SMB server blocks file system calls instead of failing them: the probe is given up at its time-out, the
+        // status says unavailable with the time-out named (also in the record doctor reads), and the next tick starts no
+        // second probe while the first is still blocked.
+        Directory.CreateDirectory(_root);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var store = new GatedBlobStore(new ShareBlobStore(_root));
+        var status = new FileShareStatus();
+        string nodeId = "hang-" + Guid.NewGuid().ToString("N")[..8];
+        var records = new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>());
+        using var monitor = new FileShareMonitor(
+            store,
+            status,
+            records,
+            Options.Create(new FilesOptions { ShareUnc = _root }),
+            NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = "api" }, TimeProvider.System),
+            clock,
+            NullLogger<FileShareMonitor>.Instance);
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(FileShareState.Available, status.State);
+
+        store.Hang();
+        Task first = monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        await WaitForAsync(() => store.HungProbeCalls == 1);
+        Assert.False(first.IsCompleted);
+        clock.Advance(timeout);
+        await first.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(FileShareState.Unavailable, status.State);
+        Assert.Equal(ShareProbeStep.Timeout, status.LastProbe!.FailedStep);
+        (FileShareCheck record, _) = (await records.ReadAsync(nodeId, CancellationToken.None))!.Value;
+        Assert.Equal((false, (ShareProbeStep?)ShareProbeStep.Timeout), (record.Available, record.FailedStep));
+
+        // The next tick: the first probe is still blocked; no second one enters the store, the share stays unavailable.
+        clock.Advance(TimeSpan.FromSeconds(15));
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, store.HungProbeCalls);
+        Assert.Equal(FileShareState.Unavailable, status.State);
+
+        // The share comes back: the blocked probe ends, the next one passes.
+        store.Release();
+        await WaitForAsync(() => store.HungProbeCalls == 1 && first.IsCompleted);
+        for (int attempt = 0; attempt < 100 && status.State != FileShareState.Available; attempt++)
+        {
+            await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+            await Task.Delay(20, CancellationToken.None);
+        }
+
+        Assert.Equal(FileShareState.Available, status.State);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_missing_share_is_an_error_at_the_root_step()
     {
         (FileShareDoctorCheck check, _, _) = Create(Path.Combine(_root, "missing"));
@@ -103,13 +185,23 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         }
     }
 
-    private (FileShareDoctorCheck Check, FileShareCheckStore Records, string NodeId) Create(string root)
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        DateTime giveUp = DateTime.UtcNow.AddSeconds(30);
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < giveUp, "The condition was not met within 30 s.");
+            await Task.Delay(20, CancellationToken.None);
+        }
+    }
+
+    private (FileShareDoctorCheck Check, FileShareCheckStore Records, string NodeId) Create(string root, IBlobStore? store = null)
     {
         string nodeId = "doctor-" + Guid.NewGuid().ToString("N")[..8];
         INodeInfo node = NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = "api" }, TimeProvider.System);
         var records = new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>());
         var check = new FileShareDoctorCheck(
-            new ShareBlobStore(root),
+            store ?? new ShareBlobStore(root),
             Options.Create(new FilesOptions { ShareUnc = root }),
             node,
             records);

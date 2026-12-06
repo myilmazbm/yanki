@@ -97,9 +97,10 @@ internal sealed class MeshHostedService(
         {
             await registry.RemoveAsync(node.NodeId, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || cancellationToken.IsCancellationRequested)
         {
-            // The row then ages out of the alive window.
+            // The row then ages out of the alive window; also when the stop's time ran out (the cancellation must not
+            // leave the host's stop, which is still a requested stop).
             MeshLog.RemoveFailed(logger, ex);
         }
     }

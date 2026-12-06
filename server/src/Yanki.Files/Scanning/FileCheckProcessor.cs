@@ -29,6 +29,14 @@ public enum CheckOutcome
     /// <summary>The attachment row is gone or condemned (a cancelled upload, a deleted message's file): nothing to decide.</summary>
     Gone,
 
+    /// <summary>
+    /// The provider call returned after the file's scan deadline, or after the file was decided meanwhile, with an answer
+    /// other than harmful: it was discarded (event 4317) and the lasting state stands; a file still pending was ended
+    /// "could not be scanned" (timed out) instead. A late "harmful" is written (<see cref="Written"/>): harmful replaces
+    /// any state.
+    /// </summary>
+    LateVerdictDiscarded,
+
     /// <summary>This worker's claim was taken over before the verdict; nothing was written.</summary>
     ClaimLost,
 
@@ -95,6 +103,7 @@ public sealed class FileCheckProcessor(
     IOptions<FilesOptions> options,
     INodeInfo node,
     TimeProvider time,
+    ScanCallWatch calls,
     IServiceProvider services,
     ILogger<FileCheckProcessor> logger)
 {
@@ -214,11 +223,38 @@ public sealed class FileCheckProcessor(
             return await CommitAsync(subject, ScanStatus.Skipped, notScanned, whole, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
+        // The read may have taken the file past its deadline: a call started now could only give a late answer.
+        DateTimeOffset deadline = Deadline(subject);
+        if (time.GetUtcNow() >= deadline)
+        {
+            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.TimedOut, sha256: null, claim, finding: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The provider call cannot be cancelled and has no time limit of its own. The watch makes a call still running at
+        // the deadline visible as stuck (health, gauge, event 4316, doctor); the worker's maintenance ends the file
+        // "could not be scanned" meanwhile; of a call that returns too late only a "harmful" answer is written below.
         long scanStarted = Stopwatch.GetTimestamp();
-        ScanResult result = scanner.Scan(buffer!, ContentName(subject.Id));
+        long call = calls.Begin(subject.Id, deadline);
+        ScanResult result;
+        try
+        {
+            result = scanner.Scan(buffer!, ContentName(subject.Id));
+        }
+        finally
+        {
+            calls.End(call);
+        }
+
         FileScanMetrics.Scan(Stopwatch.GetElapsedTime(scanStarted));
         FileScanMetrics.Check(scanned: true, Stopwatch.GetElapsedTime(started));
         ScannerProvider? after = scanner.ReadProvider();
+        if (time.GetUtcNow() >= deadline
+            || await store.ReadStateAsync(subject.Id, cancellationToken).ConfigureAwait(false) != ScanStatus.Pending)
+        {
+            return await SettleLateAnswerAsync(subject, result, whole, claim, after ?? before, Stopwatch.GetElapsedTime(scanStarted), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
 
         (ScanStatus state, ScanDetail? detail) = result.Verdict switch
         {
@@ -262,6 +298,56 @@ public sealed class FileCheckProcessor(
 
         return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, finding: null, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The answer of a provider call that returned after its file's deadline, or after the file was decided meanwhile (the
+    /// maintenance ended it timed out). The rule is the verdict writer's: harmful replaces any state, nothing replaces
+    /// harmful. A <see cref="ScanVerdict.Malware"/> answer is therefore committed as the normal path commits it (fenced on
+    /// the claim, with its finding, the content removed, the audit line and event 4301, the publication when the file is
+    /// bound to a message), whether the file is still pending or already ended "could not be scanned": a file that could
+    /// not be scanned is never downloaded either way, but the content of a file known to be harmful must leave the share
+    /// and the administrator must get the audit line. A file already harmful is only tidied as a repeated job would tidy
+    /// it (no second audit line). Every other late answer is discarded (event 4317) and a file still pending is ended
+    /// "could not be scanned" (timed out), which is what the maintenance would write. With the rule stated, the order of
+    /// the maintenance and this commit does not matter: both orders end harmful.
+    /// </summary>
+    private async Task<CheckResult> SettleLateAnswerAsync(
+        CheckSubject subject,
+        ScanResult result,
+        byte[]? whole,
+        ClaimedJob? claim,
+        ScannerProvider? provider,
+        TimeSpan callTook,
+        CancellationToken cancellationToken)
+    {
+        if (result.Verdict == ScanVerdict.Malware)
+        {
+            // Read again: the row may have been decided (or condemned) while the call ran.
+            CheckSubject? current = await store.LoadAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+            if (current is null)
+            {
+                return new CheckResult(CheckOutcome.Gone);
+            }
+
+            if (current.State == ScanStatus.Infected)
+            {
+                await TidyDecidedAsync(current, cancellationToken).ConfigureAwait(false);
+                return new CheckResult(CheckOutcome.AlreadyDecided, current.State);
+            }
+
+            return await CommitAsync(current, ScanStatus.Infected, null, whole, claim, HarmfulFinding.FromScanner(result.Result, provider), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        FileScanLog.LateVerdictDiscarded(logger, subject.Id, result.Verdict.ToString(), (long)callTook.TotalSeconds);
+        CheckResult ended = await EndUncheckedAsync(subject.Id, ScanDetail.TimedOut, cancellationToken).ConfigureAwait(false);
+        return new CheckResult(CheckOutcome.LateVerdictDiscarded, ended.State, ended.Detail);
+    }
+
+    /// <summary>The file's scan deadline: its completion plus <c>Yanki:Files:ScanDeadlineMinutes</c>.</summary>
+    private DateTimeOffset Deadline(CheckSubject subject) =>
+        new DateTimeOffset(DateTime.SpecifyKind(subject.CreatedAt, DateTimeKind.Utc), TimeSpan.Zero)
+        + TimeSpan.FromMinutes(options.Value.ScanDeadlineMinutes);
 
     /// <summary>
     /// A failure of the share rather than of the file (<see cref="BlobStoreUnavailableException"/>, a raw I/O or access

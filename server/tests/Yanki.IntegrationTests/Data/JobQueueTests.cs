@@ -237,6 +237,48 @@ public sealed class JobQueueTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.Equal(JobState.Running, await StateAsync(otherId));
     }
 
+    /// <summary>
+    /// A live worker renews its claims (M4, the scan job): a renewed claim is released by neither sweep, the renewal is
+    /// fenced like Complete (attempts) and on the worker, and a lost claim's renewal returns false and changes nothing.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_renewed_claim_is_not_released_and_a_lost_one_is_not_renewed()
+    {
+        var queue = fixture.Resolve<IJobQueue>();
+        var jobType = NewType("renew");
+
+        var id = await queue.EnqueueAsync(jobType, "{}", cancellationToken: CancellationToken.None);
+        var claim = Assert.Single(await queue.ClaimAsync("w1", [jobType], 10, CancellationToken.None));
+
+        fixture.Clock.Advance(TimeSpan.FromMinutes(4));
+        Assert.True(await queue.RenewAsync(claim, "w1", CancellationToken.None));
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2)); // six minutes after the claim, two after its renewal
+        Assert.Equal(0, await queue.RequeueStaleAsync(jobType, TimeSpan.FromMinutes(5), CancellationToken.None));
+        await queue.RequeueStaleAsync(TimeSpan.FromMinutes(5), CancellationToken.None); // table-wide: the count is shared
+        Assert.Equal(JobState.Running, await StateAsync(id));
+
+        // Fenced on the worker and on the attempt: neither another worker nor another attempt renews it.
+        var row = await RowAsync(id);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.False(await queue.RenewAsync(claim, "w2", CancellationToken.None));
+        Assert.False(await queue.RenewAsync(claim with { Attempts = claim.Attempts + 1 }, "w1", CancellationToken.None));
+        Assert.Equal(row, await RowAsync(id));
+
+        // Not renewed any more: the sweep releases it, another worker takes it, and the lost claim changes nothing.
+        fixture.Clock.Advance(TimeSpan.FromMinutes(10));
+        Assert.Equal(1, await queue.RequeueStaleAsync(jobType, TimeSpan.FromMinutes(5), CancellationToken.None));
+        row = await RowAsync(id);
+        Assert.False(await queue.RenewAsync(claim, "w1", CancellationToken.None));
+        Assert.Equal(row, await RowAsync(id));
+        var taken = Assert.Single(await queue.ClaimAsync("w2", [jobType], 10, CancellationToken.None));
+        Assert.Equal(2, taken.Attempts);
+        row = await RowAsync(id);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.False(await queue.RenewAsync(claim, "w1", CancellationToken.None));
+        Assert.Equal(row, await RowAsync(id));
+        Assert.True(await queue.RenewAsync(taken, "w2", CancellationToken.None));
+    }
+
     [RequiresSqlServerFact]
     public async Task Claiming_respects_the_type_filter_and_the_scheduled_time()
     {
@@ -261,6 +303,13 @@ public sealed class JobQueueTests(YankiDatabaseFixture fixture) : IClassFixture<
     private async Task<JobState> StateAsync(Guid id) =>
         (JobState)await fixture.ScalarAsync<byte>(
             "SELECT j.state FROM dbo.jobs AS j WHERE j.id = @id;",
+            CancellationToken.None,
+            new SqlParameter("@id", id));
+
+    /// <summary>What a renewal could change on the row: state, attempts, worker, claim time, update time.</summary>
+    private async Task<string?> RowAsync(Guid id) =>
+        await fixture.ScalarAsync<string>(
+            "SELECT CONCAT(j.state, N'|', j.attempts, N'|', j.locked_by, N'|', CONVERT(nvarchar(30), j.locked_at, 126), N'|', CONVERT(nvarchar(30), j.updated_at, 126)) FROM dbo.jobs AS j WHERE j.id = @id;",
             CancellationToken.None,
             new SqlParameter("@id", id));
 

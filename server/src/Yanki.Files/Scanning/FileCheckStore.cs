@@ -118,6 +118,35 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
          ORDER BY a.created_at;
         """;
 
+    // IX_attachments_pending (created_at) WHERE scan_status = 0: one range from the oldest. The state is a literal so the
+    // filtered index matches. A condemned row is left alone (its job is done with it, LoadSql).
+    private const string PendingPastSql = """
+        SELECT TOP (@limit) a.id
+          FROM attachments AS a
+         WHERE a.scan_status = 0 AND a.created_at <= @past AND a.deleted_at IS NULL
+         ORDER BY a.created_at;
+        """;
+
+    // metrics_1m's IX (name, bucket): the node's latest row of the stuck-calls series in the recent window, then, when it
+    // is not 0, the first row of the run of non-zero rows that leads to it (bounded by @floor).
+    private const string StuckCallsSql = """
+        DECLARE @bucket datetime2(3), @value float;
+        SELECT TOP (1) @bucket = m.bucket, @value = m.sum
+          FROM metrics_1m AS m
+         WHERE m.name = @name AND m.node_id = @node AND m.bucket >= @recent
+         ORDER BY m.bucket DESC;
+        IF @bucket IS NULL
+            SELECT CAST(NULL AS float), CAST(NULL AS datetime2(3));
+        ELSE IF @value <= 0
+            SELECT @value, CAST(NULL AS datetime2(3));
+        ELSE
+            SELECT @value, MIN(m.bucket)
+              FROM metrics_1m AS m
+             WHERE m.name = @name AND m.node_id = @node AND m.bucket >= @floor
+               AND m.bucket > ISNULL((SELECT MAX(z.bucket) FROM metrics_1m AS z
+                                       WHERE z.name = @name AND z.node_id = @node AND z.bucket >= @floor AND z.sum <= 0), '0001-01-01');
+        """;
+
     // IX (completed_at) WHERE completed_at IS NOT NULL: dead and succeeded jobs have completed_at; the range starts at
     // the attachment's completion, so it is short (the scan deadline bounds how long an attachment stays pending).
     private const string LastEndedJobSql = """
@@ -269,6 +298,58 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         }
 
         return rows;
+    }
+
+    /// <summary>
+    /// Pending attachments completed at or before <paramref name="completedBy"/> (their scan deadline passed), oldest first,
+    /// whatever their check job does: the maintenance ends them "could not be scanned" (timed out).
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> ListPendingPastAsync(DateTime completedBy, int limit, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = Command(PendingPastSql, connection);
+        command.Parameters.Add("@limit", SqlDbType.Int).Value = limit;
+        AddTime(command, "@past", completedBy);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var rows = new List<Guid>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            rows.Add(MessageIdStorage.FromBytes((byte[])reader.GetValue(0)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// What a node's running service says about its stuck provider calls, from its minute series
+    /// <paramref name="seriesName"/> (<c>yanki doctor</c> runs in another process): null when the node wrote no row since
+    /// <paramref name="recent"/> (the service is not running, or cannot write to SQL); otherwise the number in its latest
+    /// row and, when that is not 0, the minute from which it has not been 0 (not before <paramref name="floor"/>).
+    /// </summary>
+    public async Task<(int Count, DateTime? Since)?> ReadStuckCallsAsync(
+        string nodeId,
+        string seriesName,
+        DateTime recent,
+        DateTime floor,
+        CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = Command(StuckCallsSql, connection);
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 64).Value = seriesName;
+        command.Parameters.Add("@node", SqlDbType.NVarChar, 128).Value = nodeId;
+        AddTime(command, "@recent", recent);
+        AddTime(command, "@floor", floor);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || await reader.IsDBNullAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        int count = (int)Math.Round(reader.GetDouble(0));
+        DateTime? since = await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false)
+            ? null
+            : DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
+        return (count, since);
     }
 
     /// <summary>The state of the attachment's most recently ended check job since <paramref name="since"/>; null when none ended.</summary>

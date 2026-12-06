@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
@@ -28,6 +30,7 @@ public sealed class FileScanningRegistrationTests
             .Build();
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddMetrics(); // the host's, as every composition root has it (the stuck-call gauge's meter)
         services.AddSingleton(configuration);
         services.AddSingleton<INodeInfo>(NodeInfo.Create(new NodeOptions { Id = "unit", Roles = "worker" }, TimeProvider.System));
         services.AddYankiData(configuration);
@@ -42,6 +45,7 @@ public sealed class FileScanningRegistrationTests
         Assert.NotNull(provider.GetRequiredService<FileCheckProcessor>());
         Assert.NotNull(provider.GetRequiredService<ScannerProofAction>());
         Assert.Single(provider.GetServices<IDoctorCheck>(), static c => c is FileScannerDoctorCheck);
+        Assert.Single(provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations, static r => r.Name == FileScannerHealthCheck.Name && r.Tags.Contains("ready"));
         Assert.Single(
             provider.GetServices<IHostedService>(),
             static s => s is RoleGatedHostedService<FileCheckWorker> { Role: NodeRole.Worker });

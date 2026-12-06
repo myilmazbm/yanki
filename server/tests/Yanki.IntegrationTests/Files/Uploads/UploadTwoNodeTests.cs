@@ -1,16 +1,24 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Files;
+using Yanki.Files;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.Cli;
+using Yanki.Server.Diagnostics.Metrics;
+using Yanki.Server.Hosting;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
 namespace Yanki.IntegrationTests.Files.Uploads;
 
 /// <summary>
 /// M4 exit criterion 2, the node change (docs/m4-plan.md §1.3): two nodes share SQL and the share; the parts of one
-/// upload alternate between them, one part is cut by the network in the middle, one node is restarted in the middle,
-/// and the complete lands on the other. Nothing finished is sent again (bytes sent ≤ file + two parts) and the stored
+/// upload alternate between them, one part is cut by the network in the middle, one node goes away while it is receiving
+/// a part (whose resend the other node accepts) and comes back, and the complete lands on the other. Nothing finished is sent again (bytes sent ≤ file + two parts) and the stored
 /// file's SHA-256 is the source's.
 /// </summary>
 public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
@@ -18,7 +26,19 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
     private const int P = FileContract.PartBytes;
 
     [RequiresSqlServerFact]
-    public async Task An_upload_survives_a_cut_part_and_a_node_restart_and_completes_on_the_other_node()
+    public Task An_upload_survives_a_cut_part_and_a_node_going_away_mid_part_and_completes_on_the_other_node() =>
+        RunAsync(orderly: false);
+
+    /// <summary>
+    /// The same, with node A stopped in an orderly way (a service stop) while it is receiving the part: the drain, then the
+    /// web server waits for the part in flight until the node's shutdown time ends and cuts it. The stop returns without
+    /// an exception within that time (a requested stop that ran out of time is still a requested stop, ending with 0).
+    /// </summary>
+    [RequiresSqlServerFact]
+    public Task An_upload_survives_an_orderly_stop_of_the_node_receiving_a_part() =>
+        RunAsync(orderly: true);
+
+    private async Task RunAsync(bool orderly)
     {
         string share = Path.Combine(Path.GetTempPath(), "yanki-tests", "share-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(share);
@@ -27,7 +47,17 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         UploadNode? b = null;
         try
         {
-            a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix);
+            // Node A's share tells when it writes, so the node is known to be receiving the part when it goes.
+            WriteSignalStore? storeOfA = null;
+            a = await UploadNode.StartAsync(
+                fixture.ConnectionString,
+                share,
+                "two-a-" + suffix,
+                "api",
+                services => services.AddSingleton<IBlobStore>(sp =>
+                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp))),
+                "Yanki:Server:DrainSeconds=" + (orderly ? "1" : "0"));
+            _ = a.App.Services.GetRequiredService<IBlobStore>();
             b = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-b-" + suffix);
             Guid[] users = await fixture.CreateUsersAsync(2, "two-" + suffix + "-", CancellationToken.None);
             string token = await a.IssueTokenAsync(users[0]);
@@ -46,15 +76,41 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             // Part 2 on node B, cut by the network half way: nothing of it is recorded.
             sent += await SendCutAsync(b.Address, token, id, 2, Part(file, 2), cutAfter: 4 * 1024 * 1024);
 
-            // Node A restarts; the client asks the state (here, on the restarted node) and sends only what is missing.
-            await a.DisposeAsync();
+            // Node A goes away while it is receiving part 2 (half of it sent, its gate held, half a range written on the
+            // share): the client asks the state on node B and sends part 2 there; nothing only node A could free stops it.
+            Task writing = storeOfA!.NextWrite();
+            (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2), writing);
+            sent += half;
+            if (orderly)
+            {
+                // A short drain (1 s), then the web server waits for the part in flight up to the shutdown time
+                // (drain + 15 s) and cuts it. The stop must return, without an exception, within that time.
+                TimeSpan shutdown = a.App.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout;
+                Assert.Equal(TimeSpan.FromSeconds(1 + YankiHostFactory.ShutdownTimeoutHeadroomSeconds), shutdown);
+                HostExitMonitor exit = a.App.Services.GetRequiredService<HostExitMonitor>(); // resolved before the stop, as serve does
+                var watch = Stopwatch.StartNew();
+                Exception? thrown = await Record.ExceptionAsync(() => a.StopAsync().WaitAsync(shutdown + TimeSpan.FromSeconds(10)));
+                watch.Stop();
+                Assert.Null(thrown);
+                Assert.True(watch.Elapsed < shutdown + TimeSpan.FromSeconds(5), $"the stop took {watch.Elapsed}");
+                // The stop ran to the end of its time (the part held it), so the stop methods after the web server got the
+                // cancelled token: that is the path this variant is for. A stop that ends early tests nothing here.
+                Assert.True(watch.Elapsed >= shutdown - TimeSpan.FromSeconds(1), $"the stop took only {watch.Elapsed}");
+                Assert.Equal(ExitCode.Success, exit.ExitCode); // serve returns this: a requested stop ends with 0
+            }
+
+            await a.CrashAsync();
+            a = null;
+            await Assert.ThrowsAnyAsync<Exception>(() => onDyingNode.WaitAsync(TimeSpan.FromSeconds(60)));
+            Assert.Equal(new[] { 1 }, ReceivedParts(await GetAsync(onB, id)));
+            Assert.Equal(204, (await PutPartAsync(onB, id, 2, Part(file, 2))).Status);
+            sent += P;
+            Assert.Equal(new[] { 1, 2 }, ReceivedParts(await GetAsync(onB, id)));
+
+            // Node A is back; the client sends only what is missing, there.
             a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix);
             using HttpClient onA = a.Http(token);
-            Answer state = await GetAsync(onA, id);
-            Assert.Equal(new[] { 1 }, ReceivedParts(state));
-            Assert.Equal(204, (await PutPartAsync(onA, id, 2, Part(file, 2))).Status);
-            sent += P;
-            Assert.Equal(204, (await PutPartAsync(onB, id, 3, Part(file, 3))).Status);
+            Assert.Equal(204, (await PutPartAsync(onA, id, 3, Part(file, 3))).Status);
             sent += Part(file, 3).Length;
 
             // The complete lands on node B; its repeat on node A answers the same attachment.
@@ -113,6 +169,88 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
         return cutAfter;
+    }
+
+    /// <summary>
+    /// Sends half of a part over a connection of its own and keeps the request open (the client is still there; the node
+    /// is about to go). Returns the request in flight and the bytes sent.
+    /// </summary>
+    private static async Task<(Task<HttpResponseMessage> Sending, int Sent)> SendHalfAsync(
+        Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes, Task nodeWrote)
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.Zero };
+        var http = new HttpClient(handler) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(120) };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        int half = bytes.Length / 2;
+        var cut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v1/uploads/{id:D}/parts/{part}", UriKind.Relative))
+        {
+            Content = new CutContent(bytes, half, cut),
+            Version = HttpVersion.Version11,
+        };
+        request.Headers.TryAddWithoutValidation("Content-Digest", Digest(bytes.Span));
+        Task<HttpResponseMessage> sending = SendAndDisposeAsync(http, request);
+        await cut.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await nodeWrote.WaitAsync(TimeSpan.FromSeconds(30)); // the node holds the part's gate and has written to the share
+        return (sending, half);
+
+        static async Task<HttpResponseMessage> SendAndDisposeAsync(HttpClient http, HttpRequestMessage request)
+        {
+            using (http)
+            using (request)
+            {
+                return await http.SendAsync(request, CancellationToken.None);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The node's share: a local folder whose writes to an upload's temporary object complete <see cref="NextWrite"/>.
+    /// </summary>
+    private sealed class WriteSignalStore(IBlobStore inner) : IBlobStore
+    {
+        private TaskCompletionSource _write = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsConfigured => inner.IsConfigured;
+
+        /// <summary>A task that completes at the next write to an upload's temporary object from now on.</summary>
+        public Task NextWrite()
+        {
+            var next = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _write, next);
+            return next.Task;
+        }
+
+        public Task CreateTemporaryAsync(string key, CancellationToken cancellationToken) => inner.CreateTemporaryAsync(key, cancellationToken);
+
+        public async Task<IBlobWriter> OpenWriterAsync(string key, CancellationToken cancellationToken) =>
+            key.StartsWith(BlobKeys.TemporaryPrefix, StringComparison.Ordinal)
+                ? new Writer(this, await inner.OpenWriterAsync(key, cancellationToken))
+                : await inner.OpenWriterAsync(key, cancellationToken);
+
+        public Task<Stream> OpenReadAsync(string key, CancellationToken cancellationToken) => inner.OpenReadAsync(key, cancellationToken);
+
+        public Task<BlobInfo?> GetInfoAsync(string key, CancellationToken cancellationToken) => inner.GetInfoAsync(key, cancellationToken);
+
+        public Task<BlobMoveResult> MoveAsync(string sourceKey, string destinationKey, CancellationToken cancellationToken) =>
+            inner.MoveAsync(sourceKey, destinationKey, cancellationToken);
+
+        public Task<bool> DeleteAsync(string key, CancellationToken cancellationToken) => inner.DeleteAsync(key, cancellationToken);
+
+        public IAsyncEnumerable<BlobInfo> ListAsync(string prefix, CancellationToken cancellationToken) => inner.ListAsync(prefix, cancellationToken);
+
+        private sealed class Writer(WriteSignalStore store, IBlobWriter inner) : IBlobWriter
+        {
+            public async ValueTask WriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+            {
+                await inner.WriteAsync(offset, data, cancellationToken);
+                Volatile.Read(ref store._write).TrySetResult();
+            }
+
+            public ValueTask FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
+        }
     }
 
     private sealed class CutContent(ReadOnlyMemory<byte> bytes, int cutAfter, TaskCompletionSource cut) : HttpContent

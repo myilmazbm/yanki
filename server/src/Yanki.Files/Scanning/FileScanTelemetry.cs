@@ -98,7 +98,7 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 7, Level = LogLevel.Error, Message = "The file check job cannot run on this node: no verdict writer is registered. Completed uploads stay 'scanning'.")]
     public static partial void NoVerdictWriter(ILogger logger);
 
-    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 8, Level = LogLevel.Information, Message = "The file check queue requeued {Stale} stale job(s) and gave {Orphans} pending file(s) a job.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 8, Level = LogLevel.Information, Message = "The file check queue requeued {Stale} stale job(s) and handled {Orphans} pending file(s): ended past their deadline or dead-lettered, or given a job.")]
     public static partial void Maintained(ILogger logger, int stale, int orphans);
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 9, Level = LogLevel.Warning, Message = "The verdict of file {AttachmentId} was not written: this worker's claim was taken over.")]
@@ -118,6 +118,12 @@ internal static partial class FileScanLog
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 15, Level = LogLevel.Information, Message = "A verdict published directly could not complete its publication job ({Error}); the job publishes the same revision once more.")]
     public static partial void PublishJobNotCompleted(ILogger logger, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 16, Level = LogLevel.Error, Message = "The antimalware provider call for file {AttachmentId} is stuck: it started at {StartedAt:u} and is still running at the file's scan deadline {Deadline:u}. The file ends 'could not be scanned'; the call cannot be cancelled and holds one of the node's scan slots until it returns. Restart the service.")]
+    public static partial void ScanCallStuck(ILogger logger, Guid attachmentId, DateTimeOffset startedAt, DateTimeOffset deadline);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 17, Level = LogLevel.Warning, Message = "The antimalware provider call for file {AttachmentId} returned too late ({Verdict} after {Seconds} s): its verdict was discarded and the file's lasting state stands.")]
+    public static partial void LateVerdictDiscarded(ILogger logger, Guid attachmentId, string verdict, long seconds);
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 10, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);

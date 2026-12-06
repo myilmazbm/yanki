@@ -93,6 +93,16 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         SELECT @@ROWCOUNT;
         """;
 
+    // Its own statement (the claim statement is a hot path and stays as it is): a seek on the primary key, fenced like
+    // Complete and on the worker as well.
+    private const string RenewSql = """
+        SET NOCOUNT ON;
+        UPDATE dbo.jobs
+           SET locked_at = @now, updated_at = @now
+         WHERE id = @id AND state = 1 AND attempts = @attempts AND locked_by = @worker;
+        SELECT @@ROWCOUNT;
+        """;
+
     // Seeks the filtered unique index on dedupe_key (state < 2), so at most one row qualifies. A row a claimer holds is
     // state 1 and is not touched; a claim running at the same moment holds the row's update lock, so this waits for it and
     // then finds state 1. READPAST is not used: skipping a locked row would skip exactly the row this is about.
@@ -233,6 +243,25 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         await using var command = connections.NewCommand(CompleteSql, connection);
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.Id;
         command.Parameters.Add("@attempts", SqlDbType.Int).Value = claim.Attempts;
+        SqlTime.AddTimestamp(command, "@now", now);
+
+        var affected = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> RenewAsync(ClaimedJob claim, string workerId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workerId);
+
+        var now = SqlTime.UtcNow(timeProvider);
+
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = connections.NewCommand(RenewSql, connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.Id;
+        command.Parameters.Add("@attempts", SqlDbType.Int).Value = claim.Attempts;
+        command.Parameters.Add("@worker", SqlDbType.NVarChar, 128).Value = workerId;
         SqlTime.AddTimestamp(command, "@now", now);
 
         var affected = await command.ExecuteScalarAsync(cancellationToken);
