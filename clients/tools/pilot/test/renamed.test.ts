@@ -3,7 +3,7 @@
 // mention's hidden word and the jump target's word do not stop a seat from finding the message;
 // two channels of different teams that share a name are told apart only by the team.
 import { describe, expect, it } from 'vitest';
-import { texts } from '../../../apps/web/e2e/flows/text.ts';
+import { CATALOGS } from '../src/person.ts';
 import {
   distinctMessages,
   findTitles,
@@ -19,7 +19,7 @@ import { stateWords } from '../src/ui.ts';
 
 describe("a write's row", () => {
   for (const locale of ['tr', 'en'] as const) {
-    const t = texts(locale);
+    const t = CATALOGS[locale];
     const words = stateWords(t);
     it(`says queued, on its way, failed or settled (${locale})`, () => {
       expect(writeState(t.timeline('pendingOffline'), words)).toBe('queued');
@@ -40,7 +40,7 @@ describe("a write's row", () => {
 });
 
 describe('a message as a seat reads it', () => {
-  const t = texts('tr');
+  const t = CATALOGS.tr;
   it('is found by its drawn text or by what a screen reader hears', () => {
     const spoken = `${t.timeline('mentionLabel')} @Arda Pilotoğlu yarın bakalım`;
     const body = withoutHidden(spoken, [`${t.timeline('mentionLabel')} `]);
@@ -56,7 +56,7 @@ describe('a message as a seat reads it', () => {
   });
 
   it("counts the jump target's thread root once, its label marked only in the timeline", () => {
-    const words = [texts('tr').timeline('jumpTarget'), texts('en').timeline('jumpTarget')];
+    const words = [CATALOGS.tr.timeline('jumpTarget'), CATALOGS.en.timeline('jumpTarget')];
     const marked = labelWithout(`Siz, 05:40, ${t.timeline('jumpTarget')}`, words);
     expect(marked).toBe('Siz, 05:40');
     const rows: ShownMessage[] = [
