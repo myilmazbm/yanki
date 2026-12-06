@@ -927,6 +927,12 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   takılması kaybolabiliyordu; evrede hiç örnek almayan yoklama "takılma yok" okunuyordu: artık koşu GEÇERSİZ'dir,
   "üreteç ölçülemedi"). Yük araçlarının testi 78. Kayıtlı koşuların sırası `docs/m4-measurements.md` 8. bölümdedir;
   7. adım (saklanan çift veritabanının dizinini biçim 5'e yeniden kurmak) ve geçişten önceki yedek kararı liderindir.
+- **`main` doğrulandı** (2026-12-06 18:17Z, `1ddf2c5`: ölçüm araçlarıyla): web uçtan uca 45 akış, .NET 1.933 test ve 20
+  atlanan (sözleşme 150, bütünleştirme 810, arama 103, birim 792, yük araçları 78), kabuk 62 test iki kez, ilk yük
+  246,85 kB, çekirdek 35,60 kB; kalan yok. Aynı ucun ilk denemesi 18:04Z'de dördüncü adımda durdu: üretilen
+  `openapi.ts` biçimlendirilirken açılamadı (Windows "bilinmeyen hata"); hiçbir test koşmadı, dosya kayıtlı haline
+  alındı, ikinci deneme bütünüyle geçti. Nedeni kanıtlanmadı (saniyeler önce yazılmış dosyayı o an başka bir sürecin
+  tutması olası); izleme listesinde.
 - **Üçüncü dalganın araç yarısı ve kapanış denetiminin birinci bölümünün düzeltmeleri bitti** (2026-12-06). Çalışan paket
   yok. Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci
   bölümü; pilotun günlük satırları (M3'ün 8. kalemi).
