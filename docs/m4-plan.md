@@ -1,6 +1,6 @@
 # M4 Masaüstü + Dosyalar — iş paketi planı
 
-Durum: **onaylandı (2026-12-05); dalga 0 bitti, dalga 1 sürüyor (2026-12-06).** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
+Durum: **onaylandı (2026-12-05); dalga 0 ve dalga 1 bitti (düzey 4 açıldı, M4 akışları donduruldu: 2026-12-06), dalga 2 sürüyor.** Sahip §2'deki on üç kararı önerildiği gibi kabul etti. Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı haritaya
 dayanır. Taslağı beş okuyucu koda ve (masaüstü kararları için) üreticilerin belgelerine karşı inceledi: 54 bulgu; kanıtıyla
 gösterilenler bu metne işlendi, belgenin karara bağlamadığı olgular ön çalışmanın sınama listesine girdi (§4, dalga 0).
 M3 kapanış listesindedir (`docs/m3-plan.md` P22):
@@ -8,7 +8,9 @@ açık kalan tek maddesi pilot haftasıdır (2026-12-10). Kapsamın kaynağı `d
 §9'un M4 satırıdır; bu belge onu bugünkü koda göre paketlere böler ve plan-v1'den ayrıldığı yerleri adıyla söyler. Uygulama
 ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
 
-## 0. Bugün elimizde ne var (koddan)
+## 0. Plan yazılırken elimizde ne vardı (koddan; 2026-12-05)
+
+Bu tablo planın yazıldığı günün fotoğrafıdır ve güncellenmez; bugünkü durum §4'ün durum bölümlerindedir.
 
 | Alan | Durum | Kaynak |
 |---|---|---|
@@ -523,7 +525,35 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   imzalama, gerçek güncelleme turu (kurucunun kabuğun açık tuttuğu dosyayı okuyabilmesi, yeniden açılış, beş saniyelik
   izlemenin gerçek kodları yakalaması), standart hesapla yükseltme istemeden kullanıcıya kurulum, PAC ve WPAD (vekil
   çözümleyici anahtarı açık ve kapalı; ikinci indirme yolu; kimlik soran vekil).
-- Çalışan: `m4-level4`, `m4-admin-files`. Sırada: `m4-web-files` (uçtan uca akışlarda "temiz" ve "zararlı" sonuçları
+- `m4-level4` birleşti; **dalga 1 bitti**. Sunucu ve istemci düzey 4 duyurur; düzey 3 bağlantı M3'ün çerçevelerini
+  alır. Kararlar (T14'e ek): (a) **M3'ten M4'e kademeli yükseltme yoktur, tek bakım penceresi vardır** (v1'e kadar bir
+  kümede tek sürüm kuralı; düzeyi 4 olan düğüm daha düşük düzeyli eşi reddeder; işletim belgesi §6); (b) protokolün
+  sekiz cümlesi ve iptalin küçük resimlere etkisi birleşmiş koda göre düzeltildi, başvuru sunucusu aynı kurallara
+  çekildi; (c) akışlara dosya politikasını değiştiren bir sunucu eylemi eklendi ve önizleme kuralı politikanın iki
+  değeri altında iki koşucuda aynı akışla sabitlendi; (d) **akış dondurmak açık bir adımdır**: kilit güncellemesi yalnız
+  listelenmiş girdilerin özetlerini yeniler, yeni akışı ikinci bir anahtar dondurur (CLAUDE.md). Kilit commit'i altı M4
+  akışını dondurdu (2026-12-06). Web, dosya arayüzü gelene kadar dosya mesajını var olan "desteklenmeyen" satırıyla
+  gösterir.
+- `m4-admin-files` birleşti (işletim belgesi 13.8). Kararlar, yönetici dosya uçlarının sözleşmesi değiştirilerek:
+  (a) **listeler yöneticiye kimin kiminle konuştuğunu göstermez** (M3'ün kuralı: yönetici konuşmayı ve mesajı göremez):
+  zararlı listesi gönderen, zaman, tür, boyut ve SHA-256 taşır; taranamayan ve taranmamış listeleri yalnız zaman, tür,
+  boyut, neden ve düğüm; hiçbir listede konuşma ya da mesaj kimliği, hiçbir satırda kaldırma yoktur; dosya adı
+  okunmaz; (b) yeni okuma: her `worker` düğümünün tarayıcı kanıtı (var mı, hangi sağlayıcı ve boyut için, ne zamana
+  kadar, geçerli sınırı karşılıyor mu); (c) politika yazımı dayandığı sürümü söyler, bayat yazım 409 ve saklanan
+  politikayla reddedilir (yazımın kendi kilidi altında). Kalan küçük iş: zararlı dosyanın denetim satırındaki konuşma
+  kimliği de çıkarılır.
+- `m4-ci-desktop` birleşti: masaüstü işleri kendi iş dosyasındadır (`desktop.yml`, kendi eşzamanlılık grubu; `ci.yml`
+  değişmedi). Denetim işi masaüstüne dokunan çekme isteklerinde ve gönderimlerde; kurulum işi masaüstüne dokunan
+  gönderimlerde, sürüm etiketlerinde, elle ve haftada bir koşar. Kararlar: (a) **çıkış kriterinin 5. satırı koşucuda
+  bütünüyle gösterilir**: A sürümü koşucunun kullanıcısına kurulur, B sürümünün bildirimini ürünün kendi komutu
+  Windows'un tuttuğu dışa aktarılamayan anahtarla imzalar, kabuk bulur, doğrular, kurar ve açar; **oturum ve yerel veri
+  durur** (güncellemeden önce oturum açan sınama kullanıcısı sonra da açıktır, kökenin deposu yerindedir); değiştirilmiş
+  paket, bilinmeyen anahtar, başka imzalayan ve eski sürüm reddedilir; laboratuvara yalnız alan gerektiren kalır
+  (sessiz Windows oturumu, kimlik sağlayıcı); (b) imza kimliği o koşucuda üretilir ve onunla yok olur, hiçbir gizli
+  değer okunmaz; (c) koşucuda WebView2 yoksa Microsoft'un kendi kurucusuyla kurulur (paketlememe kuralı dağıttığımız
+  şey içindir). **Kuran ve imzalayan adımlar henüz hiçbir yerde koşmadı: ilk koşu ilk gönderimdir** (K1, sahibin
+  yanıtını bekliyor); o koşuda sırayla bakılacaklar paketin raporundadır.
+- Sırada: `m4-web-files` (uçtan uca akışlarda "temiz" ve "zararlı" sonuçları
   için ürünün kendi sunucu bileşimini sahte tarayıcıyla kuran bir **sınama düğümü** getirir; ürünle dağıtılmaz: bu
   makinede gerçek düğüm bir dosyaya "temiz" ya da "zararlı" diyemez, çünkü kanıt standart sınama metnini gerektirir),
   `m4-desktop-e2e`, `m4-ci-desktop`.
