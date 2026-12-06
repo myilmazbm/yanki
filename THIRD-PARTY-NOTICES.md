@@ -254,7 +254,8 @@ macro or one of their dependencies; it runs while the executable is built and ca
 Where a crate offers a choice, "Taken under" is the licence the project uses: the first plainly permissive one in the
 crate's own order whose text the crate carries. The Rust standard library and the C runtime in the executable are
 described in the hand-written part above.
-Cargo.lock fingerprint (SHA-256 of its entries with their dependency lists): `e9cab61ae839d6c6e5ed6d3ee7724a01d7954675c37576a9c7c80c32a68d4215`. The crates:
+Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with their dependency lists and of the manifest's text):
+`9f5ed2c0f38d9ca7c00613d3f077bbef6e10b59e2127f4bd3d429d290e036fcc`. The crates:
 
 | Crate | Version | Licence | Taken under | Use |
 |---|---|---|---|---|

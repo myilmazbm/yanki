@@ -290,8 +290,10 @@ yanki.exe'nin yanına koyar; `Test-Msi.ps1` ikisini de arar.
 `src-tauri` içinde `cargo fetch` çalışmış olmalıdır; betik paket kaynaklarını yerelden okur, ağa çıkmaz (Rust paketlerinin
 listesini cargo'nun kendi `metadata` ve `tree` komutlarından `--offline --locked` ile alır). CI'daki `--check` yalnız kilit
 dosyalarına bakar: Rust tarafında `Cargo.lock`'taki her paket ya masaüstü tablosunda ya da "crates of other targets"
-tablosunda olmalı ve dosyada yazan parmak izi (paketler, kaynaklar, sağlama toplamları ve bağımlılık listeleri) kilit
-dosyasınınkiyle aynı olmalıdır; bir bağımlılık ilişkisinin değişmesi de bu yüzden yakalanır.
+tablosunda olmalı ve dosyada yazan parmak izi (`Cargo.lock`'taki paketler, kaynaklar, sağlama toplamları ve bağımlılık
+listeleri ile kabuğun `Cargo.toml` metni) güncel dosyalarınkiyle aynı olmalıdır; bir bağımlılık ilişkisinin ya da
+yalnızca bir özelliğin (feature) değişmesi de bu yüzden yakalanır. Bu yüzden `Cargo.toml`'a dokunan her commit üreteci de
+çalıştırır.
 
 *Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor: lisansı açıkça serbest (permissive) değil; Rust paketi için
 ayrıca pakette lisans metni yok ya da paket kendi lisansından başka koşullarla gelen kod veya ikili dosya taşıyor. Bu

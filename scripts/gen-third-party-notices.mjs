@@ -20,9 +20,10 @@
 //                                                      crates of the desktop target, their use and where their sources
 //                                                      are; a build or `cargo fetch` of the shell has put them there
 //
-// --check needs only the first four (no node_modules, no package folder, no cargo): it compares the package names and
-// versions the inputs give with the tables in the file, and Cargo.lock's fingerprint with the one the file records, so
-// CI can run it right after `dotnet restore`.
+// --check needs only the first four and the shell's Cargo.toml (no node_modules, no package folder, no cargo): it
+// compares the package names and versions the inputs give with the tables in the file, and the fingerprint of
+// Cargo.lock and Cargo.toml with the one the file records (the manifest's features decide which crates are built and how
+// each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
 // needs a decision (a licence that is not plainly permissive, or a licence text that is not in the package): the
@@ -45,6 +46,7 @@ const clientsRoot = join(repoRoot, 'clients');
 const licenseDir = join(repoRoot, 'scripts/licenses');
 const desktopDir = join(repoRoot, 'clients/apps/desktop/src-tauri');
 const cargoLockPath = join(desktopDir, 'Cargo.lock');
+const cargoManifestPath = join(desktopDir, 'Cargo.toml');
 // The target the desktop application is built for: Windows on x64 (the shell's build names no other).
 const DESKTOP_TARGET = 'x86_64-pc-windows-msvc';
 
@@ -55,7 +57,7 @@ const SERVER_HEADING = '## yanki.exe and the files next to it';
 const WEB_HEADING = '## The web application';
 const DESKTOP_HEADING = '## The desktop application';
 const DESKTOP_OTHER_HEADING = '## The desktop application: crates of other targets';
-const FINGERPRINT_LABEL = 'Cargo.lock fingerprint';
+const FINGERPRINT_LABEL = 'Cargo.lock and Cargo.toml fingerprint';
 
 // Licences that need nothing but their text (and a NOTICE file where the package has one) to be redistributed.
 const PERMISSIVE = new Set([
@@ -459,18 +461,23 @@ function parseCargoLock(text) {
 
 /**
  * The lock file's crates (everything with a source: the registry or git; the shell itself has none) and a fingerprint
- * of every entry with its dependency list, so that --check notices a change that keeps the set of versions (an edge that
- * moves a crate onto the Windows target) without building anything.
+ * of every entry with its dependency list and of the shell's manifest, so that --check notices a change that keeps the
+ * set of versions without building anything: an edge that moves a crate onto the Windows target, or a feature in
+ * Cargo.toml that builds a crate the lock already holds for another target or changes how one is used. The manifest is
+ * hashed as text with its line endings normalised, so any edit to it asks for a regeneration.
  */
 function readCargoLock() {
   if (!existsSync(cargoLockPath)) fail(`${relative(repoRoot, cargoLockPath)} is missing.`);
   const entries = parseCargoLock(readFileSync(cargoLockPath, 'utf8'));
   if (entries.length === 0) fail(`no [[package]] entry in ${relative(repoRoot, cargoLockPath)}.`);
+  if (!existsSync(cargoManifestPath)) fail(`${relative(repoRoot, cargoManifestPath)} is missing.`);
   const lines = entries.map((entry) =>
     [entry.name, entry.version, entry.source ?? '', entry.checksum ?? '', [...entry.dependencies].sort(compareOrdinal).join(',')].join(' '),
   );
   lines.sort(compareOrdinal);
-  const fingerprint = createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
+  const fingerprint = createHash('sha256')
+    .update(`${lines.join('\n')}\n\0Cargo.toml\n${readText(cargoManifestPath)}`, 'utf8')
+    .digest('hex');
   const crates = entries
     .filter((entry) => entry.source)
     .map((entry) => ({ name: entry.name, version: entry.version }))
@@ -904,7 +911,8 @@ function render(server, web, desktop, runtime) {
     'Where a crate offers a choice, "Taken under" is the licence the project uses: the first plainly permissive one in the',
     'crate\'s own order whose text the crate carries. The Rust standard library and the C runtime in the executable are',
     'described in the hand-written part above.',
-    `${FINGERPRINT_LABEL} (SHA-256 of its entries with their dependency lists): \`${desktop.fingerprint}\`. The crates:`,
+    `${FINGERPRINT_LABEL} (SHA-256 of the lock file's entries with their dependency lists and of the manifest's text):`,
+    `\`${desktop.fingerprint}\`. The crates:`,
     '',
     desktopTable(desktop.crates),
     '',
@@ -984,12 +992,12 @@ function difference(expected, actual) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The fingerprint the file records for Cargo.lock, or undefined. */
+/** The fingerprint the file records for Cargo.lock and Cargo.toml, or undefined. */
 function recordedFingerprint(text) {
   const start = text.indexOf(`\n${DESKTOP_HEADING}\n`);
   if (start < 0) return undefined;
   const escaped = FINGERPRINT_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`${escaped} \\([^)]*\\): \`([0-9a-f]{64})\``).exec(text.slice(start))?.[1];
+  return new RegExp(`${escaped} \\([^)]*\\):\\s+\`([0-9a-f]{64})\``).exec(text.slice(start))?.[1];
 }
 
 const server = readServerPackages();
@@ -1015,7 +1023,8 @@ if (check) {
     stale ||= missing.length > 0 || extra.length > 0;
   }
   // The crates: every lock entry is in one of the two desktop tables, once; and the lock file is the one the tables were
-  // generated from (its fingerprint covers what the rows do not show: sources, checksums, dependency edges).
+  // generated from (its fingerprint covers what the rows do not show: sources, checksums, dependency edges, and the
+  // manifest's features).
   const compiled = tableRows(generated, DESKTOP_HEADING);
   const otherTargets = tableRows(generated, DESKTOP_OTHER_HEADING);
   const listed = [...compiled, ...otherTargets];
@@ -1029,7 +1038,7 @@ if (check) {
   for (const id of twice) console.error(`listed under both desktop tables: ${id}`);
   const recorded = recordedFingerprint(generated);
   const moved = missing.length === 0 && extra.length === 0 && recorded !== cargoLock.fingerprint;
-  if (moved) console.error(`Cargo.lock changed (fingerprint ${cargoLock.fingerprint}, the file records ${recorded ?? 'none'})`);
+  if (moved) console.error(`Cargo.lock or Cargo.toml changed (fingerprint ${cargoLock.fingerprint}, the file records ${recorded ?? 'none'})`);
   stale ||= missing.length > 0 || extra.length > 0 || twice.length > 0 || recorded !== cargoLock.fingerprint;
   if (stale) fail('THIRD-PARTY-NOTICES.md is behind the lock files: run node scripts/gen-third-party-notices.mjs and commit.');
   console.log(
