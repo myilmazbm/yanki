@@ -1,9 +1,9 @@
 // The Chat list's lazy part (out of the first load): the dialog of "Go to a chat", drawn inside a
-// `PartBoundary` by its shortcut gate (`JumpShortcut.tsx`); the shell also fetches it on idle once
-// a conversation is open (`shell/conversationParts.ts`).
+// `PartBoundary` by its shortcut gate (`JumpShortcut.tsx`), which fetches it in its first idle
+// period; the conversation's idle run (`shell/conversationParts.ts`) tries again after a failure.
 import { lazyPart } from '../../shell/lazyPart.ts';
 
-/** "Go to a chat": loaded when first opened (its shortcut or the list's button), or on idle. */
+/** "Go to a chat": loaded on the gate's first idle period, or when first opened. */
 export const jumpDialogPart = lazyPart('JumpDialog', () =>
   import('./JumpDialog.tsx').then((module) => module.JumpDialog),
 );

@@ -1,6 +1,7 @@
 import { useOptionalChatClient } from '@yanki/hooks';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { idle } from '../../shell/lazyPart.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { jumpDialogPart } from './parts.ts';
 
@@ -25,10 +26,14 @@ export const JUMP_SHORTCUTS = 'Control+K Control+G';
  * list box neither key opens it (the key belongs to what is open there); Ctrl+G does nothing
  * there either, the browser's "find next" included, unless what is open handled it first.
  *
- * The dialog is a lazy part (out of the first load), drawn once it is first asked for: loaded then,
- * or before on idle with the conversation's parts. When its code cannot be loaded, the request is
- * dropped and a note floats where the dialog would have opened (tried again on the note or when
- * the connection is back, without opening the dialog by itself).
+ * The dialog is a lazy part (out of the first load): fetched in the gate's first idle period (so
+ * it is there before it is asked for, on every section), and drawn once it is first asked for.
+ * While a request waits for its code (a cold cache on a slow line), Enter does nothing: the name
+ * typed meanwhile stays in the field it went to and is never sent as a message. When the code
+ * cannot be loaded, the request is dropped and a note floats where the dialog would have opened;
+ * its retry, and the one when the connection is back, load the code without opening the dialog
+ * (the next shortcut opens it), and the shortcut pressed while the note shows tries again and
+ * opens it.
  */
 export function JumpShortcutGate({ children }: { readonly children: ReactNode }) {
   const client = useOptionalChatClient();
@@ -36,10 +41,42 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
   // Asked for once: the dialog stays mounted from then on, as it did when it was in the first load.
   const [wanted, setWanted] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A new boundary for a shortcut pressed while the note shows (the old one keeps its failure).
+  const [attempt, setAttempt] = useState(0);
   const ready = client !== null;
+  // The code is loaded / a request waits for it (read in event handlers only).
+  const loaded = useRef(false);
+  const waiting = useRef(false);
+  // The note shows (`failed`, for the shortcut's handler).
+  const failedNow = useRef(false);
+  useEffect(() => {
+    if (!ready) return undefined;
+    let live = true;
+    void idle()
+      .then(() => (live ? jumpDialogPart.preload() : false))
+      .then((done) => {
+        if (done) loaded.current = true;
+      });
+    return () => {
+      live = false;
+    };
+  }, [ready]);
   useEffect(() => {
     if (!ready) return undefined;
     const show = (): void => {
+      if (!loaded.current) {
+        waiting.current = true;
+        // Starts a new import after a failure (the render that follows waits for this one).
+        void jumpDialogPart.preload().then((done) => {
+          loaded.current = done;
+          waiting.current = false;
+        });
+      }
+      if (failedNow.current) {
+        failedNow.current = false;
+        setFailed(false);
+        setAttempt((value) => value + 1);
+      }
       setWanted(true);
       setOpen(true);
     };
@@ -51,11 +88,19 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
       if (key === 'g' && inLayer(event.target)) return;
       show();
     }
+    // Before any field's own handler (the writing field sends on Enter).
+    function holdEnter(event: KeyboardEvent) {
+      if (!waiting.current || event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
     requests.add(show);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', holdEnter, true);
     return () => {
       requests.delete(show);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', holdEnter, true);
     };
   }, [ready]);
   return (
@@ -63,14 +108,18 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
       {children}
       {ready && (wanted || failed) ? (
         <PartBoundary
+          key={attempt}
           className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md border border-line bg-raised px-3 py-2 shadow-popover"
           onFailed={() => {
+            // The dialog stays wanted (closed): the note's retry loads its code without opening it.
             setOpen(false);
-            setWanted(false);
+            failedNow.current = true;
             setFailed(true);
           }}
           onDismiss={() => {
+            failedNow.current = false;
             setFailed(false);
+            setWanted(false);
           }}
         >
           <Suspense fallback={null}>
