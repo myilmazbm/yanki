@@ -65,6 +65,9 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(SHA256.HashData(content), verdict.Sha256!.Value.ToArray());
         Assert.Equal(_nodeId, verdict.ScannedBy);
         Assert.Single(h.Publisher.Published); // an api node publishes directly
+
+        // ... and then completes the publication job the write committed, unclaimed: the job will not publish it again.
+        Assert.Equal((1, 0), (await PublishJobsAsync(id, state: 2), await PublishJobsAsync(id, state: 0)));
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_sessions WHERE id = @id", id));
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_parts WHERE session_id = @id", id));
     }
@@ -171,10 +174,9 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(SHA256.HashData(content), Assert.Single(h.Writer.Verdicts).Sha256!.Value.ToArray());
         Assert.Empty(h.Publisher.Published);
 
-        // The verdict's write commits the publication job with the revision (m4-files-integration B2); the job enqueues none.
-        Assert.Equal(0, await CountAsync(
-            "SELECT COUNT(*) FROM jobs WHERE type = N'file-verdict-publish' AND payload LIKE N'%' + LOWER(CONVERT(varchar(32), @id, 2)) + N'%'",
-            id));
+        // The verdict's write commits the publication job with the revision (m4-files-integration B2): the check job
+        // enqueues none of its own, and a node that did not publish leaves that one job pending for an api node.
+        Assert.Equal((1, 0), (await PublishJobsAsync(id, state: 0), await PublishJobsAsync(id, state: 2)));
     }
 
     [RequiresSqlServerFact]
@@ -631,6 +633,14 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     private async Task<int> CountAsync(string sql, Guid id) =>
         await fixture.ScalarAsync<int>(sql, Token, new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) });
 
+    /// <summary>The publication jobs of <paramref name="id"/>'s verdicts in <paramref name="state"/>, never claimed (attempts 0).</summary>
+    private Task<int> PublishJobsAsync(Guid id, int state) =>
+        fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key LIKE N'file-verdict-publish:' + LOWER(CONVERT(varchar(32), @id, 2)) + N':%' AND state = @s AND attempts = 0",
+            Token,
+            new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) },
+            new SqlParameter("@s", SqlDbType.Int) { Value = state });
+
     private Task<int> AuditLinesAsync(Guid id) =>
         fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
@@ -666,6 +676,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             var services = new ServiceCollection();
             services.AddSingleton<IAttachmentVerdictWriter>(Writer = new FakeWriter(fixture));
             services.AddSingleton<IAttachmentVerdictPublisher>(Publisher = new FakePublisher());
+            services.AddSingleton(fixture.Resolve<IJobQueue>());
             ServiceProvider provider = services.BuildServiceProvider();
 
             SqlConnectionSource sql = fixture.Resolve<SqlConnectionSource>();
@@ -825,7 +836,10 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         }
     }
 
-    /// <summary>Records the verdict and writes the state to the row as m4-files-message's writer does.</summary>
+    /// <summary>
+    /// Records the verdict and writes the state to the row as m4-files-message's writer does, and the publication job of
+    /// the revision it returns (the real writer commits it in its transaction; here it follows the update).
+    /// </summary>
     private sealed class FakeWriter(YankiDatabaseFixture fixture) : IAttachmentVerdictWriter
     {
         public List<AttachmentVerdict> Verdicts { get; } = [];
@@ -849,7 +863,14 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             command.Parameters.Add("@sha", SqlDbType.Binary, 32).Value = verdict.Sha256 is { } s ? s.ToArray() : DBNull.Value;
             command.Parameters.Add("@by", SqlDbType.NVarChar, 128).Value = verdict.ScannedBy;
             object? conversation = await command.ExecuteScalarAsync(cancellationToken);
-            return conversation is Guid c ? new VerdictPublication(c, verdict.AttachmentId, Verdicts.Count) : null;
+            if (conversation is not Guid c)
+            {
+                return null;
+            }
+
+            var publication = new VerdictPublication(c, verdict.AttachmentId, Verdicts.Count);
+            await FileJobs.EnqueueVerdictPublishAsync(fixture.Resolve<IJobQueue>(), publication, cancellationToken);
+            return publication;
         }
     }
 

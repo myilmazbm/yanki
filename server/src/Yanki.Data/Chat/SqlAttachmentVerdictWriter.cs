@@ -38,7 +38,8 @@ namespace Yanki.Data.Chat;
 /// <see cref="FileJobs.VerdictPublishJobType"/> job row in the same transaction (the row <c>SqlJobQueue</c>'s enqueue
 /// would write, with <see cref="FileJobs.VerdictPublishDedupeKey"/> and <see cref="FileJobs.VerdictPublishPayload"/>;
 /// <see cref="IJobQueue"/> opens its own connection and cannot join this transaction). An <c>api</c> node's handler
-/// publishes it; a direct publication by the caller is only earlier, and the job's repeat is harmless (rev rule).</para>
+/// publishes it. A caller that published directly completes this job by its key (<see cref="FileJobs.CompleteVerdictPublishAsync"/>)
+/// unless a node has claimed it already; that claimed job's repeat of the same rev is harmless (rev rule).</para>
 /// <para>No table variable, temporary table or <c>OUTPUT … INTO</c>; the rev is taken into a variable in the
 /// <c>UPDATE</c> that allocates it, as every message batch does.</para>
 /// </remarks>

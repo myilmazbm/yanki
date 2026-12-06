@@ -116,6 +116,9 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 14, Message = "Microsoft Defender's status on this node: {Status}.")]
     public static partial void DefenderStatus(ILogger logger, LogLevel level, string status);
 
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 15, Level = LogLevel.Information, Message = "A verdict published directly could not complete its publication job ({Error}); the job publishes the same revision once more.")]
+    public static partial void PublishJobNotCompleted(ILogger logger, string error);
+
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 10, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
 }

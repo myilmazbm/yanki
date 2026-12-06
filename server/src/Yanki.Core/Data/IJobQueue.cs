@@ -63,6 +63,17 @@ public interface IJobQueue
     Task<bool> CompleteAsync(ClaimedJob claim, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Marks the pending job that holds <paramref name="dedupeKey"/> as succeeded without running it, when nobody holds it:
+    /// a job already claimed (running), finished or absent is left alone. For a caller that did the job's work itself and
+    /// wants to spare the queue a repeat (M4: a verdict published directly completes its publication job). A claimer that
+    /// races this call either finds the row completed or keeps its claim; the job never runs twice because of it. Returns
+    /// true when a pending job was completed.
+    /// </summary>
+    /// <param name="dedupeKey">The single-flight key the job was written with.</param>
+    /// <param name="cancellationToken">Cancellation.</param>
+    Task<bool> CompletePendingAsync(string dedupeKey, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Records a failed attempt. Reschedules with exponential backoff, or moves the job to
     /// <see cref="JobState.Dead"/> once <c>attempts >= max_attempts</c>. Fenced on the claim like
     /// <see cref="CompleteAsync"/>. Returns the resulting state, or null when the claim is no longer

@@ -93,6 +93,17 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         SELECT @@ROWCOUNT;
         """;
 
+    // Seeks the filtered unique index on dedupe_key (state < 2), so at most one row qualifies. A row a claimer holds is
+    // state 1 and is not touched; a claim running at the same moment holds the row's update lock, so this waits for it and
+    // then finds state 1. READPAST is not used: skipping a locked row would skip exactly the row this is about.
+    private const string CompletePendingSql = """
+        SET NOCOUNT ON;
+        UPDATE dbo.jobs
+           SET state = 2, last_error = NULL, updated_at = @now, completed_at = @now
+         WHERE dedupe_key = @dedupe_key AND state = 0;
+        SELECT @@ROWCOUNT;
+        """;
+
     // One statement: the SET expressions read the row's pre-update attempts, so the backoff and the
     // dead-letter decision cannot race a concurrent sweep or claim.
     private const string FailSql = """
@@ -222,6 +233,22 @@ public sealed class SqlJobQueue(SqlConnectionSource connections, TimeProvider ti
         await using var command = connections.NewCommand(CompleteSql, connection);
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = claim.Id;
         command.Parameters.Add("@attempts", SqlDbType.Int).Value = claim.Attempts;
+        SqlTime.AddTimestamp(command, "@now", now);
+
+        var affected = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt32(affected, CultureInfo.InvariantCulture) == 1;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> CompletePendingAsync(string dedupeKey, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dedupeKey);
+
+        var now = SqlTime.UtcNow(timeProvider);
+
+        await using var connection = await connections.OpenAsync(cancellationToken);
+        await using var command = connections.NewCommand(CompletePendingSql, connection);
+        command.Parameters.Add("@dedupe_key", SqlDbType.NVarChar, 200).Value = dedupeKey;
         SqlTime.AddTimestamp(command, "@now", now);
 
         var affected = await command.ExecuteScalarAsync(cancellationToken);

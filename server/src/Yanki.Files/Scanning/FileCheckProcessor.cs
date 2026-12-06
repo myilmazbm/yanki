@@ -68,8 +68,8 @@ public sealed class ScannerFailedException : Exception
 /// mesajı (T10)", "Yükleme (T8)"): in ONE read of the stored file it compares each part's SHA-256 with its recorded row,
 /// computes the whole SHA-256 and, when scanning is on and this node holds a valid proof, gives the same bytes to the
 /// scanner as one buffer. It writes the verdict through <see cref="IAttachmentVerdictWriter"/>, which commits the
-/// verdict's publication job with any revision it takes; on an <c>api</c> node it also publishes at once, only to be
-/// earlier. A row that is gone or condemned when the job runs is done: no verdict, no error, no retry.
+/// verdict's publication job with any revision it takes; on an <c>api</c> node it also publishes at once and then
+/// completes that job, so the verdict is published once. A row that is gone or condemned when the job runs is done: no verdict, no error, no retry.
 /// </summary>
 /// <remarks>
 /// <para><b>Never "clean" without proof.</b> "Clean" is written only when (1) every recorded part matched, (2) scanning is
@@ -414,9 +414,10 @@ public sealed class FileCheckProcessor(
     /// <summary>
     /// The publication is guaranteed by the verdict's write: it committed <see cref="FileJobs.VerdictPublishJobType"/> with
     /// the revision, and an <c>api</c> node's handler publishes it (plan T10 "Yayın"). On a node that takes part in the bus
-    /// (<c>api</c>) this publishes at once as well, only to be earlier; a failure here loses nothing. The job still runs
-    /// afterwards, so on such a node every verdict that takes a revision is read and fanned out twice (not measured; open
-    /// for the lead, m4-files-integration fix round F3).
+    /// (<c>api</c>) this publishes at once as well, so that the members see the verdict without waiting for the job's poll;
+    /// a failure here loses nothing. When this publication succeeded, the job of the same revision is completed by its
+    /// dedupe key, so the verdict is read and fanned out once; only a job another <c>api</c> node claimed in the moment
+    /// between the write and this completion still runs and publishes the same revision again (harmless: rev rule).
     /// </summary>
     private async Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
     {
@@ -432,6 +433,22 @@ public sealed class FileCheckProcessor(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             FileScanLog.PublishLost(logger, ex.GetType().Name);
+            return;
+        }
+
+        if (services.GetService<IJobQueue>() is not { } jobs)
+        {
+            return;
+        }
+
+        try
+        {
+            await FileJobs.CompleteVerdictPublishAsync(jobs, publication, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string error = ex.GetType().Name;
+            FileScanLog.PublishJobNotCompleted(logger, error);
         }
     }
 

@@ -1707,7 +1707,7 @@ koduna aittir.
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu | `docs/protocol.md` "Yükleme (T8)" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
-| 4300–4399 | Tarama işi ve tarayıcı | 4300–4314 | §14.6 |
+| 4300–4399 | Tarama işi ve tarayıcı | 4300–4315 | §14.6 |
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
 | 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
@@ -1838,18 +1838,21 @@ saatte taranamayan dosya varsa Warning.
 - Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
   dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı
   (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
-- Sonucu yazan işlem, `rev` aldığında o `rev`'in yayın işini (`file-verdict-publish`) aynı işlemde yazar; işi bir `api`
-  düğümü alır ve yayınlar (olay 4701, 4702: başarısız tur ve deneme). Tarama `api` rolünü de taşıyan düğümde ayrıca hemen
-  yayınlar, yalnız daha erken olsun diye; aynı `rev`'in ikinci kez gelmesi istemcinin vardığı durumu değiştirmez, ama böyle bir
-  düğümde `rev` alan her sonuç iki kez SQL'den okunur ve konuşmanın üyelerine iki kez yayılır (ölçülmedi). Sonucu yazıp yayınlayamadan
-  duran düğüm yayını kaybetmez. İşaretli (`deleted_at`: iptal edilmiş, mesajı silinmiş) ya da silinmiş satırın işi sonuç
+- Sonucu yazan işlem, `rev` aldığında o `rev`'in yayın işini (`file-verdict-publish`) aynı işlemde yazar; bu iş güvenlik
+  ağıdır: sonucu yazıp yayınlayamadan duran düğüm yayını kaybetmez ve yalnız `worker` rolündeki düğümün sonucu yalnız bu yolla
+  yayınlanır (işi bir `api` düğümü alır; olay 4701, 4702: başarısız tur ve deneme). Tarama `api` rolünü de taşıyan düğümde
+  sonucu ayrıca hemen yayınlar (okuyan "temiz"i işin yoklamasını beklemeden görür) ve yayın başarılıysa aynı `rev`'in işini
+  anahtarıyla tamamlar; iş o sırada başka bir `api` düğümünce alınmamışsa bir daha çalışmaz. Böylece olağan durumda sonuç bir
+  kez okunur ve üyelere bir kez yayılır; iş yazımla tamamlama arasındaki kısa anda alınmışsa aynı `rev` ikinci kez gelir, bu
+  istemcinin vardığı durumu değiştirmez. Doğrudan yayın başarısızsa iş olduğu gibi kalır ve yayınlar (olay 4305); iş
+  tamamlanamazsa (olay 4315) aynı `rev` bir kez daha yayınlanır. İşaretli (`deleted_at`: iptal edilmiş, mesajı silinmiş) ya da silinmiş satırın işi sonuç
   yazmadan biter; bakım ona yeni iş vermez.
-- Olaylar 4300–4314: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+- Olaylar 4300–4315: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
   kanıt yok, 4304 bir deneme başarısız, 4305 doğrudan yayın başarısız (yayın işi yayınlar),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
   geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
   kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
-  Warning). Hiçbiri
+  Warning), 4315 doğrudan yayınlanan sonucun yayın işi tamamlanamadı (iş aynı `rev`'i bir kez daha yayınlar). Hiçbiri
   dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız

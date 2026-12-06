@@ -9,8 +9,9 @@ namespace Yanki.Server.FileMessages;
 /// write (<see cref="IAttachmentVerdictWriter.WriteAsync"/>) commits this job with every revision it takes, so no
 /// publication is lost to a node that stops or a publish that fails once; an <c>api</c> node claims it and publishes
 /// through <see cref="IAttachmentVerdictPublisher"/>. Every <c>api</c> node runs one; the queue hands each job to one of
-/// them. When the scan already published directly on an <c>api</c> node, the job publishes the message again in its
-/// current state: a repeat of the same rev is harmless to clients (docs/protocol.md "<c>rev</c> kuralı").
+/// them. When the scan published directly on an <c>api</c> node it completes the job by its key, so this handler never
+/// sees it; only a job claimed here before that completion publishes the same rev a second time, which is harmless to
+/// clients (docs/protocol.md "<c>rev</c> kuralı").
 /// </summary>
 /// <remarks>
 /// The loop claims a batch, publishes each, completes it, and polls again after <see cref="IdleDelay"/> when the queue
