@@ -1,6 +1,7 @@
 //! The tray icon with the unread counter, the taskbar overlay mark, the tray menu, and the window's placement.
 
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -73,7 +74,11 @@ pub fn badge_pixels(count: u32) -> Vec<u8> {
     px
 }
 
-pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+/// The ids of the tray menu's items as it was last built (a test run chooses an item only if the menu has it).
+static MENU_IDS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// The tray menu as things are now. Built again (`refresh_tray_menu`) when an item comes or goes.
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let shell = app.state::<Shell>();
     let s = shell.strings;
     let open = MenuItem::with_id(app, "open", s.menu_open, true, None::<&str>)?;
@@ -88,39 +93,80 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
         .map(|a| matches!(&*a, AddressState::Configured(_, Source::User) | AddressState::Missing))
         .unwrap_or(false);
     let change = MenuItem::with_id(app, "change-address", s.menu_change_address, true, None::<&str>)?;
+    // Only while the update of this per-user copy has failed, and at most once a day for the same package
+    // (update::retry_offered): one more hand-over of that package.
+    let retry_offered = crate::update::retry_offered(app);
+    let retry = MenuItem::with_id(app, "update-retry", s.menu_update_retry, true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open];
+    let mut ids = vec!["open"];
     if changeable {
         items.push(&change);
+        ids.push("change-address");
+    }
+    if retry_offered {
+        items.push(&retry);
+        ids.push("update-retry");
     }
     items.extend([&autostart as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &separator, &quit]);
-    let menu = Menu::with_items(app, &items)?;
+    ids.extend(["autostart", "quit"]);
+    shell.log.event("tray.menu", json!({ "items": ids }));
+    if let Ok(mut m) = MENU_IDS.lock() {
+        *m = ids;
+    }
+    Menu::with_items(app, &items)
+}
+
+/// Builds the tray menu again (an item came or went, a check mark changed). On the main thread.
+pub fn refresh_tray_menu(app: &AppHandle) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let (Some(tray), Ok(menu)) = (a.tray_by_id(TRAY_ID), build_menu(&a)) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    });
+}
+
+/// What a tray menu item does (the user's click, or a test run's `--test-tray-item` when the menu has the item).
+pub fn on_menu(app: &AppHandle, id: &str) {
+    match id {
+        "open" => show_window(app, true),
+        "autostart" => {
+            let shell = app.state::<Shell>();
+            let on = !autostart::is_enabled(shell.registry.as_ref(), &shell.exe);
+            let result = autostart::set_enabled(shell.registry.as_ref(), &shell.exe, on);
+            shell.log.event("autostart.set", json!({ "on": on, "ok": result.is_ok() }));
+            refresh_tray_menu(app);
+        }
+        "change-address" => {
+            let shell = app.state::<Shell>();
+            if let Ok(mut r) = shell.retry.lock() {
+                r.generation += 1;
+                r.next_at = None;
+            }
+            shell.log.event("tray.change-address", json!({}));
+            webview::navigate(app, webview::local_page("setup.html"));
+            show_window(app, true);
+        }
+        "update-retry" => crate::update::user_retry(app),
+        "quit" => quit_app(app),
+        _ => {}
+    }
+}
+
+/// Whether the tray menu, as last built, has this item.
+pub fn menu_has(id: &str) -> bool {
+    MENU_IDS.lock().map(|m| m.contains(&id)).unwrap_or(false)
+}
+
+pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let s = app.state::<Shell>().strings;
+    let menu = build_menu(app)?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip(s.app_name)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show_window(app, true),
-            "autostart" => {
-                let shell = app.state::<Shell>();
-                let on = !autostart::is_enabled(shell.registry.as_ref(), &shell.exe);
-                let result = autostart::set_enabled(shell.registry.as_ref(), &shell.exe, on);
-                shell.log.event("autostart.set", json!({ "on": on, "ok": result.is_ok() }));
-                let _ = autostart.set_checked(autostart::is_enabled(shell.registry.as_ref(), &shell.exe));
-            }
-            "change-address" => {
-                let shell = app.state::<Shell>();
-                if let Ok(mut r) = shell.retry.lock() {
-                    r.generation += 1;
-                    r.next_at = None;
-                }
-                shell.log.event("tray.change-address", json!({}));
-                webview::navigate(app, webview::local_page("setup.html"));
-                show_window(app, true);
-            }
-            "quit" => quit_app(app),
-            _ => {}
-        })
+        .on_menu_event(move |app, event| on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 show_window(tray.app_handle(), true);

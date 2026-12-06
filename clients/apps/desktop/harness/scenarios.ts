@@ -21,6 +21,7 @@ import type { Shell } from './lib.ts';
 import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { startForwardProxy, startSide } from './servers.ts';
+import { updateReal, updateRound } from './update.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -64,6 +65,10 @@ async function freshData(ctx: Context, name: string): Promise<string> {
 }
 
 export const scenarios: Record<string, Scenario> = {
+  /** The update round (update.ts): the positive case to the hand-over, the second path, the refusals. */
+  update: updateRound,
+  /** The real installation and update, on a CI runner only (update.ts). */
+  updatereal: updateReal,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;

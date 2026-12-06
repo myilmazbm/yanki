@@ -28,6 +28,9 @@ serde_json = "=1.0.154"
 url = "=2.5.9"
 base64 = "=0.23.1"
 webview2-com = "=0.39.1"
+# The updater (update.rs): the manifest's ECDSA P-256 signature (verify only) and the package's SHA-256.
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
+sha2 = "=0.11.3"
 windows = { version = "=0.62.2", features = [
   "Data_Xml_Dom",
   "Foundation",
@@ -35,8 +38,16 @@ windows = { version = "=0.62.2", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
   "Win32_System_Com",
   "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }

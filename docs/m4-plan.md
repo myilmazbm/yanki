@@ -481,6 +481,52 @@ Bu makinede hiçbiri kurulmaz, `msiexec` hiçbir biçimde çalıştırılmaz, im
 okunarak denetlenir, güncelleyici deneme derlemesinde sahte kurucuyla koşar; gerçek kurulum, imzalama ve güncelleme
 turunun son adımı tek kullanımlık CI koşucusunun (`m4-ci-desktop`) ve laboratuvarın işidir. Beklenen imzalayan kimlikleri
 derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, yalnız "yeni sürüm var" der.
+
+### Bütünleştirme turu ve dalga 2'nin ilk üç paketi: durum ve liderin kararları (2026-12-06)
+- `m4-files-integration` birleşti. Dosya hizmetleri sunucuya bağlıdır (tarama işi ve temizlik `worker`, yayın işi ve
+  uçlar `api` düğümünde); düğüm dosya hizmetlerini açılışta çözer, eksik kayıt ilk dosyada değil açılışta durdurur.
+  Kararlar: (a) **bir sonuç olağan durumda bir kez yayınlanır**: doğrudan yayın hızlı yoldur (alıcı "temiz"i tarama
+  biter bitmez görür), sonucun işleminde yazılan iş güvencedir; doğrudan yayın başarılı olunca iş anahtarıyla
+  tamamlanır (kuyruğa bir ek yöntem); yalnız `worker` taşıyan düğümün yolu değişmez; (b) **"önizlemesi var"ın anlamı**:
+  dosyanın ne zararlı ne taranamadı durumunda bir küçük resmi vardır ve dosya taranamadı değildir; önizleme ucu onu
+  dosyanın indirmesiyle aynı kurala göre verir (taranmamış küçük resim yalnız politika izin verirken, her istekte);
+  istemci isteyip istemeyeceğine ekin durumu ve bağlantıda duyurulan politika değeriyle karar verir, önizleme ucunun
+  404'ünü o görünüm için kesin sayar; bayrak sonuç anında 0 yazılmaz ki yönetici izni sonradan açınca eski mesajların
+  önizlemeleri de gelsin; (c) taranamayan dosyanın önizlemesi yoktur; indirme adındaki Unicode biçim karakterleri "_"
+  olur. Protokolün sekiz cümlesi bu kararlara göre `m4-level4`'te düzeltilir. Çöp toplayıcıya bağlı çalışma zamanı
+  testinin nedeni bulundu (koşut bir testin engelleyen toplaması onunki sanılıyordu); test kendi koleksiyonunda tek
+  başına koşar, beklentisi değişmedi. Tanı ölçümü: 100 MiB'lık dosya ilk parçadan alıcıda "temiz"e 1,06–1,27 sn.
+- `m4-notices` birleşti. Bildirim dosyası masaüstüne giren Rust paketlerini kapsar (Windows hedefinde 269, öteki
+  hedeflerin 190'ı ayrı tabloda); denetim kabuğun kilit ve bildirim dosyalarının parmak izine bakar. Kararlar: (a)
+  **"karar bekliyor" yalnız sahibin karar vermesi gerekeni tutar** (dağıtılan programa giren ve ya lisansı açıkça
+  serbest olmayan ya da başka koşullu parça getiren paket; üç ekosistemde tek kural; yalnız derlemede kullanılan paket
+  listelenir ama beklemez); (b) Rust standart kitaplığının bildirimleri, uygulamayı derleyen araç zincirinin kendi
+  dosyası olarak kurulumla gelir (depoda araç zinciri sabitlenmez; CI kendi sürümünü sabitler). Bekleyen beş kalem
+  sahibe önerilerle sunuldu (yalnız sürüm etiketini tutar).
+- `m4-desktop-msi` birleşti (işletim belgesi bölüm 17). Tek paket iki kurulum türünü taşır (kullanıcıya kurulum
+  varsayılan, `ALLUSERS=1` makineye). Kararlar: (a) **iki tür aynı makinede desteklenmez**: paketin tek ürün kimliği
+  vardır ve Windows Installer bir ürünü kurulduğu bağlamda tutar; kullanıcı kopyasının güncellemesi makine ürününün
+  bakımına düşer ve hiçbir şey kurmaz; BT makineye geçmeden önce kullanıcı kopyalarını kaldırır; (b) kaldırmanın
+  bıraktığı "oturum açılınca başlat" değeri belgelendiği gibi kabul edilir.
+- `m4-desktop-update` birleşti (işletim belgesi 15.7). Kararlar (T5'e ek): (a) makinede makine kurulumu varken
+  kullanıcı kopyası kendini güncellemez, yalnız "yeni sürüm var" der; (b) sürümü değiştirmeyen deneme o sürüm için
+  kullanıcı istemeden yinelenmez; kullanıcı tepsi menüsünden günde bir kez yeniden deneyebilir (sayfaya yeni komut
+  yok); (c) kabuk başlattığı kurucuyu beş saniye izler: kurulum başlayamadıysa kapanmaz (başka kurulum sürüyorsa paketi
+  saklar ve en erken on beş dakika sonra yeniden dener; başka bir kodda "kurulamadı" der); (d) devirden hemen önce
+  bildirime yeniden bakılır (indirilip bekleyen sürüm o arada geri çekildiyse kurulmaz); (e) imzalayanı yüzünden
+  reddedilen paket bir daha indirilmez. İkinci indirme yolu WinHTTP'dir.
+- **`main`'in doğrulaması artık kabuğun Rust denetimlerini de koşar** (biçim, uyarılar hata sayılarak denetim, deneme
+  özelliğiyle ve onsuz testler). Son doğrulama: 2026-12-06 01:40Z, bu dört paketle birlikte, kalan yok (1.847 .NET
+  testi, web 37 akış, Rust 55 test, ilk yük 248,38 / 250 kB).
+- **CI koşucusunu ve laboratuvarı bekleyenler** (bu makinede bilerek yapılmadı): kurulum paketinin provası (kur,
+  güncelle, sürüm düşürmeyi reddet, onar, adres değiştir, kaldır; iki tür; karışık durum), deneme sertifikasıyla
+  imzalama, gerçek güncelleme turu (kurucunun kabuğun açık tuttuğu dosyayı okuyabilmesi, yeniden açılış, beş saniyelik
+  izlemenin gerçek kodları yakalaması), standart hesapla yükseltme istemeden kullanıcıya kurulum, PAC ve WPAD (vekil
+  çözümleyici anahtarı açık ve kapalı; ikinci indirme yolu; kimlik soran vekil).
+- Çalışan: `m4-level4`, `m4-admin-files`. Sırada: `m4-web-files` (uçtan uca akışlarda "temiz" ve "zararlı" sonuçları
+  için ürünün kendi sunucu bileşimini sahte tarayıcıyla kuran bir **sınama düğümü** getirir; ürünle dağıtılmaz: bu
+  makinede gerçek düğüm bir dosyaya "temiz" ya da "zararlı" diyemez, çünkü kanıt standart sınama metnini gerektirir),
+  `m4-desktop-e2e`, `m4-ci-desktop`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

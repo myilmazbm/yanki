@@ -26,6 +26,8 @@ export interface Rig {
   readonly front: Front;
   token(ordinal: number): string;
   api(ordinal: number, path: string): Promise<{ status: number; body: unknown }>;
+  /** `yanki <args>` against the node's database (the update commands), with `--set` values added. */
+  cli(args: readonly string[], settings?: readonly string[]): Promise<runState.CommandResult>;
   stop(): Promise<string[]>;
 }
 
@@ -148,8 +150,17 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
         body: text.startsWith('{') ? (JSON.parse(text) as unknown) : text,
       };
     };
+    const cli = (cliArgs: readonly string[], cliSettings: readonly string[] = []) => {
+      const full = [...cliArgs, '--data-dir', join(runDir, 'cli')];
+      for (const s of cliSettings) full.push('--set', s);
+      return runState.run(server.serverPrograms().yanki, full, {
+        env: server.nodeEnvironment(instance),
+        cwd: runDir,
+        timeoutMs: 120_000,
+      });
+    };
     log(`[rig] node at ${nodeUrl}, front (PublicUrl) at ${front.origin}`);
-    return { runDir, nodeUrl, front, token, api, stop };
+    return { runDir, nodeUrl, front, token, api, cli, stop };
   } catch (error) {
     await stop();
     throw error;

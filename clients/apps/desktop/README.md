@@ -19,15 +19,15 @@ doğrulama ve sabitleme, yerel sayfalar ve yeniden deneme, indirmeler, izinler, 
 DevTools çağrısı: `Network.loadNetworkResource` ile ağ yığınından GET, ilk boyama olayı), `bridge.rs` (köprünün komutları,
 sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, proxy çözümleyicisi ilkesi, T2 izin listesi), `seams.rs`
 (bildirim, sistem tarayıcısı, Gezgin, evet/hayır sorusu; gerçek ve kayıtlı), `ui.rs` (tepsi, sayaç, görev çubuğu işareti,
-pencere konumu), `downloads.rs`, `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` (güncelleyicinin dikişi),
+pencere konumu), `downloads.rs`, `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` ve `update/` (güncelleyici, aşağıda),
 `i18n.rs`, `log.rs`, `config.rs`, `shell.rs`.
 
 ## Köprü (sürüm 1)
 
 Yalnız sabitlenen kökendeki sayfa çağırabilir (Tauri ACL'i çalışma anında tek kökene verilir; her komut kökeni yeniden
 denetler): `desktop_hello`, `desktop_notify`, `desktop_clear_notifications`, `desktop_set_unread`, `desktop_open_external`,
-`desktop_update_status`, `desktop_update_check`. Kabuktan sayfaya: `desktop://open { path }` olayı ve
-`yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak yoktur. Web tarafı:
+`desktop_update_status`, `desktop_update_check`. Kabuktan sayfaya: `desktop://open { path }` ve
+`desktop://update { state, currentVersion, version? }` olayları ve `yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak yoktur. Web tarafı:
 `clients/apps/web/src/platform/desktop.ts` (ilk yükte) ve `desktopBridge.ts` (yalnız kabukta yüklenir).
 
 ## Denetimler
@@ -59,7 +59,7 @@ Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start 
 
 ```bash
 cd clients/apps/desktop
-DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics
+DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 ```
 
@@ -71,22 +71,23 @@ yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "
 pencere gizlidir (`basics`'in ikinci yarısı birkaç saniye görünür, odak almadan). Her kabuk `--quit` ile kapatılır, düğüm,
 LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo>.json`.
 
-| Senaryo        | Gösterdiği                                                                                                                                                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pin`          | Ping 4 sn geciktirilince köprü o süre boyunca her komutu reddeder; sabitleme doğrulamadan sonra, kabuğun kendi ping'iyle                                                                                                                                                       |
-| `errorpage`    | Düğüm kapalıyken hata sayfası sabitlenmez, kabuğun sayfası gelir ve geri sayar; düğüm açılınca kabuk kendiliğinden yükler                                                                                                                                                      |
-| `redirects`    | Yapılandırılan kökende 200 dönen misafir ağı sayfası ve yönlendirmeyle varılan kimlik sağlayıcısı köprü alamaz; geri dönüşte düğüm sabitlenir; sabitlemeden sonra kimlik sağlayıcısında yine ret; hiç varılmamış köken ve kabuğun kendi sayfası gezinmede reddedilir           |
-| `spelling`     | `http://localhost:<kapı>` verilir, düğüm `127.0.0.1`'e yönlendirir, sabitlenen köken `PublicUrl`'dir                                                                                                                                                                           |
-| `publicorigin` | `publicOrigin` yoksa ya da başka bir kökense köprü yok                                                                                                                                                                                                                         |
-| `confirmretry` | Sayfa yüklendikten sonra ping iki kez 503 alırsa kabuk geri çekilmeyle yeniden dener ve kökeni sabitler                                                                                                                                                                        |
-| `useraddress`  | Kullanıcının verdiği adres 404 dönerse ya da Yankı düğümü olmayan bir sayfaya çıkarsa "ulaşılamıyor" sayfası gelir; sabitlemeden sonra adres değişince sabitleme düşer, düğüme dönülünce aynı koşuda yeniden sabitlenir                                                        |
-| `csp`          | Oturum açık uygulamada köprü çağrıları: sayfada CSP ihlali 0, düğümde rapor 0; köprü dışı komutlar reddedilir                                                                                                                                                                  |
-| `links`        | Mesajdaki bağlantı (uygulamanın çizdiği `target=_blank`; tıklama, Enter, Ctrl, Shift, orta tuş) sistem tarayıcısına bir kez verilir, dış adres kabuktan hiç istek almaz; aynı pencerede açılan bağlantı ve betiğin başlattığı gezinme iptal edilir, verilmez, en çok bir istek |
-| `download`     | İndirme kabuğun seçtiği klasöre iner (SHA-256 aynı); `.exe` yalnız "evet"te kaydedilir; WebView2'nin indirme penceresi kapalı                                                                                                                                                  |
-| `basics`       | Tek örnek, tepsi sayacı, pencere konumu, odak almadan gösterme (büyütülmüş kapatılan pencere de)                                                                                                                                                                               |
-| `network`      | Kabuğun ping'i WebView2'nin proxy'sinden geçer; WebView2'nin düğüm dışında denediği adresler (T1 (c))                                                                                                                                                                          |
-| `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                            |
-| `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                                       |
+| Senaryo        | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pin`          | Ping 4 sn geciktirilince köprü o süre boyunca her komutu reddeder; sabitleme doğrulamadan sonra, kabuğun kendi ping'iyle                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `errorpage`    | Düğüm kapalıyken hata sayfası sabitlenmez, kabuğun sayfası gelir ve geri sayar; düğüm açılınca kabuk kendiliğinden yükler                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `redirects`    | Yapılandırılan kökende 200 dönen misafir ağı sayfası ve yönlendirmeyle varılan kimlik sağlayıcısı köprü alamaz; geri dönüşte düğüm sabitlenir; sabitlemeden sonra kimlik sağlayıcısında yine ret; hiç varılmamış köken ve kabuğun kendi sayfası gezinmede reddedilir                                                                                                                                                                                                                                                                                                        |
+| `spelling`     | `http://localhost:<kapı>` verilir, düğüm `127.0.0.1`'e yönlendirir, sabitlenen köken `PublicUrl`'dir                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `publicorigin` | `publicOrigin` yoksa ya da başka bir kökense köprü yok                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `confirmretry` | Sayfa yüklendikten sonra ping iki kez 503 alırsa kabuk geri çekilmeyle yeniden dener ve kökeni sabitler                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `useraddress`  | Kullanıcının verdiği adres 404 dönerse ya da Yankı düğümü olmayan bir sayfaya çıkarsa "ulaşılamıyor" sayfası gelir; sabitlemeden sonra adres değişince sabitleme düşer, düğüme dönülünce aynı koşuda yeniden sabitlenir                                                                                                                                                                                                                                                                                                                                                     |
+| `csp`          | Oturum açık uygulamada köprü çağrıları: sayfada CSP ihlali 0, düğümde rapor 0; köprü dışı komutlar reddedilir                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `links`        | Mesajdaki bağlantı (uygulamanın çizdiği `target=_blank`; tıklama, Enter, Ctrl, Shift, orta tuş) sistem tarayıcısına bir kez verilir, dış adres kabuktan hiç istek almaz; aynı pencerede açılan bağlantı ve betiğin başlattığı gezinme iptal edilir, verilmez, en çok bir istek                                                                                                                                                                                                                                                                                              |
+| `download`     | İndirme kabuğun seçtiği klasöre iner (SHA-256 aynı); `.exe` yalnız "evet"te kaydedilir; WebView2'nin indirme penceresi kapalı                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `basics`       | Tek örnek, tepsi sayacı, pencere konumu, odak almadan gösterme (büyütülmüş kapatılan pencere de)                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `update`       | Güncelleme turu (`harness/update.ts`): bellekte üretilmiş anahtarla imzalanıp düğümde yayımlanan sürüm iki yoldan (WebView2, WinHTTP) indirilip kurucuya verilir (sahte kurucu komutu kaydeder); yeni sürümün açılışı; değiştirilmiş paket, başka imzalayan (gerçek Authenticode), eski sıra, geri çekilmiş sürüm, başka ürün ve bilinmeyen anahtar reddedilir; BT'nin kopyası indirmez; kurucu 1618 dönerse uygulama açık kalır ve paket sonra indirilmeden yeniden devredilir; 1625'te uygulama açık kalır, durum "kurulamadı", tepsi menüsünden günde bir yeniden deneme |
+| `network`      | Kabuğun ping'i WebView2'nin proxy'sinden geçer; WebView2'nin düğüm dışında denediği adresler (T1 (c))                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ## Proxy çözümleyicisi
 
@@ -99,6 +100,46 @@ ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, `UseSystemProxyResolver` (REG_DWO
 açık sayılır ve loglanır, başka tür yok sayılır). Kabuk değeri yalnız okur. PAC ve WPAD bayrak açıkken ve kapalıyken sürüm
 adayından önce laboratuvarda sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz: kendi proxy'sini
 veren test koşuları `--test-own-proxy-resolver` da verir.
+
+## Güncelleyici
+
+`update.rs` (düzen, zamanlama, iki yol, devir), `update/verify.rs` (bildirimin kuralı, saf mantık; sunucunun
+`ReferenceShellVerifier.cs`'iyle adım adım ve gerekçe gerekçe aynı), `update/store.rs` (kabul edilen sıra, son deneme ve indirildikten
+sonra reddedilen paket, `update-state.json`), `update/rules.rs` (kurulum türü: makinede makine kurulumu varsa yalnız "yeni
+sürüm var"; bakış zamanları, sayfanın "bak"ının sınırı, devrin nasıl bittiği, sürümü değiştirmemiş bir devrin tekrarlanmaması
+ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme, reddedilen paketin yeniden indirilmesi, sessiz an),
+`update/package.rs` (kilitli tanıtıcı, SHA-256, Authenticode ve imzalayan, `msiexec` devri ve izlenmesi), `update/winhttp.rs`
+(ikinci yol). İşletim tarafı ve günlük satırları: `docs/operations.md` 15.7.
+
+- **Devrin sonu**: kabuk başlattığı `msiexec`'i paket hâlâ açıkken beş saniye izler (`rules::WATCH_INSTALLER_MS`). Hâlâ
+  çalışıyorsa ya da 0, 3010, 1641 ile bittiyse kurulum sürüyordur, kabuk kapanır. 1618 (başka bir kurulum sürüyor):
+  uygulama açık kalır, paket saklanır, deneme sayılmaz, en erken 15 dakika sonraki bir bakışta yeniden devredilir. Başka
+  her kod: uygulama açık kalır, durum `failed` olur, kod `update-state.json`'a ve loga yazılır. Kodların anlamı Windows
+  Installer'ın "MsiExec.exe and InstMsi.exe error messages" sayfasındadır; 1618'in beklemeden döndüğünü "_MSIExecute
+  Mutex" sayfası söyler (kilit yalnız yürütme sırası boyunca tutulur, tutulurken kurulum 1618 döner).
+- **Kullanıcının yeniden denemesi**: durum `failed` iken (yalnız kullanıcı kopyasında) tepsi menüsünde "Güncellemeyi yeniden
+  dene" / "Try the update again" (`update-retry`) bulunur; seçilince o paketin bir devrine daha izin verilir ve kabuk hemen
+  bakar. Aynı paket için günde en çok bir kez (`rules::retry_offered`). Sayfaya yeni komut yoktur.
+
+- **Anahtarlar ve imzalayanlar derlemede verilir**: `YANKI_UPDATE_KEYS` (P-256 SubjectPublicKeyInfo DER, base64, virgülle) ve
+  `YANKI_UPDATE_SIGNERS` (imzalayan sertifikanın SubjectPublicKeyInfo'sunun SHA-256'sı, virgülle). Depoda değer yoktur:
+  bu depodan yapılan sıradan derleme hiç bakmaz (anahtar yok) ve hiçbir şey kurmaz (imzalayan yok). Sürüm derlemesi
+  (CI) ikisini ortamdan verir; `build.rs` biçimi denetler.
+- **Kütüphaneler**: imza `p256` 0.14.0 (RustCrypto, `ecdsa` özelliği, yalnız doğrulama yolu kullanılır; Apache-2.0 OR MIT),
+  özet `sha2` 0.11.3 (zaten ağaçtaydı). İkinci yol ve Authenticode Windows'un kendi arayüzleridir (`windows` kutusunun
+  WinHTTP, WinTrust ve Cryptography özellikleri).
+- **Sınama anahtarları** (yalnız `test-run` derlemesinde; ürün ikilisi `--test-*` görünce başlamaz):
+  `--test-update-key <base64 SPKI>`, `--test-update-signer <sha256>`, `--test-update-trust-package` (Authenticode yapılmaz),
+  `--test-update-install-kind user|machine|none`, `--test-update-no-devtools` (birinci yol hemen başarısız),
+  `--test-update-first-look-ms <n>`, `--test-update-version <x.y.z>`, `--test-update-installer-exit <kod|running>` (her
+  devir için sırayla; sahte kurucu o kodla biter ya da çalışmayı sürdürür, liste bitince sürdürür),
+  `--test-update-busy-retry-ms <n>` (1618'den sonraki 15 dakika yerine). İkinci bir test başlatması `--test-tray-item <kimlik>`
+  ile tepsi menüsünde o an bulunan bir öğeyi kullanıcı seçmiş gibi seçer. Sınama derlemesi `msiexec`'i hiçbir zaman
+  çalıştırmaz: devri loga yazar (`update.installer-recorded`), kayıt defterine dokunmaz (kurulum türü anahtardan gelir).
+- **CI'daki gerçek tur** (`updatereal`, yalnız `CI=true` ve `DESKTOP_UPDATE_REAL=1`): A sürümünün MSI'ını koşucunun
+  kullanıcısına kurar, B'yi yayımlar, kurulu kabuğu (ürün derlemesi) açar ve B'nin `--after-update` ile açıldığını
+  bekler. Girdiler `harness/update.ts`'in başında yazılıdır (iki MSI, B'nin sürümü, bu koşu için üretilmiş anahtarın
+  PKCS#8'i, kurucunun kullanıcı kapsamı özellikleri). Bu makinede koşturulmaz.
 
 ## Bilinen ve kabul edilenler
 
@@ -124,15 +165,6 @@ veren test koşuları `--test-own-proxy-resolver` da verir.
   `AuthServerAllowlist`). Başlat menüsü kısayolunun uygulama kimliği `Yanki.Desktop`'tır (`seams.rs`, `AUMID`): kabuk sürecine
   bunu verir, kısayol başka kimlik taşırsa bildirim çıkmaz. `yanki://` kaydının değerleri `links.rs`'deki `registration`'dır
   (`--open-link "%1"`). Kabuk kendisi kayıt defterine yalnız oturum açılınca başlatma değerini yazar (HKCU `Run`, `Yanki`).
-- **`m4-desktop-update`**: `update.rs` dikiştir (`status`, `look`); bildirimi ve paketi WebView2'nin ağ yığınıyla almak için
-  `cdp::fetch` ve indirmeyi `webview.rs` hazırdır (hedef dosyayı kabuk seçer; `SaveFileSecurityCheckStarting` işleyicisi
-  var, güncelleyicinin kendi indirmesi için bir dal eklenmeli). Köprü komutu değişmeden kalır; sayfa yalnız "bak" der.
-  **İkinci yol (liderin kararı, güncelleme paketi kurar):** bildirimin ve paketin alınmasının `Network.loadNetworkResource`'a
-  bağlı olmayan ikinci bir yolu olmalıdır. Bu yöntem DevTools protokolünün kendi tanımında deneysel işaretlidir; bir WebView2
-  sürümü onu kaldırırsa ya da değiştirirse köken doğrulaması kapalı kalır (köprü yok) ve güncelleyici aynı yöntemi
-  kullanıyorsa kabuk kendini de güncelleyemez. Kendini güncelleyemeyen bir kabuk bir güncellemeyle onarılamaz; o yüzden
-  güncelleyicinin indirmesi, yöntem yokken ya da hata verirken de çalışan bir yoldan (ör. WebView2'nin indirme işlemi ya da
-  sistemin proxy'sini kullanan bir istemci) yapılabilmelidir; imza denetimleri iki yolda da aynıdır.
 - **`m4-desktop-e2e`**: `harness/lib.ts` (kabuğu başlatma, ikinci başlatma, `attach`) ve `harness/servers.ts` (ön, ileri
   proxy) yeniden kullanılabilir. Playwright bağlanınca indirmeler `Browser.setDownloadBehavior default` ile kabuğa geri
   verilir (`attach` yapar). Kesinti için ileri proxy `--test-proxy-server` ve `--test-proxy-bypass <-loopback>` ile verilir, **ve** `--test-own-proxy-resolver` ile: kabuk proxy'yi WinHTTP çözümleyicisiyle çözer (`policy.rs`) ve o kipte WebView2 komut satırındaki proxy'yi hiç kullanmaz (gözlendi). Kabuğu senaryolar gibi test derlemesinden (`--features test-run`, ayrı hedef klasörü) çalıştırın; ürün ikilisi `--test-*` ile başlamaz.
@@ -159,8 +191,8 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   sürüm olduğunu söyler, ve `yanki://` bağlantıları onun kopyasını açar (`HKCU`'daki kayıt `HKLM`'dekinden önce gelir). BT
   makine kurulumundan önce, olmadıysa hemen sonra, kullanıcı kopyalarını kaldırır (bölüm 17.1 nasıl bulunacağını söyler).
   Güncelleme:
-  `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve
-  çıkar; beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
+  `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır, beş
+  saniye izler ve (kurulum sürüyorsa) çıkar; sonunu beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
   olan süreci bitirir. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
   yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1618
   başka bir kurulum sürüyor (geçici: sonra yeniden dene). **Bunların dışındaki her kod o sürüm için kalıcı başarısızlıktır**:
@@ -168,8 +200,8 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   kurulu, WebView2 yok, başka hata), 1625 (kurulum sistem ilkesiyle yasak: kurumsal makinelerde sık görülen
   `DisableUserInstalls` ya da `DisableMSI`), 1730 ve Windows Installer'ın diğer hata kodları; 1602 kullanıcı iptal etti
   (`/qn`'de olmaz). Başarısız kurulum eski sürümü yerinde bırakır ve `RELAUNCH` hiçbir şey başlatmaz:
-  güncelleyici hatayı kendisi gösterir, kabuk o sırada kapandığı için bunu bir sonraki açılışta yapar (ör. `/l*v` ile
-  kendi veri klasörüne yazdırdığı logdan ya da sürüm değişmediyse). Paket sürümü kabuğun `CARGO_PKG_VERSION`'ının aynısıdır.
+  güncelleyici hatayı kendisi gösterir: kurulum başlamadan dönen kodu (1618, 1625 gibi) devirden sonraki beş saniyelik
+  izlemede görür ve kapanmaz; kabuk kapandıktan sonraki bir hatayı bir sonraki açılışta, sürüm değişmediyse. Paket sürümü kabuğun `CARGO_PKG_VERSION`'ının aynısıdır.
 - **CI (`m4-ci-desktop`) için**: derleme `pwsh ./deploy/desktop/Build-DesktopMsi.ps1` (Rust araç zinciri,
   `dotnet tool restore` ile WiX 6.0.2; uzantı yok); denetim `./deploy/desktop/Test-DesktopMsi.ps1` (`msiexec` çalıştırmaz: veritabanını
   salt okunur açar, `wix msi validate` ve `wix msi decompile -x`; çıkış kodu 0/1). Prova: aynı ikili daha düşük sürümle
