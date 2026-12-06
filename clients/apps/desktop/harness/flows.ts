@@ -157,6 +157,19 @@ async function session(ctx: Context): Promise<Record<string, unknown>> {
   return { first, second };
 }
 
+/** Whether ordinal has read conversationId to its end (the server's read position). */
+async function conversationRead(
+  rig: Rig,
+  ordinal: number,
+  conversationId: string,
+): Promise<boolean> {
+  const sync = await rig.api(ordinal, '/api/v1/sync');
+  const c = (
+    sync.body as { conversations: { id: string; lastSeq: string; lastReadSeq: string }[] }
+  ).conversations.find((x) => x.id === conversationId);
+  return c !== undefined && c.lastReadSeq === c.lastSeq;
+}
+
 /**
  * A message in both directions, and its notification. Guards: a message arriving while the window is not shown goes
  * to the shell's notification seam through the bridge (not the browser's `Notification`), naming the conversation; the
@@ -183,7 +196,22 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
         await chatList(person.page, t).waitFor();
 
         const conversationId = await startDirectChat(edge.page, te, person.who.displayName);
-        // The seeded conversations bring their own unread: the counter is compared with its value before.
+        // The window shown (off the screens, without activation) and, as far as the shell is told, the active one in an
+        // unlocked session: the person reads what the seeded conversation already held, then goes back to the list and
+        // another window comes in front (since m4-desktop-leave the shell, not Playwright's focus, says who looks).
+        await shell.second(['--test-bounds', '20000,20000,1200,800']);
+        await shell.second(['--test-show']);
+        await shell.waitFor('test.shown');
+        await shell.second(['--test-presence', 'unlock']);
+        await shell.second(['--test-presence', 'foreground']);
+        await openChat(person.page, rig, t, conversationId);
+        await waitUntil('the conversation read', () =>
+          conversationRead(rig, inDesktop, conversationId),
+        );
+        await person.page.goto(`${rig.front.origin}/`);
+        await chatList(person.page, t).waitFor();
+        await shell.second(['--test-presence', 'background']);
+        // The other seeded conversations bring their own unread: the counter is compared with its value before.
         const counter = () => Number(kinds(shell, 'tray.unread').at(-1)?.count ?? 0);
         await sleep(1000);
         const unreadBefore = counter();
@@ -205,6 +233,7 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
         );
 
         await openChat(person.page, rig, t, conversationId);
+        await shell.second(['--test-presence', 'foreground']);
         await messageRows(person.page, t, body).waitFor({ timeout: 30_000 });
         const reply = 'masaüstünden yanıt';
         await send(person.page, t, reply);
