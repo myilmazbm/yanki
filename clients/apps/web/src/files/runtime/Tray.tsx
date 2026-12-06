@@ -20,10 +20,10 @@ const RETRYABLE: ReadonlySet<TransferFailure> = new Set([
   'too-many-unsent',
 ]);
 
+/** The words of a failure; `too-large` names the known limit (`failedTooLarge`). */
 const FAILURE_KEYS = {
   expired: 'failedExpired',
   blocked: 'failedBlocked',
-  'too-large': 'failedTooLarge',
   'too-many-unsent': 'failedTooManyUnsent',
   forbidden: 'failedForbidden',
   'not-found': 'failedNotFound',
@@ -31,7 +31,7 @@ const FAILURE_KEYS = {
   unreadable: 'failedUnreadable',
   rejected: 'failedRejected',
   aborted: 'failedNetwork',
-} as const satisfies Record<TransferFailure, string>;
+} as const satisfies Record<Exclude<TransferFailure, 'too-large'>, string>;
 
 const EMPTY: FilesSnapshot = {
   sets: [],
@@ -116,6 +116,7 @@ export function FilesTray({ target, onFiles }: FilesTrayProps) {
       {refusal === undefined ? null : (
         <RefusalNote
           refusal={refusal}
+          runtime={runtime}
           onDismiss={() => {
             runtime.dismiss(key);
           }}
@@ -147,6 +148,15 @@ export function FilesTray({ target, onFiles }: FilesTrayProps) {
 }
 
 const noSubscribe = (): (() => void) => () => undefined;
+
+/**
+ * The file limit this page knows: the one the connection was told when it opened (an
+ * administrator's change since reaches it only at the next connection), so the words call it the
+ * known limit.
+ */
+function knownLimit(runtime: FilesRuntime): number {
+  return runtime.client.store.getState().limits.maxFileBytes;
+}
 const emptySnapshot = (): FilesSnapshot => EMPTY;
 
 function SetView({
@@ -232,8 +242,11 @@ function FileRow({
     if (failed && !said.current) announce(t('announceFailed', { name }), 'assertive');
     said.current = failed;
   }, [failed, name, t]);
+  const failure = file.failure ?? 'rejected';
   const status = failed
-    ? t(FAILURE_KEYS[file.failure ?? 'rejected'])
+    ? failure === 'too-large'
+      ? t('failedTooLarge', { max: formatSize(knownLimit(runtime), format) })
+      : t(FAILURE_KEYS[failure])
     : file.state === 'done'
       ? set.files.every((other) => other.state === 'done')
         ? t('uploaded')
@@ -269,7 +282,7 @@ function FileRow({
           <p className="text-xs font-semibold text-danger-fg">{t('sendBlocked')}</p>
         ) : null}
       </div>
-      {failed && RETRYABLE.has(file.failure ?? 'rejected') ? (
+      {failed && RETRYABLE.has(failure) ? (
         <Button
           size="sm"
           variant="secondary"
@@ -321,9 +334,11 @@ function Note({
 
 function RefusalNote({
   refusal,
+  runtime,
   onDismiss,
 }: {
   readonly refusal: Refusal;
+  readonly runtime: FilesRuntime;
   readonly onDismiss: () => void;
 }) {
   const t = useT(runtimeMessages);
@@ -337,7 +352,11 @@ function RefusalNote({
         : refusal.reason === 'empty-file'
           ? t('refusedEmpty', { name })
           : refusal.reason === 'file-too-large'
-            ? t('refusedTooLarge', { name, max: formatSize(MAX_FILE_BYTES_CEILING, format) })
+            ? t('refusedTooLarge', {
+                name,
+                // Over M4's ceiling; the known limit when it is lower (a 25 MB node says 25 MB).
+                max: formatSize(Math.min(knownLimit(runtime), MAX_FILE_BYTES_CEILING), format),
+              })
             : refusal.reason === 'caption-too-long'
               ? t('refusedCaption')
               : t('refusedOther');

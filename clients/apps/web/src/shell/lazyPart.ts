@@ -89,3 +89,22 @@ export function lazyPart<P extends object>(
   Part.displayName = name;
   return { Component: Part, preload };
 }
+
+/** An idle period is waited for at most this long. */
+const IDLE_TIMEOUT_MS = 5_000;
+
+/** Resolves in the page's next idle period (a preload's moment), at the latest after 5 s. */
+export function idle(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(
+        () => {
+          resolve();
+        },
+        { timeout: IDLE_TIMEOUT_MS },
+      );
+    } else {
+      setTimeout(resolve, 50);
+    }
+  });
+}

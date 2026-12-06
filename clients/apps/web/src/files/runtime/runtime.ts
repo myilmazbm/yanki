@@ -248,14 +248,13 @@ export class FilesRuntime {
     this.update();
   }
 
-  private async attach({ target, files, pasted, sending }: Handoff): Promise<void> {
+  private async attach({ target, files, pasted }: Handoff): Promise<void> {
     const key = targetKey(target);
     this.refusals.delete(key);
     const state = this.client.store.getState();
     // The contract's bounds before anything is prepared or opened (the core checks them again).
     const refusal = refusalOf(files, state.featureLevel);
     if (refusal !== undefined) {
-      sending?.back();
       this.refuse(key, refusal.reason, refusal.name);
       return;
     }
@@ -265,7 +264,7 @@ export class FilesRuntime {
         ? pastedName(file.type, now, this.pastedWord)
         : file.name,
     );
-    const job: Job = { id: this.nextPreparing++, key, names, sending, cancelled: false };
+    const job: Job = { id: this.nextPreparing++, key, names, cancelled: false };
     this.preparing.set(job.id, job);
     this.update();
     const inputs: FileInput[] = [];
@@ -454,8 +453,10 @@ export function connectFiles(next: FilesBridge): void {
     current = null;
     await stopping?.stop(cancel);
   });
-  // A send from a field: what waits to be taken is taken first (it is newer than the sets).
+  // A send from a field: what waits to be taken is taken first (it is newer than the sets). A
+  // plain text before any file of this page makes no runtime (the part may be loaded on idle).
   next.setSender((target, sending) => {
+    if (current === null && !next.waiting()) return false;
     drainHandoffs();
     return current === null ? false : current.send(target, sending);
   });

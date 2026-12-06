@@ -58,6 +58,10 @@ test('files not scanned: refused while the policy forbids, served once it allows
   expect(before.unscannedDownloadAllowed).toBe(false);
   const photo = await picture(eren.page, 'belge.png', 300, 200);
   await chooseFiles(eren.page, t, [photo]);
+  // The uploads part has the file (an Enter before it is there is refused and the text stays).
+  await expect(
+    eren.page.getByRole('region', { name: t.files('trayLabel') }).getByText('belge.png'),
+  ).toBeVisible();
   await composer(eren.page, t).fill('taranmamış belge');
   await composer(eren.page, t).press('Enter');
   const [file] = await filesSettled(fatma.api, conversationId, 'ATTACHMENT_STATE_NOT_SCANNED');

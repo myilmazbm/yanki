@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ChatClient, StoredAttachment } from '@yanki/core';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { UPLOADS_KEY as CORE_UPLOADS_KEY } from '@yanki/core/uploads';
-import { createTranslator } from '@yanki/i18n';
+import { createFormatters, createTranslator } from '@yanki/i18n';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { pictureBox } from '../../src/files/box.tsx';
@@ -27,7 +27,7 @@ import {
 } from '../../src/files/runtime/runtime.ts';
 import { pictureFields } from '../../src/files/runtime/thumbnail.ts';
 import { FilesTray } from '../../src/files/runtime/Tray.tsx';
-import { shownName as lazyShownName } from '../../src/files/size.ts';
+import { formatSize, shownName as lazyShownName } from '../../src/files/size.ts';
 import { AttachmentList } from '../../src/files/view/AttachmentList.tsx';
 import { asksPreview, canDownload } from '../../src/files/view/rule.ts';
 import { shownName } from '../../src/text/plainText.ts';
@@ -290,7 +290,9 @@ test('a picture the browser cannot decode goes without a preview', async () => {
  * A chat client with what the upload module reads, and a small upload server behind `fetch`. Parts
  * wait for `parts` when given (a slow line); a file named "kötü.txt" is refused when opened.
  */
-function filesHost(options: { kv?: Map<string, string>; parts?: Promise<void> } = {}): {
+function filesHost(
+  options: { kv?: Map<string, string>; parts?: Promise<void>; maxFileBytes?: number } = {},
+): {
   host: FilesHost;
   requests: string[];
   /** The captions of the file messages queued, in order. */
@@ -311,7 +313,10 @@ function filesHost(options: { kv?: Map<string, string>; parts?: Promise<void> } 
     },
     keys: () => Promise.resolve([...kv.keys()]),
   };
-  const state = { featureLevel: 4, limits: DEFAULT_MESSAGE_LIMITS };
+  const state = {
+    featureLevel: 4,
+    limits: { ...DEFAULT_MESSAGE_LIMITS, maxFileBytes: options.maxFileBytes ?? 104_857_600 },
+  };
   const client = {
     store: { getState: () => state, subscribe: () => () => undefined },
     outbox: { list: () => [] },
@@ -356,6 +361,8 @@ function filesHost(options: { kv?: Map<string, string>; parts?: Promise<void> } 
       };
       if (body.name === 'kötü.txt')
         return json(400, { title: 'x', status: 400, detail: 'x', code: 'bad_request' });
+      if (body.name.startsWith('sınır'))
+        return json(422, { title: 'x', status: 422, detail: 'x', code: 'limit_exceeded' });
       const made = `0193a2b4-0000-7000-b000-${String(++next).padStart(12, '0')}`;
       uploads.set(made, { size: Number(body.size), name: body.name, mediaType: body.mediaType });
       return json(201, { upload: { ...upload(false).upload, id: made, size: body.size } });
@@ -607,19 +614,61 @@ test('an Enter while a selection is still being prepared applies to it', async (
   });
 });
 
-test('an Enter before the lazy part has taken the files goes with them', async () => {
+test('an Enter before the lazy part has taken the files is refused; they go with the next', async () => {
   vi.resetModules();
-  // The first load alone: the lazy part has not loaded in this module instance.
+  // The first load alone: the lazy part has not connected in this module instance.
   const hand = await import('../../src/files/hand.ts');
-  const files = [text('erken.txt')];
-  hand.handFiles(FIELD, files as unknown as FileList, true);
+  hand.handFiles(FIELD, [text('erken.txt')] as unknown as FileList, true);
   const early = sending('hemen');
-  expect(hand.sendFiles(FIELD, early)).toBe(true);
-  const [taken] = hand.filesBridge.take();
-  expect(taken?.files).toEqual(files);
-  expect(taken?.sending).toBe(early);
+  // Refused: the composer keeps the text in the field (and its draft); nothing is held here.
+  expect(hand.sendFiles(FIELD, early)).toBeNull();
+  expect(early.backs()).toBe(0);
   // A field without files: the text goes alone.
   expect(hand.sendFiles({ conversationId: 'başka' }, sending('x'))).toBe(false);
+  // The part connects; without a running engine the files still wait, and the send is refused.
+  const lazy = await import('../../src/files/runtime/runtime.ts');
+  lazy.connectFiles(hand.filesBridge);
+  expect(hand.sendFiles(FIELD, sending('hemen'))).toBeNull();
+  expect(hand.filesWaiting()).toBe(true);
+  // With the engine the part takes them: a draft of the field; the next Enter sends them with it.
+  const { host, sends } = filesHost();
+  hand.setFilesHost(host);
+  try {
+    lazy.drainHandoffs();
+    expect(hand.filesWaiting()).toBe(false);
+    const runtime = lazy.filesRuntime();
+    await waitFor(() => {
+      expect(runtime?.sender.sets().map((set) => set.held)).toEqual([true]);
+    });
+    expect(sends).toEqual([]);
+    expect(hand.sendFiles(FIELD, sending('hemen'))).toBe(true);
+    await waitFor(() => {
+      expect(sends).toEqual(['hemen']);
+    });
+  } finally {
+    await hand.stopFiles(false);
+    hand.setFilesHost(null);
+  }
+});
+
+test('the words of a size refusal name the limit this page knows', async () => {
+  const format = createFormatters('tr');
+  const known = formatSize(25 * 1_048_576, format);
+  const { choose } = field({ maxFileBytes: 25 * 1_048_576 });
+  // Over the ceiling: refused here, with the known limit when it is lower than the ceiling.
+  const huge = text('dev.bin');
+  Object.defineProperty(huge, 'size', { value: 200 * 1_048_576 });
+  choose(huge);
+  await screen.findByText(t('refusedTooLarge', { name: 'dev.bin', max: known }));
+  // The server refuses a file over the known limit: larger than allowed, the known limit named.
+  cleanup();
+  await stopFiles(false);
+  const small = field({ maxFileBytes: 5 });
+  small.choose(text('sınır-büyük.txt', '0123456789'));
+  await screen.findByText(t('failedTooLarge', { max: formatSize(5, format) }));
+  // At or under it: both causes, and what to do.
+  small.choose(text('sınır-küçük.txt', '012'));
+  await screen.findByText(t('failedTooManyUnsent'));
 });
 
 test('after a reload the unfinished uploads are cancelled and the field says which files', async () => {

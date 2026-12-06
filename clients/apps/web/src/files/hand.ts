@@ -1,6 +1,7 @@
 // The first-load half of the file interface (docs/m4-plan.md T12): what the button, a drop and a
 // paste hand over, held here until the lazy part takes it. Files given before the part has loaded
-// (or while it cannot load: no network) wait in this list for the page's life; nothing is lost.
+// (or while it cannot load: no network) wait in this list for the page's life; nothing is lost. The
+// part is asked for on idle once the node offers files (`attach.ts`), so the wait is rare.
 import type { ChatClient, KvStore, MessageMentions } from '@yanki/core';
 import { useSyncExternalStore } from 'react';
 
@@ -25,8 +26,6 @@ export interface Handoff {
   readonly files: readonly File[];
   /** From the clipboard: a picture has no name of its own there and gets one. */
   readonly pasted: boolean;
-  /** The person sent before the lazy part took the files: they go with this, once uploaded. */
-  sending?: Sending;
 }
 
 /**
@@ -49,6 +48,8 @@ export interface FilesHost {
 export interface FilesBridge {
   readonly host: () => FilesHost | null;
   readonly take: () => Handoff[];
+  /** Files were handed over and not taken yet. */
+  readonly waiting: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly setStopper: (stop: (cancel: boolean) => Promise<void>) => void;
   readonly setSender: (send: SendFiles) => void;
@@ -56,7 +57,8 @@ export interface FilesBridge {
 
 /**
  * The field's files go with `sending`: `true` (taken; the field empties), `false` (no files in the
- * field: the text goes alone), `null` (refused: a file of the field failed; the text stays).
+ * field: the text goes alone), `null` (refused: a file of the field failed, or its files wait for
+ * the lazy part; the text stays).
  */
 export type SendFiles = (target: FileTarget, sending: Sending) => boolean | null;
 
@@ -69,24 +71,18 @@ let sender: SendFiles | undefined;
 
 /**
  * The person sends from a field (Enter or the button). Its sets and the selections being prepared
- * are the lazy part's; files handed over that it has not taken yet (it is still loading) are newer
- * than those and carry the send with them, so an Enter right after a paste is never lost.
+ * are the lazy part's. Files of the field handed over that it has not taken (it has not connected
+ * yet, or cannot load) refuse the send: the text stays in the field and in its draft, so nothing of
+ * the person's is held only here; once the part takes the files they are a draft of the field.
  */
 export const sendFiles: SendFiles = (target, sending) => {
-  let taken = sender === undefined ? false : sender(target, sending);
+  const taken = sender === undefined ? false : sender(target, sending);
   if (taken === null) return null;
-  for (const handoff of waiting) {
-    const there = handoff.target;
-    if (
-      there.conversationId !== target.conversationId ||
-      there.parentId !== target.parentId ||
-      handoff.sending !== undefined
-    )
-      continue;
-    handoff.sending = taken ? { caption: '', back: () => undefined } : sending;
-    taken = true;
-  }
-  return taken;
+  const untaken = waiting.some(
+    ({ target: there }) =>
+      there.conversationId === target.conversationId && there.parentId === target.parentId,
+  );
+  return untaken ? null : taken;
 };
 
 function subscribe(listener: () => void): () => void {
@@ -136,6 +132,7 @@ export function stopFiles(cancel: boolean): Promise<void> {
 export const filesBridge: FilesBridge = {
   host: () => host,
   take: () => waiting.splice(0),
+  waiting: filesWaiting,
   subscribe,
   setStopper: (stop) => {
     stopper = stop;
