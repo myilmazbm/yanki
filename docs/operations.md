@@ -1988,7 +1988,8 @@ saatte taranamayan dosya varsa Warning.
 ### 14.6 Kuyruk, olaylar ve metrikler
 
 - Tarama işinin talebi `Yanki:Files:ScanJobStaleSeconds`'tan (300 sn) eskiyse geri alınır; beş denemeden sonra iş ölü kutusuna
-  düşer ve dosya "taranamadı" olur. Her `worker` düğümü 30 saniyede bir canlı işi olmayan bekleyen dosyaları bulur: süresi
+  düşer ve dosya "taranamadı" olur. Çalışan bir işçi, o an yürüttüğü işlerin taleplerini 30 saniyede bir yeniler (sağlayıcı
+  çağrısı takılı olsa da); bu süreden eski bir talep ölmüş ya da SQL'e ulaşamayan bir işçinindir. Her `worker` düğümü 30 saniyede bir canlı işi olmayan bekleyen dosyaları bulur: süresi
   geçmişse "taranamadı (süre)", son işi ölü kutusundaysa "taranamadı (ölü kutusu)" yazar, değilse yeni iş ekler.
 - Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
   dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı

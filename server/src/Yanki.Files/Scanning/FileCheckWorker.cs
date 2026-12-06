@@ -43,11 +43,16 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
 /// not be scanned" (timed out) at its own deadline; the call's later answer is not written (<see cref="FileCheckProcessor"/>).
 /// The maintenance writes event 4316 once for each call that became stuck (<see cref="ScanCallWatch"/>). No thread is
-/// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. Nothing refreshes a
-/// claim while its call runs, so after <c>ScanJobStaleSeconds</c> the job of a blocked call comes back: on this node it is
-/// ended without a second call and the file gets no new job while the call runs; another worker node that claims it does
-/// start a second call. A stop waits for
+/// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. A stop waits for
 /// the running calls only as long as the host's shutdown time allows.</para>
+/// <para><b>A live worker keeps its claims.</b> The stale window (<c>ScanJobStaleSeconds</c>) is for a worker that died,
+/// not for one that is alive and busy: first thing in every maintenance pass, before the stale sweep, the worker renews
+/// the claim of every job it is running at that moment (inside the provider call or not: a long read from a slow share is
+/// the same case). It renews the claims it holds in memory, one by one, never "every running job with my worker id": the
+/// worker id is the node's id and survives a restart, and the claims of the process that ran before must go stale, not be
+/// kept alive by its successor. A renewal that finds its claim lost changes nothing else (the verdict's write is fenced on
+/// the claim). When the renewals cannot reach SQL the claim of a blocked call can still go stale and its job come back:
+/// on this node that job is ended without a second call and the file gets no new job while the call runs.</para>
 /// </remarks>
 public sealed class FileCheckWorker(
     FileCheckProcessor processor,
@@ -66,11 +71,21 @@ public sealed class FileCheckWorker(
     private readonly SemaphoreSlim _slots = new(MaxConcurrentChecks, MaxConcurrentChecks);
     private readonly ConcurrentDictionary<Guid, Task> _running = new();
 
+    // The claims of the jobs this process is running now (a claim is a value: id and attempts tell two claims of one job
+    // apart). Added right after the claim, removed when its run ends.
+    private readonly ConcurrentDictionary<ClaimedJob, byte> _held = new();
+
     private string WorkerId => node.NodeId;
 
-    /// <summary>One maintenance pass: stale claims, then orphans. Returns (released, handled).</summary>
+    /// <summary>
+    /// One maintenance pass: the held claims renewed, the stale claims released, then the pending files past their deadline
+    /// and the orphans. Returns (released, handled).
+    /// </summary>
     public async Task<(int Released, int Orphans)> MaintainAsync(CancellationToken cancellationToken)
     {
+        // First, so the sweep below never releases a claim this live worker holds.
+        await RenewHeldClaimsAsync(cancellationToken).ConfigureAwait(false);
+
         int released = await jobs.RequeueStaleAsync(
             FileJobs.CheckJobType,
             TimeSpan.FromSeconds(options.Value.ScanJobStaleSeconds),
@@ -109,6 +124,18 @@ public sealed class FileCheckWorker(
         return (released, late.Count + orphans.Count);
     }
 
+    /// <summary>
+    /// Renews, one by one, the claims this process holds in memory (never a query by worker id). A claim found lost is left
+    /// alone: the run that holds it writes nothing (its verdict is fenced on the claim) and drops it when it ends.
+    /// </summary>
+    private async Task RenewHeldClaimsAsync(CancellationToken cancellationToken)
+    {
+        foreach (ClaimedJob claim in _held.Keys)
+        {
+            await jobs.RenewAsync(claim, WorkerId, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Claims and runs at most one job, waiting for it. Returns false when the queue had none. For tests.</summary>
     public async Task<bool> RunOneAsync(CancellationToken cancellationToken)
     {
@@ -118,7 +145,17 @@ public sealed class FileCheckWorker(
             return false;
         }
 
-        await RunAsync(claimed[0], cancellationToken).ConfigureAwait(false);
+        ClaimedJob job = claimed[0];
+        _held[job] = 0;
+        try
+        {
+            await RunAsync(job, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _held.TryRemove(job, out _);
+        }
+
         return true;
     }
 
@@ -162,6 +199,7 @@ public sealed class FileCheckWorker(
                 ClaimedJob job = claimed[0];
                 var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _running[job.Id] = done.Task;
+                _held[job] = 0;
                 _ = Task.Run(
                     async () =>
                     {
@@ -171,6 +209,7 @@ public sealed class FileCheckWorker(
                         }
                         finally
                         {
+                            _held.TryRemove(job, out _);
                             _running.TryRemove(job.Id, out _);
                             _slots.Release();
                             done.SetResult();

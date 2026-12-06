@@ -34,8 +34,11 @@ public sealed class FilesOptions
     [Range(1, 1_440)]
     public int ScanDeadlineMinutes { get; set; } = 60;
 
-    /// <summary>T13: a scan job's claim older than this is stale and released (the scan job's own staleness).</summary>
-    [Range(30, 86_400)]
+    /// <summary>
+    /// T13: a scan job's claim older than this is stale and released (the scan job's own staleness). A live worker renews
+    /// the claims of its running jobs every maintenance interval (30 s), so the lower bound leaves room for three of them.
+    /// </summary>
+    [Range(90, 86_400)]
     public int ScanJobStaleSeconds { get; set; } = 300;
 
     /// <summary>

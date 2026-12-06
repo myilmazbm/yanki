@@ -18,6 +18,7 @@ using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 using Yanki.Core.Ids;
 using Yanki.Data;
+using Yanki.Data.Jobs;
 using Yanki.Data.Modeling;
 using Yanki.Files;
 using Yanki.Data.Operations;
@@ -238,9 +239,11 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         // Closing audit, line 3: two provider calls that never return hold both scan slots. The deadline does not wait for
         // a slot: the two blocked files and the one queued behind them end "could not be scanned" (timed out) while the
         // calls are still blocked; the node says so (health degraded, gauge, doctor); the answers that come later are not
-        // written, whatever they say.
+        // written, whatever they say. The queue runs on the test's clock, so the claims of the blocked calls live through
+        // the hour only because the worker renews them.
         var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
-        Harness h = await CreateAsync(clock: clock);
+        var queue = new SqlJobQueue(fixture.Resolve<SqlConnectionSource>(), clock);
+        Harness h = await CreateAsync(clock: clock, queue: queue);
         await DrainAsync(h); // the class shares one database: earlier tests' jobs are checked before the scanner blocks
 
         int callsBefore = h.Scanner.Calls;
@@ -335,11 +338,89 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
+    public async Task A_live_worker_keeps_the_claim_of_a_blocked_call_past_the_stale_window()
+    {
+        // The lead's decision after the review (F1): the stale window is for a worker that died. A worker whose provider
+        // call blocks renews the job's claim in every maintenance pass, before the sweep, so the job does not go back to
+        // the queue and no other worker node starts a second call on the same file.
+        var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
+        var queue = new SqlJobQueue(fixture.Resolve<SqlConnectionSource>(), clock);
+        Harness h = await CreateAsync(clock: clock, queue: queue);
+        await DrainAsync(h);
+
+        int callsBefore = h.Scanner.Calls;
+        h.Scanner.Block();
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        await FileJobs.EnqueueCheckAsync(queue, id, Token);
+        using var stop = new CancellationTokenSource();
+        await h.Worker.StartAsync(stop.Token);
+        try
+        {
+            await h.Scanner.WaitForBlockedAsync(1);
+
+            // Past the stale window (300 s) a maintenance interval at a time: each pass renews the claim.
+            TimeSpan interval = FileCheckTimings.Default.MaintenanceInterval;
+            TimeSpan stale = TimeSpan.FromSeconds(new FilesOptions().ScanJobStaleSeconds);
+            for (TimeSpan moved = TimeSpan.Zero; moved <= stale + interval; moved += interval)
+            {
+                clock.Advance(interval);
+                DateTime now = clock.GetUtcNow().UtcDateTime;
+                await WaitForAsync(async () => await LockedAtAsync(id) >= now.AddSeconds(-1));
+            }
+
+            Assert.Equal((1, 1), await CheckJobAsync(id)); // still running, its first attempt: not released
+            Assert.Empty(await queue.ClaimAsync("other-" + _nodeId, [FileJobs.CheckJobType], 10, Token));
+            Assert.Equal(callsBefore + 1, h.Scanner.Calls);
+
+            // At the deadline the file ends "could not be scanned" while the call is still blocked; the claim lives on
+            // (this pass jumps the whole hour: its renewal comes before its sweep).
+            clock.Advance(TimeSpan.FromMinutes(61));
+            await WaitForAsync(async () => await CountAsync(
+                "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 3", id) == 1);
+            Assert.Equal(1, h.Scanner.Blocked);
+
+            // The call returns: its job is completed by the claim it was started with (attempt 1, never claimed again).
+            h.Scanner.Release();
+            await WaitForAsync(async () => await CheckJobAsync(id) == (2, 1));
+            Assert.Equal(1, h.Logged(LateEvent));
+            Assert.Equal(callsBefore + 1, h.Scanner.Calls);
+        }
+        finally
+        {
+            h.Scanner.Release();
+            await stop.CancelAsync();
+            await h.Worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_claim_left_under_this_workers_id_by_an_earlier_process_is_not_renewed_and_goes_stale()
+    {
+        // The worker id is the node's id and survives a restart: a claim the process before this one took is not in this
+        // worker's memory, so it is not renewed and the sweep releases it.
+        var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
+        var queue = new SqlJobQueue(fixture.Resolve<SqlConnectionSource>(), clock);
+        Harness h = await CreateAsync(clock: clock, queue: queue);
+        await DrainAsync(h);
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        await FileJobs.EnqueueCheckAsync(queue, id, Token);
+        ClaimedJob left = Assert.Single(await queue.ClaimAsync(_nodeId, [FileJobs.CheckJobType], 1, Token));
+
+        clock.Advance(TimeSpan.FromSeconds(new FilesOptions().ScanJobStaleSeconds) + TimeSpan.FromMinutes(1));
+        Assert.True((await h.Worker.MaintainAsync(Token)).Released >= 1);
+
+        Assert.Equal((0, 1), await CheckJobAsync(id)); // back in the queue
+        Assert.False(await queue.RenewAsync(left, _nodeId, Token));
+        await DrainAsync(h);
+        Assert.Equal(ScanStatus.Clean, Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == id).State);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_job_that_comes_back_to_a_call_still_running_on_this_node_starts_no_second_call()
     {
-        // Closing audit, line 3 (review F1): nothing refreshes a claim while its provider call blocks, so the stale sweep
-        // gives the job back. On the node of that call it must not take a second slot for the same file, and the file
-        // gets no new job every pass while the call runs.
+        // Closing audit, line 3 (review F1, the guard kept as the second line): when this node's renewals cannot reach SQL,
+        // another node's stale sweep gives the job of a blocked call back. On the node of that call it must not take a
+        // second slot for the same file, and the file gets no new job every pass while the call runs.
         Harness h = await CreateAsync();
         await DrainAsync(h);
         IJobQueue jobs = fixture.Resolve<IJobQueue>();
@@ -353,11 +434,12 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         {
             await h.Scanner.WaitForBlockedAsync(1);
 
-            // The claim goes stale (its age past Yanki:Files:ScanJobStaleSeconds) and the sweep releases it.
+            // The claim goes stale (its age past Yanki:Files:ScanJobStaleSeconds, no renewal reached SQL) and another
+            // node's sweep releases it.
             await ExecuteAsync(
                 "UPDATE jobs SET locked_at = DATEADD(minute, -10, locked_at) WHERE dedupe_key = @key AND state = 1",
                 new SqlParameter("@key", FileJobs.CheckDedupeKey(id)));
-            Assert.True((await h.Worker.MaintainAsync(Token)).Released >= 1);
+            Assert.True(await jobs.RequeueStaleAsync(FileJobs.CheckJobType, TimeSpan.FromSeconds(new FilesOptions().ScanJobStaleSeconds), Token) >= 1);
 
             // The job comes back to this node: ended, no second call (the drain also runs what earlier tests left; a
             // second call would block it, hence the bound).
@@ -763,7 +845,8 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         ScannerProvider? provider = null,
         DefenderStatusReading? defender = null,
         TimeSpan? proofAge = null,
-        FakeTimeProvider? clock = null)
+        FakeTimeProvider? clock = null,
+        IJobQueue? queue = null)
     {
         Directory.CreateDirectory(_root);
         provider ??= Provider;
@@ -776,7 +859,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             await ExecuteAsync("DELETE FROM scanner_proofs WHERE node_id = @node", new SqlParameter("@node", _nodeId));
         }
 
-        var h = new Harness(fixture, _root, _nodeId, scanning, roles, defender: defender ?? DefenderActive, clock: clock);
+        var h = new Harness(fixture, _root, _nodeId, scanning, roles, defender: defender ?? DefenderActive, clock: clock, queue: queue);
         h.Scanner.Provider = provider;
         return h;
     }
@@ -872,6 +955,25 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         }
     }
 
+    /// <summary>The claim time of the file's check job.</summary>
+    private async Task<DateTime> LockedAtAsync(Guid id) =>
+        DateTime.SpecifyKind(
+            await fixture.ScalarAsync<DateTime>(
+                "SELECT TOP (1) locked_at FROM jobs WHERE dedupe_key = @key ORDER BY created_at DESC",
+                Token,
+                new SqlParameter("@key", FileJobs.CheckDedupeKey(id))),
+            DateTimeKind.Utc);
+
+    /// <summary>The state and attempts of the file's check job (one per file in these tests).</summary>
+    private async Task<(int State, int Attempts)> CheckJobAsync(Guid id)
+    {
+        int packed = await fixture.ScalarAsync<int>(
+            "SELECT TOP (1) CONVERT(int, state) * 1000 + attempts FROM jobs WHERE dedupe_key = @key ORDER BY created_at DESC",
+            Token,
+            new SqlParameter("@key", FileJobs.CheckDedupeKey(id)));
+        return (packed / 1000, packed % 1000);
+    }
+
     private async Task<int> CountAsync(string sql, Guid id) =>
         await fixture.ScalarAsync<int>(sql, Token, new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) });
 
@@ -928,7 +1030,8 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             string roles,
             IMalwareScanner? realScanner = null,
             DefenderStatusReading? defender = null,
-            FakeTimeProvider? clock = null)
+            FakeTimeProvider? clock = null,
+            IJobQueue? queue = null)
         {
             _fixture = fixture;
             _clock = clock ?? fixture.Clock;
@@ -963,7 +1066,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             Worker = new FileCheckWorker(
                 Processor,
                 store,
-                fixture.Resolve<IJobQueue>(),
+                queue ?? fixture.Resolve<IJobQueue>(),
                 _options,
                 _node,
                 _clock,
