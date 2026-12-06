@@ -10,5 +10,5 @@ export default {
   restarting: 'Yankı is restarting for the new version…',
   updated: 'Yankı was updated to version {version}.',
   failed:
-    'The new version of Yankı ({version}) could not be installed on this computer; the version you use keeps working. Contact your IT department.',
+    'The new version of Yankı ({version}) could not be installed on this computer; the version you use keeps working. You can try again with “Try the update again” in the tray icon’s menu, or contact your IT department.',
 } satisfies TranslationOf<typeof tr>;
