@@ -850,8 +850,30 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   işlemi beş saniyeyi aşan pay dosya sisteminde iş parçacığı bloke eder; 503 alan dosya trafiği yeniden gönderilir. Tam
   ölçekte olup olmadığını kayıtlı koşular gösterir. Kayıtlı geçiş koşusundan önce saklanan veritabanının yedeği için
   karar liderindir (E: üzerindeki izin yalnız dört dosyayı kapsar; yedek oraya yazılmaz).
-- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web`. Bekleyenler:
-  `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+- **`m4-audit-fixes-web` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Yeni akış A16: eski sekmede
+  gerçek M3 derlemesi (pilotun M3 commit'i; düzenek `git archive` ile kurar, çıktısını özetleriyle önbelleğe alır: ilk
+  koşuya yaklaşık 31 sn, sonrakilere 0,1 sn ekler), şema 2 deposu, sonra gerçek M4 derlemesi. Sonuç: hiçbir şey kaybolmuyor,
+  hiçbir şey iki kez gitmiyor; M4 sekmesi uygulamayı temiz devralıyor, depoyu yükseltiyor, bekleyen mesajı bir kez
+  gönderiyor (M3 sekmesinin soketinin kapandığı gösterilerek). Test düğümünün sahte tarayıcısı kararı bekletebiliyor:
+  "Taranıyor" gönderenin ve alıcının sayfasında görülüyor, karar bırakılınca yenilemeden temiz ve zararlı oluyor.
+  Kaldırılan dosyanın yüklemesi sunucuda 404 veriyor; admin "taranamayan dosyalar" listesinin birim testi var. Web 43
+  akış. **Bulgu:** gerçek M3 sekmesi eskidiğini hiç öğrenmiyor: "başka sekmede açık" gösteriyor; kişi orada "burada
+  kullan"a basarsa M4 sekmesi uygulamayı bırakıyor, M3 sekmesi yeni depoyu açamıyor ve biri M4 sekmesinde "burada
+  kullan"a basana ya da sekmeyi yenileyene dek hiçbir sekme çalışmıyor. **Liderin kararı:** M3 kodu değişemez ve M3
+  pilot dışında hiçbir yere kurulmadı; asıl soru M4'ün kendi kodudur, çünkü bir sonraki yükseltmede eski sekme M4
+  olacak ve bugün bunun kararlaştırılabileceği tek gündür. M4'ten itibaren eskiyen sekme, çalışan sekmeden uygulamayı
+  almadan önce eskidiğini öğrenir ve söyler: (1) bırakma isteği isteyenin depo şema numarasını taşır; şeması daha düşük
+  olan sahip şimdiki gibi bırakır ve ekranı "bu sekme eski, yenileyin" der; (2) "burada kullan" sormadan önce diskteki
+  deponun sürümüne bakar (`indexedDB.databases()`); depo daha yeniyse istek hiç gönderilmez, çalışan sekme rahatsız
+  edilmez; (3) açılış yine de depo daha yeni diye başarısız olursa ileti "eski"dir, "bu sekmede açılamadı" değil.
+  Yapılmayan: yeni sekmenin, eski sekmenin başarısız devralmasından sonra uygulamayı kendiliğinden geri alması (bunu
+  yalnız M3 sekmeleri yapabilir; çıkış bir tıklama ya da yenilemedir). A16 gerçek M3 sekmesinin davranışını kabul
+  edilmiş olarak sabitler. Çıkış ölçütünün 9. satırı ("açık bir M3 sekmesiyle depolama yükseltmesi bir akıştır")
+  A16 ile karşılanır. Bir karar turu uyguluyor (uygula, bağımsız oku, düzelt). **Gönderimden önce liderin işi:**
+  `ci.yml`'in e2e işi sığ kopya alıyor; A16 M3 commit'ini ister: o işe tam geçmiş (`fetch-depth: 0`) eklenir. Geçmiş
+  yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve yeniden sabitlenir.
+- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web` (karar turu).
+  Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
