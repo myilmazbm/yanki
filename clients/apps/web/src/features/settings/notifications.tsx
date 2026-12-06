@@ -1,7 +1,6 @@
 // The browser tab's message notifications (P20 (bk)): a lazy part, out of the first load, drawn by
 // the tab's notifier (`TabNotifier.tsx`) in the page's first idle period with the starting point it
 // took at the first render.
-import { useParams, useRouter } from '@tanstack/react-router';
 import type { ChatState, ConversationView, StoredAttachment, StoredMessage } from '@yanki/core';
 import { useChatSelector } from '@yanki/hooks';
 import type { Translate } from '@yanki/i18n';
@@ -16,7 +15,7 @@ import {
 import type { DirectoryLookup } from '../../data/index.ts';
 import { desktopNotify } from '../../platform/desktop.ts';
 import { textMessages } from '../../text/messages.ts';
-import { fileLine, plainText } from '../../text/plainText.ts';
+import type { fileLine, plainText } from '../../text/plainText.ts';
 import { useT } from '../../ui/index.ts';
 import type settingsCatalog from './i18n.tr.ts';
 import { settingsMessages } from './messages.ts';
@@ -27,6 +26,16 @@ import type { NotifyContent } from './notifyPrefs.ts';
 type T = Translate<typeof settingsCatalog>;
 
 const allConversations = (state: ChatState): readonly ConversationView[] => state.conversations;
+
+/**
+ * The one-line forms of a message (`text/plainText.ts`, which the first load holds): given by the
+ * tab notifier, so this lazy part does not import the text parser (that would split it out of
+ * the first load into a chunk of its own, README "İlk yük").
+ */
+export interface TextLines {
+  readonly plainText: typeof plainText;
+  readonly fileLine: typeof fileLine;
+}
 
 /** Code points of message text a notification carries at most. */
 const MAX_BODY = 120;
@@ -44,6 +53,8 @@ export function describe(
   /** The shared word of a mention of everyone (`textMessages`, "@" included). */
   everyone: string,
   content: NotifyContent,
+  /** The one-line form of a body (`plainText`). */
+  plain: TextLines['plainText'],
   /** The name of a channel's team when the team list holds it: the title carries it (P20 (fz)). */
   teamName?: string,
   /** A file message's line (`fileLine` with the shared words; M4): its files, then its caption. */
@@ -73,7 +84,7 @@ export function describe(
           view.type === 'channel' ? teamName : undefined,
         );
   if (content === 'sender') return { title: conversation, body: t('notifyNewMessage') };
-  const caption = plainText(
+  const caption = plain(
     message.body,
     message.mentions,
     { user: (id) => nameOf(lookup(id), t), everyone },
@@ -98,26 +109,41 @@ export interface MessageNotificationsProps {
   readonly baseline: readonly ConversationView[];
   /** Keeps a shown notification, so a sign-out can close it (`closeShownNotifications`). */
   readonly track: (notification: Notification) => void;
+  /**
+   * The conversation open on the screen (the route's), and how a clicked notification opens one:
+   * given by the tab notifier, so this part imports nothing of the router (a lazy chunk importing
+   * a first-load module splits the first load, README "İlk yük").
+   */
+  readonly open: string | undefined;
+  readonly openConversation: (conversationId: string) => void;
+  readonly lines: TextLines;
 }
 
 /** Draws nothing; shows a notification for the messages that deserve one (`MessageNotifier`). */
-export function MessageNotifications({ baseline, track }: MessageNotificationsProps): null {
-  useMessageNotifications(baseline, track);
+export function MessageNotifications({
+  baseline,
+  track,
+  open,
+  openConversation,
+  lines,
+}: MessageNotificationsProps): null {
+  useMessageNotifications(baseline, track, open, openConversation, lines);
   return null;
 }
 
 function useMessageNotifications(
   baseline: readonly ConversationView[],
   track: (notification: Notification) => void,
+  open: string | undefined,
+  openConversation: (conversationId: string) => void,
+  lines: TextLines,
 ): void {
   const client = useChatClient();
   const directory = useDirectoryCache();
-  const router = useRouter();
   const t = useT(settingsMessages);
   const words = useT(textMessages);
   const everyone = words('everyone');
   const readable = usePageReadable();
-  const { conversationId: open } = useParams({ strict: false });
   const conversations = useChatSelector(allConversations);
 
   // What the notifier reads at the moment it decides, not when it was made.
@@ -166,8 +192,9 @@ function useMessageNotifications(
           live.current.t,
           live.current.everyone,
           content,
+          lines.plainText,
           team,
-          (files, caption) => fileLine(live.current.words, files, caption),
+          (files, caption) => lines.fileLine(live.current.words, files, caption),
         );
         if (desktopNotify(view.id, title, body, view.id)) return;
         let shown: Notification;
@@ -181,10 +208,7 @@ function useMessageNotifications(
         shown.onclick = () => {
           window.focus();
           shown.close();
-          void router.navigate({
-            to: '/chat/$conversationId',
-            params: { conversationId: view.id },
-          });
+          openConversation(view.id);
         };
       },
     });
@@ -199,7 +223,7 @@ function useMessageNotifications(
       notifier.current?.dispose();
       notifier.current = null;
     };
-  }, [client, directory, router, baseline, track]);
+  }, [client, directory, openConversation, lines, baseline, track]);
 
   useEffect(() => {
     notifier.current?.update(conversations);

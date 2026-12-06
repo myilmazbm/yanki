@@ -1,7 +1,7 @@
-import { useRouter } from '@tanstack/react-router';
+import { useParams, useRouter } from '@tanstack/react-router';
 import type { ChatState, ConversationView } from '@yanki/core';
 import { brand } from '@yanki/tokens';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChatClient, useUnreadConversationCount } from '../../data/index.ts';
 import {
@@ -13,6 +13,7 @@ import { useConnectionState } from '../../platform/connection.ts';
 import { getSessionState, subscribeSession } from '../../platform/lifecycle.ts';
 import type { SessionState } from '../../platform/lifecycle.ts';
 import { idle } from '../../shell/lazyPart.ts';
+import { fileLine, plainText } from '../../text/plainText.ts';
 import { useFormatters } from '../../ui/index.ts';
 import { notificationsPart } from './parts.ts';
 
@@ -30,6 +31,9 @@ export function TabGate({ children }: { readonly children: ReactNode }) {
     </>
   );
 }
+
+/** The text forms the notifications part is given (it imports neither the router nor the parser). */
+const LINES = { plainText, fileLine };
 
 /** After a failed load, the next try waits this long, doubled per failure up to the cap. */
 const RETRY_FIRST_MS = 5_000;
@@ -52,6 +56,14 @@ export function TabNotifier() {
   const router = useRouter();
   const client = useChatClient();
   const online = useConnectionState() === 'online';
+  // Given to the notifications part (see `LINES`).
+  const { conversationId: open } = useParams({ strict: false });
+  const openConversation = useCallback(
+    (conversationId: string) => {
+      void router.navigate({ to: '/chat/$conversationId', params: { conversationId } });
+    },
+    [router],
+  );
   useEffect(() => {
     // Inside the desktop shell: a clicked notice or a `yanki://` link opens its path here.
     startDesktop((path) => {
@@ -109,7 +121,15 @@ export function TabNotifier() {
     loaded.late !== null && loaded.late.client === client
       ? loaded.late.conversations
       : start.conversations;
-  return <MessageNotifications baseline={baseline} track={track} />;
+  return (
+    <MessageNotifications
+      baseline={baseline}
+      track={track}
+      open={open}
+      openConversation={openConversation}
+      lines={LINES}
+    />
+  );
 }
 
 function conversationsOf(client: {

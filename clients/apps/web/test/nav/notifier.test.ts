@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import { MessageNotifier } from '../../src/features/settings/notifier.ts';
 import { getNotifyPrefs, setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
 import { describe } from '../../src/features/settings/notifications.tsx';
+import { plainText } from '../../src/text/plainText.ts';
 import { watchSessionEnd } from '../../src/features/settings/TabNotifier.tsx';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import type { DirectoryLookup } from '../../src/data/index.ts';
@@ -138,6 +139,7 @@ test('a conversation known only from a live message waits for its row; without i
     t,
     '@channel',
     'full',
+    plainText,
   );
   expect(said).toEqual({ title: brand.name, body: 'Can: hello' });
 });
@@ -182,10 +184,19 @@ test("the sender's name is waited for within the row's bound; without it the tit
   const t = createTranslator(settingsMessages, 'tr');
   const dm = view('dm', { type: 'dm', dmPeerId: OTHER });
   const first = message('dm', 1, { senderId: OTHER, body: 'hello' });
-  expect(describe(dm, first, () => undefined, t, '@kanal', 'full').title).toBe(brand.name);
+  expect(describe(dm, first, () => undefined, t, '@kanal', 'full', plainText).title).toBe(
+    brand.name,
+  );
   expect(
-    describe(dm, first, () => ({ displayName: 'Can' }) as DirectoryLookup, t, '@kanal', 'full')
-      .title,
+    describe(
+      dm,
+      first,
+      () => ({ displayName: 'Can' }) as DirectoryLookup,
+      t,
+      '@kanal',
+      'full',
+      plainText,
+    ).title,
   ).toBe('Can');
 });
 

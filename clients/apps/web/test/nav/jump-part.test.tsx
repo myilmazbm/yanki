@@ -23,6 +23,7 @@ import { FakeChat, providers } from '../timeline/chat.tsx';
 interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  openConversation: (conversationId: string) => void;
 }
 
 /** The dialog's import, as the test wants it: failing, waiting, or the real module. */

@@ -1,5 +1,6 @@
+import { useNavigate } from '@tanstack/react-router';
 import { useOptionalChatClient } from '@yanki/hooks';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { idle } from '../../shell/lazyPart.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
@@ -44,6 +45,13 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
   // A new boundary for a shortcut pressed while the note shows (the old one keeps its failure).
   const [attempt, setAttempt] = useState(0);
   const ready = client !== null;
+  const navigate = useNavigate();
+  const openConversation = useCallback(
+    (conversationId: string) => {
+      void navigate({ to: '/chat/$conversationId', params: { conversationId } });
+    },
+    [navigate],
+  );
   // The code is loaded / a request waits for it (read in event handlers only).
   const loaded = useRef(false);
   const waiting = useRef(false);
@@ -123,7 +131,9 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
           }}
         >
           <Suspense fallback={null}>
-            {wanted ? <JumpDialog open={open} onOpenChange={setOpen} /> : null}
+            {wanted ? (
+              <JumpDialog open={open} onOpenChange={setOpen} openConversation={openConversation} />
+            ) : null}
           </Suspense>
         </PartBoundary>
       ) : null}
