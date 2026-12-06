@@ -11,6 +11,15 @@
 // - each cut was real: sockets were destroyed and the client's connections were refused while it lasted.
 // Five passing runs in a row on each surface are the exit criterion; the recorded runs are `m4-measure`'s (after the
 // pilot week). `CUT_SECONDS` shortens the cuts for a quick look (default 30).
+//
+// `CUT_MODE` chooses the kind of cut (cutproxy.ts). `loud` (the default) also closes the proxy's connections to the
+// node, so the node learns of every cut at once: this is the mode that passes today. `silent` drops only the client's
+// side and leaves the node's connections open and idle, as a network lost without a reset does. In that mode the part
+// cut half way stays half-read at the node, which holds the part's lock while it waits for the rest (Kestrel's minimum
+// body rate is averaged over the whole body, so with half a part read it fires only after hours); the client's retry
+// of that part waits behind the lock and its request has no timeout of its own. Until the lead decides where the
+// timeout goes (a no-progress timeout per part in the client, or a body-read timeout on the part route), the silent
+// run fails at the wait for the second cut: the loud runs cover only cuts the node is told about.
 import { createHash, randomBytes } from 'node:crypto';
 import {
   createReadStream,
@@ -39,6 +48,14 @@ export const PART_BYTES = 8 * 1024 * 1024;
 /** "100 MB": under the default file limit (100 MiB), twelve parts. */
 const FILE_BYTES = 100_000_000;
 const FILE_NAME = 'kesinti-100mb.bin';
+
+/** The kind of cut (see the top): `loud` unless `CUT_MODE=silent`. */
+function cutMode(): 'loud' | 'silent' {
+  const mode = process.env.CUT_MODE ?? 'loud';
+  if (mode !== 'loud' && mode !== 'silent')
+    throw new Error(`CUT_MODE is loud or silent, not ${mode}`);
+  return mode;
+}
 
 /** The people of the two legs: the uploader and the conversation's other member. */
 export const CUT_PEOPLE = { desktop: [13, 14], web: [15, 14] } as const;
@@ -136,7 +153,14 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
   try {
     const caption = `kesinti ${leg.surface} ${String(started)}`;
     const before = await newestMessage(api.view, leg.conversationId);
-    proxy.plan = { midPart: 3, beforePart: 8, onComplete: true, ms: cutMs, partBytes: PART_BYTES };
+    proxy.plan = {
+      midPart: 3,
+      beforePart: 8,
+      onComplete: true,
+      ms: cutMs,
+      partBytes: PART_BYTES,
+      silent: cutMode() === 'silent',
+    };
     const clientBytesBefore = proxy.clientBytes();
     const chosenAt = Date.now();
     await chooseFromDisk(leg.page, t, source);
@@ -149,7 +173,7 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
     const progress = () =>
       JSON.stringify({
         cuts: proxy.cuts,
-        parts: proxy.parts.map((p) => [p.part, p.bodyBytes, p.status, p.cut]),
+        parts: proxy.parts.map((p) => [p.part, p.bodyBytes, p.nodeStatus, p.status, p.cut]),
         completes: proxy.completes,
       });
     await waitUntil('the first part at the proxy', () => proxy.parts.length > 0, 60_000).catch(
@@ -201,6 +225,8 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
     const completes = proxy.completes.filter((c) => c.uploadId === uploadId);
     const cuts = proxy.cuts.map((c) => ({
       place: c.place,
+      silent: c.silent,
+      nodeSocketsKept: c.nodeSocketsKept,
       seconds: c.endedAt === undefined ? null : (c.endedAt - c.at) / 1000,
       socketsDestroyed: c.socketsDestroyed,
       refusedWhileDown: c.refused,
@@ -210,6 +236,7 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
     }));
     const result = {
       surface: leg.surface,
+      cutMode: cutMode(),
       fileBytes: FILE_BYTES,
       partBytes: PART_BYTES,
       parts: partCount,
@@ -218,6 +245,7 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
       clientBytesAtProxy: clientBytes,
       partAttempts: parts.attempts,
       cutAttempts: parts.cutAttempts,
+      acceptedPerPart: Object.fromEntries(parts.accepted),
       deliveredPerPart: Object.fromEntries(parts.delivered),
       completes: completes.map((c) => ({ nodeStatus: c.nodeStatus, delivered: c.delivered })),
       cuts,
@@ -258,10 +286,12 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
       parts.bodyBytes <= FILE_BYTES + 2 * PART_BYTES,
       `part bytes ${String(parts.bodyBytes)} over the file plus two parts`,
     );
-    const twice = [...parts.delivered].filter(([, n]) => n !== 1);
+    // Counted from the node's answers, not from what reached the client: a part the node took whose answer was lost
+    // and that was then sent again counts twice here.
+    const twice = [...parts.accepted].filter(([, n]) => n !== 1);
     expect(
-      parts.delivered.size === partCount && twice.length === 0,
-      `parts the node accepted: ${JSON.stringify(Object.fromEntries(parts.delivered))}`,
+      parts.accepted.size === partCount && twice.length === 0,
+      `parts the node accepted: ${JSON.stringify(Object.fromEntries(parts.accepted))}`,
     );
     expect(
       completes.length >= 2 &&

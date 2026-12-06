@@ -11,6 +11,11 @@
 // A cut plan names three places: in the middle of a part (once that part's body reached half its size), between two
 // parts (when the next part's request arrives, before any of it is forwarded), and on the completion request (forwarded,
 // the node's answer read, then the client's socket destroyed without it: the node completed, the client does not know).
+//
+// Two kinds of cut (`CutPlan.silent`). A loud cut (the default) also destroys the proxy's connections to the node, so
+// the node is told at once, as when something between the two closes them. A silent cut destroys only the client's
+// side and keeps every connection to the node open and idle, as when a laptop's network is lost and nothing resets the
+// node's sockets: a part cut half way is then still being read at the node, which hears nothing until its own timers.
 import { connect } from 'node:net';
 import type { Socket } from 'node:net';
 import { createServer, request as httpRequest } from 'node:http';
@@ -38,6 +43,8 @@ export interface CutPlan {
   readonly ms: number;
   /** The part size the client uses (FileContract.PartBytes). */
   readonly partBytes: number;
+  /** A silent cut: only the client's side dies; the connections to the node stay open and idle (see the top). */
+  readonly silent?: boolean;
 }
 
 export interface PartAttempt {
@@ -45,6 +52,8 @@ export interface PartAttempt {
   readonly uploadId: string;
   readonly part: number;
   bodyBytes: number;
+  /** The node's status, as soon as the node answered (whether or not the client got it). */
+  nodeStatus?: number;
   /** The node's status, once the client was sent the answer. */
   status?: number;
   /** The request was destroyed by a cut (and where). */
@@ -62,10 +71,13 @@ export interface CompleteAttempt {
 
 export interface Cut {
   readonly place: CutPlace;
+  readonly silent: boolean;
   readonly at: number;
   endedAt?: number;
-  /** Sockets destroyed when it began (client connections, tunnels, connections to the node). */
+  /** Sockets destroyed when it began (client connections, tunnels; for a loud cut also the connections to the node). */
   readonly socketsDestroyed: number;
+  /** For a silent cut: the connections to the node left open. */
+  readonly nodeSocketsKept: number;
   /** Connections the client tried while it lasted, each refused. */
   refused: number;
   /** For a part cut: the part and the bytes of it the proxy had received. */
@@ -98,6 +110,8 @@ export async function startCutProxy(): Promise<CutProxy> {
   const clientSockets = new Set<Socket>();
   let closedClientBytes = 0;
   let down = false;
+  /** The cut going on now is silent: a request whose client died leaves its connection to the node as it is. */
+  let silentNow = false;
   const done = { mid: false, before: false, complete: false };
   const waiting = new Set<() => void>();
 
@@ -124,7 +138,7 @@ export async function startCutProxy(): Promise<CutProxy> {
       closedClientBytes + [...clientSockets].reduce((sum, s) => sum + s.bytesRead, 0),
     isDown: () => down,
     cut(place, ms) {
-      return startCut(place, ms, {});
+      return startCut(place, ms, {}, proxy.plan?.silent === true);
     },
     close: () =>
       new Promise<void>((ok) => {
@@ -140,12 +154,23 @@ export async function startCutProxy(): Promise<CutProxy> {
     place: CutPlace,
     ms: number,
     detail: { part?: number; partBytesReceived?: number; nodeStatus?: number },
+    silent = proxy.plan?.silent === true,
   ): Promise<void> {
     down = true;
+    silentNow = silent;
+    let destroyed: number;
+    let kept = 0;
+    if (silent) {
+      destroyed = clientSockets.size;
+      kept = sockets.size - clientSockets.size;
+      for (const s of [...clientSockets]) s.destroy();
+    } else destroyed = destroyAll();
     const record: Cut = {
       place,
+      silent,
       at: Date.now(),
-      socketsDestroyed: destroyAll(),
+      socketsDestroyed: destroyed,
+      nodeSocketsKept: kept,
       refused: 0,
       ...detail,
     };
@@ -153,6 +178,7 @@ export async function startCutProxy(): Promise<CutProxy> {
     return new Promise((ok) =>
       setTimeout(() => {
         down = false;
+        silentNow = false;
         record.endedAt = Date.now();
         ok();
       }, ms),
@@ -183,6 +209,7 @@ export async function startCutProxy(): Promise<CutProxy> {
     target: URL,
     onBody?: (bytes: number) => void,
     onAnswer?: (status: number) => void,
+    onNodeAnswer?: (status: number) => void,
   ) => {
     const upstream = httpRequest(
       {
@@ -193,6 +220,12 @@ export async function startCutProxy(): Promise<CutProxy> {
         headers: req.headers,
       },
       (up) => {
+        onNodeAnswer?.(up.statusCode ?? 502);
+        if (res.destroyed) {
+          // The client is gone (a silent cut kept this request open at the node): the answer is read and dropped.
+          up.resume();
+          return;
+        }
         res.writeHead(up.statusCode ?? 502, up.headers);
         up.pipe(res);
         res.on('finish', () => {
@@ -203,7 +236,8 @@ export async function startCutProxy(): Promise<CutProxy> {
     upstream.on('socket', track);
     upstream.on('error', () => res.destroy());
     res.on('close', () => {
-      if (!res.writableFinished) upstream.destroy();
+      // A loud cut (or a client that went on its own) ends the request at the node; a silent cut leaves it open.
+      if (!res.writableFinished && !(down && silentNow)) upstream.destroy();
     });
     if (onBody !== undefined)
       req.on('data', (chunk: Buffer) => {
@@ -264,6 +298,9 @@ export async function startCutProxy(): Promise<CutProxy> {
           },
           (status) => {
             attempt.status = status;
+          },
+          (status) => {
+            attempt.nodeStatus = status;
           },
         );
         req.resume();
@@ -368,14 +405,19 @@ export async function startCutProxy(): Promise<CutProxy> {
 /** Sums of what the proxy saw of one upload. */
 export function partSummary(proxy: CutProxy, uploadId: string) {
   const attempts = proxy.parts.filter((p) => p.uploadId === uploadId);
+  const ok = (status: number | undefined) => status !== undefined && status >= 200 && status < 300;
+  const accepted = new Map<number, number>();
   const delivered = new Map<number, number>();
-  for (const a of attempts)
-    if (a.status !== undefined && a.status >= 200 && a.status < 300)
-      delivered.set(a.part, (delivered.get(a.part) ?? 0) + 1);
+  for (const a of attempts) {
+    if (ok(a.nodeStatus)) accepted.set(a.part, (accepted.get(a.part) ?? 0) + 1);
+    if (ok(a.status)) delivered.set(a.part, (delivered.get(a.part) ?? 0) + 1);
+  }
   return {
     attempts: attempts.length,
     bodyBytes: attempts.reduce((sum, a) => sum + a.bodyBytes, 0),
-    /** Part number → how many times the node accepted it through the proxy. */
+    /** Part number → how many times the node accepted it (answered 2xx), whether or not the client got the answer. */
+    accepted,
+    /** Part number → how many times the client was given a 2xx answer for it. */
     delivered,
     cutAttempts: attempts
       .filter((a) => a.cut !== undefined)

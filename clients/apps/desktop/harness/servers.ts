@@ -125,7 +125,9 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     );
     upstream.on('error', () => res.destroy());
     // The front stands for the node's own listener: a client connection that dies (a cut of the test proxy) ends the
-    // request at the node too, as a reset would. Kept open, the node would wait for the rest of a part's body.
+    // request at the node too, as a reset would. Kept open, the node would wait for the rest of a part's body. A
+    // silent cut (cutproxy.ts) keeps the proxy's side of this connection open, so nothing reaches here and the node is
+    // left waiting, which is the case the silent mode is for.
     res.on('close', () => {
       if (!res.writableFinished) upstream.destroy();
     });
