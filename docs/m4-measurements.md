@@ -40,8 +40,10 @@ Ayrım şudur:
 - **Geçersiz** (yük üretecin ya da makinenin nedeniyle uygulanmadı, ya da ölçülemedi): üreteç geç kaldı, yani M3'ün doygunluk
   kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci), yükleme saatinin kendi gecikmesinin evredeki p99'u 50 ms'yi aştı,
   ya da üretecin kendi duraklamaları kaçan bir hızı açıklayabilecek kadar uzundu: evre penceresinde yükleme saatinin
-  tıklarının 100 ms'yi aşan gecikmesinin toplamı, ya da M3'ün zamanlayıcı gecikmesi yoklamasının aynı toplamı, nominal
-  pencerenin %0,5'ini (beş dakikada 1,5 sn) aştı (liderin ikinci kararları, 2026-12-06); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
+  tıklarının 100 ms'yi aşan gecikmesinin toplamı, M3'ün zamanlayıcı gecikmesi yoklamasının aynı toplamı, ya da iş
+  parçacığı havuzu yoklamasının aynı toplamı, nominal pencerenin %0,5'ini (beş dakikada 1,5 sn) aştı (liderin ikinci
+  kararları, 2026-12-06; üçüncü toplam liderin aynı günkü kararıdır: yükleme yuvaları üretecin iş parçacığı havuzunda
+  koşar, havuzun kuyruğu tıkandığında diğer iki toplam bunu görmez); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
   bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz sonuç sayısından az tarama ölçüldü; sınama düğümü dosya
   ölçülerini ya da payın durumunu yazmadı. M3'ün geçersizlik nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
   belirtileri (aşağıdaki ilk madde) de geçersizlik nedeni olarak yazılır, denetim olarak yazılmaz: geç kalmış üreteç ne geçen
@@ -124,8 +126,9 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
   aralığının en büyüğü, yuva saatlerinin 100 ms'yi aşan gerilemede bıraktığı açık (`clockSkips`, `clockShortfallBytes`, en
   büyük tek atlama `maxClockSkipBytes`; denetim değil), serbest gönderen bulamayan yuva (`noFreeSender`: kaç kez, saniye, en
   uzun), yükleme süresi, blok başına gecikme (`pacerLatenessMs`) ve saatin kendi gecikmesi evrede (`releaseClockLatenessMs`),
-  yükleme başına hız, yükün kararını veren kural (`loadDecision`: `rule`, üretecin gecikmesi `generator`, saatin p99'u, iki
-  duraklama toplamı `releaseClockStallMs` ve `schedulerLagStallMs`, sınırları `stallBoundMs`)), evrenin içinde
+  yükleme başına hız, yükün kararını veren kural (`loadDecision`: `rule`, üretecin gecikmesi `generator`, saatin p99'u, üç
+  duraklama toplamı `releaseClockStallMs`, `schedulerLagStallMs` ve `threadPoolStallMs`, havuz yoklamasının gecikmesinin
+  p99'u ve en büyüğü `threadPoolLatenessP99Ms`, `threadPoolLatenessMaxMs`, sınırları `stallBoundMs`)), evrenin içinde
   ve dışında taban akışların ack ve canlı teslim dağılımları, başarısızlıklar aşamalarına göre, üretecin aldığı 503'ler
   adıma göre (`unavailableAnswers`).
 - `generator.streams.fileFanout`, `fileChat`, `upload`: dosya akışlarının hedef ve ulaşılan hızı, ack ve canlı teslim

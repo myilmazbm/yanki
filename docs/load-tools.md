@@ -967,12 +967,20 @@ bir nedeniyle uygulanmadığında **geçersizdir**; düğüm yükü almadığın
   M3'ün doygunluk kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci, `--max-sched-lag-ms`, `--max-cpu-percent`), saatin
   kendi gecikmesinin (`releaseClockLatenessMs`) evredeki p99'u 50 ms'yi aştı (`--max-clock-lateness-ms`), ya da üretecin
   kendi duraklamaları kaçan bir hızı açıklayabilecek kadar uzundu (liderin ikinci kararları, 2026-12-06). Duraklama, bir
-  gecikmenin 100 ms'yi aşan kısmıdır (yuvanın bayt bıraktığı kısım; 150 ms'lik tek duraklama 50 ms verir). İki toplam
-  tutulur, ikisi de evre penceresinde `[nominal başlangıç, evre sonu)` kesilir ve her an bir kez sayılır: saatin her
-  tıkının, saldığı en erken bloğun zamanı artı 100 ms'den tıka kadarki aralığı (`releaseClockStallMs`), ve M3'ün
+  gecikmenin 100 ms'yi aşan kısmıdır (yuvanın bayt bıraktığı kısım; 150 ms'lik tek duraklama 50 ms verir). Üç toplam
+  tutulur, üçü de evre penceresinde `[nominal başlangıç, evre sonu)` kesilir ve her an bir kez sayılır: saatin her
+  tıkının, saldığı en erken bloğun zamanı artı 100 ms'den tıka kadarki aralığı (`releaseClockStallMs`), M3'ün
   zamanlayıcı gecikmesi yoklamasının amaçlanan zamanın 100 ms'lik dilimleri başına aynı aralığı (`schedulerLagStallMs`;
   yoklama yalnız kararlı penceredeki gönderimlerden örnek alır, örneği pencereye düşmezse `null` yazılır ve yalnız M3'ün
-  kuralı geçerlidir). Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
+  kuralı geçerlidir), ve iş parçacığı havuzu yoklamasının aynı aralığı (`threadPoolStallMs`). Havuzun kendi toplamı
+  vardır, çünkü yükleme yuvaları üretecin iş parçacığı havuzunda koşar (saat her yuvayı orada koşan bir devamla salar):
+  havuzun kuyruğu tıkandığında yuvalar bloklarını geç ister ve bayt bırakır, oysa saatin kendi iş parçacığı ve M3'ün
+  yoklaması (çoğunu hızlandırıcı iş parçacığı besler) zamanında kalır. Yoklama trafik boyunca koşar: kendi arka plan iş
+  parçacığı 20 ms'de bir uyanır, bekleyen yoklama işi yoksa havuza bir iş koyar ve koyduğu anı aynı Stopwatch saatiyle
+  tutar; iş koştuğunda gecikmesi koyulmasından bu yana geçen süredir, 100 ms'yi aşarsa (koyulma + 100 ms)'den koşmaya
+  kadarki aralık bir duraklamadır. Aynı anda tek iş bekler, uzun bir tıkanma tek aralıktır ve yoklama yük eklemez;
+  gecikmelerin p99'u ve en büyüğü de rapordadır (`threadPoolLatenessP99Ms`, `threadPoolLatenessMaxMs`, evrede koyulan
+  işler). Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
   kalmıştır. Geç kalmış üreteç koşuyu belirti olmasa da geçersiz yapar ve ne geçen ne kalan bir karar verir (belirtiler
   denetim olarak yazılmaz). Üreteç zamanındaysa her belirti adını taşıyan **başarısız** bir denetimdir:
   `files.upload.inFlight`, `files.upload.pace`, `files.upload.boundInWindow`. Yani üretecin kısa bir duraklaması hiçbir şeye
@@ -980,7 +988,8 @@ bir nedeniyle uygulanmadığında **geçersizdir**; düğüm yükü almadığın
   ve koşu başarısız olur. Başarısız yüklemelerin beklemesi hızı düşürdüyse koşu yüklemelerle (`files.uploads.failed`)
   ve hızla başarısızdır, geçersiz olmaz. Hangi kuralın karar verdiği rapordadır (`uploadPhase.loadDecision.rule`: `held`,
   `failed: … upload(s) failed …`, `failed: the node did not take the load …` (serbest gönderen bulamayan yuva varsa onu da
-  söyler), `invalid: generator late`; `generator` üretecin gecikmesini, yanında saatin p99'u, iki toplam ve sınırları).
+  söyler), `invalid: generator late`; `generator` üretecin gecikmesini ve hangi toplamın karar verdiğini, yanında saatin p99'u, üç toplam, havuz yoklamasının
+  p99'u ve en büyüğü ve sınırları; konsoldaki `upload phase load` satırı da kuralı `generator` ile birlikte yazar).
 - Dosya mesajları: başarısız ya da kaybolan dosya mesajı **başarısız** bir denetimdir (`files.fileMessages.failed`,
   `unfinished` 0), koşuyu geçersiz yapmaz; başarısız mesaj akışının sunulan hızına sayılır, hızın ±%1 kuralı onunla düşmez.
   Dosya akışlarının hızı yine ±%1 içinde olmalıdır (üretecin hızı, geçerlilik). Dosya akışlarında hata, zaman aşımı ve
