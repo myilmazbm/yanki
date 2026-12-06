@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -298,6 +299,29 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(2, await CountAsync("SELECT COUNT(*) FROM attachments WHERE (id = @id OR thumbnail_of = @id) AND content_deleted_at IS NOT NULL", file));
         Assert.Equal(1, await AuditLinesAsync(file));
 
+        // The line is a security record an administrator reads: no conversation, no message, no name (docs/admin-api.md).
+        // Its target id is the harmful list's id; what it says of the file is what that list's row says.
+        using (JsonDocument data = await AuditDataAsync(file))
+        {
+            JsonElement line = data.RootElement;
+            Assert.Equal(
+                ["kind", "thumbnailOf", "uploaderId", "uploadedAt", "mediaType", "size", "sha256", "cause", "amsiResult", "provider", "providerVersion", "node"],
+                line.EnumerateObject().Select(p => p.Name));
+            (Guid uploader, DateTime created) = await ListedAsAsync(file);
+            Assert.Equal("file", line.GetProperty("kind").GetString());
+            Assert.Equal(JsonValueKind.Null, line.GetProperty("thumbnailOf").ValueKind);
+            Assert.Equal(uploader, line.GetProperty("uploaderId").GetGuid());
+            Assert.Equal(created, line.GetProperty("uploadedAt").GetDateTime().ToUniversalTime());
+            Assert.Equal("application/octet-stream", line.GetProperty("mediaType").GetString());
+            Assert.Equal(harmful.Length, line.GetProperty("size").GetInt64());
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(harmful)), line.GetProperty("sha256").GetString());
+            Assert.Equal("scanner", line.GetProperty("cause").GetString());
+            Assert.Equal(AmsiResults.Detected, line.GetProperty("amsiResult").GetInt32());
+            Assert.Equal(Provider.Identity, line.GetProperty("provider").GetString());
+            Assert.Equal(Provider.Version, line.GetProperty("providerVersion").GetString());
+            Assert.Equal(_nodeId, line.GetProperty("node").GetString());
+        }
+
         // The thumbnail's own job, delivered later, finds it decided (the writer marked it with its file) and writes nothing.
         Assert.Equal(CheckOutcome.AlreadyDecided, (await h.Processor.CheckAsync(thumbnail, null, Token)).Outcome);
 
@@ -316,6 +340,14 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(calls, h.Scanner.Calls);
         Assert.False(File.Exists(PathOf(late)));
         Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", late));
+
+        // Thumbnails are not listed: the thumbnail's line names its file, the harmful list's row.
+        using JsonDocument lateData = await AuditDataAsync(late);
+        Assert.Equal("thumbnail", lateData.RootElement.GetProperty("kind").GetString());
+        Assert.Equal(alone, lateData.RootElement.GetProperty("thumbnailOf").GetGuid());
+        Assert.Equal("file", lateData.RootElement.GetProperty("cause").GetString());
+        Assert.Equal(JsonValueKind.Null, lateData.RootElement.GetProperty("sha256").ValueKind);
+        Assert.Equal(JsonValueKind.Null, lateData.RootElement.GetProperty("amsiResult").ValueKind);
     }
 
     [RequiresSqlServerFact]
@@ -646,6 +678,23 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
             Token,
             new SqlParameter("@t", id.ToString("D")));
+
+    private async Task<JsonDocument> AuditDataAsync(Guid id) =>
+        JsonDocument.Parse((await fixture.ScalarAsync<string>(
+            "SELECT data FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
+            Token,
+            new SqlParameter("@t", id.ToString("D"))))!);
+
+    /// <summary>The sender and completion time the harmful list shows for the attachment.</summary>
+    private async Task<(Guid Uploader, DateTime CreatedAt)> ListedAsAsync(Guid id)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(Token);
+        await using var command = new SqlCommand("SELECT uploader_id, created_at FROM attachments WHERE id = @id", connection);
+        command.Parameters.Add("@id", SqlDbType.Binary, 16).Value = MessageIdStorage.ToBytes(id);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(Token);
+        Assert.True(await reader.ReadAsync(Token));
+        return (reader.GetGuid(0), DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc));
+    }
 
     private async Task ExecuteAsync(string sql, params SqlParameter[] parameters)
     {

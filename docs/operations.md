@@ -1787,9 +1787,12 @@ geçerlidir. Üç değer:
   okur ki onay istenmeden önce fark edilsin. Betik yazarken önce `GET` yapar ve `revision`'ı aynen gönderir; `409` alırsa
   yeniden okur ve kararını yeni değerlere göre verir.
 - **Ne zaman uygulanır**: her düğüm, yazımı yapan da, en geç **30 sn** içinde (her düğüm politikayı 30 sn önbellekler;
-  yazan düğüm önbelleğini boşaltır, ama o anda süren bir okuma eski değeri yeniden önbelleğe koyabilir). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
-  bir sonraki bağlantısında, en geç 60 sn içinde ulaşır. Sunucu her yükleme açılışında ve her indirmede politikayı yeniden
-  denetler; uygulamanın eski değeri yalnız uyarı metnini etkiler.
+  yazan düğüm önbelleğini boşaltır, ama o anda süren bir okuma eski değeri yeniden önbelleğe koyabilir). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir ve
+  bağlantı boyunca değiştirmez: duyurulan değerler en çok 60 sn eskidir (düğümün 30 sn'lik önbelleğinin üstünde duyurunun
+  kendi 30 sn'si), değişiklik uygulamaya değişiklikten en geç 60 sn sonra açtığı ilk bağlantıda ulaşır. Sunucu her yükleme
+  açılışında ve her indirmede politikayı (30 sn'lik önbellekten) yeniden denetler, ama uygulama bildiği sınırdan büyük
+  dosyayı sunucuya sormadan reddeder: **sınır yükseltildiyse kullanıcı, uygulaması yeniden bağlanana kadar (değişiklikten
+  60 sn sonra sayfayı yenilemek ya da uygulamayı yeniden açmak yeter) büyük dosyayı gönderemez**. Sınır düşürüldüyse sunucu reddeder.
 - **Sınırı yükseltmek kanıtı geçersiz kılabilir**: tarayıcı kanıtı dosya sınırını kapsamalıdır (§14.1). Kanıtın boyutundan
   büyük bir sınır kaydedilirse o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Sınırı yükselttikten sonra her
   `worker` düğümünde `yanki doctor --prove-scanner` çalıştırın (§14.2, 3. adım); ekran yükseltmede bunu hatırlatır.
@@ -1809,7 +1812,9 @@ düğümde `yanki doctor`'ın `files-scanner` satırı gösterir (§14.4). Taram
 geçerli görünse de dosyalar "taranmadı" biter.
 
 **Listeler**: zararlı bulunanlar, taranamayanlar, taranmayanlar; tamamlanma zamanına göre yeniden eskiye, 100'lük sayfalar.
-Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur).
+Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur;
+`thumbnailOf` dosyasının, yani listedeki satırın kimliğidir). Zararlı listesindeki her satırın denetim kaydında aynı
+kimlikle (`target_id`) bir `file.harmful` satırı vardır; konuşma ve mesaj ikisinde de yoktur.
 Her liste amacının gerektirdiğini gösterir:
 
 - **Zararlı** bir güvenlik kaydıdır: gönderen, zaman, tür, boyut, SHA-256 (dosyayı başka bir yerdeki kopyasıyla, örneğin
@@ -1947,7 +1952,8 @@ saatte taranamayan dosya varsa Warning.
 - **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
 - **Temiz**: indirilebilir.
 - **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
-  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  yani admin panelinin zararlı listesindeki satırın kimliği; verisinde gönderen, tamamlanma anı, tür, boyut, SHA-256,
+  tarayıcının sonucu ve düğüm; konuşma, mesaj ve dosya adı yok, `docs/data-model.md`) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
   sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
   (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
   süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.

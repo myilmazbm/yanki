@@ -1650,8 +1650,10 @@ yanında "**M4 değişikliği**" notu bu bölüme gösterir.
 - Düzeyi 4 olan düğüm `Welcome.featureLevel = 4` duyurur ve `Welcome.limits`'in M4 alanlarını doldurur: `maxFileBytes` (alan
   13; dosya sınırı, bayt) ve `unscannedDownloadAllowed` (alan 14; sınır değil, `lossAuditEnabled` gibi yalnız `true` taşınır:
   taranmamış dosya bu düğümden indirilebilir, K5). Düzeyi 3 olan düğüm ikisini de yazmaz; M3 duyurusunun baytları değişmez.
-  Düğüm bu iki alanda kendi tuttuğu politikayı duyurur ve onu en çok 60 sn'de bir yenilenen bir önbellekten okur: politika
-  değişikliği bir istemciye, önbellek yenilendikten sonraki ilk bağlantısında ulaşır ("Dosya yönetimi (M4)").
+  Düğüm bu iki alanda kendi okuduğu politikayı duyurur; duyurulan değerler en çok 60 sn eskidir (düğümün politikayı 30 sn
+  tutan önbelleğinin üstünde duyurunun kendi değerleri en çok 30 sn kullanılır): politika değişikliği bir istemciye,
+  değişiklikten en geç 60 sn sonra açtığı ilk bağlantının `Welcome`'ında ulaşır; açık bir bağlantının duyurulan değerleri
+  bağlantı boyunca değişmez ("Dosya yönetimi (M4)").
 - **M4 istekleri**: `attachmentIds` taşıyan `SendMessage`, boş gövdeli `EditMessage`. İstemci bunları yalnız `Welcome`'ı
   `featureLevel ≥ 4` taşıyan bir bağlantıda gönderir; daha düşük duyuran bağlantıda işlem kuyruğunda **geçici olarak** bekler
   (M3'teki kural 6'nın aynısı, "İşlem kuyruğu (T14)"). **M4 HTTP uçları** (yükleme, indirme, önizleme, grup adı): istemci onları
@@ -2026,8 +2028,10 @@ varsayılanlar geçerlidir (100 MiB, varsayılan liste, `false`). M4'te `maxFile
 `400`. Taramanın açık ya da kapalı olması politikanın parçası değildir: düğüm yapılandırmasıdır (`Yanki:Files`), her düğümde
 aynıdır, operatör ayarlar; yönetim API'siyle okunmaz ve yazılmaz. `blockedExtensions` küçük harf, noktasız, yinelenensiz, en
 çok 200 öğe, her biri 1–32 karakter, ilki `a-z 0-9`, sonrakiler `a-z 0-9 - _` (`appref-ms`, `settingcontent-ms`); uymayan
-`400`. Düğüm politikayı en çok 60 sn'de bir yenilenen bir önbellekten okur: değişiklik yeni açmalara ve indirmelere en geç 60 sn
-içinde uygulanır, bir istemcinin `Welcome`'ına önbellek yenilendikten sonraki ilk bağlantısında girer ("Düzey 4 (T14)").
+`400`. Düğüm politikayı en çok 30 sn tutan bir önbellekten okur (yazımı yapan düğüm kendi önbelleğini boşaltır, ama o anda
+süren bir okuma eski değeri geri koyabilir; sınır her düğümde aynıdır): değişiklik yeni açmalara, indirmelere ve taramaya
+en geç 30 sn içinde uygulanır; bir istemcinin `Welcome`'ına değişiklikten en geç 60 sn sonra açtığı ilk bağlantıda girer,
+açık bağlantının değerleri değişmez ("Düzey 4 (T14)").
 
 `revision` saklanan politikayı adlandırır: üç değerinden türetilen 32 küçük onaltılık rakam (satır yokken varsayılanların da
 vardır; şema değişmez). Yazım okuduğu politikanın `revision`'ını taşımak zorundadır (yoksa ya da biçimi bozuksa `400`);

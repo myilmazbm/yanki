@@ -20,7 +20,7 @@ public sealed record RecordedPart(int Number, int Size, ReadOnlyMemory<byte> Sha
 /// <param name="Id">The attachment (= upload session) id.</param>
 /// <param name="Kind">File or thumbnail.</param>
 /// <param name="ThumbnailOf">A thumbnail's file.</param>
-/// <param name="ConversationId">The conversation (audit line only).</param>
+/// <param name="UploaderId">Who sent it (the harmful file's audit line only).</param>
 /// <param name="SizeBytes">The size the upload declared and complete checked against the parts.</param>
 /// <param name="ObjectKey">The final key.</param>
 /// <param name="State">The scan state now.</param>
@@ -30,11 +30,16 @@ public sealed record RecordedPart(int Number, int Size, ReadOnlyMemory<byte> Sha
 /// <param name="PartSize">The session's part size; null when the session row is gone.</param>
 /// <param name="PartCount">The session's part count; null when the session row is gone.</param>
 /// <param name="Parts">The recorded parts in number order (empty when the session is gone).</param>
+/// <param name="MediaType">The declared media type (the harmful file's audit line only).</param>
+/// <remarks>
+/// Never the conversation, the message or the file's name: an administrator reads the audit line, and an administrator
+/// does not see who talked with whom (docs/admin-api.md; K11 (a)).
+/// </remarks>
 public sealed record CheckSubject(
     Guid Id,
     AttachmentKind Kind,
     Guid? ThumbnailOf,
-    Guid ConversationId,
+    Guid UploaderId,
     long SizeBytes,
     string ObjectKey,
     ScanStatus State,
@@ -43,7 +48,8 @@ public sealed record CheckSubject(
     DateTime CreatedAt,
     int? PartSize,
     int? PartCount,
-    IReadOnlyList<RecordedPart> Parts);
+    IReadOnlyList<RecordedPart> Parts,
+    string MediaType);
 
 /// <summary>A pending attachment that has no live check job (docs/data-model.md "Tarama kuyruğu (T13)" (b)).</summary>
 /// <param name="Id">The attachment.</param>
@@ -62,8 +68,9 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     public const string HarmfulAuditAction = "file.harmful";
 
     private const string LoadSql = """
-        SELECT a.kind, a.thumbnail_of, a.conversation_id, a.size_bytes, a.object_key, a.scan_status,
-               CASE WHEN a.content_deleted_at IS NULL THEN 0 ELSE 1 END, a.sha256, a.created_at, s.part_size, s.part_count
+        SELECT a.kind, a.thumbnail_of, a.uploader_id, a.size_bytes, a.object_key, a.scan_status,
+               CASE WHEN a.content_deleted_at IS NULL THEN 0 ELSE 1 END, a.sha256, a.created_at, s.part_size, s.part_count,
+               a.media_type
           FROM attachments AS a
           LEFT JOIN upload_sessions AS s ON s.id = a.id
          WHERE a.id = @id AND a.deleted_at IS NULL;
@@ -146,7 +153,7 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
 
         AttachmentKind kind = (AttachmentKind)reader.GetByte(0);
         Guid? thumbnailOf = await reader.IsDBNullAsync(1, cancellationToken).ConfigureAwait(false) ? null : MessageIdStorage.FromBytes((byte[])reader.GetValue(1));
-        Guid conversationId = reader.GetGuid(2);
+        Guid uploaderId = reader.GetGuid(2);
         long size = reader.GetInt64(3);
         string key = reader.GetString(4);
         ScanStatus state = (ScanStatus)reader.GetByte(5);
@@ -155,6 +162,7 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         DateTime created = DateTime.SpecifyKind(reader.GetDateTime(8), DateTimeKind.Utc);
         int? partSize = await reader.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt32(9);
         int? partCount = await reader.IsDBNullAsync(10, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt32(10);
+        string mediaType = reader.GetString(11);
 
         var parts = new List<RecordedPart>();
         if (await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
@@ -165,7 +173,7 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
             }
         }
 
-        return new CheckSubject(id, kind, thumbnailOf, conversationId, size, key, state, contentDeleted, sha, created, partSize, partCount, parts);
+        return new CheckSubject(id, kind, thumbnailOf, uploaderId, size, key, state, contentDeleted, sha, created, partSize, partCount, parts, mediaType);
     }
 
     /// <summary>
@@ -228,8 +236,9 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     }
 
     /// <summary>
-    /// Writes the audit line of a harmful file once (system action, no actor). <paramref name="data"/> is JSON with ids,
-    /// sizes and hashes only: never the file's name (K11 (a)).
+    /// Writes the audit line of a harmful file once (system action, no actor). <paramref name="data"/> is JSON with the
+    /// sender's id, the file's type, size and hash and the scanner's answer only: never the file's name, its conversation
+    /// or its message (K11 (a); an administrator reads this line).
     /// </summary>
     public async Task WriteHarmfulAuditAsync(Guid id, string data, DateTime now, CancellationToken cancellationToken)
     {
