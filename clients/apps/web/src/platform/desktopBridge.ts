@@ -75,7 +75,14 @@ function watchUpdates(shell: Bridge): void {
     .catch(() => undefined);
 }
 
-const SHOWN_UPDATE_STATES = new Set(['available', 'downloading', 'ready', 'restarting', 'updated']);
+const SHOWN_UPDATE_STATES = new Set([
+  'available',
+  'downloading',
+  'ready',
+  'restarting',
+  'updated',
+  'failed',
+]);
 let noteLoaded = false;
 
 interface UpdateStatusShape {

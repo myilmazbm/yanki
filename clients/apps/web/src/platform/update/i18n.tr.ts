@@ -9,4 +9,6 @@ export default defineCatalog({
   ready: 'Yeni sürüm hazır. Yankı, bilgisayardan uzaklaştığınızda yeniden başlayacak.',
   restarting: 'Yankı yeni sürüm için yeniden başlıyor…',
   updated: 'Yankı {version} sürümüne güncellendi.',
+  failed:
+    'Yankı’nın yeni sürümü ({version}) bu bilgisayara kurulamadı; kullandığınız sürüm çalışmaya devam ediyor. BT biriminize başvurun.',
 });

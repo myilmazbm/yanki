@@ -82,6 +82,20 @@ describe('desktop update note', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(screen.queryByRole('status')).toBeNull();
+
+    // An installation that did not happen: said once, with whom to contact, and it can be closed.
+    await act(async () => {
+      shell.emit('desktop://update', {
+        state: 'failed',
+        currentVersion: '1.3.0',
+        version: '1.4.0',
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const failed = await screen.findByRole('status');
+    expect(failed.textContent).toContain('1.4.0');
+    expect(failed.textContent).toMatch(/BT biriminize|IT department/);
+    expect(screen.getByRole('button')).toBeTruthy();
   });
 
   it('loads nothing while there is nothing to show', async () => {

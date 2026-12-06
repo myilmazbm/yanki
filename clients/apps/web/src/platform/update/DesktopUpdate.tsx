@@ -16,7 +16,7 @@ export interface UpdateStatus {
 }
 
 /** The states the note shows; any other state hides it. */
-const SHOWN = ['available', 'downloading', 'ready', 'restarting', 'updated'] as const;
+const SHOWN = ['available', 'downloading', 'ready', 'restarting', 'updated', 'failed'] as const;
 type Shown = (typeof SHOWN)[number];
 
 function isShown(state: string): state is Shown {
@@ -42,10 +42,9 @@ function Note() {
   const t = useT(updateMessages);
   const shown = useSyncExternalStore(subscribe, snapshot);
   if (shown === null || dismissed.has(`${shown.state}:${shown.version}`)) return null;
-  // While the update is under way the note stays; what only informs can be closed.
   const text = t(shown.state, { version: shown.version });
   // While the update is under way the note stays; what only informs can be closed.
-  if (shown.state !== 'available' && shown.state !== 'updated')
+  if (shown.state !== 'available' && shown.state !== 'updated' && shown.state !== 'failed')
     return (
       <div className="pointer-events-auto max-w-md">
         <Banner tone="info">{text}</Banner>

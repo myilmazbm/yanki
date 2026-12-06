@@ -9,4 +9,6 @@ export default {
   ready: 'The new version is ready. Yankı will restart when you are away from the computer.',
   restarting: 'Yankı is restarting for the new version…',
   updated: 'Yankı was updated to version {version}.',
+  failed:
+    'The new version of Yankı ({version}) could not be installed on this computer; the version you use keeps working. Contact your IT department.',
 } satisfies TranslationOf<typeof tr>;
