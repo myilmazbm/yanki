@@ -14,6 +14,7 @@ export default {
   screen_jobs: 'Background jobs',
   screen_sessions: 'Sessions',
   screen_moderation: 'Team and channel moderation',
+  screen_files: 'Files and scanning',
   timeZoneNote: 'Times are in this browser’s time zone ({zone}); loss audit days are UTC days.',
   loading: 'Loading…',
   working: 'Working…',
@@ -151,6 +152,7 @@ export default {
   colTargetId: 'Target',
   colData: 'Data',
   actorSystem: 'System or command line',
+  actorAccount: 'Windows account (command line)',
 
   sourcesTitle: 'Identity sources and synchronisation',
   sourcesHint:
@@ -275,4 +277,108 @@ export default {
   removeMessageConfirmBody:
     'The message is removed for everyone and shows “removed by a moderator” in its place. This cannot be undone. The action goes to the audit log.',
   messageRemoved: 'The message was removed (rev {rev}).',
+  // Files (M4).
+  filesTitle: 'Files and virus scanning',
+  filesHint:
+    'The one file policy every node applies; the files the scanner found harmful, could not scan or did not scan; file numbers. A file’s name and content are never shown here.',
+  scanningHeading: 'Are files scanned?',
+  atLeast: '{value}+',
+  scanningOffTitle: '{count} files were left not scanned in the last 24 hours.',
+  scanningOffBody:
+    'On this installation scanning is off or a worker node holds no valid scanner proof (newest file not scanned: {newest}). These files are marked “not scanned”; while “Downloadable without a scan” below is off nobody can download them and image previews do not show. On each worker node, “yanki doctor” says which (its files-scanner line); “yanki doctor --prove-scanner” renews the proof.',
+  scanningQuietTitle: 'No file was left not scanned in the last 24 hours.',
+  scanningQuietBody:
+    'This alone does not prove that scanning works: no file may have been uploaded in that time. With scanning on and a valid proof, files end “clean” or “harmful”.',
+  scanningFailed: 'Files that could not be scanned in the last 24 hours: {count}.',
+  scanningPerNode:
+    'The panel cannot yet read the scanner’s state per node (is scanning on, is the proof valid, until when); that is the files-scanner line of “yanki doctor” on each worker node.',
+  policyHeading: 'File policy',
+  policySize: 'File limit',
+  policySizeMeaning:
+    'A user cannot send a file larger than this; the upload is refused before it starts.',
+  policySizeAmount: 'Size',
+  policySizeUnit: 'Unit',
+  policySizeIs: 'Limit: {size} ({bytes} bytes).',
+  policySizeInvalid: 'Enter a whole number: at least 1 byte, at most {max}.',
+  policyRaisedTitle: 'You are raising the limit.',
+  policyRaisedBody:
+    'If a worker node’s scanner proof was made at a size below the new limit, files completed on that node from now on end “not scanned”. After saving, run “yanki doctor --prove-scanner” on each worker node.',
+  policyBlocked: 'Blocked extensions',
+  policyBlockedMeaning:
+    'A file whose name ends in one of these extensions cannot be uploaded (case and a trailing dot or space do not matter). The default list blocks executables and scripts.',
+  policyBlockedNone: 'No blocked extension: files of every kind can be uploaded.',
+  extensionRemove: 'Remove {extension} from the list',
+  extensionAdd: 'Extension to add (without the dot)',
+  extensionAddButton: 'Add',
+  extensionDefaults: 'Back to the default list',
+  extensionDefaultList: {
+    one: 'The product’s default list ({count} extension)',
+    other: 'The product’s default list ({count} extensions)',
+  },
+  extensionInvalid:
+    'An extension is 1–32 characters: lower-case letters, digits, - and _; the first a letter or a digit.',
+  extensionDuplicate: '{extension} is already in the list.',
+  extensionTooMany: 'The list holds at most {max} extensions.',
+  policyUnscanned: 'Files not scanned',
+  policyUnscannedLabel: 'Downloadable without a scan',
+  policyUnscannedMeaning:
+    'When on, files in the “not scanned” state can be downloaded and their previews show (marked “not scanned” everywhere); when off, nobody can download them.',
+  policyUnscannedOn:
+    'On: files no virus scanner has seen can be downloaded. This also opens the not scanned files and image previews of messages sent before.',
+  policyUnscannedConfirmTitle: 'Allow downloading files that were not scanned?',
+  policyUnscannedConfirmBody:
+    'Files no virus scanner has seen, those in older messages included, open to everyone’s download and preview. A harmful file can spread this way. The change goes to the audit log.',
+  policyUnscannedConfirm: 'Allow and save',
+  policySave: 'Save the policy',
+  policyUnchanged: 'No change.',
+  policySaved: 'The policy was saved and written to the audit log.',
+  policyReach:
+    'This node applies a change at once, the other nodes within 30 seconds. Users’ apps learn the limit and the download setting at their next connection (within a minute); the server checks again on every upload and download.',
+  policyConflictTitle: 'Another administrator changed the policy.',
+  policyConflictBody:
+    'The policy changed after this screen was opened (now: limit {size}, {count} blocked extensions, downloadable without a scan: {unscanned}). Nothing was saved. Load the saved values and make your change again.',
+  policyReload: 'Load the saved values',
+  filesListsHeading: 'File lists',
+  filesListState: 'List',
+  filesState_harmful: 'Found harmful',
+  filesState_failed: 'Could not be scanned',
+  filesState_notScanned: 'Not scanned',
+  filesStateHint_harmful:
+    'The scanner found malware: the content is deleted, the record stays; nobody can download it.',
+  filesStateHint_failed:
+    'The file arrived damaged, the scanner failed or the scan did not finish in time. Permanent; nobody can download it.',
+  filesStateHint_notScanned:
+    'Scanning was off or the node held no valid proof. Downloadable only while “Downloadable without a scan” is on.',
+  filesListHint:
+    'Newest first by completion. A file’s name and content are not shown; the sender, conversation and message ids are.',
+  colCompletedAt: 'Completed',
+  colSender: 'Sender',
+  colWhere: 'Conversation and message',
+  colMediaType: 'Type',
+  colSize: 'Size',
+  colStateAt: 'Result time',
+  colContent: 'Content',
+  colSha256: 'SHA-256',
+  fileUnsent: 'not in a message yet',
+  fileMessage: 'message {message}',
+  fileContentDeleted: 'Deleted',
+  fileContentPending: 'To be deleted',
+  fileContentKept: 'On the share',
+  removeFileMessageConfirmBody:
+    'The message carrying this file is removed for everyone and shows “removed by a moderator” in its place; its content is not shown to you. This cannot be undone. The action goes to the audit log.',
+  filesNumbersHeading: 'File numbers (last 24 hours)',
+  filesNumbersEmpty: 'This series has no rows in the last 24 hours.',
+  seriesHarmful: 'Files found harmful',
+  seriesHarmfulHint: 'Files found harmful per minute (each writes file.harmful to the audit log).',
+  seriesFailed: 'Files that could not be scanned',
+  seriesFailedHint:
+    'Files that could not be scanned per minute: a part mismatch, a scanner error or the time limit.',
+  seriesCheck: 'Check time',
+  seriesCheckHint:
+    'Reading, hashing and scanning one file on a worker node (p99); when it rises, the share or the scanner is slow.',
+  seriesUploadPart: 'Upload part time',
+  seriesUploadPartHint: 'Receiving and writing one 8 MiB upload part (p99).',
+  seriesSweep: 'Stopped sweeper passes',
+  seriesSweepHint:
+    'Sweeper passes that stopped before their end (share unavailable, SQL error; event 4070).',
 } satisfies TranslationOf<typeof tr>;
