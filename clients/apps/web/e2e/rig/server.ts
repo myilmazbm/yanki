@@ -217,11 +217,28 @@ export interface NodeSpec {
   readonly settings?: readonly string[];
   /** The state file's key of its process; default `nodePid`. */
   readonly pidKey?: 'nodePid' | 'testNodePid';
+  /**
+   * Suffix of the node's own folders in the run folder (data, search index, logs); default none.
+   * A second node of the same run must have its own: two nodes on one index root fight for the
+   * rebuild lock and one may serve the other's database.
+   */
+  readonly folderSuffix?: string;
+}
+
+/** The node's own folders in the run folder. */
+export function nodeFolders(spec: NodeSpec): { data: string; search: string; logs: string } {
+  const suffix = spec.folderSuffix ?? '';
+  return {
+    data: join(spec.runDir, `node${suffix}`),
+    search: join(spec.runDir, `search${suffix}`),
+    logs: join(spec.runDir, `logs${suffix}`),
+  };
 }
 
 /** The production node: production environment and policy, loopback only, all in the run folder. */
 export function nodeArguments(spec: NodeSpec): string[] {
   const url = `http://127.0.0.1:${String(spec.port)}`;
+  const folders = nodeFolders(spec);
   const settings = [
     'Yanki:Database:MigrateOnStartup=false',
     // Loopback without TLS: the browser treats 127.0.0.1 as a secure context (cookies, Web Locks).
@@ -231,9 +248,9 @@ export function nodeArguments(spec: NodeSpec): string[] {
     'Yanki:Cluster:Enabled=false',
     'Yanki:Logging:EventLog=false',
     'Yanki:Logging:Console=false',
-    `Yanki:Logging:Directory=${join(spec.runDir, 'logs')}`,
+    `Yanki:Logging:Directory=${folders.logs}`,
     `Yanki:Web:RootPath=${spec.webDir}`,
-    `Yanki:Search:IndexDirectory=${join(spec.runDir, 'search')}`,
+    `Yanki:Search:IndexDirectory=${folders.search}`,
     // A closed minute's metrics are written within 10 s of its end (the option's least; a row is
     // still one minute), not up to a minute later: the admin flow waits for the first one.
     'Yanki:Operations:MetricsFlushIntervalSeconds=10',
@@ -247,7 +264,7 @@ export function nodeArguments(spec: NodeSpec): string[] {
     '--environment',
     'Production',
     '--data-dir',
-    join(spec.runDir, 'node'),
+    folders.data,
     '--role',
     'api,worker,search',
     '--urls',
@@ -279,12 +296,9 @@ export function nodeEnvironment(instance: string, database: string = DATABASE): 
 /** Starts the node and resolves once `/readyz` answers 200. */
 export async function startNode(spec: NodeSpec): Promise<ChildProcess> {
   const yanki = spec.program ?? serverPrograms().yanki;
-  const logs = join(spec.runDir, 'logs');
+  const { logs } = nodeFolders(spec);
   mkdirSync(logs, { recursive: true });
-  const out = openSync(
-    join(logs, spec.pidKey === 'testNodePid' ? 'testnode-console.txt' : 'node-console.txt'),
-    'a',
-  );
+  const out = openSync(join(logs, 'node-console.txt'), 'a');
   const child = spawn(yanki, nodeArguments(spec), {
     env: nodeEnvironment(spec.instance, spec.database),
     cwd: spec.runDir,

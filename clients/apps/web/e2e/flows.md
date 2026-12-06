@@ -66,7 +66,9 @@ Düzenek iki düğüm başlatır. Ürün düğümü (`yanki.exe`) koşu klasör�
 makinesinde hiçbir dosya "temiz" ya da "zararlı" olamaz (tarayıcı kanıtı standart sınama metnini ister, o metin bu makinede
 hiç oluşturulmaz), her dosya "taranmadı" biter. **Sınama düğümü** (`server/tools/Yanki.TestNode`, `yanki-testnode.exe`)
 `yanki.exe`'nin kendi giriş noktası ve bileşimidir; yalnız tarayıcı ve kanıt örneği sahtedir (`FilePathTests`'in yolu: zararsız
-bir işaret taşıyan dosya "zararlı", ötekiler "temiz"; kanıt açılışta yapılır). Kendi veritabanı ve payı vardır, aynı tohumlanmış
+bir işaret taşıyan dosya "zararlı", ötekiler "temiz"; kanıt açılışta yapılır). Kendi veritabanı ve payı vardır, veri, arama
+indeksi ve log klasörleri de kendisinindir (`node-test`, `search-test`, `logs-test`: iki düğüm de arama rolünü koşar, tek indeks
+kökünde yeniden kurma kilidi için yarışır ve biri ötekinin veritabanından kurulmuş indeksi sunabilirdi), aynı tohumlanmış
 kullanıcılar ve oturumlar oradadır; ürünle dağıtılmaz. Eski akışların hepsi ürün düğümünde koşar; F1 de (taranmadı, iki politika
 değeri), F2 ve F3 sınama düğümünde (sonuç gerektirirler).
 

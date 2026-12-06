@@ -21,6 +21,9 @@ import {
 } from './server.ts';
 import { buildWeb } from './web-build.ts';
 
+/** Suffix of the test node's own folders in the run folder (`logs-test`, `search-test`, `node-test`). */
+const TEST_NODE_FOLDERS = '-test';
+
 const log = (line: string) => {
   console.info(`[e2e] ${line}`);
 };
@@ -49,10 +52,15 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     await killNode(state?.testNodePid, 'yanki-testnode.exe');
     // The node's log is kept with the test results (in the work root, outside the checkout) for a look
     // after a failure; it holds no token, no message body and no personal data (logging rules).
-    const logs = join(runDir, 'logs');
-    const kept = join(workRoot(), 'results', 'node-logs');
-    rmSync(kept, { recursive: true, force: true });
-    if (existsSync(logs)) cpSync(logs, kept, { recursive: true });
+    for (const [from, to] of [
+      ['logs', 'node-logs'],
+      [`logs${TEST_NODE_FOLDERS}`, `node-logs${TEST_NODE_FOLDERS}`],
+    ] as const) {
+      const logs = join(runDir, from);
+      const kept = join(workRoot(), 'results', to);
+      rmSync(kept, { recursive: true, force: true });
+      if (existsSync(logs)) cpSync(logs, kept, { recursive: true });
+    }
     const left = await cleanUp(runDir);
     if (left.length > 0) console.warn(`[e2e] could not remove ${left.join(', ')}`);
   };
@@ -108,6 +116,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       ),
       // The test node: the same composition with the fake scanner and its proof (FilePathTests' way),
       // its own database and share; a file there ends clean, or harmful when it holds the marker.
+      // Its data, search index and log folders are its own too: both nodes run the search role,
+      // and on one index root they would fight for the rebuild lock and serve each other's index.
       timed('test node start', () =>
         startNode({
           runDir,
@@ -117,6 +127,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
           program: serverPrograms().testNode,
           database: testDatabase,
           pidKey: 'testNodePid',
+          folderSuffix: TEST_NODE_FOLDERS,
           settings: [
             `Yanki:Files:ShareUnc=${join(runDir, 'share-test')}`,
             'Yanki:Node:Id=e2e-test-node',
