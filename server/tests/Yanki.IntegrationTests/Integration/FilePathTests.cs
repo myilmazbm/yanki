@@ -18,6 +18,7 @@ using Yanki.Files;
 using Yanki.Files.Scanning;
 using Yanki.Files.Sweeping;
 using Yanki.IntegrationTests.Data;
+using Yanki.IntegrationTests.Files;
 using Yanki.IntegrationTests.Files.Uploads;
 using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
@@ -160,6 +161,85 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
 
         node.App.Services.GetRequiredService<FilePolicyReader>().Invalidate();
         Assert.Equal(409, (await GetAsync(bobHttp, download, ct)).Status);
+    }
+
+    /// <summary>
+    /// Closing audit, line 10 (G1-G3): the service records its own share check, with its own identity, where doctor reads
+    /// it; a share that hangs instead of failing makes the node say "unavailable" at the probe's time-out, the node stays
+    /// ready, the file routes answer 503 without waiting on the share, and chat goes on: a text message, a file message
+    /// binding an upload completed before the outage, and <c>/sync</c>.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task The_service_records_its_share_check_and_a_share_that_hangs_stops_files_but_not_chat()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        CancellationToken ct = cts.Token;
+        var share = new GatedBlobStore(new ShareBlobStore(_share));
+        await using Node node = await Node.StartAsync(
+            fixture,
+            _share,
+            NodeFeatureLevel.M4,
+            "api,worker",
+            proof: true,
+            services => services.AddSingleton<IBlobStore>(share),
+            ct,
+            "Yanki:Files:ShareProbeIntervalSeconds=5",
+            "Yanki:Files:ShareProbeTimeoutSeconds=1");
+        try
+        {
+            (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-hang-", ct);
+            using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
+            using HttpClient bobHttp = await node.HttpAsync(bob, ct);
+            await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
+            string nodeId = node.App.Services.GetRequiredService<INodeInfo>().NodeId;
+
+            // G1: the running service's own record, with the process's identity, as doctor reads it.
+            var records = new FileShareCheckStore(fixture.Resolve<Yanki.Data.SqlConnectionSource>());
+            await WaitAsync(async () => (await records.ReadAsync(nodeId, ct)) is { Check.Available: true }, ct);
+            (Core.Domain.FileShareCheck record, _) = (await records.ReadAsync(nodeId, ct))!.Value;
+            Assert.Equal(ProcessIdentityName(), record.Identity);
+            Assert.NotNull(record.LatencyMs);
+
+            // Before the outage: a file sent and clean (its download will meet the outage), and one completed and clean
+            // but not sent yet (the outage's file message binds it), and an upload opened but not finished.
+            Guid sent = await UploadAsync(aliceHttp, conversation, UploadClient.Content(5_000, seed: 11), "a.txt", "text/plain", ct);
+            await SendAsync(aliceWs, conversation, "a", [sent], ct);
+            Guid completed = await UploadAsync(aliceHttp, conversation, UploadClient.Content(6_000, seed: 12), "b.txt", "text/plain", ct);
+            await WaitAsync(async () => await CountAsync("SELECT COUNT(*) FROM attachments WHERE id IN (@a, @b) AND scan_status = 1", ct, Id("@a", sent), Id("@b", completed)) == 2, ct);
+            Guid open = await UploadClient.OpenFileAsync(aliceHttp, conversation, 1_000, "c.txt", "text/plain");
+
+            // The share hangs: at the probe's time-out the node says unavailable, and records the time-out.
+            share.Hang();
+            IFileShareStatus status = node.App.Services.GetRequiredService<IFileShareStatus>();
+            await WaitAsync(() => Task.FromResult(status.State == FileShareState.Unavailable), ct);
+            await WaitAsync(async () => (await records.ReadAsync(nodeId, ct)) is { Check.Available: false }, ct);
+            Assert.Equal(Core.Domain.ShareProbeStep.Timeout, (await records.ReadAsync(nodeId, ct))!.Value.Check.FailedStep);
+
+            using var anonymous = new HttpClient { BaseAddress = RoleHost.ClientAddress(node.App), Timeout = TimeSpan.FromSeconds(10) };
+            (int readyStatus, byte[] ready) = await GetAsync(anonymous, "/readyz", ct);
+            Assert.Equal(200, readyStatus);
+            Assert.Equal("Degraded", JsonDocument.Parse(ready).RootElement.GetProperty("status").GetString());
+
+            // The file routes answer 503 at once: none of them waits on the hung share.
+            var clock = Stopwatch.StartNew();
+            Assert.Equal(503, (await UploadClient.OpenAsync(aliceHttp, new { conversationId = conversation, name = "d.txt", mediaType = "text/plain", size = 1 })).Status);
+            Assert.Equal(503, (await UploadClient.PutPartAsync(aliceHttp, open, 1, UploadClient.Content(1_000, seed: 13), cancellationToken: ct)).Status);
+            Assert.Equal(503, (await GetAsync(bobHttp, $"/api/v1/conversations/{conversation:D}/attachments/{sent:D}", ct)).Status);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"the file routes took {clock.Elapsed.TotalMilliseconds:0} ms");
+
+            // Chat goes on: a text message, a file message binding the upload completed before the outage, /sync.
+            Ack text = await SendAsync(aliceWs, conversation, "metin", [], ct);
+            Assert.False(string.IsNullOrEmpty(text.Id));
+            Ack fileMessage = await SendAsync(aliceWs, conversation, "dosya", [completed], ct);
+            Assert.False(string.IsNullOrEmpty(fileMessage.Id));
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @a AND message_id IS NOT NULL", ct, Id("@a", completed)));
+            (int syncStatus, _) = await GetAsync(bobHttp, "/api/v1/sync", ct);
+            Assert.Equal(200, syncStatus);
+        }
+        finally
+        {
+            share.Release();
+        }
     }
 
     /// <summary>A deleted message's file is unreachable at once and removed by the sweeper after the waiting time (0 here).</summary>
@@ -433,6 +513,18 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
     private async Task<int> CountAsync(string sql, CancellationToken ct, params SqlParameter[] parameters) =>
         await fixture.ScalarAsync<int>(sql, ct, parameters);
 
+    /// <summary>This process's Windows identity, as the service records it (<c>DOMAIN\name</c>).</summary>
+    private static string ProcessIdentityName()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return $@"{Environment.UserDomainName}\{Environment.UserName}";
+        }
+
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return identity.Name;
+    }
+
     private static SqlParameter Id(string name, Guid id) => new(name, System.Data.SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) };
 
     /// <summary>The fake scanner: "harmful" when the buffer holds <see cref="Marker"/>, otherwise no detection.</summary>
@@ -485,8 +577,20 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
 
         public Welcome? LastWelcome { get; private set; }
 
+        public static Task<Node> StartAsync(
+            YankiDatabaseFixture fixture, string share, int level, string roles, bool proof, CancellationToken ct, params string[] settings) =>
+            StartAsync(fixture, share, level, roles, proof, services: null, ct, settings);
+
+        /// <summary>As above, with <paramref name="services"/> registered before the modules (their TryAdd keeps them).</summary>
         public static async Task<Node> StartAsync(
-            YankiDatabaseFixture fixture, string share, int level, string roles, bool proof, CancellationToken ct, params string[] settings)
+            YankiDatabaseFixture fixture,
+            string share,
+            int level,
+            string roles,
+            bool proof,
+            Action<IServiceCollection>? services,
+            CancellationToken ct,
+            params string[] settings)
         {
             Directory.CreateDirectory(share);
             string directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "path-" + Guid.NewGuid().ToString("N"));
@@ -523,6 +627,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             // Before the modules: their TryAdd keeps these (no AMSI call, no test string).
             builder.Services.AddSingleton<IMalwareScanner, FakeScanner>();
             builder.Services.AddSingleton<IScannerTestSample, FakeSample>();
+            services?.Invoke(builder.Services);
             Modules.AddModules(builder);
             FeatureLevelTestHost.UseFeatureLevel(builder.Services, level);
             builder.Services.AddHostedService<DrainHostedService>();
