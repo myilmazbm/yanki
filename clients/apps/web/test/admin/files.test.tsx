@@ -160,6 +160,24 @@ test('a policy changed while the confirmation was open is not overwritten', asyn
   expect(node.calls.filter((call) => call.startsWith('PUT '))).toEqual([]);
 });
 
+test('the stalled upload parts series is offered and read under the name the server keeps', async () => {
+  const user = userEvent.setup();
+  const node = renderPanel({ 'GET /api/v1/admin/files/policy': [() => respond(200, POLICY)] });
+
+  await user.click(screen.getByRole('button', { name: t('screen_files') }));
+  await user.selectOptions(
+    await screen.findByLabelText(t('series')),
+    screen.getByRole('option', { name: t('seriesStalled') }),
+  );
+
+  expect(await screen.findByText(t('seriesStalledHint'))).toBeTruthy();
+  expect(
+    node.calls.some((call) =>
+      call.startsWith('GET /api/v1/admin/metrics?name=files.upload_stalled_parts&'),
+    ),
+  ).toBe(true);
+});
+
 test('a worker node without a valid scanner proof is named in plain words', async () => {
   const user = userEvent.setup();
   renderPanel({
