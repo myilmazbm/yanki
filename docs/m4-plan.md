@@ -447,19 +447,40 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
   değiştirmez, sonuç güvenlidir (dosya "taranamadı" biter, asla "temiz" olmaz); (d) bitmiş bir yüklemeye gönderilen
   parça, özeti ne olursa olsun 204 alır (durum ucuyla aynı şeyi söyler). (c) ve (d) düzey 4 dondurulurken protokole
   yazılır.
-- `m4-desktop-shell` yazıldı, okundu, düzeltildi; liderin kararları işleniyor. Kararlar (T1'e ek): (a) kabuk vekil
+- `m4-desktop-shell` birleşti (2026-12-06; dalga 1'in dokuzuncu ve son paketi). Kararlar (T1'e ek): (a) kabuk vekil
   sunucu çözümünü Windows'a bıraktıran WebView2 anahtarını **varsayılan olarak kullanır** (otomatik vekil algılaması açık
   makinelerde her açılışta yaklaşık bir saniyelik beklemeyi kaldırır; üretici bu anahtarları üretim için önermez;
   anahtar ileride kalkarsa sonuç o beklemenin dönmesidir, bozulma değil) ve operatör onu makine politikasıyla
   kapatabilir (`UseSystemProxyResolver` = 0); PAC ve WPAD, anahtar açık ve kapalı, laboratuvarda sınanır; (b)
   **kullanıcının tıkladığı bağlantı kabukta tüketilmez** (tek kullanımlık bağlantı sistem tarayıcısına kullanılmamış
-  ulaşır): ölçülür, gerekiyorsa düzeltilir, senaryoyla sabitlenir; T1 (a)'nın "ileri gitmez" sözü belge içindir:
+  ulaşır): ölçüldü (mesajdaki bağlantının beş açılış yolunda da kabuktan o adrese giden istek 0, sistem tarayıcısına
+  devir bir kez) ve senaryoyla sabitlendi; T1 (a)'nın "ileri gitmez" sözü belge içindir:
   sayfanın kendi başlattığı gezinmede WebView2 o tek isteği göndermiş olabilir; (c) bilinen ve kabul edilen: sabitlenmiş
   sayfa Tauri'nin pencere olaylarını dinleyebilir; köken doğrulaması deneysel sayılan bir DevTools yöntemine dayanır ve o
   yoksa köprüyü vermez; (d) bu yüzden **güncelleyicinin indirmesi o yönteme bağlı olmayan ikinci bir yola sahip olur**
   (`m4-desktop-update`): kendini güncelleyemeyen kabuk güncellemeyle onarılamaz. İşletim belgesindeki bölümü 16'dır.
 - **Karar turlarında tam test koşulmaz** (2026-12-06): paketlerin tam koşuları tek sırada birbirini bekliyordu; karar
   turu derler ve hedefli testleri koşar, birleşmeden sonra `main`'i lider bütün olarak doğrular.
+- **Dokuz paketin hepsi `main`'de** (2026-12-06 00:10Z doğrulaması): istemci zinciri, web'in 37 akışı, 0 uyarılı
+  derleme ve .NET testleri geçti (ilk yük 248,35 / 250 kB); kalan tek test, çöp toplayıcıya bağlı çalışma zamanı
+  testidir (aynı koşunun kendi birim adımında ve tek başına yinelendiğinde geçti; dördüncü görülüşü): kalıcı çözümü
+  bütünleştirme turunun işidir, beklentisi gevşetilmez.
+
+### Dalga 2'nin başlangıcı (2026-12-06)
+Bütünleştirme turuna bağlı olmayan üç paket onunla aynı anda yazılıyor: `m4-desktop-msi`, `m4-desktop-update`,
+`m4-notices`. Kurulum paketi ile güncelleyici birbirine şu üç cümleyle bağlanır (ikisinin görevinde de aynen yazılıdır;
+T4 ve T5'e ek):
+- Kurulum nereye kurduğunu yazar: `SOFTWARE\Yanki\Desktop` altında `InstallDir`, makineye kurulumda HKLM'de, kullanıcıya
+  kurulumda HKCU'da. Kabuk kendi dosyasının hangisinin içinde olduğuna bakar: HKCU'daki klasörde ise kendini günceller,
+  HKLM'dekinde ise yalnız "yeni sürüm var" der (K4), ikisinde de değilse (geliştirici çalıştırması) hiçbir şey yapmaz.
+- Güncelleme aynı paketin yeniden çalıştırılmasıdır (`msiexec /i <dosya> /qn /norestart RELAUNCH=1`), yalnız kullanıcıya
+  kurulumda; paket, eski süreç henüz kapanırken de dosyaları değiştirebilmelidir.
+- `RELAUNCH=1` verildiğinde paket kurulum bitince uygulamayı `--after-update` ile açar; verilmediğinde hiçbir şey açmaz.
+
+Bu makinede hiçbiri kurulmaz, `msiexec` hiçbir biçimde çalıştırılmaz, imzalama yapılmaz (K13, K3): paket derlenir ve
+okunarak denetlenir, güncelleyici deneme derlemesinde sahte kurucuyla koşar; gerçek kurulum, imzalama ve güncelleme
+turunun son adımı tek kullanımlık CI koşucusunun (`m4-ci-desktop`) ve laboratuvarın işidir. Beklenen imzalayan kimlikleri
+derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, yalnız "yeni sürüm var" der.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
