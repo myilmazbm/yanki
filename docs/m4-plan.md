@@ -922,8 +922,14 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yalnız politika izin verdikçe verilir" testi yük altında bir kez 90 sn'de zaman aşımına uğradı, tek başına 3 sn'de
   geçti. Makinede kalan sahipsiz bir test sürecimiz (sabah 11:17'den, `ConcurrentMixSeamTests`; işlemci süresi 0,
   üst süreci yok) lider tarafından durduruldu.
-- Çalışıyor: `m4-measure-tools` (havuz yoklaması). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
-  vereceği gün), kapanış denetiminin ikinci bölümü.
+  **Birleşti** (2026-12-06): havuz yoklaması yazıldı (tek yoklama işi, 20 ms'de bir; rapor `threadPoolStallMs` ile p99
+  ve en büyük gecikmeyi taşır) ve bağımsız okundu; okuyucunun iki küçük bulgusu düzeltildi (rapor okunurken koşan işin
+  takılması kaybolabiliyordu; evrede hiç örnek almayan yoklama "takılma yok" okunuyordu: artık koşu GEÇERSİZ'dir,
+  "üreteç ölçülemedi"). Yük araçlarının testi 78. Kayıtlı koşuların sırası `docs/m4-measurements.md` 8. bölümdedir;
+  7. adım (saklanan çift veritabanının dizinini biçim 5'e yeniden kurmak) ve geçişten önceki yedek kararı liderindir.
+- **Üçüncü dalganın araç yarısı ve kapanış denetiminin birinci bölümünün düzeltmeleri bitti** (2026-12-06). Çalışan paket
+  yok. Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci
+  bölümü; pilotun günlük satırları (M3'ün 8. kalemi).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
