@@ -36,6 +36,7 @@ internal static class SeedProgram
         Func<Task<int>>? command = arguments.Command switch
         {
             "run" => () => RunSeedAsync(database, arguments, output, error, cancellationToken),
+            "reads" => () => ReadsBench.RunAsync(database, arguments, output, error, cancellationToken),
             "sessions" => () => SessionsAsync(database, arguments, output, error, cancellationToken),
             "report" => () => ReportAsync(database, arguments, output, cancellationToken),
             "backup" => () => BackupAsync(database, arguments, output, error, cancellationToken),
