@@ -25,7 +25,7 @@ import {
 import { UserPicker } from '../../data/people/UserPicker.tsx';
 import { MAIN_ID } from '../../shell/SectionLayout.tsx';
 import { textMessages } from '../../text/messages.ts';
-import { shownName } from '../../text/plainText.ts';
+import { shownName } from '../../files/size.ts';
 import {
   Banner,
   Button,
@@ -628,7 +628,9 @@ function Snippet({
 /**
  * A hit's files as the file line says them (`fileLine` of `text/plainText.ts`): "File: name" for
  * one, "N files: name, name" for more; each name with its direction marks made visible (one unit
- * for one, so the server's ranges stay on their characters) and its matched parts marked.
+ * for one, so the server's ranges stay on their characters) and its matched parts marked. The
+ * names go through the file interface's own `shownName` (a lazy module; the first load's copy in
+ * `text/plainText.ts` would have to be exported to this chunk, and the first load has no room).
  */
 function FileNames({ files }: { readonly files: NonNullable<SearchResult['attachments']> }) {
   const words = useT(textMessages);
