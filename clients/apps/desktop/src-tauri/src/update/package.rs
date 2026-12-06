@@ -15,6 +15,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use windows::core::{HSTRING, PCWSTR};
@@ -154,7 +155,39 @@ unsafe fn signer_identity(state: HANDLE) -> Option<String> {
 /// `msiexec /i <file> /qn /norestart RELAUNCH=1`, for a per-user installation only; the installer replaces the files
 /// while the old process exits and starts the new version with `--after-update`.
 pub trait Installer: Send + Sync {
-    fn hand_over(&self, msi: &Path) -> Result<(), String>;
+    /// Starts the installer on the package and returns it, to be watched (`watch`).
+    fn start(&self, msi: &Path) -> Result<Box<dyn Started>, String>;
+}
+
+/// An installer process the shell started.
+pub trait Started: Send {
+    /// Its exit code once it has ended; `None` while it runs.
+    fn exit_code(&mut self) -> std::io::Result<Option<i32>>;
+}
+
+impl Started for std::process::Child {
+    fn exit_code(&mut self) -> std::io::Result<Option<i32>> {
+        // msiexec's exit code is the installation's result ("MsiExec.exe and InstMsi.exe error messages").
+        Ok(self.try_wait()?.map(|s| s.code().unwrap_or(-1)))
+    }
+}
+
+/// Watches the started installer for at most `wait`: its exit code if it ended within it, `None` if it still runs
+/// (also when its state cannot be read: then the installation is taken as under way, as before the watch existed).
+pub fn watch(started: &mut dyn Started, wait: Duration) -> Option<i32> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match started.exit_code() {
+            Ok(Some(code)) => return Some(code),
+            Ok(None) => {}
+            Err(_) => return None,
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        std::thread::sleep((deadline - now).min(Duration::from_millis(100)));
+    }
 }
 
 /// The command line, for the real hand-over and the test build's record. Nothing in it comes from the server or the
@@ -175,13 +208,15 @@ fn system_folder() -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&buffer[..n]))
 }
 
-/// The real one: starts `msiexec` and does not wait for it.
+/// The real one: starts `msiexec`; the shell watches it for a few seconds (`watch`) and does not wait for the end of an
+/// installation that is under way.
 pub struct Msiexec;
 
 impl Installer for Msiexec {
-    fn hand_over(&self, msi: &Path) -> Result<(), String> {
+    fn start(&self, msi: &Path) -> Result<Box<dyn Started>, String> {
         let (program, args) = command(msi);
-        std::process::Command::new(program).args(args).spawn().map(|_| ()).map_err(|e| e.to_string())
+        let child = std::process::Command::new(program).args(args).spawn().map_err(|e| e.to_string())?;
+        Ok(Box::new(child))
     }
 }
 
@@ -234,6 +269,33 @@ mod tests {
         assert_eq!(digest(&mut file).unwrap().0, 7);
         drop(file);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An installer that ends with a code after some polls, or keeps running.
+    struct Fake {
+        ends: Option<(u32, i32)>,
+        polls: u32,
+    }
+
+    impl Started for Fake {
+        fn exit_code(&mut self) -> std::io::Result<Option<i32>> {
+            self.polls += 1;
+            Ok(self.ends.filter(|(after, _)| self.polls > *after).map(|(_, code)| code))
+        }
+    }
+
+    #[test]
+    fn the_installer_is_watched_for_the_wait_and_its_ending_decides() {
+        use super::super::rules::{ending, Ending};
+        let watched = |ends| watch(&mut Fake { ends, polls: 0 }, Duration::from_millis(400));
+        // Ends within the wait: its code decides.
+        assert_eq!(ending(watched(Some((2, 0)))), Ending::UnderWay);
+        assert_eq!(ending(watched(Some((2, 1618)))), Ending::Busy);
+        assert_eq!(ending(watched(Some((0, 1625)))), Ending::Refused(1625));
+        // Still running at the end of the wait: under way, and the wait is not cut short.
+        let started = Instant::now();
+        assert_eq!(ending(watched(None)), Ending::UnderWay);
+        assert!(started.elapsed() >= Duration::from_millis(400));
     }
 
     #[test]

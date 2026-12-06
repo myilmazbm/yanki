@@ -1,5 +1,6 @@
 //! What the updater keeps between runs: the highest accepted sequence with the manifest bytes accepted at it, the
-//! last installation attempt, and the last package refused after its download.
+//! last installation attempt (with the installer's code and the user's permission to try it once more), and the
+//! last package refused after its download.
 //!
 //! Where: `update-state.json` in the shell's own data folder (`%LOCALAPPDATA%\Yanki\Desktop`, beside `state.json`).
 //! Why there: nothing but the shell writes it. The page has no file system (the bridge has none, and the WebView2
@@ -29,6 +30,32 @@ pub struct Attempt {
     /// The window was hidden (in the tray) at the hand-over: the new version starts in the tray as well.
     #[serde(default)]
     pub hidden: bool,
+    /// The installer's exit code when it ended while the shell still watched it (a refusal before anything was
+    /// installed); absent when the shell quit with the installer still running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    /// The user allowed one more hand-over of this package from the tray menu, not used yet.
+    #[serde(default)]
+    pub granted: bool,
+    /// When the user last allowed one (ms since the epoch): at most once a day for the same package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_at: Option<f64>,
+}
+
+impl Attempt {
+    /// A new record of a hand-over of this package (count 1, nothing granted).
+    pub fn new(version: &str, sha256: &str, at: f64) -> Attempt {
+        Attempt {
+            version: version.into(),
+            sha256: sha256.into(),
+            count: 1,
+            last_at: at,
+            hidden: false,
+            code: None,
+            granted: false,
+            granted_at: None,
+        }
+    }
 }
 
 /// A downloaded package the shell refused, so that the next looks do not download the same bytes again.

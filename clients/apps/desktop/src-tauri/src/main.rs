@@ -98,7 +98,15 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         if other.test_probe {
             webview::probe_state(app);
         }
-        if other.test_bounds.is_some() || other.test_show || other.test_probe {
+        if let Some(id) = other.test_tray_item.as_deref() {
+            // As the user's click: only an item the menu has now.
+            let present = ui::menu_has(id);
+            shell.log.event("test.tray-item", json!({ "id": id, "present": present }));
+            if present {
+                ui::on_menu(app, id);
+            }
+        }
+        if other.test_bounds.is_some() || other.test_show || other.test_probe || other.test_tray_item.is_some() {
             return;
         }
     }

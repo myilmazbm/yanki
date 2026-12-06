@@ -20,10 +20,15 @@
 //!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`); just
 //!   before the hand-over the manifest is fetched once more, and the package is handed over only if it is still the
 //!   offer (a withdrawal or a newer release published in the meantime wins).
-//! - **When it fails**: a package handed over after which the version did not change is not handed over again
-//!   without the user (`rules::may_attempt`); the shell had quit, the old version is still installed and starts at the
-//!   next launch, and the note says that the new version could not be installed. A package refused after its download
-//!   is not downloaded again at every look (`rules::may_download`).
+//! - **How it ends**: the shell watches the `msiexec` it started for a few seconds (`rules::WATCH_INSTALLER_MS`) with
+//!   the package still held. Still running, or a success: the installation is under way and the shell quits. 1618
+//!   (another installation is running): nothing happened; the shell stays, keeps the package, does not count the
+//!   attempt and tries again at a look fifteen minutes or more later. Any other code: refused before anything was
+//!   installed; the shell stays and the state is "failed".
+//! - **When it fails**: a package handed over after which the version did not change (refused at once, or failed
+//!   after the shell had quit) is not handed over again without the user (`rules::may_attempt`): the tray menu offers
+//!   one more try, at most once a day for the same package (`rules::retry_offered`); the note says so and names IT. A
+//!   package refused after its download is not downloaded again at every look (`rules::may_download`).
 
 pub mod package;
 pub mod rules;
@@ -31,6 +36,7 @@ pub mod store;
 pub mod verify;
 mod winhttp;
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -50,8 +56,8 @@ use crate::log::{now_ms, Log};
 use crate::registry::{Hive, Registry};
 use crate::shell::{read_json, Shell, ShellState};
 use crate::ui::WINDOW;
-use package::{Installer, PackageTrust, Refusal};
-use rules::{InstallKind, LastAttempt, LookGate};
+use package::{Installer, PackageTrust, Refusal, Started};
+use rules::{Ending, InstallKind, LastAttempt, LookGate};
 use store::{Attempt, FileStore, Refused, Store};
 use verify::{Offer, TrustedKey, Verdict};
 
@@ -67,8 +73,6 @@ const PACKAGE_FILE: &str = "yanki-desktop-update.msi";
 const PARTIAL_FILE: &str = "download.part";
 /// What the updater keeps between runs (`store.rs`), in the shell's data folder.
 const STATE_FILE: &str = "update-state.json";
-/// How long the package stays open after `msiexec` started on it (it reads the package as it starts).
-const HOLD_AFTER_HAND_OVER: Duration = Duration::from_secs(3);
 
 /// The state the page reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,8 +119,20 @@ pub fn with_fallback<T>(
 
 #[derive(Default)]
 struct Wake {
+    /// The page said "look".
     requested: bool,
+    /// The user allowed one more try from the tray menu (not dropped by a check that was running).
+    user: bool,
     busy: bool,
+}
+
+/// What the looking thread does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// The usual schedule.
+    Look,
+    /// Another installation was running (1618): look again after `rules::busy_retry_ms`.
+    Busy,
 }
 
 pub struct Updater {
@@ -135,6 +151,11 @@ pub struct Updater {
     wake: (Mutex<Wake>, Condvar),
     gate: Mutex<LookGate>,
     started: Instant,
+    /// When (ms since `started`) the installer last answered 1618.
+    busy_at: Mutex<Option<u64>>,
+    busy_retry_ms: u64,
+    /// The tray menu, as last built, offers "try the update again".
+    menu_retry: AtomicBool,
 }
 
 /// The manifest keys compiled in: `YANKI_UPDATE_KEYS` at build time, comma-separated SubjectPublicKeyInfo DER in
@@ -153,18 +174,30 @@ fn split(value: Option<&str>) -> Vec<String> {
     value.unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// Records the hand-over instead of running it: every test run (a test build never starts `msiexec`).
+/// Records the hand-over instead of running it: every test run (a test build never starts `msiexec`). Each hand-over
+/// ends as `--test-update-installer-exit` says, in order (a code, or `running`); after the list, still running.
 struct RecordedInstaller {
     log: Arc<Log>,
+    exits: Mutex<VecDeque<Option<i32>>>,
+}
+
+/// The recorded installer's run: ended with its code at once, or running for as long as it is watched.
+struct RecordedRun(Option<i32>);
+
+impl Started for RecordedRun {
+    fn exit_code(&mut self) -> std::io::Result<Option<i32>> {
+        Ok(self.0)
+    }
 }
 
 impl Installer for RecordedInstaller {
-    fn hand_over(&self, msi: &std::path::Path) -> Result<(), String> {
+    fn start(&self, msi: &std::path::Path) -> Result<Box<dyn Started>, String> {
         let (program, args) = package::command(msi);
-        self.log.event_with("update.installer-recorded", json!({}), || {
+        let exit = self.exits.lock().ok().and_then(|mut e| e.pop_front()).flatten();
+        self.log.event_with("update.installer-recorded", json!({ "exit": exit }), || {
             json!({ "program": program, "args": args.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>() })
         });
-        Ok(())
+        Ok(Box::new(RecordedRun(exit)))
     }
 }
 
@@ -202,7 +235,10 @@ impl Updater {
             installed_kind(shell.registry.as_ref(), &shell.exe)
         };
         let installer: Box<dyn Installer> = if config.test {
-            Box::new(RecordedInstaller { log: shell.log.clone() })
+            Box::new(RecordedInstaller {
+                log: shell.log.clone(),
+                exits: Mutex::new(t.installer_exits.iter().copied().collect()),
+            })
         } else {
             Box::new(package::Msiexec)
         };
@@ -223,6 +259,23 @@ impl Updater {
             wake: (Mutex::new(Wake::default()), Condvar::new()),
             gate: Mutex::new(LookGate::default()),
             started: Instant::now(),
+            busy_at: Mutex::new(None),
+            busy_retry_ms: t.busy_retry_ms.unwrap_or(rules::BUSY_RETRY_MS),
+            menu_retry: AtomicBool::new(false),
+        }
+    }
+
+    /// The tray menu's "try the update again" is offered now (`rules::retry_offered`).
+    fn retry_offered(&self) -> bool {
+        self.active()
+            && rules::retry_offered(self.status().state, self.kind, self.store.load().attempt.as_ref(), now_ms())
+    }
+
+    /// Builds the tray menu again when the offer came or went.
+    fn sync_menu(&self, app: &AppHandle) {
+        let offered = self.retry_offered();
+        if self.menu_retry.swap(offered, Ordering::SeqCst) != offered {
+            crate::ui::refresh_tray_menu(app);
         }
     }
 
@@ -250,23 +303,26 @@ impl Updater {
         if shell.on_pinned_origin() {
             let _ = app.emit_to(WINDOW, EVENT, status);
         }
+        self.sync_menu(app);
     }
 
-    /// Waits for the schedule or the page; `true` when the page asked.
-    fn wait(&self, ms: u64) -> bool {
+    /// Waits for the schedule, the page or the user; says which.
+    fn wait(&self, ms: u64) -> &'static str {
         let (lock, cv) = &self.wake;
         let deadline = Instant::now() + Duration::from_millis(ms);
         let mut w = lock.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if w.requested {
+            if w.user || w.requested {
+                let trigger = if w.user { "user" } else { "page" };
+                w.user = false;
                 w.requested = false;
                 w.busy = true;
-                return true;
+                return trigger;
             }
             let now = Instant::now();
             if now >= deadline {
                 w.busy = true;
-                return false;
+                return "schedule";
             }
             w = cv.wait_timeout(w, deadline - now).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         }
@@ -301,6 +357,44 @@ fn installed_kind(registry: &dyn Registry, exe: &std::path::Path) -> InstallKind
 
 pub fn status(app: &AppHandle) -> Status {
     app.state::<Updater>().status()
+}
+
+/// The tray menu offers "try the update again" (read when the menu is built).
+pub fn retry_offered(app: &AppHandle) -> bool {
+    app.state::<Updater>().retry_offered()
+}
+
+/// The user chose "try the update again" in the tray menu: one more hand-over of the failed package is allowed
+/// (`rules::may_grant`: not twice before it is used, at most once a day), and a look starts at once. The page has no
+/// way to this: the bridge stays as it is.
+pub fn user_retry(app: &AppHandle) {
+    let up = app.state::<Updater>();
+    let mut version = None;
+    let accepted = up.retry_offered() && {
+        let mut saved = up.store.load();
+        match saved.attempt.as_mut() {
+            Some(a) => {
+                a.granted = true;
+                a.granted_at = Some(now_ms());
+                version = Some(a.version.clone());
+                match up.store.save(&saved) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        up.log.event("update.store-failed", json!({ "error": e }));
+                        false
+                    }
+                }
+            }
+            None => false,
+        }
+    };
+    up.log.event("update.user-retry", json!({ "accepted": accepted, "version": version }));
+    if accepted {
+        let (lock, cv) = &up.wake;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).user = true;
+        cv.notify_all();
+    }
+    up.sync_menu(app);
 }
 
 /// The page said "look now". Honoured at most once in ten minutes and never while a check runs; the answer is the
@@ -350,7 +444,8 @@ pub fn start(app: &AppHandle) {
             let a = saved.attempt.as_ref();
             up.log.event(
                 "update.install-failed",
-                json!({ "version": a.map(|a| a.version.clone()), "count": a.map(|a| a.count) }),
+                json!({ "version": a.map(|a| a.version.clone()), "count": a.map(|a| a.count),
+                        "code": a.and_then(|a| a.code), "granted": a.map(|a| a.granted) }),
             );
             // Told at once (the look confirms it): the new version could not be installed, this one runs.
             if up.kind == InstallKind::User {
@@ -371,10 +466,15 @@ pub fn start(app: &AppHandle) {
         let up = a.state::<Updater>();
         let mut wait = up.first_look_ms.unwrap_or_else(|| rules::first_look_ms(rules::random()));
         loop {
-            let page = up.wait(wait);
-            check(&a, &up, if page { "page" } else { "schedule" });
+            let trigger = up.wait(wait);
+            let next = check(&a, &up, trigger);
             up.done();
-            wait = rules::next_look_ms(rules::random());
+            // A day may have passed since the user's last try: the menu follows.
+            up.sync_menu(&a);
+            wait = match next {
+                Next::Busy => rules::busy_retry_ms(up.busy_retry_ms, rules::random()),
+                Next::Look => rules::next_look_ms(rules::random()),
+            };
         }
     });
 }
@@ -403,11 +503,11 @@ fn base_origin(shell: &Shell) -> Option<String> {
 }
 
 /// One look.
-fn check(app: &AppHandle, up: &Updater, trigger: &str) {
+fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
     let shell = app.state::<Shell>();
     let Some(origin) = base_origin(&shell) else {
         up.log.event("update.check", json!({ "trigger": trigger, "skipped": "no address" }));
-        return;
+        return Next::Look;
     };
     let before = up.status();
     if !matches!(before.state, "updated" | "failed" | "available") {
@@ -420,7 +520,10 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
         json!({ "trigger": trigger, "origin": origin, "route": route.name(), "firstPathError": first,
                 "status": result.as_ref().ok().map(|r| r.0), "error": result.as_ref().err() }),
     );
-    let back = |state: &'static str, version: Option<String>| up.set(app, state, version);
+    let back = |state: &'static str, version: Option<String>| {
+        up.set(app, state, version);
+        Next::Look
+    };
     let bytes = match result {
         Ok((200, bytes)) => bytes,
         // 404: nothing published. Anything else: try at the next look.
@@ -465,6 +568,14 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
         }
         Action::Download(pins) => pins,
     };
+    // Another installation answered 1618 not long ago: the package waits (rules::may_hand_over).
+    let since_start = up.started.elapsed().as_millis() as u64;
+    let busy_at = up.busy_at.lock().map(|b| *b).unwrap_or(None);
+    if !rules::may_hand_over(busy_at, since_start, up.busy_retry_ms) {
+        up.log.event("update.not-installing", json!({ "reason": "another installation was running" }));
+        up.set(app, "ready", version);
+        return Next::Busy;
+    }
 
     up.set(app, "downloading", version.clone());
     if let Err(reason) = fetch_package(app, up, &origin, &offer) {
@@ -522,28 +633,68 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
         }
     };
     let mut saved = up.store.load();
-    let count = saved.attempt.as_ref().filter(|a| a.sha256 == offer.sha256).map(|a| a.count).unwrap_or(0) + 1;
+    let previous = saved.attempt.clone();
+    let same = previous.as_ref().filter(|a| a.sha256 == offer.sha256);
+    let count = same.map(|a| a.count).unwrap_or(0) + 1;
+    // Recorded before the hand-over (the shell may be gone before the installer ends): a user's permission is used
+    // up by it, the day it was given is kept.
     saved.attempt = Some(Attempt {
-        version: offer.version.clone(),
-        sha256: offer.sha256.clone(),
         count,
-        last_at: now_ms(),
         hidden,
+        granted_at: same.and_then(|a| a.granted_at),
+        ..Attempt::new(&offer.version, &offer.sha256, now_ms())
     });
     if let Err(e) = up.store.save(&saved) {
         // Without the record a failing installation could loop: no hand-over.
         up.log.event("update.store-failed", json!({ "error": e }));
         return back("failed", version);
     }
-    if let Err(e) = up.installer.hand_over(&path) {
-        up.log.event("update.hand-over-failed", json!({ "error": e }));
-        return back("failed", version);
-    }
+    let mut started = match up.installer.start(&path) {
+        Ok(s) => s,
+        Err(e) => {
+            up.log.event("update.hand-over-failed", json!({ "error": e }));
+            return back("failed", version);
+        }
+    };
     up.log.event("update.handed-over", json!({ "version": offer.version, "attempt": count }));
-    std::thread::sleep(HOLD_AFTER_HAND_OVER);
+    // Watched with the package still held: the refusals before anything is installed come back within this wait.
+    let watched = Instant::now();
+    let exit = package::watch(started.as_mut(), Duration::from_millis(rules::WATCH_INSTALLER_MS));
+    let ms = watched.elapsed().as_millis() as u64;
     drop(file);
-    let a = app.clone();
-    let _ = app.run_on_main_thread(move || crate::ui::quit_app(&a));
+    match rules::ending(exit) {
+        Ending::UnderWay => {
+            up.log.event("update.installer-running", json!({ "code": exit, "ms": ms }));
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || crate::ui::quit_app(&a));
+            Next::Look
+        }
+        Ending::Busy => {
+            // Nothing was installed and nothing is wrong with the package: not counted, the package is kept.
+            saved.attempt = previous;
+            if let Err(e) = up.store.save(&saved) {
+                up.log.event("update.store-failed", json!({ "error": e }));
+            }
+            if let Ok(mut b) = up.busy_at.lock() {
+                *b = Some(up.started.elapsed().as_millis() as u64);
+            }
+            up.log.event("update.install-busy", json!({ "code": 1618, "ms": ms, "retryMs": up.busy_retry_ms }));
+            up.set(app, "ready", version);
+            Next::Busy
+        }
+        Ending::Refused(code) => {
+            // Refused before anything was installed: the application stays, the package is kept for the user's
+            // try from the tray menu, and the attempt counts (rule 2).
+            if let Some(a) = saved.attempt.as_mut() {
+                a.code = Some(code);
+            }
+            if let Err(e) = up.store.save(&saved) {
+                up.log.event("update.store-failed", json!({ "error": e }));
+            }
+            up.log.event("update.install-refused", json!({ "version": offer.version, "code": code, "ms": ms }));
+            back("failed", version)
+        }
+    }
 }
 
 /// Fetches the manifest again just before the hand-over: `Ok(true)` only when it is accepted and still offers exactly
@@ -929,16 +1080,7 @@ mod tests {
             decide(InstallKind::User, &pinned, &none, &offer, 0.0),
             Action::Download(Some(vec!["ab".repeat(32)]))
         );
-        let failed = store::Saved {
-            attempt: Some(Attempt {
-                version: "1.2.0".into(),
-                sha256: "aa".into(),
-                count: 1,
-                last_at: 0.0,
-                hidden: false,
-            }),
-            ..Default::default()
-        };
+        let failed = store::Saved { attempt: Some(Attempt::new("1.2.0", "aa", 0.0)), ..Default::default() };
         assert_eq!(decide(InstallKind::User, &pinned, &failed, &offer, 1e12), Action::Failed);
         let refused = store::Saved {
             refused: Some(Refused { sha256: "aa".into(), conclusive: true, at: 0.0 }),

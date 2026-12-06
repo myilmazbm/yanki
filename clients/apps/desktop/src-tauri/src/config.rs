@@ -37,6 +37,8 @@ pub struct Config {
     pub test_bounds: Option<(i32, i32, u32, u32)>,
     pub test_probe: bool,
     pub test_show: bool,
+    /// A tray menu item's id: chosen as if the user had clicked it, if the menu has it now (a second test launch).
+    pub test_tray_item: Option<String>,
     /// The updater's test switches (update.rs).
     pub test_update: TestUpdate,
     /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
@@ -61,6 +63,11 @@ pub struct TestUpdate {
     pub first_look_ms: Option<u64>,
     /// The running version, in place of the build's (the start after an update).
     pub version: Option<String>,
+    /// How the recorded installer's successive hand-overs end: an exit code each, `None` (`running`) still running
+    /// at the end of the watch; after the list, still running.
+    pub installer_exits: Vec<Option<i32>>,
+    /// The wait after a 1618 (ms), in place of fifteen minutes.
+    pub busy_retry_ms: Option<u64>,
 }
 
 pub fn parse(args: &[String]) -> Config {
@@ -134,6 +141,9 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
         "--test-update-no-devtools" => c.test_update.no_devtools = true,
         "--test-update-first-look-ms" => c.test_update.first_look_ms = value().parse().ok(),
         "--test-update-version" => c.test_update.version = Some(value()),
+        "--test-update-installer-exit" => c.test_update.installer_exits.push(value().parse().ok()),
+        "--test-update-busy-retry-ms" => c.test_update.busy_retry_ms = value().parse().ok(),
+        "--test-tray-item" => c.test_tray_item = Some(value()),
         _ => {}
     }
 }
