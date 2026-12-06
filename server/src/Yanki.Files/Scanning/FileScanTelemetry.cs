@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
 
 namespace Yanki.Files.Scanning;
@@ -12,17 +13,17 @@ namespace Yanki.Files.Scanning;
 /// </summary>
 public static class FileScanMetrics
 {
-    /// <summary>The meter (the files module's; the lead lists it in <c>YankiInstruments.Meters</c>).</summary>
-    public const string MeterName = "Yanki.Files";
+    /// <summary>The files module's meter.</summary>
+    public const string MeterName = YankiInstruments.Meters.Files;
 
     /// <summary>Verdicts written, by outcome, detail and kind.</summary>
-    public const string Verdicts = "yanki.files.verdicts";
+    public const string Verdicts = YankiInstruments.Files.Verdicts;
 
     /// <summary>One check's read (and scan) of a file, milliseconds, by mode.</summary>
-    public const string CheckDuration = "yanki.files.check_duration";
+    public const string CheckDuration = YankiInstruments.Files.CheckDuration;
 
     /// <summary>The provider call alone, milliseconds.</summary>
-    public const string ScanDuration = "yanki.files.scan_duration";
+    public const string ScanDuration = YankiInstruments.Files.ScanDuration;
 
     private static readonly Meter Meter = new(MeterName);
     private static readonly Counter<long> VerdictCounter = Meter.CreateCounter<long>(Verdicts, description: "File check verdicts written.");
@@ -69,8 +70,7 @@ public static class FileScanMetrics
 }
 
 /// <summary>
-/// The file check job's log events, ids 4300-4399 (m4-files-scan's range; the lead registers it in
-/// <c>YankiLogEventIds</c>). Ids, states and node ids only: never a file name, a user or a conversation.
+/// The file check job's log events, ids 4300-4399 (<c>YankiLogEventIds.FileScanFirst</c>). Ids, states and node ids only: never a file name, a user or a conversation.
 /// </summary>
 internal static partial class FileScanLog
 {

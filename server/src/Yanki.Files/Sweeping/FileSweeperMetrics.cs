@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using Yanki.Core.Diagnostics;
 
 namespace Yanki.Files.Sweeping;
 
@@ -6,17 +7,16 @@ namespace Yanki.Files.Sweeping;
 /// The sweeper's instruments (meter <see cref="MeterName"/>): what each pass did with the objects it looked at, and how each
 /// pass ended. Diagnostic only. Tag values come from the closed sets below; no id, key or name is ever a tag.
 /// </summary>
-/// <remarks>The names are this package's until the lead moves them into <c>YankiInstruments</c> (a shared Core file).</remarks>
 public static class FileSweeperMetrics
 {
     /// <summary>The files module's meter.</summary>
-    public const string MeterName = "Yanki.Files";
+    public const string MeterName = YankiInstruments.Meters.Files;
 
     /// <summary>Objects (sessions, rows, temporary objects, listed files) a pass handled, by pass and result.</summary>
-    public const string ItemsName = "yanki.files.sweep.items";
+    public const string ItemsName = YankiInstruments.Files.SweepItems;
 
     /// <summary>Passes run, by pass and outcome.</summary>
-    public const string PassesName = "yanki.files.sweep.passes";
+    public const string PassesName = YankiInstruments.Files.SweepPasses;
 
     private const string PassTag = "pass";
     private const string ResultTag = "result";

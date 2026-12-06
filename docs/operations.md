@@ -1336,7 +1336,7 @@ Satırın alanları serinin türüne göre okunur:
 Dağılım, toplam ve olay serileri o dakikada ölçüm yoksa satır yazmaz (satır yok = sıfır); düzey, anlık değer ve artış her dakika
 yazılır (artış süreç başladıktan sonraki ikinci dakikadan itibaren). Seri adı süzdüğü etiketi de taşır (`{tür=değer}`); adlar
 64 karakteri geçmez ve kapalı bir kümedir: kullanıcı, oturum, konuşma ya da başka bir kimlik hiçbir seride yoktur. Bir düğüm
-dakikada en çok 40 satır yazar; üç düğümde 30 günlük saklama yaklaşık 5,2M satırdır. Sıcak HTTP yollarının her biri kendi
+dakikada en çok 45 satır yazar; üç düğümde 30 günlük saklama yaklaşık 5,8M satırdır. Sıcak HTTP yollarının her biri kendi
 serisini taşır (`docs/m3-plan.md` P20, `m3-ops` girdisi): değer web host'unun her istek için zaten kaydettiği süredir
 (`http.server.request.duration`), seriyi yol şablonu ayırır (kapalı küme: eşlenen yollar); istek başına yeni bir ölçüm yapılmaz.
 Çekirdekte adı geçen `yanki.chat.command_duration` ve `yanki.data.call_duration` ölçü aletleri üretilmez: seriler sıcak yolların
@@ -1377,6 +1377,11 @@ zaten kaydettiği aletleri okur.
 | `search.feed_lag_ms` | dağılım | Commit'ten aranabilir olmaya (bütçe 2 sn) |
 | `search.index_documents` | anlık değer | Arama düğümünün hizmet veren indeksindeki belge sayısı |
 | `ops.client_errors` | toplam | Saklanan istemci hata raporları (bozuk bir istemci sürümü ilk burada görünür) |
+| `files.verdicts{outcome=harmful}` | toplam | (M4) Tarayıcının zararlı bulduğu dosyalar (her biri olay 4301 ve bir denetim satırı da yazar) |
+| `files.verdicts{outcome=failed}` | toplam | (M4) Taranamayan dosyalar (parça uyuşmazlığı, tarayıcı hatası, süre): hiçbir zaman indirilemez |
+| `files.check_ms` | dağılım | (M4) `worker` düğümünde bir dosyanın denetimi: okuma, özet ve tarama (yavaş pay ya da tarayıcı burada görünür) |
+| `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
+| `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
 | `process.cpu_ms` | artış | Sürecin dakikada kullandığı işlemci süresi (60.000 = bir çekirdek tam dolu) |
 | `process.working_set_bytes` | anlık değer | Sürecin fiziksel belleği |
 | `gc.pause_ms` | artış | Dakikada çöp toplayıcının süreci durdurduğu süre (gecikme sıçramaları) |
@@ -1587,12 +1592,13 @@ Kod iki kurala uyar: **satır dosyadan önce yazılır** (tamamlama son anahtar�
 2. Pay yedeğinde veritabanından yeni fazla dosyalar olabilir (yedekler arasında tamamlanan yüklemeler). Zararsızdır ve
    kendiliğinden kısmen temizlenir: oturumu ya da satırı olmayan, bir oturumun yaşayabileceğinden eski geçici dosyaları süpürücü
    siler. **Satırı olmayan son dosyaları (`files/…`) süpürücü silmez**; günde bir sayar ve olay **4072**'yi yazar (§13.6).
-   Satırsız bir son dosya daha eski bir veritabanı yedeğinin geri yüklenmesinden, paya bağlanmış başka bir veritabanından ya
-   da elle silinmiş bir satırdan gelir (son ikisinde dosya doğru veritabanında hâlâ bir mesajındır). Bir yolu da kodun
-   kendisidir: tamamlanmış bir yüklemenin iptali önce satırı siler, sonra dosyayı; pay o silmeyi reddederse oturum "iptal"
-   olarak kalır ve süpürücü dosyayı oturumla birlikte kaldırır (§13.6), ama tamamlanmış oturum denetim işince çoktan
-   silinmişse SQL'de dosyayı adlandıran bir şey kalmaz ve dosya burada sayılır. Yönetici, veritabanının bu payın doğru
-   veritabanı olduğundan emin olduktan sonra bu dosyaları elle siler (M4'te bunun için komut yoktur).
+   Olağan işleyişte ürünün hiçbir yolu satırsız son dosya bırakmaz: satır dosyadan önce yazılır, her silme (iptal, süpürücü,
+   zararlı dosya) önce içeriği, sonra satırı siler (iptal satırı önce silinmek üzere işaretler) ve iki adım arasında çöken bir
+   düğüm satırı bırakır, yalnız dosyayı değil. Satırsız bir son dosya şuralardan gelir: daha eski bir veritabanı yedeğinin
+   geri yüklenmesi; paya bağlanmış başka bir veritabanı; elle silinmiş bir satır (son ikisinde dosya doğru veritabanında hâlâ
+   bir mesajındır); M4 göçünün geri yönü (§13.5); veritabanının kendisinin commit edilmiş bir işlemi kaybetmesi (zaman
+   uyumsuz bir kopyaya veri kaybıyla geçiş). Yönetici, veritabanının bu payın doğru veritabanı olduğundan emin olduktan sonra
+   bu dosyaları elle siler (M4'te bunun için komut yoktur).
 3. Geri yüklemede aynı sıra: veritabanı, sonra aynı ya da daha sonraki ana ait pay yedeği (§7, 3. adım).
 
 ### 13.5 M4'ten M3'e dönüş
@@ -1610,10 +1616,11 @@ süpürebilir.
 
 | Ne | Ne zaman gider | Nasıl |
 |---|---|---|
-| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık ya da iptal edilmiş) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya ve (o kimlikte ek satırı yoksa) aynı kimliğin son dosyası, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider. Son dosya, tamamlandıktan sonra iptal edilmiş ve payın silmeyi reddettiği yüklemenindir; satırı yoktur, oturum iptal işaretlidir ve artık tamamlanamaz |
+| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık ya da iptal edilmiş) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya ve (o kimlikte ek satırı yoksa) aynı kimliğin son dosyası, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider. Kimliğinde satır olmayan son dosya ancak elle silinmiş bir satırdan kalır (iptal satırı silmez, işaretler; aşağıdaki satır) |
+| İptal edilmiş yükleme (dosya ve küçük resimleri) | iptalde; iptal bitiremediyse bir sonraki turda | iptal satırları önce silinmek üzere işaretler (`deleted_at`), sonra içeriği, en son satırları siler. Pay o an silmeyi reddederse ya da düğüm arada durursa işaretli satır kalır ve süpürücü onu beklemeden (bağlı bir mesajı yoktur) içerik, sonra satır sırasıyla kaldırır. O satır duran kısa süre boyunca aynı dosyaya yeni bir küçük resim tamamlanamaz (`409`); istemcimiz iptal ettiği küçük resmin yerine yenisini yüklemez |
 | Tamamlanmış yüklemenin oturum satırı ve parçaları | 25 saat dolduktan ve dosyanın denetim işi sonucunu yazdıktan sonra | yalnız satırlar (dosya ekindir) |
-| Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur |
-| Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
+| Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur (yarıda kalırsa işaretli satır bir sonraki turda gider) |
+| Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. Bekleme süresi yalnız bir mesaja bağlanmış satırlar içindir: eski bir veritabanı yedeği mesajı geri getirdiğinde dosyası payda olsun diye (§13.4). **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
 | Zararlı bulunan dosyanın ve küçük resminin içeriği (tarama silemediyse) | bir sonraki turda | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7); küçük resmin satırı da kalır, içeriği gitti diye işaretlenir. Zararlı satırları süpürücü hiç silmez |
 | Yerine alması yarım kalmış ek (`stored_at` boş) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer; ikisi de varsa ya da hiçbiri yoksa dokunulmaz ve olay 4073 sayar (hiçbiri yoksa içerik kayıptır; bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider) |
 | Hiçbir oturumun ve satırın adlandırmadığı geçici dosya | kimliğinin zamanı da son yazımı da 25 saatten eskiyse | silinir (açılış her zaman yeni bir kimlik alır: o kadar eski bir kimliğe artık oturum açılamaz) |
@@ -1649,9 +1656,25 @@ dışındaki dosyalar listelenmez. Zararlı satırlar bilerek kalır (K7).
 dosyalı, dosyasız, yabancı anahtarlı). Ölçüler `Yanki.Files` ölçerinde: `yanki.files.sweep.items{pass, result}` ve
 `yanki.files.sweep.passes{pass, result}`; `pass` ∈ `sessions`, `unbound`, `deleted`, `harmful`, `unstored`, `temporary`,
 `final-listing`; nesne `result` ∈ `removed`, `repaired`, `changed`, `busy`, `waiting`, `conflict`, `missing`, `orphan`,
-`foreign`; geçiş `result` ∈ `complete`, `partial`, `share-unavailable`, `sql-error`, `failed`. Bu ölçüler henüz dakikalık
-serilere (`metrics_1m`) ve yönetim paneline yazılmaz; o zamana kadar süpürücünün ne yaptığını loglar söyler. Loglarda anahtar,
-kimlik ve dosya adı yoktur.
+`foreign`; geçiş `result` ∈ `complete`, `partial`, `share-unavailable`, `sql-error`, `failed`. Dakikalık serilere (`metrics_1m`,
+§12) yalnız bitmeden duran geçişler girer (`files.sweep_stopped`); geri kalanını loglar söyler. Loglarda anahtar, kimlik ve
+dosya adı yoktur.
+
+### 13.7 Olay numaraları (M4)
+
+M4'ün olayları Yankı'nın günlüğünde (ve Windows olay günlüğünde) şu aralıklardadır (`YankiLogEventIds`); her biri yalnız
+kimlik, sayı ve durum taşır, hiçbiri dosya adı, kullanıcı ya da konuşma–kullanıcı çifti taşımaz. 4100–4199 M1'in dizin
+koduna aittir.
+
+| Aralık | Sahibi | Kullanılan | Ayrıntı |
+|---|---|---|---|
+| 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay geri geldi, 4002 denetim SQL'e yazılamadı | §13.2 |
+| 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu | `docs/protocol.md` "Yükleme (T8)" |
+| 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
+| 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
+| 4300–4399 | Tarama işi ve tarayıcı | 4300–4314 | §14.6 |
+| 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
+| 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
 ## 14. Kötü amaçlı yazılım taraması (M4)
 
@@ -1780,8 +1803,13 @@ saatte taranamayan dosya varsa Warning.
 - Pay o an okunamazsa (kesinti, erişim reddi) ya da düğüm kapanırken tarama yarıda kalırsa deneme **harcanmaz**: iş biter ve
   dosya bekler kalır, bakım ona yeni iş verir. Böyle bir kesinti yalnız tarama süresini (60 dk) aşarsa dosyayı "taranamadı
   (süre)" yapar; ölü kutusu sağlayıcının ya da denetimin kendisinin tekrarlayan hatalarına kalır.
+- Sonucu yazan işlem, `rev` aldığında o `rev`'in yayın işini (`file-verdict-publish`) aynı işlemde yazar; işi bir `api`
+  düğümü alır ve yayınlar (olay 4701, 4702: başarısız tur ve deneme). Tarama `api` rolünü de taşıyan düğümde ayrıca hemen
+  yayınlar, yalnız daha erken olsun diye; aynı `rev`'in ikinci kez gelmesi istemciye zararsızdır. Sonucu yazıp yayınlayamadan
+  duran düğüm yayını kaybetmez. İşaretli (`deleted_at`: iptal edilmiş, mesajı silinmiş) ya da silinmiş satırın işi sonuç
+  yazmadan biter; bakım ona yeni iş vermez.
 - Olaylar 4300–4314: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
-  kanıt yok, 4304 bir deneme başarısız, 4305 yayın `api` düğümüne devredilemedi (istemciler bir sonraki eşitlemede görür),
+  kanıt yok, 4304 bir deneme başarısız, 4305 doğrudan yayın başarısız (yayın işi yayınlar),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
   geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
   kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
@@ -1789,7 +1817,8 @@ saatte taranamayan dosya varsa Warning.
   dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
-  sağlayıcı çağrısı; ms).
+  sağlayıcı çağrısı; ms). Dakikalık serilere (§12) zararlı ve taranamadı sonuçların sayısı (`files.verdicts{outcome=…}`) ve
+  denetim süresi (`files.check_ms`) girer.
 
 ---
 

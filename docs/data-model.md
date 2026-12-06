@@ -370,10 +370,13 @@ aralığın orada olduğunun tek kanıtıdır.
   `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
   Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
-- `has_preview bit`: dosyanın küçük resmi var ve temiz (telin "önizlemesi var"ı); küçük resmin taraması temiz bitince iş
-  dosyanın satırına yazar, okuma yolları birleştirme yapmaz.
-- `created_at` (tamamlama anı), `deleted_at NULL` (bağlı olduğu mesaj silindi: mesajı silmek eklerine `deleted_at` yazar,
-  içeriği sonra süpürücü kaldırır, ardından satırı siler),
+- `has_preview bit`: dosyanın küçük resmi var ve temiz ya da taranmadı (telin "önizlemesi var"ı; taranmadı durumundaki küçük
+  resmi önizleme ucu dosya gibi K5'e göre verir, `m4-files-integration`); küçük resmin taraması bitince iş dosyanın satırına
+  yazar, okuma yolları birleştirme yapmaz. Zararlı ya da taranamadı durumundaki dosyada ve işaretlenmiş (`deleted_at`) küçük
+  resimden hiçbir zaman 1 olmaz.
+- `created_at` (tamamlama anı), `deleted_at NULL` (silinmek üzere işaretli: bağlı olduğu mesaj silindi, yükleme iptal edildi ya
+  da bağlanmamış yüklemenin süresi geçti; içeriği sonra süpürücü ya da iptalin kendisi kaldırır, ardından satırı siler; tarama
+  işi işaretli satırı denetlemez),
   `content_deleted_at NULL` (içerik silindi, satır kalır: zararlı dosya, K7).
 - `CHECK`'ler: boyut negatif değil; `width` ve `height` ikisi birlikte NULL ya da her biri 1 ile 65.535 arası
   (`ck_attachments_dimensions`); bağlama kuralı; tür ve `thumbnail_of` birlikte.
@@ -438,7 +441,10 @@ yükündeki ek kimliğinden bulunur.
 **Süpürücünün dört durumu** (plan §4, m4-files-sweeper; sıra her yerde önce blob, sonra satır; pay G/Ç'si silme işleminin
 dışında): silinen mesajın eki (`deleted_at`), yedi günü geçmiş bağlanmamış yükleme (`IX_attachments_unbound`), satırı
 yazılmadan yerine alınmış dosya (`files/{yıl}/{ay}/` ay ay listelenir, `UQ (object_key)`'de aranır) ve silinemeyen zararlı
-dosya (`scan_status = 2 AND content_deleted_at IS NULL`). Ayrıca süresi geçen oturumlar (`IX (expires_at)`, geçici nesneler
+dosya (`scan_status = 2 AND content_deleted_at IS NULL`). Silinen mesajın eki `DeletedContentGraceDays` sonra gider (eski bir
+yedek mesajı geri getirdiğinde dosyası payda olsun diye); hiçbir mesajın bağlamadığı işaretli satır (iptal edilmiş yükleme,
+süresi geçmiş bağlanmamış yükleme) beklemeden, bir sonraki geçişte gider. Hiçbir satırın adlandırmadığı son dosya silinmez,
+sayılır (liderin kararı; `docs/operations.md` §13.4). Ayrıca süresi geçen oturumlar (`IX (expires_at)`, geçici nesneler
 `tmp/` altında) ve yarım yerine almalar (`IX_attachments_unstored`). Küçük resim kendi başına süpürülmez: dosyası silinince
 (`UQ (thumbnail_of)`) ya da dosyasının oturumu süresi geçince birlikte gider. Mesaj silme yolu (m4-files-message) mesajın
 eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeriği süpürücü sonra kaldırır.
@@ -591,15 +597,18 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
   isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırı da bağlantının
   istemci adresini taşır (P20 (bt); `docs/admin-api.md` "Moderasyonun denetim kaydı").
-- M4'ün denetim eylemleri (`m4-updates-server`): masaüstü güncellemesini yayımlayan ve geri çeken komutlar satırı, zarfı yazdıkları
-  işlemin içinde yazar; hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/operations.md` §15.5).
+- M4'ün denetim eylemleri (`m4-updates-server`, `m4-files-scan`): masaüstü güncellemesini yayımlayan ve geri çeken komutlar
+  satırı, zarfı yazdıkları işlemin içinde yazar; hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/operations.md`
+  §15.5). Zararlı bulunan dosyanın satırını tarama işi, sonucu yazdıktan sonra ve içeriği silmeden önce, ek başına bir kez yazar
+  (yinelenen iş ikinci satır yazmaz; K7: ek satırı ve bu satır kalır, `docs/operations.md` §14.5).
 
   | `action` | `target_type` / `target_id` | Ne zaman |
   |---|---|---|
+  | `file.harmful` | `attachment` / ek kimliği | Tarayıcı dosyayı (ya da küçük resmi) zararlı buldu; `data`: `conversationId`, `kind` (`file`, `thumbnail`), `size`, `sha256`, `node`; dosya adı yoktur. Aktör yoktur (`actor_id`, `actor_name` boş) |
   | `desktop_update.publish` | `desktop_release` / sürüm (`MAJOR.MINOR.BUILD`) | `yanki updates publish` yeni bir sürümü ve zarfını yazar; `data`: `version`, `sequence`, `keyId` |
   | `desktop_update.withdraw` | `desktop_release` / geri çekilen sürüm | `yanki updates withdraw` sürümü geri çeker ve yeni zarfı yazar; `data`: `version`, `sequence`, `keyId`, `offers` (zarfın sunduğu sürüm ya da hiçbir şey sunmuyorsa `null`) |
 
-  Aktör bir Yankı kullanıcısı değil, komutu düğümde çalıştıran Windows hesabıdır: `actor_id` boştur, `actor_name` hesabın
+  Güncelleme satırlarında aktör bir Yankı kullanıcısı değil, komutu düğümde çalıştıran Windows hesabıdır: `actor_id` boştur, `actor_name` hesabın
   `DOMAIN\ad` biçimindeki adıdır (yazma anında kopyalanır); `ip_address` boştur.
 
 **`federation_peers`** — v1.1 için şema yer tutucusu. v1'de hiçbir kod okumaz; federasyonu açan
@@ -800,9 +809,11 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   değişmez), konuşma satırı `UPDLOCK` ile alınır, sonra dosya ve küçük resim satırları `UPDLOCK` ile, bağ ancak ondan sonra
   okunur. Durum yalnız `Pending`'den ya da başka bir son durumdan zararlıya değişir (zararlı hiçbir şeye dönmez); zararlı
   dosyanın küçük resmi de zararlı olur ve `has_preview` 0'a iner (dosyadan sonra tamamlanan küçük resim de kendi sonucu ne olursa
-  olsun zararlı yazılır); temiz küçük resim dosyaya `has_preview = 1` yazar. Küçük resim dosyası tamamlanmadan temiz bulunduysa
-  işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu (her zaman tamamlamadan sonra gelir) küçük resmin temiz durumunu
-  okur ve `has_preview = 1`'i o yazar.
+  olsun zararlı yazılır); temiz ya da taranmadı biten küçük resim dosyaya `has_preview = 1` yazar, dosya taranamadı biterse
+  `has_preview` 0'a iner. Küçük resim dosyası tamamlanmadan bittiyse işaretlenecek dosya satırı yoktur: dosyanın kendi sonucu
+  (her zaman tamamlamadan sonra gelir) küçük resmin durumunu okur ve `has_preview = 1`'i o yazar. İşaretli (`deleted_at`) satırın
+  sonucu önizleme vermez, işaretli küçük resim dosyanın sonucunda sayılmaz (iptal edilmiş küçük resim bağlanmamış dosyaya
+  "önizlemesi var" koyduramaz).
   Yalnız bağlı ve silinmemiş mesajın görünüşü değiştiyse yeni `rev` alınır (`messages.rev`); `message_changes` yazılmaz (metin
   değişmez). Yayın (`IAttachmentVerdictPublisher`) mesajı o anki hâliyle ve `members_rev` ile tek ifadede okur. **Yayın
   kaybolmaz** (liderin kararı, plan riski 7): parti `rev` aldığında `file-verdict-publish` işinin satırını aynı işlemde yazar
