@@ -755,10 +755,31 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   bakar). **Liderin kararları:** Windows oturumu kapatılırken ve bilgisayar kapanırken de düzenli çıkışın ilk adımı
   yapılır (WebView gizlenir, sayfa elindekini saklar; kabuk beklemez, oturumun kapanmasını geciktirmez ya da reddetmez;
   vazgeçilen kapanıştan sonra olağan duruma döner); düzeltme turu yeni davranış yazdığı için bağımsız okunur; CI satırları
-  (kabuk akışları ve gerçek öne alma senaryosu) ilk CI koşusu okunduktan sonra lider tarafından eklenir. Karar turu
-  çalışıyor (uygula, `main`i al, bağımsız oku, düzelt).
-- Çalışıyor: `m4-desktop-leave` (karar turu). O da girince ikinci dalga tamamdır; kalan üçüncü dalgadır (`m4-measure`
-  pilot haftası bitince, `m4-lab` sahibin vereceği gün).
+  (kabuk akışları ve gerçek öne alma senaryosu) ilk CI koşusu okunduktan sonra lider tarafından eklenir. **Birleşti**
+  (2026-12-06; karar turu: uygulandı, bağımsız okundu, düzeltildi; okuyucu kodda kusur bulmadı, iki metin düzeltildi).
+  Oturum kapanışında bulunan ve belgeye yazılan sınır: kabuk kendi beklemesini eklemediği için meşgul bir sayfanın
+  taslağı, Windows'un soru ile kapanış arasında bıraktığı süre kadar korunur (300 ms arayla korundu, arasız kayboldu;
+  boştaki sayfa her durumda saklar). Tuzak: çalışma klasörü uzun bir yolun altındaysa WebView2 profilinin en derin
+  dosyaları 260 karakter sınırına çarpar ve sayfa hiç "merhaba" demez; kabuk koşuları kısa yolda koşar (ortak görev
+  yazısında). Eklenecek CI satırları masaüstü README'sinde durur.
+- **İkinci dalga tamamlandı** (2026-12-06). `main` bfd4cd2, 13:47Z, önbelleksiz, bütünüyle yeşil: web 42 akış, .NET 1.901
+  test ve 20 atlanan, kabuk 62 test iki özellik kümesiyle, ilk yük 245,90 / 250 kB, çekirdek 35,60 / 36 kB. İzleme
+  listesine: çekirdeğin `convergence.property` testi yük altındaki bir koşuda 30 saniyede zaman aşımına uğradı (tek başına
+  3,5 saniyede geçer).
+- **Üçüncü dalganın bölünmesi (liderin kararı).** Kayıtlı ölçümler pilot haftasının bitmesini bekler (2026-12-10); araçlar
+  beklemez. `m4-measure-tools` şimdi yazılır (yük aracına dosya kipi, karar kuralları, göç süresi ve okuma ölçümlerinin
+  komutları, `docs/m4-measurements.md` iskeleti; küçük ölçekte tanılama koşusuyla gösterilir, sonuç kaydetmez);
+  `m4-measure` yalnız kayıtlı koşulardır. **8. satırın yükü, açık yazımı:** taban M3 madde 3'ün yüküdür (M3 kaydının 5.
+  bölümündeki gibi); kararlı pencere boyunca saniyede beş dosya mesajı (256 KiB'lık dosya ve küçük resim; metin
+  mesajlarının kanal/sohbet oranında; kendi akışları olarak kaydedilir); kararlı pencerenin içinde beş dakikalık
+  **yükleme evresi**: her an on adet 100 MiB yükleme sürer (biten yenisiyle değişir), her biri 12,5 MB/sn hızında
+  (toplam bir gigabit: bir düğümün gigabit kartının taşıyabildiği), her biri tamamlanır ve bir mesaja bağlanır (tarama
+  koşar). Taban akışların sınırları (send→ack p99 < 30 ms, canlı fan-out p99 < 150 ms) yükleme evresinde ve dışında ayrı
+  ayrı denetlenir. Tarama ürünün kendi yolundan, gerçek arabellekle; bu makinede gerçek sağlayıcı kullanılabiliyorsa ona
+  gider, kullanılamıyorsa her baytı okuyan bir yedek adıyla sapma olarak yazılır (K8 değişmez). Koşu başına yaklaşık 38 GB
+  yazılır; dosya klasörü sistem diskindedir ve her koşudan sonra silinir.
+- Çalışıyor: `m4-measure-tools`. Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün),
+  kapanış denetimi.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
