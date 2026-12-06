@@ -372,9 +372,10 @@ internal sealed class UploadFailedException(string reason) : Exception(reason);
 
 /// <summary>
 /// One upload as a client runs it (docs/protocol.md "Yükleme (T8)"): open, every part of the announced size in order with
-/// its <c>Content-Digest</c>, complete. A part whose request failed in transit (no answer, 5xx, 429, 503) is sent again
-/// only if the upload's state does not list it; <c>409 parts_missing</c> on complete reads the state and sends what is
-/// missing. Every part body is counted when it goes on the wire.
+/// its <c>Content-Digest</c>, complete. A part whose request failed in transit (no answer, 429, a 5xx other than 503) is
+/// sent again only if the upload's state does not list it; a 503 (the node refuses file traffic, e.g. its share is marked
+/// unavailable) fails the upload at once, like a 503 on any other step (the lead's decision 6 of 2026-12-06);
+/// <c>409 parts_missing</c> on complete reads the state and sends what is missing. Every part body is counted when it goes on the wire.
 /// </summary>
 internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metrics)
 {
@@ -496,7 +497,7 @@ internal sealed class UploadClient(ChatHttp http, string token, FileMetrics metr
                 return;
             }
 
-            bool transient = status is 0 or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable || (int)status >= 500;
+            bool transient = status is 0 or HttpStatusCode.TooManyRequests || ((int)status >= 500 && status != HttpStatusCode.ServiceUnavailable);
             if (!transient || attempt >= MaxResends)
             {
                 throw new UploadFailedException(Text($"part:{(int)status}"));
