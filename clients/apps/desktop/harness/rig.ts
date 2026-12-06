@@ -3,6 +3,11 @@
 // build of the web application (this checkout's, with the desktop module), the production environment and policy,
 // loopback only, Windows sign-in (Negotiate) off: nothing in the window is ever challenged for the machine user's
 // identity. Its PublicUrl is the front's origin (servers.ts). Everything is removed by `stop()`.
+//
+// The node is the product's `yanki.exe`, or (`node: 'test'`, the product flows and the cut flow) the web flows' test
+// node (`yanki-testnode.exe`, server/tools/Yanki.TestNode): the product's own entry point with a fake scanner, so a file
+// ends "clean" (or "harmful" when it holds the marker) where the antivirus test string is never created. Its file
+// share is a folder of the run.
 import { randomBytes } from 'node:crypto';
 import { closeSync, cpSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -17,11 +22,20 @@ import { startFront } from './servers.ts';
 import type { Front } from './servers.ts';
 
 export const SESSION_COOKIE = rigInfo.SESSION_COOKIE;
-export const USERS = 12;
+// 0-5 the shell's scenarios, 1 and 6-19 the product flows and the cut flow (flows.ts, cut.ts).
+export const USERS = 20;
 export const SESSION_HOURS = 12;
+
+export interface RigOptions {
+  /** `test`: the test node with a share folder and its fake scanner (files end clean). Default `product`. */
+  readonly node?: 'product' | 'test';
+}
 
 export interface Rig {
   readonly runDir: string;
+  readonly node: 'product' | 'test';
+  /** The node's file share (a folder of the run; files work on the test node only). */
+  readonly share: string;
   readonly nodeUrl: string;
   readonly front: Front;
   token(ordinal: number): string;
@@ -31,9 +45,14 @@ export interface Rig {
   stop(): Promise<string[]>;
 }
 
-export async function startRig(log: (line: string) => void): Promise<Rig> {
+export async function startRig(
+  log: (line: string) => void,
+  options: RigOptions = {},
+): Promise<Rig> {
+  const node = options.node ?? 'product';
   await runState.sweep();
   const { runId, runDir } = runState.createRun();
+  const share = join(runDir, 'share');
   let front: Front | undefined;
   const stop = async () => {
     await front?.close();
@@ -50,8 +69,9 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
     }
     const webDir = join(runDir, 'web');
     cpSync(builtWeb, webDir, { recursive: true });
-    if (!existsSync(server.serverPrograms().yanki))
-      throw new Error('build the node first (dotnet build)');
+    const program =
+      node === 'test' ? server.serverPrograms().testNode : server.serverPrograms().yanki;
+    if (!existsSync(program)) throw new Error(`build the node first (dotnet build): ${program}`);
     const instance = await server.createDatabase(runDir, runId);
     const seeded = await runState.run(
       server.serverPrograms().seed,
@@ -87,6 +107,7 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
       "UPDATE users SET is_org_admin = 1 WHERE user_name = N'load-000000';",
     );
 
+    mkdirSync(share, { recursive: true });
     const nodePort = await server.freePort();
     const nodeUrl = `http://127.0.0.1:${String(nodePort)}`;
     front = await startFront(nodePort);
@@ -102,6 +123,9 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
       `Yanki:Web:RootPath=${webDir}`,
       `Yanki:Search:IndexDirectory=${join(runDir, 'search')}`,
       'Yanki:Identity:Negotiate:Enabled=false',
+      ...(node === 'test'
+        ? [`Yanki:Files:ShareUnc=${share}`, 'Yanki:Node:Id=desktop-test-node']
+        : []),
     ];
     const args = [
       'serve',
@@ -117,7 +141,7 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
     for (const s of settings) args.push('--set', s);
     mkdirSync(join(runDir, 'logs'), { recursive: true });
     const out = openSync(join(runDir, 'logs', 'node-console.txt'), 'a');
-    const child = spawn(server.serverPrograms().yanki, args, {
+    const child = spawn(program, args, {
       env: server.nodeEnvironment(instance),
       cwd: runDir,
       windowsHide: true,
@@ -125,7 +149,11 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
     });
     closeSync(out);
     if (child.pid === undefined) throw new Error('yanki.exe did not start');
-    runState.updateState(runDir, { nodePid: child.pid });
+    // The clean-up kills a recorded process only under its own image name.
+    runState.updateState(
+      runDir,
+      node === 'test' ? { testNodePid: child.pid } : { nodePid: child.pid },
+    );
     const deadline = Date.now() + 120_000;
     for (;;) {
       try {
@@ -159,8 +187,8 @@ export async function startRig(log: (line: string) => void): Promise<Rig> {
         timeoutMs: 120_000,
       });
     };
-    log(`[rig] node at ${nodeUrl}, front (PublicUrl) at ${front.origin}`);
-    return { runDir, nodeUrl, front, token, api, cli, stop };
+    log(`[rig] ${node} node at ${nodeUrl}, front (PublicUrl) at ${front.origin}`);
+    return { runDir, node, share, nodeUrl, front, token, api, cli, stop };
   } catch (error) {
     await stop();
     throw error;

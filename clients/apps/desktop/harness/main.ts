@@ -3,30 +3,32 @@
 // on processors 0-23 (cmd /c start /b /wait /affinity FFFFFF ...). Each scenario writes
 // <DESKTOP_OUT>/results/<scenario>.json; every shell is asked to quit, the node is stopped and its LocalDB instance
 // and folders are removed. The web end-to-end rig's work folder (YANKIE2E_WORK) defaults to <DESKTOP_OUT>/e2e-work.
+// A run that names a product flow or the cut flow (flows.ts, cut.ts) gets the test node (rig.ts) for all its scenarios.
+import './ts-resolve.ts';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dir, outRoot, shellExe } from './lib.ts';
 
 const out = outRoot();
 process.env.YANKIE2E_WORK ??= join(out, 'e2e-work');
-const { scenarios } = await import('./scenarios.ts');
+const { scenarios, NO_SHELL, TEST_NODE } = await import('./scenarios.ts');
 const { startRig } = await import('./rig.ts');
 
-// `updatereal` starts the installed product build, not the test build.
-if (process.argv.slice(2).some((n) => n !== 'updatereal') && !existsSync(shellExe))
-  throw new Error(
-    'build the shell first: cargo build --release --features test-run --target-dir target/test-run in src-tauri',
-  );
 const names = process.argv.slice(2);
 if (names.length === 0 || names.some((n) => !(n in scenarios))) {
   console.info(`scenarios: ${Object.keys(scenarios).join(', ')}`);
   process.exit(2);
 }
+// `updatereal` starts the installed product build and `cut-web` a browser, not the test build.
+if (names.some((n) => !NO_SHELL.has(n)) && !existsSync(shellExe))
+  throw new Error(
+    'build the shell first: cargo build --release --features test-run --target-dir target/test-run in src-tauri',
+  );
 mkdirSync(join(out, 'results'), { recursive: true });
 const log = (line: string) => {
   console.info(line);
 };
-const rig = await startRig(log);
+const rig = await startRig(log, { node: names.some((n) => TEST_NODE.has(n)) ? 'test' : 'product' });
 let failed = 0;
 try {
   for (const name of names) {
@@ -36,6 +38,7 @@ try {
     const result: Record<string, unknown> = {
       scenario: name,
       started: new Date(started).toISOString(),
+      node: rig.node,
     };
     try {
       Object.assign(
