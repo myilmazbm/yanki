@@ -30,9 +30,10 @@ public enum CheckOutcome
     Gone,
 
     /// <summary>
-    /// The provider call returned after the file's scan deadline, or after the file was decided meanwhile: its answer was
-    /// discarded (event 4317) and the lasting state stands; a file still pending was ended "could not be scanned" (timed
-    /// out) instead.
+    /// The provider call returned after the file's scan deadline, or after the file was decided meanwhile, with an answer
+    /// other than harmful: it was discarded (event 4317) and the lasting state stands; a file still pending was ended
+    /// "could not be scanned" (timed out) instead. A late "harmful" is written (<see cref="Written"/>): harmful replaces
+    /// any state.
     /// </summary>
     LateVerdictDiscarded,
 
@@ -231,7 +232,7 @@ public sealed class FileCheckProcessor(
 
         // The provider call cannot be cancelled and has no time limit of its own. The watch makes a call still running at
         // the deadline visible as stuck (health, gauge, event 4316, doctor); the worker's maintenance ends the file
-        // "could not be scanned" meanwhile, and the answer of a call that returns too late is never written below.
+        // "could not be scanned" meanwhile; of a call that returns too late only a "harmful" answer is written below.
         long scanStarted = Stopwatch.GetTimestamp();
         long call = calls.Begin(subject.Id, deadline);
         ScanResult result;
@@ -246,13 +247,14 @@ public sealed class FileCheckProcessor(
 
         FileScanMetrics.Scan(Stopwatch.GetElapsedTime(scanStarted));
         FileScanMetrics.Check(scanned: true, Stopwatch.GetElapsedTime(started));
+        ScannerProvider? after = scanner.ReadProvider();
         if (time.GetUtcNow() >= deadline
             || await store.ReadStateAsync(subject.Id, cancellationToken).ConfigureAwait(false) != ScanStatus.Pending)
         {
-            return await DiscardLateAsync(subject, result, Stopwatch.GetElapsedTime(scanStarted), cancellationToken).ConfigureAwait(false);
+            return await SettleLateAnswerAsync(subject, result, whole, claim, after ?? before, Stopwatch.GetElapsedTime(scanStarted), cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        ScannerProvider? after = scanner.ReadProvider();
 
         (ScanStatus state, ScanDetail? detail) = result.Verdict switch
         {
@@ -299,16 +301,44 @@ public sealed class FileCheckProcessor(
 
     /// <summary>
     /// The answer of a provider call that returned after its file's deadline, or after the file was decided meanwhile (the
-    /// maintenance ended it timed out, or it was condemned): never written, whatever it says, so the lasting state an
-    /// administrator's policy already governs stands (closing audit, line 3). A file still pending is ended "could not be
-    /// scanned" (timed out) now, which is what the maintenance would write.
-    /// <para>The check before the write is not atomic with it: a call that returns just before the deadline passes the check,
-    /// and if a maintenance (this node's loop or another node's) ends the file timed out before the commit, a "harmful"
-    /// answer still replaces that state (the verdict writer lets harmful replace any state); any other answer is refused by
-    /// the writer (it moves a state only from pending).</para>
+    /// maintenance ended it timed out). The rule is the verdict writer's: harmful replaces any state, nothing replaces
+    /// harmful. A <see cref="ScanVerdict.Malware"/> answer is therefore committed as the normal path commits it (fenced on
+    /// the claim, with its finding, the content removed, the audit line and event 4301, the publication when the file is
+    /// bound to a message), whether the file is still pending or already ended "could not be scanned": a file that could
+    /// not be scanned is never downloaded either way, but the content of a file known to be harmful must leave the share
+    /// and the administrator must get the audit line. A file already harmful is only tidied as a repeated job would tidy
+    /// it (no second audit line). Every other late answer is discarded (event 4317) and a file still pending is ended
+    /// "could not be scanned" (timed out), which is what the maintenance would write. With the rule stated, the order of
+    /// the maintenance and this commit does not matter: both orders end harmful.
     /// </summary>
-    private async Task<CheckResult> DiscardLateAsync(CheckSubject subject, ScanResult result, TimeSpan callTook, CancellationToken cancellationToken)
+    private async Task<CheckResult> SettleLateAnswerAsync(
+        CheckSubject subject,
+        ScanResult result,
+        byte[]? whole,
+        ClaimedJob? claim,
+        ScannerProvider? provider,
+        TimeSpan callTook,
+        CancellationToken cancellationToken)
     {
+        if (result.Verdict == ScanVerdict.Malware)
+        {
+            // Read again: the row may have been decided (or condemned) while the call ran.
+            CheckSubject? current = await store.LoadAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+            if (current is null)
+            {
+                return new CheckResult(CheckOutcome.Gone);
+            }
+
+            if (current.State == ScanStatus.Infected)
+            {
+                await TidyDecidedAsync(current, cancellationToken).ConfigureAwait(false);
+                return new CheckResult(CheckOutcome.AlreadyDecided, current.State);
+            }
+
+            return await CommitAsync(current, ScanStatus.Infected, null, whole, claim, HarmfulFinding.FromScanner(result.Result, provider), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         FileScanLog.LateVerdictDiscarded(logger, subject.Id, result.Verdict.ToString(), (long)callTook.TotalSeconds);
         CheckResult ended = await EndUncheckedAsync(subject.Id, ScanDetail.TimedOut, cancellationToken).ConfigureAwait(false);
         return new CheckResult(CheckOutcome.LateVerdictDiscarded, ended.State, ended.Detail);

@@ -1979,7 +1979,7 @@ saatte taranamayan dosya varsa Warning.
   süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
 - **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
   ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi ya da iş ölü kutusuna
-  düştü. Kalıcıdır ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
+  düştü. Kalıcıdır (onun yerine yalnız geç dönüp "zararlı" diyen bir tarama geçebilir, §14.6) ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
   dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
 - **Taranmadı**: tarama kapalı ya da düğümün geçerli kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif). Dosya her yerde "taranmadı" diye işaretli görünür ve yalnız
   yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa indirilebilir (K5); varsayılan olarak indirilemez.
@@ -2006,10 +2006,11 @@ saatte taranamayan dosya varsa Warning.
 - **Takılan sağlayıcı çağrısı.** Sağlayıcı çağrısı eşzamanlıdır ve iptal edilemez. Dosyasının tarama süresi
   (`Yanki:Files:ScanDeadlineMinutes`, 60 dk) dolduğunda hâlâ dönmemiş çağrı **takılı** sayılır. Süre denetimi tarama
   yuvalarını beklemez, bakım kendi döngüsünde 30 saniyede bir çalışır: takılı çağrının dosyası ve arkasında kuyrukta bekleyen
-  her dosya kendi süresi dolunca **taranamadı (süre)** olur; çağrı sonradan dönerse yanıtı, ne olursa olsun, yazılmaz (olay
-  **4317**), kalıcı durum durur. Dar bir pencere kalır: süresinden hemen önce dönen çağrının yanıtı yazılmadan önceki anda
-  bakım (bu ya da başka bir düğümde) dosyayı taranamadı (süre) bitirirse ve yanıt **zararlı** ise, zararlı her durumun yerine
-  geçtiği için o yazılır (içerik silinir, istemciye ikinci bir değişiklik gider). Takılı çağrı yüksek sesle söylenir: olay **4316** (Error, çağrı başına bir kez), sayaç
+  her dosya kendi süresi dolunca **taranamadı (süre)** olur. Çağrı sonradan dönerse kural, sonucu yazanın kuralıdır: zararlı
+  her durumun yerine geçer, zararlının yerine hiçbir şey geçmez. Geç dönen **zararlı** yanıt bu yüzden olağan yoldaki gibi
+  yazılır (içerik paydan silinir, denetim satırı ve olay 4301 yazılır, dosya bir mesaja bağlıysa istemcilere değişiklik
+  gider; dosya zaten zararlıysa hiçbir şey değişmez); geç dönen her başka yanıt atılır (olay **4317**) ve hâlâ bekleyen
+  dosya taranamadı (süre) olur. Bakımın ve yazımın sırası sonucu değiştirmez. Takılı çağrı yüksek sesle söylenir: olay **4316** (Error, çağrı başına bir kez), sayaç
   `yanki.files.scan.stuck_calls` ve dakikalık serisi `files.scan_stuck_calls`, düğümün sağlığında `files-scanner` girdisi
   **bozulmuş** (Degraded; düğüm hazır kalır, `/readyz` 200, sohbet sürer) ve `doctor`'ın `files-scanner` satırı kaç çağrının
   ne zamandan beri takılı olduğunu yazarak Error verir. İş parçacığı terk edilmez, yeni yuva açılmaz: iki çağrı takılıysa

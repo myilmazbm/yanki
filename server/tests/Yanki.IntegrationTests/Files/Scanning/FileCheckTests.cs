@@ -234,13 +234,13 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
-    public async Task Provider_calls_that_never_return_do_not_stop_the_deadline_and_their_late_answers_are_not_written()
+    public async Task Provider_calls_that_never_return_do_not_stop_the_deadline_and_of_their_late_answers_only_harmful_is_written()
     {
         // Closing audit, line 3: two provider calls that never return hold both scan slots. The deadline does not wait for
         // a slot: the two blocked files and the one queued behind them end "could not be scanned" (timed out) while the
-        // calls are still blocked; the node says so (health degraded, gauge, doctor); the answers that come later are not
-        // written, whatever they say. The queue runs on the test's clock, so the claims of the blocked calls live through
-        // the hour only because the worker renews them.
+        // calls are still blocked; the node says so (health degraded, gauge, doctor). Of the answers that come later only
+        // "harmful" is written (the writer's rule: harmful replaces any state); any other is discarded. The queue runs on
+        // the test's clock, so the claims of the blocked calls live through the hour only because the worker renews them.
         var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
         var queue = new SqlJobQueue(fixture.Resolve<SqlConnectionSource>(), clock);
         Harness h = await CreateAsync(clock: clock, queue: queue);
@@ -289,20 +289,27 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             Assert.Equal("2", doctor.Details!["stuckCalls"]);
             Assert.True(doctor.Details.ContainsKey("stuckSince"));
 
-            // The calls return, one of them "harmful": nothing is written over the lasting state, nothing is removed.
+            // The calls return. The first file's answer is "harmful": written over "could not be scanned", as on the normal
+            // path (the content leaves the share, one audit line, no 4317). The second's is "no detection": discarded (one
+            // 4317), the file stays timed out. Both jobs are completed by their own claims (attempt 1).
             int verdicts = h.Writer.Verdicts.Count;
             h.Scanner.Release();
             await WaitForAsync(() => Task.FromResult(h.Scanner.Blocked == 0 && h.Watch.Stuck().Count == 0));
-            await WaitForAsync(() => Task.FromResult(h.Logged(LateEvent) >= FileCheckWorker.MaxConcurrentChecks));
+            await WaitForAsync(async () => await CheckJobAsync(files[0]) == (2, 1) && await CheckJobAsync(files[1]) == (2, 1));
             await WaitForAsync(async () => await CountAsync(
                 "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2)) AND state < 2", files[2]) == 0);
-            Assert.Equal(verdicts, h.Writer.Verdicts.Count);
-            Assert.Equal(FileCheckWorker.MaxConcurrentChecks, h.Logged(LateEvent)); // one 4317 per call that came back
+            Assert.Equal(verdicts + 1, h.Writer.Verdicts.Count);
+            AttachmentVerdict harmful = h.Writer.Verdicts[^1];
+            Assert.Equal((files[0], ScanStatus.Infected, (ScanDetail?)null), (harmful.AttachmentId, harmful.State, harmful.Detail));
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL", files[0]));
+            Assert.False(File.Exists(PathOf(files[0])));
+            Assert.Equal(1, await AuditLinesAsync(files[0]));
+            Assert.Equal(1, h.Logged(LateEvent)); // only the discarded answer
             Assert.Equal(FileCheckWorker.MaxConcurrentChecks, h.Logged(StuckEvent));
-            Assert.Equal(files.Length, await CountAsync(
+            Assert.Equal(2, await CountAsync(
                 "SELECT COUNT(*) FROM attachments WHERE id IN (@a, @b, @c) AND scan_status = 3 AND scan_detail = @d AND content_deleted_at IS NULL", files));
-            Assert.True(File.Exists(PathOf(files[0])));
-            Assert.Equal(0, await AuditLinesAsync(files[0]));
+            Assert.Equal(1, await CountAsync("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 3", files[1]));
+            Assert.True(File.Exists(PathOf(files[1])));
 
             // ... and stuck clears with the calls.
             Assert.Equal(HealthStatus.Healthy, (await h.Health().CheckHealthAsync(new HealthCheckContext(), Token)).Status);
