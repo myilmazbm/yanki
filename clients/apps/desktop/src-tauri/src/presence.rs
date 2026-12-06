@@ -9,7 +9,10 @@
 //!   update), which waits for the user's first "open".
 //! - **Active**: shown, not minimized, the foreground window (or the root owner of the foreground window, a question
 //!   the shell asked), in an unlocked and connected session, and not quitting. The shell tells the page every change
-//!   (`desktop://presence { active }`, bridge.rs); the page counts as "looked at" only while it is visible AND active.
+//!   (`desktop://presence { active, seq }`, bridge.rs); the page counts as "looked at" only while it is visible AND
+//!   active. `seq` numbers the decisions: the event and the answers to `desktop_hello` and `desktop_set_pending` carry
+//!   it, and the page ignores a word older than the last one it applied (an answer computed before a change can reach
+//!   the page after the change's event).
 //!
 //! What is read: the window's own state (`IsWindowVisible`, `IsIconic`, `GetForegroundWindow`) and the session's
 //! (`WM_WTSSESSION_CHANGE` after `WTSRegisterSessionNotification`, and `WTSQuerySessionInformationW` at the start and
@@ -33,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::shell::Shell;
 use crate::ui::WINDOW;
 
-/// Shell to page: `{ active }`, on the pinned origin only (the ACL).
+/// Shell to page: `{ active, seq }`, on the pinned origin only (the ACL).
 pub const EVENT: &str = "desktop://presence";
 
 /// The subclass and the timer of the main window (any value no other code of the window uses).
@@ -112,6 +115,9 @@ struct State {
     last: Option<Facts>,
     /// What the page was last told, and what the WebView was last set to.
     told: Option<bool>,
+    /// Counts the decisions told: the page applies a word only if it is not older than the last one it applied (the
+    /// event and a command's answer travel by different ways and can overtake each other).
+    seq: u64,
     webview: Option<bool>,
 }
 
@@ -129,7 +135,12 @@ impl Presence {
 
     /// Whether the page counts as looked at now (as last decided).
     pub fn is_active(&self) -> bool {
-        self.with(|s| s.told.unwrap_or(false))
+        self.word().0
+    }
+
+    /// The last decision and its number, read together (`desktop_hello`, `desktop_set_pending`).
+    pub fn word(&self) -> (bool, u64) {
+        self.with(|s| (s.told.unwrap_or(false), s.seq))
     }
 
     pub fn leaving(&self) -> bool {
@@ -311,7 +322,10 @@ pub fn update(app: &AppHandle) {
         s.last = Some(facts);
         let now_active = active(&facts);
         let now_shown = webview_visible(&facts);
-        let tell = (s.told != Some(now_active)).then_some(now_active);
+        let tell = (s.told != Some(now_active)).then(|| {
+            s.seq += 1;
+            (now_active, s.seq)
+        });
         s.told = Some(now_active);
         let show = (s.webview != Some(now_shown)).then_some(now_shown);
         s.webview = Some(now_shown);
@@ -335,9 +349,9 @@ pub fn update(app: &AppHandle) {
             shell.log.event("webview.visible-failed", json!({ "error": e.to_string() }));
         }
     }
-    if let Some(now_active) = tell {
+    if let Some((now_active, seq)) = tell {
         if shell.on_pinned_origin() {
-            let _ = app.emit_to(WINDOW, EVENT, json!({ "active": now_active }));
+            let _ = app.emit_to(WINDOW, EVENT, json!({ "active": now_active, "seq": seq }));
         }
     }
 }

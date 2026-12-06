@@ -26,10 +26,12 @@ pencere konumu, düzenli çıkış), `presence.rs` (kişinin pencereyi görüp k
 ## Köprü (sürüm 1)
 
 Yalnız sabitlenen kökendeki sayfa çağırabilir (Tauri ACL'i çalışma anında tek kökene verilir; her komut kökeni yeniden
-denetler): `desktop_hello` (yanıtında `active`), `desktop_notify`, `desktop_clear_notifications`, `desktop_set_unread`,
-`desktop_open_external`, `desktop_update_status`, `desktop_update_check`, `desktop_set_pending { pending }` (yanıtı
-`{ active }`). Kabuktan sayfaya: `desktop://open { path }`, `desktop://update { state, currentVersion, version? }` ve
-`desktop://presence { active }` olayları ve `yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak
+denetler): `desktop_hello` (yanıtında `active` ve `seq`), `desktop_notify`, `desktop_clear_notifications`,
+`desktop_set_unread`, `desktop_open_external`, `desktop_update_status`, `desktop_update_check`,
+`desktop_set_pending { pending }` (yanıtı `{ active, seq }`). Kabuktan sayfaya: `desktop://open { path }`,
+`desktop://update { state, currentVersion, version? }` ve `desktop://presence { active, seq }` olayları ve
+`yanki-desktop-ready` DOM olayı. `seq` kabuğun kararlarını sayar: olay ile bir komutun yanıtı ayrı yollardan gelir ve
+birbirini geçebilir, sayfa son uyguladığından eski bir sözü yok sayar. Dosya sistemi, süreç çalıştırma, sürükle-bırak
 yoktur. Web tarafı: `clients/apps/web/src/platform/desktop.ts` (ilk yükte) ve `desktopBridge.ts` (yalnız kabukta yüklenir).
 
 ## Pencereye bakılıyor mu (`presence.rs`)
@@ -252,11 +254,13 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   Installer'ın "MsiExec.exe and InstMsi.exe error messages" sayfasındadır; 1618'in beklemeden döndüğünü "_MSIExecute
   Mutex" sayfası söyler (kilit yalnız yürütme sırası boyunca tutulur, tutulurken kurulum 1618 döner).
 - **Elde iş varken yeniden başlatma yok**: sayfa elinde iş olduğunu (süren yükleme, bekleyen dosya kümesi, gönderilmemiş
-  mesaj: oturum kapatma uyarısının saydığı) ve bittiğini köprüden söyler (`desktop_set_pending`; açılışta, her
-  değişiklikte, beş saniyede bir ve gizlenirken bakar). İş varken güncelleyici devri erteler (`update.postponed`), dakikada
-  bir yeniden bakar, en çok dört saat (`rules::held_by_work`; takılı bir öğe güncellemeleri sonsuza dek tutamaz), sonra
-  yine devreder (`update.postpone-ended`, `reason` `work done` ya da `bound`); sonraki açılış dosyaları bugünkü gibi
-  adıyla yeniden eklemeyi ister. Sayfa değişince (yeni belge yüklenmeye başlayınca) kabuğun kopyası silinir, yeni sayfa
+  mesaj: oturum kapatma uyarısının saydığı) ve bittiğini köprüden söyler (`desktop_set_pending`; açılışta, istemcinin
+  deposu her değiştiğinde, beş saniyede bir ve gizlenirken bakar). İş varken güncelleyici devri erteler
+  (`update.postponed`), dakikada bir yeniden bakar; teklifi yeniden doğrulayıp paketi denetledikten sonra, devirden hemen
+  önce bir kez daha bakar ve iş varsa beklemeye döner (`update.postponed`, `at: hand-over`); en çok dört saat
+  (`rules::held_by_work`; takılı bir öğe güncellemeleri sonsuza dek tutamaz), sonra yine devreder
+  (`update.postpone-ended`, `reason` `work done` ya da `bound`); sonraki açılış dosyaları bugünkü gibi adıyla yeniden
+  eklemeyi ister. Sayfa değişince (yeni belge yüklenmeye başlayınca) kabuğun kopyası silinir, yeni sayfa
   kendininkini söyler; çöken sayfanın kopyası en çok sınıra kadar tutar. Tepsiden yeniden deneme de aynı yoldan geçer.
   Sınama anahtarları: `--test-update-pending-poll-ms <n>`, `--test-update-pending-bound-ms <n>`.
 - **Kullanıcının yeniden denemesi**: durum `failed` iken (yalnız kullanıcı kopyasında) tepsi menüsünde "Güncellemeyi yeniden

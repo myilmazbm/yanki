@@ -13,7 +13,10 @@ const READY_EVENT = 'yanki-desktop-ready';
 /** The only paths the shell asks the page to open (a notice was clicked, a `yanki://` link was opened). */
 const APP_PATH = /^\/(chat|teams)\/(\w{8}(-\w{4}){3}-\w{12})(\?seq=\d+)?$/;
 
-/** How often the page's work in hand is looked at (the updater looks at the shell's copy once a minute). */
+/**
+ * How often the page's work in hand is looked at besides its changes (the updater looks at the shell's copy once a
+ * minute): the backstop for work the client's store does not show (files handed over and not yet sent).
+ */
 const PENDING_CHECK_MS = 5_000;
 
 let active = false;
@@ -23,10 +26,16 @@ let onActive: () => void = () => undefined;
 let pendingOf: () => boolean = () => false;
 /** The shell's word: the person can see and use the window (`undefined` until it answered). */
 let looked: boolean | undefined;
+/** The number of the word applied last: the event and a command's answer can overtake each other. */
+let lookedSeq = -1;
 let reported: boolean | undefined;
 
-function setPresence(value: unknown): void {
-  if (typeof value !== 'boolean' || value === looked) return;
+/** Applies the shell's word `{ active, seq }` unless an older one than the last applied. */
+function setPresence(word: unknown): void {
+  const { active: value, seq } = (word ?? {}) as { active?: unknown; seq?: unknown };
+  if (typeof value !== 'boolean' || typeof seq !== 'number' || seq < lookedSeq) return;
+  lookedSeq = seq;
+  if (value === looked) return;
   looked = value;
   dispatchEvent(new Event(DESKTOP_PRESENCE_EVENT));
 }
@@ -39,10 +48,20 @@ function reportPending(force = false): void {
   reported = now;
   bridge()
     ?.invoke('desktop_set_pending', { pending: now })
-    .then((answer) => {
-      setPresence((answer as { active?: unknown } | undefined)?.active);
-    })
+    .then(setPresence)
     .catch(() => undefined);
+}
+
+let pendingQueued = false;
+
+/** The page's work in hand may have changed: looked at once the current task ends (several changes, one look). */
+export function pendingChanged(): void {
+  if (!active || pendingQueued) return;
+  pendingQueued = true;
+  queueMicrotask(() => {
+    pendingQueued = false;
+    reportPending();
+  });
 }
 
 function bridge(): Bridge | undefined {
@@ -67,7 +86,7 @@ async function hello(): Promise<void> {
     return;
   }
   active = true;
-  setPresence((hello as { active?: unknown } | undefined)?.active);
+  setPresence(hello);
   const handler = shell.transformCallback((event) => {
     const path = (event.payload as { path?: unknown } | undefined)?.path;
     if (typeof path === 'string' && APP_PATH.test(path)) openPath(path);
@@ -78,7 +97,7 @@ async function hello(): Promise<void> {
   // Whether the person sees the window: every change, and once more when the listener is in place (a change between
   // the hello and the listener would be missed otherwise); the answer to the pending report carries it.
   const presenceHandler = shell.transformCallback((event) => {
-    setPresence((event.payload as { active?: unknown } | undefined)?.active);
+    setPresence(event.payload);
   });
   shell
     .invoke('plugin:event|listen', {

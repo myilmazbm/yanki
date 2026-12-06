@@ -16,7 +16,7 @@ import {
   registerSignOutStep,
   subscribeSession,
 } from '../platform/lifecycle.ts';
-import { setDesktopPending } from '../platform/desktop.ts';
+import { desktopPendingChanged, setDesktopPending } from '../platform/desktop.ts';
 import { appOrigin, browserNetwork, consoleLogger } from '../platform/webPlatform.ts';
 import { TabLock } from './activeTab.ts';
 import type { ChannelLike, LockManagerLike } from './activeTab.ts';
@@ -193,8 +193,20 @@ export const dataLayer = new DataLayer({
 });
 
 // Inside the desktop shell the updater's restart waits while the page has work in hand: what the
-// sign-out warning counts (a send not answered, an upload in flight, a set of files waiting).
+// sign-out warning counts (a send not answered, an upload in flight, a set of files waiting). A
+// change of the client's store (a send queued or answered) is told at once; the bridge also looks
+// every few seconds and when the page is hidden.
 setDesktopPending(() => dataLayer.state.getState().client?.hasPendingOperations() === true);
+let pendingWatched: unknown = null;
+let offPendingWatch: (() => void) | undefined;
+dataLayer.state.subscribe((state) => {
+  const running = state.client;
+  if (running === pendingWatched) return;
+  pendingWatched = running;
+  offPendingWatch?.();
+  offPendingWatch = running?.store.subscribe(desktopPendingChanged);
+  desktopPendingChanged();
+});
 
 function Gate({ children }: { readonly children: ReactNode }) {
   return createElement(DataGate, { layer: dataLayer, children });

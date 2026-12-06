@@ -628,50 +628,68 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
     // in hand (an upload, a set of files waiting, an unsent message), looking again each minute, for four hours at
     // most: a page that never says its work ended does not hold updates for ever.
     let mut held_since: Option<Instant> = None;
-    let hidden = loop {
-        let visible = app.get_webview_window(WINDOW).map(|w| w.is_visible().unwrap_or(true)).unwrap_or(false);
-        let quiet = rules::quiet(visible, idle_ms());
-        let pending = shell.page_pending();
-        let held_ms = held_since.map(|t| t.elapsed().as_millis() as u64);
-        let held = rules::held_by_work(pending, held_ms, up.pending_bound_ms);
-        if held && held_since.is_none() {
-            held_since = Some(Instant::now());
-            up.log.event("update.postponed", json!({ "reason": "work in hand", "boundMs": up.pending_bound_ms }));
-        }
-        if quiet && !held {
-            if let Some(ms) = held_ms {
-                let reason = if pending { "bound" } else { "work done" };
-                up.log.event("update.postpone-ended", json!({ "reason": reason, "heldMs": ms }));
+    let (hidden, file) = 'hand_over: loop {
+        let hidden = loop {
+            let visible = app.get_webview_window(WINDOW).map(|w| w.is_visible().unwrap_or(true)).unwrap_or(false);
+            let quiet = rules::quiet(visible, idle_ms());
+            let pending = shell.page_pending();
+            let held_ms = held_since.map(|t| t.elapsed().as_millis() as u64);
+            let held = rules::held_by_work(pending, held_ms, up.pending_bound_ms);
+            if held && held_since.is_none() {
+                held_since = Some(Instant::now());
+                up.log.event("update.postponed", json!({ "reason": "work in hand", "boundMs": up.pending_bound_ms }));
             }
-            break !visible;
+            if quiet && !held {
+                if let Some(ms) = held_ms {
+                    let reason = if pending { "bound" } else { "work done" };
+                    up.log.event("update.postpone-ended", json!({ "reason": reason, "heldMs": ms }));
+                }
+                break !visible;
+            }
+            let wait = if held { up.pending_poll_ms } else { 30_000 };
+            std::thread::sleep(Duration::from_millis(wait));
+        };
+        // The wait can be long: what the server offers now decides, not what it offered then. A withdrawal (a new
+        // signed envelope) or a newer release published in the meantime stops this hand-over.
+        match still_offered(app, up, &origin, &offer) {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = std::fs::remove_file(&path);
+                up.log.event("update.offer-changed", json!({ "version": offer.version }));
+                return back("idle", None);
+            }
+            Err(e) => {
+                // Not confirmed: no hand-over now. The verified file stays; the next look reuses it.
+                up.log.event("update.recheck-failed", json!({ "error": e }));
+                return back("idle", None);
+            }
         }
-        let wait = if held { up.pending_poll_ms } else { 30_000 };
-        std::thread::sleep(Duration::from_millis(wait));
-    };
-    // The wait can be long: what the server offers now decides, not what it offered then. A withdrawal (a new signed
-    // envelope) or a newer release published in the meantime stops this hand-over.
-    match still_offered(app, up, &origin, &offer) {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = std::fs::remove_file(&path);
-            up.log.event("update.offer-changed", json!({ "version": offer.version }));
-            return back("idle", None);
+        up.set(app, "restarting", version.clone());
+        // The last check is made on the handle the installer's file is held by, just before the hand-over.
+        let file = match checked_package(up, &path, &offer, pins.as_deref()) {
+            Ok(f) => f,
+            Err(reason) => {
+                let _ = std::fs::remove_file(&path);
+                up.log.event("update.refused", json!({ "step": "hand-over", "reason": reason }));
+                return back("idle", None);
+            }
+        };
+        // Work the page took up while the offer was confirmed and the package checked (seconds) holds the hand-over
+        // too: back to the wait, within the same bound.
+        let held_ms = held_since.map(|t| t.elapsed().as_millis() as u64);
+        if rules::held_by_work(shell.page_pending(), held_ms, up.pending_bound_ms) {
+            drop(file);
+            if held_since.is_none() {
+                held_since = Some(Instant::now());
+            }
+            up.log.event(
+                "update.postponed",
+                json!({ "reason": "work in hand", "at": "hand-over", "boundMs": up.pending_bound_ms }),
+            );
+            up.set(app, "ready", version.clone());
+            continue 'hand_over;
         }
-        Err(e) => {
-            // Not confirmed: no hand-over now. The verified file stays; the next look reuses it.
-            up.log.event("update.recheck-failed", json!({ "error": e }));
-            return back("idle", None);
-        }
-    }
-    up.set(app, "restarting", version.clone());
-    // The last check is made on the handle the installer's file is held by, just before the hand-over.
-    let file = match checked_package(up, &path, &offer, pins.as_deref()) {
-        Ok(f) => f,
-        Err(reason) => {
-            let _ = std::fs::remove_file(&path);
-            up.log.event("update.refused", json!({ "step": "hand-over", "reason": reason }));
-            return back("idle", None);
-        }
+        break (hidden, file);
     };
     let mut saved = up.store.load();
     let previous = saved.attempt.clone();

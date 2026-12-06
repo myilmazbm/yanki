@@ -11,8 +11,14 @@ interface Call {
   args: Record<string, unknown> | undefined;
 }
 
+/** The shell's word on the window, numbered (presence.rs). */
+interface Word {
+  active: boolean;
+  seq: number;
+}
+
 /** `presence`: what the shell says about the window (`undefined`: a shell from before it said anything). */
-function fakeShell(granted: () => boolean, presence: () => boolean | undefined = () => undefined) {
+function fakeShell(granted: () => boolean, presence: () => Word | undefined = () => undefined) {
   const calls: Call[] = [];
   // One listener per event the page listens to (`desktop://open`, `desktop://update`, `desktop://presence`).
   const callbacks = new Map<number, (event: { payload?: unknown }) => void>();
@@ -23,8 +29,8 @@ function fakeShell(granted: () => boolean, presence: () => boolean | undefined =
       if (cmd === 'plugin:event|listen' && args !== undefined)
         events.set(args.event as string, args.handler as number);
       if (!granted()) return Promise.reject(new Error(`Command ${cmd} not allowed by ACL`));
-      if (cmd === 'desktop_hello') return Promise.resolve({ version: 1, active: presence() });
-      if (cmd === 'desktop_set_pending') return Promise.resolve({ active: presence() });
+      if (cmd === 'desktop_hello') return Promise.resolve({ version: 1, ...presence() });
+      if (cmd === 'desktop_set_pending') return Promise.resolve({ ...presence() });
       return Promise.resolve(null);
     },
     transformCallback(callback: (event: { payload?: unknown }) => void): number {
@@ -115,10 +121,10 @@ describe('desktop bridge module', () => {
   });
 
   it("follows the shell's word on the window and reports the page's work in hand", async () => {
-    let shellSays = false;
+    const shellSays: Word = { active: false, seq: 1 };
     const shell = fakeShell(
       () => true,
-      () => shellSays,
+      () => ({ ...shellSays }),
     );
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = shell.internals;
     let pending = true;
@@ -138,13 +144,18 @@ describe('desktop bridge module', () => {
     expect(shell.calls).toContainEqual({ cmd: 'desktop_set_pending', args: { pending: true } });
 
     // Every change the shell sends; the page is told through its event.
-    shell.emit({ active: true }, 'desktop://presence');
+    shell.emit({ active: true, seq: 2 }, 'desktop://presence');
     expect(desktop.desktopPresence()).toBe(true);
-    shell.emit({ active: 'yes' }, 'desktop://presence');
+    shell.emit({ active: 'yes', seq: 3 }, 'desktop://presence');
     expect(desktop.desktopPresence()).toBe(true);
-    shell.emit({ active: false }, 'desktop://presence');
+    shell.emit({ active: false, seq: 3 }, 'desktop://presence');
     expect(desktop.desktopPresence()).toBe(false);
     expect(changes).toHaveBeenCalledTimes(3);
+    // A word older than the last one applied (an answer computed before a change, arriving after its event): ignored.
+    shell.emit({ active: true, seq: 2 }, 'desktop://presence');
+    expect(desktop.desktopPresence()).toBe(false);
+    shellSays.active = true;
+    shellSays.seq = 1;
 
     // The work ends: said once, at the next look (a hidden page is looked at on its way out too).
     pending = false;
@@ -152,6 +163,8 @@ describe('desktop bridge module', () => {
     await flush();
     const reports = shell.calls.filter((c) => c.cmd === 'desktop_set_pending');
     expect(reports.at(-1)?.args).toEqual({ pending: false });
+    // Its answer carried the stale word (seq 1): the page stays with the newer one.
+    expect(desktop.desktopPresence()).toBe(false);
     document.dispatchEvent(new Event('visibilitychange'));
     expect(shell.calls.filter((c) => c.cmd === 'desktop_set_pending')).toHaveLength(reports.length);
     removeEventListener(desktop.DESKTOP_PRESENCE_EVENT, changes);

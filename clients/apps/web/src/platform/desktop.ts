@@ -47,6 +47,11 @@ export function setDesktopPending(source: () => boolean): void {
   pending = source;
 }
 
+/** The page's work in hand may have changed: told to the shell at once if it did (nothing in a browser). */
+export function desktopPendingChanged(): void {
+  bridge?.pendingChanged();
+}
+
 /** Shows a native notification; `false` when there is no bridge (the caller uses the browser's). */
 export function desktopNotify(
   tag: string,
