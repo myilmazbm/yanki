@@ -71,6 +71,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
 1. **Sözleşme**: M2 ve M3 akışları dosyaları değişmeden iki koşucuda geçer. M4'ün akışları (dosya mesajı, tarama sonucunun
    mesaja yansıması, yüklemeyi sürdürme, indirme yetkisi, kanal adı çakışması, grup adı) eklenir ve dalga 1'in sonunda
    dondurulur (yerel koşu; CI gönderimden sonra).
+   Dondurulan akışlar (2026-12-06; kapanış denetiminin isteğiyle adlarıyla): `file_message_refusals`, `upload_one_part`
+   (yüklemeyi sürdürmenin tel üstündeki parçaları: durum alınan parçaları sayar, yinelenen parça zararsızdır; çok parçalı
+   gerçek sürdürme 2. satırın bütünleştirme testleri ve koşularıdır), `m4_download_authorization`, `m4_preview_rules`,
+   `m4_channel_name_conflict`, `m4_group_rename` ve dosya araması M4'e alındığı için `m4_search_files`.
 2. **Yükleme kesintiden kurtulur**: 100 MB'lık dosya web'de ve masaüstünde yüklenirken ağ üç kez kesilir (parçanın ortasında,
    iki parça arasında, tamamlama isteğinde; her biri 30 sn). Yükleme tamamlanmış parçaları yeniden göndermeden sürer (gönderilen
    bayt ≤ dosya + iki parça), paydaki dosyanın SHA-256'sı kaynağınkine eşittir, tam bir mesaj oluşur, tarama biter ve önizleme
@@ -778,8 +782,26 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   ayrı denetlenir. Tarama ürünün kendi yolundan, gerçek arabellekle; bu makinede gerçek sağlayıcı kullanılabiliyorsa ona
   gider, kullanılamıyorsa her baytı okuyan bir yedek adıyla sapma olarak yazılır (K8 değişmez). Koşu başına yaklaşık 38 GB
   yazılır; dosya klasörü sistem diskindedir ve her koşudan sonra silinir.
-- Çalışıyor: `m4-measure-tools`. Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün),
-  kapanış denetimi.
+- **Kapanış denetimi, birinci bölüm** (2026-12-06; ölçüm ve laboratuvar istemeyen altı satır: 1, 2'nin sunucu yanı, 3'ün
+  yerel yanı, 4, 9, 10; her satıra bir bağımsız okuyucu, her eksiğe onu çürütmeye çalışan ikinci bir okuyucu; yalnız
+  okudular). Altı satırın hepsi "karşılanıyor, eksikleri var": 28 eksikten 24'ü ikinci okumada da durdu. İkisi önemli:
+  **(a) takılan tarama**: sağlayıcı çağrısı süresizdir ve süre denetimi tarama yuvalarını bekleyen aynı döngüdedir; hiç
+  dönmeyen iki çağrı bütün taramayı ve bütün zaman aşımlarını durdurur, dosyalar sonsuza dek "taranıyor"da kalır (3. satır
+  bunun tersini söyler). **(b) açık M3 sekmesiyle depolama yükseltmesi** gerçek bir M3 derlemesiyle hiç koşmadı: akış
+  eski sekmede güncel derlemeyi açıyor, yeni sürümü taklit ediyordu (`flows.md` iki şema sürümü olunca yeniden yazılacağını
+  söylüyordu; artık iki sürüm var). Kalanı, kırılsa hiçbir testin fark etmeyeceği iddialardır (alıcının soketinde ve geçmiş
+  okumalarında dosya mesajı, görünürlük sınırının altındaki üyeye önizleme, takılan pay, pay yokken sohbet, düğüm bir
+  parçayı alırken giderse, "taranıyor" durumunun hiç görülmemesi, doktorun üç yanıtı...). **Liderin kararları (takılan
+  tarama):** süre denetimi yuvayı beklemez; süresi dolan dosya, çağrı hâlâ takılıyken "taranamadı" olur; geç gelen karar
+  yazılmaz (kalıcı durum durur), bir olay satırı düşer; süresini aşan çağrı "takılı" sayılır: olay, sayaç, düğümün sağlığında
+  bozulmuş (hazır kalır), doktor satırı hata; iş parçacığı terk edilmez, yeni yuva açılmaz; çıkış hizmetin yeniden
+  başlatılmasıdır. **(M3 sekmesi):** eski sekme, insanların gerçekten kullandığı M3 derlemesidir (pilotun M3 derlemesinin
+  commit'i); düzenek onu isteğe bağlı kurar ve önbelleğe alır; kaybeden ya da çift gönderen bir davranış çıkarsa düzeltmeden
+  önce lidere gelir (M3 kodu sahadadır, değişemez). İki paket: `m4-audit-fixes-server`, `m4-audit-fixes-web`. Tam sonuç
+  çalışma klasöründedir; kapanış kaydına özetiyle girer. Denetimin ikinci bölümü (2'nin koşuları, 5, 6, 7, 8, 11, 12)
+  ölçüm ve laboratuvardan sonradır.
+- Çalışıyor: `m4-measure-tools`, `m4-audit-fixes-server`, `m4-audit-fixes-web`. Bekleyenler: `m4-measure` (2026-12-10'dan
+  sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
