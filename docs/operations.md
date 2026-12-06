@@ -1448,7 +1448,7 @@ zaten kaydettiği aletleri okur.
 | `delivery.fanout_ms{kind=message_changed}` | dağılım | Düzenleme, tepki ya da silmenin dağıtılması |
 | `delivery.frames` | toplam | Bağlantılara kuyruklanan olay çerçeveleri: düğümün teslim hacmi |
 | `delivery.queue_overflows` | toplam | Çıkış kuyruğu taşmaları (0 olmalı; konuşmanın `ResyncRequired`'ı kuyrukta beklerken gelen taşma ikincisini koymaz) |
-| `delivery.resyncs` | toplam | Bağlantıların kuyruğuna gerçekten konan `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar) |
+| `delivery.resyncs` | toplam | Bağlantılara gönderilen `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar); taşma nedeninde (`queue_overflow`) yalnız taşmanın kuyruğa gerçekten koyduğu sayılır, öteki nedenler kuyruğa verilen her birini sayar |
 | `delivery.gap_fills` | toplam | Sıralayıcının SQL'den doldurduğu boşluklar (sırasız gelen olaylar) |
 | `sql.append_wait_ms{operation=append}` | dağılım | Gönderimde açık SQL bağlantısı bekleme (havuz baskısı) |
 | `sql.statement_ms{operation=append}` | dağılım | Gönderim partisinin kendisi (send→ack'in SQL Server payı) |
