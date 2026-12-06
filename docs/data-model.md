@@ -391,7 +391,7 @@ aralığın orada olduğunun tek kanıtıdır.
 |---|---|
 | PK `id` | İndirme ve önizleme, bağlama (`id IN (...)`), parçaları denetleyen iş, yinelenen tamamlama |
 | `UQ (object_key)` | Süpürücü: satırı yazılmadan yerine alınmış dosya (listelenen anahtar burada aranır) |
-| `IX (message_id, position) INCLUDE (kind, file_name, media_type, size_bytes, width, height, placeholder, scan_status, has_preview) WHERE message_id IS NOT NULL` | Mesaj okuma yolları (gönderimin yayını, geçmiş, `/sync` satırı, yakalama, `/changes`): bir mesajın ekleri sırasıyla, bütün tel alanlarıyla, arama yapmadan; silme yolunun mesajın eklerini bulması (m4-files-message) |
+| `IX (message_id, position) INCLUDE (kind, file_name, media_type, size_bytes, width, height, placeholder, scan_status, has_preview) WHERE message_id IS NOT NULL` | Mesaj okuma yolları (gönderimin yayını, geçmiş, `/sync` satırı, yakalama, `/changes`): bir mesajın ekleri sırasıyla, bütün tel alanlarıyla, arama yapmadan; silme yolunun mesajın eklerini bulması (m4-files-message); arama düğümünün beslemesi (yeni mesajlar, yeniden kurma, değişiklikler, onarım): dosya mesajının eklerinin adı, türü ve boyutu (m4-search-files) |
 | `UQ (thumbnail_of) WHERE thumbnail_of IS NOT NULL` | Önizleme GET'i ve küçük resmin taranması dosyanın küçük resmini bulur; dosya başına tek küçük resim; süpürücü silinen dosyanın küçük resmini bulur |
 | `IX_attachments_unbound (created_at) WHERE message_id IS NULL AND kind = 0` | Süpürücü: yedi günü geçmiş bağlanmamış dosyalar, en eskisi önce; bağlama "süresi geçti" reddi için yaşa bakar |
 | `IX_attachments_pending (created_at) WHERE scan_status = 0` | Tarama kuyruğu (T13): canlı işi olmayan Pending ekler (her biri için `jobs`'un `UQ (dedupe_key)`'inde bir arama) ve tarama süresini aşanlar |
@@ -809,6 +809,14 @@ yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test
   aynı RCSI görüntüsünden gelir: eklerin durumu mesajın `rev`'inin durumudur. Geçmiş, değişiklikler, thread sayfası, iletme,
   yakalama, oynatma, tekrar gönderimin yeniden okuması ve düzenleme / tepki / silme sonuçları hep bu sütunu taşır.
   `/sync` `messages`'a dokunmadığı için değişmez.
+- **Arama beslemesi** (`m4-search-files`, T15; `SearchSql.AttachmentsColumn`). Arama düğümünün dört okuması (yeni mesajlar,
+  yeniden kurma taraması, `message_changes` sayfası, onarımın `seq` aralıkları) aynı kalıbı kendi sütunuyla kullanır: `CASE WHEN
+  m.kind = 2 AND m.deleted_at IS NULL THEN (SELECT a.file_name, a.media_type, a.size_bytes FROM attachments WITH (FORCESEEK
+  (IX_attachments_message_id_position (message_id))) … ORDER BY a.position FOR JSON PATH) END`. Metin mesajının satırı
+  `attachments`'a dokunmaz ve öncekiyle aynı bedeli öder; dosya mesajının satırı indeksin INCLUDE listesinden (anahtar araması
+  olmadan) bir aralık okuması ekler: sayfa başına tek ifade, dosya mesajı başına bir arama. Gönderim yoluna hiçbir şey eklenmez.
+  Tarama sonucu `message_changes` yazmadığı için indeks onu öğrenmez; gerekmez: ad, tür ve boyut yüklemeden sonra değişmez ve
+  arama sonucu durum taşımaz.
 - **Düzenleme ve tepki.** Mesaj `File` ise ek sayısı aynı indekste bir aralıkla sayılır ve sığma denetimi
   `MessageStateSize.AttachmentUnits(n)`'i ekler (formül C#'tan T-SQL'e `CASE` olarak üretilir). Boş gövde 5b'de yalnız `File`
   mesajında kabul edilir (`BodyRequired`). **Silme** `File` mesajının eklerine aynı işlemde `deleted_at` yazar; bağ kalır.
