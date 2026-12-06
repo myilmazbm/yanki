@@ -700,12 +700,64 @@ function joinedTokens(text: string): SearchToken[] {
 }
 
 /**
+ * M4 (T15): the [start, end) ranges of the forms the node indexes beyond the cut name and the
+ * whole name (docs/protocol.md "Dosya adları"): the name without its extension, then inside each
+ * run of parts joined by `_ . : ' , ;` every form of two or more parts (only the run's ends when
+ * it has more than six parts); a form whose tokens are its cut words, or a string already seen,
+ * adds nothing; at most 16. Roughly as the node (`joinedTokens`), enough for the flows' names.
+ */
+function nameForms(name: string): { start: number; end: number }[] {
+  const parts = [...name.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+  }));
+  const forms: { start: number; end: number }[] = [];
+  const seen = new Set<string>([name]);
+  const add = (start: number, end: number): void => {
+    const text = name.slice(start, end);
+    if (forms.length >= 16 || seen.has(text)) return;
+    seen.add(text);
+    const words = (tokens: SearchToken[]): string => tokens.map((t) => t.text).join(' ');
+    if (words(joinedTokens(text)) !== words(searchTokens(text))) forms.push({ start, end });
+  };
+  const [head] = parts;
+  const last = parts.at(-1);
+  const beforeLast = parts.at(-2);
+  if (head !== undefined && last !== undefined && beforeLast !== undefined) {
+    if (name.charAt(last.start - 1) === '.') add(head.start, beforeLast.end);
+  }
+  let first = 0;
+  for (let i = 1; i <= parts.length; i += 1) {
+    const left = parts[i - 1];
+    const right = parts[i];
+    if (left !== undefined && right !== undefined) {
+      if (/^[_.:',;]+$/u.test(name.slice(left.end, right.start))) continue;
+    }
+    const run = parts.slice(first, i);
+    run.forEach((from, s) => {
+      run.forEach((to, e) => {
+        if (e > s && (run.length <= 6 || s === 0 || e === run.length - 1)) add(from.start, to.end);
+      });
+    });
+    first = i;
+  }
+  return forms;
+}
+
+/**
  * M4 (T15): the ranges of a name to mark, as the node marks them: every token of the name cut
- * (`searchTokens`) or uncut (`joinedTokens`) that is one of the query's words, merged into
- * ascending ranges that neither overlap nor touch.
+ * (`searchTokens`), uncut (`joinedTokens`) or of one of its forms (`nameForms`) that is one of the
+ * query's words, merged into ascending ranges that neither overlap nor touch.
  */
 function nameHighlights(name: string, words: ReadonlySet<string>): Json[] {
-  const spans = [...searchTokens(name), ...joinedTokens(name)]
+  const formTokens = nameForms(name).flatMap(({ start, end }) =>
+    joinedTokens(name.slice(start, end)).map((t) => ({
+      text: t.text,
+      start: t.start + start,
+      end: t.end + start,
+    })),
+  );
+  const spans = [...searchTokens(name), ...joinedTokens(name), ...formTokens]
     .filter((t) => words.has(t.text))
     .sort((a, b) => a.start - b.start || a.end - b.end);
   const merged: { start: number; end: number }[] = [];

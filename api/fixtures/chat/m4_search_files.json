@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 4,
-  "description": "M4 (T15, m4-search-files). A file message without a caption is found by each word of its attachment's name (the name is cut at `_` and `.`, so the extension is a word too), by a phrase inside the name, and by the whole name and the name with its extension (the name is indexed uncut too; those ranges are the uncut tokens); its hit has an empty snippet and carries the file (name, media type, size, the ranges of the name that matched); a text message's hit carries no attachments field. `has=file` narrows a text query and is a query on its own; any other value of `has` is 400 like any malformed parameter. A member added after the message without history finds it neither by name nor by the filter. The upload is settled clean (the scan state does not change what search finds; a flow leaves no pending upload in the database its class shares). Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "description": "M4 (T15, m4-search-files). A file message without a caption is found by each word of its attachment's name (the name is cut at `_` and `.`, so the extension is a word too), by a phrase inside the name, and by the strings a person types (the name is indexed in its forms: the whole name, the name without its extension, the joined parts with or without the extension; their ranges are the forms' tokens), so `proje_rapor` and `rapor.pdf` find `proje_rapor.pdf`; its hit has an empty snippet and carries the file (name, media type, size, the ranges of the name that matched); a text message's hit carries no attachments field. `has=file` narrows a text query and is a query on its own; any other value of `has` is 400 like any malformed parameter. A member added after the message without history finds it neither by name nor by the filter. The upload is settled clean (the scan state does not change what search finds; a flow leaves no pending upload in the database its class shares). Needs the host's search role; index-sync waits until the index holds every commit made before it.",
   "seed": {
     "users": ["alice", "bob", "carol"],
     "conversations": [{ "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }]
@@ -139,6 +139,48 @@
       "actor": "carol", "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/search?has=file" },
       "response": { "status": 200, "json": { "results": [] } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "proje_rapor.pdf", "mediaType": "application/pdf", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f2}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f2}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f2}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f2}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004104", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000004104", "body": "", "attachmentIds": ["{{ref:f2}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004104", "id": "{{bind:m3}}", "seq": "3" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m3}}", "seq": "3", "kind": "MESSAGE_KIND_FILE" } } }
+      ]
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m3}}", "rev": "2", "attachments": [{ "id": "{{ref:f2}}", "state": "ATTACHMENT_STATE_CLEAN" }] } } }
+    },
+    { "dir": "server-action", "action": "index-sync" },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=proje_rapor" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m3}}", "snippet": "", "attachments": [{ "name": "proje_rapor.pdf", "highlights": [{ "start": 0, "end": 11 }] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=rapor.pdf" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m3}}", "attachments": [{ "name": "proje_rapor.pdf", "highlights": [{ "start": 6, "end": 15 }] }] }] } }
     }
   ]
 }
