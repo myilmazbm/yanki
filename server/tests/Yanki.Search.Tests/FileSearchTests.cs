@@ -26,7 +26,8 @@ public sealed class FileSearchTests(ITestOutputHelper output)
                 continue;
             }
 
-            foreach (string template in (string[])["ab{0}cd", "12{0}34", "ab{0}12", "12{0}ab"])
+            // Latin letters, digits, both mixes, Hebrew letters (" joins them) and katakana.
+            foreach (string template in (string[])["ab{0}cd", "12{0}34", "ab{0}12", "12{0}ab", "אב{0}גד", "アイ{0}ウエ"])
             {
                 string text = string.Format(CultureInfo.InvariantCulture, template, c);
                 if (TextAnalysis.Tokens(text).Count != 1)
@@ -41,6 +42,9 @@ public sealed class FileSearchTests(ITestOutputHelper output)
         }
 
         output.WriteLine("joiners: " + string.Join(" ", joiners.Distinct().Select(c => $"U+{(int)c:X4}")));
+
+        // The runs of a name's forms (NameForms) are joined by exactly these characters.
+        Assert.Equal(NameForms.JoinerCharacters.Order(), joiners.Distinct().Order());
 
         // What the word-break rules are known for (and what file names use).
         Assert.Contains('_', joiners);
@@ -104,35 +108,51 @@ public sealed class FileSearchTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task The_whole_name_and_its_parts_with_joiners_are_found_through_the_uncut_value()
+    public async Task A_name_is_found_by_the_strings_a_person_types_and_by_nothing_else()
     {
         await using TestIndex index = await TestIndex.OpenAsync();
         Guid conversation = Guid.NewGuid();
         SearchScope[] scopes = [TestIndex.Scope(conversation)];
         SearchDocument file = FileDoc(conversation, 1, string.Empty, At, ("rapor_2024.final.xlsx", 1), ("rapor.pdf", 1));
-        SearchDocument captioned = FileDoc(conversation, 2, "aylik", At.AddMinutes(1), ("ozet.pdf", 1), ("butce.xlsx", 1));
-        await index.ApplyAsync([file, captioned]);
+        SearchDocument prefixed = FileDoc(conversation, 2, string.Empty, At.AddMinutes(1), ("proje_rapor.pdf", 1));
+        SearchDocument form = FileDoc(conversation, 3, string.Empty, At.AddMinutes(2), ("ik_izin_formu.docx", 1));
+        SearchDocument captioned = FileDoc(conversation, 4, "aylik", At.AddMinutes(3), ("ozet.pdf", 1), ("butce.xlsx", 1));
+        await index.ApplyAsync([file, prefixed, form, captioned]);
 
-        // A query is not cut: each of these is a token (or a phrase of tokens) of the uncut name only.
-        foreach (string query in (string[])["rapor.pdf", "rapor_2024.final.xlsx", "final.xlsx", "rapor_2024"])
+        // A query is not cut: each of these is one token (or a phrase of tokens) of one form of a name.
+        (string Query, SearchDocument[] Found)[] cases =
+        [
+            ("rapor_2024.final.xlsx", [file]), ("final.xlsx", [file]), ("rapor_2024", [file]),
+            ("rapor_2024.final", [file]), ("2024.final.xlsx", [file]),
+            ("proje_rapor", [prefixed]), ("proje_rapor.pdf", [prefixed]), ("rapor.pdf", [prefixed, file]),
+            ("ik_izin_formu", [form]), ("izin_formu", [form]), ("izin_formu.docx", [form]), ("formu.docx", [form]), ("ik_izin", [form]),
+        ];
+        foreach ((string query, SearchDocument[] found) in cases)
         {
-            Assert.Equal(file.MessageId, Assert.Single((await index.SearchAsync(query, scopes)).Hits).MessageId);
+            Assert.Equal(found.Select(d => d.MessageId), (await index.SearchAsync(query, scopes)).Hits.Select(h => h.MessageId));
         }
 
-        // The accepted limit (docs/protocol.md): a part that ends inside a joined token is neither.
-        Assert.Empty((await index.SearchAsync("rapor_2024.final", scopes)).Hits);
+        // No form and no word sequence of a name: nothing (a part of a word is the typo tolerance's, as anywhere).
+        foreach (string query in (string[])["izin.docx", "rapor_final", "proje.pdf", "\"ik formu\""])
+        {
+            Assert.Empty((await index.SearchAsync(query, scopes)).Hits);
+        }
 
-        // No phrase runs from the cut value into the uncut one, from a name into the next, or from the caption into a name.
-        Assert.Empty((await index.SearchAsync("\"pdf rapor.pdf\"", scopes)).Hits);
-        Assert.Empty((await index.SearchAsync("\"final.xlsx rapor\"", scopes)).Hits);
-        Assert.Empty((await index.SearchAsync("\"ozet.pdf butce\"", scopes)).Hits);
-        Assert.Empty((await index.SearchAsync("\"aylik ozet.pdf\"", scopes)).Hits);
-        Assert.Empty((await index.SearchAsync("\"aylik ozet\"", scopes)).Hits);
+        // No phrase runs from one form into the next, from a name into the next, or from the caption into a name.
+        foreach (string query in (string[])["\"pdf rapor.pdf\"", "\"proje_rapor rapor.pdf\"", "\"ik_izin izin_formu\"", "\"final.xlsx rapor\"", "\"ozet.pdf butce\"", "\"aylik ozet.pdf\"", "\"aylik ozet\""])
+        {
+            Assert.Empty((await index.SearchAsync(query, scopes)).Hits);
+        }
 
-        // Highlights: a match of the uncut value alone, and matches of both values merged into ascending ranges.
-        SearchHitRecord uncut = Assert.Single((await index.SearchAsync("final.xlsx", scopes)).Hits);
-        Assert.Equal([new SearchHighlight(11, 21)], uncut.Attachments![0].Highlights!);
-        Assert.Empty(uncut.Attachments[1].Highlights!);
+        // Highlights: a match of a new form, and a query that matches several forms, merged into ascending ranges.
+        SearchHitRecord stem = Assert.Single((await index.SearchAsync("proje_rapor", scopes)).Hits);
+        Assert.Equal([new SearchHighlight(0, 11)], stem.Attachments![0].Highlights!);
+        SearchHitRecord based = (await index.SearchAsync("rapor.pdf", scopes)).Hits[0];
+        Assert.Equal([new SearchHighlight(6, 15)], based.Attachments![0].Highlights!);
+        SearchHitRecord ends = Assert.Single((await index.SearchAsync("ik_izin formu.docx", scopes)).Hits);
+        Assert.Equal([new SearchHighlight(0, 7), new SearchHighlight(8, 18)], ends.Attachments![0].Highlights!);
+        SearchHitRecord overlapping = Assert.Single((await index.SearchAsync("izin_formu ik_izin", scopes)).Hits);
+        Assert.Equal([new SearchHighlight(0, 13)], overlapping.Attachments![0].Highlights!);
         SearchHitRecord both = Assert.Single((await index.SearchAsync("rapor rapor_2024 final final.xlsx", scopes)).Hits);
         Assert.Equal([new SearchHighlight(0, 10), new SearchHighlight(11, 21)], both.Attachments![0].Highlights!);
         Assert.Equal([new SearchHighlight(0, 5)], both.Attachments[1].Highlights!);

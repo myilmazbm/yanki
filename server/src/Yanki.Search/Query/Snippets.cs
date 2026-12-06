@@ -11,8 +11,8 @@ namespace Yanki.Search.Query;
 /// query token (a quoted single word: its exact form only; P20 (hc) (2): an exact "4712" hit does not mark "471"). A body of at most 200 units is the snippet whole; a longer one is cut to a 200-unit window that
 /// starts 40 units before the first highlight (at the start when there is none), earlier when the body ends within the
 /// window, and never splits a surrogate pair (K9 box). An attachment's name (M4, m4-search-files) is marked by the same
-/// rule, whole (a name is at most 100 units), in both of its indexed values: cut into words
-/// (<see cref="TextAnalysis.NameWords"/>) and uncut, the ranges merged.
+/// rule, whole (a name is at most 100 units), in every one of its indexed forms (<see cref="NameForms"/>), the ranges
+/// merged.
 /// </summary>
 internal static class Snippets
 {
@@ -67,24 +67,30 @@ internal static class Snippets
 
     /// <summary>
     /// The ranges of <paramref name="name"/> (an attachment's name, whole) whose words match <paramref name="terms"/>, in
-    /// UTF-16 units of the name: the words of both indexed values, cut (<see cref="TextAnalysis.NameWords"/> keeps every
-    /// unit in place) and uncut. A token of the uncut name contains the cut words inside it, so the two lists are merged
-    /// into ascending ranges that neither overlap nor touch.
+    /// UTF-16 units of the name: the tokens of every indexed form (<see cref="NameForms.Of"/>, each token with its offsets
+    /// in the name). The forms overlap (a joined token contains the cut words inside it), so the ranges are merged into
+    /// ascending ranges that neither overlap nor touch.
     /// </summary>
     public static SearchHighlight[] NameHighlights(string name, HighlightTerms terms)
     {
-        string words = TextAnalysis.NameWords(name);
-        List<(int Start, int End)> ranges = Ranges(words, terms);
-        if (!string.Equals(words, name, StringComparison.Ordinal))
+        if (terms.Exact.Count == 0)
         {
-            List<(int Start, int End)> uncut = Ranges(name, terms);
-            if (uncut.Count > 0)
+            return [];
+        }
+
+        var ranges = new List<(int Start, int End)>();
+        foreach (NameForm form in NameForms.Of(name))
+        {
+            foreach (AnalyzedToken token in form.Tokens)
             {
-                ranges.AddRange(uncut);
-                ranges.Sort();
+                if (terms.Exact.Contains(token.Text) || terms.Stems.Contains(TextStemmer.Stem(token.Text)))
+                {
+                    ranges.Add((token.Start, token.End));
+                }
             }
         }
 
+        ranges.Sort();
         var highlights = new List<SearchHighlight>(ranges.Count);
         foreach ((int start, int end) in ranges)
         {

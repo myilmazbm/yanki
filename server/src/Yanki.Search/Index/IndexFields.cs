@@ -20,9 +20,10 @@ namespace Yanki.Search.Index;
 /// fields under a key derived from the conversation and the seq, <see cref="Placeholder"/> = 2. Neither matches text or
 /// is ever a result; they are there to be counted. Text fields carry no norms (nothing scores).
 /// Index format 5 (m4-search-files): a file message's attachment names are further values of <see cref="Exact"/> and
-/// <see cref="Stem"/> after the body, each twice: cut into words by <see cref="Analysis.TextAnalysis.NameWords"/>, then
-/// uncut (left out when the cut changed nothing), every value <see cref="Analysis.TextAnalysis.ValueGap"/> positions from
-/// the next; its attachments are stored (<see cref="Files"/>), and it holds the term <see cref="FileTerm"/> in
+/// <see cref="Stem"/> after the body, each in its <see cref="Analysis.NameForms">forms</see>: cut into words by
+/// <see cref="Analysis.TextAnalysis.NameWords"/>, the whole name uncut, the name without its extension and the joined
+/// runs' forms (at most 16 beyond the first two), every value <see cref="Analysis.TextAnalysis.ValueGap"/> positions
+/// from the next; its attachments are stored (<see cref="Files"/>), and it holds the term <see cref="FileTerm"/> in
 /// <see cref="HasFile"/>.
 /// </remarks>
 internal static class IndexFields
@@ -177,16 +178,12 @@ internal static class IndexFields
             document.Add(new StringField(HasFile, FileTerm, Field.Store.NO));
             foreach (SearchAttachment attachment in attachments)
             {
-                string name = attachment.Name ?? string.Empty;
-                string words = Analysis.TextAnalysis.NameWords(name);
-                document.Add(new Field(Exact, words, TextType));
-                document.Add(new Field(Stem, words, TextType));
-                if (!string.Equals(words, name, StringComparison.Ordinal))
+                // The name's forms (the cut words, the whole name, the forms a person types): a query is not cut, so a
+                // name is held in the strings a person can type, each one more value.
+                foreach (Analysis.NameForm form in Analysis.NameForms.Of(attachment.Name ?? string.Empty))
                 {
-                    // The name uncut, as one more value: a query is not cut, so "rapor.pdf" or the whole name is one of
-                    // its tokens (or their phrase) here; when the cut changed nothing, the cut value already is it.
-                    document.Add(new Field(Exact, name, TextType));
-                    document.Add(new Field(Stem, name, TextType));
+                    document.Add(new Field(Exact, form.Text, TextType));
+                    document.Add(new Field(Stem, form.Text, TextType));
                 }
 
                 document.Add(new StoredField(Files, EncodeFile(attachment)));
