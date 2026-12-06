@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "description": "The v1 contract freeze (docs/m3-plan.md T15): frozen flows and files with the SHA-256 of their text (LF line ends), and the fixtures left out with the reason. A fixture that is neither frozen nor left out fails the check; only the lead edits this file. A change to a frozen entry is its own commit that runs the check with YANKI_UPDATE_CONTRACT_LOCK=1 (digests of listed entries only); a new chat flow of the build's level is frozen by also setting YANKI_FREEZE_CONTRACT_FLOWS=1 (the M4 flows were frozen so on 2026-12-06, docs/m4-plan.md T14).",
+  "description": "The v1 contract freeze (docs/m3-plan.md T15): frozen flows and files with the SHA-256 of their text (LF line ends), and the fixtures left out with the reason. A fixture that is neither frozen nor left out fails the check; only the lead edits this file. A change to a frozen entry is its own commit that runs the check with YANKI_UPDATE_CONTRACT_LOCK=1 (digests of listed entries only); a new chat flow of the build\u0027s level is frozen by also setting YANKI_FREEZE_CONTRACT_FLOWS=1 (the M4 flows were frozen so on 2026-12-06, docs/m4-plan.md T14).",
   "flows": {
     "api/fixtures/chat/audit_digest_shape.json": "93f44ad9bec255affb27dca37a0e8a6c9876f7d20cd56b96959849c4213926bf",
     "api/fixtures/chat/channel_archive.json": "0ea843e27386e0bc1ce19e1bca10ce768c0b923b5ceb32d4137a784dd6a29207",
@@ -25,6 +25,7 @@
     "api/fixtures/chat/m4_download_authorization.json": "6866e57753bb097d5f81e5ca93cece262ed6caa06d6827b9a19ec58791d2afec",
     "api/fixtures/chat/m4_group_rename.json": "093566692519b3b83f1f67441acb785032e7763f866cd95b18da9c5d80fa76ed",
     "api/fixtures/chat/m4_preview_rules.json": "e8944be8e1b1b673cf6ae3e937d2abe93e7769afa935bf1ac3dcbafbc2b659c6",
+    "api/fixtures/chat/m4_search_files.json": "484252d907eac487ae119d53cebb5415606ae010b3a3b1e8c579c818527a5dcf",
     "api/fixtures/chat/management_bucket.json": "50bc4914236fcb4d2bb072487d38311d1a7eb31c01fc41a7a17b609ca76d0eef",
     "api/fixtures/chat/mention_counter.json": "bd9a3cc141f07e663a13dd0fbb3e8d9c99163e7a3de3c82c9faa2fe39995cc39",
     "api/fixtures/chat/mention_everyone.json": "9e20e6a14e1c3de5cb196eed65e92c2cbb054868d0215153afb90f98d02d2030",
@@ -74,7 +75,7 @@
   },
   "files": {
     "api/proto/yanki/v1/frames.proto": "9a35a7d26d045b179852c3b2103945c381af5766f80e969c58ea8712bffda544",
-    "api/openapi/yanki.v1.json": "1d1417834ad13d41c3ded200d61e9a2a0ee5fbba2f1ccf08bd762058febe08d5",
+    "api/openapi/yanki.v1.json": "65bf027e964f9c43501d153258833d099b72d11d40a9a2a09b7470ee5cd33e1c",
     "api/emoji/emoji-15.1.txt": "7d02b0c0e712bc884b98cd9b84244695b9b003ca1002ff6ecc5ab3d7acb7d725",
     "api/fixtures/audit/digest_vectors.json": "9263e74b2ae1010b5e7196dd8c99c67c6fa6c8cc7df6f8ba79a00c192d14a2ee"
   },
