@@ -197,6 +197,62 @@ public sealed class FileTrafficTests
     }
 
     [Fact]
+    public void An_item_that_runs_while_the_snapshot_is_read_keeps_its_stretch()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        long now = 1_000_000 * ms;
+        Action? held = null;
+        using var probe = new ThreadPoolProbe(item => held = item, () => now);
+        long start = now;
+        probe.Tick();
+        now += 500 * ms;
+
+        // The held item runs at the moment the snapshot has read its first source: its stretch is still in the snapshot.
+        probe.AfterFirstRead = () =>
+        {
+            held?.Invoke();
+            held = null;
+        };
+        IReadOnlyList<(long From, long To)> stretches = probe.StallsSnapshot();
+        Assert.Equal(400 * ms, Stalls.Within(stretches, start, start + (60_000 * ms)));
+    }
+
+    [Fact]
+    public void A_phase_the_thread_pool_probe_did_not_sample_is_invalid()
+    {
+        FileSummary unmeasured = Held() with { ThreadPoolStallMs = double.NaN };
+        (List<string> invalid, List<Check> checks) = Judge(unmeasured);
+        Assert.Contains(LoadReport.ThreadPoolNoSample, invalid);
+        Assert.DoesNotContain(checks, static c => c.Name.StartsWith("files.upload.", StringComparison.Ordinal));
+        Assert.Equal("invalid: generator not measured", Decide(unmeasured).Rule);
+
+        // Without an upload phase nothing is asked of the probe.
+        Assert.DoesNotContain(LoadReport.ThreadPoolNoSample, Judge(unmeasured with { HasPhase = false }).Invalid);
+    }
+
+    [Fact]
+    public async Task The_file_traffic_starts_the_thread_pool_probe_with_the_phase()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        LoadOptions options = LoadOptions.Parse(["--endpoints", "ws://127.0.0.1:1/ws"], TextWriter.Null)!;
+        var files = new FileMetrics(options);
+        long from = Stopwatch.GetTimestamp();
+        files.SetPhase(from, from + (200 * ms));
+        using var invoker = new HttpMessageInvoker(new SocketsHttpHandler());
+        await using var traffic = new FileTraffic(options, new RunContext(options, new RunMetrics("pool-probe"), [], invoker), files);
+
+        // No chat sender: the slots idle; the probe's items are queued and run inside the phase's window.
+        traffic.Start([], []);
+        long deadline = Stopwatch.GetTimestamp() + (10_000 * ms);
+        while (files.ThreadPoolLateness!.Count == 0 && Stopwatch.GetTimestamp() < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(files.ThreadPoolLateness.Count > 0, "the probe ran an item inside the phase");
+    }
+
+    [Fact]
     public void The_stall_sums_are_cut_by_the_phase_window()
     {
         long ms = Stopwatch.Frequency / 1000;
@@ -299,7 +355,9 @@ public sealed class FileTrafficTests
         Assert.Equal(expectedClock, summary.ClockStallMs, 6);
         Assert.Equal(250, summary.SchedulerStallMs, 6);
         Assert.Equal(1_500, summary.StallBoundMs, 6);
-        Assert.Equal(0, summary.ThreadPoolStallMs);
+
+        // No thread-pool probe sample in the phase: no sum (NaN, written as null), not zero.
+        Assert.True(double.IsNaN(summary.ThreadPoolStallMs));
 
         // The thread-pool probe (its pool and clock injected): an item late long before the phase does not count, one
         // across the phase's start counts its inside part, one inside counts whole, one after the tail does not.

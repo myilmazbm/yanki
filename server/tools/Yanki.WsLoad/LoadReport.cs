@@ -242,6 +242,10 @@ internal static class LoadReport
     /// </summary>
     public const double GeneratorStallShare = 0.005;
 
+    /// <summary>The invalid reason when the thread-pool probe measured nothing in the upload phase.</summary>
+    public const string ThreadPoolNoSample =
+        "the thread-pool probe took no sample in the upload phase: whether the generator's thread pool stalled is not known";
+
     /// <summary>
     /// The lead's rule for the upload phase's load (decisions of 2026-12-06, the first round's 2 and the second round's
     /// 1 and 2). The generator was late when M3's saturation rule trips (scheduler lag p99 or CPU, as in
@@ -251,7 +255,8 @@ internal static class LoadReport
     /// same of M3's scheduler-lag probe, or the same of the thread-pool probe (<see cref="ThreadPoolProbe"/>: the upload
     /// slots run on the thread pool, which neither other sum sees), exceeds <see cref="GeneratorStallShare"/> of the
     /// nominal window. A late
-    /// generator makes the run invalid, with or without a symptom. Otherwise each symptom of a load the node did not take
+    /// generator makes the run invalid, with or without a symptom; so does a thread-pool probe that took no sample in the
+    /// phase (<see cref="ThreadPoolNoSample"/>: whether the generator stalled is not known). Otherwise each symptom of a load the node did not take
     /// is a failed check named for it: <c>files.upload.inFlight</c>, <c>files.upload.pace</c>,
     /// <c>files.upload.boundInWindow</c>. The bytes a slot's clock gave up are no check: they are reported (a short stall
     /// of the generator gives some up and the pace still holds). Failed uploads (their pauses lower the pace) are failed
@@ -309,6 +314,12 @@ internal static class LoadReport
             var invalid = new List<string>(own.Select(reason => Text($"generator late in the upload phase: {reason}")));
             invalid.AddRange(seen.Select(c => Text($"upload phase not applied (the generator was late: {generator}): {Describe(c)}")));
             return new UploadLoadDecision("invalid: generator late", generator, invalid, []);
+        }
+
+        if (f.HasPhase && double.IsNaN(f.ThreadPoolStallMs))
+        {
+            // A run that could not tell whether its generator stalled is not a measurement: no verdict on the product.
+            return new UploadLoadDecision("invalid: generator not measured", ThreadPoolNoSample, [ThreadPoolNoSample], []);
         }
 
         string rule = seen.Length == 0
@@ -631,7 +642,7 @@ internal static class LoadReport
             output.WriteLine(Text(
                 $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
             UploadLoadDecision load = DecideUploadLoad(s, files, thresholds);
-            output.WriteLine(Text($"upload phase load: {load.Rule} (generator: {load.Generator}); release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; thread pool lateness p99 {files.ThreadPoolLateness.P99:F2} ms, max {files.ThreadPoolLateness.Max:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))}, thread pool {files.ThreadPoolStallMs:F0} ms (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
+            output.WriteLine(Text($"upload phase load: {load.Rule} (generator: {load.Generator}); release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; thread pool lateness p99 {files.ThreadPoolLateness.P99:F2} ms, max {files.ThreadPoolLateness.Max:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))}, thread pool {(double.IsNaN(files.ThreadPoolStallMs) ? "no samples" : Text($"{files.ThreadPoolStallMs:F0} ms"))} (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
             if (files.SenderIdleEpisodes > 0)
             {
                 output.WriteLine(Text($"upload phase: a slot found no welcomed free chat sender {files.SenderIdleEpisodes} time(s), {files.SenderIdleSeconds:F1} s in all (longest {files.MaxSenderIdleMs:F0} ms)"));
@@ -753,7 +764,7 @@ internal static class LoadReport
             WriteNumber(json, "threadPoolLatenessMaxMs", f.ThreadPoolLateness.Max);
             WriteNumber(json, "stallBoundMs", f.StallBoundMs);
             json.WriteString("stallWindow", "[nominalFrom, phaseTo); a stall is the part of a lateness above 100 ms, each moment counted once; the bound is 0.5 % of the nominal window; the thread pool has its own sum because the upload slots run there");
-            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or any of the three stall sums over its bound); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
+            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or any of the three stall sums over its bound) or not measured (the thread-pool probe took no sample in the phase: threadPoolStallMs null); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
             json.WriteEndObject();
             json.WriteStartObject("uploadPaceMBps");
             json.WriteNumber("count", f.UploadPaceMBps.Length);

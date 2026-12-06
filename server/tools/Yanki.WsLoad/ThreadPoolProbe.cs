@@ -42,6 +42,9 @@ internal sealed class ThreadPoolProbe : IDisposable
     /// <summary>Each probe item's lateness (ran − queued), for the items queued in the counted moments.</summary>
     public Histogram Lateness { get; } = new();
 
+    /// <summary>A test's hook: runs inside <see cref="StallsSnapshot"/> between its two reads.</summary>
+    internal Action? AfterFirstRead { get; set; }
+
     /// <summary>Starts the probe's thread (once).</summary>
     public void Start()
     {
@@ -58,15 +61,18 @@ internal sealed class ThreadPoolProbe : IDisposable
     /// </summary>
     public IReadOnlyList<(long From, long To)> StallsSnapshot()
     {
+        // The outstanding item first, then the list: an item that runs in between has added its stretch (under the
+        // lock) before it cleared its queued moment, so it is in the copied list; read the other way round it would be
+        // in neither. The open stretch overlapping the item's own is harmless: the sum counts each moment once.
+        long queued = Interlocked.Read(ref _queuedAt);
+        long now = _now();
+        AfterFirstRead?.Invoke();
         List<(long From, long To)> stretches;
         lock (_stalls)
         {
             stretches = [.. _stalls];
         }
 
-        // Overlapping the stretch its item adds when it runs meanwhile is harmless: the sum counts each moment once.
-        long queued = Interlocked.Read(ref _queuedAt);
-        long now = _now();
         if (queued != NotQueued && now > queued + _stallTicks)
         {
             stretches.Add((queued + _stallTicks, now));

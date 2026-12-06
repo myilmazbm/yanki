@@ -515,7 +515,8 @@ internal sealed record FileSummary
 
     /// <summary>
     /// The thread-pool probe's stalls cut by the same window: the time a probe item waited more than 100 ms for the
-    /// generator's thread pool, where the upload slots run (<see cref="ThreadPoolProbe.StallsSnapshot"/>), in ms.
+    /// generator's thread pool, where the upload slots run (<see cref="ThreadPoolProbe.StallsSnapshot"/>), in ms; NaN
+    /// when the probe took no sample in the window (the run is then invalid: <see cref="LoadReport.DecideUploadLoad"/>).
     /// </summary>
     public double ThreadPoolStallMs { get; init; }
 
@@ -570,6 +571,11 @@ internal sealed record FileSummary
         double ms = 1000.0 / frequency;
         double clockStall = f.HasPhase && f.ClockStalls is { } clockStalls ? Stalls.Within(clockStalls(), f.NominalFrom, f.PhaseTo) * ms : 0;
         double poolStall = f.HasPhase && f.ThreadPoolStalls is { } poolStalls ? Stalls.Within(poolStalls(), f.NominalFrom, f.PhaseTo) * ms : 0;
+        if (f.HasPhase && poolStall == 0 && (f.ThreadPoolLateness?.Count ?? 0) == 0)
+        {
+            // The probe queued no item in the phase and has no stretch there: it did not measure, which is not "no stall".
+            poolStall = double.NaN;
+        }
         double schedulerStall = double.NaN;
         if (f.HasPhase && metrics.LagTimeline is { } timeline && HasSamples(timeline, f.NominalFrom, f.PhaseTo))
         {
