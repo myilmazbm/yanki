@@ -138,6 +138,65 @@ public sealed class FileTrafficTests
     }
 
     [Fact]
+    public void A_thread_pool_stalled_beyond_the_bound_is_the_generators_and_under_it_a_slow_node_fails_on_the_pace()
+    {
+        // The slots run on the thread pool: its stalls above the bound with a missed pace make the run invalid, by name.
+        FileSummary stalledPool = Held() with { ThreadPoolStallMs = 1_600, AchievedBytesPerSecond = 120e6 };
+        (List<string> invalid, List<Check> checks) = Judge(stalledPool);
+        Assert.Contains(invalid, static r => r.Contains("thread pool lateness above 100 ms sums to 1600 ms", StringComparison.Ordinal));
+        Assert.DoesNotContain(checks, static c => c.Name.StartsWith("files.upload.", StringComparison.Ordinal));
+        Assert.Equal("invalid: generator late", Decide(stalledPool).Rule);
+        Assert.Contains("thread pool", Decide(stalledPool).Generator, StringComparison.Ordinal);
+
+        // Under the bound, the node slow: failed on the pace, valid.
+        FileSummary slowNode = Held() with { ThreadPoolStallMs = 300, AchievedBytesPerSecond = 100e6 };
+        (List<string> slowInvalid, List<Check> slowChecks) = Judge(slowNode);
+        Assert.Empty(slowInvalid);
+        Assert.False(slowChecks.Single(static c => c.Name == "files.upload.pace").Passed);
+        Assert.Equal("failed: the node did not take the load (the generator was on time)", Decide(slowNode).Rule);
+    }
+
+    [Fact]
+    public void The_thread_pool_probe_keeps_the_lateness_above_100_ms_as_one_stretch()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        long now = 1_000_000 * ms;
+        long delay = 300 * ms;
+        int queued = 0;
+
+        // The injected pool runs the item 300 ms after it was queued: one stretch from queued + 100 ms to the run.
+        using var late = new ThreadPoolProbe(item => { queued++; now += delay; item(); }, () => now);
+        long first = now;
+        late.Tick();
+        Assert.Equal((first + (100 * ms), first + (300 * ms)), Assert.Single(late.StallsSnapshot()));
+        Assert.Equal(1, late.Lateness.Count);
+        Assert.InRange(late.Lateness.MaxMs, 299.9, 300.1);
+
+        // A pool that runs the item at once: no stretch.
+        delay = 0;
+        using var prompt = new ThreadPoolProbe(item => { queued++; now += delay; item(); }, () => now);
+        prompt.Tick();
+        prompt.Tick();
+        Assert.Empty(prompt.StallsSnapshot());
+        Assert.Equal(2, prompt.Lateness.Count);
+
+        // Only one item is outstanding: a pool that has not run it is not given a second, and its wait is a stretch so far.
+        Action? held = null;
+        using var backlog = new ThreadPoolProbe(item => { queued++; held = item; }, () => now);
+        int before = queued;
+        long start = now;
+        backlog.Tick();
+        now += 50 * ms;
+        backlog.Tick();
+        Assert.Equal(before + 1, queued);
+        Assert.Empty(backlog.StallsSnapshot());
+        now += 450 * ms;
+        Assert.Equal((start + (100 * ms), now), Assert.Single(backlog.StallsSnapshot()));
+        held!();
+        Assert.Equal((start + (100 * ms), start + (500 * ms)), Assert.Single(backlog.StallsSnapshot()));
+    }
+
+    [Fact]
     public void The_stall_sums_are_cut_by_the_phase_window()
     {
         long ms = Stopwatch.Frequency / 1000;
@@ -179,6 +238,9 @@ public sealed class FileTrafficTests
             await using var traffic = new FileTraffic(options, new RunContext(options, runMetrics, [], invoker), wired);
             Assert.NotNull(wired.ClockStalls);
             Assert.Empty(wired.ClockStalls());
+            Assert.NotNull(wired.ThreadPoolStalls);
+            Assert.Empty(wired.ThreadPoolStalls());
+            Assert.NotNull(wired.ThreadPoolLateness);
         }
 
         // The real clock thread held up once (its tick blocked inside the phase test, as a collection or a preempted
@@ -237,6 +299,26 @@ public sealed class FileTrafficTests
         Assert.Equal(expectedClock, summary.ClockStallMs, 6);
         Assert.Equal(250, summary.SchedulerStallMs, 6);
         Assert.Equal(1_500, summary.StallBoundMs, 6);
+        Assert.Equal(0, summary.ThreadPoolStallMs);
+
+        // The thread-pool probe (its pool and clock injected): an item late long before the phase does not count, one
+        // across the phase's start counts its inside part, one inside counts whole, one after the tail does not.
+        long now = 0;
+        long delay = 0;
+        using var pool = new ThreadPoolProbe(item => { now += delay; item(); }, () => now, at => files.PhaseOf(at) == FileMetrics.InPhase);
+        foreach ((long at, long lateMs) in new[] { (from - (5_000 * ms), 1_000L), (from - (200 * ms), 600L), (from + (20_000 * ms), 400L), (files.PhaseTo + (1_000 * ms), 900L) })
+        {
+            now = at;
+            delay = lateMs * ms;
+            pool.Tick();
+        }
+
+        files.ThreadPoolStalls = pool.StallsSnapshot;
+        files.ThreadPoolLateness = pool.Lateness;
+        FileSummary withPool = FileSummary.From(files, metrics);
+        Assert.Equal(400 + 300, withPool.ThreadPoolStallMs, 6);
+        Assert.Equal(1, withPool.ThreadPoolLateness.Count);
+        Assert.InRange(withPool.ThreadPoolLateness.Max, 399.9, 400.1);
     }
 
     [Fact]

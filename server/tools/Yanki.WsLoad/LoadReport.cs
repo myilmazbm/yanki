@@ -247,8 +247,10 @@ internal static class LoadReport
     /// 1 and 2). The generator was late when M3's saturation rule trips (scheduler lag p99 or CPU, as in
     /// <see cref="Evaluate"/>), when the release clock's own lateness (each clock tick against the due time of the blocks
     /// it released, in the phase) has a p99 above <see cref="Thresholds.MaxReleaseClockLatenessP99Ms"/>, or when its own
-    /// stalls could explain a missed pace: the release clock's lateness above 100 ms summed over the phase's window, or
-    /// the same of M3's scheduler-lag probe, exceeds <see cref="GeneratorStallShare"/> of the nominal window. A late
+    /// stalls could explain a missed pace: the release clock's lateness above 100 ms summed over the phase's window, the
+    /// same of M3's scheduler-lag probe, or the same of the thread-pool probe (<see cref="ThreadPoolProbe"/>: the upload
+    /// slots run on the thread pool, which neither other sum sees), exceeds <see cref="GeneratorStallShare"/> of the
+    /// nominal window. A late
     /// generator makes the run invalid, with or without a symptom. Otherwise each symptom of a load the node did not take
     /// is a failed check named for it: <c>files.upload.inFlight</c>, <c>files.upload.pace</c>,
     /// <c>files.upload.boundInWindow</c>. The bytes a slot's clock gave up are no check: they are reported (a short stall
@@ -282,6 +284,11 @@ internal static class LoadReport
         if (!double.IsNaN(f.SchedulerStallMs) && f.SchedulerStallMs > f.StallBoundMs)
         {
             own.Add(Text($"scheduler lag above 100 ms sums to {f.SchedulerStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window)"));
+        }
+
+        if (f.ThreadPoolStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"thread pool lateness above 100 ms sums to {f.ThreadPoolStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window; the upload slots run on the thread pool)"));
         }
 
         late.AddRange(own);
@@ -623,7 +630,8 @@ internal static class LoadReport
         {
             output.WriteLine(Text(
                 $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
-            output.WriteLine(Text($"upload phase load: {DecideUploadLoad(s, files, thresholds).Rule}; release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))} (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
+            UploadLoadDecision load = DecideUploadLoad(s, files, thresholds);
+            output.WriteLine(Text($"upload phase load: {load.Rule} (generator: {load.Generator});release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; thread pool lateness p99 {files.ThreadPoolLateness.P99:F2} ms, max {files.ThreadPoolLateness.Max:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))}, thread pool {files.ThreadPoolStallMs:F0} ms (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
             if (files.SenderIdleEpisodes > 0)
             {
                 output.WriteLine(Text($"upload phase: a slot found no welcomed free chat sender {files.SenderIdleEpisodes} time(s), {files.SenderIdleSeconds:F1} s in all (longest {files.MaxSenderIdleMs:F0} ms)"));
@@ -740,9 +748,12 @@ internal static class LoadReport
             WriteNumber(json, "releaseClockLatenessP99Ms", f.ClockTickLateness.P99);
             WriteNumber(json, "releaseClockStallMs", f.ClockStallMs);
             WriteNumber(json, "schedulerLagStallMs", f.SchedulerStallMs);
+            WriteNumber(json, "threadPoolStallMs", f.ThreadPoolStallMs);
+            WriteNumber(json, "threadPoolLatenessP99Ms", f.ThreadPoolLateness.P99);
+            WriteNumber(json, "threadPoolLatenessMaxMs", f.ThreadPoolLateness.Max);
             WriteNumber(json, "stallBoundMs", f.StallBoundMs);
-            json.WriteString("stallWindow", "[nominalFrom, phaseTo); a stall is the part of a lateness above 100 ms, each moment counted once; the bound is 0.5 % of the nominal window");
-            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or either stall sum over its bound); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
+            json.WriteString("stallWindow", "[nominalFrom, phaseTo); a stall is the part of a lateness above 100 ms, each moment counted once; the bound is 0.5 % of the nominal window; the thread pool has its own sum because the upload slots run there");
+            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or any of the three stall sums over its bound); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
             json.WriteEndObject();
             json.WriteStartObject("uploadPaceMBps");
             json.WriteNumber("count", f.UploadPaceMBps.Length);

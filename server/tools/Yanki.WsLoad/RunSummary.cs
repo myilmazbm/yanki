@@ -513,8 +513,17 @@ internal sealed record FileSummary
     /// </summary>
     public double SchedulerStallMs { get; init; } = double.NaN;
 
-    /// <summary>The bound both stall sums are held to: 0.5 % of the nominal window's length, in ms (1.5 s for five minutes).</summary>
+    /// <summary>
+    /// The thread-pool probe's stalls cut by the same window: the time a probe item waited more than 100 ms for the
+    /// generator's thread pool, where the upload slots run (<see cref="ThreadPoolProbe.StallsSnapshot"/>), in ms.
+    /// </summary>
+    public double ThreadPoolStallMs { get; init; }
+
+    /// <summary>The bound the three stall sums are held to: 0.5 % of the nominal window's length, in ms (1.5 s for five minutes).</summary>
     public double StallBoundMs { get; init; }
+
+    /// <summary>The thread-pool probe's items' lateness (queued to ran), those queued in the phase.</summary>
+    public Dist ThreadPoolLateness { get; init; } = Dist.Empty;
 
     /// <summary>Times a slot found no welcomed, free chat sender (one episode lasts until it found one).</summary>
     public long SenderIdleEpisodes { get; init; }
@@ -560,6 +569,7 @@ internal sealed record FileSummary
         double nominal = f.HasPhase ? (f.NominalTo - f.NominalFrom) / frequency : 0;
         double ms = 1000.0 / frequency;
         double clockStall = f.HasPhase && f.ClockStalls is { } clockStalls ? Stalls.Within(clockStalls(), f.NominalFrom, f.PhaseTo) * ms : 0;
+        double poolStall = f.HasPhase && f.ThreadPoolStalls is { } poolStalls ? Stalls.Within(poolStalls(), f.NominalFrom, f.PhaseTo) * ms : 0;
         double schedulerStall = double.NaN;
         if (f.HasPhase && metrics.LagTimeline is { } timeline && HasSamples(timeline, f.NominalFrom, f.PhaseTo))
         {
@@ -595,6 +605,8 @@ internal sealed record FileSummary
             MaxClockSkipBytes = Interlocked.Read(ref f.MaxClockSkipBytes),
             ClockStallMs = clockStall,
             SchedulerStallMs = schedulerStall,
+            ThreadPoolStallMs = poolStall,
+            ThreadPoolLateness = f.ThreadPoolLateness is { } pool ? Dist.Of(pool) : Dist.Empty,
             StallBoundMs = nominal * 1000 * LoadReport.GeneratorStallShare,
             SenderIdleEpisodes = Interlocked.Read(ref f.SenderIdleEpisodes),
             SenderIdleSeconds = Interlocked.Read(ref f.SenderIdleTicks) / frequency,

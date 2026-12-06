@@ -37,6 +37,7 @@ internal sealed class FileTraffic : IAsyncDisposable
     private readonly RunContext _context;
     private readonly FileMetrics _metrics;
     private readonly ReleaseClock _clock;
+    private readonly ThreadPoolProbe _pool;
     private readonly ConcurrentDictionary<long, byte> _busy = new();
     private readonly CancellationTokenSource _stop = new();
     private VirtualClient[] _fanoutSenders = [];
@@ -55,6 +56,9 @@ internal sealed class FileTraffic : IAsyncDisposable
         metrics.PacerLateness = _clock.Lateness;
         metrics.ClockTickLateness = _clock.TickLateness;
         metrics.ClockStalls = _clock.StallsSnapshot;
+        _pool = new ThreadPoolProbe(counts: at => metrics.PhaseOf(at) == FileMetrics.InPhase);
+        metrics.ThreadPoolLateness = _pool.Lateness;
+        metrics.ThreadPoolStalls = _pool.StallsSnapshot;
     }
 
     /// <summary>The share of file messages that go to the fan-out channel (the base streams' proportion).</summary>
@@ -78,6 +82,9 @@ internal sealed class FileTraffic : IAsyncDisposable
         _chatSenders = chatSenders;
         if (_metrics.HasPhase)
         {
+            // The thread-pool probe runs for the whole traffic (until the file traffic is disposed); its stalls are
+            // cut by the phase's window in the report.
+            _pool.Start();
             _phase = Task.Run(() => PhaseAsync(_stop.Token));
         }
     }
@@ -151,6 +158,7 @@ internal sealed class FileTraffic : IAsyncDisposable
     {
         await _stop.CancelAsync();
         _clock.Dispose();
+        _pool.Dispose();
         _stop.Dispose();
     }
 
@@ -902,6 +910,12 @@ internal sealed class FileMetrics
 
     /// <summary>The release clock's stalls (<see cref="ReleaseClock.StallsSnapshot"/>), set by the file traffic.</summary>
     public Func<IReadOnlyList<(long From, long To)>>? ClockStalls { get; set; }
+
+    /// <summary>The thread-pool probe's stalls (<see cref="ThreadPoolProbe.StallsSnapshot"/>), set by the file traffic.</summary>
+    public Func<IReadOnlyList<(long From, long To)>>? ThreadPoolStalls { get; set; }
+
+    /// <summary>The thread-pool probe's items' lateness, those queued in the phase.</summary>
+    public Histogram? ThreadPoolLateness { get; set; }
 
     public void SetPhase(long from, long nominalTo)
     {
