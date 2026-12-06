@@ -931,7 +931,10 @@ Düğüm başına sıra (aynı anda **tek** düğüm):
    `[0, delayMs]` aralığında rastgele geciktirir — en fazla 10 sn'lik pencere, tek bir
    düğüme yığılan sürü etkisini önler.
 3. **Boşaltma süresini bekle** (`Yanki:Server:DrainSeconds`, varsayılan 30 sn). Bu süre
-   boyunca düğüm devam eden istekleri tamamlar; yeni istek almaz.
+   boyunca düğüm devam eden istekleri tamamlar; yeni istek almaz. Kapanma süresi (`DrainSeconds` + 15 sn) bittiğinde hâlâ
+   süren bir dosya parçası ya da indirme kesilir: istemci parçayı başka bir düğüme yeniden gönderir, indirme yeniden
+   başlar. Bu yüzden yavaş bir aktarım sürerken durdurma kapanma süresinin tamamını alabilir; yine de istenen bir
+   durdurmadır ve 0 ile biter (bölüm 12.5).
 4. **Şemayı uygula — yalnızca ilk yükseltilen düğümden, bir kez.** Yeni sürümün
    `yanki migrate`'i, diğer düğümler yeniden başlamadan önce çalışır. `Install-Yanki.ps1`
    bunu servisi başlatmadan önce kendisi yapar; sonraki düğümlerde tekrar çalışması

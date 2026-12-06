@@ -1,10 +1,16 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Yanki.Core.Files;
 using Yanki.Files;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.Cli;
+using Yanki.Server.Diagnostics.Metrics;
+using Yanki.Server.Hosting;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
 namespace Yanki.IntegrationTests.Files.Uploads;
@@ -20,7 +26,19 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
     private const int P = FileContract.PartBytes;
 
     [RequiresSqlServerFact]
-    public async Task An_upload_survives_a_cut_part_and_a_node_going_away_mid_part_and_completes_on_the_other_node()
+    public Task An_upload_survives_a_cut_part_and_a_node_going_away_mid_part_and_completes_on_the_other_node() =>
+        RunAsync(orderly: false);
+
+    /// <summary>
+    /// The same, with node A stopped in an orderly way (a service stop) while it is receiving the part: the drain, then the
+    /// web server waits for the part in flight until the node's shutdown time ends and cuts it. The stop returns without
+    /// an exception within that time (a requested stop that ran out of time is still a requested stop, ending with 0).
+    /// </summary>
+    [RequiresSqlServerFact]
+    public Task An_upload_survives_an_orderly_stop_of_the_node_receiving_a_part() =>
+        RunAsync(orderly: true);
+
+    private async Task RunAsync(bool orderly)
     {
         string share = Path.Combine(Path.GetTempPath(), "yanki-tests", "share-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(share);
@@ -37,7 +55,8 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
                 "two-a-" + suffix,
                 "api",
                 services => services.AddSingleton<IBlobStore>(sp =>
-                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp))));
+                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp))),
+                "Yanki:Server:DrainSeconds=" + (orderly ? "1" : "0"));
             _ = a.App.Services.GetRequiredService<IBlobStore>();
             b = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-b-" + suffix);
             Guid[] users = await fixture.CreateUsersAsync(2, "two-" + suffix + "-", CancellationToken.None);
@@ -57,11 +76,26 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             // Part 2 on node B, cut by the network half way: nothing of it is recorded.
             sent += await SendCutAsync(b.Address, token, id, 2, Part(file, 2), cutAfter: 4 * 1024 * 1024);
 
-            // Node A dies while it is receiving part 2 (half of it sent, its gate held, half a range written on the
+            // Node A goes away while it is receiving part 2 (half of it sent, its gate held, half a range written on the
             // share): the client asks the state on node B and sends part 2 there; nothing only node A could free stops it.
             Task writing = storeOfA!.NextWrite();
             (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2), writing);
             sent += half;
+            if (orderly)
+            {
+                // A short drain (1 s), then the web server waits for the part in flight up to the shutdown time
+                // (drain + 15 s) and cuts it. The stop must return, without an exception, within that time.
+                TimeSpan shutdown = a.App.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout;
+                Assert.Equal(TimeSpan.FromSeconds(1 + YankiHostFactory.ShutdownTimeoutHeadroomSeconds), shutdown);
+                HostExitMonitor exit = a.App.Services.GetRequiredService<HostExitMonitor>(); // resolved before the stop, as serve does
+                var watch = Stopwatch.StartNew();
+                Exception? thrown = await Record.ExceptionAsync(() => a.StopAsync().WaitAsync(shutdown + TimeSpan.FromSeconds(10)));
+                watch.Stop();
+                Assert.Null(thrown);
+                Assert.True(watch.Elapsed < shutdown + TimeSpan.FromSeconds(5), $"the stop took {watch.Elapsed}");
+                Assert.Equal(ExitCode.Success, exit.ExitCode); // serve returns this: a requested stop ends with 0
+            }
+
             await a.CrashAsync();
             a = null;
             await Assert.ThrowsAnyAsync<Exception>(() => onDyingNode.WaitAsync(TimeSpan.FromSeconds(60)));

@@ -65,8 +65,9 @@ internal sealed partial class InstrumentDumpService(IOptions<RealtimeOptions> op
             await File.WriteAllTextAsync(temporary, _dump.ToJson(), cancellationToken).ConfigureAwait(false);
             File.Move(temporary, _path, overwrite: true);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || cancellationToken.IsCancellationRequested)
         {
+            // Also when the stop's time ran out: the dump is given up, the cancellation does not leave the host's stop.
             LogWriteFailed(logger, ex);
         }
     }
