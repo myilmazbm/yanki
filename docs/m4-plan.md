@@ -830,8 +830,28 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Olduğu gibi kabul: `FileShareMonitor.ProbeOnceAsync` açık; admin ekranı takılı çağrı serisini göstermez (doktor ve
   sağlık yeter). M7'nin izleme listesine: boşaltma bitince süren aktarımları (parça, indirme) kesmek, böylece durdurma
   onları kapanma süresinin sonuna dek beklemez.
-- Çalışıyor: `m4-measure-tools`, `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web`. Bekleyenler: `m4-measure`
-  (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+- **`m4-measure-tools` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; yalnız araçlar ve iki belge, hiçbir
+  sonuç kaydı yok). Yük üreteci dosya mesajı ve yükleme evresi kazandı (yükleme telde, 64 KiB'lik bloklarla, kendi
+  saatinde ayarlanır; geride kalan yuva en çok 100 ms'lik birikimi yazar, fazlasını eksik sayar); sürücü
+  `yanki-cluster load --files` payı sistem diskinde kendi klasöründe kurar, bitince siler, planlanan yazmanın iki
+  katından az boş alanla başlamaz; tarama ürünün kendi yolundan gerçek sağlayıcıya gider (yalnız kanıt zararsız bir
+  işaretle yapılır, K8'in metni üretilmez); geçiş süresi, öncesi ve sonrası okumalar araç komutudur;
+  `docs/m4-measurements.md` iskelettir. Küçük ölçekte tanı koşuları (kayıt değildir): 10 yuvada saniyede 125 MB, 80/80
+  yükleme bağlandı, evre içi ve dışı p99 farkı yuva sayısıyla büyümedi. **Liderin kararları** (bir karar turu
+  uyguluyor): ilke şudur: koşu yalnız yük üretecin ya da makinenin kusuruyla uygulanamadıysa GEÇERSİZ'dir; düğüm yükü
+  alamadıysa ya da kaldıramadıysa BAŞARISIZ'dır. (1) Başarısız ya da kayıp dosya mesajı BAŞARISIZ'dır (görev
+  yazısındaki "geçersiz" sözüm geri alındı). (2) Yükleme hızının planın ±%1'i dışında kalması ya da evre penceresinden
+  sonra bağlanan yükleme: üreteç geç kaldıysa (M3'ün doygunluk kuralı, ya da bırakma saatinin gecikmesi p99 > 50 ms)
+  GEÇERSİZ, değilse BAŞARISIZ. (3) Rapor payın kaç kez ve ne kadar süre kullanılamaz sayıldığını ve adım adım 503
+  yanıtlarını taşır. (4) 8. satır M3'ün 5. bölümü gibi arama rolüyle koşar; saklanan çift veritabanının dizini (biçim 4)
+  kayıtlı koşulardan önce biçim 5'e yeniden kurulur (sabit adım, lider başlatır). (5) Kayıtlı koşu varsayılan boş alan
+  tabanıyla başlar. **Değişmeyen ürün kuralı:** pay yoklaması beş saniyede dönmezse pay, bir yoklama geçene dek
+  kullanılamaz sayılır (ilk tanı koşusunda yerel diskte bir kez oldu; on saniye 503). Kural sohbeti korur: en küçük
+  işlemi beş saniyeyi aşan pay dosya sisteminde iş parçacığı bloke eder; 503 alan dosya trafiği yeniden gönderilir. Tam
+  ölçekte olup olmadığını kayıtlı koşular gösterir. Kayıtlı geçiş koşusundan önce saklanan veritabanının yedeği için
+  karar liderindir (E: üzerindeki izin yalnız dört dosyayı kapsar; yedek oraya yazılmaz).
+- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web`. Bekleyenler:
+  `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
