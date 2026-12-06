@@ -613,7 +613,32 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yönlendiriciyi ya da metin biçimleyiciyi ilk yükten içe aktarmaz, onları özellik olarak alır (aktarırsa ilk yük bölünür).
   Gerekirse sıradaki adaylar (bedelleriyle; şimdi yapılmadı): tembel oturum açma sayfası (~5,7 kB; oturumu olmayan
   kullanıcıya daha geç gelir), tembel menü içeriği (~6,7 kB; klavyeyle açılış riske girer).
-- Çalışıyor: `m4-desktop-e2e` (karar turu), `m4-search-files`, `m4-upload-stall`.
+- `m4-upload-stall` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). **Kusur** (masaüstü akışlarını yazan
+  mühendis buldu, okuyucu kodda doğruladı): ağı sıfırlama olmadan kaybolan istemcinin parça isteği düğümde yarım okunmuş
+  kalıyor, parçanın kapısını tutuyor (Kestrel'in en düşük gövde hızı ortalamadır: dört megabaytı hızlı gelmiş istek
+  saatlerce susabilir) ve istemcinin yeniden gönderimi o kapının arkasında bekliyordu. **Karar**: düğüm, istemciden bayt
+  beklerken 30 sn hiç bayt gelmeyen parça isteğini keser (sözleşme sabiti, ayar değil; saat yalnız düğüm istemciyi
+  beklerken işler: paya yazma ve özet süresi sayılmaz, damlayan hat kesilmez; kesme bir saniye sonra doğrulanır; HTTP/2'de
+  yalnız o akış sıfırlanır); yarım parçadan hiçbir şey kaydedilmez, kapı açılır. İstemci değişmez (`fetch` makineden kaç
+  bayt çıktığını göremez; yavaş hattı ölü hattan ayıramaz). Olay **4012** (yüklemenin kendi aralığı; görev dosyasında
+  yazdığım 4316 tarayıcının aralığındaydı, yanlıştı), sayaç ve dakikalık seri `files.upload_stalled_parts`. Ölçüm
+  (tanılama): 100 MiB'lık yükleme kuralla 204–224 ms, kuralsız 220–237 ms; fark yok. **Bilinen sınır, kabul edildi**:
+  HTTP/2'de aynı bağlantıdaki okumayan iki akış (yavaş paya yazan ya da kapıda bekleyen) bağlantının alma penceresini
+  (varsayılan 1 MiB) tutabilir; o sırada bayt bekleyen kardeş akış aç kalır ve kural onu, istemcisi canlıyken keser; istemci
+  parçayı yeniden gönderir, günlük satırı iki nedeni de söyler. Pencereyi büyütmek bütün HTTP/2 trafiğini etkileyen bir
+  sunucu ayarıdır, ölçümsüz değiştirilmez: **M7'nin izleme listesinde** (ağ bozulma matrisi). Kalan küçük iş: yönetici
+  dosya ekranı yeni seriyi göstermiyor (bir sonraki küçük düzeltme paketine).
+- `m4-desktop-e2e` yazıldı, okundu, düzeltildi; birleşmedi: makine sırası gelmediği için düzeltme ve karar turları hiçbir
+  koşu yapamadı, koşular liderin ayırdığı sırada yapılıyor. Kararlar: 7. satırın kayıtlı ölçümü **deneme derlemesiyle**
+  yapılır (ürün derlemesi bu makinede hiç başlatılmaz ve sürülecek kapısı yoktur; araç farkları çıktısına yazar); açılış,
+  pencere gizliyken ölçülür (ürün de ilk boyamaya kadar gizlidir); bellek, pencere ekran dışında ve odaksız gösterildikten
+  sonra ölçülür. Kesinti tatbikatının iki kipi vardır: düğümün haberdar olduğu kesinti ve **sessiz kesinti** (düğüme haber
+  gitmez); 2. satırın kanıtı ikisini de ister (sessiz kip, `m4-upload-stall` ile birlikte `main`de bir kez koşulur).
+  Paketin kabuğa dair bulguları ayrı bir pakete (`m4-desktop-leave`) gider: pencere tepsiye gizlenince sayfa kendini
+  görünür sanıyor; tepsiden çıkış ve güncellemenin yeniden başlatması süren yüklemeyi sormadan bitiriyor.
+- Makine sırası: ağır koşuların tek anahtarı adil değildir (dört paket beklerken en seyrek yoklayan hiç alamadı); lider
+  gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
+- Çalışıyor: `m4-search-files`, `m4-mixseam` (yük altında ara sıra düşen yüz kullanıcılı sıra testi: neden ve düzeltme).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
