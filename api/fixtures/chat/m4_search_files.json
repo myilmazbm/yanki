@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 4,
-  "description": "M4 (T15, m4-search-files). A file message without a caption is found by each word of its attachment's name (the name is cut at `_` and `.`, so the extension is a word too) and by a phrase inside the name; its hit has an empty snippet and carries the file (name, media type, size, the ranges of the name that matched); a text message's hit carries no attachments field. `has=file` narrows a text query and is a query on its own; any other value of `has` is 400 like any malformed parameter. A member added after the message without history finds it neither by name nor by the filter. The upload is settled clean (the scan state does not change what search finds; a flow leaves no pending upload in the database its class shares). Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "description": "M4 (T15, m4-search-files). A file message without a caption is found by each word of its attachment's name (the name is cut at `_` and `.`, so the extension is a word too), by a phrase inside the name, and by the whole name and the name with its extension (the name is indexed uncut too; those ranges are the uncut tokens); its hit has an empty snippet and carries the file (name, media type, size, the ranges of the name that matched); a text message's hit carries no attachments field. `has=file` narrows a text query and is a query on its own; any other value of `has` is 400 like any malformed parameter. A member added after the message without history finds it neither by name nor by the filter. The upload is settled clean (the scan state does not change what search finds; a flow leaves no pending upload in the database its class shares). Needs the host's search role; index-sync waits until the index holds every commit made before it.",
   "seed": {
     "users": ["alice", "bob", "carol"],
     "conversations": [{ "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }]
@@ -86,6 +86,16 @@
       "actor": "bob", "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/search?q=xlsx" },
       "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "highlights": [{ "start": 17, "end": 21 }] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=rapor_2024.final.xlsx" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "highlights": [{ "start": 0, "end": 10 }, { "start": 11, "end": 21 }] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=final.xlsx" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "highlights": [{ "start": 11, "end": 21 }] }] }] } }
     },
     {
       "actor": "bob", "dir": "http",

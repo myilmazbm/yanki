@@ -663,6 +663,60 @@ function searchTokens(text: string): SearchToken[] {
   return tokens;
 }
 
+/**
+ * M4 (T15): words as the node's tokenizer keeps them, roughly (Unicode word boundaries): `_` joins
+ * any two word characters, `.` and `'` two letters or two digits, `:` two letters, `,` and `;` two
+ * digits; folded like `searchTokens`. Enough for the names the flows use (`rapor_2024.final.xlsx`
+ * is `rapor_2024` and `final.xlsx`), not a full implementation of the rules.
+ */
+function joinedTokens(text: string): SearchToken[] {
+  const word = /[\p{L}\p{N}\p{M}]/u;
+  const letter = /[\p{L}\p{M}]/u;
+  const digit = /\p{N}/u;
+  const joins = (c: string, prev: string, next: string): boolean => {
+    const letters = letter.test(prev) && letter.test(next);
+    const digits = digit.test(prev) && digit.test(next);
+    if (c === '_') return word.test(prev) && word.test(next);
+    if (c === '.' || c === "'") return letters || digits;
+    if (c === ':') return letters;
+    if (c === ',' || c === ';') return digits;
+    return false;
+  };
+  const tokens: SearchToken[] = [];
+  let start = -1;
+  for (let i = 0; i <= text.length; i += 1) {
+    const c = text.charAt(i);
+    const inWord =
+      i < text.length &&
+      (word.test(c) ||
+        (start >= 0 && i + 1 < text.length && joins(c, text.charAt(i - 1), text.charAt(i + 1))));
+    if (inWord && start < 0) start = i;
+    if (!inWord && start >= 0) {
+      tokens.push({ text: lowerAndFold(text.slice(start, i)), start, end: i });
+      start = -1;
+    }
+  }
+  return tokens;
+}
+
+/**
+ * M4 (T15): the ranges of a name to mark, as the node marks them: every token of the name cut
+ * (`searchTokens`) or uncut (`joinedTokens`) that is one of the query's words, merged into
+ * ascending ranges that neither overlap nor touch.
+ */
+function nameHighlights(name: string, words: ReadonlySet<string>): Json[] {
+  const spans = [...searchTokens(name), ...joinedTokens(name)]
+    .filter((t) => words.has(t.text))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: { start: number; end: number }[] = [];
+  for (const span of spans) {
+    const last = merged.at(-1);
+    if (last !== undefined && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ start: span.start, end: span.end });
+  }
+  return merged;
+}
+
 /** "Sorgu metni" (P10): quoted phrases and plain terms; an unclosed quote closes at the end. */
 function parseSearchQuery(q: string): { groups: string[][]; terms: number } {
   const groups: string[][] = [];
@@ -4196,6 +4250,10 @@ export class ReferenceServer {
     const termTokens = groups
       .map((group) => group.flatMap((word) => searchTokens(word).map((t) => t.text)))
       .filter((tokens) => tokens.length > 0);
+    // M4 (T15): a name marks the query's words as the node's tokenizer reads them (`joinedTokens`).
+    const queryWords = new Set(
+      groups.flatMap((group) => group.flatMap((word) => joinedTokens(word).map((t) => t.text))),
+    );
     const fromSet = new Set(from);
     // M4 (T15): a file message's names are found like its body, each a field of its own: no
     // phrase runs from the caption into a name or from one name into the next.
@@ -4253,11 +4311,11 @@ export class ReferenceServer {
       result.snippet = snippet;
       result.highlights = highlights;
       if (files.length > 0)
-        result.attachments = files.map((file, index) => ({
+        result.attachments = files.map((file) => ({
           name: file.name ?? '',
           mediaType: file.mediaType,
           size: file.size.toString(),
-          highlights: ranges(spans[index + 1]),
+          highlights: nameHighlights(file.name ?? '', queryWords),
         }));
       return result;
     });
