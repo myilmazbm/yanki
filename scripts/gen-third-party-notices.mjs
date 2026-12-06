@@ -26,9 +26,11 @@
 // each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
-// needs a decision (a licence that is not plainly permissive, or a licence text that is not in the package): the
-// report names each one and where it is used. For a crate, also material bundled under other terms (a licence file
-// of its own inside the crate, native code or binaries) and a missing licence text count as needing a decision.
+// needs a decision: the report names each one and where it is used. What needs a decision differs by ecosystem: for
+// every package, a licence that is not plainly permissive; for a crate also a missing licence text and material bundled
+// under other terms (a licence file of its own inside the crate, native code or binaries). An npm or NuGet package
+// without a licence text is only reported (exit 0 when nothing else is pending) and gets the standard text of its
+// licence.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

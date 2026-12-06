@@ -296,19 +296,24 @@ yalnızca bir özelliğin (feature) değişmesi de bu yüzden yakalanır. Bu yü
 çalıştırır.
 
 *Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor: lisansı açıkça serbest (permissive) değil; Rust paketi için
-ayrıca pakette lisans metni yok ya da paket kendi lisansından başka koşullarla gelen kod veya ikili dosya taşıyor. Bu
-paketler dosyada "Not plainly permissive: decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod
-2 bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez;
+ayrıca pakette lisans metni yok ya da paket kendi lisansından başka koşullarla gelen kod veya ikili dosya taşıyor (npm ve
+NuGet paketinde lisans metninin olmaması bugün yalnız raporlanır ve lisansın standart metni konur; kuralın üç ekosistemde
+bir olup olmayacağı henüz karara bağlanmadı). Bu paketler dosyada "Not plainly permissive: decision pending" başlığı
+altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez;
 her paket için karar (değiştirmek, çıkarmak ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz
 karşılanmadı**:
 
 - Dosyada "Not plainly permissive" başlığı altında karar bekleyen paketler var (Microsoft.Data.SqlClient SNI kütüphanesi
   ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`; masaüstü
   uygulamasında MPL-2.0 lisanslı beş paket, lisans metni taşımayan dört paket (WebView2 yükleyicisini ikili olarak
-  getiren `webview2-com-sys` dahil) ve CC-BY-3.0 metni taşıyan `crossbeam-channel`). Karar
-  verilene kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı yapıtı olarak
-  yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak yükler; karar
-  gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
+  getiren `webview2-com-sys` dahil) ve CC-BY-3.0 metni taşıyan `crossbeam-channel`).
+- Masaüstü uygulamasına bağlanan Rust standart kütüphanesinin bildirimleri ne bu dosyada ne yürütülebilir dosyanın
+  yanında: depo bir araç zinciri sürümü sabitlemiyor, elle yazılan bölüm yalnızca derleme makinesindeki dosyayı gösteriyor.
+  Metinlerin bu dosyaya mı konacağı yoksa sabitlenmiş araç zincirinin dosyasının kurulumla mı dağıtılacağı karar bekliyor.
+
+İkisi de karara bağlanana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı
+yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak
+yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
 
 **Kabul testi.** `deploy\windows\Test-YankiInstall.ps1` her iki yolu gerçekten kurar ve
 `/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,

@@ -66,7 +66,9 @@ authorization of the copyright holder.
 - The Rust standard library (`std`, `core`, `alloc` and the crates they are built from) is linked into
   `yanki-desktop.exe` by the Rust toolchain that builds it, under "Apache-2.0 OR MIT" with parts under other permissive
   terms. Its notices are the toolchain's own file `share/doc/rust/COPYRIGHT-library.html` (under the folder
-  `rustc --print sysroot` names), for the toolchain version that built the release.
+  `rustc --print sysroot` names), for the toolchain version that built the release. **Open:** the repository does not
+  pin a toolchain version yet, and those notices are neither reproduced in this file nor installed next to the
+  executable; this must be settled before a desktop installer is released.
 - The Microsoft Visual C++ runtime: Tauri's build links its start-up code and `vcruntime` statically into the executable
   (`build.windows.staticVCRuntime`, on by default; the Universal C Runtime stays the one Windows carries). That code is
   distributed under the terms of the Visual Studio licence for redistributable code.
