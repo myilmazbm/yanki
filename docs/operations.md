@@ -1478,7 +1478,7 @@ zaten kaydettiği aletleri okur.
 | `files.verdicts{outcome=harmful}` | toplam | (M4) Tarayıcının zararlı bulduğu dosyalar (her biri olay 4301 ve bir denetim satırı da yazar) |
 | `files.verdicts{outcome=failed}` | toplam | (M4) Taranamayan dosyalar (parça uyuşmazlığı, tarayıcı hatası, süre): hiçbir zaman indirilemez |
 | `files.check_ms` | dağılım | (M4) `worker` düğümünde bir dosyanın denetimi: okuma, özet ve tarama (yavaş pay ya da tarayıcı burada görünür) |
-| `files.scan_stuck_calls` | anlık değer | (M4) Dosyasının tarama süresini aşıp hâlâ dönmeyen sağlayıcı çağrıları (takılı; olay 4316). 0 olmalıdır; `doctor`'ın `files-scanner` satırı bu satırı okur. Yalnız hizmetin yeniden başlatılması sıfırlar (§14.6) |
+| `files.scan_stuck_calls` | anlık değer | (M4) Dosyasının tarama süresini aşıp hâlâ dönmeyen sağlayıcı çağrıları (takılı; olay 4316). 0 olmalıdır; `doctor`'ın `files-scanner` satırı bu satırı okur. Takılı çağrılar dönünce kendiliğinden 0'a iner; dönmüyorlarsa çıkış hizmetin yeniden başlatılmasıdır (§14.6) |
 | `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
 | `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): çoğunlukla istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır. Yavaş pay ya da kesintisiyle birlikte yükselirse HTTP/2'de aynı bağlantının okumayan akışlarının alma penceresini tutması da olabilir (`docs/protocol.md` "HTTP/2'de sınır"): istemci canlıdır, parçayı yeniden gönderir |
 | `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
@@ -2006,7 +2006,9 @@ saatte taranamayan dosya varsa Warning.
   (`Yanki:Files:ScanDeadlineMinutes`, 60 dk) dolduğunda hâlâ dönmemiş çağrı **takılı** sayılır. Süre denetimi tarama
   yuvalarını beklemez, bakım kendi döngüsünde 30 saniyede bir çalışır: takılı çağrının dosyası ve arkasında kuyrukta bekleyen
   her dosya kendi süresi dolunca **taranamadı (süre)** olur; çağrı sonradan dönerse yanıtı, ne olursa olsun, yazılmaz (olay
-  **4317**), kalıcı durum durur. Takılı çağrı yüksek sesle söylenir: olay **4316** (Error, çağrı başına bir kez), sayaç
+  **4317**), kalıcı durum durur. Dar bir pencere kalır: süresinden hemen önce dönen çağrının yanıtı yazılmadan önceki anda
+  bakım (bu ya da başka bir düğümde) dosyayı taranamadı (süre) bitirirse ve yanıt **zararlı** ise, zararlı her durumun yerine
+  geçtiği için o yazılır (içerik silinir, istemciye ikinci bir değişiklik gider). Takılı çağrı yüksek sesle söylenir: olay **4316** (Error, çağrı başına bir kez), sayaç
   `yanki.files.scan.stuck_calls` ve dakikalık serisi `files.scan_stuck_calls`, düğümün sağlığında `files-scanner` girdisi
   **bozulmuş** (Degraded; düğüm hazır kalır, `/readyz` 200, sohbet sürer) ve `doctor`'ın `files-scanner` satırı kaç çağrının
   ne zamandan beri takılı olduğunu yazarak Error verir. İş parçacığı terk edilmez, yeni yuva açılmaz: iki çağrı takılıysa

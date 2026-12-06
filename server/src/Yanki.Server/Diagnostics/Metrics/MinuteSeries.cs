@@ -157,7 +157,7 @@ public static class MinuteSeriesCatalog
         new("files.check_ms", YankiInstruments.Meters.Files, YankiInstruments.Files.CheckDuration, MinuteSeriesKind.Distribution,
             "One file check on a worker node: read, hash and scan (a slow share or scanner shows here)."),
         new(Yanki.Files.Scanning.FileScannerDoctorCheck.StuckCallsSeries, YankiInstruments.Meters.Files, YankiInstruments.Files.ScanStuckCalls, MinuteSeriesKind.Gauge,
-            "Antimalware provider calls still running past their file's scan deadline (event 4316; yanki doctor reads this row): should be 0, a restart of the service clears it."),
+            "Antimalware provider calls still running past their file's scan deadline (event 4316; yanki doctor reads this row): should be 0; it goes back to 0 when the calls return, and a restart of the service is the way out when they do not."),
         HttpRoute("/api/v1/uploads/{id}/parts/{part}", "One upload part (8 MiB): received, written, flushed and recorded before the answer."),
         new("files.upload_stalled_parts", YankiInstruments.Meters.Files, YankiInstruments.Files.StalledParts, MinuteSeriesKind.Total,
             "Part requests ended because their body brought no byte for 30 s (event 4012): mostly clients whose network went away silently; on HTTP/2 also siblings holding the connection's receive window."),

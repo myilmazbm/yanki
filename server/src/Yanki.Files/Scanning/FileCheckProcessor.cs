@@ -302,6 +302,10 @@ public sealed class FileCheckProcessor(
     /// maintenance ended it timed out, or it was condemned): never written, whatever it says, so the lasting state an
     /// administrator's policy already governs stands (closing audit, line 3). A file still pending is ended "could not be
     /// scanned" (timed out) now, which is what the maintenance would write.
+    /// <para>The check before the write is not atomic with it: a call that returns just before the deadline passes the check,
+    /// and if a maintenance (this node's loop or another node's) ends the file timed out before the commit, a "harmful"
+    /// answer still replaces that state (the verdict writer lets harmful replace any state); any other answer is refused by
+    /// the writer (it moves a state only from pending).</para>
     /// </summary>
     private async Task<CheckResult> DiscardLateAsync(CheckSubject subject, ScanResult result, TimeSpan callTook, CancellationToken cancellationToken)
     {
