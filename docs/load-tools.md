@@ -951,8 +951,8 @@ kararlı pencerenin geri kalanındakiler "dışında" sayılır (`files.uploadPh
 
 **Karar.** `docs/m4-measurements.md` bölüm 2. Geçersizlik: nominal pencerenin bir anında uçuştaki yükleme sayısı
 `--upload-concurrency`'den az (yükleme aralıklarından tam süpürme, saniye başına en az `inFlightMinPerSecond`), ulaşılan hız
-hedefin `--rate-tolerance`'ı dışında, evre penceresinden sonra bağlanan yükleme, dosya akışlarının hızı ±%1 dışında.
-Denetimler: `files.uploads.failed` ve `files.uploads.unfinished` 0, `files.fileMessages.failed` ve `unfinished` 0, dosya
+hedefin `--rate-tolerance`'ı dışında, evre penceresinden sonra bağlanan yükleme, dosya akışlarının hızı ±%1 dışında (hız ve geç bağlama için geçersiz/başarısız ayrımı liderin açık sorusudur,
+`docs/m4-measurements.md` bölüm 2). Denetimler: `files.uploads.failed` ve `files.uploads.unfinished` 0, `files.fileMessages.failed` ve `unfinished` 0, dosya
 akışlarında hata, zaman aşımı ve atlanan gönderim 0. Fan-out ve sohbet ack p99 < 30 ms ile canlı fan-out p99 < 150 ms evrede
 ve dışında ayrı ayrı denetlenir (`files.inUploadPhase.*`, `files.outsideUploadPhase.*`; örneği olmayan evre kalır). Bütün
 pencerenin taban denetimleri de durur.

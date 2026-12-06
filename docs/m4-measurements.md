@@ -42,6 +42,14 @@ ilk koşu) aynen geçerlidir. Satır 8'in kendi kuralları araçtadır (`docs/lo
   hiç örnek olmayan evre de kalır); bir yükleme ya da dosya mesajı başarısız oldu ya da bitmedi; dosya akışlarında hata, zaman
   aşımı ya da atlanan gönderim var; bir ek boşaltma beklemesinden sonra hâlâ taranıyor, ya da taranamadı ya da zararlı bitti;
   durgun parça sayısı 0 değil; koşunun bir dosyası hiçbir mesaja bağlanmadı. M3'ün başarısızlık nedenleri de geçerlidir.
+- **Açık soru (liderin): iki sınıflama liderin metninden ayrılıyor; araç bugün yukarıdaki gibi karar verir.**
+  (a) Liderin tanımı başarısız ya da kaybolan dosya mesajının koşuyu "her akış gibi" geçersiz yaptığını söyler. Araç onu
+  sunulmuş sayar ve koşuyu **başarısız** yapar (hız kuralı düşmez; ürün aleyhine daha katı). (b) Tersine, yuvaların telde
+  ulaştığı hız ±%1 dışında kalırsa ya da bir yükleme evre penceresinden sonra bağlanırsa koşu **geçersizdir**; oysa düğüm
+  yüklemeleri bir gigabitten yavaş okuduğunda bu ürünün sonucudur. Önerilen ayrım: üretecin doymadığı gösterildiğinde
+  (saat gecikmesi düşük, `clockShortfallBytes` yalnız ürünün yanıtlarından) bu ikisi başarısızlık, yalnız üreteç geç
+  kaldığında geçersizlik. Lider karar verene kadar kayıtlı koşuda bu iki durumdan biri görülürse "ölçülemedi" diye kapatılmaz,
+  nedeni ayrıca yazılır.
 
 ## 3. Satır 8: sıcak yol, dosya yükü altında
 
