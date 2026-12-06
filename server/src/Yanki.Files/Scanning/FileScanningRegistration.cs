@@ -13,7 +13,7 @@ public static class FileScanningRegistration
     /// Registers the scanner (AMSI), Defender's status reader (WMI, read-only), the standard test sample, the proof store and action, the check job's processor and
     /// its worker (started on <c>worker</c> nodes only), the watch of provider calls with its readiness entry
     /// (<c>files-scanner</c>, tag <c>ready</c>, degraded at worst), and the <c>files-scanner</c> doctor check. Idempotent; expects
-    /// <c>AddYankiFiles</c> (options, blob store, policy reader) and <c>AddYankiData</c>. A test registers its own
+    /// <c>AddYankiFiles</c> (options, blob store, policy reader), <c>AddYankiData</c> and the host's <c>IMeterFactory</c>. A test registers its own
     /// <see cref="IMalwareScanner"/>, <see cref="IDefenderStatusReader"/>, <see cref="IScannerTestSample"/> or <see cref="FileCheckTimings"/> first. The verdict
     /// writer and publisher are m4-files-message's; without a writer the worker logs an error and does not run.
     /// </summary>
