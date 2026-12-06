@@ -61,6 +61,15 @@ public static class FileContract
     /// <summary>A completed upload that no message bound ends this long after its completion (T8).</summary>
     public static readonly TimeSpan UnboundUploadLifetime = TimeSpan.FromDays(7);
 
+    /// <summary>
+    /// A part's request whose body brings no byte for this long, while the node waits for one, is ended by the node
+    /// (docs/protocol.md "Yükleme (T8)", "Durgun parça"): the request is aborted, nothing of the part is recorded, and the
+    /// part's gate on the node is free for the client's resend. The clock runs only while the node waits for the client
+    /// (never while it writes to the share or hashes), so a slow share never cuts a healthy client and a line that
+    /// trickles is alive. A constant of the contract, not a setting.
+    /// </summary>
+    public static readonly TimeSpan PartStallTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>The media types a thumbnail may have (T9): images every supported browser decodes.</summary>
     public static readonly FrozenSet<string> ThumbnailMediaTypes =
         new[] { "image/jpeg", "image/png", "image/webp" }.ToFrozenSet(StringComparer.Ordinal);

@@ -1827,6 +1827,24 @@ aralık kaybedenin baytlarını kazananın özetiyle taşıyabilir; ikinci gönd
 taranamadı (parça uyuşmazlığı) durumunda bitirir. Sonuç hiçbir zaman temiz değildir; uyumlu istemci bir parçayı yinelerken
 baytlarını değiştirmez.
 
+**Durgun parça.** Düğüm bir parçanın gövdesini beklerken istemciden **30 saniye** (`FileContract.PartStallTimeout`, ayar
+değildir) tek bayt gelmezse isteği keser: yanıt yazılmaz, istek iptal edilir (HTTP/1.1'de bağlantısı kapanır; HTTP/2'de yalnız o
+akış `RST_STREAM` ile sıfırlanır, aynı bağlantının öteki istekleri sürer). Yarım parçadan hiçbir şey kaydedilmez; düğümün o
+parça için tuttuğu sıra (aynı düğümde aynı parçanın ikinci gönderimi birincisini bekler) boşalır. Paydaki geçici dosyada parçanın
+aralığına yazılmış bloklar kalabilir; kaydedilmedikleri için sayılmazlar, parçanın sonraki gönderimi aralığın tamamını baştan yazar
+ve ancak sonra kaydeder. Saat yalnız düğüm istemciyi beklerken işler: paya yazarken ya da özet hesaplarken geçen süre sayılmaz
+(yavaş pay sağlıklı istemciyi kesmez), gelen her bayt saati yeniden başlatır (birkaç saniyede bir birkaç bayt gönderen yavaş hat
+canlıdır). Sınıra ulaşan bekleme bir saniye sonra yeniden bakılır ve ancak aynı okuma hâlâ bekliyorsa kesilir (bütün sürecin
+duraklaması, örneğin çöp toplayıcı, sağlıklı bir isteği kesmesin diye). Kesmenin sebebi: Kestrel'in en düşük gövde hızı bütün
+gövdenin ortalamasıdır; ağı sıfırlama olmadan giden istemcinin (ağ değiştiren dizüstü, sessizce düşen yol) dört megabaytı hızla
+göndermiş isteği saatlerce yarım okunmuş kalabilir ve parçanın sırasını tutarak istemcinin aynı parçayı yeni bağlantıdan yeniden
+gönderişini bekletir. Sırada bekleyen ve kendi istemcisi de gitmiş bir istek, sıra kendisine geçip gövdesini beklemeye başladıktan
+30 saniye sonra aynı kuralla kesilir (sırada beklerken saat işlemez: o bekleme istemcinin değil düğümün beklemesidir). Küçük resmin
+parçası da aynı yoldan geçer ve aynı kurala uyar. İstemci bunu bir aktarım hatası olarak görür ve aktarım hatasında yaptığını
+yapar: durumu okur, eksik parçayı gönderir. **İstemcinin parça isteğinin kendi zaman aşımı yoktur ve bu kuralla gelmez**: tarayıcının
+`fetch`'i gövdenin kaç baytının makineden çıktığını göstermez, bu yüzden istemcinin kendi saati yavaş bir hattı ölü bir hattan
+ayıramaz ve yavaş hatları keserdi; ölü bir alışverişi tarayıcı (ya da işletim sistemi) kendisi bitirir, düğümün kuralı da sırayı boşaltır.
+
 **Tamamlama sırası**: yükleme yok, çağıranın değil, iptal edilmiş, ya da küçük resim ve dosyasının ne silinmek üzere
 işaretlenmemiş eki ne açık oturumu var (dosya iptal edildi ya da süresi geçip temizlendi) → `404`; `410 upload_expired`;
 kaydedilmemiş parça var → `409 parts_missing` (istemci durumu okur, eksik

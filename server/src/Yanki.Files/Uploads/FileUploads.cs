@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Yanki.Core.Data;
@@ -45,8 +46,13 @@ public sealed partial class FileUploads(
     /// <summary>The block a part is received in: read from the body, hashed, written at its offset (files study, point 4).</summary>
     public const int ReceiveBlockBytes = 1024 * 1024;
 
+    private static readonly Meter Meter = new(Core.Diagnostics.YankiInstruments.Meters.Files);
+    private static readonly Counter<long> StalledParts = Meter.CreateCounter<long>(
+        Core.Diagnostics.YankiInstruments.Files.StalledParts, "{request}", "Part requests ended because their body made no progress.");
+
     private readonly PartWriteGate _gate = new();
     private readonly LogRateGate _shareLog = new(DataFailureLog.Interval, time);
+    private readonly LogRateGate _stallLog = new(DataFailureLog.Interval, time);
 
     /// <summary>Opens an upload (docs/protocol.md "Açma sırası", after the format step).</summary>
     public async Task<UploadOutcome> OpenAsync(Guid userId, OpenUpload request, CancellationToken cancellationToken)
@@ -179,6 +185,10 @@ public sealed partial class FileUploads(
     /// <param name="contentLength">The request's <c>Content-Length</c>, when it has one.</param>
     /// <param name="body">The request body.</param>
     /// <param name="cancellationToken">The request's token.</param>
+    /// <exception cref="UploadPartStalledException">
+    /// The body brought no byte for <see cref="FileContract.PartStallTimeout"/> while the node waited for one: nothing of the
+    /// part is recorded, the part's gate is left, and the caller aborts the request (docs/protocol.md "Durgun parça").
+    /// </exception>
     public async Task<UploadRefusal> PutPartAsync(
         Guid userId,
         Guid id,
@@ -234,7 +244,7 @@ public sealed partial class FileUploads(
                 return done;
             }
 
-            ReceiveResult received = await ReceiveAsync(id, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
+            ReceiveResult received = await ReceiveAsync(id, upload.Kind, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
             if (received == ReceiveResult.ObjectMissing)
             {
                 // The temporary object is gone: a complete moved it after the read above (the part is recorded now),
@@ -588,8 +598,30 @@ public sealed partial class FileUploads(
     /// Reads the body block by block, hashing every byte and writing at most <paramref name="length"/> bytes at
     /// <paramref name="offset"/>; flushes when the bytes are right. With the share down or failing midway the body is
     /// still read and hashed, so the protocol's order holds (a wrong length is 400 and a wrong digest 422 before 503).
+    /// Every read of the body runs under the stall rule (<see cref="PartBodyWatch"/>); the writes and the hash do not.
+    /// A stalled body leaves the bytes of its whole blocks written in the part's range of the temporary object, unrecorded:
+    /// the next send of the part writes its whole range again (from its offset, the part's full length) before it records.
     /// </summary>
-    private async Task<ReceiveResult> ReceiveAsync(Guid id, long offset, int length, byte[] expected, Stream body, CancellationToken cancellationToken)
+    private async Task<ReceiveResult> ReceiveAsync(Guid id, AttachmentKind kind, long offset, int length, byte[] expected, Stream body, CancellationToken cancellationToken)
+    {
+        using var watch = new PartBodyWatch(time, FileContract.PartStallTimeout, cancellationToken);
+        try
+        {
+            return await ReceiveCoreAsync(id, offset, length, expected, body, watch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (UploadPartStalledException)
+        {
+            StalledParts.Add(1, new KeyValuePair<string, object?>("kind", kind == AttachmentKind.Thumbnail ? "thumbnail" : "file"));
+            if (_stallLog.TryEnter(out long suppressed))
+            {
+                LogPartStalled(logger, (int)FileContract.PartStallTimeout.TotalSeconds, suppressed);
+            }
+
+            throw;
+        }
+    }
+
+    private async Task<ReceiveResult> ReceiveCoreAsync(Guid id, long offset, int length, byte[] expected, Stream body, PartBodyWatch watch, CancellationToken cancellationToken)
     {
         IBlobWriter? writer = null;
         bool shareFailed = !share.IsAvailable;
@@ -623,7 +655,7 @@ public sealed partial class FileUploads(
                 int filled = 0;
                 int read;
                 while (filled < ReceiveBlockBytes
-                    && (read = await body.ReadAsync(block.AsMemory(filled, ReceiveBlockBytes - filled), cancellationToken).ConfigureAwait(false)) > 0)
+                    && (read = await watch.ReadAsync(body, block.AsMemory(filled, ReceiveBlockBytes - filled)).ConfigureAwait(false)) > 0)
                 {
                     filled += read;
                 }
@@ -788,4 +820,7 @@ public sealed partial class FileUploads(
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileUploadsFirst + 1, Level = LogLevel.Error, Message = "A complete found neither the temporary nor the final object of a recorded upload ({Reason}); answered 503.")]
     private static partial void LogMoveFailure(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileUploadsFirst + 2, Level = LogLevel.Information, Message = "A part request's body made no progress for {Seconds} s; the request was aborted and nothing of the part was recorded (the client resends it). {Suppressed} similar lines suppressed.")]
+    private static partial void LogPartStalled(ILogger logger, int seconds, long suppressed);
 }
