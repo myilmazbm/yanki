@@ -802,9 +802,15 @@ sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/ready
 
 **İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
-sonra silinir. *Biçim değişikliği:* indeks biçimi 4'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
+sonra silinir. *Biçim değişikliği:* indeks biçimi 5'tir (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
 listesine eklenen teknik sözcükler, P20 (eg), (er); 4 ile gönderen de bir terimdir, `from` süzgeci kendi kayıt listesinden
-okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır). Kök kuralındaki ya
+okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır; 5 ile, M4'te
+(`m4-search-files`), dosya mesajının eklerinin adları metin alanlarına girer (her ad, bir kişinin yazabileceği biçimleriyle: sözcüklerine kesilmiş, olduğu gibi, uzantısız ve birleşik parçalarıyla;
+ad başına ilk ikisinden sonra en çok 16 biçim ve zincirin en çok 34 çalışması, protokolün "Dosya adları"; bir değer adın her
+birimi için en çok bir sözcük tutar, bu yüzden 100 birimlik bir ad dizine en çok 18 × 100 = 1.800 sözcük koyar), ekleri saklanır ve `has=file` süzgecinin terimi
+eklenir; 10M mesajın %3'ü dosya mesajıyken dizin dosyasız biçime göre %2,5 büyür (adların yalnız kesilmiş sözcükleriyle
+%1,6 olurdu; biçimler dizine %1,0 katar): biçim 4 ile kurulmuş bir indeks dosya mesajlarının adlarını ve süzgecini bilmezdi, bu yüzden M4'e yükseltilen her arama
+düğümü indeksini ilk açılışta baştan kurar). Kök kuralındaki ya
 da listesindeki her değişiklik biçimi artırır (bir test bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
 kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
 onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma

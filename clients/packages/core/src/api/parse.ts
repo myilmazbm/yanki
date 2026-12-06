@@ -10,6 +10,7 @@ import type {
   ChatMessageRecord,
   DirectoryUser,
   MyReactionsByMessage,
+  SearchHighlight,
   SearchResult,
   SyncConversation,
   Team,
@@ -293,15 +294,32 @@ export function parseSearchResult(raw: unknown): SearchResult {
     senderId: requireId(body, 'senderId'),
     createdAt: requireTime(body, 'createdAt'),
     snippet: optionalString(body, 'snippet') ?? '',
-    highlights: requireArray(body, 'highlights').map((item) => {
-      const h = requireRecord(item, 'a highlight');
-      const start = requireCount(h, 'start');
-      const end = requireCount(h, 'end');
-      if (end < start) throw new BodyError('a highlight ends before it starts');
-      return { start, end };
-    }),
+    highlights: parseHighlights(body),
   };
   const parentId = optionalId(body, 'parentId');
   if (parentId !== undefined) result.parentId = parentId;
+  // M4: a hit's files, absent when it has none.
+  const files = field(body, 'attachments');
+  if (files !== undefined)
+    result.attachments = requireArray(body, 'attachments').map((item) => {
+      const file = requireRecord(item, 'a search result file');
+      return {
+        name: requireString(file, 'name'),
+        mediaType: requireString(file, 'mediaType'),
+        size: requireInt64(file, 'size'),
+        highlights: parseHighlights(file),
+      };
+    });
   return result;
+}
+
+/** The `highlights` of a search result or of its file: `[start, end)` ranges. */
+function parseHighlights(body: Record<string, unknown>): SearchHighlight[] {
+  return requireArray(body, 'highlights').map((item) => {
+    const h = requireRecord(item, 'a highlight');
+    const start = requireCount(h, 'start');
+    const end = requireCount(h, 'end');
+    if (end < start) throw new BodyError('a highlight ends before it starts');
+    return { start, end };
+  });
 }

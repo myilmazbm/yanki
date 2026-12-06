@@ -139,19 +139,20 @@ public sealed class IndexFormatTests
     [Fact]
     public async Task An_index_of_an_older_format_is_refused()
     {
+        // Format 4 (before m4-search-files): its file messages have no names and no has=file term; the node rebuilds it.
         await using TestIndex index = await TestIndex.OpenAsync();
         await index.Handle.CommitAsync(new SearchFeedPosition(null, 1), CancellationToken.None);
         await index.Handle.DisposeAsync();
         using (var directory = FSDirectory.Open(index.Path))
         using (var writer = new IndexWriter(directory, new IndexWriterConfig(TextAnalysis.Version, TextAnalysis.Indexing)))
         {
-            var data = new Dictionary<string, string>(writer.CommitData, StringComparer.Ordinal) { ["yanki.index.format"] = "2" };
+            var data = new Dictionary<string, string>(writer.CommitData, StringComparer.Ordinal) { ["yanki.index.format"] = "4" };
             writer.SetCommitData(data);
             writer.Commit();
         }
 
         InvalidDataException refused = await Assert.ThrowsAsync<InvalidDataException>(async () => await index.Engine.OpenAsync(index.Path, CancellationToken.None));
-        Assert.Contains("format 2", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("format 4", refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A clock whose timers fire as soon as they are made.</summary>

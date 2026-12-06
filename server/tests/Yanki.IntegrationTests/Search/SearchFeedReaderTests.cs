@@ -1,3 +1,5 @@
+using Yanki.Core.Data;
+using Yanki.Core.Ids;
 using Yanki.Core.Search;
 using Yanki.Data.Search;
 using Yanki.IntegrationTests.Data;
@@ -97,5 +99,57 @@ public sealed class SearchFeedReaderTests(YankiDatabaseFixture fixture) : IClass
 
         IReadOnlyList<SearchRow> rows = await sql.ReadMessagesAsync([new SeqRange(conversation, 1, 5)], CancellationToken.None);
         Assert.Equal([false, true, false], rows.Select(row => row.Deleted));
+    }
+
+    /// <summary>
+    /// M4 (m4-search-files): every feed read carries a live file message's attachments (name, type, size, in position
+    /// order) and nothing for a text message; an edit's change row brings them again; a deleted file message is a deletion.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Every_read_carries_a_file_messages_attachments_and_a_deletion_carries_none()
+    {
+        var reader = fixture.Resolve<ISearchFeedReader>();
+        Guid[] users = await fixture.CreateUsersAsync(1, $"feedfiles-{Guid.NewGuid():N}-", CancellationToken.None);
+        Guid conversation = await SearchSeed.GroupAsync(fixture, users[0]);
+        DateTime now = fixture.Clock.GetUtcNow().UtcDateTime;
+        Guid[] files = await FileMessageSeed.InsertAsync(
+            fixture.ConnectionString,
+            now,
+            CancellationToken.None,
+            new FileMessageSeed.Row(conversation, users[0]) { Name = "rapor_2024.final.xlsx", MediaType = "application/vnd.ms-excel", Size = 5_000_000_000 },
+            new FileMessageSeed.Row(conversation, users[0]) { Name = "ek.pdf", Size = 7 });
+        (Guid text, _) = await SearchSeed.SendAsync(fixture, conversation, users[0], "metin");
+        AppendResult sent = await fixture.Resolve<IChatMessageWriter>().AppendAsync(
+            new ChatAppendRequest(conversation, users[0], Guid.NewGuid(), string.Empty, null, AttachmentIds: files), CancellationToken.None);
+        Guid file = sent.Message!.Id;
+        Guid after = SearchRebuilder.LargestIdAt(UuidV7.TimeOf(text).UtcDateTime.AddMilliseconds(-1));
+        SearchAttachment[] expected =
+        [
+            new("rapor_2024.final.xlsx", "application/vnd.ms-excel", 5_000_000_000),
+            new("ek.pdf", "application/pdf", 7),
+        ];
+
+        SearchFeedPage rebuild = await reader.ReadForRebuildAsync(after, 1_000, CancellationToken.None);
+        SearchFeedPage fresh = await reader.ReadNewMessagesAsync(after, TimeSpan.Zero, 1_000, CancellationToken.None);
+        foreach (SearchFeedPage page in (SearchFeedPage[])[rebuild, fresh])
+        {
+            SearchDocument[] mine = [.. page.Documents.Where(d => d.ConversationId == conversation)];
+            Assert.Equal([text, file], mine.Select(d => d.MessageId));
+            Assert.Null(mine[0].Attachments);
+            Assert.Equal(expected, mine[1].Attachments!);
+            Assert.Equal(string.Empty, mine[1].Body);
+        }
+
+        long start = await SearchSqlKit.MaxChangeIdAsync(fixture);
+        await SearchSqlKit.EditAsync(fixture, conversation, 2, "yeni aciklama");
+        SearchChangePage edited = await reader.ReadChangesAsync(start, Margin, 100, CancellationToken.None);
+        SearchDocument edit = Assert.Single(edited.Upserts, d => d.MessageId == file);
+        Assert.Equal("yeni aciklama", edit.Body);
+        Assert.Equal(expected, edit.Attachments!);
+
+        await SearchSqlKit.DeleteAsync(fixture, conversation, 2);
+        SearchChangePage deleted = await reader.ReadChangesAsync(edited.LastChangeId, Margin, 100, CancellationToken.None);
+        Assert.Contains(deleted.Deletions, d => d.MessageId == file);
+        Assert.DoesNotContain(deleted.Upserts, d => d.MessageId == file);
     }
 }

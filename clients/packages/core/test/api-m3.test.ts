@@ -271,6 +271,49 @@ describe('DirectoryApi and SearchApi (reference server)', () => {
     const bad = await rejection(search.search({}));
     expect([bad.status, bad.code]).toEqual([400, 'bad_request']);
   });
+
+  it('sends has=file and reads the files of a hit (M4)', async () => {
+    const id = '0190f0a1-0000-7000-8000-000000000001';
+    const { fetch, requests } = scripted([
+      {
+        status: 200,
+        body: {
+          results: [
+            {
+              messageId: id,
+              conversationId: id,
+              seq: '2',
+              senderId: id,
+              createdAt: '2026-12-01T10:00:00Z',
+              snippet: '',
+              highlights: [],
+              attachments: [
+                {
+                  name: 'rapor_2024.final.xlsx',
+                  mediaType: 'application/vnd.ms-excel',
+                  size: '5000000000',
+                  highlights: [{ start: 11, end: 16 }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    const page = await createSearchApi({ baseUrl: BASE, fetch }).search({
+      q: 'final',
+      has: 'file',
+    });
+    expect(requests[0]?.url).toBe(`${BASE}/api/v1/search?q=final&has=file`);
+    expect(page.results[0]?.attachments).toEqual([
+      {
+        name: 'rapor_2024.final.xlsx',
+        mediaType: 'application/vnd.ms-excel',
+        size: 5000000000n,
+        highlights: [{ start: 11, end: 16 }],
+      },
+    ]);
+  });
 });
 
 describe('parseSearchInput', () => {
@@ -315,6 +358,12 @@ describe('parseSearchInput', () => {
       in: 'id-genel',
       after: new Date(2026, 11, 1).getTime(), // the tighter of yesterday and today: today 00:00
     });
+  });
+
+  it('reads has:file and reports any other value (M4)', async () => {
+    const parsed = await parseSearchInput('rapor HAS:File has:link', resolvers, now);
+    expect(parsed.query).toEqual({ q: 'rapor', has: 'file' });
+    expect(parsed.unresolved).toEqual([{ filter: 'has', value: 'link' }]);
   });
 
   it('uses an RFC 3339 instant as is', async () => {

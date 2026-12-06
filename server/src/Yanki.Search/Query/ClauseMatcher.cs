@@ -11,14 +11,24 @@ namespace Yanki.Search.Query;
 /// for every window. A single-token clause matches exactly (<see cref="IndexFields.Exact"/>), by stem
 /// (<see cref="IndexFields.Stem"/>) or by a typo-tolerant expansion of the stem; a quoted single word matches exactly
 /// only (K9 box: no stem, no typo); a phrase clause matches its tokens at adjacent positions, exactly or by stem (no
-/// typo expansion inside phrases).
+/// typo expansion inside phrases). With <c>has=file</c> (M4) a document must also hold <see cref="IndexFields.FileTerm"/>:
+/// the filter's own check, beside the requirement that may have led the walk to the document (as <c>from</c> is checked
+/// on the sender's values).
 /// </summary>
 internal sealed class ClauseMatcher
 {
     private readonly IClauseProbe[] _probes;
+    private readonly bool _hasFile;
+    private readonly DocsEnum? _files;
 
     public ClauseMatcher(AtomicReader leaf, CompiledQuery query)
     {
+        if (query.HasFile)
+        {
+            _hasFile = true;
+            _files = new TermLookup(leaf, IndexFields.HasFile).Docs(IndexFields.FileTerm);
+        }
+
         IReadOnlyList<QueryClause> clauses = query.Text.Clauses;
         _probes = new IClauseProbe[clauses.Count];
         var exactTerms = new TermLookup(leaf, IndexFields.Exact);
@@ -40,6 +50,11 @@ internal sealed class ClauseMatcher
     /// <summary>The match class of <paramref name="doc"/> (no text: <see cref="MatchClass.Exact"/>), or <see cref="MatchClass.None"/>.</summary>
     public int Match(int doc)
     {
+        if (_hasFile && !On(_files, doc))
+        {
+            return MatchClass.None;
+        }
+
         int result = MatchClass.Exact;
         foreach (IClauseProbe probe in _probes)
         {

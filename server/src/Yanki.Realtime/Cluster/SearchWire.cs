@@ -41,6 +41,7 @@ internal static class SearchWire
             BeforeUnixMs = query.Before is { } before ? CeilingUnixMs(before) : 0,
             Limit = (uint)Math.Clamp(query.Limit, 0, int.MaxValue),
             Cursor = query.Cursor.IsEmpty ? ByteString.Empty : ByteString.CopyFrom(query.Cursor.Span),
+            HasFile = query.HasFile,
         };
 
         foreach (CoreSearchScope scope in query.Scopes)
@@ -136,7 +137,8 @@ internal static class SearchWire
             request.AfterUnixMs == 0 ? null : DateTime.UnixEpoch.AddMilliseconds(request.AfterUnixMs),
             request.BeforeUnixMs == 0 ? null : DateTime.UnixEpoch.AddMilliseconds(request.BeforeUnixMs),
             (int)request.Limit,
-            request.Cursor.Memory);
+            request.Cursor.Memory,
+            request.HasFile);
         reason = null;
         return true;
     }
@@ -164,7 +166,18 @@ internal static class SearchWire
             };
             foreach (SearchHighlight highlight in hit.Highlights)
             {
-                wire.Highlights.Add(new HighlightRange { Start = (uint)Math.Max(0, highlight.Start), End = (uint)Math.Max(0, highlight.End) });
+                wire.Highlights.Add(Range(highlight));
+            }
+
+            foreach (SearchAttachment attachment in hit.Attachments ?? [])
+            {
+                var file = new SearchHitAttachment { Name = attachment.Name, MediaType = attachment.MediaType, Size = attachment.Size };
+                foreach (SearchHighlight highlight in attachment.Highlights ?? [])
+                {
+                    file.Highlights.Add(Range(highlight));
+                }
+
+                wire.Attachments.Add(file);
             }
 
             response.Hits.Add(wire);
@@ -203,11 +216,16 @@ internal static class SearchWire
                 parentId = parent;
             }
 
-            var highlights = new SearchHighlight[hit.Highlights.Count];
-            for (int i = 0; i < highlights.Length; i++)
+            SearchHighlight[] highlights = Highlights(hit.Highlights);
+            SearchAttachment[]? attachments = null;
+            if (hit.Attachments.Count > 0)
             {
-                HighlightRange range = hit.Highlights[i];
-                highlights[i] = new SearchHighlight((int)Math.Min(range.Start, int.MaxValue), (int)Math.Min(range.End, int.MaxValue));
+                attachments = new SearchAttachment[hit.Attachments.Count];
+                for (int i = 0; i < attachments.Length; i++)
+                {
+                    SearchHitAttachment file = hit.Attachments[i];
+                    attachments[i] = new SearchAttachment(file.Name, file.MediaType, file.Size, Highlights(file.Highlights));
+                }
             }
 
             list.Add(new SearchHitRecord(
@@ -218,10 +236,26 @@ internal static class SearchWire
                 DateTimeOffset.FromUnixTimeMilliseconds(hit.CreatedAtUnixMs).UtcDateTime,
                 parentId,
                 hit.Snippet,
-                highlights));
+                highlights,
+                attachments));
         }
 
         return true;
+    }
+
+    private static HighlightRange Range(SearchHighlight highlight) =>
+        new() { Start = (uint)Math.Max(0, highlight.Start), End = (uint)Math.Max(0, highlight.End) };
+
+    private static SearchHighlight[] Highlights(Google.Protobuf.Collections.RepeatedField<HighlightRange> ranges)
+    {
+        var highlights = new SearchHighlight[ranges.Count];
+        for (int i = 0; i < highlights.Length; i++)
+        {
+            HighlightRange range = ranges[i];
+            highlights[i] = new SearchHighlight((int)Math.Min(range.Start, int.MaxValue), (int)Math.Min(range.End, int.MaxValue));
+        }
+
+        return highlights;
     }
 
     /// <summary>

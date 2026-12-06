@@ -49,8 +49,8 @@ public static class SearchEndpoints
 
     /// <summary>
     /// Query: <c>q</c>, <c>from</c> (repeatable, at most 20), <c>in</c>, <c>after</c>, <c>before</c> (RFC 3339 with
-    /// <c>Z</c> or an offset), <c>limit</c> (1–50, default 20), <c>cursor</c>. Order of answers: docs/protocol.md
-    /// "Arama (M3)".
+    /// <c>Z</c> or an offset), <c>has</c> (M4: <c>file</c>, only messages with attachments), <c>limit</c> (1–50, default
+    /// 20), <c>cursor</c>. Order of answers: docs/protocol.md "Arama (M3)".
     /// </summary>
     // (Not in the doc comment: the OpenAPI document is generated from it and is frozen.) The order: format (400),
     // lengths and counts (422), the search bucket (429), the authorization read (404 for `in` without membership, 422
@@ -61,6 +61,7 @@ public static class SearchEndpoints
         [FromQuery(Name = "in")] string? @in,
         string? after,
         string? before,
+        string? has,
         string? limit,
         string? cursor,
         HttpContext context,
@@ -74,7 +75,7 @@ public static class SearchEndpoints
 
         long started = services.Time.GetTimestamp();
         (Results<Ok<SearchResponse>, ProblemHttpResult> answer, string result, int scopes) =
-            await AnswerAsync(principal.UserId, q, from, @in, after, before, limit, cursor, context, services, cancellationToken);
+            await AnswerAsync(principal.UserId, q, from, @in, after, before, has, limit, cursor, context, services, cancellationToken);
         services.Metrics.Record(services.Time.GetElapsedTime(started), result, scopes);
         return answer;
     }
@@ -86,6 +87,7 @@ public static class SearchEndpoints
         string? @in,
         string? after,
         string? before,
+        string? has,
         string? limit,
         string? cursor,
         HttpContext context,
@@ -141,6 +143,12 @@ public static class SearchEndpoints
             beforeTime = value;
         }
 
+        // M4: `has` names one kind of content; `file` is the only one.
+        if (has is not null && !string.Equals(has, HasFile, StringComparison.Ordinal))
+        {
+            return (ChatProblems.BadRequest(), Result.BadRequest, 0);
+        }
+
         if (!ChatHttp.TryParseLimit(limit, SearchOptions.DefaultLimit, SearchOptions.MaxLimit, out int pageSize))
         {
             return (ChatProblems.BadRequest(), Result.BadRequest, 0);
@@ -153,7 +161,7 @@ public static class SearchEndpoints
         }
 
         SearchQueryTextStatus text = SearchQueryText.TryParse(q, out _);
-        bool filtered = senderTexts.Length > 0 || conversationId is not null || afterTime is not null || beforeTime is not null;
+        bool filtered = senderTexts.Length > 0 || conversationId is not null || afterTime is not null || beforeTime is not null || has is not null;
         if (text == SearchQueryTextStatus.Empty && !filtered)
         {
             return (ChatProblems.BadRequest(), Result.BadRequest, 0);
@@ -206,7 +214,8 @@ public static class SearchEndpoints
             afterTime is { } start && start > DateTimeOffset.UnixEpoch ? start.UtcDateTime : null,
             beforeTime?.UtcDateTime,
             pageSize,
-            cursorBytes);
+            cursorBytes,
+            HasFile: has is not null);
         SearchCallResult call = await services.Client.SearchAsync(query, cancellationToken);
         switch (call.Status)
         {
@@ -218,6 +227,9 @@ public static class SearchEndpoints
 
         return (TypedResults.Ok(services.ToResponse(read.Scopes, call)), Result.Ok, read.Scopes.Count);
     }
+
+    /// <summary>The one value of <c>has</c> (M4).</summary>
+    private const string HasFile = "file";
 
     /// <summary>The closed set of <c>result</c> tags (<c>YankiInstruments.TagValues.SearchResults</c>).</summary>
     private static class Result
@@ -306,7 +318,8 @@ public sealed class SearchEndpointServices(
                 new DateTimeOffset(DateTime.SpecifyKind(hit.CreatedAt, DateTimeKind.Utc)),
                 hit.Snippet,
                 highlights,
-                hit.ParentId));
+                hit.ParentId,
+                Attachments(hit.Attachments)));
         }
 
         if (dropped > 0)
@@ -315,6 +328,29 @@ public sealed class SearchEndpointServices(
         }
 
         return new SearchResponse(results, call.NextCursor.IsEmpty ? null : SearchCursor.Encode(call.NextCursor.Span));
+    }
+
+    /// <summary>M4: a hit's files, or null (the field is omitted) when it has none.</summary>
+    private static List<SearchAttachmentDto>? Attachments(IReadOnlyList<SearchAttachment>? attachments)
+    {
+        if (attachments is not { Count: > 0 })
+        {
+            return null;
+        }
+
+        var files = new List<SearchAttachmentDto>(attachments.Count);
+        foreach (SearchAttachment attachment in attachments)
+        {
+            var highlights = new List<HighlightDto>(attachment.Highlights?.Count ?? 0);
+            foreach (SearchHighlight highlight in attachment.Highlights ?? [])
+            {
+                highlights.Add(new HighlightDto(highlight.Start, highlight.End));
+            }
+
+            files.Add(new SearchAttachmentDto(attachment.Name, attachment.MediaType, attachment.Size, highlights));
+        }
+
+        return files;
     }
 
     private static Dictionary<Guid, long> Frontiers(IReadOnlyList<SearchScope> scopes)

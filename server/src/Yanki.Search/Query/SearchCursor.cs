@@ -16,7 +16,8 @@ namespace Yanki.Search.Query;
 /// Layout, 35 bytes: version (1) · flags (bit 0: typo-tolerant list) · time (int64 big-endian, UTC ticks) · class ·
 /// message id halves (2 × int64 big-endian) · fingerprint (8 bytes). Parsing reads only this fixed layout: any other
 /// length, version, flag, class or time, or a fingerprint of another query, is <see cref="SearchIndexStatus.InvalidCursor"/>.
-/// The fingerprint covers the text and the filters (<c>q</c>, <c>from</c>, <c>after</c>, <c>before</c>) but not the
+/// The fingerprint covers the text and the filters (<c>q</c>, <c>from</c>, <c>after</c>, <c>before</c> and, since M4,
+/// <c>has</c>: added only when set, so a cursor of a query without it is the same bytes as before) but not the
 /// scopes, which the api node re-reads for every page (a membership change between pages must not break the list),
 /// nor the limit. Decided (P20 (z)): the cursor is bound to <c>q</c>, <c>from</c>, <c>after</c> and <c>before</c>, not to
 /// <c>in</c> (which only narrows the scopes and is not part of <see cref="SearchIndexQuery"/>); docs/protocol.md says so.
@@ -87,6 +88,11 @@ internal readonly record struct SearchCursor(ResultKey After, bool Typo)
             .Append(query.After is DateTime after ? Index.IndexFields.UtcTicks(after).ToString(CultureInfo.InvariantCulture) : "-")
             .Append('\n')
             .Append(query.Before is DateTime before ? Index.IndexFields.UtcTicks(before).ToString(CultureInfo.InvariantCulture) : "-");
+        if (query.HasFile)
+        {
+            text.Append("\nhas:file");
+        }
+
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()), hash);
         hash[..destination.Length].CopyTo(destination);

@@ -1,6 +1,8 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Search;
+using Yanki.Data.Chat;
 using Yanki.Data.Modeling;
 
 namespace Yanki.Data.Search;
@@ -10,13 +12,27 @@ internal static class SearchSql
 {
     /// <summary>
     /// The message columns the search statements select, in the order <see cref="ReadRow"/> reads them; prefix the table
-    /// alias <c>m</c>. Only what a search document needs: no metadata, mentions or reaction summary.
+    /// alias <c>m</c>. Only what a search document needs: no metadata, mentions or reaction summary. The last is
+    /// <see cref="AttachmentsColumn"/>.
     /// </summary>
     public const string MessageColumns =
-        "m.id, m.conversation_id, m.seq, m.sender_id, m.created_at, m.parent_id, m.body, m.deleted_at";
+        "m.id, m.conversation_id, m.seq, m.sender_id, m.created_at, m.parent_id, m.body, m.deleted_at, " + AttachmentsColumn;
 
     /// <summary>Number of columns in <see cref="MessageColumns"/>.</summary>
-    public const int MessageColumnCount = 8;
+    public const int MessageColumnCount = 9;
+
+    /// <summary>
+    /// M4 (m4-search-files): a live file message's attachments as JSON (name, media type, size, in position order), NULL
+    /// for every other row. The pattern of the message read path (<see cref="ChatSql.AttachmentsColumn"/>, docs/data-model.md
+    /// "Okuma"): SQL Server runs a CASE's subquery only for the rows whose condition holds, so a text message reads nothing
+    /// more than before, and a file message adds one range seek on <see cref="ChatSql.AttachmentIndex"/>, whose INCLUDE
+    /// list covers the three columns (no key lookup). The rows come from the same statement as the message row.
+    /// </summary>
+    public const string AttachmentsColumn =
+        "CASE WHEN m.kind = 2 AND m.deleted_at IS NULL THEN (" +
+        "SELECT a.file_name AS n, a.media_type AS t, a.size_bytes AS s " +
+        "FROM dbo.attachments AS a WITH (FORCESEEK (" + ChatSql.AttachmentIndex + " (message_id))) " +
+        "WHERE a.message_id IS NOT NULL AND a.message_id = m.id ORDER BY a.position FOR JSON PATH) END";
 
     /// <summary>
     /// T-SQL that declares <c>@now</c> (SQL Server's clock) and <c>@bound</c>: the largest stored message id whose UUIDv7
@@ -70,8 +86,25 @@ internal static class SearchSql
             reader.GetGuid(offset + 3),
             createdAt,
             reader.IsDBNull(offset + 5) ? null : MessageIdStorage.Read(reader, offset + 5),
-            reader.IsDBNull(offset + 6) ? string.Empty : reader.GetString(offset + 6));
+            reader.IsDBNull(offset + 6) ? string.Empty : reader.GetString(offset + 6),
+            reader.IsDBNull(offset + 8) ? null : DecodeAttachments(reader.GetString(offset + 8)));
         return new SearchRow(id, conversationId, seq, createdAt, document);
+    }
+
+    /// <summary>The JSON of <see cref="AttachmentsColumn"/>: <c>[{"n": name, "t": media type, "s": size}, …]</c>.</summary>
+    internal static IReadOnlyList<SearchAttachment>? DecodeAttachments(string json)
+    {
+        using JsonDocument document = JsonDocument.Parse(json);
+        var attachments = new List<SearchAttachment>(document.RootElement.GetArrayLength());
+        foreach (JsonElement item in document.RootElement.EnumerateArray())
+        {
+            attachments.Add(new SearchAttachment(
+                item.GetProperty("n").GetString() ?? string.Empty,
+                item.GetProperty("t").GetString() ?? string.Empty,
+                item.GetProperty("s").GetInt64()));
+        }
+
+        return attachments.Count == 0 ? null : attachments;
     }
 
     /// <summary>A UTC <c>datetime2</c>.</summary>

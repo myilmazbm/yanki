@@ -35,10 +35,13 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
     /// placeholders for deleted messages, text fields without norms, and the stem rule of m3-search-stem. 3 (P20 (er)):
     /// technical loan words among the protected roots, and a seq placeholder where a repair found no row (P20 (es)).
     /// 4 (m3-search-speed): the sender as a term (<see cref="IndexFields.Sender"/>), so <c>from</c> can lead a walk.
+    /// 5 (m4-search-files): a file message's attachment names in the text fields after the body, its attachments
+    /// stored and the <c>has=file</c> term (<see cref="IndexFields.HasFile"/>); a format-4 index built at feature level 4
+    /// would miss every file message's names and filter.
     /// Every change of the stem rule or its lists changes indexed terms and raises it (a test holds the stemmer's output
     /// to the format). An index of another format is refused (<see cref="InvalidDataException"/>) and the node rebuilds it.
     /// </summary>
-    internal const string Format = "4";
+    internal const string Format = "5";
 
     private const string FormatKey = "yanki.index.format";
     private const string MessageKey = "yanki.feed.message";
@@ -643,7 +646,8 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
         string body = stored.Get(IndexFields.Body, CultureInfo.InvariantCulture) ?? string.Empty;
         BytesRef? parentBytes = stored.GetBinaryValue(IndexFields.Parent);
         Guid? parent = parentBytes is { Length: 16 } p ? new Guid(p.Bytes.AsSpan(p.Offset, 16)) : null;
-        (string snippet, IReadOnlyList<SearchHighlight> highlights) = Snippets.Build(body, compiled, hit.Key.Class, _policy.SnippetLength);
+        var terms = new HighlightTerms(compiled, hit.Key.Class);
+        (string snippet, IReadOnlyList<SearchHighlight> highlights) = Snippets.Build(body, terms, _policy.SnippetLength);
         return new SearchHitRecord(
             IndexFields.Join(hit.Key.IdHigh, hit.Key.IdLow),
             IndexFields.Join(Get(leaf, IndexFields.ConversationHigh, hit.Doc), Get(leaf, IndexFields.ConversationLow, hit.Doc)),
@@ -652,7 +656,29 @@ internal sealed class LuceneSearchIndexHandle : ISearchIndexHandle, IDeletedText
             new DateTime(hit.Key.Ticks, DateTimeKind.Utc),
             parent,
             snippet,
-            highlights);
+            highlights,
+            Files(stored, terms));
+    }
+
+    /// <summary>The stored attachments of a hit, each with the ranges of its name that matched; null when it has none.</summary>
+    private static SearchAttachment[]? Files(Document stored, HighlightTerms terms)
+    {
+        string[] values = stored.GetValues(IndexFields.Files, CultureInfo.InvariantCulture);
+        if (values.Length == 0)
+        {
+            return null;
+        }
+
+        var files = new List<SearchAttachment>(values.Length);
+        foreach (string value in values)
+        {
+            if (IndexFields.DecodeFile(value) is { } file)
+            {
+                files.Add(file with { Highlights = Snippets.NameHighlights(file.Name, terms) });
+            }
+        }
+
+        return files.Count == 0 ? null : [.. files];
     }
 
     private static long Get(AtomicReader leaf, string field, int doc) => leaf.GetNumericDocValues(field)!.Get(doc);

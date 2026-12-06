@@ -8,6 +8,7 @@ import type { ChatClient, ConversationView, SearchPage, SearchQuery } from '@yan
 import { createTranslator } from '@yanki/i18n';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { searchMessages } from '../../src/features/search/messages.ts';
+import { textMessages } from '../../src/text/messages.ts';
 import { validateSearchParams } from '../../src/features/search/routes.ts';
 import { SearchPage as SearchScreen } from '../../src/features/search/SearchPage.tsx';
 import { FakeChat, OTHER, SELF, view } from '../nav/fake-chat.ts';
@@ -125,4 +126,58 @@ test("a direct chat's result does not name the person twice (P20 (gy) 5)", async
   // The user's own message: with whom.
   const mine = screen.getByRole('link', { name: /proje benden/ });
   expect(mine.textContent).toContain(t('inDirectWith', { name: 'Kerem Yılmaz' }));
+});
+
+test('a file hit says its files as the file line does, the matched part marked; the control and has:file filter (M4)', async () => {
+  const user = userEvent.setup();
+  const words = createTranslator(textMessages, 'tr');
+  const file = (name: string, highlights: { start: number; end: number }[]) => ({
+    name,
+    mediaType: 'application/pdf',
+    size: 5n,
+    highlights,
+  });
+  const { queries, router } = searchClient([
+    () =>
+      Promise.resolve({
+        results: [
+          {
+            ...result(6),
+            snippet: '',
+            highlights: [],
+            attachments: [file('rapor_2024.final.pdf', [{ start: 11, end: 16 }])],
+          },
+          {
+            ...result(7),
+            snippet: 'ekler',
+            highlights: [],
+            attachments: [file('a.pdf', []), file('final.xlsx', [{ start: 0, end: 5 }])],
+          },
+        ],
+      }),
+  ]);
+  await user.type(
+    await screen.findByRole('searchbox', { name: t('fieldLabel') }),
+    'final has:file',
+  );
+  const one = await screen.findByRole('link', {
+    name: new RegExp(words('fileOne', { name: 'rapor_2024.final.pdf' })),
+  });
+  expect(one.querySelector('mark')?.textContent).toBe('final');
+  expect(one.textContent).not.toContain(t('noText'));
+  const two = screen.getByRole('link', { name: /a\.pdf, final\.xlsx · ekler/ });
+  expect(two.textContent).toContain(words('fileMany', { count: 2 }));
+  expect(two.querySelector('mark')?.textContent).toBe('final');
+  expect(queries.at(-1)).toEqual({ q: 'final', has: 'file', limit: 20 });
+
+  // The control: the same filter, kept in the address.
+  await user.clear(screen.getByRole('searchbox', { name: t('fieldLabel') }));
+  await user.click(screen.getByText(t('filters')));
+  await user.click(screen.getByRole('checkbox', { name: t('hasFileLabel') }));
+  await waitFor(() => {
+    expect(queries.at(-1)).toEqual({ has: 'file', limit: 20 });
+  });
+  await waitFor(() => {
+    expect(router.state.location.search).toEqual({ has: 'file' });
+  });
 });

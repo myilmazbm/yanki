@@ -158,6 +158,7 @@ export type {
   SearchPage,
   SearchQuery,
   SearchResult,
+  SearchResultFile,
   SyncConversation,
   SyncResult,
   Team,

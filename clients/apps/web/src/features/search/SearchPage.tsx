@@ -1,5 +1,11 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import type { ChatState, ConversationView, DirectoryUser, SearchResult } from '@yanki/core';
+import type {
+  ChatState,
+  ConversationView,
+  DirectoryUser,
+  SearchHighlight,
+  SearchResult,
+} from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { sortByText } from '@yanki/i18n';
 import { CornerDownRight, Search } from 'lucide-react';
@@ -19,6 +25,7 @@ import {
 import { UserPicker } from '../../data/people/UserPicker.tsx';
 import { MAIN_ID } from '../../shell/SectionLayout.tsx';
 import { textMessages } from '../../text/messages.ts';
+import { shownName } from '../../files/size.ts';
 import {
   Banner,
   Button,
@@ -40,8 +47,8 @@ import type { MessageSearch, SearchStatus } from './useMessageSearch.ts';
 
 /**
  * `/search` (K9): one field for terms, phrases and the typed filters (`from:`, `in:`, `before:`,
- * `after:`), the same filters as controls, results newest first with their snippet, conversation
- * and sender. A result opens its message in its conversation (`/chat/<id>?seq=<seq>`, the one jump
+ * `after:`, `has:file`), the same filters as controls, results newest first with their snippet (and
+ * a file message's files, M4), conversation and sender. A result opens its message in its conversation (`/chat/<id>?seq=<seq>`, the one jump
  * entry point). The address keeps the query, so Back returns to the same results.
  */
 export function SearchPage() {
@@ -76,11 +83,13 @@ function ReadySearch() {
   );
   const [after, setAfter] = useState(params.after ?? '');
   const [until, setUntil] = useState(params.until ?? '');
+  const [hasFile, setHasFile] = useState(params.has === 'file');
   const controls: SearchControls = {
     in: conversation,
     from,
     after: after === '' ? undefined : after,
     until: until === '' ? undefined : until,
+    hasFile,
   };
   const search = useMessageSearch(text, controls, available, {
     client,
@@ -96,6 +105,7 @@ function ReadySearch() {
     ...(from.length === 0 ? {} : { from: from.join(',') }),
     ...(after === '' ? {} : { after }),
     ...(until === '' ? {} : { until }),
+    ...(hasFile ? { has: 'file' as const } : {}),
   };
   const wantedKey = JSON.stringify(wanted);
   useEffect(() => {
@@ -136,6 +146,8 @@ function ReadySearch() {
           onAfter={setAfter}
           until={until}
           onUntil={setUntil}
+          hasFile={hasFile}
+          onHasFile={setHasFile}
         />
       </form>
       {search.unresolved.length === 0 ? null : (
@@ -148,7 +160,9 @@ function ReadySearch() {
                     ? 'unresolvedFrom'
                     : entry.filter === 'in'
                       ? 'unresolvedIn'
-                      : 'unresolvedDate',
+                      : entry.filter === 'has'
+                        ? 'unresolvedHas'
+                        : 'unresolvedDate',
                   {
                     value: `${entry.filter}:${entry.value}`,
                   },
@@ -206,6 +220,8 @@ function Filters({
   onAfter,
   until,
   onUntil,
+  hasFile,
+  onHasFile,
 }: {
   readonly conversation: string | undefined;
   readonly onConversation: (id: string | undefined) => void;
@@ -215,6 +231,8 @@ function Filters({
   readonly onAfter: (value: string) => void;
   readonly until: string;
   readonly onUntil: (value: string) => void;
+  readonly hasFile: boolean;
+  readonly onHasFile: (value: boolean) => void;
 }) {
   const t = useT(searchMessages);
   const locale = useLocale();
@@ -236,7 +254,8 @@ function Filters({
     (conversation === undefined ? 0 : 1) +
     from.length +
     (after === '' ? 0 : 1) +
-    (until === '' ? 0 : 1);
+    (until === '' ? 0 : 1) +
+    (hasFile ? 1 : 0);
   return (
     <details className="rounded-md border border-line bg-surface p-3" open={count > 0}>
       <summary className="cursor-pointer text-md font-semibold">
@@ -278,6 +297,17 @@ function Filters({
           <DateField id={untilId} label={t('untilLabel')} value={until} onChange={onUntil} />
         </div>
         <p className="text-sm text-fg-muted">{t('timeZoneNote', { zone: timeZoneName() })}</p>
+        <label className="flex items-center gap-2 text-md">
+          <input
+            type="checkbox"
+            checked={hasFile}
+            className="size-4 accent-(--yk-color-accent)"
+            onChange={(event) => {
+              onHasFile(event.currentTarget.checked);
+            }}
+          />
+          {t('hasFileLabel')}
+        </label>
       </div>
     </details>
   );
@@ -454,6 +484,7 @@ function Help() {
         <li>{t('helpFrom')}</li>
         <li>{t('helpIn')}</li>
         <li>{t('helpDates')}</li>
+        <li>{t('helpHas')}</li>
         <li>{t('helpShortcut')}</li>
       </ul>
     </div>
@@ -538,9 +569,20 @@ function ResultRow({ result }: { readonly result: SearchResult }) {
             {format.dateTime(result.createdAt)}
           </time>
         </span>
-        {result.snippet === '' ? (
-          // A hit of a query without text (only filters) may be a file message without a caption:
-          // the hit carries no attachments, so the row says there is no text to show.
+        {result.attachments !== undefined && result.attachments.length > 0 ? (
+          // M4: a file message's line (the file line of the lists, with its names): its files,
+          // the matched parts of a name marked, then its caption.
+          <span className="text-md break-words whitespace-pre-wrap text-fg">
+            <FileNames files={result.attachments} />
+            {result.snippet === '' ? null : (
+              <>
+                {' · '}
+                <Snippet text={result.snippet} highlights={result.highlights} />
+              </>
+            )}
+          </span>
+        ) : result.snippet === '' ? (
+          // A hit without text and without files (a message of a kind this page does not draw).
           <span className="text-md text-fg-muted italic">{t('noText')}</span>
         ) : (
           <Snippet text={result.snippet} highlights={result.highlights} />
@@ -581,6 +623,68 @@ function Snippet({
     );
   });
   return <span className="text-md break-words whitespace-pre-wrap text-fg">{parts}</span>;
+}
+
+/**
+ * A hit's files as the file line says them (`fileLine` of `text/plainText.ts`): "File: name" for
+ * one, "N files: name, name" for more; each name with its direction marks made visible (one unit
+ * for one, so the server's ranges stay on their characters) and its matched parts marked. The
+ * names go through the file interface's own `shownName` (a lazy module; the first load's copy in
+ * `text/plainText.ts` would have to be exported to this chunk, and the first load has no room).
+ */
+function FileNames({ files }: { readonly files: NonNullable<SearchResult['attachments']> }) {
+  const words = useT(textMessages);
+  const [first] = files;
+  if (files.length === 1 && first !== undefined) {
+    // The name goes where the sentence puts it.
+    const [before = '', after = ''] = words('fileOne', { name: NAME_SLOT }).split(NAME_SLOT);
+    return (
+      <>
+        {before}
+        <MarkedName name={first.name} highlights={first.highlights} />
+        {after}
+      </>
+    );
+  }
+  return (
+    <>
+      {words('fileMany', { count: files.length })}
+      {': '}
+      {files.map((file, index) => (
+        <Fragment key={index}>
+          {index > 0 ? ', ' : null}
+          <MarkedName name={file.name} highlights={file.highlights} />
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** Where a sentence puts a name (a noncharacter: never in a translation). */
+const NAME_SLOT = '\uFDD0';
+
+function MarkedName({
+  name,
+  highlights,
+}: {
+  readonly name: string;
+  readonly highlights: readonly SearchHighlight[];
+}) {
+  const shown = shownName(name);
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const { start, end } of highlights) {
+    if (start < at || end > shown.length || end <= start) continue;
+    if (start > at) parts.push(shown.slice(at, start));
+    parts.push(
+      <mark key={start} className="rounded-sm bg-selected font-semibold text-fg">
+        {shown.slice(start, end)}
+      </mark>,
+    );
+    at = end;
+  }
+  if (at < shown.length) parts.push(shown.slice(at));
+  return <span className="font-semibold">{parts}</span>;
 }
 
 function MentionName({ userId }: { readonly userId: string }) {

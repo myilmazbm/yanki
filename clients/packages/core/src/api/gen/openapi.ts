@@ -861,8 +861,8 @@ export interface paths {
     };
     /**
      * Query: `q`, `from` (repeatable, at most 20), `in`, `after`, `before` (RFC 3339 with
-     *     `Z` or an offset), `limit` (1–50, default 20), `cursor`. Order of answers: docs/protocol.md
-     *     "Arama (M3)".
+     *     `Z` or an offset), `has` (M4: `file`, only messages with attachments), `limit` (1–50, default
+     *     20), `cursor`. Order of answers: docs/protocol.md "Arama (M3)".
      */
     get: operations['Search'];
     put?: never;
@@ -2362,6 +2362,20 @@ export interface components {
       /** @description 1 to 200 ids; duplicates count once. */
       userIds: string[];
     };
+    /** @description M4: one file of a hit. No scan state: the timeline shows it. */
+    SearchAttachmentDto: {
+      /** @description The name the sender gave (1–100 UTF-16 units). */
+      name: string;
+      /** @description Its media type. */
+      mediaType: string;
+      /**
+       * Format: int64
+       * @description Bytes (an int64 string).
+       */
+      size: string;
+      /** @description [start, end) ranges in UTF-16 units of the name that matched the query, ascending, not overlapping (the snippet's rule); empty when none did. */
+      highlights: components['schemas']['HighlightDto'][];
+    };
     /** @description Response of `GET /api/v1/search`. */
     SearchResponse: {
       /** @description Hits in the server's order. */
@@ -2405,6 +2419,8 @@ export interface components {
        * @description The thread root of a reply; omitted on a root.
        */
       parentId?: null | string;
+      /** @description M4: the message's files in position order, each with the ranges of its name that matched; omitted when it has none. */
+      attachments?: null | components['schemas']['SearchAttachmentDto'][];
     };
     /**
      * @description How a Session was authenticated. Values are permanent and
@@ -6522,6 +6538,7 @@ export interface operations {
         in?: string;
         after?: string;
         before?: string;
+        has?: string;
         limit?: string;
         cursor?: string;
       };
