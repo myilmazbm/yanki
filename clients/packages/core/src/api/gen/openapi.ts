@@ -1600,7 +1600,7 @@ export interface components {
       /** @description The check after completion; omitted while scanning (`ATTACHMENT_STATE_UNSPECIFIED`). */
       state?: components['schemas']['AttachmentState'];
       /**
-       * @description A clean thumbnail exists (the preview route serves it); omitted when false.
+       * @description A thumbnail that ended clean or not scanned exists and the file is neither harmful nor failed (the preview route serves a not scanned one only while the policy allows unscanned downloads, K5); omitted when false.
        * @default false
        */
       hasPreview?: boolean;

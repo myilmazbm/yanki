@@ -107,7 +107,7 @@ public static partial class FileEndpoints
 
         group.MapGet("/conversations/{id}/attachments/{attachmentId}/preview", PreviewAsync)
             .WithName("FilesPreview")
-            .WithSummary("M4: the clean thumbnail of a visible message's file, inline; Range supported.")
+            .WithSummary("M4: the thumbnail of a visible message's file (clean, or not scanned while the policy allows unscanned downloads), inline; Range supported.")
             .Produces<Stream>(StatusCodes.Status200OK, "image/jpeg", "image/png", "image/webp")
             .Produces<Stream>(StatusCodes.Status206PartialContent, "image/jpeg", "image/png", "image/webp")
             .Produces(StatusCodes.Status416RangeNotSatisfiable)
