@@ -13,7 +13,10 @@ function digestOf(bytes: Uint8Array): string {
   return `sha-256=:${createHash('sha256').update(bytes).digest('base64')}:`;
 }
 
-function setup(featureLevel = 4): {
+function setup(
+  featureLevel = 4,
+  unscannedDownloadAllowed = false,
+): {
   server: ReferenceServer;
   clock: { now: number };
   alice: string;
@@ -28,7 +31,10 @@ function setup(featureLevel = 4): {
   upload: (user: string, bytes: Uint8Array, name?: string) => string;
 } {
   const clock = { now: NOW };
-  const server = new ReferenceServer({}, { now: () => clock.now, featureLevel });
+  const server = new ReferenceServer(
+    {},
+    { now: () => clock.now, featureLevel, filePolicy: { unscannedDownloadAllowed } },
+  );
   const alice = server.addUser('alice');
   const bob = server.addUser('bob');
   const carol = server.addUser('carol');
@@ -242,6 +248,61 @@ describe('reference server: the file message and the scan', () => {
     ).toMatchObject({
       code: 'file_unavailable',
     });
+  });
+});
+
+describe('reference server: the preview and the cancel (m4-level4)', () => {
+  // The flow m4_preview_rules pins the default policy on both runners; a flow cannot turn the
+  // policy on, so the allowed half of K5 for a thumbnail is pinned here (and on the .NET node by
+  // FilePathTests).
+  it('serves a not-scanned thumbnail only while the policy allows unscanned downloads', () => {
+    for (const allowed of [false, true]) {
+      const t = setup(4, allowed);
+      const file = t.upload(t.alice, new TextEncoder().encode('x'), 'p.png');
+      t.send(t.alice, {
+        sendMessage: {
+          conversationId: t.dm,
+          clientMsgId: '0190f0a1-0000-7000-8000-000000000004',
+          attachmentIds: [file],
+        },
+      });
+      t.server.scanSettle('clean');
+      const thumb = t.open(t.alice, { previewOf: file, mediaType: 'image/png', size: 2 });
+      const thumbId = (thumb.json as { upload: { id: string } }).upload.id;
+      expect(t.put(t.alice, thumbId, 1, new Uint8Array([1, 2]))).toBe(204);
+      expect(t.http(t.alice, 'POST', `/api/v1/uploads/${thumbId}/complete`).status).toBe(200);
+      t.server.scanSettle('not-scanned');
+      const page = t.http(t.bob, 'GET', `/api/v1/conversations/${t.dm}/messages`).json as {
+        messages: Record<string, unknown>[];
+      };
+      // The flag does not follow the policy: it says a usable thumbnail exists.
+      expect(page.messages[0]).toMatchObject({ attachments: [{ id: file, hasPreview: true }] });
+      const preview = t.http(
+        t.bob,
+        'GET',
+        `/api/v1/conversations/${t.dm}/attachments/${file}/preview`,
+      );
+      expect(preview.status).toBe(allowed ? 200 : 404);
+      // A completed thumbnail of a bound file lives with the message.
+      expect(t.http(t.alice, 'DELETE', `/api/v1/uploads/${thumbId}`).status).toBe(409);
+    }
+  });
+
+  it('cancels the thumbnails of a cancelled file with it', () => {
+    const t = setup();
+    const opened = t.open(t.alice, {
+      conversationId: t.dm,
+      name: 'p.png',
+      mediaType: 'image/png',
+      size: 1,
+    });
+    const file = (opened.json as { upload: { id: string } }).upload.id;
+    const thumb = t.open(t.alice, { previewOf: file, mediaType: 'image/png', size: 2 });
+    const thumbId = (thumb.json as { upload: { id: string } }).upload.id;
+    expect(t.put(t.alice, thumbId, 1, new Uint8Array([1, 2]))).toBe(204);
+    expect(t.http(t.alice, 'DELETE', `/api/v1/uploads/${file}`).status).toBe(204);
+    expect(t.http(t.alice, 'POST', `/api/v1/uploads/${thumbId}/complete`).status).toBe(404);
+    expect(t.http(t.alice, 'DELETE', `/api/v1/uploads/${thumbId}`).status).toBe(404);
   });
 });
 

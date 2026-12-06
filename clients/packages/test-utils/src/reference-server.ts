@@ -100,7 +100,8 @@ export interface ReferenceServerOptions {
   seed?: number;
   /**
    * The feature level the node announces and implements (docs/protocol.md "Duyuru ve sürüm uyumu
-   * (T8)"). 3 = M3. Below 3 the server behaves as an M2 node: see {@link ReferenceServer.featureLevel}.
+   * (T8)"); default {@link REFERENCE_FEATURE_LEVEL}. 3 = M3, 4 = M4. Below 3 the server behaves as
+   * an M2 node: see {@link ReferenceServer.featureLevel}.
    */
   featureLevel?: number;
   /** `Yanki:Chat:AllowDeleteOwnMessage` (default true). */
@@ -237,7 +238,18 @@ const ATTACHMENT_STATES = [
 ] as const;
 const STATE_CLEAN = 1;
 const STATE_HARMFUL = 2;
+const STATE_FAILED = 3;
 const STATE_NOT_SCANNED = 4;
+/** A file's state that never lets it out nor gives it a preview: harmful, could not be scanned. */
+const isRefused = (state: number): boolean => state === STATE_HARMFUL || state === STATE_FAILED;
+/** A thumbnail's state that gives its file a preview: clean, not scanned (K5 at the preview route). */
+const isUsable = (state: number): boolean => state === STATE_CLEAN || state === STATE_NOT_SCANNED;
+/** Unicode format characters (Cf): direction controls and isolates, zero-width joiners, tags. */
+const FORMAT_CHARACTER = /\p{Cf}/gu;
+/** What the quoted `filename=` keeps of a name (the .NET node's set); everything else is `_`. */
+const FALLBACK_KEPT = /^[A-Za-z0-9 .\-_()+,=@[\]!#$&'~]$/;
+/** RFC 8187 `attr-char`: written as is in `filename*`; every other UTF-8 byte is percent-encoded. */
+const ATTR_CHAR = /^[A-Za-z0-9!#$&+\-.^_`|~]$/;
 const VERDICT_STATE: Record<FlowScanVerdict, number> = {
   clean: 1,
   harmful: 2,
@@ -269,6 +281,29 @@ function isValidFileName(name: string): boolean {
   return true;
 }
 
+/**
+ * The download's `Content-Disposition` ("İndirme ve önizleme (T11)"), as the .NET node writes it:
+ * `filename="<ASCII>"` keeps letters, digits and a few harmless marks of each UTF-16 unit (the rest
+ * is `_`; `file` when nothing but dots, spaces and `_` would remain); `filename*` is the name with
+ * every format character (Cf) as `_`, its UTF-8 bytes outside RFC 8187's `attr-char`
+ * percent-encoded.
+ */
+function attachmentDisposition(name: string): string {
+  let ascii = '';
+  let kept = false;
+  for (const unit of name.split('')) {
+    const keep = FALLBACK_KEPT.test(unit);
+    ascii += keep ? unit : '_';
+    if (keep && unit !== ' ' && unit !== '.' && unit !== '_') kept = true;
+  }
+  let encoded = '';
+  for (const byte of Buffer.from(name.replace(FORMAT_CHARACTER, '_'), 'utf8')) {
+    const char = String.fromCharCode(byte);
+    encoded += ATTR_CHAR.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return `attachment; filename="${kept ? ascii : 'file'}"; filename*=UTF-8''${encoded}`;
+}
+
 /** An upload as the reference server holds it ("Yükleme (T8)"). */
 interface RefUpload {
   id: string;
@@ -291,8 +326,9 @@ interface RefUpload {
   messageId?: string;
   /** `AttachmentState` value; 0 while scanning. */
   state: number;
+  /** Its verdict is written (the check job ran: its part rows are gone). */
   settled: boolean;
-  /** A clean thumbnail of this file is completed. */
+  /** "Has a preview" ("Küçük resim"): a clean or not-scanned thumbnail, the file neither harmful nor failed. */
   hasPreview: boolean;
   /** Harmful: the content was deleted. */
   contentDeleted: boolean;
@@ -738,7 +774,8 @@ export class ReferenceServer {
   /** The id source of everything this server mints. */
   readonly newId: () => string;
   /**
-   * The feature level this node announces and implements. 3 is M3. Below 3 the node is an M2 node
+   * The feature level this node announces and implements. 4 is M4, 3 is M3 (a node of the previous
+   * build: no M4 field in `Welcome`, no file route). Below 3 the node is an M2 node
    * (docs/protocol.md "Duyuru ve sürüm uyumu (T8)", "M3 sunucusu, M2 istemcisi" read backwards):
    * Welcome carries no feature level and no M3 limit; EditMessage, AddReaction and RemoveReaction
    * are unknown bodies (`INVALID_FRAME`, the connection stays open); a SendMessage's `parentId` and
@@ -2588,12 +2625,49 @@ export class ReferenceServer {
     return upload;
   }
 
-  /** When the upload ends unless it moves on (24 h open, 7 days completed and unbound). */
+  /**
+   * When the upload ends unless it moves on (24 h open, 7 days completed and unbound). A thumbnail
+   * is never bound and follows its file: a completed one ends with its file, an open one at the
+   * earlier of its own 24 hours and its file's end.
+   */
   private expiresAt(upload: RefUpload): number | undefined {
+    if (upload.form === 'thumbnail') {
+      const file = this.uploads.get(upload.previewOf ?? '');
+      const fileEnd = file === undefined ? undefined : this.expiresAt(file);
+      if (upload.completedAt !== undefined) return fileEnd;
+      const own = upload.openedAt + SESSION_LIFETIME_MS;
+      return fileEnd === undefined ? own : Math.min(own, fileEnd);
+    }
     if (upload.messageId !== undefined) return undefined;
     return upload.completedAt === undefined
       ? upload.openedAt + SESSION_LIFETIME_MS
       : upload.completedAt + UNBOUND_LIFETIME_MS;
+  }
+
+  /**
+   * An upload that no longer exists for anyone (404): cancelled, a file whose message is deleted, or
+   * a thumbnail whose file is gone so ("Tamamlama sırası": the file was cancelled, or its message
+   * deleted). The reference server has no sweeper, so an expired file stays expired (410).
+   */
+  private gone(upload: RefUpload): boolean {
+    if (upload.cancelled || this.messageDeleted(upload)) return true;
+    if (upload.form !== 'thumbnail') return false;
+    const file = this.uploads.get(upload.previewOf ?? '');
+    return file === undefined || file.cancelled || this.messageDeleted(file);
+  }
+
+  private messageDeleted(upload: RefUpload): boolean {
+    if (upload.messageId === undefined) return false;
+    const conversation = this.conversations.get(upload.conversationId);
+    return conversation?.messages.find((m) => m.id === upload.messageId)?.deletedAt !== undefined;
+  }
+
+  /** The file's thumbnail that counts: completed and not cancelled (at most one, "Küçük resim"). */
+  private thumbnailOf(file: RefUpload): RefUpload | undefined {
+    for (const upload of this.uploads.values())
+      if (upload.previewOf === file.id && upload.completedAt !== undefined && !upload.cancelled)
+        return upload;
+    return undefined;
   }
 
   private expired(upload: RefUpload): boolean {
@@ -2642,10 +2716,10 @@ export class ReferenceServer {
     return json;
   }
 
-  /** The caller's own upload by a path id: absent, another's or cancelled → 404. */
+  /** The caller's own upload by a path id: absent, another's or gone ({@link gone}) → 404. */
   private ownUpload(userId: string, rawId: string | undefined, expiredIsGone = true): RefUpload {
     const upload = this.uploads.get(canonicalUuid(rawId) ?? '');
-    if (upload?.uploaderId !== userId || upload.cancelled)
+    if (upload?.uploaderId !== userId || this.gone(upload))
       throw httpError(404, 'not_found', 'Upload not found.');
     if (expiredIsGone && this.expired(upload))
       throw httpError(410, 'upload_expired', 'The upload expired.');
@@ -2790,6 +2864,9 @@ export class ReferenceServer {
     const digest = header?.[1];
     if (digest === undefined || Buffer.from(digest, 'base64').length !== 32)
       throw httpError(400, 'bad_request', 'Content-Digest is missing or malformed.');
+    // The check job after complete deleted the part rows: a part for the finished upload is 204,
+    // its body unread ("Parça sırası"). Before that, every part is recorded (complete needed them).
+    if (upload.settled) return;
     const recorded = upload.parts.get(part);
     if (recorded !== undefined) {
       // A recorded part is never written again; the answer comes from the record.
@@ -2828,42 +2905,95 @@ export class ReferenceServer {
     return upload;
   }
 
-  /** `DELETE /api/v1/uploads/{id}` ("İptal sırası"); an expired upload is cancelled too. */
+  /**
+   * `DELETE /api/v1/uploads/{id}` ("İptal sırası"); an expired upload is cancelled too. A bound file,
+   * and a completed thumbnail of a bound file, live with the message (409). A file takes its
+   * thumbnails with it; a cancelled thumbnail takes its unbound file's preview with it.
+   */
   private cancelUpload(userId: string, rawId: string | undefined): void {
     const upload = this.ownUpload(userId, rawId, false);
-    if (upload.messageId !== undefined)
+    const file = upload.form === 'thumbnail' ? this.uploads.get(upload.previewOf ?? '') : upload;
+    if (
+      upload.messageId !== undefined ||
+      (upload.form === 'thumbnail' &&
+        upload.completedAt !== undefined &&
+        file?.messageId !== undefined)
+    )
       throw httpError(409, 'conflict', 'The file lives with its message.');
-    upload.cancelled = true;
-    upload.parts.clear();
+    const gone =
+      upload.form === 'file'
+        ? [upload, ...[...this.uploads.values()].filter((u) => u.previewOf === upload.id)]
+        : [upload];
+    for (const each of gone) {
+      each.cancelled = true;
+      each.parts.clear();
+    }
+    if (upload.form === 'thumbnail' && upload.completedAt !== undefined && file !== undefined)
+      file.hasPreview = false;
   }
 
   /**
    * M4 test hook (`scan-settle`, "M4 ekleri"): every completed upload without a result ends with
-   * `verdict`, in the order opened. A bound file of a message that is not deleted takes a new `rev`
-   * and a `MessageChanged` ("Tarama sonucunun yazımı"); a clean thumbnail turns its file's
-   * `hasPreview` on by the same rule; a harmful file loses its content and its preview.
+   * `verdict`, in the order completed (opened, for the same instant). A bound file of a message that
+   * is not deleted takes a new `rev` and a `MessageChanged` when its state or its preview changes
+   * ("Tarama sonucunun yazımı"). The preview ("Küçük resim"): on when a thumbnail ends clean or not
+   * scanned and its completed file is neither harmful nor failed (a file's own verdict reads its
+   * thumbnail's stored state, so a thumbnail that ended before its file was completed counts then);
+   * off when the thumbnail ends harmful or failed, or the file does. A harmful file loses its content
+   * and its thumbnail is harmful too.
    */
   scanSettle(verdict: FlowScanVerdict = 'clean'): void {
     const state = VERDICT_STATE[verdict];
-    for (const upload of this.uploads.values()) {
-      if (upload.completedAt === undefined || upload.settled || upload.cancelled) continue;
-      upload.settled = true;
-      upload.state = state;
-      if (upload.form === 'file') {
-        if (state === STATE_HARMFUL) {
-          upload.contentDeleted = true;
-          upload.parts.clear();
-          upload.hasPreview = false;
-        }
-        this.restamp(upload);
-      } else if (state === STATE_CLEAN) {
-        const file = this.uploads.get(upload.previewOf ?? '');
-        if (file !== undefined && !file.contentDeleted && !file.hasPreview) {
-          file.hasPreview = true;
-          this.restamp(file);
-        }
+    const pending = [...this.uploads.values()]
+      .filter((u) => u.completedAt !== undefined && !u.settled && !u.cancelled)
+      .sort((x, y) => (x.completedAt ?? 0) - (y.completedAt ?? 0));
+    for (const upload of pending) {
+      if (upload.settled) continue; // a thumbnail its harmful file settled above
+      if (upload.form === 'file') this.settleFile(upload, state);
+      else this.settleThumbnail(upload, state);
+    }
+  }
+
+  private settleFile(file: RefUpload, state: number): void {
+    file.settled = true;
+    file.state = state;
+    const thumbnail = this.thumbnailOf(file);
+    if (state === STATE_HARMFUL) {
+      file.contentDeleted = true;
+      file.parts.clear();
+      if (thumbnail !== undefined && thumbnail.state !== STATE_HARMFUL) {
+        thumbnail.settled = true;
+        thumbnail.state = STATE_HARMFUL;
+        thumbnail.contentDeleted = true;
+        thumbnail.parts.clear();
       }
     }
+    if (isRefused(state)) file.hasPreview = false;
+    else if (thumbnail?.settled === true && isUsable(thumbnail.state)) file.hasPreview = true;
+    this.restamp(file);
+  }
+
+  private settleThumbnail(thumbnail: RefUpload, verdict: number): void {
+    const file = this.uploads.get(thumbnail.previewOf ?? '');
+    const fileRow = file?.completedAt !== undefined ? file : undefined;
+    const state =
+      fileRow?.settled === true && fileRow.state === STATE_HARMFUL ? STATE_HARMFUL : verdict;
+    thumbnail.settled = true;
+    thumbnail.state = state;
+    if (state === STATE_HARMFUL) {
+      thumbnail.contentDeleted = true;
+      thumbnail.parts.clear();
+    }
+    // A file not completed yet has no row to mark: its own verdict reads this one.
+    if (fileRow === undefined) return;
+    const preview = isRefused(state)
+      ? false
+      : !isRefused(fileRow.state) && !fileRow.cancelled
+        ? true
+        : fileRow.hasPreview;
+    if (preview === fileRow.hasPreview) return;
+    fileRow.hasPreview = preview;
+    this.restamp(fileRow);
   }
 
   /** A change of a bound file's state: a new rev and the event, unless its message is deleted. */
@@ -2901,10 +3031,17 @@ export class ReferenceServer {
       throw httpError(404, 'not_found', 'Attachment not found.');
     let served: RefUpload = file;
     if (preview) {
-      const thumbnail = [...this.uploads.values()].find(
-        (u) => u.previewOf === file.id && u.completedAt !== undefined && u.state === STATE_CLEAN,
-      );
-      if (!file.hasPreview || thumbnail === undefined)
+      // No preview (404, the preview has no 409): no flag, a file harmful or failed, no usable
+      // stored thumbnail, or a not-scanned one while the policy refuses unscanned downloads (K5).
+      const thumbnail = this.thumbnailOf(file);
+      if (
+        !file.hasPreview ||
+        isRefused(file.state) ||
+        thumbnail?.settled !== true ||
+        thumbnail.contentDeleted ||
+        !isUsable(thumbnail.state) ||
+        (thumbnail.state === STATE_NOT_SCANNED && !this.filePolicy.unscannedDownloadAllowed)
+      )
         throw httpError(404, 'not_found', 'Attachment not found.');
       served = thumbnail;
     } else if (!(
@@ -2932,13 +3069,7 @@ export class ReferenceServer {
       headers['content-type'] = SERVED_TYPES.has(file.mediaType)
         ? file.mediaType
         : 'application/octet-stream';
-      const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
-      const encoded = encodeURIComponent(name).replace(
-        /['()*]/g,
-        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
-      );
-      headers['content-disposition'] =
-        `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+      headers['content-disposition'] = attachmentDisposition(name);
     }
     // Range (RFC 9110): one range is served, several are ignored; If-Range with the ETag.
     const range = request.headers?.range;

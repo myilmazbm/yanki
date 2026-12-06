@@ -67,9 +67,11 @@ internal static class FlowFiles
     /// <summary>
     /// The <c>scan-settle</c> action: every completed upload without a result (pending and not condemned), files and
     /// thumbnails in completion order, gets <paramref name="verdict"/> through the product's verdict seam
-    /// (<see cref="IAttachmentVerdictWriter"/>), with the stored file's SHA-256 as the check job would write it. Returns
-    /// once every verdict and its rev (and, with a rev, its publication job) is committed; the publication reaches the
-    /// clients through that job on the host's api role.
+    /// (<see cref="IAttachmentVerdictWriter"/>), with the stored file's SHA-256 as the check job would write it, and then
+    /// loses its upload session and part rows as after the check job (<see cref="FileCheckStore.DeleteSessionAsync"/>; a
+    /// part sent afterwards meets no part row, docs/protocol.md "Parça sırası"). Returns once every verdict and its rev
+    /// (and, with a rev, its publication job) is committed; the publication reaches the clients through that job on the
+    /// host's api role.
     /// </summary>
     public static async Task SettleAsync(IServiceProvider services, string verdict, CancellationToken cancellationToken)
     {
@@ -84,6 +86,7 @@ internal static class FlowFiles
         };
 
         var writer = services.GetRequiredService<IAttachmentVerdictWriter>();
+        var checks = services.GetRequiredService<FileCheckStore>();
         var blobs = services.GetRequiredService<IBlobStore>();
         string node = services.GetRequiredService<INodeInfo>().NodeId;
         TimeProvider time = services.GetRequiredService<TimeProvider>();
@@ -91,6 +94,7 @@ internal static class FlowFiles
         {
             byte[] sha256 = await HashAsync(blobs, key, cancellationToken);
             await writer.WriteAsync(new AttachmentVerdict(id, state, detail, sha256, node, time.GetUtcNow()), cancellationToken);
+            await checks.DeleteSessionAsync(id, cancellationToken);
         }
     }
 
