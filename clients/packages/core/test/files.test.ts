@@ -282,8 +282,11 @@ describe('one selection is one message (T12)', () => {
     );
     w.sender.cancelSet(setId);
     await w.settle();
+    // The file first, then its thumbnail; the file's cancel already took the thumbnail with it
+    // (docs/protocol.md "Tamamlama sırası": a thumbnail whose file is gone is 404), so the second
+    // answer is 404, which the sender ignores.
     const deletes = w.server.uploads.filter((r) => r.method === 'DELETE');
-    expect(deletes.map((r) => r.status)).toEqual([204, 204]);
+    expect(deletes.map((r) => r.status)).toEqual([204, 404]);
   });
 
   it('keeps a set whose message was not queued, with its caption and mentions', async () => {
