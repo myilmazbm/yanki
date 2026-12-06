@@ -80,6 +80,10 @@ if (existsSync(casesFile)) {
     'olderversion',
     'uninstalled',
   ];
+  lines.push(
+    '',
+    "Not shown on this runner: that a signed-in session is kept across the update (the installed product build is never signed in here; the positive case checks only the shell's own data: the pinned origin and the WebView2 profile folder).",
+  );
   const missing = expected.filter((n) => !real.cases.some((c) => c.name === n));
   if (missing.length > 0) lines.push('', `Not reached: ${missing.join(', ')}.`);
 }

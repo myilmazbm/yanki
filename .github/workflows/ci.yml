@@ -557,7 +557,9 @@ jobs:
             clients/apps/desktop/src-tauri/target
           key: desktop-rust-${{ runner.os }}-1.99.1-${{ hashFiles('clients/apps/desktop/src-tauri/Cargo.lock') }}
 
-  # Exit line 5 (docs/m4-plan.md 1.3): the signed update round, with the installer's rehearsal first. Everything that
+  # Exit line 5 (docs/m4-plan.md 1.3): the signed update round, with the installer's rehearsal first. One clause of
+  # that line is not shown here: that a signed-in session is kept across the update (the product build is never
+  # signed in on this runner; only the shell's own data is checked). docs/operations.md 17.8; the summary says so. Everything that
   # must never happen on a developer's machine happens here, on a runner that is discarded after the job: a code-
   # signing chain and an update key made for this run (New-DesktopCiIdentity.ps1; the root is trusted on this runner
   # only), both versions built with their public values and signed, real installs per user and per machine, a machine
