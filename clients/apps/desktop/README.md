@@ -147,19 +147,24 @@ almasa da); istemciye ulaşan yanıtlar ayrıca yazılır (`deliveredPerPart`).
 
 **Masaüstü bütçeleri** (`harness/measure.ts`, `harness/budgets.ts`; çıkış kriterinin 7. satırı): kendi düğümünü başlatır,
 sınama derlemesinin taze profiline tohumlanmış bir kullanıcıyla girer, sayılmayan bir açılışla ısıtır, beş ılık açılış
-(sürecin başlatılmasından zaman çizelgesinin ilk satırının boyanmasına, ortanca) ve beş konuşma açılan bir koşu (kabuğun
-süreç ağacının özel çalışma kümeleri toplamı; çalışma kümesi toplamı ve özel bayt yanında; WebView2 süreçlerinin hepsinin
-ağaçta olduğu profilin süreçleriyle karşılaştırılır) yapar. Koşulları kendisi yazar: commit, derlemenin özeti ve ürün
+(sürecin başlatılmasından zaman çizelgesinin ilk satırının boyanmasına, ortanca; pencere gizli, ürünün de ilk boyamaya kadarki
+durumu) ve beş konuşma açılan bir koşu (kabuğun süreç ağacının özel çalışma kümeleri toplamı; çalışma kümesi toplamı ve özel
+bayt yanında; WebView2 süreçlerinin hepsinin ağaçta olduğu profilin süreçleriyle karşılaştırılır) yapar. Bellek koşusunda
+pencere, kişi yazışırken olduğu gibi gösterilir: ilk boyamadan sonra, zamanlanan aralığın dışında, ikinci bir başlatmayla
+ekranların dışına konur (`--test-bounds`) ve etkinleştirilmeden gösterilir (`--test-show`, `leaving` akışındaki gibi); kabuğun
+yoklaması gösterildiğini ve odağı almadığını söyler. Gösterilemezse pencere gizli kalır ve neden çıktıya yazılır. Çıktı her
+sayının hangi pencere durumunda alındığını yazar. Koşulları kendisi yazar: commit, derlemenin özeti ve ürün
 derlemesinden farkı, WebView2 sürümü, çizimin donanımla mı yazılımla mı yapıldığı, işlemci, bellek, işletim sistemi,
 koşunun işlemci maskesi ve her açılıştan önce ve sonra makinenin durumu (işlemci doluluğu, boş bellek, en meşgul beş süreç
 adı). `--recorded` verilmezse çıktı tanı amaçlı diye işaretlenir. Bu araç sınama derlemesini ölçer (ortak kural: ürün ikilisi
 bu makinede başlatılmaz, kullanıcının profiline yazar). Ürün derlemesinden farkı aynı kod ve aynı `release` profilidir, artı:
 `--test-*` anahtarları (veri klasörü koşunun altında, ilke anahtarlarının okunması yerine bellekte kayıt defteri, bildirim ve
-bağlantılar loga), her zamanlanan açılışta açılan DevTools hata ayıklama kapısı (`--test-debug-port`; düzenek ilk boyamadan
-sonra oradan bağlanıp zamanı okur), ilk satırı zamanlayan bir sayfa betiği (`main.rs`, `TEST_MEASURE_SCRIPT`), adres taşıyan
-log satırları; pencere hiç gösterilmez (`--test-hidden`; ürün onu ilk boyamada, etkinleştirmeden gösterir, yani gösterilen
-pencereye çizim ölçülen süreye girmez). Araç bunları çıktısına yazar, ama hiçbirinin etkisini ölçmez. Kayıtlı ölçümün hangi
-derlemeyle ve hangi pencere durumuyla yapılacağı (çıkış kriterinin 7. satırı) liderin kararıdır ve açıktır.
+bağlantılar loga), her açılışta açılan DevTools hata ayıklama kapısı (`--test-debug-port`; düzenek ilk boyamadan sonra
+oradan bağlanıp zamanı okur ve konuşmaları açar), ilk satırı zamanlayan bir sayfa betiği (`main.rs`, `TEST_MEASURE_SCRIPT`),
+adres taşıyan log satırları; pencere `--test-hidden` ile başlar, kabuk onu ürün gibi ilk boyamada göstermez (ürün
+etkinleştirmeden gösterir, yani gösterilen pencereye çizim ölçülen süreye girmez; bellek için düzenek sonradan gösterir). Araç
+bunları çıktısına yazar, ama hiçbirinin etkisini ölçmez. Liderin kararı (çıkış kriterinin 7. satırı): kayıtlı ölçüm de bu
+sınama derlemesiyle yapılır; ürün derlemesi bu makinede başlatılmaz ve onu sürecek bir kapısı yoktur.
 
 ## Proxy çözümleyicisi
 

@@ -7,6 +7,11 @@
 // TEST_MEASURE_SCRIPT) that notes when the first row of the timeline entered the document and, two animation frames
 // later, when it was painted. "Process start" is the moment the harness spawned the process (`spawnToPaintMs`); the
 // shell's own first log line (`processStartToPaintMs`) is written once its `main` runs, a few milliseconds later.
+//
+// Window states (the lead's decision on exit line 7): the start is timed with the window hidden, which is the product's
+// own state until the first paint. Memory is read with the window shown, as it is while a person messages: after the
+// first paint, outside any timed interval, the window is placed off every screen and shown without activation
+// (`showOffScreen`), then the five conversations are opened. The result says which state each number was taken in.
 import { cpSync, rmSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
@@ -150,6 +155,49 @@ export interface StartRun {
   readonly visibility: string;
 }
 
+/** The window state a memory number was read in. */
+export interface WindowState {
+  readonly state:
+    'shown off-screen without focus' | 'shown off-screen, in the foreground' | 'hidden';
+  /** Why the window stayed hidden, when it did. */
+  readonly reason?: string;
+  /** The shell's own probe after the show: shown, foreground, where. */
+  readonly probe?: Record<string, unknown>;
+}
+
+/**
+ * Shows the window the way a person messaging has it, without disturbing the machine: placed off every screen, then
+ * shown through a second instance (`--test-bounds`, `--test-show`, as the `leaving` flow does; the shell shows it
+ * without activation), then the shell's probe says whether it is shown and whether it took the foreground. A window
+ * that did not show, or took the foreground, is reported as such; the shell is not changed for it.
+ */
+export async function showOffScreen(shell: Shell): Promise<WindowState> {
+  const at = Date.now();
+  try {
+    await shell.second(['--test-bounds', '20000,20000,1200,800']);
+    await shell.waitFor('test.bounds', (e) => e.t >= at, 15_000);
+    await shell.second(['--test-show']);
+    await shell.waitFor('test.shown', (e) => e.t >= at, 15_000);
+    await sleep(500);
+    const probeAt = Date.now();
+    await shell.second(['--test-probe']);
+    const probe = await shell.waitFor('probe', (e) => e.t >= probeAt, 15_000);
+    const { visible, foreground, position, size } = probe;
+    const seen = { visible, foreground, position, size };
+    if (visible !== true)
+      return { state: 'hidden', reason: 'the shell did not show the window', probe: seen };
+    if (foreground === true)
+      // Not expected (the shell shows without activation); said, not hidden again.
+      return { state: 'shown off-screen, in the foreground', probe: seen };
+    return { state: 'shown off-screen without focus', probe: seen };
+  } catch (error) {
+    return {
+      state: 'hidden',
+      reason: `showing it off-screen failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
 /** Start-up and memory, as `docs/m4-plan.md` §6 defines them. */
 export async function measureBudgets(
   ctx: Context,
@@ -232,7 +280,10 @@ export async function measureBudgets(
     async (shell) => {
       const start = await shell.waitFor('process.start');
       await shell.waitFor('bridge.granted', () => true, 60_000);
+      await shell.waitFor('page.first-paint', (e) => e.origin === rig.front.origin, 60_000);
+      const windowState = await showOffScreen(shell);
       const { browser, page } = await attach(memPort, rig.front.origin);
+      const visibility = await page.evaluate(() => document.visibilityState);
       // Each conversation counts as opened once its own timeline is in: the timeline is keyed by the conversation
       // (Timeline.tsx), so the previous one's feed leaves the document first; its history answer is awaited when the
       // page asks for one (a conversation the local store already holds may not ask).
@@ -277,6 +328,7 @@ export async function measureBudgets(
       const inTree = tree.filter((p) => p.name.toLowerCase() === 'msedgewebview2.exe').length;
       const mb = (n: number) => +(n / 1048576).toFixed(1);
       return {
+        window: { ...windowState, visibilityState: visibility },
         processes: tree.length,
         opened,
         webview2InTree: inTree,

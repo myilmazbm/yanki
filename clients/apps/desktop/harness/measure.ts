@@ -3,9 +3,11 @@
 //   DESKTOP_OUT=<scratch folder> node harness/measure.ts [--runs 5] [--recorded]
 // on processors 0-23 like every harness run. It starts its own node (rig.ts: the product node, a seeded LocalDB
 // database, loopback only), signs a seeded user into a fresh profile of the shell's test build, warms it with one
-// uncounted start, then takes five warm starts (process spawn to the first painted message row; the median is the
-// number) and one run that opens five conversations and reads the memory of the shell's process tree (the sum of
-// private working sets is the number; the working-set sum and private bytes are written beside it). Before and after
+// uncounted start, then takes five warm starts (process spawn to the first painted message row, window hidden; the
+// median is the number) and one run that shows the window off-screen without focus after its first paint, opens five
+// conversations and reads the memory of the shell's process tree (the sum of private working sets is the number; the
+// working-set sum and private bytes are written beside it). The output says which window state each number was
+// taken in. The recorded measurement uses this test build (the lead's decision on exit line 7). Before and after
 // every start it samples the machine (processor busy, available memory, the busiest other processes by name), so a
 // run made while something else ran says so. Output: <DESKTOP_OUT>/measure/desktop-budgets-<time>.json and a summary.
 // Without `--recorded` the output is marked diagnostic (the pilot week runs on this machine until 2026-12-10).
@@ -96,10 +98,14 @@ const conditions: Record<string, unknown> = {
     sha256: createHash('sha256').update(exe).digest('hex'),
     builtAt: statSync(shellExe).mtime.toISOString(),
     differsFromProduct:
-      'test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every timed start (--test-debug-port; the harness attaches through it after the first paint to read the time), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is never shown (--test-hidden), the product shows it (without activation) at the first paint. None of these differences is quantified by this tool.',
+      'test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every start (--test-debug-port; the harness attaches through it after the first paint to read the time and to open the conversations), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is started with --test-hidden, so the shell does not show it at the first paint as the product does (for memory the harness shows it afterwards, off-screen, see window). None of these differences is quantified by this tool. The product build is not used: it is never started on this machine and has no port to drive it.',
   },
-  window:
-    'hidden (--test-hidden): WebView2 paints, the host window is never shown, so presenting to a shown window is not part of the measured time (the product shows it at the first paint)',
+  window: {
+    start:
+      'hidden (--test-hidden): the product state until the first paint; WebView2 paints, the host window is not shown, so presenting to a shown window is not part of the measured time',
+    memory:
+      'filled in after the run: shown off-screen without focus (after the first paint, outside the timed interval, through a second instance: --test-bounds off every screen, then --test-show, which shows without activation), or hidden with the reason',
+  },
   machine: {
     cpuModel: cpus()[0]?.model,
     logicalProcessors: cpus().length,
@@ -150,7 +156,28 @@ conditions.rendering = {
   devices: memory.gpuDevices,
 };
 conditions.webview2 = memory.webview2;
+const memoryWindow = memory.window as {
+  state: string;
+  reason?: string;
+  visibilityState?: string;
+  probe?: unknown;
+};
+const startVisibility = [
+  ...new Set((result.warm as { visibility: string }[]).map((w) => w.visibility)),
+].join('/');
+conditions.window = {
+  start: `${String((conditions.window as Record<string, string>).start)}; the page said visibilityState=${startVisibility} at the first row`,
+  memory: {
+    state: memoryWindow.state,
+    ...(memoryWindow.reason === undefined ? {} : { reason: memoryWindow.reason }),
+    how: 'after the first paint, outside the timed interval, through a second instance: --test-bounds off every screen, then --test-show (shown without activation); the shell probe says shown and foreground',
+    visibilityState: memoryWindow.visibilityState,
+    probe: memoryWindow.probe,
+  },
+};
 const verdict = {
+  startWindow: 'hidden',
+  memoryWindow: memoryWindow.state,
   startMedianMs: medians.warmSpawnToPaint,
   startWithinLimit: (medians.warmSpawnToPaint ?? Infinity) <= LIMIT_START_MS,
   memoryPrivateWorkingSetMB: memory.privateWorkingSetMB,
@@ -170,7 +197,8 @@ const busiest = samples
 console.info(
   [
     `${recorded ? 'Recorded' : 'Diagnostic'} desktop budgets (${String(conditions.commit).slice(0, 10)}, test build ${String((conditions.build as Record<string, unknown>).version)}):`,
-    `  start, median of ${String(runs)} warm: ${String(verdict.startMedianMs)} ms (limit ${String(LIMIT_START_MS)}); runs ${JSON.stringify((result.warm as { spawnToPaintMs: number }[]).map((w) => w.spawnToPaintMs))}`,
+    `  start, median of ${String(runs)} warm, window hidden: ${String(verdict.startMedianMs)} ms (limit ${String(LIMIT_START_MS)}); runs ${JSON.stringify((result.warm as { spawnToPaintMs: number }[]).map((w) => w.spawnToPaintMs))}`,
+    `  memory window: ${memoryWindow.state}${memoryWindow.reason === undefined ? '' : ` (${memoryWindow.reason})`}, page visibilityState=${String(memoryWindow.visibilityState)}`,
     `  memory after five conversations: private working sets ${String(verdict.memoryPrivateWorkingSetMB)} MB (limit ${String(LIMIT_MEMORY_MB)}), working sets ${String(verdict.workingSetMB)} MB, private bytes ${String(verdict.privateBytesMB)} MB, ${String(memory.processes)} processes`,
     `  rendering: ${String((conditions.rendering as Record<string, unknown>).meaning)}; WebView2 ${String(memory.webview2)}`,
     `  machine: ${String(cpus().length)} logical processors, harness affinity ${String((conditions.machine as Record<string, unknown>).harnessAffinity)}; processor busy ${samples.map((s) => s.cpuBusyPercent).join('/')} %; busiest other process ${busiest === undefined ? '-' : `${busiest.name} ${String(busiest.cpuPercent)} %`}`,
