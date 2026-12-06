@@ -37,11 +37,13 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// shutdown spends no attempt: its job is ended and the maintenance gives the still-pending file a new one, so only the
 /// scan deadline bounds those retries and the dead letters keep the repeated failures of the provider or of the check
 /// itself. Several workers may run the maintenance at once: enqueueing dedupes,
-/// and a verdict is written only for a file still pending.
+/// and the maintenance writes its verdicts only for a file still pending.
 /// <para><b>A provider call that hangs</b> (closing audit, line 3). The maintenance runs in its own loop, on its own
 /// schedule, never behind the scan slots: two provider calls that never return hold both slots and stop the claims, but
 /// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
-/// not be scanned" (timed out) at its own deadline; the call's later answer is not written (<see cref="FileCheckProcessor"/>).
+/// not be scanned" (timed out) at its own deadline. The call's later answer follows the verdict writer's rule: a late
+/// "harmful" is written over "could not be scanned" (with its content removal and audit line), every other late answer is
+/// discarded with event 4317 (<c>FileCheckProcessor.SettleLateAnswerAsync</c>).
 /// The maintenance writes event 4316 once for each call that became stuck (<see cref="ScanCallWatch"/>). No thread is
 /// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. A stop waits for
 /// the running calls only as long as the host's shutdown time allows.</para>

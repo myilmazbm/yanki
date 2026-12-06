@@ -15,7 +15,8 @@ public sealed record StuckScanCall(Guid AttachmentId, DateTimeOffset StartedAt, 
 /// The antimalware provider calls running on this node (closing audit, line 3: a scan that hangs). A provider call is
 /// synchronous and cannot be cancelled (<see cref="IMalwareScanner.Scan"/>); a call still running at its file's scan
 /// deadline is <em>stuck</em>. The file is ended "could not be scanned" (timed out) by the worker's maintenance while the
-/// call is still blocked, and whatever the call answers later is not written (<see cref="FileCheckProcessor"/>). Nothing
+/// call is still blocked; of the call's later answer only "harmful" is written, every other answer is discarded
+/// (<see cref="FileCheckProcessor"/>). Nothing
 /// abandons the call's thread or opens another slot: the way out of a stuck provider is a restart of the service.
 /// </summary>
 /// <remarks>
