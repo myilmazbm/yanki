@@ -540,8 +540,18 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   boyut, neden ve düğüm; hiçbir listede konuşma ya da mesaj kimliği, hiçbir satırda kaldırma yoktur; dosya adı
   okunmaz; (b) yeni okuma: her `worker` düğümünün tarayıcı kanıtı (var mı, hangi sağlayıcı ve boyut için, ne zamana
   kadar, geçerli sınırı karşılıyor mu); (c) politika yazımı dayandığı sürümü söyler, bayat yazım 409 ve saklanan
-  politikayla reddedilir (yazımın kendi kilidi altında). Kalan küçük iş: zararlı dosyanın denetim satırındaki konuşma
-  kimliği de çıkarılır.
+  politikayla reddedilir (yazımın kendi kilidi altında). Zararlı dosyanın denetim satırı da aynı kurala çekildi (küçük
+  bir düzeltme paketiyle): gönderen, yükleme anı, tür, boyut, SHA-256, tarayıcının dediği ve düğüm durur; konuşma ve
+  mesaj kimliği yoktur; satırın hedefi ekin kimliğidir, zararlı listesindeki satırla onunla eşleşir.
+- **Politika değişikliğinin erişimi** (düzeltme paketinin okuması; belgeler buna göre düzeltildi): düğüm politikayı en
+  çok 30 sn'lik önbellekten okur (yükleme açılışı, indirme, tarama); bağlantıda duyurulan değerler en çok 60 sn
+  eskidir; **açık bağlantı kendisine duyurulan değerleri ömrü boyunca tutar**. Sonucu: sınır yükseltilince istemci
+  yeniden bağlanana kadar (saatler sürebilir) büyük dosyayı sunucuya sormadan reddeder. Karar (`m4-web-files`'ın karar
+  turunda uygulanır): istemci yalnız hiçbir zaman kabul edilemeyecek dosyayı (128 MiB tavanının üstü) kendi başına
+  reddeder; duyurulan sınırın üstündeki dosyada yükleme açılışını sunucuya sorar (dosyadan bayt gitmez) ve sunucunun
+  yanıtına uyar; taranmamış dosyada duyurulan politika yasaklıyorsa indirme ve önizleme yine de denenebilir, karar
+  sunucunundur. Açık bağlantılara politika değişikliğini duyuran bir çerçeve M4'te eklenmez (tel sözleşmesi dondu;
+  M7'nin izleme listesinde).
 - `m4-ci-desktop` birleşti: masaüstü işleri kendi iş dosyasındadır (`desktop.yml`, kendi eşzamanlılık grubu; `ci.yml`
   değişmedi). Denetim işi masaüstüne dokunan çekme isteklerinde ve gönderimlerde; kurulum işi masaüstüne dokunan
   gönderimlerde, sürüm etiketlerinde, elle ve haftada bir koşar. Kararlar: (a) **çıkış kriterinin 5. satırı koşucuda
