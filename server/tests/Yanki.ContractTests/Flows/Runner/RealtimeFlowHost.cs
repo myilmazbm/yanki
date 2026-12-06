@@ -79,6 +79,9 @@ internal sealed class RealtimeFlowHost : IFlowHost
     public Task ScanSettleAsync(string verdict, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The realtime-only host has no uploads; scan-settle runs on the SQL-backed host.");
 
+    public Task SetUnscannedDownloadAllowedAsync(bool allowed, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The realtime-only host has no file policy; file-policy runs on the SQL-backed host.");
+
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 }
 

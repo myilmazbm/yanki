@@ -2933,6 +2933,15 @@ export class ReferenceServer {
   }
 
   /**
+   * M4 test hook (`file-policy`, "M4 ekleri"): the policy's "unscanned downloads allowed" value. The
+   * policy is read on every download, preview and `Welcome`, so the next one meets the new value;
+   * nothing else changes (no `rev`, no event: "Küçük resim").
+   */
+  setUnscannedDownloadAllowed(allowed: boolean): void {
+    this.filePolicy.unscannedDownloadAllowed = allowed;
+  }
+
+  /**
    * M4 test hook (`scan-settle`, "M4 ekleri"): every completed upload without a result ends with
    * `verdict`, in the order completed (opened, for the same instant). A bound file of a message that
    * is not deleted takes a new `rev` and a `MessageChanged` when its state or its preview changes

@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Yanki.Core.Configuration;
 using Yanki.Core.Domain;
@@ -9,7 +10,9 @@ using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 using Yanki.Data;
 using Yanki.Data.Modeling;
+using Yanki.Files;
 using Yanki.Files.Scanning;
+using Yanki.Realtime.Hub.Inbound;
 
 namespace Yanki.ContractTests.Flows.Runner;
 
@@ -98,6 +101,60 @@ internal static class FlowFiles
         }
     }
 
+    /// <summary>
+    /// The flow host's Welcome reads the policy through the reader on every handshake, without the announcement's
+    /// snapshot (<c>PolicyWelcomeFileLimits</c>, up to 30 s), so a <c>file-policy</c> step reaches the next
+    /// <c>Welcome</c> at once. Only for a flow that has such a step; every other flow announces through the product's own.
+    /// </summary>
+    public static void ConfigurePolicyWithoutSnapshot(IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.RemoveAll<IWelcomeFileLimits>();
+        services.AddSingleton<IWelcomeFileLimits, UncachedWelcomeFileLimits>();
+    }
+
+    /// <summary>
+    /// The <c>file-policy</c> action (docs/protocol.md "M4 ekleri"): writes the policy row's "unscanned downloads allowed"
+    /// value (the row is created with the contract's other defaults when there is none, as the admin panel would write it)
+    /// and drops the policy reader's cache (<see cref="FilePolicyReader.Invalidate"/>, what the admin endpoint does on its
+    /// node; the flow host is one node). Every later download, preview and Welcome reads the new value.
+    /// </summary>
+    public static async Task SetUnscannedDownloadAllowedAsync(IServiceProvider services, bool allowed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        await using (SqlConnection connection = await services.GetRequiredService<SqlConnectionSource>().OpenAsync(cancellationToken))
+        {
+            await using var command = new SqlCommand(
+                """
+                UPDATE dbo.file_policy SET allow_unscanned_download = @allowed, updated_at = @now WHERE id = 1;
+                IF @@ROWCOUNT = 0
+                    INSERT dbo.file_policy (id, max_file_bytes, blocked_extensions, allow_unscanned_download, updated_at, updated_by)
+                    VALUES (1, @max, @blocked, @allowed, @now, NULL);
+                """,
+                connection);
+            command.Parameters.Add("@allowed", SqlDbType.Bit).Value = allowed;
+            command.Parameters.Add("@now", SqlDbType.DateTime2).Value = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+            command.Parameters.Add("@max", SqlDbType.BigInt).Value = FileContract.DefaultMaxFileBytes;
+            command.Parameters.Add("@blocked", SqlDbType.VarChar, 6600).Value = string.Join(',', FileContract.DefaultBlockedExtensions);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        services.GetRequiredService<FilePolicyReader>().Invalidate();
+    }
+
+    /// <summary>Removes the policy row a flow wrote (the class's flows share one database), and the reader's cache with it.</summary>
+    public static async Task RemovePolicyAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        await using (SqlConnection connection = await services.GetRequiredService<SqlConnectionSource>().OpenAsync(cancellationToken))
+        {
+            await using var command = new SqlCommand("DELETE FROM dbo.file_policy WHERE id = 1;", connection);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        services.GetRequiredService<FilePolicyReader>().Invalidate();
+    }
+
     private static async Task<List<(Guid Id, string Key)>> PendingAsync(SqlConnectionSource connections, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
@@ -121,5 +178,18 @@ internal static class FlowFiles
         {
             return await SHA256.HashDataAsync(stream, cancellationToken);
         }
+    }
+}
+
+/// <summary>
+/// <see cref="FlowFiles.ConfigurePolicyWithoutSnapshot"/>: the announced values straight from the policy reader, whose
+/// cache a <c>file-policy</c> step drops.
+/// </summary>
+internal sealed class UncachedWelcomeFileLimits(FilePolicyReader policies) : IWelcomeFileLimits
+{
+    public async ValueTask<WelcomeFileLimits> GetAsync(CancellationToken cancellationToken)
+    {
+        EffectiveFilePolicy policy = await policies.GetAsync(cancellationToken);
+        return new WelcomeFileLimits(policy.MaxFileBytes, policy.AllowUnscannedDownload);
     }
 }

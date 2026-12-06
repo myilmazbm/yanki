@@ -159,6 +159,8 @@ public sealed class FlowFixtureParserTests
         { "json and text response", """{"steps":[{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x"},"response":{"status":200,"json":{},"text":"a"}}]}""", "not both" },
         { "unknown verdict", """{"steps":[{"dir":"server-action","action":"scan-settle","verdict":"maybe"}]}""", "\"verdict\" must be" },
         { "verdict elsewhere", """{"steps":[{"dir":"server-action","action":"drain","verdict":"clean"}]}""", "belongs to scan-settle" },
+        { "file-policy without its value", """{"steps":[{"dir":"server-action","action":"file-policy","unscannedDownloadAllowed":"yes"}]}""", "file-policy needs" },
+        { "policy value elsewhere", """{"steps":[{"dir":"server-action","action":"scan-settle","unscannedDownloadAllowed":true}]}""", "belongs to file-policy" },
     };
 
     public static TheoryData<string, string> GoodFlows => new()

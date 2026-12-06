@@ -296,6 +296,9 @@ internal sealed class FlowRunner
             case "scan-settle":
                 await _host.ScanSettleAsync(step.Raw.TryGetProperty("verdict", out JsonElement verdict) ? verdict.GetString()! : "clean", cancellationToken);
                 break;
+            case "file-policy":
+                await _host.SetUnscannedDownloadAllowedAsync(step.Raw.GetProperty("unscannedDownloadAllowed").GetBoolean(), cancellationToken);
+                break;
             default:
                 throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
         }

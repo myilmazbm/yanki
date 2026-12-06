@@ -55,12 +55,12 @@ export interface FlowTarget {
   http(token: string | undefined, request: FlowHttpRequest): Promise<FlowHttpResult>;
   /**
    * `connection` is the actor's current connection, `token` its session, when the action names an
-   * actor; `detail` carries M4's `scan-settle` verdict.
+   * actor; `detail` carries M4's `scan-settle` verdict and `file-policy` value.
    */
   serverAction(
     action: FlowServerAction,
     actor?: { connection?: FlowConnection; token?: string },
-    detail?: { verdict?: FlowScanVerdict },
+    detail?: { verdict?: FlowScanVerdict; unscannedDownloadAllowed?: boolean },
   ): Promise<void>;
   stop(): Promise<void>;
 }
@@ -233,6 +233,10 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
         case 'server-action': {
           if (step.verdict !== undefined) {
             await target.serverAction(step.action, undefined, { verdict: step.verdict });
+          } else if (step.unscannedDownloadAllowed !== undefined) {
+            await target.serverAction(step.action, undefined, {
+              unscannedDownloadAllowed: step.unscannedDownloadAllowed,
+            });
           } else if (step.actor === undefined) {
             await target.serverAction(step.action);
           } else {
@@ -394,6 +398,12 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
           break;
         case 'scan-settle':
           reference.scanSettle(detail?.verdict);
+          break;
+        case 'file-policy':
+          // The reference server reads its policy on every request: no cache stands between.
+          if (detail?.unscannedDownloadAllowed === undefined)
+            throw new Error('file-policy needs unscannedDownloadAllowed');
+          reference.setUnscannedDownloadAllowed(detail.unscannedDownloadAllowed);
           break;
       }
       return Promise.resolve();

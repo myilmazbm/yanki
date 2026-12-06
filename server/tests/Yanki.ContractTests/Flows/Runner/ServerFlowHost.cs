@@ -186,8 +186,13 @@ internal sealed class ServerFlowHostBuilder
                     });
                 }
 
-                // M4: the share of a level-4 flow; no check job worker (verdicts come from scan-settle only).
+                // M4: the share of a level-4 flow; no check job worker (verdicts come from scan-settle only); for a flow
+                // that sets the file policy, a Welcome that reads the policy without the announcement's snapshot.
                 FlowFiles.Configure(services, shareDirectory);
+                if (fixture.Steps.Any(s => s is { Dir: "server-action", Action: "file-policy" }))
+                {
+                    FlowFiles.ConfigurePolicyWithoutSnapshot(services);
+                }
 
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
@@ -220,6 +225,7 @@ internal sealed class ServerFlowHost : IFlowHost
 
     private readonly string? _indexDirectory;
     private readonly string? _shareDirectory;
+    private bool _policyWritten;
 
     internal ServerFlowHost(WebApplicationFactory<Program> factory, IFlowSeeder seeder, FlowReplayPauses pauses, FlowFaults faults, string? indexDirectory, string? shareDirectory = null)
     {
@@ -290,8 +296,21 @@ internal sealed class ServerFlowHost : IFlowHost
     public Task ScanSettleAsync(string verdict, CancellationToken cancellationToken) =>
         FlowFiles.SettleAsync(_factory.Services, verdict, cancellationToken);
 
+    // M4 (docs/protocol.md "M4 ekleri"): the policy row written, the reader's cache dropped (FlowFiles).
+    public async Task SetUnscannedDownloadAllowedAsync(bool allowed, CancellationToken cancellationToken)
+    {
+        _policyWritten = true;
+        await FlowFiles.SetUnscannedDownloadAllowedAsync(_factory.Services, allowed, cancellationToken);
+    }
+
     public async ValueTask DisposeAsync()
     {
+        // The class's flows share one database: a flow that wrote the policy row leaves the default policy behind.
+        if (_policyWritten)
+        {
+            await FlowFiles.RemovePolicyAsync(_factory.Services, CancellationToken.None);
+        }
+
         await _factory.DisposeAsync();
         ServerFlowHostBuilder.DeleteIndex(_indexDirectory);
         ServerFlowHostBuilder.DeleteIndex(_shareDirectory);

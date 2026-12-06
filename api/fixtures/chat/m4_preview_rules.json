@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 4,
-  "description": "M4 (T9, T11; the protocol as amended at the level-4 freeze). What has a preview and what the preview route serves, under the default policy (unscanned downloads not allowed): a thumbnail that was not scanned gives a clean file hasPreview (a new rev and MessageChanged) but its preview is the route's 404 while the policy refuses unscanned downloads; a part sent for a finished upload, after the check, is 204 whatever its bytes; a file that could not be scanned gets no preview from a clean thumbnail (no rev, no event), its preview is 404 and its download 409; a format character (Cf) in a file's name becomes _ in both forms of the download's file name; the complete of a thumbnail whose file was cancelled is 404. The allowed half of K5 for a thumbnail needs a policy change, which no flow step makes: FilePathTests and the reference server's tests pin it.",
+  "description": "M4 (T9, T11; the protocol as amended at the level-4 freeze). What has a preview and what the preview route serves, under both values of the policy (K5): a thumbnail that was not scanned gives a clean file hasPreview (a new rev and MessageChanged); its preview is the route's 404 while the policy refuses unscanned downloads, is served once the policy allows them (file-policy; the next Welcome announces it), with no rev and no event (hasPreview does not follow the policy), and is the 404 again when the policy refuses once more; a part sent for a finished upload, after the check, is 204 whatever its bytes; a file that could not be scanned gets no preview from a clean thumbnail (no rev, no event), its preview is 404 and its download 409; a format character (Cf) in a file's name becomes _ in both forms of the download's file name; the complete of a thumbnail whose file was cancelled is 404.",
   "seed": {
     "users": ["alice", "bob"],
     "conversations": [
@@ -74,6 +74,30 @@
       "actor": "bob", "dir": "http",
       "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
       "response": { "status": 200, "text": "hello", "headers": { "content-type": "image/png" } }
+    },
+    { "dir": "server-action", "action": "file-policy", "unscannedDownloadAllowed": true },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 200, "text": "thumb" }
+    },
+    {
+      "actor": "bob", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000005011", "hello": { "protoVersion": 1, "token": "{{token:bob}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a5011" } }
+    },
+    { "actor": "bob", "dir": "s2c", "json": { "id": "…", "welcome": { "featureLevel": 4, "limits": { "unscannedDownloadAllowed": true } } } },
+    { "actor": "bob", "dir": "drop" },
+    { "actor": "alice", "dir": "barrier" },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/changes?sinceRev=2" },
+      "response": { "status": 200, "json": { "changes": [], "rangeFromRev": "3", "rangeToRev": "2", "hasMore": false } }
+    },
+    { "dir": "server-action", "action": "file-policy", "unscannedDownloadAllowed": false },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
     },
     {
       "actor": "alice", "dir": "http",

@@ -2266,3 +2266,10 @@ dosya yükler):
   (`clean` varsayılan, `harmful`, `failed`, `not-scanned`); adım sonuçlar ve onların `rev`'leri commit edilince biter. Akış
   düzeneklerinde tarama kendiliğinden bitmez: sonuç yalnız bu eylemle gelir (sonucun gönderimden önce mi sonra mı geldiğini akış
   seçer). Sahte tarayıcı ve eylem sunucu tarafında `m4-files-scan`'ın, başvuru sunucusunda `m4-client-core-files`'ındır.
+- `server-action` `{action: "file-policy", unscannedDownloadAllowed: true | false}`: dosya politikasının "taranmamış indirmeye izin"
+  değeri bu olur (K5; politikanın öteki değerleri değişmez, politika satırı yoksa sözleşmenin varsayılanlarıyla yazılır). Eylem
+  akışın sonraki adımlarında hemen geçerlidir: sonraki indirme, önizleme ve `Welcome` yeni değeri okur, arada eski değeri veren
+  bir önbellek yoktur. Sunucu koşucusu satırı yazar ve düğümün politika önbelleğini boşaltır (yönetim ucunun kendi düğümünde
+  yaptığı gibi; akış düzeneği tek düğümdür); böyle bir adımı olan akışta `Welcome` politikayı duyurunun anlık görüntüsü olmadan,
+  her el sıkışmada okur; akış bitince satırı siler (akışlar bir veritabanını paylaşır). Başvuru sunucusu politikayı her istekte
+  okur. Eylem `rev` almaz ve olay üretmez (politika değişikliği `rev` almaz, "Küçük resim").
