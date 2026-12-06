@@ -24,6 +24,16 @@ namespace Yanki.Search.Analysis;
 /// place) are the cut words' tokens over the same units (the cut value already holds them adjacent; this also drops the
 /// whole name when cutting it changes no token). Beyond the values of item 1 at most <see cref="MaxExtraForms"/> forms
 /// are written, in the order above. Every token carries its offsets in the name, so highlights need no search.
+/// <para>
+/// Cost. The chain runs at most <see cref="MaxAnalyses"/> times per name, on the index and on the highlight path alike
+/// (the cut words, the whole name and the forms tried); a form not tried by then is not written. A form the tokenizer
+/// surely cuts as the cut words is not tried: its first part starts with a plain character (a Latin letter or a digit,
+/// U+0000 to U+024F), and each gap between its parts stands between two plain characters with no token of the whole
+/// name covering a character of it. Between plain characters the word-break rules break on both sides of such a gap
+/// wherever the form starts, as in the cut words; elsewhere (marks, format characters, Hebrew, kana, ideographs) the
+/// tokenizer's longest match makes a gap depend on where the token began, so those forms are tried. A value holds at
+/// most one token per unit of the name, so a name of 100 units costs at most 18 x 100 tokens in the index.
+/// </para>
 /// </remarks>
 internal static class NameForms
 {
@@ -32,6 +42,9 @@ internal static class NameForms
 
     /// <summary>A run of at most this many parts gives every form of two or more parts; a longer one its ends only.</summary>
     public const int AllFormsRunParts = 6;
+
+    /// <summary>The chain runs at most this many times per name: the cut words, the whole name and the forms tried.</summary>
+    public const int MaxAnalyses = 2 + (2 * MaxExtraForms);
 
     /// <summary>
     /// The characters the chain's tokenizer (<c>StandardTokenizer</c>, the word-break rules of UAX #29) keeps
@@ -56,27 +69,37 @@ internal static class NameForms
     /// The forms of <paramref name="name"/> to index, in order: the cut words first (always), then the whole name uncut
     /// unless it adds nothing, then at most <see cref="MaxExtraForms"/> more. Pure; every token's offsets are in the name.
     /// </summary>
-    public static List<NameForm> Of(string name)
+    public static List<NameForm> Of(string name) => Of(name, out _);
+
+    /// <summary>As <see cref="Of(string)"/>; <paramref name="analyses"/> is how many times the chain ran.</summary>
+    internal static List<NameForm> Of(string name, out int analyses)
     {
         ArgumentNullException.ThrowIfNull(name);
         string cut = TextAnalysis.NameWords(name);
         List<AnalyzedToken> cutTokens = TextAnalysis.Tokens(cut);
         var forms = new List<NameForm> { new(cut, 0, cutTokens) };
+        analyses = 1;
         if (name.Length == 0)
         {
             return forms;
         }
 
         var builder = new Builder(name, cutTokens, forms);
-        builder.Add(0, name.Length, extra: false);
+        List<AnalyzedToken> wholeTokens = TextAnalysis.Tokens(name);
+        builder.Add(0, name.Length, extra: false, wholeTokens);
         List<(int Start, int End)> parts = Parts(cut);
         if (parts.Count < 2)
         {
+            analyses = builder.Analyses;
             return forms;
         }
 
+        // Whether the form of parts first to last may differ from the cut words (else it is not tried).
+        int[] openBefore = OpenGaps(name, parts, wholeTokens);
+        bool MayAdd(int first, int last) => openBefore[last] > openBefore[first] || !IsPlain(name[parts[first].Start]);
+
         // 2: the name without its last extension.
-        if (name[parts[^1].Start - 1] == '.')
+        if (name[parts[^1].Start - 1] == '.' && MayAdd(0, parts.Count - 2))
         {
             builder.Add(parts[0].Start, parts[^2].End, extra: true);
         }
@@ -95,7 +118,7 @@ internal static class NameForms
             {
                 for (int e = s + 1; e < count && !builder.Full; e++)
                 {
-                    if (count <= AllFormsRunParts || s == 0 || e == count - 1)
+                    if ((count <= AllFormsRunParts || s == 0 || e == count - 1) && MayAdd(first + s, first + e))
                     {
                         builder.Add(parts[first + s].Start, parts[first + e].End, extra: true);
                     }
@@ -105,8 +128,48 @@ internal static class NameForms
             first = i;
         }
 
+        analyses = builder.Analyses;
         return forms;
     }
+
+    /// <summary>
+    /// For each part i, how many of the gaps before it (gap k lies between part k and part k + 1) are open: a token of
+    /// the whole name covers a character of the gap, or a character beside it is not plain. Parts first to last hold an
+    /// open gap when the count at last exceeds the count at first.
+    /// </summary>
+    private static int[] OpenGaps(string name, List<(int Start, int End)> parts, List<AnalyzedToken> wholeTokens)
+    {
+        var open = new bool[parts.Count - 1];
+        for (int g = 0; g < open.Length; g++)
+        {
+            open[g] = !IsPlain(name[parts[g].End - 1]) || !IsPlain(name[parts[g + 1].Start]);
+        }
+
+        int k = 0;
+        foreach (AnalyzedToken token in wholeTokens)
+        {
+            while (k < open.Length && parts[k + 1].Start <= token.Start)
+            {
+                k++; // Gap k ends at or before this token: no later token reaches it.
+            }
+
+            for (int g = k; g < open.Length && parts[g].End < token.End; g++)
+            {
+                open[g] = true;
+            }
+        }
+
+        var before = new int[parts.Count];
+        for (int i = 1; i < parts.Count; i++)
+        {
+            before[i] = before[i - 1] + (open[i - 1] ? 1 : 0);
+        }
+
+        return before;
+    }
+
+    /// <summary>A Latin letter or a digit (U+0000 to U+024F): the word-break rules treat it the same in any context.</summary>
+    private static bool IsPlain(char c) => c < 'ɐ' && char.IsLetterOrDigit(c);
 
     /// <summary>Whether <paramref name="c"/> is one of <see cref="JoinerCharacters"/>.</summary>
     public static bool IsJoiner(char c) => Joiners.Contains(c);
@@ -138,9 +201,12 @@ internal static class NameForms
         private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
         private int _extra;
 
-        public bool Full => _extra >= MaxExtraForms;
+        public bool Full => _extra >= MaxExtraForms || Analyses >= MaxAnalyses;
 
-        public void Add(int start, int end, bool extra)
+        /// <summary>How many times the chain ran for this name, the cut words included.</summary>
+        public int Analyses { get; private set; } = 1;
+
+        public void Add(int start, int end, bool extra, List<AnalyzedToken>? analyzed = null)
         {
             if (extra && Full)
             {
@@ -153,7 +219,8 @@ internal static class NameForms
                 return; // The same string as one already written (or already found to add nothing).
             }
 
-            List<AnalyzedToken> tokens = TextAnalysis.Tokens(text);
+            List<AnalyzedToken> tokens = analyzed ?? TextAnalysis.Tokens(text);
+            Analyses++;
             if (start != 0)
             {
                 for (int i = 0; i < tokens.Count; i++)

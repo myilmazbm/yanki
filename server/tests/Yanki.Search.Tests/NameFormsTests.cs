@@ -68,15 +68,30 @@ public sealed class NameFormsTests(ITestOutputHelper output)
         Assert.Equal("e_f", forms[^1].Text);
         Assert.DoesNotContain(forms, f => f.Text == "g_h");
 
-        // The costliest name of 100 units: a run of 50 parts that only joins at its end, so no prefix but the whole name
-        // adds anything and every suffix does (each a long phrase of one-part tokens).
-        string worst = "b" + string.Concat(Enumerable.Repeat("a.1.", 24)) + "a_1";
-        Assert.Equal(100, worst.Length);
-        List<NameForm> costly = NameForms.Of(worst);
-        int tokens = costly.Sum(f => f.Tokens.Count);
-        output.WriteLine($"worst name: {costly.Count} values, {tokens} tokens");
-        Assert.Equal(2 + NameForms.MaxExtraForms, costly.Count);
-        Assert.InRange(tokens, 1, 18 * 50);
+        // A value holds at most one token per unit, so a name of 100 units costs at most 18 x 100 tokens. Kana and
+        // ideographs are a token each without a separator: 70 of them, then a run of 14 parts whose every suffix is
+        // written, come close (the cut value alone holds 85 tokens).
+        string costly = new string('あ', 70) + "a" + string.Concat(Enumerable.Repeat("_b", 13)) + ".x";
+        List<NameForm> costlyForms = NameForms.Of(costly);
+        int tokens = costlyForms.Sum(f => f.Tokens.Count);
+        output.WriteLine($"costly name of {costly.Length} units: {costlyForms.Count} values, {tokens} tokens");
+        Assert.Equal(2 + NameForms.MaxExtraForms, costlyForms.Count);
+        Assert.Equal(1_082, tokens);
+    }
+
+    [Fact]
+    public void The_chain_runs_for_a_form_only_when_it_may_add_something_and_never_more_than_the_cap()
+    {
+        // Latin letters that a comma never joins: no form is tried, the chain runs for the cut words and the whole name.
+        string letters = string.Join(",", Enumerable.Repeat("a", 50));
+        Assert.Single(NameForms.Of(letters, out int analyses));
+        Assert.Equal(2, analyses);
+
+        // Kana are tried (the tokenizer's longest match makes their gaps depend on where a token began); none adds
+        // anything, and the chain stops at the cap.
+        string kana = string.Join(",", Enumerable.Repeat("あ", 50));
+        Assert.Single(NameForms.Of(kana, out analyses));
+        Assert.Equal(NameForms.MaxAnalyses, analyses);
     }
 
     [Fact]

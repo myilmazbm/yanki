@@ -67,7 +67,7 @@ internal static class Snippets
 
     /// <summary>
     /// The ranges of <paramref name="name"/> (an attachment's name, whole) whose words match <paramref name="terms"/>, in
-    /// UTF-16 units of the name: the tokens of every indexed form (<see cref="NameForms.Of"/>, each token with its offsets
+    /// UTF-16 units of the name: the tokens of every indexed form (<see cref="NameForms.Of(string)"/>, each token with its offsets
     /// in the name). The forms overlap (a joined token contains the cut words inside it), so the ranges are merged into
     /// ascending ranges that neither overlap nor touch.
     /// </summary>
