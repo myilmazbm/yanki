@@ -76,8 +76,8 @@ public sealed class SqlAttachmentDownloadReader(SqlConnectionSource connections)
         ReadAsync(FileSql, conversationId, attachmentId, userId, cancellationToken);
 
     /// <summary>
-    /// The clean thumbnail of the file <paramref name="attachmentId"/> as <paramref name="userId"/> may see it, or null (the
-    /// protocol's <c>404</c>, also when the file has no clean thumbnail).
+    /// The clean or not-scanned thumbnail of the file <paramref name="attachmentId"/> as <paramref name="userId"/> may see it,
+    /// or null (the protocol's <c>404</c>, also when the file has no such thumbnail); the caller applies K5 to a not-scanned one.
     /// </summary>
     /// <exception cref="DataUnavailableException">A transient SQL failure.</exception>
     public Task<AttachmentDownloadRow?> ReadPreviewAsync(Guid conversationId, Guid attachmentId, Guid userId, CancellationToken cancellationToken) =>

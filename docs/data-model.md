@@ -370,8 +370,9 @@ aralığın orada olduğunun tek kanıtıdır.
   `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
   Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
-- `has_preview bit`: telin "önizlemesi var"ı. Anlamı: dosyanın ne zararlı ne taranamadı durumunda bir küçük resmi var ve dosyanın
-  kendisi taranamadı durumunda değil. Önizleme ucunun onu verip vermediği dosyanın kendi indirmesiyle aynı kurala bağlıdır:
+- `has_preview bit`: telin "önizlemesi var"ı. Anlamı: dosyanın temiz ya da taranmadı durumunda biten bir küçük resmi var ve
+  dosyanın kendisi zararlı ya da taranamadı durumunda değil (taranan küçük resim saymaz; dosya taranırken de 1 olabilir;
+  `docs/protocol.md`, `hasPreview` satırı). Önizleme ucunun onu verip vermediği dosyanın kendi indirmesiyle aynı kurala bağlıdır:
   taranmadı durumundaki küçük resim yalnız politika taranmamış indirmeye izin verdiği sürece verilir (K5), bu her istekte yeniden
   denetlenir; izin yokken uç 404 döner. İstemci önizlemeyi isteyip istemeyeceğine elindekiyle karar verir (ekin durumu ve
   bağlantıda duyurulan politika değeri); önizleme ucunun 404'ünü o görünüm için kesin sayar, yer tutucuyu çizer ve yeniden

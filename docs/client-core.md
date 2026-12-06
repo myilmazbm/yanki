@@ -933,7 +933,8 @@ altında yerel `YankiFeatureLevelError`; dönen satır uygulanır). Kanal adı �
 **Başvuru sunucusu** (`@yanki/test-utils`). `REFERENCE_FEATURE_LEVEL` 4'tür (akışın kendi düzeyi duyurulur). Yükleme,
 parça, durum, tamamlama ve iptal uçları "Yükleme (T8)"in sırasıyla; gönderimin ek adımı (adım 8, `ATTACHMENT_REJECTED`),
 çerçeve terimi (`attachmentListBytes`), boş gövdeli düzenleme (adım 5b), `scanSettle(verdict)` (akışın `scan-settle`'ı:
-bağlı dosyada yeni `rev` ve `MessageChanged`, temiz küçük resim `hasPreview`'ı açar, zararlı dosyanın içeriği ve önizlemesi
+bağlı dosyada yeni `rev` ve `MessageChanged`, temiz ya da taranmadı biten küçük resim, dosya zararlı ya da taranamadı değilse,
+`hasPreview`'ı açar (taranmadı küçük resmi önizleme ucu `filePolicy`'ye göre verir), zararlı dosyanın içeriği ve önizlemesi
 gider), indirme ve önizleme (üyelik, görünürlük, silinmişlik, durum, `Range` (son baytı ilkinden önce gelen biçimsiz aralık
 yok sayılır, `200`; RFC 9110), başlıklar), grup adı, kanal adı çakışması ve
 `joinedAt`. Test kancaları: `filePolicy` seçeneği, `shareUnavailable` (`503`). Sahte sohbet sunucusu `uploadFetch`'i (ikili

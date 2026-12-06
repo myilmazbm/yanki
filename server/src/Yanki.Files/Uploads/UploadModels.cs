@@ -113,7 +113,7 @@ public sealed record UploadView(
 /// <param name="Height">An image's height, or null.</param>
 /// <param name="Placeholder">The sender's blurhash, or null.</param>
 /// <param name="ScanStatus">The check's state.</param>
-/// <param name="HasPreview">A clean thumbnail exists.</param>
+/// <param name="HasPreview">A thumbnail ended clean or not scanned, and the file is neither harmful nor failed.</param>
 public sealed record AttachmentView(
     Guid Id,
     string Name,
