@@ -391,7 +391,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-ci-desktop` | Rust, Tauri ve MSI işi; koşucuda güncelleme turu; çekme isteklerinde gizli anahtar yok; etiket dışında paket yüklenmez | `.github/workflows` |
 | `m4-notices` | Bildirim üreticisinin Rust paketlerini kapsaması, ilk masaüstü MSI'ından önce | `scripts` |
 | `m4-search-files` | Dosya adıyla arama, `has=file` süzgeci, sonuçta ek bilgisi ve sonuç satırı, dizin biçimi 5 (T15; isteğe bağlı `m4-search-has-file`'ın genişletilmişi, 2026-12-06'da alındı) | `Yanki.Search`, `Yanki.Data/Search`, arama ucu ve ağ mesajları, çekirdek ve web arama |
-| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (ilk yükte yer yok: 250 kB'ın 0,3 kB'ı boş) | — |
+| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (ilk yükte yer yok: 250 kB'ın 0,06 kB'ı boş) | — |
 
 ### Dalga 3: kanıt
 | Paket | Hedef |
@@ -594,12 +594,16 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kullanıcının metnini yalnız bellekte tutmaz); parça, sayfa boşta kalınca önceden istenir, böylece pencere pratikte
   kapanır. (c) **PDF M4'te yalnız iner** (uygulama içi önizleme kitaplığı sıkıştırılmış ~504 kB ve kilit dosyası
   değişikliği demekti). (d) ilk yükte yer açmak için yalnız tembel parçaların kullandığı metinler tembel kataloglara
-  taşındı; **ilk yükte ~0,3 kB yer kaldı**: ilk yüke bir şey ekleyecek paket önce yer açar, sınır yükseltilmez.
+  taşındı; **ilk yükte 0,06 kB yer kaldı** (`main`de ölçülen 249,94 kB; dalda bildirilen 249,72 kB eski bir derlemeden
+  ölçülmüştü: `apps/web` içinde `pnpm size` derlemez, `clients/` kökünden çalıştırılan derler). İlk yüke bir şey ekleyecek paket
+  önce yer açar, sınır yükseltilmez; yer açmak için ayrı bir paket açıldı (`m4-first-load-room`).
   (e) bilinen ve kabul edilen sınırlar: sekme devrinde henüz hazırlanan seçim düşer; kullanıcının onayladığı yenilemede
   giden kümenin açıklaması kaybolur; `409`'un "pay nesnesi uyuşmuyor" hâli "izin yok" metnini alır (istemci ayıramaz).
   (f) `m4-desktop-e2e`'ye devredilen: kabukta pencere kapanırken, tepsiden çıkarken, güncelleme yeniden başlatırken
   süren yüklemeye ne olduğu (tarayıcıda sayfa sorar; kabukta hiç denenmedi).
-- Sırada: `m4-desktop-e2e` ve `m4-search-files` (birlikte; alanları ayrıdır).
+- `main` bu birleşmeden sonra bütünüyle doğrulandı (3f84b75, 2026-12-06 05:53Z: web 41 akış, .NET 1.860 test, kabuk 56
+  test, kalan yok).
+- Çalışıyor: `m4-desktop-e2e`, `m4-search-files`, `m4-first-load-room` (alanları ayrıdır).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
