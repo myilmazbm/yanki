@@ -74,7 +74,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
    Dondurulan akışlar (2026-12-06; kapanış denetiminin isteğiyle adlarıyla): `file_message_refusals`, `upload_one_part`
    (yüklemeyi sürdürmenin tel üstündeki parçaları: durum alınan parçaları sayar, yinelenen parça zararsızdır; çok parçalı
    gerçek sürdürme 2. satırın bütünleştirme testleri ve koşularıdır), `m4_download_authorization`, `m4_preview_rules`,
-   `m4_channel_name_conflict`, `m4_group_rename` ve dosya araması M4'e alındığı için `m4_search_files`.
+   `m4_channel_name_conflict`, `m4_group_rename`, dosya araması M4'e alındığı için `m4_search_files` ve kapanış
+   denetiminden sonra `m4_file_message_read` (dosya mesajının alıcının canlı yolunda, geçmişte, `/changes` ve `/sync`'te
+   ekleri ve durumuyla görünmesi; görünürlük sınırının altındaki üyeye hiçbir şey gitmemesi; silinen mesajın eksiz
+   dönmesi).
 2. **Yükleme kesintiden kurtulur**: 100 MB'lık dosya web'de ve masaüstünde yüklenirken ağ üç kez kesilir (parçanın ortasında,
    iki parça arasında, tamamlama isteğinde; her biri 30 sn). Yükleme tamamlanmış parçaları yeniden göndermeden sürer (gönderilen
    bayt ≤ dosya + iki parça), paydaki dosyanın SHA-256'sı kaynağınkine eşittir, tam bir mesaj oluşur, tarama biter ve önizleme
@@ -830,6 +833,21 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Olduğu gibi kabul: `FileShareMonitor.ProbeOnceAsync` açık; admin ekranı takılı çağrı serisini göstermez (doktor ve
   sağlık yeter). M7'nin izleme listesine: boşaltma bitince süren aktarımları (parça, indirme) kesmek, böylece durdurma
   onları kapanma süresinin sonuna dek beklemez.
+  **Karar turu bitti ve paket birleşti** (2026-12-06, `cbdd78a`; kilit commit'i `d5aaf9b`: `m4_file_message_read`
+  donduruldu). İş kuyruğu talep tazelemeyi kazandı (`RenewAsync`, tamamlama gibi çitli; talep alma deyimi değişmedi);
+  `ScanJobStaleSeconds` alt sınırı 90. Geç gelen "zararlı" olağan yoldan yazılır (içerik silinir, denetim satırı düşer,
+  yayınlanır), olay 4317 yazılmaz; başka her geç yanıt 4317 ile atılır. Saptanan eski davranış: süresi dolan durdurmada
+  ana bilgisayarın durdurması iptal istisnasını bütün servisler durduktan sonra yeniden fırlatıyordu; süreç yalnız komut
+  satırı her iptali 0 saydığı için 0 ile bitiyordu (aynı anda iki istisna 1 verirdi); Windows hizmeti olarak hizmet
+  yöneticisi temiz durdurma görüyordu. Artık üç durdurma (düğüm kaydı, mesh, ölçüm dökümü) sessizce vazgeçer; iki düğümlü
+  yükleme testinin düzenli durdurma biçimi durdurmanın süresinin sonuna dek sürdüğünü de denetler. Bağımsız okuyucu
+  ciddi bir şey bulmadı; kalan karar (ölçüm dökümü): döküm durdurmanın iptal belirtecine bakmadan yazılır, süresi dolan
+  durdurma koşunun kanıtını kaybetmez (birim testiyle). Bilinen ve kabul edilen: talep kaybedildiyse (tazeleme bayatlık
+  penceresi boyunca SQL'e ulaşamadıysa) geç gelen "zararlı" yazılamaz, dosya "taranamadı" kalır (yine indirilemez). Küçük
+  iş: iki düğümlü yükleme testinin iki biçimi 65-80 sn sürüyor (ölen istemci isteği testin 60 sn'lik beklemesiyle
+  bitiyor).
+- **`main` doğrulandı** (2026-12-06 16:51Z, `6ff50c0`: web düzeltmeleri ve `ci.yml` ile): web uçtan uca 45 akış, .NET
+  1.901 test ve 20 atlanan, kabuk 62 test iki özellik kümesiyle, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
 - **`m4-measure-tools` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; yalnız araçlar ve iki belge, hiçbir
   sonuç kaydı yok). Yük üreteci dosya mesajı ve yükleme evresi kazandı (yükleme telde, 64 KiB'lik bloklarla, kendi
   saatinde ayarlanır; geride kalan yuva en çok 100 ms'lik birikimi yazar, fazlasını eksik sayar); sürücü
@@ -879,8 +897,8 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (A16 M3 commit'ini ister). Geçmiş yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve
   yeniden sabitlenir. İzleme listesine: `files-unscanned` akışı bütün koşuda bir kez düştü (yenilemeden sonra küçük
   resim yok), tek başına geçti.
-- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu). Bekleyenler: `m4-measure`
-  (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+- Çalışıyor: `m4-measure-tools` (karar turu). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
+  vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
