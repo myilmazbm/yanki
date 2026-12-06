@@ -169,12 +169,16 @@ public sealed class FileSearchTests(ITestOutputHelper output)
         Guid other = Guid.NewGuid(); // the bound's name has the forms of a_b_c_d_e_f: kept apart from the seven-part run
         SearchScope[] otherScopes = [TestIndex.Scope(other)];
         SearchDocument bound = FileDoc(other, 1, string.Empty, At.AddMinutes(2), ("a_b_c_d_e_f g_h_i_j_k_l.txt", 1));
-        await index.ApplyAsync([two, seven, bound]);
+        SearchDocument hyphen = FileDoc(conversation, 3, string.Empty, At.AddMinutes(3), ("ik_izin_formu-ozet.pdf", 1));
+        await index.ApplyAsync([two, seven, bound, hyphen]);
 
-        // A phrase from one joined run into the next: only where the whole name's (or the stem's) tokens stand adjacent.
+        // A phrase from one joined run into the next: only where the tokens of the whole name, of the stem or of the cut
+        // words stand adjacent. A term the analyzer splits (at a hyphen) is such a phrase.
         Assert.Empty((await index.SearchAsync("\"izin_formu ozet.pdf\"", scopes)).Hits);
-        Assert.Equal([two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet.pdf\"", scopes)).Hits.Select(h => h.MessageId));
-        Assert.Equal([two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet\"", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Equal([hyphen.MessageId, two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet.pdf\"", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Equal([hyphen.MessageId, two.MessageId], (await index.SearchAsync("\"ik_izin_formu ozet\"", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Equal([hyphen.MessageId, two.MessageId], (await index.SearchAsync("\"formu ozet\"", scopes)).Hits.Select(h => h.MessageId));
+        Assert.Empty((await index.SearchAsync("izin_formu-ozet.pdf", scopes)).Hits);
 
         // The middle of a run longer than six parts, and forms beyond the bound, are not written.
         Assert.Empty((await index.SearchAsync("c_d", scopes)).Hits);

@@ -1567,14 +1567,18 @@ Yanıt:
 >   tipografik kesme işaretleri (U+2018, U+2019); harfler arasında `:` ve `·`; rakamlar arasında `,` ve `;`; İbranice harfler
 >   arasında `"`; Unicode'un bu sınıflardaki benzerleri (tam liste koddadır ve bölücüye karşı test edilir). Bir şey katmayan
 >   biçim yazılmaz: sözcükleri kesilmiş adın aynı yerdeki sözcükleriyle aynıysa ya da daha önce yazılmış bir biçimle aynı
->   dizgiyse (adın tamamı da böyleyse yazılmaz). Ad başına kesilmiş ad ve adın tamamı dışında en çok 16 biçim yazılır. Böylece
+>   dizgiyse (adın tamamı da böyleyse yazılmaz). Ad başına kesilmiş ad ve adın tamamı dışında en çok 16 biçim yazılır
+>   ve zincir ad başına en çok 34 kez çalışır (kesilmiş ad ve adın tamamı dahil); bir şey katmayacağı kesin olan biçim için
+>   çalışmaz (ilk parçası Latin harf ya da rakamla başlıyorsa ve parçaları arasındaki her boşluğun iki yanı Latin harf ya
+>   da rakamken adın tamamının hiçbir sözcüğü o boşluğa uzanmıyorsa). Böylece
 >   `ik_izin_formu.docx` `ik_izin_formu`, `izin_formu`, `izin_formu.docx`, `formu.docx` ve `ik_izin` ile; `rapor_2024.final.xlsx`
 >   `rapor_2024.final.xlsx`, `rapor_2024`, `rapor_2024.final`, `2024.final.xlsx` ve `final.xlsx` ile; `proje_rapor.pdf`
 >   `proje_rapor` ve `rapor.pdf` ile bulunur. Kalan sınır: bir sözcüğün parçası (`rapor`un yarısı) burada da yalnız yazım
->   toleransıyla bulunur; bir birleşik diziden ötekine geçen tırnaklı öbek adı yalnız adın tamamının ya da uzantısız adın
->   sözcükleri yan yana duruyorsa bulur (`"izin_formu ozet.pdf"` `ik_izin_formu ozet.pdf`'yi bulmaz, `"ik_izin_formu ozet.pdf"`
->   bulur); 16 sınırının ötesindeki ve 6 parçadan uzun bir dizinin ortasındaki biçimler yazılmaz (`a_b_c_d_e_f_g.txt` `c_d`
->   ile, `a_b_c_d_e_f g_h_i_j_k_l.txt` `g_h` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar gövdedekiyle aynıdır (bir
+>   toleransıyla bulunur; bir birleşik diziden ötekine geçen tırnaklı öbek ya da çözümleyicinin böldüğü bir terim
+>   (örneğin tireden bölünen) adı yalnız adın tamamının, uzantısız adın ya da kesilmiş adın sözcükleri yan yana duruyorsa
+>   bulur (`"izin_formu ozet.pdf"` `ik_izin_formu ozet.pdf`'yi, `izin_formu-ozet.pdf` `ik_izin_formu-ozet.pdf`'yi bulmaz;
+>   `"ik_izin_formu ozet.pdf"` ve `"formu ozet"` bulur); 16 sınırının ya da 34 çalışmanın ötesindeki ve 6 parçadan uzun bir
+>   dizinin ortasındaki biçimler yazılmaz (`a_b_c_d_e_f_g.txt` `c_d` ile, `a_b_c_d_e_f g_h_i_j_k_l.txt` `g_h` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar gövdedekiyle aynıdır (bir
 >   terim gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada, bir addan ötekine ya da bir adın bir
 >   biçiminden ötekine geçmez (bir biçimin içinde geçer: `"2024 final"`).
 > - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
