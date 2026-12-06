@@ -71,6 +71,61 @@ describe('an out-of-date tab', () => {
     expect(b.clients).toHaveLength(0);
   });
 
+  test('a store that becomes newer while "use here" waits ends the wait: no later request is sent', async () => {
+    const w = world();
+    const a = tab(w, 'A');
+    let upgraded = false;
+    const b = tab(w, 'B', { storeIsNewer: () => Promise.resolve(upgraded) });
+    await signIn(a, ALICE);
+    await signIn(b, ALICE);
+    a.freeze(); // A neither answers nor lets go: B keeps repeating its request.
+    b.layer.takeOver();
+    await waitFor(() => {
+      expect(releaseRequests(w.bus.posted).length).toBeGreaterThanOrEqual(2);
+    });
+    upgraded = true;
+    await waitFor(() => {
+      expect(b.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: true });
+    });
+    const asked = releaseRequests(w.bus.posted).length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(releaseRequests(w.bus.posted)).toHaveLength(asked);
+    expect(a.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
+    expect(b.clients).toHaveLength(0);
+  });
+
+  test('a holder still starting (upgrading) does not hand over to a lower-schema request after its start', async () => {
+    const w = world();
+    let started: () => void = () => undefined;
+    const upgrade = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const next = tab(w, 'N', { schema: NOW + 1, startWaits: upgrade });
+    let upgraded = false;
+    const old = tab(w, 'O', { storeIsNewer: () => Promise.resolve(upgraded) });
+    const nextIn = signIn(next, ALICE);
+    await waitFor(() => {
+      expect(next.layer.state.getState().phase).toBe('starting');
+    });
+    await signIn(old, ALICE);
+    old.layer.takeOver();
+    // O's first request (the store still at today's schema) reaches N while N starts.
+    await waitFor(() => {
+      expect(releaseRequests(w.bus.posted)).not.toEqual([]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    upgraded = true;
+    started();
+    await nextIn;
+    await waitFor(() => {
+      expect(old.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: true });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(next.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
+    expect(next.clients[0]?.stopped).toBe(false);
+    expect(w.dbs.log).toEqual(['N:open']);
+  });
+
   test('where the disk cannot be read first, the request goes; a store found newer at the open is out of date', async () => {
     const w = world();
     const a = tab(w, 'A');

@@ -234,7 +234,11 @@ export interface FakeClient {
 }
 
 /** `startFails`: the start throws (`'newer'`: as the adapter does on a store of a newer schema). */
-export function fakeClient(storage: Storage, startFails: boolean | 'newer' = false): FakeClient {
+export function fakeClient(
+  storage: Storage,
+  startFails: boolean | 'newer' = false,
+  startWaits?: Promise<void>,
+): FakeClient {
   const listeners = new Map<string, Set<Listener>>();
   const on = (event: string, listener: Listener) => {
     let set = listeners.get(event);
@@ -276,6 +280,7 @@ export function fakeClient(storage: Storage, startFails: boolean | 'newer' = fal
       start: async () => {
         if (startFails === 'newer') throw new StorageNewerError(0);
         if (startFails) throw new Error('quota exceeded');
+        await startWaits;
         await storage.open();
         fake.setWsState('open');
       },
@@ -350,6 +355,8 @@ export function tab(
     schema?: number | null;
     /** What "use here" reads of the store on disk (absent: not asked). */
     storeIsNewer?: () => Promise<boolean | undefined>;
+    /** The engine's start waits for this (a slow start, an upgrade under way). */
+    startWaits?: Promise<void>;
   } = {},
 ): Tab {
   const clients: FakeClient[] = [];
@@ -402,7 +409,7 @@ export function tab(
         return storage;
       },
       createClient: ({ storage }) => {
-        const fake = fakeClient(storage, options.startFails);
+        const fake = fakeClient(storage, options.startFails, options.startWaits);
         clients.push(fake);
         return fake.client;
       },

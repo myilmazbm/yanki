@@ -224,8 +224,8 @@ export class DataLayer {
     this.deps = deps;
     this.blockedGraceMs = deps.blockedGraceMs ?? 2_000;
     this.takeoverWaitMs = deps.takeoverWaitMs ?? 5_000;
-    deps.lock.onReleaseRequest((fromNewer) => {
-      this.onReleaseRequest(fromNewer);
+    deps.lock.onReleaseRequest((fromNewer, fromOlder) => {
+      this.onReleaseRequest(fromNewer, fromOlder);
     });
   }
 
@@ -373,16 +373,16 @@ export class DataLayer {
     }, this.takeoverWaitMs);
     void (async () => {
       try {
-        const newer = await this.deps
-          .storeIsNewer?.(databaseName(session.userId))
-          .catch(() => undefined);
-        controller.signal.throwIfAborted();
-        if (newer === true) {
-          this.deps.timers.clearTimeout(waiting);
-          this.becomeOutdated('use here found a newer local store; this tab is out of date');
-          return;
-        }
-        await this.deps.lock.acquire(controller.signal);
+        // Looked at before the first request and again before every repeat: a store that became
+        // newer while this tab waited (a newer tab upgraded it) ends the wait as out of date.
+        const storeIsNewer = this.deps.storeIsNewer;
+        const name = databaseName(session.userId);
+        await this.deps.lock.acquire(
+          controller.signal,
+          storeIsNewer === undefined
+            ? undefined
+            : async () => (await storeIsNewer(name).catch(() => undefined)) !== true,
+        );
         this.deps.timers.clearTimeout(waiting);
         this.set({ takeoverWaiting: false });
         // The session may have ended while this tab waited (signed out or revoked elsewhere).
@@ -407,8 +407,8 @@ export class DataLayer {
         if (controller.signal.aborted) {
           // Left or signed out meanwhile: nothing to say here.
         } else if (isNewerStore(error)) {
-          // The store on disk is newer after all (no `databases()` to look first): the lock
-          // went with the failed start.
+          // Found newer on disk before a request (nothing was asked of the working tab), or at the
+          // open (no `databases()` to look first; the lock went with the failed start).
           this.becomeOutdated('use here: the local store is newer; this tab is out of date');
         } else {
           this.deps.logger.warn('use here failed', { error: describe(error) });
@@ -756,8 +756,11 @@ export class DataLayer {
     }
   }
 
-  /** Another tab asked for the app; `fromNewer`: its store schema is above this tab's. */
-  private onReleaseRequest(fromNewer: boolean): void {
+  /**
+   * Another tab asked for the app; `fromNewer`: its store schema is above this tab's, `fromOlder`:
+   * below it.
+   */
+  private onReleaseRequest(fromNewer: boolean, fromOlder = false): void {
     const { phase, outdated } = this.state.getState();
     if (outdated) {
       // Nothing runs here any more; the shell stays until the user reloads.
@@ -765,6 +768,9 @@ export class DataLayer {
       return;
     }
     if (phase === 'starting') {
+      // A tab of a lower schema is not answered after the start: the start may be the upgrade that
+      // makes it out of date. It repeats its request, and only if the store is still not newer.
+      if (fromOlder) return;
       this.releaseAfterStart = true;
       this.releaseToNewer ||= fromNewer;
       return;
