@@ -125,10 +125,13 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         SELECT @@ROWCOUNT;
         """;
 
+    // The grace is for rows bound to a message only (a restored older backup brings the message back, and its file must
+    // still be there); a condemned row no message bound (a cancelled upload, an unbound file past its lifetime, their
+    // thumbnails) goes at the next pass. IX (deleted_at) gives the condemned rows in order; message_id is one lookup each.
     private const string ReadCondemnedSql = $"""
         SELECT TOP (@limit) {AttachmentColumns}, a.deleted_at
           FROM dbo.attachments AS a
-         WHERE a.deleted_at IS NOT NULL AND a.deleted_at <= @cutoff AND a.scan_status <> 2
+         WHERE a.deleted_at IS NOT NULL AND (a.deleted_at <= @cutoff OR a.message_id IS NULL) AND a.scan_status <> 2
            AND (a.deleted_at > @afterAt OR (a.deleted_at = @afterAt AND a.id > @afterId))
          ORDER BY a.deleted_at, a.id;
         """;
@@ -283,7 +286,10 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         DateTime cutoff, SweepCursor after, int limit, CancellationToken cancellationToken) =>
         ReadPageAsync(ReadUnboundSql, cutoff, after, limit, cancellationToken);
 
-    /// <summary>Rows condemned at or before <paramref name="cutoff"/>, not harmful (<c>IX (deleted_at)</c>).</summary>
+    /// <summary>
+    /// Condemned rows, not harmful (<c>IX (deleted_at)</c>): those bound to a message when condemned at or before
+    /// <paramref name="cutoff"/> (the grace), those no message bound whenever they were condemned.
+    /// </summary>
     public Task<IReadOnlyList<SweepAttachment>> ReadCondemnedAsync(
         DateTime cutoff, SweepCursor after, int limit, CancellationToken cancellationToken) =>
         ReadPageAsync(ReadCondemnedSql, cutoff, after, limit, cancellationToken);

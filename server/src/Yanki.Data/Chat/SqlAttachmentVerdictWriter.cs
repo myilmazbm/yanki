@@ -25,9 +25,11 @@ namespace Yanki.Data.Chat;
 /// <para><b>What a verdict writes.</b> The row's state moves only from Pending, or to harmful from any other state
 /// (nothing turns a harmful file into another state; a repeated or late verdict changes nothing). A harmful file loses
 /// its preview and its thumbnail is marked harmful too (its content goes with the file's), also a thumbnail completed
-/// after its file was found harmful, whatever its own verdict; a thumbnail found clean gives its file the preview flag
-/// unless the file is harmful, and when the thumbnail was found clean before its file was completed, the file's own
-/// verdict gives the flag. The whole file's SHA-256 is filled when the row has
+/// after its file was found harmful, whatever its own verdict; a thumbnail that ended clean or not scanned gives its file
+/// the preview flag unless the file is harmful or could not be scanned (the preview route then applies K5 to a
+/// not-scanned thumbnail as to a file; m4-files-integration B3), and when the thumbnail ended before its file was
+/// completed, the file's own verdict gives the flag. A condemned row (<c>deleted_at</c>: a cancelled upload) never turns
+/// the flag on, and a condemned thumbnail does not count for its file (B4). The whole file's SHA-256 is filled when the row has
 /// none. A new rev is taken only when the file concerned is bound to a message that is not deleted and the write
 /// changed what the message shows (the file's state or its preview flag); an unbound file, a deleted message and a
 /// verdict that changes nothing spend no rev. The verdict does not change a message's size class: its attachments
@@ -49,6 +51,7 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
         DECLARE @cid uniqueidentifier, @row_kind tinyint, @file binary(16), @last_rev bigint;
         DECLARE @f_status tinyint, @f_preview bit, @f_message binary(16), @t_id binary(16), @t_status tinyint;
         DECLARE @row_status tinyint, @new_status tinyint, @new_preview bit;
+        DECLARE @f_deleted datetime2(3), @t_deleted datetime2(3), @own_condemned bit, @t_usable tinyint;
         DECLARE @seq bigint, @deleted_at datetime2(3), @rev bigint, @hex nvarchar(32);
 
         -- The conversation never changes on the row: read it without a lock, so its row is locked before any attachment.
@@ -65,15 +68,19 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
             WHERE c.id = @cid;
 
             -- The file row, then its thumbnail row, under their own locks; the binding is read only now.
-            SELECT @f_status = a.scan_status, @f_preview = a.has_preview, @f_message = a.message_id
+            SELECT @f_status = a.scan_status, @f_preview = a.has_preview, @f_message = a.message_id, @f_deleted = a.deleted_at
             FROM dbo.attachments AS a WITH (UPDLOCK, ROWLOCK)
             WHERE a.id = @file;
 
-            SELECT @t_id = a.id, @t_status = a.scan_status
+            SELECT @t_id = a.id, @t_status = a.scan_status, @t_deleted = a.deleted_at
             FROM dbo.attachments AS a WITH (UPDLOCK, ROWLOCK, FORCESEEK (IX_attachments_thumbnail_of (thumbnail_of)))
             WHERE a.thumbnail_of IS NOT NULL AND a.thumbnail_of = @file;
 
             SET @row_status = CASE WHEN @row_kind = 0 THEN @f_status ELSE @t_status END;
+
+            -- A condemned row (a cancelled upload; deleted_at set, its content on its way out) gives no preview: its own
+            -- verdict never turns the flag on, and a condemned thumbnail does not count for its file's verdict.
+            SET @own_condemned = CASE WHEN (@row_kind = 0 AND @f_deleted IS NOT NULL) OR (@row_kind = 1 AND @t_deleted IS NOT NULL) THEN 1 ELSE 0 END;
 
             -- From Pending only; harmful replaces any other final state, nothing replaces harmful. A thumbnail of a file
             -- already found harmful is harmful whatever its own verdict says (it may complete after its file's verdict).
@@ -97,15 +104,19 @@ public sealed class SqlAttachmentVerdictWriter(SqlConnectionSource connections, 
                 UPDATE dbo.attachments SET sha256 = @sha256 WHERE id = @id AND sha256 IS NULL;
             END;
 
-            -- The file's preview flag: off when the file is harmful; on when its thumbnail was found clean. A thumbnail
-            -- may be found clean before its file is completed (no row to mark then): the file's own verdict, which
-            -- always comes after its completion, gives the preview from the thumbnail's stored state.
+            -- The file's preview flag: off when the file is harmful or could not be scanned; on when its thumbnail ended
+            -- clean or not scanned (the preview route serves a not-scanned thumbnail only while the policy allows unscanned
+            -- downloads, K5, as it does a file). A thumbnail may end before its file is completed (no row to mark then):
+            -- the file's own verdict, which always comes after its completion, gives the preview from the thumbnail's
+            -- stored state.
+            SET @t_usable = CASE WHEN @t_deleted IS NULL AND @t_status IN (1, 4) THEN 1 ELSE 0 END;
             SET @new_preview = CASE
                 WHEN @f_status IS NULL THEN NULL
-                WHEN @row_kind = 0 AND @new_status = 2 THEN 0
-                WHEN @row_kind = 0 AND @t_status = 1 THEN 1
-                WHEN @row_kind = 1 AND @new_status = 2 THEN 0
-                WHEN @row_kind = 1 AND @new_status = 1 AND @f_status <> 2 THEN 1
+                WHEN @row_kind = 0 AND @new_status IN (2, 3) THEN 0
+                WHEN @own_condemned = 1 THEN @f_preview
+                WHEN @row_kind = 0 AND @t_usable = 1 THEN 1
+                WHEN @row_kind = 1 AND @new_status IN (2, 3) THEN 0
+                WHEN @row_kind = 1 AND @new_status IN (1, 4) AND @f_status NOT IN (2, 3) AND @f_deleted IS NULL THEN 1
                 ELSE @f_preview END;
 
             IF @new_preview <> @f_preview

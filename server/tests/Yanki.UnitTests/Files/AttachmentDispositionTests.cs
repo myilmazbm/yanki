@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Yanki.Server.Endpoints.Files;
 
@@ -34,9 +35,21 @@ public sealed partial class AttachmentDispositionTests
         Match match = Shape().Match(header);
         Assert.True(match.Success, header);
         Assert.DoesNotMatch(@"[""\\%/:;*?<>|]", match.Groups["fallback"].Value);
+        string expected = new System.Text.UTF8Encoding(false, false).GetString(new System.Text.UTF8Encoding(false, false).GetBytes(name));
         Assert.Equal(
-            new System.Text.UTF8Encoding(false, false).GetString(new System.Text.UTF8Encoding(false, false).GetBytes(name)),
+            string.Concat(expected.EnumerateRunes().Select(static r =>
+                Rune.GetUnicodeCategory(r) == System.Globalization.UnicodeCategory.Format ? "_" : r.ToString())),
             Uri.UnescapeDataString(match.Groups["extended"].Value));
+    }
+
+    [Fact]
+    public void A_format_character_never_reaches_the_extended_name()
+    {
+        // m4-files-integration B3: a direction override would let a saved name show one extension and carry another.
+        Assert.Equal(
+            "attachment; filename=\"rapor_gnp.exe\"; filename*=UTF-8''rapor_gnp.exe",
+            FileEndpoints.AttachmentDisposition("rapor‮gnp.exe"));
+        Assert.EndsWith("filename*=UTF-8''a_b_c.txt", FileEndpoints.AttachmentDisposition("a‍b⁦c.txt"), StringComparison.Ordinal);
     }
 
     [Fact]

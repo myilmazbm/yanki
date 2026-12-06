@@ -158,7 +158,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
-    public async Task With_scanning_off_a_file_is_hashed_and_ends_not_scanned_and_a_worker_only_node_hands_the_publication_over()
+    public async Task With_scanning_off_a_file_is_hashed_and_ends_not_scanned_and_a_worker_only_node_leaves_the_publication_to_its_job()
     {
         Harness h = await CreateAsync(scanning: false, roles: "worker");
         byte[] content = RandomNumberGenerator.GetBytes(PartSize + 1);
@@ -170,7 +170,9 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(0, h.Scanner.Calls);
         Assert.Equal(SHA256.HashData(content), Assert.Single(h.Writer.Verdicts).Sha256!.Value.ToArray());
         Assert.Empty(h.Publisher.Published);
-        Assert.Equal(1, await CountAsync(
+
+        // The verdict's write commits the publication job with the revision (m4-files-integration B2); the job enqueues none.
+        Assert.Equal(0, await CountAsync(
             "SELECT COUNT(*) FROM jobs WHERE type = N'file-verdict-publish' AND payload LIKE N'%' + LOWER(CONVERT(varchar(32), @id, 2)) + N'%'",
             id));
     }
@@ -258,6 +260,25 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             "SELECT COUNT(*) FROM jobs WHERE dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), @id, 2))", id));
         await DrainAsync(h);
         Assert.Contains(h.Writer.Verdicts, v => v.AttachmentId == id && v.State == ScanStatus.Clean);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_condemned_row_is_done_for_the_job_and_never_an_orphan()
+    {
+        // m4-files-integration B2: a cancelled upload (or a deleted message's file) is condemned before its content goes;
+        // the job neither checks it nor waits for a file that will not come, and the maintenance gives it no new job.
+        Harness h = await CreateAsync();
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(2));
+        await ExecuteAsync(
+            "UPDATE attachments SET deleted_at = SYSUTCDATETIME() WHERE id = @id",
+            new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) });
+
+        Assert.Equal(new CheckResult(CheckOutcome.Gone), await h.Processor.CheckAsync(id, claim: null, Token));
+        Assert.Equal(new CheckResult(CheckOutcome.Gone), await h.Processor.EndUncheckedAsync(id, ScanDetail.TimedOut, Token));
+        Assert.Empty(h.Writer.Verdicts);
+        Assert.Equal(0, h.Scanner.Calls);
+        var store = new FileCheckStore(fixture.Resolve<SqlConnectionSource>());
+        Assert.DoesNotContain(await store.ListOrphansAsync(fixture.Clock.GetUtcNow().UtcDateTime, 1000, Token), o => o.Id == id);
     }
 
     [RequiresSqlServerFact]
@@ -660,7 +681,6 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 new ScannerProofStore(sql),
                 Defender,
                 new FilePolicyReader(sql, fixture.Clock),
-                fixture.Resolve<IJobQueue>(),
                 _options,
                 _node,
                 fixture.Clock,

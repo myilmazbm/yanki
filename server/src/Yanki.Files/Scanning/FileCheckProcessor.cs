@@ -26,7 +26,7 @@ public enum CheckOutcome
     /// <summary>The file is not at its final key yet (complete has not moved it); the queue's sweep gives it a job later.</summary>
     NotStoredYet,
 
-    /// <summary>The attachment row is gone.</summary>
+    /// <summary>The attachment row is gone or condemned (a cancelled upload, a deleted message's file): nothing to decide.</summary>
     Gone,
 
     /// <summary>This worker's claim was taken over before the verdict; nothing was written.</summary>
@@ -67,7 +67,9 @@ public sealed class ScannerFailedException : Exception
 /// The job after every completed upload (<see cref="FileJobs.CheckJobType"/>; M4 plan T8, T13; docs/protocol.md "Dosya
 /// mesajı (T10)", "Yükleme (T8)"): in ONE read of the stored file it compares each part's SHA-256 with its recorded row,
 /// computes the whole SHA-256 and, when scanning is on and this node holds a valid proof, gives the same bytes to the
-/// scanner as one buffer. It writes the verdict through <see cref="IAttachmentVerdictWriter"/> and has it published.
+/// scanner as one buffer. It writes the verdict through <see cref="IAttachmentVerdictWriter"/>, which commits the
+/// verdict's publication job with any revision it takes; on an <c>api</c> node it also publishes at once, only to be
+/// earlier. A row that is gone or condemned when the job runs is done: no verdict, no error, no retry.
 /// </summary>
 /// <remarks>
 /// <para><b>Never "clean" without proof.</b> "Clean" is written only when (1) every recorded part matched, (2) scanning is
@@ -90,7 +92,6 @@ public sealed class FileCheckProcessor(
     ScannerProofStore proofs,
     DefenderStatusMonitor defender,
     FilePolicyReader policies,
-    IJobQueue jobs,
     IOptions<FilesOptions> options,
     INodeInfo node,
     TimeProvider time,
@@ -411,29 +412,20 @@ public sealed class FileCheckProcessor(
     }
 
     /// <summary>
-    /// Publishes on a node that takes part in the bus (<c>api</c>); otherwise, or when that fails, hands the publication to
-    /// an <c>api</c> node through <see cref="FileJobs.VerdictPublishJobType"/> (plan T10 "Yayın"). A lost publication does
-    /// not lose the verdict: the revision is in SQL and clients reconcile at their next sync.
+    /// The publication is guaranteed by the verdict's write: it committed <see cref="FileJobs.VerdictPublishJobType"/> with
+    /// the revision, and an <c>api</c> node's handler publishes it (plan T10 "Yayın"). On a node that takes part in the bus
+    /// (<c>api</c>) this publishes at once as well, only to be earlier; a failure here loses nothing.
     /// </summary>
     private async Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
     {
-        if (node.HasRole(NodeRole.Api) && services.GetService<IAttachmentVerdictPublisher>() is { } publisher)
+        if (!node.HasRole(NodeRole.Api) || services.GetService<IAttachmentVerdictPublisher>() is not { } publisher)
         {
-            try
-            {
-                await publisher.PublishAsync(publication, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Fall through to the hand-over.
-                FileScanLog.PublishLost(logger, ex.GetType().Name + " (handing over to the publish job)");
-            }
+            return;
         }
 
         try
         {
-            await FileJobs.EnqueueVerdictPublishAsync(jobs, publication, cancellationToken).ConfigureAwait(false);
+            await publisher.PublishAsync(publication, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

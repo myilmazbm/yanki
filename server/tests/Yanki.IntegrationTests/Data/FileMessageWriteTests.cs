@@ -332,6 +332,46 @@ public sealed class FileMessageWriteTests(YankiDatabaseFixture fixture) : IClass
     }
 
     /// <summary>
+    /// m4-files-integration B4 and B3: a cancelled (condemned) thumbnail never gives its file a preview, by its own verdict
+    /// or by its file's; a not-scanned thumbnail gives one (the preview route applies K5 to it); a file that could not be
+    /// scanned has none.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_cancelled_thumbnail_gives_no_preview_a_not_scanned_one_does_and_a_failed_file_has_none()
+    {
+        (Guid conversation, Guid sender, _) = await GroupAsync("thumb-cancel-");
+        static SqlParameter Id(Guid id) => new("@a", MessageIdStorage.ToBytes(id));
+        Task<int> PreviewAsync(Guid file) =>
+            fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @a AND has_preview = 1;", Ct, Id(file));
+
+        // The thumbnail is cancelled (condemned) while its row still exists: neither verdict turns the flag on.
+        Guid[] file = await SeedAsync(new FileMessageSeed.Row(conversation, sender) { MediaType = "image/png", Width = 10, Height = 10 });
+        Guid[] thumbnail = await SeedAsync(
+            new FileMessageSeed.Row(conversation, sender) { Kind = AttachmentKind.Thumbnail, ThumbnailOf = file[0], MediaType = "image/webp" });
+        await ExecuteAsync("UPDATE attachments SET deleted_at = SYSUTCDATETIME() WHERE id = @a;", Id(thumbnail[0]));
+        Assert.Null(await Verdicts.WriteAsync(Verdict(thumbnail[0], ScanStatus.Clean), Ct));
+        Assert.Null(await Verdicts.WriteAsync(Verdict(file[0], ScanStatus.Clean), Ct));
+        Assert.Equal(0, await PreviewAsync(file[0]));
+
+        // A not-scanned thumbnail of a clean file gives the preview.
+        Guid[] second = await SeedAsync(new FileMessageSeed.Row(conversation, sender) { MediaType = "image/png", Width = 10, Height = 10 });
+        Guid[] unscanned = await SeedAsync(
+            new FileMessageSeed.Row(conversation, sender) { Kind = AttachmentKind.Thumbnail, ThumbnailOf = second[0], MediaType = "image/webp" });
+        Assert.Null(await Verdicts.WriteAsync(Verdict(unscanned[0], ScanStatus.Skipped, ScanDetail.NoProof), Ct));
+        Assert.Null(await Verdicts.WriteAsync(Verdict(second[0], ScanStatus.Clean), Ct));
+        Assert.Equal(1, await PreviewAsync(second[0]));
+
+        // A file that could not be scanned loses the preview its clean thumbnail gave it.
+        Guid[] third = await SeedAsync(new FileMessageSeed.Row(conversation, sender) { MediaType = "image/png", Width = 10, Height = 10 });
+        Guid[] clean = await SeedAsync(
+            new FileMessageSeed.Row(conversation, sender) { Kind = AttachmentKind.Thumbnail, ThumbnailOf = third[0], MediaType = "image/webp" });
+        Assert.Null(await Verdicts.WriteAsync(Verdict(clean[0], ScanStatus.Clean), Ct));
+        Assert.Equal(1, await PreviewAsync(third[0]));
+        Assert.Null(await Verdicts.WriteAsync(Verdict(third[0], ScanStatus.Failed, ScanDetail.ScannerError), Ct));
+        Assert.Equal(0, await PreviewAsync(third[0]));
+    }
+
+    /// <summary>
     /// The Welcome's file policy (docs/protocol.md "Düzey 4 (T14)"): a change reaches the first handshake after a quiet
     /// period instead of an old snapshot being announced while a background refresh runs.
     /// </summary>

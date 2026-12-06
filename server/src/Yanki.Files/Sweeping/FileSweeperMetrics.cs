@@ -97,7 +97,7 @@ public enum FileSweepPass
     /// <summary>Completed files no message bound within seven days.</summary>
     Unbound,
 
-    /// <summary>Condemned rows (a deleted message's attachments) past the grace: content, then rows.</summary>
+    /// <summary>Condemned rows (a deleted message's attachments past the grace; unbound ones at once): content, then rows.</summary>
     Deleted,
 
     /// <summary>Harmful files whose content is still there (K7): content only, the row stays.</summary>

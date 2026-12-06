@@ -11,8 +11,8 @@ namespace Yanki.Data.FileDownloads;
 /// The download's and the preview's authorization read (docs/protocol.md "İndirme ve önizleme (T11)", M4 plan T11): one
 /// statement per request that answers every "not found" of the protocol at once. A row comes back only when the caller is a
 /// member of the conversation, the attachment is a file of that conversation, bound to a message that is not deleted and
-/// whose <c>seq</c> is at or above the member's visibility bound (K7); for the preview, also when the file has a clean,
-/// stored thumbnail. No row is the one <c>404</c>: "no such conversation", "not a member", "not this conversation's", "not
+/// whose <c>seq</c> is at or above the member's visibility bound (K7); for the preview, also when the file has a clean or
+/// not-scanned, stored thumbnail. No row is the one <c>404</c>: "no such conversation", "not a member", "not this conversation's", "not
 /// bound", "message deleted", "below the bound" and "no preview" are the same answer and the same work for an outsider.
 /// </summary>
 /// <remarks>
@@ -49,8 +49,9 @@ public sealed class SqlAttachmentDownloadReader(SqlConnectionSource connections)
         {MemberAttachmentMessageFilter};
         """;
 
-    // The preview (T9): the file's flag and the thumbnail row itself must both say clean; a harmful file never shows one
-    // (its thumbnail is deleted with has_preview cleared; the state test only holds that if the two writes ever diverged).
+    // The preview (T9): the file's flag, and the thumbnail row itself clean or not scanned (the endpoint applies K5 to a
+    // not-scanned thumbnail as to a file; m4-files-integration B3). A harmful file or one that could not be scanned never
+    // shows one (the verdict clears has_preview; the state test only holds that if the two writes ever diverged).
     private const string PreviewSql = $"""
         SET NOCOUNT ON;
         SELECT t.scan_status,
@@ -59,8 +60,8 @@ public sealed class SqlAttachmentDownloadReader(SqlConnectionSource connections)
         {MemberAttachmentMessage}
         INNER LOOP JOIN dbo.attachments AS t WITH (FORCESEEK (IX_attachments_thumbnail_of (thumbnail_of))) ON t.thumbnail_of = a.id
         {MemberAttachmentMessageFilter}
-          AND a.has_preview = 1 AND a.scan_status <> 2
-          AND t.thumbnail_of IS NOT NULL AND t.kind = 1 AND t.scan_status = 1 AND t.deleted_at IS NULL
+          AND a.has_preview = 1 AND a.scan_status NOT IN (2, 3)
+          AND t.thumbnail_of IS NOT NULL AND t.kind = 1 AND t.scan_status IN (1, 4) AND t.deleted_at IS NULL
           AND t.stored_at IS NOT NULL AND t.content_deleted_at IS NULL AND t.sha256 IS NOT NULL;
         """;
 
@@ -110,7 +111,7 @@ public sealed class SqlAttachmentDownloadReader(SqlConnectionSource connections)
 }
 
 /// <summary>What <see cref="SqlAttachmentDownloadReader"/> found: the object to serve and what decides whether it may be.</summary>
-/// <param name="State">The scan state (for the preview, the thumbnail's: always clean).</param>
+/// <param name="State">The scan state (for the preview, the thumbnail's: clean or not scanned).</param>
 /// <param name="ContentPresent">The object was stored (the move finished) and its content was not removed (K7).</param>
 /// <param name="ObjectKey">The blob key (made from the id only).</param>
 /// <param name="MediaType">The stored media type, as validated at open; not yet the response's type (an allow-list decides).</param>

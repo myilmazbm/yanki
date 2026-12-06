@@ -90,8 +90,9 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
         await ResetAsync(ct);
         Guid conversation = await fixture.CreateConversationAsync(ct);
 
-        // The upload's cancel deleted the row and marked the session cancelled, then the share refused the final key's
-        // delete: the cancelled session past its expiry is all SQL still knows of that file.
+        // A cancelled session past its expiry whose id no row has, with a file still at its final key: today's cancel
+        // condemns the row and removes content first, so this state needs a row removed by hand or by an older build;
+        // the sessions pass still removes the file, since nothing can reference it.
         Guid cancelled = UuidV7.Shared.Next();
         await InsertSessionAsync(cancelled, AttachmentKind.File, UploadSessionState.Cancelled, conversation, Now().AddHours(-26), ct);
         WriteBlob(BlobKeys.Final(cancelled));
@@ -138,7 +139,7 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
     }
 
     [RequiresSqlServerFact]
-    public async Task A_deleted_messages_content_stays_for_the_grace_and_goes_after_it()
+    public async Task A_deleted_messages_content_stays_for_the_grace_and_goes_after_it_and_an_unbound_condemned_row_goes_at_once()
     {
         CancellationToken ct = CancellationToken.None;
         await ResetAsync(ct);
@@ -148,6 +149,17 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
         Guid file = UuidV7.Shared.Next();
         await InsertAttachmentAsync(file, conversation, now.AddDays(-1), storedAt: now, messageId: UuidV7.Shared.Next(), deletedAt: now, ct: ct);
         WriteBlob(BlobKeys.Final(file));
+
+        // m4-files-integration B1: the grace is for rows a message bound (a restored backup brings the message back); a
+        // cancelled upload whose cancel could not finish (condemned, no message) goes at the next pass.
+        Guid cancelled = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(cancelled, conversation, now.AddHours(-1), storedAt: now, deletedAt: now, ct: ct);
+        WriteBlob(BlobKeys.Final(cancelled));
+        FileSweepPassReport first = await CreateSweeper(graceDays: 7).RunPassAsync(FileSweepPass.Deleted, ct);
+        Assert.Equal(1, first.Count(FileSweepResult.Removed));
+        Assert.False(BlobExists(BlobKeys.Final(cancelled)));
+        Assert.Equal(0, await CountAsync("attachments", cancelled, ct));
+        Assert.True(BlobExists(BlobKeys.Final(file)));
 
         fixture.Clock.Advance(TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1));
         FileSweepPassReport before = await CreateSweeper(graceDays: 7).RunPassAsync(FileSweepPass.Deleted, ct);

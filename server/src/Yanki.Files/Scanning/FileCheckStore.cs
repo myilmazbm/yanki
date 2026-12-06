@@ -66,7 +66,7 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
                CASE WHEN a.content_deleted_at IS NULL THEN 0 ELSE 1 END, a.sha256, a.created_at, s.part_size, s.part_count
           FROM attachments AS a
           LEFT JOIN upload_sessions AS s ON s.id = a.id
-         WHERE a.id = @id;
+         WHERE a.id = @id AND a.deleted_at IS NULL;
         SELECT p.part_number, p.size_bytes, p.sha256
           FROM upload_parts AS p
          WHERE p.session_id = @id
@@ -97,13 +97,14 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
             VALUES (@audit_id, @now, NULL, NULL, @action, N'attachment', @target, NULL, @data);
         """;
 
-    // IX_attachments_pending gives the pending rows oldest first; the NOT EXISTS is one seek in jobs' filtered
+    // IX_attachments_pending gives the pending rows oldest first (a condemned one is not an orphan: the job is done with
+    // it, LoadSql); the NOT EXISTS is one seek in jobs' filtered
     // UQ (dedupe_key) WHERE state < 2 per row. The key is FileJobs.CheckDedupeKey: the id's "N" text, which is the hex
     // of its stored RFC-order bytes in lower case.
     private const string OrphansSql = """
         SELECT TOP (@limit) a.id, a.created_at
           FROM attachments AS a
-         WHERE a.scan_status = 0 AND a.created_at < @young
+         WHERE a.scan_status = 0 AND a.created_at < @young AND a.deleted_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM jobs AS j
                             WHERE j.dedupe_key = N'file-check:' + LOWER(CONVERT(varchar(32), a.id, 2))
                               AND j.state < 2)
@@ -127,7 +128,11 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     private const string CountSkippedSinceSql =
         "SELECT COUNT_BIG(*) FROM attachments WHERE scan_status = 4 AND created_at >= @since;";
 
-    /// <summary>The attachment with its session and parts, or null when the row is gone.</summary>
+    /// <summary>
+    /// The attachment with its session and parts, or null when the row is gone or condemned (<c>deleted_at</c> set: a
+    /// cancelled upload, a deleted message's file, an unbound file past its lifetime). A condemned row is never checked: its
+    /// content is on its way out (the cancel or the sweeper removes it), so the job is done with it.
+    /// </summary>
     public async Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);

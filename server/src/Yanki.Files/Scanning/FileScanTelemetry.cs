@@ -89,7 +89,7 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = 4304, Level = LogLevel.Warning, Message = "A file check attempt failed (attempt {Attempt} of {MaxAttempts}): {Error}")]
     public static partial void AttemptFailed(ILogger logger, int attempt, int maxAttempts, string error);
 
-    [LoggerMessage(EventId = 4305, Level = LogLevel.Warning, Message = "The publication of a verdict could not be handed to an api node ({Error}); clients see the new revision at their next sync.")]
+    [LoggerMessage(EventId = 4305, Level = LogLevel.Warning, Message = "The direct publication of a verdict failed ({Error}); its publication job publishes it.")]
     public static partial void PublishLost(ILogger logger, string error);
 
     [LoggerMessage(EventId = 4306, Level = LogLevel.Warning, Message = "The file check queue's maintenance failed ({Error}); it runs again shortly.")]
