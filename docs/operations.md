@@ -2367,7 +2367,7 @@ konmaz; türü ve yeri M7'nin sürüm adayından önce kararlaştırılır.
 attığı Windows koşucusunda yapılır; geliştirme makinesinde bunların hiçbiri yapılmaz (K13).
 
 - **`desktop-scope`** (Linux, saniyeler): çekme isteğinin masaüstüne dokunup dokunmadığına bakar (`clients/apps/desktop`,
-  `deploy/desktop`, web'in `src/platform`'u, uçtan uca düzeneğin `rig`'i, güncelleme uçları ve komutları, kilit dosyası,
+  `deploy/desktop`, web'in `src/platform`'u, uçtan uca düzeneğin `rig`'i, güncelleme uçları, komutları ve deposu, kilit dosyası,
   bildirim dosyası, iş tanımı). Dokunmuyorsa `desktop` işi atlanır ("skipped" görünür). `main`'e her gönderimde, etikette
   ve elle başlatmada iş her durumda koşar: başka yerden gelen bir kırılma en geç `main`'de görünür.
 - **`desktop`** (Windows; önbellekle yaklaşık 25, önbelleksiz yaklaşık 40 dakika; diğer işlerle aynı anda koşar): Rust araç

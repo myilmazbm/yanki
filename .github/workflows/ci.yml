@@ -394,7 +394,7 @@ jobs:
             echo "Not a pull request: the desktop job runs."
             exit 0
           fi
-          pattern='^(clients/apps/desktop/|deploy/desktop/|clients/apps/web/src/platform/|clients/apps/web/e2e/rig/|server/src/Yanki\.Server/(Endpoints|Cli)/Updates/|clients/pnpm-lock\.yaml$|THIRD-PARTY-NOTICES\.md$|\.github/workflows/ci\.yml$)'
+          pattern='^(clients/apps/desktop/|deploy/desktop/|clients/apps/web/src/platform/|clients/apps/web/e2e/rig/|server/src/Yanki\.Server/(Endpoints|Cli)/Updates/|server/src/Yanki\.Server/Cli/UpdatesCommand\.cs$|server/src/Yanki\.Data/Updates/|clients/pnpm-lock\.yaml$|THIRD-PARTY-NOTICES\.md$|\.github/workflows/ci\.yml$)'
           if git diff --name-only HEAD^1 HEAD | grep -Eq "$pattern"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "The pull request touches the desktop: the desktop job runs."
@@ -598,11 +598,10 @@ jobs:
         with:
           package_json_file: clients/package.json
 
+      # No pnpm store cache here (unlike the desktop job): this job restores nothing a cache could have changed.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: clients/pnpm-lock.yaml
 
       - name: Install the clients
         working-directory: clients
@@ -613,7 +612,7 @@ jobs:
         run: ./deploy/desktop/Confirm-WebView2Runtime.ps1 -RequireMachine
 
       # After every action of the job: no action's main code runs once the run's keys exist, and the actions' post
-      # steps (checkout, pnpm and node caches) run only after the last step below has removed them (always()).
+      # steps (checkout, pnpm) run only after the last step below has removed them (always()).
       - name: Make the run's throw-away signing identity
         run: ./deploy/desktop/New-DesktopCiIdentity.ps1 -AcknowledgeThrowAwayRunner
 
