@@ -269,6 +269,7 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
                 "--set", $"Yanki:Node:Id={nodeId}",
                 "--set", "Yanki:Cluster:Enabled=true",
                 "--set", $"Yanki:Cluster:MeshPort={meshPort.ToString(CultureInfo.InvariantCulture)}",
+                "--set", "Yanki:Cluster:MeshListenAddress=127.0.0.1",
                 "--set", "Yanki:Cluster:Certificate:Source=Pfx",
                 "--set", $"Yanki:Cluster:Certificate:PfxPath={pfx}",
                 "--set", "Yanki:Cluster:Certificate:PfxPasswordEnvVar=YANKI_SMOKE_MESH_PFX_PASSWORD",
@@ -300,6 +301,9 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
             start.Environment.Remove("ASPNETCORE_ENVIRONMENT");
             start.Environment.Remove("DOTNET_ENVIRONMENT");
 
+            // The child is a new program path for Windows Firewall in every worktree: it must not listen beyond loopback.
+            LoopbackGuard.CheckNodeArguments([.. start.ArgumentList]);
+
             var process = new Process { StartInfo = start };
             var node = new YankiProcess(process, new Uri($"http://127.0.0.1:{clientPort.ToString(CultureInfo.InvariantCulture)}"));
             process.OutputDataReceived += (_, e) => node.Append(e.Data);
@@ -321,6 +325,8 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
                     using HttpResponseMessage ready = await http.GetAsync(new Uri("/readyz", UriKind.Relative), ct);
                     if (ready.IsSuccessStatusCode)
                     {
+                        // Ready means bound: whatever the process opened is in the system's tables now.
+                        LoopbackGuard.CheckProcess(_process);
                         return;
                     }
                 }

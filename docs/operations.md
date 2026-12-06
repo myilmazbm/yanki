@@ -374,6 +374,14 @@ ve mesh'i, `worker` AD eşitlemesini ve temizlik işlerini çalıştırır; `/he
 parmak izi listesiyle tanınır; CA yoksa (laboratuvar) parmak izleri sabitlenir. Düğüm keşfi SQL'deki
 `cluster_nodes` kaydıyladır; kimlik ise sertifikadan gelir.
 
+Mesh portu varsayılan olarak makinenin her adresinde dinler; düğüm kayda makine adını yazar, eşleri onu
+arar. Birden çok ağ kartı olan bir düğümde mesh'i tek karta bağlamak için `Yanki:Cluster:MeshListenAddress`
+o kartın IP adresini alır: port yalnız orada dinler ve kayda bu adres yazılır. Güvenlik duvarı kuralı
+(`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`, bölüm 4.3) yine gereklidir: ayar, kuralın kimin
+erişeceğini sınırlamasının yerini tutmaz. Bütün düğümleri tek makinede olan bir küme (geliştirme, ölçüm
+araçları, testler) `127.0.0.1` verir: loopback dışında dinleyen bir program Windows Güvenlik Duvarı'nın
+o program yolu için bir kez izin sormasına yol açar, loopback'te dinleyen açmaz.
+
 Kurulumdan önce her mesh düğümünde:
 
 ```powershell
@@ -589,7 +597,7 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 |---|---|---|---|
 | 8443 | TCP | Yankı düğümü | İstemciler / yük dengeleyici |
 | 8080 | TCP | Yankı düğümü | Yalnızca TLS'i yük dengeleyici sonlandırıyorsa (`-EnableHttp`) |
-| 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`) |
+| 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`); tek bir adreste dinlemesi için `Yanki:Cluster:MeshListenAddress` (bölüm 4.2) |
 | 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri |
 | 7881 | TCP | LiveKit | İstemciler (UDP engelliyse) |
 | 7882 | UDP | LiveKit | İstemciler |
