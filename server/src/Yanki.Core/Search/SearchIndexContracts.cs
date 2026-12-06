@@ -92,8 +92,12 @@ public sealed record SearchFeedPosition(Guid? MessageId, long ChangeId);
 /// <param name="SenderId">The author (<c>from</c>).</param>
 /// <param name="CreatedAt">The stored creation time, UTC (order, <c>after</c>/<c>before</c>, and the early stop).</param>
 /// <param name="ParentId">The thread root of a reply; null on a root.</param>
-/// <param name="Body">The current raw body text (never rendered; snippets come from it).</param>
-public sealed record SearchDocument(Guid MessageId, Guid ConversationId, long Seq, Guid SenderId, DateTime CreatedAt, Guid? ParentId, string Body)
+/// <param name="Body">The current raw body text (never rendered; snippets come from it); a file message's caption.</param>
+/// <param name="Attachments">
+/// M4 (m4-search-files): a file message's attachments in position order (their names are found like the body, a hit
+/// carries them); null or empty for every other message. Name, type and size never change after the upload.
+/// </param>
+public sealed record SearchDocument(Guid MessageId, Guid ConversationId, long Seq, Guid SenderId, DateTime CreatedAt, Guid? ParentId, string Body, IReadOnlyList<SearchAttachment>? Attachments = null)
 {
     /// <summary>Never the body.</summary>
     public override string ToString() => $"SearchDocument {{ MessageId = {MessageId}, ConversationId = {ConversationId}, Seq = {Seq} }}";
@@ -140,6 +144,7 @@ public readonly record struct SearchScope(Guid ConversationId, long VisibleFromS
 /// <param name="Before"><c>createdAt &lt; before</c>, UTC; null = no bound.</param>
 /// <param name="Limit">1 to 50.</param>
 /// <param name="Cursor">The previous page's <see cref="SearchIndexPage.NextCursor"/> for the same query; empty for the first page. Untrusted.</param>
+/// <param name="HasFile">M4 (m4-search-files), HTTP <c>has=file</c>: only messages with attachments. A filter like <c>from</c>.</param>
 public sealed record SearchIndexQuery(
     string Text,
     IReadOnlyList<SearchScope> Scopes,
@@ -147,10 +152,11 @@ public sealed record SearchIndexQuery(
     DateTime? After,
     DateTime? Before,
     int Limit,
-    ReadOnlyMemory<byte> Cursor)
+    ReadOnlyMemory<byte> Cursor,
+    bool HasFile = false)
 {
     /// <summary>Never the text.</summary>
-    public override string ToString() => $"SearchIndexQuery {{ Scopes = {Scopes.Count}, Senders = {SenderIds.Count}, Limit = {Limit} }}";
+    public override string ToString() => $"SearchIndexQuery {{ Scopes = {Scopes.Count}, Senders = {SenderIds.Count}, HasFile = {HasFile}, Limit = {Limit} }}";
 }
 
 /// <summary>Outcome of <see cref="ISearchIndexHandle.SearchAsync"/>.</summary>
@@ -186,6 +192,10 @@ public sealed record SearchIndexPage(SearchIndexStatus Status, IReadOnlyList<Sea
 /// <param name="ParentId">The thread root of a reply; null on a root.</param>
 /// <param name="Snippet">A fragment of the indexed raw body, at most 200 UTF-16 units (provisional until the spike's second step).</param>
 /// <param name="Highlights">[start, end) ranges in UTF-16 units of <paramref name="Snippet"/>, ascending, not overlapping.</param>
+/// <param name="Attachments">
+/// M4 (m4-search-files): the message's attachments in position order, each with the ranges of its name that matched
+/// (<see cref="SearchAttachment.Highlights"/>); null or empty when the message has none. No scan state: the timeline shows it.
+/// </param>
 public sealed record SearchHitRecord(
     Guid MessageId,
     Guid ConversationId,
@@ -194,7 +204,8 @@ public sealed record SearchHitRecord(
     DateTime CreatedAt,
     Guid? ParentId,
     string Snippet,
-    IReadOnlyList<SearchHighlight> Highlights)
+    IReadOnlyList<SearchHighlight> Highlights,
+    IReadOnlyList<SearchAttachment>? Attachments = null)
 {
     /// <summary>Never the snippet.</summary>
     public override string ToString() => $"SearchHitRecord {{ MessageId = {MessageId}, ConversationId = {ConversationId}, Seq = {Seq} }}";
@@ -202,3 +213,17 @@ public sealed record SearchHitRecord(
 
 /// <summary>A highlight range: [<paramref name="Start"/>, <paramref name="End"/>) in UTF-16 units.</summary>
 public readonly record struct SearchHighlight(int Start, int End);
+
+/// <summary>M4 (m4-search-files): one attachment of a file message as search holds it and returns it.</summary>
+/// <param name="Name">The name the sender gave (1–100 UTF-16 units, no control character).</param>
+/// <param name="MediaType">Its media type.</param>
+/// <param name="Size">Bytes.</param>
+/// <param name="Highlights">
+/// On a hit: [start, end) ranges in UTF-16 units of <paramref name="Name"/> that matched the query (the snippet's rule),
+/// ascending, not overlapping; null or empty otherwise (and always in a <see cref="SearchDocument"/>).
+/// </param>
+public sealed record SearchAttachment(string Name, string MediaType, long Size, IReadOnlyList<SearchHighlight>? Highlights = null)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"SearchAttachment {{ MediaType = {MediaType}, Size = {Size} }}";
+}

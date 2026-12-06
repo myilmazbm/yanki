@@ -16,7 +16,8 @@ internal sealed record Requirement(string Field, BytesRef[] Terms);
 /// <summary>
 /// A query's necessary conditions that postings can test (m3-search-speed): one requirement per text clause (the
 /// documents holding its stem or a typo alternative, or for a phrase each of its tokens' stems, or for a quoted word its
-/// exact form) and one for <c>from</c> (the senders' documents, <see cref="IndexFields.Sender"/>). Every result satisfies
+/// exact form), one for <c>from</c> (the senders' documents, <see cref="IndexFields.Sender"/>) and one for <c>has=file</c>
+/// (the documents holding <see cref="IndexFields.FileTerm"/>, M4). Every result satisfies
 /// all of them: they are supersets of what the clauses and the sender filter accept, so a walk may look only at documents
 /// in all of them and still offer every document that could be a result. They decide nothing on their own: every
 /// document they let through passes the same checks as before (<see cref="QueryWalk"/>'s scan).
@@ -36,7 +37,7 @@ internal sealed class Requirements
     /// <summary>The requirements; rarest first once <see cref="LeadCount"/> has run.</summary>
     public IReadOnlyList<Requirement> Items => _items;
 
-    /// <summary>No requirement at all: every document is a candidate (no text, no <c>from</c>).</summary>
+    /// <summary>No requirement at all: every document is a candidate (no text, no <c>from</c>, no <c>has</c>).</summary>
     public bool None => _items.Length == 0;
 
     /// <summary>The requirements of <paramref name="query"/> (its typo alternatives included when it runs typo-tolerant).</summary>
@@ -130,6 +131,11 @@ internal sealed class Requirements
         if (query.SenderTerms is { } senders)
         {
             items.Add(new Requirement(IndexFields.Sender, senders));
+        }
+
+        if (query.HasFile)
+        {
+            items.Add(new Requirement(IndexFields.HasFile, [new BytesRef(IndexFields.FileTerm)]));
         }
 
         return new Requirements([.. items], query);

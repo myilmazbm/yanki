@@ -10,7 +10,8 @@ namespace Yanki.Search.Query;
 /// word that matched: its exact form, its stem or, in a result of the typo class only, a typo-tolerant alternative of a
 /// query token (a quoted single word: its exact form only; P20 (hc) (2): an exact "4712" hit does not mark "471"). A body of at most 200 units is the snippet whole; a longer one is cut to a 200-unit window that
 /// starts 40 units before the first highlight (at the start when there is none), earlier when the body ends within the
-/// window, and never splits a surrogate pair (K9 box).
+/// window, and never splits a surrogate pair (K9 box). An attachment's name (M4, m4-search-files) is marked by the same
+/// rule, whole (a name is at most 100 units), after the step that cuts it into words (<see cref="TextAnalysis.NameWords"/>).
 /// </summary>
 internal static class Snippets
 {
@@ -20,41 +21,13 @@ internal static class Snippets
     /// Builds the snippet of <paramref name="body"/> for <paramref name="query"/>; <paramref name="matchClass"/> is the
     /// result's <see cref="MatchClass"/>, and only a <see cref="MatchClass.Typo"/> result marks the typo alternatives.
     /// </summary>
-    public static (string Snippet, IReadOnlyList<SearchHighlight> Highlights) Build(string body, CompiledQuery query, int matchClass, int maxLength)
+    public static (string Snippet, IReadOnlyList<SearchHighlight> Highlights) Build(string body, CompiledQuery query, int matchClass, int maxLength) =>
+        Build(body, new HighlightTerms(query, matchClass), maxLength);
+
+    /// <summary>Builds the snippet of <paramref name="body"/> for the words of <paramref name="terms"/>.</summary>
+    public static (string Snippet, IReadOnlyList<SearchHighlight> Highlights) Build(string body, HighlightTerms terms, int maxLength)
     {
-        bool typo = matchClass == MatchClass.Typo;
-        var exact = new HashSet<string>(StringComparer.Ordinal);
-        var stems = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < query.Text.Clauses.Count; i++)
-        {
-            QueryClause clause = query.Text.Clauses[i];
-            foreach (QueryToken token in clause.Tokens)
-            {
-                exact.Add(token.Exact);
-                if (!clause.Quoted || clause.IsPhrase)
-                {
-                    stems.Add(token.Stem); // A quoted single word matched in its exact form only.
-                }
-            }
-
-            if (typo)
-            {
-                stems.UnionWith(query.TypoAlternatives(i));
-            }
-        }
-
-        var ranges = new List<(int Start, int End)>();
-        if (exact.Count > 0)
-        {
-            foreach (AnalyzedToken token in TextAnalysis.Tokens(body))
-            {
-                if (exact.Contains(token.Text) || stems.Contains(TextStemmer.Stem(token.Text)))
-                {
-                    ranges.Add((token.Start, token.End));
-                }
-            }
-        }
-
+        List<(int Start, int End)> ranges = Ranges(body, terms);
         int start = 0;
         int end = body.Length;
         if (body.Length > maxLength)
@@ -90,4 +63,73 @@ internal static class Snippets
 
         return (body[start..end], highlights);
     }
+
+    /// <summary>
+    /// The ranges of <paramref name="name"/> (an attachment's name, whole) whose words match <paramref name="terms"/>, in
+    /// UTF-16 units of the name: <see cref="TextAnalysis.NameWords"/> keeps every unit in place.
+    /// </summary>
+    public static SearchHighlight[] NameHighlights(string name, HighlightTerms terms)
+    {
+        List<(int Start, int End)> ranges = Ranges(TextAnalysis.NameWords(name), terms);
+        var highlights = new SearchHighlight[ranges.Count];
+        for (int i = 0; i < ranges.Count; i++)
+        {
+            highlights[i] = new SearchHighlight(ranges[i].Start, ranges[i].End);
+        }
+
+        return highlights;
+    }
+
+    /// <summary>The token ranges of <paramref name="text"/> that match, ascending (tokens never overlap).</summary>
+    private static List<(int Start, int End)> Ranges(string text, HighlightTerms terms)
+    {
+        var ranges = new List<(int Start, int End)>();
+        if (terms.Exact.Count > 0)
+        {
+            foreach (AnalyzedToken token in TextAnalysis.Tokens(text))
+            {
+                if (terms.Exact.Contains(token.Text) || terms.Stems.Contains(TextStemmer.Stem(token.Text)))
+                {
+                    ranges.Add((token.Start, token.End));
+                }
+            }
+        }
+
+        return ranges;
+    }
+}
+
+/// <summary>
+/// The words a hit marks (<see cref="Snippets"/>): every query token's exact form, its stem unless it is a quoted single
+/// word, and in a result of the typo class the typo-tolerant alternatives. Made once per hit, used for its body and names.
+/// </summary>
+internal sealed class HighlightTerms
+{
+    public HighlightTerms(CompiledQuery query, int matchClass)
+    {
+        bool typo = matchClass == MatchClass.Typo;
+        for (int i = 0; i < query.Text.Clauses.Count; i++)
+        {
+            QueryClause clause = query.Text.Clauses[i];
+            foreach (QueryToken token in clause.Tokens)
+            {
+                Exact.Add(token.Exact);
+                if (!clause.Quoted || clause.IsPhrase)
+                {
+                    Stems.Add(token.Stem); // A quoted single word matched in its exact form only.
+                }
+            }
+
+            if (typo)
+            {
+                Stems.UnionWith(query.TypoAlternatives(i));
+            }
+        }
+    }
+
+    /// <summary>Exact forms.</summary>
+    public HashSet<string> Exact { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Stems (and typo alternatives).</summary>
+    public HashSet<string> Stems { get; } = new(StringComparer.Ordinal);
 }
