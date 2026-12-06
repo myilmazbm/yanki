@@ -143,3 +143,93 @@ fn read_stream(core: ICoreWebView2, handle: String, mut body: Vec<u8>, status: u
 fn close(core: &ICoreWebView2, handle: &str) {
     call(core, "IO.close", json!({ "handle": handle }), Box::new(|_| {}));
 }
+
+/// What `fetch_stream` hands each piece of the body to; `false` stops the reading (the caller has enough).
+pub type Chunk = Box<dyn FnMut(&[u8]) -> bool>;
+
+/// `GET url` through WebView2's network stack like `fetch`, without a size limit: the body goes to `chunk` piece by
+/// piece (the updater's package, ~15 MB). Answers the HTTP status; a non-2xx status carries no body.
+pub fn fetch_stream(core: ICoreWebView2, url: String, chunk: Chunk, done: Done<u16>) {
+    let core2 = core.clone();
+    call(
+        &core,
+        "Page.getFrameTree",
+        json!({}),
+        Box::new(move |tree| {
+            let frame = match tree {
+                Ok(v) => v["frameTree"]["frame"]["id"].as_str().map(String::from),
+                Err(e) => return done(Err(FetchError::Protocol(e))),
+            };
+            let Some(frame) = frame else {
+                return done(Err(FetchError::Protocol("no frame".into())));
+            };
+            let params = json!({
+                "frameId": frame,
+                "url": url,
+                "options": { "disableCache": true, "includeCredentials": false }
+            });
+            let core3 = core2.clone();
+            call(
+                &core2,
+                "Network.loadNetworkResource",
+                params,
+                Box::new(move |result| {
+                    let resource = match result {
+                        Ok(v) => v["resource"].clone(),
+                        Err(e) => return done(Err(FetchError::Protocol(e))),
+                    };
+                    let status = resource["httpStatusCode"].as_f64().unwrap_or(0.0) as u16;
+                    if resource["success"].as_bool() != Some(true) {
+                        if status > 0 {
+                            return done(Ok(status));
+                        }
+                        let name = resource["netErrorName"].as_str().unwrap_or("failed").to_string();
+                        return done(Err(FetchError::Network(name)));
+                    }
+                    match resource["stream"].as_str() {
+                        Some(handle) => stream_to(core3, handle.to_string(), status, chunk, done),
+                        None => done(Ok(status)),
+                    }
+                }),
+            );
+        }),
+    );
+}
+
+fn stream_to(core: ICoreWebView2, handle: String, status: u16, mut chunk: Chunk, done: Done<u16>) {
+    let core2 = core.clone();
+    call(
+        &core,
+        "IO.read",
+        json!({ "handle": handle, "size": 512 * 1024 }),
+        Box::new(move |result| {
+            let v = match result {
+                Ok(v) => v,
+                Err(e) => {
+                    close(&core2, &handle);
+                    return done(Err(FetchError::Protocol(e)));
+                }
+            };
+            let data = v["data"].as_str().unwrap_or_default();
+            let bytes = if v["base64Encoded"].as_bool() == Some(true) {
+                match base64::engine::general_purpose::STANDARD.decode(data) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        close(&core2, &handle);
+                        return done(Err(FetchError::Protocol(e.to_string())));
+                    }
+                }
+            } else {
+                data.as_bytes().to_vec()
+            };
+            // An empty read ends the stream as `eof` does (it never loops on nothing).
+            let more = !bytes.is_empty() && chunk(&bytes);
+            if !more || v["eof"].as_bool() == Some(true) {
+                close(&core2, &handle);
+                done(Ok(status));
+            } else {
+                stream_to(core2, handle, status, chunk, done);
+            }
+        }),
+    );
+}

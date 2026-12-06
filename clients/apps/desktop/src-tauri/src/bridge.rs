@@ -9,9 +9,10 @@
 //! - `desktop_set_unread { count }`: the tray counter and the taskbar mark.
 //! - `desktop_open_external { url }`: an http(s) or mailto address in the system's browser or mail program.
 //! - `desktop_update_status` / `desktop_update_check`: the updater's state, and "look now" (T5: the page may only
-//!   say "look"; `m4-desktop-update` fills this in).
+//!   say "look"; the shell honours it at most once in ten minutes, update.rs).
 //!
-//! Shell to page: the event `desktop://open { path }` and the DOM event `yanki-desktop-ready`.
+//! Shell to page: the events `desktop://open { path }` and `desktop://update { state, currentVersion, version? }`,
+//! and the DOM event `yanki-desktop-ready`.
 //!
 //! No file system, no process, no drag and drop, nothing else.
 
@@ -161,9 +162,13 @@ pub fn desktop_open_external(webview: Webview, shell: tauri::State<'_, Shell>, u
 }
 
 #[tauri::command]
-pub fn desktop_update_status(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<update::Status, String> {
+pub fn desktop_update_status(
+    app: AppHandle,
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+) -> Result<update::Status, String> {
     require_pinned(&webview, &shell)?;
-    Ok(update::status())
+    Ok(update::status(&app))
 }
 
 #[tauri::command]

@@ -1,28 +1,883 @@
-//! The updater's seam (T5, T6). `m4-desktop-update` writes the updater itself: it fetches the signed manifest from
-//! the pinned origin through WebView2's network stack (`cdp::fetch`), verifies it, downloads the package through
-//! WebView2 (`webview.rs` chooses the file and handles the save check) and reports here. The page may only ask for
-//! the status and say "look now"; what is installed is decided by the signatures, never by the page.
+//! The updater (docs/m4-plan.md T5, T6, K3, K4; docs/protocol.md "Güncellemeler (M4; T5, T6)"). The shell's own code,
+//! not Tauri's updater plugin. It is the one piece of the shell that runs a downloaded file, so what is installed is
+//! decided by two signatures checked here and nowhere else: the manifest's (ECDSA P-256 with a key compiled into the
+//! shell, `verify.rs`) and the package's Authenticode signature with a pinned signer (`package.rs`). The server, the
+//! network and the page are not trusted with it.
+//!
+//! - **When it looks**: once soon after start, then every six hours with a random spread (`rules.rs`), and when the
+//!   page says "look" (`desktop_update_check`, at most once in ten minutes). The page may only say "look" and read the
+//!   state; it never gives a manifest, an address, a file or a version.
+//! - **Where from**: `/updates/desktop/manifest` on the node's origin (the pinned one; before the pin, the one pinned
+//!   in an earlier run for the same configured address; else the configured address's). The package's address is
+//!   that origin and the signed `package.path`, which the verifier only accepts as the fixed prefix and the version.
+//! - **How**: through WebView2's network stack (`cdp.rs`, `Network.loadNetworkResource`: the application's proxy, PAC
+//!   and certificate behaviour). When that DevTools method is missing or fails, through WinHTTP (`winhttp.rs`: stable,
+//!   documented, the machine's proxy configuration). The checks after the bytes arrive are the same for both.
+//! - **What it installs**: only on a per-user installation (K4); IT's per-machine copy and a build without pinned
+//!   signers only say that a new version exists; a copy that is not installed does nothing. The package goes to the
+//!   shell's own folder (`<data>\updates`), is checked for size and SHA-256 against the signed manifest, opened so that
+//!   nobody can change it, checked again with Authenticode on that same handle, and handed to `msiexec` by the
+//!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`).
+//! - **When it fails**: a package handed over that did not start the new version is not handed over again for a day,
+//!   and at most three times (`rules::may_attempt`); the old version keeps running and keeps looking.
+
+pub mod package;
+pub mod rules;
+pub mod store;
+pub mod verify;
+mod winhttp;
+
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::{AppHandle, Manager};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager};
+use url::Url;
 
-use crate::shell::Shell;
+use crate::cdp::{self, FetchError};
+use crate::log::{now_ms, Log};
+use crate::registry::{Hive, Registry};
+use crate::shell::{read_json, Shell, ShellState};
+use crate::ui::WINDOW;
+use package::{Installer, PackageTrust, Refusal};
+use rules::{InstallKind, LastAttempt, LookGate};
+use store::{Attempt, FileStore, Store};
+use verify::{Offer, TrustedKey, Verdict};
 
-#[derive(Debug, Clone, Serialize)]
+/// Shell to page: the update state changed (`Status`). The page listens on the pinned origin only (the ACL).
+pub const EVENT: &str = "desktop://update";
+/// The installer records the folder of `yanki-desktop.exe` here (HKLM per machine, HKCU per user).
+pub const INSTALL_DIR_VALUE: &str = "InstallDir";
+/// The largest package the shell downloads (the node stores at most 64 MiB; the thin shell is ~15 MB).
+pub const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
+const MAX_MANIFEST: usize = 64 * 1024;
+/// The verified package's name in the shell's folder: fixed, never taken from the server or the manifest.
+const PACKAGE_FILE: &str = "yanki-desktop-update.msi";
+const PARTIAL_FILE: &str = "download.part";
+/// How long the package stays open after `msiexec` started on it (it reads the package as it starts).
+const HOLD_AFTER_HAND_OVER: Duration = Duration::from_secs(3);
+
+/// The state the page reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// `idle` until the updater exists; later also `checking`, `downloading`, `ready`, `failed`, `managed`.
+    /// `idle`, `checking`, `downloading` (an update is being prepared), `ready` (verified, waiting for a quiet
+    /// moment), `restarting`, `available` (a new version exists; this copy does not install it: IT's copy, or a build
+    /// without pinned signers), `failed` (the last installation of this version did not happen), `updated` (this run
+    /// is the new version, started by the installer).
     pub state: &'static str,
-    pub current_version: &'static str,
+    pub current_version: String,
+    /// The new version (`downloading` to `available`, `failed`), or the running one (`updated`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
-pub fn status() -> Status {
-    Status { state: "idle", current_version: env!("CARGO_PKG_VERSION") }
+/// Which way the bytes came.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    DevTools,
+    WinHttp,
 }
 
-/// The page said "look now".
+impl Route {
+    fn name(self) -> &'static str {
+        match self {
+            Route::DevTools => "devtools",
+            Route::WinHttp => "winhttp",
+        }
+    }
+}
+
+/// The first path, and the second only when the first fails (an error, not an HTTP answer). Returns the result,
+/// the route that gave it, and the first path's error when the second was used.
+pub fn with_fallback<T>(
+    primary: impl FnOnce() -> Result<T, String>,
+    fallback: impl FnOnce() -> Result<T, String>,
+) -> (Result<T, String>, Route, Option<String>) {
+    match primary() {
+        Ok(v) => (Ok(v), Route::DevTools, None),
+        Err(first) => (fallback(), Route::WinHttp, Some(first)),
+    }
+}
+
+#[derive(Default)]
+struct Wake {
+    requested: bool,
+    busy: bool,
+}
+
+pub struct Updater {
+    running: String,
+    kind: InstallKind,
+    keys: Vec<TrustedKey>,
+    trust: PackageTrust,
+    store: Box<dyn Store>,
+    installer: Box<dyn Installer>,
+    folder: PathBuf,
+    after_update: bool,
+    no_devtools: bool,
+    first_look_ms: Option<u64>,
+    log: Arc<Log>,
+    status: Mutex<Status>,
+    wake: (Mutex<Wake>, Condvar),
+    gate: Mutex<LookGate>,
+    started: Instant,
+}
+
+/// The manifest keys compiled in: `YANKI_UPDATE_KEYS` at build time, comma-separated SubjectPublicKeyInfo DER in
+/// standard base64 (build.rs checks the form). A build without it trusts no key and never looks.
+fn built_in_keys() -> Vec<String> {
+    split(option_env!("YANKI_UPDATE_KEYS"))
+}
+
+/// The package signers compiled in: `YANKI_UPDATE_SIGNERS` at build time, comma-separated SHA-256 (hex) of the signing
+/// certificates' SubjectPublicKeyInfo. A build without it never installs.
+fn built_in_signers() -> Vec<String> {
+    split(option_env!("YANKI_UPDATE_SIGNERS"))
+}
+
+fn split(value: Option<&str>) -> Vec<String> {
+    value.unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+/// Records the hand-over instead of running it: every test run (a test build never starts `msiexec`).
+struct RecordedInstaller {
+    log: Arc<Log>,
+}
+
+impl Installer for RecordedInstaller {
+    fn hand_over(&self, msi: &std::path::Path) -> Result<(), String> {
+        let (program, args) = package::command(msi);
+        self.log.event_with("update.installer-recorded", json!({}), || {
+            json!({ "program": program, "args": args.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>() })
+        });
+        Ok(())
+    }
+}
+
+impl Updater {
+    pub fn new(shell: &Shell) -> Updater {
+        let config = &shell.config;
+        let t = &config.test_update;
+        let running = t.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        let mut key_texts = built_in_keys();
+        key_texts.extend(t.keys.iter().cloned());
+        let keys: Vec<TrustedKey> = key_texts.iter().filter_map(|k| TrustedKey::from_spki_base64(k)).collect();
+        if keys.len() != key_texts.len() {
+            shell.log.event("update.key-invalid", json!({ "given": key_texts.len(), "usable": keys.len() }));
+        }
+        let mut signers = built_in_signers();
+        signers.extend(t.signers.iter().cloned());
+        let signers: Vec<String> = signers.into_iter().map(|s| s.to_ascii_lowercase()).collect();
+        #[cfg(feature = "test-run")]
+        let trust = if t.trust_package {
+            PackageTrust::TestAccept
+        } else if signers.is_empty() {
+            PackageTrust::Unpinned
+        } else {
+            PackageTrust::Pinned(signers)
+        };
+        #[cfg(not(feature = "test-run"))]
+        let trust = if signers.is_empty() { PackageTrust::Unpinned } else { PackageTrust::Pinned(signers) };
+        let kind = if config.test {
+            match t.install_kind.as_deref() {
+                Some("user") => InstallKind::User,
+                Some("machine") => InstallKind::Machine,
+                _ => InstallKind::None,
+            }
+        } else {
+            installed_kind(shell.registry.as_ref(), &shell.exe)
+        };
+        let installer: Box<dyn Installer> = if config.test {
+            Box::new(RecordedInstaller { log: shell.log.clone() })
+        } else {
+            Box::new(package::Msiexec)
+        };
+        let folder = shell.paths.data.join("updates");
+        Updater {
+            store: Box::new(FileStore { path: shell.paths.data.join("update-state.json") }),
+            installer,
+            status: Mutex::new(Status { state: "idle", current_version: running.clone(), version: None }),
+            running,
+            kind,
+            keys,
+            trust,
+            folder,
+            after_update: config.after_update,
+            no_devtools: t.no_devtools,
+            first_look_ms: t.first_look_ms,
+            log: shell.log.clone(),
+            wake: (Mutex::new(Wake::default()), Condvar::new()),
+            gate: Mutex::new(LookGate::default()),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().map(|s| s.clone()).unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    fn active(&self) -> bool {
+        self.kind != InstallKind::None && !self.keys.is_empty()
+    }
+
+    /// Sets the state, logs it, and tells the page on the pinned origin.
+    fn set(&self, app: &AppHandle, state: &'static str, version: Option<String>) {
+        let status = {
+            let Ok(mut s) = self.status.lock() else { return };
+            if s.state == state && s.version == version {
+                return;
+            }
+            s.state = state;
+            s.version = version;
+            s.clone()
+        };
+        self.log.event("update.state", json!({ "state": state, "version": status.version }));
+        let shell = app.state::<Shell>();
+        if shell.on_pinned_origin() {
+            let _ = app.emit_to(WINDOW, EVENT, status);
+        }
+    }
+
+    /// Waits for the schedule or the page; `true` when the page asked.
+    fn wait(&self, ms: u64) -> bool {
+        let (lock, cv) = &self.wake;
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        let mut w = lock.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if w.requested {
+                w.requested = false;
+                w.busy = true;
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                w.busy = true;
+                return false;
+            }
+            w = cv.wait_timeout(w, deadline - now).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    fn done(&self) {
+        let mut w = self.wake.0.lock().unwrap_or_else(|e| e.into_inner());
+        w.busy = false;
+        w.requested = false;
+    }
+}
+
+/// The installation kind of a real run, from the installer's `InstallDir` values.
+fn installed_kind(registry: &dyn Registry, exe: &std::path::Path) -> InstallKind {
+    let Some(dir) = exe.parent() else { return InstallKind::None };
+    let machine = registry.read_string(Hive::LocalMachine, crate::address::INSTALL_KEY, INSTALL_DIR_VALUE);
+    let user = registry.read_string(Hive::CurrentUser, crate::address::INSTALL_KEY, INSTALL_DIR_VALUE);
+    rules::install_kind(dir, machine.as_deref(), user.as_deref())
+}
+
+pub fn status(app: &AppHandle) -> Status {
+    app.state::<Updater>().status()
+}
+
+/// The page said "look now". Honoured at most once in ten minutes and never while a check runs; the answer is the
+/// state as it is.
 pub fn look(app: &AppHandle) -> Status {
-    app.state::<Shell>().log.event("update.look", json!({}));
-    status()
+    let up = app.state::<Updater>();
+    let accepted = up.active() && {
+        let now = up.started.elapsed().as_millis() as u64;
+        let (lock, cv) = &up.wake;
+        let mut w = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let ok = !w.busy && !w.requested && up.gate.lock().map(|mut g| g.accept(now)).unwrap_or(false);
+        if ok {
+            w.requested = true;
+            cv.notify_all();
+        }
+        ok
+    };
+    up.log.event("update.look", json!({ "accepted": accepted }));
+    up.status()
+}
+
+/// At start: what the last hand-over became, then the looking thread (only on an installed copy with a trusted key).
+pub fn start(app: &AppHandle) {
+    let up = app.state::<Updater>();
+    let _ = std::fs::remove_file(up.folder.join(PARTIAL_FILE));
+    let mut saved = up.store.load();
+    let last = rules::last_attempt(saved.attempt.as_ref(), &up.running);
+    up.log.event(
+        "update.start",
+        json!({ "kind": up.kind.name(), "keys": up.keys.len(), "signers": signer_count(&up.trust),
+                "afterUpdate": up.after_update, "last": format!("{last:?}") }),
+    );
+    match last {
+        LastAttempt::Applied => {
+            saved.attempt = None;
+            if let Err(e) = up.store.save(&saved) {
+                up.log.event("update.store-failed", json!({ "error": e }));
+            }
+            let _ = std::fs::remove_dir_all(&up.folder);
+            up.log.event("update.applied", json!({ "version": up.running }));
+            if up.after_update {
+                up.set(app, "updated", Some(up.running.clone()));
+            }
+        }
+        LastAttempt::Failed => {
+            let a = saved.attempt.as_ref();
+            up.log.event(
+                "update.install-failed",
+                json!({ "version": a.map(|a| a.version.clone()), "count": a.map(|a| a.count) }),
+            );
+        }
+        LastAttempt::None => {}
+    }
+    if !up.active() {
+        up.log.event(
+            "update.off",
+            json!({ "reason": if up.kind == InstallKind::None { "not installed" } else { "no trusted key" } }),
+        );
+        return;
+    }
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let up = a.state::<Updater>();
+        let mut wait = up.first_look_ms.unwrap_or_else(|| rules::first_look_ms(rules::random()));
+        loop {
+            let page = up.wait(wait);
+            check(&a, &up, if page { "page" } else { "schedule" });
+            up.done();
+            wait = rules::next_look_ms(rules::random());
+        }
+    });
+}
+
+fn signer_count(trust: &PackageTrust) -> i64 {
+    match trust {
+        PackageTrust::Pinned(p) => p.len() as i64,
+        PackageTrust::Unpinned => 0,
+        #[cfg(feature = "test-run")]
+        PackageTrust::TestAccept => -1,
+    }
+}
+
+/// The origin the updater asks: the pinned one; before the pin, the one this run's configured address was pinned to
+/// in an earlier run; else the configured address's own. Signatures decide what is installed, whichever it is.
+fn base_origin(shell: &Shell) -> Option<String> {
+    if let Some(pinned) = shell.pinned() {
+        return Some(pinned);
+    }
+    let (address, _) = shell.configured()?;
+    let remembered: ShellState = read_json(&shell.paths.state);
+    match remembered.pin {
+        Some(pin) if pin.address == address.as_str() => Some(pin.origin),
+        _ => crate::origin::origin_of(&address),
+    }
+}
+
+/// One look.
+fn check(app: &AppHandle, up: &Updater, trigger: &str) {
+    let shell = app.state::<Shell>();
+    let Some(origin) = base_origin(&shell) else {
+        up.log.event("update.check", json!({ "trigger": trigger, "skipped": "no address" }));
+        return;
+    };
+    let before = up.status();
+    if !matches!(before.state, "updated" | "failed" | "available") {
+        up.set(app, "checking", None);
+    }
+    let url = format!("{origin}{}", verify::MANIFEST_PATH);
+    let (result, route, first) = with_fallback(|| devtools_small(app, up, &url), || winhttp_small(&url));
+    up.log.event(
+        "update.manifest",
+        json!({ "trigger": trigger, "origin": origin, "route": route.name(), "firstPathError": first,
+                "status": result.as_ref().ok().map(|r| r.0), "error": result.as_ref().err() }),
+    );
+    let back = |state: &'static str, version: Option<String>| up.set(app, state, version);
+    let bytes = match result {
+        Ok((200, bytes)) => bytes,
+        // 404: nothing published. Anything else: try at the next look.
+        _ => return back(idle_or_kept(&before), before.version.clone()),
+    };
+    let (checked, saved) = match remember(up.store.as_ref(), &bytes, &up.keys, &up.running) {
+        Ok(done) => done,
+        Err(e) => {
+            // Not remembered, so not acted on: the next look tries again.
+            up.log.event("update.store-failed", json!({ "error": e }));
+            return back("idle", None);
+        }
+    };
+    if let Verdict::Refused(reason) = &checked.verdict {
+        up.log.event("update.refused", json!({ "step": "manifest", "reason": reason }));
+        return back(idle_or_kept(&before), before.version.clone());
+    }
+    if let Some(accepted) = &checked.remember {
+        up.log.event("update.sequence", json!({ "sequence": accepted.sequence.to_string() }));
+    }
+    let offer = match checked.verdict {
+        Verdict::Install(offer) => offer,
+        _ => {
+            up.log.event("update.current", json!({ "offered": checked.offered }));
+            return back("idle", None);
+        }
+    };
+    let version = Some(offer.version.clone());
+    up.log.event("update.offer", json!({ "version": offer.version, "size": offer.size }));
+    let pins = match decide(up.kind, &up.trust, saved.attempt.as_ref(), &offer, now_ms()) {
+        Action::Announce(reason) => {
+            up.log.event("update.not-installing", json!({ "reason": reason }));
+            return back("available", version);
+        }
+        Action::Failed => {
+            up.log.event("update.not-installing", json!({ "reason": "earlier attempts failed" }));
+            return back("failed", version);
+        }
+        Action::Refuse(reason) => {
+            up.log.event("update.refused", json!({ "step": "package", "reason": reason }));
+            return back("idle", None);
+        }
+        Action::Download(pins) => pins,
+    };
+
+    up.set(app, "downloading", version.clone());
+    if let Err(reason) = fetch_package(app, up, &origin, &offer) {
+        up.log.event("update.refused", json!({ "step": "package", "reason": reason }));
+        return back("idle", None);
+    }
+    let path = up.folder.join(PACKAGE_FILE);
+    match checked_package(up, &path, &offer, pins.as_deref()) {
+        Ok(file) => drop(file),
+        Err(reason) => {
+            let _ = std::fs::remove_file(&path);
+            up.log.event("update.refused", json!({ "step": "package", "reason": reason }));
+            return back("idle", None);
+        }
+    }
+    up.set(app, "ready", version.clone());
+
+    // The restart waits for a quiet moment; the user typing is never interrupted.
+    loop {
+        let visible = app.get_webview_window(WINDOW).map(|w| w.is_visible().unwrap_or(true)).unwrap_or(false);
+        if rules::quiet(visible, idle_ms()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
+    up.set(app, "restarting", version.clone());
+    // The last check is made on the handle the installer's file is held by, just before the hand-over.
+    let file = match checked_package(up, &path, &offer, pins.as_deref()) {
+        Ok(f) => f,
+        Err(reason) => {
+            let _ = std::fs::remove_file(&path);
+            up.log.event("update.refused", json!({ "step": "hand-over", "reason": reason }));
+            return back("idle", None);
+        }
+    };
+    let mut saved = up.store.load();
+    let count = saved.attempt.as_ref().filter(|a| a.sha256 == offer.sha256).map(|a| a.count).unwrap_or(0) + 1;
+    saved.attempt =
+        Some(Attempt { version: offer.version.clone(), sha256: offer.sha256.clone(), count, last_at: now_ms() });
+    if let Err(e) = up.store.save(&saved) {
+        // Without the record a failing installation could loop: no hand-over.
+        up.log.event("update.store-failed", json!({ "error": e }));
+        return back("failed", version);
+    }
+    if let Err(e) = up.installer.hand_over(&path) {
+        up.log.event("update.hand-over-failed", json!({ "error": e }));
+        return back("failed", version);
+    }
+    up.log.event("update.handed-over", json!({ "version": offer.version, "attempt": count }));
+    std::thread::sleep(HOLD_AFTER_HAND_OVER);
+    drop(file);
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || crate::ui::quit_app(&a));
+}
+
+/// Checks the manifest and, unless it is refused, stores what was accepted before anything acts on it. A store that
+/// fails (a full disk) is an error: the verdict is then not acted on.
+fn remember(
+    store: &dyn Store,
+    bytes: &[u8],
+    keys: &[TrustedKey],
+    running: &str,
+) -> Result<(verify::Checked, store::Saved), String> {
+    let mut saved = store.load();
+    let checked = verify::check(bytes, keys, saved.accepted().as_ref(), running);
+    if let Some(accepted) = &checked.remember {
+        if saved.accepted().as_ref() != Some(accepted) {
+            saved.set_accepted(accepted);
+            store.save(&saved)?;
+        }
+    }
+    Ok((checked, saved))
+}
+
+/// What the shell does with an offer of a newer version, before anything is downloaded.
+#[derive(Debug, PartialEq, Eq)]
+enum Action {
+    /// Say that a new version exists, download nothing (K4: IT's copy; a build without pinned signers).
+    Announce(&'static str),
+    /// This package's installation failed and may not be tried again yet.
+    Failed,
+    Refuse(&'static str),
+    /// Download it; the pinned signers (`None`: a test run that trusts the package).
+    Download(Option<Vec<String>>),
+}
+
+fn decide(kind: InstallKind, trust: &PackageTrust, attempt: Option<&Attempt>, offer: &Offer, now: f64) -> Action {
+    if kind != InstallKind::User {
+        return Action::Announce("installed for the machine");
+    }
+    let pins = match trust {
+        PackageTrust::Unpinned => return Action::Announce("no pinned signer in this build"),
+        PackageTrust::Pinned(p) => Some(p.clone()),
+        #[cfg(feature = "test-run")]
+        PackageTrust::TestAccept => None,
+    };
+    if !rules::may_attempt(attempt, &offer.sha256, now) {
+        return Action::Failed;
+    }
+    if offer.size > MAX_PACKAGE {
+        return Action::Refuse("too large");
+    }
+    Action::Download(pins)
+}
+
+/// After a failed look the page keeps what it was told (a version IT must distribute, a failed installation).
+fn idle_or_kept(before: &Status) -> &'static str {
+    match before.state {
+        "available" | "failed" | "updated" => before.state,
+        _ => "idle",
+    }
+}
+
+/// Size, SHA-256 and (unless a test run trusts the package) the Authenticode signer of the shell's package file, on
+/// a handle that keeps it from being changed. The handle is returned open.
+fn checked_package(
+    up: &Updater,
+    path: &std::path::Path,
+    offer: &Offer,
+    pins: Option<&[String]>,
+) -> Result<File, String> {
+    let mut file = package::open_locked(path).map_err(|e| format!("open {}", e.kind()))?;
+    let (size, sha) = package::digest(&mut file).map_err(|e| format!("read {}", e.kind()))?;
+    if size != offer.size {
+        return Err("size".into());
+    }
+    if sha != offer.sha256 {
+        return Err("sha256".into());
+    }
+    match pins {
+        Some(pins) => match package::authenticode(&file, path, pins) {
+            Ok(_) => {}
+            Err(Refusal::Signer) => return Err("signer".into()),
+            Err(Refusal::Signature(code)) => return Err(format!("authenticode {code:#x}")),
+        },
+        None => up.log.event("update.authenticode-skipped", json!({ "test": true })),
+    }
+    Ok(file)
+}
+
+/// Milliseconds since the last keyboard or mouse input of this session.
+fn idle_ms() -> u64 {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return 0;
+    }
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } as u32;
+    now.wrapping_sub(info.dwTime) as u64
+}
+
+// ---- the two paths -------------------------------------------------------------------------------------------------
+
+fn devtools_small(app: &AppHandle, up: &Updater, url: &str) -> Result<(u16, Vec<u8>), String> {
+    if up.no_devtools {
+        return Err("devtools off (test)".into());
+    }
+    let (tx, rx) = mpsc::channel();
+    let url = url.to_string();
+    app.run_on_main_thread(move || match crate::webview::core() {
+        Some(core) => cdp::fetch(
+            core,
+            url,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        ),
+        None => {
+            let _ = tx.send(Err(FetchError::Protocol("no webview".into())));
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(FetchError::Network(e) | FetchError::Protocol(e))) => Err(e),
+        Err(_) => Err("timeout".into()),
+    }
+}
+
+fn winhttp_small(url: &str) -> Result<(u16, Vec<u8>), String> {
+    let url = Url::parse(url).map_err(|e| e.to_string())?;
+    let mut body = Vec::new();
+    let outcome = winhttp::get(&url, 60_000, &mut |chunk| {
+        body.extend_from_slice(chunk);
+        if body.len() > MAX_MANIFEST {
+            winhttp::Sink::TooLong
+        } else {
+            winhttp::Sink::More
+        }
+    })?;
+    match outcome {
+        winhttp::Outcome::Status(s) => Ok((s, body)),
+        winhttp::Outcome::TooLong => Ok((200, Vec::new())),
+    }
+}
+
+/// The package file being written: its size and SHA-256 as it grows, refused beyond the signed size.
+struct Writer {
+    file: File,
+    hasher: Sha256,
+    written: u64,
+    limit: u64,
+    error: Option<String>,
+}
+
+impl Writer {
+    fn create(path: &std::path::Path, limit: u64) -> Result<Writer, String> {
+        let file = File::create(path).map_err(|e| format!("create {}", e.kind()))?;
+        Ok(Writer { file, hasher: Sha256::new(), written: 0, limit, error: None })
+    }
+
+    /// `false` stops the download (too long, or the disk refused).
+    fn put(&mut self, bytes: &[u8]) -> bool {
+        self.written += bytes.len() as u64;
+        if self.written > self.limit {
+            self.error = Some("size".into());
+            return false;
+        }
+        if let Err(e) = self.file.write_all(bytes) {
+            self.error = Some(format!("write {}", e.kind()));
+            return false;
+        }
+        self.hasher.update(bytes);
+        true
+    }
+
+    /// Flushes and checks size and hash against the signed manifest.
+    fn finish(mut self, offer: &Offer) -> Result<(), String> {
+        if let Some(e) = self.error.take() {
+            return Err(e);
+        }
+        self.file.sync_all().map_err(|e| format!("write {}", e.kind()))?;
+        if self.written != offer.size {
+            return Err("size".into());
+        }
+        if verify::hex(&self.hasher.finalize()) != offer.sha256 {
+            return Err("sha256".into());
+        }
+        Ok(())
+    }
+}
+
+enum Piece {
+    Data(Vec<u8>),
+    Done(Result<u16, FetchError>),
+}
+
+/// Downloads `origin + package.path` into the shell's folder, checking size and SHA-256 as it arrives; the verified
+/// file is renamed to its fixed name. The address is the origin the shell chose and the signed, verified path.
+fn fetch_package(app: &AppHandle, up: &Updater, origin: &str, offer: &Offer) -> Result<(), String> {
+    std::fs::create_dir_all(&up.folder).map_err(|e| format!("folder {}", e.kind()))?;
+    let final_path = up.folder.join(PACKAGE_FILE);
+    // Downloaded by an earlier look and still whole: not again.
+    if let Ok(mut f) = package::open_locked(&final_path) {
+        if package::digest(&mut f).is_ok_and(|(size, sha)| size == offer.size && sha == offer.sha256) {
+            up.log.event("update.package", json!({ "cached": true }));
+            return Ok(());
+        }
+    }
+    let _ = std::fs::remove_file(&final_path);
+    let partial = up.folder.join(PARTIAL_FILE);
+    let url = format!("{origin}{}", offer.path);
+    let started = Instant::now();
+    let (result, route, first) = with_fallback(
+        || {
+            let w = Writer::create(&partial, offer.size)?;
+            devtools_package(app, up, &url, w)
+        },
+        || {
+            let w = Writer::create(&partial, offer.size)?;
+            winhttp_package(&url, w)
+        },
+    );
+    up.log.event(
+        "update.package",
+        json!({ "route": route.name(), "firstPathError": first, "ms": started.elapsed().as_millis() as u64,
+                "error": result.as_ref().err().map(|e| e.to_string()) }),
+    );
+    let outcome =
+        result.and_then(|(status, w)| if status == 200 { w.finish(offer) } else { Err(format!("http {status}")) });
+    match outcome {
+        Ok(()) => std::fs::rename(&partial, &final_path).map_err(|e| format!("rename {}", e.kind())),
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            Err(e)
+        }
+    }
+}
+
+/// The first path: WebView2's stack; the pieces come on the UI thread and are written here, on the worker. A refusal
+/// of the bytes (too long, the disk) is an answer, not a failure of the path: it is returned as `Ok` and judged by
+/// `Writer::finish`.
+fn devtools_package(app: &AppHandle, up: &Updater, url: &str, mut w: Writer) -> Result<(u16, Writer), String> {
+    if up.no_devtools {
+        return Err("devtools off (test)".into());
+    }
+    let (tx, rx) = mpsc::channel::<Piece>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_reader = stop.clone();
+    let url = url.to_string();
+    app.run_on_main_thread(move || {
+        let Some(core) = crate::webview::core() else {
+            let _ = tx.send(Piece::Done(Err(FetchError::Protocol("no webview".into()))));
+            return;
+        };
+        let data = tx.clone();
+        cdp::fetch_stream(
+            core,
+            url,
+            Box::new(move |bytes| {
+                !stop_reader.load(Ordering::Relaxed) && data.send(Piece::Data(bytes.to_vec())).is_ok()
+            }),
+            Box::new(move |r| {
+                let _ = tx.send(Piece::Done(r));
+            }),
+        );
+    })
+    .map_err(|e| e.to_string())?;
+    loop {
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(Piece::Data(bytes)) => {
+                if !w.put(&bytes) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }
+            Ok(Piece::Done(Ok(status))) => return Ok((status, w)),
+            Ok(Piece::Done(Err(FetchError::Network(e) | FetchError::Protocol(e)))) => return Err(e),
+            Err(_) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err("timeout".into());
+            }
+        }
+    }
+}
+
+fn winhttp_package(url: &str, mut w: Writer) -> Result<(u16, Writer), String> {
+    let url = Url::parse(url).map_err(|e| e.to_string())?;
+    let outcome = winhttp::get(&url, 120_000, &mut |chunk| {
+        if w.put(chunk) {
+            winhttp::Sink::More
+        } else {
+            winhttp::Sink::TooLong
+        }
+    })?;
+    match outcome {
+        winhttp::Outcome::Status(s) => Ok((s, w)),
+        // `put` said no: the writer holds the reason.
+        winhttp::Outcome::TooLong => Ok((200, w)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_path_takes_over_only_when_the_first_fails() {
+        let mut second_used = false;
+        let (r, route, first) = with_fallback(
+            || Err::<u16, _>("method not found".into()),
+            || {
+                second_used = true;
+                Ok(200)
+            },
+        );
+        assert_eq!((r, route, first.as_deref()), (Ok(200), Route::WinHttp, Some("method not found")));
+        assert!(second_used);
+        // An HTTP answer of the first path (a 404 too) is an answer: the second path is not asked.
+        let (r, route, _) = with_fallback(|| Ok(404), || -> Result<u16, String> { panic!("second path used") });
+        assert_eq!((r, route), (Ok(404), Route::DevTools));
+    }
+
+    #[test]
+    fn only_a_per_user_installation_with_pinned_signers_downloads() {
+        let offer = Offer { version: "1.2.0".into(), path: String::new(), size: 10, sha256: "aa".into() };
+        let pinned = PackageTrust::Pinned(vec!["ab".repeat(32)]);
+        // IT's copy never downloads, whatever else holds.
+        assert_eq!(
+            decide(InstallKind::Machine, &pinned, None, &offer, 0.0),
+            Action::Announce("installed for the machine")
+        );
+        assert!(matches!(decide(InstallKind::None, &pinned, None, &offer, 0.0), Action::Announce(_)));
+        assert_eq!(
+            decide(InstallKind::User, &PackageTrust::Unpinned, None, &offer, 0.0),
+            Action::Announce("no pinned signer in this build")
+        );
+        assert_eq!(
+            decide(InstallKind::User, &pinned, None, &offer, 0.0),
+            Action::Download(Some(vec!["ab".repeat(32)]))
+        );
+        let failed = Attempt { version: "1.2.0".into(), sha256: "aa".into(), count: 1, last_at: 0.0 };
+        assert_eq!(decide(InstallKind::User, &pinned, Some(&failed), &offer, 1000.0), Action::Failed);
+        let big = Offer { size: MAX_PACKAGE + 1, ..offer };
+        assert_eq!(decide(InstallKind::User, &pinned, None, &big, 0.0), Action::Refuse("too large"));
+    }
+
+    #[test]
+    fn what_was_accepted_is_stored_before_it_is_acted_on() {
+        let key = verify::tests::TestKey::new(9);
+        let keys = [key.trusted.clone()];
+        let store = store::MemoryStore::default();
+        let v2 = key.envelope(&verify::tests::manifest(2, Some(("1.2.0", 10, &"ab".repeat(32)))));
+        let (checked, saved) = remember(&store, &v2, &keys, "1.0.0").unwrap();
+        assert!(matches!(checked.verdict, Verdict::Install(_)));
+        assert_eq!(saved.sequence, Some(2));
+        // A full disk: the next manifest cannot be remembered, so its verdict is not returned to act on.
+        store.fail_saves.store(true, Ordering::Relaxed);
+        let v3 = key.envelope(&verify::tests::manifest(3, None));
+        assert!(remember(&store, &v3, &keys, "1.0.0").is_err());
+        // The same bytes again need no write.
+        assert!(remember(&store, &v2, &keys, "1.0.0").is_ok());
+        store.fail_saves.store(false, Ordering::Relaxed);
+        // Across a restart (the same store), the replayed older envelope is refused.
+        remember(&store, &v3, &keys, "1.0.0").unwrap();
+        assert_eq!(remember(&store, &v2, &keys, "1.0.0").unwrap().0.verdict, Verdict::Refused("sequence"));
+    }
+
+    #[test]
+    fn the_writer_refuses_more_than_the_signed_size_and_other_bytes() {
+        let dir = std::env::current_exe().unwrap().with_file_name(format!("yanki-writer-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let offer = |size: u64, bytes: &[u8]| Offer {
+            version: "1.0.0".into(),
+            path: "/updates/desktop/packages/1.0.0".into(),
+            size,
+            sha256: verify::hex(&Sha256::digest(bytes)),
+        };
+        let mut w = Writer::create(&dir.join("a"), 4).unwrap();
+        assert!(w.put(b"abcd"));
+        assert!(w.finish(&offer(4, b"abcd")).is_ok());
+        let mut w = Writer::create(&dir.join("b"), 4).unwrap();
+        assert!(!w.put(b"abcde"), "one byte more than signed stops the download");
+        assert_eq!(w.finish(&offer(4, b"abcd")), Err("size".into()));
+        let mut w = Writer::create(&dir.join("c"), 4).unwrap();
+        assert!(w.put(b"abce"));
+        assert_eq!(w.finish(&offer(4, b"abcd")), Err("sha256".into()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

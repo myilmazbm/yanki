@@ -1,0 +1,103 @@
+//! What the updater keeps between runs: the highest accepted sequence with the manifest bytes accepted at it, and the
+//! last installation attempt.
+//!
+//! Where: `update-state.json` in the shell's own data folder (`%LOCALAPPDATA%\Yanki\Desktop`, beside `state.json`).
+//! Why there: nothing but the shell writes it. The page has no file system (the bridge has none, and the WebView2
+//! profile is a separate folder the page's storage cannot leave); the server only answers requests. Lowering the
+//! sequence therefore takes code running as the user, which can equally replace the per-user installation's own
+//! files; a place above the user (HKLM, ProgramData) would need rights the shell does not have and the per-user
+//! installation could not write. For an installation IT made for the machine the shell installs nothing, so there the
+//! sequence only keeps a replayed old manifest from showing "a new version exists". The registry is not used: a test
+//! run must not write it, and one file keeps the two values consistent with each other.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::verify::Accepted;
+
+/// One handing-over of a package to the installer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub version: String,
+    pub sha256: String,
+    /// How many times this package was handed over.
+    pub count: u32,
+    /// When it was last handed over (ms since the epoch).
+    pub last_at: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<i64>,
+    /// The accepted manifest bytes, standard base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<Attempt>,
+}
+
+impl Saved {
+    pub fn accepted(&self) -> Option<Accepted> {
+        use base64::Engine;
+        let manifest = base64::engine::general_purpose::STANDARD.decode(self.manifest.as_deref()?).ok()?;
+        Some(Accepted { sequence: self.sequence?, manifest })
+    }
+
+    pub fn set_accepted(&mut self, a: &Accepted) {
+        use base64::Engine;
+        self.sequence = Some(a.sequence);
+        self.manifest = Some(base64::engine::general_purpose::STANDARD.encode(&a.manifest));
+    }
+}
+
+pub trait Store: Send + Sync {
+    fn load(&self) -> Saved;
+    /// Durable when it returns `Ok`.
+    fn save(&self, saved: &Saved) -> Result<(), String>;
+}
+
+/// The file of a real run (and of a test run, in its own data folder).
+pub struct FileStore {
+    pub path: PathBuf,
+}
+
+impl Store for FileStore {
+    fn load(&self) -> Saved {
+        // An unreadable or damaged file reads as empty: the user (the only one who can write it) has reset it.
+        crate::shell::read_json(&self.path)
+    }
+
+    fn save(&self, saved: &Saved) -> Result<(), String> {
+        // Through a temporary file and a rename (shell.rs), then flushed: a crash never leaves half a file, and a
+        // full disk fails here, before the shell acts on what it could not remember.
+        crate::shell::write_json(&self.path, saved).map_err(|e| e.to_string())?;
+        std::fs::File::open(&self.path).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+    }
+}
+
+/// Unit tests.
+#[cfg(test)]
+#[derive(Default)]
+pub struct MemoryStore {
+    pub saved: std::sync::Mutex<Saved>,
+    pub fail_saves: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(test)]
+impl Store for MemoryStore {
+    fn load(&self) -> Saved {
+        self.saved.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    fn save(&self, saved: &Saved) -> Result<(), String> {
+        if self.fail_saves.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("disk full".into());
+        }
+        *self.saved.lock().map_err(|e| e.to_string())? = saved.clone();
+        Ok(())
+    }
+}

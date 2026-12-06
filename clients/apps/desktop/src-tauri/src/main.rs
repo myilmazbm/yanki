@@ -258,11 +258,13 @@ fn main() {
         paths,
         config,
     };
+    let updater = update::Updater::new(&shell);
 
     let app = tauri::Builder::default()
         // First: a second launch hands its arguments over and exits before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| second_instance(app, argv)))
         .manage(shell)
+        .manage(updater)
         .invoke_handler(tauri::generate_handler![
             bridge::desktop_hello,
             bridge::desktop_notify,
@@ -291,6 +293,7 @@ fn main() {
             if let Some(Ok(links::Route::Path(path))) = link.as_deref().map(links::parse) {
                 webview::open_path(&handle, path);
             }
+            update::start(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())
