@@ -295,24 +295,33 @@ listeleri ile kabuğun `Cargo.toml` metni) güncel dosyalarınkiyle aynı olmal�
 yalnızca bir özelliğin (feature) değişmesi de bu yüzden yakalanır. Bu yüzden `Cargo.toml`'a dokunan her commit üreteci de
 çalıştırır.
 
-*Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor: lisansı açıkça serbest (permissive) değil; Rust paketi için
-ayrıca pakette lisans metni yok ya da paket kendi lisansından başka koşullarla gelen kod veya ikili dosya taşıyor (npm ve
-NuGet paketinde lisans metninin olmaması bugün yalnız raporlanır ve lisansın standart metni konur; kuralın üç ekosistemde
-bir olup olmayacağı henüz karara bağlanmadı). Bu paketler dosyada "Not plainly permissive: decision pending" başlığı
-altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez;
-her paket için karar (değiştirmek, çıkarmak ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz
-karşılanmadı**:
+*Çıkış kodu 2.* Dosya üretildi ama bir paket karar bekliyor; "karar bekliyor", sahibin karar vermesi gerekiyor demektir,
+başka bir şey değil. Üç ekosistem (NuGet, npm, Rust) için kural birdir: bir paket yalnızca **dağıtılıyorsa**
+(yanki.exe'nin içinde ya da yanında, yayımlanan web uygulamasında ya da masaüstü yürütülebilir dosyasına derlenmiş) **ve**
+lisansı açıkça serbest (permissive) değilse ya da dağıtılan programa başka veya belirtilmemiş koşullarla gelen kod veya
+ikili dosya getiriyorsa karar bekler. Lisansı açıkça serbest olup lisans metni taşımayan paket yalnız raporlanır ve
+lisansın standart metni, telif hakkı sahibinin adının pakette geçip geçmediğini söyleyen bir notla konur. Yalnız derleme sırasında
+kullanılan (derleme betiği, yordamsal makro ve bağımlılıkları) ya da hiç derlenmeyen Rust paketi tablosunda metniyle
+listelenir ve lisansı serbest değilse raporlanır, ama dağıtılmadığı için karar beklemez. Bir Rust paketinin içinde başka
+koşullarla gelen malzeme (üçüncü taraf lisans dosyası, gömülü kaynak, ikili dosya) okunarak değerlendirilir: yürütülebilir
+dosyaya derleniyor ya da bağlanıyorsa karar bekler (statik bağlanan WebView2 yükleyicisi gibi); yalnız testler, örnekler
+ya da ölçümlerdeyse raporlanır ve metni çoğaltılır. Okunmamış malzeme okunana kadar karar bekler; okuma, üreteçteki iki
+listeden birine (`REVIEWED_OTHER_TERMS`, `REVIEWED_BUNDLED`) dosya adlarıyla yazılır. Karar bekleyen paketler dosyada
+"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık
+altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her paket için karar (değiştirmek, çıkarmak
+ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz karşılanmadı**: dosyada "Decision pending" başlığı
+altında paketler var (yanki.exe'de Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı;
+web uygulamasında `isbot`; masaüstü uygulamasında MPL-2.0 lisanslı `option-ext` ve WebView2 yükleyicisini statik
+bağlanan ikili olarak getiren `webview2-com-sys`).
 
-- Dosyada "Not plainly permissive" başlığı altında karar bekleyen paketler var (Microsoft.Data.SqlClient SNI kütüphanesi
-  ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı yanki.exe'de; web uygulamasında `isbot`; masaüstü
-  uygulamasında MPL-2.0 lisanslı beş paket, lisans metni taşımayan dört paket (WebView2 yükleyicisini ikili olarak
-  getiren `webview2-com-sys` dahil) ve CC-BY-3.0 metni taşıyan `crossbeam-channel`).
-- Masaüstü uygulamasına bağlanan Rust standart kütüphanesinin bildirimleri ne bu dosyada ne yürütülebilir dosyanın
-  yanında: depo bir araç zinciri sürümü sabitlemiyor, elle yazılan bölüm yalnızca derleme makinesindeki dosyayı gösteriyor.
-  Metinlerin bu dosyaya mı konacağı yoksa sabitlenmiş araç zincirinin dosyasının kurulumla mı dağıtılacağı karar bekliyor.
+Rust standart kütüphanesinin bildirimleri bir kişinin hatırlamasına bırakılmaz: masaüstü kurulum paketinin derlemesi,
+yürütülebilir dosyayı derleyen araç zincirinin kendi dosyasını (`rustc --print sysroot` altında
+`share/doc/rust/COPYRIGHT-library.html`) derleme sırasında kopyalar, `THIRD-PARTY-NOTICES.md`'nin yanına
+`THIRD-PARTY-NOTICES-rust-std.html` adıyla kurar ve dosya yoksa durur. Böylece dağıtılan dosya her zaman yayını derleyen
+araç zincirine aittir; elle güncel tutulacak bir sürüm yoktur (bunu M4'ün masaüstü kurulum paketi getirir).
 
-İkisi de karara bağlanana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi derler ve iş akışı
-yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak
+Karar bekleyen paketler karara bağlanana kadar **hiçbir `v*` etiketi push edilmez**: bir `v*` etiketi CI'da MSI'yi
+derler ve iş akışı yapıtı olarak yayımlar. El ile tetiklenen çalıştırma (`workflow_dispatch`, MSI provası için) da MSI'yi yapıt olarak
 yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
 
 **Kabul testi.** `deploy\windows\Test-YankiInstall.ps1` her iki yolu gerçekten kurar ve
