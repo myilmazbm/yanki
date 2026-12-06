@@ -87,7 +87,12 @@ indirmesi, ağ kesintisinden dönüş, pencere giderken süren yükleme) masaüs
 adımlarını (`flows/chat.ts`, `flows/files.ts`, `flows/text.ts`, `serverView`) kullanır: `clients/apps/desktop/README.md`,
 "Ürünün akışları kabukta". Çıkış kriterinin 2. satırının **kesinti akışı** (100 MB, üç gerçek kesinti) iki yüzeyde de oradan
 koşar: `node harness/main.ts cut-desktop` kabukta, `cut-web` kurulu Edge'de; `pnpm e2e`'ye girmez (bir koşusu ~2 dk'dır).
-Bugün yalnız düğüme haber verilen kesintilerde geçer; sessiz kesinti türü ve açık karar oradaki README'dedir.
+Sessiz kesinti türü (`CUT_MODE=silent`) düğümün durgun parça kuralını da sınar: oradaki README.
+
+"Sayfaya bakılıyor" kuralı (`src/data/hooks.ts`, `readable`: görünür ve odakta) tarayıcıda değişmedi. Kabukta odağın yerine
+kabuğun sözü geçer (pencere önde, oturum kilitli değil ve bağlı); bunu kabuğun `presence` akışı gösterir. Yarıda kalan
+yüklemenin sözü artık neden söylemez ("Yükleme yarıda kaldı…"); onu bekleyen web akışı (`files-unscanned.flow.ts`) metni
+katalogdan okuduğu için onu da izler.
 
 ## Bilerek yazılmayanlar
 

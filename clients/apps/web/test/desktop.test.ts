@@ -11,9 +11,16 @@ interface Call {
   args: Record<string, unknown> | undefined;
 }
 
-function fakeShell(granted: () => boolean) {
+/** The shell's word on the window, numbered (presence.rs). */
+interface Word {
+  active: boolean;
+  seq: number;
+}
+
+/** `presence`: what the shell says about the window (`undefined`: a shell from before it said anything). */
+function fakeShell(granted: () => boolean, presence: () => Word | undefined = () => undefined) {
   const calls: Call[] = [];
-  // One listener per event the page listens to (`desktop://open`, `desktop://update`).
+  // One listener per event the page listens to (`desktop://open`, `desktop://update`, `desktop://presence`).
   const callbacks = new Map<number, (event: { payload?: unknown }) => void>();
   const events = new Map<string, number>();
   const internals = {
@@ -22,15 +29,17 @@ function fakeShell(granted: () => boolean) {
       if (cmd === 'plugin:event|listen' && args !== undefined)
         events.set(args.event as string, args.handler as number);
       if (!granted()) return Promise.reject(new Error(`Command ${cmd} not allowed by ACL`));
-      return Promise.resolve(cmd === 'desktop_hello' ? { version: 1 } : null);
+      if (cmd === 'desktop_hello') return Promise.resolve({ version: 1, ...presence() });
+      if (cmd === 'desktop_set_pending') return Promise.resolve({ ...presence() });
+      return Promise.resolve(null);
     },
     transformCallback(callback: (event: { payload?: unknown }) => void): number {
       callbacks.set(callbacks.size + 1, callback);
       return callbacks.size;
     },
   };
-  const emit = (payload: unknown) => {
-    const id = events.get('desktop://open');
+  const emit = (payload: unknown, event = 'desktop://open') => {
+    const id = events.get(event);
     if (id !== undefined) callbacks.get(id)?.({ payload });
   };
   return { internals, calls, emit };
@@ -109,5 +118,55 @@ describe('desktop bridge module', () => {
       args: { url: 'https://example.org/page' },
     });
     removeEventListener(desktop.DESKTOP_EVENT, ready);
+  });
+
+  it("follows the shell's word on the window and reports the page's work in hand", async () => {
+    const shellSays: Word = { active: false, seq: 1 };
+    const shell = fakeShell(
+      () => true,
+      () => ({ ...shellSays }),
+    );
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = shell.internals;
+    let pending = true;
+    desktop.setDesktopPending(() => pending);
+    const changes = vi.fn();
+    addEventListener(desktop.DESKTOP_PRESENCE_EVENT, changes);
+    // No word before the bridge answered: the caller keeps the browser's rule.
+    expect(desktop.desktopPresence()).toBeUndefined();
+
+    desktop.startDesktop(vi.fn());
+    await vi.waitFor(() => {
+      expect(desktop.desktopActive()).toBe(true);
+    });
+    await flush();
+    // The hello's word ("not active"), and the work in hand reported once the listener is in place.
+    expect(desktop.desktopPresence()).toBe(false);
+    expect(shell.calls).toContainEqual({ cmd: 'desktop_set_pending', args: { pending: true } });
+
+    // Every change the shell sends; the page is told through its event.
+    shell.emit({ active: true, seq: 2 }, 'desktop://presence');
+    expect(desktop.desktopPresence()).toBe(true);
+    shell.emit({ active: 'yes', seq: 3 }, 'desktop://presence');
+    expect(desktop.desktopPresence()).toBe(true);
+    shell.emit({ active: false, seq: 3 }, 'desktop://presence');
+    expect(desktop.desktopPresence()).toBe(false);
+    expect(changes).toHaveBeenCalledTimes(3);
+    // A word older than the last one applied (an answer computed before a change, arriving after its event): ignored.
+    shell.emit({ active: true, seq: 2 }, 'desktop://presence');
+    expect(desktop.desktopPresence()).toBe(false);
+    shellSays.active = true;
+    shellSays.seq = 1;
+
+    // The work ends: said once, at the next look (a hidden page is looked at on its way out too).
+    pending = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    const reports = shell.calls.filter((c) => c.cmd === 'desktop_set_pending');
+    expect(reports.at(-1)?.args).toEqual({ pending: false });
+    // Its answer carried the stale word (seq 1): the page stays with the newer one.
+    expect(desktop.desktopPresence()).toBe(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(shell.calls.filter((c) => c.cmd === 'desktop_set_pending')).toHaveLength(reports.length);
+    removeEventListener(desktop.DESKTOP_PRESENCE_EVENT, changes);
   });
 });

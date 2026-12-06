@@ -10,15 +10,13 @@ import { chromium } from 'playwright-core';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 
 export const desktopRoot = resolve(import.meta.dirname, '..');
-/** The test build (cargo feature `test-run`, its own target folder): the shipped build has no `--test-*` switch. */
-export const shellExe = join(
-  desktopRoot,
-  'src-tauri',
-  'target',
-  'test-run',
-  'release',
-  'yanki-desktop.exe',
-);
+/**
+ * The test build (cargo feature `test-run`, its own target folder): the shipped build has no `--test-*` switch.
+ * `DESKTOP_SHELL_EXE` names another test build (an earlier commit's, to show that a flow fails without a change).
+ */
+export const shellExe =
+  process.env.DESKTOP_SHELL_EXE ??
+  join(desktopRoot, 'src-tauri', 'target', 'test-run', 'release', 'yanki-desktop.exe');
 
 /** The scenarios' output folder (logs, profiles, downloads): `DESKTOP_OUT`, outside the checkout. */
 export function outRoot(): string {

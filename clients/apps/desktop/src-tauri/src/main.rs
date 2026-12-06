@@ -14,6 +14,7 @@ mod links;
 mod log;
 mod origin;
 mod policy;
+mod presence;
 mod registry;
 mod seams;
 mod shell;
@@ -106,7 +107,15 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
                 ui::on_menu(app, id);
             }
         }
-        if other.test_bounds.is_some() || other.test_show || other.test_probe || other.test_tray_item.is_some() {
+        if let Some(what) = other.test_presence.as_deref() {
+            test_presence(app, what);
+        }
+        if other.test_bounds.is_some()
+            || other.test_show
+            || other.test_probe
+            || other.test_tray_item.is_some()
+            || other.test_presence.is_some()
+        {
             return;
         }
     }
@@ -117,6 +126,40 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         }
         Some(Err(reason)) => shell.log.event("link.refused", json!({ "reason": reason })),
         _ => ui::show_window(app, true),
+    }
+}
+
+/// A test run's word about the window and the session (`--test-presence`): the window of a test run never takes the
+/// foreground and the owner's session is not locked for a test, so a flow says it here. A session event goes through
+/// the same handler as Windows's.
+fn test_presence(app: &AppHandle, what: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    };
+    app.state::<Shell>().log.event("test.presence", json!({ "what": what }));
+    match what {
+        "foreground" => presence::set_test_foreground(app, Some(true)),
+        "background" => presence::set_test_foreground(app, Some(false)),
+        "auto" => presence::set_test_foreground(app, None),
+        "lock" => presence::on_session_event(app, WTS_SESSION_LOCK, true),
+        "unlock" => presence::on_session_event(app, WTS_SESSION_UNLOCK, true),
+        "disconnect" => presence::on_session_event(app, WTS_REMOTE_DISCONNECT, true),
+        "connect" => presence::on_session_event(app, WTS_REMOTE_CONNECT, true),
+        // Minimized and restored without activation (the window never takes the focus in a test run).
+        "minimize" | "restore" => {
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
+            if let Some(h) = app.get_webview_window(ui::WINDOW).and_then(|w| w.hwnd().ok()) {
+                let command = if what == "minimize" { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE };
+                let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(h.0 as _), command) };
+            }
+        }
+        // The end of the session (`session-query`, `session-end`, `session-called-off`), through the handler the
+        // window's messages call: nothing is sent to Windows and nothing system-wide happens.
+        other => {
+            if let Some(end) = presence::SessionEnd::from_name(other) {
+                presence::on_session_end(app, end, true);
+            }
+        }
     }
 }
 
@@ -182,6 +225,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     let _ = &window;
     ui::restore_window_state(&window);
     webview::install(app, first);
+    presence::install(app);
     shell.log.event("window.built", json!({ "address": matches!(state, AddressState::Configured(..)) }));
     Ok(())
 }
@@ -267,6 +311,8 @@ fn main() {
         maximize_on_show: AtomicBool::new(false),
         unread: AtomicU32::new(0),
         next_download: AtomicU64::new(1),
+        presence: presence::Presence::default(),
+        page_pending: AtomicBool::new(false),
         paths,
         config,
     };
@@ -285,6 +331,7 @@ fn main() {
             bridge::desktop_open_external,
             bridge::desktop_update_status,
             bridge::desktop_update_check,
+            bridge::desktop_set_pending,
             bridge::local_state,
             bridge::local_set_address,
             bridge::local_retry_now,
@@ -326,6 +373,8 @@ fn main() {
                     let _ = w.hide();
                 }
                 app.state::<Shell>().log.event("window.hidden", json!({}));
+                // At once, not at the next look: the page stops counting as looked at with the window.
+                presence::update(app);
             }
             _ => {}
         },

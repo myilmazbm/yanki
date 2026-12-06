@@ -36,13 +36,13 @@ const PACKAGE_PREFIX = '/updates/desktop/packages/';
 const MANIFEST = '/updates/desktop/manifest';
 
 /** A P-256 key made in memory: its SubjectPublicKeyInfo (the shell's `--test-update-key`) and its `keyId`. */
-interface UpdateKey {
+export interface UpdateKey {
   readonly privateKey: KeyObject;
   readonly spki: Buffer;
   readonly keyId: string;
 }
 
-function makeKey(): UpdateKey {
+export function makeKey(): UpdateKey {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   return keyOf(privateKey, publicKey.export({ type: 'spki', format: 'der' }));
 }
@@ -51,14 +51,18 @@ function keyOf(privateKey: KeyObject, spki: Buffer): UpdateKey {
   return { privateKey, spki, keyId: sha256(spki).slice(0, 16) };
 }
 
-interface Release {
+export interface Release {
   readonly version: string;
   readonly bytes: Buffer;
   readonly publishedAt: string;
 }
 
 /** The canonical manifest `yanki updates sign` writes (key order, no white space). */
-function manifest(sequence: number, offer: Release | null, product = 'yanki-desktop'): Buffer {
+export function manifest(
+  sequence: number,
+  offer: Release | null,
+  product = 'yanki-desktop',
+): Buffer {
   const body: Record<string, unknown> = {
     format: 1,
     product,
@@ -79,7 +83,7 @@ function manifest(sequence: number, offer: Release | null, product = 'yanki-desk
 }
 
 /** The route's envelope, and the envelope file `publish` reads (the same plus `publicKey`). */
-function envelope(key: UpdateKey, bytes: Buffer): { served: Buffer; file: Buffer } {
+export function envelope(key: UpdateKey, bytes: Buffer): { served: Buffer; file: Buffer } {
   const signature = sign('sha256', bytes, { key: key.privateKey, dsaEncoding: 'ieee-p1363' });
   const served = {
     format: 1,
@@ -526,7 +530,7 @@ export async function updateRound(ctx: Context): Promise<Record<string, unknown>
 }
 
 /** Bytes that do not compress to nothing (a stand-in package). */
-function randomish(size: number): Uint8Array {
+export function randomish(size: number): Uint8Array {
   const out = new Uint8Array(size);
   let x = 2463534242;
   for (let i = 0; i < size; i++) {

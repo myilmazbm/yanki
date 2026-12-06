@@ -3,7 +3,12 @@
 //! time, after the confirmation); each command checks the origin again and trusts nothing else a page says.
 //!
 //! Page to shell (pinned origin only):
-//! - `desktop_hello` → `{ version, appVersion }`: the page uses the bridge from now on (and handles `desktop://open`).
+//! - `desktop_hello` → `{ version, appVersion, active, seq }`: the page uses the bridge from now on (and handles
+//!   `desktop://open`); `active` is whether the person can see and use the window now, `seq` the number of that
+//!   decision (presence.rs: the page applies no word older than the last one it applied).
+//! - `desktop_set_pending { pending }` → `{ active, seq }`: the page has work in hand (an upload running, a set of files
+//!   waiting, an unsent message) or none; the updater's restart waits while it has (update.rs). Sent at the start and on
+//!   every change; the answer gives the presence again, so a page that started listening late is not left behind.
 //! - `desktop_notify { tag, title, body, conversationId? }` / `desktop_clear_notifications`: native notifications;
 //!   a click brings the window up and opens the conversation.
 //! - `desktop_set_unread { count }`: the tray counter and the taskbar mark.
@@ -11,8 +16,8 @@
 //! - `desktop_update_status` / `desktop_update_check`: the updater's state, and "look now" (T5: the page may only
 //!   say "look"; the shell honours it at most once in ten minutes, update.rs).
 //!
-//! Shell to page: the events `desktop://open { path }` and `desktop://update { state, currentVersion, version? }`,
-//! and the DOM event `yanki-desktop-ready`.
+//! Shell to page: the events `desktop://open { path }`, `desktop://update { state, currentVersion, version? }` and
+//! `desktop://presence { active, seq }`, and the DOM event `yanki-desktop-ready`.
 //!
 //! No file system, no process, no drag and drop, nothing else.
 
@@ -70,14 +75,37 @@ fn clip(s: &str, max: usize) -> String {
 pub struct Hello {
     version: u32,
     app_version: &'static str,
+    active: bool,
+    seq: u64,
 }
 
 #[tauri::command]
 pub fn desktop_hello(webview: Webview, shell: tauri::State<'_, Shell>) -> Result<Hello, String> {
     require_pinned(&webview, &shell)?;
     shell.page_ready.store(true, Ordering::Relaxed);
-    shell.log.event("bridge.hello", json!({}));
-    Ok(Hello { version: BRIDGE_VERSION, app_version: env!("CARGO_PKG_VERSION") })
+    let (active, seq) = shell.presence.word();
+    shell.log.event("bridge.hello", json!({ "active": active }));
+    Ok(Hello { version: BRIDGE_VERSION, app_version: env!("CARGO_PKG_VERSION"), active, seq })
+}
+
+#[derive(Serialize)]
+pub struct PresenceAnswer {
+    active: bool,
+    seq: u64,
+}
+
+#[tauri::command]
+pub fn desktop_set_pending(
+    webview: Webview,
+    shell: tauri::State<'_, Shell>,
+    pending: bool,
+) -> Result<PresenceAnswer, String> {
+    require_pinned(&webview, &shell)?;
+    if shell.page_pending.swap(pending, Ordering::Relaxed) != pending {
+        shell.log.event("page.pending", json!({ "pending": pending }));
+    }
+    let (active, seq) = shell.presence.word();
+    Ok(PresenceAnswer { active, seq })
 }
 
 #[derive(Deserialize)]

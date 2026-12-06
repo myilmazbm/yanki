@@ -39,6 +39,13 @@ pub struct Config {
     pub test_show: bool,
     /// A tray menu item's id: chosen as if the user had clicked it, if the menu has it now (a second test launch).
     pub test_tray_item: Option<String>,
+    /// What a second test launch says about the window and the session (presence.rs): `foreground`, `background` or
+    /// `auto` (the foreground window, as Windows says again), `lock`, `unlock`, `disconnect`, `connect` (a session
+    /// event, as Windows sends it), `minimize`, `restore` (the window, without activation), `session-query`,
+    /// `session-end`, `session-called-off` (the end of the session, through the handler the window's messages call).
+    pub test_presence: Option<String>,
+    /// The moment the page is given before the process ends (ms), in place of `ui::LEAVE_GRACE_MS`.
+    pub test_leave_grace_ms: Option<u64>,
     /// The updater's test switches (update.rs).
     pub test_update: TestUpdate,
     /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
@@ -68,6 +75,10 @@ pub struct TestUpdate {
     pub installer_exits: Vec<Option<i32>>,
     /// The wait after a 1618 (ms), in place of fifteen minutes.
     pub busy_retry_ms: Option<u64>,
+    /// How often the restart held by the page's work in hand looks again (ms), in place of a minute.
+    pub pending_poll_ms: Option<u64>,
+    /// How long the page's work in hand may hold the restart (ms), in place of four hours.
+    pub pending_bound_ms: Option<u64>,
 }
 
 pub fn parse(args: &[String]) -> Config {
@@ -144,6 +155,10 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
         "--test-update-installer-exit" => c.test_update.installer_exits.push(value().parse().ok()),
         "--test-update-busy-retry-ms" => c.test_update.busy_retry_ms = value().parse().ok(),
         "--test-tray-item" => c.test_tray_item = Some(value()),
+        "--test-presence" => c.test_presence = Some(value()),
+        "--test-leave-grace-ms" => c.test_leave_grace_ms = value().parse().ok(),
+        "--test-update-pending-poll-ms" => c.test_update.pending_poll_ms = value().parse().ok(),
+        "--test-update-pending-bound-ms" => c.test_update.pending_bound_ms = value().parse().ok(),
         _ => {}
     }
 }

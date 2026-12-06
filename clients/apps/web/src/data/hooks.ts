@@ -1,6 +1,7 @@
 import type { ChatState, ConversationView } from '@yanki/core';
 import { useChatSelector, useDirectoryUser } from '@yanki/hooks';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { DESKTOP_PRESENCE_EVENT, desktopPresence } from '../platform/desktop.ts';
 import { useT } from '../ui/index.ts';
 import { dataMessages } from './messages.ts';
 
@@ -172,20 +173,26 @@ function subscribeReadable(listener: () => void): () => void {
   document.addEventListener('visibilitychange', listener);
   window.addEventListener('focus', listener);
   window.addEventListener('blur', listener);
+  window.addEventListener(DESKTOP_PRESENCE_EVENT, listener);
   return () => {
     document.removeEventListener('visibilitychange', listener);
     window.removeEventListener('focus', listener);
     window.removeEventListener('blur', listener);
+    window.removeEventListener(DESKTOP_PRESENCE_EVENT, listener);
   };
 }
 
 function readable(): boolean {
-  return document.visibilityState === 'visible' && document.hasFocus();
+  if (document.visibilityState !== 'visible') return false;
+  // Inside the desktop shell its word decides: the engine's focus stays "focused" in a window hidden
+  // to the tray or shown behind another one. In a browser (no word) the tab's focus.
+  return desktopPresence() ?? document.hasFocus();
 }
 
 /**
- * The user can read the page now: it is visible and has the focus. The timeline passes it as
- * `readable`, so messages that scroll by in a background tab do not count as read.
+ * The user can read the page now: it is visible and has the focus (inside the desktop shell: the
+ * shell says the window is the active one). The timeline passes it as `readable`, so messages that
+ * scroll by in a background tab do not count as read.
  */
 export function usePageReadable(): boolean {
   return useSyncExternalStore(subscribeReadable, readable);

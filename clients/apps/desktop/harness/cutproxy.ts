@@ -52,8 +52,12 @@ export interface PartAttempt {
   readonly uploadId: string;
   readonly part: number;
   bodyBytes: number;
-  /** The node's status, as soon as the node answered (whether or not the client got it). */
+  /** The node's status, as soon as the node answered (whether or not the client got it), and when. */
   nodeStatus?: number;
+  nodeAt?: number;
+  /** When the proxy's request to the node ended (answered and read, or broken: `nodeError`). */
+  nodeEndedAt?: number;
+  nodeError?: string;
   /** The node's status, once the client was sent the answer. */
   status?: number;
   /** The request was destroyed by a cut (and where). */
@@ -210,7 +214,14 @@ export async function startCutProxy(): Promise<CutProxy> {
     onBody?: (bytes: number) => void,
     onAnswer?: (status: number) => void,
     onNodeAnswer?: (status: number) => void,
+    onNodeEnd?: (error?: string) => void,
   ) => {
+    let ended = false;
+    const end = (error?: string) => {
+      if (ended) return;
+      ended = true;
+      onNodeEnd?.(error);
+    };
     const upstream = httpRequest(
       {
         host: target.hostname,
@@ -221,6 +232,9 @@ export async function startCutProxy(): Promise<CutProxy> {
       },
       (up) => {
         onNodeAnswer?.(up.statusCode ?? 502);
+        up.on('end', () => {
+          end();
+        });
         if (res.destroyed) {
           // The client is gone (a silent cut kept this request open at the node): the answer is read and dropped.
           up.resume();
@@ -234,7 +248,13 @@ export async function startCutProxy(): Promise<CutProxy> {
       },
     );
     upstream.on('socket', track);
-    upstream.on('error', () => res.destroy());
+    upstream.on('error', (error: NodeJS.ErrnoException) => {
+      end(error.code ?? error.message);
+      res.destroy();
+    });
+    upstream.on('close', () => {
+      end('closed');
+    });
     res.on('close', () => {
       // A loud cut (or a client that went on its own) ends the request at the node; a silent cut leaves it open.
       if (!res.writableFinished && !(down && silentNow)) upstream.destroy();
@@ -301,6 +321,11 @@ export async function startCutProxy(): Promise<CutProxy> {
           },
           (status) => {
             attempt.nodeStatus = status;
+            attempt.nodeAt = Date.now();
+          },
+          (error) => {
+            attempt.nodeEndedAt = Date.now();
+            if (error !== undefined) attempt.nodeError = error;
           },
         );
         req.resume();
@@ -348,6 +373,8 @@ export async function startCutProxy(): Promise<CutProxy> {
     }
     forward(req, res, target);
   });
+  // The proxy stands for the network: no timeout of Node's server ends a request on its way (its default is 300 s).
+  server.requestTimeout = 0;
   server.on('connection', (socket: Socket) => {
     if (down) {
       const current = proxy.cuts.at(-1);

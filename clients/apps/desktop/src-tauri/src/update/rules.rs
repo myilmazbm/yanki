@@ -199,6 +199,17 @@ pub fn quiet(window_visible: bool, idle_ms: u64) -> bool {
     !window_visible || idle_ms >= IDLE_FOR_RESTART_MS
 }
 
+/// While the page has work in hand (an upload running, a set of files waiting, an unsent message) the restart is
+/// postponed, and looked at again this often.
+pub const PENDING_POLL_MS: u64 = 60 * 1000;
+/// At most this long: a stuck item does not hold updates for ever (the next start names the files to add again).
+pub const PENDING_BOUND_MS: u64 = 4 * HOUR_MS;
+
+/// Does the page's work in hand hold the restart now? `held_ms`: how long it has held it so far (`None`: not yet).
+pub fn held_by_work(pending: bool, held_ms: Option<u64>, bound_ms: u64) -> bool {
+    pending && held_ms.is_none_or(|ms| ms < bound_ms)
+}
+
 /// A random number for the spread (the process's randomly keyed hasher; nothing here needs more than that).
 pub fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
@@ -306,5 +317,14 @@ mod tests {
         assert!(quiet(false, 0));
         assert!(!quiet(true, 60_000));
         assert!(quiet(true, IDLE_FOR_RESTART_MS));
+    }
+
+    #[test]
+    fn work_in_hand_holds_the_restart_for_four_hours_at_most() {
+        assert!(!held_by_work(false, None, PENDING_BOUND_MS));
+        assert!(held_by_work(true, None, PENDING_BOUND_MS));
+        assert!(held_by_work(true, Some(PENDING_BOUND_MS - 1), PENDING_BOUND_MS));
+        // A page that never reports the end of its work: the restart goes ahead after the bound.
+        assert!(!held_by_work(true, Some(PENDING_BOUND_MS), PENDING_BOUND_MS));
     }
 }
