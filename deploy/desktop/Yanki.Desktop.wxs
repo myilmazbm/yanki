@@ -50,9 +50,10 @@
 
     <!-- The old version is removed inside the installation transaction, before the new files are laid down: a
          failed update rolls back to the old version, and the new files never depend on file-version rules.
-         FindRelatedProducts finds the products of the same installation context only (Windows Installer's
-         behaviour; the rehearsal shows it), so a per-user install neither upgrades nor blocks a per-machine one and
-         the other way round. -->
+         FindRelatedProducts finds the products of the same installation context only, but the ProductCode match
+         comes first: once a build is installed in one context, running the same .msi again (by any user) is
+         maintenance of that installation, not a second copy in the other context. Both kinds on one machine are
+         therefore not supported (docs/operations.md 17.1); the rehearsal records what happens. -->
     <MajorUpgrade Schedule="afterInstallInitialize"
                   AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="Bu bilgisayarda Yankı'nın daha yeni bir sürümü kurulu; eski sürüm kurulmadı. / A newer version of Yanki is already installed; the older version was not installed." />

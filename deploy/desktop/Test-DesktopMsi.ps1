@@ -38,9 +38,12 @@
     shortcut and its application id as Windows reads them; the yanki:// command; the update to this package with
     `/qn /norestart RELAUNCH=1` while the old version runs (exit 0, the old process gone, the address kept, the new
     binary started with --after-update); a refused downgrade; a repair; uninstall (values, handler, shortcut and
-    folder gone, the user's profile data kept). Then per machine with ALLUSERS=1: an update from the older package,
-    values in HKLM, the common shortcut, RELAUNCH=1 starts nothing; a per-user install beside it (both registered,
-    each with its own values; removing the user copy leaves the machine copy whole); uninstall. The rehearsal stops every process it started.
+    folder gone, the user's profile data kept); a change of address with REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...
+    (the docs' command; a plain /i of the installed package is maintenance and changes nothing). Then per machine with
+    ALLUSERS=1: an update from the older package, values in HKLM, the common shortcut, RELAUNCH=1 starts nothing; then
+    the unsupported mix the docs warn about: the older package installed per user beside the newer machine copy, and the
+    user copy's update (the newer package with RELAUNCH=1) recorded: expected is maintenance of the machine product (the
+    user copy stays at the older version, nothing starts); uninstall. The rehearsal stops every process it started.
 
 .PARAMETER MsiPath
     Package to check. Defaults to the newest artifacts\Yanki.Desktop-*.msi.
@@ -558,6 +561,17 @@ function Invoke-Rehearsal {
         Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, repaired' | Out-Null
         Assert-True ((Get-DesktopProcess).Count -eq 0) 'per user: repair starts nothing'
 
+        # Changing the address (docs/operations.md 17.2): a plain /i of the installed package is maintenance and
+        # rewrites nothing; REINSTALL=ALL with m and u rewrites the values (ServerAddress is transitive).
+        $changedUrl = 'https://changed.corp.example'
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', "SERVER_URL=$changedUrl") 'user-plain-reinstall'
+        $after = (Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop' -ErrorAction SilentlyContinue).ServerUrl
+        Write-Host "         recorded: a plain /i with a new SERVER_URL exits $code and leaves ServerUrl = $after"
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'REINSTALL=ALL', 'REINSTALLMODE=omus', "SERVER_URL=$changedUrl") 'user-address-change'
+        Assert-True ($code -eq 0) "per user: REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=... exits 0 (actual $code)"
+        Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $changedUrl -Label 'per user, address changed' | Out-Null
+        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per user: the address change starts nothing'
+
         $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'user-uninstall'
         Assert-True ($code -eq 0) "per user: uninstall exits 0 (actual $code)"
         Assert-True (-not (Test-Path -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop')) 'per user: SOFTWARE\Yanki\Desktop removed'
@@ -584,23 +598,25 @@ function Invoke-Rehearsal {
         Start-Sleep -Seconds 5
         Assert-True ((Get-DesktopProcess).Count -eq 0) 'per machine: RELAUNCH=1 starts nothing'
 
-        # Both kinds on one machine: the per-user install neither finds nor touches the per-machine one.
-        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'SERVER_URL=https://user.corp.example') 'both-user'
-        Assert-True ($code -eq 0 -and (Get-InstalledVersion 'HKCU') -and (Get-InstalledVersion 'HKLM')) "both kinds: a per-user install beside the per-machine one, both registered (exit $code)"
-        $userDir = Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect 'https://user.corp.example' -Label 'both kinds, the user copy'
-        Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'both kinds, the machine copy unchanged' | Out-Null
-        Assert-True ($userDir -ne $dir) 'both kinds: two install folders'
-        # Each uninstall removes one context; which one msiexec /x picks first is Windows Installer's choice.
-        Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'both-first-uninstall' | Out-Null
-        $left = @(@('HKCU', 'HKLM') | Where-Object { Get-InstalledVersion $_ })
-        Assert-True ($left.Count -eq 1) "both kinds: one uninstall removes one copy (left: $($left -join ', '))"
-        if ($left -contains 'HKLM') {
-            Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'both kinds, the machine copy after the user copy left' | Out-Null
-            Assert-True (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki') -and -not (Test-Path -LiteralPath (Join-Path $userStartMenu "$ProductName.lnk"))) 'both kinds: the user copy left nothing behind'
-        }
-        else {
-            Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'both-user-uninstall' | Out-Null
-        }
+        # The unsupported mix (docs/operations.md 17.1): a user kept an older per-user copy and IT installed the newer
+        # version per machine. The older package has its own ProductCode, so it installs per user beside the machine
+        # copy. Its updater would run the newer package, whose ProductCode is installed per machine: expected is
+        # maintenance of the machine product, not an update of the user copy. Recorded for the lead's decision on
+        # the updater's rule; the assertions state the expectation.
+        $machineVersion = Get-InstalledVersion 'HKLM'
+        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', 'SERVER_URL=https://user.corp.example') 'mix-user-older'
+        $userOlder = Get-InstalledVersion 'HKCU'
+        Assert-True ($code -eq 0 -and $userOlder -and $userOlder -ne $machineVersion) "mix: the older package installs per user beside the machine copy (exit $code, user $userOlder, machine $machineVersion)"
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'RELAUNCH=1') 'mix-user-update'
+        Start-Sleep -Seconds 5
+        $userAfter = Get-InstalledVersion 'HKCU'
+        $running = @(Get-DesktopProcess)
+        Write-Host "         recorded: the user copy's update with the machine's package exits $code; user copy $userOlder -> $userAfter; machine $machineVersion -> $(Get-InstalledVersion 'HKLM'); processes started: $($running.Count)"
+        Assert-True ($userAfter -eq $userOlder -and (Get-InstalledVersion 'HKLM') -eq $machineVersion) 'mix: as expected, the update does not reach the user copy (maintenance of the machine product)'
+        Assert-True ($running.Count -eq 0) 'mix: nothing was started'
+        $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        if (Get-InstalledVersion 'HKCU') { Invoke-Msiexec @('/x', "`"$older`"", '/qn', '/norestart') 'mix-user-uninstall' | Out-Null }
+        Assert-True ($null -eq (Get-InstalledVersion 'HKCU') -and (Get-InstalledVersion 'HKLM') -eq $machineVersion) 'mix: removing the user copy (its own package) leaves the machine copy installed'
         if (-not (Get-InstalledVersion 'HKLM')) {
             Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-again' | Out-Null
         }
@@ -612,8 +628,11 @@ function Invoke-Rehearsal {
     }
     finally {
         Get-DesktopProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        for ($i = 0; $i -lt 2 -and ((Get-InstalledVersion 'HKLM') -or (Get-InstalledVersion 'HKCU')); $i++) {
-            Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') "machine-cleanup-$i" | Out-Null
+        # The mix step's user copy is the older package's product; each package removes its own.
+        foreach ($package in @($older, $MsiPath)) {
+            if ((Get-InstalledVersion 'HKLM') -or (Get-InstalledVersion 'HKCU')) {
+                Invoke-Msiexec @('/x', "`"$package`"", '/qn', '/norestart') "machine-cleanup-$([IO.Path]::GetFileNameWithoutExtension($package))" | Out-Null
+            }
         }
     }
 }
