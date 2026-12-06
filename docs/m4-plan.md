@@ -677,6 +677,16 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Bir şey katmayan biçim yazılmaz; ad başına en çok 16 ek biçim; biçim numarası 5 kalır. Tur önce `main`i dala alır
   (yerel adres koruması) ve dizin boyutunu yeniden ölçer (%3'ü aşarsa gecikme karşılaştırması yinelenir). Kalan sınır
   protokole yazılır: sözcüğün yarısı, bir parça dizisinden ötekine geçen tırnaklı öbek, sınırın dışında kalan biçimler.
+  **Birleşti** (2026-12-06; uygulandı, bağımsız okundu, düzeltildi; ardından liderin kilit commit'i: OpenAPI özeti ve
+  `m4_search_files` akışı donduruldu). Sonuç: biçimleri veren saf işlev (`NameForms`), sorgu klasöründe yalnız vurgu
+  dosyası değişti. Ölçüm (10 milyon mesaj, %3 dosya mesajı; üretilen adların %72'sinde birleşik parça dizisi var): dizin
+  2.173.626.059 bayt, yalnız kesilmiş adlara göre +%0,95, dosyasız dizine göre dosyalar +%2,5; %3 çizgisinin altında
+  olduğu ve sorgu yolu değişmediği için gecikme karşılaştırması yinelenmedi; kurma hızı 29–31 bin belge/sn (önce 32–33).
+  Okuyucunun bulduğu ve düzeltilenler: bir adın en kötü maliyeti (kötü niyetle seçilmiş 100 birimlik ad: 18 değer, ölçülen
+  1.082 sözcük, sınır 1.800; öncesinde 200) doğru yazıldı; bir şey katmayacağı baştan belli olan biçim artık çözümlenmez
+  ve ad başına en çok 34 çözümleme yapılır (vurgu, arama yanıtının yolunda aynı işlevi çağırır); kalan sınır cümlesi
+  tireyle bölünen terimi de söyler. Liderin kabulü: en kötü ad maliyeti olduğu gibi kalır (gövdenin en kötüsü 4.000
+  sözcük; on ekli bir mesajda adlar en çok 18.000); adın ek biçimlerine sözcük bütçesi M7'nin izleme listesinde.
 - **Liderin üç kaydı (2026-12-06)**: (a) pilot 08:04–08:06Z arasında benim hatamla durdu: sıra ayırmak için
   oluşturduğum `machine-reserved.flag` pilotun durdurma dosyasıdır; o günün satırına gerçek nedeniyle yazılır; dosya
   yalnız kayıtlı ölçüm içindir, sıra betiğim artık onu kullanmaz. (b) `m4-web-files` birleştikten sonraki üç "bütünüyle
@@ -729,7 +739,26 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   parçaları serisini gösterir (iki dilde; yönetici parçası tembel, ilk yük değişmedi). (3) `yanki doctor`'ın ağ satırı
   dinleme adresini gösterir; makinede olmayan adres, açılışın kendi iletisiyle **hata** satırıdır; kapı denetimi
   dinleyicinin gerçekten bağlanacağı adrese bakar ve kendisi hiçbir şey dinlemez.
-- Çalışıyor: `m4-search-files` (ikinci ve son karar turu), `m4-desktop-leave`.
+- `main` doğrulamaları (önbelleksiz, bütünüyle yeşil): 226c94a (12:16Z; `m4-followups-2` ile); fe1ea97 (12:44Z; dosya
+  araması ve kilit ile: web 42 akış, .NET 1.901 test ve 20 atlanan, kabuk 56 test iki özellik kümesiyle, ilk yük 245,74 kB,
+  çekirdek 35,60 kB).
+- Güvenlik duvarı temizliği bitti (2026-12-06 12:45Z): bizim klasörleri anan 314 kuralın tamamı sahibin izniyle silindi
+  (302 + 8 + 4). Bundan sonra bizim bir klasörümüzü anan yeni bir kural, korumayı aşan bir dinleyici demektir: hatadır.
+- `m4-desktop-leave` yazıldı, bağımsız okundu, düzeltildi; birleşmedi. Gösterilenler (deneme derlemesi): tepside ya da öne
+  alınmamışken gelen mesaj okunmuş sayılmıyor, sayaç artıyor (eski derlemede akış düşüyor); on dakika tepside aynı
+  bağlantı, mesaj 30 ms içinde; çıkıştan önce yazılan taslak meşgul bir sayfada da kalıyor (eskisinde kayboluyordu);
+  güncelleme süren yüklemeyi bekliyor, bitince 125 ms içinde devrediyor, sınır dolunca devam ediyor. Sessiz kesinti
+  tatbikatı: kural kapalıyken parçayı 324 saniyede deneme önyüzünün zaman aşımı serbest bırakıyordu (düğüm de istemci de
+  değil); kural açıkken düğüm kesilen isteği 31,0 saniyede bitiriyor, yeniden gönderim 33–65 saniyede kabul ediliyor
+  (sınır 91 sn, en dar pay 26 sn). İnceleme: iki kanaldan gelen "etkin" sözü sırasız uygulanabiliyordu (numaralandı);
+  bekleyen iş kabuğa geç ulaşıyordu (depo değişince hemen bildirilir; güncelleme yükleyiciyi başlatmadan önce bir kez daha
+  bakar). **Liderin kararları:** Windows oturumu kapatılırken ve bilgisayar kapanırken de düzenli çıkışın ilk adımı
+  yapılır (WebView gizlenir, sayfa elindekini saklar; kabuk beklemez, oturumun kapanmasını geciktirmez ya da reddetmez;
+  vazgeçilen kapanıştan sonra olağan duruma döner); düzeltme turu yeni davranış yazdığı için bağımsız okunur; CI satırları
+  (kabuk akışları ve gerçek öne alma senaryosu) ilk CI koşusu okunduktan sonra lider tarafından eklenir. Karar turu
+  çalışıyor (uygula, `main`i al, bağımsız oku, düzelt).
+- Çalışıyor: `m4-desktop-leave` (karar turu). O da girince ikinci dalga tamamdır; kalan üçüncü dalgadır (`m4-measure`
+  pilot haftası bitince, `m4-lab` sahibin vereceği gün).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
@@ -757,6 +786,10 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   başlatan her yer önce denetimi, sonra bağlamayı çağırır; hiçbir seçenek geri çağrısı sertifika çözmez.
 - M7'nin izleme listesine: güncelleme bildirimine bitiş zamanı (T5); testlerin ve ürünün PFX'i makine anahtar deposuyla
   yüklemesi (yarıda ölen bir test anahtar kabı bırakabilir).
+  Arama (2026-12-06): gövdelerin de birleştiricilerden kesilmesi (iki tarafta tek kural; o zaman adın ek biçimleri
+  gereksizleşir; dizin biçimi ve ölçüm ister); bir adın ek biçimlerine sözcük bütçesi (kötü niyetli ad 1.800 sözcüğe
+  kadar çıkabiliyor). Teslim: yeniden oynatma ve gelen çerçeve yolları yeniden eşitleme çerçevesini kuyruğun onu alıp
+  almadığına bakmadan sayıyor (belgede yazılı).
 - `m4-desktop-spike`'ın A bölümü bitti (2026-12-05; yazıldı, bağımsız okundu, bir kez düzeltildi; `docs/spike-desktop.md`):
   T1, T3, T7 ve T18 durur, T1 ve T5 yukarıdaki kurallarla; T2 ve T4 burada gösterilemedi (B bölümü: laboratuvar ya da CI).
   İlk sayılar (tanı amaçlı, pilot sürerken): ılık açılış ortancası 0,87 ve 0,95 sn (sınır 1,0; bazı koşularda gezinmenin
