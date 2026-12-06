@@ -13,6 +13,8 @@ export interface SearchParams {
   /** The date controls: local dates `YYYY-MM-DD`; `until` is included. */
   after?: string;
   until?: string;
+  /** M4: the "with files" control. */
+  has?: 'file';
 }
 
 const ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -52,5 +54,6 @@ export function validateSearchParams(search: Record<string, unknown>): SearchPar
   if (from !== undefined && from !== '') params.from = from;
   if (after !== undefined) params.after = after;
   if (until !== undefined) params.until = until;
+  if (search.has === 'file') params.has = 'file';
   return params;
 }

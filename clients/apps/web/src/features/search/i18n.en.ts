@@ -8,7 +8,7 @@ export default {
   unavailable: 'Message search becomes available once the server is updated.',
   fieldLabel: 'Words to search for',
   fieldHint:
-    'Words and "quoted phrases"; the filters from:, in:, after:, before: can be typed too.',
+    'Words, file names and "quoted phrases"; the filters from:, in:, after:, before:, has:file can be typed too.',
   submit: 'Search',
   filters: 'Filters',
   filterCount: { one: '{count} on', other: '{count} on' },
@@ -19,12 +19,14 @@ export default {
   afterLabel: 'From day',
   untilLabel: 'To day (included)',
   timeZoneNote: 'Days follow this computer’s time zone ({zone}).',
+  hasFileLabel: 'Only messages with files',
   personPending: 'Person',
   unresolvedTitle: 'Some filters were not understood and were left out of the search',
   unresolvedFrom: '{value}: no single person has this name. Pick the sender with the control.',
   unresolvedIn: '{value}: no single conversation has this name. Pick it with the control.',
   unresolvedDate:
     '{value}: the date could not be read. Type DD.MM.YYYY, YYYY-MM-DD, today or yesterday.',
+  unresolvedHas: '{value}: not understood. Type has:file for messages with files.',
   resultsLabel: 'Search results',
   searching: 'Searching…',
   resultCount: { '=0': 'No results.', one: '{count} result.', other: '{count} results.' },
@@ -39,7 +41,7 @@ export default {
   inDirect: 'in a direct chat',
   inDirectWith: 'in a direct chat with {name}',
   reply: 'reply',
-  noText: 'A message without text (a file without a caption, for example); open it to see it',
+  noText: 'A message without text; open it to see it',
   noResultsTitle: 'No matching message',
   noResultsBody:
     'Try other words or loosen the filters. A message sent just now shows up in search after a few seconds.',
@@ -65,5 +67,7 @@ export default {
   helpIn: 'in:"Sales team": in one conversation only.',
   helpDates:
     'after:2026-11-01, before:today: a date range (after includes its day, before does not).',
+  helpHas:
+    'has:file: only messages with files. Files are found by the words of their names too ("report" finds report_2024.xlsx).',
   helpShortcut: 'Ctrl+E opens search from anywhere (Ctrl+Shift+F while typing).',
 } satisfies TranslationOf<typeof tr>;

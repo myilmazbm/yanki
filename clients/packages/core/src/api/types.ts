@@ -284,6 +284,8 @@ export interface SearchQuery {
   after?: number;
   /** Epoch ms: `createdAt < before`. */
   before?: number;
+  /** M4: `file`, only messages with files. */
+  has?: 'file';
   /** 1–50; the server's default (20) when absent. */
   limit?: number;
   cursor?: string;
@@ -303,8 +305,19 @@ export interface SearchResult {
   createdAt: number;
   /** Present on replies only. */
   parentId?: string;
-  /** Plain text from the index; never rendered as Markdown. */
+  /** Plain text from the index; never rendered as Markdown. Empty for a file without a caption. */
   snippet: string;
+  highlights: SearchHighlight[];
+  /** M4: the message's files in position order; absent when it has none. */
+  attachments?: SearchResultFile[];
+}
+
+/** M4: one file of a search result (no scan state: the timeline shows it). */
+export interface SearchResultFile {
+  name: string;
+  mediaType: string;
+  size: bigint;
+  /** `[start, end)` ranges in UTF-16 units of `name` that matched the query. */
   highlights: SearchHighlight[];
 }
 

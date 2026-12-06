@@ -33,6 +33,7 @@ export function createSearchApi(options: ApiOptions): SearchApi {
           in: query.in,
           after: instant(query.after),
           before: instant(query.before),
+          has: query.has,
           limit: query.limit,
           cursor: query.cursor,
         }),
@@ -49,8 +50,8 @@ export function createSearchApi(options: ApiOptions): SearchApi {
   };
 }
 
-/** A filter of the search box's syntax (plan §3.5.2). */
-export type SearchFilterName = 'from' | 'in' | 'before' | 'after';
+/** A filter of the search box's syntax (plan §3.5.2; `has` since M4). */
+export type SearchFilterName = 'from' | 'in' | 'before' | 'after' | 'has';
 
 /**
  * What {@link parseSearchInput} needs to turn names into ids. Both are the app's: `user` typically
@@ -74,15 +75,15 @@ export interface ParsedSearchInput {
 
 /**
  * Turns what the user typed into a {@link SearchQuery} (docs/protocol.md "Arama (M3, T10)": the
- * client core parses `from:`, `in:`, `before:`, `after:` and maps them to the parameters, names to
+ * client core parses `from:`, `in:`, `before:`, `after:` and `has:` and maps them to the parameters, names to
  * ids through `resolvers`, a local date to an instant in the host's local time zone). Text that is
  * not a filter stays in `q` as typed (the wire never parses filters). `now` (epoch ms) anchors
  * relative dates. It does not count terms or length: the server's rule (P10,
  * `Yanki.Core.Search.SearchQueryText`) answers `422`.
  *
  * The syntax:
- * - A filter is a word outside double quotes that starts with `from:`, `in:`, `before:` or
- *   `after:` (any letter case). Its value is the rest of the word, or a double-quoted text right
+ * - A filter is a word outside double quotes that starts with `from:`, `in:`, `before:`,
+ *   `after:` or `has:` (any letter case). Its value is the rest of the word, or a double-quoted text right
  *   after the colon (`from:"Ali Veli"`; an unclosed quote runs to the end, as in `q`).
  * - `from:` names a user (a leading `@` is dropped); it may repeat, and the ids of every `from:`
  *   are sent (an OR on the server). `in:` names one conversation (a leading `#` is dropped); a
@@ -92,6 +93,8 @@ export interface ParsedSearchInput {
  *   midnight and keeps the wire's rule (`after ≤ createdAt < before`): `after:D` includes the day
  *   D, `before:D` ends before it (`after:bugün` is today's messages). An instant is used as is.
  *   Repeated, the tightest bound wins.
+ * - `has:file` (M4; the value in any letter case) keeps only messages with files; any other value is
+ *   unresolved.
  * - A filter whose value is empty, unreadable or names nobody is reported in `unresolved` and
  *   left out of both the parameters and `q`.
  * - Every other word, quoted phrases included, goes to `q` in its order, single spaces between.
@@ -146,6 +149,11 @@ export async function parseSearchInput(
         else query.after = Math.max(query.after ?? -Infinity, bound);
         break;
       }
+      case 'has': {
+        if (value.toLowerCase() === 'file') query.has = 'file';
+        else fail();
+        break;
+      }
     }
   }
   if (from.length > 0) query.from = from;
@@ -160,7 +168,7 @@ interface SearchToken {
   value: string;
 }
 
-const FILTER_PATTERN = /^(from|in|before|after):/i;
+const FILTER_PATTERN = /^(from|in|before|after|has):/i;
 const SPACE = /\s/u;
 
 /** Words of the input; a quoted phrase is one word, a filter word carries its name and value. */

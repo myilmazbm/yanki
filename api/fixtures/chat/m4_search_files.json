@@ -1,0 +1,129 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T15, m4-search-files). A file message without a caption is found by each word of its attachment's name (the name is cut at `_` and `.`, so the extension is a word too) and by a phrase inside the name; its hit has an empty snippet and carries the file (name, media type, size, the ranges of the name that matched); a text message's hit carries no attachments field. `has=file` narrows a text query and is a query on its own; any other value of `has` is 400 like any malformed parameter. A member added after the message without history finds it neither by name nor by the filter. Needs the host's search role; index-sync waits until the index holds every commit made before it.",
+  "seed": {
+    "users": ["alice", "bob", "carol"],
+    "conversations": [{ "name": "c1", "type": "group", "owner": "alice", "members": ["alice", "bob"] }]
+  },
+  "steps": [
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "rapor_2024.final.xlsx", "mediaType": "application/vnd.ms-excel", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f1}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f1}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f1}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f1}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004101", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a4101" } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "featureLevel": 4 } } },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004102", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000004102", "body": "", "attachmentIds": ["{{ref:f1}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004102", "id": "{{bind:m1}}", "seq": "1" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m1}}", "seq": "1", "kind": "MESSAGE_KIND_FILE" } } }
+      ]
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004103", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000004103", "body": "final notlar" } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004103", "id": "{{bind:m2}}", "seq": "2" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m2}}", "seq": "2" } } }
+      ]
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/{{conv:c1}}/members", "json": { "userIds": ["{{user:carol}}"] } },
+      "response": { "status": 200, "json": { "membersRev": "2", "added": ["{{user:carol}}"] } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "membershipChanged": { "conversationId": "{{conv:c1}}", "membersRev": "2", "addedUserIds": ["{{user:carol}}"] } } },
+    { "dir": "server-action", "action": "index-sync" },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=rapor" },
+      "response": {
+        "status": 200,
+        "json": {
+          "results": [
+            {
+              "messageId": "{{ref:m1}}",
+              "conversationId": "{{conv:c1}}",
+              "seq": "1",
+              "senderId": "{{user:alice}}",
+              "snippet": "",
+              "highlights": [],
+              "attachments": [{ "name": "rapor_2024.final.xlsx", "mediaType": "application/vnd.ms-excel", "size": "5", "highlights": [{ "start": 0, "end": 5 }] }]
+            }
+          ],
+          "nextCursor": "{{absent}}"
+        }
+      }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=xlsx" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "highlights": [{ "start": 17, "end": 21 }] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=%222024%20final%22" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "highlights": [{ "start": 6, "end": 10 }, { "start": 11, "end": 16 }] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=final" },
+      "response": {
+        "status": 200,
+        "json": {
+          "results": [
+            { "messageId": "{{ref:m2}}", "snippet": "final notlar", "highlights": [{ "start": 0, "end": 5 }], "attachments": "{{absent}}" },
+            { "messageId": "{{ref:m1}}", "snippet": "", "attachments": [{ "highlights": [{ "start": 11, "end": 16 }] }] }
+          ]
+        }
+      }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=final&has=file" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}" }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?has=file" },
+      "response": { "status": 200, "json": { "results": [{ "messageId": "{{ref:m1}}", "attachments": [{ "name": "rapor_2024.final.xlsx", "highlights": [] }] }] } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=final&has=link" },
+      "response": { "status": 400, "json": { "title": "…", "status": 400, "code": "bad_request" } }
+    },
+    {
+      "actor": "carol", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?q=rapor" },
+      "response": { "status": 200, "json": { "results": [] } }
+    },
+    {
+      "actor": "carol", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/search?has=file" },
+      "response": { "status": 200, "json": { "results": [] } }
+    }
+  ]
+}

@@ -7,7 +7,7 @@ export default defineCatalog({
   unavailable: 'Mesaj araması sunucu güncellenince kullanılabilir.',
   fieldLabel: 'Aranacak sözcükler',
   fieldHint:
-    'Sözcükler ve "tırnak içinde öbekler"; from:, in:, after:, before: süzgeçleri de yazılabilir.',
+    'Sözcükler, dosya adları ve "tırnak içinde öbekler"; from:, in:, after:, before:, has:file süzgeçleri de yazılabilir.',
   submit: 'Ara',
   filters: 'Süzgeçler',
   filterCount: { other: '{count} etkin' },
@@ -18,11 +18,13 @@ export default defineCatalog({
   afterLabel: 'Başlangıç günü',
   untilLabel: 'Bitiş günü (dahil)',
   timeZoneNote: 'Günler bu bilgisayarın saat dilimine göredir ({zone}).',
+  hasFileLabel: 'Yalnız dosyası olan mesajlar',
   personPending: 'Kişi',
   unresolvedTitle: 'Bazı süzgeçler anlaşılamadı ve aramaya katılmadı',
   unresolvedFrom: '{value}: bu adla tek bir kişi bulunamadı. Gönderen denetimiyle seçin.',
   unresolvedIn: '{value}: bu adla tek bir konuşma bulunamadı. Konuşma denetimiyle seçin.',
   unresolvedDate: '{value}: tarih okunamadı. GG.AA.YYYY, YYYY-AA-GG, bugün ya da dün yazın.',
+  unresolvedHas: '{value}: anlaşılamadı. Dosyası olan mesajlar için has:file yazın.',
   resultsLabel: 'Arama sonuçları',
   searching: 'Aranıyor…',
   resultCount: { '=0': 'Sonuç yok.', other: '{count} sonuç.' },
@@ -34,7 +36,7 @@ export default defineCatalog({
   inDirect: 'birebir sohbette',
   inDirectWith: '{name} ile birebir sohbette',
   reply: 'yanıt',
-  noText: 'Metni olmayan mesaj (örneğin açıklamasız bir dosya); görmek için açın',
+  noText: 'Metni olmayan mesaj; görmek için açın',
   noResultsTitle: 'Eşleşen mesaj bulunamadı',
   noResultsBody:
     'Başka sözcükler deneyin ya da süzgeçleri gevşetin. Yeni gönderilen bir mesaj aramada birkaç saniye sonra görünür.',
@@ -59,5 +61,7 @@ export default defineCatalog({
   helpFrom: 'from:ayşe ya da from:"Ayşe Yılmaz": bir kişinin mesajları.',
   helpIn: 'in:"Satış ekibi": yalnız bir konuşmada.',
   helpDates: 'after:01.11.2026, before:bugün: tarih aralığı (after o günü içerir, before içermez).',
+  helpHas:
+    'has:file: yalnız dosyası olan mesajlar. Dosyalar adlarındaki sözcüklerle de bulunur (rapor_2024.xlsx "rapor" ile).',
   helpShortcut: 'Aramayı her yerden açmak için Ctrl+E (yazarken Ctrl+Shift+F).',
 });
