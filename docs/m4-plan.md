@@ -719,10 +719,17 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   bitmiş `m4-mixseam` klasörünün 8 kuralı silindi; arama paketinin klasörüne ait 4 kural o klasör bitince silinir.
 - İzleme listesine: sözleşme akışı `search_wire` yük altındaki bir tam koşuda 9. adımda bir kez 503 aldı (tek başına ve
   yinelenen tam koşuda geçti).
-- Çalışıyor: `m4-search-files` (ikinci ve son karar turu), `m4-desktop-leave`, `m4-followups-2`.
-- Sıradaki küçük düzeltme paketi (`m4-followups-2`): yeniden eşitleme sayacının anlamı; yönetici dosya ekranında
-  `files.upload_stalled_parts` serisi (iki dilde); `yanki doctor`'ın ağ satırında dinleme adresi (verilmişse; bu makinede
-  yoksa uyarı).
+- `m4-followups-2` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi): (1) yeniden eşitleme sayacı, taşma
+  nedeninde yalnız taşmanın kuyruğa gerçekten koyduğu çerçeveyi sayar (konuşmanın çerçevesi zaten bekliyorsa ikincisi
+  konmaz, sayılmaz); kuyruğa giren çerçevenin olağan yolunda yeni dal, kilit ya da ayırma yok. **Liderin kararı:** sayaç
+  "kuyruğa konan"ı sayar, "istemcinin aldığı"nı değil: gönderilmeden tam yeniden eşitlemenin yerini aldığı çerçeve de
+  sayılmıştır; tam eşitlik gönderim anında saymayı (çıkış yolunda değişiklik) gerektirirdi, bu sayı onu hak etmiyor.
+  Görev yazımdaki "alınan çerçeveye eşit" sözü fazlaydı; belge kodun yaptığını söyler. Öteki nedenler (yeniden oynatma,
+  gelen çerçeve) kuyruğa verdikleri her çerçeveyi sayar; bu da belgede. (2) Yönetici dosya ekranı durgun yükleme
+  parçaları serisini gösterir (iki dilde; yönetici parçası tembel, ilk yük değişmedi). (3) `yanki doctor`'ın ağ satırı
+  dinleme adresini gösterir; makinede olmayan adres, açılışın kendi iletisiyle **hata** satırıdır; kapı denetimi
+  dinleyicinin gerçekten bağlanacağı adrese bakar ve kendisi hiçbir şey dinlemez.
+- Çalışıyor: `m4-search-files` (ikinci ve son karar turu), `m4-desktop-leave`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
