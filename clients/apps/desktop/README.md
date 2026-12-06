@@ -55,7 +55,7 @@ gösterilen pencerede sayfa `focus` olayı alıyordu; açık sohbete gelen mesaj
   iletilerinde, ayrıca saniyede bir yeniden bakar. Log: `presence` (her değişiklik), `presence.session`, `webview.visible`.
 - **Sınama anahtarı** (ikinci bir test başlatması): `--test-presence foreground|background|auto` (öndeki pencere yerine;
   test penceresi odağı hiç almaz), `lock|unlock|disconnect|connect` (Windows'un oturum olayıyla aynı işleyiciden),
-  `minimize|restore` (etkinleştirmeden).
+  `minimize|restore` (etkinleştirmeden), `session-query|session-end|session-called-off` (oturumun bitişi; "Çıkış").
 
 ## Çıkış
 
@@ -69,9 +69,14 @@ sayfanın betiği yazmayı başlatana kadar yaşamasıdır: gizlenince 150 ms me
 sonra süreç bitiyordu) taslağını yitirir, 300 ms'lik sınırla korur. Sınır bu yüzden meşgul bir sayfaya pay bırakır ve yarım
 saniyenin altındadır. Sınama anahtarı: `--test-leave-grace-ms <n>`.
 
-Windows'un oturum kapatması ve kapanışı (`WM_QUERYENDSESSION` / `WM_ENDSESSION`) bugün bu yoldan geçmez: kabuk o
-iletilerde WebView'i görünmez yapmaz, sayfaya pay tanımaz; kapanıştan hemen önce yazılan bir taslak kaybolabilir. Bu
-durumun da düzenli çıkışa alınması açık bir karardır (henüz verilmedi).
+Windows'un oturum kapatması ve kapanışı da düzenli çıkışın ilk adımını atar (`presence.rs`, `SessionEnd`): Windows
+oturumun bitip bitemeyeceğini sorduğunda (`WM_QUERYENDSESSION`) ve bittiğini söylediğinde (`WM_ENDSESSION`, `wParam`
+doğru) kabuk, iletiyi geçirmeden önce sayfaya "bakılmıyor" der ve WebView'i görünmez yapar; sayfa elindekini yazar.
+Kabuk kendinden bekleme eklemez, oturumun bitişini reddetmez ya da geciktirmez, bir şey göstermez; iletinin yanıtı
+eskisi gibidir. Bitiş iptal edilirse (`WM_ENDSESSION`, `wParam` yanlış) sayfa geri gelir: görünür olur ve pencere öndeyse
+yeniden etkindir; sürmekte olan bir çıkış iptalle geri alınmaz. Sınama anahtarı (`--test-presence
+session-query|session-end|session-called-off`) iletilerin çağırdığı işleyicinin aynısını çağırır; Windows'a hiçbir şey
+gönderilmez (`sessionend` akışı).
 
 ## Denetimler
 
@@ -104,7 +109,7 @@ Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start 
 cd clients/apps/desktop
 DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update setup earlylink samename
 DESKTOP_OUT=<geçici klasör> node harness/main.ts session message files reconnect leaving    # ürünün akışları (aşağıda)
-DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit updatewait traylong focus # pencere ve çıkış (aşağıda)
+DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit sessionend updatewait traylong focus # pencere ve çıkış (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
@@ -167,13 +172,14 @@ bağlantımızla okunur (`harness/observer.ts`; Playwright bağlandığı sayfan
 sunucunun okuma konumu söyler (`/api/v1/sync`). Her akış değişiklik olmadan düşer: `DESKTOP_SHELL_EXE` önceki bir sınama
 derlemesini adlandırır.
 
-| Akış         | Gösterdiği                                                                                                                                                                                                                                                                                                           |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `presence`   | Pencere gösterilmiş ama önde değilken, oturum kilitliyken, uzak oturum koptuğunda, pencere küçültülmüşken ve tepsideyken gelen mesaj okundu sayılmaz, tepsi sayacı artar, bildirim çıkar; pencere yeniden etkin olunca açık sohbet okunur ve sayaç eski değerine döner. Tepside ve küçültülmüşken sayfa `hidden`'dır |
-| `traylong`   | Tepside on dakika (`TRAY_MINUTES`): gerçek zamanlı bağlantı aynı bağlantıdır (önün gördüğü `/ws` yükseltmeleri), mesaj hemen gelir (bildirim ve sayaç), okunmaz                                                                                                                                                      |
-| `draftquit`  | Çıkıştan hemen önce yazılan taslak sonraki açılışta yerindedir; sayfanın gizlendikten sonraki yerel depo yazmaları ölçülür (`DRAFT_GRACE_MS` başka bir sınırla koşturur)                                                                                                                                             |
-| `updatewait` | Yükleme sürerken güncelleyici yeniden başlatmayı erteler (sayfa "elimde iş var" der) ve yükleme bitince devreder, çıkış düzenlidir; işi hiç bitmeyen sayfa yeniden başlatmayı yalnız sınıra kadar tutar (burada 15 sn, üründe dört saat), sonraki açılış dosyayı yeniden eklemeyi ister                              |
-| `focus`      | Yalnız CI koşucusunda (`DESKTOP_REAL_FOCUS=1`): pencere gerçekten öne gelir, sonra başka bir program öne geçer; burada pencere odağı hiç almadığı için atlanır ve sonucu bunu yazar                                                                                                                                  |
+| Akış         | Gösterdiği                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `presence`   | Pencere gösterilmiş ama önde değilken, oturum kilitliyken, uzak oturum koptuğunda, pencere küçültülmüşken ve tepsideyken gelen mesaj okundu sayılmaz, tepsi sayacı artar, bildirim çıkar; pencere yeniden etkin olunca açık sohbet okunur ve sayaç eski değerine döner. Tepside ve küçültülmüşken sayfa `hidden`'dır                                                                |
+| `traylong`   | Tepside on dakika (`TRAY_MINUTES`): gerçek zamanlı bağlantı aynı bağlantıdır (önün gördüğü `/ws` yükseltmeleri), mesaj hemen gelir (bildirim ve sayaç), okunmaz                                                                                                                                                                                                                     |
+| `draftquit`  | Çıkıştan hemen önce yazılan taslak sonraki açılışta yerindedir; sayfanın gizlendikten sonraki yerel depo yazmaları ölçülür (`DRAFT_GRACE_MS` başka bir sınırla koşturur)                                                                                                                                                                                                            |
+| `sessionend` | Oturumun bitişi kabuğun işleyicisinden (sınama anahtarı): soruda sayfa `hidden` ve etkin değil, iptalde yeniden görünür ve etkin; soru ve bitişten hemen önce yazılan taslak, süreç Windows'un yaptığı gibi sert bitirilince de sonraki açılışta yerindedir (sayfa gizlenince 150 ms meşgul). İşleyicisiz derlemede taslak kaybolur. Bu akış kabuğu `--quit` ile değil sert bitirir |
+| `updatewait` | Yükleme sürerken güncelleyici yeniden başlatmayı erteler (sayfa "elimde iş var" der) ve yükleme bitince devreder, çıkış düzenlidir; işi hiç bitmeyen sayfa yeniden başlatmayı yalnız sınıra kadar tutar (burada 15 sn, üründe dört saat), sonraki açılış dosyayı yeniden eklemeyi ister                                                                                             |
+| `focus`      | Yalnız CI koşucusunda (`DESKTOP_REAL_FOCUS=1`): pencere gerçekten öne gelir, sonra başka bir program öne geçer; burada pencere odağı hiç almadığı için atlanır ve sonucu bunu yazar                                                                                                                                                                                                 |
 
 Dış bağlantı `links` senaryosundadır (uygulamanın çizdiği bağlantı, beş açılış yolu), bildirim tıklaması ve `yanki://`
 `basics`'tedir; burada yinelenmez.

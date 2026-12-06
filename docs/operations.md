@@ -2357,7 +2357,8 @@ tutulur (zamanlayıcıları seyrekleşir); gerçek zamanlı bağlantı açık ka
 
 **Çıkış ve güncelleme.** "Çık", uygulamanın ikinci açılışının `--quit`'i ve güncellemeden önceki kapanış aynı yoldan
 biter: pencere kapanır, sayfa kendini gizli bulur ve yazılmakta olan taslağı kaydeder, uygulama en çok 300 ms sonra biter;
-soru sorulmaz. Süren bir yükleme çıkışla yarıda kalır: sonraki açılış dosyayı adıyla yeniden eklemeyi ister. Güncelleme ise
+soru sorulmaz. Windows'ta oturum kapatma ve bilgisayarı kapatma da taslağı aynı yoldan kaydeder (uygulama bunları
+geciktirmez; iptal edilen kapanıştan sonra pencere eskisi gibi çalışır). Süren bir yükleme çıkışla yarıda kalır: sonraki açılış dosyayı adıyla yeniden eklemeyi ister. Güncelleme ise
 sayfanın elinde iş varken (süren yükleme, gönderilmeyi bekleyen dosya ya da mesaj) uygulamayı kapatmaz: dakikada bir yeniden
 bakar, en çok dört saat bekler, sonra yine kurar (log: `update.postponed`, `update.postpone-ended`). Tepsideki "Güncellemeyi
 yeniden dene" de aynı beklemeye uyar.
