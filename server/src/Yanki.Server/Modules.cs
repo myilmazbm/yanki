@@ -8,6 +8,8 @@ using Yanki.Core.Teams;
 using Yanki.Core.Users;
 using Yanki.Data;
 using Yanki.Files;
+using Yanki.Files.Scanning;
+using Yanki.Files.Sweeping;
 using Yanki.Identity;
 using Yanki.Realtime;
 using Yanki.Realtime.Cluster;
@@ -21,6 +23,7 @@ using Yanki.Server.Endpoints.Ops;
 using Yanki.Server.Endpoints.Search;
 using Yanki.Server.Endpoints.Teams;
 using Yanki.Server.Endpoints.Users;
+using Yanki.Server.FileMessages;
 using Yanki.Server.Hosting;
 
 namespace Yanki.Server;
@@ -30,7 +33,8 @@ namespace Yanki.Server;
 /// registration line in <see cref="AddModules"/> and, when it has endpoints, one mapping line in
 /// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity, (M2) the chat module (business rules in
 /// Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat) and (M3, m3-contracts-seams) the wave-1 modules: teams, users,
-/// search (index, node, endpoint, mesh service), operations and the admin panel. Owned by the lead since wave 0 of M3.
+/// search (index, node, endpoint, mesh service), operations and the admin panel; (M4) the files module with its check
+/// job, sweeper and file messages. Owned by the lead since wave 0 of M3.
 /// </summary>
 /// <remarks>
 /// Role gating (docs/configuration.md "Roller"): every module registers its services on every node (an
@@ -81,6 +85,15 @@ public static class Modules
         builder.Services.AddYankiOperations(builder.Configuration);
         builder.Services.AddYankiOpsEndpoints();
         builder.Services.AddYankiAdminM3Endpoints();
+
+        // M4 (m4-files-integration): the files module's wave-1 services. Their routes (uploads, downloads, previews, the
+        // update routes) are the chat endpoints' and map on api nodes only (MapModules); each hosted service is gated on
+        // its role and starts only when the node serves (a command that never serves builds the container, starts
+        // nothing and resolves none of these): the check job (scan) and the sweeper on worker nodes, the verdict's
+        // publication job on api nodes. The file messages need the files module and the realtime module above.
+        builder.Services.AddYankiFileScanning();
+        builder.Services.AddYankiFileSweeper(builder.Configuration);
+        builder.Services.AddYankiFileMessages();
 
         // Defaults a module replaces by registering first: the loss audit is off until m3-ops registers its recorder
         // (and then until Yanki:Operations:LossAuditEnabled is true).

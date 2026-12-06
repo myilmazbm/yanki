@@ -65,14 +65,8 @@ internal sealed class ServerFlowHostBuilder
         bool search = fixture.Steps.Any(s => s is { Dir: "server-action", Action: "index-sync" });
         string? indexDirectory = search ? Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "search-" + Guid.NewGuid().ToString("N")) : null;
 
-        // M4 (m4-files-upload): an M4 flow gets a local folder as its file share, removed with the host.
-        string? shareDirectory = fixture.FeatureLevel >= FlowFixture.M4FeatureLevel
-            ? Path.Combine(Path.GetTempPath(), "yanki-flow-tests", "share-" + Guid.NewGuid().ToString("N"))
-            : null;
-        if (shareDirectory is not null)
-        {
-            Directory.CreateDirectory(shareDirectory);
-        }
+        // M4: an M4 flow gets a local folder as its file share, removed with the host (FlowFiles).
+        string? shareDirectory = FlowFiles.CreateShare(fixture);
 
         var pauses = new FlowReplayPauses();
         var faults = new FlowFaults();
@@ -192,10 +186,8 @@ internal sealed class ServerFlowHostBuilder
                     });
                 }
 
-                if (shareDirectory is not null)
-                {
-                    services.PostConfigure<FilesOptions>(o => o.ShareUnc = shareDirectory);
-                }
+                // M4: the share of a level-4 flow; no check job worker (verdicts come from scan-settle only).
+                FlowFiles.Configure(services, shareDirectory);
 
                 services.AddSingleton<IReplayPausePoints>(pauses);
 
@@ -288,9 +280,9 @@ internal sealed class ServerFlowHost : IFlowHost
             ? throw new InvalidOperationException("This host has no search role (the flow has no index-sync step).")
             : FlowIndexSync.WaitAsync(_factory.Services, _indexDirectory, cancellationToken);
 
-    // M4 (docs/protocol.md "M4 ekleri"): m4-files-scan registers the fake scanner in this host and settles through it.
+    // M4 (docs/protocol.md "M4 ekleri"): the verdicts through the product's verdict seam (FlowFiles).
     public Task ScanSettleAsync(string verdict, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("scan-settle: the fake scanner of the flow host is m4-files-scan's.");
+        FlowFiles.SettleAsync(_factory.Services, verdict, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {

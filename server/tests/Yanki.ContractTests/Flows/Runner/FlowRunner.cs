@@ -254,7 +254,9 @@ internal sealed class FlowRunner
 
         if (response.TryGetProperty("headers", out JsonElement headers))
         {
-            var actualHeaders = reply.Headers.Concat(reply.Content.Headers)
+            // The values as the server wrote them: the parsed view re-serializes some (Cache-Control's directives in its
+            // own order), and a flow pins the bytes the protocol writes.
+            var actualHeaders = reply.Headers.NonValidated.Concat(reply.Content.Headers.NonValidated)
                 .ToDictionary(h => h.Key.ToLowerInvariant(), h => string.Join(", ", h.Value), StringComparer.Ordinal);
             JsonElement actual = JsonSerializer.SerializeToElement(actualHeaders);
             Assert.True(FlowMatcher.TryMatch(FlowMatcher.Resolve(headers, _world, _bindings), actual, _bindings, out string failure), failure);
