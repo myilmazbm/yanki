@@ -4,6 +4,7 @@
 // with Escape (the focus comes back), and downloads the other file with Enter.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { FileChooser } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { composer, send, startDirectChat, textsOf, timeline, turkishOnScreen } from './chat.ts';
 import { bytes, filesSettled, moveFocusTo, picture, sha256 } from './files.ts';
@@ -23,6 +24,16 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await page.goto(`/chat/${conversationId}`);
   const field = composer(page, t);
   await expect(field).toBeEnabled();
+  // The file chooser is watched from the start: Playwright turns its interception on with the
+  // first listener, and a key press can open the chooser before a listener added just then is on.
+  const choosers: FileChooser[] = [];
+  page.on('filechooser', (opened) => choosers.push(opened));
+  const nextChooser = async (): Promise<FileChooser> => {
+    await expect.poll(() => choosers.length).toBeGreaterThan(0);
+    const opened = choosers.shift();
+    if (opened === undefined) throw new Error('no file chooser');
+    return opened;
+  };
   const uploads: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/api/v1/uploads'))
@@ -48,9 +59,8 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await moveFocusTo(page, field);
   await page.keyboard.type('the harbour and my notes');
   await moveFocusTo(page, attach, 'Shift+Tab');
-  const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
-  await (await chooser).setFiles([harbour, notes]);
+  await (await nextChooser()).setFiles([harbour, notes]);
   await expect(field).toHaveValue('');
   const files = await filesSettled(carl.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
   expect(files.map((file) => file.name)).toEqual(['harbour.png', 'notes.txt']);
@@ -59,9 +69,12 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   const feed = timeline(page, t);
   await moveFocusTo(page, feed, 'Shift+Tab');
   await page.keyboard.press('End');
-  const open = page.getByRole('button', {
-    name: t.fileView('openPicture', { name: 'harbour.png' }),
-  });
+  // The active row's control (a row measured off screen draws a copy that takes no focus).
+  const open = page
+    .getByRole('button', {
+      name: t.fileView('openPicture', { name: 'harbour.png' }),
+    })
+    .and(page.locator(':not([tabindex="-1"])'));
   await moveFocusTo(page, open);
   await page.keyboard.press('Enter');
   const viewer = page.getByRole('dialog', { name: 'harbour.png' });
