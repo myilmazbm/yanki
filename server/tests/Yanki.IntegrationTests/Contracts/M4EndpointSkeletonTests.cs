@@ -46,6 +46,7 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "GET", "/api/v1/admin/files/policy" },
         { "PUT", "/api/v1/admin/files/policy" },
         { "GET", "/api/v1/admin/files?state=harmful" },
+        { "GET", "/api/v1/admin/files/scanners" },
     };
 
     [Fact]

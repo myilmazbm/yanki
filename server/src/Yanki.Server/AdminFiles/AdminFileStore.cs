@@ -28,6 +28,29 @@ public sealed record AdminFilePolicy(long MaxFileBytes, IReadOnlyList<string> Bl
         && UnscannedDownloadAllowed == other.UnscannedDownloadAllowed
         && BlockedExtensions.SequenceEqual(other.BlockedExtensions, StringComparer.Ordinal);
 
+    /// <summary>
+    /// The policy's revision (the wire's <c>revision</c>): the first 16 bytes of the SHA-256 of its canonical text, as 32
+    /// lower-case hex digits. Derived from the three values only, so no column is needed: a write based on a read is
+    /// refused exactly when the stored values are no longer the ones read (the defaults without a row have one too).
+    /// </summary>
+    public string Revision
+    {
+        get
+        {
+            string canonical = string.Join(
+                '\n',
+                "file-policy/v1",
+                MaxFileBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                string.Join(',', BlockedExtensions),
+                UnscannedDownloadAllowed ? "1" : "0");
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonical));
+            return Convert.ToHexStringLower(hash.AsSpan(0, RevisionBytes));
+        }
+    }
+
+    /// <summary>Bytes of the hash a revision keeps (32 hex digits).</summary>
+    public const int RevisionBytes = 16;
+
     /// <summary>The list in the stored order (ordinal), so the audit row's two sides compare line by line.</summary>
     public static IReadOnlyList<string> Sorted(IEnumerable<string> extensions) =>
         extensions.Order(StringComparer.Ordinal).ToArray();
@@ -36,10 +59,23 @@ public sealed record AdminFilePolicy(long MaxFileBytes, IReadOnlyList<string> Bl
 /// <summary>Who changed the policy: the session's user and the request's client address (the audit row only, never logged).</summary>
 public readonly record struct AdminFileActor(Guid UserId, string? IpAddress);
 
+/// <summary>What <see cref="AdminFileStore.WritePolicyAsync"/> did.</summary>
+public enum AdminPolicyWriteOutcome
+{
+    /// <summary>The policy was replaced and the audit row written.</summary>
+    Changed,
+
+    /// <summary>The stored policy already had these values: no write, no audit row.</summary>
+    Unchanged,
+
+    /// <summary>The stored policy is not the one the write was based on: nothing written.</summary>
+    Conflict,
+}
+
 /// <summary>The outcome of <see cref="AdminFileStore.WritePolicyAsync"/>.</summary>
-/// <param name="Stored">The policy now stored.</param>
-/// <param name="Changed">False when the stored policy already had these values (no write, no audit row).</param>
-public sealed record AdminPolicyWrite(AdminFilePolicy Stored, bool Changed);
+/// <param name="Stored">The policy stored now (after the write, or the one that refused it).</param>
+/// <param name="Outcome">What happened.</param>
+public sealed record AdminPolicyWrite(AdminFilePolicy Stored, AdminPolicyWriteOutcome Outcome);
 
 /// <summary>The state a list shows (the wire's <c>state</c>), stored as <see cref="ScanStatus"/>.</summary>
 public enum AdminFileListState : byte
@@ -57,22 +93,34 @@ public enum AdminFileListState : byte
 /// <summary>Where a page of a list ended: the last row's completion time and id (the list is newest first).</summary>
 public readonly record struct AdminFilePosition(DateTime CreatedAt, Guid Id);
 
-/// <summary>One file of a list. Never its name (K11 a): the row's name column is not read.</summary>
+/// <summary>
+/// One file of a list. Never its name, conversation or message (K11 a): those columns are not read. The harmful list reads
+/// the sender, the SHA-256 and the content's state; the other two read the reason and the node, and neither of the first two.
+/// </summary>
 public sealed record AdminFileRow(
     Guid Id,
-    Guid ConversationId,
-    Guid UploaderId,
     string MediaType,
     long SizeBytes,
     ScanStatus State,
     DateTime CreatedAt,
-    byte[]? Sha256,
-    Guid? MessageId,
     DateTime? ScannedAt,
-    DateTime? ContentDeletedAt);
+    Guid? UploaderId = null,
+    byte[]? Sha256 = null,
+    DateTime? ContentDeletedAt = null,
+    ScanDetail? Detail = null,
+    string? ScannedBy = null);
 
 /// <summary>A page of a list; <see cref="Next"/> is set when another page exists.</summary>
 public sealed record AdminFilePage(IReadOnlyList<AdminFileRow> Rows, AdminFilePosition? Next);
+
+/// <summary>A node's scanner proof as stored (<c>scanner_proofs</c>).</summary>
+public sealed record AdminScannerProof(bool Detected, string Provider, string ProviderVersion, long ProvenBytes, DateTime CheckedAt);
+
+/// <summary>A node registered with the worker role, and its proof if it ever made one.</summary>
+public sealed record AdminScannerNode(string NodeId, bool Alive, DateTime LastSeenAt, AdminScannerProof? Proof);
+
+/// <summary>The answer of <see cref="AdminFileStore.ReadScannersAsync"/>: the stored file limit and the worker nodes.</summary>
+public sealed record AdminScannerState(long FileLimitBytes, IReadOnlyList<AdminScannerNode> Nodes);
 
 /// <summary>
 /// The SQL of the admin file routes (m4-admin-files): the policy row read without the cache (the panel shows what is
@@ -115,11 +163,17 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
 
     // IX_attachments_by_state (scan_status, created_at) INCLUDE (kind, conversation_id, uploader_id, message_id,
     // media_type, size_bytes, sha256, scanned_at, content_deleted_at) WHERE scan_status IN (2, 3, 4): one backward range
-    // per page, every column from the index (its key ends with the clustered key, id, so the order needs no sort). The
-    // state is a literal on purpose: SQL Server does not match a parameterized predicate to a filtered index. Files only
-    // (kind = 0, from the index): a thumbnail is never bound and has no row of its own on the wire.
-    private const string ListColumns =
-        "SELECT TOP (@take) id, conversation_id, uploader_id, media_type, size_bytes, created_at, sha256, message_id, scanned_at, content_deleted_at FROM attachments";
+    // per page (its key ends with the clustered key, id, so the order needs no sort). The state is a literal on purpose:
+    // SQL Server does not match a parameterized predicate to a filtered index. Files only (kind = 0, from the index): a
+    // thumbnail is never bound and has no row of its own on the wire. Each list reads only what it shows (K11 a): never
+    // file_name, conversation_id or message_id. The harmful list is covered by the index; the other two read scan_detail
+    // and scanned_by, which the index does not include, with one clustered key lookup per row of the page (at most 501;
+    // adding them to the index is a migration, M4 has its one).
+    private const string HarmfulColumns =
+        "SELECT TOP (@take) id, media_type, size_bytes, created_at, scanned_at, uploader_id, sha256, content_deleted_at FROM attachments";
+
+    private const string SignalColumns =
+        "SELECT TOP (@take) id, media_type, size_bytes, created_at, scanned_at, scan_detail, scanned_by FROM attachments";
 
     private static readonly FrozenDictionary<AdminFileListState, (string First, string After)> ListSql =
         new[] { AdminFileListState.Harmful, AdminFileListState.Failed, AdminFileListState.NotScanned }
@@ -127,12 +181,30 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
                 static state => state,
                 static state =>
                 {
+                    string columns = state == AdminFileListState.Harmful ? HarmfulColumns : SignalColumns;
                     string where = $" WHERE scan_status = {(byte)state} AND kind = 0";
                     const string Order = " ORDER BY created_at DESC, id DESC;";
                     return (
-                        ListColumns + where + Order,
-                        ListColumns + where + " AND (created_at < @at OR (created_at = @at AND id < @id))" + Order);
+                        columns + where + Order,
+                        columns + where + " AND (created_at < @at OR (created_at = @at AND id < @id))" + Order);
                 });
+
+    /// <summary>Most worker nodes the scanner read answers.</summary>
+    public const int MaxScannerNodes = 100;
+
+    // One round trip, two small reads: the stored limit (absent row: the default), then every node registered with the
+    // worker role (cluster_nodes holds a handful of rows; no index is needed) with its proof (scanner_proofs' key). Alive
+    // is judged by the SQL Server clock, as the cluster judges it.
+    private const string ScannersSql = """
+        SELECT max_file_bytes FROM file_policy WHERE id = 1;
+        SELECT TOP (@max) n.node_id, n.last_seen_at,
+               CAST(CASE WHEN n.last_seen_at >= DATEADD(millisecond, -@alive_ms, CAST(SYSUTCDATETIME() AS datetime2(3))) THEN 1 ELSE 0 END AS bit),
+               p.provider, p.provider_version, p.proven_size_bytes, p.detected, p.checked_at
+          FROM dbo.cluster_nodes AS n
+          LEFT JOIN dbo.scanner_proofs AS p ON p.node_id = n.node_id
+         WHERE (n.roles & @worker) = @worker
+         ORDER BY n.node_id;
+        """;
 
     // Errors after which the same request can succeed (the chat path's set): connection loss, timeouts, deadlock
     // victim, lock timeout, failover and availability. Class >= 20 (connection broken) counts too.
@@ -159,11 +231,15 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
 
     /// <summary>
     /// Replaces the policy (the caller validated it) and writes the audit row in the same transaction: who, from what, to
-    /// what. Nothing changes and no row is written when the stored policy already has these values.
+    /// what. Refused (<see cref="AdminPolicyWriteOutcome.Conflict"/>, nothing written) when the stored policy's revision is
+    /// not <paramref name="basedOn"/>: the comparison is made on the row read under the write's own lock, so two writers
+    /// serialize and the second one is refused. Nothing changes and no row is written when the stored policy already has
+    /// these values.
     /// </summary>
-    public Task<AdminPolicyWrite> WritePolicyAsync(AdminFilePolicy policy, AdminFileActor actor, CancellationToken cancellationToken)
+    public Task<AdminPolicyWrite> WritePolicyAsync(AdminFilePolicy policy, string basedOn, AdminFileActor actor, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(basedOn);
         return RunAsync(
             async ct =>
             {
@@ -176,10 +252,16 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
                 }
 
                 AdminFilePolicy from = stored ?? AdminFilePolicy.Default;
+                if (!string.Equals(from.Revision, basedOn, StringComparison.Ordinal))
+                {
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
+                    return new AdminPolicyWrite(from, AdminPolicyWriteOutcome.Conflict);
+                }
+
                 if (stored is not null && stored.SameAs(policy))
                 {
                     await transaction.CommitAsync(ct).ConfigureAwait(false);
-                    return new AdminPolicyWrite(stored, Changed: false);
+                    return new AdminPolicyWrite(stored, AdminPolicyWriteOutcome.Unchanged);
                 }
 
                 DateTime now = Now();
@@ -201,7 +283,7 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return new AdminPolicyWrite(policy, Changed: true);
+                return new AdminPolicyWrite(policy, AdminPolicyWriteOutcome.Changed);
             },
             cancellationToken);
     }
@@ -232,22 +314,26 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
                 {
                     while (await reader.ReadAsync(ct).ConfigureAwait(false))
                     {
-                        byte[]? sha = await reader.IsDBNullAsync(6, ct).ConfigureAwait(false) ? null : await reader.GetFieldValueAsync<byte[]>(6, ct).ConfigureAwait(false);
-                        Guid? message = await reader.IsDBNullAsync(7, ct).ConfigureAwait(false) ? null : ReadId(reader, 7);
-                        DateTime? scanned = await reader.IsDBNullAsync(8, ct).ConfigureAwait(false) ? null : Utc(reader.GetDateTime(8));
-                        DateTime? contentDeleted = await reader.IsDBNullAsync(9, ct).ConfigureAwait(false) ? null : Utc(reader.GetDateTime(9));
-                        rows.Add(new AdminFileRow(
+                        // Common: id, media_type, size_bytes, created_at, scanned_at; then the list's own columns.
+                        var row = new AdminFileRow(
                             ReadId(reader, 0),
-                            reader.GetGuid(1),
-                            reader.GetGuid(2),
-                            reader.GetString(3),
-                            reader.GetInt64(4),
+                            reader.GetString(1),
+                            reader.GetInt64(2),
                             (ScanStatus)(byte)state,
-                            Utc(reader.GetDateTime(5)),
-                            sha,
-                            message,
-                            scanned,
-                            contentDeleted));
+                            Utc(reader.GetDateTime(3)),
+                            await reader.IsDBNullAsync(4, ct).ConfigureAwait(false) ? null : Utc(reader.GetDateTime(4)));
+                        rows.Add(state == AdminFileListState.Harmful
+                            ? row with
+                            {
+                                UploaderId = reader.GetGuid(5),
+                                Sha256 = await reader.IsDBNullAsync(6, ct).ConfigureAwait(false) ? null : await reader.GetFieldValueAsync<byte[]>(6, ct).ConfigureAwait(false),
+                                ContentDeletedAt = await reader.IsDBNullAsync(7, ct).ConfigureAwait(false) ? null : Utc(reader.GetDateTime(7)),
+                            }
+                            : row with
+                            {
+                                Detail = await reader.IsDBNullAsync(5, ct).ConfigureAwait(false) ? null : (ScanDetail)reader.GetByte(5),
+                                ScannedBy = await reader.IsDBNullAsync(6, ct).ConfigureAwait(false) ? null : reader.GetString(6),
+                            });
                     }
                 }
 
@@ -262,6 +348,42 @@ public sealed class AdminFileStore(SqlConnectionSource connections, TimeProvider
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// The stored file limit and every node registered with the worker role (at most <see cref="MaxScannerNodes"/>, by node
+    /// id) with its proof; <paramref name="aliveWindow"/> is the cluster's liveness window.
+    /// </summary>
+    public Task<AdminScannerState> ReadScannersAsync(TimeSpan aliveWindow, CancellationToken cancellationToken) =>
+        RunAsync(
+            async ct =>
+            {
+                await using SqlConnection connection = await connections.OpenAsync(ct).ConfigureAwait(false);
+                await using var command = new SqlCommand(ScannersSql, connection) { CommandTimeout = connections.CommandTimeoutSeconds };
+                command.Parameters.Add("@max", SqlDbType.Int).Value = MaxScannerNodes;
+                command.Parameters.Add("@alive_ms", SqlDbType.Int).Value = (int)Math.Clamp(aliveWindow.TotalMilliseconds, 1, int.MaxValue);
+                command.Parameters.Add("@worker", SqlDbType.Int).Value = (int)Yanki.Core.Hosting.NodeRole.Worker;
+                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                long limit = await reader.ReadAsync(ct).ConfigureAwait(false)
+                    ? Math.Clamp(reader.GetInt64(0), 1, FileContract.MaxFileBytesCeiling)
+                    : AdminFilePolicy.Default.MaxFileBytes;
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                var nodes = new List<AdminScannerNode>();
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    AdminScannerProof? proof = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
+                        ? null
+                        : new AdminScannerProof(
+                            reader.GetBoolean(6),
+                            reader.GetString(3),
+                            reader.GetString(4),
+                            reader.GetInt64(5),
+                            Utc(reader.GetDateTime(7)));
+                    nodes.Add(new AdminScannerNode(reader.GetString(0), reader.GetBoolean(2), Utc(reader.GetDateTime(1)), proof));
+                }
+
+                return new AdminScannerState(limit, nodes);
+            },
+            cancellationToken);
 
     /// <summary>The audit row's data: the policy before and after (ids and values only; nothing personal).</summary>
     internal static string AuditData(AdminFilePolicy from, AdminFilePolicy to, bool fromDefault) =>

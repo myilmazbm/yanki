@@ -5,6 +5,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Files;
@@ -28,6 +30,8 @@ namespace Yanki.Server.Endpoints.Admin;
 /// </summary>
 public static class AdminFileEndpoints
 {
+    private const string ConflictContentType = "application/problem+json";
+
     /// <summary>Registers <see cref="AdminFileEndpointServices"/>; called from <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c>.</summary>
     public static IServiceCollection AddYankiAdminFileEndpoints(this IServiceCollection services)
     {
@@ -49,15 +53,22 @@ public static class AdminFileEndpoints
 
         group.MapPut("/files/policy", SetPolicyAsync)
             .WithName("AdminSetFilePolicy")
-            .WithSummary("M4: replaces the file policy (audited).")
+            .WithSummary("M4: replaces the file policy (audited); refused with 409 when the stored policy is not the revision the write names.")
             .Accepts<FilePolicyDto>("application/json")
+            .Produces<FilePolicyConflictDto>(StatusCodes.Status409Conflict, ConflictContentType)
             .Problems(StatusCodes.Status400BadRequest)
             .RequireAuthz(AuthzAction.FilesPolicyWrite);
 
         group.MapGet("/files", ListFilesAsync)
             .WithName("AdminListFiles")
-            .WithSummary("M4: files in one state (harmful, failed or not scanned), newest first, paged; never a name or content.")
+            .WithSummary("M4: files in one state (harmful, failed or not scanned), newest first, paged; never a name, content, conversation or message.")
             .Problems(StatusCodes.Status400BadRequest)
+            .RequireAuthz(AuthzAction.FilesRead);
+
+        group.MapGet("/files/scanners", ListScannersAsync)
+            .WithName("AdminListFileScanners")
+            .WithSummary("M4: the scanner's state per worker node, as SQL holds it (proof, its age and size, last heartbeat).")
+            .Problems()
             .RequireAuthz(AuthzAction.FilesRead);
 
         return group;
@@ -87,12 +98,13 @@ public static class AdminFileEndpoints
 
     /// <summary>Replaces the file policy.</summary>
     // Answers the stored policy. The whole object or nothing (docs/protocol.md "Dosya yönetimi (M4)"): every field
-    // present and valid, else 400 and nothing is written. The write and its audit row (who, from what, to what) are one
-    // transaction; a write that changes nothing writes no row. This node's policy cache is dropped, but a read already in
-    // flight can store the old row again, so the bound is the same on every node, this one included: the row is read
-    // again within FilePolicyReader.CacheFor (30 s), and a client's Welcome carries it at its first connection after
-    // that (at most 60 s, PolicyWelcomeFileLimits).
-    internal static async Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> SetPolicyAsync(
+    // present and valid, the revision the write is based on included, else 400 and nothing is written. When the stored
+    // policy's revision is not that one (compared under the write's lock), 409 with the stored policy and nothing is
+    // written. The write and its audit row (who, from what, to what) are one transaction; a write that changes nothing
+    // writes no row. This node's policy cache is dropped, but a read already in flight can store the old row again, so the
+    // bound is the same on every node, this one included: the row is read again within FilePolicyReader.CacheFor (30 s),
+    // and a client's Welcome carries it at its first connection after that (at most 60 s, PolicyWelcomeFileLimits).
+    internal static async Task<Results<Ok<FilePolicyDto>, JsonHttpResult<FilePolicyConflictDto>, ProblemHttpResult>> SetPolicyAsync(
         HttpContext context,
         [FromServices] AdminFileEndpointServices services,
         CancellationToken cancellationToken)
@@ -102,11 +114,11 @@ public static class AdminFileEndpoints
             return AdminM3Http.NotFound();
         }
 
-        AdminFilePolicy? policy;
+        AdminFilePolicyWriteRequest? request;
         ChatHttp.RequestBody body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
         using (body.Document)
         {
-            if (body.Document is not { } document || (policy = AdminFilePolicyParser.Parse(document.RootElement)) is null)
+            if (body.Document is not { } document || (request = AdminFilePolicyParser.Parse(document.RootElement)) is null)
             {
                 return AdminM3Http.BadRequest(AdminFilePolicyParser.Rule);
             }
@@ -120,11 +132,31 @@ public static class AdminFileEndpoints
         try
         {
             AdminPolicyWrite written = await store.WritePolicyAsync(
-                policy,
+                request.Policy,
+                request.BasedOn,
                 new AdminFileActor(principal.UserId, context.Connection.RemoteIpAddress?.ToString()),
                 cancellationToken);
-            services.Policy?.Invalidate();
-            services.Logger.FilePolicyWritten(written.Changed ? "changed" : "unchanged");
+            switch (written.Outcome)
+            {
+                case AdminPolicyWriteOutcome.Conflict:
+                    services.Logger.FilePolicyWritten("refused (stale revision)");
+                    return TypedResults.Json(
+                        new FilePolicyConflictDto(
+                            "Conflict",
+                            StatusCodes.Status409Conflict,
+                            "The stored file policy is not the revision this write is based on; nothing was written. Read it again.",
+                            ToDto(written.Stored)),
+                        contentType: ConflictContentType,
+                        statusCode: StatusCodes.Status409Conflict);
+                case AdminPolicyWriteOutcome.Changed:
+                    services.Policy?.Invalidate();
+                    services.Logger.FilePolicyWritten("changed");
+                    break;
+                default:
+                    services.Logger.FilePolicyWritten("unchanged");
+                    break;
+            }
+
             return TypedResults.Ok(ToDto(written.Stored));
         }
         catch (DataUnavailableException ex)
@@ -177,21 +209,79 @@ public static class AdminFileEndpoints
         }
     }
 
-    private static FilePolicyDto ToDto(AdminFilePolicy policy) =>
-        new(policy.MaxFileBytes, policy.BlockedExtensions, policy.UnscannedDownloadAllowed);
+    /// <summary>The scanner's state per worker node.</summary>
+    // One round trip (AdminFileStore.ReadScannersAsync): the stored limit and the worker nodes of cluster_nodes with their
+    // scanner_proofs rows. The expiry is computed here with this node's Yanki:Files:ScannerProofMaxAgeDays (the answer
+    // names it), on the server clock as the check job judges it. "Holds" is what SQL can say: detected, not expired,
+    // covering the limit. The provider registered on the node now, Defender's status and whether scanning is switched on
+    // are the node's own; yanki doctor on the node shows them.
+    internal static async Task<Results<Ok<AdminFileScannersResponse>, ProblemHttpResult>> ListScannersAsync(
+        [FromServices] AdminFileEndpointServices services,
+        CancellationToken cancellationToken)
+    {
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
 
+        try
+        {
+            AdminScannerState state = await store.ReadScannersAsync(IClusterNodeRegistry.DefaultMaxAge, cancellationToken);
+            DateTime now = services.Time.GetUtcNow().UtcDateTime;
+            int maxAgeDays = services.ProofMaxAgeDays;
+            TimeSpan maxAge = TimeSpan.FromDays(maxAgeDays);
+            var nodes = state.Nodes.Select(node =>
+            {
+                AdminScannerProofDto? proof = null;
+                bool holds = false;
+                if (node.Proof is { } p)
+                {
+                    DateTime expiresAt = p.CheckedAt + maxAge;
+                    bool expired = now > expiresAt;
+                    bool covers = p.ProvenBytes >= state.FileLimitBytes;
+                    holds = p.Detected && !expired && covers;
+                    proof = new AdminScannerProofDto(
+                        p.Detected, p.Provider, p.ProviderVersion, p.ProvenBytes, Utc(p.CheckedAt), Utc(expiresAt), expired, covers);
+                }
+
+                return new AdminFileScannerNodeDto(node.NodeId, node.Alive, Utc(node.LastSeenAt), holds, proof);
+            }).ToList();
+            return TypedResults.Ok(new AdminFileScannersResponse(state.FileLimitBytes, maxAgeDays, nodes));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/files/scanners", ex);
+        }
+    }
+
+    private static FilePolicyDto ToDto(AdminFilePolicy policy) =>
+        new(policy.MaxFileBytes, policy.BlockedExtensions, policy.UnscannedDownloadAllowed, policy.Revision);
+
+    // K11 (a): each list carries only what its purpose needs (the store reads nothing else).
     private static AdminFileDto ToDto(AdminFileRow row) => new(
         row.Id,
-        row.ConversationId,
-        row.UploaderId,
         row.MediaType,
         row.SizeBytes,
         UploadAnswers.State(row.State),
         Utc(row.CreatedAt),
-        row.Sha256 is { Length: 32 } sha ? Convert.ToHexStringLower(sha) : null,
-        row.MessageId,
         row.ScannedAt is { } scanned ? Utc(scanned) : null,
-        row.ContentDeletedAt is not null);
+        UploaderId: row.UploaderId,
+        Sha256: row.Sha256 is { Length: 32 } sha ? Convert.ToHexStringLower(sha) : null,
+        ContentDeleted: row.ContentDeletedAt is not null,
+        Detail: row.Detail is { } detail ? DetailName(detail) : null,
+        Node: row.ScannedBy);
+
+    /// <summary>The wire's name of a <see cref="Yanki.Core.Domain.ScanDetail"/>.</summary>
+    internal static string? DetailName(Yanki.Core.Domain.ScanDetail detail) => detail switch
+    {
+        Yanki.Core.Domain.ScanDetail.PartMismatch => "part-mismatch",
+        Yanki.Core.Domain.ScanDetail.ScannerError => "scanner-error",
+        Yanki.Core.Domain.ScanDetail.TimedOut => "timed-out",
+        Yanki.Core.Domain.ScanDetail.DeadLettered => "dead-lettered",
+        Yanki.Core.Domain.ScanDetail.NoProof => "no-proof",
+        Yanki.Core.Domain.ScanDetail.ScanningOff => "scanning-off",
+        _ => null,
+    };
 
     private static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
@@ -217,9 +307,13 @@ public static class AdminFileEndpoints
 public sealed class AdminFileEndpointServices(
     TimeProvider time,
     ILogger<AdminFileEndpointServices> logger,
+    IOptions<FilesOptions> files,
     SqlConnectionSource? connections = null,
     FilePolicyReader? policy = null)
 {
+    /// <summary>This node's <c>Yanki:Files:ScannerProofMaxAgeDays</c> (the scanner read's expiry times).</summary>
+    public int ProofMaxAgeDays { get; } = (files ?? throw new ArgumentNullException(nameof(files))).Value.ScannerProofMaxAgeDays;
+
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
 
@@ -243,23 +337,32 @@ public sealed class AdminFileEndpointServices(
     }
 }
 
+/// <summary>A parsed policy write: the new policy and the revision of the stored policy it was based on.</summary>
+internal sealed record AdminFilePolicyWriteRequest(AdminFilePolicy Policy, string BasedOn);
+
 /// <summary>
 /// The body of <c>PUT /api/v1/admin/files/policy</c>: the whole object or nothing (docs/protocol.md "Dosya yönetimi
 /// (M4)"). <c>maxFileBytes</c> an int64 (a decimal string, or a JSON integer) from 1 to 128 MiB
 /// (<see cref="FileContract.MaxFileBytesCeiling"/>, whether scanning is on or off: T13); <c>blockedExtensions</c> at
 /// most 200 distinct entries of <see cref="FileContract.IsValidBlockedExtension"/> (no normalisation: an upper-case or
-/// dotted entry is refused, not corrected); <c>unscannedDownloadAllowed</c> a boolean. Other members are ignored.
+/// dotted entry is refused, not corrected); <c>unscannedDownloadAllowed</c> a boolean; <c>revision</c> the revision of
+/// the policy the write is based on, 32 lower-case hex digits (required: a script cannot skip the check). Other members
+/// are ignored.
 /// </summary>
 internal static class AdminFilePolicyParser
 {
     /// <summary>The fixed text of every 400 (never an echo of the request).</summary>
     public const string Rule =
-        "Body: {\"maxFileBytes\": \"1 to 134217728\", \"blockedExtensions\": [at most 200 distinct lower-case extensions without the dot, 1-32 of a-z 0-9 - _, the first a-z 0-9], \"unscannedDownloadAllowed\": true | false}.";
+        "Body: {\"maxFileBytes\": \"1 to 134217728\", \"blockedExtensions\": [at most 200 distinct lower-case extensions without the dot, 1-32 of a-z 0-9 - _, the first a-z 0-9], \"unscannedDownloadAllowed\": true | false, \"revision\": \"the revision of the policy read (32 lower-case hex digits)\"}.";
 
-    /// <summary>The policy, or null when any field is missing or invalid.</summary>
-    public static AdminFilePolicy? Parse(JsonElement root)
+    /// <summary>The write, or null when any field is missing or invalid.</summary>
+    public static AdminFilePolicyWriteRequest? Parse(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("revision", out JsonElement revision)
+            || revision.ValueKind != JsonValueKind.String
+            || revision.GetString() is not { Length: AdminFilePolicy.RevisionBytes * 2 } basedOn
+            || !basedOn.All(static c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f')
             || !root.TryGetProperty("maxFileBytes", out JsonElement max)
             || !root.TryGetProperty("blockedExtensions", out JsonElement blocked)
             || !root.TryGetProperty("unscannedDownloadAllowed", out JsonElement allow)
@@ -285,7 +388,9 @@ internal static class AdminFilePolicyParser
             }
         }
 
-        return new AdminFilePolicy(maxFileBytes, AdminFilePolicy.Sorted(extensions), allow.GetBoolean());
+        return new AdminFilePolicyWriteRequest(
+            new AdminFilePolicy(maxFileBytes, AdminFilePolicy.Sorted(extensions), allow.GetBoolean()),
+            basedOn);
     }
 
     // The wire writes an int64 as a decimal string; a JSON integer is read too (as the DTO's LongAsString reads it).
