@@ -225,7 +225,7 @@ public sealed class ClusterOptions
 
         // The node publishes the address as the host its peers dial: a zone index ('%3') is this machine's interface
         // number and means nothing on another machine, and a link-local address is reachable only on one link.
-        if (parsed.ScopeId != 0 || parsed.IsIPv6LinkLocal || text.Contains('%', StringComparison.Ordinal))
+        if (parsed.AddressFamily == AddressFamily.InterNetworkV6 && (parsed.ScopeId != 0 || parsed.IsIPv6LinkLocal))
         {
             error = $"Yanki:Cluster:MeshListenAddress '{text}' is a link-local address, which other nodes cannot dial reliably: {Hint}.";
             return false;
