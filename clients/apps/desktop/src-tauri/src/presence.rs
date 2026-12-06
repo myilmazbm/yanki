@@ -19,6 +19,12 @@
 //! while the session is believed locked or disconnected, so a missed notification cannot leave the page "not active"
 //! for good). It is looked at again on every message that can change it (activation, size, show, session, power) and
 //! once a second besides: the decision is a few calls, never a cost the user feels.
+//!
+//! **Windows sign-out and shutdown** take the orderly quit's first step: when Windows asks whether the session may end
+//! (`WM_QUERYENDSESSION`) and when it says it ends (`WM_ENDSESSION`, `wParam` true), the page is told it is not looked
+//! at and the WebView goes invisible, so the page stores what it holds. The shell adds no wait, never refuses or
+//! delays the end, shows nothing and passes the message on. An end called off (`WM_ENDSESSION`, `wParam` false) gives
+//! the page back: visible, and active again if the window is.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -28,9 +34,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetForegroundWindow, IsIconic, IsWindowVisible, KillTimer, SetTimer, GA_ROOTOWNER, WM_ACTIVATE,
-    WM_ACTIVATEAPP, WM_DESTROY, WM_POWERBROADCAST, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE,
-    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
-    WTS_SESSION_UNLOCK,
+    WM_ACTIVATEAPP, WM_DESTROY, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 use crate::shell::Shell;
@@ -55,6 +61,8 @@ pub struct Facts {
     pub disconnected: bool,
     /// The application is quitting (`leave`).
     pub leaving: bool,
+    /// Windows asked whether the session may end, or said it ends, and has not called it off (`SessionEnd`).
+    pub session_ending: bool,
     /// The window has been shown at least once in this run.
     pub ever_visible: bool,
     /// This run started for the tray (`--background`, or after an update handed over in the tray).
@@ -63,12 +71,12 @@ pub struct Facts {
 
 /// The person can see and use the window.
 pub fn active(f: &Facts) -> bool {
-    f.visible && !f.minimized && f.foreground && !f.locked && !f.disconnected && !f.leaving
+    f.visible && !f.minimized && f.foreground && !f.locked && !f.disconnected && !f.leaving && !f.session_ending
 }
 
 /// The WebView is visible (the page's `visibilityState`).
 pub fn webview_visible(f: &Facts) -> bool {
-    if f.leaving {
+    if f.leaving || f.session_ending {
         false
     } else if f.ever_visible {
         f.visible && !f.minimized
@@ -85,6 +93,41 @@ pub fn after_session_event(code: u32, locked: bool, disconnected: bool) -> Optio
         WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => Some((locked, true)),
         WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => Some((locked, false)),
         _ => None,
+    }
+}
+
+/// What Windows says about the end of the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// `WM_QUERYENDSESSION`: may the session end (sign-out, shutdown, restart)?
+    Query,
+    /// `WM_ENDSESSION` with a true `wParam`: it ends.
+    Ends,
+    /// `WM_ENDSESSION` with a false `wParam`: the end was called off.
+    CalledOff,
+}
+
+impl SessionEnd {
+    pub fn from_message(msg: u32, wparam: usize) -> Option<Self> {
+        match msg {
+            WM_QUERYENDSESSION => Some(Self::Query),
+            WM_ENDSESSION if wparam != 0 => Some(Self::Ends),
+            WM_ENDSESSION => Some(Self::CalledOff),
+            _ => None,
+        }
+    }
+
+    /// The name a test run gives it (`--test-presence session-query|session-end|session-called-off`) and the log's.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Query => "session-query",
+            Self::Ends => "session-end",
+            Self::CalledOff => "session-called-off",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Query, Self::Ends, Self::CalledOff].into_iter().find(|w| w.name() == name)
     }
 }
 
@@ -105,6 +148,7 @@ struct State {
     locked: bool,
     disconnected: bool,
     leaving: bool,
+    session_ending: bool,
     ever_visible: bool,
     /// The session notifications are registered (else the session is read on every look).
     registered: bool,
@@ -119,6 +163,50 @@ struct State {
     /// event and a command's answer travel by different ways and can overtake each other).
     seq: u64,
     webview: Option<bool>,
+}
+
+/// One decision: the facts, whether they changed, what the page is told (`(active, seq)`) and what the WebView is set
+/// to, each only when it changed.
+struct Decision {
+    facts: Facts,
+    changed: bool,
+    tell: Option<(bool, u64)>,
+    show: Option<bool>,
+}
+
+impl State {
+    /// Windows's word on the end of the session. Called off, only the session's end is undone: a quit under way stays.
+    fn session_end(&mut self, what: SessionEnd) {
+        self.session_ending = what != SessionEnd::CalledOff;
+    }
+
+    /// Decides from the window as read (`visible`, `minimized`, `foreground`) and the state held.
+    fn decide(&mut self, visible: bool, minimized: bool, foreground: bool, tray_start: bool) -> Decision {
+        self.ever_visible |= visible;
+        let facts = Facts {
+            visible,
+            minimized,
+            foreground: self.test_foreground.unwrap_or(foreground),
+            locked: self.locked,
+            disconnected: self.disconnected,
+            leaving: self.leaving,
+            session_ending: self.session_ending,
+            ever_visible: self.ever_visible,
+            tray_start,
+        };
+        let changed = self.last != Some(facts);
+        self.last = Some(facts);
+        let now_active = active(&facts);
+        let now_shown = webview_visible(&facts);
+        let tell = (self.told != Some(now_active)).then(|| {
+            self.seq += 1;
+            (now_active, self.seq)
+        });
+        self.told = Some(now_active);
+        let show = (self.webview != Some(now_shown)).then_some(now_shown);
+        self.webview = Some(now_shown);
+        Decision { facts, changed, tell, show }
+    }
 }
 
 /// The shell's part of one run (held by `Shell`).
@@ -231,6 +319,13 @@ unsafe extern "system" fn subclass(
             return LRESULT(0);
         }
         WM_WTSSESSION_CHANGE => later(Some(wparam.0 as u32)),
+        // At once, before the message is passed on: after a true WM_ENDSESSION returns, the process may end at any
+        // moment (tao ends it itself). Nothing here waits; the answer is DefSubclassProc's, as before.
+        WM_QUERYENDSESSION | WM_ENDSESSION => {
+            if let (Some(app), Some(what)) = (APP.get(), SessionEnd::from_message(msg, wparam.0)) {
+                on_session_end(app, what, false);
+            }
+        }
         WM_ACTIVATE | WM_ACTIVATEAPP | WM_SIZE | WM_SHOWWINDOW | WM_POWERBROADCAST => later(None),
         WM_DESTROY => unsafe {
             let _ = KillTimer(Some(hwnd), TIMER_ID);
@@ -272,6 +367,15 @@ pub fn on_session_event(app: &AppHandle, code: u32, test: bool) {
     update(app);
 }
 
+/// The session ends, or its end was called off: Windows's word (the window's messages), or a test run's (`test`, the
+/// same handler). On the main thread; synchronous: the WebView is set and the page told before this returns.
+pub fn on_session_end(app: &AppHandle, what: SessionEnd, test: bool) {
+    let shell = app.state::<Shell>();
+    shell.presence.with(|s| s.session_end(what));
+    shell.log.event("presence.session-end", json!({ "what": what.name(), "test": test }));
+    update(app);
+}
+
 /// A test run stands for the foreground window (`Some`), or gives it back to Windows (`None`).
 pub fn set_test_foreground(app: &AppHandle, foreground: Option<bool>) {
     app.state::<Shell>().presence.with(|s| s.test_foreground = foreground);
@@ -302,41 +406,20 @@ pub fn update(app: &AppHandle) {
     let reread = shell.presence.with(|s| !s.test_session && (s.locked || s.disconnected || !s.registered));
     let session = if reread { read_session() } else { None };
     let tray_start = shell.config.background;
-    let (facts, changed, tell, show) = shell.presence.with(|s| {
+    let Decision { facts, changed, tell, show } = shell.presence.with(|s| {
         if let Some((locked, disconnected)) = session {
             s.locked = locked;
             s.disconnected = disconnected;
         }
-        s.ever_visible |= visible;
-        let facts = Facts {
-            visible,
-            minimized,
-            foreground: s.test_foreground.unwrap_or(foreground),
-            locked: s.locked,
-            disconnected: s.disconnected,
-            leaving: s.leaving,
-            ever_visible: s.ever_visible,
-            tray_start,
-        };
-        let changed = s.last != Some(facts);
-        s.last = Some(facts);
-        let now_active = active(&facts);
-        let now_shown = webview_visible(&facts);
-        let tell = (s.told != Some(now_active)).then(|| {
-            s.seq += 1;
-            (now_active, s.seq)
-        });
-        s.told = Some(now_active);
-        let show = (s.webview != Some(now_shown)).then_some(now_shown);
-        s.webview = Some(now_shown);
-        (facts, changed, tell, show)
+        s.decide(visible, minimized, foreground, tray_start)
     });
     if changed {
         shell.log.event(
             "presence",
             json!({ "active": active(&facts), "webviewVisible": webview_visible(&facts), "visible": facts.visible,
                     "minimized": facts.minimized, "foreground": facts.foreground, "locked": facts.locked,
-                    "disconnected": facts.disconnected, "leaving": facts.leaving }),
+                    "disconnected": facts.disconnected, "leaving": facts.leaving,
+                    "sessionEnding": facts.session_ending }),
         );
     }
     if let Some(shown) = show {
@@ -402,5 +485,40 @@ mod tests {
         assert_eq!(after_session_event(WTS_REMOTE_CONNECT, false, true), Some((false, false)));
         assert_eq!(after_session_event(WTS_CONSOLE_CONNECT, false, true), Some((false, false)));
         assert_eq!(after_session_event(5, true, true), None);
+    }
+
+    #[test]
+    fn session_end_messages() {
+        assert_eq!(SessionEnd::from_message(WM_QUERYENDSESSION, 0), Some(SessionEnd::Query));
+        assert_eq!(SessionEnd::from_message(WM_ENDSESSION, 1), Some(SessionEnd::Ends));
+        assert_eq!(SessionEnd::from_message(WM_ENDSESSION, 0), Some(SessionEnd::CalledOff));
+        assert_eq!(SessionEnd::from_message(WM_SIZE, 1), None);
+        for what in [SessionEnd::Query, SessionEnd::Ends, SessionEnd::CalledOff] {
+            assert_eq!(SessionEnd::from_name(what.name()), Some(what));
+        }
+    }
+
+    #[test]
+    fn a_session_end_called_off_gives_the_page_back() {
+        // The window shown and in front, as read on every look.
+        let look = |s: &mut State| {
+            let d = s.decide(true, false, true, false);
+            (active(&d.facts), d.tell, d.show)
+        };
+        let mut s = State::default();
+        assert_eq!(look(&mut s), (true, Some((true, 1)), Some(true)));
+        // Windows asks, then says it ends: not active and invisible at the first word, nothing more at the second.
+        s.session_end(SessionEnd::Query);
+        assert_eq!(look(&mut s), (false, Some((false, 2)), Some(false)));
+        s.session_end(SessionEnd::Ends);
+        assert_eq!(look(&mut s), (false, None, None));
+        // Called off: visible and active again, under a newer number.
+        s.session_end(SessionEnd::CalledOff);
+        assert_eq!(look(&mut s), (true, Some((true, 3)), Some(true)));
+        // Asked and called off while the person quits: the quit stays.
+        s.session_end(SessionEnd::Query);
+        s.leaving = true;
+        s.session_end(SessionEnd::CalledOff);
+        assert_eq!(look(&mut s), (false, Some((false, 4)), Some(false)));
     }
 }

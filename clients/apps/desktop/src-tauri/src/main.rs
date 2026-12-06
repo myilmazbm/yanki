@@ -153,7 +153,13 @@ fn test_presence(app: &AppHandle, what: &str) {
                 let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(h.0 as _), command) };
             }
         }
-        _ => {}
+        // The end of the session (`session-query`, `session-end`, `session-called-off`), through the handler the
+        // window's messages call: nothing is sent to Windows and nothing system-wide happens.
+        other => {
+            if let Some(end) = presence::SessionEnd::from_name(other) {
+                presence::on_session_end(app, end, true);
+            }
+        }
     }
 }
 

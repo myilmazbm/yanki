@@ -41,7 +41,8 @@ pub struct Config {
     pub test_tray_item: Option<String>,
     /// What a second test launch says about the window and the session (presence.rs): `foreground`, `background` or
     /// `auto` (the foreground window, as Windows says again), `lock`, `unlock`, `disconnect`, `connect` (a session
-    /// event, as Windows sends it), `minimize`, `restore` (the window, without activation).
+    /// event, as Windows sends it), `minimize`, `restore` (the window, without activation), `session-query`,
+    /// `session-end`, `session-called-off` (the end of the session, through the handler the window's messages call).
     pub test_presence: Option<String>,
     /// The moment the page is given before the process ends (ms), in place of `ui::LEAVE_GRACE_MS`.
     pub test_leave_grace_ms: Option<u64>,
