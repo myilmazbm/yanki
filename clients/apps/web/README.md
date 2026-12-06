@@ -130,22 +130,33 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   şey açılmadan nedeniyle reddedilir; yasaklı tür politikası duyurulmaz, açmada (dosyanın hiçbir baytı gitmeden) sunucu reddeder
   ve dosya yalnız "çıkar" seçeneğiyle kalır. Yazma alanındaki metin açıklamadır: yüklemeler bitip mesaj sıraya girene kadar
   alanı izler, sonra alan boşalır; o sırada Enter metni tek başına göndermez. Bir alanın yalnız en eski kümesi açıklama taşır.
+  **Bu kural kesin değildir (liderin kararını bekliyor):** küçük dosya açıklama yazılmadan yüklenip mesaj kendiliğinden sıraya
+  girdiğinde açıklama eksik ya da yarım gider; başarısız ya da yavaş bir küme o alanda düz mesaj gönderimini engeller.
 - **Önizleme ve indirme kuralı** (`view/rule.ts`): dosyanın baytları yalnız temiz ya da (politika izin verirken) taranmadı
   durumunda; önizleme yalnız "önizlemesi var" iken ve dosya temizken ya da politika izin verirken taranıyor/taranmadı iken
   istenir; önizlemenin `404`'ü o görünüm için kesindir (durum ya da politika değişmedikçe yeniden istenmez). Önizleme kutusu
   ekranda görününce istenir ve `blob:` adresiyle çizilir; yer tutucu (blurhash) tuvale çizilir.
 - **Küçük resim** (`runtime/thumbnail.ts`): `createImageBitmap` yön bilgisini uygular ve tarayıcının görsel çözücüsünde çözer ve
   küçültür; JPEG (en uzun kenar 480 px) ve blurhash (4 × 3) üretilir; dosyalar sırayla, bellekte bir görselin çözülmüş hâli
-  durur; 50 MiB'tan büyük ya da çözülemeyen görsel önizlemesiz gider. Edge'de (bu makine, başsız) 6000 × 4000 bir fotoğraf
+  durur; 50 MiB'tan büyük ya da çözülemeyen görsel önizlemesiz gider. Çözmeden önce boyut görsel öğesinin başlık okumasıyla
+  (`naturalWidth`/`naturalHeight`, çizilmeyen öğe çözülmez) alınır; 100 megapikselden büyük görsel (birkaç MB'lık bir tarama
+  ya da harita 20000 × 20000 olabilir, çözülmüşü 1,6 GB) hiç çözülmez, boyutlarıyla ve küçük resimsiz gider. Edge'de (bu makine, başsız) 6000 × 4000 bir fotoğraf
   (19 MB JPEG) 181 ms, 4000 × 3000 ~110 ms sürdü; sayfanın iş parçacığındaki en uzun bekleme ~30 ms, uzun görev yok; geçici
   bellek çözülmüş görsel kadardır (6000 × 4000 × 4 = 96 MB).
+- **Aramada dosya mesajı** yalnız açıklamasıyla bulunur: arama indeksi her mesajı belge yapar, açıklamasız dosya mesajının metni
+  boştur ve metinli bir sorguyla eşleşmez; dosya adı indekste yoktur. Yalnız süzgeçli (metinsiz) bir sorgu onu getirebilir;
+  sonuç ek bilgisi taşımadığından satır "metni olmayan mesaj" der (`features/search`). `has:file` (T15) için sonucun dosya
+  bilgisini taşıması gerekir.
 - **PDF M4'te yalnız iner.** Uygulama içi çizici (pdf.js 6.5, npm paketinden ölçüldü) tembel olarak 504 kB (gzip; ana parça
   133,5 + çalışan 370,4 kB) getirirdi: dosya arayüzünün bütün tembel parçalarının 20 katından fazla; önerilen bütçe 25 kB'tı.
   Bütçe koşulu tutmadığı için üretim CSP'si altında çalıştırılmadı (çalışan dosyası ve WebAssembly çözücüleri ayrıca
   sınanmalıydı); bağımlılık eklemek de kilit dosyası donmuş olduğundan bu paketin dışında.
-- **Ayrılırken ve yenilerken**: süren yükleme çıkış uyarısında ve sekme devrinde bekleyen iş sayılır, sayfadan ayrılırken
-  tarayıcı sorar; yenilemeden sonra yeni sayfa yüklemeyi sunucuda iptal eder ve "yükleme iptal oldu, yeniden ekleyin" der.
-  Oturum kapatma ve sekme devri yüklemeleri sunucuda da siler.
+- **Ayrılırken ve yenilerken**: süren yükleme, küçük resmi hazırlanan seçim ve tembel parçanın henüz almadığı dosyalar çıkış
+  uyarısında bekleyen iş sayılır, sayfadan ayrılırken tarayıcı sorar; yenilemeden sonra yeni sayfa yüklemeyi sunucuda iptal eder
+  ve "yükleme iptal oldu, yeniden ekleyin" der. Oturum kapatma yüklemeleri sunucuda da siler. Sekme devrinde eski sekme
+  aktarımları durdurur ve kaydı bırakır; devralan sekme, yenilemedeki gibi, yüklemeleri sunucuda iptal eder ve hangi dosyaların
+  yeniden ekleneceğini söyler. Devir anında küçük resmi hazırlanan ya da tembel parçayı bekleyen seçim (dosyayı seçtikten sonraki
+  bir iki saniye) kayıtta değildir ve sessizce düşer.
 
 ## Veri katmanının bağlanması (P17 (g))
 

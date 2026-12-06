@@ -1,7 +1,14 @@
 // The file interface's attachment to the app (P17 (g)): `main.tsx` imports every feature's
 // `attach.ts` before the first render.
 import { dataLayer } from '../data/attach.ts';
-import { filesBridge, setFilesHost, stopFiles, UPLOADS_KEY, wantFiles } from './hand.ts';
+import {
+  filesBridge,
+  filesWaiting,
+  setFilesHost,
+  stopFiles,
+  UPLOADS_KEY,
+  wantFiles,
+} from './hand.ts';
 
 // A file dropped outside a drop zone must not make the browser leave the app to open it (T12).
 // Only a drag that carries files: a text dragged into a field keeps its default.
@@ -13,15 +20,20 @@ for (const type of ['dragover', 'drop'])
 // The engine the uploads belong to. A page that left unfinished uploads behind (a reload) loads the
 // lazy part at once: it cancels them on the server and says which files to add again.
 let client: unknown = null;
+let offWaiting: (() => void) | undefined;
 dataLayer.state.subscribe((state) => {
   const running = state.phase === 'active' && !state.outdated ? state.client : null;
   if (running === client) return;
   client = running;
+  offWaiting?.();
+  offWaiting = undefined;
   const { kv, drafts } = state;
   if (running === null || kv === null || drafts === null) {
     setFilesHost(null);
     return;
   }
+  // Files handed over and not yet taken by the lazy part count for the sign-out warning (T12).
+  offWaiting = running.addPendingWork(filesWaiting);
   setFilesHost({ client: running, kv, drafts });
   kv.get(UPLOADS_KEY).then(
     (left) => {
@@ -36,6 +48,7 @@ dataLayer.state.subscribe((state) => {
   );
 });
 
-// Uploads stop with the engine, before its store closes; a sign-out and a hand-over to another tab
-// also remove them on the server.
+// Uploads stop with the engine, before its store closes; a sign-out also removes them on the
+// server. After a hand-over the tab that takes over removes them and names the files (their record
+// stays in the shared store).
 dataLayer.onStopping(stopFiles);

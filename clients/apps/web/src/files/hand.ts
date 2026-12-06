@@ -75,6 +75,11 @@ export function handFiles(target: FileTarget, files: FileList | null, pasted = f
   wantFiles();
 }
 
+/** Files were handed over and the lazy part has not taken them yet (pending work, T12). */
+export function filesWaiting(): boolean {
+  return waiting.length > 0;
+}
+
 /** Whether the writing fields draw the lazy part (once true, for the page's life). */
 export function useFilesWanted(): boolean {
   return useSyncExternalStore(subscribe, () => wanted);

@@ -221,8 +221,9 @@ export class DataLayer {
 
   /**
    * `hook` runs when the engine stops, before the store closes (M4 T12: the file uploads stop;
-   * `cancel` when the user signs out or another tab takes over: they are also removed on the
-   * server). Returns the unregister.
+   * `cancel` when the user signs out: they are also removed on the server and forgotten; otherwise
+   * their record stays for the next engine, which removes them and names the files). Returns the
+   * unregister.
    */
   onStopping(hook: (cancel: boolean) => Promise<void>): () => void {
     this.stopping.add(hook);
@@ -737,7 +738,9 @@ export class DataLayer {
       return;
     }
     if (phase !== 'active') return;
-    void this.deactivate(false, true)
+    // The uploads stop and keep their record (not cancelled here): the tab that takes over cancels
+    // them on the server and says which files to add again, as after a reload (M4 T12).
+    void this.deactivate(false, false)
       .catch((error: unknown) => {
         this.deps.logger.error('hand-over to another tab failed', { error: describe(error) });
       })

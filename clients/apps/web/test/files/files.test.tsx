@@ -13,7 +13,12 @@ import { pictureBox } from '../../src/files/box.tsx';
 import { UPLOADS_KEY } from '../../src/files/hand.ts';
 import type { FilesHost } from '../../src/files/hand.ts';
 import { runtimeMessages } from '../../src/files/runtime/messages.ts';
-import { connectFiles, filesRuntime, refusalOf } from '../../src/files/runtime/runtime.ts';
+import {
+  connectFiles,
+  filesRuntime,
+  hasOwnName,
+  refusalOf,
+} from '../../src/files/runtime/runtime.ts';
 import { pictureFields } from '../../src/files/runtime/thumbnail.ts';
 import { FilesTray } from '../../src/files/runtime/Tray.tsx';
 import { shownName as lazyShownName } from '../../src/files/size.ts';
@@ -127,6 +132,12 @@ test('a preview is asked once its rule allows it, and a 404 is final for the vie
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test('a pasted picture keeps its own name; only a nameless one gets the generated name', () => {
+  expect(hasOwnName('tatil.jpg')).toBe(true);
+  for (const generic of ['', ' ', 'image.png', 'Image.JPG', 'image.jpeg'])
+    expect(hasOwnName(generic)).toBe(false);
+});
+
 test('ten files are one message; eleven, an empty file or one over the limit are refused first', () => {
   const file = (size = 1, name = 'a.txt') => new File([new Uint8Array(size)], name);
   const ten = Array.from({ length: 10 }, () => file());
@@ -143,16 +154,63 @@ test('ten files are one message; eleven, an empty file or one over the limit are
   expect(refusalOf([file()], 3, 100)).toEqual({ reason: 'feature-level' });
 });
 
-test('a picture the browser cannot decode goes without a preview', async () => {
+/** An image element whose header says `width` × `height` (or that cannot be read: `null`). */
+function stubPictureHeader(size: { width: number; height: number } | null): void {
   vi.stubGlobal(
-    'createImageBitmap',
-    vi.fn(() => Promise.reject(new DOMException('The source image could not be decoded.'))),
+    'URL',
+    class extends URL {
+      static override createObjectURL(): string {
+        return 'blob:x';
+      }
+      static override revokeObjectURL(): void {
+        // Nothing held.
+      }
+    },
   );
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = size?.width ?? 0;
+      naturalHeight = size?.height ?? 0;
+      removeAttribute(): void {
+        // Nothing held.
+      }
+      set src(_url: string) {
+        queueMicrotask(() => {
+          if (size === null) this.onerror?.();
+          else this.onload?.();
+        });
+      }
+    },
+  );
+}
+
+test('a picture the browser cannot decode goes without a preview', async () => {
+  const decode = vi.fn(() =>
+    Promise.reject(new DOMException('The source image could not be decoded.')),
+  );
+  vi.stubGlobal('createImageBitmap', decode);
+  // Its header reads, its pixels do not.
+  stubPictureHeader({ width: 640, height: 480 });
   expect(
     await pictureFields(new File([new Uint8Array(10)], 'x.heic', { type: 'image/heic' })),
   ).toEqual({});
+  expect(decode).toHaveBeenCalledTimes(1);
+  // Its header does not read either.
+  stubPictureHeader(null);
+  expect(
+    await pictureFields(new File([new Uint8Array(10)], 'y.heic', { type: 'image/heic' })),
+  ).toEqual({});
   // Not a picture: not even tried.
   expect(await pictureFields(new File(['x'], 'a.svg', { type: 'image/svg+xml' }))).toEqual({});
+  // A small file of very many pixels (a scan, a map) is never decoded: its box goes, no thumbnail.
+  stubPictureHeader({ width: 20_000, height: 20_000 });
+  expect(
+    await pictureFields(new File([new Uint8Array(10)], 'harita.png', { type: 'image/png' })),
+  ).toEqual({ width: 20_000, height: 20_000 });
+  expect(decode).toHaveBeenCalledTimes(1);
 });
 
 /** A chat client with what the upload module reads, and a small upload server behind `fetch`. */

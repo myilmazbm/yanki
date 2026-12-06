@@ -80,7 +80,16 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   'image/bmp': 'bmp',
 };
 
-/** The name of a pasted picture (the clipboard gives none of its own): "Görsel 2026-12-06 143205.png". */
+/**
+ * Whether a pasted file came with a name of its own (a file copied in the file manager keeps it);
+ * a screenshot or a copied image comes with none, or with the browsers' generic "image.png".
+ */
+export function hasOwnName(name: string): boolean {
+  const trimmed = name.trim();
+  return trimmed !== '' && !/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(trimmed);
+}
+
+/** The name of a pasted picture that has none of its own: "Görsel 2026-12-06 143205.png". */
 export function pastedName(type: string, at: Date, word: (stamp: string) => string): string {
   const two = (n: number) => String(n).padStart(2, '0');
   const stamp = `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`;
@@ -141,6 +150,9 @@ export class FilesRuntime {
       this.sender.on('queued', (setId) => {
         this.sent(setId);
       }),
+      // A selection whose thumbnails are still being made counts for the sign-out warning (T12);
+      // the sender counts its sets itself.
+      host.client.addPendingWork(() => this.preparing.size > 0),
     );
     void this.sender.interrupted().then((left) => {
       this.interruptedSets = left;
@@ -217,7 +229,7 @@ export class FilesRuntime {
     }
     const now = new Date();
     const names = files.map((file) =>
-      pasted && file.type.startsWith('image/')
+      pasted && file.type.startsWith('image/') && !hasOwnName(file.name)
         ? pastedName(file.type, now, this.pastedWord)
         : file.name,
     );
