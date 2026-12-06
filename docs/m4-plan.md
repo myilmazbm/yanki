@@ -391,7 +391,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 | `m4-ci-desktop` | Rust, Tauri ve MSI işi; koşucuda güncelleme turu; çekme isteklerinde gizli anahtar yok; etiket dışında paket yüklenmez | `.github/workflows` |
 | `m4-notices` | Bildirim üreticisinin Rust paketlerini kapsaması, ilk masaüstü MSI'ından önce | `scripts` |
 | `m4-search-files` | Dosya adıyla arama, `has=file` süzgeci, sonuçta ek bilgisi ve sonuç satırı, dizin biçimi 5 (T15; isteğe bağlı `m4-search-has-file`'ın genişletilmişi, 2026-12-06'da alındı) | `Yanki.Search`, `Yanki.Data/Search`, arama ucu ve ağ mesajları, çekirdek ve web arama |
-| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (ilk yükte yer yok: 250 kB'ın 0,06 kB'ı boş) | — |
+| M4'te yapılmaz | `m4-avatars` (kaynağı dizin mi yükleme mi, sahiple konuşulacak), `m4-list-row` (karar verildiğinde ilk yükte yer yoktu; yer açıldıktan sonra da M4'ün kapsamına alınmadı) | — |
 
 ### Dalga 3: kanıt
 | Paket | Hedef |
@@ -603,7 +603,17 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   süren yüklemeye ne olduğu (tarayıcıda sayfa sorar; kabukta hiç denenmedi).
 - `main` bu birleşmeden sonra bütünüyle doğrulandı (3f84b75, 2026-12-06 05:53Z: web 41 akış, .NET 1.860 test, kabuk 56
   test, kalan yok).
-- Çalışıyor: `m4-desktop-e2e`, `m4-search-files`, `m4-first-load-room` (alanları ayrıdır).
+- `m4-first-load-room` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi): **ilk yük 249,94 kB'tan 245,69 kB'a indi**
+  (sınır 250; aynı 13 parça). İlk yükten çıkanlar: yalnız tembel ekranların kullandığı iki denetim; "Sohbete git" penceresi
+  ve sekmenin mesaj bildirimleri (ikisi de sayfanın ilk boş anında istenen tembel parçalar). Kararlar: bildirimlerin kodu
+  yüklenemezse 5 sn'den başlayıp 5 dakikaya kadar katlanarak, bağlantı dönünce hemen yeniden denenir; arada kaçanı sonradan
+  topluca duyurmaz; yerine bir not gösterilmez (konacak yer yok, deneme sürer). "Sohbete git" kodunu beklerken basılan Enter
+  tutulur, mesaj olarak gitmez. İlk yükte bilerek kalanlar: oturum açma sayfası, hata ekranları, menüler, ikinci dil.
+  Boyut komutu artık girdilerinden eski bir derlemeyi ölçmeyi reddeder. Kural (web README, "İlk yük"): tembel parça
+  yönlendiriciyi ya da metin biçimleyiciyi ilk yükten içe aktarmaz, onları özellik olarak alır (aktarırsa ilk yük bölünür).
+  Gerekirse sıradaki adaylar (bedelleriyle; şimdi yapılmadı): tembel oturum açma sayfası (~5,7 kB; oturumu olmayan
+  kullanıcıya daha geç gelir), tembel menü içeriği (~6,7 kB; klavyeyle açılış riske girer).
+- Çalışıyor: `m4-desktop-e2e` (karar turu), `m4-search-files`, `m4-upload-stall`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
