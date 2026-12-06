@@ -14,7 +14,13 @@ import {
 } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
-import { AttachButton, filesTrayPart, pasteFiles, useFilesWanted } from '../../files/index.ts';
+import {
+  AttachButton,
+  filesTrayPart,
+  pasteFiles,
+  sendFiles,
+  useFilesWanted,
+} from '../../files/index.ts';
 import { fromDraft, putBack, toDraft } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { mentionPickerPart } from './parts.ts';
@@ -84,8 +90,8 @@ function Field({
   const field = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionField(conversationId, field, { draft: drafts?.get(draftKey) ?? '' });
   const [error, setError] = useState<string>();
-  // The field's text waits to go with files as their caption (T12): it is not sent alone.
-  const [filesBusy, setFilesBusy] = useState(false);
+  // The field holds files that go when the person sends (T12): files alone are a message.
+  const [hasFiles, setHasFiles] = useState(false);
   const filesWanted = useFilesWanted();
   const m4 = useFeatureLevel() >= 4;
   const counterId = useId();
@@ -133,7 +139,7 @@ function Field({
 
   const target = { conversationId, parentId };
   const send = (): void => {
-    if (body === '' || over || closed || filesBusy) return;
+    if (over || closed) return;
     if (tooManyMentions) {
       setError(t('tooManyMentions', { max: maxMentionsPerMessage }));
       return;
@@ -141,24 +147,32 @@ function Field({
     const mentions = wire.mentions;
     const listed = mentions.everyone || mentions.userIds.length > 0;
     const sent = { text, picked: mention.picked };
+    // Not sent after all: the text comes back so nothing the user wrote is lost, above what was
+    // typed since. A field no longer on the page (the user left the conversation or the thread)
+    // gets it in its draft, where the field finds it on return. `false`: it went to the draft.
+    const back = (): boolean => {
+      if (body === '') return mounted.current;
+      if (mounted.current) mention.putBack(sent);
+      else {
+        const kept = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
+        drafts?.set(draftKey, toDraft(kept.text, kept.picked));
+      }
+      return mounted.current;
+    };
+    // The field's files go with the text (T12); a failed one keeps everything where it is.
+    const files = sendFiles(target, { caption: body, ...(listed ? { mentions } : {}), back });
+    if (files === null || (!files && body === '')) return;
     mention.setText('');
     setError(undefined);
+    if (files) return;
     const extras = {
       ...(parentId === undefined ? {} : { parentId }),
       ...(listed ? { mentions } : {}),
     };
     client.send(conversationId, body, undefined, extras).catch((failure: unknown) => {
-      // Not queued: the text comes back so nothing the user wrote is lost, above what was typed
-      // since (the local write may fail after the user started the next message).
-      if (!mounted.current) {
-        // The user left the conversation or the thread: the text goes back into its draft, where
-        // the field finds it on return (the reason cannot be shown any more).
-        const back = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
-        drafts?.set(draftKey, toDraft(back.text, back.picked));
-        return;
-      }
-      mention.putBack(sent);
-      setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
+      // Not queued (the local write may fail after the user started the next message).
+      if (back())
+        setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
     });
   };
 
@@ -206,16 +220,7 @@ function Field({
       {filesWanted ? (
         <PartBoundary className="mb-2">
           <Suspense fallback={null}>
-            <FilesTray
-              target={target}
-              caption={body}
-              mentions={wire.mentions}
-              draft={draft}
-              onCaptionSent={(sent) => {
-                if (mention.draft() === sent) mention.setText('');
-              }}
-              onBusy={setFilesBusy}
-            />
+            <FilesTray target={target} onFiles={setHasFiles} />
           </Suspense>
         </PartBoundary>
       ) : null}
@@ -255,7 +260,7 @@ function Field({
           icon={<SendHorizontal aria-hidden />}
           variant="primary"
           size="sm"
-          disabled={body === '' || over || closed || filesBusy}
+          disabled={(body === '' && !hasFiles) || over || closed}
           onClick={send}
         />
       </div>

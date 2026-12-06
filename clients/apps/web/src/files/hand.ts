@@ -1,8 +1,7 @@
 // The first-load half of the file interface (docs/m4-plan.md T12): what the button, a drop and a
 // paste hand over, held here until the lazy part takes it. Files given before the part has loaded
 // (or while it cannot load: no network) wait in this list for the page's life; nothing is lost.
-import type { ChatClient, KvStore } from '@yanki/core';
-import type { DraftStore } from '@yanki/hooks';
+import type { ChatClient, KvStore, MessageMentions } from '@yanki/core';
 import { useSyncExternalStore } from 'react';
 
 /** Where files go: a conversation, or one of its threads (`parentId`, the thread panel's field). */
@@ -11,12 +10,23 @@ export interface FileTarget {
   readonly parentId?: string | undefined;
 }
 
+/** What the person sent from a field with files in it (T12): the caption of its oldest set. */
+export interface Sending {
+  /** As it is sent (the wire body); may be empty. */
+  readonly caption: string;
+  readonly mentions?: MessageMentions;
+  /** Puts the text back into its field, above what was typed since (the set was given up). */
+  readonly back: () => void;
+}
+
 /** One selection, drop or paste: one message (T12). */
 export interface Handoff {
   readonly target: FileTarget;
   readonly files: readonly File[];
   /** From the clipboard: a picture has no name of its own there and gets one. */
   readonly pasted: boolean;
+  /** The person sent before the lazy part took the files: they go with this, once uploaded. */
+  sending?: Sending;
 }
 
 /**
@@ -29,8 +39,6 @@ export const UPLOADS_KEY = 'yanki.uploads.v1';
 export interface FilesHost {
   readonly client: ChatClient;
   readonly kv: KvStore;
-  /** The writing fields' drafts (a caption that went with its files is emptied there too). */
-  readonly drafts: DraftStore;
 }
 
 /**
@@ -43,13 +51,43 @@ export interface FilesBridge {
   readonly take: () => Handoff[];
   readonly subscribe: (listener: () => void) => () => void;
   readonly setStopper: (stop: (cancel: boolean) => Promise<void>) => void;
+  readonly setSender: (send: SendFiles) => void;
 }
+
+/**
+ * The field's files go with `sending`: `true` (taken; the field empties), `false` (no files in the
+ * field: the text goes alone), `null` (refused: a file of the field failed; the text stays).
+ */
+export type SendFiles = (target: FileTarget, sending: Sending) => boolean | null;
 
 const waiting: Handoff[] = [];
 const listeners = new Set<() => void>();
 let wanted = false;
 let host: FilesHost | null = null;
 let stopper: ((cancel: boolean) => Promise<void>) | undefined;
+let sender: SendFiles | undefined;
+
+/**
+ * The person sends from a field (Enter or the button). Its sets and the selections being prepared
+ * are the lazy part's; files handed over that it has not taken yet (it is still loading) are newer
+ * than those and carry the send with them, so an Enter right after a paste is never lost.
+ */
+export const sendFiles: SendFiles = (target, sending) => {
+  let taken = sender === undefined ? false : sender(target, sending);
+  if (taken === null) return null;
+  for (const handoff of waiting) {
+    const there = handoff.target;
+    if (
+      there.conversationId !== target.conversationId ||
+      there.parentId !== target.parentId ||
+      handoff.sending !== undefined
+    )
+      continue;
+    handoff.sending = taken ? { caption: '', back: () => undefined } : sending;
+    taken = true;
+  }
+  return taken;
+};
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -101,5 +139,8 @@ export const filesBridge: FilesBridge = {
   subscribe,
   setStopper: (stop) => {
     stopper = stop;
+  },
+  setSender: (send) => {
+    sender = send;
   },
 };

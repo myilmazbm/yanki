@@ -1,5 +1,5 @@
 import type { ChatClient, MessageMentions } from '@yanki/core';
-import { createFileSender, FileInputError } from '@yanki/core/uploads';
+import { createFileSender, FileInputError, MAX_FILE_BYTES_CEILING } from '@yanki/core/uploads';
 import type {
   FileInput,
   FileInputErrorReason,
@@ -7,7 +7,7 @@ import type {
   FileSetView,
   InterruptedSet,
 } from '@yanki/core/uploads';
-import type { FilesBridge, FileTarget, FilesHost, Handoff } from '../hand.ts';
+import type { FilesBridge, FileTarget, FilesHost, Handoff, Sending } from '../hand.ts';
 import { blobSource, pictureFields } from './thumbnail.ts';
 
 /**
@@ -16,14 +16,18 @@ import { blobSource, pictureFields } from './thumbnail.ts';
  * thumbnails, the composer's text as the caption. Rules as the person meets them:
  *
  * - One selection, drop or paste is one message: at most ten files; more, an empty file or one over
- *   the node's announced limit is refused before anything is opened, with the reason. A blocked type
- *   is refused by the server when the upload is opened (the list is the administrator's and is not
- *   announced): before any byte of the file is sent; the file then waits with "remove" only.
- * - The text in the writing field is the caption: it follows the field until every upload of the
- *   set has completed and the message is queued; the field is then emptied. Only the oldest set of
- *   a field carries the caption: a second selection made while the first uploads goes without one.
- * - A failed file keeps the set in the field with "try again" and "remove"; a set whose message
- *   could not be queued offers "try again" and "give up".
+ *   M4's ceiling is refused before anything is opened, with the reason (the node's own limit may
+ *   have changed since it was announced: its answer to the open tells). A blocked type is refused by
+ *   the server when the upload is opened (the list is the administrator's and is not announced):
+ *   before any byte of the file is sent; the file then waits with "remove" only.
+ * - A selection is a draft set of its field: its uploads start at once, its message waits until the
+ *   person sends. Sending takes the field's text as the caption of its oldest draft set (later ones
+ *   go without one), empties the field and sends every draft set of it; a set still uploading is
+ *   then outgoing and is queued when its uploads finish. A send made while a selection is still
+ *   being prepared applies to it. The one refusal: a draft set holds a failed file.
+ * - A failed file keeps its set in the field with "try again" and "remove"; a set whose message
+ *   could not be queued offers "try again" and "give up". An outgoing set given up puts its caption
+ *   back into its field, above what was typed since.
  * - Leaving the page while an upload runs asks first; a reload cancels the uploads on the server
  *   and the next page says which files to add again.
  */
@@ -35,20 +39,13 @@ export interface Refusal {
   readonly name?: string;
 }
 
-/** What a writing field tells the uploads about its text (T12: it is the caption). */
-export interface CaptionSource {
-  /** The caption as it would be sent (normalized wire body). */
-  readonly caption: string;
-  readonly mentions: MessageMentions;
-  /** The field's draft, to empty it once the caption went with the message. */
-  readonly draft: string;
-}
-
 /** A selection whose pictures are still being prepared (thumbnails), before its uploads start. */
 export interface Preparing {
   readonly id: number;
   readonly key: string;
   readonly names: readonly string[];
+  /** The person sent already: it goes once its uploads finish. */
+  readonly sending?: Sending | undefined;
 }
 
 export interface FilesSnapshot {
@@ -56,9 +53,16 @@ export interface FilesSnapshot {
   readonly preparing: readonly Preparing[];
   /** The latest refusal per field (`targetKey`). */
   readonly refusals: ReadonlyMap<string, Refusal>;
+  /** Per field: a send refused because a draft set holds a failed file (a new number each time). */
+  readonly blocked: ReadonlyMap<string, number>;
   /** What a previous page left unfinished. */
   readonly interrupted: readonly InterruptedSet[];
 }
+
+/** What a field is told about its sets (to say it to assistive technology). */
+export type FieldNotice = 'outgoing' | 'queued' | 'blocked';
+
+const NO_CAPTION: Sending = { caption: '', back: () => undefined };
 
 /** Identity of a field: its conversation, and its thread when there is one (`hand.ts`'s rule). */
 export function targetKey(target: FileTarget): string {
@@ -98,23 +102,30 @@ export function pastedName(type: string, at: Date, word: (stamp: string) => stri
   return extension === undefined ? base : `${base}.${extension}`;
 }
 
+/** A selection being prepared, as the runtime holds it. */
+interface Job {
+  readonly id: number;
+  readonly key: string;
+  readonly names: readonly string[];
+  sending?: Sending | undefined;
+  cancelled: boolean;
+}
+
 /** The upload of one client: a sender and what the fields see of it. */
 export class FilesRuntime {
   readonly sender: FileSender;
   readonly client: ChatClient;
-  private readonly host: FilesHost;
   private snapshot: FilesSnapshot;
   private readonly listeners = new Set<() => void>();
-  private readonly preparing = new Map<number, Preparing & { cancelled: boolean }>();
+  private readonly preparing = new Map<number, Job>();
   private readonly refusals = new Map<string, Refusal>();
+  private readonly blocked = new Map<string, number>();
   private interruptedSets: readonly InterruptedSet[] = [];
   private nextPreparing = 1;
-  /** Per field: its text, as the field last reported it. */
-  private readonly captions = new Map<string, CaptionSource>();
-  /** The set that carries a field's caption, and the draft its caption came from. */
-  private readonly owners = new Map<string, { setId: string; draft: string }>();
-  /** Per field: how its text is emptied while it is on the page. */
-  private readonly clearers = new Map<string, (draft: string) => void>();
+  /** The sets the person sent and that are not queued yet: their field, and what they carry. */
+  private readonly outgoing = new Map<string, { key: string; sending: Sending }>();
+  /** Per field on the page: how it says what happened to its sets. */
+  private readonly notices = new Map<string, (notice: FieldNotice) => void>();
   private readonly offs: (() => void)[] = [];
   /** The words of a pasted picture's name, in the page's language (the fields set it). */
   private pastedWord: (stamp: string) => string = (stamp) => stamp;
@@ -125,7 +136,6 @@ export class FilesRuntime {
 
   constructor(host: FilesHost) {
     this.client = host.client;
-    this.host = host;
     this.sender = createFileSender(host.client, {
       baseUrl: window.location.origin,
       fetch: (url, init) => window.fetch(url, init as RequestInit),
@@ -142,16 +152,24 @@ export class FilesRuntime {
         },
       },
     });
-    this.snapshot = { sets: [], preparing: [], refusals: new Map(), interrupted: [] };
+    this.snapshot = {
+      sets: [],
+      preparing: [],
+      refusals: new Map(),
+      blocked: new Map(),
+      interrupted: [],
+    };
     this.offs.push(
       this.sender.on('changed', () => {
         this.update();
       }),
       this.sender.on('queued', (setId) => {
-        this.sent(setId);
+        const sent = this.outgoing.get(setId);
+        this.outgoing.delete(setId);
+        if (sent !== undefined) this.notices.get(sent.key)?.('queued');
       }),
       // A selection whose thumbnails are still being made counts for the sign-out warning (T12);
-      // the sender counts its sets itself.
+      // the sender counts its sets (drafts included) itself.
       host.client.addPendingWork(() => this.preparing.size > 0),
     );
     void this.sender.interrupted().then((left) => {
@@ -190,8 +208,11 @@ export class FilesRuntime {
   private update(): void {
     this.snapshot = {
       sets: this.sender.sets(),
-      preparing: [...this.preparing.values()].filter((p) => !p.cancelled),
+      preparing: [...this.preparing.values()]
+        .filter((job) => !job.cancelled)
+        .map(({ id, key, names, sending }) => ({ id, key, names, sending })),
       refusals: new Map(this.refusals),
+      blocked: new Map(this.blocked),
       interrupted: this.interruptedSets,
     };
     for (const listener of this.listeners) listener();
@@ -217,13 +238,14 @@ export class FilesRuntime {
     this.update();
   }
 
-  private async attach({ target, files, pasted }: Handoff): Promise<void> {
+  private async attach({ target, files, pasted, sending }: Handoff): Promise<void> {
     const key = targetKey(target);
     this.refusals.delete(key);
     const state = this.client.store.getState();
     // The contract's bounds before anything is prepared or opened (the core checks them again).
-    const refusal = refusalOf(files, state.featureLevel, state.limits.maxFileBytes);
+    const refusal = refusalOf(files, state.featureLevel);
     if (refusal !== undefined) {
+      sending?.back();
       this.refuse(key, refusal.reason, refusal.name);
       return;
     }
@@ -233,7 +255,7 @@ export class FilesRuntime {
         ? pastedName(file.type, now, this.pastedWord)
         : file.name,
     );
-    const job = { id: this.nextPreparing++, key, names, cancelled: false };
+    const job: Job = { id: this.nextPreparing++, key, names, sending, cancelled: false };
     this.preparing.set(job.id, job);
     this.update();
     const inputs: FileInput[] = [];
@@ -251,19 +273,20 @@ export class FilesRuntime {
     } finally {
       this.preparing.delete(job.id);
     }
-    // The oldest set of a field carries its text; a later one goes without a caption.
-    const owned = this.owners.has(key);
-    const text = owned ? undefined : this.captions.get(key);
+    // A draft until the person sends; sent already while it was being prepared: it goes as is.
+    const sent = job.sending;
     try {
       const setId = this.sender.select(
         target.conversationId,
         inputs,
-        text?.caption ?? '',
-        extrasOf(target, text?.mentions),
+        sent?.caption ?? '',
+        extrasOf(target, sent?.mentions),
+        { hold: sent === undefined },
       );
-      if (!owned) this.owners.set(key, { setId, draft: text?.draft ?? '' });
+      if (sent !== undefined) this.outgoing.set(setId, { key, sending: sent });
     } catch (error) {
       if (error instanceof FileInputError) {
+        sent?.back();
         const at = error.index === undefined ? undefined : names[error.index];
         this.refuse(key, error.reason, at);
         return;
@@ -273,58 +296,66 @@ export class FilesRuntime {
     this.update();
   }
 
-  /** A selection still being prepared is given up. */
+  /** A selection still being prepared is given up (a text sent with it goes back to its field). */
   cancelPreparing(id: number): void {
     const job = this.preparing.get(id);
     if (job === undefined) return;
     job.cancelled = true;
     this.preparing.delete(id);
+    job.sending?.back();
     this.update();
   }
 
   /**
-   * The field's text changed (or the field appeared): its oldest set's caption follows it. A text
-   * over the length limit is not taken (the field says so; the set keeps the last text it took).
+   * The person sends from a field (`hand.ts`'s `sendFiles`): every draft set of the field goes,
+   * oldest first, the oldest with the text; a selection still being prepared goes once it is a set.
+   * `false` when the field has none (the text goes alone); `null`, with nothing sent, when a draft
+   * set holds a failed file (the field says it must be tried again or removed first).
    */
-  follow(target: FileTarget, source: CaptionSource): void {
+  send = (target: FileTarget, sending: Sending): boolean | null => {
     const key = targetKey(target);
-    this.captions.set(key, source);
-    const owner = this.owners.get(key);
-    if (owner === undefined) return;
-    try {
-      this.sender.setCaption(owner.setId, source.caption, extrasOf(target, source.mentions));
-      owner.draft = source.draft;
-    } catch {
-      // Too long: the field shows the counter in red.
+    const drafts = this.sender.sets().filter((set) => set.held === true && setKey(set) === key);
+    const jobs = [...this.preparing.values()].filter(
+      (job) => job.key === key && !job.cancelled && job.sending === undefined,
+    );
+    if (drafts.length === 0 && jobs.length === 0) return false;
+    if (drafts.some((set) => set.files.some((file) => file.state === 'failed'))) {
+      this.blocked.set(key, (this.blocked.get(key) ?? 0) + 1);
+      this.update();
+      this.notices.get(key)?.('blocked');
+      return null;
     }
-  }
-
-  /** How the field empties itself while it is on the page; `null` when it goes. */
-  setClearer(key: string, clear: ((draft: string) => void) | null): void {
-    if (clear === null) this.clearers.delete(key);
-    else this.clearers.set(key, clear);
-  }
-
-  /** A set's message was queued: its caption went with it, so its field is emptied. */
-  private sent(setId: string): void {
-    for (const [key, owner] of this.owners) {
-      if (owner.setId !== setId) continue;
-      this.owners.delete(key);
-      const clear = this.clearers.get(key);
-      if (clear !== undefined) clear(owner.draft);
-      else {
-        // The field is not on the page: its stored draft goes when it is still that text.
-        const { drafts } = this.host;
-        if (drafts.get(key) === owner.draft && owner.draft !== '') drafts.set(key, '');
+    this.blocked.delete(key);
+    let carried: Sending | undefined;
+    for (const set of drafts) {
+      const own = carried === undefined ? sending : NO_CAPTION;
+      try {
+        this.sender.send(set.id, own.caption, extrasOf(target, own.mentions));
+      } catch {
+        // The caption or its mentions are refused (the field checks them first): nothing went.
+        if (carried === undefined) return null;
+        continue;
       }
-      // The next set of the field (if any) carries the field's text from now on: the field reports
-      // it at its next change (emptied now, so at once).
-      const next = this.sender.sets().find((set) => setKey(set) === key);
-      if (next !== undefined) this.owners.set(key, { setId: next.id, draft: '' });
+      carried = own;
+      this.outgoing.set(set.id, { key, sending: own });
     }
+    for (const job of jobs) {
+      job.sending = carried === undefined ? sending : NO_CAPTION;
+      carried = job.sending;
+    }
+    this.update();
+    if (jobs.length > 0 || drafts.some((set) => set.files.some((file) => file.state !== 'done')))
+      this.notices.get(key)?.('outgoing');
+    return true;
+  };
+
+  /** How a field on the page says what happened to its sets; `null` when it goes. */
+  setNotice(key: string, notice: ((what: FieldNotice) => void) | null): void {
+    if (notice === null) this.notices.delete(key);
+    else this.notices.set(key, notice);
   }
 
-  /** A set given up: the next one of its field carries the caption. */
+  /** A set given up. */
   cancelSet(setId: string): void {
     this.sender.cancelSet(setId);
     this.release(setId);
@@ -336,17 +367,11 @@ export class FilesRuntime {
     if (!this.sender.sets().some((set) => set.id === setId)) this.release(setId);
   }
 
+  /** A set that went before it was queued: what the person wrote with it goes back to its field. */
   private release(setId: string): void {
-    for (const [key, owner] of this.owners) {
-      if (owner.setId !== setId) continue;
-      this.owners.delete(key);
-      const next = this.sender.sets().find((set) => setKey(set) === key);
-      if (next !== undefined) {
-        this.owners.set(key, { setId: next.id, draft: '' });
-        const text = this.captions.get(key);
-        if (text !== undefined) this.follow(parseKey(key), text);
-      }
-    }
+    const sent = this.outgoing.get(setId);
+    this.outgoing.delete(setId);
+    if (sent !== undefined && sent.sending.caption !== '') sent.sending.back();
     this.update();
   }
 
@@ -360,25 +385,17 @@ export class FilesRuntime {
 
 /**
  * The contract's bounds of a selection before anything is prepared or opened (the core checks
- * them again in `select`): level 4, at most ten files, none empty, none over the node's limit.
+ * them again in `select`): level 4, at most ten files, none empty, none over M4's ceiling. A file
+ * over the limit the node announced (it may be old) is the server's to refuse when it is opened.
  */
-export function refusalOf(
-  files: readonly File[],
-  featureLevel: number,
-  maxFileBytes: number,
-): Refusal | undefined {
+export function refusalOf(files: readonly File[], featureLevel: number): Refusal | undefined {
   if (featureLevel < 4) return { reason: 'feature-level' };
   if (files.length > 10) return { reason: 'too-many-files' };
   for (const file of files) {
     if (file.size < 1) return { reason: 'empty-file', name: file.name };
-    if (file.size > maxFileBytes) return { reason: 'file-too-large', name: file.name };
+    if (file.size > MAX_FILE_BYTES_CEILING) return { reason: 'file-too-large', name: file.name };
   }
   return undefined;
-}
-
-function parseKey(key: string): FileTarget {
-  const [conversationId = '', parentId] = key.split('/');
-  return parentId === undefined ? { conversationId } : { conversationId, parentId };
 }
 
 function extrasOf(
@@ -403,6 +420,11 @@ export function connectFiles(next: FilesBridge): void {
     current = null;
     await stopping?.stop(cancel);
   });
+  // A send from a field: what waits to be taken is taken first (it is newer than the sets).
+  next.setSender((target, sending) => {
+    drainHandoffs();
+    return current === null ? false : current.send(target, sending);
+  });
   // Files handed over while the runtime exists.
   next.subscribe(() => {
     if (current !== null) drainHandoffs();
@@ -417,7 +439,7 @@ export function filesRuntime(): FilesRuntime | null {
   return current;
 }
 
-/** Takes what was handed over (the fields call it once they told their text). */
+/** Takes what was handed over (the fields call it once they are on the page). */
 export function drainHandoffs(): void {
   const runtime = filesRuntime();
   if (runtime !== null && bridge !== null) runtime.take(bridge.take());

@@ -1,8 +1,7 @@
-import type { MessageMentions } from '@yanki/core';
+import { MAX_FILE_BYTES_CEILING } from '@yanki/core/uploads';
 import type { FileSetView, FileView, TransferFailure } from '@yanki/core/uploads';
 import { AlertCircle, File as FileIcon, Loader2, X } from 'lucide-react';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { useMessageLimits } from '../../data/index.ts';
 import { announce, Button, cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
 import type { FileTarget } from '../hand.ts';
 import { formatSize, shownName } from '../size.ts';
@@ -34,33 +33,27 @@ const FAILURE_KEYS = {
   aborted: 'failedNetwork',
 } as const satisfies Record<TransferFailure, string>;
 
-const EMPTY: FilesSnapshot = { sets: [], preparing: [], refusals: new Map(), interrupted: [] };
+const EMPTY: FilesSnapshot = {
+  sets: [],
+  preparing: [],
+  refusals: new Map(),
+  blocked: new Map(),
+  interrupted: [],
+};
 
 export interface FilesTrayProps {
   readonly target: FileTarget;
-  /** The field's text as it would be sent: the caption of the field's oldest set (T12). */
-  readonly caption: string;
-  readonly mentions: MessageMentions;
-  /** The field's draft (to empty it once the caption went). */
-  readonly draft: string;
-  /** Empties the field when its draft is still `draft`. */
-  readonly onCaptionSent: (draft: string) => void;
-  /** Whether the field's text is waiting to go as a caption (the field does not send it alone). */
-  readonly onBusy: (busy: boolean) => void;
+  /** Whether the field holds files that go when the person sends (a draft set, or being prepared). */
+  readonly onFiles: (has: boolean) => void;
 }
 
 /**
  * The files of a writing field: each selection's files with their progress, the choices a failure
- * leaves, a refusal's reason, and what a reload left unfinished. Drawn above the field.
+ * leaves, a refusal's reason, and what a reload left unfinished. Drawn above the field. A draft set
+ * waits for the person to send; an outgoing one (sent while it still uploads) shows its caption and
+ * goes when its uploads finish.
  */
-export function FilesTray({
-  target,
-  caption,
-  mentions,
-  draft,
-  onCaptionSent,
-  onBusy,
-}: FilesTrayProps) {
+export function FilesTray({ target, onFiles }: FilesTrayProps) {
   const t = useT(runtimeMessages);
   const runtime = filesRuntime();
   const key = targetKey(target);
@@ -68,48 +61,44 @@ export function FilesTray({
     runtime?.subscribe ?? noSubscribe,
     runtime?.getSnapshot ?? emptySnapshot,
   );
-  // The field's text first (it is the caption of a set made now), then what waits is taken.
   useEffect(() => {
-    if (runtime === null) return;
-    runtime.setPastedWord((stamp) => t('pastedName', { stamp }));
-    runtime.follow(target, { caption, mentions, draft });
+    runtime?.setPastedWord((stamp) => t('pastedName', { stamp }));
   });
   useEffect(() => {
     drainHandoffs();
   }, [runtime]);
-  const clear = useRef(onCaptionSent);
-  useEffect(() => {
-    clear.current = onCaptionSent;
-  });
   useEffect(() => {
     if (runtime === null) return undefined;
-    runtime.setClearer(key, (sent) => {
-      clear.current(sent);
-      announce(t('announceQueued'));
+    runtime.setNotice(key, (notice) => {
+      if (notice === 'blocked') announce(t('sendBlocked'), 'assertive');
+      else announce(t(notice === 'queued' ? 'announceQueued' : 'announceOutgoing'));
     });
     return () => {
-      runtime.setClearer(key, null);
+      runtime.setNotice(key, null);
     };
   }, [runtime, key, t]);
 
   const sets = snapshot.sets.filter((set) => setKey(set) === key);
   const preparing = snapshot.preparing.filter((job) => job.key === key);
   const refusal = snapshot.refusals.get(key);
+  const blocked = snapshot.blocked.has(key);
   const interrupted =
     target.parentId === undefined
       ? snapshot.interrupted.filter((set) => set.conversationId === target.conversationId)
       : [];
-  const busy = sets.length > 0 || preparing.length > 0;
+  const has =
+    sets.some((set) => set.held === true) || preparing.some((job) => job.sending === undefined);
   useEffect(() => {
-    onBusy(busy);
-  }, [busy, onBusy]);
+    onFiles(has);
+  }, [has, onFiles]);
   useEffect(
     () => () => {
-      onBusy(false);
+      onFiles(false);
     },
-    [onBusy],
+    [onFiles],
   );
 
+  const busy = sets.length > 0 || preparing.length > 0;
   if (runtime === null || (!busy && refusal === undefined && interrupted.length === 0)) return null;
   return (
     <section aria-label={t('trayLabel')} className="mb-2 flex flex-col gap-1">
@@ -137,6 +126,7 @@ export function FilesTray({
           <Loader2 aria-hidden className="size-(--yk-size-icon-sm) animate-spin" />
           <span className="min-w-0 flex-1 truncate">
             {t('preparing', { count: job.names.length })}
+            {job.sending === undefined ? null : ` · ${t('outgoing')}`}
           </span>
           <Button
             size="sm"
@@ -150,9 +140,8 @@ export function FilesTray({
         </div>
       ))}
       {sets.map((set) => (
-        <SetView key={set.id} set={set} runtime={runtime} />
+        <SetView key={set.id} set={set} runtime={runtime} blocked={blocked} />
       ))}
-      {busy && caption !== '' ? <p className="text-xs text-fg-muted">{t('captionNote')}</p> : null}
     </section>
   );
 }
@@ -160,12 +149,36 @@ export function FilesTray({
 const noSubscribe = (): (() => void) => () => undefined;
 const emptySnapshot = (): FilesSnapshot => EMPTY;
 
-function SetView({ set, runtime }: { readonly set: FileSetView; readonly runtime: FilesRuntime }) {
+function SetView({
+  set,
+  runtime,
+  blocked,
+}: {
+  readonly set: FileSetView;
+  readonly runtime: FilesRuntime;
+  /** A send was refused for a failed file of the field's draft sets. */
+  readonly blocked: boolean;
+}) {
   const t = useT(runtimeMessages);
+  const outgoing = set.held !== true;
   return (
     <ul className="flex flex-col gap-1">
+      {outgoing && set.notQueued === undefined ? (
+        <li className="flex items-baseline gap-2 text-xs text-fg-muted">
+          {set.caption === '' ? null : (
+            <span className="min-w-0 truncate text-fg">“{shownName(set.caption)}”</span>
+          )}
+          <span className="shrink-0">{t('outgoing')}</span>
+        </li>
+      ) : null}
       {set.files.map((file) => (
-        <FileRow key={file.key} set={set} file={file} runtime={runtime} />
+        <FileRow
+          key={file.key}
+          set={set}
+          file={file}
+          runtime={runtime}
+          blocked={blocked && !outgoing}
+        />
       ))}
       {set.notQueued === undefined ? null : (
         <li className="flex flex-wrap items-center gap-2 text-xs text-danger-fg" role="alert">
@@ -201,10 +214,12 @@ function FileRow({
   set,
   file,
   runtime,
+  blocked,
 }: {
   readonly set: FileSetView;
   readonly file: FileView;
   readonly runtime: FilesRuntime;
+  readonly blocked: boolean;
 }) {
   const t = useT(runtimeMessages);
   const format = useFormatters();
@@ -250,6 +265,9 @@ function FileRow({
           </div>
         ) : null}
         <p className={cx('text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')}>{status}</p>
+        {failed && blocked ? (
+          <p className="text-xs font-semibold text-danger-fg">{t('sendBlocked')}</p>
+        ) : null}
       </div>
       {failed && RETRYABLE.has(file.failure ?? 'rejected') ? (
         <Button
@@ -310,7 +328,6 @@ function RefusalNote({
 }) {
   const t = useT(runtimeMessages);
   const format = useFormatters();
-  const { maxFileBytes } = useMessageLimits();
   const name = shownName(refusal.name ?? '');
   const text =
     refusal.reason === 'feature-level'
@@ -320,7 +337,7 @@ function RefusalNote({
         : refusal.reason === 'empty-file'
           ? t('refusedEmpty', { name })
           : refusal.reason === 'file-too-large'
-            ? t('refusedTooLarge', { name, max: formatSize(maxFileBytes, format) })
+            ? t('refusedTooLarge', { name, max: formatSize(MAX_FILE_BYTES_CEILING, format) })
             : refusal.reason === 'caption-too-long'
               ? t('refusedCaption')
               : t('refusedOther');

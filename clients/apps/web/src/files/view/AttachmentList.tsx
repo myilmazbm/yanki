@@ -5,7 +5,7 @@ import type { RefObject } from 'react';
 import { useMessageLimits } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { lazyPart } from '../../shell/lazyPart.ts';
-import { cx, useFormatters, useT } from '../../ui/index.ts';
+import { announce, Button, cx, useFormatters, useT } from '../../ui/index.ts';
 import { decodeBlurhash } from '../blurhash.ts';
 import { formatSize, shownName } from '../size.ts';
 import { viewMessages } from './messages.ts';
@@ -145,14 +145,20 @@ function Tile({
   const name = shownName(attachment.name);
   const size = formatSize(attachment.size, format);
   const state = shownState(attachment, allowed);
-  const words = pending && state === 'scanning' ? t('sending') : t(STATE_KEYS[state]);
+  // What the server said when the person tried to download a file the announced policy forbids.
+  const [tried, setTried] = useState<'notScannedRefused' | 'tryDownloadFailed'>();
+  const words =
+    pending && state === 'scanning'
+      ? t('sending')
+      : t((state === 'not-scanned-blocked' ? tried : undefined) ?? STATE_KEYS[state]);
   const download = !pending && canDownload(attachment, allowed);
   const bad = state === 'harmful' || state === 'failed';
   const tone = bad ? 'text-danger-fg' : state.startsWith('not-scanned') ? 'text-warning' : '';
   const label = t('fileLabel', { name, size, state: words });
+  const url = downloadUrl(conversationId, attachment.id);
   const downloadLink = download ? (
     <a
-      href={downloadUrl(conversationId, attachment.id)}
+      href={url}
       download
       tabIndex={tabIndex}
       aria-label={t('downloadFile', { name })}
@@ -161,6 +167,25 @@ function Tile({
     >
       <Download aria-hidden />
     </a>
+  ) : !pending && state === 'not-scanned-blocked' ? (
+    // The policy was announced when the connection opened and may have changed since: the person
+    // may ask. One ranged read of the first byte asks the server; only an allowed answer starts the
+    // download. Nothing is asked before the press.
+    <Button
+      size="sm"
+      variant="ghost"
+      className="shrink-0"
+      tabIndex={tabIndex}
+      aria-label={t('tryDownloadFile', { name })}
+      onClick={() => {
+        void tryDownload(url).then((answer) => {
+          setTried(answer);
+          if (answer !== undefined) announce(t(answer));
+        });
+      }}
+    >
+      {t('tryDownload')}
+    </Button>
   ) : null;
 
   if (box === undefined) {
@@ -236,6 +261,32 @@ function Tile({
       </div>
     </li>
   );
+}
+
+/**
+ * Asks the server whether a file the announced policy forbids may be downloaded now (one ranged read
+ * of its first byte) and, when it may, starts the download. `undefined`: started; otherwise the
+ * words for what happened (`409`: this server does not allow unscanned files).
+ */
+async function tryDownload(
+  url: string,
+): Promise<'notScannedRefused' | 'tryDownloadFailed' | undefined> {
+  try {
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { Range: 'bytes=0-0' },
+    });
+    void response.body?.cancel();
+    if (response.status === 409) return 'notScannedRefused';
+    if (!response.ok) return 'tryDownloadFailed';
+  } catch {
+    return 'tryDownloadFailed';
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  link.click();
+  return undefined;
 }
 
 /** The inside of a picture's box: the placeholder, then the preview once it is there. */

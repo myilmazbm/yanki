@@ -5,14 +5,20 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { ChatClient, StoredAttachment } from '@yanki/core';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { UPLOADS_KEY as CORE_UPLOADS_KEY } from '@yanki/core/uploads';
-import { DraftStore } from '@yanki/hooks';
 import { createTranslator } from '@yanki/i18n';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { pictureBox } from '../../src/files/box.tsx';
-import { UPLOADS_KEY } from '../../src/files/hand.ts';
-import type { FilesHost } from '../../src/files/hand.ts';
+import {
+  filesBridge,
+  sendFiles,
+  setFilesHost,
+  stopFiles,
+  UPLOADS_KEY,
+} from '../../src/files/hand.ts';
+import type { FilesHost, Sending } from '../../src/files/hand.ts';
 import { runtimeMessages } from '../../src/files/runtime/messages.ts';
+import { viewMessages } from '../../src/files/view/messages.ts';
 import {
   connectFiles,
   filesRuntime,
@@ -29,17 +35,8 @@ import * as timeline from '../timeline/chat.tsx';
 
 const CONVERSATION = timeline.CONVERSATION;
 
-// The first load's side of the lazy part, as `hand.ts` hands it over.
-let testHost: FilesHost | null = null;
-let stopFiles: (cancel: boolean) => Promise<void> = () => Promise.resolve();
-connectFiles({
-  host: () => testHost,
-  take: () => [],
-  subscribe: () => () => undefined,
-  setStopper: (stop) => {
-    stopFiles = stop;
-  },
-});
+// The first load's side of the lazy part, as `Attach.tsx` hands it over when the part loads.
+connectFiles(filesBridge);
 const LAYOUT = { list: 'list', tile: 'tile', line: 'line' };
 
 function attachment(patch: Partial<StoredAttachment> = {}): StoredAttachment {
@@ -132,26 +129,61 @@ test('a preview is asked once its rule allows it, and a 404 is final for the vie
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+test('a file not scanned under a forbidding policy: nothing is asked until "try to download"', async () => {
+  const fetch = vi.fn((_url: string, _init?: RequestInit) =>
+    Promise.resolve(new Response('', { status: 409 })),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const tv = createTranslator(viewMessages, 'tr');
+  render(
+    <AttachmentList
+      layout={LAYOUT}
+      box={pictureBox}
+      conversationId={CONVERSATION}
+      attachments={[attachment({ state: 4 })]}
+      tabIndex={0}
+    />,
+    { wrapper: timeline.providers(new timeline.FakeChat()) },
+  );
+  await act(() => Promise.resolve());
+  // No preview, no viewer, no link: the one action, and nothing asked before it is pressed.
+  expect(fetch).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: tv('openPicture', { name: 'foto.jpg' }) }),
+  ).toBeNull();
+  act(() => {
+    screen.getByRole('button', { name: tv('tryDownloadFile', { name: 'foto.jpg' }) }).click();
+  });
+  // One ranged read of the first byte; the server refuses, the tile says so.
+  await screen.findByText(tv('notScannedRefused'), { exact: false });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/attachments\/[0-9a-f-]+$/);
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=0-0');
+});
+
 test('a pasted picture keeps its own name; only a nameless one gets the generated name', () => {
   expect(hasOwnName('tatil.jpg')).toBe(true);
   for (const generic of ['', ' ', 'image.png', 'Image.JPG', 'image.jpeg'])
     expect(hasOwnName(generic)).toBe(false);
 });
 
-test('ten files are one message; eleven, an empty file or one over the limit are refused first', () => {
+test('ten files are one message; eleven, an empty file or one over the ceiling are refused first', () => {
   const file = (size = 1, name = 'a.txt') => new File([new Uint8Array(size)], name);
+  // Only the size is read: a file of that size need not exist.
+  const sized = (size: number, name: string) => ({ size, name }) as File;
   const ten = Array.from({ length: 10 }, () => file());
-  expect(refusalOf(ten, 4, 100)).toBeUndefined();
-  expect(refusalOf([...ten, file()], 4, 100)).toEqual({ reason: 'too-many-files' });
-  expect(refusalOf([file(0, 'boş.txt')], 4, 100)).toEqual({
-    reason: 'empty-file',
-    name: 'boş.txt',
-  });
-  expect(refusalOf([file(101, 'büyük.bin')], 4, 100)).toEqual({
+  expect(refusalOf(ten, 4)).toBeUndefined();
+  expect(refusalOf([...ten, file()], 4)).toEqual({ reason: 'too-many-files' });
+  expect(refusalOf([file(0, 'boş.txt')], 4)).toEqual({ reason: 'empty-file', name: 'boş.txt' });
+  // Over the announced 100 MiB but under M4's 128 MiB: the server's answer decides (it may be
+  // newer than the announcement); over the ceiling: refused here.
+  expect(refusalOf([sized(110 * 1024 * 1024, 'orta.bin')], 4)).toBeUndefined();
+  expect(refusalOf([sized(134_217_729, 'büyük.bin')], 4)).toEqual({
     reason: 'file-too-large',
     name: 'büyük.bin',
   });
-  expect(refusalOf([file()], 3, 100)).toEqual({ reason: 'feature-level' });
+  expect(refusalOf([file()], 3)).toEqual({ reason: 'feature-level' });
 });
 
 /** An image element whose header says `width` × `height` (or that cannot be read: `null`). */
@@ -213,14 +245,19 @@ test('a picture the browser cannot decode goes without a preview', async () => {
   expect(decode).toHaveBeenCalledTimes(1);
 });
 
-/** A chat client with what the upload module reads, and a small upload server behind `fetch`. */
-function filesHost(kv = new Map<string, string>()): {
+/**
+ * A chat client with what the upload module reads, and a small upload server behind `fetch`. Parts
+ * wait for `parts` when given (a slow line); a file named "kötü.txt" is refused when opened.
+ */
+function filesHost(options: { kv?: Map<string, string>; parts?: Promise<void> } = {}): {
   host: FilesHost;
   requests: string[];
-  sends: unknown[];
+  /** The captions of the file messages queued, in order. */
+  sends: string[];
 } {
+  const kv = options.kv ?? new Map<string, string>();
   const requests: string[] = [];
-  const sends: unknown[] = [];
+  const sends: string[] = [];
   const store = {
     get: (key: string) => Promise.resolve(kv.get(key)),
     set: (key: string, value: string) => {
@@ -238,8 +275,8 @@ function filesHost(kv = new Map<string, string>()): {
     store: { getState: () => state, subscribe: () => () => undefined },
     outbox: { list: () => [] },
     addPendingWork: () => () => undefined,
-    send: (...args: unknown[]) => {
-      sends.push(args);
+    send: (_conversation: string, caption: string) => {
+      sends.push(caption);
       return Promise.resolve('0193a2b4-0000-7000-a000-00000000ffff');
     },
   } as unknown as ChatClient;
@@ -282,55 +319,166 @@ function filesHost(kv = new Map<string, string>()): {
       uploads.set(made, { size: Number(body.size), name: body.name, mediaType: body.mediaType });
       return json(201, { upload: { ...upload(false).upload, id: made, size: body.size } });
     }
-    if (init.method === 'PUT') return Promise.resolve(new Response(null, { status: 204 }));
+    if (init.method === 'PUT')
+      return (options.parts ?? Promise.resolve()).then(() => new Response(null, { status: 204 }));
     if (init.method === 'POST') return json(200, upload(true));
     if (init.method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
     return json(200, upload(false));
   });
-  const drafts = new DraftStore({ kv: store, saveDelayMs: 0 });
-  return { host: { client, kv: store, drafts }, requests, sends };
+  return { host: { client, kv: store }, requests, sends };
 }
 
-function tray() {
-  return (
-    <FilesTray
-      target={{ conversationId: CONVERSATION }}
-      caption=""
-      mentions={{ userIds: [], everyone: false }}
-      draft=""
-      onCaptionSent={() => undefined}
-      onBusy={() => undefined}
-    />
-  );
-}
+const FIELD = { conversationId: CONVERSATION };
+const t = createTranslator(runtimeMessages, 'tr');
+const text = (name: string, body = name) => new File([body], name, { type: 'text/plain' });
 
-test('a set with one failed file stays in the field with "try again" and "remove"', async () => {
-  const { host, sends } = filesHost();
-  testHost = host;
+/** The runtime of a fresh host, its field drawn; `has` is what the field was last told. */
+function field(options: Parameters<typeof filesHost>[0] = {}) {
+  const made = filesHost(options);
+  setFilesHost(made.host);
   const runtime = filesRuntime();
   if (runtime === null) throw new Error('no runtime');
-  const t = createTranslator(runtimeMessages, 'tr');
-  render(tray(), { wrapper: timeline.providers(new timeline.FakeChat()) });
-  act(() => {
-    runtime.take([
-      {
-        target: { conversationId: CONVERSATION },
-        files: [new File(['iyi'], 'iyi.txt', { type: 'text/plain' }), new File(['k'], 'kötü.txt')],
-        pasted: false,
-      },
-    ]);
+  const told: boolean[] = [];
+  render(<FilesTray target={FIELD} onFiles={(has) => told.push(has)} />, {
+    wrapper: timeline.providers(new timeline.FakeChat()),
   });
+  const choose = (...files: File[]) => {
+    act(() => {
+      runtime.take([{ target: FIELD, files, pasted: false }]);
+    });
+  };
+  return { ...made, runtime, choose, has: () => told.at(-1) };
+}
+
+/** What the composer hands over when the person sends: the text, and how it comes back. */
+function sending(caption: string): Sending & { backs: () => number } {
+  let backs = 0;
+  return {
+    caption,
+    back: () => {
+      backs += 1;
+    },
+    backs: () => backs,
+  };
+}
+
+afterEach(async () => {
+  await stopFiles(false);
+  setFilesHost(null);
+});
+
+test('a draft set waits for the send; the oldest carries the caption; then text goes alone', async () => {
+  const { runtime, choose, sends, has } = field();
+  choose(text('a.txt'));
+  choose(text('b.txt'));
+  await waitFor(() => {
+    expect(screen.getAllByText(t('uploaded'))).toHaveLength(2);
+  });
+  // Uploaded, held: nothing is queued until the person sends; the field may send files alone.
+  expect(sends).toEqual([]);
+  expect(has()).toBe(true);
+  expect(runtime.sender.hasPending()).toBe(true);
+
+  act(() => {
+    expect(sendFiles(FIELD, sending('iki dosya'))).toBe(true);
+  });
+  await waitFor(() => {
+    expect(sends).toEqual(['iki dosya', '']);
+  });
+  expect(has()).toBe(false);
+  // Nothing of the field's left: the next text is a plain message.
+  expect(sendFiles(FIELD, sending('düz metin'))).toBe(false);
+});
+
+test('sent while uploading: outgoing with its caption, queued when done; given up, the text comes back', async () => {
+  let open: () => void = () => undefined;
+  const { choose, sends } = field({ parts: new Promise((resolve) => (open = resolve)) });
+  choose(text('yavaş.txt'));
+  await screen.findByRole('progressbar');
+  const first = sending('yavaş giden');
+  act(() => {
+    expect(sendFiles(FIELD, first)).toBe(true);
+  });
+  // The tray shows it going, with its caption; a plain message may go meanwhile.
+  expect(screen.getByText(t('outgoing'))).toBeTruthy();
+  expect(screen.getByText('“yavaş giden”')).toBeTruthy();
+  expect(sendFiles(FIELD, sending('arada'))).toBe(false);
+
+  // Given up before it was queued: the caption goes back to the field.
+  act(() => {
+    screen.getByRole('button', { name: t('removeFile', { name: 'yavaş.txt' }) }).click();
+  });
+  expect(first.backs()).toBe(1);
+  expect(screen.queryByText(t('outgoing'))).toBeNull();
+
+  // Another, left to finish: queued with its caption once the parts go, nothing comes back.
+  choose(text('sonra.txt'));
+  await screen.findByRole('progressbar');
+  const second = sending('bekleyen');
+  act(() => {
+    expect(sendFiles(FIELD, second)).toBe(true);
+  });
+  open();
+  await waitFor(() => {
+    expect(sends).toEqual(['bekleyen']);
+  });
+  expect(second.backs()).toBe(0);
+});
+
+test('a failed file of a draft set refuses the send, at that file; removed, the rest goes', async () => {
+  const { runtime, choose, sends } = field();
+  choose(text('iyi.txt'), text('kötü.txt'));
   await screen.findByText(t('failedRejected'));
   expect(screen.getByText(t('waitingOthers'))).toBeTruthy();
   expect(screen.getByRole('button', { name: t('retryFile', { name: 'kötü.txt' }) })).toBeTruthy();
-  // Removing the failed file sends the set with the file that made it.
+
+  const refused = sending('bekle');
+  act(() => {
+    expect(sendFiles(FIELD, refused)).toBeNull();
+  });
+  expect(screen.getByText(t('sendBlocked'))).toBeTruthy();
+  expect(sends).toEqual([]);
+  expect(runtime.sender.sets()[0]?.held).toBe(true);
+
   act(() => {
     screen.getByRole('button', { name: t('removeFile', { name: 'kötü.txt' }) }).click();
   });
-  await waitFor(() => {
-    expect(sends).toHaveLength(1);
+  // Removing the failed file sends nothing by itself; the next send takes the rest.
+  expect(sends).toEqual([]);
+  act(() => {
+    expect(sendFiles(FIELD, sending('bekle'))).toBe(true);
   });
-  await stopFiles(false);
+  await waitFor(() => {
+    expect(sends).toEqual(['bekle']);
+  });
+  expect(refused.backs()).toBe(0);
+});
+
+test('an Enter while a selection is still being prepared applies to it', async () => {
+  const { runtime, sends } = field();
+  act(() => {
+    runtime.take([{ target: FIELD, files: [text('hızlı.txt')], pasted: true }]);
+    // Before its thumbnails are made (the next tick at the earliest).
+    expect(sendFiles(FIELD, sending('yapıştırıp Enter'))).toBe(true);
+  });
+  await waitFor(() => {
+    expect(sends).toEqual(['yapıştırıp Enter']);
+  });
+});
+
+test('an Enter before the lazy part has taken the files goes with them', async () => {
+  vi.resetModules();
+  // The first load alone: the lazy part has not loaded in this module instance.
+  const hand = await import('../../src/files/hand.ts');
+  const files = [text('erken.txt')];
+  hand.handFiles(FIELD, files as unknown as FileList, true);
+  const early = sending('hemen');
+  expect(hand.sendFiles(FIELD, early)).toBe(true);
+  const [taken] = hand.filesBridge.take();
+  expect(taken?.files).toEqual(files);
+  expect(taken?.sending).toBe(early);
+  // A field without files: the text goes alone.
+  expect(hand.sendFiles({ conversationId: 'başka' }, sending('x'))).toBe(false);
 });
 
 test('after a reload the unfinished uploads are cancelled and the field says which files', async () => {
@@ -342,12 +490,8 @@ test('after a reload the unfinished uploads are cancelled and the field says whi
       ]),
     ],
   ]);
-  const { host, requests } = filesHost(kv);
-  testHost = host;
-  render(tray(), { wrapper: timeline.providers(new timeline.FakeChat()) });
-  const t = createTranslator(runtimeMessages, 'tr');
+  const { requests } = field({ kv });
   await screen.findByText(t('interrupted', { names: 'rapor.pdf' }));
   expect(requests).toContain('DELETE /api/v1/uploads/0193a2b4-0000-7000-b000-000000000001');
   expect(kv.has(UPLOADS_KEY)).toBe(false);
-  await stopFiles(false);
 });

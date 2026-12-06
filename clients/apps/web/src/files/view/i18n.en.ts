@@ -10,6 +10,11 @@ export default {
   failed: 'Could not be scanned; cannot be opened',
   notScannedBlocked: 'Not scanned; cannot be opened without the administrator’s permission',
   notScannedAllowed: 'Not scanned; open with care',
+  notScannedRefused:
+    'Not scanned; this server does not allow files that were not scanned to be downloaded',
+  tryDownload: 'Try to download',
+  tryDownloadFile: 'Try to download {name}',
+  tryDownloadFailed: 'Not scanned; the download could not be started, try again',
   sending: 'Sending',
   fileLabel: '{name}, {size}, {state}',
   download: 'Download',

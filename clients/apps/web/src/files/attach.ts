@@ -27,14 +27,14 @@ dataLayer.state.subscribe((state) => {
   client = running;
   offWaiting?.();
   offWaiting = undefined;
-  const { kv, drafts } = state;
-  if (running === null || kv === null || drafts === null) {
+  const { kv } = state;
+  if (running === null || kv === null) {
     setFilesHost(null);
     return;
   }
   // Files handed over and not yet taken by the lazy part count for the sign-out warning (T12).
   offWaiting = running.addPendingWork(filesWaiting);
-  setFilesHost({ client: running, kv, drafts });
+  setFilesHost({ client: running, kv });
   kv.get(UPLOADS_KEY).then(
     (left) => {
       if (left === undefined) return;

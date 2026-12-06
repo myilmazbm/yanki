@@ -9,7 +9,7 @@ export default {
   uploading: '{percent}% uploaded',
   uploaded: 'Uploaded',
   waitingOthers: 'Uploaded; waiting for the other files',
-  captionNote: 'What you type goes with the files once they are uploaded.',
+  outgoing: 'Will be sent when the upload finishes',
   remove: 'Remove',
   removeFile: 'Remove {name}',
   retry: 'Try again',
@@ -26,7 +26,8 @@ export default {
   failedExpired: 'The upload expired; add the file again.',
   failedBlocked: 'This file type cannot be sent (blocked by the administrator).',
   failedTooLarge: 'The file is larger than allowed.',
-  failedTooManyUnsent: 'You have too many unsent uploads; try again once they are sent.',
+  failedTooManyUnsent:
+    'The server did not take the file: your unsent uploads are at the limit, or the file is larger than the server accepts now. Reload the page to see the current limit.',
   failedForbidden: 'Files cannot be sent to this conversation.',
   failedNotFound: 'The conversation or the upload no longer exists.',
   failedNetwork: 'The connection was lost; the upload stopped.',
@@ -34,9 +35,11 @@ export default {
   failedRejected: 'The server did not accept the file.',
   notQueued: 'The files were uploaded but the message could not be queued.',
   notQueuedCaption:
-    'The files were uploaded but the caption is too long. Shorten it and try again.',
+    'The files were uploaded but the caption is too long. If you cancel, the text goes back into the field.',
   interrupted:
     'The upload was cancelled because the page was reloaded. Add the files again: {names}',
   announceQueued: 'Files uploaded, sending the message.',
+  announceOutgoing: 'The message will be sent once the files are uploaded.',
   announceFailed: '{name} could not be uploaded.',
+  sendBlocked: 'Not sent: first try this file again or remove it.',
 } satisfies TranslationOf<typeof tr>;
