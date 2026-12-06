@@ -2331,6 +2331,20 @@ yükünü de kapatır). WebView2'nin ağ yığını dışında kalan ve bu gözl
 güncellemesi (Microsoft Edge Update hizmeti; Edge güncelleme ilkeleriyle yönetilir) ve çökme raporları (Windows Hata
 Bildirimi; Windows'un kendi ilkesiyle kapatılır).
 
+**Pencere görülüyor mu.** Uygulama bir mesajı ancak kişi pencereyi görüp kullanabiliyorsa okundu sayar: pencere açık,
+küçültülmemiş ve öndeki pencere, oturum kilitli değil ve bağlı (uzak masaüstü oturumu koptuysa değil). Pencere tepside,
+küçültülmüş ya da başka bir pencerenin arkasındayken gelen mesaj okunmamış kalır, tepsi sayacı artar ve bildirim çıkar;
+pencere yeniden öne gelince açık sohbet okunur. Tepside ve küçültülmüşken sayfa arka plandaki bir tarayıcı sekmesi gibi
+tutulur (zamanlayıcıları seyrekleşir); gerçek zamanlı bağlantı açık kalır, mesaj hemen gelir. Uygulama logunda her değişiklik
+`presence` satırıdır (öndeki pencere, kilit, bağlantı, görünürlük; kişi ya da pencere başlığı yazılmaz).
+
+**Çıkış ve güncelleme.** "Çık", uygulamanın ikinci açılışının `--quit`'i ve güncellemeden önceki kapanış aynı yoldan
+biter: pencere kapanır, sayfa kendini gizli bulur ve yazılmakta olan taslağı kaydeder, uygulama en çok 300 ms sonra biter;
+soru sorulmaz. Süren bir yükleme çıkışla yarıda kalır: sonraki açılış dosyayı adıyla yeniden eklemeyi ister. Güncelleme ise
+sayfanın elinde iş varken (süren yükleme, gönderilmeyi bekleyen dosya ya da mesaj) uygulamayı kapatmaz: dakikada bir yeniden
+bakar, en çok dört saat bekler, sonra yine kurar (log: `update.postponed`, `update.postpone-ended`). Tepsideki "Güncellemeyi
+yeniden dene" de aynı beklemeye uyar.
+
 **Pencere, tepsi, indirme.** Pencereyi kapatmak uygulamayı tepside bırakır; tepsi menüsündeki "Çık" uygulamayı bitirir.
 Adresi kullanıcı verdiyse tepsi menüsünde "Sunucu adresini değiştir" de bulunur (ilkeyle ya da kurulumla verilen adres
 uygulamadan değiştirilemez); kullanıcının verdiği adres 404 gibi bir hata dönerse ya da Yankı sunucusu olmayan bir sayfaya

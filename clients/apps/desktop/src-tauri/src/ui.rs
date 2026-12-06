@@ -311,8 +311,9 @@ fn maximize_without_activation(window: &WebviewWindow) -> bool {
 }
 
 /// The moment the page is given between becoming hidden and the end of the process (`quit_app`). What it needs was
-/// measured (README, "Çıkış"): the drafts' write to the local store ends within a few tens of milliseconds of the
-/// hidden state; the bound leaves room for a slow disk and stays under half a second.
+/// measured (README, "Çıkış"): an idle page learns it is hidden ~40 ms after the quit and starts the drafts' write at
+/// once (WebView2's browser process finishes the write after the shell); what matters is that the page's script lives
+/// until it starts the write, so the bound leaves room for a page busy on its way out and stays under half a second.
 pub const LEAVE_GRACE_MS: u64 = 300;
 /// The process ends this long after the bound even if the main thread does not get to it (a hung event loop).
 const LEAVE_HARD_STOP_MS: u64 = 5_000;

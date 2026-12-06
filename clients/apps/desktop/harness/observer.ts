@@ -4,31 +4,21 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Failure } from './lib.ts';
 
-/** Records the page's visibility and focus events (and IndexedDB transactions ending after the page became hidden). */
+/**
+ * Records the page's visibility and focus events. On the window, in the capture phase: registered first, it runs before
+ * any listener of the page (the time is when the page learnt it).
+ */
 const RECORDER = `(() => {
   if (window.__yankiObserved) return;
   window.__yankiObserved = true;
-  let hiddenAt = null;
-  const note = (name, extra) => {
-    const e = { name, t: performance.timeOrigin + performance.now(), vis: document.visibilityState, focus: document.hasFocus(), ...(extra || {}) };
+  const note = (name) => {
+    const e = { name, t: performance.timeOrigin + performance.now(), vis: document.visibilityState, focus: document.hasFocus() };
     console.debug('YANKI-OBS ' + JSON.stringify(e));
   };
-  document.addEventListener('visibilitychange', () => {
-    hiddenAt = document.visibilityState === 'hidden' ? performance.now() : null;
-    note('visibilitychange');
-  }, true);
+  window.addEventListener('visibilitychange', () => note('visibilitychange'), true);
   window.addEventListener('blur', () => note('blur'), true);
   window.addEventListener('focus', () => note('focus'), true);
   window.addEventListener('pagehide', () => note('pagehide'), true);
-  const original = IDBDatabase.prototype.transaction;
-  IDBDatabase.prototype.transaction = function (...args) {
-    const tx = original.apply(this, args);
-    if (hiddenAt !== null) {
-      const startedMs = performance.now() - hiddenAt;
-      tx.addEventListener('complete', () => note('idb-complete', { startedMs, endedMs: performance.now() - hiddenAt }));
-    }
-    return tx;
-  };
   note('recorder');
 })();`;
 
@@ -38,8 +28,6 @@ export interface Observed {
   readonly t: number;
   readonly vis: string;
   readonly focus: boolean;
-  readonly startedMs?: number;
-  readonly endedMs?: number;
 }
 
 export interface PageState {

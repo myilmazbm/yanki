@@ -67,12 +67,13 @@ const STALL_MS = 30_000 + 1_000;
 /**
  * The silent mode's bound from the cut to the node accepting the resend of the part that was cut half way: the
  * later of the cut's end (when the client can resend) and the stall limit (when the node ends the first request and
- * frees the part's gate), plus 30 s for the client's back-off and the part's 8 MiB. Without the rule nothing ends the
- * first request for minutes (README, "Kesinti tatbikatı"). `CUT_SILENT_BOUND_MS` overrides it.
+ * frees the part's gate), plus 60 s for the client's back-off (Edge's resend came 58 s after a 30 s cut) and the
+ * part's 8 MiB. Without the rule nothing ends the first request for minutes (README, "Kesinti tatbikatı").
+ * `CUT_SILENT_BOUND_MS` overrides it.
  */
 function silentAcceptBoundMs(cutMs: number): number {
   const given = Number(process.env.CUT_SILENT_BOUND_MS ?? '');
-  return Number.isFinite(given) && given > 0 ? given : Math.max(cutMs, STALL_MS) + 30_000;
+  return Number.isFinite(given) && given > 0 ? given : Math.max(cutMs, STALL_MS) + 60_000;
 }
 
 /**
@@ -371,6 +372,10 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
       expect(
         silent.stalledParts >= 1,
         `the node logged no stalled part (event 4012): ${JSON.stringify(silent)}`,
+      );
+      expect(
+        silent.firstEndedMs !== null && silent.firstEndedMs <= STALL_MS + 15_000,
+        `the node did not end the part cut half way after its stall limit: ${JSON.stringify(silent)}`,
       );
       expect(
         silent.resendAcceptedMs !== null && silent.resendAcceptedMs <= bound,

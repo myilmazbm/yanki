@@ -38,7 +38,12 @@ export interface Front {
    */
   readonly requests: FrontRequest[];
   /** Every WebSocket upgrade (a new realtime connection), with the time it ended once it ended. */
-  readonly upgrades: { readonly at: number; readonly path: string; closedAt?: number }[];
+  readonly upgrades: {
+    readonly at: number;
+    readonly path: string;
+    readonly session: string | undefined;
+    closedAt?: number;
+  }[];
   readonly files: Map<string, { bytes: Buffer; name: string }>;
   /** Answers a path in place of the node (the update round's altered manifests and packages); `undefined` passes. */
   intercept: ((path: string) => { status: number; body: Buffer; type: string } | undefined) | null;
@@ -175,6 +180,7 @@ export async function startFront(upstreamPort: number): Promise<Front> {
         const upgrade: Front['upgrades'][number] = {
           at: Date.now(),
           path: new URL(req.url ?? '/', 'http://front').pathname,
+          session: sessionOf(req.headers.cookie),
         };
         front.upgrades.push(upgrade);
         socket.on('close', () => {

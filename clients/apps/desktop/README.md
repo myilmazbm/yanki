@@ -19,16 +19,53 @@ doğrulama ve sabitleme, yerel sayfalar ve yeniden deneme, indirmeler, izinler, 
 DevTools çağrısı: `Network.loadNetworkResource` ile ağ yığınından GET, ilk boyama olayı), `bridge.rs` (köprünün komutları,
 sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, proxy çözümleyicisi ilkesi, T2 izin listesi), `seams.rs`
 (bildirim, sistem tarayıcısı, Gezgin, evet/hayır sorusu; gerçek ve kayıtlı), `ui.rs` (tepsi, sayaç, görev çubuğu işareti,
-pencere konumu), `downloads.rs`, `links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` ve `update/` (güncelleyici, aşağıda),
-`i18n.rs`, `log.rs`, `config.rs`, `shell.rs`.
+pencere konumu, düzenli çıkış), `presence.rs` (kişinin pencereyi görüp kullanıp kullanamadığı, aşağıda), `downloads.rs`,
+`links.rs` (`yanki://`), `autostart.rs`, `registry.rs`, `update.rs` ve `update/` (güncelleyici, aşağıda), `i18n.rs`, `log.rs`,
+`config.rs`, `shell.rs`.
 
 ## Köprü (sürüm 1)
 
 Yalnız sabitlenen kökendeki sayfa çağırabilir (Tauri ACL'i çalışma anında tek kökene verilir; her komut kökeni yeniden
-denetler): `desktop_hello`, `desktop_notify`, `desktop_clear_notifications`, `desktop_set_unread`, `desktop_open_external`,
-`desktop_update_status`, `desktop_update_check`. Kabuktan sayfaya: `desktop://open { path }` ve
-`desktop://update { state, currentVersion, version? }` olayları ve `yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak yoktur. Web tarafı:
-`clients/apps/web/src/platform/desktop.ts` (ilk yükte) ve `desktopBridge.ts` (yalnız kabukta yüklenir).
+denetler): `desktop_hello` (yanıtında `active`), `desktop_notify`, `desktop_clear_notifications`, `desktop_set_unread`,
+`desktop_open_external`, `desktop_update_status`, `desktop_update_check`, `desktop_set_pending { pending }` (yanıtı
+`{ active }`). Kabuktan sayfaya: `desktop://open { path }`, `desktop://update { state, currentVersion, version? }` ve
+`desktop://presence { active }` olayları ve `yanki-desktop-ready` DOM olayı. Dosya sistemi, süreç çalıştırma, sürükle-bırak
+yoktur. Web tarafı: `clients/apps/web/src/platform/desktop.ts` (ilk yükte) ve `desktopBridge.ts` (yalnız kabukta yüklenir).
+
+## Pencereye bakılıyor mu (`presence.rs`)
+
+Kişinin pencereyi görüp görmediğine **kabuk karar verir, sayfa uyar** (`docs/m4-plan.md`, "Kabukta bulunan kusur").
+WebView2 pencereyi kendiliğinden izlemez: tepsiye kapanan pencerede sayfa `visible` ve odakta kalıyordu, etkinleştirilmeden
+gösterilen pencerede sayfa `focus` olayı alıyordu; açık sohbete gelen mesaj okundu sayılıyordu.
+
+- **WebView'in görünürlüğü pencereyi izler**: pencere gizlenince (tepsi) ya da simge durumuna küçülünce WebView görünmez
+  yapılır (`ICoreWebView2Controller::put_IsVisible`), sayfa `hidden` olur (elindekini kaydeder, motor onu arka plan sekmesi
+  gibi tutar); yeniden gösterilince görünür. Pencere bu çalışmada hiç gösterilmediyse WebView görünür kalır (ilk boyama
+  pencereyi gösterir; gizli sayfa boyamaz), tepsi için başlayan çalışma (`--background`, güncellemeden sonra) dışında.
+- **Etkin**: pencere gösterilmiş, küçültülmemiş, öndeki pencere (ya da öndeki pencerenin kök sahibi: kabuğun sorduğu bir
+  soru), oturum kilitli değil ve bağlı, uygulama kapanmıyor. Her değişiklik sayfaya söylenir; sayfa yalnız **görünür VE
+  kabuk etkin dediğinde** "bakılıyor" sayılır (`clients/apps/web/src/data/hooks.ts`, `readable`). Motorun kendi odağına
+  kabukta güvenilmez; kabuğun sözü gelmeden (köprü verilmeden) ve tarayıcıda kural eskisi gibidir (görünür ve odakta).
+- **Okunan**: pencerenin durumu (`IsWindowVisible`, `IsIconic`, `GetForegroundWindow`) ve oturumunki
+  (`WTSRegisterSessionNotification` ile `WM_WTSSESSION_CHANGE`: kilit, kilit açma, uzak ya da konsol bağlantısının kopması
+  ve dönmesi; başlangıçta ve oturum kilitli ya da kopuk sanıldığı sürece `WTSQuerySessionInformationW`, böylece gelmeyen bir
+  bildirim sayfayı "etkin değil"de bırakamaz). Pencerenin alt sınıfı etkinleşme, boyut, gösterme, oturum ve güç
+  iletilerinde, ayrıca saniyede bir yeniden bakar. Log: `presence` (her değişiklik), `presence.session`, `webview.visible`.
+- **Sınama anahtarı** (ikinci bir test başlatması): `--test-presence foreground|background|auto` (öndeki pencere yerine;
+  test penceresi odağı hiç almaz), `lock|unlock|disconnect|connect` (Windows'un oturum olayıyla aynı işleyiciden),
+  `minimize|restore` (etkinleştirmeden).
+
+## Çıkış
+
+Tepsiden "Çık", ikinci başlatmanın `--quit`'i ve güncelleyicinin yeniden başlatması aynı yoldan biter (`ui::quit_app`):
+pencere gizlenir, WebView görünmez yapılır (sayfa `hidden` olur ve taslaklarını yerel depoya yazar), sayfaya sınırlı bir an
+tanınır (`LEAVE_GRACE_MS`, 300 ms), sonra süreç biter. Soru sorulmaz: kişi seçmiştir. Sınır kabuğun kendi zamanlayıcısıdır:
+meşgul ya da bozuk bir sayfa çıkışı tutamaz; ana iş parçacığı takılmışsa süreç beş saniye sonra yine biter. Sayfanın ihtiyacı
+ölçüldü (`draftquit` akışı): boştaki sayfa gizlendiğini çıkış komutundan ~40 ms sonra öğrenir ve taslağın yazmasını hemen
+başlatır; yazmayı WebView2'nin tarayıcı süreci kabuktan sonra da bitirir (sınır 0 ms iken de taslak kaldı). Önemli olan,
+sayfanın betiği yazmayı başlatana kadar yaşamasıdır: gizlenince 150 ms meşgul olan sayfa eski çıkışta (gizlenmeden ~110 ms
+sonra süreç bitiyordu) taslağını yitirir, 300 ms'lik sınırla korur. Sınır bu yüzden meşgul bir sayfaya pay bırakır ve yarım
+saniyenin altındadır. Sınama anahtarı: `--test-leave-grace-ms <n>`.
 
 ## Denetimler
 
@@ -61,14 +98,16 @@ Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start 
 cd clients/apps/desktop
 DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update setup earlylink samename
 DESKTOP_OUT=<geçici klasör> node harness/main.ts session message files reconnect leaving    # ürünün akışları (aşağıda)
+DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit updatewait traylong focus # pencere ve çıkış (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
 ```
 
 Tek bir senaryo ya da akış adıyla koşar (`node harness/main.ts files`). Senaryolar ve akışlar bütün bir koşudur: bu
-makinede `load-running.flag` altında koşulur. Dosyası temiz bitmesi gereken akışlardan (`session`, `message`, `files`,
-`reconnect`, `leaving`, `cut-desktop`, `cut-web`) birini adlandıran koşu, içindeki bütün senaryolar için düğüm olarak web
+makinede `load-running.flag` altında koşulur; kabuk tek örneklidir, yani aynı makinede iki koşu yan yana yapılamaz (ikincinin
+kabuğu birincininkine devreder ve çıkar). Dosyası temiz bitmesi gereken akışlardan (`session`, `message`, `files`,
+`reconnect`, `leaving`, `updatewait`, `cut-desktop`, `cut-web`) birini adlandıran koşu, içindeki bütün senaryolar için düğüm olarak web
 akışlarının **sınama düğümünü** (`yanki-testnode.exe`, sahte tarayıcı, payı koşunun klasöründe) alır; bunlardan hiçbirini
 adlandırmayan koşu (yukarıdaki ilk satır, `setup`, `earlylink`, `samename` dahil) ürün düğümünü (`harness/rig.ts`); ikisi de `dotnet build` ile önceden derlenir (`server/tools/Yanki.TestNode`).
 
@@ -115,7 +154,20 @@ yakalanmamış sayfa hatası akışı düşürür). Seçim akış sayısına gö
 | `message`   | Pencere gösterilmezken gelen mesajın bildirimi tarayıcının `Notification`'ına değil köprüden kabuğun bildirim dikişine gider (etiket konuşmanın kimliği, başlık ve gövde uzunlukları); tepsi sayacı sayfanınkini izler, okununca eski değerine döner; yanıt WebView2'den çıkar ve Edge'e varır                                                                                                                                                                                                                                                                                                                                                                                           |
 | `files`     | Kabuk kendi bırakma işleyicisini kapatmıştır: WebView2 dışarıdan bırakmayı alır (yoklama; kabuğun payının tek bekçisi budur, çünkü WRY kendi işleyicisi açıkken bu ayarı kapatır). Diskten bırakılan dosya sayfaya ulaşır: DevTools'un sürükleme olayı Chromium'un girdi yoluna girer, pencerenin işletim sistemi bırakma hedefinden geçmez, yani yalnız sayfanın yolunu sınar; ekleme düğmesinin seçicisi WebView2'nindir (DevTools'tan yakalanır, pencere açılmaz); görüntüleyici; indirme kabuğun seçtiği klasöre kabuğun üstünden iner (iki kez: ikincisi `not (1).txt`), WebView2'nin indirme penceresi kapalı. Yapıştırma sayfanın kendi yoludur (yapay olay), kabuğun payı yoktur |
 | `reconnect` | Ağ gidince (sınama proxy'si bağlantıları gerçekten keser; kabuk kendi proxy anahtarıyla bütün trafiğini oradan geçirir) WebView2'nin bağlantıları ölür ve uygulama kendiliğinden döner: kesikken öteki kişinin yazdığı gelir, kabukta yazılan gider, her biri bir kez                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `leaving`   | Gözlem, sabitleme değil: yükleme sürerken ikinci başlatma, pencerenin kapatılması (ekran dışında gösterilip `WM_CLOSE`), tepsiden çıkış; kişiye sorulup sorulmadığı, yüklemenin sürüp sürmediği, sonraki açılışın ne gösterdiği `results/leaving.json`'a yazılır                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `leaving`   | Yükleme sürerken ikinci başlatma ve pencerenin kapatılması (ekran dışında gösterilip `WM_CLOSE`) yüklemeyi durdurmaz, soru sorulmaz; tepsiden çıkış yüklemeyi bitirir ve sonraki açılış dosyayı nedensiz sözle ("Yükleme yarıda kaldı…") yeniden eklemeyi ister; `results/leaving.json`                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+**Pencere ve çıkış** (`harness/presence.ts`; `docs/m4-plan.md`, `m4-desktop-leave`). Sayfanın neye inandığı kendi DevTools
+bağlantımızla okunur (`harness/observer.ts`; Playwright bağlandığı sayfanın odağını taklit eder); mesajın okunup okunmadığını
+sunucunun okuma konumu söyler (`/api/v1/sync`). Her akış değişiklik olmadan düşer: `DESKTOP_SHELL_EXE` önceki bir sınama
+derlemesini adlandırır.
+
+| Akış         | Gösterdiği                                                                                                                                                                                                                                                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `presence`   | Pencere gösterilmiş ama önde değilken, oturum kilitliyken, uzak oturum koptuğunda, pencere küçültülmüşken ve tepsideyken gelen mesaj okundu sayılmaz, tepsi sayacı artar, bildirim çıkar; pencere yeniden etkin olunca açık sohbet okunur ve sayaç eski değerine döner. Tepside ve küçültülmüşken sayfa `hidden`'dır |
+| `traylong`   | Tepside on dakika (`TRAY_MINUTES`): gerçek zamanlı bağlantı aynı bağlantıdır (önün gördüğü `/ws` yükseltmeleri), mesaj hemen gelir (bildirim ve sayaç), okunmaz                                                                                                                                                      |
+| `draftquit`  | Çıkıştan hemen önce yazılan taslak sonraki açılışta yerindedir; sayfanın gizlendikten sonraki yerel depo yazmaları ölçülür (`DRAFT_GRACE_MS` başka bir sınırla koşturur)                                                                                                                                             |
+| `updatewait` | Yükleme sürerken güncelleyici yeniden başlatmayı erteler (sayfa "elimde iş var" der) ve yükleme bitince devreder, çıkış düzenlidir; işi hiç bitmeyen sayfa yeniden başlatmayı yalnız sınıra kadar tutar (burada 15 sn, üründe dört saat), sonraki açılış dosyayı yeniden eklemeyi ister                              |
+| `focus`      | Yalnız CI koşucusunda (`DESKTOP_REAL_FOCUS=1`): pencere gerçekten öne gelir, sonra başka bir program öne geçer; burada pencere odağı hiç almadığı için atlanır ve sonucu bunu yazar                                                                                                                                  |
 
 Dış bağlantı `links` senaryosundadır (uygulamanın çizdiği bağlantı, beş açılış yolu), bildirim tıklaması ve `yanki://`
 `basics`'tedir; burada yinelenmez.
@@ -133,14 +185,19 @@ proxy) koşar. `CUT_SECONDS` kısa bir bakış için kesintiyi kısaltır (varsa
 geçen koşudur; kayıtlı koşular `m4-measure`'ındır (pilot haftasından sonra).
 
 Kesintinin iki türü vardır (`CUT_MODE`). **Gürültülü** (`loud`, varsayılan): proxy düğüme giden bağlantılarını da kapatır,
-ön de istemcinin ölen isteğini düğüme iletir; düğüm her kesintiyi hemen öğrenir. Akış bugün yalnız bu türde geçer, yani
-**yalnız düğüme haber verilen kesintileri** kapsar. **Sessiz** (`silent`): yalnız istemci tarafı ölür, düğüme giden
-bağlantılar açık ve boşta kalır (sıfırlama olmadan kaybolan ağ, örneğin ağ değiştiren dizüstü). Bu türde yarısı okunmuş
-parça düğümde okunmayı bekler ve parçanın kilidini tutar; istemcinin aynı parçayı yeniden denemesi o kilidin arkasında
-bekler ve isteğinin kendi zaman aşımı yoktur. Bu yüzden sessiz koşu bugün ikinci kesintiyi beklerken düşer. Zaman aşımının
-nereye konacağı (istemcide parça başına ilerlemesizlik süresi ya da parça yolunda gövde okuma süresi) liderin kararıdır;
-karar verilip düzeltme gelene kadar kriterin 2. satırı için kaydedilen koşular bu sınırı taşır, düzeltmeden sonra sessiz
-türde de en az bir koşu yapılır (`CUT_MODE=silent node harness/main.ts cut-desktop`).
+ön de istemcinin ölen isteğini düğüme iletir; düğüm her kesintiyi hemen öğrenir. **Sessiz** (`silent`): yalnız istemci
+tarafı ölür, düğüme giden bağlantılar açık ve boşta kalır (sıfırlama olmadan kaybolan ağ, örneğin ağ değiştiren dizüstü).
+Bu türde yarısı okunmuş parça düğümde okunmayı bekler ve parçanın kapısını tutar; istemcinin aynı parçayı yeniden
+göndermesi o kapıda bekler. Kapıyı düğümün durgun parça kuralı açar (`m4-upload-stall`: gövdesi 30 sn bayt getirmeyen
+parçanın isteği biter, olay 4012). Sessiz tür bunu denetler: düğüm bu bacağın süresinde durgun bir parça logladı, yarıda
+kesilen ilk isteği kesintiden en geç 46 sn sonra (31 sn + 15 sn pay) bitirdi ve yeniden gönderilen parça kesintiden en geç
+`max(kesinti, 31 sn) + 60 sn` sonra kabul edildi (`silentAcceptBoundMs`; `CUT_SILENT_BOUND_MS` değiştirir; Edge'in yeniden
+göndermesi 30 sn'lik kesintiden 58 sn sonra geldi). Kural yokken (geçici olarak kapatılmış düğüm, 10 sn'lik kesintiler)
+ilk istek ancak kesintiden **324 sn** sonra bitti ve yeniden gönderme 69 ms sonra kabul edildi: kapıyı açan, düzeneğin kendi
+önüydü (Node sunucusunun `requestTimeout`'u, 300 sn, 30 sn'lik denetim aralığıyla; 408 döndü), ne istemci ne düğüm; yeni
+denetim o koşuda düştü. Ön ve proxy artık bu zaman aşımını taşımaz (ön düğümün kendi dinleyicisinin, proxy ağın
+yerindedir); kural olmadan tatbikat hiç geçmez. Kuralla (30 sn'lik kesintiler): ilk istek 31,0 sn'de bitti, yeniden gönderme
+masaüstünde 32,6–33,3 sn'de, web'de 31,0–58,5 sn'de kabul edildi; parça baytları 104,19 / 104,32 MB.
 
 Bir parçanın iki kez kabul edilmediği düğümün yanıtından sayılır (`acceptedPerPart`: düğüm 2xx döndü, istemci yanıtı alsa da
 almasa da); istemciye ulaşan yanıtlar ayrıca yazılır (`deliveredPerPart`).
@@ -194,6 +251,14 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   her kod: uygulama açık kalır, durum `failed` olur, kod `update-state.json`'a ve loga yazılır. Kodların anlamı Windows
   Installer'ın "MsiExec.exe and InstMsi.exe error messages" sayfasındadır; 1618'in beklemeden döndüğünü "_MSIExecute
   Mutex" sayfası söyler (kilit yalnız yürütme sırası boyunca tutulur, tutulurken kurulum 1618 döner).
+- **Elde iş varken yeniden başlatma yok**: sayfa elinde iş olduğunu (süren yükleme, bekleyen dosya kümesi, gönderilmemiş
+  mesaj: oturum kapatma uyarısının saydığı) ve bittiğini köprüden söyler (`desktop_set_pending`; açılışta, her
+  değişiklikte, beş saniyede bir ve gizlenirken bakar). İş varken güncelleyici devri erteler (`update.postponed`), dakikada
+  bir yeniden bakar, en çok dört saat (`rules::held_by_work`; takılı bir öğe güncellemeleri sonsuza dek tutamaz), sonra
+  yine devreder (`update.postpone-ended`, `reason` `work done` ya da `bound`); sonraki açılış dosyaları bugünkü gibi
+  adıyla yeniden eklemeyi ister. Sayfa değişince (yeni belge yüklenmeye başlayınca) kabuğun kopyası silinir, yeni sayfa
+  kendininkini söyler; çöken sayfanın kopyası en çok sınıra kadar tutar. Tepsiden yeniden deneme de aynı yoldan geçer.
+  Sınama anahtarları: `--test-update-pending-poll-ms <n>`, `--test-update-pending-bound-ms <n>`.
 - **Kullanıcının yeniden denemesi**: durum `failed` iken (yalnız kullanıcı kopyasında) tepsi menüsünde "Güncellemeyi yeniden
   dene" / "Try the update again" (`update-retry`) bulunur; seçilince o paketin bir devrine daha izin verilir ve kabuk hemen
   bakar. Aynı paket için günde en çok bir kez (`rules::retry_offered`). Sayfaya yeni komut yoktur.

@@ -26,7 +26,7 @@ import { newestMessage } from '../../web/e2e/flows/files.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 import { attach, expect, invoke, launchShell, waitUntil, withShell } from './lib.ts';
-import type { Shell } from './lib.ts';
+import type { Entry, Shell } from './lib.ts';
 import { chooseFromDisk } from './cut.ts';
 import { startCutProxy } from './cutproxy.ts';
 import { closeWindow } from './flows.ts';
@@ -35,6 +35,7 @@ import { edgePerson, proxyArgs, serverAs, signIn, textsOf, who } from './people.
 import { conversationsOf } from './rig.ts';
 import type { Rig } from './rig.ts';
 import type { Context } from './scenarios.ts';
+import { sessionTag } from './servers.ts';
 import { envelope, makeKey, manifest, randomish } from './update.ts';
 
 /** Seeded users of these flows (rig.ts seeds them). */
@@ -268,6 +269,8 @@ async function presence(ctx: Context): Promise<Record<string, unknown>> {
         try {
           // Shown off the screens, the active window as far as the shell is told: read; the counter's base.
           await showOffScreen(shell);
+          // The session as the flow says it (the owner's may be locked while the flow runs).
+          await say(shell, 'unlock');
           await say(shell, 'foreground');
           // The counter with this conversation read: its starting value is the rest of the seeded conversations.
           await waitUntil(
@@ -356,9 +359,24 @@ async function trayLong(ctx: Context): Promise<Record<string, unknown>> {
         const observer = await Observer.open(port, rig.front.origin);
         try {
           await showOffScreen(shell);
+          // The session as the flow says it (the owner's may be locked while the flow runs), the window in front.
+          await say(shell, 'unlock');
           await say(shell, 'foreground');
-          await sleep(3000);
-          const sockets = () => rig.front.upgrades.filter((u) => u.path === '/ws');
+          await waitUntil(
+            'read before the tray',
+            async () => {
+              const s = await readState(rig, reader, conversationId);
+              return s.lastReadSeq === s.lastSeq;
+            },
+            20_000,
+          );
+          await sleep(2000);
+          // The reader's own realtime connections (the sender's Edge goes through the same front).
+          const mine = sessionTag(rig.token(reader));
+          const sockets = () =>
+            rig.front.upgrades.filter(
+              (u) => u.path === '/ws' && u.session === mine && u.at >= shell.spawnedAt,
+            );
           const open = () => sockets().filter((u) => u.closedAt === undefined);
           expect(open().length === 1, `realtime connections open: ${JSON.stringify(sockets())}`);
           const connection = open()[0];
@@ -379,21 +397,17 @@ async function trayLong(ctx: Context): Promise<Record<string, unknown>> {
           const counter = trayCount(shell);
           const at = Date.now();
           await send(edge.page, te, `on dakika sonra ${String(at)}`);
-          const notice = await shell.waitFor(
-            'seam.notify',
-            (e) => e.t >= at && e.tag === conversationId,
-            60_000,
-          );
-          const raised = await shell.waitFor(
-            'tray.unread',
-            (e) => e.t >= at && Number(e.count) === counter + 1,
-            60_000,
-          );
+          const notice = await shell
+            .waitFor('seam.notify', (e) => e.t >= at && e.tag === conversationId, 60_000)
+            .catch(() => undefined);
+          const raised = await shell
+            .waitFor('tray.unread', (e) => e.t >= at && Number(e.count) === counter + 1, 30_000)
+            .catch(() => undefined);
           const after = await readState(rig, reader, conversationId);
           const result = {
             minutes,
-            noticeMs: notice.t - at,
-            counterMs: raised.t - at,
+            noticeMs: notice === undefined ? null : notice.t - at,
+            counterMs: raised === undefined ? null : raised.t - at,
             read: after.lastReadSeq >= after.lastSeq,
             sameConnection: connection?.closedAt === undefined && sockets().length === 1,
             realtime: sockets().map((u) => ({
@@ -410,7 +424,10 @@ async function trayLong(ctx: Context): Promise<Record<string, unknown>> {
             result.sameConnection,
             `the realtime connection changed: ${JSON.stringify(result)}`,
           );
-          expect(result.noticeMs < 5000, `the message took ${String(result.noticeMs)} ms`);
+          expect(
+            result.noticeMs !== null && result.noticeMs < 5000 && result.counterMs !== null,
+            `the message: ${JSON.stringify(result)}`,
+          );
           expect(!result.read, 'the message was marked read in the tray');
           return result;
         } finally {
@@ -447,8 +464,10 @@ async function ready(observer: Observer, selector: string): Promise<void> {
 }
 
 /**
- * A draft typed just before a quit from the tray is there at the next start. `DRAFT_GRACE_MS` gives the shell another
- * bounded moment (`--test-leave-grace-ms`), to measure what the page needs.
+ * A draft typed just before a quit from the tray is there at the next start, also from a page that is busy for a moment
+ * on its way out (`DRAFT_BUSY_MS`, default 150 ms of script when it becomes hidden): the old quit ended the process
+ * about 110 ms after the page became hidden, whatever the page was doing. `DRAFT_GRACE_MS` gives the shell another
+ * bounded moment (`--test-leave-grace-ms`) and `DRAFT_BUSY_MS=0` an idle page, to measure what the page needs.
  */
 async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
   const { rig } = ctx;
@@ -458,6 +477,7 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
   const data = copyOf(ctx, await template(ctx, 'draft-template', ordinal, false), 'draft');
   const grace = process.env.DRAFT_GRACE_MS;
   const extra = grace === undefined ? [] : ['--test-leave-grace-ms', grace];
+  const busy = Number(process.env.DRAFT_BUSY_MS ?? '150');
   const draft = `çıkmadan hemen önce ${String(Date.now())}`;
   const port = await freePort();
   const first = await withShell(
@@ -468,6 +488,10 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
       try {
         const selector = await field(observer);
         await ready(observer, selector);
+        // Runs before the application's own listener (capture on the window).
+        await observer.eval(
+          `addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') return; const end = performance.now() + ${String(busy)}; while (performance.now() < end); }, true)`,
+        );
         await observer.eval(`${selector}.focus()`);
         await observer.send('Input.insertText', { text: draft });
         const typed = await observer.eval(`${selector}.value`);
@@ -481,15 +505,14 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
         const hidden = observer.events.find(
           (e) => e.name === 'visibilitychange' && e.vis === 'hidden',
         );
-        const writes = observer.events.filter((e) => e.name === 'idb-complete');
+        const exit = kinds(shell, 'process.exit').at(-1);
         return {
+          busyMs: busy,
           quitToExitMs: exitedMs,
           graceMs: kinds(shell, 'process.quit').at(-1)?.graceMs,
           hiddenAfterTypingMs: hidden === undefined ? null : Math.round(hidden.t - typedAt),
-          storeWritesAfterHidden: writes.map((w) => ({
-            startedMs: Math.round(w.startedMs ?? 0),
-            endedMs: Math.round(w.endedMs ?? 0),
-          })),
+          hiddenToExitMs:
+            hidden === undefined || exit === undefined ? null : Math.round(exit.t - hidden.t),
         };
       } finally {
         observer.close();
@@ -583,7 +606,9 @@ async function updateWait(ctx: Context): Promise<Record<string, unknown>> {
     const path = write(name, randomBytes(2 * 1024 * 1024));
     await chooseFromDisk(person.page, t, path);
     await waitUntil('a part held at the proxy', () => proxy.parts.some((p) => p.at >= at), 30_000);
-    await shell.waitFor('page.pending', (e) => e.t >= at && e.pending === true, 20_000);
+    if (decides(shell))
+      await shell.waitFor('page.pending', (e) => e.t >= at && e.pending === true, 20_000);
+    else await sleep(6000);
     return { ...person, t };
   };
   try {
@@ -599,7 +624,20 @@ async function updateWait(ctx: Context): Promise<Record<string, unknown>> {
         const { browser, page, t } = await holdUpload(shell, port, 'bekleyen.bin');
         const look = await invoke(page, 'desktop_update_check');
         expect(look.ok, `look: ${JSON.stringify(look)}`);
-        const postponed = await shell.waitFor('update.postponed', () => true, 90_000);
+        // Postponed, or (a build without the wait) handed over while the upload runs.
+        let first: Entry | undefined;
+        await waitUntil(
+          'the look postponed the restart or handed over',
+          () => {
+            first = shell
+              .entries()
+              .find((e) => e.kind === 'update.postponed' || e.kind === 'update.installer-recorded');
+            return first !== undefined;
+          },
+          90_000,
+        );
+        expect(first?.kind === 'update.postponed', 'handed over while the upload ran');
+        const postponed = first;
         await sleep(5000);
         expect(
           kinds(shell, 'update.installer-recorded').length === 0,
