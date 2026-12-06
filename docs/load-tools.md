@@ -921,7 +921,12 @@ taban akışlarınki gibi ±%1 içinde olmalıdır (geçerlilik). Hata, zaman a�
 [--upload-rate 12500000]`). Kararlı pencerenin `t`'nci anından nominal sürenin sonuna kadar her **yuva** bir yüklemeyi
 uçuşta tutar. Yüklemenin uçuşu açma isteğinden bağlayan mesajın onayına kadardır. Biten yüklemenin yerine yenisi aynı adımda
 açılır: önceki onayın geldiği an, sonrakinin başladığı andır. Açma isteğinin çıkmasına kadarki fark ayrıca yazılır
-(`maxReplaceGapMs`; başarısız yüklemeden sonraki bekleme bu farka girmez). Yükleme, serbest bir sohbet göndereninindir (aynı kişi aynı anda iki yuvada olmaz). Konuşması kişinin
+(`maxReplaceGapMs`; başarısız yüklemeden sonraki bekleme bu farka girmez). Yükleme, hoş gelmiş ve serbest bir sohbet
+göndereninindir (aynı kişi aynı anda iki yuvada olmaz). Rampadan sonra hoş gelmiş sohbet gönderenleri `--upload-concurrency`'nin
+iki katından azsa üreteç trafiği başlatmaz: bunu söyleyen cümleyle 4 koduyla çıkar (yükü uygulayamayan yapılandırma koşu
+değildir; sürücü bunu "koşu değil" diyen bir geçersizlik nedeni olarak yazar). Koşu sırasında serbest gönderen bulamayan yuva
+10 ms'de bir yeniden bakar; her boşta kalış (bulana kadar) sayılır: kaç kez, toplam ve en uzun süre
+(`uploadPhase.noFreeSender`); konsol, kural ve sürücünün özet satırı onu adıyla söyler. Konuşması kişinin
 rastgele bir DM'i ya da grubudur. Akış dosya mesajınınkiyle aynıdır, yalnız ad ve tür başkadır (`application/octet-stream`)
 ve küçük resim yoktur. Açmadan sonraki herhangi bir adım (parça, tamamlama, durum okuma, bağlama) başarısız olursa yükleme sayılır ve açılmış
 oturumu iptal edilir (`DELETE`, en iyi çabayla: oturum payda kalmaz, kişinin bağlanmamış yükleme sınırına da sayılmaz).
@@ -938,7 +943,9 @@ blokların, tıkın blokların zamanına göre gecikmesi, yalnız evre penceresi
 (aşağıda "Karar"). Saat yüklemeler arasında sürer: iki parça ya da iki yükleme arasındaki istek
 gidiş-dönüşünde biriken bloklar hemen ardından yazılır, yuvanın hızı düşmez. Saat duvar saatinin en çok 100 ms gerisinde
 kalabilir: daha uzun bir duraklamadan sonra (yeniden gönderim, yavaş tamamlama ya da bağlama, başarısız yüklemenin
-beklemesi) o sınıra ilerletilir, atlanan baytlar yazılmaz ve açık olarak sayılır (`clockSkips`, `clockShortfallBytes`).
+beklemesi) o sınıra ilerletilir, atlanan baytlar yazılmaz ve açık olarak sayılır (`clockSkips`, `clockShortfallBytes`, en büyük
+tek atlama `maxClockSkipBytes`). Açık bir denetim değildir, raporlanır: üretecin 150 ms'lik tek bir duraklaması 50 ms'lik bayt
+bıraktırır, hız yine tutar.
 Bir yuva tek seferde hızının 100 ms'lik payından (12,5 MB/sn'de 1,25 MB) fazlasını yazmaz; açık, ulaşılan hızı düşürür. Düğüm yavaş okursa yazma bekler ve ulaşılan hız
 düşer. Ulaşılan hız, nominal pencerede telde yazılan baytlar bölü pencerenin uzunluğudur (`achievedBytesPerSecond`; yükleme
 başına hız da `uploadPaceMBps`'tedir). Parça göndermeden önce baytlar üretilir: her yüklemede ve her 4 KiB'lık blokta farklı
@@ -956,16 +963,24 @@ kararlı pencerenin geri kalanındakiler "dışında" sayılır (`files.uploadPh
 bir nedeniyle uygulanmadığında **geçersizdir**; düğüm yükü almadığında ya da taşımadığında koşu **başarısızdır**.
 - Yükleme evresinin yükü (`DecideUploadLoad`): nominal pencerenin bir anında uçuştaki yükleme `--upload-concurrency`'den az
   (yükleme aralıklarından tam süpürme, saniye başına en az `inFlightMinPerSecond`), ulaşılan hız hedefin
-  `--rate-tolerance`'ı dışında, yuva saatlerinin bıraktığı açık (`clockShortfallBytes` > 0) ya da evre penceresinden sonra
-  bağlanan yükleme. Üreteç geç kaldıysa koşu **geçersizdir**: M3'ün doygunluk kuralı düştü (zamanlayıcı gecikmesi p99 ya da
-  işlemci, `--max-sched-lag-ms`, `--max-cpu-percent`) ya da saatin kendi gecikmesinin (`releaseClockLatenessMs`) evredeki
-  p99'u 50 ms'yi aştı (`--max-clock-lateness-ms`). Saatin geç kalması belirti olmasa da koşuyu geçersiz yapar; geç kalmış
-  üreteç ne geçen ne kalan bir karar verir (belirtiler denetim olarak yazılmaz). Üreteç zamanındaysa her belirti adını
-  taşıyan **başarısız** bir denetimdir: `files.upload.inFlight`, `files.upload.pace`, `files.upload.clockShortfallBytes`,
-  `files.upload.boundInWindow`. Başarısız yüklemelerin beklemesi hızı düşürdüyse koşu yüklemelerle (`files.uploads.failed`)
+  `--rate-tolerance`'ı dışında ya da evre penceresinden sonra bağlanan yükleme. Üreteç geç kaldıysa koşu **geçersizdir**:
+  M3'ün doygunluk kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci, `--max-sched-lag-ms`, `--max-cpu-percent`), saatin
+  kendi gecikmesinin (`releaseClockLatenessMs`) evredeki p99'u 50 ms'yi aştı (`--max-clock-lateness-ms`), ya da üretecin
+  kendi duraklamaları kaçan bir hızı açıklayabilecek kadar uzundu (liderin ikinci kararları, 2026-12-06). Duraklama, bir
+  gecikmenin 100 ms'yi aşan kısmıdır (yuvanın bayt bıraktığı kısım; 150 ms'lik tek duraklama 50 ms verir). İki toplam
+  tutulur, ikisi de evre penceresinde `[nominal başlangıç, evre sonu)` kesilir ve her an bir kez sayılır: saatin her
+  tıkının, saldığı en erken bloğun zamanı artı 100 ms'den tıka kadarki aralığı (`releaseClockStallMs`), ve M3'ün
+  zamanlayıcı gecikmesi yoklamasının amaçlanan zamanın 100 ms'lik dilimleri başına aynı aralığı (`schedulerLagStallMs`;
+  yoklama yalnız kararlı penceredeki gönderimlerden örnek alır, örneği pencereye düşmezse `null` yazılır ve yalnız M3'ün
+  kuralı geçerlidir). Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
+  kalmıştır. Geç kalmış üreteç koşuyu belirti olmasa da geçersiz yapar ve ne geçen ne kalan bir karar verir (belirtiler
+  denetim olarak yazılmaz). Üreteç zamanındaysa her belirti adını taşıyan **başarısız** bir denetimdir:
+  `files.upload.inFlight`, `files.upload.pace`, `files.upload.boundInWindow`. Yani üretecin kısa bir duraklaması hiçbir şeye
+  zarar vermez (hız tutar), uzun duraklamaları koşuyu geçersiz yapar, okumayan bir düğüm üreteç zamanındayken hızı kaçırır
+  ve koşu başarısız olur. Başarısız yüklemelerin beklemesi hızı düşürdüyse koşu yüklemelerle (`files.uploads.failed`)
   ve hızla başarısızdır, geçersiz olmaz. Hangi kuralın karar verdiği rapordadır (`uploadPhase.loadDecision.rule`: `held`,
-  `failed: … upload(s) failed …`, `failed: the node did not take the load …`, `invalid: generator late`; `generator`
-  üretecin gecikmesini yazar).
+  `failed: … upload(s) failed …`, `failed: the node did not take the load …` (serbest gönderen bulamayan yuva varsa onu da
+  söyler), `invalid: generator late`; `generator` üretecin gecikmesini, yanında saatin p99'u, iki toplam ve sınırları).
 - Dosya mesajları: başarısız ya da kaybolan dosya mesajı **başarısız** bir denetimdir (`files.fileMessages.failed`,
   `unfinished` 0), koşuyu geçersiz yapmaz; başarısız mesaj akışının sunulan hızına sayılır, hızın ±%1 kuralı onunla düşmez.
   Dosya akışlarının hızı yine ±%1 içinde olmalıdır (üretecin hızı, geçerlilik). Dosya akışlarında hata, zaman aşımı ve
@@ -997,7 +1012,8 @@ Sınama düğümü düğümün kendi pay durumunu (`IFileShareStatus`, dosya uç
 bir okur ve her değişikliği dosya ölçüleriyle yazar (ürünün bunun için ölçüsü yoktur; 4000/4001 günlük olayları yalnız
 yoklamanın kendi değişikliklerini yazar). Sürücü kullanılamaz aralıkları koşuya (üretecin trafiğinin başından sonuna),
 kararlı pencereye ve yükleme evresine böler ve üretecin adım adım 503'leriyle `files.share`'e yazar. Pay kullanılamaz
-sayıldıysa ya da 503 alındıysa özet satırı (konsol ve raporun `summary`'si) bunu her kararda söyler. Durumu okunmamış bir
+sayıldıysa ya da 503 alındıysa özet satırı (konsol ve raporun `summary`'si) bunu her kararda söyler; bir yuva serbest sohbet
+göndereni bulamadıysa onu da söyler. Durumu okunmamış bir
 koşu geçersizdir. Kayıtlı koşu `--min-free-gb` vermeden (varsayılan tabanla) ve satır 8 için `--search` ile başlar
 (`docs/m4-measurements.md` 3.2).
 Koşu yarıda kalırsa da düğüm durdurulur ve pay silinir. Sürücü kesilirse (`Ctrl+C`) aynı yol işler.
@@ -1059,7 +1075,7 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
   sayılmadı, 503 yok). Üç koşu atılacak birer değişiklikle yapıldı, değişiklikler sonra silindi: sınama düğümü 1 MiB'tan
   büyük parçaları okumadan önce 2 sn bekletildi (düğüm yavaş): hız 9,94 / 37,50 MB/sn, saat açığı 1,73 GB, karar
   **başarısız** (`files.upload.pace`, `clockShortfallBytes`; kural "the node did not take the load", saat gecikmesi p99 0,45
-  ms). Üretecin saati her tıkta 80 ms uyutuldu (üreteç geç): hız 37,48 MB/sn, saat gecikmesi p99 79,5 ms, karar
+  ms; o turun kuralında açık da bir denetimdi, bugün yalnız raporlanır ve karar hızla verilir). Üretecin saati her tıkta 80 ms uyutuldu (üreteç geç): hız 37,48 MB/sn, saat gecikmesi p99 79,5 ms, karar
   **geçersiz** ("generator late"), hiçbir `files.upload.*` denetimi yazılmadı. Sınama düğümü payı evrenin içinde bir kez
   kullanılamaz saydırdı (ürünün `ReportUnavailable`'ı; sonraki yoklama geri açtı): pay 4,8 sn kullanılamazdı, üreteç 31 kez
   503 aldı (açma 25, parça 3, iptal 3), 4 yükleme ve 24 dosya mesajı başarısız oldu, hız 34,18 MB/sn; karar **başarısız**

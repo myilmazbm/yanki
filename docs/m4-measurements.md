@@ -38,19 +38,27 @@ ya da taşımadığında koşu başarısızdır. Kayıt "ölçülemedi"yi "tutma
 Ayrım şudur:
 
 - **Geçersiz** (yük üretecin ya da makinenin nedeniyle uygulanmadı, ya da ölçülemedi): üreteç geç kaldı, yani M3'ün doygunluk
-  kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci) ya da yükleme saatinin kendi gecikmesinin evredeki p99'u 50 ms'yi
-  aştı; dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
+  kuralı düştü (zamanlayıcı gecikmesi p99 ya da işlemci), yükleme saatinin kendi gecikmesinin evredeki p99'u 50 ms'yi aştı,
+  ya da üretecin kendi duraklamaları kaçan bir hızı açıklayabilecek kadar uzundu: evre penceresinde yükleme saatinin
+  tıklarının 100 ms'yi aşan gecikmesinin toplamı, ya da M3'ün zamanlayıcı gecikmesi yoklamasının aynı toplamı, nominal
+  pencerenin %0,5'ini (beş dakikada 1,5 sn) aştı (liderin ikinci kararları, 2026-12-06); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
   bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz sonuç sayısından az tarama ölçüldü; sınama düğümü dosya
   ölçülerini ya da payın durumunu yazmadı. M3'ün geçersizlik nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
   belirtileri (aşağıdaki ilk madde) de geçersizlik nedeni olarak yazılır, denetim olarak yazılmaz: geç kalmış üreteç ne geçen
   ne kalan bir karar verir.
 - **Başarısız** (ürün tutmadı):
   - Üreteç zamanındayken yükleme evresinin yükü tutmadı: bir an bile yapılandırılan sayıda yükleme uçuşta değildi
-    (`files.upload.inFlight`), yuvaların birlikte telde ulaştığı hız hedefin ±%1'inin dışında (`files.upload.pace`), yuva
-    saatleri bayt bıraktı (`files.upload.clockShortfallBytes`), bir yükleme evrenin penceresinden sonra bağlandı
-    (`files.upload.boundInWindow`). Düğüm saniyede bir gigabiti taban yükün yanında almadı demektir. Yüklemeler başarısız
+    (`files.upload.inFlight`), yuvaların birlikte telde ulaştığı hız hedefin ±%1'inin dışında (`files.upload.pace`), bir
+    yükleme evrenin penceresinden sonra bağlandı (`files.upload.boundInWindow`). Düğüm saniyede bir gigabiti taban yükün
+    yanında almadı demektir. Yuva saatlerinin bıraktığı açık bir denetim değildir, raporlanır (atlama sayısı, bayt, en büyük
+    tek atlama): üretecin 150 ms'lik tek bir duraklaması birkaç megabayt bıraktırır, hız yine tutar. Yüklemeler başarısız
     olup beklemeleri hızı düşürdüyse koşu başarısız yüklemelerle başarısızdır; hız onu geçersiz yapmaz. Hangi kuralın karar
     verdiği raporda yazar (`generator.files.uploadPhase.loadDecision`).
+  - Uçuştaki yükleme yalnız bir yuva hoş gelmiş ve serbest bir sohbet göndereni bulamadığında plandan aşağı düşer. Üreteç,
+    başta hoş gelmiş sohbet gönderenleri `--upload-concurrency`'nin iki katından azsa trafiği başlatmadan reddeder (yükü
+    uygulayamayan yapılandırma koşu değildir). Bu yüzden koşu sırasında boşta kalan yuva yalnız bağlantısını yitiren
+    göndericilerden olabilir; bu düğümündür ve üreteç zamanındaysa `files.upload.inFlight` başarısız kalır. Boşta kalış
+    sayılır ve raporlanır (kaç kez, toplam ve en uzun süre), özet satırı onu adıyla söyler.
   - Bir yükleme başarısız oldu ya da bitmedi; bir dosya mesajı başarısız oldu ya da kayboldu (bitmedi): bu bir denetimdir,
     koşuyu geçersiz yapmaz.
   - Taban akışların sınırı yükleme evresinde ya da dışında aşıldı (her biri ayrı denetim; içinde hiç örnek olmayan evre de
@@ -113,9 +121,11 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
 - `generator.files`: dosya mesajları (başarısız, bitmemiş, gönderilen gövde baytı, yükleme süresi), yükleme evresi (nominal
   ve kesim pencereleri, başlayan, bağlanan, başarısız, pencereden sonra bağlanan yükleme, gövde baytları, nominal penceredeki
   bayt ve ulaşılan hız, gönderilen ve yeniden gönderilen parça, en az uçuştaki yükleme ve saniye başına, yerine koyma
-  aralığının en büyüğü, yuva saatlerinin 100 ms'yi aşan gerilemede bıraktığı açık (`clockSkips`, `clockShortfallBytes`),
-  yükleme süresi, blok başına gecikme (`pacerLatenessMs`) ve saatin kendi gecikmesi evrede (`releaseClockLatenessMs`),
-  yükleme başına hız, yükün kararını veren kural (`loadDecision`: `rule`, üretecin gecikmesi `generator`)), evrenin içinde
+  aralığının en büyüğü, yuva saatlerinin 100 ms'yi aşan gerilemede bıraktığı açık (`clockSkips`, `clockShortfallBytes`, en
+  büyük tek atlama `maxClockSkipBytes`; denetim değil), serbest gönderen bulamayan yuva (`noFreeSender`: kaç kez, saniye, en
+  uzun), yükleme süresi, blok başına gecikme (`pacerLatenessMs`) ve saatin kendi gecikmesi evrede (`releaseClockLatenessMs`),
+  yükleme başına hız, yükün kararını veren kural (`loadDecision`: `rule`, üretecin gecikmesi `generator`, saatin p99'u, iki
+  duraklama toplamı `releaseClockStallMs` ve `schedulerLagStallMs`, sınırları `stallBoundMs`)), evrenin içinde
   ve dışında taban akışların ack ve canlı teslim dağılımları, başarısızlıklar aşamalarına göre, üretecin aldığı 503'ler
   adıma göre (`unavailableAnswers`).
 - `generator.streams.fileFanout`, `fileChat`, `upload`: dosya akışlarının hedef ve ulaşılan hızı, ack ve canlı teslim
@@ -125,8 +135,8 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
   ve özel belleği, tarama kuyruğunun derinliği, çöp toplama (iki evrede), saniyelik zaman çizelgesi, payın sondaki boyutu
   ve silindiği; `files.share`: düğümün payı kullanılamaz saydığı aralıklar (koşu, kararlı pencere, yükleme evresi: kaç kez,
   toplam ve en uzun saniye), koşu içindeki durum değişiklikleri, üretecin 503'leri adıma göre.
-- Raporun başında `summary`: karar ve, pay kullanılamaz sayıldıysa ya da 503 alındıysa, bunu söyleyen cümle (konsoldaki özet
-  satırı da aynıdır).
+- Raporun başında `summary`: karar ve, pay kullanılamaz sayıldıysa ya da 503 alındıysa, bunu söyleyen cümle; bir yuva serbest
+  sohbet göndereni bulamadıysa onu söyleyen cümle (konsoldaki özet satırı da aynıdır).
 
 ### 3.4 Sonuçlar
 
