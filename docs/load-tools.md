@@ -1054,6 +1054,16 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
   onlarca milisaniyelik kuyruklar makinenin paylaşılan yükünden ayrılamıyor. Tam ölçekte (15.000 istemci, 10 yuva) evrenin
   kuyruğu büyütüp büyütmediği ancak kayıtlı koşuların ayrı evre denetimleriyle görülür. İki koşuda tarama p99'u 157-240
   ms, en uzun tarama ~10 sn'ydi; saat gecikmesi p99 ~14 ms, en çok 93 ms.
+- Liderin kararlarından sonra (aynı ölçek, 3 yuva, 1 dk evre) dört tanı koşusu kuralların ayırdığını gösterdi. Değiştirilmemiş
+  koşu geçti (24/24 bağlandı, telde 37,50 MB/sn, kural `held`, saatin kendi gecikmesi p99 0,52 ms, pay hiç kullanılamaz
+  sayılmadı, 503 yok). Üç koşu atılacak birer değişiklikle yapıldı, değişiklikler sonra silindi: sınama düğümü 1 MiB'tan
+  büyük parçaları okumadan önce 2 sn bekletildi (düğüm yavaş): hız 9,94 / 37,50 MB/sn, saat açığı 1,73 GB, karar
+  **başarısız** (`files.upload.pace`, `clockShortfallBytes`; kural "the node did not take the load", saat gecikmesi p99 0,45
+  ms). Üretecin saati her tıkta 80 ms uyutuldu (üreteç geç): hız 37,48 MB/sn, saat gecikmesi p99 79,5 ms, karar
+  **geçersiz** ("generator late"), hiçbir `files.upload.*` denetimi yazılmadı. Sınama düğümü payı evrenin içinde bir kez
+  kullanılamaz saydırdı (ürünün `ReportUnavailable`'ı; sonraki yoklama geri açtı): pay 4,8 sn kullanılamazdı, üreteç 31 kez
+  503 aldı (açma 25, parça 3, iptal 3), 4 yükleme ve 24 dosya mesajı başarısız oldu, hız 34,18 MB/sn; karar **başarısız**
+  (kural "4 upload(s) failed", geçersiz değil) ve özet satırı payı adıyla söyledi.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
