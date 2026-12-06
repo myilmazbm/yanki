@@ -13,13 +13,15 @@
 // pilot week). `CUT_SECONDS` shortens the cuts for a quick look (default 30).
 //
 // `CUT_MODE` chooses the kind of cut (cutproxy.ts). `loud` (the default) also closes the proxy's connections to the
-// node, so the node learns of every cut at once: this is the mode that passes today. `silent` drops only the client's
-// side and leaves the node's connections open and idle, as a network lost without a reset does. In that mode the part
-// cut half way stays half-read at the node, which holds the part's lock while it waits for the rest (Kestrel's minimum
-// body rate is averaged over the whole body, so with half a part read it fires only after hours); the client's retry
-// of that part waits behind the lock and its request has no timeout of its own. Until the lead decides where the
-// timeout goes (a no-progress timeout per part in the client, or a body-read timeout on the part route), the silent
-// run fails at the wait for the second cut: the loud runs cover only cuts the node is told about.
+// node, so the node learns of every cut at once. `silent` drops only the client's side and leaves the node's
+// connections open and idle, as a network lost without a reset does. In that mode the part cut half way stays
+// half-read at the node, which holds the part's gate while it waits for the rest (Kestrel's minimum body rate is
+// averaged over the whole body, so with half a part read it fires only after hours); the client's resend of that part
+// waits at the gate. The node's stall rule (m4-upload-stall: a part's body that brings no byte for 30 s ends its
+// request, event 4012) frees it; the silent mode asserts that: the node logged a stalled part, and the resend was
+// accepted within `silentAcceptBoundMs` of the cut. Before the rule the gate was freed only by a timeout of the test
+// front itself (Node's `requestTimeout`, 300 s, answering 408), 324 s after a 10 s cut; the front and the proxy now
+// have none, so without the rule the drill does not pass at all.
 import { createHash, randomBytes } from 'node:crypto';
 import {
   createReadStream,
@@ -27,6 +29,7 @@ import {
   writeSync,
   closeSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
 } from 'node:fs';
@@ -41,6 +44,7 @@ import { partSummary, startCutProxy } from './cutproxy.ts';
 import type { CutProxy } from './cutproxy.ts';
 import { edgePerson, inShell, proxyArgs, serverAs, shellArgs, textsOf, who } from './people.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
+import type { Rig } from './rig.ts';
 import type { Context } from './scenarios.ts';
 
 /** FileContract.PartBytes. */
@@ -55,6 +59,64 @@ function cutMode(): 'loud' | 'silent' {
   if (mode !== 'loud' && mode !== 'silent')
     throw new Error(`CUT_MODE is loud or silent, not ${mode}`);
   return mode;
+}
+
+/** The node's stall limit (FileContract.PartStallTimeout) and the confirmation look after it (PartBodyWatch). */
+const STALL_MS = 30_000 + 1_000;
+
+/**
+ * The silent mode's bound from the cut to the node accepting the resend of the part that was cut half way: the
+ * later of the cut's end (when the client can resend) and the stall limit (when the node ends the first request and
+ * frees the part's gate), plus 30 s for the client's back-off and the part's 8 MiB. Without the rule nothing ends the
+ * first request for minutes (README, "Kesinti tatbikatı"). `CUT_SILENT_BOUND_MS` overrides it.
+ */
+function silentAcceptBoundMs(cutMs: number): number {
+  const given = Number(process.env.CUT_SILENT_BOUND_MS ?? '');
+  return Number.isFinite(given) && given > 0 ? given : Math.max(cutMs, STALL_MS) + 30_000;
+}
+
+/**
+ * Stalled parts the node logged since `since` (event 4012; its compact JSON log in the run's log folder, one entry per
+ * line with its time in `@t`). A leg counts only its own: both legs of a run share the node.
+ */
+function stalledPartsLogged(rig: Rig, since: number): number {
+  const folder = join(rig.runDir, 'logs');
+  let count = 0;
+  for (const name of readdirSync(folder)) {
+    if (!name.endsWith('.log')) continue;
+    for (const line of readFileSync(join(folder, name), 'utf8').split('\n')) {
+      if (!/"Id":4012\b/.test(line)) continue;
+      const at = Date.parse((/"@t":"([^"]+)"/.exec(line) ?? [])[1] ?? '');
+      if (at >= since) count += 1;
+    }
+  }
+  return count;
+}
+
+/** The silent mode's record: how the part cut half way ended at the node, and when its resend was accepted. */
+function silentSummary(rig: Rig, proxy: CutProxy, uploadId: string) {
+  const cut = proxy.cuts.find((c) => c.place === 'mid-part');
+  const attempts = proxy.parts.filter((p) => p.uploadId === uploadId && p.part === cut?.part);
+  const first = attempts.find((p) => p.cut === 'mid-part');
+  const accepted = attempts.find(
+    (p) =>
+      p !== first &&
+      p.nodeAt !== undefined &&
+      p.nodeStatus !== undefined &&
+      p.nodeStatus >= 200 &&
+      p.nodeStatus < 300,
+  );
+  const since = (t: number | undefined) =>
+    t === undefined || cut === undefined ? null : t - cut.at;
+  return {
+    part: cut?.part ?? null,
+    /** How the first request of that part ended at the node, and when (ms after the cut). */
+    firstEndedMs: since(first?.nodeEndedAt),
+    firstEnd: first?.nodeError ?? first?.nodeStatus ?? null,
+    resendAttempts: attempts.length - 1,
+    resendAcceptedMs: since(accepted?.nodeAt),
+    stalledParts: cut === undefined ? 0 : stalledPartsLogged(rig, cut.at - 1000),
+  };
 }
 
 /** The people of the two legs: the uploader and the conversation's other member. */
@@ -234,9 +296,11 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
       partBytesReceived: c.partBytesReceived,
       nodeStatus: c.nodeStatus,
     }));
+    const silent = cutMode() === 'silent' ? silentSummary(rig, proxy, uploadId) : undefined;
     const result = {
       surface: leg.surface,
       cutMode: cutMode(),
+      silent,
       fileBytes: FILE_BYTES,
       partBytes: PART_BYTES,
       parts: partCount,
@@ -299,6 +363,20 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
         completes.at(-1)?.delivered === true,
       `completion requests ${JSON.stringify(result.completes)}`,
     );
+    if (silent !== undefined) {
+      // What the node's stall rule gives (docs/protocol.md "Durgun parça"): the request of the part cut half way is
+      // ended by the node, so the client's resend of that part is let through its gate and accepted well before
+      // anything else would have freed it.
+      const bound = silentAcceptBoundMs(cutMs);
+      expect(
+        silent.stalledParts >= 1,
+        `the node logged no stalled part (event 4012): ${JSON.stringify(silent)}`,
+      );
+      expect(
+        silent.resendAcceptedMs !== null && silent.resendAcceptedMs <= bound,
+        `the cut part's resend was accepted ${String(silent.resendAcceptedMs)} ms after the cut (bound ${String(bound)} ms): ${JSON.stringify(silent)}`,
+      );
+    }
     expect(onShare.length === 1 && shareSha === sourceSha, 'the file on the share differs');
     expect(carrying.length === 1, `${String(carrying.length)} messages carry the file`);
     expect(message?.attachments?.[0]?.size === String(FILE_BYTES), 'the attachment size differs');

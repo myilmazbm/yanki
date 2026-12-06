@@ -37,6 +37,8 @@ export interface Front {
    * once it was sent.
    */
   readonly requests: FrontRequest[];
+  /** Every WebSocket upgrade (a new realtime connection), with the time it ended once it ended. */
+  readonly upgrades: { readonly at: number; readonly path: string; closedAt?: number }[];
   readonly files: Map<string, { bytes: Buffer; name: string }>;
   /** Answers a path in place of the node (the update round's altered manifests and packages); `undefined` passes. */
   intercept: ((path: string) => { status: number; body: Buffer; type: string } | undefined) | null;
@@ -144,6 +146,7 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     idpFirst: null,
     pings: [],
     requests: [],
+    upgrades: [],
     files: new Map(),
     intercept: null,
     async down() {
@@ -160,11 +163,23 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     async up() {
       if (server) return;
       const s = createServer((req, res) => void handle(req, res));
+      // The front stands for the node's own listener: no timeout of Node's server ends a request the node is still
+      // reading (its default, 300 s, freed the part cut half way in the silent cut drill before the node's own rule
+      // existed: README, "Kesinti tatbikatı").
+      s.requestTimeout = 0;
       s.on('connection', (socket) => {
         sockets.add(socket);
         socket.on('close', () => sockets.delete(socket));
       });
       s.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+        const upgrade: Front['upgrades'][number] = {
+          at: Date.now(),
+          path: new URL(req.url ?? '/', 'http://front').pathname,
+        };
+        front.upgrades.push(upgrade);
+        socket.on('close', () => {
+          upgrade.closedAt = Date.now();
+        });
         pipeUpgrade(req, socket, head, upstreamPort, sockets);
       });
       await new Promise<void>((ok) => s.listen(port, '127.0.0.1', ok));

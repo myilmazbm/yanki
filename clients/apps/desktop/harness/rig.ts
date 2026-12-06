@@ -22,8 +22,8 @@ import { startFront } from './servers.ts';
 import type { Front } from './servers.ts';
 
 export const SESSION_COOKIE = rigInfo.SESSION_COOKIE;
-// 0-5 the shell's scenarios, 1 and 6-19 the product flows and the cut flow (flows.ts, cut.ts).
-export const USERS = 20;
+// 0-5 the shell's scenarios, 1 and 6-19 the product flows and the cut flow (flows.ts, cut.ts), 18-25 presence.ts.
+export const USERS = 26;
 export const SESSION_HOURS = 12;
 
 export interface RigOptions {

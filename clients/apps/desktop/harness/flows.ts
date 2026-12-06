@@ -6,7 +6,8 @@
 //
 // Also here, the shell's scenarios that came with this package: the first-run page that asks for the server address,
 // a link clicked before the origin is confirmed, two downloads of one name started together, and what happens to an
-// upload in flight when the window goes (`leaving`: an observation for the lead, not a pinned behaviour).
+// upload in flight when the window goes (`leaving`, with the lead's rules since m4-desktop-leave; the window and the
+// quit themselves: presence.ts).
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -64,7 +65,7 @@ async function openChat(page: Page, rig: Rig, t: Texts, conversationId: string):
 }
 
 /** The shell's state as it logs it (`--test-probe`): drops, its download window, visibility, focus. */
-async function probe(shell: Shell): Promise<Entry> {
+export async function probe(shell: Shell): Promise<Entry> {
   const at = Date.now();
   await shell.second(['--test-probe']);
   return shell.waitFor('probe', (e) => e.t >= at);
@@ -458,7 +459,7 @@ async function reconnect(ctx: Context): Promise<Record<string, unknown>> {
 }
 
 /** Closes the shell's window as the user does (WM_CLOSE to its main window; it must be shown to have one). */
-function closeWindow(pid: number): Promise<string> {
+export function closeWindow(pid: number): Promise<string> {
   const script = `$p = Get-Process -Id ${String(pid)}; if ($p.MainWindowHandle -eq 0) { 'no window' } else { [string]$p.CloseMainWindow() }`;
   return new Promise((ok) => {
     const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -478,9 +479,9 @@ function closeWindow(pid: number): Promise<string> {
 /**
  * An upload in flight when the window goes (m4-web-files left it to this package): a second launch handing over,
  * closing the window, quitting from the tray. For each: whether the person was asked, whether the upload went on,
- * what the next start showed. Observed and recorded (`results/leaving.json`), not pinned: the lead decides what the
- * shell should do. The updater's restart ends the process the way the tray's "Quit" does (update.rs: `quit_app` once
- * the installer runs; with the window in the tray it does not wait); it is not run here.
+ * what the next start showed (`results/leaving.json`), and the lead's rules for them (m4-desktop-leave, at the end).
+ * The updater's restart ends the process the same orderly way and waits for the upload first: `updatewait`
+ * (presence.ts); a draft typed just before the quit: `draftquit`.
  */
 async function leaving(ctx: Context): Promise<Record<string, unknown>> {
   const { rig } = ctx;
@@ -650,6 +651,21 @@ async function leaving(ctx: Context): Promise<Record<string, unknown>> {
         await browser.close();
       },
     );
+    // What the lead decided (m4-desktop-leave): no question at any of the three; a second launch and a closed window
+    // leave the upload running; after a quit the next start asks for the file again, in words that name no cause. (That the
+    // page is hidden in the tray is presence's: Playwright, attached here, keeps the page visible and focused.)
+    const r = result as {
+      secondLaunch: { asked: boolean; continued: boolean };
+      closeWindow: { asked: boolean; continued: boolean };
+      trayQuit: { asked: boolean };
+      nextStart: { saysInterrupted: boolean };
+    };
+    expect(
+      !r.secondLaunch.asked && r.secondLaunch.continued,
+      `second launch: ${JSON.stringify(r)}`,
+    );
+    expect(!r.closeWindow.asked && r.closeWindow.continued, `closed window: ${JSON.stringify(r)}`);
+    expect(!r.trayQuit.asked && r.nextStart.saysInterrupted, `quit: ${JSON.stringify(r)}`);
     return result;
   } finally {
     await api.dispose();

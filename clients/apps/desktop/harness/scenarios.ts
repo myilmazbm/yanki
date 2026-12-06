@@ -24,6 +24,7 @@ import { updateReal, updateRound } from './update.ts';
 import { cutDesktop, cutWeb } from './cut.ts';
 import { measureBudgets, signedInTemplate } from './budgets.ts';
 import { flows } from './flows.ts';
+import { presenceFlows } from './presence.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -81,11 +82,14 @@ export const TEST_NODE: ReadonlySet<string> = new Set([
   'files',
   'reconnect',
   'leaving',
+  'updatewait',
 ]);
 
 export const scenarios: Record<string, Scenario> = {
   /** The product's flows inside the shell (flows.ts) and the shell's scenarios that came with them. */
   ...flows,
+  /** Whether the person sees the window, and leaving in order (presence.ts). */
+  ...presenceFlows,
   /** The cut flow (cut.ts, exit line 2): the desktop leg and the web leg. */
   'cut-desktop': cutDesktop,
   'cut-web': cutWeb,
