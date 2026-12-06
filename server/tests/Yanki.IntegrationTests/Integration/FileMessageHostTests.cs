@@ -15,7 +15,6 @@ using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Protocol;
 using Yanki.Server;
-using Yanki.Server.FileMessages;
 using Yanki.Server.Hosting;
 using Yanki.Testing.Realtime;
 using ScanDetail = Yanki.Core.Domain.ScanDetail;
@@ -412,8 +411,7 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
             WebApplicationBuilder builder = YankiHostFactory.CreateBuilder(arguments);
             Modules.AddModules(builder);
 
-            // What the lead's line in Modules will add, and the level the test announces.
-            builder.Services.AddYankiFileMessages();
+            // The level the test announces (Modules registers the file messages since m4-files-integration).
             FeatureLevelTestHost.UseFeatureLevel(builder.Services, level);
             builder.Services.AddHostedService<DrainHostedService>();
 
