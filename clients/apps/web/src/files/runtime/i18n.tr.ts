@@ -36,7 +36,7 @@ export default defineCatalog({
   notQueued: 'Dosyalar yüklendi ama mesaj sıraya alınamadı.',
   notQueuedCaption:
     'Dosyalar yüklendi ama açıklama çok uzun. Vazgeçerseniz metin yazma alanına döner.',
-  interrupted: 'Sayfa yenilendiği için yükleme iptal oldu. Dosyaları yeniden ekleyin: {names}',
+  interrupted: 'Yükleme yarıda kaldı. Dosyaları yeniden ekleyin: {names}',
   announceQueued: 'Dosyalar yüklendi, mesaj gönderiliyor.',
   announceOutgoing: 'Dosyalar yüklenince mesaj gönderilecek.',
   announceFailed: '{name} yüklenemedi.',

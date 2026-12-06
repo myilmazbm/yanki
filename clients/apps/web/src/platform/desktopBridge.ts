@@ -1,6 +1,8 @@
 // The desktop shell's bridge, loaded only inside the shell (desktop.ts decides; a browser never fetches this
 // chunk). The shell grants the bridge to the origin it pinned (T1 (a)) after the page loaded: until its ready event
 // every call here is refused and nothing is sent.
+import { DESKTOP_PRESENCE_EVENT } from './desktop.ts';
+
 interface Bridge {
   invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
   transformCallback(callback: (event: { payload?: unknown }) => void): number;
@@ -11,10 +13,37 @@ const READY_EVENT = 'yanki-desktop-ready';
 /** The only paths the shell asks the page to open (a notice was clicked, a `yanki://` link was opened). */
 const APP_PATH = /^\/(chat|teams)\/(\w{8}(-\w{4}){3}-\w{12})(\?seq=\d+)?$/;
 
+/** How often the page's work in hand is looked at (the updater looks at the shell's copy once a minute). */
+const PENDING_CHECK_MS = 5_000;
+
 let active = false;
 let unread = 0;
 let openPath: (path: string) => void = () => undefined;
 let onActive: () => void = () => undefined;
+let pendingOf: () => boolean = () => false;
+/** The shell's word: the person can see and use the window (`undefined` until it answered). */
+let looked: boolean | undefined;
+let reported: boolean | undefined;
+
+function setPresence(value: unknown): void {
+  if (typeof value !== 'boolean' || value === looked) return;
+  looked = value;
+  dispatchEvent(new Event(DESKTOP_PRESENCE_EVENT));
+}
+
+/** Tells the shell whether the page has work in hand (`force`: also when unchanged); its answer is the presence. */
+function reportPending(force = false): void {
+  if (!active) return;
+  const now = pendingOf();
+  if (!force && now === reported) return;
+  reported = now;
+  bridge()
+    ?.invoke('desktop_set_pending', { pending: now })
+    .then((answer) => {
+      setPresence((answer as { active?: unknown } | undefined)?.active);
+    })
+    .catch(() => undefined);
+}
 
 function bridge(): Bridge | undefined {
   return (window as unknown as { __TAURI_INTERNALS__?: Bridge }).__TAURI_INTERNALS__;
@@ -30,13 +59,15 @@ function call(cmd: string, args?: Record<string, unknown>): void {
 async function hello(): Promise<void> {
   const shell = bridge();
   if (shell === undefined || active) return;
+  let hello: unknown;
   try {
-    await shell.invoke('desktop_hello');
+    hello = await shell.invoke('desktop_hello');
   } catch {
     // Not granted (yet): the shell dispatches its ready event once it is.
     return;
   }
   active = true;
+  setPresence((hello as { active?: unknown } | undefined)?.active);
   const handler = shell.transformCallback((event) => {
     const path = (event.payload as { path?: unknown } | undefined)?.path;
     if (typeof path === 'string' && APP_PATH.test(path)) openPath(path);
@@ -44,6 +75,25 @@ async function hello(): Promise<void> {
   shell
     .invoke('plugin:event|listen', { event: 'desktop://open', target: { kind: 'Any' }, handler })
     .catch(() => undefined);
+  // Whether the person sees the window: every change, and once more when the listener is in place (a change between
+  // the hello and the listener would be missed otherwise); the answer to the pending report carries it.
+  const presenceHandler = shell.transformCallback((event) => {
+    setPresence((event.payload as { active?: unknown } | undefined)?.active);
+  });
+  shell
+    .invoke('plugin:event|listen', {
+      event: 'desktop://presence',
+      target: { kind: 'Any' },
+      handler: presenceHandler,
+    })
+    .then(() => {
+      reportPending(true);
+    })
+    .catch(() => undefined);
+  setInterval(reportPending, PENDING_CHECK_MS);
+  document.addEventListener('visibilitychange', () => {
+    reportPending();
+  });
   call('desktop_set_unread', { count: unread });
   watchUpdates(shell);
   onActive();
@@ -113,12 +163,18 @@ function onClick(event: MouseEvent): void {
 
 /**
  * Starts using the bridge: `open` follows a path the shell asks for, `count` is the page's counter so far, `ready`
- * runs once the bridge answers.
+ * runs once the bridge answers, `pending` says whether the page has work in hand (the updater's restart waits).
  */
-export function start(open: (path: string) => void, count: number, ready: () => void): void {
+export function start(
+  open: (path: string) => void,
+  count: number,
+  ready: () => void,
+  pending: () => boolean,
+): void {
   openPath = open;
   unread = count;
   onActive = ready;
+  pendingOf = pending;
   addEventListener(READY_EVENT, () => void hello());
   document.addEventListener('click', onClick, true);
   void hello();
@@ -126,6 +182,11 @@ export function start(open: (path: string) => void, count: number, ready: () => 
 
 export function isActive(): boolean {
   return active;
+}
+
+/** The shell's word on whether the person can see and use the window; `undefined` until it gave one. */
+export function presence(): boolean | undefined {
+  return looked;
 }
 
 /** Shows a native notification; `false` when there is no bridge (the caller uses the browser's). */

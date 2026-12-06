@@ -37,8 +37,7 @@ export default {
   notQueued: 'The files were uploaded but the message could not be queued.',
   notQueuedCaption:
     'The files were uploaded but the caption is too long. If you cancel, the text goes back into the field.',
-  interrupted:
-    'The upload was cancelled because the page was reloaded. Add the files again: {names}',
+  interrupted: 'The upload did not finish. Add the files again: {names}',
   announceQueued: 'Files uploaded, sending the message.',
   announceOutgoing: 'The message will be sent once the files are uploaded.',
   announceFailed: '{name} could not be uploaded.',
