@@ -980,7 +980,7 @@ bir nedeniyle uygulanmadığında **geçersizdir**; düğüm yükü almadığın
   tutar; iş koştuğunda gecikmesi koyulmasından bu yana geçen süredir, 100 ms'yi aşarsa (koyulma + 100 ms)'den koşmaya
   kadarki aralık bir duraklamadır. Aynı anda tek iş bekler, uzun bir tıkanma tek aralıktır ve yoklama yük eklemez;
   gecikmelerin p99'u ve en büyüğü de rapordadır (`threadPoolLatenessP99Ms`, `threadPoolLatenessMaxMs`, evrede koyulan
-  işler). Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
+  işler). Yoklama evrede hiç örnek almadıysa (evrede koyulmuş ve koşmuş iş yok, bekleyen aralık da yok) toplamı `null` yazılır ve koşu geçersizdir (`invalid: generator not measured`): üretecin duraklayıp duraklamadığını bilemeyen koşu ölçüm değildir. Toplamlardan biri nominal pencerenin %0,5'ini aşarsa (`stallBoundMs`; beş dakikada 1,5 sn) üreteç geç
   kalmıştır. Geç kalmış üreteç koşuyu belirti olmasa da geçersiz yapar ve ne geçen ne kalan bir karar verir (belirtiler
   denetim olarak yazılmaz). Üreteç zamanındaysa her belirti adını taşıyan **başarısız** bir denetimdir:
   `files.upload.inFlight`, `files.upload.pace`, `files.upload.boundInWindow`. Yani üretecin kısa bir duraklaması hiçbir şeye

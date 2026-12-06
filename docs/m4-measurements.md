@@ -43,7 +43,7 @@ Ayrım şudur:
   tıklarının 100 ms'yi aşan gecikmesinin toplamı, M3'ün zamanlayıcı gecikmesi yoklamasının aynı toplamı, ya da iş
   parçacığı havuzu yoklamasının aynı toplamı, nominal pencerenin %0,5'ini (beş dakikada 1,5 sn) aştı (liderin ikinci
   kararları, 2026-12-06; üçüncü toplam liderin aynı günkü kararıdır: yükleme yuvaları üretecin iş parçacığı havuzunda
-  koşar, havuzun kuyruğu tıkandığında diğer iki toplam bunu görmez); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
+  koşar, havuzun kuyruğu tıkandığında diğer iki toplam bunu görmez); iş parçacığı havuzu yoklaması evrede hiç örnek almadı (`threadPoolStallMs` `null`: üretecin duraklayıp duraklamadığı bilinmiyor); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
   bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz sonuç sayısından az tarama ölçüldü; sınama düğümü dosya
   ölçülerini ya da payın durumunu yazmadı. M3'ün geçersizlik nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
   belirtileri (aşağıdaki ilk madde) de geçersizlik nedeni olarak yazılır, denetim olarak yazılmaz: geç kalmış üreteç ne geçen
