@@ -46,6 +46,7 @@ internal static class ClusterCommands
         string databaseName = arguments.String("--database", SqlSide.DatabaseFor(name));
         int users = arguments.Int("--users", 3_000);
         bool seed = !arguments.Has("--no-seed");
+        bool start = !arguments.Has("--no-start");
         List<string> settings = [.. arguments.All("--set")];
         List<string> seedOptions = arguments.PassThrough("--seed:");
         (AffinityInfo affinity, string?[] masks) = CoreLayout.Plan(arguments, Math.Max(1, nodes));
@@ -197,6 +198,14 @@ internal static class ClusterCommands
 
         cluster = cluster with { Users = cluster.Users with { LargeChannels = LargeChannels(cluster) } };
         cluster.Write();
+        if (!start)
+        {
+            // A database left at an older schema (yanki-seed --schema-to): the nodes of this build start after 'migration'.
+            Console.WriteLine("Nodes not started (--no-start).");
+            PrintSummary(cluster);
+            return Ok;
+        }
+
         await StartNodesAsync(cluster, cluster.Nodes, secret, mesh: nodes > 1, label: null, affinity: null, cancellationToken);
         PrintSummary(cluster);
         return Ok;

@@ -12,7 +12,7 @@ const string Usage = """
     Needs YANKILOAD_RUN_SECRET (>= 32 characters). SQL: LocalDB instance YankiE2E-<name> by default, or YANKILOAD_CONNECTION.
 
     Cluster (default --name e2e; folder %LOCALAPPDATA%\yanki-e2e\<name>, or --root <dir>):
-      up      [--nodes 3] [--users 3000] [--database yanki_<name>] [--seed:<opt> <v>]... [--no-seed]
+      up      [--nodes 3] [--users 3000] [--database yanki_<name>] [--seed:<opt> <v>]... [--no-seed] [--no-start]
               [--set <key=value>]... [--affinity none | --gen-cores 0-3 --sql-cores 4-7 --node-cores 8-10/11-13/14-15]
       status
       kill <i>     TerminateProcess, as the chaos run does
