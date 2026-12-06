@@ -516,8 +516,9 @@ const STATE_HINT = {
 
 /**
  * The lists: who sent a file, in which conversation and message, when, its kind and size, never
- * its name. From a row bound to a message, the administrator can remove that message (the M3
- * moderation route); nothing else is offered.
+ * its name. From a harmful file's row bound to a message, the administrator can remove that
+ * message (the M3 moderation route); the other lists offer nothing (docs/admin-api.md K11 (a):
+ * removal elsewhere starts from a link a participant copies).
  */
 function FileLists({ files }: { readonly files: FilesApi }) {
   const t = useT(adminMessages);
@@ -591,21 +592,26 @@ function FileLists({ files }: { readonly files: FilesApi }) {
                   <code className="text-xs break-all">{row.sha256}</code>
                 ),
             },
-            {
-              header: t('colActions'),
-              cell: (row) =>
-                row.messageId === undefined ? null : (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => {
-                      setRemoving(row);
-                    }}
-                  >
-                    {t('removeMessage')}
-                  </Button>
-                ),
-            },
+            // Removal only where it is the point: a message that carried a harmful file.
+            ...(state === 'harmful'
+              ? [
+                  {
+                    header: t('colActions'),
+                    cell: (row: AdminFile) =>
+                      row.messageId === undefined ? null : (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            setRemoving(row);
+                          }}
+                        >
+                          {t('removeMessage')}
+                        </Button>
+                      ),
+                  },
+                ]
+              : []),
           ]}
         />
       </PagedStatus>

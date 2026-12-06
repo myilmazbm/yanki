@@ -1757,8 +1757,9 @@ indiremez. Hiç yoksa bu taramanın çalıştığını tek başına kanıtlamaz 
 
 **Listeler**: zararlı bulunanlar, taranamayanlar, taranmayanlar; tamamlanma zamanına göre yeniden eskiye, 100'lük sayfalar.
 Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur).
-Bir mesaja bağlı satırdan mesaj kaldırılabilir (M3'ün moderasyon ucu; onay ister, denetim kaydına yazılır); başka işlem
-yoktur. Liste dolduğunda:
+Yalnız zararlı listesinde, bir mesaja bağlı satırdan o mesaj kaldırılabilir (M3'ün moderasyon ucu; onay ister, denetim
+kaydına yazılır). Öteki iki listede satırdan işlem yoktur: orada mesaj kaldırma, M3'te olduğu gibi bir katılımcının
+kopyaladığı bağlantıyla yapılır (`docs/admin-api.md` "K11 (a)"). Liste dolduğunda:
 
 - **Zararlı**: satırlar kalıcıdır (K7), içerik silinmiştir ("İçerik: Silindi"); "Silinecek" görünen satırın içeriğini pay o an
   silememiştir ve süpürücü bir sonraki turda siler (§13.6, olay 4302). Aynı gönderenden ya da aynı SHA-256'dan tekrar eden
