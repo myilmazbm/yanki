@@ -1,0 +1,353 @@
+// The cut flow (docs/m4-plan.md §1.3 exit line 2, §6): a 100 MB file the flow makes, uploaded while the test proxy
+// (cutproxy.ts) cuts the client's network three times for thirty seconds: in the middle of a part, between two
+// parts, and on the completion request. The same flow runs on two surfaces: `cut-desktop` (the shell's test build,
+// its WebView2 sent through the proxy with the shell's test switch for an own proxy) and `cut-web` (the installed
+// Edge, sent through the same proxy). Afterwards the flow counts and checks, itself:
+// - the part bytes the proxy received (also of the request it cut) are at most the file plus two parts, and no part
+//   reached the node twice;
+// - the file on the node's share has the source's SHA-256;
+// - one message carries the file (its caption and size), the scan ended (clean, on the test node) and the sender's
+//   tile shows it;
+// - each cut was real: sockets were destroyed and the client's connections were refused while it lasted.
+// Five passing runs in a row on each surface are the exit criterion; the recorded runs are `m4-measure`'s (after the
+// pilot week). `CUT_SECONDS` shortens the cuts for a quick look (default 30).
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  createReadStream,
+  openSync,
+  writeSync,
+  closeSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Page } from 'playwright-core';
+import { composer, messageRows, startDirectChat } from '../../web/e2e/flows/chat.ts';
+import { newestMessage } from '../../web/e2e/flows/files.ts';
+import { freePort } from '../../web/e2e/rig/server.ts';
+import { expect, waitUntil, withShell } from './lib.ts';
+import { partSummary, startCutProxy } from './cutproxy.ts';
+import type { CutProxy } from './cutproxy.ts';
+import { edgePerson, inShell, proxyArgs, serverAs, shellArgs, textsOf, who } from './people.ts';
+import type { Texts } from '../../web/e2e/flows/text.ts';
+import type { Context } from './scenarios.ts';
+
+/** FileContract.PartBytes. */
+export const PART_BYTES = 8 * 1024 * 1024;
+/** "100 MB": under the default file limit (100 MiB), twelve parts. */
+const FILE_BYTES = 100_000_000;
+const FILE_NAME = 'kesinti-100mb.bin';
+
+/** The people of the two legs: the uploader and the conversation's other member. */
+export const CUT_PEOPLE = { desktop: [13, 14], web: [15, 14] } as const;
+
+/** Writes `size` random bytes to `path` and returns their SHA-256 (the source the share's file is compared with). */
+function makeFile(path: string, size: number): string {
+  const hash = createHash('sha256');
+  const fd = openSync(path, 'w');
+  try {
+    for (let done = 0; done < size;) {
+      const chunk = randomBytes(Math.min(4 * 1024 * 1024, size - done));
+      writeSync(fd, chunk);
+      hash.update(chunk);
+      done += chunk.length;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function fileSha256(path: string): Promise<string> {
+  return new Promise((ok, fail) => {
+    const hash = createHash('sha256');
+    createReadStream(path)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('error', fail)
+      .on('end', () => {
+        ok(hash.digest('hex'));
+      });
+  });
+}
+
+/** Files under `root` of exactly `size` bytes written since `since` (an earlier run's file stays on the share). */
+function filesOfSize(root: string, size: number, since: number): string[] {
+  const found: string[] = [];
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else {
+        const stat = statSync(path);
+        if (stat.size === size && stat.mtimeMs >= since - 1000) found.push(path);
+      }
+    }
+  };
+  walk(root);
+  return found;
+}
+
+/**
+ * Chooses a file from disk through the writing field's attach button. The picker is intercepted over DevTools before
+ * the button is pressed (the shell's native dialog never opens) and given the file's path, which the browser reads from
+ * disk itself: Playwright's own `setFiles` would carry the bytes over the connection and refuses more than 50 MB for a
+ * browser it did not start.
+ */
+export async function chooseFromDisk(page: Page, t: Texts, path: string): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send('Page.enable');
+    await session.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    const opened = new Promise<number>((ok) => {
+      session.once('Page.fileChooserOpened', (event) => {
+        ok(event.backendNodeId ?? 0);
+      });
+    });
+    await page
+      .getByRole('button', { name: t.composer('attach') })
+      .first()
+      .click();
+    const node = await Promise.race([opened, sleep(15_000).then(() => 0)]);
+    if (node === 0) throw new Error('the file picker was not intercepted');
+    await session.send('DOM.setFileInputFiles', { files: [path], backendNodeId: node });
+  } finally {
+    await session.detach().catch(() => undefined);
+  }
+}
+
+interface Leg {
+  readonly surface: 'desktop' | 'web';
+  readonly page: Page;
+  readonly conversationId: string;
+}
+
+/** The flow on one surface, once its page is open in the conversation and its traffic goes through `proxy`. */
+async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number) {
+  const { rig } = ctx;
+  const cutMs = Number(process.env.CUT_SECONDS ?? '30') * 1000;
+  const source = join(ctx.out, FILE_NAME);
+  const started = Date.now();
+  const sourceSha = makeFile(source, FILE_BYTES);
+  ctx.log(`source written (${String(FILE_BYTES)} bytes)`);
+  const api = await serverAs(rig, uploader);
+  const t = await textsOf(leg.page);
+  try {
+    const caption = `kesinti ${leg.surface} ${String(started)}`;
+    const before = await newestMessage(api.view, leg.conversationId);
+    proxy.plan = { midPart: 3, beforePart: 8, onComplete: true, ms: cutMs, partBytes: PART_BYTES };
+    const clientBytesBefore = proxy.clientBytes();
+    const chosenAt = Date.now();
+    await chooseFromDisk(leg.page, t, source);
+    // The set goes when the person sends: the caption is typed and sent while the upload runs.
+    const field = composer(leg.page, t);
+    await field.fill(caption);
+    await field.press('Enter');
+    await waitUntil('the field emptied', async () => (await field.inputValue()) === '', 15_000);
+    // Three cuts, the message, the scan.
+    const progress = () =>
+      JSON.stringify({
+        cuts: proxy.cuts,
+        parts: proxy.parts.map((p) => [p.part, p.bodyBytes, p.status, p.cut]),
+        completes: proxy.completes,
+      });
+    await waitUntil('the first part at the proxy', () => proxy.parts.length > 0, 60_000).catch(
+      async (error: unknown) => {
+        const tray = await leg.page
+          .getByRole('region', { name: t.files('trayLabel') })
+          .textContent()
+          .catch(() => null);
+        throw new Error(`${String(error)}; the uploads part says: ${String(tray)}`);
+      },
+    );
+    await waitUntil('three cuts', () => proxy.cuts.length === 3, 6 * 60_000).catch(
+      (error: unknown) => {
+        throw new Error(`${String(error)}: ${progress()}`);
+      },
+    );
+    let message = await newestMessage(api.view, leg.conversationId);
+    await waitUntil(
+      'the message with the file, scanned clean',
+      async () => {
+        message = await newestMessage(api.view, leg.conversationId);
+        return (
+          message?.body === caption &&
+          message.attachments?.length === 1 &&
+          message.attachments[0]?.state === 'ATTACHMENT_STATE_CLEAN'
+        );
+      },
+      3 * 60_000,
+    );
+    const finishedAt = Date.now();
+    const row = messageRows(leg.page, t, caption);
+    await row.getByText(t.fileView('clean')).first().waitFor({ timeout: 30_000 });
+    // Everything the client sent is in; the count is closed only now.
+    await sleep(2000);
+    const clientBytes = proxy.clientBytes() - clientBytesBefore;
+
+    const uploadId = proxy.parts.find((p) => p.at >= chosenAt)?.uploadId ?? '';
+    const parts = partSummary(proxy, uploadId);
+    const partCount = Math.ceil(FILE_BYTES / PART_BYTES);
+    const history = await api.view.get<{
+      messages: { id: string; body?: string; attachments?: { name: string; size: string }[] }[];
+    }>(`/api/v1/conversations/${leg.conversationId}/messages?limit=50`);
+    const carrying = history.messages.filter((m) =>
+      m.attachments?.some((a) => a.name === FILE_NAME && m.body === caption),
+    );
+    const onShare = filesOfSize(rig.share, FILE_BYTES, chosenAt);
+    const shareSha =
+      onShare.length === 1 && onShare[0] !== undefined ? await fileSha256(onShare[0]) : '';
+    const completes = proxy.completes.filter((c) => c.uploadId === uploadId);
+    const cuts = proxy.cuts.map((c) => ({
+      place: c.place,
+      seconds: c.endedAt === undefined ? null : (c.endedAt - c.at) / 1000,
+      socketsDestroyed: c.socketsDestroyed,
+      refusedWhileDown: c.refused,
+      part: c.part,
+      partBytesReceived: c.partBytesReceived,
+      nodeStatus: c.nodeStatus,
+    }));
+    const result = {
+      surface: leg.surface,
+      fileBytes: FILE_BYTES,
+      partBytes: PART_BYTES,
+      parts: partCount,
+      limitBytes: FILE_BYTES + 2 * PART_BYTES,
+      partBodyBytesAtProxy: parts.bodyBytes,
+      clientBytesAtProxy: clientBytes,
+      partAttempts: parts.attempts,
+      cutAttempts: parts.cutAttempts,
+      deliveredPerPart: Object.fromEntries(parts.delivered),
+      completes: completes.map((c) => ({ nodeStatus: c.nodeStatus, delivered: c.delivered })),
+      cuts,
+      sourceSha256: sourceSha,
+      shareSha256: shareSha,
+      filesOfThatSizeOnShare: onShare.length,
+      messagesCarryingTheFile: carrying.length,
+      newMessage: message?.id !== before?.id,
+      attachmentState: message?.attachments?.[0]?.state,
+      attachmentSize: message?.attachments?.[0]?.size,
+      secondsChosenToClean: (finishedAt - chosenAt) / 1000,
+    };
+    ctx.log(JSON.stringify(result));
+
+    expect(uploadId !== '', 'no part reached the proxy');
+    expect(
+      cuts.map((c) => c.place).join(',') === 'mid-part,between-parts,complete',
+      `cuts ${JSON.stringify(cuts)}`,
+    );
+    for (const c of cuts)
+      expect(
+        c.socketsDestroyed > 0 && c.seconds !== null && c.seconds >= cutMs / 1000 - 0.5,
+        `a cut was not real: ${JSON.stringify(c)}`,
+      );
+    expect(
+      cuts.some((c) => c.refusedWhileDown > 0),
+      'the client never tried while the network was cut',
+    );
+    const mid = cuts[0];
+    expect(
+      mid?.partBytesReceived !== undefined &&
+        mid.partBytesReceived >= PART_BYTES / 2 &&
+        mid.partBytesReceived < PART_BYTES,
+      `the mid-part cut did not fall inside a part: ${JSON.stringify(mid)}`,
+    );
+    expect(cuts[2]?.nodeStatus === 200, `the node did not complete before the third cut`);
+    expect(
+      parts.bodyBytes <= FILE_BYTES + 2 * PART_BYTES,
+      `part bytes ${String(parts.bodyBytes)} over the file plus two parts`,
+    );
+    const twice = [...parts.delivered].filter(([, n]) => n !== 1);
+    expect(
+      parts.delivered.size === partCount && twice.length === 0,
+      `parts the node accepted: ${JSON.stringify(Object.fromEntries(parts.delivered))}`,
+    );
+    expect(
+      completes.length >= 2 &&
+        completes.at(-1)?.nodeStatus === 200 &&
+        completes.at(-1)?.delivered === true,
+      `completion requests ${JSON.stringify(result.completes)}`,
+    );
+    expect(onShare.length === 1 && shareSha === sourceSha, 'the file on the share differs');
+    expect(carrying.length === 1, `${String(carrying.length)} messages carry the file`);
+    expect(message?.attachments?.[0]?.size === String(FILE_BYTES), 'the attachment size differs');
+    return result;
+  } finally {
+    proxy.plan = null;
+    await api.dispose();
+    rmSync(source, { force: true });
+  }
+}
+
+/** The desktop leg: the shell's test build, its traffic through the proxy. */
+export async function cutDesktop(ctx: Context): Promise<Record<string, unknown>> {
+  const { rig } = ctx;
+  const [uploader, other] = CUT_PEOPLE.desktop;
+  const proxy = await startCutProxy();
+  const port = await freePort();
+  try {
+    const peer = await who(rig, other);
+    return await withShell(
+      {
+        name: 'cut-desktop',
+        data: join(ctx.out, 'shell'),
+        args: shellArgs(rig, port, proxyArgs(proxy.port)),
+      },
+      async (shell) => {
+        const person = await inShell(rig, shell, port, uploader);
+        const conversationId = await startDirectChat(
+          person.page,
+          await textsOf(person.page),
+          peer.displayName,
+        );
+        expect(proxy.clientBytes() > 0, 'the shell did not use the proxy');
+        const result = await upload(
+          ctx,
+          proxy,
+          { surface: 'desktop', page: person.page, conversationId },
+          uploader,
+        );
+        person.guard.check();
+        await person.browser.close();
+        return result;
+      },
+    );
+  } finally {
+    await proxy.close();
+    rmSync(join(ctx.out, 'shell'), { recursive: true, force: true });
+  }
+}
+
+/** The web leg: the installed Edge, headless, its traffic through the same kind of proxy. */
+export async function cutWeb(ctx: Context): Promise<Record<string, unknown>> {
+  const { rig } = ctx;
+  const [uploader, other] = CUT_PEOPLE.web;
+  const proxy = await startCutProxy();
+  const profile = join(ctx.out, 'edge');
+  try {
+    const peer = await who(rig, other);
+    const person = await edgePerson(rig, uploader, profile, proxy.port);
+    try {
+      const conversationId = await startDirectChat(
+        person.page,
+        await textsOf(person.page),
+        peer.displayName,
+      );
+      expect(proxy.clientBytes() > 0, 'the browser did not use the proxy');
+      const result = await upload(
+        ctx,
+        proxy,
+        { surface: 'web', page: person.page, conversationId },
+        uploader,
+      );
+      person.guard.check();
+      return result;
+    } finally {
+      await person.close();
+    }
+  } finally {
+    await proxy.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}

@@ -59,9 +59,17 @@ Bu makinede (pilot haftası 24–31. işlemcilerde) ağır işler `cmd /c start 
 
 ```bash
 cd clients/apps/desktop
-DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update
+DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update setup earlylink samename
+DESKTOP_OUT=<geçici klasör> node harness/main.ts session message files reconnect leaving    # ürünün akışları (aşağıda)
+DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
+DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
 ```
+
+Tek bir senaryo ya da akış adıyla koşar (`node harness/main.ts files`). Senaryolar ve akışlar bütün bir koşudur: bu
+makinede `load-running.flag` altında koşulur. Ürünün akışlarından ya da kesinti akışından birini adlandıran koşu düğüm
+olarak web akışlarının **sınama düğümünü** (`yanki-testnode.exe`, sahte tarayıcı, payı koşunun klasöründe) alır, öteki
+senaryolar ürün düğümünü (`harness/rig.ts`); ikisi de `dotnet build` ile önceden derlenir (`server/tools/Yanki.TestNode`).
 
 Bir koşu tek düğüm başlatır (web uçtan uca düzeneğinin `rig`'i: kendi LocalDB örneği, tohum, üretim ortamı ve CSP'si,
 yalnız 127.0.0.1, Windows ile oturum açma kapalı). Düğümün önünde bir "ön" (`harness/servers.ts`) durur ve düğümün
@@ -88,6 +96,53 @@ LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo
 | `network`      | Kabuğun ping'i WebView2'nin proxy'sinden geçer; WebView2'nin düğüm dışında denediği adresler (T1 (c))                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `setup`        | Adres yokken ilk açılış sayfası: adres verilene kadar düğüme hiçbir istek gitmez, sayfada köprü yoktur; https olmayan (loopback dışı) adres sayfanın kendi sözüyle reddedilir; düğümün adresi sabitlenir, `settings.json`'a yazılır, sonraki açılış doğrudan düğüme gider                                                                                                                                                                                                                                                                                                   |
+| `earlylink`    | Köken doğrulanmadan (ping 25 sn geciktirilir) uygulama çizilir ve mesajdaki dış bağlantıya dört yoldan (tıklama, Enter, Ctrl, orta tuş) basılır: hiçbir şey açılmaz, dış adres istek almaz, pencere düğümde kalır; köken sabitlendikten sonra da geç bir devir olmaz                                                                                                                                                                                                                                                                                                        |
+| `samename`     | Aynı adlı iki indirme aynı anda başlar: ikisi de biter, ikincisi boş bir adla (`ayni (1).bin`) iner, her dosya kendi baytlarını taşır; WebView2'nin indirme penceresi kapalı                                                                                                                                                                                                                                                                                                                                                                                                |
+
+## Ürünün akışları kabukta (`harness/flows.ts`)
+
+Web akışlarının (`clients/apps/web/e2e`) kabukta tarayıcıdan farklı davranabilecek alt kümesi, sınama derlemesinin
+WebView2'sinde ve sınama düğümüne karşı; sayfa aynı olduğu yerde web akışlarının kendi adımlarıyla (`e2e/flows/chat.ts`,
+`files.ts`, `text.ts`; Node'un `.js` yazılmış `.ts` içe aktarmalarını çözen kanca `harness/ts-resolve.ts`). Konuşmanın öteki
+ucu kurulu Edge'de bir kişidir (`harness/people.ts`). Her sayfada web akışlarının bekçisi vardır (CSP ihlali ya da
+yakalanmamış sayfa hatası akışı düşürür). Seçim akış sayısına göre değil, kabuğun farkının olduğu yere göredir:
+
+| Akış        | Koruduğu fark                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session`   | Oturum çerezi ve yerel sohbet veritabanı kabuğun WebView2 profilinde durur, kabuğun kendi çıkışından (`--quit`) ve yeni süreçten sonra da: ikinci açılış giriş sayfasına değil uygulamaya gider                                                                                                                                                                                                                                                                               |
+| `message`   | Pencere gösterilmezken gelen mesajın bildirimi tarayıcının `Notification`'ına değil köprüden kabuğun bildirim dikişine gider (etiket konuşmanın kimliği, başlık ve gövde uzunlukları); tepsi sayacı sayfanınkini izler, okununca eski değerine döner; yanıt WebView2'den çıkar ve Edge'e varır                                                                                                                                                                                |
+| `files`     | Kabuk kendi bırakma işleyicisini kapatmıştır (WebView2 dışarıdan bırakmayı alır: yoklama) ve diskten bırakılan dosya WebView2'nin sürükleme yolundan sayfaya ulaşır; ekleme düğmesinin seçicisi WebView2'nindir (DevTools'tan yakalanır, pencere açılmaz); görüntüleyici; indirme kabuğun seçtiği klasöre kabuğun üstünden iner (iki kez: ikincisi `not (1).txt`), WebView2'nin indirme penceresi kapalı. Yapıştırma sayfanın kendi yoludur (yapay olay), kabuğun payı yoktur |
+| `reconnect` | Ağ gidince (sınama proxy'si bağlantıları gerçekten keser; kabuk kendi proxy anahtarıyla bütün trafiğini oradan geçirir) WebView2'nin bağlantıları ölür ve uygulama kendiliğinden döner: kesikken öteki kişinin yazdığı gelir, kabukta yazılan gider, her biri bir kez                                                                                                                                                                                                         |
+| `leaving`   | Gözlem, sabitleme değil: yükleme sürerken ikinci başlatma, pencerenin kapatılması (ekran dışında gösterilip `WM_CLOSE`), tepsiden çıkış; kişiye sorulup sorulmadığı, yüklemenin sürüp sürmediği, sonraki açılışın ne gösterdiği `results/leaving.json`'a yazılır                                                                                                                                                                                                              |
+
+Dış bağlantı `links` senaryosundadır (uygulamanın çizdiği bağlantı, beş açılış yolu), bildirim tıklaması ve `yanki://`
+`basics`'tedir; burada yinelenmez.
+
+**Kesinti akışı** (`harness/cut.ts`, `harness/cutproxy.ts`; çıkış kriterinin 2. satırı): akışın ürettiği 100 MB'lık dosya
+yüklenirken sınama proxy'si istemcinin ağını üç kez 30 sn keser: bir parçanın ortasında (parçanın yarısı alındığında),
+iki parça arasında (sonraki parçanın isteği gelince, hiçbir baytı iletilmeden), tamamlama isteğinde (düğüm yanıtlar, yanıt
+istemciye verilmez). Kesinti proxy'nin tuttuğu her soketi (istemcinin bağlantıları, WebSocket tünelleri, düğüme giden
+bağlantılar) yok eder ve sürdüğü sürece her yeni bağlantıyı reddeder. Akış kendisi sayar ve denetler: proxy'nin aldığı
+parça baytları (kesilen istekler dahil) ≤ dosya + iki parça, hiçbir parça düğüme iki kez kabul ettirilmedi, paydaki dosyanın
+SHA-256'sı kaynağınkine eşit, dosyayı tek bir mesaj taşır, tarama "temiz" biter ve gönderenin kutusu bunu gösterir, her
+kesinti gerçektir (soket yok edildi, istemcinin denemeleri reddedildi). `cut-desktop` kabuğun sınama derlemesiyle
+(`--test-own-proxy-resolver --test-proxy-server … --test-proxy-bypass <-loopback>`), `cut-web` kurulu Edge ile (başsız, aynı
+proxy) koşar. `CUT_SECONDS` kısa bir bakış için kesintiyi kısaltır (varsayılan 30). Ölçüt her yüzeyde art arda beş
+geçen koşudur; kayıtlı koşular `m4-measure`'ındır (pilot haftasından sonra).
+
+**Masaüstü bütçeleri** (`harness/measure.ts`, `harness/budgets.ts`; çıkış kriterinin 7. satırı): kendi düğümünü başlatır,
+sınama derlemesinin taze profiline tohumlanmış bir kullanıcıyla girer, sayılmayan bir açılışla ısıtır, beş ılık açılış
+(sürecin başlatılmasından zaman çizelgesinin ilk satırının boyanmasına, ortanca) ve beş konuşma açılan bir koşu (kabuğun
+süreç ağacının özel çalışma kümeleri toplamı; çalışma kümesi toplamı ve özel bayt yanında; WebView2 süreçlerinin hepsinin
+ağaçta olduğu profilin süreçleriyle karşılaştırılır) yapar. Koşulları kendisi yazar: commit, derlemenin özeti ve ürün
+derlemesinden farkı, WebView2 sürümü, çizimin donanımla mı yazılımla mı yapıldığı, işlemci, bellek, işletim sistemi,
+koşunun işlemci maskesi ve her açılıştan önce ve sonra makinenin durumu (işlemci doluluğu, boş bellek, en meşgul beş süreç
+adı). `--recorded` verilmezse çıktı tanı amaçlı diye işaretlenir. Ölçüm sınama derlemesiyle yapılır (ürün ikilisi bu makinede
+başlatılmaz: kullanıcının profiline yazar). Ürün derlemesinden farkı aynı kod ve aynı `release` profilidir, artı: `--test-*`
+anahtarları (veri klasörü koşunun altında, kayıt defteri bellekte, bildirim ve bağlantılar loga), ilk satırı zamanlayan bir
+sayfa betiği (`main.rs`, `TEST_MEASURE_SCRIPT`), adres taşıyan log satırları; pencere hiç gösterilmez (`--test-hidden`;
+ürün onu ilk boyamada gösterir). Araç bunları çıktısına da yazar.
 
 ## Proxy çözümleyicisi
 

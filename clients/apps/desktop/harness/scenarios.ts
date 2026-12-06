@@ -10,7 +10,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { cpus, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
@@ -22,6 +21,9 @@ import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { startForwardProxy, startSide } from './servers.ts';
 import { updateReal, updateRound } from './update.ts';
+import { cutDesktop, cutWeb } from './cut.ts';
+import { measureBudgets, signedInTemplate } from './budgets.ts';
+import { flows } from './flows.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -64,7 +66,22 @@ async function freshData(ctx: Context, name: string): Promise<string> {
   return Promise.resolve(data);
 }
 
+/** Scenarios that start no test build of the shell (main.ts does not ask for it). */
+export const NO_SHELL: ReadonlySet<string> = new Set(['updatereal', 'cut-web']);
+
+/** Scenarios that need files to end clean: the run gets the test node (rig.ts). */
+export const TEST_NODE: ReadonlySet<string> = new Set([
+  'cut-desktop',
+  'cut-web',
+  ...Object.keys(flows),
+]);
+
 export const scenarios: Record<string, Scenario> = {
+  /** The product's flows inside the shell (flows.ts) and the shell's scenarios that came with them. */
+  ...flows,
+  /** The cut flow (cut.ts, exit line 2): the desktop leg and the web leg. */
+  'cut-desktop': cutDesktop,
+  'cut-web': cutWeb,
   /** The update round (update.ts): the positive case to the hand-over, the second path, the refusals. */
   update: updateRound,
   /** The real installation and update, on a CI runner only (update.ts). */
@@ -934,7 +951,7 @@ export const scenarios: Record<string, Scenario> = {
 
   /** Start-up: process start to the first painted message row, cold and warm; memory after five conversations. */
   async startup(ctx) {
-    return measureStartup(ctx);
+    return measureBudgets(ctx, { cold: true });
   },
 
   /** The ~0.95 s start-up stall of the study: navigation start to the first response, per proxy resolution kind. */
@@ -1016,214 +1033,4 @@ async function proxyAutoDetect(): Promise<boolean | null> {
   });
   const flags = Number.parseInt(out.trim(), 10);
   return Number.isNaN(flags) || flags < 0 ? null : (flags & 0x08) !== 0;
-}
-
-/** A data folder signed in as `ordinal` (the session cookie only), the window placed; nothing else kept. */
-async function signedInTemplate(ctx: Context, name: string, ordinal: number): Promise<string> {
-  const { rig } = ctx;
-  const data = join(ctx.out, name);
-  rmSync(data, { recursive: true, force: true });
-  const port = await freePort();
-  await withShell({ name, data, args: args(`${rig.front.origin}/`, port) }, async (shell) => {
-    await shell.waitFor('bridge.granted');
-    const { browser, context } = await attach(port, rig.front.origin);
-    await signIn(context, rig, ordinal);
-    await shell.second(['--test-bounds', '160,120,1200,800']);
-    await shell.waitFor('test.bounds');
-    await sleep(1500);
-    await browser.close();
-  });
-  // The address is given on every run; keep the cookie store and the window state, drop caches and site storage.
-  for (const sub of ['logs', 'state.json'])
-    rmSync(join(data, sub), { recursive: true, force: true });
-  return data;
-}
-
-function coldCopy(template: string, to: string): void {
-  rmSync(to, { recursive: true, force: true });
-  cpSync(template, to, {
-    recursive: true,
-    filter: (src) =>
-      !/(Cache|Code Cache|GPUCache|IndexedDB|Service Worker|Local Storage|Session Storage|ShaderCache|GrShaderCache|DawnCache)$/i.test(
-        src,
-      ) && !/\.tmp$/i.test(src),
-  });
-}
-
-interface Proc {
-  pid: number;
-  name: string;
-  workingSet: number;
-  privateWorkingSet: number;
-  privateBytes: number;
-}
-
-/** The processes under `rootPid` (itself included), with working set, private working set and private bytes. */
-async function processTree(rootPid: number): Promise<Proc[]> {
-  const script = [
-    '$p = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name',
-    '$f = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Select-Object IDProcess,WorkingSet,WorkingSetPrivate,PrivateBytes',
-    '@{ p = $p; f = $f } | ConvertTo-Json -Compress -Depth 3',
-  ].join('; ');
-  const out = await new Promise<string>((ok, fail) => {
-    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      windowsHide: true,
-    });
-    let text = '';
-    ps.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    ps.on('error', fail);
-    ps.on('exit', () => {
-      ok(text);
-    });
-  });
-  const parsed = JSON.parse(out) as {
-    p: { ProcessId: number; ParentProcessId: number; Name: string }[];
-    f: { IDProcess: number; WorkingSet: number; WorkingSetPrivate: number; PrivateBytes: number }[];
-  };
-  const children = new Map<number, typeof parsed.p>();
-  for (const p of parsed.p) {
-    const list = children.get(p.ParentProcessId) ?? [];
-    list.push(p);
-    children.set(p.ParentProcessId, list);
-  }
-  const ids: { pid: number; name: string }[] = [];
-  const root = parsed.p.find((p) => p.ProcessId === rootPid);
-  if (root) ids.push({ pid: root.ProcessId, name: root.Name });
-  const walk = (pid: number) => {
-    for (const c of children.get(pid) ?? []) {
-      if (c.ProcessId === pid) continue;
-      ids.push({ pid: c.ProcessId, name: c.Name });
-      walk(c.ProcessId);
-    }
-  };
-  walk(rootPid);
-  const perf = new Map(parsed.f.map((f) => [f.IDProcess, f]));
-  return ids.map(({ pid, name }) => {
-    const f = perf.get(pid);
-    return {
-      pid,
-      name,
-      workingSet: f?.WorkingSet ?? 0,
-      privateWorkingSet: f?.WorkingSetPrivate ?? 0,
-      privateBytes: f?.PrivateBytes ?? 0,
-    };
-  });
-}
-
-async function measureStartup(ctx: Context): Promise<Record<string, unknown>> {
-  const { rig } = ctx;
-  const ordinal = 4;
-  const conversations = await conversationsOf(rig, ordinal);
-  expect(conversations.length >= 5, 'the seeded user has fewer than five conversations');
-  const target = `${rig.front.origin}/chat/${conversations[0] ?? ''}`;
-  const template = await signedInTemplate(ctx, 'startup-template', ordinal);
-
-  const runOnce = async (name: string, data: string) => {
-    const port = await freePort();
-    return withShell(
-      { name, data, args: ['--test-installed-url', target, '--test-debug-port', String(port)] },
-      async (shell) => {
-        const start = await shell.waitFor('process.start');
-        await shell.waitFor('page.first-paint', (e) => e.origin === rig.front.origin, 60_000);
-        const { browser, page } = await attach(port, rig.front.origin);
-        await page.waitForFunction(
-          () =>
-            (window as unknown as { __yankiShellTest?: { firstRow?: { paint?: number } } })
-              .__yankiShellTest?.firstRow?.paint,
-          undefined,
-          { timeout: 60_000 },
-        );
-        const row = await page.evaluate(
-          () =>
-            (
-              window as unknown as {
-                __yankiShellTest: { firstRow: { dom: number; paint: number; visibility: string } };
-              }
-            ).__yankiShellTest.firstRow,
-        );
-        const nav = kinds(shell, 'nav.start').find((e) => e.origin === rig.front.origin);
-        const content = kinds(shell, 'page.content').find((e) => e.origin === rig.front.origin);
-        await browser.close();
-        return {
-          spawnToPaintMs: Math.round(row.paint - shell.spawnedAt),
-          processStartToPaintMs: Math.round(row.paint - start.t),
-          spawnToDomMs: Math.round(row.dom - shell.spawnedAt),
-          navToContentMs: nav && content ? Math.round(content.t - nav.t) : null,
-          visibility: row.visibility,
-        };
-      },
-    );
-  };
-  const cold = [];
-  const warm = [];
-  const warmData = join(ctx.out, 'startup-warm');
-  for (let i = 0; i < 5; i++) {
-    const data = join(ctx.out, `startup-cold-${String(i)}`);
-    coldCopy(template, data);
-    cold.push(await runOnce(`startup-cold-${String(i)}`, data));
-    if (i === 0) {
-      rmSync(warmData, { recursive: true, force: true });
-      cpSync(data, warmData, { recursive: true });
-    }
-    rmSync(data, { recursive: true, force: true });
-  }
-  for (let i = 0; i < 5; i++) warm.push(await runOnce(`startup-warm-${String(i)}`, warmData));
-
-  const memPort = await freePort();
-  const memory = await withShell(
-    {
-      name: 'startup-memory',
-      data: warmData,
-      args: ['--test-installed-url', target, '--test-debug-port', String(memPort)],
-    },
-    async (shell) => {
-      const start = await shell.waitFor('process.start');
-      await shell.waitFor('bridge.granted', () => true, 60_000);
-      const { browser, page } = await attach(memPort, rig.front.origin);
-      for (const id of conversations.slice(0, 5)) {
-        await page.evaluate((path) => {
-          history.pushState({}, '', path);
-          dispatchEvent(new PopStateEvent('popstate'));
-        }, `/chat/${id}`);
-        await page.waitForSelector('[role="feed"] [data-row]', { timeout: 30_000 });
-        await sleep(800);
-      }
-      const gpu = (await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')) as {
-        gpu?: { featureStatus?: Record<string, string>; devices?: { deviceString: string }[] };
-      };
-      await browser.close();
-      await sleep(3000);
-      const tree = await processTree(Number(start.pid));
-      const mb = (n: number) => +(n / 1048576).toFixed(1);
-      return {
-        processes: tree.length,
-        privateWorkingSetMB: mb(tree.reduce((a, p) => a + p.privateWorkingSet, 0)),
-        workingSetMB: mb(tree.reduce((a, p) => a + p.workingSet, 0)),
-        privateBytesMB: mb(tree.reduce((a, p) => a + p.privateBytes, 0)),
-        byProcess: tree.map((p) => ({
-          name: p.name,
-          privateWorkingSetMB: mb(p.privateWorkingSet),
-          workingSetMB: mb(p.workingSet),
-        })),
-        gpuCompositing: gpu.gpu?.featureStatus?.gpu_compositing,
-      };
-    },
-  );
-  rmSync(warmData, { recursive: true, force: true });
-  return {
-    cold,
-    warm,
-    median: {
-      coldSpawnToPaint: median(cold.map((c) => c.spawnToPaintMs)),
-      warmSpawnToPaint: median(warm.map((c) => c.spawnToPaintMs)),
-      coldProcessStartToPaint: median(cold.map((c) => c.processStartToPaintMs)),
-      warmProcessStartToPaint: median(warm.map((c) => c.processStartToPaintMs)),
-    },
-    memory,
-    machine: {
-      cpus: cpus().length,
-      model: cpus()[0]?.model,
-      totalGB: Math.round(totalmem() / 2 ** 30),
-    },
-  };
 }
