@@ -310,12 +310,40 @@ fn maximize_without_activation(window: &WebviewWindow) -> bool {
     }
 }
 
+/// The moment the page is given between becoming hidden and the end of the process (`quit_app`). What it needs was
+/// measured (README, "Çıkış"): the drafts' write to the local store ends within a few tens of milliseconds of the
+/// hidden state; the bound leaves room for a slow disk and stays under half a second.
+pub const LEAVE_GRACE_MS: u64 = 300;
+/// The process ends this long after the bound even if the main thread does not get to it (a hung event loop).
+const LEAVE_HARD_STOP_MS: u64 = 5_000;
+
+/// Ends the application in order (tray "Quit", a second launch's `--quit`, the updater's restart): the window goes, the
+/// WebView is made invisible so the page stores what it holds (its drafts), the page gets `LEAVE_GRACE_MS`, then the
+/// process exits. No question is asked: the person chose it. The bound is the shell's own timer, so a busy or broken
+/// page cannot hold the exit; a second quit while leaving changes nothing.
 pub fn quit_app(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    if shell.presence.leaving() {
+        return;
+    }
     if let Some(window) = app.get_webview_window(WINDOW) {
         save_window_state(&window);
+        let _ = window.hide();
     }
-    app.state::<Shell>().log.event("process.quit", json!({}));
-    app.exit(0);
+    let grace = shell.config.test_leave_grace_ms.unwrap_or(LEAVE_GRACE_MS).min(LEAVE_HARD_STOP_MS);
+    shell.log.event("process.quit", json!({ "graceMs": grace }));
+    crate::presence::leave(app);
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(grace));
+        let b = a.clone();
+        if a.run_on_main_thread(move || b.exit(0)).is_err() {
+            std::process::exit(0);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(LEAVE_HARD_STOP_MS));
+        a.state::<Shell>().log.event("process.exit-forced", json!({}));
+        std::process::exit(0);
+    });
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq)]

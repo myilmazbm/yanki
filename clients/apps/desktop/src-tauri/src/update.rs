@@ -17,7 +17,9 @@
 //!   signers only say that a new version exists; a copy that is not installed does nothing. The package goes to the
 //!   shell's own folder (`<data>\updates`), is checked for size and SHA-256 against the signed manifest, opened so that
 //!   nobody can change it, checked again with Authenticode on that same handle, and handed to `msiexec` by the
-//!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`); just
+//!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`) and,
+//!   for four hours at most, while the page has work in hand (`rules::held_by_work`; the page says so over the
+//!   bridge, `desktop_set_pending`); the quit after the hand-over is the orderly one (`ui::quit_app`). Just
 //!   before the hand-over the manifest is fetched once more, and the package is handed over only if it is still the
 //!   offer (a withdrawal or a newer release published in the meantime wins).
 //! - **How it ends**: the shell watches the `msiexec` it started for a few seconds (`rules::WATCH_INSTALLER_MS`) with
@@ -156,6 +158,9 @@ pub struct Updater {
     busy_retry_ms: u64,
     /// The tray menu, as last built, offers "try the update again".
     menu_retry: AtomicBool,
+    /// The restart held by the page's work in hand: how often it looks again, and for how long at most.
+    pending_poll_ms: u64,
+    pending_bound_ms: u64,
 }
 
 /// The manifest keys compiled in: `YANKI_UPDATE_KEYS` at build time, comma-separated SubjectPublicKeyInfo DER in
@@ -262,6 +267,8 @@ impl Updater {
             busy_at: Mutex::new(None),
             busy_retry_ms: t.busy_retry_ms.unwrap_or(rules::BUSY_RETRY_MS),
             menu_retry: AtomicBool::new(false),
+            pending_poll_ms: t.pending_poll_ms.unwrap_or(rules::PENDING_POLL_MS).max(1),
+            pending_bound_ms: t.pending_bound_ms.unwrap_or(rules::PENDING_BOUND_MS),
         }
     }
 
@@ -617,13 +624,29 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
     }
     up.set(app, "ready", version.clone());
 
-    // The restart waits for a quiet moment; the user typing is never interrupted.
+    // The restart waits for a quiet moment; the user typing is never interrupted. It also waits while the page has work
+    // in hand (an upload, a set of files waiting, an unsent message), looking again each minute, for four hours at
+    // most: a page that never says its work ended does not hold updates for ever.
+    let mut held_since: Option<Instant> = None;
     let hidden = loop {
         let visible = app.get_webview_window(WINDOW).map(|w| w.is_visible().unwrap_or(true)).unwrap_or(false);
-        if rules::quiet(visible, idle_ms()) {
+        let quiet = rules::quiet(visible, idle_ms());
+        let pending = shell.page_pending();
+        let held_ms = held_since.map(|t| t.elapsed().as_millis() as u64);
+        let held = rules::held_by_work(pending, held_ms, up.pending_bound_ms);
+        if held && held_since.is_none() {
+            held_since = Some(Instant::now());
+            up.log.event("update.postponed", json!({ "reason": "work in hand", "boundMs": up.pending_bound_ms }));
+        }
+        if quiet && !held {
+            if let Some(ms) = held_ms {
+                let reason = if pending { "bound" } else { "work done" };
+                up.log.event("update.postpone-ended", json!({ "reason": reason, "heldMs": ms }));
+            }
             break !visible;
         }
-        std::thread::sleep(Duration::from_secs(30));
+        let wait = if held { up.pending_poll_ms } else { 30_000 };
+        std::thread::sleep(Duration::from_millis(wait));
     };
     // The wait can be long: what the server offers now decides, not what it offered then. A withdrawal (a new signed
     // envelope) or a newer release published in the meantime stops this hand-over.

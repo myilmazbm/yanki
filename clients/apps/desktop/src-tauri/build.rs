@@ -41,6 +41,7 @@ fn main() {
         "desktop_open_external",
         "desktop_update_status",
         "desktop_update_check",
+        "desktop_set_pending",
         "local_state",
         "local_set_address",
         "local_retry_now",

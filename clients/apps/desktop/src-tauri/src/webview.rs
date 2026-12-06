@@ -247,6 +247,10 @@ unsafe fn on_navigation_starting(
         return Ok(());
     }
     shell.page_ready.store(false, Ordering::Relaxed);
+    // The document that said it had work in hand goes; the next one says its own after its hello.
+    if shell.page_pending.swap(false, Ordering::Relaxed) {
+        shell.log.event("page.pending", json!({ "pending": false, "navigation": true }));
+    }
     CONFIRM_GEN.with(|g| g.set(g.get() + 1));
     NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = Some(id));
     Ok(())
@@ -452,7 +456,8 @@ fn grant_bridge(app: &AppHandle, origin: &str) {
         .permission("allow-desktop-set-unread")
         .permission("allow-desktop-open-external")
         .permission("allow-desktop-update-status")
-        .permission("allow-desktop-update-check");
+        .permission("allow-desktop-update-check")
+        .permission("allow-desktop-set-pending");
     match app.add_capability(capability) {
         Ok(()) => shell.log.event("bridge.granted", json!({ "origin": origin })),
         Err(e) => {
@@ -941,7 +946,8 @@ pub fn probe_state(app: &AppHandle) {
             json!({ "allowExternalDrop": external_drop.0, "defaultDownloadDialogOpen": dialog.0, "position": position,
                     "size": size, "visible": visible, "foreground": hwnd == Some(foreground),
                     "maximized": maximized, "zoomed": zoomed, "normal": normal,
-                    "pinned": shell.pinned(), "unread": shell.unread() }),
+                    "pinned": shell.pinned(), "unread": shell.unread(), "active": shell.presence.is_active(),
+                    "pending": shell.page_pending() }),
         );
     });
 }

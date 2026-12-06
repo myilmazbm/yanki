@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::i18n::Strings;
 use crate::log::Log;
 use crate::origin::NavPolicy;
+use crate::presence::Presence;
 use crate::registry::{Hive, Registry};
 use crate::seams::{Notifier, Opener, Prompter};
 
@@ -157,6 +158,11 @@ pub struct Shell {
     pub maximize_on_show: AtomicBool,
     pub unread: AtomicU32,
     pub next_download: AtomicU64,
+    /// Whether the person can see and use the window (presence.rs).
+    pub presence: Presence,
+    /// The page on the pinned origin said it has work in hand (an upload, a set of files waiting, an unsent message):
+    /// the updater's restart waits (update.rs). Cleared when another document starts loading (it reports its own).
+    pub page_pending: AtomicBool,
 }
 
 impl Shell {
@@ -219,6 +225,10 @@ impl Shell {
 
     pub fn unread(&self) -> u32 {
         self.unread.load(Ordering::Relaxed)
+    }
+
+    pub fn page_pending(&self) -> bool {
+        self.page_pending.load(Ordering::Relaxed)
     }
 }
 
