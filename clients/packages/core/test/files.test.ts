@@ -369,6 +369,15 @@ describe('one selection is one message (T12)', () => {
     }).toThrow(/caption-too-long/);
     await w.settle();
     expect(w.sender.sets()[0]?.held).toBe(true);
+    expect(w.sender.sets()[0]?.caption).toBe('');
+    expect(queued).toEqual([]);
+    // Refused mentions change nothing either.
+    expect(() => {
+      w.sender.send(done, 'iki kez', { mentions: { userIds: [w.peer, w.peer], everyone: false } });
+    }).toThrow(expect.objectContaining({ reason: 'invalid-mention' }));
+    await w.settle();
+    expect(w.sender.sets()[0]?.held).toBe(true);
+    expect(w.sender.sets()[0]?.caption).toBe('');
     expect(queued).toEqual([]);
 
     // Sent after completing: queued at once, with its caption.
@@ -395,6 +404,10 @@ describe('one selection is one message (T12)', () => {
     w.sender.send(slow, 'önce yazdım');
     expect(w.sender.sets()[0]?.held).toBeUndefined();
     expect(queued).toHaveLength(1);
+    // A set that is not held is left alone by a second send.
+    w.sender.send(slow, 'ikinci kez');
+    expect(w.sender.sets()[0]?.caption).toBe('önce yazdım');
+    expect(queued).toHaveLength(1);
     lets();
     await until(w, () => queued.length === 2, 'queued when done');
     await until(w, () => w.chat.outbox.list().length === 0, 'acked');
@@ -404,6 +417,22 @@ describe('one selection is one message (T12)', () => {
       'önce yazdım',
     ]);
     expect(w.chat.hasPendingOperations()).toBe(false);
+
+    // A held set whose unfinished file is removed, leaving only completed ones, stays held.
+    const never = new Promise<Uint8Array<ArrayBuffer>>(() => undefined);
+    const pair = w.sender.select(
+      w.conversationId,
+      [file(3), { source: { size: 10, read: () => never }, name: 'c.txt' }],
+      '',
+      {},
+      { hold: true },
+    );
+    await until(w, () => w.sender.sets()[0]?.files[0]?.state === 'done', 'the first completes');
+    w.sender.cancelFile(pair, '1');
+    await w.settle();
+    expect(w.sender.sets().map((set) => [set.held, set.files.length])).toEqual([[true, 1]]);
+    expect(queued).toHaveLength(2);
+    expect(w.chat.outbox.list()).toEqual([]);
   });
 
   it('opens a file over the announced limit and follows the answer; refuses one over the ceiling', async () => {
