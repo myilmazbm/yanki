@@ -112,6 +112,18 @@ internal sealed record RunSummary
 
     public StreamSummary? Edit { get; init; }
 
+    /// <summary>M4 file messages in the fan-out channel (their own flow; no limit of their own, docs/load-tools.md).</summary>
+    public StreamSummary? FileFanout { get; init; }
+
+    /// <summary>M4 file messages in the chats.</summary>
+    public StreamSummary? FileChat { get; init; }
+
+    /// <summary>M4 upload phase: the messages that bind the uploads (target rate 0: as many as the uploads finish).</summary>
+    public StreamSummary? Upload { get; init; }
+
+    /// <summary>M4 file traffic and the base streams cut by the upload phase; null without file traffic.</summary>
+    public FileSummary? Files { get; init; }
+
     /// <summary>The rev scenario's phases, changes and <c>/changes</c> reads; null without rev traffic.</summary>
     public RevMetrics? Rev { get; init; }
 
@@ -255,6 +267,10 @@ internal sealed record RunSummary
             Reaction = options.HasRev ? Stream(metrics, StreamKind.Reaction, "reaction", options.ReactionRate, steady, [], isFanout: false) : null,
             Edit = options.HasRev ? Stream(metrics, StreamKind.Edit, "edit", options.EditRate, steady, [], isFanout: false) : null,
             Rev = options.HasRev ? metrics.Rev : null,
+            FileFanout = options.HasFiles ? Stream(metrics, StreamKind.FileFanout, "fileFanout", options.FileRate * FileTraffic.FanoutShare(options), steady, [], isFanout: false) : null,
+            FileChat = options.HasFiles ? Stream(metrics, StreamKind.FileChat, "fileChat", options.FileRate * (1 - FileTraffic.FanoutShare(options)), steady, [], isFanout: false) : null,
+            Upload = options.HasUploads ? Stream(metrics, StreamKind.Upload, "upload", 0, steady, [], isFanout: false) : null,
+            Files = metrics.Files is { } files ? FileSummary.From(files, metrics) : null,
             WaveSplit = options.ReconnectAt is not null ? metrics.WaveSplit : null,
             FirstArrivals = [.. metrics.FirstArrivals],
             SteadyFirstArrivals = SteadyPaths(metrics),
@@ -419,5 +435,123 @@ internal sealed record RunSummary
         }
 
         return (Dist.Of(histogram), from);
+    }
+}
+
+/// <summary>M4 file traffic of a run, as plain values (what the report writes and <see cref="LoadReport.Evaluate"/> judges).</summary>
+internal sealed record FileSummary
+{
+    public bool HasPhase { get; init; }
+
+    public int Concurrency { get; init; }
+
+    /// <summary>Each slot's pace on the wire (bytes per second).</summary>
+    public double SlotBytesPerSecond { get; init; }
+
+    public long UploadBytes { get; init; }
+
+    public DateTime NominalFromUtc { get; init; }
+
+    public DateTime NominalToUtc { get; init; }
+
+    /// <summary>End of the window the base streams are cut by (nominal end + one upload's time + 5 s).</summary>
+    public DateTime PhaseToUtc { get; init; }
+
+    public double NominalSeconds { get; init; }
+
+    public double PhaseSeconds { get; init; }
+
+    public long UploadsStarted { get; init; }
+
+    public long UploadsBound { get; init; }
+
+    public long UploadsFailed { get; init; }
+
+    public long UploadsBoundAfterWindow { get; init; }
+
+    public long PartsSent { get; init; }
+
+    public long PartsResent { get; init; }
+
+    public long UploadBodyBytes { get; init; }
+
+    public long FileBodyBytes { get; init; }
+
+    public long UploadBytesInWindow { get; init; }
+
+    /// <summary>Bytes written in the nominal window over its length: the pace really reached, all slots together.</summary>
+    public double AchievedBytesPerSecond { get; init; }
+
+    /// <summary>The fewest uploads in flight at any moment of the nominal window.</summary>
+    public int MinInFlight { get; init; }
+
+    public int[] InFlightMinPerSecond { get; init; } = [];
+
+    public double MaxReplaceGapMs { get; init; }
+
+    public Dist UploadDuration { get; init; } = Dist.Empty;
+
+    public Dist PacerLateness { get; init; } = Dist.Empty;
+
+    public double[] UploadPaceMBps { get; init; } = [];
+
+    public Dist FileUploadTime { get; init; } = Dist.Empty;
+
+    public long FileMessageFailures { get; init; }
+
+    public long FileMessagesUnfinished { get; init; }
+
+    public IReadOnlyDictionary<string, long> Failures { get; init; } = new Dictionary<string, long>();
+
+    /// <summary>Base streams by phase (index <see cref="FileMetrics.Outside"/>, <see cref="FileMetrics.InPhase"/>).</summary>
+    public Dist[] FanoutAck { get; init; } = [Dist.Empty, Dist.Empty];
+
+    public Dist[] ChatAck { get; init; } = [Dist.Empty, Dist.Empty];
+
+    public Dist[] FanoutLive { get; init; } = [Dist.Empty, Dist.Empty];
+
+    public Dist[] ChatLive { get; init; } = [Dist.Empty, Dist.Empty];
+
+    public static FileSummary From(FileMetrics f, RunMetrics metrics)
+    {
+        double frequency = Stopwatch.Frequency;
+        (int min, int[] perSecond) = f.HasPhase ? f.InFlight() : (0, []);
+        double nominal = f.HasPhase ? (f.NominalTo - f.NominalFrom) / frequency : 0;
+        return new FileSummary
+        {
+            HasPhase = f.HasPhase,
+            Concurrency = f.Options.UploadConcurrency,
+            SlotBytesPerSecond = f.Options.UploadBytesPerSecond,
+            UploadBytes = f.Options.UploadBytes,
+            NominalFromUtc = f.HasPhase ? metrics.ToUtc(f.NominalFrom) : default,
+            NominalToUtc = f.HasPhase ? metrics.ToUtc(f.NominalTo) : default,
+            PhaseToUtc = f.HasPhase ? metrics.ToUtc(f.PhaseTo) : default,
+            NominalSeconds = nominal,
+            PhaseSeconds = f.HasPhase ? (f.PhaseTo - f.NominalFrom) / frequency : 0,
+            UploadsStarted = Interlocked.Read(ref f.UploadsStarted),
+            UploadsBound = Interlocked.Read(ref f.UploadsBound),
+            UploadsFailed = Interlocked.Read(ref f.UploadsFailed),
+            UploadsBoundAfterWindow = Interlocked.Read(ref f.UploadsBoundAfterWindow),
+            PartsSent = Interlocked.Read(ref f.PartsSent),
+            PartsResent = Interlocked.Read(ref f.PartsResent),
+            UploadBodyBytes = Interlocked.Read(ref f.UploadBodyBytes),
+            FileBodyBytes = Interlocked.Read(ref f.FileBodyBytes),
+            UploadBytesInWindow = Interlocked.Read(ref f.UploadBytesInWindow),
+            AchievedBytesPerSecond = nominal > 0 ? Interlocked.Read(ref f.UploadBytesInWindow) / nominal : 0,
+            MinInFlight = min,
+            InFlightMinPerSecond = perSecond,
+            MaxReplaceGapMs = Interlocked.Read(ref f.MaxReplaceGapTicks) * 1000.0 / frequency,
+            UploadDuration = Dist.Of(f.UploadDuration),
+            PacerLateness = f.PacerLateness is { } lateness ? Dist.Of(lateness) : Dist.Empty,
+            UploadPaceMBps = [.. f.UploadPaceMBps.Order()],
+            FileUploadTime = Dist.Of(f.FileUploadTime),
+            FileMessageFailures = Interlocked.Read(ref f.FileMessageFailures),
+            FileMessagesUnfinished = Interlocked.Read(ref f.FileMessagesUnfinished),
+            Failures = new Dictionary<string, long>(f.Failures),
+            FanoutAck = [Dist.Of(f.AckByPhase[0][(int)StreamKind.Fanout]), Dist.Of(f.AckByPhase[1][(int)StreamKind.Fanout])],
+            ChatAck = [Dist.Of(f.AckByPhase[0][(int)StreamKind.Chat]), Dist.Of(f.AckByPhase[1][(int)StreamKind.Chat])],
+            FanoutLive = [Dist.Of(f.FanoutLiveByPhase[0]), Dist.Of(f.FanoutLiveByPhase[1])],
+            ChatLive = [Dist.Of(f.ChatLiveByPhase[0]), Dist.Of(f.ChatLiveByPhase[1])],
+        };
     }
 }

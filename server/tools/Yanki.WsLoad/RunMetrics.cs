@@ -14,6 +14,15 @@ internal enum StreamKind
 
     /// <summary>M3 edits of the fan-out channel's messages by their senders (rev scenario).</summary>
     Edit = 3,
+
+    /// <summary>M4 file messages (a small file and its thumbnail, then the message) in the fan-out channel.</summary>
+    FileFanout = 4,
+
+    /// <summary>M4 file messages in the clients' DMs and groups.</summary>
+    FileChat = 5,
+
+    /// <summary>M4 upload phase: the message that binds each large upload (line 8's ten uploads in flight).</summary>
+    Upload = 6,
 }
 
 /// <summary>Counters and histograms of one send stream (only sends intended inside the steady window count).</summary>
@@ -129,7 +138,10 @@ internal sealed class RunMetrics
 
     public long TrafficStartTicks { get; set; }
 
-    public StreamMetrics[] Streams { get; } = [new(), new(), new(), new()];
+    public StreamMetrics[] Streams { get; } = [new(), new(), new(), new(), new(), new(), new()];
+
+    /// <summary>M4 file traffic: file messages, the upload phase and the base streams cut by that phase; null without it.</summary>
+    public FileMetrics? Files { get; set; }
 
     /// <summary>The rev scenario's phases, changes and <c>/changes</c> reads (docs/m3-plan.md §6).</summary>
     public RevMetrics Rev { get; } = new();

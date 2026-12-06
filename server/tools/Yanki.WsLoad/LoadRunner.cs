@@ -38,6 +38,12 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             : [.. options.Endpoints.Select(e => new ChatHttp(httpClient, HttpOrigin(e)))];
         var context = new RunContext(options, _metrics, http, wsInvoker);
         Context = context;
+        if (options.HasFiles || options.HasUploads)
+        {
+            _metrics.Files = new FileMetrics(options);
+        }
+
+        await using FileTraffic? files = _metrics.Files is { } fileMetrics ? new FileTraffic(options, context, fileMetrics) : null;
         using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var statusStop = new CancellationTokenSource();
         Task status = options.StatusPath is { } statusPath
@@ -85,6 +91,11 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             _metrics.Rev.SetBurst(from, from + Ticks.Of(options.ReactBurstWindow + RevPhase.BurstTail));
         }
 
+        if (options.HasUploads && options.UploadAt is { } uploadAt)
+        {
+            _metrics.Files!.SetPhase(steadyStart + Ticks.Of(uploadAt), steadyStart + Ticks.Of(uploadAt + options.UploadDuration));
+        }
+
         if (options.ReconnectAt is { } splitAt)
         {
             long from = steadyStart + Ticks.Of(splitAt);
@@ -108,9 +119,14 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             : Task.CompletedTask;
         Task control = options.ControlPath is { } controlPath ? ControlAsync(controlPath, background.Token) : Task.CompletedTask;
 
-        var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd);
+        var schedule = new TrafficSchedule(options, context, _clients, trafficStart, steadyEnd, files);
         _phase = "traffic";
         bool highResolution = await schedule.RunAsync(cancellationToken);
+        if (files is not null)
+        {
+            // File messages still uploading and the upload phase's last uploads finish before the settle (each judged).
+            await files.DrainAsync(TimeSpan.FromMinutes(2), cancellationToken);
+        }
 
         _phase = "settle";
         await output.WriteLineAsync("traffic stopped; settling.");
@@ -324,7 +340,7 @@ internal sealed class ConnectionSampler
 /// for the earliest one with <see cref="Pacer"/> and hands the send to its client's queue without waiting for
 /// anything. A send's scheduler lag (actual socket write − intended time) is recorded by the client's writer.
 /// </summary>
-internal sealed class TrafficSchedule(LoadOptions options, RunContext context, VirtualClient[] clients, long start, long end)
+internal sealed class TrafficSchedule(LoadOptions options, RunContext context, VirtualClient[] clients, long start, long end, FileTraffic? files = null)
 {
     private VirtualClient[] _fanoutSenders = [];
     private VirtualClient[] _chatSenders = [];
@@ -377,6 +393,16 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
                 _burstOrder = [.. _members];
                 Random.Shared.Shuffle(_burstOrder);
                 streams.Add(new Lane(times, (intended, k) => SendBurst(intended, k)));
+            }
+        }
+
+        if (files is not null)
+        {
+            // M4: the file messages share the base streams' senders; the upload phase starts at its own moment.
+            files.Start(_fanoutSenders, _chatSenders);
+            if (options.HasFiles)
+            {
+                streams.Add(new Lane(options.FileRate, start, (intended, k) => files.Issue(intended, k)));
             }
         }
 

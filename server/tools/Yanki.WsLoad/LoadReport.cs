@@ -47,7 +47,7 @@ internal static class LoadReport
             invalid.Add(Text($"steady state {s.SteadySeconds:F0} s < {t.MinSteady.TotalSeconds:F0} s"));
         }
 
-        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat }.OfType<StreamSummary>())
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.FileFanout, s.FileChat }.OfType<StreamSummary>().Where(static x => x.TargetRate > 0))
         {
             if (Math.Abs(stream.AchievedRate - stream.TargetRate) > t.RateTolerance * stream.TargetRate)
             {
@@ -139,6 +139,11 @@ internal static class LoadReport
             checks.Add(new Check("rev.changes.errors", rev.ChangesErrors, 0, rev.ChangesErrors == 0));
         }
 
+        if (s.Files is { } files)
+        {
+            EvaluateFiles(s, files, t, invalid, checks);
+        }
+
         // Loss criterion: duplicates count apart from missing deliveries and must be 0 (WebSocket copies the server sent twice).
         for (int p = 0; p < DeliveryPaths.Count; p++)
         {
@@ -170,6 +175,67 @@ internal static class LoadReport
         checks.Add(new Check(s.WsRateLimitedInBurst is null ? "rateLimited" : "rateLimited.outsideBurst", rateLimited, 0, rateLimited == 0));
         checks.Add(new Check("idMismatches", s.IdMismatches, 0, s.IdMismatches == 0));
         return new Verdict(invalid, checks);
+    }
+
+    /// <summary>
+    /// M4 line 8 (docs/load-tools.md "M4 eklemeleri"). Validity (the load was applied): every moment of the nominal window
+    /// had the configured uploads in flight, the slots together reached their pace on the wire (within the rate tolerance),
+    /// and every upload was bound inside the window the latencies are cut by. Checks (the product): no upload and no file
+    /// message failed or was left unfinished, the file streams have no error, timeout or skipped send, and the base
+    /// streams' limits hold in the upload phase and outside it, each its own check (a phase without a sample fails).
+    /// </summary>
+    internal static void EvaluateFiles(RunSummary s, FileSummary files, Thresholds t, List<string> invalid, List<Check> checks)
+    {
+        if (files.HasPhase)
+        {
+            if (files.UploadsStarted == 0 || files.MinInFlight < files.Concurrency)
+            {
+                invalid.Add(Text($"upload phase: {files.MinInFlight} uploads in flight at the least in the nominal window, not {files.Concurrency}"));
+            }
+
+            double target = files.Concurrency * files.SlotBytesPerSecond;
+            if (Math.Abs(files.AchievedBytesPerSecond - target) > t.RateTolerance * target)
+            {
+                invalid.Add(Text($"upload phase: {files.AchievedBytesPerSecond / 1e6:F2} MB/s on the wire in the nominal window is not within {t.RateTolerance:P0} of {target / 1e6:F2} MB/s"));
+            }
+
+            if (files.UploadsBoundAfterWindow > 0)
+            {
+                invalid.Add(Text($"upload phase: {files.UploadsBoundAfterWindow} upload(s) bound after the phase's window ended (the window does not hold their traffic)"));
+            }
+
+            long unfinished = files.UploadsStarted - files.UploadsBound - files.UploadsFailed;
+            checks.Add(new Check("files.uploads.failed", files.UploadsFailed, 0, files.UploadsFailed == 0));
+            checks.Add(new Check("files.uploads.unfinished", unfinished, 0, unfinished == 0));
+            (string Name, int Phase)[] phases = [("inUploadPhase", FileMetrics.InPhase), ("outsideUploadPhase", FileMetrics.Outside)];
+            foreach ((string name, int phase) in phases)
+            {
+                if (s.Fanout is not null)
+                {
+                    Dist ack = files.FanoutAck[phase];
+                    Dist live = files.FanoutLive[phase];
+                    checks.Add(new Check($"files.{name}.fanout.ack.p99Ms", ack.P99, t.AckP99Ms, ack.Count > 0 && ack.P99 < t.AckP99Ms));
+                    checks.Add(new Check($"files.{name}.fanout.liveDelivery.p99Ms", live.P99, t.FanoutP99Ms, live.Count > 0 && live.P99 < t.FanoutP99Ms));
+                }
+
+                if (s.Chat is not null)
+                {
+                    Dist ack = files.ChatAck[phase];
+                    checks.Add(new Check($"files.{name}.chat.ack.p99Ms", ack.P99, t.AckP99Ms, ack.Count > 0 && ack.P99 < t.AckP99Ms));
+                }
+            }
+        }
+
+        if (s.FileFanout is not null || s.FileChat is not null)
+        {
+            checks.Add(new Check("files.fileMessages.failed", files.FileMessageFailures, 0, files.FileMessageFailures == 0));
+            checks.Add(new Check("files.fileMessages.unfinished", files.FileMessagesUnfinished, 0, files.FileMessagesUnfinished == 0));
+        }
+
+        foreach (StreamSummary stream in new[] { s.FileFanout, s.FileChat, s.Upload }.OfType<StreamSummary>())
+        {
+            AddStreamZeros(checks, stream, s.HasWave);
+        }
     }
 
     /// <summary>The share of first arrivals that came neither live nor live during a replay window (0 when none arrived).</summary>
@@ -279,7 +345,7 @@ internal static class LoadReport
         s.Ports?.Write(json);
 
         json.WriteStartObject("streams");
-        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.Reaction, s.Edit }.OfType<StreamSummary>())
+        foreach (StreamSummary stream in new[] { s.Fanout, s.Chat, s.Reaction, s.Edit, s.FileFanout, s.FileChat, s.Upload }.OfType<StreamSummary>())
         {
             json.WriteStartObject(stream.Name);
             json.WriteNumber("targetRate", stream.TargetRate);
@@ -345,6 +411,11 @@ internal static class LoadReport
         if (s.Rev is { } rev)
         {
             WriteRev(json, s, options, rev);
+        }
+
+        if (s.Files is { } files)
+        {
+            WriteFiles(json, files);
         }
 
         if (s.WaveSplit is { } split)
@@ -465,6 +536,12 @@ internal static class LoadReport
                 $"{stream.Name}: {stream.AchievedRate:F2}/s of {stream.TargetRate}/s, ack p99 {stream.Ack.P99:F2} ms, live delivery p99 {stream.LiveDelivery.P99:F2} ms ({stream.LiveDelivery.Count} deliveries)"));
         }
 
+        if (s.Files is { HasPhase: true } files)
+        {
+            output.WriteLine(Text(
+                $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
+        }
+
         output.WriteLine(Text($"first arrivals: live {s.FirstArrivals[DeliveryPaths.Live]}, other paths {s.FirstArrivals.Sum() - s.FirstArrivals[DeliveryPaths.Live]}, duplicates {s.Duplicates.Sum()}"));
         if (s.Rev is { } rev)
         {
@@ -495,6 +572,79 @@ internal static class LoadReport
         }
 
         output.WriteLine(verdict.Passed ? "PASSED" : verdict.Valid ? "FAILED" : "INVALID");
+    }
+
+    /// <summary>The M4 file traffic: the upload phase (its windows, uploads, bytes, pace, in flight) and the cut base streams.</summary>
+    private static void WriteFiles(Utf8JsonWriter json, FileSummary f)
+    {
+        json.WriteStartObject("files");
+        json.WriteStartObject("fileMessages");
+        json.WriteNumber("failed", f.FileMessageFailures);
+        json.WriteNumber("unfinished", f.FileMessagesUnfinished);
+        json.WriteNumber("bodyBytes", f.FileBodyBytes);
+        WriteDist(json, "uploadTimeMs", f.FileUploadTime);
+        json.WriteString("note", "a file message's ack and live delivery are its stream's (streams.fileFanout, streams.fileChat), timed from the moment its uploads were done");
+        json.WriteEndObject();
+        json.WriteStartObject("uploadPhase");
+        json.WriteBoolean("configured", f.HasPhase);
+        if (f.HasPhase)
+        {
+            json.WriteString("nominalFromUtc", f.NominalFromUtc);
+            json.WriteString("nominalToUtc", f.NominalToUtc);
+            json.WriteString("phaseToUtc", f.PhaseToUtc);
+            json.WriteNumber("nominalSeconds", Math.Round(f.NominalSeconds, 1));
+            json.WriteNumber("phaseSeconds", Math.Round(f.PhaseSeconds, 1));
+            json.WriteString("window", "latencies are cut by intended time: [nominalFrom, phaseTo) is the upload phase, the rest of the steady window is outside it");
+            json.WriteNumber("concurrency", f.Concurrency);
+            json.WriteNumber("uploadBytes", f.UploadBytes);
+            json.WriteNumber("slotBytesPerSecond", f.SlotBytesPerSecond);
+            json.WriteNumber("started", f.UploadsStarted);
+            json.WriteNumber("bound", f.UploadsBound);
+            json.WriteNumber("failed", f.UploadsFailed);
+            json.WriteNumber("boundAfterWindow", f.UploadsBoundAfterWindow);
+            json.WriteNumber("bodyBytes", f.UploadBodyBytes);
+            json.WriteNumber("bytesInNominalWindow", f.UploadBytesInWindow);
+            json.WriteNumber("achievedBytesPerSecond", Math.Round(f.AchievedBytesPerSecond));
+            json.WriteNumber("targetBytesPerSecond", f.Concurrency * f.SlotBytesPerSecond);
+            json.WriteNumber("partsSent", f.PartsSent);
+            json.WriteNumber("partsResent", f.PartsResent);
+            json.WriteNumber("minInFlight", f.MinInFlight);
+            json.WriteStartArray("inFlightMinPerSecond");
+            foreach (int value in f.InFlightMinPerSecond)
+            {
+                json.WriteNumberValue(value == int.MaxValue ? 0 : value);
+            }
+
+            json.WriteEndArray();
+            WriteNumber(json, "maxReplaceGapMs", f.MaxReplaceGapMs);
+            WriteDist(json, "uploadDurationMs", f.UploadDuration);
+            WriteDist(json, "pacerLatenessMs", f.PacerLateness);
+            json.WriteStartObject("uploadPaceMBps");
+            json.WriteNumber("count", f.UploadPaceMBps.Length);
+            WriteNumber(json, "min", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[0] : double.NaN);
+            WriteNumber(json, "p50", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[f.UploadPaceMBps.Length / 2] : double.NaN);
+            WriteNumber(json, "max", f.UploadPaceMBps.Length > 0 ? f.UploadPaceMBps[^1] : double.NaN);
+            json.WriteEndObject();
+            foreach ((string name, int phase) in new[] { ("inUploadPhase", FileMetrics.InPhase), ("outsideUploadPhase", FileMetrics.Outside) })
+            {
+                json.WriteStartObject(name);
+                WriteDist(json, "fanoutAckMs", f.FanoutAck[phase]);
+                WriteDist(json, "fanoutLiveDeliveryMs", f.FanoutLive[phase]);
+                WriteDist(json, "chatAckMs", f.ChatAck[phase]);
+                WriteDist(json, "chatLiveDeliveryMs", f.ChatLive[phase]);
+                json.WriteEndObject();
+            }
+        }
+
+        json.WriteEndObject();
+        json.WriteStartObject("failures");
+        foreach ((string reason, long count) in f.Failures.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(reason, count);
+        }
+
+        json.WriteEndObject();
+        json.WriteEndObject();
     }
 
     private static void WritePaths(Utf8JsonWriter json, string name, long[] values)

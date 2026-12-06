@@ -154,6 +154,26 @@ internal static class FrameCodec
             json.WriteEndObject();
         });
 
+    /// <summary>M4 <c>SendMessage</c> with <c>attachmentIds</c> (a file message; docs/protocol.md "Gönderim (M4)").</summary>
+    public static byte[] SendFileMessage(Guid rid, Guid conversation, Guid clientMsgId, string body, string metadata, IReadOnlyList<Guid> attachments) =>
+        Write(json =>
+        {
+            json.WriteString("rid", rid.ToString("D"));
+            json.WriteStartObject("sendMessage");
+            json.WriteString("conversationId", conversation.ToString("D"));
+            json.WriteString("clientMsgId", clientMsgId.ToString("D"));
+            json.WriteString("body", body);
+            json.WriteString("metadata", metadata);
+            json.WriteStartArray("attachmentIds");
+            foreach (Guid attachment in attachments)
+            {
+                json.WriteStringValue(attachment.ToString("D"));
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        });
+
     /// <summary>M3 <c>EditMessage</c>: the sender replaces its message's body (no mentions).</summary>
     public static byte[] EditMessage(Guid rid, Guid conversation, Guid message, string body) =>
         Write(json =>
@@ -203,11 +223,24 @@ internal static class FrameCodec
     public static string Metadata(string runId, long intendedTicks, long sequence) =>
         string.Create(CultureInfo.InvariantCulture, $"{{\"wsload\":{{\"run\":\"{runId}\",\"t\":\"{intendedTicks}\",\"n\":{sequence}}}}}");
 
+    /// <summary>
+    /// The metadata of an M4 file message: the same object with <c>k</c> naming its stream (<c>"f"</c> a file message of
+    /// the steady stream, <c>"u"</c> the message that binds an upload of the upload phase), so a recipient counts its
+    /// delivery apart from the base streams.
+    /// </summary>
+    public static string FileMetadata(string runId, long intendedTicks, long sequence, bool upload) =>
+        string.Create(CultureInfo.InvariantCulture, $"{{\"wsload\":{{\"run\":\"{runId}\",\"t\":\"{intendedTicks}\",\"n\":{sequence},\"k\":\"{(upload ? "u" : "f")}\"}}}}");
+
     /// <summary>Reads <c>run</c> and <c>t</c> from a message's metadata; false when it is not a generator message.</summary>
-    public static bool TryReadMetadata(string? metadata, out string? run, out long intendedTicks)
+    public static bool TryReadMetadata(string? metadata, out string? run, out long intendedTicks) =>
+        TryReadMetadata(metadata, out run, out intendedTicks, out _);
+
+    /// <summary>As above, with the file kind: 0 a base message, 1 a file message, 2 an upload's message.</summary>
+    public static bool TryReadMetadata(string? metadata, out string? run, out long intendedTicks, out int fileKind)
     {
         run = null;
         intendedTicks = 0;
+        fileKind = 0;
         if (string.IsNullOrEmpty(metadata) || !metadata.Contains("\"wsload\"", StringComparison.Ordinal))
         {
             return false;
@@ -239,6 +272,10 @@ internal static class FrameCodec
                     case JsonTokenType.PropertyName when inside && depth == 2 && reader.ValueTextEquals("t"):
                         reader.Read();
                         intendedTicks = ReadInt64(ref reader);
+                        break;
+                    case JsonTokenType.PropertyName when inside && depth == 2 && reader.ValueTextEquals("k"):
+                        reader.Read();
+                        fileKind = reader.ValueTextEquals("u") ? 2 : reader.ValueTextEquals("f") ? 1 : 0;
                         break;
                     default:
                         break;
