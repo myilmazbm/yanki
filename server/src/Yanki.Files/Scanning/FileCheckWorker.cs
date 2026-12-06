@@ -43,7 +43,10 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
 /// not be scanned" (timed out) at its own deadline; the call's later answer is not written (<see cref="FileCheckProcessor"/>).
 /// The maintenance writes event 4316 once for each call that became stuck (<see cref="ScanCallWatch"/>). No thread is
-/// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. A stop waits for
+/// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. Nothing refreshes a
+/// claim while its call runs, so after <c>ScanJobStaleSeconds</c> the job of a blocked call comes back: on this node it is
+/// ended without a second call and the file gets no new job while the call runs; another worker node that claims it does
+/// start a second call. A stop waits for
 /// the running calls only as long as the host's shutdown time allows.</para>
 /// </remarks>
 public sealed class FileCheckWorker(
@@ -95,8 +98,10 @@ public sealed class FileCheckWorker(
             {
                 await processor.EndUncheckedAsync(orphan.Id, ScanDetail.DeadLettered, cancellationToken).ConfigureAwait(false);
             }
-            else
+            else if (!calls.IsRunning(orphan.Id))
             {
+                // A file whose job was ended beside a call still running here (RunAsync) gets none: it would come back to
+                // the same call every pass. The call, or the deadline above, decides that file.
                 await FileJobs.EnqueueCheckAsync(jobs, orphan.Id, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -230,6 +235,15 @@ public sealed class FileCheckWorker(
         {
             // A payload no code writes: failed like any run (it ends in the dead letters); there is no attachment to end.
             await FailAsync(job, null, "The payload is not a file check payload.").ConfigureAwait(false);
+            return;
+        }
+
+        if (calls.IsRunning(attachmentId))
+        {
+            // This node's provider call for the file is still running (its claim went stale while the call blocked and
+            // the job came back): a second call beside it would only take a second slot. The claim is ended without
+            // spending an attempt; the running call, or the deadline, decides the file.
+            await ReleaseAsync(job).ConfigureAwait(false);
             return;
         }
 

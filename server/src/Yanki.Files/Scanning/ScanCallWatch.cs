@@ -66,6 +66,26 @@ public sealed class ScanCallWatch
         }
     }
 
+    /// <summary>
+    /// True while a provider call for <paramref name="attachmentId"/> is running on this node, stuck or not: a second call
+    /// for the same file must not start beside it (its claim went stale while the call blocked, and the job came back).
+    /// </summary>
+    public bool IsRunning(Guid attachmentId)
+    {
+        lock (_gate)
+        {
+            foreach (Call call in _calls.Values)
+            {
+                if (call.AttachmentId == attachmentId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>The calls running past their deadline now, oldest deadline first.</summary>
     public IReadOnlyList<StuckScanCall> Stuck()
     {
