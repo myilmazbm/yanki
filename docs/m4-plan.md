@@ -800,8 +800,58 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   önce lidere gelir (M3 kodu sahadadır, değişemez). İki paket: `m4-audit-fixes-server`, `m4-audit-fixes-web`. Tam sonuç
   çalışma klasöründedir; kapanış kaydına özetiyle girer. Denetimin ikinci bölümü (2'nin koşuları, 5, 6, 7, 8, 11, 12)
   ölçüm ve laboratuvardan sonradır.
-- Çalışıyor: `m4-measure-tools`, `m4-audit-fixes-server`, `m4-audit-fixes-web`. Bekleyenler: `m4-measure` (2026-12-10'dan
-  sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
+- **`m4-audit-fixes-server` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Takılan tarama düzeltildi: bakım
+  kendi döngüsünde ve kendi saatinde koşar; süresi dolan dosya çağrı hâlâ takılıyken "taranamadı" olur; takılı çağrı olay
+  4316, sayaç `yanki.files.scan.stuck_calls`, dakikalık seri `files.scan_stuck_calls`, sağlıkta `files-scanner` (bozulmuş,
+  hazır kalır) ve doktor satırıyla söylenir; atılan geç karar olay 4317'dir. Listedeki iddiaların testleri yazıldı; yeni
+  düzey-4 akışı `m4_file_message_read` iki koşucuda geçiyor (dondurması birleşmeden sonra liderin kilit commit'idir).
+  Kusur çıkmayanlar: düğüm bir parçayı alırken ölürse yalnız o düğümün açabileceği bir kapı ya da durum yok; takılan payda
+  yükleme ve indirme uçları beklemeden 503 verir. **İncelemenin lidere bıraktığı üç karar** (bir karar turu uyguluyor:
+  uygula, bağımsız oku, düzelt):
+  1. **Yaşayan işçi talebini tazeler.** Bugün tarama sürerken talebi kimse tazelemiyor; 300 sn sonra iş kuyruğa dönüyor
+     ve başka bir düğüm aynı dosyaya ikinci çağrıyı başlatıyor: sağlayıcıyı takan tek dosya düğümden düğüme yuva
+     tüketir. Bayatlık penceresi ölen işçi içindir. İş kuyruğuna talep tazeleme eklenir (tamamlama gibi çitli); tarama
+     işçisinin bakımı her geçişte, bayat süpürmeden önce, o an yürüttüğü işlerin taleplerini tazeler: bellekte tuttuğu
+     talepleri tek tek, "işçi kimliğim olan bütün işleri" değil (kimlik yeniden başlatmadan sağ çıkar; önceki sürecin
+     talepleri bayatlamalıdır). `ScanJobStaleSeconds`'ın alt sınırı 90 olur (üç bakım aralığı). Yan kazanç: 300 sn'den
+     uzun süren ama süresinde biten bir taramanın kararı artık yazılır.
+  2. **Geç gelen "zararlı" yazılır; başka her geç yanıt atılır.** İlk kararım "ne derse desin yazılmaz" idi; yanlıştı.
+     Karar yazıcısının kuralı zaten "zararlı her durumun yerini alır, zararlının yerini hiçbir şey almaz"dır ve doğrudur:
+     taranamayan dosya iki durumda da indirilemez, ama zararlı olduğu bilinen içerik paydan silinmeli ve yöneticiye
+     denetim satırı düşmelidir. Kural açık yazılınca bakım ile yazmanın sırası da önemsizleşir (okuyucunun bulduğu yarış
+     iki sırada da zararlı biter).
+  3. **Parça gelirken düğümü durdurmak.** Düzenli durdurma, süren bir parça isteğini kapanma süresinin sonuna dek
+     bekliyor, sonra düğüm kaydı servisinin durdurması iptal istisnasını dışarı kaçırıyordu. M4'ten beri düğümde uzun
+     istekler var (yavaş istemcinin parçası, indirme): süresi dolan durdurma artık seyrek değil. Kural: hiçbir
+     servisimizin durdurması iptali dışarı kaçırmaz (kaydı silmekten vazgeçilir, satır yaşlanır); süresi dolan istenmiş
+     durdurma yine istenmiş durdurmadır (istisnasız, çıkış kodu 0); iki düğümlü yükleme testinin düzenli durdurma biçimi
+     geri gelir; işletim belgesi süren aktarımın kapanma süresi dolunca kesildiğini ve istemcinin parçayı başka düğüme
+     yeniden gönderdiğini söyler. Önce bugünkü davranışın ne olduğu (çıkış kodu, hizmet yöneticisine bildirilen) saptanır.
+  Olduğu gibi kabul: `FileShareMonitor.ProbeOnceAsync` açık; admin ekranı takılı çağrı serisini göstermez (doktor ve
+  sağlık yeter). M7'nin izleme listesine: boşaltma bitince süren aktarımları (parça, indirme) kesmek, böylece durdurma
+  onları kapanma süresinin sonuna dek beklemez.
+- **`m4-measure-tools` döndü** (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; yalnız araçlar ve iki belge, hiçbir
+  sonuç kaydı yok). Yük üreteci dosya mesajı ve yükleme evresi kazandı (yükleme telde, 64 KiB'lik bloklarla, kendi
+  saatinde ayarlanır; geride kalan yuva en çok 100 ms'lik birikimi yazar, fazlasını eksik sayar); sürücü
+  `yanki-cluster load --files` payı sistem diskinde kendi klasöründe kurar, bitince siler, planlanan yazmanın iki
+  katından az boş alanla başlamaz; tarama ürünün kendi yolundan gerçek sağlayıcıya gider (yalnız kanıt zararsız bir
+  işaretle yapılır, K8'in metni üretilmez); geçiş süresi, öncesi ve sonrası okumalar araç komutudur;
+  `docs/m4-measurements.md` iskelettir. Küçük ölçekte tanı koşuları (kayıt değildir): 10 yuvada saniyede 125 MB, 80/80
+  yükleme bağlandı, evre içi ve dışı p99 farkı yuva sayısıyla büyümedi. **Liderin kararları** (bir karar turu
+  uyguluyor): ilke şudur: koşu yalnız yük üretecin ya da makinenin kusuruyla uygulanamadıysa GEÇERSİZ'dir; düğüm yükü
+  alamadıysa ya da kaldıramadıysa BAŞARISIZ'dır. (1) Başarısız ya da kayıp dosya mesajı BAŞARISIZ'dır (görev
+  yazısındaki "geçersiz" sözüm geri alındı). (2) Yükleme hızının planın ±%1'i dışında kalması ya da evre penceresinden
+  sonra bağlanan yükleme: üreteç geç kaldıysa (M3'ün doygunluk kuralı, ya da bırakma saatinin gecikmesi p99 > 50 ms)
+  GEÇERSİZ, değilse BAŞARISIZ. (3) Rapor payın kaç kez ve ne kadar süre kullanılamaz sayıldığını ve adım adım 503
+  yanıtlarını taşır. (4) 8. satır M3'ün 5. bölümü gibi arama rolüyle koşar; saklanan çift veritabanının dizini (biçim 4)
+  kayıtlı koşulardan önce biçim 5'e yeniden kurulur (sabit adım, lider başlatır). (5) Kayıtlı koşu varsayılan boş alan
+  tabanıyla başlar. **Değişmeyen ürün kuralı:** pay yoklaması beş saniyede dönmezse pay, bir yoklama geçene dek
+  kullanılamaz sayılır (ilk tanı koşusunda yerel diskte bir kez oldu; on saniye 503). Kural sohbeti korur: en küçük
+  işlemi beş saniyeyi aşan pay dosya sisteminde iş parçacığı bloke eder; 503 alan dosya trafiği yeniden gönderilir. Tam
+  ölçekte olup olmadığını kayıtlı koşular gösterir. Kayıtlı geçiş koşusundan önce saklanan veritabanının yedeği için
+  karar liderindir (E: üzerindeki izin yalnız dört dosyayı kapsar; yedek oraya yazılmaz).
+- Çalışıyor: `m4-measure-tools` (karar turu), `m4-audit-fixes-server` (karar turu), `m4-audit-fixes-web`. Bekleyenler:
+  `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
