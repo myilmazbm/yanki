@@ -659,7 +659,25 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
 - `main` doğrulamaları: 89f9f98 (07:59Z) yük altında bilinen tek testle (yüz kullanıcılı sıra testi; tek başına 3/3 geçti);
   829d0db (08:36Z) bütünüyle yeşil (web 41 akış, .NET 1.867 test, kabuk 56 test, ilk yük 245,69 kB).
-- Çalışıyor: `m4-search-files`, `m4-mixseam` (o testin nedeni ve düzeltmesi), `m4-desktop-leave`.
+- `m4-search-files` yazıldı, okundu, ölçümü yinelendi; birleşmedi. İnceleme: ad yalnız kesilmiş kelimeleriyle dizine
+  giriyor, sorgu ise kesilmiyor (`_ . : ' ,` kelimenin içinde kalır); `rapor.pdf` ya da adın tamamı yazılınca sonuç
+  çıkmıyor. Karar: her ad bir kez de **kesilmeden** dizine yazılır (aynı alanların bir değeri daha, aynı konum boşluğuyla);
+  sorgular değişmez, gövdeler M3'teki gibi eşleşir; biçim 5 kalır. Bilinen sınır protokole yazılır: birleşik bir
+  parçanın ortasında biten ad parçası bulunmaz (`rapor_2024.final`). Ölçüm (tanılama; 10 milyon mesaj, taban ve yeni
+  dönüşümlü dört çift): p50 oranı 0,97–1,03, p99'da yeni dört çiftte de daha düşük; dosyalı dizin +%1,6; besleme
+  okumasında dosya mesajı başına ~4 µs. Karar turu çalışıyor (uygula, bağımsız oku, düzelt).
+- **Liderin üç kaydı (2026-12-06)**: (a) pilot 08:04–08:06Z arasında benim hatamla durdu: sıra ayırmak için
+  oluşturduğum `machine-reserved.flag` pilotun durdurma dosyasıdır; o günün satırına gerçek nedeniyle yazılır; dosya
+  yalnız kayıtlı ölçüm içindir, sıra betiğim artık onu kullanmaz. (b) `m4-web-files` birleştikten sonraki üç "bütünüyle
+  yeşil" doğrulama tam değildi: pilot aracının tür denetimi `main`de düşüyordu (web'in tembel kataloglara taşınan
+  metinlerini eski yerinde arıyor) ve derleme önbelleği eski başarıyı geri oynatıyordu (araç web kaynaklarını bildirmeden
+  okuyor); çalışan pilot etkilenmedi (kendi klasöründeki derlenmiş kopyadan çalışır). Doğrulama betiği artık önbelleksiz
+  koşar; düzeltme `m4-pilot-keys`. (c) Sahibin ekranındaki 32 "Windows Güvenliği" penceresi güvenlik duvarı bildirimidir
+  ve bizim bütünleştirme testlerimizden gelir: ağ dinleyicisi bütün adresleri dinler, her yeni çalışma klasöründe iki
+  program için Windows bir kez sorar. Pencerelere ve kurallara dokunulmadı (sahibin); neden `m4-loopback-mesh` ile
+  kalkar: ağ dinleyicisine isteğe bağlı dinleme adresi, geliştirme makinesinde her düğüm yalnız yerel adreste, bunu
+  koruyan bir denetim.
+- Çalışıyor: `m4-search-files` (karar turu), `m4-mixseam`, `m4-desktop-leave`, `m4-loopback-mesh`, `m4-pilot-keys`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
