@@ -33,7 +33,7 @@ test('seen: a mention in a reply never drawn stays unread in Activity until draw
   await field.pressSequentially('@');
   await field.pressSequentially(can.displayName);
   await ada.page
-    .getByRole('listbox', { name: t.composer('mentionListLabel') })
+    .getByRole('listbox', { name: t.composerParts('mentionListLabel') })
     .getByRole('option', { name: can.displayName })
     .click();
   await field.pressSequentially(REPLY);

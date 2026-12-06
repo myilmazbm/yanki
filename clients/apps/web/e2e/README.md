@@ -41,7 +41,8 @@ Akış bir kişiyi tarayıcı bağlamı olarak açar ve tohumlanmış oturumu ç
 yok). Sunucunun tuttuğunu aynı kişinin belirteciyle HTTP API'den okur.
 
 Koşu bitince (başarılı ya da başarısız) düğüm durdurulur, LocalDB örneği ve koşu klasörü silinir. Düğümün logu
-çalışma kökünün `results/node-logs` klasörüne kopyalanır (belirteç, mesaj gövdesi, kişisel veri taşımaz). Koşucu
+çalışma kökünün `results/node-logs` klasörüne, sınama düğümününki `results/node-logs-test` klasörüne kopyalanır (belirteç,
+mesaj gövdesi, kişisel veri taşımaz). Koşucu
 öldürülürse bekçi aynısını yapar; ikisi birden öldürülürse bir sonraki koşu başında silinir. Sonuçlar ve hata ekran
 görüntüleri çalışma kökünün `results/flows` klasöründedir (checkout'ın dışında; CI'da yüklenecek klasör budur).
 İz kaydı (trace) oturum çerezini taşıdığı için yalnız `YANKIE2E_TRACE=1` ile tutulur ve yüklenmez.

@@ -55,6 +55,13 @@ export class FileInputError extends Error {
 
 /** The most UTF-16 units of a name (T10). */
 export const MAX_FILE_NAME_LENGTH = 100;
+/**
+ * The largest file of M4 whatever the policy (`FileContract.MaxFileBytesCeiling`, T13): 128 MiB.
+ * The limit a node announces at connection may be old (an administrator's change reaches a
+ * connection only at its next `Welcome`), so the client refuses by itself only above this ceiling
+ * and leaves the rest to the server's answer.
+ */
+export const MAX_FILE_BYTES_CEILING = 134_217_728;
 /** The largest thumbnail (T9). */
 export const MAX_THUMBNAIL_BYTES = 262_144;
 const THUMBNAIL_TYPES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -113,19 +120,18 @@ function isDimension(value: number): boolean {
 }
 
 /**
- * The open request of one file, or a {@link FileInputError}: the size within `1 … maxFileBytes`,
- * the dimensions both or neither and in range, the placeholder of the blurhash alphabet, the
+ * The open request of one file, or a {@link FileInputError}: the size within `1 …` the ceiling
+ * ({@link MAX_FILE_BYTES_CEILING}; the node's own limit is its answer's to tell), the dimensions both or neither and in range, the placeholder of the blurhash alphabet, the
  * thumbnail of an allowed type and size.
  */
 export function fileRequest(
   conversationId: string,
   file: FileInput,
-  maxFileBytes: number,
   index: number,
 ): OpenFileRequest {
   const size = file.source.size;
   if (size < 1) throw new FileInputError('empty-file', index);
-  if (size > maxFileBytes) throw new FileInputError('file-too-large', index);
+  if (size > MAX_FILE_BYTES_CEILING) throw new FileInputError('file-too-large', index);
   const request: OpenFileRequest = {
     conversationId,
     name: shortenFileName(file.name),

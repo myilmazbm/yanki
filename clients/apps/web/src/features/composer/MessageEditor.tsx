@@ -6,6 +6,7 @@ import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { announce, Button, cx, useT } from '../../ui/index.ts';
 import { MENTION_NOTE, MentionPicker, normalize, sendErrorReason } from './Composer.tsx';
 import { composerMessages } from './messages.ts';
+import { composerPartMessages } from './picker/messages.ts';
 import { sameMentions } from './mentionText.ts';
 import { useMentionField } from './useMentionField.ts';
 
@@ -26,6 +27,7 @@ export function MessageEditor({
   readonly onDone: () => void;
 }) {
   const t = useT(composerMessages);
+  const words = useT(composerPartMessages);
   const client = useChatClient();
   const failures = useFailureLog();
   const outdated = useOutdated();
@@ -56,8 +58,9 @@ export function MessageEditor({
   }, [mention.text]);
 
   const save = (): void => {
-    if (body === '') {
-      setError(t('editEmpty'));
+    // A file message's caption may be emptied (T10); any other message may not.
+    if (body === '' && view.stored?.kind !== 2) {
+      setError(words('editEmpty'));
       return;
     }
     if (over) {
@@ -90,7 +93,7 @@ export function MessageEditor({
       event.preventDefault();
       event.stopPropagation();
       onDone();
-      announce(t('editCancelled'));
+      announce(words('editCancelled'));
       return;
     }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -122,7 +125,7 @@ export function MessageEditor({
             if (error !== undefined) setError(undefined);
           }}
           onKeyDown={onKeyDown}
-          aria-label={t('editLabel')}
+          aria-label={words('editLabel')}
           aria-describedby={hintId}
           aria-invalid={over || error !== undefined}
           className="max-h-48 w-full resize-none overflow-y-auto bg-transparent text-md outline-none"
@@ -131,14 +134,14 @@ export function MessageEditor({
       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
         <span id={hintId} className={error === undefined ? 'text-fg-muted' : 'text-danger-fg'}>
           {/* Out of date: nothing can be queued any more, so never "try again". */}
-          {outdated ? t('outdated') : (error ?? t('editHint'))}
+          {outdated ? t('outdated') : (error ?? words('editHint'))}
         </span>
         <span className="flex-1" />
         <Button size="sm" variant="ghost" onClick={onDone}>
-          {t('editCancel')}
+          {words('editCancel')}
         </Button>
         <Button size="sm" variant="primary" onClick={save}>
-          {t('editSave')}
+          {words('editSave')}
         </Button>
       </div>
     </div>

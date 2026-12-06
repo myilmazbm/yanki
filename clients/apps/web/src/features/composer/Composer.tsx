@@ -6,6 +6,7 @@ import {
   useConnectionState,
   useConversation,
   useDrafts,
+  useFeatureLevel,
   useM3Gate,
   useMessageLimits,
   useOutdated,
@@ -13,7 +14,15 @@ import {
 } from '../../data/index.ts';
 import { PartBoundary } from '../../shell/PartBoundary.tsx';
 import { cx, IconButton, useFormatters, useT } from '../../ui/index.ts';
+import {
+  AttachButton,
+  filesTrayPart,
+  pasteFiles,
+  sendFiles,
+  useFilesWanted,
+} from '../../files/index.ts';
 import { fromDraft, putBack, toDraft } from './mentionText.ts';
+import type { FieldText } from './mentionText.ts';
 import { composerMessages } from './messages.ts';
 import { mentionPickerPart } from './parts.ts';
 import { useMentionField } from './useMentionField.ts';
@@ -24,12 +33,21 @@ import { useMentionField } from './useMentionField.ts';
  * it stay.
  */
 export const MentionPicker = mentionPickerPart.Component;
+/** The files of the field's sets (lazy: drawn once files were given in this page). */
+const FilesTray = filesTrayPart.Component;
 /** The place of the picker's note: where the picker opens, above the field. */
 export const MENTION_NOTE =
   'absolute inset-x-0 bottom-full mb-1 rounded-md border border-line bg-raised p-2 shadow-popover';
 
 /** The counter appears when this share of the length limit is used. */
 const COUNTER_FROM = 0.9;
+
+/**
+ * The field on the page per draft key: a text that comes back (a failed send, a file set given up)
+ * goes to the field the person sees, which may be a newer one than the field that sent it (leaving
+ * and coming back mounts a new field).
+ */
+const liveFields = new Map<string, (returned: FieldText) => void>();
 
 /**
  * The writing field of a conversation, or of a thread when `parentId` names its root (the thread
@@ -80,6 +98,10 @@ function Field({
   const field = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionField(conversationId, field, { draft: drafts?.get(draftKey) ?? '' });
   const [error, setError] = useState<string>();
+  // The field holds files that go when the person sends (T12): files alone are a message.
+  const [hasFiles, setHasFiles] = useState(false);
+  const filesWanted = useFilesWanted();
+  const m4 = useFeatureLevel() >= 4;
   const counterId = useId();
   const hintId = useId();
   const { text } = mention;
@@ -95,12 +117,21 @@ function Field({
 
   // Whether this field is still on the page (a send's failure may come after the user left).
   const mounted = useRef(false);
+  const putBackNow = useRef(mention.putBack);
+  useLayoutEffect(() => {
+    putBackNow.current = mention.putBack;
+  });
   useEffect(() => {
     mounted.current = true;
+    const own = (returned: FieldText): void => {
+      putBackNow.current(returned);
+    };
+    liveFields.set(draftKey, own);
     return () => {
       mounted.current = false;
+      if (liveFields.get(draftKey) === own) liveFields.delete(draftKey);
     };
-  }, []);
+  }, [draftKey]);
 
   // The field grows with its text up to its maximum height (then it scrolls).
   useLayoutEffect(() => {
@@ -123,8 +154,9 @@ function Field({
   const tooManyMentions = wire.mentions.userIds.length > maxMentionsPerMessage;
   const showCounter = body.length >= maxBodyLength * COUNTER_FROM;
 
+  const target = { conversationId, parentId };
   const send = (): void => {
-    if (body === '' || over || closed) return;
+    if (over || closed) return;
     if (tooManyMentions) {
       setError(t('tooManyMentions', { max: maxMentionsPerMessage }));
       return;
@@ -132,24 +164,34 @@ function Field({
     const mentions = wire.mentions;
     const listed = mentions.everyone || mentions.userIds.length > 0;
     const sent = { text, picked: mention.picked };
+    // Not sent after all: the text comes back so nothing the user wrote is lost, above what was
+    // typed since, in the field of this conversation or thread now on the page (a newer one when
+    // the user left and came back). With none on the page it goes to the draft, where the field
+    // finds it on return. `false`: this field is gone (it says nothing more).
+    const back = (): boolean => {
+      if (body === '') return mounted.current;
+      const live = liveFields.get(draftKey);
+      if (live !== undefined) live(sent);
+      else {
+        const kept = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
+        drafts?.set(draftKey, toDraft(kept.text, kept.picked));
+      }
+      return mounted.current;
+    };
+    // The field's files go with the text (T12); a failed one keeps everything where it is.
+    const files = sendFiles(target, { caption: body, ...(listed ? { mentions } : {}), back });
+    if (files === null || (!files && body === '')) return;
     mention.setText('');
     setError(undefined);
+    if (files) return;
     const extras = {
       ...(parentId === undefined ? {} : { parentId }),
       ...(listed ? { mentions } : {}),
     };
     client.send(conversationId, body, undefined, extras).catch((failure: unknown) => {
-      // Not queued: the text comes back so nothing the user wrote is lost, above what was typed
-      // since (the local write may fail after the user started the next message).
-      if (!mounted.current) {
-        // The user left the conversation or the thread: the text goes back into its draft, where
-        // the field finds it on return (the reason cannot be shown any more).
-        const back = putBack(sent, fromDraft(drafts?.get(draftKey) ?? ''));
-        drafts?.set(draftKey, toDraft(back.text, back.picked));
-        return;
-      }
-      mention.putBack(sent);
-      setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
+      // Not queued (the local write may fail after the user started the next message).
+      if (back())
+        setError(sendErrorReason(failure) === 'body-too-long' ? t('tooLong') : t('notQueued'));
     });
   };
 
@@ -194,6 +236,13 @@ function Field({
             : t('offlineHint')));
   return (
     <div className="border-t border-line bg-surface px-4 pt-2 pb-3">
+      {filesWanted ? (
+        <PartBoundary className="mb-2">
+          <Suspense fallback={null}>
+            <FilesTray target={target} onFiles={setHasFiles} />
+          </Suspense>
+        </PartBoundary>
+      ) : null}
       <div
         className={cx(
           'relative flex items-end gap-2 rounded-lg border bg-canvas px-3 py-2 focus-within:border-accent',
@@ -207,8 +256,7 @@ function Field({
             </Suspense>
           </PartBoundary>
         )}
-        {/* Extension point: the formatting and attachment controls of later waves. */}
-        <div data-composer-extensions className="contents" />
+        {m4 && !closed ? <AttachButton target={target} label={t('attach')} /> : null}
         <textarea
           ref={field}
           rows={1}
@@ -217,6 +265,9 @@ function Field({
           readOnly={outdated}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            if (m4 && !closed) pasteFiles(event, target);
+          }}
           aria-label={parentId === undefined ? t('fieldLabel') : t('replyLabel')}
           aria-describedby={describedBy}
           aria-invalid={over}
@@ -228,7 +279,7 @@ function Field({
           icon={<SendHorizontal aria-hidden />}
           variant="primary"
           size="sm"
-          disabled={body === '' || over || closed}
+          disabled={(body === '' && !hasFiles) || over || closed}
           onClick={send}
         />
       </div>

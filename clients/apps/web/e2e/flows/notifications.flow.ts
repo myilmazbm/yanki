@@ -40,7 +40,7 @@ async function notificationsOn(person: Person, baseUrl: string): Promise<Shown[]
   });
   await context.grantPermissions(['notifications'], { origin: baseUrl });
   await page.goto('/settings');
-  const enable = page.getByRole('switch', { name: t.settings('notifyEnable') });
+  const enable = page.getByRole('switch', { name: t.settingsPage('notifyEnable') });
   await enable.click();
   await expect(enable).toBeChecked();
   await page.getByRole('link', { name: t.shell('navChat') }).click();

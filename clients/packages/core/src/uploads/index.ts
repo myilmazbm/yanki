@@ -10,6 +10,7 @@ export { createFileSender, UPLOADS_KEY } from './sender.js';
 export type {
   FileSender,
   FileSenderEvents,
+  FileSelectOptions,
   FileSenderOptions,
   FileSetExtras,
   FileSetView,
@@ -20,6 +21,7 @@ export type {
 } from './sender.js';
 export {
   FileInputError,
+  MAX_FILE_BYTES_CEILING,
   MAX_FILE_NAME_LENGTH,
   MAX_THUMBNAIL_BYTES,
   normalizeMediaType,

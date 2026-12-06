@@ -23,6 +23,7 @@
     <Project Path="tools/Yanki.LoadTools.Tests/Yanki.LoadTools.Tests.csproj" />
     <Project Path="tools/Yanki.SearchBench/Yanki.SearchBench.csproj" />
     <Project Path="tools/Yanki.Seed/Yanki.Seed.csproj" />
+    <Project Path="tools/Yanki.TestNode/Yanki.TestNode.csproj" />
     <Project Path="tools/Yanki.WsLoad/Yanki.WsLoad.csproj" />
   </Folder>
 </Solution>

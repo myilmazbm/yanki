@@ -16,7 +16,7 @@ import {
 import type { ListItemProps } from '../../ui/index.ts';
 import { SectionLayout } from '../../shell/SectionLayout.tsx';
 import { textMessages } from '../../text/messages.ts';
-import { plainText } from '../../text/plainText.ts';
+import { fileLine, plainText } from '../../text/plainText.ts';
 import {
   Banner,
   Button,
@@ -178,9 +178,9 @@ const ActivityRow = memo(function ActivityRow({
         ? t('everyone', { name: who, where })
         : t('replied', { name: who, where });
   const stored = message?.stored;
-  const line =
+  const text =
     message === undefined || stored === undefined
-      ? t('notHeld')
+      ? undefined
       : plainText(
           message.displayBody,
           message.displayMentions,
@@ -190,6 +190,13 @@ const ActivityRow = memo(function ActivityRow({
           },
           PREVIEW_LENGTH,
         );
+  // A file message names its files before its caption (M4).
+  const line =
+    text === undefined
+      ? t('notHeld')
+      : message?.attachments === undefined
+        ? text
+        : fileLine(words, message.attachments, text);
   return (
     <li>
       <Link

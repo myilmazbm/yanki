@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Composer } from '../features/composer/index.ts';
+import { FileDropZone } from '../files/index.ts';
 import { ReactionBar, ReactionDetail } from '../features/reactions/index.ts';
 import { ThreadSummary } from '../features/threads/index.ts';
 import {
@@ -11,7 +12,12 @@ import {
   TypingIndicator,
 } from '../features/timeline/index.ts';
 import type { MessageSlots } from '../features/timeline/index.ts';
-import { useConnectionState } from '../data/index.ts';
+import {
+  useConnectionState,
+  useConversation,
+  useFeatureLevel,
+  useOutdated,
+} from '../data/index.ts';
 import type { TimelineEntry } from '../data/index.ts';
 import { Spinner, useT } from '../ui/index.ts';
 import {
@@ -68,6 +74,10 @@ export function ConversationScreen({
 }) {
   const t = useT(shellMessages);
   const online = useConnectionState() === 'online';
+  // A drop anywhere in the conversation (or in the thread panel, for the thread) is one message.
+  const view = useConversation(conversationId);
+  const outdated = useOutdated();
+  const drops = useFeatureLevel() >= 4 && !outdated && view !== undefined && view.archived !== true;
   // Every action that opens a thread, also the one already open, takes the focus to the panel's
   // heading (P20 (gk)): a count the panel follows.
   const [threadFocus, setThreadFocus] = useState(0);
@@ -108,7 +118,11 @@ export function ConversationScreen({
     <MessageSlotsContext value={slots}>
       <OperationFailureAnnouncer />
       <div className="flex h-full min-h-0">
-        <div className="flex min-w-0 flex-1 flex-col">
+        <FileDropZone
+          target={{ conversationId }}
+          enabled={drops}
+          className="flex min-w-0 flex-1 flex-col"
+        >
           <ConversationHeader conversationId={conversationId} />
           <div className="min-h-0 flex-1">
             <ConversationTimeline
@@ -121,29 +135,35 @@ export function ConversationScreen({
           </div>
           <TypingIndicator conversationId={conversationId} />
           <Composer conversationId={conversationId} />
-        </div>
+        </FileDropZone>
         {threadId === undefined ? null : (
           <aside
             aria-label={t('threadPane')}
             className="flex w-(--yk-layout-panel) shrink-0 flex-col border-s border-line bg-surface"
           >
-            {/* The panel's own close control and Escape come with its code: the note offers one. */}
-            <PartBoundary className="p-4" onDismiss={onCloseThread}>
-              <Suspense fallback={<ThreadLoading label={t('threadLoading')} />}>
-                <MessageSlotsContext value={THREAD_SLOTS}>
-                  <ThreadPanel
-                    key={`${conversationId}:${threadId}`}
-                    conversationId={conversationId}
-                    rootId={threadId}
-                    focusRequest={threadFocus}
-                    targetSeq={openedHere === threadId ? undefined : targetSeq}
-                    onClose={onCloseThread}
-                    renderList={renderList}
-                    composer={<Composer conversationId={conversationId} parentId={threadId} />}
-                  />
-                </MessageSlotsContext>
-              </Suspense>
-            </PartBoundary>
+            <FileDropZone
+              target={{ conversationId, parentId: threadId }}
+              enabled={drops}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {/* The panel's own close control and Escape come with its code: the note offers one. */}
+              <PartBoundary className="p-4" onDismiss={onCloseThread}>
+                <Suspense fallback={<ThreadLoading label={t('threadLoading')} />}>
+                  <MessageSlotsContext value={THREAD_SLOTS}>
+                    <ThreadPanel
+                      key={`${conversationId}:${threadId}`}
+                      conversationId={conversationId}
+                      rootId={threadId}
+                      focusRequest={threadFocus}
+                      targetSeq={openedHere === threadId ? undefined : targetSeq}
+                      onClose={onCloseThread}
+                      renderList={renderList}
+                      composer={<Composer conversationId={conversationId} parentId={threadId} />}
+                    />
+                  </MessageSlotsContext>
+                </Suspense>
+              </PartBoundary>
+            </FileDropZone>
           </aside>
         )}
       </div>

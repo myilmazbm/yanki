@@ -4,8 +4,8 @@
 //
 // "First load" is what dist/index.html makes the browser fetch before the app can render: the
 // entry script, every chunk Vite marks for modulepreload (the entry's static imports) and the
-// stylesheets. Lazy chunks (routes behind `lazy`, editors, admin) are listed, not budgeted.
-// Budget: 250 kB gzip (1 kB = 1024 bytes, as in @yanki/core's measure-size). Over the budget, or
+// stylesheets. Lazy chunks (routes behind `lazy`, editors, admin) are listed; the file interface's
+// (M4, m4-web-files) have budgets of their own (`LAZY_BUDGETS`). Budget: 250 kB gzip (1 kB = 1024 bytes, as in @yanki/core's measure-size). Over the budget, or
 // without a build, the script exits non-zero; CI can use it as the gate.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -14,6 +14,40 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
 const BUDGET = 250 * 1024;
+
+/**
+ * The file interface's lazy parts (docs/m4-plan.md T12), gzip, by the chunks named after their
+ * modules (a part may be split between chunks; its budget is their sum): the uploads with the
+ * core's upload entry, the thumbnail maker and the writing field's part (`runtime`, `Tray`;
+ * measured 13.3 kB), a message's tiles (`AttachmentList`, 4.9 kB), the picture viewer (`Viewer`,
+ * 2.0 kB), and the blurhash the first two share (1.0 kB).
+ */
+const LAZY_BUDGETS = [
+  {
+    label: 'files: uploads',
+    chunks: /^assets\/(runtime|Tray)-[\w-]+\.js$/,
+    count: 2,
+    budget: 14.5 * 1024,
+  },
+  {
+    label: 'files: tiles',
+    chunks: /^assets\/AttachmentList-[\w-]+\.js$/,
+    count: 1,
+    budget: 5.5 * 1024,
+  },
+  {
+    label: 'files: picture viewer',
+    chunks: /^assets\/Viewer-[\w-]+\.js$/,
+    count: 1,
+    budget: 2.5 * 1024,
+  },
+  {
+    label: 'files: blurhash',
+    chunks: /^assets\/blurhash-[\w-]+\.js$/,
+    count: 1,
+    budget: 1.25 * 1024,
+  },
+];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const indexPath = join(dist, 'index.html');
 
@@ -102,6 +136,19 @@ console.info('lazy');
 for (const { path, size } of lazy) console.info(row(`  ${path}`, size));
 console.info(row('  total', sum(lazy)));
 console.info('');
+
+for (const { label, chunks, count, budget } of LAZY_BUDGETS) {
+  const found = lazy.filter((file) => chunks.test(file.path));
+  if (found.length !== count) {
+    console.error(`${label}: expected ${String(count)} chunk(s), found ${String(found.length)}.`);
+    process.exitCode = 1;
+    continue;
+  }
+  const gzip = sum(found).gzip;
+  const within = gzip <= budget ? 'within' : 'OVER';
+  console.info(`Budget ${kb(budget)} gzip for ${label}: ${within} (${kb(gzip)}).`);
+  if (gzip > budget) process.exitCode = 1;
+}
 
 const verdict = firstTotal.gzip <= BUDGET ? 'within' : 'OVER';
 console.info(

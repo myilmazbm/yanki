@@ -7,6 +7,8 @@ import { DRAFTS_KEY, DraftStore } from '@yanki/hooks';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { OutdatedContext } from '../../src/data/index.ts';
 import { Composer } from '../../src/features/composer/index.ts';
+import { filesBridge } from '../../src/files/hand.ts';
+import type { Sending } from '../../src/files/hand.ts';
 import {
   CONVERSATION,
   FakeChat,
@@ -151,4 +153,35 @@ test('a closed draft store writes nothing more (the engine stopped: the session 
   chat.drafts.set(CONVERSATION, 'written after the end');
   await chat.drafts.flush();
   expect(chat.kv.get(DRAFTS_KEY)).toBe(before);
+});
+
+test('a caption that comes back after the user left and returned lands in the field on the page', async () => {
+  const chat = new FakeChat();
+  // The field holds a file set that is still uploading: the send takes the text with it.
+  let sent: Sending | undefined;
+  filesBridge.setSender((_, sending) => {
+    sent = sending;
+    return true;
+  });
+  try {
+    const { rerender } = render(<Composer conversationId={CONVERSATION} />, {
+      wrapper: providers(chat),
+    });
+    await userEvent.setup().type(field(), 'see attached{Enter}');
+    expect(field().value).toBe('');
+    expect(chat.sends).toEqual([]);
+    // Away and back: a new field is on the page.
+    rerender(<Composer conversationId={OTHER_CONVERSATION} />);
+    rerender(<Composer conversationId={CONVERSATION} />);
+    expect(field().value).toBe('');
+    // The upload failed and the person removed the file: the caption comes back to this field.
+    act(() => {
+      sent?.back();
+    });
+    expect(field().value).toBe('see attached');
+    await userEvent.setup().type(field(), '!');
+    expect(field().value).toBe('see attached!');
+  } finally {
+    filesBridge.setSender(() => false);
+  }
 });

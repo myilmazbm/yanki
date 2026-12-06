@@ -39,6 +39,7 @@ export default {
   inDirect: 'in a direct chat',
   inDirectWith: 'in a direct chat with {name}',
   reply: 'reply',
+  noText: 'A message without text (a file without a caption, for example); open it to see it',
   noResultsTitle: 'No matching message',
   noResultsBody:
     'Try other words or loosen the filters. A message sent just now shows up in search after a few seconds.',

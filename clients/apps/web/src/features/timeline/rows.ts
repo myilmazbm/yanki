@@ -29,9 +29,12 @@ export function rowFacts(entry: TimelineEntry, self: string | null): RowFacts {
   };
 }
 
+/** `MessageKind.FILE` (docs/protocol.md "Dosya mesajı (T10)"): files with an optional caption. */
+export const FILE_KIND = 2;
+
 /** `MessageKind` values this client draws (docs/protocol.md: an unknown kind is a placeholder). */
 export function isKnownKind(kind: number | undefined): boolean {
-  return kind === undefined || kind === 0;
+  return kind === undefined || kind === 0 || kind === FILE_KIND;
 }
 
 /** Local calendar day of a time, as a comparable number (`0` for an unknown time). */

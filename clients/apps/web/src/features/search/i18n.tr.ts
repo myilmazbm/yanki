@@ -34,6 +34,7 @@ export default defineCatalog({
   inDirect: 'birebir sohbette',
   inDirectWith: '{name} ile birebir sohbette',
   reply: 'yanıt',
+  noText: 'Metni olmayan mesaj (örneğin açıklamasız bir dosya); görmek için açın',
   noResultsTitle: 'Eşleşen mesaj bulunamadı',
   noResultsBody:
     'Başka sözcükler deneyin ya da süzgeçleri gevşetin. Yeni gönderilen bir mesaj aramada birkaç saniye sonra görünür.',

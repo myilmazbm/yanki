@@ -10,7 +10,7 @@ import { preloadTimelineParts } from '../features/timeline/index.ts';
 import { preloadActivitySection } from '../features/activity/routes.ts';
 import { preloadSettingsSection } from '../features/settings/routes.ts';
 import { preloadTeamsSection } from '../features/teams/routes.ts';
-import { lazyPart } from './lazyPart.ts';
+import { idle, lazyPart } from './lazyPart.ts';
 
 /** The thread panel: loaded when a thread is first opened, or on idle. */
 export const threadPanelPart = lazyPart('ThreadPanel', () =>
@@ -48,24 +48,6 @@ const STEPS: readonly (() => Promise<boolean>)[] = [
 
 /** No step starts sooner than this after the conversation screen asked (its first paint first). */
 const START_DELAY_MS = 1_000;
-/** An idle period is waited for at most this long. */
-const IDLE_TIMEOUT_MS = 5_000;
-
-function idle(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof window.requestIdleCallback === 'function') {
-      window.requestIdleCallback(
-        () => {
-          resolve();
-        },
-        { timeout: IDLE_TIMEOUT_MS },
-      );
-    } else {
-      setTimeout(resolve, 50);
-    }
-  });
-}
-
 let state: 'idle' | 'running' | 'done' = 'idle';
 
 /**

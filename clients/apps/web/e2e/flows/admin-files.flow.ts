@@ -1,11 +1,9 @@
 // Flow B20 (flows.md): the administrator changes the file limit on the panel's Files screen and a
-// user's file is judged by the new limit at once. The web app's own file interface is another
-// package's (m4-web-files) and the build announces feature level 3, so the user's side is the
-// upload route's answer: a size the old limit refused passes the limit, a size above the new one is
-// `422 limit_exceeded` (the answer carries no number: a client learns the limit from Welcome).
-// The rig has no file share, so an open that passes the limit then answers 503: the order of the
-// route's checks puts the limit first. The limit is raised (100 → 128 MiB), never lowered, so a
-// flow uploading at the same time is not refused because of this one; it is put back at the end.
+// user's file is judged by the new limit at once. The user's side is the upload route's answer: a
+// size the old limit refused passes the limit (the open succeeds; the flow cancels it), a size
+// above the new one is `422 limit_exceeded` (the answer carries no number: a client learns the
+// limit from Welcome). The limit is raised (100 → 128 MiB), never lowered, so a flow uploading at
+// the same time is not refused because of this one; it is put back at the end.
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './fixtures.ts';
 import type { Person } from './fixtures.ts';
@@ -16,12 +14,18 @@ const MIB = 1024 * 1024;
 const DEFAULT_POLICY_BYTES = String(100 * MIB);
 
 async function open(person: Person, conversationId: string, size: number): Promise<number> {
-  return person.api.status('POST', '/api/v1/uploads', {
+  const answer = await person.api.fetch('POST', '/api/v1/uploads', {
     conversationId,
     name: 'kayit.mp4',
     mediaType: 'video/mp4',
     size: String(size),
   });
+  // An open that passed is cancelled at once: it would hold a slot of the unsent limit.
+  if (answer.status() === 201) {
+    const { upload } = (await answer.json()) as { upload: { id: string } };
+    expect(await person.api.status('DELETE', `/api/v1/uploads/${upload.id}`)).toBe(204);
+  }
+  return answer.status();
 }
 
 test('admin files: a new limit set on the panel judges the next upload', async ({ person }) => {
@@ -64,8 +68,8 @@ test('admin files: a new limit set on the panel judges the next upload', async (
       String(128 * MIB),
     );
 
-    // After: 120 MiB passes the limit (the rig has no share: 503), 128 MiB + 1 byte is refused.
-    expect(await open(eda, channel, 120 * MIB)).toBe(503);
+    // After: 120 MiB passes the limit, 128 MiB + 1 byte is refused.
+    expect(await open(eda, channel, 120 * MIB)).toBe(201);
     expect(await open(eda, channel, 128 * MIB + 1)).toBe(422);
 
     // The change is in the audit log with the administrator as the one who made it.

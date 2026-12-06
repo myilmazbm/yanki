@@ -5,4 +5,6 @@ import type tr from './i18n.tr.ts';
 
 export default {
   everyone: '@channel',
+  fileOne: 'File: {name}',
+  fileMany: { one: '{count} file', other: '{count} files' },
 } satisfies TranslationOf<typeof tr>;

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>yanki-testnode</AssemblyName>
+    <Description>The web end-to-end flows' test node (m4-web-files): yanki.exe's own command line and composition root with only the antimalware scanner and its proof sample replaced by fakes, so a flow can see a file end clean or harmful on a development machine, where the standard antivirus test string is never created. Not a product: never published, never in an installer.</Description>
+    <!-- Never shipped: nothing publishes or packs it (the server MSI publishes server/src/Yanki.Server alone). -->
+    <IsPublishable>false</IsPublishable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- The product itself: its entry point runs every command, its modules compose the host. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Yanki.Server\Yanki.Server.csproj" />
+    <ProjectReference Include="..\..\src\Yanki.Files\Yanki.Files.csproj" />
+  </ItemGroup>
+
+</Project>

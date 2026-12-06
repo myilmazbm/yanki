@@ -1,5 +1,7 @@
+import type { Translate } from '@yanki/i18n';
 import { parseBody } from './format.ts';
 import type { Block, Inline, MentionList } from './format.ts';
+import type textCatalog from './i18n.tr.ts';
 
 /**
  * One line of plain text from a message body (docs/protocol.md "Mesaj gövdesinin biçimi (K12)"),
@@ -83,4 +85,41 @@ export function plainText(
   return codePoints.length > maxCodePoints
     ? `${codePoints.slice(0, maxCodePoints).join('').trimEnd()}…`
     : text;
+}
+
+/** A direction mark or override (LRM, RLM, LRE to RLO, LRI to PDI). */
+const isBidi = (c: string): boolean => {
+  const code = c.codePointAt(0) ?? 0;
+  return (
+    code === 0x200e ||
+    code === 0x200f ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+};
+
+/**
+ * A name a person gave, shown as plain text with its direction marks made visible: a right-to-left
+ * override (U+202E) could otherwise make "gpj.exe" read as "exe.jpg" (the download's name has them
+ * replaced the same way, docs/protocol.md "İndirme ve önizleme (T11)").
+ */
+export function shownName(name: string): string {
+  return Array.from(name, (c) => (isBidi(c) ? '_' : c)).join('');
+}
+
+/**
+ * A file message as one line of text (M4): "File: report.pdf" or "3 files", then its caption
+ * when it has one. For the places that show a message as a string (`plainText`'s callers).
+ */
+export function fileLine(
+  words: Translate<typeof textCatalog>,
+  attachments: readonly { readonly name: string }[],
+  caption: string,
+): string {
+  const [first] = attachments;
+  const files =
+    attachments.length === 1 && first !== undefined
+      ? words('fileOne', { name: shownName(first.name) })
+      : words('fileMany', { count: attachments.length });
+  return caption === '' ? files : `${files} · ${caption}`;
 }

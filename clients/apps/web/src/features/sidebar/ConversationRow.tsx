@@ -23,7 +23,7 @@ import { Avatar, Badge, cx, useFormatters, useT } from '../../ui/index.ts';
 import { ConversationMenu } from './ConversationMenu.tsx';
 import { listTime, useDayStart } from './day.ts';
 import { sidebarMessages } from './messages.ts';
-import { plainText } from '../../text/plainText.ts';
+import { fileLine, plainText } from '../../text/plainText.ts';
 import type { MentionNames } from '../../text/plainText.ts';
 import { textMessages } from '../../text/messages.ts';
 
@@ -187,7 +187,9 @@ function Preview({ view }: { readonly view: ConversationView }) {
     everyone: words('everyone'),
   };
   if (pending !== undefined) {
-    const text = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
+    const caption = plainText(pending.body, pending.mentions, names, PREVIEW_LENGTH);
+    const text =
+      pending.attachments === undefined ? caption : fileLine(words, pending.attachments, caption);
     return pending.state === 'failed' ? (
       <>{t('previewFailed', { text })}</>
     ) : (
@@ -223,6 +225,7 @@ function LastMessage({
   readonly names: MentionNames;
 }) {
   const t = useT(sidebarMessages);
+  const words = useT(textMessages);
   const self = useSelfId();
   const message = view.stored;
   const sender = useUserName(group ? message?.senderId : undefined);
@@ -230,8 +233,12 @@ function LastMessage({
   if (message === undefined) return null;
   if (message.deletedAt !== undefined || view.pending.includes('delete'))
     return <>{t('previewDeleted')}</>;
-  if (message.kind !== undefined && message.kind !== 0) return <>{t('previewUnknown')}</>;
-  const text = plainText(view.displayBody, view.displayMentions, names, PREVIEW_LENGTH);
+  // A file message (M4) is the only kind with files.
+  const files = view.attachments;
+  if (message.kind !== undefined && message.kind !== 0 && files === undefined)
+    return <>{t('previewUnknown')}</>;
+  const caption = plainText(view.displayBody, view.displayMentions, names, PREVIEW_LENGTH);
+  const text = files === undefined ? caption : fileLine(words, files, caption);
   if (message.senderId === self) return <>{t('previewYou', { text })}</>;
   // The sender's name not answered yet: the text alone, the name comes in front when it arrives.
   return <>{group && !senderPending ? t('previewSender', { name: sender, text }) : text}</>;

@@ -27,6 +27,8 @@ export interface RunState {
   readonly instance?: string;
   /** The node process, while it runs. */
   readonly nodePid?: number;
+  /** The file flows' test node (`yanki-testnode.exe`), while it runs. */
+  readonly testNodePid?: number;
   /** The teardown finished; nothing is left to do. */
   readonly done?: boolean;
 }
@@ -138,8 +140,8 @@ async function isImage(pid: number, image: string): Promise<boolean> {
   return output.toLowerCase().includes(`"${image.toLowerCase()}"`);
 }
 
-export async function killNode(pid: number | undefined): Promise<void> {
-  if (pid === undefined || !(await isImage(pid, 'yanki.exe'))) return;
+export async function killNode(pid: number | undefined, image = 'yanki.exe'): Promise<void> {
+  if (pid === undefined || !(await isImage(pid, image))) return;
   await run('taskkill', ['/PID', String(pid), '/T', '/F']);
   for (let i = 0; i < 50 && isAlive(pid); i += 1) await sleep(100);
 }
@@ -193,8 +195,9 @@ export async function cleanUp(runDir: string): Promise<string[]> {
   const left: string[] = [];
   if (state !== null) {
     await killNode(state.nodePid);
-    if (state.nodePid !== undefined && isAlive(state.nodePid))
-      left.push(`process ${String(state.nodePid)}`);
+    await killNode(state.testNodePid, 'yanki-testnode.exe');
+    for (const pid of [state.nodePid, state.testNodePid])
+      if (pid !== undefined && isAlive(pid)) left.push(`process ${String(pid)}`);
     if (state.instance !== undefined) {
       try {
         await deleteInstance(state.instance);
