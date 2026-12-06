@@ -1,7 +1,10 @@
 import { useOptionalChatClient } from '@yanki/hooks';
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { JumpDialog } from './JumpDialog.tsx';
+import { PartBoundary } from '../../shell/PartBoundary.tsx';
+import { jumpDialogPart } from './parts.ts';
+
+const JumpDialog = jumpDialogPart.Component;
 
 const requests = new Set<() => void>();
 
@@ -21,14 +24,23 @@ export const JUMP_SHORTCUTS = 'Control+K Control+G';
  * included, and the browser never gets it there (its "find next"). Inside a dialog, a menu or a
  * list box neither key opens it (the key belongs to what is open there); Ctrl+G does nothing
  * there either, the browser's "find next" included, unless what is open handled it first.
+ *
+ * The dialog is a lazy part (out of the first load), drawn once it is first asked for: loaded then,
+ * or before on idle with the conversation's parts. When its code cannot be loaded, the request is
+ * dropped and a note floats where the dialog would have opened (tried again on the note or when
+ * the connection is back, without opening the dialog by itself).
  */
 export function JumpShortcutGate({ children }: { readonly children: ReactNode }) {
   const client = useOptionalChatClient();
   const [open, setOpen] = useState(false);
+  // Asked for once: the dialog stays mounted from then on, as it did when it was in the first load.
+  const [wanted, setWanted] = useState(false);
+  const [failed, setFailed] = useState(false);
   const ready = client !== null;
   useEffect(() => {
     if (!ready) return undefined;
     const show = (): void => {
+      setWanted(true);
       setOpen(true);
     };
     function onKeyDown(event: KeyboardEvent) {
@@ -49,7 +61,23 @@ export function JumpShortcutGate({ children }: { readonly children: ReactNode })
   return (
     <>
       {children}
-      {ready ? <JumpDialog open={open} onOpenChange={setOpen} /> : null}
+      {ready && (wanted || failed) ? (
+        <PartBoundary
+          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-md border border-line bg-raised px-3 py-2 shadow-popover"
+          onFailed={() => {
+            setOpen(false);
+            setWanted(false);
+            setFailed(true);
+          }}
+          onDismiss={() => {
+            setFailed(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            {wanted ? <JumpDialog open={open} onOpenChange={setOpen} /> : null}
+          </Suspense>
+        </PartBoundary>
+      ) : null}
     </>
   );
 }

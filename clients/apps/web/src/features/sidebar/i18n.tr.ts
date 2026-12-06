@@ -1,5 +1,5 @@
-// Texts of the Chat section's list (conversation list, row menu, jump to a conversation): the
-// source catalog (Turkish).
+// Texts of the Chat section's list (conversation list, row menu; the dialog of "Go to a chat" has
+// its own lazy catalog, `jump/`): the source catalog (Turkish).
 import { defineCatalog } from '@yanki/i18n';
 
 export default defineCatalog({
@@ -7,12 +7,6 @@ export default defineCatalog({
   listLabel: 'Sohbetler',
   newChat: 'Yeni sohbet',
   jumpTo: 'Sohbete git',
-  jumpShortcut: 'Her yerden, mesaj alanından da Ctrl+G ile açılır (yazmıyorken Ctrl+K ile de).',
-  jumpTitle: 'Sohbete git',
-  jumpDescription: 'Adını yazın; Enter seçili sohbeti açar.',
-  jumpField: 'Sohbet adı',
-  jumpResults: 'Eşleşen sohbetler',
-  jumpNoMatch: 'Bu adla bir sohbet yok.',
   empty: 'Henüz bir sohbetiniz yok.',
   emptyAction: 'Yeni bir sohbet başlatın',
   notReady: 'Sohbetler yükleniyor…',

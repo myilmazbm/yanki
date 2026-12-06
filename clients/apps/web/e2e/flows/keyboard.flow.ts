@@ -88,8 +88,8 @@ test('keyboard only: "go to a chat" (Ctrl+K, Ctrl+G from the field), type, Enter
   await expect(firstRow).toHaveAttribute('aria-posinset', '1');
   await expect(firstRow).toHaveAttribute('aria-setsize', /^[1-9]\d*$/);
   await page.keyboard.press('Control+K');
-  const jump = page.getByRole('dialog', { name: t.sidebar('jumpTitle') });
-  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
+  const jump = page.getByRole('dialog', { name: t.jump('jumpTitle') });
+  await expect(jump.getByRole('combobox', { name: t.jump('jumpField') })).toBeFocused();
   await page.keyboard.type(can.displayName);
   await expect(jump.getByRole('option', { name: can.displayName, selected: true })).toBeVisible();
   await page.keyboard.press('Enter');
@@ -99,9 +99,9 @@ test('keyboard only: "go to a chat" (Ctrl+K, Ctrl+G from the field), type, Enter
   // From the message field Ctrl+K is the field's; Ctrl+G opens the dialog there too (P20 (ha) 3).
   await composer(page, t).focus();
   await page.keyboard.press('Control+G');
-  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toBeFocused();
+  await expect(jump.getByRole('combobox', { name: t.jump('jumpField') })).toBeFocused();
   // It opens empty after the jump by Enter above (P20 (hc) 3).
-  await expect(jump.getByRole('combobox', { name: t.sidebar('jumpField') })).toHaveValue('');
+  await expect(jump.getByRole('combobox', { name: t.jump('jumpField') })).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(jump).toBeHidden();
 });

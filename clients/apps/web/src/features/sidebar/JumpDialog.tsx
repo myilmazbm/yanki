@@ -12,7 +12,7 @@ import {
 } from '../../data/index.ts';
 import type { ConversationTitle } from '../../data/index.ts';
 import { cx, Dialog, TextField, useListNavigation, useLocale, useT } from '../../ui/index.ts';
-import { sidebarMessages } from './messages.ts';
+import { jumpMessages } from './jump/messages.ts';
 
 /** At most this many matches are drawn; typing more narrows them. */
 const MAX_RESULTS = 50;
@@ -35,7 +35,7 @@ export function JumpDialog({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const t = useT(sidebarMessages);
+  const t = useT(jumpMessages);
   const locale = useLocale();
   const navigate = useNavigate();
   const directory = useDirectoryCache();

@@ -19,6 +19,7 @@ import { peopleMessages } from '../../src/features/people/messages.ts';
 import { searchMessages } from '../../src/features/search/messages.ts';
 import { settingsMessages } from '../../src/features/settings/messages.ts';
 import { settingsPageMessages } from '../../src/features/settings/page/messages.ts';
+import { jumpMessages } from '../../src/features/sidebar/jump/messages.ts';
 import { sidebarMessages } from '../../src/features/sidebar/messages.ts';
 import { teamsMessages } from '../../src/features/teams/messages.ts';
 import { timelineActionMessages } from '../../src/features/timeline/actions/messages.ts';
@@ -39,6 +40,7 @@ export function texts(locale: Locale) {
     data: createTranslator(dataMessages, locale),
     files: createTranslator(runtimeMessages, locale),
     fileView: createTranslator(viewMessages, locale),
+    jump: createTranslator(jumpMessages, locale),
     people: createTranslator(peopleMessages, locale),
     reactions: createTranslator(reactionMessages, locale),
     reactionPicker: createTranslator(reactionPickerMessages, locale),
@@ -79,6 +81,7 @@ export function turkishOnlyPhrases(): string[] {
     viewMessages,
     shellMessages,
     sidebarMessages,
+    jumpMessages,
     teamsMessages,
     threadMessages,
     threadPanelMessages,
