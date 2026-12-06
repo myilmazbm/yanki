@@ -19,7 +19,7 @@
 import { cpSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chatList, composer, send, startDirectChat } from '../../web/e2e/flows/chat.ts';
 import { newestMessage } from '../../web/e2e/flows/files.ts';
@@ -290,12 +290,22 @@ async function presence(ctx: Context): Promise<Record<string, unknown>> {
             ['the remote session dropped', 'disconnect', 'connect'],
             ['minimized', 'minimize', 'restore'],
           ];
+          // The page itself is hidden only when the window is minimized (as in the tray, below); behind another
+          // window, locked or disconnected it stays visible and only the shell's word changes.
+          const pageIs = (label: string, visibility: 'hidden' | 'visible') =>
+            waitUntil(
+              `${label}: the page is ${visibility}`,
+              async () => (await observer.state()).visibilityState === visibility,
+              10_000,
+            );
           for (const [label, away, back] of rounds) {
             const at = await say(shell, away);
             await presenceAfter(shell, at, (e) => e.active === false);
+            if (away === 'minimize') await pageIs(label, 'hidden');
             const unread = await arrivesUnread(room, label);
             const backAt = await say(shell, back);
             await presenceAfter(shell, backAt, (e) => e.active === true);
+            if (away === 'minimize') await pageIs(`${label}, restored`, 'visible');
             result[label] = { unread, again: await readAgain(room, label, base) };
           }
           // Closed to the tray as the person closes it; opened again from the tray.
@@ -741,6 +751,57 @@ async function updateWait(ctx: Context): Promise<Record<string, unknown>> {
   }
 }
 
+/** The image name of a process (`tasklist`), or `undefined`. */
+function processName(pid: number): string | undefined {
+  if (pid === 0) return undefined;
+  try {
+    const out = execFileSync('tasklist', ['/FI', `PID eq ${String(pid)}`, '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return /^"([^"]+)"/.exec(out.trim())?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A foreground hand-off (the window activated, another program in front): waits for the shell's decision, then asks
+ * the shell's probe which process holds the foreground and logs it, so a hand-off Windows refused (its foreground lock:
+ * neither the shell nor the other program in front) is told apart from a fault of the shell (the shell in front, its
+ * decision not following). The probe's answer is in the error when the decision does not come.
+ */
+async function handOff(
+  shell: Shell,
+  label: string,
+  since: number,
+  want: (e: Record<string, unknown>) => boolean,
+): Promise<Record<string, unknown>> {
+  let failure: unknown;
+  try {
+    await presenceAfter(shell, since, want);
+  } catch (e) {
+    failure = e;
+  }
+  const probeAt = Date.now();
+  await shell.second(['--test-probe']);
+  const probe = await shell.waitFor('probe', (e) => e.t >= probeAt, 15_000);
+  const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+  const seen = {
+    label,
+    shellInFront: probe.foreground,
+    foregroundPid: pid,
+    foregroundProcess: processName(pid),
+    shellPid: probe.pid,
+  };
+  console.info(`[focus] hand-off ${JSON.stringify(seen)}`);
+  if (failure !== undefined)
+    throw new Error(
+      `${label}: ${failure instanceof Error ? failure.message : 'no decision'}; in front: ${JSON.stringify(seen)}`,
+    );
+  return seen;
+}
+
 /**
  * The window really activated, then another program in front of it (a CI runner only: `DESKTOP_REAL_FOCUS=1`; on the
  * owner's machine the shell's window never takes the focus). Read while active; a message while the other program is
@@ -784,23 +845,33 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
         send: (b) => send(edge.page, te, b),
       };
       // A second launch brings the window up as the person does: it takes the foreground.
+      const handOffs: Record<string, unknown>[] = [];
       let at = Date.now();
       await shell.second([]);
-      await presenceAfter(shell, at, (e) => e.active === true && e.foreground === true);
+      handOffs.push(
+        await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
+      );
       const first = await readAgain(room, 'activated', trayCount(shell));
       const base = trayCount(shell);
       // Another program comes in front.
       at = Date.now();
       const other = spawn('notepad.exe', [], { stdio: 'ignore' });
-      await presenceAfter(shell, at, (e) => e.active === false && e.foreground === false);
+      handOffs.push(
+        await handOff(
+          shell,
+          'another program in front',
+          at,
+          (e) => e.active === false && e.foreground === false,
+        ),
+      );
       const unread = await arrivesUnread(room, 'another program in front');
       other.kill();
       at = Date.now();
       await shell.second([]);
-      await presenceAfter(shell, at, (e) => e.active === true);
+      handOffs.push(await handOff(shell, 'activated again', at, (e) => e.active === true));
       const again = await readAgain(room, 'activated again', base);
       observer.close();
-      return { first, unread, again };
+      return { handOffs, first, unread, again };
     } finally {
       await shell.quit();
     }

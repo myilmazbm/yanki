@@ -907,7 +907,7 @@ pub fn activate_window(app: &AppHandle) -> crate::seams::OnActivate {
 }
 
 /// Logs what the shell's WebView2 says about itself (test runs only): outside drops, the default download window,
-/// the window's bounds, whether it is shown and whether it holds the focus.
+/// the window's bounds, whether it is shown and whether it holds the focus (and which process does).
 pub fn probe_state(app: &AppHandle) {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
@@ -929,9 +929,15 @@ pub fn probe_state(app: &AppHandle) {
             let _ = w9.IsDefaultDownloadDialogOpen(&mut dialog);
         }
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowPlacement, IsZoomed, WINDOWPLACEMENT,
+            GetForegroundWindow, GetWindowPlacement, GetWindowThreadProcessId, IsZoomed, WINDOWPLACEMENT,
         };
-        let foreground = GetForegroundWindow().0 as isize;
+        let fg = GetForegroundWindow();
+        let foreground = fg.0 as isize;
+        // Which process holds the foreground (0: none): tells a hand-off Windows refused from a fault of the shell.
+        let mut foreground_pid = 0u32;
+        if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, Some(&mut foreground_pid));
+        }
         let raw = windows::Win32::Foundation::HWND(hwnd.unwrap_or(0) as _);
         let zoomed = IsZoomed(raw).as_bool();
         let mut placement =
@@ -945,6 +951,7 @@ pub fn probe_state(app: &AppHandle) {
             "probe",
             json!({ "allowExternalDrop": external_drop.0, "defaultDownloadDialogOpen": dialog.0, "position": position,
                     "size": size, "visible": visible, "foreground": hwnd == Some(foreground),
+                    "foregroundPid": foreground_pid, "pid": std::process::id(),
                     "maximized": maximized, "zoomed": zoomed, "normal": normal,
                     "pinned": shell.pinned(), "unread": shell.unread(), "active": shell.presence.is_active(),
                     "pending": shell.page_pending() }),
