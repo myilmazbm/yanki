@@ -1653,7 +1653,12 @@ yanında "**M4 değişikliği**" notu bu bölüme gösterir.
   Düğüm bu iki alanda kendi okuduğu politikayı duyurur; duyurulan değerler en çok 60 sn eskidir (düğümün politikayı 30 sn
   tutan önbelleğinin üstünde duyurunun kendi değerleri en çok 30 sn kullanılır): politika değişikliği bir istemciye,
   değişiklikten en geç 60 sn sonra açtığı ilk bağlantının `Welcome`'ında ulaşır; açık bir bağlantının duyurulan değerleri
-  bağlantı boyunca değişmez ("Dosya yönetimi (M4)").
+  bağlantı boyunca değişmez ("Dosya yönetimi (M4)"). **İstemci bu yüzden eski olabilecek bir duyuruya dayanarak sunucunun
+  bugün kabul edebileceği şeyi kendi başına reddetmez**: istek göndermeden yalnız M4'ün tavanını (134.217.728 bayt, "Dosya
+  yönetimi (M4)") aşan dosyayı reddeder; duyurulan `maxFileBytes`'ı aşan ama tavanın altında kalan dosya için yükleme açma
+  isteğini gönderir (dosyanın baytları gitmez) ve yanıta uyar. `unscannedDownloadAllowed` duyurulmamışken taranmadı durumundaki
+  dosya için istemci kendiliğinden hiçbir istek göndermez (önizleme de istemez); kullanıcı açıkça isterse indirmeyi dener
+  ("İndirme ve önizleme (T11)", **Deneme**).
 - **M4 istekleri**: `attachmentIds` taşıyan `SendMessage`, boş gövdeli `EditMessage`. İstemci bunları yalnız `Welcome`'ı
   `featureLevel ≥ 4` taşıyan bir bağlantıda gönderir; daha düşük duyuran bağlantıda işlem kuyruğunda **geçici olarak** bekler
   (M3'teki kural 6'nın aynısı, "İşlem kuyruğu (T14)"). **M4 HTTP uçları** (yükleme, indirme, önizleme, grup adı): istemci onları
@@ -1873,6 +1878,11 @@ yoktur; istemci bu `404`'ü o görünüm için kesin sayar, yer tutucuyu çizer,
 bakar); pay ulaşılamıyor → `503`; paydaki nesne satırıyla uyuşmuyor (yok ya da uzunluğu farklı) → önizlemede `404`, dosyada `409
 file_unavailable`; yanıt. Denetim her istekte yapılır.
 
+**Deneme.** Bağlantının duyurusu taranmamış indirmeye izin vermezken ("Düzey 4 (T14)"; duyuru eski olabilir) taranmadı
+durumundaki bir dosyayı kullanıcı açıkça indirmek isterse istemci önce dosyanın ilk baytını ister (`Range: bytes=0-0`): `206`
+(ya da `200`) → indirmeyi başlatır; `409 file_unavailable` → bu sunucunun taranmamış dosyaların indirilmesine izin vermediğini
+söyler. Kullanıcı istemeden bu istek gönderilmez; böyle bir dosya için önizleme istenmez ve görüntüleyici açılmaz.
+
 **Yanıt.** `200` bütün dosya; `Range` desteklenir (RFC 9110): tek aralık `206` ve `Content-Range`, karşılanamayan aralık `416` ve
 `Content-Range: bytes */<boyut>`, birden çok aralık yok sayılır (`200`); `If-Range` `ETag` ile. Başlıklar: `ETag: "<içeriğin
 SHA-256'sı, küçük onaltılık>"`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`, `Cache-Control: private,
@@ -1935,7 +1945,7 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 | 409 | `parts_missing` | tamamlamada kaydedilmemiş parça | durumu oku, eksik parçaları gönder |
 | 409 | `file_unavailable` | indirmede dosyanın durumu izin vermiyor | mesajın durumunu göster |
 | 410 | `upload_expired` | yüklemenin süresi geçti | dosyayı yeniden ekle |
-| 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar) |
+| 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > duyurulan `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar. Duyuru eski olabileceğinden ("Düzey 4 (T14)") ikinci metin iki olası nedeni de söyler: gönderilmemiş yüklemeler sınırda ya da dosya sunucunun bugünkü sınırından büyük; yeniden bağlanmak güncel sınırı gösterir) |
 | 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
 | 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
 | 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden |
