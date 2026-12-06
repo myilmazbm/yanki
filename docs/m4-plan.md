@@ -74,7 +74,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
 2. **Yükleme kesintiden kurtulur**: 100 MB'lık dosya web'de ve masaüstünde yüklenirken ağ üç kez kesilir (parçanın ortasında,
    iki parça arasında, tamamlama isteğinde; her biri 30 sn). Yükleme tamamlanmış parçaları yeniden göndermeden sürer (gönderilen
    bayt ≤ dosya + iki parça), paydaki dosyanın SHA-256'sı kaynağınkine eşittir, tam bir mesaj oluşur, tarama biter ve önizleme
-   görünür. Her yüzeyde beş koşu, hepsi geçer (bu makinede, kurulum gerektirmeden). **Düğüm değişimi** ayrı gösterilir: aynı SQL'i
+   görünür. Her yüzeyde beş koşu, hepsi geçer (bu makinede, kurulum gerektirmeden). Kesintinin iki türü de gösterilir
+   (2026-12-06'da eklendi): düğümün haberdar olduğu kesinti (beş koşu budur) ve **sessiz kesinti** (düğüme haber gitmez;
+   düğüm bayt gelmeyen parça isteğini 30 sn sonra kendisi keser; her yüzeyde en az bir koşu, kesilen parçanın yeniden
+   gönderiminin kabulü kuralsız hâlde ölçülenin belirgin altında bir sürede). **Düğüm değişimi** ayrı gösterilir: aynı SQL'i
    ve payı paylaşan iki düğümde parçalar düğümler arasında dönüşümlü gider, biri yüklemenin ortasında yeniden başlatılır ve
    tamamlama öteki düğüme düşer (sunucu bütünleştirme testi; tarayıcı tek kökenlidir, iki düğümü ancak bir yük dengeleyici
    arkasında görür).
@@ -97,7 +100,10 @@ gönderilmezse (K1) geçerli olan yerel ya da laboratuvar karşılığı parante
 7. **Masaüstü bütçeleri** (plan-v1 §6): açılıştan boyanmış arayüze ≤ 1,0 sn (pencere ilk boyamaya kadar gizli; ılık açılış,
    beş koşunun ortancası; arayüz T1 gereği ağdan gelir), mesajlaşmada bellek ≤ 300 MB (uygulamanın süreç ağacının özel çalışma kümelerinin toplamı:
    Görev Yöneticisi'nin uygulama için gösterdiği sayı; beş konuşma açıldıktan sonra; çalışma kümesi toplamı ve özel bayt
-   yanında yazılır). Bu makinede, derlenmiş kabuk kurulmadan çalıştırılarak, pilot haftası bittikten sonra ölçülür;
+   yanında yazılır). Bu makinede, kabuğun **deneme derlemesiyle** (2026-12-06'da düzeltildi: ürün derlemesi bu makinede
+   başlatılmaz ve sürülecek kapısı yoktur; deneme derlemesinin ürününkinden farkını araç çıktısına yazar; açılış, ürün de
+   ilk boyamaya kadar gizli olduğu için pencere gizliyken; bellek, pencere ekran dışında ve odaksız gösterildikten sonra),
+   pilot haftası bittikten sonra ölçülür;
    çizimin donanımla mı yazılımla mı yapıldığı kayda yazılır. Sınırı aşan satır sağlanmamış sayılır.
 8. **Sıcak yol korunur**: `api,worker` rollerini taşıyan düğümde on eşzamanlı 100 MB yükleme, taramaları (gerçek boyutta
    arabellekle) ve saniyede beş dosya mesajı sürerken M3 madde 3'ün yükü tutar (send→ack p99 < 30 ms, fan-out p99 < 150 ms; üç
@@ -628,17 +634,32 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   parçayı yeniden gönderir, günlük satırı iki nedeni de söyler. Pencereyi büyütmek bütün HTTP/2 trafiğini etkileyen bir
   sunucu ayarıdır, ölçümsüz değiştirilmez: **M7'nin izleme listesinde** (ağ bozulma matrisi). Kalan küçük iş: yönetici
   dosya ekranı yeni seriyi göstermiyor (bir sonraki küçük düzeltme paketine).
-- `m4-desktop-e2e` yazıldı, okundu, düzeltildi; birleşmedi: makine sırası gelmediği için düzeltme ve karar turları hiçbir
-  koşu yapamadı, koşular liderin ayırdığı sırada yapılıyor. Kararlar: 7. satırın kayıtlı ölçümü **deneme derlemesiyle**
-  yapılır (ürün derlemesi bu makinede hiç başlatılmaz ve sürülecek kapısı yoktur; araç farkları çıktısına yazar); açılış,
-  pencere gizliyken ölçülür (ürün de ilk boyamaya kadar gizlidir); bellek, pencere ekran dışında ve odaksız gösterildikten
-  sonra ölçülür. Kesinti tatbikatının iki kipi vardır: düğümün haberdar olduğu kesinti ve **sessiz kesinti** (düğüme haber
-  gitmez); 2. satırın kanıtı ikisini de ister (sessiz kip, `m4-upload-stall` ile birlikte `main`de bir kez koşulur).
-  Paketin kabuğa dair bulguları ayrı bir pakete (`m4-desktop-leave`) gider: pencere tepsiye gizlenince sayfa kendini
-  görünür sanıyor; tepsiden çıkış ve güncellemenin yeniden başlatması süren yüklemeyi sormadan bitiriyor.
+- `m4-desktop-e2e` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi; koşuları, turlar makine sırası alamadığı için
+  lider yaptı: bütün senaryolar ve akışlar geçti). Getirdikleri: ürünün kendi akışlarının kabuğun deneme derlemesinde
+  koşması (yeniden başlatmadan sonra süren oturum, iki yönlü mesaj ve dikişten geçen bildirim, düğmeyle ve bırakarak dosya,
+  indirme, gerçek kesintiden sonra yeniden bağlanma, ayrılma), üç yeni kabuk senaryosu, iki yüzeyde kesinti tatbikatı
+  (kendi vekiliyle; gönderilen bayt vekilde, kabul edilen parça düğümün yanıtından sayılır) ve masaüstü bütçe aracı.
+  Tanılama sayıları (pilot çalışırken): 30 sn'lik üç kesintiyle 100 MB masaüstünde 104,19 MB, web'de 104,26 MB parça
+  baytıyla geçti (sınır 116,78 MB), her parça bir kez kabul edildi; açılış ortancası 872 ms (sınır 1.000); bellek, pencere
+  gösterilmişken 136,8 MB (sınır 300). Kararlar: 7. satırın kayıtlı ölçümü deneme derlemesiyledir (1.3'te düzeltildi);
+  kesinti tatbikatının sessiz kipi 2. satırın kanıtına eklendi (1.3'te); sessiz kip, düğümün kuralı olmayan dalda da
+  10 sn'lik kesintilerle 366 sn'de geçti: tatbikat henüz kuralı sınamıyor, `m4-desktop-leave` bunu sıkılaştırır.
+  CI satırı (kabuk akışlarının koşucuda koşması) ilk CI koşusu okunduktan sonra eklenir.
+- **Kabukta bulunan kusur** (paketin ardından liderin yaptırdığı saptama; deneme derlemesi): pencere tepsiye kapanınca
+  sayfa `visibilityState: visible` ve `hasFocus(): true` kalıyor, hiçbir olay almıyor; o sırada açık sohbete gelen mesaj
+  **okundu sayıldı**, tepsi sayacı artmadı. Pencere etkinleştirilmeden gösterildiğinde de sayfa odakta olduğunu sanıyor.
+  Tepsiden çıkışta süreç ~160 ms'de bitiyor; sayfa yalnız `blur` ve gizlenme olayını alıyor (`pagehide` yok). Karar
+  (`m4-desktop-leave`): **kullanıcının pencereyi görüp görmediğine kabuk karar verir, sayfa uyar**: WebView'in görünürlüğü
+  pencereyi izler; kabuk pencerenin etkin olup olmadığını (önde, oturum kilitli değil ve bağlı) köprüden bildirir; kabukta
+  "bakılıyor" = sayfa görünür VE kabuk etkin diyor (motorun kendi odağına güvenilmez; tarayıcıda hiçbir şey değişmez).
+  Çıkış düzenlidir: süreç bitmeden WebView gizlenir ve sayfaya elindekini kaydetmesi için sınırlı bir an tanınır; çıkışta
+  soru sorulmaz. Güncelleme, sayfanın bekleyen işi (süren yükleme, gönderilmemiş mesaj) varken yeniden başlatmaz: her
+  dakika bakar, en çok dört saat erteler. Yarıda kalan yüklemenin metni neden söylemez.
 - Makine sırası: ağır koşuların tek anahtarı adil değildir (dört paket beklerken en seyrek yoklayan hiç alamadı); lider
   gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
-- Çalışıyor: `m4-search-files`, `m4-mixseam` (yük altında ara sıra düşen yüz kullanıcılı sıra testi: neden ve düzeltme).
+- `main` doğrulamaları: 89f9f98 (07:59Z) yük altında bilinen tek testle (yüz kullanıcılı sıra testi; tek başına 3/3 geçti);
+  829d0db (08:36Z) bütünüyle yeşil (web 41 akış, .NET 1.867 test, kabuk 56 test, ilk yük 245,69 kB).
+- Çalışıyor: `m4-search-files`, `m4-mixseam` (o testin nedeni ve düzeltmesi), `m4-desktop-leave`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
