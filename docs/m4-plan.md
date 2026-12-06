@@ -910,7 +910,19 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (2) araç, bağlı sohbet göndereni yükleme eşzamanlılığının iki katından azsa başlamaz; boş gönderen bulamayan yuva
   sayılır ve raporlanır. Tur ayrıca `main`'i dala alır (test düğümünün `Program.cs`'i iki pakette de değişti) ve .NET
   takımı ile web akışlarını koşar.
-- Çalışıyor: `m4-measure-tools` (ikinci karar turu). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
+  İkinci tur döndü (2026-12-06): eksik bayt artık yalnız raporlanır (atlama sayısı, bayt, en büyük tek atlama);
+  bırakma saatinin ve M3'ün zamanlayıcı gecikmesi yoklamasının takılma toplamları evre penceresiyle kesilir ve evrenin
+  %0,5'ini aşarsa koşu GEÇERSİZ olur; araç yeterli gönderen yoksa başlamaz (çıkış kodu 4, sürücü "koşu değil" der);
+  test düğümünün üç seçeneği (ölçüm tarayıcısı, dosya dökümü, karar bekletme) komut satırından tek döngüyle ayıklanır,
+  bekletme ile ölçüm tarayıcısı birlikte verilirse düğüm 2 koduyla çıkar. Dalda .NET takımı (1.928 test ve 20 atlanan)
+  ve web'in 45 akışı geçti. Bağımsız okuyucunun kalan bulgusu: iki toplam da üretecin iş parçacığı havuzunu görmüyor,
+  oysa yükleme yuvaları orada koşar; havuz yığılırsa koşu yine düğümü suçlar. **Liderin kararı:** üçüncü bir toplam
+  eklenir (havuza 20 ms'de bir bırakılan tek yoklama işinin 100 ms'yi aşan gecikmesi; aynı pencere, aynı %0,5 sınırı);
+  küçük bir iş olarak dala yazılıyor, lider farkı kendisi okur. İzleme listesine: `FilePathTests`'in "taranmamış dosya
+  yalnız politika izin verdikçe verilir" testi yük altında bir kez 90 sn'de zaman aşımına uğradı, tek başına 3 sn'de
+  geçti. Makinede kalan sahipsiz bir test sürecimiz (sabah 11:17'den, `ConcurrentMixSeamTests`; işlemci süresi 0,
+  üst süreci yok) lider tarafından durduruldu.
+- Çalışıyor: `m4-measure-tools` (havuz yoklaması). Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin
   vereceği gün), kapanış denetiminin ikinci bölümü.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
