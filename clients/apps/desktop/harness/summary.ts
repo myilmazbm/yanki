@@ -56,11 +56,12 @@ if (existsSync(casesFile)) {
   const real = JSON.parse(readFileSync(casesFile, 'utf8')) as {
     versionA: string;
     versionB: string;
+    installKind?: string;
     cases: { name: string; expected: string; observed: string; ok: boolean }[];
   };
   lines.push(
     '',
-    `Signed update round on this runner: version ${cell(real.versionA)} installed for the runner's user, version ${cell(real.versionB)} published on the run's node; certificates and update key made for this run only.`,
+    `Signed update round on this runner: version ${cell(real.versionA)} installed for the runner's user (installation kind the shell read: ${cell(real.installKind === undefined || real.installKind === '' ? 'not read' : real.installKind)}), version ${cell(real.versionB)} published on the run's node; certificates and update key made for this run only, every envelope of the trusted key signed by \`yanki updates sign\` with the key Windows holds.`,
     '',
     '| Case | Expected | Observed | Result |',
     '| --- | --- | --- | --- |',
@@ -71,18 +72,21 @@ if (existsSync(casesFile)) {
     );
   const expected = [
     'installed',
+    'signedin',
     'changedpackage',
     'unknownkey',
     'othersigner',
     'published',
     'installrefused',
     'positive',
+    'sessionkept',
+    'localdatakept',
     'olderversion',
     'uninstalled',
   ];
   lines.push(
     '',
-    "Not shown on this runner: that a signed-in session is kept across the update (the installed product build is never signed in here; the positive case checks only the shell's own data: the pinned origin and the WebView2 profile folder).",
+    'The session is a seeded user signed in with a session cookie: silent Windows sign-in and the identity provider need a domain and are shown in the laboratory.',
   );
   const missing = expected.filter((n) => !real.cases.some((c) => c.name === n));
   if (missing.length > 0) lines.push('', `Not reached: ${missing.join(', ')}.`);
