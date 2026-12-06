@@ -20,6 +20,7 @@ yorumlar ve log mesajları İngilizcedir.
 cd server && timeout 480 dotnet build Yanki.slnx -m:1 -p:NodeReuse=false     # uyarılar hatadır
 cd server && dotnet test Yanki.slnx -m:1 -p:NodeReuse=false
 cd clients && pnpm install && pnpm format:check && pnpm gen && pnpm typecheck && pnpm lint && pnpm test
+cd clients/apps/desktop/src-tauri && cargo fmt --check && cargo clippy --release --all-targets --locked -- -D warnings && cargo test --release --locked   # masaüstü kabuğu; bir de --features test-run ile
 ```
 - `dotnet add package` kullanılabilir, `timeout 120` ile sar (SDK 10'da asılabiliyordu; SDK 11.0.100 ile 2026-11-28'de asılmadı); takılırsa görevi
   durdur ve sürümü elle yaz: csproj'a `<PackageReference Include="X" />`, `server/Directory.Packages.props`'a
@@ -30,6 +31,9 @@ cd clients && pnpm install && pnpm format:check && pnpm gen && pnpm typecheck &&
   lider seçer ve yan paketler aynı ön sürüme sabitlenir (`docs/m3-plan.md` P18).
 - Dondurulmuş sözleşme dosyası (akış, proto, OpenAPI) bilerek değişince kilit ayrı bir commit'te güncellenir:
   `YANKI_UPDATE_CONTRACT_LOCK=1 dotnet test server/tests/Yanki.ContractTests --filter ContractLockTests` (`api/fixtures/v1.lock.json`).
+  Bu komut yalnız kilidin zaten listelediği girdilerin özetlerini yeniler. Yeni bir sohbet akışını dondurmak ayrı ve açık
+  bir adımdır ve liderindir: aynı komuta `YANKI_FREEZE_CONTRACT_FLOWS=1` de eklenir (çıktı dondurduğu her akışı adıyla yazar).
+  Ne dondurulmuş ne dışarıda bırakılmış bir akış kilit testini düşürür.
 - `dotnet build` ve `dotnet test`'i `timeout` ile çalıştır. `-m:1 -p:NodeReuse=false` CI ile aynıdır ve soğuk derlemeye birkaç saniye ekler
   (çok düğümlü derleme SDK 10'da asılabiliyordu; SDK 11.0.100 ile 2026-11-28'de beş denemede asılmadı). Uzun süren bir komut arka
   plana alınırsa önce görevi durdur (yalnızca alt süreçleri öldürmek betiği durdurmaz); asılabilecek komutları `|| true` ile maskeleme.
