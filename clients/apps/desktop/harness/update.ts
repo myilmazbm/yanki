@@ -843,7 +843,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   // 5. The update itself.
   await attempt(
     'positive',
-    `${versionA} -> ${versionB}: handed over while the shell held the package, installed, started with --after-update in the tray; the shell's data kept`,
+    `${versionA} -> ${versionB}: downloaded through WebView2 (route devtools), handed over while the shell held the package, installed, started with --after-update in the tray; the shell's data kept`,
     async () => {
       const pinBefore = readJson(join(local, 'state.json'))?.pin;
       const profileBefore = existsSync(join(local, 'WebView2'));
@@ -851,9 +851,13 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
       try {
         const handed = await p.waitFor('update.handed-over', () => true, lookTimeout);
         const underWay = await p.waitFor('update.installer-running', () => true, 60_000);
-        const route = p
+        // T5: WebView2's own network stack carries the package; WinHTTP is only the fallback after the first path
+        // errors, so a fallback here fails the case and names that error.
+        const download = p
           .entries()
-          .find((e) => e.kind === 'update.package' && e.route !== undefined)?.route;
+          .find((e) => e.kind === 'update.package' && e.route !== undefined);
+        const route = download?.route;
+        const firstPathError = download?.firstPathError;
         await waitUntil('version A quit for the installer', () => p.exitCode() !== null, 60_000);
         const applied = await p.waitFor(
           'update.applied',
@@ -870,14 +874,19 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
         const profileKept = profileBefore && existsSync(join(local, 'WebView2'));
         return {
           observed: [
-            `handed over ${text(handed.version)} (download route ${text(route)})`,
+            `handed over ${text(handed.version)} (download route ${text(route)}${firstPathError === undefined || firstPathError === null ? '' : `, first path failed: ${text(firstPathError)}`})`,
             `installer under way at ${text(underWay.ms)} ms`,
             `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}`,
             `applied ${text(applied.version)}, installed file version ${runningB}`,
             `pinned origin kept: ${pinKept ? 'yes' : 'no'}`,
             `WebView2 profile kept: ${profileKept ? 'yes' : 'no'}`,
           ].join('; '),
-          ok: restarted?.background === true && runningB === versionB && pinKept && profileKept,
+          ok:
+            route === 'devtools' &&
+            restarted?.background === true &&
+            runningB === versionB &&
+            pinKept &&
+            profileKept,
         };
       } finally {
         await quit();

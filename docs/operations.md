@@ -2390,8 +2390,8 @@ attığı Windows koşucusunda yapılır; geliştirme makinesinde bunların hiç
   turu (`harness/main.ts updatereal`): A kullanıcıya kurulur ve oturum açılınca başlatılır gibi açılır; değiştirilmiş paket,
   bilinmeyen anahtarla imzalanmış bildirim ve güvenilir ama sabitlenmemiş imzalayanlı paket reddedilir; Windows Installer
   makine ilkesiyle bir anlığına kapatılır (`DisableMSI` = 2) ve kabuğun beş saniyelik izlemesi kurucunun gerçek ret kodunu
-  görür, uygulama açık kalır; ilke kaldırılır; B düğümde `yanki updates publish` ile yayımlanır, A onu bulur, imzaları
-  doğrular, dosyayı tutarken `msiexec`'e verir, B kurulur ve `--after-update` ile tepside açılır, kabuğun verisi (sabitlenen
+  görür, uygulama açık kalır; ilke kaldırılır; B düğümde `yanki updates publish` ile yayımlanır, A onu bulur, WebView2'nin
+  yığınıyla indirir (WinHTTP'ye düşerse durum başarısızdır), imzaları doğrular, dosyayı tutarken `msiexec`'e verir, B kurulur ve `--after-update` ile tepside açılır, kabuğun verisi (sabitlenen
   köken, WebView2 profili) yerinde kalır; son olarak geçerli imzalı ama eski sürüm (A, daha büyük sırayla "en yeni" diye)
   B'ye sunulur ve hiçbir şey indirilmez. Her durum sert denetimdir: biri düşerse iş kırmızıdır. Sonuç, sürümler ve her
   durumun beklenen ve görülen sonucuyla işin özet sayfasına yazılır (ad, yol, anahtar yok). Bu iş hiçbir sır okumaz
