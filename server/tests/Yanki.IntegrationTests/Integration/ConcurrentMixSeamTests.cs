@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Xunit.Abstractions;
+using Yanki.Core.Diagnostics;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
 using Yanki.Testing.Realtime;
@@ -58,6 +60,11 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     {
         using var cts = new CancellationTokenSource(Deadline);
         CancellationToken ct = cts.Token;
+
+        // m4-files-integration D: a ResyncRequired under load failed this test once (2026-12-05, a whole-suite run) and the
+        // frame does not say why; the nodes' counter does (one closed reason per send path). Recorded so the next failure
+        // names its cause; the assertion is unchanged.
+        using var resyncs = new ResyncReasonRecorder();
         Guid[] users = await fixture.CreateUsersAsync(Actors + 3, "mix-", ct);
         Guid[] observers = users[Actors..];
 
@@ -278,7 +285,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
             for (int node = 0; node < watchers.Count; node++)
             {
-                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
+                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, resyncs.Describe, ct);
                 Assert.Equal(expectedSeqs, appended);
                 var missing = new HashSet<long>(expectedRevs);
                 missing.ExceptWith(live);
@@ -306,6 +313,43 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The reasons (tag <c>reason</c>) of every <c>ResyncRequired</c> counted in this test process while it lives: this
+    /// test's three nodes, and any other test's node running at the same time.
+    /// </summary>
+    private sealed class ResyncReasonRecorder : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly ConcurrentQueue<string> _reasons = new();
+
+        public ResyncReasonRecorder()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == YankiInstruments.Meters.Realtime && instrument.Name == YankiInstruments.Delivery.ResyncRequired)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == YankiInstruments.Tags.Reason)
+                    {
+                        _reasons.Enqueue(tag.Value as string ?? "?");
+                    }
+                }
+            });
+            _listener.Start();
+        }
+
+        public string Describe() =>
+            _reasons.IsEmpty ? "none" : string.Join(", ", _reasons.GroupBy(static r => r).Select(static g => $"{g.Key} x{g.Count()}"));
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private static ClientFrame Send(string conversationId, string body) => new()
@@ -367,6 +411,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         long baseRev,
         int appendCount,
         long[] expectedRevs,
+        Func<string> resyncReasons,
         CancellationToken ct)
     {
         var appended = new List<long>(appendCount);
@@ -376,7 +421,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
         void Take(ServerFrame frame)
         {
-            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O}: {frame}");
+            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O} (reasons the nodes counted: {resyncReasons()}): {frame}");
             if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended
                 && frame.MessageAppended.Message.ConversationId == conversationId
                 && frame.MessageAppended.Message.Seq > baseSeq)
