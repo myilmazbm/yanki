@@ -2050,17 +2050,25 @@ Kısayolun adı "Yankı"dır ve uygulamanın kimliğini (`System.AppUserModel.ID
 uygulamanın adıyla bu kısayol sayesinde gösterir. Grup İlkesi ile yazılım ataması (önyüklemede, SYSTEM olarak) M4'te
 sınanmaz (M7).
 
-**İkisi aynı makinede.** Windows Installer iki kurulumu ayrı ürünler gibi tutar: makine kopyası kullanıcı kopyasını
-güncellemez, kaldırmaz, engellemez (ve tersi). O kullanıcı için `yanki://` bağlantısını kullanıcı kopyası açar
-(`HKCU\Software\Classes` önce gelir), Başlat menüsünde iki "Yankı" görünür; sunucu adresini uygulama önce `HKLM`'den okur.
-BT makine kapsamına geçerken kullanıcıların kendi kurdukları kopyayı "Yüklü uygulamalar"dan kaldırmalarını ister.
+**İkisi aynı makinede: desteklenmez.** Her derlenen paketin tek bir ürün kodu (`ProductCode`) vardır ve Windows Installer
+bir ürünü kurulduğu bağlamda sürdürür (Microsoft, "Single Package Authoring": sonraki güncelleme, onarım ve kaldırma aynı
+bağlamda yapılır). Bir sürüm makine kapsamında kuruluyken aynı paketi bir kullanıcının çalıştırması büyük olasılıkla
+ikinci bir kopya kurmaz, makine ürününün bakım kipine girer. Bu yüzden kullanıcı kopyası eski sürümdeyken BT yeni sürümü
+makineye kurarsa kullanıcı kopyası kendini güncelleyemeyebilir. İki kopyanın yan yana nasıl davrandığını laboratuvardaki
+prova gösterecek (bölüm 17.7, `-Rehearse`); o zamana kadar BT makine kapsamına geçmeden **önce** kullanıcıların kendi
+kurdukları kopyayı "Yüklü uygulamalar"dan kaldırmalarını ister (ya da kaldırmayı dağıtım aracıyla kullanıcı olarak yapar).
 
 ### 17.2 Sunucu adresi (`SERVER_URL`)
 
 - Kurulum `SERVER_URL`'ü kurulum türünün kovanında `SOFTWARE\Yanki\Desktop\ServerUrl` değerine yazar; paket adresi
   denetlemez, uygulama açılışta denetler (yalnız `https`; geçersiz değeri atlar ve kullanıcıya sorar, bölüm 16).
 - `SERVER_URL` verilmeyen kurulum (güncelleme, onarım, BT'nin adres vermeden dağıttığı yeni sürüm) aynı türdeki önceki
-  kurulumun yazdığı adresi korur. Adresi değiştirmek için yeni sürüm ya da aynı paket yeni `SERVER_URL` ile kurulur.
+  kurulumun yazdığı adresi korur.
+- **Adresi değiştirmek**: yeni bir sürüm `SERVER_URL` ile kurulur, ya da kurulu paket kayıt değerleri yeniden yazılarak
+  yeniden kurulur: `msiexec /i Yanki.Desktop-<sürüm>.msi /qn REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=https://yeni.corp.example`
+  (makine kapsamında yükseltilmiş; kullanıcı kapsamında her kullanıcı kendi oturumunda). Kurulu paketi yalnız
+  `/i ... SERVER_URL=...` ile yeniden çalıştırmak **adresi değiştirmez**: Windows Installer bakım kipine girer, hiçbir
+  bileşeni yeniden kurmaz ve 0 ile çıkar. Çok kullanıcıyı yeni adrese taşımanın en kolay yolu ilkedir (aşağıda).
 - Hiç adres yoksa uygulama ilk açılışta kullanıcıya sorar.
 - **İlke her ikisinden önce gelir**: `HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl`. Paket ilke anahtarını hiçbir zaman
   yazmaz; o yöneticinindir (17.4).
@@ -2104,13 +2112,17 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
   dosya yeniden başlatmada değişir ve çıkış kodu 3010'dur. Güncellemeyi kullanıcıların çalışmadığı saatte dağıtmak bunu
   önler.
 - **Sürüm düşürme reddedilir**: daha yeni bir sürüm kuruluyken eski paket Türkçe ve İngilizce bir iletiyle durur (1603).
-  Eski sürüme dönmek için önce kaldırılır, sonra eski paket kurulur. Aynı sürümün paketi yeniden kurulabilir.
+  Eski sürüme dönmek için önce kaldırılır, sonra eski paket kurulur. Aynı sürümden yeniden derlenmiş bir paket (yeni ürün
+  kodu) kurulu olanı yükseltir; kurulu paketin kendisini yeniden çalıştırmak ise bakım kipidir ve bir şey değiştirmez
+  (değer yeniden yazmak için 17.2'deki `REINSTALL` komutu).
 - **Onarım**: `msiexec /fa Yanki.Desktop-<sürüm>.msi /qn` (makine kapsamında yükseltilmiş). Adres korunur, uygulama
   başlatılmaz.
-- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız bir dosya değiştirilemediyse); 1603
-  başarısız (WebView2 yok, daha yeni sürüm kurulu ya da başka hata; ayrıntı `/l*v <log>` ile alınan logdadır); 1618 başka
-  bir kurulum sürüyor (sonra yeniden denenir). Makine kapsamı yükseltme ister: yükseltilmemiş bir oturumdan `/qn
-  ALLUSERS=1` başarısız olur.
+- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız bir dosya değiştirilemediyse); 1618 başka
+  bir kurulum sürüyor (sonra yeniden denenir). Diğer her kod kalıcı başarısızlıktır ve aynı koşulda yeniden denemek
+  sonucu değiştirmez: 1603 (WebView2 yok, daha yeni sürüm kurulu ya da başka hata; ayrıntı `/l*v <log>` ile alınan
+  logdadır), 1625 (kurulum sistem ilkesiyle yasak: `DisableUserInstalls` ya da `DisableMSI` ilkesi kullanıcı kapsamını
+  engeller; o makinelerde makine kapsamı kullanılır), 1730 ve diğerleri. Kendini güncelleyen kopya bu durumda yalnız
+  "yeni sürüm var" der. Makine kapsamı yükseltme ister: yükseltilmemiş bir oturumdan `/qn ALLUSERS=1` başarısız olur.
 
 ### 17.6 Kaldırma ve kalanlar
 

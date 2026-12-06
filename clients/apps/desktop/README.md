@@ -145,16 +145,26 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
 `\` ile) ve `ServerUrl`, kullanıcı kapsamında `HKCU`'da, makine kapsamında `HKLM`'de (64 bit görünüm); `yanki://` için
 `registration`'ın dört değeri; Başlat menüsünde `Yanki.Desktop` kimlikli "Yankı" kısayolu.
 
-- **Güncelleyici (`m4-desktop-update`) için**: kurulum türü `InstallDir`'den okunur, ama ikisi aynı makinede olabilir: kabuk
-  kendi `current_exe()` klasörünü `HKCU` ve `HKLM`'deki `InstallDir` ile karşılaştırır (büyük-küçük harf duyarsız, sondaki
-  `\` yok sayılarak); `HKCU`'daki eşleşirse kullanıcı kopyasıdır ve kendini günceller, `HKLM`'deki eşleşirse yalnız "yeni sürüm
-  var" der, hiçbiri eşleşmiyorsa (kurulmadan çalışan ikili) güncellemez. Güncelleme:
+- **Güncelleyici (`m4-desktop-update`) için**: kurulum türü `InstallDir`'den okunur; kabuk kendi `current_exe()` klasörünü
+  `HKCU` ve `HKLM`'deki `InstallDir` ile karşılaştırır (büyük-küçük harf duyarsız, sondaki `\` yok sayılarak); `HKCU`'daki
+  eşleşirse kullanıcı kopyasıdır ve kendini günceller, `HKLM`'deki eşleşirse yalnız "yeni sürüm var" der, hiçbiri eşleşmiyorsa
+  (kurulmadan çalışan ikili) güncellemez. **Açık nokta (liderin kararı)**: makinede hem kullanıcı kopyası hem makine kopyası
+  varsa kullanıcı kopyasının güncellemesi çalışmayabilir. Her derlenen paketin tek bir `ProductCode`'u vardır ve Windows
+  Installer bir ürünü kurulduktan sonra onun bağlamında sürdürür ("Single Package Authoring": aynı bağlam sonraki
+  güncelleme, onarım ve kaldırmada kullanılır); yeni sürüm makineye kurulmuşsa kullanıcının aynı paketle `msiexec /i`'si büyük
+  olasılıkla makine ürününün bakım kipine girer: çıkış 0, kullanıcı kopyası eski sürümde kalır, hiçbir şey başlatılmaz. Prova
+  bunu gösterecek (aşağıda). Önerilen kural (karar bekliyor): `HKLM\SOFTWARE\Yanki\Desktop\InstallDir` varsa kullanıcı kopyası
+  da yalnız "yeni sürüm var" der ve `msiexec` çalıştırmaz. Kurala bakılmaksızın: güncellemeden sonra sürüm değişmemişse
+  güncelleyici aynı sürümü kendiliğinden yeniden denemez (her açılışta uygulamayı kapatmamak için). Güncelleme:
   `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve
   çıkar; beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
   olan süreci bitirir. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
-  yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1603
-  başarısız (daha yeni sürüm kurulu, WebView2 yok, başka hata), 1618 başka bir kurulum sürüyor (sonra yeniden dene); 1602
-  kullanıcı iptal etti (`/qn`'de olmaz). Başarısız kurulum eski sürümü yerinde bırakır ve `RELAUNCH` hiçbir şey başlatmaz:
+  yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1618
+  başka bir kurulum sürüyor (geçici: sonra yeniden dene). **Bunların dışındaki her kod o sürüm için kalıcı başarısızlıktır**:
+  güncelleyici "yeni sürüm var, BT'ye başvurun" der ve o sürümü kendiliğinden yeniden denemez. Örnekler: 1603 (daha yeni sürüm
+  kurulu, WebView2 yok, başka hata), 1625 (kurulum sistem ilkesiyle yasak: kurumsal makinelerde sık görülen
+  `DisableUserInstalls` ya da `DisableMSI`), 1730 ve Windows Installer'ın diğer hata kodları; 1602 kullanıcı iptal etti
+  (`/qn`'de olmaz). Başarısız kurulum eski sürümü yerinde bırakır ve `RELAUNCH` hiçbir şey başlatmaz:
   güncelleyici hatayı kendisi gösterir, kabuk o sırada kapandığı için bunu bir sonraki açılışta yapar (ör. `/l*v` ile
   kendi veri klasörüne yazdırdığı logdan ya da sürüm değişmediyse). Paket sürümü kabuğun `CARGO_PKG_VERSION`'ının aynısıdır.
 - **CI (`m4-ci-desktop`) için**: derleme `pwsh ./deploy/desktop/Build-DesktopMsi.ps1` (Rust araç zinciri,
@@ -163,7 +173,9 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   bir kez daha paketlenir (`Build-DesktopMsi.ps1 -SkipCargo -RehearsalVersion 0.0.1` → `artifacts/rehearsal/`), sonra
   `Test-DesktopMsi.ps1 -Rehearse -AcknowledgeInstall -OlderMsiPath artifacts/rehearsal/Yanki.Desktop-0.0.1.msi`:
   yükseltilmiş oturum, WebView2 runtime'ı kurulu koşucu (yoksa kurulum WebView2 iletisiyle durur), temiz makine (önceden
-  `SOFTWARE\Yanki\Desktop` yok). Prova ürün ikilisini gerçekten başlatır (yalnız atılabilir makinede). İmza
+  `SOFTWARE\Yanki\Desktop` yok). Prova, makine kopyasının yanına eski sürümün kullanıcı kopyasını kurup yeni paketle
+  güncellemeyi dener ve ne olduğunu loga yazar (beklenen: makine ürününün bakım kipi, kullanıcı kopyası eski sürümde);
+  ayrıca `REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...` ile adres değişikliğini sınar. Prova ürün ikilisini gerçekten başlatır (yalnız atılabilir makinede). İmza
   (K3) ancak deneme sertifikası verilirse: `-CertificateFile <pfx> -CertificatePassword <SecureString> -AllowUntrustedRoot`
   (Windows SDK'nın `signtool`'u gerekir; çekme isteklerinde gizli anahtar yoktur, o zaman imzasız derlenir), denetim
   `-RequireSignature -ExpectedSigner <parmak izi> -AllowUntrustedRoot`. Paket ve `artifacts/` yalnız sürüm etiketinde yüklenir.
