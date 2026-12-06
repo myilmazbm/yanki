@@ -964,11 +964,7 @@ Kurallar:
   kaydedilir (laboratuvar VM'inde doğrulandı, bölüm 4.1). Kurtarma ayarı ve gecikmeli
   başlatma yükseltmede yeniden uygulanır. MSI servisi başlatmaz: `yanki migrate` (ilk
   düğümde), sonra `Start-Service Yanki`.
-- M3'ten M4'e yükseltmede `yanki migrate` (`M4Files`) var olan tablolardan yalnız bir indeksi değiştirir:
-  `IX_conversation_members_user_id`'yi `joined_at` eklenmiş INCLUDE listesiyle yeniden kurar (`docs/data-model.md`,
-  "`M4Files` göçü"). Süresi üyelik satırı sayısıyla büyür ve bu sürede `conversation_members` kilitlidir; düğümler
-  durmuşken uygulanır. Tablo 100.000 satırı aşıyorsa göç servis başlangıcında (`MigrateOnStartup`) uygulanmaz, açık
-  `yanki migrate` adımı ister. Büyük bir veritabanındaki süre M4'ün ölçümüyle kaydedilecek.
+- M3'ten M4'e yükseltme ve M3'e dönüş: aşağıda, "M3'ten M4'e".
 
 Geri alma: bir önceki yayın klasörünü `Install-Yanki.ps1 -SourceDir <eski-yayın> -SkipMigrate`
 ile geri kopyalayın (yapılandırma ve servis hesabı korunur; özel veri klasörüyle kurulmuş
@@ -989,6 +985,55 @@ Start-Service Yanki
 `SERVICE_ACCOUNT=` ve `DATADIR=` değerlerini bu komutta verin.
 
 Şema geriye uyumlu olduğu için veri geri alma gerekmez.
+
+### M3'ten M4'e
+
+M4 yapısı özellik düzeyi 4'ü duyurur (`docs/protocol.md` "Düzey 4 (T14)"). §4.4'ün kuralı M4 için de geçerlidir: v1'den önce
+karışık sürümlü küme yoktur, bütün düğümler tek bakım penceresinde yükseltilir. Sıra:
+
+1. **Hazırlık** (pencereden önce): dosya payı ve servis hesabının hakları (§13.1), `Yanki:Files` ayarları, tarayıcı
+   kanıtının ne zaman alınacağı (§14.2). Pencerenin başında veritabanı yedeği, sonra pay yedeği (§13.4).
+2. **Bütün düğümler durur** (her biri `Stop-Service Yanki` ile boşaltarak). Açık sekmeler `Reconnect` alır, pencere
+   boyunca bağlanamaz ve çevrimdışı görünür; yazılanlar sekmenin işlem kuyruğunda bekler, bağlantı dönünce bir kez gider.
+3. **Göç, bir kez, düğümler dururken**: yeni sürümün `yanki migrate`'i, şemayı değiştirme hakkı olan hesapla (kurulumu
+   yapan yönetici ya da DBA; §4.1 "SQL izinleri"). `M4Files` dosya tablolarını ekler ve var olan tablolardan yalnız bir
+   indeksi değiştirir: `IX_conversation_members_user_id`'yi `joined_at` eklenmiş INCLUDE listesiyle yeniden kurar
+   (`docs/data-model.md`, "`M4Files` göçü"). Süresi üyelik satırı sayısıyla büyür ve bu sürede `conversation_members`
+   kilitlidir. **Büyük tablo kuralı**: tablo 100.000 satırı aşıyorsa düğüm göçü açılışta (`MigrateOnStartup`) uygulamaz ve
+   başlamaz; açık `yanki migrate` adımı şarttır. `attachments` tablosunda satır varsa göç hiçbir şey değiştirmeden durur
+   (M3'te o tabloya yazan kod yoktur; yazanı önce bulun). Büyük bir veritabanındaki süre M4'ün ölçümüyle kaydedilecek.
+4. **Düğümler yeni sürümle başlar**, hepsi aynı pencerede (komutlar düğüm başına yukarıdakilerle aynıdır). Düzeyi 4 olan
+   düğüm mesh'te düzeyi 3 olan eşi reddeder (log: el sıkışma reddi, neden `feature_level`): eski sürümde unutulmuş bir düğüm
+   kümeye katılmaz, onu da yükseltin.
+5. **Doğrula**: her düğümde `/readyz` ve `yanki doctor` (`files-share`, `files-scanner` satırları dahil, §13.2, §14.4).
+
+**Eski sekmeler.** Yükseltmeden önce açılmış bir sekme (M3 kodu) yeni düğüme bağlanır ve çalışmaya devam eder: kendi
+düzeyi 3'tür, düğüm 4 duyurur. Dosya mesajını "desteklenmeyen mesaj" satırıyla görür; açıklamasız bir dosya mesajının
+konuşma listesindeki satırı "Mesaj" der, sekmenin bildirimi boş metinle çıkar (kabul edilen geçiş durumu, `docs/m4-plan.md`
+T10). Sekme henüz yüklemediği bir parçayı istediğinde yeniden yüklemeyi önerir (§4.4); yeniden yükleme M4 kodunu getirir ve
+tarayıcıdaki yerel depoyu v3'e yükseltir: saklanan mesaj durumları bir kez yeniden çekilir, bekleyen gönderimler ve taslaklar
+kalır. Masaüstü uygulaması arayüzü sunucudan yüklediği için (§16) aynı yoldan geçer.
+
+**Pencere tek tutulmazsa** (desteklenmez, ama ne olduğu bilinsin): düzeyi 4 ve 3 olan düğümler mesh'te birbirine bağlanmaz.
+Canlı olaylar karşı taraftaki bağlantılara gitmez; yeni mesajlar oraya düğümün erişilemeyen eş için yaptığı periyodik
+yakalamayla, değişiklikler (düzenleme, tarama sonucu) istemcinin uzlaşmasıyla gecikerek ulaşır; SQL'deki hiçbir şey kaybolmaz.
+WebSocket'i düzeyi 3 olan düğümde duran M4 sekmesi o bağlantıda düzey 3'tedir: dosyalı gönderimi gönderilmez, kuyrukta bekler,
+yükleme yerelde reddedilir; sekme düzeyi 4 olan düğüme bağlanınca gönderim aynı `clientMsgId` ile bir kez gider (tekrar
+denetimi ikinci bir mesaj yazdırmaz). Yük dengeleyicinin eski düğüme düşürdüğü bir yükleme ya da indirme isteği `404` alır
+(o düğümde bu uçlar yoktur): dosyayı gönderen kullanıcı yüklemenin düştüğünü görür ve dosyayı yeniden ekler. Eski düğümden
+okunan geçmiş sayfası dosya mesajını eksiz taşır ve istemci onu bir sonraki `rev`'e kadar öyle saklar.
+
+**M4'ten M3'e dönüş.** Önceki yayına `Install-Yanki.ps1 -SourceDir <M3-yayını> -SkipMigrate` ya da MSI ile (yukarıdaki "Geri
+alma") bütün düğümlerde aynı pencerede dönülür. Şema M4'te kalabilir: M3 kodu M4'ün tablolarını okumaz, bilmediği uygulanmış
+göçü bekleyen saymaz (bu, M4'e yeniden yükseltmede dosyaları korumanın tek yoludur). Gönderilmiş dosya mesajları M3 sekmesinde
+"desteklenmeyen mesaj"dır. **Yerel veri** (`docs/m4-plan.md` T12): M4'ü açmış her tarayıcının ve masaüstü uygulamasının yerel
+deposu v3'tür ve M3 kodu kendisinden yeni depoyu açmayı reddeder; bu tarayıcılarda kullanıcı uygulamanın site verisini elle
+siler (tarayıcının site ayarları; masaüstünde `%LOCALAPPDATA%\Yanki\Desktop\WebView2` profili, §16), sonra yeniden
+eşitlenir. Bekleyen gönderimler bu silmeyle kaybolur: dönüşten önce kullanıcılardan bekleyen gönderim bırakmamaları istenir.
+**Göçün geri yönü** (`M4Files`'ın `Down`'ı) M4'ün tablolarını ve satırlarını düşürür, `attachments`'ı M3 biçimiyle boş kurar
+ve üye indeksini M3 listesiyle yeniden kurar (ileri yön gibi süresi üyelik satırı sayısıyla büyür, düğümler durmuşken).
+Ürün geri yönü çalıştıran bir komut taşımaz: DBA, M4 kaynağından üretilmiş göç betiğini çalıştırır; yalnız M4'ten kalıcı
+olarak vazgeçildiğinde gerekir, çünkü yüklenmiş her dosyanın kaydını siler. Ondan sonra paydaki klasörler elle silinir (§13.5).
 
 ---
 
