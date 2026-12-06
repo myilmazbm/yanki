@@ -93,6 +93,9 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
                 watch.Stop();
                 Assert.Null(thrown);
                 Assert.True(watch.Elapsed < shutdown + TimeSpan.FromSeconds(5), $"the stop took {watch.Elapsed}");
+                // The stop ran to the end of its time (the part held it), so the stop methods after the web server got the
+                // cancelled token: that is the path this variant is for. A stop that ends early tests nothing here.
+                Assert.True(watch.Elapsed >= shutdown - TimeSpan.FromSeconds(1), $"the stop took only {watch.Elapsed}");
                 Assert.Equal(ExitCode.Success, exit.ExitCode); // serve returns this: a requested stop ends with 0
             }
 
