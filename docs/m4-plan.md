@@ -665,7 +665,18 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   sorgular değişmez, gövdeler M3'teki gibi eşleşir; biçim 5 kalır. Bilinen sınır protokole yazılır: birleşik bir
   parçanın ortasında biten ad parçası bulunmaz (`rapor_2024.final`). Ölçüm (tanılama; 10 milyon mesaj, taban ve yeni
   dönüşümlü dört çift): p50 oranı 0,97–1,03, p99'da yeni dört çiftte de daha düşük; dosyalı dizin +%1,6; besleme
-  okumasında dosya mesajı başına ~4 µs. Karar turu çalışıyor (uygula, bağımsız oku, düzelt).
+  okumasında dosya mesajı başına ~4 µs. Karar turu döndü (2026-12-06; kilit testi dışında yeşil; kesilmemiş değer dizini
+  %0,56 büyüttü): **bağımsız okuyucu kararımın yetmediğini gösterdi, yanlış varsayım benimdi.** Tek sözcüklük bir sorgu
+  (birleştiricileri içinde kalan) dizinde ancak bütün bir sözcükle eşleşir; `proje_rapor.pdf` tek sözcüktür, o yüzden
+  `proje_rapor` (uzantısız ad: en sık yazılan biçim) ve `rapor.pdf` bulunmuyordu; `rapor_2024` örneğim yalnız noktadan
+  önce rakam olduğu için çalışıyordu. Sorgu tarafı (yürüyüş ve eşleştiriciler: ölçülmüş sıcak yol) değişmez. **İkinci ve
+  son karar turu** (uygula, bağımsız oku, düzelt): ad, kişinin yazabileceği biçimleriyle dizine girer; iki tarafta aynı
+  çözümleme koştuğu için dizin kişinin yazabileceği dizgileri tutar. Biçimler: kesilmiş kelimeler ve adın tamamı (bugünkü);
+  son uzantısı olmadan ad; yalnız birleştiricilerle ayrılmış her parça dizisinin içinde, parça sınırlarında başlayıp biten
+  iki ve daha çok parçalı her alt dizgi (6 parçaya kadar; daha uzun dizide yalnız başından başlayan ya da sonunda biten).
+  Bir şey katmayan biçim yazılmaz; ad başına en çok 16 ek biçim; biçim numarası 5 kalır. Tur önce `main`i dala alır
+  (yerel adres koruması) ve dizin boyutunu yeniden ölçer (%3'ü aşarsa gecikme karşılaştırması yinelenir). Kalan sınır
+  protokole yazılır: sözcüğün yarısı, bir parça dizisinden ötekine geçen tırnaklı öbek, sınırın dışında kalan biçimler.
 - **Liderin üç kaydı (2026-12-06)**: (a) pilot 08:04–08:06Z arasında benim hatamla durdu: sıra ayırmak için
   oluşturduğum `machine-reserved.flag` pilotun durdurma dosyasıdır; o günün satırına gerçek nedeniyle yazılır; dosya
   yalnız kayıtlı ölçüm içindir, sıra betiğim artık onu kullanmaz. (b) `m4-web-files` birleştikten sonraki üç "bütünüyle
@@ -703,7 +714,12 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   derlemesinde durur ama ürün onu hiç kaydetmez (test düğümü ürünün kendi giriş noktasını çalıştırdığı için); test düğümüne
   tanınan iç erişim öteki test projeleriyle aynı yerde, proje dosyasında; yönetim API belgesindeki düğüm satırı düzeltildi.
   `yanki doctor`'a dinleme adresi satırı küçük düzeltme paketine kaldı.
-- Çalışıyor: `m4-search-files` (karar turu), `m4-desktop-leave`.
+- `main` doğrulaması: 6d97168 (2026-12-06 11:22Z) önbelleksiz, bütünüyle yeşil (web 41 akış; .NET 1.880 test, 20 atlanan;
+  kabuk 56 test iki özellik kümesiyle; ilk yük 245,69 kB). Ardından sahibin izniyle güvenlik duvarında ana klasörün ve
+  bitmiş `m4-mixseam` klasörünün 8 kuralı silindi; arama paketinin klasörüne ait 4 kural o klasör bitince silinir.
+- İzleme listesine: sözleşme akışı `search_wire` yük altındaki bir tam koşuda 9. adımda bir kez 503 aldı (tek başına ve
+  yinelenen tam koşuda geçti).
+- Çalışıyor: `m4-search-files` (ikinci ve son karar turu), `m4-desktop-leave`, `m4-followups-2`.
 - Sıradaki küçük düzeltme paketi (`m4-followups-2`): yeniden eşitleme sayacının anlamı; yönetici dosya ekranında
   `files.upload_stalled_parts` serisi (iki dilde); `yanki doctor`'ın ağ satırında dinleme adresi (verilmişse; bu makinede
   yoksa uyarı).
