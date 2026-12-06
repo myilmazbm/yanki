@@ -989,7 +989,8 @@ Start-Service Yanki
 ### M3'ten M4'e
 
 M4 yapısı özellik düzeyi 4'ü duyurur (`docs/protocol.md` "Düzey 4 (T14)"). §4.4'ün kuralı M4 için de geçerlidir: v1'den önce
-karışık sürümlü küme yoktur, bütün düğümler tek bakım penceresinde yükseltilir. Sıra:
+karışık sürümlü küme yoktur, bütün düğümler tek bakım penceresinde yükseltilir. Bu bölümün yukarıdaki yuvarlanan yükseltmesi
+M3'ten M4'e **uygulanmaz**: düğümler birlikte durur, göç bir kez çalışır, düğümler yeni yapıyla birlikte başlar. Sıra:
 
 1. **Hazırlık** (pencereden önce): dosya payı ve servis hesabının hakları (§13.1), `Yanki:Files` ayarları, tarayıcı
    kanıtının ne zaman alınacağı (§14.2). Pencerenin başında veritabanı yedeği, sonra pay yedeği (§13.4).

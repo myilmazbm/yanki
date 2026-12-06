@@ -1664,6 +1664,9 @@ yanında "**M4 değişikliği**" notu bu bölüme gösterir.
   "desteklenmeyen mesaj" yer tutucusuyla gösterir ("Mesaj nesnesinin M3 alanları": M3 bu türü hiç üretmediği için tanımadığı tür
   gibi işlenir), `attachments` alanını bilinmeyen alan olarak yok sayar; açıklamasız dosya mesajının liste satırı ve bildirimi
   düzey 3 sekmede boş metinle çıkar. Kabul edilen bir geçiş durumudur: T1 gereği böyle bir sekme yalnız yenilenene kadar yaşar.
+- **Mesh.** Düzeyi 4 olan düğüm düzeyi 4'ün altındaki eşi "Mesh (M3)"teki gibi reddeder (neden `feature_level`): M3 ve M4
+  düğümleri aynı mesh'te çalışmaz. M3'ten M4'e kademeli yükseltme yoktur (v1'e kadar bir kümede tek sürüm): yükseltme tek bir
+  bakım penceresidir; düğümler birlikte durur, geçiş bir kez çalışır, düğümler yeni yapıyla başlar (`docs/operations.md` §6).
 - Akış koşucuları akışın kendi düzeyini duyurur ("M4 ekleri"); düzeyin iki yanda 4'e çıkması (`NodeFeatureLevel.Current`,
   istemcinin düzeyi ve kapısı) `m4-level4`'ün sabit değişikliğidir.
 
@@ -1827,8 +1830,11 @@ bitirir. İçeriği kanıtlayan tamamlamadan sonra (tarama kapalıyken de) çal�
 SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve tarama açıksa aynı baytları tarayıcıya verir; uyuşmayan parça
 eki taranamadı durumunda bitirir.
 
-**İptal sırası**: `404`; dosya bir mesaja bağlı → `409 conflict` (dosya mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve
-paydaki dosya kaldırılır; süresi geçmiş yüklemenin iptali de) → `204`. İptal edilmiş yükleme sonra `404` alır.
+**İptal sırası**: `404`; dosya bir mesaja bağlı, ya da tamamlanmış bir küçük resmin dosyası bir mesaja bağlı → `409 conflict`
+(dosya ve önizlemesi mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve paydaki dosya kaldırılır; süresi geçmiş yüklemenin
+iptali de) → `204`. Dosyanın iptali küçük resimlerini de (açık ya da tamamlanmış) iptal eder; bağlanmamış dosyanın tamamlanmış küçük
+resminin iptali dosyanın `hasPreview`'ını kapatır. İptal edilmiş yükleme ve iptal edilmiş dosyanın küçük resimleri sonra her
+istekte `404` alır.
 
 **Süreler.** Tamamlanmamış oturum açıldıktan **24 saat** sonra düşer; **tamamlanmış ama mesaja bağlanmamış** yükleme tamamlandıktan
 **yedi gün** sonra düşer (bekleyen gönderim çevrimdışı kalabilir); bağlanmış yükleme mesajıyla yaşar. Süresi geçmiş yüklemeye her
