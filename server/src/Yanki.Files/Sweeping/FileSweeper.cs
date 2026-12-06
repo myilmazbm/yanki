@@ -705,16 +705,16 @@ public sealed partial class FileSweeper(
         return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
     }
 
-    [LoggerMessage(EventId = 4070, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass stopped before its end ({Reason}, {Error}); it had removed {Removed} and repaired {Repaired} objects, nothing half done was deleted, and the rest waits for the next run (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass stopped before its end ({Reason}, {Error}); it had removed {Removed} and repaired {Repaired} objects, nothing half done was deleted, and the rest waits for the next run (docs/operations.md 13.6).")]
     private static partial void LogPassStopped(ILogger logger, string pass, string reason, long removed, long repaired, string error);
 
-    [LoggerMessage(EventId = 4071, Level = LogLevel.Information, Message = "The file sweeper's {Pass} pass removed {Removed} and repaired {Repaired} objects (reached its bound: {Partial}).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 1, Level = LogLevel.Information, Message = "The file sweeper's {Pass} pass removed {Removed} and repaired {Repaired} objects (reached its bound: {Partial}).")]
     private static partial void LogPassDone(ILogger logger, string pass, long removed, long repaired, bool partial);
 
-    [LoggerMessage(EventId = 4072, Level = LogLevel.Warning, Message = "The file sweeper found {Count} files under files/ that no attachment row names; they are kept (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 2, Level = LogLevel.Warning, Message = "The file sweeper found {Count} files under files/ that no attachment row names; they are kept (docs/operations.md 13.6).")]
     private static partial void LogOrphans(ILogger logger, long count);
 
-    [LoggerMessage(EventId = 4073, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass left objects it cannot resolve: {Conflicts} with both a temporary and a final file, {Missing} with neither, {Foreign} with a key it did not make (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 3, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass left objects it cannot resolve: {Conflicts} with both a temporary and a final file, {Missing} with neither, {Foreign} with a key it did not make (docs/operations.md 13.6).")]
     private static partial void LogUnresolved(ILogger logger, string pass, long conflicts, long missing, long foreign);
 
     private sealed class Tally

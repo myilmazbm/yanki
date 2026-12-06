@@ -81,6 +81,6 @@ internal sealed partial class PolicyWelcomeFileLimits(FilePolicyReader policies,
 
     private sealed record Snapshot(WelcomeFileLimits Limits, DateTimeOffset ReadAt);
 
-    [LoggerMessage(EventId = 4703, Level = LogLevel.Warning, Message = "The file policy could not be read for Welcome; the last values (or the defaults) are announced.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileMessagesFirst + 3, Level = LogLevel.Warning, Message = "The file policy could not be read for Welcome; the last values (or the defaults) are announced.")]
     private static partial void LogReadFailed(ILogger logger, Exception exception);
 }

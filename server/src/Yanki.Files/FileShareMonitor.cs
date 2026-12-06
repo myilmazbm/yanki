@@ -120,13 +120,13 @@ public sealed partial class FileShareMonitor(
         }
     }
 
-    [LoggerMessage(EventId = 4000, Level = LogLevel.Warning, Message = "The file share became unavailable (step {Step}, 0x{Code:X8}); uploads and downloads answer 503 until a check passes.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst, Level = LogLevel.Warning, Message = "The file share became unavailable (step {Step}, 0x{Code:X8}); uploads and downloads answer 503 until a check passes.")]
     private static partial void LogUnavailable(ILogger logger, string step, int code);
 
-    [LoggerMessage(EventId = 4001, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 1, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms).")]
     private static partial void LogAvailable(ILogger logger, long elapsedMs);
 
-    [LoggerMessage(EventId = 4002, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 2, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
     private static partial void LogRecordFailed(ILogger logger, string error);
 }
 

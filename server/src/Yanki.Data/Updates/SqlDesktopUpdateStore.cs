@@ -841,10 +841,10 @@ public sealed partial class SqlDesktopUpdateStore : IDesktopUpdateStore, IDispos
             ChatSql.ReadUtcOrNull(reader, offset + 4));
     }
 
-    [LoggerMessage(EventId = 4901, Level = LogLevel.Information, Message = "Desktop package {Version} ({Size} bytes) was read from SQL into this node's cache in {ElapsedMs} ms.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.DesktopUpdatesFirst + 1, Level = LogLevel.Information, Message = "Desktop package {Version} ({Size} bytes) was read from SQL into this node's cache in {ElapsedMs} ms.")]
     private static partial void LogPackageCached(ILogger logger, string version, long size, long elapsedMs);
 
-    [LoggerMessage(EventId = 4902, Level = LogLevel.Error, Message = "The stored desktop package {Version} does not match its recorded SHA-256; it is not served. Publish a new version and withdraw this one.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.DesktopUpdatesFirst + 2, Level = LogLevel.Error, Message = "The stored desktop package {Version} does not match its recorded SHA-256; it is not served. Publish a new version and withdraw this one.")]
     private static partial void LogPackageCorrupted(ILogger logger, string version);
 
     /// <param name="SameSequence">The stored envelope with the new envelope's sequence, if any.</param>

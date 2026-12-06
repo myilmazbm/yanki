@@ -81,11 +81,11 @@ public sealed partial class DownloadEndpointServices(
         }
     }
 
-    [LoggerMessage(EventId = 4040, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileDownloadsFirst, Level = LogLevel.Warning,
         Message = "{Site}: the file share cannot be read ({Reason}), answered 503; {Suppressed} more since the last line.")]
     private static partial void LogShareUnavailable(ILogger logger, string site, string reason, long suppressed);
 
-    [LoggerMessage(EventId = 4041, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileDownloadsFirst + 1, Level = LogLevel.Warning,
         Message = "{Site}: the stored object of attachment {AttachmentId} does not match its row ({Fault}), answered {Answered}; {Suppressed} more since the last line.")]
     private static partial void LogContentFault(ILogger logger, string site, Guid attachmentId, string fault, int answered, long suppressed);
 }

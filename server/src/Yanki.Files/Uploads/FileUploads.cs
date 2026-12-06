@@ -783,9 +783,9 @@ public sealed partial class FileUploads(
         }
     }
 
-    [LoggerMessage(EventId = 4010, Level = LogLevel.Warning, Message = "The file share failed during an upload {Step} ({Failure}); answered 503 or left the rest to the sweeper. {Suppressed} similar lines suppressed.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileUploadsFirst, Level = LogLevel.Warning, Message = "The file share failed during an upload {Step} ({Failure}); answered 503 or left the rest to the sweeper. {Suppressed} similar lines suppressed.")]
     private static partial void LogShareFailure(ILogger logger, string step, string failure, long suppressed);
 
-    [LoggerMessage(EventId = 4011, Level = LogLevel.Error, Message = "A complete found neither the temporary nor the final object of a recorded upload ({Reason}); answered 503.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileUploadsFirst + 1, Level = LogLevel.Error, Message = "A complete found neither the temporary nor the final object of a recorded upload ({Reason}); answered 503.")]
     private static partial void LogMoveFailure(ILogger logger, string reason);
 }

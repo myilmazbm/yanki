@@ -111,9 +111,9 @@ internal sealed partial class VerdictPublishWorker(
         return claimed.Count;
     }
 
-    [LoggerMessage(EventId = 4701, Level = LogLevel.Warning, Message = "The file verdict publication loop failed; retrying on the next tick.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileMessagesFirst + 1, Level = LogLevel.Warning, Message = "The file verdict publication loop failed; retrying on the next tick.")]
     private static partial void LogLoopFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 4702, Level = LogLevel.Warning, Message = "File verdict publication job {JobId} failed on attempt {Attempt}; the queue retries it.")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileMessagesFirst + 2, Level = LogLevel.Warning, Message = "File verdict publication job {JobId} failed on attempt {Attempt}; the queue retries it.")]
     private static partial void LogPublishFailed(ILogger logger, Exception exception, Guid jobId, int attempt);
 }
