@@ -807,6 +807,21 @@ orantılı bir Fenwick ağacından çekilir ve tam `last_seq`'inde biter; gövde
 milisaniye + konum, UUIDv7 düzeninde), yakalama ve sonraki besleme SQL'i okur. Hız ürünün uygulama yolunun hızıdır (tek iş
 parçacığı; geliştirme makinesinde boşta ~32.000, yükte ~21.000 belge/sn).
 
+**Dosya mesajlı indeks ve tanı ölçümleri** (`m4-search-files`, T15). `yanki-seed index … --file-fraction x` üretilen mesajların
+x kadarını dosya mesajı yapar: mesaj üretilen gövdesini açıklama olarak korur (indeksin metni dosyasız kurulumla aynıdır; var
+olan sorgular aynı şeyle karşılaştırılır) ve bir (%70), iki (%20) ya da üç (%10) ek taşır; ad küçük bir dosya sözcükleri
+listesinden bir–üç sözcük, bir ayırıcı (`_`, `-`, boşluk, `.`), bazen bir yıl ya da sayı ve bir uzantıdır
+(`Toplantı_tutanak_2026.docx`); hepsi tohumdan ve konumdan belirlenimcidir. Rapor `fileMessages`'ı yazar.
+`yanki-seed search-bench --index-dir <dizin> --mix <dosya> [--users 200] [--rounds 3] [--limit 20] [--report f]` bir sorgu
+karışımını ürünün indeksine süreç içinde, ürünün `SearchAsync`'iyle ve kullanıcının ürünün `SqlSearchScopeReader`'ının okuduğu
+kapsamlarıyla (kullanıcı başına bir kez, zamanlamadan önce) sorar; istekler tek tek koşar, ilk tur ısınmadır. Karışım
+`yanki-searchbench product-mix`'inkidir, isteğe bağlı `"has": "file"` alanıyla; `in` kullanıcının en çok mesajlı görünür
+konuşması, `from` onun başka bir üyesi, `recent` derlemin son 30 günüdür. Yazdığı, satır başına p50/p99/en çok ve sayfa
+başına ortalama sonuçtur; api düğümünün işi (yetki okuması, HTTP) içinde değildir. `yanki-seed feed-bench [--prepare-files n]
+[--pages 40] [--limit FeedBatchSize] [--rounds 5]` mesajlarını yazmış bir tohumda arama beslemesinin yeniden kurma okumasını
+(ürünün ifadesi) sayfa sayfa ölçer; `--prepare-files n` bir kez en eski n metin mesajını birer bağlı ekli dosya mesajı yapar,
+böylece baştaki sayfalar dosyalı, sonrakiler dosyasızdır. İkisi de tanı içindir, kayıt değildir.
+
 **Arama trafiği** (`yanki-wsload search --url <api http> --ws <api ws> --users <tsv> --mix <json> --out <rapor>`): açık döngü
 `GET /api/v1/search` (`--rate 20`, `--warmup`, `--duration`, `--heavy-share 0.1`); gecikme planlanan andan son bayta. Raporun
 p50/p90/p99/en çok değerleri **her isteğin** dağılımıdır, ne yanıtladıysa (P20 (gs), karar 2; `m3-index4`'ten beri): api

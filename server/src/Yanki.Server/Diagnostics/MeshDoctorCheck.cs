@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
@@ -42,6 +44,23 @@ internal sealed class MeshDoctorCheck(
         }
 
         details["meshPort"] = plan.MeshPort.ToString(CultureInfo.InvariantCulture);
+
+        // The address the listener binds, read and refused exactly as the start reads and refuses it.
+        IPAddress? listenAddress;
+        try
+        {
+            listenAddress = MeshListener.MeshAddress(cluster.Value);
+            details["meshListenAddress"] = listenAddress?.ToString() ?? "every address";
+            if (listenAddress is not null)
+            {
+                MeshListener.RequireOnThisMachine(listenAddress, MeshListener.MachineAddresses());
+            }
+        }
+        catch (YankiStartupException ex)
+        {
+            return Task.FromResult(DoctorResult.Error(ex.Message, details));
+        }
+
         if (plan.JoinsBroadcast)
         {
             // The catch-up margin and the pool it rests on are the broadcast mesh's; a search-only node has neither.
@@ -92,7 +111,7 @@ internal sealed class MeshDoctorCheck(
             return Task.FromResult(DoctorResult.Error(ex.Message, details));
         }
 
-        if (IsListening(plan.MeshPort))
+        if (IsPortTaken(listenAddress, plan.MeshPort, IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()))
         {
             details["portInUse"] = "true";
             return Task.FromResult(DoctorResult.Warning(
@@ -105,8 +124,20 @@ internal sealed class MeshDoctorCheck(
         return Task.FromResult(DoctorResult.Ok("The mesh certificate can serve both sides of a link and the mesh port is free.", details));
     }
 
-    private static bool IsListening(int port) =>
-        IPGlobalProperties.GetIPGlobalProperties()
-            .GetActiveTcpListeners()
-            .Any(endpoint => endpoint.Port == port);
+    /// <summary>
+    /// Whether a listener already holds the port where the mesh listener would bind it: with no listen address
+    /// (every address, IPv4 and IPv6) any listener on the port; with one address, a listener on that address or on
+    /// its family's wildcard (<c>0.0.0.0</c> for IPv4, <c>[::]</c> for IPv6; a dual-mode socket appears as both).
+    /// Reads the system's listener table only: nothing is bound, so the check leaves no listener behind.
+    /// </summary>
+    /// <param name="listenAddress">What <see cref="MeshListener.MeshAddress"/> returns.</param>
+    /// <param name="port">The mesh port.</param>
+    /// <param name="listeners">The machine's active TCP listeners.</param>
+    internal static bool IsPortTaken(IPAddress? listenAddress, int port, IEnumerable<IPEndPoint> listeners) =>
+        listeners.Any(held => held.Port == port && (listenAddress is null || Overlaps(listenAddress, held.Address)));
+
+    private static bool Overlaps(IPAddress listenAddress, IPAddress held) =>
+        held.AddressFamily == listenAddress.AddressFamily &&
+        (held.Equals(listenAddress) ||
+            held.Equals(listenAddress.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any));
 }

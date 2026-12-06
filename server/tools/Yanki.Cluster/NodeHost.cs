@@ -158,6 +158,10 @@ internal static class NodeHost
             "--set", $"Yanki:Node:Id={node.NodeId}",
             "--set", $"Yanki:Cluster:Enabled={(mesh ? "true" : "false")}",
             "--set", $"Yanki:Cluster:MeshPort={node.MeshPort.ToString(CultureInfo.InvariantCulture)}",
+
+            // Every node of the cluster runs on this machine: the mesh listens on loopback only (and the node publishes
+            // 127.0.0.1 as the host its peers dial), so Windows Firewall never asks about a node.
+            "--set", "Yanki:Cluster:MeshListenAddress=127.0.0.1",
             "--set", "Yanki:Cluster:Certificate:Source=Pfx",
             "--set", $"Yanki:Cluster:Certificate:PfxPath={node.PfxPath}",
             "--set", $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={PfxPasswordVariable}",

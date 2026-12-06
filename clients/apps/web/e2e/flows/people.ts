@@ -99,5 +99,10 @@ export const PEOPLE_FILES = {
   keyboard: [73, 74],
 } as const;
 
+/** File search (m4-search-files): the sender of a file without a caption and the one who finds it. */
+export const PEOPLE_SEARCH_FILES = {
+  byName: [78, 79],
+} as const;
+
 // 79 is the last of the rig's seeded users (`RIG_USERS` in rig/rig-info.ts is 80): a new flow raises
 // `RIG_USERS` for its people instead of reusing an ordinal of another flow.

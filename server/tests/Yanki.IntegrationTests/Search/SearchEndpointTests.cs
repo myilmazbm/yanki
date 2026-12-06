@@ -152,6 +152,52 @@ public sealed class SearchEndpointTests : IClassFixture<SearchEndpointTests.Host
         Assert.Equal("""{"results":[]}""", await second.Content.ReadAsStringAsync());
     }
 
+    /// <summary>
+    /// M4 (m4-search-files): <c>has=file</c> is a filter (alone it is a query, any other value is 400) that reaches the
+    /// index, and a hit's files come back with their name ranges; a hit without files has no <c>attachments</c> at all.
+    /// </summary>
+    [Fact]
+    public async Task Has_file_reaches_the_index_and_a_hits_files_come_back_with_their_name_ranges()
+    {
+        Guid user = Guid.CreateVersion7();
+        Guid conversation = Guid.CreateVersion7();
+        Guid sender = Guid.CreateVersion7();
+        _host.Scopes.Set(user, new SearchScopeRead([new SearchScope(conversation, 1, 10)], true, false));
+        var created = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
+        Guid file = Guid.CreateVersion7();
+        _host.Index.Answer = q => q.Scopes.Any(s => s.ConversationId == conversation)
+            ? new SearchIndexPage(
+                SearchIndexStatus.Ok,
+                [
+                    new SearchHitRecord(file, conversation, 2, sender, created, null, string.Empty, [], [
+                        new SearchAttachment("rapor_2024.final.xlsx", "application/vnd.ms-excel", 5_000_000_000, [new SearchHighlight(11, 16)]),
+                        new SearchAttachment("ek.pdf", "application/pdf", 7, []),
+                    ]),
+                    new SearchHitRecord(Guid.CreateVersion7(), conversation, 1, sender, created, null, "final", [new SearchHighlight(0, 5)]),
+                ],
+                ReadOnlyMemory<byte>.Empty)
+            : new SearchIndexPage(SearchIndexStatus.Ok, [], ReadOnlyMemory<byte>.Empty);
+        using HttpClient client = _host.Client(user);
+
+        Assert.Equal(400, await StatusAsync(client, "/api/v1/search?q=a&has="));
+        Assert.Equal(400, await StatusAsync(client, "/api/v1/search?q=a&has=File"));
+        Assert.Equal(400, await StatusAsync(client, "/api/v1/search?has=link"));
+
+        using HttpResponseMessage alone = await client.GetAsync(new Uri("/api/v1/search?has=file", UriKind.Relative));
+        Assert.Equal(200, (int)alone.StatusCode);
+        Assert.True(_host.Index.Queries.Last().HasFile);
+        Assert.Equal(string.Empty, _host.Index.Queries.Last().Text);
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/v1/search?q=final", UriKind.Relative));
+        Assert.False(_host.Index.Queries.Last().HasFile);
+        JsonElement[] hits = [.. JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("results").EnumerateArray()];
+        Assert.Equal(
+            """[{"name":"rapor_2024.final.xlsx","mediaType":"application/vnd.ms-excel","size":"5000000000","highlights":[{"start":11,"end":16}]},{"name":"ek.pdf","mediaType":"application/pdf","size":"7","highlights":[]}]""",
+            hits[0].GetProperty("attachments").GetRawText());
+        Assert.Equal(string.Empty, hits[0].GetProperty("snippet").GetString());
+        Assert.False(hits[1].TryGetProperty("attachments", out _));
+    }
+
     [Fact]
     public async Task A_refused_cursor_is_400_and_a_missing_or_slow_index_is_503_within_the_deadline()
     {

@@ -4,7 +4,7 @@
 // only when it is the pilot's own address, and wait is bounded.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { texts } from '../../../apps/web/e2e/flows/text.ts';
+import { CATALOGS } from '../src/person.ts';
 import {
   activatesControl,
   clickMiss,
@@ -24,7 +24,7 @@ import {
 } from '../src/match.ts';
 import { SEAT_COMMANDS } from '../src/seat.ts';
 
-const both = [texts('tr'), texts('en')];
+const both = [CATALOGS.tr, CATALOGS.en];
 
 describe('the page language', () => {
   it('follows what <html lang> states, and only the two languages the app has', () => {
@@ -36,11 +36,11 @@ describe('the page language', () => {
   });
 
   it('refuses a sign-out in either language, wherever the app offers it', () => {
-    const signOut = both.flatMap((t) => [t.settings('signOut'), t.shell('signOut')]);
+    const signOut = both.flatMap((t) => [t.settingsPage('signOut'), t.shell('signOut')]);
     expect(namedAs(['Oturumu kapat'], signOut)).toBe(true);
     expect(namedAs(['', '  SIGN   OUT '], signOut)).toBe(true);
     // A text that only contains the words is not the button.
-    expect(namedAs([texts('tr').settings('signOutHint')], signOut)).toBe(false);
+    expect(namedAs([CATALOGS.tr.settingsPage('signOutHint')], signOut)).toBe(false);
     // press checks every key that activates the focused control: a menu item takes Shift+Enter.
     for (const key of ['Enter', 'Shift+Enter', 'Space']) expect(activatesControl(key)).toBe(true);
     for (const key of ['Escape', 'Tab', 'ArrowDown']) expect(activatesControl(key)).toBe(false);

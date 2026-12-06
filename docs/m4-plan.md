@@ -659,7 +659,77 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   gerektiğinde sırayı ayırır (`machine-reserved.flag`, yalnız liderindir).
 - `main` doğrulamaları: 89f9f98 (07:59Z) yük altında bilinen tek testle (yüz kullanıcılı sıra testi; tek başına 3/3 geçti);
   829d0db (08:36Z) bütünüyle yeşil (web 41 akış, .NET 1.867 test, kabuk 56 test, ilk yük 245,69 kB).
-- Çalışıyor: `m4-search-files`, `m4-mixseam` (o testin nedeni ve düzeltmesi), `m4-desktop-leave`.
+- `m4-search-files` yazıldı, okundu, ölçümü yinelendi; birleşmedi. İnceleme: ad yalnız kesilmiş kelimeleriyle dizine
+  giriyor, sorgu ise kesilmiyor (`_ . : ' ,` kelimenin içinde kalır); `rapor.pdf` ya da adın tamamı yazılınca sonuç
+  çıkmıyor. Karar: her ad bir kez de **kesilmeden** dizine yazılır (aynı alanların bir değeri daha, aynı konum boşluğuyla);
+  sorgular değişmez, gövdeler M3'teki gibi eşleşir; biçim 5 kalır. Bilinen sınır protokole yazılır: birleşik bir
+  parçanın ortasında biten ad parçası bulunmaz (`rapor_2024.final`). Ölçüm (tanılama; 10 milyon mesaj, taban ve yeni
+  dönüşümlü dört çift): p50 oranı 0,97–1,03, p99'da yeni dört çiftte de daha düşük; dosyalı dizin +%1,6; besleme
+  okumasında dosya mesajı başına ~4 µs. Karar turu döndü (2026-12-06; kilit testi dışında yeşil; kesilmemiş değer dizini
+  %0,56 büyüttü): **bağımsız okuyucu kararımın yetmediğini gösterdi, yanlış varsayım benimdi.** Tek sözcüklük bir sorgu
+  (birleştiricileri içinde kalan) dizinde ancak bütün bir sözcükle eşleşir; `proje_rapor.pdf` tek sözcüktür, o yüzden
+  `proje_rapor` (uzantısız ad: en sık yazılan biçim) ve `rapor.pdf` bulunmuyordu; `rapor_2024` örneğim yalnız noktadan
+  önce rakam olduğu için çalışıyordu. Sorgu tarafı (yürüyüş ve eşleştiriciler: ölçülmüş sıcak yol) değişmez. **İkinci ve
+  son karar turu** (uygula, bağımsız oku, düzelt): ad, kişinin yazabileceği biçimleriyle dizine girer; iki tarafta aynı
+  çözümleme koştuğu için dizin kişinin yazabileceği dizgileri tutar. Biçimler: kesilmiş kelimeler ve adın tamamı (bugünkü);
+  son uzantısı olmadan ad; yalnız birleştiricilerle ayrılmış her parça dizisinin içinde, parça sınırlarında başlayıp biten
+  iki ve daha çok parçalı her alt dizgi (6 parçaya kadar; daha uzun dizide yalnız başından başlayan ya da sonunda biten).
+  Bir şey katmayan biçim yazılmaz; ad başına en çok 16 ek biçim; biçim numarası 5 kalır. Tur önce `main`i dala alır
+  (yerel adres koruması) ve dizin boyutunu yeniden ölçer (%3'ü aşarsa gecikme karşılaştırması yinelenir). Kalan sınır
+  protokole yazılır: sözcüğün yarısı, bir parça dizisinden ötekine geçen tırnaklı öbek, sınırın dışında kalan biçimler.
+- **Liderin üç kaydı (2026-12-06)**: (a) pilot 08:04–08:06Z arasında benim hatamla durdu: sıra ayırmak için
+  oluşturduğum `machine-reserved.flag` pilotun durdurma dosyasıdır; o günün satırına gerçek nedeniyle yazılır; dosya
+  yalnız kayıtlı ölçüm içindir, sıra betiğim artık onu kullanmaz. (b) `m4-web-files` birleştikten sonraki üç "bütünüyle
+  yeşil" doğrulama tam değildi: pilot aracının tür denetimi `main`de düşüyordu (web'in tembel kataloglara taşınan
+  metinlerini eski yerinde arıyor) ve derleme önbelleği eski başarıyı geri oynatıyordu (araç web kaynaklarını bildirmeden
+  okuyor); çalışan pilot etkilenmedi (kendi klasöründeki derlenmiş kopyadan çalışır). Doğrulama betiği artık önbelleksiz
+  koşar; düzeltme `m4-pilot-keys`. (c) Sahibin ekranındaki 32 "Windows Güvenliği" penceresi güvenlik duvarı bildirimidir
+  ve bizim bütünleştirme testlerimizden gelir: ağ dinleyicisi bütün adresleri dinler, her yeni çalışma klasöründe iki
+  program için Windows bir kez sorar. Pencerelere ve kurallara dokunulmadı (sahibin); neden `m4-loopback-mesh` ile
+  kalkar: ağ dinleyicisine isteğe bağlı dinleme adresi, geliştirme makinesinde her düğüm yalnız yerel adreste, bunu
+  koruyan bir denetim.
+- `m4-mixseam` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). Haftalardır "nedeni belirsiz" diye izlenen
+  yüz kullanıcılı sıra testi: **sunucu doğruydu, test yanlış yerde düşüyordu**. Okuyucusu geride kalan bağlantının
+  gönderim kuyruğu (256 çerçeve) taşar; sunucu o konuşmanın kuyruktaki çerçevelerini atar ve ilk atılanın yerine
+  "yeniden eşitle" koyar (protokolün "Sınırlar ve hız" kuralı). Test bunu hata sayıyordu; artık bir istemcinin yaptığını
+  yapıyor (iki su işaretini tutar, geçmişi ve değişiklikleri onlardan sonra okur, canlı okumaya döner). Denetimi
+  gevşemedi, iki yerde sıkılaştı: canlıda iki kez görülen değişiklik düşürür; ilk "yeniden eşitle" geldiğinde elde sıra
+  boşluğu tutulamaz. Bilerek açılan boşlukla düştüğü gösterildi. O günkü düşüşte hangi bağlantıların taştığı bilinmiyor
+  (sayaç taşma olaylarını sayıyor, çerçeveleri değil; test artık bağlantı başına aldığı çerçeveyi yazıyor). Kalan küçük iş
+  (bir sonraki küçük düzeltme paketine): `yanki.realtime.delivery.resync_required` sayacı belgelendiği gibi yalnız
+  gerçekten kuyruğa konan çerçeveyi saysın (bugün her taşma olayını sayıyor).
+- `m4-pilot-keys` birleşti (2026-12-06): pilot aracı web'in taşınan metinlerini yeni yerinde arıyor, eksik anahtar artık
+  açık bir hatadır; araç ve masaüstü koşumu web'in kaynaklarını kullandığını bildirir. `main` bundan sonra ilk kez
+  önbelleksiz, bütünüyle doğrulandı (32880a1, 09:55Z).
+- `m4-loopback-mesh` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi). **Geliştirme makinesinde bizim hiçbir
+  programımız yerel adres dışında dinlemez.** Ağ dinleyicisi isteğe bağlı bir dinleme adresi aldı
+  (`Yanki:Cluster:MeshListenAddress`): verilmezse eskisi gibi her adreste dinler (ayrı makinelerdeki düğümler); verilirse
+  yalnız o adreste dinler ve düğüm eşlerinin arayacağı ad olarak kayda bu adresi yazar (aksi halde tek makinedeki küme
+  kurulamıyordu: eşler makine adını arıyordu). Reddedilenler, hepsi ayarın adıyla ve açılışta: ana bilgisayar adı,
+  belirsiz/yayın adresi, bağlantı yerel adres, bu makinenin hiçbir ağ kartında olmayan adres. Test düğümleri ve küme
+  aracı `127.0.0.1` verir. Koruma: bütünleştirme testlerinin kurduğu her sunucu ve akışların test düğümü, yerel adres
+  dışında dinleyecekse bir şey bağlanmadan önce açılmayı reddeder; testin başlattığı `yanki.exe` hem bağımsız değişkenleriyle
+  hem açtığı soketlerle denetlenir. Kanıt: güvenlik duvarının hiç görmediği bir çalışma klasöründe bütün .NET testleri ve
+  web akışları koştu; o klasörü anan kural sayısı önce de sonra da 0, pencere yok. Liderin kararları: koruma sınıfı ürün
+  derlemesinde durur ama ürün onu hiç kaydetmez (test düğümü ürünün kendi giriş noktasını çalıştırdığı için); test düğümüne
+  tanınan iç erişim öteki test projeleriyle aynı yerde, proje dosyasında; yönetim API belgesindeki düğüm satırı düzeltildi.
+  `yanki doctor`'a dinleme adresi satırı küçük düzeltme paketine kaldı.
+- `main` doğrulaması: 6d97168 (2026-12-06 11:22Z) önbelleksiz, bütünüyle yeşil (web 41 akış; .NET 1.880 test, 20 atlanan;
+  kabuk 56 test iki özellik kümesiyle; ilk yük 245,69 kB). Ardından sahibin izniyle güvenlik duvarında ana klasörün ve
+  bitmiş `m4-mixseam` klasörünün 8 kuralı silindi; arama paketinin klasörüne ait 4 kural o klasör bitince silinir.
+- İzleme listesine: sözleşme akışı `search_wire` yük altındaki bir tam koşuda 9. adımda bir kez 503 aldı (tek başına ve
+  yinelenen tam koşuda geçti).
+- `m4-followups-2` birleşti (2026-12-06; yazıldı, bağımsız okundu, düzeltildi): (1) yeniden eşitleme sayacı, taşma
+  nedeninde yalnız taşmanın kuyruğa gerçekten koyduğu çerçeveyi sayar (konuşmanın çerçevesi zaten bekliyorsa ikincisi
+  konmaz, sayılmaz); kuyruğa giren çerçevenin olağan yolunda yeni dal, kilit ya da ayırma yok. **Liderin kararı:** sayaç
+  "kuyruğa konan"ı sayar, "istemcinin aldığı"nı değil: gönderilmeden tam yeniden eşitlemenin yerini aldığı çerçeve de
+  sayılmıştır; tam eşitlik gönderim anında saymayı (çıkış yolunda değişiklik) gerektirirdi, bu sayı onu hak etmiyor.
+  Görev yazımdaki "alınan çerçeveye eşit" sözü fazlaydı; belge kodun yaptığını söyler. Öteki nedenler (yeniden oynatma,
+  gelen çerçeve) kuyruğa verdikleri her çerçeveyi sayar; bu da belgede. (2) Yönetici dosya ekranı durgun yükleme
+  parçaları serisini gösterir (iki dilde; yönetici parçası tembel, ilk yük değişmedi). (3) `yanki doctor`'ın ağ satırı
+  dinleme adresini gösterir; makinede olmayan adres, açılışın kendi iletisiyle **hata** satırıdır; kapı denetimi
+  dinleyicinin gerçekten bağlanacağı adrese bakar ve kendisi hiçbir şey dinlemez.
+- Çalışıyor: `m4-search-files` (ikinci ve son karar turu), `m4-desktop-leave`.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

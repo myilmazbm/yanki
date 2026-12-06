@@ -82,6 +82,8 @@
     <InternalsVisibleTo Include="Yanki.IntegrationTests" />
     <InternalsVisibleTo Include="Yanki.UnitTests" />
     <InternalsVisibleTo Include="Yanki.ContractTests" />
+    <!-- The web flows' test node (server/tools/Yanki.TestNode) adds LoopbackGuardService to the host it starts. -->
+    <InternalsVisibleTo Include="yanki-testnode" />
   </ItemGroup>
 
 </Project>

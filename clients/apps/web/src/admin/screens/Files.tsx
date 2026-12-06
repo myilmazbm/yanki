@@ -45,7 +45,7 @@ const UNITS = { B: 1, KiB: 1024, MiB: 1024 * 1024 } as const;
 type Unit = keyof typeof UNITS;
 
 /**
- * The file series of `metrics_1m` (docs/operations.md 13.6, 14.6: the five the server keeps per
+ * The file series of `metrics_1m` (docs/operations.md 13.6, 14.6: the six the server keeps per
  * minute), drawn as the metrics screen draws every series.
  */
 const FILE_SERIES = [
@@ -53,6 +53,7 @@ const FILE_SERIES = [
   'files.verdicts{outcome=failed}',
   'files.check_ms',
   'http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}',
+  'files.upload_stalled_parts',
   'files.sweep_stopped',
 ] as const;
 type FileSeries = (typeof FILE_SERIES)[number];
@@ -690,7 +691,7 @@ function detailText(t: AdminTranslate, detail: string | undefined): string {
   return t(DETAIL_KEY[detail as keyof typeof DETAIL_KEY]);
 }
 
-/** The five file series over the last 24 hours, one series at a time, one chart per node. */
+/** The six file series over the last 24 hours, one series at a time, one chart per node. */
 function FileNumbers() {
   const t = useT(adminMessages);
   const api = useAdminApi();
@@ -764,6 +765,7 @@ const SERIES_TEXT = {
     label: 'seriesUploadPart',
     hint: 'seriesUploadPartHint',
   },
+  'files.upload_stalled_parts': { label: 'seriesStalled', hint: 'seriesStalledHint' },
   'files.sweep_stopped': { label: 'seriesSweep', hint: 'seriesSweepHint' },
 } as const satisfies Record<FileSeries, { label: string; hint: string }>;
 

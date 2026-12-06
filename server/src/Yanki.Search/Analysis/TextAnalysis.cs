@@ -1,3 +1,4 @@
+using System.Globalization;
 using Lucene.Net.Analysis;
 using Lucene.Net.Analysis.Miscellaneous;
 using Lucene.Net.Analysis.Standard;
@@ -41,6 +42,14 @@ internal static class TextAnalysis
     /// <summary>The Lucene version the analyzers and the index follow.</summary>
     public const LuceneVersion Version = LuceneVersion.LUCENE_48;
 
+    /// <summary>
+    /// M4 (m4-search-files): positions between two values of one text field (the caption and each attachment's name,
+    /// index format 5). A phrase matches adjacent positions only (<see cref="Query.ClauseMatcher"/>), so any gap keeps a
+    /// phrase from running from the caption into a name or from one name into the next; a large one also keeps any later
+    /// closeness rule from doing so.
+    /// </summary>
+    public const int ValueGap = 1_000;
+
     /// <summary>The analyzer an index writer uses: exact for <see cref="IndexFields.Exact"/>, stemmed for <see cref="IndexFields.Stem"/>.</summary>
     public static Analyzer Indexing => IndexAnalyzer.Value;
 
@@ -70,8 +79,37 @@ internal static class TextAnalysis
         return tokens;
     }
 
+    /// <summary>
+    /// M4 (m4-search-files): a file name cut into words before analysis. The word-break rules keep some punctuation
+    /// inside a word (<c>rapor_2024.final.xlsx</c> is one token: <c>_</c> joins letters and digits, <c>.</c> and <c>:</c>
+    /// join letters, <c>,</c> and <c>;</c> join digits, the apostrophe joins letters); in a name every such character
+    /// separates, so each part and the extension are words of their own. Every punctuation, separator and control character
+    /// and every math, currency and modifier symbol becomes a space, one unit for one unit, so the analyzer's offsets are
+    /// offsets in the name (highlights); letters, digits, marks, format characters, other symbols (the circled letters are
+    /// letters to the word-break rules and fold to ASCII; emoji are never inside a word) and surrogates stay
+    /// (<c>FileSearchTests</c> holds the rule to the tokenizer over the whole basic plane).
+    /// </summary>
+    public static string NameWords(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return string.Create(name.Length, name, static (span, source) =>
+        {
+            for (int i = 0; i < source.Length; i++)
+            {
+                char c = source[i];
+                span[i] = Separates(c) ? ' ' : c;
+            }
+        });
+    }
+
+    private static bool Separates(char c) =>
+        char.IsPunctuation(c) || char.IsSeparator(c) || char.IsControl(c)
+        || char.GetUnicodeCategory(c) is UnicodeCategory.MathSymbol or UnicodeCategory.CurrencySymbol or UnicodeCategory.ModifierSymbol;
+
     private sealed class ChainAnalyzer(bool stem) : Analyzer
     {
+        public override int GetPositionIncrementGap(string fieldName) => ValueGap;
+
         protected override TokenStreamComponents CreateComponents(string fieldName, TextReader reader)
         {
             var tokenizer = new StandardTokenizer(Version, reader);

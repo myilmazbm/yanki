@@ -15,12 +15,19 @@ internal sealed class FramePump : IAsyncDisposable
     private readonly Channel<ServerFrame> _frames = Channel.CreateUnbounded<ServerFrame>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
+    private int _resyncs;
 
     public FramePump(RealtimeTestClient client)
     {
         _client = client;
         _loop = Task.Run(ReadAsync);
     }
+
+    /// <summary>
+    /// How many <c>ResyncRequired</c> frames the connection has received so far, whoever reads the queue: a test learns
+    /// whose outbound queue overflowed, the server's counter says only how often.
+    /// </summary>
+    public int ResyncsReceived => Volatile.Read(ref _resyncs);
 
     /// <summary>The next frame the connection received.</summary>
     public ValueTask<ServerFrame> NextAsync(CancellationToken cancellationToken) => _frames.Reader.ReadAsync(cancellationToken);
@@ -71,6 +78,11 @@ internal sealed class FramePump : IAsyncDisposable
             while (true)
             {
                 ServerFrame frame = await _client.ExpectFrameAsync(_stop.Token);
+                if (frame.BodyCase == ServerFrame.BodyOneofCase.ResyncRequired)
+                {
+                    Interlocked.Increment(ref _resyncs);
+                }
+
                 await _frames.Writer.WriteAsync(frame, _stop.Token);
             }
         }

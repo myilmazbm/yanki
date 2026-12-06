@@ -826,7 +826,7 @@ export class ScriptedClient extends Person {
   async #editBody(body: string): Promise<Outcome> {
     const row = messageRows(this.page, this.t, body);
     await rowMenu(this.page, row, this.t, this.t.actions('edit'));
-    const editor = this.page.getByRole('textbox', { name: this.t.composer('editLabel') });
+    const editor = this.page.getByRole('textbox', { name: this.t.composerParts('editLabel') });
     await visible(editor);
     const next = `${body.replace(/ #\d+-\d+$/, '')} (düzeltme) #${String(this.ordinal)}-${String((this.#counter += 1))}`;
     await editor.fill(next);
@@ -877,10 +877,12 @@ export class ScriptedClient extends Person {
     const field = composer(this.page, this.t);
     await field.click();
     await field.pressSequentially('@', { delay: 50 });
-    const picker = this.page.getByRole('listbox', { name: this.t.composer('mentionListLabel') });
+    const picker = this.page.getByRole('listbox', {
+      name: this.t.composerParts('mentionListLabel'),
+    });
     const options = picker.getByRole('option');
     await visible(options.first());
-    const everyone = picker.getByRole('option', { name: this.t.composer('everyoneDetail') });
+    const everyone = picker.getByRole('option', { name: this.t.composerParts('everyoneDetail') });
     const people = (await options.count()) - (await everyone.count());
     if (people <= 0 || Math.random() < 0.03) {
       if ((await everyone.count()) === 0) {

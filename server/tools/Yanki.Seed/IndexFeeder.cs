@@ -109,13 +109,15 @@ internal sealed class GeneratedFeedReader : ISearchFeedReader, IDisposable
     private readonly SeedIds _ids;
     private readonly DateTime _from;
     private readonly double _msPerMessage;
+    private readonly double _fileFraction;
     private readonly CancellationTokenSource _stop = new();
     private Channel<SearchFeedPage>? _pages;
     private Task? _producer;
     private Guid? _last;
 
-    public GeneratedFeedReader(ISearchFeedReader sql, SeedPlan plan, SeedIds ids, DateTime from, DateTime to)
+    public GeneratedFeedReader(ISearchFeedReader sql, SeedPlan plan, SeedIds ids, DateTime from, DateTime to, double fileFraction = 0)
     {
+        _fileFraction = fileFraction;
         _sql = sql;
         _plan = plan;
         _ids = ids;
@@ -127,6 +129,9 @@ internal sealed class GeneratedFeedReader : ISearchFeedReader, IDisposable
     public IndexStream Stream { get; }
 
     public long Generated { get; private set; }
+
+    /// <summary>Generated documents that are file messages (m4-search-files, <c>--file-fraction</c>).</summary>
+    public long Files { get; private set; }
 
     public Task<SearchFeedPage> ReadNewMessagesAsync(Guid? afterMessageId, TimeSpan settleMargin, int limit, CancellationToken cancellationToken) =>
         _sql.ReadNewMessagesAsync(afterMessageId, settleMargin, limit, cancellationToken);
@@ -222,10 +227,12 @@ internal sealed class GeneratedFeedReader : ISearchFeedReader, IDisposable
                         _ids.User(sender),
                         DateTime.UnixEpoch.AddMilliseconds(ms),
                         null,
-                        Text.Body(ref body));
+                        Text.Body(ref body),
+                        _fileFraction > 0 ? FileNames.Attachments(seed, at, _fileFraction) : null);
                 });
                 position += drawn.Count;
                 List<SearchDocument> documents = [.. page];
+                Files += documents.Count(d => d.Attachments is not null);
 
                 Generated = position;
                 await writer.WriteAsync(new SearchFeedPage(documents, [], documents[^1].MessageId), cancellationToken);
@@ -254,13 +261,14 @@ internal static class IndexFeeder
         string? reportPath = arguments.String("--report");
         int rowsPerSecond = arguments.Int("--rows-per-second", 0);
         int batch = arguments.Int("--feed-batch", new SearchOptions().FeedBatchSize);
+        double fileFraction = arguments.Double("--file-fraction", 0);
         arguments.String("--connection");
         List<string> unused = [.. arguments.Unused()];
-        if (unused.Count > 0 || directory is null || !Path.IsPathFullyQualified(directory))
+        if (unused.Count > 0 || directory is null || !Path.IsPathFullyQualified(directory) || fileFraction is < 0 or > 1)
         {
             await error.WriteLineAsync(unused.Count > 0
                 ? $"Unknown option(s) for 'index': {string.Join(", ", unused)}."
-                : "--index-dir <fully qualified directory> is required.");
+                : "--index-dir <fully qualified directory> is required; --file-fraction is 0 to 1.");
             return 2;
         }
 
@@ -303,7 +311,7 @@ internal static class IndexFeeder
         // The stream spans the seed's history up to an hour before its anchor: every id is below the rebuild's bound.
         DateTime from = anchor - TimeSpan.FromDays(parameters.Days);
         DateTime to = anchor - TimeSpan.FromHours(1);
-        using var reader = new GeneratedFeedReader(new SqlSearchFeedReader(connections), plan, ids, from, to);
+        using var reader = new GeneratedFeedReader(new SqlSearchFeedReader(connections), plan, ids, from, to, fileFraction);
         var rebuilder = new SearchRebuilder(
             engine,
             reader,
@@ -353,7 +361,8 @@ internal static class IndexFeeder
             bytes,
             batch,
             rowsPerSecond,
-            Environment.ProcessorCount);
+            Environment.ProcessorCount,
+            reader.Files);
         string json = JsonSerializer.Serialize(report, IndexReportJson.Default.IndexReport);
         if (reportPath is not null)
         {
@@ -470,8 +479,82 @@ internal sealed record IndexReport(
     long? Bytes,
     int FeedBatch,
     int RowsPerSecond,
-    int ProcessorCount);
+    int ProcessorCount,
+    long FileMessages);
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(IndexReport))]
 [System.Text.Json.Serialization.JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase)]
 internal sealed partial class IndexReportJson : System.Text.Json.Serialization.JsonSerializerContext;
+
+/// <summary>
+/// The file messages of <c>yanki-seed index --file-fraction x</c> (m4-search-files): position <c>at</c> of the stream is a
+/// file message with probability x; it keeps its generated body as its caption (so the text of the index is the same
+/// as without files, and the existing queries compare like with like) and carries one attachment (70 %), two (20 %) or
+/// three (10 %), each named from a small vocabulary of file words, a separator, sometimes a year or a number, and an
+/// extension (<c>rapor_2026.xlsx</c>, <c>Toplantı Tutanağı-3.docx</c>). Deterministic for one seed and position.
+/// </summary>
+internal static class FileNames
+{
+    private static readonly string[] Words =
+    [
+        "rapor", "bütçe", "sunum", "fatura", "sözleşme", "teklif", "tutanak", "toplantı", "plan", "liste", "özet", "taslak",
+        "form", "çizelge", "analiz", "proje", "satış", "maliyet", "envanter", "bordro", "kampanya", "şartname", "ihale",
+        "tasarım", "ekran", "görüntü", "fotoğraf", "kayıt", "yedek", "döküm", "belge", "dilekçe", "onay", "rehber",
+        "kılavuz", "müşteri", "tedarikçi", "sipariş", "stok", "hedef", "performans", "denetim", "risk", "eğitim", "takvim",
+        "final", "revize", "yeni", "eski", "son",
+    ];
+
+    private static readonly (string Extension, string MediaType)[] Types =
+    [
+        ("pdf", "application/pdf"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("zip", "application/zip"),
+        ("txt", "text/plain"),
+    ];
+
+    private static readonly string[] Separators = ["_", "-", " ", "."];
+
+    /// <summary>The attachments of position <paramref name="at"/>, or null when it is a text message.</summary>
+    public static IReadOnlyList<SearchAttachment>? Attachments(ulong seed, long at, double fraction)
+    {
+        SplitMix rng = SplitMix.For(seed, 24, at);
+        if (rng.NextDouble() >= fraction)
+        {
+            return null;
+        }
+
+        double count = rng.NextDouble();
+        var files = new SearchAttachment[count < 0.7 ? 1 : count < 0.9 ? 2 : 3];
+        for (int i = 0; i < files.Length; i++)
+        {
+            var name = new System.Text.StringBuilder();
+            int words = 1 + rng.NextInt(3);
+            string separator = Separators[rng.NextInt(Separators.Length)];
+            for (int w = 0; w < words; w++)
+            {
+                string word = Words[rng.NextInt(Words.Length)];
+                name.Append(w == 0 ? char.ToUpper(word[0], CultureInfo.GetCultureInfo("tr-TR")) + word[1..] : separator + word);
+            }
+
+            double suffix = rng.NextDouble();
+            if (suffix < 0.3)
+            {
+                name.Append(separator).Append(2020 + rng.NextInt(7));
+            }
+            else if (suffix < 0.45)
+            {
+                name.Append('-').Append(1 + rng.NextInt(20));
+            }
+
+            (string extension, string mediaType) = Types[rng.NextInt(Types.Length)];
+            name.Append('.').Append(extension);
+            files[i] = new SearchAttachment(name.ToString(), mediaType, 1_000 + rng.NextInt(5_000_000));
+        }
+
+        return files;
+    }
+}

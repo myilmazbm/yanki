@@ -22,6 +22,7 @@ public sealed record SearchResponse(
 /// <param name="Snippet">A fragment of the indexed raw body (at most 200 UTF-16 units, provisional); shown as plain text.</param>
 /// <param name="Highlights">[start, end) ranges in UTF-16 units of the snippet, ascending, not overlapping.</param>
 /// <param name="ParentId">The thread root of a reply; omitted on a root.</param>
+/// <param name="Attachments">M4: the message's files in position order, each with the ranges of its name that matched; omitted when it has none.</param>
 public sealed record SearchResultDto(
     Guid MessageId,
     Guid ConversationId,
@@ -30,7 +31,8 @@ public sealed record SearchResultDto(
     [property: JsonConverter(typeof(ChatTimestampConverter))] DateTimeOffset CreatedAt,
     string Snippet,
     IReadOnlyList<HighlightDto> Highlights,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ParentId = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ParentId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SearchAttachmentDto>? Attachments = null)
 {
     /// <summary>Never the snippet.</summary>
     public override string ToString() => $"SearchResultDto {{ MessageId = {MessageId}, Seq = {Seq} }}";
@@ -40,3 +42,18 @@ public sealed record SearchResultDto(
 public sealed record HighlightDto(
     [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Start,
     [property: JsonNumberHandling(JsonNumberHandling.Strict)] int End);
+
+/// <summary>M4: one file of a hit. No scan state: the timeline shows it.</summary>
+/// <param name="Name">The name the sender gave (1–100 UTF-16 units).</param>
+/// <param name="MediaType">Its media type.</param>
+/// <param name="Size">Bytes (an int64 string).</param>
+/// <param name="Highlights">[start, end) ranges in UTF-16 units of the name that matched the query, ascending, not overlapping (the snippet's rule); empty when none did.</param>
+public sealed record SearchAttachmentDto(
+    string Name,
+    string MediaType,
+    [property: JsonNumberHandling(ChatJson.LongAsString)] long Size,
+    IReadOnlyList<HighlightDto> Highlights)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"SearchAttachmentDto {{ MediaType = {MediaType}, Size = {Size} }}";
+}

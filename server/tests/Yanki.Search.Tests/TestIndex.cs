@@ -53,8 +53,8 @@ internal sealed class TestIndex : IAsyncDisposable
 
     public static SearchDeletion Deletion(SearchDocument message) => new(message.MessageId, message.ConversationId, message.Seq, message.CreatedAt);
 
-    public async Task<SearchIndexPage> SearchAsync(string text, IReadOnlyList<SearchScope> scopes, int limit = 50, ReadOnlyMemory<byte> cursor = default, IReadOnlyList<Guid>? senders = null, DateTime? after = null, DateTime? before = null) =>
-        await Handle.SearchAsync(new SearchIndexQuery(text, scopes, senders ?? [], after, before, limit, cursor), CancellationToken.None);
+    public async Task<SearchIndexPage> SearchAsync(string text, IReadOnlyList<SearchScope> scopes, int limit = 50, ReadOnlyMemory<byte> cursor = default, IReadOnlyList<Guid>? senders = null, DateTime? after = null, DateTime? before = null, bool hasFile = false) =>
+        await Handle.SearchAsync(new SearchIndexQuery(text, scopes, senders ?? [], after, before, limit, cursor, hasFile), CancellationToken.None);
 
     /// <summary>Every page of a query, followed through its cursors.</summary>
     public async Task<List<SearchHitRecord>> SearchAllAsync(SearchIndexQuery query)

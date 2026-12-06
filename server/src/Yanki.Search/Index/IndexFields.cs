@@ -19,6 +19,12 @@ namespace Yanki.Search.Index;
 /// no sender (neither term nor values). A seq the repair found no row for is a <see cref="SeqPlaceholder">seq placeholder</see>: the same
 /// fields under a key derived from the conversation and the seq, <see cref="Placeholder"/> = 2. Neither matches text or
 /// is ever a result; they are there to be counted. Text fields carry no norms (nothing scores).
+/// Index format 5 (m4-search-files): a file message's attachment names are further values of <see cref="Exact"/> and
+/// <see cref="Stem"/> after the body, each in its <see cref="Analysis.NameForms">forms</see>: cut into words by
+/// <see cref="Analysis.TextAnalysis.NameWords"/>, the whole name uncut, the name without its extension and the joined
+/// runs' forms (at most 16 beyond the first two), every value <see cref="Analysis.TextAnalysis.ValueGap"/> positions
+/// from the next; its attachments are stored (<see cref="Files"/>), and it holds the term <see cref="FileTerm"/> in
+/// <see cref="HasFile"/>.
 /// </remarks>
 internal static class IndexFields
 {
@@ -43,6 +49,21 @@ internal static class IndexFields
 
     /// <summary>The raw body, stored: snippets come from it (T10).</summary>
     public const string Body = "body";
+
+    /// <summary>
+    /// M4 (index format 5): <see cref="FileTerm"/> on a message with attachments, absent elsewhere: <c>has=file</c>'s
+    /// postings, so the filter can lead a walk like <c>from</c> (<see cref="Sender"/>). Documents only, not stored.
+    /// </summary>
+    public const string HasFile = "k";
+
+    /// <summary>The one term of <see cref="HasFile"/>.</summary>
+    public const string FileTerm = "file";
+
+    /// <summary>
+    /// M4 (index format 5): one stored value per attachment, in position order: size, media type and name separated by
+    /// a line feed (the name last, so it is read whole). The hit carries them.
+    /// </summary>
+    public const string Files = "f";
 
     /// <summary>The thread root of a reply, stored as 16 bytes; absent on a root.</summary>
     public const string Parent = "p";
@@ -81,7 +102,7 @@ internal static class IndexFields
     public const long SeqPlaceholderMark = 2;
 
     /// <summary>The stored fields a hit reads.</summary>
-    public static readonly ISet<string> HitStoredFields = new HashSet<string>(StringComparer.Ordinal) { Body, Parent };
+    public static readonly ISet<string> HitStoredFields = new HashSet<string>(StringComparer.Ordinal) { Body, Parent, Files };
 
     /// <summary>The text fields' type: tokenized with positions (phrases, K9), not stored, no norms (P20 (eg)).</summary>
     private static readonly FieldType TextType = CreateTextType();
@@ -152,7 +173,37 @@ internal static class IndexFields
             document.Add(new StoredField(Parent, parent.ToByteArray()));
         }
 
+        if (message.Attachments is { Count: > 0 } attachments)
+        {
+            document.Add(new StringField(HasFile, FileTerm, Field.Store.NO));
+            foreach (SearchAttachment attachment in attachments)
+            {
+                // The name's forms (the cut words, the whole name, the forms a person types): a query is not cut, so a
+                // name is held in the strings a person can type, each one more value.
+                foreach (Analysis.NameForm form in Analysis.NameForms.Of(attachment.Name ?? string.Empty))
+                {
+                    document.Add(new Field(Exact, form.Text, TextType));
+                    document.Add(new Field(Stem, form.Text, TextType));
+                }
+
+                document.Add(new StoredField(Files, EncodeFile(attachment)));
+            }
+        }
+
         return document;
+    }
+
+    /// <summary>A <see cref="Files"/> value.</summary>
+    public static string EncodeFile(SearchAttachment attachment) =>
+        string.Create(CultureInfo.InvariantCulture, $"{attachment.Size}\n{attachment.MediaType}\n{attachment.Name}");
+
+    /// <summary>The attachment of a <see cref="Files"/> value; null when it does not parse (never written so).</summary>
+    public static SearchAttachment? DecodeFile(string value)
+    {
+        string[] parts = value.Split('\n', 3);
+        return parts.Length == 3 && long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long size)
+            ? new SearchAttachment(parts[2], parts[1], size)
+            : null;
     }
 
     /// <summary>

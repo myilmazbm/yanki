@@ -1,5 +1,7 @@
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using Yanki.Core.Diagnostics;
 using Yanki.Core.Sessions;
 using Yanki.Realtime.Configuration;
 using Yanki.Realtime.Connections;
@@ -193,6 +195,86 @@ public sealed class ClientConnectionTests : IDisposable
         await loop.WaitAsync(TestTimeouts.Default);
 
         Assert.Null(socket.ClosedWith);
+    }
+
+    [Fact]
+    public async Task ResyncCounter_CountsOnlyTheResyncFramesAnOverflowReallyQueued()
+    {
+        using var deliveryMetrics = new DeliveryMetrics(_meterFactory);
+        long counted = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (ReferenceEquals(instrument.Meter.Scope, _meterFactory)
+                && instrument.Name == YankiInstruments.Delivery.ResyncRequired)
+            {
+                l.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => Interlocked.Add(ref counted, value));
+        listener.Start();
+
+        var socket = new FakeWebSocket();
+        var connection = new ClientConnection(
+            Guid.CreateVersion7(), socket, new RealtimeOptions { OutboundQueueCapacity = 3 }, _metrics,
+            TimeProvider.System, NullLogger.Instance, "127.0.0.1", deliveryMetrics);
+        Guid c = Guid.CreateVersion7();
+        Guid d = Guid.CreateVersion7();
+        Guid e = Guid.CreateVersion7();
+        int pong = 0;
+        bool Send(Guid conversation) => connection.Enqueue(ServerFrames.Pong(pong++, DateTimeOffset.UnixEpoch), conversation, ephemeral: false);
+
+        // First overflow of C: its three frames become one ResyncRequired{[C]}.
+        Send(c);
+        Send(c);
+        Send(c);
+        Assert.False(Send(c));
+        Assert.Equal(1, Interlocked.Read(ref counted));
+        Assert.Equal(1, connection.QueuedFrames);
+
+        // C overflows again while its resync still waits: frames of C are dropped, no second resync is queued.
+        Send(c);
+        Send(c);
+        Assert.False(Send(c));
+        Assert.Equal(1, Interlocked.Read(ref counted));
+        Assert.Equal(1, connection.QueuedFrames);
+
+        // Same, with no frame of C left to drop: the waiting resync covers it.
+        Send(d);
+        Send(d);
+        Assert.False(Send(c));
+        Assert.Equal(1, Interlocked.Read(ref counted));
+        Assert.Equal(3, connection.QueuedFrames);
+
+        // A conversation the queue holds nothing of: the queue (the waiting resync of C included) becomes one full resync.
+        Assert.False(Send(e));
+        Assert.Equal(2, Interlocked.Read(ref counted));
+        Assert.Equal(1, connection.QueuedFrames);
+
+        // After the queue was cleared, C's resync no longer waits: its next overflow queues one again.
+        Send(c);
+        Send(c);
+        Assert.False(Send(c));
+        Assert.Equal(3, Interlocked.Read(ref counted));
+        Assert.Equal(2, connection.QueuedFrames);
+
+        Task loop = connection.RunOutboundAsync(CancellationToken.None);
+        connection.RequestClose(RealtimeCloseCodes.Normal, "done");
+        await loop.WaitAsync(TestTimeouts.Default);
+
+        // What really left the queue: the full resync, then C's second one (the first was replaced by the full).
+        Assert.Collection(
+            socket.SentPayloads,
+            full =>
+            {
+                using JsonDocument document = JsonDocument.Parse(full);
+                Assert.True(document.RootElement.GetProperty("resyncRequired").GetProperty("full").GetBoolean());
+            },
+            conversation =>
+            {
+                using JsonDocument document = JsonDocument.Parse(conversation);
+                Assert.Equal(c.ToString("D"), document.RootElement.GetProperty("resyncRequired").GetProperty("conversationIds")[0].GetString());
+            });
     }
 
     [Fact]

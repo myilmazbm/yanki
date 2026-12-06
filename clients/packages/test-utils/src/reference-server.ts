@@ -663,6 +663,112 @@ function searchTokens(text: string): SearchToken[] {
   return tokens;
 }
 
+/**
+ * M4 (T15): words as the node's tokenizer keeps them, roughly (Unicode word boundaries): `_` joins
+ * any two word characters, `.` and `'` two letters or two digits, `:` two letters, `,` and `;` two
+ * digits; folded like `searchTokens`. Enough for the names the flows use (`rapor_2024.final.xlsx`
+ * is `rapor_2024` and `final.xlsx`), not a full implementation of the rules.
+ */
+function joinedTokens(text: string): SearchToken[] {
+  const word = /[\p{L}\p{N}\p{M}]/u;
+  const letter = /[\p{L}\p{M}]/u;
+  const digit = /\p{N}/u;
+  const joins = (c: string, prev: string, next: string): boolean => {
+    const letters = letter.test(prev) && letter.test(next);
+    const digits = digit.test(prev) && digit.test(next);
+    if (c === '_') return word.test(prev) && word.test(next);
+    if (c === '.' || c === "'") return letters || digits;
+    if (c === ':') return letters;
+    if (c === ',' || c === ';') return digits;
+    return false;
+  };
+  const tokens: SearchToken[] = [];
+  let start = -1;
+  for (let i = 0; i <= text.length; i += 1) {
+    const c = text.charAt(i);
+    const inWord =
+      i < text.length &&
+      (word.test(c) ||
+        (start >= 0 && i + 1 < text.length && joins(c, text.charAt(i - 1), text.charAt(i + 1))));
+    if (inWord && start < 0) start = i;
+    if (!inWord && start >= 0) {
+      tokens.push({ text: lowerAndFold(text.slice(start, i)), start, end: i });
+      start = -1;
+    }
+  }
+  return tokens;
+}
+
+/**
+ * M4 (T15): the [start, end) ranges of the forms the node indexes beyond the cut name and the
+ * whole name (docs/protocol.md "Dosya adları"): the name without its extension, then inside each
+ * run of parts joined by `_ . : ' , ;` every form of two or more parts (only the run's ends when
+ * it has more than six parts); a form whose tokens are its cut words, or a string already seen,
+ * adds nothing; at most 16. Roughly as the node (`joinedTokens`), enough for the flows' names.
+ */
+function nameForms(name: string): { start: number; end: number }[] {
+  const parts = [...name.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+  }));
+  const forms: { start: number; end: number }[] = [];
+  const seen = new Set<string>([name]);
+  const add = (start: number, end: number): void => {
+    const text = name.slice(start, end);
+    if (forms.length >= 16 || seen.has(text)) return;
+    seen.add(text);
+    const words = (tokens: SearchToken[]): string => tokens.map((t) => t.text).join(' ');
+    if (words(joinedTokens(text)) !== words(searchTokens(text))) forms.push({ start, end });
+  };
+  const [head] = parts;
+  const last = parts.at(-1);
+  const beforeLast = parts.at(-2);
+  if (head !== undefined && last !== undefined && beforeLast !== undefined) {
+    if (name.charAt(last.start - 1) === '.') add(head.start, beforeLast.end);
+  }
+  let first = 0;
+  for (let i = 1; i <= parts.length; i += 1) {
+    const left = parts[i - 1];
+    const right = parts[i];
+    if (left !== undefined && right !== undefined) {
+      if (/^[_.:',;]+$/u.test(name.slice(left.end, right.start))) continue;
+    }
+    const run = parts.slice(first, i);
+    run.forEach((from, s) => {
+      run.forEach((to, e) => {
+        if (e > s && (run.length <= 6 || s === 0 || e === run.length - 1)) add(from.start, to.end);
+      });
+    });
+    first = i;
+  }
+  return forms;
+}
+
+/**
+ * M4 (T15): the ranges of a name to mark, as the node marks them: every token of the name cut
+ * (`searchTokens`), uncut (`joinedTokens`) or of one of its forms (`nameForms`) that is one of the
+ * query's words, merged into ascending ranges that neither overlap nor touch.
+ */
+function nameHighlights(name: string, words: ReadonlySet<string>): Json[] {
+  const formTokens = nameForms(name).flatMap(({ start, end }) =>
+    joinedTokens(name.slice(start, end)).map((t) => ({
+      text: t.text,
+      start: t.start + start,
+      end: t.end + start,
+    })),
+  );
+  const spans = [...searchTokens(name), ...joinedTokens(name), ...formTokens]
+    .filter((t) => words.has(t.text))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: { start: number; end: number }[] = [];
+  for (const span of spans) {
+    const last = merged.at(-1);
+    if (last !== undefined && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ start: span.start, end: span.end });
+  }
+  return merged;
+}
+
 /** "Sorgu metni" (P10): quoted phrases and plain terms; an unclosed quote closes at the end. */
 function parseSearchQuery(q: string): { groups: string[][]; terms: number } {
   const groups: string[][] = [];
@@ -4162,6 +4268,10 @@ export class ReferenceServer {
     };
     const after = time('after');
     const before = time('before');
+    // M4 (T15): `has=file`; an M3 node does not know the parameter and ignores it.
+    const hasRaw = this.m4 ? params.get('has') : null;
+    if (hasRaw !== null && hasRaw !== 'file') throw badRequest('has is not file.');
+    const hasFile = hasRaw !== null;
     const limit = this.limitParam(params, 20, 50);
     const cursor = params.get('cursor');
     if (cursor !== null && (!BASE64URL.test(cursor) || cursor.length > MAX_SEARCH_CURSOR_LENGTH))
@@ -4173,7 +4283,8 @@ export class ReferenceServer {
       from.length === 0 &&
       inId === undefined &&
       after === undefined &&
-      before === undefined
+      before === undefined &&
+      !hasFile
     )
       throw badRequest('A query or a filter is required.');
     // Length, terms, from count.
@@ -4186,13 +4297,19 @@ export class ReferenceServer {
     // `in` membership.
     if (inId !== undefined) this.memberConversation(userId, inId);
     // The search node: the cursor.
-    const key = `search?${JSON.stringify({ q, from: [...from].sort(), in: inId, after, before })}`;
+    const key = `search?${JSON.stringify({ q, from: [...from].sort(), in: inId, after, before, hasFile })}`;
     const offset = cursor === null ? 0 : this.decodeCursor(cursor, key);
     const termTokens = groups
       .map((group) => group.flatMap((word) => searchTokens(word).map((t) => t.text)))
       .filter((tokens) => tokens.length > 0);
+    // M4 (T15): a name marks the query's words as the node's tokenizer reads them (`joinedTokens`).
+    const queryWords = new Set(
+      groups.flatMap((group) => group.flatMap((word) => joinedTokens(word).map((t) => t.text))),
+    );
     const fromSet = new Set(from);
-    const hits: { message: RefMessage; spans: SearchToken[] }[] = [];
+    // M4 (T15): a file message's names are found like its body, each a field of its own: no
+    // phrase runs from the caption into a name or from one name into the next.
+    const hits: { message: RefMessage; spans: SearchToken[][]; files: RefUpload[] }[] = [];
     for (const conversation of this.conversations.values()) {
       const member = conversation.members.get(userId);
       if (member === undefined || (inId !== undefined && conversation.id !== inId)) continue;
@@ -4201,21 +4318,30 @@ export class ReferenceServer {
         if (fromSet.size > 0 && !fromSet.has(message.senderId)) continue;
         if (after !== undefined && message.createdAt < after) continue;
         if (before !== undefined && message.createdAt >= before) continue;
-        const tokens = searchTokens(message.body);
-        const spans: SearchToken[] = [];
-        const matched = termTokens.every((group) => {
-          for (let i = 0; i + group.length <= tokens.length; i += 1) {
-            const window = tokens.slice(i, i + group.length);
-            if (window.every((t, j) => t.text === group[j])) {
-              spans.push(...window);
-              return true;
+        const files = this.m4 ? (message.attachments ?? []).map((id) => this.upload(id)) : [];
+        if (hasFile && files.length === 0) continue;
+        const fields = [message.body, ...files.map((file) => file.name ?? '')].map(searchTokens);
+        const spans: SearchToken[][] = fields.map(() => []);
+        const matched = termTokens.every((group) =>
+          fields.some((tokens, field) => {
+            for (let i = 0; i + group.length <= tokens.length; i += 1) {
+              const window = tokens.slice(i, i + group.length);
+              if (window.every((t, j) => t.text === group[j])) {
+                spans[field]?.push(...window);
+                return true;
+              }
             }
-          }
-          return false;
-        });
-        if (matched) hits.push({ message, spans });
+            return false;
+          }),
+        );
+        if (matched) hits.push({ message, spans, files });
       }
     }
+    const ranges = (spans: SearchToken[] = [], length = Infinity): Json[] =>
+      [...new Map(spans.map((s) => [s.start, s])).values()]
+        .filter((s) => s.end <= length)
+        .sort((a, b) => a.start - b.start)
+        .map((s) => ({ start: s.start, end: s.end }));
     hits.sort(
       (a, b) =>
         b.message.createdAt - a.message.createdAt ||
@@ -4223,12 +4349,9 @@ export class ReferenceServer {
         b.message.seq - a.message.seq,
     );
     const page = hits.slice(offset, offset + limit);
-    const results = page.map(({ message, spans }) => {
+    const results = page.map(({ message, spans, files }) => {
       const snippet = message.body.slice(0, MAX_SNIPPET_LENGTH);
-      const highlights = [...new Map(spans.map((s) => [s.start, s])).values()]
-        .filter((s) => s.end <= snippet.length)
-        .sort((a, b) => a.start - b.start)
-        .map((s) => ({ start: s.start, end: s.end }));
+      const highlights = ranges(spans[0], snippet.length);
       const result: Json = {
         messageId: message.id,
         conversationId: message.conversationId,
@@ -4239,6 +4362,13 @@ export class ReferenceServer {
       if (message.parentId !== undefined) result.parentId = message.parentId;
       result.snippet = snippet;
       result.highlights = highlights;
+      if (files.length > 0)
+        result.attachments = files.map((file) => ({
+          name: file.name ?? '',
+          mediaType: file.mediaType,
+          size: file.size.toString(),
+          highlights: nameHighlights(file.name ?? '', queryWords),
+        }));
       return result;
     });
     const json: Json = { results };

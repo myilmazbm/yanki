@@ -185,7 +185,7 @@ internal sealed class MeshHostedService(
 
         try
         {
-            await registry.UpsertHeartbeatAsync(node.NodeId, node.HostName, _options.MeshPort, node.Version, node.Roles, ct);
+            await registry.UpsertHeartbeatAsync(node.NodeId, _options.DialHost(node.HostName), _options.MeshPort, node.Version, node.Roles, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

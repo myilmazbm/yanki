@@ -374,6 +374,17 @@ ve mesh'i, `worker` AD eşitlemesini ve temizlik işlerini çalıştırır; `/he
 parmak izi listesiyle tanınır; CA yoksa (laboratuvar) parmak izleri sabitlenir. Düğüm keşfi SQL'deki
 `cluster_nodes` kaydıyladır; kimlik ise sertifikadan gelir.
 
+Mesh portu varsayılan olarak makinenin her adresinde dinler; düğüm kayda makine adını yazar, eşleri onu
+arar. Birden çok ağ kartı olan bir düğümde mesh'i tek karta bağlamak için `Yanki:Cluster:MeshListenAddress`
+o kartın IP adresini alır: port yalnız orada dinler ve kayda bu adres yazılır. Güvenlik duvarı kuralı
+(`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`, bölüm 4.3) yine gereklidir: ayar, kuralın kimin
+erişeceğini sınırlamasının yerini tutmaz. Bütün düğümleri tek makinede olan bir küme (geliştirme, ölçüm
+araçları, testler) `127.0.0.1` verir: loopback dışında dinleyen bir program Windows Güvenlik Duvarı'nın
+o program yolu için bir kez izin sormasına yol açar, loopback'te dinleyen açmaz. `yanki doctor`'ın `mesh` satırı
+adresi `meshListenAddress` ayrıntısında yazar (verilmemişse `every address`), bu makinenin hiçbir kartında olmayan
+bir adresi düğümün açılışta verdiği iletiyle Error sayar ve portun boş olup olmadığına dinleyicinin bağlanacağı yerde
+bakar (o adreste ya da ailesinin joker adresinde; adres verilmemişse portu tutan herhangi bir dinleyici).
+
 Kurulumdan önce her mesh düğümünde:
 
 ```powershell
@@ -589,7 +600,7 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 |---|---|---|---|
 | 8443 | TCP | Yankı düğümü | İstemciler / yük dengeleyici |
 | 8080 | TCP | Yankı düğümü | Yalnızca TLS'i yük dengeleyici sonlandırıyorsa (`-EnableHttp`) |
-| 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`) |
+| 9443 | TCP | Yankı `api` düğümü | Mesh (M2, `Yanki:Cluster:Enabled`): yalnızca diğer `api` düğümleri, karşılıklı TLS (`Set-YankiFirewall.ps1 -EnableMesh -MeshRemoteAddress`); tek bir adreste dinlemesi için `Yanki:Cluster:MeshListenAddress` (bölüm 4.2) |
 | 7880 | TCP | LiveKit | Yalnızca Yankı `api` düğümleri |
 | 7881 | TCP | LiveKit | İstemciler (UDP engelliyse) |
 | 7882 | UDP | LiveKit | İstemciler |
@@ -791,9 +802,15 @@ sonra sorgu almaz. Yalnız `search` rolündeki düğümde hazır olmamak `/ready
 
 **İlk açılış ve yeniden kurma.** Hizmet veren kuşak yoksa ya da bu sürümün okuyamadığı bir kuşaksa (başka bir indeks biçimi,
 bozuk dosyalar; olay 3616) düğüm açılışta yenisini kendisi kurar (bu sürede hazır değildir); okunamayan kuşak yer değiştirmeden
-sonra silinir. *Biçim değişikliği:* indeks biçimi 4'tür (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
+sonra silinir. *Biçim değişikliği:* indeks biçimi 5'tir (yer tutucular, normsuz metin alanları, yeni kök kuralı ve korunan kök
 listesine eklenen teknik sözcükler, P20 (eg), (er); 4 ile gönderen de bir terimdir, `from` süzgeci kendi kayıt listesinden
-okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır). Kök kuralındaki ya
+okunur: aşağıda "Sorgunun yürüyüşü"; 50M mesajlık indekste dizini %1,4 büyütür, kurmayı %6 yavaşlatır; 5 ile, M4'te
+(`m4-search-files`), dosya mesajının eklerinin adları metin alanlarına girer (her ad, bir kişinin yazabileceği biçimleriyle: sözcüklerine kesilmiş, olduğu gibi, uzantısız ve birleşik parçalarıyla;
+ad başına ilk ikisinden sonra en çok 16 biçim ve zincirin en çok 34 çalışması, protokolün "Dosya adları"; bir değer adın her
+birimi için en çok bir sözcük tutar, bu yüzden 100 birimlik bir ad dizine en çok 18 × 100 = 1.800 sözcük koyar), ekleri saklanır ve `has=file` süzgecinin terimi
+eklenir; 10M mesajın %3'ü dosya mesajıyken dizin dosyasız biçime göre %2,5 büyür (adların yalnız kesilmiş sözcükleriyle
+%1,6 olurdu; biçimler dizine %1,0 katar): biçim 4 ile kurulmuş bir indeks dosya mesajlarının adlarını ve süzgecini bilmezdi, bu yüzden M4'e yükseltilen her arama
+düğümü indeksini ilk açılışta baştan kurar). Kök kuralındaki ya
 da listesindeki her değişiklik biçimi artırır (bir test bunu denetler). Daha eski biçimli indeks taşıyan bir düğüm bu sürüme yükseltildiğinde ilk açılışta indeksini okuyamaz ve baştan
 kurar; bu süre boyunca hazır değildir (yaklaşık saniyede 40 bin mesaj: 500M mesajda 3–4 saat). Birden çok arama düğümü varsa
 onları birer birer yükseltin ve sonrakine öncekinin hazır olmasını bekleyerek geçin; tek arama düğümünde arama yeniden kurma
@@ -1436,8 +1453,8 @@ zaten kaydettiği aletleri okur.
 | `delivery.fanout_ms{kind=message_appended}` | dağılım | Yeni mesajın yerel bağlantılara dağıtılması (uçtan uca fan-out p99 bütçesi 150 ms) |
 | `delivery.fanout_ms{kind=message_changed}` | dağılım | Düzenleme, tepki ya da silmenin dağıtılması |
 | `delivery.frames` | toplam | Bağlantılara kuyruklanan olay çerçeveleri: düğümün teslim hacmi |
-| `delivery.queue_overflows` | toplam | Çıkış kuyruğu taşmaları (0 olmalı; her biri bir `ResyncRequired` demektir) |
-| `delivery.resyncs` | toplam | Gönderilen `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar) |
+| `delivery.queue_overflows` | toplam | Çıkış kuyruğu taşmaları (0 olmalı; konuşmanın `ResyncRequired`'ı kuyrukta beklerken gelen taşma ikincisini koymaz) |
+| `delivery.resyncs` | toplam | Bağlantılara gönderilen `ResyncRequired` çerçeveleri (istemciyi yeniden yüklemeye zorlar); taşma nedeninde (`queue_overflow`) yalnız taşmanın kuyruğa gerçekten koyduğu sayılır, öteki nedenler kuyruğa verilen her birini sayar. Sayılan, kuyruğa konandır: gönderilmeden önce tam bir yeniden eşitlemenin yerini aldığı çerçeve de sayılmıştır, bu yüzden üst üste taşan tek bir yavaş bağlantıda seri istemcinin aldığından yüksek okunabilir |
 | `delivery.gap_fills` | toplam | Sıralayıcının SQL'den doldurduğu boşluklar (sırasız gelen olaylar) |
 | `sql.append_wait_ms{operation=append}` | dağılım | Gönderimde açık SQL bağlantısı bekleme (havuz baskısı) |
 | `sql.statement_ms{operation=append}` | dağılım | Gönderim partisinin kendisi (send→ack'in SQL Server payı) |

@@ -175,10 +175,13 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   ya da harita 20000 × 20000 olabilir, çözülmüşü 1,6 GB) hiç çözülmez, boyutlarıyla ve küçük resimsiz gider. Edge'de (bu makine, başsız) 6000 × 4000 bir fotoğraf
   (19 MB JPEG) 181 ms, 4000 × 3000 ~110 ms sürdü; sayfanın iş parçacığındaki en uzun bekleme ~30 ms, uzun görev yok; geçici
   bellek çözülmüş görsel kadardır (6000 × 4000 × 4 = 96 MB).
-- **Aramada dosya mesajı** yalnız açıklamasıyla bulunur: arama indeksi her mesajı belge yapar, açıklamasız dosya mesajının metni
-  boştur ve metinli bir sorguyla eşleşmez; dosya adı indekste yoktur. Yalnız süzgeçli (metinsiz) bir sorgu onu getirebilir;
-  sonuç ek bilgisi taşımadığından satır "metni olmayan mesaj" der (`features/search`). `has:file` (T15) için sonucun dosya
-  bilgisini taşıması gerekir.
+- **Aramada dosya mesajı** (T15, `m4-search-files`) eklerinin adlarındaki sözcüklerle de bulunur (`rapor_2024.final.xlsx`
+  "rapor", "final" ve "xlsx" ile). Sonuç dosyaları taşır; satır onları listelerin dosya satırının sözleriyle söyler ("Dosya:
+  ad" ya da "N dosya: ad, ad"), adın eşleşen kısmı işaretli, açıklama varsa ardından; "metni olmayan mesaj" yalnız ne metni ne
+  dosyası olan sonuçta kalır. Süzgeç alana `has:file` yazılarak ya da süzgeçlerdeki "Yalnız dosyası olan mesajlar" kutusuyla
+  verilir; kutu adreste `has=file` olarak durur. Satırın kodu tembel arama parçasındadır; adın yön işaretleri dosya arayüzünün
+  tembel `shownName`'iyle görünür kılınır (ilk yükteki kopyası arama parçasına dışa aktarılsa ilk yüke ~0,07 kB eklerdi; ilk
+  yük 249,98 / 250 kB).
 - **PDF M4'te yalnız iner** (liderin kararı; pdf.js yok). Uygulama içi çizici (pdf.js 6.5, npm paketinden ölçüldü) tembel olarak 504 kB (gzip; ana parça
   133,5 + çalışan 370,4 kB) getirirdi: dosya arayüzünün bütün tembel parçalarının 20 katından fazla; önerilen bütçe 25 kB'tı.
   Bütçe koşulu tutmadığı için üretim CSP'si altında çalıştırılmadı (çalışan dosyası ve WebAssembly çözücüleri ayrıca

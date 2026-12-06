@@ -16,6 +16,8 @@ export interface SearchControls {
   readonly after?: string | undefined;
   /** A local date `YYYY-MM-DD`, included: messages before the next day's start. */
   readonly until?: string | undefined;
+  /** M4: only messages with files (`has=file`). */
+  readonly hasFile?: boolean | undefined;
 }
 
 /** Why a query is not sent: the server would refuse it with 422 (or it asks for nothing). */
@@ -71,13 +73,15 @@ export function mergeQuery(
     );
   if (after !== undefined) query.after = after;
   if (before !== undefined) query.before = before;
+  if (parsed.has !== undefined || controls.hasFile === true) query.has = 'file';
 
   if (
     query.q === undefined &&
     query.from === undefined &&
     query.in === undefined &&
     after === undefined &&
-    before === undefined
+    before === undefined &&
+    query.has === undefined
   )
     return { refusal: 'empty' };
   if (q.length > MAX_QUERY_UNITS) return { refusal: 'tooLong' };

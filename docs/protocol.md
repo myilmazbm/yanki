@@ -1477,11 +1477,12 @@ her sonraki depolama sürümü aynı kuralı izler (M4: "Depolama sürümü v3")
 | `from` | gönderen kullanıcı kimliği; tekrarlanabilir (en çok 20) |
 | `in` | tek bir konuşma kimliği |
 | `after`, `before` | RFC 3339 an (`Z` ya da açık fark; "Kimlikler ve sayılar"): `after ≤ createdAt < before` |
+| `has` | M4 (T15): yalnız `file`, yalnız eki olan (dosya) mesajlar; başka her değer `400 bad_request` (biçim). `from` gibi bir süzgeçtir |
 | `limit` | 1–50, varsayılan 20 |
-| `cursor` | önceki yanıtın `nextCursor`'ı; aynı `q`, `from`, `after` ve `before` ile (aşağıda, **İmleç**) |
+| `cursor` | önceki yanıtın `nextCursor`'ı; aynı `q`, `from`, `after`, `before` ve `has` ile (aşağıda, **İmleç**) |
 
-Kullanıcının yazdığı `from:`, `in:`, `before:`, `after:` süzgeç sözdizimini (plan §3.5.2) istemci çekirdeği ayrıştırıp bu
-parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat diliminde); tel sözdizimi ayrıştırmaz.
+Kullanıcının yazdığı `from:`, `in:`, `before:`, `after:` ve `has:file` süzgeç sözdizimini (plan §3.5.2; `has:` M4'te) istemci
+çekirdeği ayrıştırıp bu parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat diliminde); tel sözdizimi ayrıştırmaz.
 
 **Sorgu metni** (P10). `q` bir sorgu dili değildir:
 
@@ -1496,7 +1497,8 @@ parametrelere çevirir (adı kimliğe dizinle, yerel tarihi ana yerel saat dilim
 **İmleç** istemciden geldiği için güvenilmez girdidir. `nextCursor`, arama düğümünün ürettiği opak baytların dolgusuz
 base64url biçimidir. `api` düğümü yalnız biçimini denetler (base64url, en çok 1.024 karakter; değilse `400`) ve baytları arama
 düğümüne olduğu gibi verir; arama düğümü ayrıştırmayı sınırlar ve bozuk ya da başka bir sorguya ait imleci reddeder (`api` düğümü
-`400 bad_request` döner). İmleç `q`, `from`, `after` ve `before`'a bağlıdır: bunlardan biri değişmişse imleç başka bir sorgunundur.
+`400 bad_request` döner). İmleç `q`, `from`, `after`, `before` ve `has`'a bağlıdır: bunlardan biri değişmişse imleç başka bir
+sorgunundur (`has`'sız sorgunun imleci M4'ten önceki baytlarının aynısıdır).
 `in`'e ve `limit`'e bağlı değildir (`in` yalnız kapsamı daraltır; `in` değişince imleç reddedilmez, sonraki sayfa yeni kapsamda
 aynı yerden sürer; `docs/m3-plan.md` P20 (z)). İmleç yetki taşımaz: kapsam her sayfada SQL'den yeniden okunur, sahte bir imleç
 kapsamın dışına çıkamaz.
@@ -1509,7 +1511,9 @@ Yanıt:
 
 ```json
 {"results": [{"messageId": "…", "conversationId": "…", "seq": "42", "senderId": "…", "createdAt": "…", "parentId": "…",
-  "snippet": "… görüşme notları …", "highlights": [{"start": 2, "end": 9}]}], "nextCursor": "…"}
+  "snippet": "… görüşme notları …", "highlights": [{"start": 2, "end": 9}],
+  "attachments": [{"name": "rapor_2024.final.xlsx", "mediaType": "…", "size": "5120", "highlights": [{"start": 11, "end": 16}]}]}],
+ "nextCursor": "…"}
 ```
 
 - `snippet` mesaj gövdesinin indeksteki ham metninden bir parçadır (en çok 200 UTF-16 birimi; nasıl seçildiği K9 kutusundadır;
@@ -1517,8 +1521,15 @@ Yanıt:
   metin olarak gösterir, tam `<@kimlik>` belirteçlerini adla ve `<@everyone>`'ı herkese seslenme sözcüğüyle çizebilir ve biçim işaretlerini (kalın, eğik, üstü çizili, kod,
   alıntı ve liste işaretleri, bağlantının adresi) göstermeyebilir; pencerenin kestiği yarım işaret de gösterilmez. `highlights` `snippet` içinde UTF-16 birimiyle `[start,
   end)` aralıklarıdır, artan ve çakışmasız. `parentId` yalnız yanıtlarda vardır.
-- **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `limit` aralığı, `cursor`
-  biçimi, `q` boş ve hiçbir süzgeç yok) → `400 bad_request`; `q` uzunluğu, terim sayısı ya da `from` sayısı → `422`; arama
+- `attachments` (M4, T15) yalnız eki olan mesajın sonucunda vardır (metin mesajının sonucunda alan hiç yazılmaz): mesajın
+  dosyaları konum sırasıyla, her biri adı (`name`), türü (`mediaType`) ve boyutuyla (`size`, int64 dizgesi) ve adında sorguyla
+  eşleşen sözcüklerin aralıklarıyla (`highlights`: `name` içinde UTF-16 birimiyle `[start, end)`, artan ve çakışmasız, `snippet`'in
+  kuralıyla; hiçbiri eşleşmediyse boş dizi). Tarama durumu taşımaz (zaman çizelgesi gösterir): zararlı, taranamadı ya da
+  taranmadı biten dosyanın mesajı da öteki mesajlar gibi bulunur (kaydı ve adı konuşmada da görünür). Açıklamasız dosya
+  mesajının `snippet`'i boştur. Silinen mesajın adları gövdesiyle birlikte indeksten çıkar; açıklaması düzenlenen dosya
+  mesajının belgesi adlarıyla yeniden kurulur.
+- **Sıra** (ilk başarısız adımın yanıtı döner): biçim (`from`/`in` geçersiz kimlik, zaman biçimi, `has` `file` değil, `limit`
+  aralığı, `cursor` biçimi, `q` boş ve hiçbir süzgeç yok; `has=file` bir süzgeçtir) → `400 bad_request`; `q` uzunluğu, terim sayısı ya da `from` sayısı → `422`; arama
   bütçesi → `429`; `in` var ve çağıran o konuşmanın üyesi değil ya da konuşma yok → `404 not_found`; yetki okuması (`in` yok ve
   üyelik sayısı 20.000'i aşıyor → `422`); arama düğümü: imleci reddetti → `400 bad_request`, hazır arama düğümü yok ya da hiçbiri
   yanıt vermedi → `503 unavailable`; yanıt.
@@ -1543,6 +1554,33 @@ Yanıt:
 >   kalır ("toplantıda", "toplantılar" → "toplanti"). Ek atma, ürüne gömülü korunan kök listesindeki bir sözcükte durur ve onun
 >   altına inmez; fiil ekleri yalnız listedeki bir fiil köküne kadar atılır ("vardiya" "var"a, "kredi" "kre"ye inmez). Listenin
 >   tanımadığı sözcükte yalnız ad ekleri atılır. Kök kuralı ya da liste değişirse indeks yeniden kurulur (indeks biçimi değişir).
+> - **Dosya adları** (M4, T15). Dosya mesajının eklerinin adları gövdenin (açıklamanın) ardından aynı zincirden geçer; önce
+>   adın her noktalama, ayırıcı ve denetim karakteri ile matematik, para ve değiştirici simgesi boşluk olur (Unicode sözcük
+>   sınırları `_`, `.`, `:`, `'`, `,` gibi karakterleri sözcüğün içinde tutar; adda bunlar ayırır): `rapor_2024.final.xlsx`
+>   `rapor`, `2024`, `final` ve `xlsx` ile bulunur. Sorgu terimi kesilmez; bu yüzden ad, bir kişinin yazabileceği
+>   biçimleriyle de aynı zincirden geçer. Adın *parçaları* boşluk olan karakterlerin arasında kalanlardır; *biçim*, bir
+>   parçanın başında başlayıp bir parçanın sonunda biten alt dizgidir. Kesilmiş addan sonra yazılan biçimler, sırayla: adın
+>   tamamı; son uzantısı olmadan ad (son parçanın hemen önünde `.` varsa); yalnız birleştiricilerle ayrılan her parça
+>   dizisinin içinde (soldan sağa; başlangıca, sonra uzunluğa göre) iki ve daha çok parçalı her biçim (dizi en çok 6
+>   parçaysa; daha uzunsa yalnız dizinin başında başlayan ya da sonunda biten biçimler). *Birleştiriciler*, zincirin sözcük
+>   bölücüsünün iki parça arasında sözcüğün içinde tuttuğu karakterlerdir: `_` ve öteki bağlayıcı noktalama; `.`, `'` ve
+>   tipografik kesme işaretleri (U+2018, U+2019); harfler arasında `:` ve `·`; rakamlar arasında `,` ve `;`; İbranice harfler
+>   arasında `"`; Unicode'un bu sınıflardaki benzerleri (tam liste koddadır ve bölücüye karşı test edilir). Bir şey katmayan
+>   biçim yazılmaz: sözcükleri kesilmiş adın aynı yerdeki sözcükleriyle aynıysa ya da daha önce yazılmış bir biçimle aynı
+>   dizgiyse (adın tamamı da böyleyse yazılmaz). Ad başına kesilmiş ad ve adın tamamı dışında en çok 16 biçim yazılır
+>   ve zincir ad başına en çok 34 kez çalışır (kesilmiş ad ve adın tamamı dahil); bir şey katmayacağı kesin olan biçim için
+>   çalışmaz (ilk parçası Latin harf ya da rakamla başlıyorsa ve parçaları arasındaki her boşluğun iki yanı Latin harf ya
+>   da rakamken adın tamamının hiçbir sözcüğü o boşluğa uzanmıyorsa). Böylece
+>   `ik_izin_formu.docx` `ik_izin_formu`, `izin_formu`, `izin_formu.docx`, `formu.docx` ve `ik_izin` ile; `rapor_2024.final.xlsx`
+>   `rapor_2024.final.xlsx`, `rapor_2024`, `rapor_2024.final`, `2024.final.xlsx` ve `final.xlsx` ile; `proje_rapor.pdf`
+>   `proje_rapor` ve `rapor.pdf` ile bulunur. Kalan sınır: bir sözcüğün parçası (`rapor`un yarısı) burada da yalnız yazım
+>   toleransıyla bulunur; bir birleşik diziden ötekine geçen tırnaklı öbek ya da çözümleyicinin böldüğü bir terim
+>   (örneğin tireden bölünen) adı yalnız adın tamamının, uzantısız adın ya da kesilmiş adın sözcükleri yan yana duruyorsa
+>   bulur (`"izin_formu ozet.pdf"` `ik_izin_formu ozet.pdf`'yi, `izin_formu-ozet.pdf` `ik_izin_formu-ozet.pdf`'yi bulmaz;
+>   `"ik_izin_formu ozet.pdf"` ve `"formu ozet"` bulur); 16 sınırının ya da 34 çalışmanın ötesindeki ve 6 parçadan uzun bir
+>   dizinin ortasındaki biçimler yazılmaz (`a_b_c_d_e_f_g.txt` `c_d` ile, `a_b_c_d_e_f g_h_i_j_k_l.txt` `g_h` ile bulunmaz). Eşleşme, yazım toleransı ve sınıflar gövdedekiyle aynıdır (bir
+>   terim gövdede ya da bir adda eşleşebilir); öbek ve yan yanalık açıklamadan bir ada, bir addan ötekine ya da bir adın bir
+>   biçiminden ötekine geçmez (bir biçimin içinde geçer: `"2024 final"`).
 > - **Eşleşme.** Her terim eşleşmelidir (VE). Tek sözcüklük terim bir mesajla tam biçimiyle ya da köküyle eşleşir. Çözümleyicinin
 >   böldüğü bir terim (ör. `ön-ek`) ve tırnaklı öbek, sözcükleri yan yana ve sırayla geçen mesajla eşleşir (her sözcük tam
 >   biçimiyle ya da köküyle). **Tırnaklı tek sözcük** yalnız tam biçimiyle eşleşir: kökle ve yazım toleransıyla eşleşmez. Hiç
@@ -1560,7 +1598,8 @@ Yanıt:
 > - **Sıra** (K9 (a)). Önce `createdAt`'in **UTC günü** yeniden eskiye (istek saat dilimi taşımaz: UTC+3'te yerel 00.00–03.00 bir
 >   önceki günle sıralanır); aynı gün içinde önce bütün terimleri tam biçimiyle eşleşenler, sonra kökle eşleşenler, sonra yazım
 >   toleransıyla eşleşenler; bunların içinde `createdAt` yeniden eskiye; son eşitlikte mesaj kimliği (sabit bir toplam sıra).
->   `q`'suz (yalnız süzgeçli) aramada her sonuç tam sayılır: yeniden eskiye.
+>   `q`'suz (yalnız süzgeçli) aramada her sonuç tam sayılır: yeniden eskiye. Bir sonucun sınıfı gövdesi ve adları birlikte
+>   eşleşerek belirlenir.
 > - **`nextCursor`** bu sıradaki son döndürülen sonucun yerini adlar; sonraki sayfa o yerden sonrakilerdir. Sonuç kalmadıysa
 >   `nextCursor` yoktur. İki sayfa arasında düzenlenen bir mesaj eşleşme sınıfını değiştirirse (tam ↔ kök) imlecin öte yanına
 >   geçebilir: sonraki sayfada yinelenebilir ya da hiç görünmeyebilir.
@@ -1569,6 +1608,9 @@ Yanıt:
 >   önce başlar; vekil çifti bölünmez. `highlights` pencerenin içinde tam biçimi, kökü ya da toleranslı seçeneği sorgunun bir
 >   sözcüğüyle eşleşen sözcüklerdir (tırnaklı tek sözcükte yalnız tam biçim). Toleranslı seçenek yalnız yazım toleransıyla
 >   eşleşmiş sonuçta vurgulanır; tam biçimiyle ya da köküyle eşleşen sonuç sorgunun yalnız kendi sözcüklerini ve köklerini vurgular.
+>   Bir dosyanın `highlights`'ı adının tamamında (en çok 100 birim, pencere yok) aynı kuralla, adın yazılan her biçiminin
+>   sözcüklerinde işaretlenir (bir sözcüğün addaki yeri, biçimi yazılırken bilinir); örtüşen ya da bitişen aralıklar birleşir, aralıklar artan sıradadır ve örtüşmez
+>   (`final final.xlsx` sorgusu `rapor_2024.final.xlsx` adında tek aralık verir: 11–21).
 
 ### Kayıp denetimi özeti (T12)
 

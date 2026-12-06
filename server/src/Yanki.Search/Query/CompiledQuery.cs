@@ -15,9 +15,10 @@ internal sealed class CompiledQuery
     private readonly IReadOnlyList<string>[] _typo;
     private readonly Dictionary<string, long> _counts = new(StringComparer.Ordinal);
 
-    private CompiledQuery(QueryText text, ScopeFilter scopes, HashSet<(long, long)>? senders, BytesRef[]? senderTerms, long afterTicks, long beforeTicks, int limit, SearchCursor? cursor, IReadOnlyList<string>[] typo, bool typoMode)
+    private CompiledQuery(QueryText text, ScopeFilter scopes, HashSet<(long, long)>? senders, BytesRef[]? senderTerms, long afterTicks, long beforeTicks, int limit, SearchCursor? cursor, IReadOnlyList<string>[] typo, bool typoMode, bool hasFile)
     {
         Typo = typoMode;
+        HasFile = hasFile;
         Text = text;
         Scopes = scopes;
         Senders = senders;
@@ -40,6 +41,9 @@ internal sealed class CompiledQuery
 
     /// <summary><c>from</c> as <see cref="IndexFields.Sender"/> terms, each sender once; null = any sender.</summary>
     public BytesRef[]? SenderTerms { get; }
+
+    /// <summary>M4 (m4-search-files), <c>has=file</c>: only documents holding <see cref="IndexFields.FileTerm"/>.</summary>
+    public bool HasFile { get; }
 
     /// <summary>Smallest time accepted (<c>after ≤ createdAt</c>), UTC ticks.</summary>
     public long AfterTicks { get; }
@@ -96,7 +100,7 @@ internal sealed class CompiledQuery
 
     /// <summary>The same query as a typo-tolerant list, with the alternatives of each clause (and their counts when known).</summary>
     public CompiledQuery WithTypo(IReadOnlyList<string>[] typo, IReadOnlyDictionary<string, long>? frequencies = null) =>
-        new(Text, Scopes, Senders, SenderTerms, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true) { TermFrequencies = frequencies };
+        new(Text, Scopes, Senders, SenderTerms, AfterTicks, BeforeTicks, Limit, Cursor, typo, typoMode: true, HasFile) { TermFrequencies = frequencies };
 
     /// <summary>A request without published values of the node (see the other overload).</summary>
     public static SearchIndexStatus TryCompile(SearchIndexQuery query, out CompiledQuery? compiled) => TryCompile(query, [], out compiled);
@@ -146,7 +150,8 @@ internal sealed class CompiledQuery
             query.Limit,
             cursor,
             [.. text.Clauses.Select(_ => (IReadOnlyList<string>)[])],
-            typoMode: false);
+            typoMode: false,
+            query.HasFile);
         return SearchIndexStatus.Ok;
     }
 }

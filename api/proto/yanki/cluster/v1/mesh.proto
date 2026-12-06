@@ -262,6 +262,10 @@ message SearchRequest {
   // answers INVALID_ARGUMENT for a bad one. It carries no authority: scopes are read from SQL for
   // every page, so a forged cursor cannot reach beyond them.
   bytes cursor = 8;
+  // M4 (docs/m4-plan.md T15), HTTP `has=file`: only messages with attachments. A filter like
+  // sender_ids; the cursor is bound to it. A node of an earlier build ignores the field (one build
+  // per cluster before version 1).
+  bool has_file = 9;
 }
 
 message SearchScope {
@@ -298,6 +302,19 @@ message SearchHit {
   // 200 UTF-16 code units.
   string snippet = 7;
   repeated HighlightRange highlights = 8;
+  // M4: the message's attachments in position order; empty when it has none. No scan state (the
+  // timeline shows it).
+  repeated SearchHitAttachment attachments = 9;
+}
+
+// M4: one attachment of a hit: its name (1-100 UTF-16 code units), media type and size, and the
+// ranges of the name that matched the query (the snippet's rule: [start, end) in UTF-16 code units
+// of name, ascending, not overlapping).
+message SearchHitAttachment {
+  string name = 1;
+  string media_type = 2;
+  int64 size = 3;
+  repeated HighlightRange highlights = 4;
 }
 
 // [start, end) in UTF-16 code units of SearchHit.snippet; ranges ascending, not overlapping.
