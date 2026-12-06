@@ -1,11 +1,14 @@
 // Flow F1 (flows.md, m4-web-files): files on the product node, where scanning is off (a development
-// machine proves no scanner): every file ends "not scanned". While the policy forbids unscanned
-// downloads nothing of the file is asked for or given (no preview, no link, the routes refuse);
-// once the administrator allows them, the next connection shows the preview and the link and the
-// download works. Then a reload during an upload: the page asks first, and the next page says the
-// upload was cancelled and which file to add again; the server has forgotten it.
+// machine proves no scanner): every file ends "not scanned". While the announced policy forbids
+// unscanned downloads nothing of the file is asked for until the reader presses "try to download"
+// (no preview, no link); the press gets the server's refusal and says it. Once the administrator
+// allows them, the same press on the same connection (the announcement it holds is old) brings the
+// file; a new connection then shows the preview and the link. Then a reload during an upload: the
+// page asks first, and the next page says the upload was cancelled and which file to add again;
+// the server has forgotten it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Download } from '@playwright/test';
 import { expect, test } from './fixtures.ts';
 import { composer, messageRows, startDirectChat, textsOf } from './chat.ts';
 import {
@@ -49,32 +52,59 @@ test('files not scanned: refused while the policy forbids, served once it allows
   const before = await admin.get<Policy>(POLICY);
   expect(before.unscannedDownloadAllowed).toBe(false);
   const photo = await picture(eren.page, 'belge.png', 300, 200);
-  await composer(eren.page, t).fill('taranmamış belge');
   await chooseFiles(eren.page, t, [photo]);
+  await composer(eren.page, t).fill('taranmamış belge');
+  await composer(eren.page, t).press('Enter');
   const [file] = await filesSettled(fatma.api, conversationId, 'ATTACHMENT_STATE_NOT_SCANNED');
   if (file === undefined) throw new Error('no file');
   expect(file.hasPreview).toBe(true);
 
-  // Forbidden: the words say so, nothing is offered and nothing of the file is asked for.
+  // Forbidden as announced: the words say so, no preview, no viewer, one action ("try to
+  // download"), and nothing of the file is asked for before it is pressed.
   const row = messageRows(fatma.page, t, 'taranmamış belge');
   await expect(row.getByText(t.fileView('notScannedBlocked'))).toBeVisible();
   await expect(row.getByRole('link')).toHaveCount(0);
   await expect(
     row.getByRole('button', { name: t.fileView('openPicture', { name: 'belge.png' }) }),
   ).toHaveCount(0);
+  const tryDownload = row.getByRole('button', {
+    name: t.fileView('tryDownloadFile', { name: 'belge.png' }),
+  });
+  await expect(tryDownload).toBeVisible();
   expect(previews).toEqual([]);
-  expect(await fatma.api.status('GET', downloadPath(conversationId, file.id))).toBe(409);
   expect(await fatma.api.status('GET', `${downloadPath(conversationId, file.id)}/preview`)).toBe(
     404,
   );
+  // The press asks the server once (a ranged read of one byte); its 409 is said on the tile.
+  await tryDownload.click();
+  await expect(row.getByText(t.fileView('notScannedRefused'))).toBeVisible();
+  expect(previews).toHaveLength(1);
+  expect(previews[0]).toMatch(new RegExp(`/attachments/${file.id}$`));
 
   try {
-    // The administrator allows unscanned downloads: the routes serve them at once; the page learns
-    // it at its next connection once the node's announcement is refreshed (at most a minute).
+    // The administrator allows unscanned downloads. Fatma's connection still holds the old
+    // announcement; she presses again on the same page (no reload) and the download arrives
+    // once the node applies the change (its own cache may take about 30 s).
     const allowed = await admin.fetch('PUT', POLICY, { ...before, unscannedDownloadAllowed: true });
     expect(allowed.status()).toBe(200);
-    expect(await fatma.api.status('GET', downloadPath(conversationId, file.id))).toBe(200);
-    // Each try: a new page (a new connection), given a few seconds for its Welcome.
+    let early: Download | undefined;
+    await expect
+      .poll(
+        async () => {
+          const download = fatma.page.waitForEvent('download', { timeout: 3_000 });
+          await tryDownload.click();
+          early = await download.catch(() => undefined);
+          return early !== undefined;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    const first = join(testInfo.outputPath(), 'belge-tried.png');
+    await early?.saveAs(first);
+    expect(sha256(readFileSync(first))).toBe(sha256(photo.buffer));
+
+    // A new connection learns the policy: the preview and the ordinary download. Each try: a new
+    // page, given a few seconds for its Welcome.
     await expect
       .poll(
         async () => {

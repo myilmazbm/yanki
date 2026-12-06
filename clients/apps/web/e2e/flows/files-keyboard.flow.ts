@@ -1,5 +1,6 @@
 // Flow F3 (flows.md, m4-web-files): files by keyboard alone, in English, on the test node. Carl
-// writes a caption, reaches the attach button with Tab, refuses eleven files and sends two; once
+// writes a caption, reaches the attach button with Tab, refuses eleven files, chooses two and sends
+// them with Enter from the field; once
 // they are clean he reaches the picture with the timeline's keys, opens the viewer, zooms, closes it
 // with Escape (the focus comes back), and downloads the other file with Enter.
 import { readFileSync } from 'node:fs';
@@ -61,6 +62,9 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await moveFocusTo(page, attach, 'Shift+Tab');
   await page.keyboard.press('Enter');
   await (await nextChooser()).setFiles([harbour, notes]);
+  // Back to the field, Enter: the files go with the text.
+  await moveFocusTo(page, field);
+  await page.keyboard.press('Enter');
   await expect(field).toHaveValue('');
   const files = await filesSettled(carl.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
   expect(files.map((file) => file.name)).toEqual(['harbour.png', 'notes.txt']);

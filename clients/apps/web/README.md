@@ -126,16 +126,35 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   olur ve ilk yükü büyütür); gerekeni `FilesBridge` ve bileşen özellikleriyle alırlar.
 - **Tembel parçalar** ve bütçeleri (`scripts/measure-size.mjs`): yüklemeler, küçük resim üretimi ve yazma alanının parçası
   (`runtime/`, 14,5 kB), dosya kutuları (`view/`, 5,5 kB), görsel görüntüleyici (`viewer/`, 2,5 kB), blurhash (1,25 kB).
-- **Bir seçim, bırakma ya da yapıştırma bir mesajdır.** On dosyadan fazlası, boş dosya ve duyurulan sınırdan büyük dosya hiçbir
-  şey açılmadan nedeniyle reddedilir; yasaklı tür politikası duyurulmaz, açmada (dosyanın hiçbir baytı gitmeden) sunucu reddeder
-  ve dosya yalnız "çıkar" seçeneğiyle kalır. Yazma alanındaki metin açıklamadır: yüklemeler bitip mesaj sıraya girene kadar
-  alanı izler, sonra alan boşalır; o sırada Enter metni tek başına göndermez. Bir alanın yalnız en eski kümesi açıklama taşır.
-  **Bu kural kesin değildir (liderin kararını bekliyor):** küçük dosya açıklama yazılmadan yüklenip mesaj kendiliğinden sıraya
-  girdiğinde açıklama eksik ya da yarım gider; başarısız ya da yavaş bir küme o alanda düz mesaj gönderimini engeller.
+- **Bir seçim, bırakma ya da yapıştırma bir mesajdır.** On dosyadan fazlası, boş dosya ve M4'ün tavanından (128 MiB) büyük
+  dosya hiçbir şey açılmadan nedeniyle reddedilir. Bağlantı açılırken duyurulan sınır eski olabilir (yöneticinin değişikliği
+  bağlantıya ancak bir sonraki bağlantıda ulaşır): ondan büyük ama tavanın altındaki dosya için açma isteği gider (dosyanın
+  hiçbir baytı gitmez) ve sunucunun yanıtı geçerlidir. "Gönderilmemiş yüklemeler çok" anlamındaki `422`'nin sözleri iki olası
+  nedeni de söyler (gönderilmemiş yüklemeler sınırda ya da dosya sunucunun şu an kabul ettiğinden büyük) ve güncel sınır için
+  sayfayı yenilemeyi önerir. Yasaklı tür politikası duyurulmaz, açmada sunucu reddeder ve dosya yalnız "çıkar" seçeneğiyle kalır.
+- **Dosyalar kişi gönderince gider** (T12). Seçim alanında bir **taslak kümedir**: yüklemeleri hemen başlar (çekirdekte
+  `select(…, { hold: true })`), mesajı kişi Enter'a ya da gönder düğmesine basana kadar sıraya girmez. Gönderimde alanın o anki
+  metni (boş olabilir: dosyalar tek başına mesajdır, alanda taslak küme varken gönder düğmesi metinsiz de açıktır) alanın en eski
+  taslak kümesinin açıklaması olur, bahsetmeleriyle; sonraki kümeler açıklamasız gider; alan hemen boşalır (`send`). Yüklemesi
+  süren küme **giden** olur: alanda açıklamasının kısaltılmış tek satırı, ilerlemesi ve iptaliyle "yükleme bitince
+  gönderilecek" der, yüklemeler bitince sıraya girer. Alan o sırada serbesttir: düz metin hemen düz mesaj olarak gider (dosya
+  mesajından önce varabilir). Tek ret: alanın bir taslak kümesinde başarısız dosya varsa hiçbir şey gönderilmez, metin kalır ve
+  tepsi o dosyada önce yeniden denenmesi ya da çıkarılması gerektiğini söyler (yardımcı teknolojiye de). Giden kümenin dosyası
+  başarısız olursa küme "yeniden dene / çıkar" ile kalır ve hiçbir şeyi engellemez; son dosyası çıkarılır ya da kümeden
+  vazgeçilirse (sıraya giremeyen küme dahil) açıklaması alana, o arada yazılanın **üstüne** döner (alan sayfada değilse saklı
+  taslağa); yazılan hiçbir şey sessizce kaybolmaz. **Enter kaybolmaz ve metni dosyasız göndermez:** küçük resmi hazırlanan
+  seçimde basılan Enter o seçime uygulanır; tembel parça henüz yüklenirken basılan Enter ilk yükteki listede bekleyen dosyalara
+  yazılır (`hand.ts`'in `sendFiles`'ı), parça onları aldığında geçerli olur (parça hiç yüklenemezse metin dosyalarla birlikte
+  bekler; bekleyen iş sayılır). Yazma alanı metni dosya kısmına köprüden verir ve
+  alınıp alınmadığını öğrenir; kuralın kendisi tembel parçadadır.
 - **Önizleme ve indirme kuralı** (`view/rule.ts`): dosyanın baytları yalnız temiz ya da (politika izin verirken) taranmadı
   durumunda; önizleme yalnız "önizlemesi var" iken ve dosya temizken ya da politika izin verirken taranıyor/taranmadı iken
   istenir; önizlemenin `404`'ü o görünüm için kesindir (durum ya da politika değişmedikçe yeniden istenmez). Önizleme kutusu
-  ekranda görününce istenir ve `blob:` adresiyle çizilir; yer tutucu (blurhash) tuvale çizilir.
+  ekranda görününce istenir ve `blob:` adresiyle çizilir; yer tutucu (blurhash) tuvale çizilir. Duyurulan politika taranmamış
+  dosyayı yasaklarken kutu "taranmadı" sözlerini korur, önizleme istemez, görüntüleyici açmaz ve tek eylem sunar: "İndirmeyi
+  dene". Basılınca sunucuya tek küçük istek gider (ilk baytın aralıklı okuması, `Range: bytes=0-0`); izin varsa asıl indirme
+  başlar, `409`'da kutu bu sunucunun taranmamış dosyaların indirilmesine izin vermediğini söyler. Basılmadan hiçbir şey
+  istenmez; politika izin verirken her şey yukarıdaki gibidir.
 - **Küçük resim** (`runtime/thumbnail.ts`): `createImageBitmap` yön bilgisini uygular ve tarayıcının görsel çözücüsünde çözer ve
   küçültür; JPEG (en uzun kenar 480 px) ve blurhash (4 × 3) üretilir; dosyalar sırayla, bellekte bir görselin çözülmüş hâli
   durur; 50 MiB'tan büyük ya da çözülemeyen görsel önizlemesiz gider. Çözmeden önce boyut görsel öğesinin başlık okumasıyla
@@ -147,16 +166,20 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   boştur ve metinli bir sorguyla eşleşmez; dosya adı indekste yoktur. Yalnız süzgeçli (metinsiz) bir sorgu onu getirebilir;
   sonuç ek bilgisi taşımadığından satır "metni olmayan mesaj" der (`features/search`). `has:file` (T15) için sonucun dosya
   bilgisini taşıması gerekir.
-- **PDF M4'te yalnız iner.** Uygulama içi çizici (pdf.js 6.5, npm paketinden ölçüldü) tembel olarak 504 kB (gzip; ana parça
+- **PDF M4'te yalnız iner** (liderin kararı; pdf.js yok). Uygulama içi çizici (pdf.js 6.5, npm paketinden ölçüldü) tembel olarak 504 kB (gzip; ana parça
   133,5 + çalışan 370,4 kB) getirirdi: dosya arayüzünün bütün tembel parçalarının 20 katından fazla; önerilen bütçe 25 kB'tı.
   Bütçe koşulu tutmadığı için üretim CSP'si altında çalıştırılmadı (çalışan dosyası ve WebAssembly çözücüleri ayrıca
   sınanmalıydı); bağımlılık eklemek de kilit dosyası donmuş olduğundan bu paketin dışında.
-- **Ayrılırken ve yenilerken**: süren yükleme, küçük resmi hazırlanan seçim ve tembel parçanın henüz almadığı dosyalar çıkış
-  uyarısında bekleyen iş sayılır, sayfadan ayrılırken tarayıcı sorar; yenilemeden sonra yeni sayfa yüklemeyi sunucuda iptal eder
-  ve "yükleme iptal oldu, yeniden ekleyin" der. Oturum kapatma yüklemeleri sunucuda da siler. Sekme devrinde eski sekme
-  aktarımları durdurur ve kaydı bırakır; devralan sekme, yenilemedeki gibi, yüklemeleri sunucuda iptal eder ve hangi dosyaların
-  yeniden ekleneceğini söyler. Devir anında küçük resmi hazırlanan ya da tembel parçayı bekleyen seçim (dosyayı seçtikten sonraki
-  bir iki saniye) kayıtta değildir ve sessizce düşer.
+- **Ayrılırken ve yenilerken**: taslak ve giden kümeler, küçük resmi hazırlanan seçim ve tembel parçanın henüz almadığı dosyalar
+  çıkış uyarısında ve sekme devrinde bekleyen iş sayılır, sayfadan ayrılırken tarayıcı sorar; yenilemeden sonra yeni sayfa
+  yüklemeyi sunucuda iptal eder ve "yükleme iptal oldu, yeniden ekleyin" der (dosya adlarıyla). Oturum kapatma yüklemeleri
+  sunucuda da siler. Sekme devrinde eski sekme aktarımları durdurur ve kaydı bırakır; devralan sekme, yenilemedeki gibi,
+  yüklemeleri sunucuda iptal eder ve hangi dosyaların yeniden ekleneceğini söyler. Bilinen sınırlar (kabul edildi): giden
+  kümenin açıklaması, kişinin onayladığı bir yenilemede (ya da sekme devrinde) kaybolur, yalnız dosya adları söylenir; devir
+  anında küçük resmi hazırlanan ya da tembel parçayı bekleyen seçim (dosyayı seçtikten sonraki bir iki saniye) kayıtta
+  değildir ve sessizce düşer.
+- **İlk yük** 250 kB'ın 249,72 kB'ıdır (tembel parçaların kullandığı metinler tembel kataloglara taşındı; lider kabul etti). İlk
+  yükte yer gerektiren sonraki paket önce bir şeyi dışarı taşır.
 
 ## Veri katmanının bağlanması (P17 (g))
 

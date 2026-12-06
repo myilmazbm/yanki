@@ -1,12 +1,14 @@
 // Flow F2 (flows.md, m4-web-files): files on the test node, whose fake scanner gives verdicts (the
 // product node cannot: a "clean" needs a proven scanner, and the proof needs the antivirus test
-// string, never created on a development machine). Choosing several files with a caption, the
-// progress per file on a held connection, cancelling one, scanning to clean, the preview, the
-// viewer with its next picture, the download (the bytes compared); then a drop that ends harmful
-// (nothing to open, for the sender too) and a pasted picture that gets a name.
+// string, never created on a development machine). The sender in a hurry (a small file uploaded
+// before its caption is typed: it waits for Enter); several files on a held connection with their
+// progress, cancelling one, Enter while they upload (the field is free at once, a plain message
+// overtakes the file message), scanning to clean, the preview, the viewer with its next picture,
+// the download (the bytes compared); then a drop that ends harmful (nothing to open, for the
+// sender too) and a pasted picture that gets a name, sent with Enter right after the paste.
 import { join } from 'node:path';
 import { expect, test } from './fixtures.ts';
-import { composer, messageRows, startDirectChat, textsOf, timeline } from './chat.ts';
+import { composer, messageRows, send, startDirectChat, textsOf, timeline } from './chat.ts';
 import {
   bytes,
   chooseFiles,
@@ -36,6 +38,20 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   const conversationId = await startDirectChat(ada.page, t, bora.displayName);
   await bora.page.goto(`/chat/${conversationId}`);
   await expect(composer(bora.page, t)).toBeEnabled();
+  const tray = ada.page.getByRole('region', { name: t.files('trayLabel') });
+
+  // The sender in a hurry: a small file is uploaded before the caption is typed; it waits for
+  // the send, and the message carries the whole caption.
+  await chooseFiles(ada.page, t, [bytes('acele.txt', 500, 'text/plain')]);
+  await expect(tray.getByText(t.files('uploaded'))).toBeVisible();
+  await composer(ada.page, t).fill('önce dosya, sonra uzun bir açıklama');
+  await composer(ada.page, t).press('Enter');
+  await expect(composer(ada.page, t)).toHaveValue('');
+  await expect(messageRows(bora.page, t, 'önce dosya, sonra uzun bir açıklama')).toBeVisible();
+  const hurried = await newestMessage(bora.api, conversationId);
+  expect(hurried?.body).toBe('önce dosya, sonra uzun bir açıklama');
+  expect(hurried?.attachments?.map((file) => file.name)).toEqual(['acele.txt']);
+  await expect(tray).toHaveCount(0);
 
   // The files: a recording over one part, a landscape picture, a photograph taken upright (EXIF
   // orientation 6) and a note Ada will cancel.
@@ -55,18 +71,13 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
       deletes.push(request.url());
   });
 
-  // The text in the field is the caption.
-  await composer(ada.page, t).fill('tatil dosyaları');
+  // The files first, the text in the field is the caption when Ada sends.
   await chooseFiles(ada.page, t, [recording, landscape, upright, note]);
-  const tray = ada.page.getByRole('region', { name: t.files('trayLabel') });
   const progress = tray.getByRole('progressbar', {
     name: t.files('progressLabel', { name: 'kayit.mp4' }),
   });
   await expect(progress).toHaveAttribute('aria-valuenow', '0');
-  await expect(tray.getByText(t.files('captionNote'))).toBeVisible();
-  // Enter does not send the caption alone while its files upload.
-  await composer(ada.page, t).press('Enter');
-  await expect(composer(ada.page, t)).toHaveValue('tatil dosyaları');
+  await composer(ada.page, t).fill('tatil dosyaları');
 
   // Ada removes the note while its part is on its way: it leaves the set, its upload is removed.
   await expect.poll(() => parts.held()).toBeGreaterThan(0);
@@ -74,13 +85,22 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   await expect(tray.getByText('iptal.txt')).toHaveCount(0);
   await expect.poll(() => deletes.length).toBeGreaterThan(0);
 
+  // Enter while the uploads run: the field empties at once, the set is outgoing with its caption.
+  await composer(ada.page, t).press('Enter');
+  await expect(composer(ada.page, t)).toHaveValue('');
+  await expect(tray.getByText(t.files('outgoing'))).toBeVisible();
+  await expect(tray.getByText('“tatil dosyaları”')).toBeVisible();
+  // The field is free: a plain message goes and arrives while the upload still runs.
+  await send(ada.page, t, 'dosyalar yolda');
+  await expect(messageRows(bora.page, t, 'dosyalar yolda')).toBeVisible();
+  expect(parts.held()).toBeGreaterThan(0);
+
   // The connection lets every first part go: the recording's (8 of 9 MiB) shows as progress.
   parts.allow(/\/parts\/1$/);
   await expect(progress).toHaveAttribute('aria-valuenow', '88');
   await expect(tray.getByText(t.files('waitingOthers')).first()).toBeVisible();
   parts.release();
-  // The set completes, the message is queued with the caption, the field is emptied.
-  await expect(composer(ada.page, t)).toHaveValue('');
+  // The set completes and its message is queued with the caption.
   await expect(tray).toHaveCount(0);
 
   // Bora: the message with its caption and three files, scanning, then clean.
@@ -143,6 +163,8 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
   await dropFiles(timeline(ada.page, t), [
     bytes('fatura.pdf', 20_000, 'application/pdf', HARMFUL_MARKER),
   ]);
+  // Files alone are a message: the send button takes them with an empty field.
+  await ada.page.getByRole('button', { name: t.composer('send') }).click();
   const harmful = await filesSettled(ada.api, conversationId, 'ATTACHMENT_STATE_HARMFUL');
   for (const view of [ada, bora]) {
     const tile = view.page.getByRole('group', { name: new RegExp(`^fatura\\.pdf, `) });
@@ -153,8 +175,15 @@ test('files: choose, progress, cancel, clean, preview, viewer, download; harmful
     );
   }
 
-  // A pasted picture has no name of its own: it gets one, and goes as one message.
+  // A pasted picture has no name of its own: it gets one, and goes as one message. Enter right
+  // after the paste (its thumbnail is still being made) is not lost and takes the caption.
+  await composer(ada.page, t).fill('ekran görüntüsü');
   await pastePicture(composer(ada.page, t), await picture(ada.page, 'x.png', 64, 48));
+  await composer(ada.page, t).press('Enter');
+  await expect(composer(ada.page, t)).toHaveValue('');
+  await expect
+    .poll(async () => (await newestMessage(bora.api, conversationId))?.body ?? '')
+    .toBe('ekran görüntüsü');
   await expect
     .poll(
       async () => (await newestMessage(bora.api, conversationId))?.attachments?.at(0)?.name ?? '',
