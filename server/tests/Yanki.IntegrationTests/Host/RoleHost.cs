@@ -34,7 +34,14 @@ internal static class RoleHost
     ];
 
     /// <summary>Builds (does not start) a node with <paramref name="roles"/>, the same sequence as <c>serve</c>.</summary>
-    public static WebApplication Build(string roles, string dataDirectory, params string[] settings)
+    public static WebApplication Build(string roles, string dataDirectory, params string[] settings) =>
+        Build(roles, dataDirectory, services: null, settings);
+
+    /// <summary>
+    /// As <see cref="Build(string, string, string[])"/>, with <paramref name="services"/> called before the modules register
+    /// theirs (a module that registers with <c>TryAdd</c> then keeps the test's fake).
+    /// </summary>
+    public static WebApplication Build(string roles, string dataDirectory, Action<IServiceCollection>? services, params string[] settings)
     {
         var arguments = new HostStartupArguments(
             ConfigFile: null,
@@ -53,6 +60,7 @@ internal static class RoleHost
         };
 
         var builder = YankiHostFactory.CreateBuilder(arguments);
+        services?.Invoke(builder.Services);
         Modules.AddModules(builder);
         builder.Services.AddHostedService<DrainHostedService>();
 

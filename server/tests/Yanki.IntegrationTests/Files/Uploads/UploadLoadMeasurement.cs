@@ -125,6 +125,52 @@ public sealed class UploadLoadMeasurement(YankiDatabaseFixture fixture, ITestOut
         }
     }
 
+    /// <summary>
+    /// m4-upload-stall: one 100 MiB upload at a time to a local folder share, a warm-up and then three timed runs (whole
+    /// upload and allocation of the whole process per run), to show what the part body's stall rule costs a healthy upload.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task One_100_MiB_upload_three_times()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        string share = Path.Combine(Path.GetTempPath(), "yanki-tests", "bench-share-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(share);
+        try
+        {
+            await using UploadNode node = await UploadNode.StartAsync(fixture.ConnectionString, share, "bench1-" + Guid.NewGuid().ToString("N")[..6], "api");
+            Guid[] users = await fixture.CreateUsersAsync(2, "bench1-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
+            using HttpClient owner = node.Http(await node.IssueTokenAsync(users[0]));
+            Guid conversation = await CreateGroupAsync(owner, users[1]);
+            byte[] file = Content(FileBytes, seed: 43);
+            await UploadOneAsync(owner, conversation, file, []);
+            for (int run = 1; run <= 3; run++)
+            {
+                var parts = new System.Collections.Concurrent.ConcurrentBag<double>();
+                long allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+                long started = Stopwatch.GetTimestamp();
+                await UploadOneAsync(owner, conversation, file, parts);
+                double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                long allocated = GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore;
+                output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: 100 MiB in {ms:F0} ms ({FileBytes / 1048576.0 / (ms / 1000):F0} MiB/s); part p50 {Percentile(parts, 50):F1} ms, max {parts.Max():F1} ms; allocated {allocated / 1048576.0:F1} MiB (whole process)"));
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(share, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Best effort.
+            }
+        }
+    }
+
     private static async Task UploadOneAsync(HttpClient http, Guid conversation, byte[] file, System.Collections.Concurrent.ConcurrentBag<double> parts)
     {
         Guid id = await OpenFileAsync(http, conversation, file.Length, "bench.bin", "application/octet-stream");
