@@ -1,6 +1,9 @@
 // Bundle size of the web app's first load (docs/m3-plan.md §1.3 item 7, §6 "Web").
 //
-//   pnpm --filter @yanki/web run build && pnpm --filter @yanki/web run size
+//   pnpm size                  (from clients/: builds first, then measures)
+//
+// Run inside apps/web, it measures what dist holds: a dist older than the sources it was built
+// from is refused (exit 1, with what to run), so a stale number cannot be reported.
 //
 // "First load" is what dist/index.html makes the browser fetch before the app can render: the
 // entry script, every chunk Vite marks for modulepreload (the entry's static imports) and the
@@ -8,7 +11,7 @@
 // (M4, m4-web-files) have budgets of their own (`LAZY_BUDGETS`). Budget: 250 kB gzip (1 kB = 1024 bytes, as in @yanki/core's measure-size). Over the budget, or
 // without a build, the script exits non-zero; CI can use it as the gate.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
@@ -51,8 +54,58 @@ const LAZY_BUDGETS = [
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 const indexPath = join(dist, 'index.html');
 
+/** What to run for a number that is not stale: `pnpm size` from clients/ builds first. */
+const RUN =
+  'run `pnpm size` from clients/ (it builds first), or build with `pnpm --filter @yanki/web run build`';
+
 if (!existsSync(indexPath)) {
-  console.error('dist/index.html not found: run `pnpm --filter @yanki/web run build` first.');
+  console.error(`dist/index.html not found: ${RUN}.`);
+  process.exit(1);
+}
+
+/**
+ * The newest file among what the build reads: the app's sources and settings, the workspace
+ * packages' sources and manifests, the lockfile. A checkout or an edit gives a file the time it
+ * was written, so a build from before it is older than it.
+ */
+function newestInput() {
+  const clients = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const web = join(clients, 'apps', 'web');
+  let newest = { path: '', time: 0 };
+  const consider = (path) => {
+    const time = statSync(path).mtimeMs;
+    if (time > newest.time) newest = { path, time };
+  };
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else consider(path);
+    }
+  };
+  walk(join(web, 'src'));
+  walk(join(web, 'public'));
+  for (const file of ['index.html', 'vite.config.ts', 'package.json', 'tsconfig.json'])
+    if (existsSync(join(web, file))) consider(join(web, file));
+  const packages = join(clients, 'packages');
+  for (const entry of readdirSync(packages, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    walk(join(packages, entry.name, 'src'));
+    if (existsSync(join(packages, entry.name, 'package.json')))
+      consider(join(packages, entry.name, 'package.json'));
+  }
+  if (existsSync(join(clients, 'pnpm-lock.yaml'))) consider(join(clients, 'pnpm-lock.yaml'));
+  return { path: relative(clients, newest.path).replace(/\\/g, '/'), time: newest.time };
+}
+
+// A number measured from a build older than the sources is the old code's (it happened three
+// times): refused, with what to run instead.
+const built = statSync(indexPath).mtimeMs;
+const input = newestInput();
+if (input.time > built) {
+  console.error(`dist is older than the sources (${input.path} changed after the build): ${RUN}.`);
   process.exit(1);
 }
 
