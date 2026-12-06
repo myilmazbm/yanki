@@ -13,6 +13,7 @@
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@yanki/config": "workspace:*",
+    "@yanki/web": "workspace:*",
     "eslint": "^9.39.5",
     "playwright-core": "1.65.1",
     "typescript": "^5.9.3"

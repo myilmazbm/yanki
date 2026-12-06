@@ -41,6 +41,9 @@ importers:
       '@yanki/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@yanki/web':
+        specifier: workspace:*
+        version: link:../web
       eslint:
         specifier: ^9.39.5
         version: 9.39.5(jiti@2.7.0)(supports-color@10.2.2)
@@ -466,6 +469,9 @@ importers:
       '@yanki/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@yanki/web':
+        specifier: workspace:*
+        version: link:../../apps/web
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
