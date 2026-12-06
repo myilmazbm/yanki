@@ -368,7 +368,8 @@ pub fn on_session_event(app: &AppHandle, code: u32, test: bool) {
 }
 
 /// The session ends, or its end was called off: Windows's word (the window's messages), or a test run's (`test`, the
-/// same handler). On the main thread; synchronous: the WebView is set and the page told before this returns.
+/// same handler). On the main thread. Before this returns the WebView's visibility is set and the word to the page is
+/// sent (ExecuteScript, asynchronous); the page acts on both afterwards, so nothing the page does has happened yet.
 pub fn on_session_end(app: &AppHandle, what: SessionEnd, test: bool) {
     let shell = app.state::<Shell>();
     shell.presence.with(|s| s.session_end(what));
