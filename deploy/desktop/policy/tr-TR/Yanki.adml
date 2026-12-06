@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Yankı masaüstü uygulaması</displayName>
+  <description>Yankı masaüstü uygulamasının makine ilkeleri.</description>
+  <resources>
+    <stringTable>
+      <string id="SUPPORTED_YankiDesktop">Yankı masaüstü uygulaması (M4) ve sonrası</string>
+      <string id="Category_Yanki">Yankı</string>
+      <string id="Category_YankiDesktop">Masaüstü uygulaması</string>
+
+      <string id="ServerUrl">Sunucu adresi</string>
+      <string id="ServerUrl_Help">Kurumunuzun Yankı sunucusunun adresi, örneğin https://yanki.corp.example. Kullanıcıların tarayıcıda gördüğü adrestir; https olmalıdır.
+
+Etkin: Uygulama bu adrese bağlanır. Bu adres, kurulumun yazdığı adresten (SERVER_URL özelliği) ve kullanıcının girdiği adresten önce gelir; kullanıcı onu uygulamadan değiştiremez. Değer geçerli bir https adresi değilse uygulama bunu söyler ve kullanıcıdan başka bir adres istemez: ilkeyi düzeltin.
+
+Devre dışı ya da yapılandırılmamış: Uygulama kurulumun yazdığı adresi kullanır; o da yoksa ilk açılışta kullanıcıya sorar.
+
+Uygulama değeri açılırken okur.</string>
+
+      <string id="AuthServerAllowlist">Windows ile oturum açmaya izin verilen sunucular</string>
+      <string id="AuthServerAllowlist_Help">Uygulamanın Windows ile oturum açma (Kerberos ya da NTLM) isteğini sormadan yanıtlayabileceği ana makine adları, virgülle ayrılmış: Yankı sunucusu ve oturum açma onun üzerinden gidiyorsa kimlik sağlayıcısı (AD FS). Bir ad bir alanı kapsamak için *. ile başlayabilir, örneğin yanki.corp.example,adfs.corp.example ya da *.corp.example. Şema (https://), kapı numarası ve boşluk yazılmaz.
+
+Bu ilkeyi yalnız Windows'un Yerel intranet bölgesi ayarının kullanılmadığı yerde kullanın. Sunucu ve AD FS Yerel intranet bölgesindeyse oturum tarayıcıdaki gibi zaten sessiz açılır ve bu ilke gerekmez.
+
+Etkin: Uygulama listeyi WebView2'ye verir. Bu, Microsoft'un WebView2 için desteklediği bir ayar değildir; her WebView2 ana sürümünde yeniden sınanır. Geçerli bir liste olmayan değer bütünüyle yok sayılır ve uygulamanın loguna yazılır.
+
+Devre dışı ya da yapılandırılmamış: Tarayıcıdaki gibi Windows'un bölge ayarı belirler.
+
+Uygulama değeri açılırken okur.</string>
+
+      <string id="UseSystemProxyResolver">Proxy'yi Windows (WinHTTP) ile çözümle</string>
+      <string id="UseSystemProxyResolver_Help">Uygulamanın bir adres için proxy'yi nasıl bulacağı. Uygulama her durumda Windows'un proxy ayarlarına (açık proxy, PAC dosyası, otomatik algılama) uyar; bu ilke yalnız onları hangi bileşenin değerlendireceğini seçer.
+
+Yapılandırılmamış ya da Etkin: Windows'un kendi çözümleyicisi (WinHTTP) kullanılır. "Ayarları otomatik algıla" açıkken her açılıştaki yaklaşık bir saniyelik beklemeyi önler, çünkü sistemin paylaşılan önbelleğini kullanır. Uygulama bunu Microsoft'un üretim uygulamaları için önermediği bir WebView2 tarayıcı bayrağıyla yapar; sonraki bir WebView2 bayrağı kaldırırsa bedeli o bekleme olur, arıza değil.
+
+Devre dışı: WebView2'nin kendi çözümleyicisi kullanılır. Ağınızda WinHTTP ile proxy çözümlemesi çalışmıyorsa bunu seçin.
+
+Uygulama değeri açılırken okur.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ServerUrl">
+        <textBox refId="ServerUrl_Value">
+          <label>Sunucu adresi (https://...):</label>
+        </textBox>
+      </presentation>
+      <presentation id="AuthServerAllowlist">
+        <textBox refId="AuthServerAllowlist_Value">
+          <label>Ana makine adları, virgülle ayrılmış:</label>
+        </textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

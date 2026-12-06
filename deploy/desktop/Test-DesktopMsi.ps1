@@ -1,0 +1,636 @@
+<#
+.SYNOPSIS
+    Validates a Yanki desktop MSI without installing anything; -Rehearse also installs it for real on a throw-away
+    machine.
+
+.DESCRIPTION
+    The install-free part never runs msiexec. It opens the package database read-only (WindowsInstaller.Installer COM,
+    OpenDatabase mode 0), runs WiX's ICE validation (`wix msi validate`, which works on a temporary copy) and
+    extracts the payload with WiX's own decompiler (`wix msi decompile -x`, which reads the embedded cabinet; nothing
+    is registered). It asserts:
+
+      * identity: UpgradeCode, ProductVersion equal to the shell's Cargo.toml version, product name, x64;
+      * the two kinds of installation: ALLUSERS=2 and MSIINSTALLPERUSER=1 (per user by default, per machine with
+        ALLUSERS=1), no custom action that runs elevated (no deferred or non-impersonated type), no reference to a
+        system folder, every registry row on a context-redirected root (HKMU -1 or HKCR 0), nothing under a
+        policy key or the Run key, no service, no firewall, environment, file-association or COM table;
+      * the payload: exactly yanki-desktop.exe, LICENSE.txt and THIRD-PARTY-NOTICES.md under
+        ProgramFiles64Folder\Yanki\Desktop; the extracted binary is the product build (none of the test build's
+        switches), its version is the package's, and its Authenticode state is printed (-RequireSignature makes a
+        signature by -ExpectedSigner mandatory, for the binary and the package);
+      * what the shell reads: SOFTWARE\Yanki\Desktop InstallDir = [INSTALLDIR]; ServerUrl = [SERVER_URL] in a
+        component that exists only when SERVER_URL is set, kept from the previous install of the same kind when an
+        install is not given SERVER_URL; the yanki:// handler with exactly the values of links.rs (registration),
+        deleted as a whole at uninstall; the Start-menu shortcut to the binary with System.AppUserModel.ID =
+        Yanki.Desktop (seams.rs AUMID);
+      * WebView2: launch condition on the runtime's pv value (machine runtime for a per-machine installation, either
+        for a per-user one), message in Turkish and English;
+      * upgrades: the old version is removed inside the transaction (RemoveExistingProducts right after
+        InstallInitialize), a newer installed version stops the install (WIX_DOWNGRADE_DETECTED launch condition);
+      * the updater's contract: RELAUNCH=1 starts the installed binary with --after-update, type 18 + asyncNoWait,
+        immediate, after InstallFinalize, only in a per-user installation, never on uninstall and never as LocalSystem;
+        MSIRMSHUTDOWN=1 is set before InstallValidate for that case only;
+      * the policy templates (policy\Yanki.admx and both ADML files): the three values under
+        SOFTWARE\Policies\Yanki\Desktop, every string and presentation they name present in both languages.
+
+    -Rehearse (a throw-away machine only: a CI runner or a laboratory VM, elevated, with the WebView2 runtime) then
+    installs for real and checks what reading cannot: per user, an older package (-OlderMsiPath) with SERVER_URL; the
+    shortcut and its application id as Windows reads them; the yanki:// command; the update to this package with
+    `/qn /norestart RELAUNCH=1` while the old version runs (exit 0, the old process gone, the address kept, the new
+    binary started with --after-update); a refused downgrade; a repair; uninstall (values, handler, shortcut and
+    folder gone, the user's profile data kept). Then per machine with ALLUSERS=1: an update from the older package,
+    values in HKLM, the common shortcut, RELAUNCH=1 starts nothing; a per-user install beside it (both registered,
+    each with its own values; removing the user copy leaves the machine copy whole); uninstall. The rehearsal stops every process it started.
+
+.PARAMETER MsiPath
+    Package to check. Defaults to the newest artifacts\Yanki.Desktop-*.msi.
+
+.PARAMETER WorkDir
+    Scratch folder for ICE validation and the extracted payload. Defaults to a new folder under $env:TEMP, removed
+    afterwards unless -KeepWorkDir is given.
+
+.PARAMETER KeepWorkDir
+    Leave the scratch folder in place.
+
+.PARAMETER RequireSignature
+    The binary and the package must carry a valid Authenticode signature by -ExpectedSigner.
+
+.PARAMETER ExpectedSigner
+    SHA-1 thumbprint of the expected signing certificate (with -RequireSignature).
+
+.PARAMETER AllowUntrustedRoot
+    With -RequireSignature: accept a signature whose chain ends in a root this machine does not trust (test
+    certificate). The signer and the hash are still checked.
+
+.PARAMETER Rehearse
+    After the checks, install for real (see the description). Needs -AcknowledgeInstall, -OlderMsiPath, an elevated
+    session and a machine without any Yanki desktop installation.
+
+.PARAMETER AcknowledgeInstall
+    Confirms that this machine may get the desktop application installed and removed, per user and per machine.
+
+.PARAMETER OlderMsiPath
+    A package of a lower version (the rehearsal's starting point for the update and the downgrade attempt).
+
+.PARAMETER ServerUrl
+    The address the rehearsal installs with. Default https://yanki.corp.example (nothing needs to answer there).
+
+.EXAMPLE
+    .\deploy\desktop\Test-DesktopMsi.ps1
+
+.EXAMPLE
+    .\deploy\desktop\Test-DesktopMsi.ps1 -Rehearse -AcknowledgeInstall -OlderMsiPath .\old\Yanki.Desktop-0.0.9.msi
+    On a CI runner or a throw-away VM only.
+#>
+# Read by Invoke-Rehearsal from the script scope, which PSScriptAnalyzer cannot follow.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ServerUrl',
+    Justification = 'Read from the script scope by Invoke-Rehearsal.')]
+[CmdletBinding(SupportsShouldProcess = $true)]
+param(
+    [string] $MsiPath,
+    [string] $WorkDir,
+    [switch] $KeepWorkDir,
+    [switch] $RequireSignature,
+    [ValidatePattern('^[0-9A-Fa-f]{40}$')]
+    [string] $ExpectedSigner,
+    [switch] $AllowUntrustedRoot,
+    [switch] $Rehearse,
+    [switch] $AcknowledgeInstall,
+    [string] $OlderMsiPath,
+    [ValidatePattern('^https://')]
+    [string] $ServerUrl = 'https://yanki.corp.example'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$ShellDir = Join-Path $RepoRoot 'clients\apps\desktop\src-tauri'
+
+$UpgradeCode = '{6E423D71-28D7-4925-B131-F375A45BD205}'
+$ProductName = 'Yank' + [char]0x131
+$Aumid = 'Yanki.Desktop'
+$ExeName = 'yanki-desktop.exe'
+$ExpectedFiles = @($ExeName, 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md')
+$TestBuildMarkers = @('--test-browser-arg', '--test-policy-url', '--test-own-proxy')
+$WebView2Client = 'EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+$ExeRef = '[INSTALLDIR]yanki-desktop.exe'
+# links.rs, registration(): (key, value name, data); '' is the key's default value.
+$LinkValues = @(
+    @('yanki', '', 'URL:Yanki'),
+    @('yanki', 'URL Protocol', ''),
+    @('yanki\DefaultIcon', '', "`"$ExeRef`",0"),
+    @('yanki\shell\open\command', '', "`"$ExeRef`" --open-link `"%1`"")
+)
+# Single package authoring: a dual-purpose package references none of these.
+$SystemFolders = @('AdminToolsFolder', 'CommonAppDataFolder', 'FontsFolder', 'System16Folder', 'System64Folder',
+    'SystemFolder', 'TempFolder', 'WindowsFolder', 'WindowsVolume', 'CommonFilesFolder', 'CommonFiles64Folder')
+
+if ($Rehearse) {
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw '-Rehearse must run elevated (it also installs per machine).' }
+    if (-not $AcknowledgeInstall) { throw '-Rehearse installs and removes the desktop application. Run it on a CI runner or a throw-away VM with -AcknowledgeInstall.' }
+    if (-not $OlderMsiPath) { throw '-Rehearse needs -OlderMsiPath (a package of a lower version).' }
+    foreach ($root in 'HKLM:\SOFTWARE\Yanki\Desktop', 'HKCU:\SOFTWARE\Yanki\Desktop') {
+        if (Test-Path -LiteralPath $root) { throw "$root exists (an earlier installation); use a clean machine." }
+    }
+}
+
+if (-not $MsiPath) {
+    $candidate = Get-ChildItem -Path (Join-Path $RepoRoot 'artifacts') -Filter 'Yanki.Desktop-*.msi' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $candidate) { throw 'No artifacts\Yanki.Desktop-*.msi found. Run Build-DesktopMsi.ps1 first.' }
+    $MsiPath = $candidate.FullName
+}
+$MsiPath = (Resolve-Path -LiteralPath $MsiPath).Path
+if (-not $WorkDir) { $WorkDir = Join-Path $env:TEMP ('yanki-desktop-msi-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+
+$script:Failures = New-Object System.Collections.Generic.List[string]
+function Assert-True {
+    param([Parameter(Mandatory)][bool] $Condition, [Parameter(Mandatory)][string] $Message)
+    if ($Condition) { Write-Host "  [ok]   $Message" }
+    else { Write-Host "  [FAIL] $Message"; $script:Failures.Add($Message) }
+}
+
+# --- Read-only database access ------------------------------------------------------------------------------------
+$script:Installer = New-Object -ComObject WindowsInstaller.Installer
+# Mode 0 = msiOpenDatabaseModeReadOnly.
+$script:Database = $script:Installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $script:Installer, @($MsiPath, 0))
+
+function Get-MsiTable {
+    param([Parameter(Mandatory)][string] $Query, [Parameter(Mandatory)][int] $ColumnCount)
+    $db = $script:Database
+    $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($Query))
+    $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+    $rows = @()
+    while ($true) {
+        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+        if (-not $record) { break }
+        $row = @()
+        for ($i = 1; $i -le $ColumnCount; $i++) {
+            $row += [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @([int]$i))
+        }
+        $rows += , $row
+    }
+    $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+    return , $rows
+}
+
+function Get-Seq {
+    param([hashtable] $Table, [string] $Action)
+    if ($Table.ContainsKey($Action)) { return [int]$Table[$Action][2] }
+    return -1
+}
+
+Write-Host "MSI:     $MsiPath ($('{0:N1}' -f ((Get-Item -LiteralPath $MsiPath).Length / 1MB)) MB)"
+Write-Host "WorkDir: $WorkDir"
+
+try {
+    $tables = @((Get-MsiTable 'SELECT `Name` FROM `_Tables`' 1) | ForEach-Object { $_[0] })
+    $props = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Property`,`Value` FROM `Property`' 2)) { $props[$row[0]] = $row[1] }
+    function Get-Prop { param([string] $Name) if ($props.ContainsKey($Name)) { return $props[$Name] } return $null }
+
+    # --- Identity -------------------------------------------------------------------------------------------------
+    Write-Host '--- identity'
+    $cargoToml = Get-Content -LiteralPath (Join-Path $ShellDir 'Cargo.toml') -Raw
+    $packageSection = [regex]::Match($cargoToml, '(?ms)^\[package\]\s*$(.*?)(^\[|\z)').Groups[1].Value
+    $shellVersion = [regex]::Match($packageSection, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+    Assert-True ((Get-Prop 'UpgradeCode') -eq $UpgradeCode) "UpgradeCode is the stable desktop upgrade code $UpgradeCode"
+    Assert-True ((Get-Prop 'ProductVersion') -eq $shellVersion) "ProductVersion $(Get-Prop 'ProductVersion') equals the shell's Cargo.toml version $shellVersion"
+    Assert-True ((Get-Prop 'ProductName') -ceq $ProductName) "ProductName is $ProductName (actual: $(Get-Prop 'ProductName'))"
+    $summary = $script:Database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $script:Database, @(0))
+    $template = [string]$summary.GetType().InvokeMember('Property', 'GetProperty', $null, $summary, @([int]7))
+    Assert-True ($template -eq 'x64;1033') "64-bit package (Template $template)"
+
+    # --- Kinds of installation ------------------------------------------------------------------------------------
+    Write-Host '--- kinds of installation'
+    Assert-True ((Get-Prop 'ALLUSERS') -eq '2' -and (Get-Prop 'MSIINSTALLPERUSER') -eq '1') 'dual-purpose package, per user by default (ALLUSERS=2, MSIINSTALLPERUSER=1)'
+    foreach ($p in 'SERVER_URL', 'RELAUNCH', 'MSIRMSHUTDOWN', 'INSTALLDIR') {
+        Assert-True ($null -eq (Get-Prop $p)) "$p has no static value in the Property table"
+    }
+    $secure = @(if (Get-Prop 'SecureCustomProperties') { (Get-Prop 'SecureCustomProperties') -split ';' })
+    Assert-True ($secure -contains 'SERVER_URL') 'SERVER_URL is a secure custom property (reaches an elevated per-machine installation)'
+
+    $customActions = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Action`,`Type`,`Source`,`Target` FROM `CustomAction`' 4)) { $customActions[$row[0]] = $row }
+    # 0x400 in-script (deferred, rollback, commit), 0x800 no impersonation.
+    $elevated = @($customActions.Values | Where-Object { ([int]$_[1] -band 0x400) -ne 0 -or ([int]$_[1] -band 0x800) -ne 0 })
+    Assert-True ($elevated.Count -eq 0) "no deferred or non-impersonated custom action (actual: $(@($elevated | ForEach-Object { $_[0] }) -join ', '))"
+    $expectedActions = @('KeepServerUrlMachine', 'KeepServerUrlUser', 'SetMSIRMSHUTDOWN', 'LaunchAfterUpdate')
+    $unexpected = @($customActions.Keys | Where-Object { $expectedActions -notcontains $_ })
+    Assert-True ($unexpected.Count -eq 0) "no custom action besides $($expectedActions -join ', ') (extra: $($unexpected -join ', '))"
+
+    $directories = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Directory`,`Directory_Parent`,`DefaultDir` FROM `Directory`' 3)) { $directories[$row[0]] = $row }
+    $systemRefs = @($directories.Keys | Where-Object { $SystemFolders -contains $_ })
+    Assert-True ($systemRefs.Count -eq 0) "no system folder in the Directory table (actual: $($systemRefs -join ', '))"
+    Assert-True ($directories.ContainsKey('INSTALLDIR') -and $directories['INSTALLDIR'][1] -eq 'YankiFolder' -and $directories['INSTALLDIR'][2] -eq 'Desktop' -and
+        $directories['YankiFolder'][1] -eq 'ProgramFiles64Folder' -and $directories['YankiFolder'][2] -eq 'Yanki') `
+        'INSTALLDIR is ProgramFiles64Folder\Yanki\Desktop (%ProgramFiles% per machine, %LocalAppData%\Programs per user)'
+
+    foreach ($t in 'ServiceInstall', 'ServiceControl', 'Environment', 'Extension', 'ProgId', 'Verb', 'Class', 'TypeLib', 'MIME', 'AppId', 'RemoveRegistry', 'IniFile', 'MoveFile', 'DuplicateFile') {
+        $count = 0
+        if ($tables -contains $t) { $count = (Get-MsiTable "SELECT * FROM ``$t``" 1).Count }
+        Assert-True ($count -eq 0) "no $t rows (actual: $count)"
+    }
+    $fw = @($tables | Where-Object { $_ -match 'Firewall' })
+    Assert-True ($fw.Count -eq 0) 'no firewall table'
+
+    # --- Payload --------------------------------------------------------------------------------------------------
+    Write-Host '--- payload'
+    $components = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Component`,`Directory_`,`Attributes`,`Condition`,`KeyPath` FROM `Component`' 5)) { $components[$row[0]] = $row }
+    $files = Get-MsiTable 'SELECT `File`,`Component_`,`FileName` FROM `File`' 3
+    $fileNames = @($files | ForEach-Object { ($_[2] -split '\|')[-1] } | Sort-Object)
+    Assert-True ((($fileNames -join ',') -eq (($ExpectedFiles | Sort-Object) -join ','))) "exactly $($ExpectedFiles -join ', ') are shipped (actual: $($fileNames -join ', '))"
+    $outside = @($files | Where-Object { $components[$_[1]][1] -ne 'INSTALLDIR' })
+    Assert-True ($outside.Count -eq 0) 'every file is installed to INSTALLDIR'
+    $not64 = @($components.Values | Where-Object { ([int]$_[2] -band 0x100) -eq 0 })
+    Assert-True ($not64.Count -eq 0) 'every component is 64-bit (64-bit registry view, the one the shell reads)'
+    $permanent = @($components.Values | Where-Object { ([int]$_[2] -band 0x10) -ne 0 })
+    Assert-True ($permanent.Count -eq 0) 'no permanent component (uninstall removes everything the package wrote)'
+
+    # --- What the shell reads -------------------------------------------------------------------------------------
+    Write-Host '--- registry, shortcut, link handler'
+    $registry = Get-MsiTable 'SELECT `Registry`,`Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`' 6
+    $fixedRoot = @($registry | Where-Object { $_[1] -ne '-1' -and $_[1] -ne '0' })
+    Assert-True ($fixedRoot.Count -eq 0) "every registry row uses a context-redirected root, HKMU (-1) or HKCR (0) (fixed: $(@($fixedRoot | ForEach-Object { $_[2] }) -join ', '))"
+    $forbidden = @($registry | Where-Object { $_[2] -match '(^|\\)Policies(\\|$)' -or $_[2] -match 'CurrentVersion\\Run' })
+    Assert-True ($forbidden.Count -eq 0) 'nothing under a policy key or the Run key (the policy is the administrator''s; start at sign-in is the user''s)'
+    function Find-Reg { param([string] $Root, [string] $Key, [string] $Name) return , @($registry | Where-Object { $_[1] -eq $Root -and $_[2] -eq $Key -and $_[3] -eq $Name }) }
+
+    $installDir = Find-Reg -Root '-1' -Key 'SOFTWARE\Yanki\Desktop' -Name 'InstallDir'
+    Assert-True ($installDir.Count -eq 1 -and $installDir[0][4] -ceq '[INSTALLDIR]') 'SOFTWARE\Yanki\Desktop\InstallDir = [INSTALLDIR] (HKLM per machine, HKCU per user)'
+    if ($installDir.Count -eq 1) {
+        $c = $components[$installDir[0][5]]
+        Assert-True ($c[4] -eq $installDir[0][0] -and [string]::IsNullOrEmpty($c[3])) 'InstallDir is the key path of an unconditional component'
+    }
+    $serverUrlRows = Find-Reg -Root '-1' -Key 'SOFTWARE\Yanki\Desktop' -Name 'ServerUrl'
+    Assert-True ($serverUrlRows.Count -eq 1 -and $serverUrlRows[0][4] -ceq '[SERVER_URL]') 'SOFTWARE\Yanki\Desktop\ServerUrl = [SERVER_URL]'
+    if ($serverUrlRows.Count -eq 1) {
+        $c = $components[$serverUrlRows[0][5]]
+        # 0x40 msidbComponentAttributesTransitive.
+        Assert-True ($c[3] -ceq 'SERVER_URL' -and ([int]$c[2] -band 0x40) -ne 0 -and $c[4] -eq $serverUrlRows[0][0]) 'ServerUrl is written only when SERVER_URL is set (component condition, transitive)'
+    }
+
+    foreach ($v in $LinkValues) {
+        $rows = Find-Reg -Root '0' -Key $v[0] -Name $v[1]
+        Assert-True ($rows.Count -eq 1 -and $rows[0][4] -ceq $v[2]) "HKCR\$($v[0]) $(if ($v[1]) { "'$($v[1])'" } else { '(default)' }) = $($v[2])"
+    }
+    $forceDelete = Find-Reg -Root '0' -Key 'yanki' -Name '-'
+    Assert-True ($forceDelete.Count -eq 1) 'the yanki key is deleted as a whole at uninstall'
+    $linkRows = @($registry | Where-Object { $_[1] -eq '0' })
+    Assert-True ($linkRows.Count -eq ($LinkValues.Count + 1)) "HKCR carries only the link handler ($($linkRows.Count) rows)"
+
+    $shortcuts = Get-MsiTable 'SELECT `Shortcut`,`Directory_`,`Name`,`Component_`,`Target` FROM `Shortcut`' 5
+    Assert-True ($shortcuts.Count -eq 1) "exactly one shortcut (actual: $($shortcuts.Count))"
+    if ($shortcuts.Count -eq 1) {
+        $s = $shortcuts[0]
+        Assert-True ($s[1] -eq 'ProgramMenuFolder' -and ($s[2] -split '\|')[-1] -ceq $ProductName) "the shortcut is $ProductName in the Start menu (ProgramMenuFolder)"
+        Assert-True ($s[4] -ceq $ExeRef) "the shortcut targets $ExeRef (not advertised)"
+        $sp = @((Get-MsiTable 'SELECT `Shortcut_`,`PropertyKey`,`PropVariantValue` FROM `MsiShortcutProperty`' 3) | Where-Object { $_[0] -eq $s[0] })
+        Assert-True ($sp.Count -eq 1 -and $sp[0][1] -ceq 'System.AppUserModel.ID' -and $sp[0][2] -ceq $Aumid) "the shortcut carries System.AppUserModel.ID = $Aumid"
+    }
+
+    # --- WebView2, Windows version, downgrade ---------------------------------------------------------------------
+    Write-Host '--- launch conditions and upgrades'
+    $locators = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Signature_`,`Root`,`Key`,`Name`,`Type` FROM `RegLocator`' 5)) { $locators[$row[0]] = $row }
+    $appSearch = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Property`,`Signature_` FROM `AppSearch`' 2)) { $appSearch[$row[0]] = $row[1] }
+    function Get-Locator { param([string] $Property) if ($appSearch.ContainsKey($Property) -and $locators.ContainsKey($appSearch[$Property])) { return , $locators[$appSearch[$Property]] } return $null }
+    $wvMachine = Get-Locator 'WEBVIEW2_MACHINE_PV'
+    $wvUser = Get-Locator 'WEBVIEW2_USER_PV'
+    # Type 2 = raw, 32-bit view (WOW6432Node on 64-bit Windows); 18 = raw, 64-bit view.
+    Assert-True ($null -ne $wvMachine -and $wvMachine[1] -eq '2' -and $wvMachine[2] -eq "SOFTWARE\Microsoft\$WebView2Client" -and $wvMachine[3] -eq 'pv' -and $wvMachine[4] -eq '2') `
+        'WebView2 per-machine runtime: HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-...}\pv'
+    Assert-True ($null -ne $wvUser -and $wvUser[1] -eq '1' -and $wvUser[2] -eq "Software\Microsoft\$WebView2Client" -and $wvUser[3] -eq 'pv') `
+        'WebView2 per-user runtime: HKCU\Software\Microsoft\EdgeUpdate\Clients\{F3017226-...}\pv'
+    $launch = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Condition`,`Description` FROM `LaunchCondition`' 2)) { $launch[$row[0]] = $row[1] }
+    $wvCondition = 'Installed OR (WEBVIEW2_MACHINE_PV AND WEBVIEW2_MACHINE_PV <> "0.0.0.0") OR (NOT ALLUSERS AND WEBVIEW2_USER_PV AND WEBVIEW2_USER_PV <> "0.0.0.0")'
+    Assert-True ($launch.ContainsKey($wvCondition)) "WebView2 launch condition: $wvCondition"
+    if ($launch.ContainsKey($wvCondition)) {
+        $m = $launch[$wvCondition]
+        Assert-True ($m -match 'WebView2' -and $m -match 'gerekir' -and $m -match 'requires') 'the WebView2 message is in Turkish and English'
+    }
+    Assert-True ($launch.ContainsKey('NOT WIX_DOWNGRADE_DETECTED') -and $launch['NOT WIX_DOWNGRADE_DETECTED'] -match 'daha yeni' -and $launch['NOT WIX_DOWNGRADE_DETECTED'] -match 'newer') `
+        'a newer installed version stops the install (NOT WIX_DOWNGRADE_DETECTED, message in Turkish and English)'
+    $upgrade = Get-MsiTable 'SELECT `UpgradeCode`,`VersionMin`,`VersionMax`,`Attributes`,`ActionProperty` FROM `Upgrade`' 5
+    $down = @($upgrade | Where-Object { $_[4] -eq 'WIX_DOWNGRADE_DETECTED' })
+    # 2 = msidbUpgradeAttributesOnlyDetect; VersionMin = this version, exclusive.
+    Assert-True ($down.Count -eq 1 -and $down[0][0] -eq $UpgradeCode -and $down[0][1] -eq $shellVersion -and ([int]$down[0][3] -band 2) -ne 0 -and ([int]$down[0][3] -band 0x100) -eq 0) `
+        'downgrade detection: same UpgradeCode, only detect, versions above this one'
+    $up = @($upgrade | Where-Object { $_[4] -eq 'WIX_UPGRADE_DETECTED' })
+    Assert-True ($up.Count -eq 1 -and $up[0][2] -eq $shellVersion -and ([int]$up[0][3] -band 2) -eq 0) 'upgrade: versions up to this one are removed'
+
+    $executeSeq = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Action`,`Condition`,`Sequence` FROM `InstallExecuteSequence`' 3)) { $executeSeq[$row[0]] = $row }
+    $uiSeq = @{}
+    foreach ($row in (Get-MsiTable 'SELECT `Action`,`Condition`,`Sequence` FROM `InstallUISequence`' 3)) { $uiSeq[$row[0]] = $row }
+    $rep = Get-Seq $executeSeq 'RemoveExistingProducts'
+    Assert-True ($rep -gt (Get-Seq $executeSeq 'InstallInitialize') -and $rep -lt (Get-Seq $executeSeq 'ProcessComponents')) `
+        "the old version is removed right after InstallInitialize, inside the transaction (RemoveExistingProducts $rep)"
+
+    # --- Address kept across installs -----------------------------------------------------------------------------
+    Write-Host '--- server address kept across installs'
+    $prevMachine = Get-Locator 'PREVIOUS_SERVER_URL_MACHINE'
+    $prevUser = Get-Locator 'PREVIOUS_SERVER_URL_USER'
+    Assert-True ($null -ne $prevMachine -and $prevMachine[1] -eq '2' -and $prevMachine[2] -eq 'SOFTWARE\Yanki\Desktop' -and $prevMachine[3] -eq 'ServerUrl' -and $prevMachine[4] -eq '18') 'AppSearch reads HKLM\SOFTWARE\Yanki\Desktop\ServerUrl (64-bit)'
+    Assert-True ($null -ne $prevUser -and $prevUser[1] -eq '1' -and $prevUser[2] -eq 'SOFTWARE\Yanki\Desktop' -and $prevUser[3] -eq 'ServerUrl') 'AppSearch reads HKCU\SOFTWARE\Yanki\Desktop\ServerUrl'
+    foreach ($e in @(@('KeepServerUrlMachine', '[PREVIOUS_SERVER_URL_MACHINE]', 'NOT SERVER_URL AND ALLUSERS = 1 AND PREVIOUS_SERVER_URL_MACHINE'),
+            @('KeepServerUrlUser', '[PREVIOUS_SERVER_URL_USER]', 'NOT SERVER_URL AND NOT ALLUSERS AND PREVIOUS_SERVER_URL_USER'))) {
+        $ca = if ($customActions.ContainsKey($e[0])) { $customActions[$e[0]] } else { $null }
+        Assert-True ($null -ne $ca -and $ca[1] -eq '51' -and $ca[2] -eq 'SERVER_URL' -and $ca[3] -ceq $e[1]) "$($e[0]) sets SERVER_URL = $($e[1]) (type 51)"
+        foreach ($pair in @(@('InstallExecuteSequence', $executeSeq), @('InstallUISequence', $uiSeq))) {
+            $t = $pair[1]; $s = Get-Seq $t $e[0]
+            Assert-True ($s -gt (Get-Seq $t 'AppSearch') -and $s -lt (Get-Seq $t 'LaunchConditions') -and $t[$e[0]][1] -ceq $e[2]) "$($pair[0]): $($e[0]) after AppSearch, condition '$($e[2])'"
+        }
+    }
+
+    # --- The updater's contract -----------------------------------------------------------------------------------
+    Write-Host '--- RELAUNCH=1 (the updater)'
+    $exeFileKey = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $ExeName } | ForEach-Object { $_[0] })
+    $relaunch = if ($customActions.ContainsKey('LaunchAfterUpdate')) { $customActions['LaunchAfterUpdate'] } else { $null }
+    # 210 = 18 (exe from an installed file) + 0x40 + 0x80 (asyncNoWait); no 0x400 (immediate), no 0x800.
+    Assert-True ($null -ne $relaunch -and $relaunch[1] -eq '210' -and $exeFileKey.Count -eq 1 -and $relaunch[2] -eq $exeFileKey[0] -and $relaunch[3] -ceq '--after-update') `
+        'LaunchAfterUpdate starts the installed yanki-desktop.exe with --after-update, without waiting (type 210)'
+    $relaunchSeq = Get-Seq $executeSeq 'LaunchAfterUpdate'
+    Assert-True ($relaunchSeq -gt (Get-Seq $executeSeq 'InstallFinalize')) "LaunchAfterUpdate runs after InstallFinalize (sequence $relaunchSeq)"
+    Assert-True ($relaunchSeq -gt 0 -and $executeSeq['LaunchAfterUpdate'][1] -ceq 'RELAUNCH = "1" AND NOT ALLUSERS AND NOT REMOVE~="ALL" AND UserSID <> "S-1-5-18"') `
+        'LaunchAfterUpdate only with RELAUNCH=1, per user, never on uninstall, never as LocalSystem'
+    Assert-True (-not $uiSeq.ContainsKey('LaunchAfterUpdate')) 'LaunchAfterUpdate is not in the UI sequence'
+    $rm = if ($customActions.ContainsKey('SetMSIRMSHUTDOWN')) { $customActions['SetMSIRMSHUTDOWN'] } else { $null }
+    $rmSeq = Get-Seq $executeSeq 'SetMSIRMSHUTDOWN'
+    Assert-True ($null -ne $rm -and $rm[1] -eq '51' -and $rm[2] -eq 'MSIRMSHUTDOWN' -and $rm[3] -eq '1' -and $rmSeq -gt 0 -and $rmSeq -lt (Get-Seq $executeSeq 'InstallValidate') -and
+        $executeSeq['SetMSIRMSHUTDOWN'][1] -ceq 'RELAUNCH = "1" AND NOT ALLUSERS AND NOT MSIRMSHUTDOWN') `
+        'MSIRMSHUTDOWN=1 before InstallValidate for an update by the shell (Restart Manager ends the old process)'
+
+    # --- ICE validation (temporary copy, nothing registered) ------------------------------------------------------
+    Write-Host '--- ICE validation'
+    New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+    # ICE38 and ICE43 want an HKCU key path for the shortcut's component and ICE57 refuses HKMU next to per-user
+    # data: rules written before dual-purpose packages. The shortcut's component has the Start-menu folder as its
+    # key path, right in both kinds of installation. ICE61 warns about AllowSameVersionUpgrades (as the server's).
+    Push-Location $RepoRoot
+    try {
+        $iceOut = & dotnet wix msi validate -sice ICE38 -sice ICE43 -sice ICE61 -intermediateFolder (Join-Path $WorkDir 'ice') $MsiPath 2>&1
+        $iceCode = $LASTEXITCODE
+    }
+    finally { Pop-Location }
+    $iceOut | ForEach-Object { Write-Host "         $_" }
+    Assert-True ($iceCode -eq 0) "ICE validation passes (wix msi validate, ICE38/43/61 suppressed; exit $iceCode)"
+
+    # --- Extracted payload ----------------------------------------------------------------------------------------
+    Write-Host '--- extracted payload'
+    $extract = Join-Path $WorkDir 'x'
+    Push-Location $RepoRoot
+    try {
+        & dotnet wix msi decompile -x $extract -o (Join-Path $WorkDir 'decompiled.wxs') -intermediateFolder (Join-Path $WorkDir 'dec') $MsiPath 2>&1 | Out-Null
+        $decCode = $LASTEXITCODE
+    }
+    finally { Pop-Location }
+    Assert-True ($decCode -eq 0) "wix msi decompile extracted the payload (exit $decCode)"
+    $exeKey = if ($exeFileKey.Count -eq 1) { $exeFileKey[0] } else { 'missing' }
+    $exeOut = Join-Path $extract "File\$exeKey"
+    if (Test-Path -LiteralPath $exeOut) {
+        $bytes = [IO.File]::ReadAllBytes($exeOut)
+        Assert-True ($bytes.Length -gt 1MB -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A) ('yanki-desktop.exe extracted ({0:N1} MB, PE image)' -f ($bytes.Length / 1MB))
+        $ascii = [Text.Encoding]::ASCII.GetString($bytes)
+        $found = @($TestBuildMarkers | Where-Object { $ascii.Contains($_) })
+        Assert-True ($found.Count -eq 0) "the binary is the product build: none of the test build's switches (found: $($found -join ', '))"
+        $bytes = $null; $ascii = $null
+        $copy = Join-Path $WorkDir $ExeName
+        Copy-Item -LiteralPath $exeOut -Destination $copy
+        $exeVersion = (Get-Item -LiteralPath $copy).VersionInfo.ProductVersion
+        Assert-True ($exeVersion -eq $shellVersion) "the binary's version is the package's ($exeVersion)"
+        $signatures = @(@($ExeName, $copy), @((Split-Path -Leaf $MsiPath), $MsiPath))
+        foreach ($pair in $signatures) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $pair[1]
+            $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Thumbprint } else { '-' }
+            Write-Host "         Authenticode $($pair[0]): $($sig.Status), signer $signer"
+            if ($RequireSignature) {
+                $ok = @('Valid') + $(if ($AllowUntrustedRoot) { @('UnknownError', 'NotTrusted') } else { @() })
+                Assert-True ($null -ne $sig.SignerCertificate -and ($ok -contains [string]$sig.Status) -and (-not $ExpectedSigner -or $signer -eq $ExpectedSigner.ToUpperInvariant())) `
+                    "$($pair[0]) is signed$(if ($ExpectedSigner) { " by $ExpectedSigner" }) (status $($sig.Status))"
+            }
+        }
+    }
+    else {
+        Assert-True $false "yanki-desktop.exe extracted to $exeOut"
+    }
+    foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md') {
+        $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $name } | ForEach-Object { $_[0] })
+        $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
+        Assert-True ($path -and (Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 0) "$name is shipped and not empty"
+    }
+
+    # --- Policy templates -----------------------------------------------------------------------------------------
+    Write-Host '--- policy templates'
+    $policyDir = Join-Path $PSScriptRoot 'policy'
+    [xml]$admx = Get-Content -LiteralPath (Join-Path $policyDir 'Yanki.admx') -Raw -Encoding UTF8
+    $ns = @{ p = 'http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions' }
+    $policies = @(Select-Xml -Xml $admx -XPath '//p:policy' -Namespace $ns | ForEach-Object { $_.Node })
+    $valueNames = @($policies | ForEach-Object {
+            if ($_.HasAttribute('valueName')) { $_.valueName }
+            Select-Xml -Xml $_ -XPath './/p:elements/*' -Namespace $ns | ForEach-Object { $_.Node.valueName }
+        } | Sort-Object)
+    Assert-True (($valueNames -join ',') -eq 'AuthServerAllowlist,ServerUrl,UseSystemProxyResolver') "the ADMX defines ServerUrl, AuthServerAllowlist, UseSystemProxyResolver (actual: $($valueNames -join ', '))"
+    Assert-True (@($policies | Where-Object { $_.key -ne 'SOFTWARE\Policies\Yanki\Desktop' -or $_.class -ne 'Machine' }).Count -eq 0) 'every policy is a machine policy under SOFTWARE\Policies\Yanki\Desktop'
+    $resolver = @($policies | Where-Object { $_.name -eq 'UseSystemProxyResolver' })
+    Assert-True ($resolver.Count -eq 1 -and $resolver[0].enabledValue.decimal.value -eq '1' -and $resolver[0].disabledValue.decimal.value -eq '0') 'UseSystemProxyResolver: enabled 1, disabled 0 (REG_DWORD)'
+    $stringRefs = @([regex]::Matches($admx.OuterXml, '\$\(string\.([A-Za-z0-9_]+)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $presentationRefs = @([regex]::Matches($admx.OuterXml, '\$\(presentation\.([A-Za-z0-9_]+)\)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    foreach ($lang in 'en-US', 'tr-TR') {
+        [xml]$adml = Get-Content -LiteralPath (Join-Path $policyDir "$lang\Yanki.adml") -Raw -Encoding UTF8
+        $strings = @(Select-Xml -Xml $adml -XPath '//p:stringTable/p:string' -Namespace $ns | ForEach-Object { $_.Node.id })
+        $presentations = @(Select-Xml -Xml $adml -XPath '//p:presentationTable/p:presentation' -Namespace $ns | ForEach-Object { $_.Node.id })
+        $missing = @($stringRefs | Where-Object { $strings -notcontains $_ }) + @($presentationRefs | Where-Object { $presentations -notcontains $_ })
+        Assert-True ($missing.Count -eq 0) "$lang ADML defines every string and presentation the ADMX names (missing: $($missing -join ', '))"
+    }
+}
+finally {
+    if ($script:Database) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:Database) }
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:Installer)
+    $script:Database = $null
+    if (-not $KeepWorkDir -and (Test-Path -LiteralPath $WorkDir)) {
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# --- Rehearsal (-Rehearse): real installs on a throw-away machine ---------------------------------------------------
+
+function Invoke-Msiexec {
+    param([Parameter(Mandatory)][string[]] $Arguments, [Parameter(Mandatory)][string] $LogName)
+    $log = Join-Path $env:TEMP "yanki-desktop-rehearsal-$LogName.log"
+    $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList ($Arguments + @('/l*v', "`"$log`"")) -Wait -PassThru
+    Write-Host "         msiexec $($Arguments -join ' ') -> $($proc.ExitCode) (log $log)"
+    return $proc.ExitCode
+}
+
+function Get-DesktopProcess {
+    param([string] $Folder)
+    return @(Get-CimInstance -ClassName Win32_Process -Filter "Name='$ExeName'" | Where-Object {
+            -not $Folder -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase)) })
+}
+
+function Get-InstalledVersion {
+    # The installed version in one context, from Windows Installer itself (ProductsEx): HKCU = this user's per-user
+    # (unmanaged) products, HKLM = per-machine products.
+    param([ValidateSet('HKCU', 'HKLM')][string] $Hive)
+    $context = if ($Hive -eq 'HKLM') { 4 } else { 2 }
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $products = $installer.GetType().InvokeMember('ProductsEx', 'GetProperty', $null, $installer, @('', '', $context))
+    foreach ($p in $products) {
+        $name = $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('ProductName'))
+        if ($name -ceq $ProductName) { return $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('VersionString')) }
+    }
+    return $null
+}
+
+function Test-InstalledLayout {
+    param([string] $Hive, [string] $Classes, [string] $StartMenu, [string] $Expect, [string] $Label)
+    $key = "${Hive}:\SOFTWARE\Yanki\Desktop"
+    $values = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    $dir = if ($values -and $values.PSObject.Properties['InstallDir']) { $values.InstallDir } else { '' }
+    Assert-True ($dir -and (Test-Path -LiteralPath (Join-Path $dir $ExeName))) "${Label}: $key\InstallDir names the folder of $ExeName ($dir)"
+    Assert-True ($values -and $values.PSObject.Properties['ServerUrl'] -and $values.ServerUrl -eq $Expect) "${Label}: $key\ServerUrl = $Expect"
+    $command = (Get-ItemProperty -LiteralPath "$Classes\yanki\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+    Assert-True ($command -eq "`"$(Join-Path $dir $ExeName)`" --open-link `"%1`"") "${Label}: $Classes\yanki\shell\open\command = $command"
+    $proto = Get-ItemProperty -LiteralPath "$Classes\yanki" -ErrorAction SilentlyContinue
+    Assert-True ($proto -and $proto.PSObject.Properties['URL Protocol'] -and $proto.'URL Protocol' -eq '') "${Label}: $Classes\yanki carries URL Protocol"
+    $lnk = Join-Path $StartMenu "$ProductName.lnk"
+    $shortcutId = $null
+    if (Test-Path -LiteralPath $lnk) {
+        $shell = New-Object -ComObject Shell.Application
+        $item = $shell.NameSpace($StartMenu).ParseName("$ProductName.lnk")
+        $shortcutId = $item.ExtendedProperty('System.AppUserModel.ID')
+    }
+    Assert-True ($shortcutId -eq $Aumid) "${Label}: the shortcut $lnk carries System.AppUserModel.ID $Aumid as Windows reads it (actual: $shortcutId)"
+    return $dir
+}
+
+function Invoke-Rehearsal {
+    $older = (Resolve-Path -LiteralPath $OlderMsiPath).Path
+    $userStartMenu = [Environment]::GetFolderPath('Programs')
+    $commonStartMenu = [Environment]::GetFolderPath('CommonPrograms')
+    $profileData = Join-Path $env:LOCALAPPDATA 'Yanki\Desktop'
+    $started = New-Object System.Collections.Generic.List[int]
+
+    Write-Host ''
+    Write-Host '--- rehearsal, per user'
+    try {
+        Assert-True ((Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', "SERVER_URL=$ServerUrl") 'user-older') -eq 0) 'per user: the older package installs with SERVER_URL'
+        $oldVersion = Get-InstalledVersion 'HKCU'
+        $dir = Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, older'
+        Assert-True (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\yanki')) 'per user: nothing written under HKLM'
+        Assert-True ($dir -like "$env:LOCALAPPDATA\Programs\*") "per user: installed under %LocalAppData%\Programs ($dir)"
+
+        # The old version runs (in the background, as start at sign-in would start it) while the update starts.
+        $old = Start-Process -FilePath (Join-Path $dir $ExeName) -ArgumentList '--background' -PassThru
+        $started.Add($old.Id)
+        Start-Sleep -Seconds 5
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'RELAUNCH=1') 'user-update'
+        Assert-True ($code -eq 0) "per user: the update with /qn /norestart RELAUNCH=1 exits 0 while the old version runs (actual $code)"
+        $newVersion = Get-InstalledVersion 'HKCU'
+        Assert-True ($newVersion -and $newVersion -ne $oldVersion) "per user: installed version $oldVersion -> $newVersion"
+        Assert-True ($null -eq (Get-Process -Id $old.Id -ErrorAction SilentlyContinue)) 'per user: the old process is gone'
+        $relaunched = $null
+        for ($i = 0; $i -lt 30 -and -not $relaunched; $i++) {
+            $relaunched = Get-DesktopProcess $dir | Where-Object { $_.CommandLine -match '--after-update' } | Select-Object -First 1
+            if (-not $relaunched) { Start-Sleep -Seconds 1 }
+        }
+        if ($relaunched) { $started.Add([int]$relaunched.ProcessId) }
+        Assert-True ($null -ne $relaunched) 'per user: the new version was started with --after-update'
+        if ($relaunched) {
+            $owner = Invoke-CimMethod -InputObject $relaunched -MethodName GetOwner
+            Assert-True ("$($owner.Domain)\$($owner.User)" -eq [Security.Principal.WindowsIdentity]::GetCurrent().Name) "per user: started as the installing user ($($owner.Domain)\$($owner.User))"
+        }
+        Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, updated (no SERVER_URL given)' | Out-Null
+
+        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart') 'user-downgrade'
+        Assert-True ($code -ne 0 -and (Get-InstalledVersion 'HKCU') -eq $newVersion) "per user: the older package is refused (exit $code) and $newVersion stays"
+
+        foreach ($procId in $started) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+        $code = Invoke-Msiexec @('/fa', "`"$MsiPath`"", '/qn', '/norestart') 'user-repair'
+        Assert-True ($code -eq 0) "per user: repair exits 0 (actual $code)"
+        Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, repaired' | Out-Null
+        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per user: repair starts nothing'
+
+        $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'user-uninstall'
+        Assert-True ($code -eq 0) "per user: uninstall exits 0 (actual $code)"
+        Assert-True (-not (Test-Path -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop')) 'per user: SOFTWARE\Yanki\Desktop removed'
+        Assert-True (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki')) 'per user: the yanki:// handler removed'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $userStartMenu "$ProductName.lnk"))) 'per user: the shortcut removed'
+        Assert-True (-not (Test-Path -LiteralPath $dir)) "per user: $dir removed"
+        if (Test-Path -LiteralPath $profileData) { Write-Host "         kept on purpose: $profileData (the user's profile data)" }
+    }
+    finally {
+        foreach ($procId in $started) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+        Get-DesktopProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        if (Get-InstalledVersion 'HKCU') { Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'user-cleanup' | Out-Null }
+    }
+
+    Write-Host ''
+    Write-Host '--- rehearsal, per machine'
+    try {
+        Assert-True ((Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-older') -eq 0) 'per machine: the older package installs with ALLUSERS=1'
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', 'RELAUNCH=1') 'machine-update'
+        Assert-True ($code -eq 0) "per machine: the update exits 0 (actual $code)"
+        $dir = Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'per machine, updated (no SERVER_URL given)'
+        Assert-True ($dir -like "$env:ProgramFiles\*") "per machine: installed under %ProgramFiles% ($dir)"
+        Assert-True (-not (Test-Path -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki')) 'per machine: nothing written under HKCU'
+        Start-Sleep -Seconds 5
+        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per machine: RELAUNCH=1 starts nothing'
+
+        # Both kinds on one machine: the per-user install neither finds nor touches the per-machine one.
+        $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'SERVER_URL=https://user.corp.example') 'both-user'
+        Assert-True ($code -eq 0 -and (Get-InstalledVersion 'HKCU') -and (Get-InstalledVersion 'HKLM')) "both kinds: a per-user install beside the per-machine one, both registered (exit $code)"
+        $userDir = Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect 'https://user.corp.example' -Label 'both kinds, the user copy'
+        Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'both kinds, the machine copy unchanged' | Out-Null
+        Assert-True ($userDir -ne $dir) 'both kinds: two install folders'
+        # Each uninstall removes one context; which one msiexec /x picks first is Windows Installer's choice.
+        Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'both-first-uninstall' | Out-Null
+        $left = @(@('HKCU', 'HKLM') | Where-Object { Get-InstalledVersion $_ })
+        Assert-True ($left.Count -eq 1) "both kinds: one uninstall removes one copy (left: $($left -join ', '))"
+        if ($left -contains 'HKLM') {
+            Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'both kinds, the machine copy after the user copy left' | Out-Null
+            Assert-True (-not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki') -and -not (Test-Path -LiteralPath (Join-Path $userStartMenu "$ProductName.lnk"))) 'both kinds: the user copy left nothing behind'
+        }
+        else {
+            Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'both-user-uninstall' | Out-Null
+        }
+        if (-not (Get-InstalledVersion 'HKLM')) {
+            Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-again' | Out-Null
+        }
+
+        $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'machine-uninstall'
+        Assert-True ($code -eq 0) "per machine: uninstall exits 0 (actual $code)"
+        Assert-True (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\yanki') -and
+            -not (Test-Path -LiteralPath (Join-Path $commonStartMenu "$ProductName.lnk")) -and -not (Test-Path -LiteralPath $dir)) 'per machine: values, handler, shortcut and folder removed'
+    }
+    finally {
+        Get-DesktopProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        for ($i = 0; $i -lt 2 -and ((Get-InstalledVersion 'HKLM') -or (Get-InstalledVersion 'HKCU')); $i++) {
+            Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') "machine-cleanup-$i" | Out-Null
+        }
+    }
+}
+
+if ($Rehearse) {
+    if ($script:Failures.Count -gt 0) {
+        Write-Host 'Rehearsal skipped: the checks above failed.'
+    }
+    elseif ($PSCmdlet.ShouldProcess('this machine', 'Install the desktop MSI for real, per user and per machine, and remove it')) {
+        Invoke-Rehearsal
+    }
+}
+
+Write-Host ''
+if ($script:Failures.Count -gt 0) {
+    Write-Host "FAILED: $($script:Failures.Count) check(s)."
+    $script:Failures | ForEach-Object { Write-Host "  - $_" }
+    exit 1
+}
+Write-Host 'All desktop MSI checks passed.'

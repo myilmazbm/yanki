@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Yanki desktop MSI (WiX v6, x64, one dual-purpose package: per-user or per-machine; docs/m4-plan.md T4, K4, K6).
+
+  Required preprocessor variables (passed by Build-DesktopMsi.ps1):
+    ExePath         absolute path of the product binary yanki-desktop.exe (cargo build -release, no test feature;
+                    already Authenticode-signed when the build was given a certificate)
+    ProductVersion  MSI ProductVersion = the shell's own version (Cargo.toml), e.g. 0.1.0
+    LicenseFile     absolute path of the repository's LICENSE (installed as LICENSE.txt)
+    NoticesFile     absolute path of the repository's THIRD-PARTY-NOTICES.md
+    IconFile        absolute path of the application icon (Add/Remove Programs only)
+
+  Kinds of installation (Windows Installer 5.0 single package authoring; ALLUSERS=2, MSIINSTALLPERUSER=1 by default):
+    per user     msiexec /i Yanki.Desktop-<v>.msi /qn SERVER_URL=https://yanki.corp.example
+                 no elevation; files under %LocalAppData%\Programs\Yanki\Desktop, registry under HKCU,
+                 Start-menu shortcut in the user's Start menu. This copy updates itself (the shell runs this
+                 package again with RELAUNCH=1).
+    per machine  msiexec /i Yanki.Desktop-<v>.msi /qn ALLUSERS=1 SERVER_URL=https://yanki.corp.example
+                 (elevated or as SYSTEM); files under %ProgramFiles%\Yanki\Desktop, registry under HKLM, shortcut
+                 in the common Start menu. This copy only says that a new version exists; IT deploys the update
+                 with this same package.
+  Every value below is written through the context-redirected roots: HKMU (-1) and HKCR (0). The package has no row
+  with a fixed HKLM or HKCU root, no custom action that runs elevated and no reference to a system folder.
+
+  Public properties:
+    SERVER_URL   the server address, written to SOFTWARE\Yanki\Desktop\ServerUrl (HKLM or HKCU, by the kind of
+                 installation). Not validated here: the shell normalizes it and passes over a value it refuses. An
+                 install without it (an update, a repair) keeps the address the previous install of the same kind
+                 wrote. The machine policy HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl overrides it; the
+                 package never writes the policy key (it is the administrator's; policy\Yanki.admx).
+    RELAUNCH     "1": once the installation has finished, start the application as the installing user, without
+                 waiting for it, with the switch -after-update (two dashes). Per-user installations only; in a
+                 per-machine installation the property does nothing.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <Package Name="Yankı"
+           Manufacturer="Yanki"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="6E423D71-28D7-4925-B131-F375A45BD205"
+           Scope="perUserOrMachine"
+           Compressed="yes"
+           InstallerVersion="500"
+           Language="1033"
+           Codepage="1254">
+
+    <SummaryInformation Description="Yankı masaüstü uygulaması / Yanki desktop application"
+                        Manufacturer="Yanki"
+                        Codepage="1254" />
+
+    <!-- The old version is removed inside the installation transaction, before the new files are laid down: a
+         failed update rolls back to the old version, and the new files never depend on file-version rules.
+         FindRelatedProducts finds the products of the same installation context only (Windows Installer's
+         behaviour; the rehearsal shows it), so a per-user install neither upgrades nor blocks a per-machine one and
+         the other way round. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="Bu bilgisayarda Yankı'nın daha yeni bir sürümü kurulu; eski sürüm kurulmadı. / A newer version of Yanki is already installed; the older version was not installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+
+    <!-- Windows 10 or later (Windows Installer reports 603 for Windows 8.1 and later). -->
+    <Launch Condition="Installed OR VersionNT &gt;= 603"
+            Message="Yankı Windows 10 ya da daha yeni bir Windows ister. / Yanki requires Windows 10 or later." />
+
+    <!-- WebView2 Runtime (K6: never bundled). Microsoft's "Distribute your app and the WebView2 Runtime" page,
+         "Detect if a WebView2 Runtime is already installed": the REG_SZ value pv under
+         HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-...} (per-machine runtime) or
+         HKCU\Software\Microsoft\EdgeUpdate\Clients\{F3017226-...} (per-user runtime), present and neither empty
+         nor 0.0.0.0. A per-machine installation accepts only the machine runtime: the per-user runtime of the
+         account that runs the installation (often SYSTEM) is not there for the people who will use the
+         application. A per-user installation accepts either. -->
+    <Property Id="WEBVIEW2_MACHINE_PV">
+      <RegistrySearch Id="WebView2MachineRuntime" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Property Id="WEBVIEW2_USER_PV">
+      <RegistrySearch Id="WebView2UserRuntime" Root="HKCU"
+                      Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR (WEBVIEW2_MACHINE_PV AND WEBVIEW2_MACHINE_PV &lt;&gt; &quot;0.0.0.0&quot;) OR (NOT ALLUSERS AND WEBVIEW2_USER_PV AND WEBVIEW2_USER_PV &lt;&gt; &quot;0.0.0.0&quot;)"
+            Message="Yankı için Microsoft Edge WebView2 Runtime gerekir ve bu bilgisayarda kurulu değil; önce onu kurun. / Yanki requires the Microsoft Edge WebView2 Runtime, which is not installed on this computer; install it first." />
+
+    <!-- Add/Remove Programs. Modify has nothing to offer (one feature); repair stays available. -->
+    <Icon Id="YankiIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="YankiIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The server address. No Property-table value: a static default would be indistinguishable from a
+         command-line value. An install that is not given SERVER_URL takes the value the previous install of the
+         same kind wrote (an update by the shell passes no address; the old product's removal deletes the value
+         and this install writes it again). ALLUSERS is final before any action runs: 1 per machine, empty per
+         user (MSIINSTALLPERUSER property page). -->
+    <Property Id="SERVER_URL" Secure="yes" />
+    <Property Id="PREVIOUS_SERVER_URL_MACHINE" Secure="yes">
+      <RegistrySearch Id="PreviousServerUrlMachine" Root="HKLM" Key="SOFTWARE\Yanki\Desktop"
+                      Name="ServerUrl" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="PREVIOUS_SERVER_URL_USER" Secure="yes">
+      <RegistrySearch Id="PreviousServerUrlUser" Root="HKCU" Key="SOFTWARE\Yanki\Desktop"
+                      Name="ServerUrl" Type="raw" />
+    </Property>
+    <SetProperty Id="SERVER_URL" Action="KeepServerUrlMachine" Value="[PREVIOUS_SERVER_URL_MACHINE]"
+                 After="AppSearch" Sequence="both"
+                 Condition="NOT SERVER_URL AND ALLUSERS = 1 AND PREVIOUS_SERVER_URL_MACHINE" />
+    <SetProperty Id="SERVER_URL" Action="KeepServerUrlUser" Value="[PREVIOUS_SERVER_URL_USER]"
+                 After="KeepServerUrlMachine" Sequence="both"
+                 Condition="NOT SERVER_URL AND NOT ALLUSERS AND PREVIOUS_SERVER_URL_USER" />
+
+    <!-- An update run by the shell (RELAUNCH=1, per user): the old process may still be exiting when msiexec
+         starts. A silent installation always shuts down the processes that use files it replaces, through Restart
+         Manager, in InstallValidate (Microsoft, "Using Windows Installer with Restart Manager"); MSIRMSHUTDOWN=1
+         also ends a process that does not answer Restart Manager, so the update never waits for a reboot because
+         of the application it replaces. Only the user's own process can be affected (a per-user installation runs
+         with the user's rights). A value given on the command line wins. -->
+    <SetProperty Id="MSIRMSHUTDOWN" Value="1" Before="InstallValidate" Sequence="execute"
+                 Condition="RELAUNCH = &quot;1&quot; AND NOT ALLUSERS AND NOT MSIRMSHUTDOWN" />
+
+    <!-- RELAUNCH=1: start the application once the installation has finished. Type 18 (the installed file) +
+         asyncNoWait: msiexec does not wait for it. Immediate, after InstallFinalize: it runs only when the
+         installation succeeded, as the installing user (immediate custom actions are never elevated), and only
+         in a per-user installation (ALLUSERS is empty there), never on uninstall, and never as LocalSystem (a
+         deployment tool that forgot ALLUSERS=1 installs per user for SYSTEM; nothing starts then). The command line
+         is fixed; no property reaches it. -->
+    <CustomAction Id="LaunchAfterUpdate" FileRef="YankiDesktopExe" ExeCommand="--after-update"
+                  Execute="immediate" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchAfterUpdate" After="InstallFinalize"
+              Condition="RELAUNCH = &quot;1&quot; AND NOT ALLUSERS AND NOT REMOVE~=&quot;ALL&quot; AND UserSID &lt;&gt; &quot;S-1-5-18&quot;" />
+    </InstallExecuteSequence>
+
+    <!-- %ProgramFiles%\Yanki\Desktop per machine, %LocalAppData%\Programs\Yanki\Desktop per user (Windows Installer
+         redirects ProgramFiles64Folder in a per-user installation). A subfolder, so the server's package
+         (%ProgramFiles%\Yanki) and this one never own the same file. -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="YankiFolder" Name="Yanki">
+        <Directory Id="INSTALLDIR" Name="Desktop" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Desktop" Title="Yankı" Level="1" AllowAbsent="no">
+      <ComponentRef Id="DesktopExe" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="ThirdPartyNoticesFile" />
+      <ComponentRef Id="InstallRecord" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="ServerAddress" />
+      <ComponentRef Id="LinkHandler" />
+    </Feature>
+
+    <Component Id="DesktopExe" Directory="INSTALLDIR" Guid="BDB06921-3B0A-42B2-91C3-AC23E7DEB8B4">
+      <File Id="YankiDesktopExe" Name="yanki-desktop.exe" Source="$(var.ExePath)" KeyPath="yes" />
+    </Component>
+
+    <Component Id="LicenseFile" Directory="INSTALLDIR" Guid="DD5411F3-7594-42CB-8B95-6506634C8E3E">
+      <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.LicenseFile)" KeyPath="yes" />
+    </Component>
+    <Component Id="ThirdPartyNoticesFile" Directory="INSTALLDIR" Guid="A33E59EC-CF63-4AE5-BCAC-02B07224C89F">
+      <File Id="ThirdPartyNoticesMd" Name="THIRD-PARTY-NOTICES.md" Source="$(var.NoticesFile)" KeyPath="yes" />
+    </Component>
+
+    <!-- Where the application is installed (the updater decides from it which kind of installation it runs in). -->
+    <Component Id="InstallRecord" Directory="INSTALLDIR" Guid="A1D7F85E-0C3F-48EE-A913-1DB0A5CDDE2C">
+      <RegistryValue Root="HKMU" Key="SOFTWARE\Yanki\Desktop" Name="InstallDir" Type="string"
+                     Value="[INSTALLDIR]" KeyPath="yes" />
+    </Component>
+
+    <!-- The Start-menu shortcut (the user's Start menu per user, the common one per machine). It carries the
+         application user model id the shell gives its process (seams.rs AUMID): with another id Windows shows no
+         notification of the application. Its own component with the folder as key path: a registry key path
+         would have to be HKCU in one kind of installation and HKLM in the other, and ICE57 refuses a component
+         that mixes per-user data with a key path of either kind. -->
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="3E8B6A1F-4C27-4D9B-A05E-7F2C9D14B6A3">
+      <Shortcut Id="StartMenuShortcut" Name="Yankı" Description="Yankı"
+                Target="[INSTALLDIR]yanki-desktop.exe" WorkingDirectory="INSTALLDIR">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="Yanki.Desktop" />
+      </Shortcut>
+    </Component>
+
+    <!-- Only when there is an address (from the command line or kept from the previous install). Transitive: a
+         repair evaluates the condition again. -->
+    <Component Id="ServerAddress" Directory="INSTALLDIR" Guid="507D7E08-9328-47EF-A739-592E19363855"
+               Condition="SERVER_URL" Transitive="yes">
+      <RegistryValue Root="HKMU" Key="SOFTWARE\Yanki\Desktop" Name="ServerUrl" Type="string"
+                     Value="[SERVER_URL]" KeyPath="yes" />
+    </Component>
+
+    <!-- yanki:// (links.rs, registration): HKCR is HKCU\Software\Classes per user, HKLM\SOFTWARE\Classes per machine.
+         The whole key goes at uninstall. -->
+    <Component Id="LinkHandler" Directory="INSTALLDIR" Guid="5C0F7B2E-8D41-4A3B-9E6F-2B7C1D9A4E58">
+      <RegistryKey Root="HKCR" Key="yanki" ForceDeleteOnUninstall="yes">
+        <RegistryValue Type="string" Value="URL:Yanki" KeyPath="yes" />
+        <RegistryValue Name="URL Protocol" Type="string" Value="" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]yanki-desktop.exe&quot;,0" />
+        <RegistryValue Key="shell\open\command" Type="string"
+                       Value="&quot;[INSTALLDIR]yanki-desktop.exe&quot; --open-link &quot;%1&quot;" />
+      </RegistryKey>
+    </Component>
+
+  </Package>
+</Wix>
