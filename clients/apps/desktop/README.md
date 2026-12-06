@@ -193,13 +193,14 @@ Bu türde yarısı okunmuş parça düğümde okunmayı bekler ve parçanın kap
 göndermesi o kapıda bekler. Kapıyı düğümün durgun parça kuralı açar (`m4-upload-stall`: gövdesi 30 sn bayt getirmeyen
 parçanın isteği biter, olay 4012). Sessiz tür bunu denetler: düğüm bu bacağın süresinde durgun bir parça logladı, yarıda
 kesilen ilk isteği kesintiden en geç 46 sn sonra (31 sn + 15 sn pay) bitirdi ve yeniden gönderilen parça kesintiden en geç
-`max(kesinti, 31 sn) + 60 sn` sonra kabul edildi (`silentAcceptBoundMs`; `CUT_SILENT_BOUND_MS` değiştirir; Edge'in yeniden
-göndermesi 30 sn'lik kesintiden 58 sn sonra geldi). Kural yokken (geçici olarak kapatılmış düğüm, 10 sn'lik kesintiler)
-ilk istek ancak kesintiden **324 sn** sonra bitti ve yeniden gönderme 69 ms sonra kabul edildi: kapıyı açan, düzeneğin kendi
+`max(kesinti, 31 sn) + 60 sn` sonra kabul edildi (`silentAcceptBoundMs`; `CUT_SILENT_BOUND_MS` değiştirir; 30 sn'lik
+kesintide sınır 91 sn'dir, ölçülen en yavaş kabul 65,1 sn: pay yaklaşık 26 sn). Kural yokken (geçici olarak kapatılmış
+düğüm, 10 sn'lik kesintiler) ilk istek ancak kesintiden **324 sn** sonra bitti ve yeniden gönderme 69 ms sonra kabul edildi: kapıyı açan, düzeneğin kendi
 önüydü (Node sunucusunun `requestTimeout`'u, 300 sn, 30 sn'lik denetim aralığıyla; 408 döndü), ne istemci ne düğüm; yeni
 denetim o koşuda düştü. Ön ve proxy artık bu zaman aşımını taşımaz (ön düğümün kendi dinleyicisinin, proxy ağın
-yerindedir); kural olmadan tatbikat hiç geçmez. Kuralla (30 sn'lik kesintiler): ilk istek 31,0 sn'de bitti, yeniden gönderme
-masaüstünde 32,6–33,3 sn'de, web'de 31,0–58,5 sn'de kabul edildi; parça baytları 104,19 / 104,32 MB.
+yerindedir); kural olmadan tatbikat hiç geçmez. Kuralla (30 sn'lik kesintiler, yük altındaki geliştirme makinesinde, her
+yüzeyde üç koşu): ilk istek 31,0–31,03 sn'de bitti; yeniden gönderilen parça masaüstünde 33,3 / 32,6 / 65,1 sn'de, web'de
+31,0 / 58,5 / 55,8 sn'de kabul edildi; parça baytları masaüstünde 104,19–104,21 MB, web'de 104,32 MB.
 
 Bir parçanın iki kez kabul edilmediği düğümün yanıtından sayılır (`acceptedPerPart`: düğüm 2xx döndü, istemci yanıtı alsa da
 almasa da); istemciye ulaşan yanıtlar ayrıca yazılır (`deliveredPerPart`).

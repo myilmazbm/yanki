@@ -67,8 +67,8 @@ const STALL_MS = 30_000 + 1_000;
 /**
  * The silent mode's bound from the cut to the node accepting the resend of the part that was cut half way: the
  * later of the cut's end (when the client can resend) and the stall limit (when the node ends the first request and
- * frees the part's gate), plus 60 s for the client's back-off (Edge's resend came 58 s after a 30 s cut) and the
- * part's 8 MiB. Without the rule nothing ends the first request for minutes (README, "Kesinti tatbikatı").
+ * frees the part's gate), plus 60 s for the client's back-off and the part's 8 MiB (with 30 s cuts the resend was
+ * accepted 31.0 to 58.5 s after the cut in Edge and 32.6 to 65.1 s in the shell: about 26 s left at the slowest). Without the rule nothing ends the first request for minutes (README, "Kesinti tatbikatı").
  * `CUT_SILENT_BOUND_MS` overrides it.
  */
 function silentAcceptBoundMs(cutMs: number): number {
