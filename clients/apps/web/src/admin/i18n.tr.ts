@@ -404,6 +404,9 @@ export default defineCatalog({
     'Bir dosyanın worker düğümünde okunması, özetlenmesi ve taranması (p99); yükselirse pay ya da tarayıcı yavaştır.',
   seriesUploadPart: 'Yükleme parçası süresi',
   seriesUploadPartHint: 'Bir 8 MiB yükleme parçasının alınıp yazılması (p99).',
+  seriesStalled: 'Durgun yükleme parçaları',
+  seriesStalledHint:
+    'Dakikada, 30 saniye boyunca hiç veri gelmediği için düğümün kestiği yükleme parçaları (olay 4012); istemci parçayı yeniden gönderir.',
   seriesSweep: 'Duran temizlik geçişleri',
   seriesSweepHint: 'Bitmeden duran temizlik geçişleri (pay erişilemez, SQL hatası; olay 4070).',
 });

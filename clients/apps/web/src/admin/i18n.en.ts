@@ -402,6 +402,9 @@ export default {
     'Reading, hashing and scanning one file on a worker node (p99); when it rises, the share or the scanner is slow.',
   seriesUploadPart: 'Upload part time',
   seriesUploadPartHint: 'Receiving and writing one 8 MiB upload part (p99).',
+  seriesStalled: 'Stalled upload parts',
+  seriesStalledHint:
+    'Upload parts per minute that the node ended because nothing arrived for 30 seconds (event 4012); the client sends the part again.',
   seriesSweep: 'Stopped sweeper passes',
   seriesSweepHint:
     'Sweeper passes that stopped before their end (share unavailable, SQL error; event 4070).',
