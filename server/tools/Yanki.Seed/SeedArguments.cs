@@ -34,6 +34,13 @@ internal sealed class SeedArguments
                      generated messages (time order, RealisticText bodies) instead of 'messages':
                      --index-dir <dir> (the node's Yanki:Search:IndexDirectory)  [--rows-per-second n]
                      [--feed-batch n (the product's FeedBatchSize)]  [--report <file>]
+                     [--file-fraction x (0): that share of the messages are file messages with generated names]
+          search-bench  The index's answer time for a query mix (m4-search-files; in process, one request at a
+                     time, the product's index and scope read): --index-dir <dir> --mix <file> [--users n (200)]
+                     [--rounds n (3; the first is a warm-up)] [--limit n (20)] [--report <file>]
+          feed-bench The search feed's rebuild read page by page, with the file messages per page (m4-search-files;
+                     a seed that wrote its messages): [--prepare-files n (once: the n oldest text messages become
+                     file messages)] [--pages n (40)] [--limit n (FeedBatchSize)] [--rounds n (5)] [--report <file>]
 
         Plan (run; stored at the first run, a resume must pass the same values):
           --seed <n> (1)  --users <n> (1000)  --dm-min <n> (5)  --dm-max <n> (200)  --dm-alpha <x> (1.2)
