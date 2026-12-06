@@ -12,8 +12,9 @@
 // the package and hands it over again later; 1625 keeps the application, says "failed" and offers one more try in the
 // tray menu, once a day.
 //
-// `updatereal` (a CI runner only, where installing is allowed): the real installation. It needs the MSI of version A
-// and the signed MSI of version B built with this run's key and signer, and installs A for the runner's user.
+// `updatereal` (a CI runner only, where installing is allowed): the real installation, the real signatures and the
+// real installer (exit line 5): version A installed for the runner's user, refusals, the installer refusing under a
+// machine policy, the update to B, and an older version offered to B. Its inputs and cases: `updateReal` below.
 import {
   createHash,
   createPrivateKey,
@@ -26,7 +27,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
-import { expect, readLog, waitUntil, withShell } from './lib.ts';
+import { expect, profileProcesses, readLog, waitUntil, withShell } from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import type { Context } from './scenarios.ts';
 
@@ -538,12 +539,24 @@ function randomish(size: number): Uint8Array {
 }
 
 /**
- * The real round, on a CI runner only (`CI=true` and `DESKTOP_UPDATE_REAL=1`): installs version A for the runner's
- * user, publishes version B, starts the installed shell (the product build, no test switch) and waits until the
- * installer has started B with `--after-update`. Inputs: `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B` (signed by the
- * certificate the build pins), `DESKTOP_UPDATE_VERSION_B`, `DESKTOP_UPDATE_KEY` (the PKCS#8 DER, base64, of the key
- * whose public half the build trusts; made by the CI job for this run), `DESKTOP_UPDATE_INSTALL_ARGS` (the installer's
- * per-user properties, space-separated). Never run on a developer's machine: it installs.
+ * The real round (exit line 5 of docs/m4-plan.md), on a CI runner only (`CI=true` and `DESKTOP_UPDATE_REAL=1`; it
+ * installs, changes a machine policy for a moment and starts the product build). Version A (an older build of the
+ * shell, signed) is installed for the runner's user and started as start at sign-in starts it (`--background`, so the
+ * hand-over does not wait for a quiet moment); the release build looks 20 s to 3 min after it starts. In order:
+ * 1. `changedpackage`: a signed manifest whose package arrives with one byte changed: refused on its SHA-256.
+ * 2. `unknownkey`: a manifest signed by a key the build does not trust: refused.
+ * 3. `othersigner`: a package validly signed and trusted on this runner, by a certificate the build does not pin:
+ *    refused by the real Authenticode check and the pin.
+ * 4. `installrefused`: version B published on the run's node, Windows Installer disabled by machine policy
+ *    (`DisableMSI` = 2): the installer refuses at once, the five-second watch sees the real code, the application stays.
+ *    The policy is removed and the attempt is forgotten (the shell's update state is deleted) before the next case.
+ * 5. `positive`: B is found, verified (manifest signature, SHA-256, Authenticode and pinned signer), handed to
+ *    `msiexec` while the shell holds the file, installed, and started with `--after-update`; the shell's data stays.
+ * 6. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: nothing is downloaded.
+ * Then B is uninstalled. Each case is written to `<out>/cases.json` as it ends (the job's summary reads it).
+ * Inputs (environment): `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B`, `DESKTOP_UPDATE_MSI_OTHER` (B signed by the
+ * other certificate), `DESKTOP_UPDATE_VERSION_A`, `DESKTOP_UPDATE_VERSION_B`, `DESKTOP_UPDATE_KEY_FILE` (the PKCS#8 DER,
+ * base64, of the key whose public half the builds trust; made by the job for this run). Never on a developer's machine.
  */
 export async function updateReal(ctx: Context): Promise<Record<string, unknown>> {
   const env = process.env;
@@ -558,81 +571,410 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   };
   const msiA = need('DESKTOP_UPDATE_MSI_A');
   const msiB = need('DESKTOP_UPDATE_MSI_B');
+  const msiOther = need('DESKTOP_UPDATE_MSI_OTHER');
+  const versionA = need('DESKTOP_UPDATE_VERSION_A');
   const versionB = need('DESKTOP_UPDATE_VERSION_B');
   const privateKey = createPrivateKey({
-    key: Buffer.from(need('DESKTOP_UPDATE_KEY'), 'base64'),
+    key: Buffer.from(readFileSync(need('DESKTOP_UPDATE_KEY_FILE'), 'utf8').trim(), 'base64'),
     format: 'der',
     type: 'pkcs8',
   });
-  const spki = createPublicKey(privateKey).export({ type: 'spki', format: 'der' });
-  const key = keyOf(privateKey, spki);
+  const key = keyOf(
+    privateKey,
+    createPublicKey(privateKey).export({ type: 'spki', format: 'der' }),
+  );
+  const stranger = makeKey();
   const { rig } = ctx;
-  const run = (file: string, args: readonly string[]) =>
-    new Promise<number>((ok) => {
-      const p = spawn(file, args, { stdio: 'ignore', windowsHide: true });
-      p.on('exit', (code) => {
-        ok(code ?? -1);
-      });
+  const bytesA = readFileSync(msiA);
+  const bytesB = readFileSync(msiB);
+  const bytesOther = readFileSync(msiOther);
+  const releaseA: Release = {
+    version: versionA,
+    bytes: bytesA,
+    publishedAt: new Date().toISOString(),
+  };
+  const releaseB: Release = {
+    version: versionB,
+    bytes: bytesB,
+    publishedAt: new Date().toISOString(),
+  };
+
+  const cases: { name: string; expected: string; observed: string; ok: boolean }[] = [];
+  const casesFile = join(ctx.out, 'cases.json');
+  const record = (name: string, expected: string, observed: string, ok: boolean) => {
+    cases.push({ name, expected, observed, ok });
+    writeFileSync(casesFile, JSON.stringify({ versionA, versionB, cases }, null, 2));
+    ctx.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${observed}`);
+    expect(ok, `${name}: expected ${expected}; observed ${observed}`);
+  };
+  /** Runs one case; a wait that times out or a step that throws is recorded as the case's failure. */
+  const attempt = async (
+    name: string,
+    expected: string,
+    body: () => Promise<{ observed: string; ok: boolean }>,
+  ) => {
+    let outcome: { observed: string; ok: boolean };
+    try {
+      outcome = await body();
+    } catch (error) {
+      outcome = { observed: error instanceof Error ? error.message : String(error), ok: false };
+    }
+    record(name, expected, outcome.observed, outcome.ok);
+  };
+
+  // The rehearsal before this round leaves the user's data folder on purpose (docs/operations.md 17.6): start clean.
+  const local = join(env.LOCALAPPDATA ?? '', 'Yanki', 'Desktop');
+  // Its WebView2 processes may still be letting go of the profile for a moment.
+  rmSync(local, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
+  const logFile = join(local, 'logs', 'shell.jsonl');
+  expect(
+    (await command('reg', ['query', 'HKCU\\Software\\Yanki\\Desktop'])).code !== 0,
+    'an earlier installation is still registered (HKCU\\Software\\Yanki\\Desktop)',
+  );
+
+  const msiexec = async (args: readonly string[], name: string) =>
+    (
+      await command(join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'msiexec.exe'), [
+        ...args,
+        '/l*v',
+        join(ctx.out, `msiexec-${name}.log`),
+      ])
+    ).code;
+  const installedA = await msiexec(
+    ['/i', msiA, '/qn', '/norestart', `SERVER_URL=${rig.front.origin}/`],
+    'install-a',
+  );
+  const installDir =
+    installedA === 0 ? await regValue('HKCU\\Software\\Yanki\\Desktop', 'InstallDir') : '';
+  const exe = join(installDir, 'yanki-desktop.exe');
+  const runningA = installedA === 0 ? await fileVersion(exe) : '';
+  record(
+    'installed',
+    `msiexec 0, version ${versionA} installed for this user`,
+    `msiexec ${String(installedA)}, ${runningA === '' ? 'nothing installed' : `version ${runningA} installed for this user`}`,
+    installedA === 0 && runningA === versionA,
+  );
+
+  /** The installed product build, started as start at sign-in starts it; its entries in the shell's own log. */
+  const start = (name: string) => {
+    ctx.log(`${name}: starting the installed shell`);
+    const startedAt = Date.now();
+    const child = spawn(exe, ['--background'], { stdio: 'ignore', windowsHide: true });
+    let exited: number | null = null;
+    child.on('exit', (code) => {
+      exited = code ?? -1;
     });
-  const system = join(env.SystemRoot ?? 'C:\\Windows', 'System32');
-  const extra = (env.DESKTOP_UPDATE_INSTALL_ARGS ?? '').split(' ').filter((s) => s !== '');
-  const installed = await run(join(system, 'msiexec.exe'), [
-    '/i',
-    msiA,
-    '/qn',
-    '/norestart',
-    `SERVER_URL=${rig.front.origin}/`,
-    ...extra,
-  ]);
-  expect(installed === 0, `installing A: msiexec ${String(installed)}`);
-  const bytes = readFileSync(msiB);
-  const release: Release = { version: versionB, bytes, publishedAt: new Date().toISOString() };
-  const env1 = envelope(key, manifest(1, release));
-  const envelopePath = join(ctx.out, 'envelope-1.json');
-  writeFileSync(envelopePath, env1.file);
+    const entries = () => readLog(logFile).filter((e) => e.t >= startedAt - 5);
+    const waitFor = async (kind: string, predicate: (e: Entry) => boolean, timeoutMs: number) => {
+      let hit: Entry | undefined;
+      await waitUntil(
+        `${name}: ${kind}`,
+        () => {
+          hit = entries().find((e) => e.kind === kind && predicate(e));
+          return hit !== undefined;
+        },
+        timeoutMs,
+      );
+      if (hit === undefined) throw new Error('unreachable');
+      return hit;
+    };
+    return { startedAt, entries, waitFor, exitCode: () => exited };
+  };
+  type Product = ReturnType<typeof start>;
+  // A look ends 20 s to 3 min after the start, then the download and the checks: eight minutes is generous.
+  const lookTimeout = 8 * 60_000;
+  const endOfLook = async (p: Product) => {
+    const ends = new Set([
+      'update.refused',
+      'update.current',
+      'update.handed-over',
+      'update.not-installing',
+      'update.store-failed',
+      'update.offer-changed',
+      'update.off',
+    ]);
+    let hit: Entry | undefined;
+    await waitUntil(
+      'the look ended',
+      () => {
+        hit = p.entries().find((e) => ends.has(e.kind));
+        return hit !== undefined;
+      },
+      lookTimeout,
+    );
+    if (hit === undefined) throw new Error('unreachable');
+    return hit;
+  };
+  /** Asks every running copy to quit (the single-instance channel), then waits for it and its WebView2 processes. */
+  const quit = async () => {
+    await command(exe, ['--quit'], 30_000);
+    await waitUntil('the shell exited', async () => (await desktopProcesses()) === 0, 60_000);
+    const profile = join(local, 'WebView2');
+    await waitUntil(
+      'its WebView2 processes exited',
+      async () => (await profileProcesses(profile)) === 0,
+      60_000,
+    );
+  };
+  const handedOver = (p: Product) => p.entries().some((e) => e.kind === 'update.handed-over');
+  const text = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
+  const describe = (e: Entry) =>
+    `${e.kind}${e.step === undefined ? '' : ` at ${text(e.step)}`}${e.reason === undefined ? '' : `: ${text(e.reason)}`}`;
+  const served = (manifestBody: Buffer, packageBody?: Buffer) => {
+    rig.front.intercept = (path) => {
+      if (path === MANIFEST) return json(manifestBody);
+      if (packageBody !== undefined && path === `${PACKAGE_PREFIX}${versionB}`)
+        return { status: 200, body: packageBody, type: 'application/octet-stream' };
+      return undefined;
+    };
+  };
+  /** One look of the installed shell against what the front serves, ended by a refusal; nothing is handed over. */
+  const refusal = (name: string, expected: string, step: string, reason: string) =>
+    attempt(name, expected, async () => {
+      const p = start(name);
+      try {
+        const begin = await p.waitFor('update.start', () => true, 60_000);
+        const end = await endOfLook(p);
+        return {
+          observed: `${describe(end)}; the build trusts ${String(begin.keys)} key(s) and pins ${String(begin.signers)} signer(s); handed over: ${handedOver(p) ? 'yes' : 'no'}`,
+          ok:
+            begin.keys === 1 &&
+            begin.signers === 1 &&
+            end.kind === 'update.refused' &&
+            end.step === step &&
+            end.reason === reason &&
+            !handedOver(p),
+        };
+      } finally {
+        await quit();
+      }
+    });
+
+  // 1. The bytes that arrive are not the signed ones (one byte changed, same length). The manifest names A's package
+  // bytes (not B's), so that the refusal it leaves behind (the same hash is not downloaded again for a day) does not
+  // touch B.
+  const changed = Buffer.from(bytesA);
+  changed[4096] = (changed[4096] ?? 0) ^ 1;
+  served(envelope(key, manifest(1, { ...releaseA, version: versionB })).served, changed);
+  await refusal(
+    'changedpackage',
+    'refused at package: sha256; nothing handed over',
+    'package',
+    'sha256',
+  );
+
+  // 2. Signed by a key the build does not trust.
+  served(envelope(stranger, manifest(2, releaseB)).served, bytesB);
+  await refusal('unknownkey', 'refused at manifest: unknown key', 'manifest', 'unknown key');
+
+  // 3. Signed by another certificate under the same trusted root: the chain is good, the signer is not the pinned one.
+  served(envelope(key, manifest(2, { ...releaseB, bytes: bytesOther })).served, bytesOther);
+  await refusal(
+    'othersigner',
+    'refused at package: signer (Authenticode valid, signer not pinned)',
+    'package',
+    'signer',
+  );
+  rig.front.intercept = null;
+
+  // B on the node, as an operator publishes it (docs/operations.md 15.2).
+  const envelopeFile = join(ctx.out, 'envelope-3.json');
+  writeFileSync(envelopeFile, envelope(key, manifest(3, releaseB)).file);
   const published = await rig.cli(
-    ['updates', 'publish', '--envelope', envelopePath, '--package', msiB],
+    ['updates', 'publish', '--envelope', envelopeFile, '--package', msiB],
     [`Yanki:Updates:TrustedKeyIds:0=${key.keyId}`],
   );
-  expect(published.code === 0, `publish: ${published.output}`);
-  const local = join(env.LOCALAPPDATA ?? '', 'Yanki', 'Desktop');
-  const installDir = await regValue('HKCU\\Software\\Yanki\\Desktop', 'InstallDir');
-  const exe = join(installDir, 'yanki-desktop.exe');
-  const startedAt = Date.now();
-  const shell = launchProduct(exe);
-  const log = join(local, 'logs', 'shell.jsonl');
-  const entries = () => readLog(log).filter((e) => e.t >= startedAt);
-  // The product build looks between 20 s and 3 min after start, then downloads, verifies and hands over.
-  await waitUntil(
-    'the new version started after the update',
-    () => entries().some((e) => e.kind === 'update.applied' && e.version === versionB),
-    15 * 60_000,
+  record(
+    'published',
+    'yanki updates publish exits 0',
+    `exit ${String(published.code)}`,
+    published.code === 0,
   );
-  const seen = entries().filter((e) => e.kind.startsWith('update.'));
-  await run(exe, ['--quit']);
-  await sleep(2000);
-  shell.kill();
-  return {
-    handedOver: seen.some((e) => e.kind === 'update.handed-over'),
-    applied: versionB,
-    events: seen.map((e) => e.kind),
-  };
+
+  // 4. The installer refuses at once (Windows Installer disabled by machine policy): the five-second watch sees the
+  // real code and the application stays open.
+  const policyKey = 'HKLM\\Software\\Policies\\Microsoft\\Windows\\Installer';
+  const policySet = await command('reg', [
+    'add',
+    policyKey,
+    '/v',
+    'DisableMSI',
+    '/t',
+    'REG_DWORD',
+    '/d',
+    '2',
+    '/f',
+  ]);
+  expect(policySet.code === 0, 'could not set the DisableMSI policy');
+  try {
+    await attempt(
+      'installrefused',
+      'handed over; the installer refuses within the 5 s watch (Windows Installer disabled by policy); the application stays open, state failed',
+      async () => {
+        const p = start('installrefused');
+        try {
+          const end = await endOfLook(p);
+          const refused =
+            end.kind === 'update.handed-over'
+              ? await p.waitFor('update.install-refused', () => true, 60_000).catch(() => undefined)
+              : undefined;
+          const running = p.entries().find((e) => e.kind === 'update.installer-running');
+          const failed = p.entries().some((e) => e.kind === 'update.state' && e.state === 'failed');
+          const observed =
+            refused !== undefined
+              ? `installer ended with ${String(refused.code)} after ${String(refused.ms)} ms; application open: ${p.exitCode() === null ? 'yes' : 'no'}; state failed: ${failed ? 'yes' : 'no'}`
+              : running !== undefined
+                ? `the installer was still running after ${String(running.ms)} ms (code ${String(running.code)}); the shell quit`
+                : describe(end);
+          return { observed, ok: refused !== undefined && p.exitCode() === null && failed };
+        } finally {
+          await quit();
+        }
+      },
+    );
+  } finally {
+    await command('reg', ['delete', policyKey, '/v', 'DisableMSI', '/f']);
+  }
+  // Forget the attempt, so that the next case starts as a copy that never failed (the rule "not again for that
+  // version without the user" would otherwise hold B back).
+  rmSync(join(local, 'update-state.json'), { force: true });
+  rmSync(join(local, 'updates'), { recursive: true, force: true });
+
+  // 5. The update itself.
+  await attempt(
+    'positive',
+    `${versionA} -> ${versionB}: handed over while the shell held the package, installed, started with --after-update in the tray; the shell's data kept`,
+    async () => {
+      const pinBefore = readJson(join(local, 'state.json'))?.pin;
+      const profileBefore = existsSync(join(local, 'WebView2'));
+      const p = start('positive');
+      try {
+        const handed = await p.waitFor('update.handed-over', () => true, lookTimeout);
+        const underWay = await p.waitFor('update.installer-running', () => true, 60_000);
+        const route = p
+          .entries()
+          .find((e) => e.kind === 'update.package' && e.route !== undefined)?.route;
+        await waitUntil('version A quit for the installer', () => p.exitCode() !== null, 60_000);
+        const applied = await p.waitFor(
+          'update.applied',
+          (e) => e.version === versionB,
+          10 * 60_000,
+        );
+        const restarted = p
+          .entries()
+          .find((e) => e.kind === 'update.start' && e.afterUpdate === true);
+        const runningB = await fileVersion(exe);
+        const pinAfter = readJson(join(local, 'state.json'))?.pin;
+        const pinKept =
+          pinAfter !== undefined && JSON.stringify(pinBefore) === JSON.stringify(pinAfter);
+        const profileKept = profileBefore && existsSync(join(local, 'WebView2'));
+        return {
+          observed: [
+            `handed over ${text(handed.version)} (download route ${text(route)})`,
+            `installer under way at ${text(underWay.ms)} ms`,
+            `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}`,
+            `applied ${text(applied.version)}, installed file version ${runningB}`,
+            `pinned origin kept: ${pinKept ? 'yes' : 'no'}`,
+            `WebView2 profile kept: ${profileKept ? 'yes' : 'no'}`,
+          ].join('; '),
+          ok: restarted?.background === true && runningB === versionB && pinKept && profileKept,
+        };
+      } finally {
+        await quit();
+      }
+    },
+  );
+
+  // 6. An older version, validly signed and offered as the newest (a higher sequence): nothing is downloaded.
+  served(envelope(key, manifest(4, releaseA)).served);
+  const since = Date.now();
+  await attempt(
+    'olderversion',
+    `${versionA} offered to ${versionB} as the newest: not newer, nothing downloaded or handed over`,
+    async () => {
+      const old = start('olderversion');
+      try {
+        const end = await endOfLook(old);
+        const packages = rig.front.requests.filter(
+          (r) => r.at >= since && r.path.startsWith(PACKAGE_PREFIX),
+        );
+        return {
+          observed: `${describe(end)}${end.offered === undefined ? '' : ` (offered ${text(end.offered)})`}; package requests ${String(packages.length)}; handed over: ${handedOver(old) ? 'yes' : 'no'}`,
+          ok:
+            end.kind === 'update.current' &&
+            end.offered === versionA &&
+            packages.length === 0 &&
+            !handedOver(old),
+        };
+      } finally {
+        await quit();
+      }
+    },
+  );
+  rig.front.intercept = null;
+
+  const removed = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-b');
+  record('uninstalled', 'msiexec /x exits 0', `exit ${String(removed)}`, removed === 0);
+  return { versionA, versionB, cases };
 }
 
-function launchProduct(exe: string) {
-  return spawn(exe, [], { stdio: 'ignore', windowsHide: true, detached: false });
+/** Runs a program to its end (or `timeoutMs`); its exit code and its output. */
+function command(
+  file: string,
+  args: readonly string[],
+  timeoutMs = 10 * 60_000,
+): Promise<{ code: number; output: string }> {
+  return new Promise((ok) => {
+    const p = spawn(file, args, { windowsHide: true });
+    let output = '';
+    p.stdout.on('data', (d: Buffer) => (output += d.toString()));
+    p.stderr.on('data', (d: Buffer) => (output += d.toString()));
+    const timer = setTimeout(() => p.kill(), timeoutMs);
+    p.on('exit', (code) => {
+      clearTimeout(timer);
+      ok({ code: code ?? -1, output });
+    });
+    p.on('error', () => {
+      clearTimeout(timer);
+      ok({ code: -1, output });
+    });
+  });
+}
+
+/** The ProductVersion of an executable, as Windows reads it. */
+async function fileVersion(exe: string): Promise<string> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.ProductVersion`,
+  ]);
+  return r.code === 0 ? r.output.trim() : '';
+}
+
+/** How many yanki-desktop.exe processes run. */
+async function desktopProcesses(): Promise<number> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'").Count',
+  ]);
+  const n = Number.parseInt(r.output.trim(), 10);
+  return Number.isNaN(n) ? -1 : n;
+}
+
+function readJson(path: string): Record<string, unknown> | undefined {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }
 
 async function regValue(keyPath: string, name: string): Promise<string> {
-  const out = await new Promise<string>((ok) => {
-    const p = spawn('reg', ['query', keyPath, '/v', name], { windowsHide: true });
-    let text = '';
-    p.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    p.on('exit', () => {
-      ok(text);
-    });
-  });
-  const line = out.split(/\r?\n/).find((l) => l.includes(name));
+  const r = await command('reg', ['query', keyPath, '/v', name]);
+  const line = r.output.split(/\r?\n/).find((l) => l.includes(name));
   const value = line?.split('REG_SZ')[1]?.trim();
   expect(value !== undefined && value !== '', `${keyPath}\\${name} is not set`);
   return value;
