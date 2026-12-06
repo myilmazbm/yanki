@@ -204,13 +204,17 @@ impl NewWindowDecision {
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
-    let config = config::parse(&argv);
+    let mut config = config::parse(&argv);
     if config.refused_test_switch {
         // A product build given a test switch: start nothing, write nothing (not even the log).
         std::process::exit(2);
     }
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
+    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
+    if update::starts_in_tray(&config, &paths.data) {
+        config.background = true;
+    }
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",

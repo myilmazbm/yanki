@@ -116,6 +116,7 @@ async function lookEnds(shell: Shell, timeoutMs = 90_000): Promise<Entry> {
     'update.handed-over',
     'update.not-installing',
     'update.store-failed',
+    'update.offer-changed',
   ]);
   let hit: Entry | undefined;
   await waitUntil(
@@ -247,12 +248,71 @@ export async function updateRound(ctx: Context): Promise<Record<string, unknown>
     fallbackData,
   );
 
-  // 3. The installer started the new version: the hand-over is recorded as applied, the page is told "updated".
+  // 2b. The installation did not happen (the same version starts again): the page is told at once, nothing is
+  // downloaded and nothing is handed over again for that package (the lead's rule 2).
+  await run(
+    'failedonce',
+    [...user, '--test-update-trust-package'],
+    async (shell) => {
+      const failed = await shell.waitFor('update.state', (e) => e.state === 'failed');
+      const end = await lookEnds(shell);
+      expect(
+        end.kind === 'update.not-installing',
+        `after a failed installation: ${JSON.stringify(end)}`,
+      );
+      expect(
+        ofKind(shell, 'update.package').length === 0,
+        'the failed package was downloaded again',
+      );
+      expect(ofKind(shell, 'update.installer-recorded').length === 0, 'handed over again');
+      return { state: failed.state, version: failed.version };
+    },
+    fallbackData,
+  );
+
+  // 2c. Withdrawn while the verified package waited for a quiet moment: the manifest fetched again just before the
+  // hand-over (a withdrawal, a higher sequence without an offer) stops it, and the package is removed.
+  const waitData = join(ctx.out, 'shell-wait');
+  rmSync(waitData, { recursive: true, force: true });
+  const pulled = envelope(key, manifest(2, null));
+  let manifestLooks = 0;
+  rig.front.intercept = (path) => {
+    if (path !== MANIFEST) return undefined;
+    manifestLooks += 1;
+    return manifestLooks === 1 ? undefined : json(pulled.served);
+  };
+  await run(
+    'withdrawnwhilewaiting',
+    [...user, '--test-update-trust-package'],
+    async (shell) => {
+      const end = await lookEnds(shell);
+      expect(
+        end.kind === 'update.offer-changed',
+        `withdrawn while waiting: ${JSON.stringify(end)}`,
+      );
+      expect(
+        ofKind(shell, 'update.installer-recorded').length === 0,
+        'handed over a withdrawn release',
+      );
+      expect(
+        !existsSync(join(shell.data, 'updates', 'yanki-desktop-update.msi')),
+        'the withdrawn package was kept',
+      );
+      return { manifestLooks, states: ofKind(shell, 'update.state').map((e) => e.state) };
+    },
+    waitData,
+  );
+  rig.front.intercept = null;
+
+  // 3. The installer started the new version: the hand-over is recorded as applied, the page is told "updated", and
+  // the hand-over was made while the window was hidden, so the new version starts in the tray.
   await run(
     'afterupdate',
     ['--after-update', '--test-update-version', '0.2.0', ...user],
     async (shell) => {
       const applied = await shell.waitFor('update.applied');
+      const start = ofKind(shell, 'update.start')[0];
+      expect(start?.background === true, `not started in the tray: ${JSON.stringify(start)}`);
       const updated = await shell.waitFor('update.state', (e) => e.state === 'updated');
       const saved = JSON.parse(readFileSync(join(data, 'update-state.json'), 'utf8')) as Record<
         string,

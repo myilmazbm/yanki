@@ -4,14 +4,16 @@
 
 use std::path::Path;
 
-use super::store::Attempt;
+use super::store::{Attempt, Refused};
 
 /// Who installed the running shell (K4), from the installer's `InstallDir` values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallKind {
-    /// In the folder of the per-user installation (HKCU): it updates itself.
+    /// In the folder of the per-user installation (HKCU), and no per-machine installation on the machine: it updates
+    /// itself.
     User,
-    /// In the folder of the per-machine installation (HKLM): it only says that a new version exists.
+    /// IT installed for the machine (HKLM has an `InstallDir`): whatever folder this copy runs from, it only says that
+    /// a new version exists (the lead's rule 1, docs/operations.md 17.1).
     Machine,
     /// Neither (a developer's run, a copied folder): no update action at all.
     None,
@@ -27,11 +29,13 @@ impl InstallKind {
     }
 }
 
-/// Compares the running executable's folder with the two recorded installation folders. The machine's is looked at
-/// first: a copy in IT's folder never installs, whatever HKCU says.
+/// From the running executable's folder and the two recorded installation folders. A per-machine installation on the
+/// machine decides first, whichever copy is running: a per-user `msiexec /i` of the same package would go into the
+/// machine product's maintenance mode, exit 0, install nothing and start nothing, and the user's application, which
+/// quit for the hand-over, would not come back (docs/operations.md 17.1). Only then does the user's own folder count.
 pub fn install_kind(exe_dir: &Path, machine_dir: Option<&str>, user_dir: Option<&str>) -> InstallKind {
     let same = |recorded: Option<&str>| recorded.is_some_and(|d| same_folder(exe_dir, Path::new(d)));
-    if same(machine_dir) {
+    if machine_dir.is_some_and(|d| !d.trim().is_empty()) {
         InstallKind::Machine
     } else if same(user_dir) {
         InstallKind::User
@@ -86,19 +90,25 @@ impl LookGate {
     }
 }
 
-/// A package handed over this many times without the new version starting is not handed over again.
-pub const MAX_ATTEMPTS: u32 = 3;
-/// After a failed hand-over the same package waits this long.
-pub const RETRY_AFTER_MS: f64 = 24.0 * 3_600_000.0;
+/// May this package be handed to the installer? A different package (another hash: a fixed release) always may; the
+/// one already handed over, after which the version did not change, is not handed over again without the user (the
+/// lead's rule 2, docs/operations.md 17.1). The shell does not see `msiexec`'s exit code (it has quit), and every code
+/// but a success and 1618 is a permanent failure for that package (1625, installations forbidden by policy, is common):
+/// retrying on its own would close the user's application again each time. The note says "contact IT" instead.
+pub fn may_attempt(previous: Option<&Attempt>, sha256: &str) -> bool {
+    previous.is_none_or(|a| a.sha256 != sha256)
+}
 
-/// May this package be handed to the installer now? A different package (another hash) always may; the same one
-/// at most `MAX_ATTEMPTS` times, a day apart. So a failing installation never loops, and a passing failure (a full
-/// disk, a file that was in use) is tried again the next day.
-pub fn may_attempt(previous: Option<&Attempt>, sha256: &str, now_ms: f64) -> bool {
-    match previous {
-        Some(a) if a.sha256 == sha256 => a.count < MAX_ATTEMPTS && now_ms - a.last_at >= RETRY_AFTER_MS,
-        _ => true,
-    }
+/// A package refused after its download whose bytes did not match the signed manifest is downloaded again this long
+/// after (a damaged transfer passes; a release published with the wrong file does not cost every desktop a download
+/// at every look).
+pub const REDOWNLOAD_AFTER_MS: f64 = 24.0 * 3_600_000.0;
+
+/// May the package with this signed SHA-256 be downloaded? Not when the same bytes were refused for their signer
+/// (always the same answer), nor within a day of a refusal of the bytes that came for it. Another hash (a new
+/// envelope) always may.
+pub fn may_download(refused: Option<&Refused>, sha256: &str, now_ms: f64) -> bool {
+    refused.is_none_or(|r| r.sha256 != sha256 || (!r.conclusive && now_ms - r.at >= REDOWNLOAD_AFTER_MS))
 }
 
 /// What a start says about the last hand-over.
@@ -148,7 +158,9 @@ mod tests {
         let upper = d.to_uppercase();
         assert_eq!(install_kind(&dir, None, Some(&upper)), InstallKind::User);
         assert_eq!(install_kind(&dir, Some(&format!("{d}\\")), Some(&d)), InstallKind::Machine);
-        assert_eq!(install_kind(&dir, Some(r"C:\Program Files\Yanki"), None), InstallKind::None);
+        // A per-user copy on a machine that IT installed for as well: it only announces (rule 1).
+        assert_eq!(install_kind(&dir, Some(r"C:\Program Files\Yanki"), Some(&d)), InstallKind::Machine);
+        assert_eq!(install_kind(&dir, Some(r"C:\Program Files\Yanki"), None), InstallKind::Machine);
         assert_eq!(install_kind(&dir, Some(""), Some("")), InstallKind::None);
         assert_eq!(install_kind(&dir.join("sub"), None, Some(&d)), InstallKind::None);
     }
@@ -170,21 +182,29 @@ mod tests {
 
     #[test]
     fn a_failed_installation_does_not_loop() {
-        let a = |count, last_at| Attempt { version: "1.2.0".into(), sha256: "aa".into(), count, last_at };
-        let now = 10.0 * RETRY_AFTER_MS;
-        assert!(may_attempt(None, "aa", now));
-        // Failed a moment ago: not again today, whatever the page or the schedule says.
-        assert!(!may_attempt(Some(&a(1, now - 60_000.0)), "aa", now));
-        // A day later, again; after three hand-overs, never for this package.
-        assert!(may_attempt(Some(&a(1, now - RETRY_AFTER_MS)), "aa", now));
-        assert!(!may_attempt(Some(&a(MAX_ATTEMPTS, 0.0)), "aa", now));
+        let a = Attempt { version: "1.2.0".into(), sha256: "aa".into(), count: 1, last_at: 0.0, hidden: false };
+        assert!(may_attempt(None, "aa"));
+        // Handed over once and the version did not change: never again on its own, however long ago.
+        assert!(!may_attempt(Some(&a), "aa"));
         // A new package (a fixed release) is tried at once.
-        assert!(may_attempt(Some(&a(MAX_ATTEMPTS, now)), "bb", now));
+        assert!(may_attempt(Some(&a), "bb"));
+    }
+
+    #[test]
+    fn a_refused_package_is_not_downloaded_at_every_look() {
+        let r = |conclusive| Refused { sha256: "aa".into(), conclusive, at: 0.0 };
+        assert!(may_download(None, "aa", 0.0));
+        // Refused for its signer: the same bytes never again; another envelope's package at once.
+        assert!(!may_download(Some(&r(true)), "aa", 10.0 * REDOWNLOAD_AFTER_MS));
+        assert!(may_download(Some(&r(true)), "bb", 0.0));
+        // Other bytes than the signed ones came: again a day later, not before.
+        assert!(!may_download(Some(&r(false)), "aa", REDOWNLOAD_AFTER_MS - 1.0));
+        assert!(may_download(Some(&r(false)), "aa", REDOWNLOAD_AFTER_MS));
     }
 
     #[test]
     fn a_start_tells_how_the_hand_over_ended() {
-        let a = Attempt { version: "1.2.0".into(), sha256: "aa".into(), count: 1, last_at: 0.0 };
+        let a = Attempt { version: "1.2.0".into(), sha256: "aa".into(), count: 1, last_at: 0.0, hidden: false };
         assert_eq!(last_attempt(None, "1.0.0"), LastAttempt::None);
         assert_eq!(last_attempt(Some(&a), "1.2.0"), LastAttempt::Applied);
         assert_eq!(last_attempt(Some(&a), "1.1.9"), LastAttempt::Failed);

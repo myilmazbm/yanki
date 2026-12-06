@@ -1,5 +1,5 @@
-//! What the updater keeps between runs: the highest accepted sequence with the manifest bytes accepted at it, and the
-//! last installation attempt.
+//! What the updater keeps between runs: the highest accepted sequence with the manifest bytes accepted at it, the
+//! last installation attempt, and the last package refused after its download.
 //!
 //! Where: `update-state.json` in the shell's own data folder (`%LOCALAPPDATA%\Yanki\Desktop`, beside `state.json`).
 //! Why there: nothing but the shell writes it. The page has no file system (the bridge has none, and the WebView2
@@ -26,6 +26,22 @@ pub struct Attempt {
     pub count: u32,
     /// When it was last handed over (ms since the epoch).
     pub last_at: f64,
+    /// The window was hidden (in the tray) at the hand-over: the new version starts in the tray as well.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// A downloaded package the shell refused, so that the next looks do not download the same bytes again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Refused {
+    /// The signed SHA-256 of the package that was refused.
+    pub sha256: String,
+    /// The bytes had that SHA-256 and their signer was refused (Authenticode): the same bytes are refused again,
+    /// always. Otherwise (the bytes that came were not the signed ones) they may be downloaded again a day later.
+    pub conclusive: bool,
+    /// When (ms since the epoch).
+    pub at: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -38,6 +54,8 @@ pub struct Saved {
     pub manifest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refused>,
 }
 
 impl Saved {

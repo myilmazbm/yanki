@@ -17,9 +17,13 @@
 //!   signers only say that a new version exists; a copy that is not installed does nothing. The package goes to the
 //!   shell's own folder (`<data>\updates`), is checked for size and SHA-256 against the signed manifest, opened so that
 //!   nobody can change it, checked again with Authenticode on that same handle, and handed to `msiexec` by the
-//!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`).
-//! - **When it fails**: a package handed over that did not start the new version is not handed over again for a day,
-//!   and at most three times (`rules::may_attempt`); the old version keeps running and keeps looking.
+//!   installer's contract while the handle is open. The restart waits until the user is away (`rules::quiet`); just
+//!   before the hand-over the manifest is fetched once more, and the package is handed over only if it is still the
+//!   offer (a withdrawal or a newer release published in the meantime wins).
+//! - **When it fails**: a package handed over after which the version did not change is not handed over again
+//!   without the user (`rules::may_attempt`); the shell had quit, the old version is still installed and starts at the
+//!   next launch, and the note says that the new version could not be installed. A package refused after its download
+//!   is not downloaded again at every look (`rules::may_download`).
 
 pub mod package;
 pub mod rules;
@@ -48,7 +52,7 @@ use crate::shell::{read_json, Shell, ShellState};
 use crate::ui::WINDOW;
 use package::{Installer, PackageTrust, Refusal};
 use rules::{InstallKind, LastAttempt, LookGate};
-use store::{Attempt, FileStore, Store};
+use store::{Attempt, FileStore, Refused, Store};
 use verify::{Offer, TrustedKey, Verdict};
 
 /// Shell to page: the update state changed (`Status`). The page listens on the pinned origin only (the ACL).
@@ -61,6 +65,8 @@ const MAX_MANIFEST: usize = 64 * 1024;
 /// The verified package's name in the shell's folder: fixed, never taken from the server or the manifest.
 const PACKAGE_FILE: &str = "yanki-desktop-update.msi";
 const PARTIAL_FILE: &str = "download.part";
+/// What the updater keeps between runs (`store.rs`), in the shell's data folder.
+const STATE_FILE: &str = "update-state.json";
 /// How long the package stays open after `msiexec` started on it (it reads the package as it starts).
 const HOLD_AFTER_HAND_OVER: Duration = Duration::from_secs(3);
 
@@ -202,7 +208,7 @@ impl Updater {
         };
         let folder = shell.paths.data.join("updates");
         Updater {
-            store: Box::new(FileStore { path: shell.paths.data.join("update-state.json") }),
+            store: Box::new(FileStore { path: shell.paths.data.join(STATE_FILE) }),
             installer,
             status: Mutex::new(Status { state: "idle", current_version: running.clone(), version: None }),
             running,
@@ -273,6 +279,18 @@ impl Updater {
     }
 }
 
+/// Started by the installer (`--after-update`) after a hand-over made while the window was hidden in the tray: this
+/// run starts in the tray too, as `--background` does. Read before the window is built.
+pub fn starts_in_tray(config: &crate::config::Config, data: &std::path::Path) -> bool {
+    if !config.after_update {
+        return false;
+    }
+    let running = config.test_update.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let saved = FileStore { path: data.join(STATE_FILE) }.load();
+    let attempt = saved.attempt.as_ref();
+    attempt.is_some_and(|a| a.hidden) && rules::last_attempt(attempt, &running) == LastAttempt::Applied
+}
+
 /// The installation kind of a real run, from the installer's `InstallDir` values.
 fn installed_kind(registry: &dyn Registry, exe: &std::path::Path) -> InstallKind {
     let Some(dir) = exe.parent() else { return InstallKind::None };
@@ -313,7 +331,8 @@ pub fn start(app: &AppHandle) {
     up.log.event(
         "update.start",
         json!({ "kind": up.kind.name(), "keys": up.keys.len(), "signers": signer_count(&up.trust),
-                "afterUpdate": up.after_update, "last": format!("{last:?}") }),
+                "afterUpdate": up.after_update, "background": app.state::<Shell>().config.background,
+                "last": format!("{last:?}") }),
     );
     match last {
         LastAttempt::Applied => {
@@ -333,6 +352,10 @@ pub fn start(app: &AppHandle) {
                 "update.install-failed",
                 json!({ "version": a.map(|a| a.version.clone()), "count": a.map(|a| a.count) }),
             );
+            // Told at once (the look confirms it): the new version could not be installed, this one runs.
+            if up.kind == InstallKind::User {
+                up.set(app, "failed", a.map(|a| a.version.clone()));
+            }
         }
         LastAttempt::None => {}
     }
@@ -427,7 +450,7 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
     };
     let version = Some(offer.version.clone());
     up.log.event("update.offer", json!({ "version": offer.version, "size": offer.size }));
-    let pins = match decide(up.kind, &up.trust, saved.attempt.as_ref(), &offer, now_ms()) {
+    let pins = match decide(up.kind, &up.trust, &saved, &offer, now_ms()) {
         Action::Announce(reason) => {
             up.log.event("update.not-installing", json!({ "reason": reason }));
             return back("available", version);
@@ -445,6 +468,9 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
 
     up.set(app, "downloading", version.clone());
     if let Err(reason) = fetch_package(app, up, &origin, &offer) {
+        if other_bytes(&reason) {
+            note_refused(up, &offer, false);
+        }
         up.log.event("update.refused", json!({ "step": "package", "reason": reason }));
         return back("idle", None);
     }
@@ -453,6 +479,9 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
         Ok(file) => drop(file),
         Err(reason) => {
             let _ = std::fs::remove_file(&path);
+            if other_bytes(&reason) || signer_refused(&reason) {
+                note_refused(up, &offer, signer_refused(&reason));
+            }
             up.log.event("update.refused", json!({ "step": "package", "reason": reason }));
             return back("idle", None);
         }
@@ -460,12 +489,27 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
     up.set(app, "ready", version.clone());
 
     // The restart waits for a quiet moment; the user typing is never interrupted.
-    loop {
+    let hidden = loop {
         let visible = app.get_webview_window(WINDOW).map(|w| w.is_visible().unwrap_or(true)).unwrap_or(false);
         if rules::quiet(visible, idle_ms()) {
-            break;
+            break !visible;
         }
         std::thread::sleep(Duration::from_secs(30));
+    };
+    // The wait can be long: what the server offers now decides, not what it offered then. A withdrawal (a new signed
+    // envelope) or a newer release published in the meantime stops this hand-over.
+    match still_offered(app, up, &origin, &offer) {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = std::fs::remove_file(&path);
+            up.log.event("update.offer-changed", json!({ "version": offer.version }));
+            return back("idle", None);
+        }
+        Err(e) => {
+            // Not confirmed: no hand-over now. The verified file stays; the next look reuses it.
+            up.log.event("update.recheck-failed", json!({ "error": e }));
+            return back("idle", None);
+        }
     }
     up.set(app, "restarting", version.clone());
     // The last check is made on the handle the installer's file is held by, just before the hand-over.
@@ -479,8 +523,13 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
     };
     let mut saved = up.store.load();
     let count = saved.attempt.as_ref().filter(|a| a.sha256 == offer.sha256).map(|a| a.count).unwrap_or(0) + 1;
-    saved.attempt =
-        Some(Attempt { version: offer.version.clone(), sha256: offer.sha256.clone(), count, last_at: now_ms() });
+    saved.attempt = Some(Attempt {
+        version: offer.version.clone(),
+        sha256: offer.sha256.clone(),
+        count,
+        last_at: now_ms(),
+        hidden,
+    });
     if let Err(e) = up.store.save(&saved) {
         // Without the record a failing installation could loop: no hand-over.
         up.log.event("update.store-failed", json!({ "error": e }));
@@ -495,6 +544,50 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) {
     drop(file);
     let a = app.clone();
     let _ = app.run_on_main_thread(move || crate::ui::quit_app(&a));
+}
+
+/// Fetches the manifest again just before the hand-over: `Ok(true)` only when it is accepted and still offers exactly
+/// this package.
+fn still_offered(app: &AppHandle, up: &Updater, origin: &str, offer: &Offer) -> Result<bool, String> {
+    let url = format!("{origin}{}", verify::MANIFEST_PATH);
+    let (result, route, first) = with_fallback(|| devtools_small(app, up, &url), || winhttp_small(&url));
+    up.log.event(
+        "update.manifest",
+        json!({ "trigger": "hand-over", "origin": origin, "route": route.name(), "firstPathError": first,
+                "status": result.as_ref().ok().map(|r| r.0), "error": result.as_ref().err() }),
+    );
+    let bytes = match result? {
+        (200, bytes) => bytes,
+        // 404: nothing is published any more.
+        (404, _) => return Ok(false),
+        (status, _) => return Err(format!("http {status}")),
+    };
+    let (checked, _) = remember(up.store.as_ref(), &bytes, &up.keys, &up.running)?;
+    Ok(same_offer(&checked.verdict, offer))
+}
+
+/// The verdict still offers exactly this package (version, address, size and hash).
+fn same_offer(verdict: &Verdict, offer: &Offer) -> bool {
+    matches!(verdict, Verdict::Install(now) if now == offer)
+}
+
+/// The reason says the bytes that came were not the signed ones (`Writer`, `checked_package`).
+fn other_bytes(reason: &str) -> bool {
+    reason == "size" || reason == "sha256"
+}
+
+/// The reason says the signed bytes' Authenticode signature or signer was refused (`checked_package`).
+fn signer_refused(reason: &str) -> bool {
+    reason == "signer" || reason.starts_with("authenticode")
+}
+
+/// Remembers a package refused after its download (`rules::may_download`).
+fn note_refused(up: &Updater, offer: &Offer, conclusive: bool) {
+    let mut saved = up.store.load();
+    saved.refused = Some(Refused { sha256: offer.sha256.clone(), conclusive, at: now_ms() });
+    if let Err(e) = up.store.save(&saved) {
+        up.log.event("update.store-failed", json!({ "error": e }));
+    }
 }
 
 /// Checks the manifest and, unless it is refused, stores what was accepted before anything acts on it. A store that
@@ -528,7 +621,7 @@ enum Action {
     Download(Option<Vec<String>>),
 }
 
-fn decide(kind: InstallKind, trust: &PackageTrust, attempt: Option<&Attempt>, offer: &Offer, now: f64) -> Action {
+fn decide(kind: InstallKind, trust: &PackageTrust, saved: &store::Saved, offer: &Offer, now: f64) -> Action {
     if kind != InstallKind::User {
         return Action::Announce("installed for the machine");
     }
@@ -538,8 +631,11 @@ fn decide(kind: InstallKind, trust: &PackageTrust, attempt: Option<&Attempt>, of
         #[cfg(feature = "test-run")]
         PackageTrust::TestAccept => None,
     };
-    if !rules::may_attempt(attempt, &offer.sha256, now) {
+    if !rules::may_attempt(saved.attempt.as_ref(), &offer.sha256) {
         return Action::Failed;
+    }
+    if !rules::may_download(saved.refused.as_ref(), &offer.sha256, now) {
+        return Action::Refuse("refused before");
     }
     if offer.size > MAX_PACKAGE {
         return Action::Refuse("too large");
@@ -819,23 +915,49 @@ mod tests {
         let offer = Offer { version: "1.2.0".into(), path: String::new(), size: 10, sha256: "aa".into() };
         let pinned = PackageTrust::Pinned(vec!["ab".repeat(32)]);
         // IT's copy never downloads, whatever else holds.
+        let none = store::Saved::default();
         assert_eq!(
-            decide(InstallKind::Machine, &pinned, None, &offer, 0.0),
+            decide(InstallKind::Machine, &pinned, &none, &offer, 0.0),
             Action::Announce("installed for the machine")
         );
-        assert!(matches!(decide(InstallKind::None, &pinned, None, &offer, 0.0), Action::Announce(_)));
+        assert!(matches!(decide(InstallKind::None, &pinned, &none, &offer, 0.0), Action::Announce(_)));
         assert_eq!(
-            decide(InstallKind::User, &PackageTrust::Unpinned, None, &offer, 0.0),
+            decide(InstallKind::User, &PackageTrust::Unpinned, &none, &offer, 0.0),
             Action::Announce("no pinned signer in this build")
         );
         assert_eq!(
-            decide(InstallKind::User, &pinned, None, &offer, 0.0),
+            decide(InstallKind::User, &pinned, &none, &offer, 0.0),
             Action::Download(Some(vec!["ab".repeat(32)]))
         );
-        let failed = Attempt { version: "1.2.0".into(), sha256: "aa".into(), count: 1, last_at: 0.0 };
-        assert_eq!(decide(InstallKind::User, &pinned, Some(&failed), &offer, 1000.0), Action::Failed);
+        let failed = store::Saved {
+            attempt: Some(Attempt {
+                version: "1.2.0".into(),
+                sha256: "aa".into(),
+                count: 1,
+                last_at: 0.0,
+                hidden: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(decide(InstallKind::User, &pinned, &failed, &offer, 1e12), Action::Failed);
+        let refused = store::Saved {
+            refused: Some(Refused { sha256: "aa".into(), conclusive: true, at: 0.0 }),
+            ..Default::default()
+        };
+        assert_eq!(decide(InstallKind::User, &pinned, &refused, &offer, 1e12), Action::Refuse("refused before"));
         let big = Offer { size: MAX_PACKAGE + 1, ..offer };
-        assert_eq!(decide(InstallKind::User, &pinned, None, &big, 0.0), Action::Refuse("too large"));
+        assert_eq!(decide(InstallKind::User, &pinned, &none, &big, 0.0), Action::Refuse("too large"));
+    }
+
+    #[test]
+    fn the_hand_over_needs_the_same_offer_after_the_wait() {
+        let offer = Offer { version: "1.2.0".into(), path: "/p".into(), size: 10, sha256: "aa".into() };
+        assert!(same_offer(&Verdict::Install(offer.clone()), &offer));
+        // Withdrawn meanwhile (an accepted envelope without an offer, or nothing newer than the running version).
+        assert!(!same_offer(&Verdict::Nothing, &offer));
+        // A newer release, or the same version with other bytes.
+        assert!(!same_offer(&Verdict::Install(Offer { version: "1.3.0".into(), ..offer.clone() }), &offer));
+        assert!(!same_offer(&Verdict::Install(Offer { sha256: "bb".into(), ..offer.clone() }), &offer));
     }
 
     #[test]
