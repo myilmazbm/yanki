@@ -1,13 +1,9 @@
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.CompilerServices;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Server.Hosting;
 
@@ -31,10 +27,6 @@ namespace Yanki.IntegrationTests.Host;
 /// </summary>
 internal static class LoopbackGuard
 {
-    private const string Remedy =
-        "Bind 127.0.0.1 in tests (Urls 'http://127.0.0.1:0', Yanki:Cluster:MeshListenAddress=127.0.0.1): Windows Firewall " +
-        "asks about every new program path that listens beyond loopback.";
-
     /// <summary>Installs the hook when the test assembly loads, before any test builds a host.</summary>
     [ModuleInitializer]
     [SuppressMessage("Usage", "CA2255:The 'ModuleInitializer' attribute should not be used in libraries",
@@ -77,12 +69,12 @@ internal static class LoopbackGuard
 
         if (urls.Count == 0)
         {
-            throw new InvalidOperationException($"A yanki.exe started by a test needs --urls on loopback (else it reads the shipped 'https://+:8443'). {Remedy}");
+            throw new InvalidOperationException($"A yanki.exe started by a test needs --urls on loopback (else it reads the shipped 'https://+:8443'). {LoopbackGuardService.Remedy}");
         }
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var cluster = configuration.GetSection(ClusterOptions.SectionName).Get<ClusterOptions>() ?? new ClusterOptions();
-        Refuse("A yanki.exe started by a test would listen", MeshListener.EndpointsBeyondLoopback(urls, HostingPlan.From(configuration), cluster));
+        LoopbackGuardService.Refuse("A yanki.exe started by a test would listen", MeshListener.EndpointsBeyondLoopback(urls, HostingPlan.From(configuration), cluster));
     }
 
     /// <summary>
@@ -98,63 +90,7 @@ internal static class LoopbackGuard
             .Where(static socket => !IPAddress.IsLoopback(socket.Address))
             .Select(static socket => socket.ToString())
             .ToList();
-        Refuse($"{process.ProcessName} (pid {process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)}) listens", beyond);
-    }
-
-    private static void Refuse(string whoListens, IReadOnlyCollection<string> beyond)
-    {
-        if (beyond.Count > 0)
-        {
-            throw new InvalidOperationException($"{whoListens} beyond loopback: {string.Join(", ", beyond)}. {Remedy}");
-        }
-    }
-
-    /// <summary>Added to every host: checks before the server binds, and what it bound once it has.</summary>
-    internal sealed class LoopbackGuardService(IServiceProvider services) : IHostedLifecycleService
-    {
-        public Task StartingAsync(CancellationToken cancellationToken)
-        {
-            if (!ListensOnSockets() || services.GetService<HostingPlan>() is not { } plan)
-            {
-                return Task.CompletedTask;
-            }
-
-            string[] urls;
-            ClusterOptions cluster;
-            try
-            {
-                urls = services.GetRequiredService<IOptions<ServerOptions>>().Value.Urls;
-                cluster = services.GetRequiredService<IOptions<ClusterOptions>>().Value;
-            }
-            catch (OptionsValidationException)
-            {
-                // The host refuses these options itself, with its own message, before anything binds.
-                return Task.CompletedTask;
-            }
-
-            Refuse("A test host would listen", MeshListener.EndpointsBeyondLoopback(urls, plan, cluster));
-            return Task.CompletedTask;
-        }
-
-        public Task StartedAsync(CancellationToken cancellationToken)
-        {
-            if (ListensOnSockets() && services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>() is { } bound)
-            {
-                Refuse("A test host listens", [.. bound.Addresses.Where(static address => !MeshListener.IsLoopbackUrl(address))]);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-        private bool ListensOnSockets() => services.GetService<IServer>() is { } server and not TestServer;
+        LoopbackGuardService.Refuse($"{process.ProcessName} (pid {process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)}) listens", beyond);
     }
 
     /// <summary>The hosting library's documented diagnostic event, as <c>Yanki.TestNode</c> uses it.</summary>
@@ -177,10 +113,9 @@ internal static class LoopbackGuard
         {
             if (value.Key == "HostBuilding" && value.Value is IHostBuilder builder)
             {
-                // First, not last: the host stops its services in reverse order, and its drain must stay the last
-                // application service (HostLifetimeTests). A lifecycle service's StartingAsync runs before any StartAsync.
+                // A host on the in-memory test server opens no socket and is left alone.
                 builder.ConfigureServices(static (_, services) =>
-                    services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(static provider => new LoopbackGuardService(provider))));
+                    LoopbackGuardService.AddFirst(services, static server => server is not TestServer));
             }
         }
 
