@@ -285,7 +285,7 @@ export function LossAuditScreen() {
   );
 }
 
-/** `GET /admin/audit-log`: who did what, newest first (ids, never names or addresses). */
+/** `GET /admin/audit-log`: who did what, newest first (ids or a command's account name; never addresses). */
 export function AuditLogScreen() {
   const t = useT(adminMessages);
   const api = useAdminApi();
@@ -363,11 +363,20 @@ export function AuditLogScreen() {
             { header: t('colAction'), cell: (row) => <code>{row.action}</code> },
             {
               header: t('colActor'),
+              // A row without a user is the system's, or a command run on a node: the desktop update
+              // commands write the Windows account that ran them (docs/data-model.md, audit_logs).
               cell: (row) =>
-                row.actorId === null || row.actorId === undefined ? (
-                  t('actorSystem')
-                ) : (
+                row.actorId !== null && row.actorId !== undefined ? (
                   <UserCell userId={row.actorId} />
+                ) : row.actorName !== null &&
+                  row.actorName !== undefined &&
+                  row.actorName !== '' ? (
+                  <span className="flex flex-col">
+                    <span>{row.actorName}</span>
+                    <span className="text-xs text-fg-muted">{t('actorAccount')}</span>
+                  </span>
+                ) : (
+                  t('actorSystem')
                 ),
             },
             { header: t('colTargetType'), cell: (row) => row.targetType ?? t('none') },

@@ -16,7 +16,7 @@ const WINDOWS = {
   week: 604_800_000,
 } as const;
 type WindowName = keyof typeof WINDOWS;
-type Statistic = 'p50' | 'p95' | 'p99' | 'max' | 'sum';
+export type Statistic = 'p50' | 'p95' | 'p99' | 'max' | 'sum';
 
 /**
  * The minute series of `metrics_1m` (docs/operations.md 12.1) as simple charts: one series at a
@@ -229,7 +229,7 @@ const HEIGHT = 160;
 const PAD = 4;
 
 /** One node's line over the window: SVG, the platform's own drawing; its numbers in a table too. */
-function Chart({
+export function Chart({
   name,
   nodeId,
   rows,

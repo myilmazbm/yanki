@@ -602,7 +602,7 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   `data` kimlik taşır, mesaj gövdesi ya da başka kişisel veri taşımaz. Kurum yöneticisinin satırları M1'in admin satırları gibi
   isteğin istemci adresini `ip_address`'te taşır (P20 (d)); WebSocket'ten gelen moderatör silmesinin satırı da bağlantının
   istemci adresini taşır (P20 (bt); `docs/admin-api.md` "Moderasyonun denetim kaydı").
-- M4'ün denetim eylemleri (`m4-updates-server`, `m4-files-scan`): masaüstü güncellemesini yayımlayan ve geri çeken komutlar
+- M4'ün denetim eylemleri (`m4-updates-server`, `m4-files-scan`, `m4-admin-files`): masaüstü güncellemesini yayımlayan ve geri çeken komutlar
   satırı, zarfı yazdıkları işlemin içinde yazar; hiçbir şeyi değiştirmeyen yeniden çalıştırma satır yazmaz (`docs/operations.md`
   §15.5). Zararlı bulunan dosyanın satırını tarama işi, sonucu yazdıktan sonra ve içeriği silmeden önce, ek başına bir kez yazar
   (yinelenen iş ikinci satır yazmaz; K7: ek satırı ve bu satır kalır, `docs/operations.md` §14.5).
@@ -610,6 +610,7 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
   | `action` | `target_type` / `target_id` | Ne zaman |
   |---|---|---|
   | `file.harmful` | `attachment` / ek kimliği | Tarayıcı dosyayı (ya da küçük resmi) zararlı buldu; `data`: `conversationId`, `kind` (`file`, `thumbnail`), `size`, `sha256`, `node`; dosya adı yoktur. Aktör yoktur (`actor_id`, `actor_name` boş) |
+  | `file_policy.update` | `file_policy` / `1` | Kurum yöneticisi admin panelinden dosya politikasını değiştirir (`m4-admin-files`), politika satırının yazıldığı işlemde; `data`: `from`, `to` (`maxFileBytes`, `blockedExtensions`, `unscannedDownloadAllowed`), `fromDefault` (önce satır yoktu), `added`, `removed` (listenin farkı). Aktör yöneticidir, `ip_address` isteğin istemci adresidir; değerleri değiştirmeyen yazım satır yazmaz |
   | `desktop_update.publish` | `desktop_release` / sürüm (`MAJOR.MINOR.BUILD`) | `yanki updates publish` yeni bir sürümü ve zarfını yazar; `data`: `version`, `sequence`, `keyId` |
   | `desktop_update.withdraw` | `desktop_release` / geri çekilen sürüm | `yanki updates withdraw` sürümü geri çeker ve yeni zarfı yazar; `data`: `version`, `sequence`, `keyId`, `offers` (zarfın sunduğu sürüm ya da hiçbir şey sunmuyorsa `null`) |
 

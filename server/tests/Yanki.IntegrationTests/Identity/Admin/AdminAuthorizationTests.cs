@@ -56,8 +56,9 @@ public sealed class AdminAuthorizationTests(AdminHostFixture host) : IClassFixtu
 
         // M4 file administration (m4-contracts; bodies filled by m4-admin-files).
         { "GET", "/api/v1/admin/files/policy", null },
-        { "PUT", "/api/v1/admin/files/policy", """{"maxFileBytes":"104857600","blockedExtensions":["exe"],"unscannedDownloadAllowed":false}""" },
+        { "PUT", "/api/v1/admin/files/policy", """{"maxFileBytes":"104857600","blockedExtensions":["exe"],"unscannedDownloadAllowed":false,"revision":"00000000000000000000000000000000"}""" },
         { "GET", "/api/v1/admin/files?state=harmful", null },
+        { "GET", "/api/v1/admin/files/scanners", null },
     };
 
     [RequiresSqlServerTheory]
