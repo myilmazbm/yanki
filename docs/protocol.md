@@ -1674,13 +1674,13 @@ yanında "**M4 değişikliği**" notu bu bölüme gösterir.
 | Alan | Anlamı | Sınır |
 |---|---|---|
 | `id` | yüklemenin kimliği; ekin ve indirme ucunun kimliği de odur | UUID |
-| `name` | gönderenin verdiği ad; gösterilir, sunucuda hiçbir zaman yol olarak kullanılmaz | 1–100 UTF-16 birimi; iyi biçimli UTF-16 (eşsiz vekil yok); denetim karakteri (Cc) yok. İstemci daha uzun adı ortasından kısaltır, uzantıyı korur |
+| `name` | gönderenin verdiği ad; gösterilir, sunucuda hiçbir zaman yol olarak kullanılmaz | 1–100 UTF-16 birimi; iyi biçimli UTF-16 (eşsiz vekil yok); denetim karakteri (Cc) yok. Biçim karakterleri (Cf) adda kabul edilir; yalnız indirme başlığında `_` ile değiştirilir ("İndirme ve önizleme (T11)"). İstemci daha uzun adı ortasından kısaltır, uzantıyı korur |
 | `mediaType` | `type/subtype` | RFC 6838 §4.2 kısıtlı ad karakterleri (`a-z 0-9 ! # $ & - ^ _ . +`, ilk karakter harf ya da rakam), küçük harf, parametresiz, en çok 100; sunucu dönüştürmez, uymayanı reddeder |
 | `size` | bayt (`int64` dizge) | 1 – dosya sınırı |
 | `width`, `height` | görselin, gönderen istemcinin okuduğu (yönü uygulanmış) piksel boyutları; ikisi birlikte ya da hiç | 1–65.535 |
 | `placeholder` | gönderenin hesapladığı blurhash (K12); istemci tuvale çizer | blurhash base83 alfabesi, 1–64 |
 | `state` | `AttachmentState`: yoksa (`UNSPECIFIED`) **taranıyor**; `CLEAN`; `HARMFUL`; `FAILED` (taranamadı); `NOT_SCANNED` (taranmadı) | — |
-| `hasPreview` | dosyanın küçük resmi tamamlandı ve temiz bulundu: önizleme ucu onu verir | — |
+| `hasPreview` | dosyanın temiz ya da taranmadı durumunda biten bir küçük resmi var ve dosyanın kendisi zararlı ya da taranamadı durumunda değil (dosya taranırken de `true` olabilir). Önizleme ucu küçük resmi dosyanın indirmesiyle aynı kurala göre verir: taranmadı durumundaki küçük resmi yalnız politika taranmamış indirmeye izin verdiği sürece (K5, her istekte) | — |
 
 `id`, `name`, `mediaType`, `size`, `width`, `height` ve `placeholder` yükleme açılırken sabitlenir; `state` ve `hasPreview`
 sonradan değişebilir. Metin alanlarının üçü de yükleme açılırken doğrulanır ("Yükleme (T8)"); tel üstündeki sınırları sabittir.
@@ -1753,9 +1753,11 @@ ek bir mesaja bağlıysa ve mesaj silinmemişse yeni bir `rev` alınır, ek sat�
 `rev` harcanmaz: yalnız ek satırı yazılır. Küçük resmin sonucu dosyanın `hasPreview`'ını aynı kurala göre değiştirir (dosyanın
 konuşması kilitlenir, dosya bağlıysa ve mesaj silinmemişse yeni `rev`). Değişiklik yapmayan sonuç `rev` almaz.
 
-**Yayın** (T10). `rev`'i yazan tarama işidir; olayı yayına katılan (`api` rolündeki) bir düğüm yayınlar. Yalnız `worker` taşıyan
-düğüm sonucu yazdıktan sonra yayını `api` düğümlerinin aldığı küçük bir işe devreder; olay o iş yayınladığında gider (gecikmesini
-istemcinin uzlaşması zaten kapatır: `rev` SQL'dedir). `yanki doctor` hangi düğümün taradığını ve yayınladığını söyler.
+**Yayın** (T10). `rev`'i yazan tarama işidir; olayı yayına katılan (`api` rolündeki) bir düğüm yayınlar. Sonucu yazan işlem her
+`rev` ile bir yayın işi de yazar. `api` rolünü de taşıyan düğüm kendi yazdığı sonucu hemen yayınlar ve işi tamamlar; yalnız `worker`
+taşıyan düğümün sonucunu bir `api` düğümü o işten yayınlar (olay o iş yayınladığında gider; gecikmesini istemcinin uzlaşması zaten
+kapatır: `rev` SQL'dedir). Aynı `rev` nadiren iki kez gelebilir (iş, doğrudan yayın tamamlamadan önce alınmışsa); istemci ikincisini
+`rev` kuralıyla yok sayar. `yanki doctor` hangi düğümün taradığını ve yayınladığını söyler.
 
 ### Düzenleme (M4)
 
@@ -1797,9 +1799,11 @@ atılarak son noktadan sonrası, küçük harfle) yasaklı listede → `422 file
 (4.294.967.296 bayt) aşıyor → `422 limit_exceeded`; pay ulaşılamıyor → `503 unavailable`; açma → `201`.
 Açma idempotent değildir: yanıtı kaybolan açmanın yinelenmesi ikinci bir oturum açar, ilki süresi geçince temizlenir.
 
-**Parça sırası**: yükleme yok, çağıranın değil ya da iptal edilmiş → `404`; süresi geçmiş → `410 upload_expired`; `n` 1 ile
-parça sayısı arasında değil → `400`; `Content-Digest` yok ya da biçimi tam yukarıdaki değil → `400`; parça zaten kaydedilmiş →
-özet aynıysa `204` (hiçbir şey yazılmaz; yanıt SQL'den), değilse `409 conflict`; gövdenin uzunluğu parçanınkine eşit değil →
+**Parça sırası**: yükleme yok, çağıranın değil, iptal edilmiş ya da dosyası gitmiş bir küçük resim (aşağıda "Tamamlama sırası")
+→ `404`; süresi geçmiş → `410 upload_expired`; `n` 1 ile parça sayısı arasında değil → `400`; `Content-Digest` yok ya da biçimi tam
+yukarıdaki değil → `400`; parça zaten kaydedilmiş → özet aynıysa `204` (hiçbir şey yazılmaz; yanıt SQL'den), değilse `409
+conflict`; yükleme tamamlanmış ve parça satırı artık yok (tamamlamadan sonraki iş siler) → gövde işlenmeden `204` (gövdenin
+uzunluğu ve özeti denetlenmez, hiçbir şey yazılmaz; durum ucu da her parçayı alınmış sayar); gövdenin uzunluğu parçanınkine eşit değil →
 `400` (parça boyutunu aşan gövde çatının `413 limit_exceeded`'ı alabilir); baytların SHA-256'sı başlıktakine eşit değil →
 `422 part_digest_mismatch` (hiçbir şey kaydedilmez; istemci parçayı yeniden gönderir); pay ulaşılamıyor → `503`; yazma → `204`.
 
@@ -1808,9 +1812,14 @@ düğümden bağımsızdır (parçalar ve tamamlama farklı düğümlere düşeb
 ondan sonra** yanıtlanır. **Kaydedilmiş parça yeniden yazılmaz**: aynı parçanın ikinci gönderimi SQL'den yanıtlanır (yarıda ölen
 bir yazar parçayı bozuk bırakabildiği için). Geçici dosyanın hiçbir tutamacı silmeyi paylaşmaz; yerine almadaki paylaşım ihlali
 "yeniden dene"dir. Tamlık dosyanın uzunluğundan değil SQL satırlarından okunur. Paydaki anahtar kullanıcının verdiği adı
-taşımaz.
+taşımaz. **Bilinen sınır** (M4): henüz kaydedilmemiş aynı parça iki düğüme farklı baytlarla aynı anda giderse, geçici dosyadaki
+aralık kaybedenin baytlarını kazananın özetiyle taşıyabilir; ikinci gönderen `204` ya da `409` alır, tamamlamadan sonraki iş dosyayı
+taranamadı (parça uyuşmazlığı) durumunda bitirir. Sonuç hiçbir zaman temiz değildir; uyumlu istemci bir parçayı yinelerken
+baytlarını değiştirmez.
 
-**Tamamlama sırası**: `404`; `410 upload_expired`; kaydedilmemiş parça var → `409 parts_missing` (istemci durumu okur, eksik
+**Tamamlama sırası**: yükleme yok, çağıranın değil, iptal edilmiş, ya da küçük resim ve dosyasının ne silinmek üzere
+işaretlenmemiş eki ne açık oturumu var (dosya iptal edildi ya da süresi geçip temizlendi) → `404`; `410 upload_expired`;
+kaydedilmemiş parça var → `409 parts_missing` (istemci durumu okur, eksik
 parçaları gönderir); küçük resim ve dosyanın zaten tamamlanmış bir küçük resmi var → `409 conflict`; pay ulaşılamıyor → `503`;
 tamamlama → `200`. **Tamamlama yinelenebilir ve dosyayı okumaz**: parçaların tamlığını SQL'den denetler, son anahtarı yerine
 almadan önce SQL'e yazar; tamamlanmış oturumda yineleme aynı yanıtı (aynı eki) döndürür; dosyayı yerinde bulan yineleme satırı
@@ -1828,8 +1837,11 @@ başvuru adlı kalıcı hatadır: HTTP'de `410 upload_expired`, gönderimde `ATT
 **Küçük resim** (T9, K12). Gönderen istemci görselin küçük resmini, boyutlarını ve yer tutucusunu üretir; sunucu görsel ve PDF
 çözmez. Küçük resim dosyaya `previewOf` ile bağlı ikinci, tek parçalı bir yüklemedir (en çok 262.144 bayt), ayrıca taranır ve
 hiçbir zaman bir mesajın eki değildir. Bir dosyanın en çok bir tamamlanmış küçük resmi olur. Dosyanın `hasPreview`'ı küçük resim
-**temiz** bulunduğunda `true` olur (taranmadı durumundaki küçük resim önizleme vermez; K5 ayarı yalnız dosyanın kendisine
-uygulanır); dosya zararlı bulunursa küçük resmi de silinir ve `hasPreview` `false` olur.
+**temiz** ya da **taranmadı** bittiğinde `true` olur (dosya zararlı ya da taranamadı değilse; dosya tamamlanmadan biten küçük resmin
+bayrağı dosyanın kendi sonucuyla gelir); küçük resim zararlı ya da taranamadı biterse, dosya zararlı ya da taranamadı biterse
+`false` olur (zararlı dosyanın küçük resmi de zararlı sayılır ve silinir). Taranmadı durumundaki küçük resmi önizleme ucu dosya
+gibi K5'e göre verir; bayrak politikaya göre değişmez, böylece izin sonradan açılınca önceden gönderilmiş mesajların önizlemeleri de
+gelir (politika değişikliği `rev` almaz).
 
 **Bağlanmamış yükleme sınırı** (T8). Kullanıcı başına sayılanlar: hiçbir mesaja bağlanmamış, iptal edilmemiş ve süresi
 geçmemiş yüklemeleri, açık ya da tamamlanmış, dosya ya da küçük resim (küçük resim dosyası bağlanana kadar sayılır). En çok 100
@@ -1846,15 +1858,20 @@ yukarıdaki sınır (100 yükleme, 4 GiB), tek bir isteğinkini parça boyutu s�
 resim). İkisi de çerezli, aynı kökenden GET'tir (Bearer da kabul edilir; imzalı adres M6'dadır).
 
 **Sıra**: konuşma yok ya da çağıran üye değil → `404`; ek bu konuşmanın değil, bir mesaja bağlı değil, mesajı silinmiş ya da
-mesajın `seq`'i çağıranın görünürlük sınırının altında → `404` (aynı gövde; varlık sızmaz); önizlemede `hasPreview` `false` →
-`404`; dosyada durum indirmeye izin vermiyor (taranıyor, zararlı, taranamadı, ya da taranmadı ve düğüm izin vermiyor) → `409
-file_unavailable` (istemci mesajın durumuna bakar); pay ulaşılamıyor → `503`; yanıt. Denetim her istekte yapılır.
+mesajın `seq`'i çağıranın görünürlük sınırının altında → `404` (aynı gövde; varlık sızmaz); önizlemede `hasPreview` `false`, dosya
+taranamadı ya da zararlı, ya da küçük resim taranmadı ve düğüm taranmamış indirmeye izin vermiyor → `404` (önizlemenin `409`'u
+yoktur; istemci bu `404`'ü o görünüm için kesin sayar, yer tutucuyu çizer, yeniden denemez); dosyada durum indirmeye izin vermiyor
+(taranıyor, zararlı, taranamadı, ya da taranmadı ve düğüm izin vermiyor) → `409 file_unavailable` (istemci mesajın durumuna
+bakar); pay ulaşılamıyor → `503`; paydaki nesne satırıyla uyuşmuyor (yok ya da uzunluğu farklı) → önizlemede `404`, dosyada `409
+file_unavailable`; yanıt. Denetim her istekte yapılır.
 
 **Yanıt.** `200` bütün dosya; `Range` desteklenir (RFC 9110): tek aralık `206` ve `Content-Range`, karşılanamayan aralık `416` ve
 `Content-Range: bytes */<boyut>`, birden çok aralık yok sayılır (`200`); `If-Range` `ETag` ile. Başlıklar: `ETag: "<içeriğin
 SHA-256'sı, küçük onaltılık>"`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff`, `Cache-Control: private,
 max-age=31536000, immutable` (ekler değişmez). Dosya her zaman **ek olarak** iner: `Content-Disposition: attachment;
-filename="<ASCII karşılığı>"; filename*=UTF-8''<yüzde kodlu ad>`; `Content-Type` saklanan tür beyaz listedeyse (`image/jpeg`,
+filename="<ASCII karşılığı>"; filename*=UTF-8''<yüzde kodlu ad>`, yüzde kodlanan adda Unicode biçim karakterleri (Cf: yön
+denetimleri ve yalıtımları, sıfır genişlikli birleştiriciler, etiket karakterleri) `_` olur (kaydedilen ad bir uzantı gösterip
+başkasını taşımasın); `Content-Type` saklanan tür beyaz listedeyse (`image/jpeg`,
 `image/png`, `image/gif`, `image/webp`, `application/pdf`) odur, değilse `application/octet-stream`. Önizleme `Content-Disposition:
 inline` ve küçük resmin türüyle (`image/jpeg`, `image/png` ya da `image/webp`) verilir.
 
