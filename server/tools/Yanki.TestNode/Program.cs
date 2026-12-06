@@ -52,6 +52,7 @@ internal static class Program
         using (HostBuildingHook.Install(services =>
         {
             Server.Hosting.LoopbackGuardService.AddFirst(services, static _ => true);
+            files?.Share.Register(services);
             if (scanner == "amsi-measure")
             {
                 MeasureScanning.Register(services);

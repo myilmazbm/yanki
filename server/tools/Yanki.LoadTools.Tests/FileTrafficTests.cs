@@ -127,6 +127,30 @@ public sealed class FileTrafficTests
     }
 
     [Fact]
+    public void The_share_outages_are_the_nodes_own_status_cut_by_the_window()
+    {
+        DateTime t0 = new(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
+        DateTime At(double seconds) => t0.AddSeconds(seconds);
+
+        // Unknown (available) at the start; down 10 s at 100 s; down again at 300 s until the node stopped at 320 s.
+        List<(DateTime, bool)> changes = [(At(0), true), (At(5), true), (At(100), false), (At(110), true), (At(300), false)];
+        Assert.Equal(new ShareOutages(2, 30, 20), ShareOutages.Cut(changes, At(320), At(0), At(400)));
+
+        // Only what lies inside the window counts: half of the first outage, none of the second.
+        Assert.Equal(new ShareOutages(1, 5, 5), ShareOutages.Cut(changes, At(320), At(105), At(200)));
+        Assert.Equal(new ShareOutages(0, 0, 0), ShareOutages.Cut(changes, At(320), At(120), At(290)));
+
+        // The summary line names the share whenever it was down or the generator got 503, and not otherwise.
+        Assert.Null(FilesRule.ShareSentence(new ShareOutages(0, 0, 0), new Dictionary<string, long> { ["open"] = 0 }));
+        string? sentence = FilesRule.ShareSentence(new ShareOutages(1, 10, 10), new Dictionary<string, long> { ["open"] = 12, ["part"] = 3 });
+        Assert.Contains("unavailable 1 time(s)", sentence, StringComparison.Ordinal);
+        Assert.Contains("open 12, part 3", sentence, StringComparison.Ordinal);
+
+        // A test node that did not read its status cannot name the share: invalid.
+        Assert.Equal((1, 0), Rule(new FilesFacts { FilesDumpPresent = true, Drained = true, ShareStatusRead = false }));
+    }
+
+    [Fact]
     public void Uploads_replaced_at_once_stay_in_flight_and_a_gap_shows()
     {
         long s = Stopwatch.Frequency;

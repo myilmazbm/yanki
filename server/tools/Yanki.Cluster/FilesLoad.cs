@@ -279,6 +279,7 @@ internal sealed class FilesLoad
             UnboundFiles = groups.Where(static g => g.Kind == 0 && !g.Bound && !g.Deleted).Sum(static g => g.Count),
             ScansDone = dump?.Samples("yanki.files.scan_duration").Count ?? 0,
             StalledParts = dump?.CounterSum("yanki.files.upload.stalled_parts") ?? 0,
+            ShareStatusRead = dump?.ShareRead ?? false,
         };
     }
 
@@ -343,6 +344,8 @@ internal sealed class FilesLoad
         json.WriteNumber("uploadBytesPerSecond", UploadRate);
         json.WriteString("nodeRoles", "api,worker");
         json.WriteEndObject();
+
+        WriteShare(json, dump, phases, input, ReadUnavailableAnswers(wsReport));
 
         json.WriteStartObject("drain");
         json.WriteBoolean("drained", input.Drained);
@@ -425,6 +428,88 @@ internal sealed class FilesLoad
         json.WriteStartObject("shareFolder");
         json.WriteNumber("bytesAtEnd", input.BlobBytes);
         json.WriteBoolean("removed", input.BlobsRemoved);
+        json.WriteEndObject();
+        json.WriteEndObject();
+    }
+
+    /// <summary>
+    /// The sentence of the run's summary line about the share (<see cref="FilesRule.ShareSentence"/>): the node's own
+    /// unavailability inside the run (traffic start to the generator's end) and the generator's 503 answers.
+    /// </summary>
+    public string? ShareSummary(string wsReport, DateTime runToUtc)
+    {
+        FilesDump? dump = FilesDump.Read(FilesDumpPath);
+        Phases phases = Phases.Read(wsReport);
+        ShareOutages run = dump is null ? new ShareOutages(0, 0, 0) : ShareOutages.Cut(dump.ShareChanges, dump.WrittenUtc, phases.RunFrom, runToUtc);
+        return FilesRule.ShareSentence(run, ReadUnavailableAnswers(wsReport));
+    }
+
+    /// <summary>The generator's 503 and UNAVAILABLE answers by step (<c>files.unavailableAnswers</c> of its report).</summary>
+    public static Dictionary<string, long> ReadUnavailableAnswers(string wsReport)
+    {
+        var answers = new Dictionary<string, long>(StringComparer.Ordinal);
+        if (!File.Exists(wsReport))
+        {
+            return answers;
+        }
+
+        using FileStream stream = File.OpenRead(wsReport);
+        using JsonDocument document = JsonDocument.Parse(stream);
+        if (document.RootElement.TryGetProperty("files", out JsonElement files) && files.TryGetProperty("unavailableAnswers", out JsonElement byStep))
+        {
+            foreach (JsonProperty step in byStep.EnumerateObject().Where(static p => p.Name != "total"))
+            {
+                answers[step.Name] = step.Value.GetInt64();
+            }
+        }
+
+        return answers;
+    }
+
+    /// <summary>
+    /// <c>files.share</c>: the node's own share status (read inside the test node, the object its endpoints ask before
+    /// they answer 503) cut by the run, the steady window and the upload phase, every change inside the run, and the 503
+    /// answers the generator received by step.
+    /// </summary>
+    private static void WriteShare(Utf8JsonWriter json, FilesDump? dump, Phases phases, FilesWriteInput input, Dictionary<string, long> answers)
+    {
+        json.WriteStartObject("share");
+        json.WriteString("source", "the node's own share status (IFileShareStatus), read inside the test node every 10 ms; an interval runs from the change to unavailable to the change back (or the node's stop)");
+        json.WriteBoolean("statusRead", dump?.ShareRead ?? false);
+        foreach ((string name, DateTime from, DateTime to) in new[]
+        {
+            ("run", phases.RunFrom, input.RunToUtc),
+            ("steady", phases.SteadyFrom, phases.SteadyTo),
+            ("uploadPhase", phases.UploadFrom, phases.UploadTo),
+        })
+        {
+            ShareOutages cut = dump is null || from == DateTime.MaxValue ? new ShareOutages(0, 0, 0) : ShareOutages.Cut(dump.ShareChanges, dump.WrittenUtc, from, to);
+            json.WriteStartObject(name);
+            json.WriteNumber("timesUnavailable", cut.Count);
+            json.WriteNumber("secondsUnavailable", Math.Round(cut.Seconds, 2));
+            json.WriteNumber("longestSeconds", Math.Round(cut.LongestSeconds, 2));
+            json.WriteEndObject();
+        }
+
+        json.WriteString("runWindow", "from the generator's traffic start to its end");
+        json.WriteStartArray("changesInRun");
+        foreach ((DateTime utc, bool available) in dump?.ShareChanges.Where(c => c.Utc >= phases.RunFrom && c.Utc < input.RunToUtc) ?? [])
+        {
+            json.WriteStartArray();
+            json.WriteNumberValue(Math.Round((utc - phases.SteadyFrom).TotalSeconds, 2));
+            json.WriteBooleanValue(available);
+            json.WriteEndArray();
+        }
+
+        json.WriteEndArray();
+        json.WriteString("changesColumns", "secondsFromSteadyStart, available");
+        json.WriteStartObject("unavailableAnswers");
+        json.WriteNumber("total", answers.Values.Sum());
+        foreach ((string step, long count) in answers.OrderBy(static p => p.Key, StringComparer.Ordinal))
+        {
+            json.WriteNumber(step, count);
+        }
+
         json.WriteEndObject();
         json.WriteEndObject();
     }
@@ -559,7 +644,7 @@ internal sealed class FilesLoad
     private readonly record struct Sample(DateTime Utc, int Queued, int Running, double WorkingSetMb, double PrivateMb);
 
     /// <summary>The run's windows (UTC) from the generator's report: steady, and the upload phase inside it.</summary>
-    private sealed record Phases(DateTime SteadyFrom, DateTime SteadyTo, DateTime UploadFrom, DateTime UploadTo)
+    private sealed record Phases(DateTime RunFrom, DateTime SteadyFrom, DateTime SteadyTo, DateTime UploadFrom, DateTime UploadTo)
     {
         public bool InUpload(DateTime utc) => utc >= UploadFrom && utc < UploadTo;
 
@@ -569,13 +654,14 @@ internal sealed class FilesLoad
         {
             if (!File.Exists(wsReport))
             {
-                return new Phases(DateTime.MaxValue, DateTime.MaxValue, DateTime.MaxValue, DateTime.MaxValue);
+                return new Phases(DateTime.MaxValue, DateTime.MaxValue, DateTime.MaxValue, DateTime.MaxValue, DateTime.MaxValue);
             }
 
             using FileStream stream = File.OpenRead(wsReport);
             using JsonDocument document = JsonDocument.Parse(stream);
             JsonElement root = document.RootElement;
-            DateTime steadyFrom = root.GetProperty("trafficStartUtc").GetDateTime().ToUniversalTime().AddSeconds(root.GetProperty("config").GetProperty("warmupSeconds").GetDouble());
+            DateTime runFrom = root.GetProperty("trafficStartUtc").GetDateTime().ToUniversalTime();
+            DateTime steadyFrom = runFrom.AddSeconds(root.GetProperty("config").GetProperty("warmupSeconds").GetDouble());
             DateTime steadyTo = steadyFrom.AddSeconds(root.GetProperty("steadySeconds").GetDouble());
             DateTime from = DateTime.MaxValue;
             DateTime to = DateTime.MaxValue;
@@ -586,7 +672,7 @@ internal sealed class FilesLoad
                 to = phase.GetProperty("phaseToUtc").GetDateTime().ToUniversalTime();
             }
 
-            return new Phases(steadyFrom, steadyTo, from, to);
+            return new Phases(runFrom, steadyFrom, steadyTo, from, to);
         }
     }
 }
@@ -595,7 +681,7 @@ internal sealed class FilesLoad
 internal sealed record AttachmentGroup(int Kind, int State, int Detail, bool Bound, bool Deleted, long Count, long Bytes);
 
 /// <summary>What <see cref="FilesLoad.Write"/> takes from the run.</summary>
-internal sealed record FilesWriteInput(List<AttachmentGroup> Groups, bool Drained, double DrainSeconds, string? Provider, string? ProviderVersion, long BlobBytes, bool BlobsRemoved);
+internal sealed record FilesWriteInput(List<AttachmentGroup> Groups, bool Drained, double DrainSeconds, string? Provider, string? ProviderVersion, long BlobBytes, bool BlobsRemoved, DateTime RunToUtc);
 
 /// <summary>The test node's files instruments (<c>yanki-testnode-files/1</c>).</summary>
 internal sealed class FilesDump
@@ -624,8 +710,25 @@ internal sealed class FilesDump
                 .Select(static s => (s[0].GetDateTime().ToUniversalTime(), s[1].GetDouble()))];
         }
 
+        dump.WrittenUtc = document.RootElement.GetProperty("writtenUtc").GetDateTime().ToUniversalTime();
+        if (document.RootElement.TryGetProperty("shareStatus", out JsonElement share))
+        {
+            dump.ShareRead = share.GetProperty("read").GetBoolean();
+            dump.ShareChanges = [.. share.GetProperty("changes").EnumerateArray()
+                .Select(static c => (c[0].GetDateTime().ToUniversalTime(), c[1].GetBoolean()))];
+        }
+
         return dump;
     }
+
+    /// <summary>When the test node wrote the dump (after it stopped): the last share state lasts until then.</summary>
+    public DateTime WrittenUtc { get; private set; }
+
+    /// <summary>The test node read its share status (false: no status in the node, or an older test node).</summary>
+    public bool ShareRead { get; private set; }
+
+    /// <summary>Every change of the node's share status: UTC and whether the endpoints took file traffic.</summary>
+    public IReadOnlyList<(DateTime Utc, bool Available)> ShareChanges { get; private set; } = [];
 
     /// <summary>The samples of every series whose key starts with <paramref name="key"/> (instrument, then its tags).</summary>
     public List<(DateTime Utc, double Ms)> Samples(string key) =>

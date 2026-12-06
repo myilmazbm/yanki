@@ -99,6 +99,7 @@ internal static class LoadCommand
         wsArguments.AddRange(["--report", wsReport, "--run-id", runId, .. files?.WsloadArguments() ?? [], .. extra]);
         ulong? generatorMask = cluster.Affinity.Generator is { } g ? Native.ParseHex(g) : null;
         int wsExit = await ToolProcess.RunAsync("yanki-wsload", wsArguments, Path.Combine(folder, "wsload.log"), generatorMask, null, cancellationToken);
+        DateTime wsEndedUtc = DateTime.UtcNow;
 
         SqlSide.CacheState cacheAfter = await SqlSide.ReadCacheStateAsync(connection, cancellationToken);
         string? sqlAffinityAtEnd = cluster.Affinity.Sql is not null && cluster.Database.CreatedInstance && cluster.Database.LocalDbInstance is not null
@@ -169,6 +170,11 @@ internal static class LoadCommand
         }
 
         string verdict = invalid.Count > 0 ? "invalid" : failures.Count > 0 ? "failed" : "passed";
+
+        // Decision 3 of 2026-12-06: the summary line names the share whenever the node marked it unavailable in the run or
+        // the generator got 503 (whatever the verdict: a run that failed because of the share says so).
+        string? share = files?.ShareSummary(wsReport, wsEndedUtc);
+        string summary = verdict.ToUpperInvariant() + (share is null ? string.Empty : "; " + share);
         await using (FileStream file = File.Create(reportPath))
         await using (var json = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true }))
         {
@@ -181,6 +187,7 @@ internal static class LoadCommand
             json.WriteString("runId", runId);
             json.WriteString("generatedUtc", DateTime.UtcNow);
             json.WriteString("verdict", verdict);
+            json.WriteString("summary", summary);
             RunSupport.WriteStrings(json, "invalidReasons", invalid);
             RunSupport.WriteStrings(json, "failures", failures);
             RunSupport.WriteConditions(json, cluster, nodeMask, sqlMask, nodes: 1, mesh: false);
@@ -205,14 +212,14 @@ internal static class LoadCommand
             RunSupport.WriteDump(json, "server", dump);
             if (files is not null)
             {
-                files.Write(json, wsReport, node.DumpPath, new FilesWriteInput(groups, drained, drainSeconds, provider, providerVersion, blobBytes, blobsRemoved));
+                files.Write(json, wsReport, node.DumpPath, new FilesWriteInput(groups, drained, drainSeconds, provider, providerVersion, blobBytes, blobsRemoved, wsEndedUtc));
             }
 
             RunSupport.CopyFrom(json, wsReport, "generator");
             json.WriteEndObject();
         }
 
-        Console.WriteLine($"Load run {runId}: {verdict.ToUpperInvariant()}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
+        Console.WriteLine($"Load run {runId}: {summary}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
         Console.WriteLine($"Report: {reportPath}");
         return verdict switch { "passed" => 0, "failed" => 1, _ => 3 };
     }

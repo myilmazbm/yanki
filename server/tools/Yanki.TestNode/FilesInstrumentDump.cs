@@ -20,6 +20,9 @@ internal sealed class FilesInstrumentDump : IDisposable
     private readonly Dictionary<string, List<(DateTime Utc, double Ms)>> _histograms = new(StringComparer.Ordinal);
     private readonly DateTime _startedUtc = DateTime.UtcNow;
 
+    /// <summary>The node's file share status over the run (written with the instruments).</summary>
+    public ShareStatusRecorder Share { get; } = new();
+
     public FilesInstrumentDump()
     {
         _listener.InstrumentPublished = (instrument, listener) =>
@@ -73,6 +76,7 @@ internal sealed class FilesInstrumentDump : IDisposable
             }
 
             json.WriteEndObject();
+            Share.Write(json);
             json.WriteEndObject();
         }
     }
