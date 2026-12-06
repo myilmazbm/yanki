@@ -1,7 +1,8 @@
 // The browser tab's notifications are a lazy part drawn in the page's first idle period
 // (settings/TabNotifier.tsx): the starting point is what the device held at the tab notifier's
 // first render, so a message that arrives before the part's code is announced, and what the
-// device caught up on before is not.
+// device caught up on before is not. Code that failed to load is tried again later and starts from
+// the store as it is then.
 import {
   createMemoryHistory,
   createRootRoute,
@@ -10,10 +11,11 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
-import { cleanup, render, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TabNotifier } from '../../src/features/settings/TabNotifier.tsx';
 import { setNotifyPrefs } from '../../src/features/settings/notifyPrefs.ts';
+import { notificationsPart } from '../../src/features/settings/parts.ts';
 import { FakeChat, message, providers, SELF } from '../timeline/chat.tsx';
 
 const shown: { title: string; body: string | undefined }[] = [];
@@ -47,6 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   setNotifyPrefs(SELF, { enabled: false });
   globalThis.Notification = original;
   // jsdom has none: the app falls back to a timer there.
@@ -102,4 +105,46 @@ test('a message that arrives before the notifications code is announced; the cat
     expect(shown).toHaveLength(2);
   });
   expect(shown[1]?.body).toBe('arrived later');
+});
+
+/** Runs the page's idle periods asked for so far. */
+async function runIdle(): Promise<void> {
+  await act(async () => {
+    for (const run of idleCallbacks.splice(0)) run();
+    await Promise.resolve();
+  });
+}
+
+test('code that failed is tried again later and starts then: what arrived meanwhile is not announced late', async () => {
+  const preload = vi.spyOn(notificationsPart, 'preload').mockResolvedValueOnce(false);
+  const chat = new FakeChat();
+  renderTab(chat);
+  await waitFor(() => {
+    expect(idleCallbacks).toHaveLength(1);
+  });
+  chat.add(message(1, { body: 'arrived while the code was missing' }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await runIdle();
+    expect(preload).toHaveBeenCalledTimes(1);
+    // The next try waits 5 s, then an idle period.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    await vi.waitFor(() => {
+      expect(idleCallbacks).toHaveLength(1);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  await runIdle();
+  await waitFor(() => {
+    expect(preload).toHaveBeenCalledTimes(2);
+  });
+
+  chat.add(message(2, { body: 'arrived later' }));
+  await waitFor(() => {
+    expect(shown).toHaveLength(1);
+  });
+  expect(shown[0]?.body).toBe('arrived later');
 });
