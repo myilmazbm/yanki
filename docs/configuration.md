@@ -213,6 +213,7 @@ katılır; ötekiler açılışta bunu bir Information satırıyla söyler.
 | `Enabled` | bool | `false` | Mesh'e katılır. |
 | `ClusterId` | string | `yanki` | Kurulumun adı; farklı adlı iki düğüm bağlantıyı kapatır. Kimlik doğrulaması değildir. |
 | `MeshPort` | int | `9443` | Mesh'in Kestrel ucu. İstemci portlarından biri olamaz. |
+| `MeshListenAddress` | string | yok | Mesh portunun dinlediği tek adres: bu makinenin bir IP adresi (`10.0.0.5`, `::1`). Verilmezse port makinenin her adresinde dinler (ayrı makinelerdeki düğümler için gereken budur). Verilirse yalnız o adreste dinler ve düğüm `cluster_nodes.host_name`'e makine adı yerine bu adresi yazar: eşleri onu arar (yönetim panelinin düğüm listesi de onu gösterir). Bütün düğümleri tek makinede çalışan bir küme (test, ölçüm) `127.0.0.1` verir; mesh o zaman loopback dışında hiç dinlemez. Ana bilgisayar adı (`localhost` dahil), köşeli ayraç, `0.0.0.0`/`::`, yayın ya da çok noktaya yayın adresi ve bağlantı yerel (link-local, `fe80::…%3` gibi) adres açılışta reddedilir; bu makinenin ağ kartlarında olmayan bir adres de açılışta bu ayarın adıyla reddedilir. |
 | `Certificate` | nesne | `DevCert` | Düğümün mesh'te sunduğu sertifika (`Source`, `StoreName`, `StoreLocation`, `Thumbprint`, `Subject`, `PfxPath`, `PfxPasswordEnvVar`; anlamları `Yanki:Server:Certificate` ile aynı). `Store` ya da `Pfx` olmalıdır. |
 | `AllowedPeerThumbprints` | string[] | `[]` | Kabul edilen peer sertifikalarının SHA-1 parmak izleri. |
 | `AllowedPeerSubjects` | string[] | `[]` | Kabul edilen peer sertifikalarının tam özneleri, örn. `CN=api-02.corp.example`. |
@@ -243,7 +244,7 @@ Sertifika açılışta bir kez yüklenir; yenilenen sertifika servis yeniden ba�
 
 **Açılış doğrulaması.** Mesh düğümü şunlardan biri tutmazsa açılmaz (çıkış kodu 3; `yanki config
 validate` de aynısını söyler): izin listelerinden en az biri dolu; sertifika yükleniyor, özel anahtarı
-bu hesapla imza atabiliyor, şu an geçerli ve iki amaca uygun; `MeshPort` bir istemci portu değil;
+bu hesapla imza atabiliyor, şu an geçerli ve iki amaca uygun; `MeshPort` bir istemci portu değil; `MeshListenAddress` verildiyse tek bir IP adresi;
 `CatchUpMarginMs` > `Yanki:Database:CommandTimeoutSeconds` + bağlantı dizesinin `Connect Timeout`'u
 (havuz beklemesi) + `Connect Retry Count` × (`Connect Retry Interval` + `Connect Timeout`) + `MaxClockSkewMs`.
 Son kural `docs/protocol.md` "Mesh (M2)"deki payın gereğidir: bir kimliğin üretilmesiyle olayının
