@@ -222,8 +222,7 @@ function PolicyEditor({
   const changed = next !== undefined && !samePolicy(next, loaded);
   const raised = bytes !== undefined && bytes > Number(loaded.maxFileBytes);
   /** A limit under 1 MiB refuses nearly every file: most likely a wrong unit. */
-  const lowered =
-    bytes !== undefined && bytes < Number(loaded.maxFileBytes) && bytes < UNITS.MiB;
+  const lowered = bytes !== undefined && bytes < Number(loaded.maxFileBytes) && bytes < UNITS.MiB;
   const isDefault = samePolicy(
     { ...loaded, blockedExtensions: blocked },
     { ...loaded, blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS },
