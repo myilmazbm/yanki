@@ -1738,8 +1738,8 @@ geçerlidir. Üç değer:
   yeniden okur (onay penceresinden sonra da); açıldığından beri değiştiyse hiçbir şey yazmaz, "başka bir yönetici değiştirdi"
   der ve kaydedilmiş değerleri yüklemeyi önerir. Bu denetimin dışında kalanlar: yeniden okuma ile yazım arasındaki kısa anda
   gelen bir başka yazım ve ekranı kullanmayan bir istemcinin (örneğin bir betiğin) yazımı. İkisi de denetim kaydındadır.
-- **Ne zaman uygulanır**: yazımı yapan düğüm hemen; öteki düğümler en geç **30 sn** içinde (her düğüm politikayı 30 sn
-  önbellekler). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
+- **Ne zaman uygulanır**: her düğüm, yazımı yapan da, en geç **30 sn** içinde (her düğüm politikayı 30 sn önbellekler;
+  yazan düğüm önbelleğini boşaltır, ama o anda süren bir okuma eski değeri yeniden önbelleğe koyabilir). Kullanıcının uygulaması sınırı ve indirme ayarını bağlantı açılışında (`Welcome`) öğrenir: değişiklik ona
   bir sonraki bağlantısında, en geç 60 sn içinde ulaşır. Sunucu her yükleme açılışında ve her indirmede politikayı yeniden
   denetler; uygulamanın eski değeri yalnız uyarı metnini etkiler.
 - **Sınırı yükseltmek kanıtı geçersiz kılabilir**: tarayıcı kanıtı dosya sınırını kapsamalıdır (§14.1). Kanıtın boyutundan

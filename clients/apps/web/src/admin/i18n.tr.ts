@@ -341,7 +341,7 @@ export default defineCatalog({
   policyUnchanged: 'Değişiklik yok.',
   policySaved: 'Politika kaydedildi ve denetim kaydına yazıldı.',
   policyReach:
-    'Bu düğüm değişikliği hemen, öteki düğümler en geç 30 saniye içinde uygular. Kullanıcıların uygulamaları sınırı ve indirme ayarını bir sonraki bağlantılarında öğrenir (en geç bir dakika); sunucu her yüklemede ve indirmede yeniden denetler.',
+    'Her düğüm değişikliği en geç 30 saniye içinde uygular. Kullanıcıların uygulamaları sınırı ve indirme ayarını bir sonraki bağlantılarında öğrenir (en geç bir dakika); sunucu her yüklemede ve indirmede yeniden denetler.',
   policyConflictTitle: 'Politikayı başka bir yönetici değiştirdi.',
   policyConflictBody:
     'Bu ekran açıldıktan sonra politika değişti (şimdi: sınır {size}, {count} yasaklı uzantı, taranmadan indirilebilir: {unscanned}). Hiçbir şey kaydedilmedi. Kaydedilmiş değerleri yükleyip değişikliğinizi yeniden yapın.',

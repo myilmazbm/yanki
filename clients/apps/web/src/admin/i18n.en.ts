@@ -336,7 +336,7 @@ export default {
   policyUnchanged: 'No change.',
   policySaved: 'The policy was saved and written to the audit log.',
   policyReach:
-    'This node applies a change at once, the other nodes within 30 seconds. Users’ apps learn the limit and the download setting at their next connection (within a minute); the server checks again on every upload and download.',
+    'Every node applies a change within 30 seconds. Users’ apps learn the limit and the download setting at their next connection (within a minute); the server checks again on every upload and download.',
   policyConflictTitle: 'Another administrator changed the policy.',
   policyConflictBody:
     'The policy changed after this screen was opened (now: limit {size}, {count} blocked extensions, downloadable without a scan: {unscanned}). Nothing was saved. Load the saved values and make your change again.',

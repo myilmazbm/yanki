@@ -88,9 +88,10 @@ public static class AdminFileEndpoints
     /// <summary>Replaces the file policy.</summary>
     // Answers the stored policy. The whole object or nothing (docs/protocol.md "Dosya yönetimi (M4)"): every field
     // present and valid, else 400 and nothing is written. The write and its audit row (who, from what, to what) are one
-    // transaction; a write that changes nothing writes no row. This node's policy cache is dropped at once; every other
-    // node reads the row again within FilePolicyReader.CacheFor (30 s), and a client's Welcome carries it at its first
-    // connection after that (at most 60 s, PolicyWelcomeFileLimits).
+    // transaction; a write that changes nothing writes no row. This node's policy cache is dropped, but a read already in
+    // flight can store the old row again, so the bound is the same on every node, this one included: the row is read
+    // again within FilePolicyReader.CacheFor (30 s), and a client's Welcome carries it at its first connection after
+    // that (at most 60 s, PolicyWelcomeFileLimits).
     internal static async Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> SetPolicyAsync(
         HttpContext context,
         [FromServices] AdminFileEndpointServices services,
