@@ -962,8 +962,11 @@ pencerenin taban denetimleri de durur.
 [--scan-drain-timeout 10m]`). `--upload-at` verilmezse evre kararlı pencerenin ortasına konur. Düğüm 0, ürünün komut satırı ve
 bileşim kökünü taşıyan **sınama düğümü** olarak başlar (`yanki-testnode`, `server/tools/Yanki.TestNode`). Rolleri
 `api,worker`'dır, dosyalar açıktır (`Yanki:Files:ShareUnc`, `ScanWithAmsi=true`), düzey yapınınkidir. Pay aracın sistem
-diskindeki yeni klasörüdür (varsayılan `%LOCALAPPDATA%\yanki-e2e-files\<küme>\<koşu>`). Başka bir disk ve dolu bir klasör
-reddedilir, `--min-free-gb`'den az boş yer de. Payın yolu rapora girmez. Koşu sürerken sürücü saniyede bir dosya
+diskindeki yeni klasörüdür (varsayılan kümenin kendi klasöründe `files\<koşu>`; küme klasörü sistem diskinde değilse
+`--blob-root` verilir). Başka bir disk ve dolu bir klasör reddedilir. Sürücü koşunun paya en çok yazacağını başta hesaplar ve
+yazar (yuva sayısı × hız × evre süresi + yuva başına bir yükleme + dosya mesajları; varsayılanlarla ~40 GB). Boş yer
+`--min-free-gb`'den ve bu planın iki katından azsa koşu başlamaz: `--min-free-gb` planın iki katının altına indirilemez.
+`down` kümenin varsayılan pay klasörlerini de siler (öldürülmüş bir sürücünün bıraktığı; `--keep-database` ile de). Payın yolu rapora girmez. Koşu sürerken sürücü saniyede bir dosya
 denetimlerinin kuyruğunu (`jobs`, `file-check`, bekleyen ve çalışan; `READUNCOMMITTED`) ve düğüm sürecinin çalışma kümesini
 ve özel belleğini okur. Üreteç bitince kuyruk boşalana ve koşunun hiçbir eki "taranıyor" kalmayana kadar bekler
 (`--scan-drain-timeout`). Sonra düğümü düzgün durdurur (döküm ve sınama düğümünün dosya ölçüleri). Ardından koşunun bütün

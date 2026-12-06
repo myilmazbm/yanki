@@ -32,7 +32,7 @@ internal sealed class FilesLoad
 
     public required string FilesDumpPath { get; init; }
 
-    /// <summary>The share folder is the tool's default one (its two parents are removed with it once empty).</summary>
+    /// <summary>The share folder is the tool's default one, <c>&lt;cluster root&gt;\files\&lt;run&gt;</c> (its parent is removed with it once empty; 'down' removes what a killed driver left).</summary>
     public bool DefaultRoot { get; init; }
 
     public double FileRate { get; init; }
@@ -49,6 +49,12 @@ internal sealed class FilesLoad
 
     public double MinFreeGb { get; init; }
 
+    /// <summary>What the run writes to the share at most: every slot's pace over the phase plus one more upload each, and the file messages.</summary>
+    public double PlannedGb { get; init; }
+
+    /// <summary>The free space the run needs: <see cref="MinFreeGb"/>, but never less than twice <see cref="PlannedGb"/>.</summary>
+    public double RequiredFreeGb => Math.Max(MinFreeGb, 2 * PlannedGb);
+
     public TimeSpan DrainTimeout { get; init; }
 
     /// <summary>When the run started: attachments created from here on are the run's.</summary>
@@ -57,7 +63,7 @@ internal sealed class FilesLoad
     public double FreeGbAtStart { get; private set; }
 
     /// <summary>The options of <c>load --files</c>; null without <c>--files</c> (and then none of them may be given).</summary>
-    public static FilesLoad? From(ClusterArguments arguments, string folder, string clusterName, string runId, TimeSpan duration)
+    public static FilesLoad? From(ClusterArguments arguments, string folder, string clusterRoot, string runId, TimeSpan duration)
     {
         bool on = arguments.Has("--files");
         double fileRate = arguments.Double("--file-rate", 5);
@@ -80,9 +86,10 @@ internal sealed class FilesLoad
             throw new UsageException("--scanner must be amsi or stand-in.");
         }
 
-        string blobs = root is null
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "yanki-e2e-files", clusterName, runId)
-            : Path.GetFullPath(root);
+        string blobs = root is null ? Path.Combine(DefaultShares(clusterRoot), runId) : Path.GetFullPath(root);
+
+        // A file message is a 256 KiB file and its thumbnail (wsload's defaults); 300 KB each is an upper bound.
+        double planned = (concurrency * ((rate * uploadDuration.TotalSeconds) + bytes)) + (fileRate * duration.TotalSeconds * 300_000);
         return new FilesLoad
         {
             Scanner = scanner,
@@ -96,13 +103,18 @@ internal sealed class FilesLoad
             UploadBytes = bytes,
             UploadRate = rate,
             MinFreeGb = minFree,
+            PlannedGb = planned / 1e9,
             DrainTimeout = drain,
         };
     }
 
+    /// <summary>The folder the default share folders of a cluster's runs are made in (inside the cluster's own folder).</summary>
+    public static string DefaultShares(string clusterRoot) => Path.Combine(clusterRoot, "files");
+
     /// <summary>
-    /// The share folder: on the system disk only, new, and with at least <see cref="MinFreeGb"/> free (a recorded run
-    /// writes about 38 GB). Created here; <see cref="RemoveBlobs"/> takes it away.
+    /// The share folder: on the system disk only, new, and with at least <see cref="RequiredFreeGb"/> free (a recorded
+    /// run writes about 40 GB: --min-free-gb cannot go below twice what the run plans to write). Created here;
+    /// <see cref="RemoveBlobs"/> takes it away.
     /// </summary>
     public void Prepare()
     {
@@ -110,7 +122,7 @@ internal sealed class FilesLoad
         string root = Path.GetPathRoot(BlobRoot)!;
         if (!string.Equals(system, root, StringComparison.OrdinalIgnoreCase))
         {
-            throw new UsageException($"--blob-root must be on the system disk ({system}), not {root}.");
+            throw new UsageException($"The file share folder must be on the system disk ({system}), not {root}: give --blob-root on it.");
         }
 
         if (Directory.Exists(BlobRoot) && Directory.EnumerateFileSystemEntries(BlobRoot).Any())
@@ -119,9 +131,9 @@ internal sealed class FilesLoad
         }
 
         FreeGbAtStart = new DriveInfo(root).AvailableFreeSpace / 1e9;
-        if (FreeGbAtStart < MinFreeGb)
+        if (FreeGbAtStart < RequiredFreeGb)
         {
-            throw new UsageException(string.Create(CultureInfo.InvariantCulture, $"{FreeGbAtStart:F0} GB free on {root}; the file load needs at least {MinFreeGb:F0} GB (--min-free-gb)."));
+            throw new UsageException(string.Create(CultureInfo.InvariantCulture, $"{FreeGbAtStart:F0} GB free on {root}; the file load needs at least {RequiredFreeGb:F0} GB (--min-free-gb {MinFreeGb:F0}, and twice the {PlannedGb:F1} GB the run plans to write)."));
         }
 
         Directory.CreateDirectory(BlobRoot);
@@ -288,16 +300,11 @@ internal sealed class FilesLoad
                     Directory.Delete(BlobRoot, recursive: true);
                 }
 
-                // The default folder's two parents (yanki-e2e-files\<cluster>) are this tool's too: gone once empty.
+                // The default folder's parent (<cluster root>\files) is this tool's too: gone once empty.
                 string? parent = DefaultRoot ? Path.GetDirectoryName(BlobRoot) : null;
-                for (int level = 0; level < 2 && parent is not null; level++)
+                if (parent is not null && Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
                 {
-                    if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
-                    {
-                        Directory.Delete(parent);
-                    }
-
-                    parent = Path.GetDirectoryName(parent);
+                    Directory.Delete(parent);
                 }
 
                 return (bytes, !Directory.Exists(BlobRoot));
@@ -326,6 +333,8 @@ internal sealed class FilesLoad
         json.WriteString("share", "a new folder of the tool on the system disk (a local folder; the real SMB share is the laboratory's)");
         json.WriteNumber("freeGbAtStart", Math.Round(FreeGbAtStart, 1));
         json.WriteNumber("minFreeGb", MinFreeGb);
+        json.WriteNumber("plannedWriteGb", Math.Round(PlannedGb, 1));
+        json.WriteNumber("requiredFreeGb", Math.Round(RequiredFreeGb, 1));
         json.WriteNumber("fileRate", FileRate);
         json.WriteNumber("uploadAtSeconds", UploadAt.TotalSeconds);
         json.WriteNumber("uploadDurationSeconds", UploadDuration.TotalSeconds);

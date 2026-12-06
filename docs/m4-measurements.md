@@ -22,7 +22,7 @@ Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni kü
 | Yazılım | (Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6)) |
 | Veritabanı | (K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli) |
 | Oturumlar | (tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions`) |
-| Dosya payı | (sistem diskinde aracın kendi klasörü, her koşudan sonra silinir; koşu başında boş alan, en az 80 GB) |
+| Dosya payı | (sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; koşu başında boş alan, en az 80 GB ve planlanan yazmanın iki katı: varsayılanlarla ~81 GB) |
 | Tarayıcı | (gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar) |
 | Arama süreçleri | (çalışıyor mu, dizin biçimi, hazır mı; bölüm 3.1'deki soru) |
 | Yanında çalışan | (pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag`) |
@@ -223,6 +223,6 @@ kullanımı tahmindir. Küçük ölçekteki tanı ve M3'ün kaydı bunlara dayan
 | 5 | Yedek kararı (liderin), sonra `migration` | ~1–10 dk | Günlükte geçici büyüme (rapor yazar) |
 | 6 | `reads` (sonra) | ~3 dk | ~7.600 mesaj, 10.000 ek satırı |
 | 7 | Arama dizinleri (bölüm 3.1'deki soru; seçilirse `search up`, biçim 5'e yeniden kurma) | ~30–45 dk | Dizin başına ~1 kez dizin boyutu |
-| 8 | `load --files` × 4 (ilki kayıt dışı; üç geçerli gerekir, en çok sekiz) | Koşu başına ~25 dk | Koşu başına ~38 GB geçici (silinir; ≥ 80 GB boş), veritabanına koşu başına ~0,93M mesaj |
+| 8 | `load --files` × 4 (ilki kayıt dışı; üç geçerli gerekir, en çok sekiz) | Koşu başına ~25 dk | Koşu başına ~38 GB geçici, en çok ~40 GB (silinir; ≥ ~81 GB boş), veritabanına koşu başına ~0,93M mesaj |
 | 9 | Masaüstü `measure.ts --recorded` | ~5 dk | — |
 | 10 | `cut-desktop` × 5, `cut-web` × 5, sessiz birer | Koşu başına ~3–5 dk | Koşu başına ~0,2 GB geçici |

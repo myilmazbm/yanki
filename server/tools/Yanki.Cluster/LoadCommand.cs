@@ -23,7 +23,7 @@ internal static class LoadCommand
         List<string> extra = arguments.PassThrough("--wsload:");
         bool search = arguments.Has("--search");
         string folder = Path.Combine(cluster.Root, "runs", runId);
-        FilesLoad? files = FilesLoad.From(arguments, folder, cluster.Name, runId, traffic.Duration);
+        FilesLoad? files = FilesLoad.From(arguments, folder, cluster.Root, runId, traffic.Duration);
         ClusterCommands.Unused(arguments);
         if (users > cluster.Users.Count)
         {
@@ -43,7 +43,7 @@ internal static class LoadCommand
         }
 
         files.Prepare();
-        Console.WriteLine($"  M4 file load: share folder {files.BlobRoot}, scanner {files.Scanner}, roles api,worker (yanki-testnode).");
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  M4 file load: share folder {files.BlobRoot} (plans to write up to {files.PlannedGb:F1} GB; {files.FreeGbAtStart:F0} GB free, {files.RequiredFreeGb:F0} GB required), scanner {files.Scanner}, roles api,worker (yanki-testnode)."));
         try
         {
             return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken);
@@ -55,7 +55,9 @@ internal static class LoadCommand
             (long bytes, bool removed) = files.RemoveBlobs();
             Console.WriteLine(removed
                 ? string.Create(CultureInfo.InvariantCulture, $"  Share folder gone ({bytes / 1e9:F2} GB removed now; the report says what it held at the end).")
-                : $"  NOT REMOVED: the share folder {files.BlobRoot}. Remove it by hand; 'down' removes the cluster folder, not this one.");
+                : files.DefaultRoot
+                    ? $"  NOT REMOVED: the share folder {files.BlobRoot}. 'down' removes it with the cluster folder, or remove it by hand."
+                    : $"  NOT REMOVED: the share folder {files.BlobRoot} (--blob-root). Remove it by hand; 'down' does not know it.");
         }
     }
 
