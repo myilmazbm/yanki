@@ -617,6 +617,8 @@ internal static class LoadReport
 
             json.WriteEndArray();
             WriteNumber(json, "maxReplaceGapMs", f.MaxReplaceGapMs);
+            json.WriteNumber("clockSkips", f.ClockSkips);
+            json.WriteNumber("clockShortfallBytes", f.ClockShortfallBytes);
             WriteDist(json, "uploadDurationMs", f.UploadDuration);
             WriteDist(json, "pacerLatenessMs", f.PacerLateness);
             json.WriteStartObject("uploadPaceMBps");

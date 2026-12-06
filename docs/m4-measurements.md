@@ -88,7 +88,8 @@ Varsayılanlar satır 8'inkilerdir. Bunlar: `--users` 15.000 (en çok), `--fanou
 - `generator.files`: dosya mesajları (başarısız, bitmemiş, gönderilen gövde baytı, yükleme süresi), yükleme evresi (nominal
   ve kesim pencereleri, başlayan, bağlanan, başarısız, pencereden sonra bağlanan yükleme, gövde baytları, nominal penceredeki
   bayt ve ulaşılan hız, gönderilen ve yeniden gönderilen parça, en az uçuştaki yükleme ve saniye başına, yerine koyma
-  aralığının en büyüğü, yükleme süresi, saat gecikmesi, yükleme başına hız), evrenin içinde ve dışında taban akışların ack ve
+  aralığının en büyüğü, yuva saatlerinin 100 ms'yi aşan gerilemede bıraktığı açık (`clockSkips`, `clockShortfallBytes`),
+  yükleme süresi, saat gecikmesi, yükleme başına hız), evrenin içinde ve dışında taban akışların ack ve
   canlı teslim dağılımları, başarısızlıklar aşamalarına göre.
 - `generator.streams.fileFanout`, `fileChat`, `upload`: dosya akışlarının hedef ve ulaşılan hızı, ack ve canlı teslim
   dağılımları.

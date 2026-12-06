@@ -921,16 +921,22 @@ taban akışlarınki gibi ±%1 içinde olmalıdır (geçerlilik). Hata, zaman a�
 [--upload-rate 12500000]`). Kararlı pencerenin `t`'nci anından nominal sürenin sonuna kadar her **yuva** bir yüklemeyi
 uçuşta tutar. Yüklemenin uçuşu açma isteğinden bağlayan mesajın onayına kadardır. Biten yüklemenin yerine yenisi aynı adımda
 açılır: önceki onayın geldiği an, sonrakinin başladığı andır. Açma isteğinin çıkmasına kadarki fark ayrıca yazılır
-(`maxReplaceGapMs`). Yükleme, serbest bir sohbet göndereninindir (aynı kişi aynı anda iki yuvada olmaz). Konuşması kişinin
+(`maxReplaceGapMs`; başarısız yüklemeden sonraki bekleme bu farka girmez). Yükleme, serbest bir sohbet göndereninindir (aynı kişi aynı anda iki yuvada olmaz). Konuşması kişinin
 rastgele bir DM'i ya da grubudur. Akış dosya mesajınınkiyle aynıdır, yalnız ad ve tür başkadır (`application/octet-stream`)
-ve küçük resim yoktur. Bağlama reddedilirse ya da başka bir adım başarısız olursa yükleme sayılır ve iptal edilir (`DELETE`,
-payda bağlanmamış dosya kalmaz). Ardından yuva yenisini açar.
+ve küçük resim yoktur. Açmadan sonraki herhangi bir adım (parça, tamamlama, durum okuma, bağlama) başarısız olursa yükleme sayılır ve açılmış
+oturumu iptal edilir (`DELETE`, en iyi çabayla: oturum payda kalmaz, kişinin bağlanmamış yükleme sınırına da sayılmaz).
+Gönderilemeyen dosya mesajı da açtığı dosya ve küçük resim yüklemelerini iptal eder. Başarısız yüklemeden sonra yuva 1 sn
+bekler, sonra yenisini açar: hemen başarısız olan bir açma (örneğin pay kullanılamazken 503) düğüme döngüyle istek
+yağdırmaz. Bekleme yuvanın aralığında sayılır (uçuştaki sayı değişmez); başarısız yükleme koşuyu zaten başarısız yapar.
 
 **Hız telde ölçülür.** Her yuva, evrenin başından işleyen `--upload-rate` bayt/sn'lik bir bayt saatidir. Parçanın gövdesi 64
 KiB'lık bloklarla yazılır ve her blok ancak kendi zamanında yazılır. Zamanı, yuvanın o ana kadarki baytları bölü hızıdır.
 Blokları ayrı bir iş parçacığı yüksek çözünürlüklü saatle salar (`Pacer`; en az milisaniyede bir bakar). Her salışın
 gecikmesi tutulur (`pacerLatenessMs`). Saat yüklemeler arasında sürer: iki parça ya da iki yükleme arasındaki istek
-gidiş-dönüşünde biriken bloklar hemen ardından yazılır, yuvanın hızı düşmez. Düğüm yavaş okursa yazma bekler ve ulaşılan hız
+gidiş-dönüşünde biriken bloklar hemen ardından yazılır, yuvanın hızı düşmez. Saat duvar saatinin en çok 100 ms gerisinde
+kalabilir: daha uzun bir duraklamadan sonra (yeniden gönderim, yavaş tamamlama ya da bağlama, başarısız yüklemenin
+beklemesi) o sınıra ilerletilir, atlanan baytlar yazılmaz ve açık olarak sayılır (`clockSkips`, `clockShortfallBytes`).
+Bir yuva tek seferde hızının 100 ms'lik payından (12,5 MB/sn'de 1,25 MB) fazlasını yazmaz; açık, ulaşılan hızı düşürür. Düğüm yavaş okursa yazma bekler ve ulaşılan hız
 düşer. Ulaşılan hız, nominal pencerede telde yazılan baytlar bölü pencerenin uzunluğudur (`achievedBytesPerSecond`; yükleme
 başına hız da `uploadPaceMBps`'tedir). Parça göndermeden önce baytlar üretilir: her yüklemede ve her 4 KiB'lık blokta farklı
 ve sıkıştırılamaz (sabit rastgele bir havuz, her blok yüklemenin sıra numarası ve konumuyla damgalı; aynı parça yeniden

@@ -25,6 +25,12 @@ internal sealed class FileTraffic : IAsyncDisposable
     /// <summary>The block a paced part is written in.</summary>
     public const int BlockBytes = 64 * 1024;
 
+    /// <summary>
+    /// How long a slot waits after a failed upload before its next open (an open that fails at once, e.g. 503 while the
+    /// share is unavailable, would otherwise loop at loopback speed against the measured node).
+    /// </summary>
+    public static readonly TimeSpan FailurePause = TimeSpan.FromSeconds(1);
+
     private const string Placeholder = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
     private readonly LoadOptions _options;
@@ -238,17 +244,25 @@ internal sealed class FileTraffic : IAsyncDisposable
             }
 
             long end;
+            bool bound;
             try
             {
-                end = await UploadAsync(slot, client, start, cancellationToken);
+                (end, bound) = await UploadAsync(slot, client, start, cancellationToken);
             }
             finally
             {
                 _busy.TryRemove(client.Ordinal, out _);
             }
 
-            // The next upload of the slot starts in this same step (the gap to its open request is reported).
+            // The next upload of the slot starts in this same step (the gap to its open request is reported). After a
+            // failure the slot pauses first; the pause stays inside the slot's interval (the in-flight sweep is the same,
+            // the failed upload fails the run on its own), and the byte clock does not make up for it (UploadSlot).
             start = end;
+            if (!bound)
+            {
+                long resume = Math.Min(Stopwatch.GetTimestamp() + Ticks.Of(FailurePause), _metrics.NominalTo);
+                await LoadRunner.DelayUntilAsync(resume, CancellationToken.None);
+            }
         }
     }
 
@@ -269,7 +283,7 @@ internal sealed class FileTraffic : IAsyncDisposable
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "A failed upload is counted by its stage, never fatal to the run.")]
-    private async Task<long> UploadAsync(UploadSlot slot, VirtualClient client, long start, CancellationToken cancellationToken)
+    private async Task<(long End, bool Bound)> UploadAsync(UploadSlot slot, VirtualClient client, long start, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _metrics.UploadsStarted);
         long sequence = Interlocked.Increment(ref _sequence);
@@ -278,7 +292,12 @@ internal sealed class FileTraffic : IAsyncDisposable
         try
         {
             long openAt = Stopwatch.GetTimestamp();
-            _metrics.ReplaceGap(openAt - start);
+            if (slot.LastBound == start)
+            {
+                // The gap of a replacement proper (after a failure the pause is the gap, and it is not reported here).
+                _metrics.ReplaceGap(openAt - start);
+            }
+
             Guid id = await upload.RunAsync(
                 OpenFileBody(conversation, "load.bin", "application/octet-stream", _options.UploadBytes, image: false),
                 (offset, buffer, _) => UploadData.Fill(buffer, sequence, offset),
@@ -299,7 +318,8 @@ internal sealed class FileTraffic : IAsyncDisposable
 
             long end = Stopwatch.GetTimestamp();
             _metrics.Bound(slot.Index, start, end, upload);
-            return end;
+            slot.LastBound = end;
+            return (end, true);
         }
         catch (Exception ex)
         {
@@ -310,7 +330,7 @@ internal sealed class FileTraffic : IAsyncDisposable
             // Not bound, whichever step failed after the open: cancel it, as a client that gives up does (its session
             // and parts do not stay on the share or count toward the uploader's bound on unbound uploads).
             await CancelOpenedAsync(upload);
-            return end;
+            return (end, false);
         }
     }
 
@@ -554,21 +574,44 @@ internal sealed class PartContent(byte[] buffer, int length, UploadSlot? slot, U
 }
 
 /// <summary>
-/// One slot of the upload phase: a byte clock of <c>bytesPerSecond</c> from the phase's start, across its uploads (the
-/// moments between two parts or two uploads do not lower the slot's pace; the blocks due meanwhile follow at once).
+/// One slot of the upload phase: a byte clock of <c>bytesPerSecond</c> from the phase's start, across its uploads. The
+/// short moments between two parts or two uploads (a request's round trip) do not lower the slot's pace: the blocks due
+/// meanwhile follow at once. A longer pause is not made up: when a block is more than <see cref="MaxBehind"/> behind its
+/// due moment, the clock moves forward to that limit and the bytes it skipped are counted as the slot's shortfall, so a
+/// slot never writes more than <see cref="MaxBehind"/> of its pace in one burst (a resend, a slow complete or bind, a
+/// failed upload's pause).
 /// </summary>
 internal sealed class UploadSlot(int index, long origin, double bytesPerSecond, ReleaseClock clock, FileMetrics metrics)
 {
+    /// <summary>The most a slot's clock may lag the wall clock before it gives the lag up (100 ms: 1.25 MB at 12.5 MB/s).</summary>
+    public static readonly TimeSpan MaxBehind = TimeSpan.FromMilliseconds(100);
+
+    private readonly long _maxBehindTicks = Ticks.Of(MaxBehind);
+    private long _origin = origin;
     private long _scheduled;
 
     public int Index => index;
 
     public FileMetrics Metrics => metrics;
 
+    /// <summary>When the slot's last upload was bound (its replacement's gap is measured from there).</summary>
+    public long LastBound { get; set; } = origin;
+
     /// <summary>Waits until a block of <paramref name="bytes"/> may go: the slot's bytes so far over its pace.</summary>
-    public Task WaitAsync(int bytes)
+    public Task WaitAsync(int bytes) => WaitAsync(bytes, Stopwatch.GetTimestamp());
+
+    internal Task WaitAsync(int bytes, long now)
     {
-        long due = origin + (long)(_scheduled * (double)Stopwatch.Frequency / bytesPerSecond);
+        long due = _origin + (long)(_scheduled * (double)Stopwatch.Frequency / bytesPerSecond);
+        long behind = now - due;
+        if (behind > _maxBehindTicks)
+        {
+            long skipped = behind - _maxBehindTicks;
+            _origin += skipped;
+            due += skipped;
+            metrics.ClockSkipped((long)(skipped * bytesPerSecond / Stopwatch.Frequency));
+        }
+
         _scheduled += bytes;
         return clock.WaitUntilAsync(due);
     }
@@ -759,6 +802,8 @@ internal sealed class FileMetrics
     public long FileBodyBytes;
     public long UploadBytesInWindow;
     public long MaxReplaceGapTicks;
+    public long ClockShortfallBytes;
+    public long ClockSkips;
 
     public void SetPhase(long from, long nominalTo)
     {
@@ -789,6 +834,13 @@ internal sealed class FileMetrics
         {
             Interlocked.Add(ref UploadBytesInWindow, bytes);
         }
+    }
+
+    /// <summary>A slot's clock gave up a lag (<see cref="UploadSlot.MaxBehind"/>): the bytes its pace did not write.</summary>
+    public void ClockSkipped(long bytes)
+    {
+        Interlocked.Increment(ref ClockSkips);
+        Interlocked.Add(ref ClockShortfallBytes, bytes);
     }
 
     public void ReplaceGap(long ticks)

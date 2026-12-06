@@ -123,6 +123,24 @@ public sealed class FileTrafficTests
         Assert.Equal(length, owner.BodyBytes);
     }
 
+    [Fact]
+    public void A_slot_that_fell_behind_gives_the_lag_up_instead_of_bursting()
+    {
+        // 1 MB/s: one 64 KiB block every 65.5 ms. The slot is 2 s behind (a stall): only what is due within the last
+        // 100 ms goes at once (the block at -100 ms and the one at -34 ms); the next waits for its moment (+31 ms).
+        const double rate = 1_000_000;
+        using var clock = new ReleaseClock();
+        var metrics = new FileMetrics(LoadOptions.Parse(["--endpoints", "ws://127.0.0.1:1/ws"], TextWriter.Null)!);
+        long now = Stopwatch.GetTimestamp();
+        var slot = new UploadSlot(0, now - (2 * Stopwatch.Frequency), rate, clock, metrics);
+
+        bool[] immediate = [.. Enumerable.Range(0, 3).Select(_ => slot.WaitAsync(FileTraffic.BlockBytes, now).IsCompleted)];
+
+        Assert.Equal([true, true, false], immediate);
+        Assert.Equal(1, metrics.ClockSkips);
+        Assert.InRange(metrics.ClockShortfallBytes, 1_899_000, 1_901_000);
+    }
+
     private static readonly Dist Fast = new(1_000, 2, 9, 12, 20);
 
     private static FileSummary Held() => new()

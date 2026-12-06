@@ -493,6 +493,11 @@ internal sealed record FileSummary
 
     public double MaxReplaceGapMs { get; init; }
 
+    /// <summary>Bytes the slots' clocks gave up after a pause longer than <see cref="UploadSlot.MaxBehind"/> (not made up in a burst).</summary>
+    public long ClockShortfallBytes { get; init; }
+
+    public long ClockSkips { get; init; }
+
     public Dist UploadDuration { get; init; } = Dist.Empty;
 
     public Dist PacerLateness { get; init; } = Dist.Empty;
@@ -545,6 +550,8 @@ internal sealed record FileSummary
             MinInFlight = min,
             InFlightMinPerSecond = perSecond,
             MaxReplaceGapMs = Interlocked.Read(ref f.MaxReplaceGapTicks) * 1000.0 / frequency,
+            ClockShortfallBytes = Interlocked.Read(ref f.ClockShortfallBytes),
+            ClockSkips = Interlocked.Read(ref f.ClockSkips),
             UploadDuration = Dist.Of(f.UploadDuration),
             PacerLateness = f.PacerLateness is { } lateness ? Dist.Of(lateness) : Dist.Empty,
             UploadPaceMBps = [.. f.UploadPaceMBps.Order()],
