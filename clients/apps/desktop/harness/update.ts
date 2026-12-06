@@ -7,7 +7,10 @@
 // path (`--test-update-no-devtools`: WinHTTP), the start after an update, and the refusals: a changed package,
 // another signer (a file this machine already has, validly signed by somebody else, with the real check), an older
 // sequence replayed, a withdrawn release, a manifest for another product, a key the shell does not trust; and IT's
-// per-machine copy, which downloads nothing.
+// per-machine copy, which downloads nothing. How the installer ends while the shell watches it (the test build's
+// installer ends with the code `--test-update-installer-exit` gives, or keeps running): 1618 keeps the application and
+// the package and hands it over again later; 1625 keeps the application, says "failed" and offers one more try in the
+// tray menu, once a day.
 //
 // `updatereal` (a CI runner only, where installing is allowed): the real installation. It needs the MSI of version A
 // and the signed MSI of version B built with this run's key and signer, and installs A for the runner's user.
@@ -303,6 +306,111 @@ export async function updateRound(ctx: Context): Promise<Record<string, unknown>
     waitData,
   );
   rig.front.intercept = null;
+
+  const savedAttempt = (folder: string) =>
+    (JSON.parse(readFileSync(join(folder, 'update-state.json'), 'utf8')) as Record<string, unknown>)
+      .attempt as Record<string, unknown> | undefined;
+  const retryRun = 3000;
+
+  // 2d. Another installation is running (the installer ends with 1618 while the shell watches it): the application
+  // stays open, the verified package is kept, the attempt is not counted, and the package is handed over again at a
+  // later look (here after the test's interval instead of fifteen minutes), without a second download.
+  const busyData = join(ctx.out, 'shell-busy');
+  rmSync(busyData, { recursive: true, force: true });
+  await run(
+    'busy',
+    [
+      ...user,
+      '--test-update-trust-package',
+      '--test-update-installer-exit',
+      '1618',
+      '--test-update-busy-retry-ms',
+      String(retryRun),
+    ],
+    async (shell) => {
+      const busy = await shell.waitFor('update.install-busy', () => true, 90_000);
+      await shell.waitFor('update.state', (e) => e.state === 'ready' && e.t >= busy.t);
+      expect(shell.exitCode() === null, 'the shell quit after a 1618');
+      expect(savedAttempt(shell.data) === undefined, 'the 1618 attempt was counted');
+      expect(
+        existsSync(join(shell.data, 'updates', 'yanki-desktop-update.msi')),
+        'the verified package was not kept',
+      );
+      const running = await shell.waitFor('update.installer-running', () => true, 60_000);
+      const handed = ofKind(shell, 'update.installer-recorded');
+      expect(handed.length === 2, `hand-overs: ${String(handed.length)}`);
+      const again = handed[1]?.t ?? 0;
+      expect(again - busy.t >= retryRun, `handed over again after ${String(again - busy.t)} ms`);
+      const packages = ofKind(shell, 'update.package');
+      expect(
+        packages.length === 2 && packages[1]?.cached === true,
+        `downloads: ${JSON.stringify(packages)}`,
+      );
+      await waitUntil(
+        'the shell exited after the hand-over',
+        () => shell.exitCode() !== null,
+        30_000,
+      );
+      return { busyMs: busy.ms, retriedAfterMs: again - busy.t, installerMs: running.ms };
+    },
+    busyData,
+  );
+
+  // 2e. Refused before anything was installed (1625, forbidden by policy): the application stays open, the state is
+  // "failed" with the code, and the tray menu offers one more try; the user's choice hands the package over again.
+  const refusedData = join(ctx.out, 'shell-refused');
+  rmSync(refusedData, { recursive: true, force: true });
+  const hasRetry = (e: Entry) => (e.items as string[]).includes('update-retry');
+  await run(
+    'refused',
+    [...user, '--test-update-trust-package', '--test-update-installer-exit', '1625'],
+    async (shell) => {
+      const refused = await shell.waitFor('update.install-refused', () => true, 90_000);
+      expect(refused.code === 1625, `code ${String(refused.code)}`);
+      await shell.waitFor('update.state', (e) => e.state === 'failed');
+      await shell.waitFor('tray.menu', hasRetry);
+      expect(shell.exitCode() === null, 'the shell quit after a refusal');
+      const attempt = savedAttempt(shell.data);
+      expect(attempt?.code === 1625 && attempt.count === 1, `attempt ${JSON.stringify(attempt)}`);
+      expect((await shell.second(['--test-tray-item', 'update-retry'])) === 0, 'second launch');
+      const chosen = await shell.waitFor('test.tray-item');
+      expect(chosen.present === true, 'the menu did not have the item');
+      const retry = await shell.waitFor('update.user-retry');
+      expect(retry.accepted === true, `user retry ${JSON.stringify(retry)}`);
+      await shell.waitFor('tray.menu', (e) => e.t >= retry.t && !hasRetry(e));
+      await shell.waitFor('update.installer-running', () => true, 60_000);
+      await waitUntil(
+        'the shell exited after the hand-over',
+        () => shell.exitCode() !== null,
+        30_000,
+      );
+      const after = savedAttempt(shell.data);
+      expect(after?.count === 2 && after.granted === false, `attempt ${JSON.stringify(after)}`);
+      return { code: refused.code, count: after.count };
+    },
+    refusedData,
+  );
+
+  // 2f. The same version starts again (the user's try failed as well): "failed", but not twice in a day: the menu
+  // has no item, choosing it does nothing, and nothing is handed over.
+  await run(
+    'refusedagain',
+    [...user, '--test-update-trust-package'],
+    async (shell) => {
+      await shell.waitFor('update.state', (e) => e.state === 'failed');
+      const end = await lookEnds(shell);
+      expect(end.kind === 'update.not-installing', `look: ${JSON.stringify(end)}`);
+      expect(!ofKind(shell, 'tray.menu').some(hasRetry), 'offered twice in a day');
+      expect((await shell.second(['--test-tray-item', 'update-retry'])) === 0, 'second launch');
+      const chosen = await shell.waitFor('test.tray-item');
+      expect(chosen.present === false, 'the menu had the item');
+      await sleep(1000);
+      expect(ofKind(shell, 'update.user-retry').length === 0, 'a retry was taken');
+      expect(ofKind(shell, 'update.installer-recorded').length === 0, 'handed over again');
+      return { menu: ofKind(shell, 'tray.menu').map((e) => e.items) };
+    },
+    refusedData,
+  );
 
   // 3. The installer started the new version: the hand-over is recorded as applied, the page is told "updated", and
   // the hand-over was made while the window was hidden, so the new version starts in the tray.
