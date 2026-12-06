@@ -9,7 +9,7 @@ namespace Yanki.IntegrationTests.Contracts;
 /// <summary>
 /// The M4 routes (m4-contracts) are mapped behind their requirement (a session; org_admin and an action for the admin
 /// panel's; none for the desktop updates). Wave 1 filled every client route's body, so none answers
-/// <c>501 not_implemented</c> any more; the admin panel's routes keep that answer until wave 2. The tables are the M4
+/// <c>501 not_implemented</c> any more, and wave 2 (m4-admin-files) filled the admin panel's. The tables are the M4
 /// HTTP surface; a route missing here is missing from the frozen OpenAPI document too. A package that fills a body
 /// moves its row out of a 501 check (as M3's skeleton test did), never out of the requirement check.
 /// </summary>
@@ -135,7 +135,7 @@ public sealed class M4EndpointSkeletonTests(YankiApplicationFactory factory) : I
     public async Task Every_m4_admin_route_needs_a_session_and_org_admin(string method, string path)
     {
         // org_admin is checked in the session and in the database (AdminAuthorizationTests covers both, these routes
-        // included); the bodies behind are wave 2's and answer 501 until then.
+        // included); the bodies behind are m4-admin-files' (their answers: Admin/AdminFileEndpointTests).
         using HttpClient anonymous = factory.CreateClient();
         using WebApplicationFactory<Yanki.Server.Program> withSession = WithSession();
         using HttpClient member = CreateSessionClient(withSession, orgAdmin: false);

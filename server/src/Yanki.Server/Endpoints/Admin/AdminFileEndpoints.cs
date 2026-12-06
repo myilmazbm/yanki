@@ -1,8 +1,20 @@
+using System.Buffers.Text;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Data;
+using Yanki.Core.Diagnostics;
+using Yanki.Core.Files;
 using Yanki.Core.Identity;
+using Yanki.Data;
+using Yanki.Files;
+using Yanki.Identity;
 using Yanki.Identity.Authorization;
+using Yanki.Server.AdminFiles;
+using Yanki.Server.Endpoints.Chat;
 using Yanki.Server.Endpoints.Files;
 
 namespace Yanki.Server.Endpoints.Admin;
@@ -12,7 +24,7 @@ namespace Yanki.Server.Endpoints.Admin;
 /// not scanned files under <c>/api/v1/admin/files</c>, mapped on the admin group of <see cref="AdminM3Endpoints"/> (session,
 /// an <see cref="AuthzAction"/>, the admin API's problem body). Ownership: routes, signatures and metadata frozen by
 /// m4-contracts with the OpenAPI document; the bodies and <see cref="AdminFileEndpointServices"/> are m4-admin-files'
-/// (wave 2). Every body answers <c>501 not_implemented</c> until then. K11 (a): no answer carries a file's name or content.
+/// (wave 2); a host without a database answers <c>501</c>. K11 (a): no answer carries a file's name or content.
 /// </summary>
 public static class AdminFileEndpoints
 {
@@ -52,29 +64,135 @@ public static class AdminFileEndpoints
     }
 
     /// <summary>The file policy.</summary>
-    // The body is m4-admin-files'.
-    internal static Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> GetPolicyAsync(
+    // Read from SQL, not through FilePolicyReader's cache: the panel shows what is stored (what every node applies within
+    // FilePolicyReader.CacheFor), and an administrator compares it before a write (see SetPolicyAsync).
+    internal static async Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> GetPolicyAsync(
         [FromServices] AdminFileEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<FilePolicyDto>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            return TypedResults.Ok(ToDto(await store.ReadPolicyAsync(cancellationToken)));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/files/policy", ex);
+        }
+    }
 
     /// <summary>Replaces the file policy.</summary>
-    // Answers the stored policy; the body is m4-admin-files'.
-    internal static Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> SetPolicyAsync(
+    // Answers the stored policy. The whole object or nothing (docs/protocol.md "Dosya yönetimi (M4)"): every field
+    // present and valid, else 400 and nothing is written. The write and its audit row (who, from what, to what) are one
+    // transaction; a write that changes nothing writes no row. This node's policy cache is dropped at once; every other
+    // node reads the row again within FilePolicyReader.CacheFor (30 s), and a client's Welcome carries it at its first
+    // connection after that (at most 60 s, PolicyWelcomeFileLimits).
+    internal static async Task<Results<Ok<FilePolicyDto>, ProblemHttpResult>> SetPolicyAsync(
         HttpContext context,
         [FromServices] AdminFileEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<FilePolicyDto>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return AdminM3Http.NotFound();
+        }
+
+        AdminFilePolicy? policy;
+        ChatHttp.RequestBody body = await ChatHttp.ReadObjectAsync(context.Request, cancellationToken);
+        using (body.Document)
+        {
+            if (body.Document is not { } document || (policy = AdminFilePolicyParser.Parse(document.RootElement)) is null)
+            {
+                return AdminM3Http.BadRequest(AdminFilePolicyParser.Rule);
+            }
+        }
+
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AdminPolicyWrite written = await store.WritePolicyAsync(
+                policy,
+                new AdminFileActor(principal.UserId, context.Connection.RemoteIpAddress?.ToString()),
+                cancellationToken);
+            services.Policy?.Invalidate();
+            services.Logger.FilePolicyWritten(written.Changed ? "changed" : "unchanged");
+            return TypedResults.Ok(ToDto(written.Stored));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("PUT /api/v1/admin/files/policy", ex);
+        }
+    }
 
     /// <summary>Query: <c>state</c> (<c>harmful</c>, <c>failed</c> or <c>not-scanned</c>), <c>limit</c>, <c>cursor</c>.</summary>
-    // limit 1–500, default 100; the body is m4-admin-files'.
-    internal static Task<Results<Ok<AdminFilesResponse>, ProblemHttpResult>> ListFilesAsync(
+    // limit 1–500, default 100. Newest first by completion (created_at, then id); the cursor is bound to its state (a
+    // cursor of another state's list is 400). Files only: a thumbnail has no row here (its harmful verdict is the
+    // file.harmful audit row with kind "thumbnail"). Never a name (K11 a): the store does not read the column.
+    internal static async Task<Results<Ok<AdminFilesResponse>, ProblemHttpResult>> ListFilesAsync(
         string? state,
         string? limit,
         string? cursor,
         [FromServices] AdminFileEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Ok<AdminFilesResponse>, ProblemHttpResult>>(AdminM3Http.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (!AdminFileCursor.TryParseState(state, out AdminFileListState listState))
+        {
+            return AdminM3Http.BadRequest("state: harmful, failed or not-scanned.");
+        }
+
+        if (!AdminM3Http.TryParseLimit(limit, AdminM3Http.DefaultPage, AdminM3Http.MaxPage, out int pageSize))
+        {
+            return AdminM3Http.BadRequest("limit: 1 to 500.");
+        }
+
+        if (!AdminFileCursor.TryDecode(cursor, listState, out AdminFilePosition? after))
+        {
+            return AdminM3Http.BadRequest("cursor: not a cursor of this list.");
+        }
+
+        if (services.Store is not { } store)
+        {
+            return AdminM3Http.NotImplemented();
+        }
+
+        try
+        {
+            AdminFilePage page = await store.ListAsync(listState, after, pageSize, cancellationToken);
+            return TypedResults.Ok(new AdminFilesResponse(
+                page.Rows.Select(ToDto).ToList(),
+                page.Next is { } next ? AdminFileCursor.Encode(listState, next) : null));
+        }
+        catch (DataUnavailableException ex)
+        {
+            return services.Unavailable("GET /api/v1/admin/files", ex);
+        }
+    }
+
+    private static FilePolicyDto ToDto(AdminFilePolicy policy) =>
+        new(policy.MaxFileBytes, policy.BlockedExtensions, policy.UnscannedDownloadAllowed);
+
+    private static AdminFileDto ToDto(AdminFileRow row) => new(
+        row.Id,
+        row.ConversationId,
+        row.UploaderId,
+        row.MediaType,
+        row.SizeBytes,
+        UploadAnswers.State(row.State),
+        Utc(row.CreatedAt),
+        row.Sha256 is { Length: 32 } sha ? Convert.ToHexStringLower(sha) : null,
+        row.MessageId,
+        row.ScannedAt is { } scanned ? Utc(scanned) : null,
+        row.ContentDeletedAt is not null);
+
+    private static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
     /// <summary>Documents 401 and 403 (every admin endpoint), 503 and <paramref name="statusCodes"/> as admin problem responses.</summary>
     private static RouteHandlerBuilder Problems(this RouteHandlerBuilder builder, params int[] statusCodes)
@@ -92,13 +210,179 @@ public static class AdminFileEndpoints
 /// <summary>
 /// Everything the admin file handler bodies depend on, injected as one parameter so that adding a dependency never
 /// changes a frozen handler signature. m4-admin-files owns this file. Singleton, registered by
-/// <see cref="AdminFileEndpoints.AddYankiAdminFileEndpoints"/>.
+/// <see cref="AdminFileEndpoints.AddYankiAdminFileEndpoints"/>. The SQL source and the policy reader are optional: a host
+/// without them (no database) starts, and the routes answer <c>501</c> after their own 400 checks, never a 500.
 /// </summary>
-public sealed class AdminFileEndpointServices(TimeProvider time, ILogger<AdminFileEndpointServices> logger)
+public sealed class AdminFileEndpointServices(
+    TimeProvider time,
+    ILogger<AdminFileEndpointServices> logger,
+    SqlConnectionSource? connections = null,
+    FilePolicyReader? policy = null)
 {
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
 
     /// <summary>The log of the admin file endpoints.</summary>
     public ILogger Logger { get; } = logger ?? throw new ArgumentNullException(nameof(logger));
+
+    /// <summary>The policy row and the lists; null without a database.</summary>
+    public AdminFileStore? Store { get; } = connections is null ? null : new AdminFileStore(connections, time);
+
+    /// <summary>This node's policy cache, dropped after a write here.</summary>
+    public FilePolicyReader? Policy { get; } = policy;
+
+    /// <summary>One line per second for the 503s of these routes.</summary>
+    public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
+
+    /// <summary>Answers a transient backend failure: logs why (rate-limited; ids and values never) and returns <c>503</c>.</summary>
+    internal ProblemHttpResult Unavailable(string site, DataUnavailableException exception)
+    {
+        DataFailureLog.Unavailable(Logger, UnavailableGate, site, exception, "answered 503");
+        return AdminM3Http.Unavailable();
+    }
+}
+
+/// <summary>
+/// The body of <c>PUT /api/v1/admin/files/policy</c>: the whole object or nothing (docs/protocol.md "Dosya yönetimi
+/// (M4)"). <c>maxFileBytes</c> an int64 (a decimal string, or a JSON integer) from 1 to 128 MiB
+/// (<see cref="FileContract.MaxFileBytesCeiling"/>, whether scanning is on or off: T13); <c>blockedExtensions</c> at
+/// most 200 distinct entries of <see cref="FileContract.IsValidBlockedExtension"/> (no normalisation: an upper-case or
+/// dotted entry is refused, not corrected); <c>unscannedDownloadAllowed</c> a boolean. Other members are ignored.
+/// </summary>
+internal static class AdminFilePolicyParser
+{
+    /// <summary>The fixed text of every 400 (never an echo of the request).</summary>
+    public const string Rule =
+        "Body: {\"maxFileBytes\": \"1 to 134217728\", \"blockedExtensions\": [at most 200 distinct lower-case extensions without the dot, 1-32 of a-z 0-9 - _, the first a-z 0-9], \"unscannedDownloadAllowed\": true | false}.";
+
+    /// <summary>The policy, or null when any field is missing or invalid.</summary>
+    public static AdminFilePolicy? Parse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("maxFileBytes", out JsonElement max)
+            || !root.TryGetProperty("blockedExtensions", out JsonElement blocked)
+            || !root.TryGetProperty("unscannedDownloadAllowed", out JsonElement allow)
+            || allow.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || !TryInt64(max, out long maxFileBytes)
+            || maxFileBytes < 1
+            || maxFileBytes > FileContract.MaxFileBytesCeiling
+            || blocked.ValueKind != JsonValueKind.Array
+            || blocked.GetArrayLength() > FileContract.MaxBlockedExtensions)
+        {
+            return null;
+        }
+
+        var extensions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement item in blocked.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String
+                || item.GetString() is not { } extension
+                || !FileContract.IsValidBlockedExtension(extension)
+                || !extensions.Add(extension))
+            {
+                return null;
+            }
+        }
+
+        return new AdminFilePolicy(maxFileBytes, AdminFilePolicy.Sorted(extensions), allow.GetBoolean());
+    }
+
+    // The wire writes an int64 as a decimal string; a JSON integer is read too (as the DTO's LongAsString reads it).
+    private static bool TryInt64(JsonElement value, out long result)
+    {
+        result = 0;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetInt64(out result),
+            JsonValueKind.String => value.GetString() is { Length: > 0 and <= 19 } text
+                && text.All(char.IsAsciiDigit)
+                && long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out result),
+            _ => false,
+        };
+    }
+}
+
+/// <summary>
+/// The cursor of <c>GET /api/v1/admin/files</c>: unpadded base64url of <c>f|&lt;state&gt;|&lt;ticks&gt;|&lt;id&gt;</c>
+/// (the last row's completion time and id), opaque to the panel and bound to its state.
+/// </summary>
+internal static class AdminFileCursor
+{
+    private const char Kind = 'f';
+
+    /// <summary>The wire's state names.</summary>
+    public static bool TryParseState(string? text, out AdminFileListState state)
+    {
+        (bool ok, state) = text switch
+        {
+            "harmful" => (true, AdminFileListState.Harmful),
+            "failed" => (true, AdminFileListState.Failed),
+            "not-scanned" => (true, AdminFileListState.NotScanned),
+            _ => (false, default(AdminFileListState)),
+        };
+        return ok;
+    }
+
+    public static string Encode(AdminFileListState state, AdminFilePosition position)
+    {
+        string text = string.Join(
+            '|',
+            Kind.ToString(),
+            ((byte)state).ToString(CultureInfo.InvariantCulture),
+            DateTime.SpecifyKind(position.CreatedAt, DateTimeKind.Utc).Ticks.ToString(CultureInfo.InvariantCulture),
+            position.Id.ToString("D"));
+        return Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text));
+    }
+
+    /// <summary>True for no cursor (<paramref name="position"/> null) or a cursor of <paramref name="state"/>'s list.</summary>
+    public static bool TryDecode(string? text, AdminFileListState state, out AdminFilePosition? position)
+    {
+        position = null;
+        if (text is null)
+        {
+            return true;
+        }
+
+        if (text.Length == 0 || text.Length > AdminM3Http.MaxCursorLength || !Base64Url.IsValid(text))
+        {
+            return false;
+        }
+
+        string decoded;
+        try
+        {
+            decoded = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                .GetString(Base64Url.DecodeFromChars(text));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        string[] fields = decoded.Split('|');
+        if (fields.Length != 4
+            || fields[0] != Kind.ToString()
+            || fields[1] != ((byte)state).ToString(CultureInfo.InvariantCulture)
+            || !long.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out long ticks)
+            || ticks > DateTime.MaxValue.Ticks
+            || !ChatHttp.TryParseId(fields[3], out Guid id))
+        {
+            return false;
+        }
+
+        position = new AdminFilePosition(new DateTime(ticks, DateTimeKind.Utc), id);
+        return true;
+    }
+}
+
+/// <summary>The log lines of the admin file endpoints (in the admin range, 3900–3999). No id, value or name.</summary>
+internal static partial class AdminFileLog
+{
+    [LoggerMessage(EventId = YankiLogEventIds.AdminFirst + 10, Level = LogLevel.Information,
+        Message = "Admin file policy write: {Outcome} (the audit log holds who, from what and to what).")]
+    public static partial void FilePolicyWritten(this ILogger logger, string outcome);
 }
