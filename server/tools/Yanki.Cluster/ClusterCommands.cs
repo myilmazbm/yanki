@@ -388,6 +388,15 @@ internal static class ClusterCommands
         }
 
         await StopAllAsync(cluster, cancellationToken);
+
+        // The file load's share folders of this cluster (load --files removes its own; a driver that was killed cannot).
+        string shares = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "yanki-e2e-files", cluster.Name);
+        if (Directory.Exists(shares))
+        {
+            DeleteFolder(shares);
+            Console.WriteLine("Removed the cluster's file share folders.");
+        }
+
         DatabaseInfo database = cluster.Database;
         if (database.CreatedDatabase)
         {

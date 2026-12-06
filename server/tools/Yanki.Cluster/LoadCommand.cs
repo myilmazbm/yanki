@@ -54,7 +54,7 @@ internal static class LoadCommand
             await ClusterCommands.StopAllAsync(cluster, CancellationToken.None);
             (long bytes, bool removed) = files.RemoveBlobs();
             Console.WriteLine(removed
-                ? string.Create(CultureInfo.InvariantCulture, $"  Share folder removed ({bytes / 1e9:F2} GB were in it).")
+                ? string.Create(CultureInfo.InvariantCulture, $"  Share folder gone ({bytes / 1e9:F2} GB removed now; the report says what it held at the end).")
                 : $"  NOT REMOVED: the share folder {files.BlobRoot}. Remove it by hand; 'down' removes the cluster folder, not this one.");
         }
     }

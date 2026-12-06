@@ -267,8 +267,8 @@ internal sealed record RunSummary
             Reaction = options.HasRev ? Stream(metrics, StreamKind.Reaction, "reaction", options.ReactionRate, steady, [], isFanout: false) : null,
             Edit = options.HasRev ? Stream(metrics, StreamKind.Edit, "edit", options.EditRate, steady, [], isFanout: false) : null,
             Rev = options.HasRev ? metrics.Rev : null,
-            FileFanout = options.HasFiles ? Stream(metrics, StreamKind.FileFanout, "fileFanout", options.FileRate * FileTraffic.FanoutShare(options), steady, [], isFanout: false) : null,
-            FileChat = options.HasFiles ? Stream(metrics, StreamKind.FileChat, "fileChat", options.FileRate * (1 - FileTraffic.FanoutShare(options)), steady, [], isFanout: false) : null,
+            FileFanout = options.HasFiles ? Stream(metrics, StreamKind.FileFanout, "fileFanout", options.FileRate * FileTraffic.FanoutShare(options), steady, [], isFanout: false, offered: true) : null,
+            FileChat = options.HasFiles ? Stream(metrics, StreamKind.FileChat, "fileChat", options.FileRate * (1 - FileTraffic.FanoutShare(options)), steady, [], isFanout: false, offered: true) : null,
             Upload = options.HasUploads ? Stream(metrics, StreamKind.Upload, "upload", 0, steady, [], isFanout: false) : null,
             Files = metrics.Files is { } files ? FileSummary.From(files, metrics) : null,
             WaveSplit = options.ReconnectAt is not null ? metrics.WaveSplit : null,
@@ -321,7 +321,8 @@ internal sealed record RunSummary
         double target,
         double steadySeconds,
         IEnumerable<MessageRecord> records,
-        bool isFanout)
+        bool isFanout,
+        bool offered = false)
     {
         StreamMetrics s = metrics.Streams[(int)kind];
         var slowest = new Histogram();
@@ -338,11 +339,14 @@ internal sealed record RunSummary
         }
 
         long acked = Interlocked.Read(ref s.Acked);
+
+        // A file message that failed was still offered: its failure is the product's (a check), the rate is the load's.
+        long counted = offered ? acked + Interlocked.Read(ref s.Errors) + Interlocked.Read(ref s.Timeouts) + Interlocked.Read(ref s.RateLimited) : acked;
         return new StreamSummary
         {
             Name = name,
             TargetRate = target,
-            AchievedRate = steadySeconds > 0 ? acked / steadySeconds : 0,
+            AchievedRate = steadySeconds > 0 ? counted / steadySeconds : 0,
             Scheduled = Interlocked.Read(ref s.Scheduled),
             Sent = Interlocked.Read(ref s.Sent),
             Acked = acked,
