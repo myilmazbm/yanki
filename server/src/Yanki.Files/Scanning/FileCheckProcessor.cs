@@ -29,6 +29,13 @@ public enum CheckOutcome
     /// <summary>The attachment row is gone or condemned (a cancelled upload, a deleted message's file): nothing to decide.</summary>
     Gone,
 
+    /// <summary>
+    /// The provider call returned after the file's scan deadline, or after the file was decided meanwhile: its answer was
+    /// discarded (event 4317) and the lasting state stands; a file still pending was ended "could not be scanned" (timed
+    /// out) instead.
+    /// </summary>
+    LateVerdictDiscarded,
+
     /// <summary>This worker's claim was taken over before the verdict; nothing was written.</summary>
     ClaimLost,
 
@@ -95,6 +102,7 @@ public sealed class FileCheckProcessor(
     IOptions<FilesOptions> options,
     INodeInfo node,
     TimeProvider time,
+    ScanCallWatch calls,
     IServiceProvider services,
     ILogger<FileCheckProcessor> logger)
 {
@@ -214,10 +222,36 @@ public sealed class FileCheckProcessor(
             return await CommitAsync(subject, ScanStatus.Skipped, notScanned, whole, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
+        // The read may have taken the file past its deadline: a call started now could only give a late answer.
+        DateTimeOffset deadline = Deadline(subject);
+        if (time.GetUtcNow() >= deadline)
+        {
+            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.TimedOut, sha256: null, claim, finding: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The provider call cannot be cancelled and has no time limit of its own. The watch makes a call still running at
+        // the deadline visible as stuck (health, gauge, event 4316, doctor); the worker's maintenance ends the file
+        // "could not be scanned" meanwhile, and the answer of a call that returns too late is never written below.
         long scanStarted = Stopwatch.GetTimestamp();
-        ScanResult result = scanner.Scan(buffer!, ContentName(subject.Id));
+        long call = calls.Begin(subject.Id, deadline);
+        ScanResult result;
+        try
+        {
+            result = scanner.Scan(buffer!, ContentName(subject.Id));
+        }
+        finally
+        {
+            calls.End(call);
+        }
+
         FileScanMetrics.Scan(Stopwatch.GetElapsedTime(scanStarted));
         FileScanMetrics.Check(scanned: true, Stopwatch.GetElapsedTime(started));
+        if (time.GetUtcNow() >= deadline
+            || await store.ReadStateAsync(subject.Id, cancellationToken).ConfigureAwait(false) != ScanStatus.Pending)
+        {
+            return await DiscardLateAsync(subject, result, Stopwatch.GetElapsedTime(scanStarted), cancellationToken).ConfigureAwait(false);
+        }
+
         ScannerProvider? after = scanner.ReadProvider();
 
         (ScanStatus state, ScanDetail? detail) = result.Verdict switch
@@ -262,6 +296,24 @@ public sealed class FileCheckProcessor(
 
         return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, finding: null, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The answer of a provider call that returned after its file's deadline, or after the file was decided meanwhile (the
+    /// maintenance ended it timed out, or it was condemned): never written, whatever it says, so the lasting state an
+    /// administrator's policy already governs stands (closing audit, line 3). A file still pending is ended "could not be
+    /// scanned" (timed out) now, which is what the maintenance would write.
+    /// </summary>
+    private async Task<CheckResult> DiscardLateAsync(CheckSubject subject, ScanResult result, TimeSpan callTook, CancellationToken cancellationToken)
+    {
+        FileScanLog.LateVerdictDiscarded(logger, subject.Id, result.Verdict.ToString(), (long)callTook.TotalSeconds);
+        CheckResult ended = await EndUncheckedAsync(subject.Id, ScanDetail.TimedOut, cancellationToken).ConfigureAwait(false);
+        return new CheckResult(CheckOutcome.LateVerdictDiscarded, ended.State, ended.Detail);
+    }
+
+    /// <summary>The file's scan deadline: its completion plus <c>Yanki:Files:ScanDeadlineMinutes</c>.</summary>
+    private DateTimeOffset Deadline(CheckSubject subject) =>
+        new DateTimeOffset(DateTime.SpecifyKind(subject.CreatedAt, DateTimeKind.Utc), TimeSpan.Zero)
+        + TimeSpan.FromMinutes(options.Value.ScanDeadlineMinutes);
 
     /// <summary>
     /// A failure of the share rather than of the file (<see cref="BlobStoreUnavailableException"/>, a raw I/O or access

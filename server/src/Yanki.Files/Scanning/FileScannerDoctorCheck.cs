@@ -13,7 +13,8 @@ namespace Yanki.Files.Scanning;
 /// <c>yanki doctor</c>'s <c>files-scanner</c> check (M4 exit lines 3 and 10; plan T10 "Yayın", T13): is scanning on, is an
 /// antimalware provider registered, does this node hold a valid proof and for what size, which live nodes scan (with their
 /// proofs) and which publish, when the proof expires, Microsoft Defender's own status where the provider is Defender alone,
-/// and how many files could not be scanned or were not scanned in the last 24 hours. It scans
+/// how many files could not be scanned or were not scanned in the last 24 hours, and whether the running service has
+/// provider calls stuck past their deadline (its minute series <see cref="StuckCallsSeries"/>). It scans
 /// nothing; the proof is made by <c>yanki doctor --prove-scanner</c> (<see cref="ScannerProofAction"/>).
 /// </summary>
 public sealed class FileScannerDoctorCheck(
@@ -32,6 +33,18 @@ public sealed class FileScannerDoctorCheck(
 
     /// <summary>How long a node counts as live for the scanners and publishers lists (cluster heartbeat).</summary>
     public static readonly TimeSpan LiveWindow = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The minute series (<c>metrics_1m</c>) of <see cref="Core.Diagnostics.YankiInstruments.Files.ScanStuckCalls"/>: how the
+    /// running service tells this command about its stuck provider calls.
+    /// </summary>
+    public const string StuckCallsSeries = "files.scan_stuck_calls";
+
+    /// <summary>A stuck-calls row older than this says nothing about now (a minute is written within about two).</summary>
+    public static readonly TimeSpan StuckCallsRecent = TimeSpan.FromMinutes(5);
+
+    /// <summary>How far back "stuck since" is looked for.</summary>
+    public static readonly TimeSpan StuckCallsLookBack = TimeSpan.FromDays(7);
 
     /// <inheritdoc />
     public string Name => "files-scanner";
@@ -59,6 +72,7 @@ public sealed class FileScannerDoctorCheck(
         ScannerProof? own;
         EffectiveFilePolicy policy;
         IReadOnlyList<ScannerProof> all;
+        (int Count, DateTime? Since)? stuck = null;
         try
         {
             policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
@@ -66,6 +80,15 @@ public sealed class FileScannerDoctorCheck(
             all = await proofs.ReadAllAsync(cancellationToken).ConfigureAwait(false);
             await DescribeClusterAsync(details, all, policy, cancellationToken).ConfigureAwait(false);
             await SignalAsync(details, cancellationToken).ConfigureAwait(false);
+            if (worker)
+            {
+                DateTime now = time.GetUtcNow().UtcDateTime;
+                stuck = await checks.ReadStuckCallsAsync(node.NodeId, StuckCallsSeries, now - StuckCallsRecent, now - StuckCallsLookBack, cancellationToken)
+                    .ConfigureAwait(false);
+                details["stuckCalls"] = stuck is { } s
+                    ? s.Count.ToString(CultureInfo.InvariantCulture)
+                    : "unknown (the service wrote no minute row lately: not running, or SQL unreachable)";
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -103,6 +126,17 @@ public sealed class FileScannerDoctorCheck(
         {
             return DoctorResult.Warning(
                 "Scanning is off (Yanki:Files:ScanWithAmsi): files end 'not scanned' and are downloadable only if the file policy allows it.",
+                details);
+        }
+
+        if (stuck is { Count: > 0 } calls)
+        {
+            string since = calls.Since is { } at ? at.ToString("u", CultureInfo.InvariantCulture) : "more than " + StuckCallsLookBack.TotalDays.ToString(CultureInfo.InvariantCulture) + " days";
+            details["stuckSince"] = since;
+            return DoctorResult.Error(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{calls.Count} antimalware provider call(s) on this node are stuck (still running past their file's scan deadline) since {since}: those files ended 'could not be scanned' and the node scans with fewer slots, none when both are held. Restart the service (docs/operations.md §14.6)."),
                 details);
         }
 

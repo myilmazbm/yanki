@@ -73,6 +73,12 @@ public static class YankiInstruments
         /// <c>FileContract.PartStallTimeout</c> (event 4012). Tag <c>kind</c> (<c>file</c>, <c>thumbnail</c>).
         /// </summary>
         public const string StalledParts = "yanki.files.upload.stalled_parts";
+
+        /// <summary>
+        /// m4-audit-fixes-server: observable gauge, <c>{call}</c>: antimalware provider calls on this worker node still
+        /// running past their file's scan deadline (stuck; event 4316). No tags. Back to 0 only when the calls return.
+        /// </summary>
+        public const string ScanStuckCalls = "yanki.files.scan.stuck_calls";
     }
 
     /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>

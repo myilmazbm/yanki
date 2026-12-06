@@ -1478,6 +1478,7 @@ zaten kaydettiği aletleri okur.
 | `files.verdicts{outcome=harmful}` | toplam | (M4) Tarayıcının zararlı bulduğu dosyalar (her biri olay 4301 ve bir denetim satırı da yazar) |
 | `files.verdicts{outcome=failed}` | toplam | (M4) Taranamayan dosyalar (parça uyuşmazlığı, tarayıcı hatası, süre): hiçbir zaman indirilemez |
 | `files.check_ms` | dağılım | (M4) `worker` düğümünde bir dosyanın denetimi: okuma, özet ve tarama (yavaş pay ya da tarayıcı burada görünür) |
+| `files.scan_stuck_calls` | anlık değer | (M4) Dosyasının tarama süresini aşıp hâlâ dönmeyen sağlayıcı çağrıları (takılı; olay 4316). 0 olmalıdır; `doctor`'ın `files-scanner` satırı bu satırı okur. Yalnız hizmetin yeniden başlatılması sıfırlar (§14.6) |
 | `http.request_ms{route=/api/v1/uploads/{id}/parts/{part}}` | dağılım | (M4) Bir yükleme parçası (8 MiB): alındı, yazıldı, diske boşaltıldı, kaydedildi; yanıt ondan sonra |
 | `files.upload_stalled_parts` | toplam | (M4) Gövdesi 30 sn ilerlemediği için kesilen parça istekleri (olay 4012): çoğunlukla istemcilerin ağı sessizce gidiyor (ağ değişimi, düşen yol); arada bir sıfırdan farklı olması olağandır. Yavaş pay ya da kesintisiyle birlikte yükselirse HTTP/2'de aynı bağlantının okumayan akışlarının alma penceresini tutması da olabilir (`docs/protocol.md` "HTTP/2'de sınır"): istemci canlıdır, parçayı yeniden gönderir |
 | `files.sweep_stopped` | toplam | (M4) Bitmeden duran süpürücü geçişleri (pay erişilemez, SQL hatası, başka hata; olay 4070) |
@@ -1771,7 +1772,7 @@ koduna aittir.
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu, 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
-| 4300–4399 | Tarama işi ve tarayıcı | 4300–4315 | §14.6 |
+| 4300–4399 | Tarama işi ve tarayıcı | 4300–4317 | §14.6 |
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
 | 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
@@ -1960,8 +1961,9 @@ da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir 
 | `thisNodeScans`, `thisNodePublishes` | Bu düğüm tarar mı; sonucu kendisi mi yayınlar (`api` rolü) yoksa `api` düğümlerinin aldığı `file-verdict-publish` işine mi devreder |
 | `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla, canlı `api` düğümleri |
 | `failedLast24h`, `notScannedLast24h` | Son 24 saatte "taranamadı" ve "taranmadı" biten dosya sayısı |
+| `stuckCalls`, `stuckSince` | Çalışan hizmetin dakikalık serisine (`files.scan_stuck_calls`) göre bu düğümde takılı sağlayıcı çağrısı sayısı ve ne zamandan beri; hizmet son dakikalarda satır yazmadıysa "unknown" (§14.6) |
 
-Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
+Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; takılı çağrı varsa, sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
 Defender'ın durumu kapalı/pasif diyorsa Error; kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24
 saatte taranamayan dosya varsa Warning.
 
@@ -2000,17 +2002,31 @@ saatte taranamayan dosya varsa Warning.
   istemcinin vardığı durumu değiştirmez. Doğrudan yayın başarısızsa iş olduğu gibi kalır ve yayınlar (olay 4305); iş
   tamamlanamazsa (olay 4315) aynı `rev` bir kez daha yayınlanır. İşaretli (`deleted_at`: iptal edilmiş, mesajı silinmiş) ya da silinmiş satırın işi sonuç
   yazmadan biter; bakım ona yeni iş vermez.
-- Olaylar 4300–4315: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+- **Takılan sağlayıcı çağrısı.** Sağlayıcı çağrısı eşzamanlıdır ve iptal edilemez. Dosyasının tarama süresi
+  (`Yanki:Files:ScanDeadlineMinutes`, 60 dk) dolduğunda hâlâ dönmemiş çağrı **takılı** sayılır. Süre denetimi tarama
+  yuvalarını beklemez, bakım kendi döngüsünde 30 saniyede bir çalışır: takılı çağrının dosyası ve arkasında kuyrukta bekleyen
+  her dosya kendi süresi dolunca **taranamadı (süre)** olur; çağrı sonradan dönerse yanıtı, ne olursa olsun, yazılmaz (olay
+  **4317**), kalıcı durum durur. Takılı çağrı yüksek sesle söylenir: olay **4316** (Error, çağrı başına bir kez), sayaç
+  `yanki.files.scan.stuck_calls` ve dakikalık serisi `files.scan_stuck_calls`, düğümün sağlığında `files-scanner` girdisi
+  **bozulmuş** (Degraded; düğüm hazır kalır, `/readyz` 200, sohbet sürer) ve `doctor`'ın `files-scanner` satırı kaç çağrının
+  ne zamandan beri takılı olduğunu yazarak Error verir. İş parçacığı terk edilmez, yeni yuva açılmaz: iki çağrı takılıysa
+  düğüm yeni dosya taramaz (dosyalar süreleri dolunca taranamadı biter; başka `worker` düğümü varsa işi o alır).
+  **Çıkış hizmetin yeniden başlatılmasıdır**; sağlayıcının neden takıldığı (güncelleme, bozuk kurulum) Defender'ın ya da
+  ürünün kendi günlüğündedir. Yeniden başlatmadan sonra takılı çağrıların dosyaları zaten taranamadı bitmiştir; operatör
+  isterse kullanıcı yeniden yükler.
+- Olaylar 4300–4317: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
   kanıt yok, 4304 bir deneme başarısız, 4305 doğrudan yayın başarısız (yayın işi yayınlar),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
   geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
   kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
-  Warning), 4315 doğrudan yayınlanan sonucun yayın işi tamamlanamadı (iş aynı `rev`'i bir kez daha yayınlar). Hiçbiri
+  Warning), 4315 doğrudan yayınlanan sonucun yayın işi tamamlanamadı (iş aynı `rev`'i bir kez daha yayınlar), 4316
+  sağlayıcı çağrısı takıldı (Error), 4317 geç dönen çağrının sonucu atıldı. Hiçbiri
   dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
-  sağlayıcı çağrısı; ms). Dakikalık serilere (§12) zararlı ve taranamadı sonuçların sayısı (`files.verdicts{outcome=…}`) ve
-  denetim süresi (`files.check_ms`) girer.
+  sağlayıcı çağrısı; ms) ve `yanki.files.scan.stuck_calls` (takılı çağrılar). Dakikalık serilere (§12) zararlı ve taranamadı
+  sonuçların sayısı (`files.verdicts{outcome=…}`), denetim süresi (`files.check_ms`) ve takılı çağrılar
+  (`files.scan_stuck_calls`) girer.
 
 ---
 

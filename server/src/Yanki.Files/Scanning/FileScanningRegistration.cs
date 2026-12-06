@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Hosting;
 
@@ -10,7 +11,8 @@ public static class FileScanningRegistration
 {
     /// <summary>
     /// Registers the scanner (AMSI), Defender's status reader (WMI, read-only), the standard test sample, the proof store and action, the check job's processor and
-    /// its worker (started on <c>worker</c> nodes only), and the <c>files-scanner</c> doctor check. Idempotent; expects
+    /// its worker (started on <c>worker</c> nodes only), the watch of provider calls with its readiness entry
+    /// (<c>files-scanner</c>, tag <c>ready</c>, degraded at worst), and the <c>files-scanner</c> doctor check. Idempotent; expects
     /// <c>AddYankiFiles</c> (options, blob store, policy reader) and <c>AddYankiData</c>. A test registers its own
     /// <see cref="IMalwareScanner"/>, <see cref="IDefenderStatusReader"/>, <see cref="IScannerTestSample"/> or <see cref="FileCheckTimings"/> first. The verdict
     /// writer and publisher are m4-files-message's; without a writer the worker logs an error and does not run.
@@ -18,6 +20,12 @@ public static class FileScanningRegistration
     public static IServiceCollection AddYankiFileScanning(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        if (!services.Any(static d => d.ServiceType == typeof(ScanCallWatch)))
+        {
+            services.AddSingleton<ScanCallWatch>();
+            services.AddHealthChecks().AddCheck<FileScannerHealthCheck>(FileScannerHealthCheck.Name, HealthStatus.Degraded, ["ready"]);
+        }
 
         services.TryAddSingleton<AmsiScanner>();
         services.TryAddSingleton<IMalwareScanner>(static sp => sp.GetRequiredService<AmsiScanner>());

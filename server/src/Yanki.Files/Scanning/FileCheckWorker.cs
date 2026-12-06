@@ -27,7 +27,8 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// <see cref="MaxConcurrentChecks"/> files at once, each through <see cref="FileCheckProcessor"/>. Its maintenance
 /// releases the job type's stale claims after <c>Yanki:Files:ScanJobStaleSeconds</c> and finds pending files that have no
 /// live job: such a file past its deadline ends "could not be scanned" (timed out), one whose last job ended in the dead
-/// letters ends "could not be scanned" (dead-lettered), any other gets a job.
+/// letters ends "could not be scanned" (dead-lettered), any other gets a job. Every pending file past its deadline ends
+/// "could not be scanned" (timed out), also one whose job is queued or running.
 /// </summary>
 /// <remarks>
 /// A job whose run fails is failed in the queue (backoff); when that failure dead-letters it, the worker writes the
@@ -37,6 +38,13 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// scan deadline bounds those retries and the dead letters keep the repeated failures of the provider or of the check
 /// itself. Several workers may run the maintenance at once: enqueueing dedupes,
 /// and a verdict is written only for a file still pending.
+/// <para><b>A provider call that hangs</b> (closing audit, line 3). The maintenance runs in its own loop, on its own
+/// schedule, never behind the scan slots: two provider calls that never return hold both slots and stop the claims, but
+/// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
+/// not be scanned" (timed out) at its own deadline; the call's later answer is not written (<see cref="FileCheckProcessor"/>).
+/// The maintenance writes event 4316 once for each call that became stuck (<see cref="ScanCallWatch"/>). No thread is
+/// abandoned and no slot is added: a native call cannot be cancelled, and more stuck calls help nobody. A stop waits for
+/// the running calls only as long as the host's shutdown time allows.</para>
 /// </remarks>
 public sealed class FileCheckWorker(
     FileCheckProcessor processor,
@@ -46,6 +54,7 @@ public sealed class FileCheckWorker(
     INodeInfo node,
     TimeProvider time,
     FileCheckTimings timings,
+    ScanCallWatch calls,
     ILogger<FileCheckWorker> logger) : BackgroundService
 {
     /// <summary>Files checked at once on one node (T13: two 100 MiB scans run in parallel in ~150 ms).</summary>
@@ -66,6 +75,14 @@ public sealed class FileCheckWorker(
 
         DateTime now = time.GetUtcNow().UtcDateTime;
         TimeSpan deadline = TimeSpan.FromMinutes(options.Value.ScanDeadlineMinutes);
+
+        // Past the deadline whatever its job does (queued behind stuck calls, or its own call stuck): the lasting state.
+        IReadOnlyList<Guid> late = await store.ListPendingPastAsync(now - deadline, timings.OrphanBatch, cancellationToken).ConfigureAwait(false);
+        foreach (Guid id in late)
+        {
+            await processor.EndUncheckedAsync(id, ScanDetail.TimedOut, cancellationToken).ConfigureAwait(false);
+        }
+
         IReadOnlyList<OrphanAttachment> orphans = await store.ListOrphansAsync(now - timings.OrphanGrace, timings.OrphanBatch, cancellationToken)
             .ConfigureAwait(false);
         foreach (OrphanAttachment orphan in orphans)
@@ -84,7 +101,7 @@ public sealed class FileCheckWorker(
             }
         }
 
-        return (released, orphans.Count);
+        return (released, late.Count + orphans.Count);
     }
 
     /// <summary>Claims and runs at most one job, waiting for it. Returns false when the queue had none. For tests.</summary>
@@ -109,17 +126,12 @@ public sealed class FileCheckWorker(
             return;
         }
 
-        DateTimeOffset nextMaintenance = time.GetUtcNow();
+        // Its own loop: the deadline must not wait for a scan slot (two stuck provider calls hold both).
+        Task maintenance = MaintainLoopAsync(stoppingToken);
         try
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                if (time.GetUtcNow() >= nextMaintenance)
-                {
-                    nextMaintenance = time.GetUtcNow() + timings.MaintenanceInterval;
-                    await MaintainSafelyAsync(stoppingToken).ConfigureAwait(false);
-                }
-
                 await _slots.WaitAsync(stoppingToken).ConfigureAwait(false);
                 IReadOnlyList<ClaimedJob> claimed;
                 try
@@ -168,7 +180,36 @@ public sealed class FileCheckWorker(
         }
         finally
         {
+            await maintenance.ConfigureAwait(false);
             await Task.WhenAll(_running.Values).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The maintenance every <see cref="FileCheckTimings.MaintenanceInterval"/>, the first at once; ends with the stop.</summary>
+    private async Task MaintainLoopAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(timings.MaintenanceInterval, time);
+            do
+            {
+                ReportStuckCalls();
+                await MaintainSafelyAsync(stoppingToken).ConfigureAwait(false);
+            }
+            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+    }
+
+    /// <summary>Event 4316 once for each provider call that became stuck since the last maintenance.</summary>
+    private void ReportStuckCalls()
+    {
+        foreach (StuckScanCall call in calls.NewlyStuck())
+        {
+            FileScanLog.ScanCallStuck(logger, call.AttachmentId, call.StartedAt, call.Deadline);
         }
     }
 
