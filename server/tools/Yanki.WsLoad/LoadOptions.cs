@@ -226,7 +226,8 @@ internal sealed record LoadOptions
           --status <file.json>  live status, rewritten every 500 ms (chaos driver)
           --control <file.json> rehome requests of the chaos driver, read every 250 ms
 
-        Exit codes: 0 valid and every check passed, 1 a check failed, 3 the run is invalid, 2 usage, 130 interrupted.
+        Exit codes: 0 valid and every check passed, 1 a check failed, 3 the run is invalid, 2 usage, 130 interrupted,
+        4 refused before the traffic (an upload phase with fewer than twice --upload-concurrency welcomed chat senders).
         Durations accept ms, s, m or h suffixes.
         """;
 

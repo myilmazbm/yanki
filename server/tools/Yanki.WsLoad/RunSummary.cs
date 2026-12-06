@@ -498,6 +498,31 @@ internal sealed record FileSummary
 
     public long ClockSkips { get; init; }
 
+    /// <summary>The largest single skip of a slot's clock, in bytes.</summary>
+    public long MaxClockSkipBytes { get; init; }
+
+    /// <summary>
+    /// The release clock's stalls inside the phase's window [nominalFrom, phaseTo): the time its ticks were more than
+    /// 100 ms behind their earliest block (<see cref="ReleaseClock.StallsSnapshot"/>), in ms.
+    /// </summary>
+    public double ClockStallMs { get; init; }
+
+    /// <summary>
+    /// M3's scheduler-lag probe cut by the same window: the time the generator's sends were more than 100 ms late
+    /// (<see cref="LagTimeline.StallStretches"/>), in ms; NaN when the probe has no sample in the window.
+    /// </summary>
+    public double SchedulerStallMs { get; init; } = double.NaN;
+
+    /// <summary>The bound both stall sums are held to: 0.5 % of the nominal window's length, in ms (1.5 s for five minutes).</summary>
+    public double StallBoundMs { get; init; }
+
+    /// <summary>Times a slot found no welcomed, free chat sender (one episode lasts until it found one).</summary>
+    public long SenderIdleEpisodes { get; init; }
+
+    public double SenderIdleSeconds { get; init; }
+
+    public double MaxSenderIdleMs { get; init; }
+
     public Dist UploadDuration { get; init; } = Dist.Empty;
 
     /// <summary>Every block's release against its due time, including blocks already due when asked (a slot behind its clock).</summary>
@@ -533,6 +558,14 @@ internal sealed record FileSummary
         double frequency = Stopwatch.Frequency;
         (int min, int[] perSecond) = f.HasPhase ? f.InFlight() : (0, []);
         double nominal = f.HasPhase ? (f.NominalTo - f.NominalFrom) / frequency : 0;
+        double ms = 1000.0 / frequency;
+        double clockStall = f.HasPhase && f.ClockStalls is { } clockStalls ? Stalls.Within(clockStalls(), f.NominalFrom, f.PhaseTo) * ms : 0;
+        double schedulerStall = double.NaN;
+        if (f.HasPhase && metrics.LagTimeline is { } timeline && HasSamples(timeline, f.NominalFrom, f.PhaseTo))
+        {
+            schedulerStall = Stalls.Within(timeline.StallStretches(), f.NominalFrom, f.PhaseTo) * ms;
+        }
+
         return new FileSummary
         {
             HasPhase = f.HasPhase,
@@ -559,6 +592,13 @@ internal sealed record FileSummary
             MaxReplaceGapMs = Interlocked.Read(ref f.MaxReplaceGapTicks) * 1000.0 / frequency,
             ClockShortfallBytes = Interlocked.Read(ref f.ClockShortfallBytes),
             ClockSkips = Interlocked.Read(ref f.ClockSkips),
+            MaxClockSkipBytes = Interlocked.Read(ref f.MaxClockSkipBytes),
+            ClockStallMs = clockStall,
+            SchedulerStallMs = schedulerStall,
+            StallBoundMs = nominal * 1000 * LoadReport.GeneratorStallShare,
+            SenderIdleEpisodes = Interlocked.Read(ref f.SenderIdleEpisodes),
+            SenderIdleSeconds = Interlocked.Read(ref f.SenderIdleTicks) / frequency,
+            MaxSenderIdleMs = Interlocked.Read(ref f.MaxSenderIdleTicks) * ms,
             UploadDuration = Dist.Of(f.UploadDuration),
             PacerLateness = f.PacerLateness is { } lateness ? Dist.Of(lateness) : Dist.Empty,
             ClockTickLateness = f.ClockTickLateness is { } ticks ? Dist.Of(ticks) : Dist.Empty,
@@ -573,5 +613,21 @@ internal sealed record FileSummary
             FanoutLive = [Dist.Of(f.FanoutLiveByPhase[0]), Dist.Of(f.FanoutLiveByPhase[1])],
             ChatLive = [Dist.Of(f.ChatLiveByPhase[0]), Dist.Of(f.ChatLiveByPhase[1])],
         };
+    }
+
+    /// <summary>Whether the scheduler-lag probe has a sample whose bucket starts inside [<paramref name="from"/>, <paramref name="to"/>).</summary>
+    private static bool HasSamples(LagTimeline timeline, long from, long to)
+    {
+        long bucket = Stopwatch.Frequency * ArrivalTimeline.BucketMs / 1000;
+        for (int b = 0; b < timeline.Samples.Length; b++)
+        {
+            long start = timeline.Origin + (b * bucket);
+            if (start >= from && start < to && Volatile.Read(ref timeline.Samples[b]) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

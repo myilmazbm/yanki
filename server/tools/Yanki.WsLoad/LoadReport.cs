@@ -187,9 +187,9 @@ internal static class LoadReport
     /// M4 line 8 (docs/load-tools.md "M4 eklemeleri"; the lead's decisions of 2026-12-06 on the review's F4). A run is
     /// invalid only when the load was not applied for a reason of the generator or the machine; when the node did not take
     /// the load, the run failed. The upload phase's load symptoms (fewer uploads in flight than slots, the slots' pace on
-    /// the wire outside the rate tolerance, a slot clock that gave up bytes, an upload bound after the phase's window) are
-    /// therefore decided by <see cref="DecideUploadLoad"/>: invalid when the generator itself was late, a failed check named
-    /// for the symptom otherwise. Checks (the product): no upload and no file message failed or was left unfinished (a
+    /// the wire outside the rate tolerance, an upload bound after the phase's window) are therefore decided by
+    /// <see cref="DecideUploadLoad"/>: invalid when the generator itself was late, a failed check named for the symptom
+    /// otherwise; the bytes a slot's clock gave up are reported, not judged. Checks (the product): no upload and no file message failed or was left unfinished (a
     /// failed or lost file message is a failed check, never an invalid run), the file streams have no error, timeout or
     /// skipped send, and the base streams' limits hold in the upload phase and outside it, each its own check (a phase
     /// without a sample fails).
@@ -237,18 +237,28 @@ internal static class LoadReport
     }
 
     /// <summary>
-    /// The lead's rule for the upload phase's load (decision 2 of 2026-12-06). The generator was late when M3's saturation
-    /// rule trips (scheduler lag p99 or CPU, as in <see cref="Evaluate"/>) or when the release clock's own lateness (each
-    /// clock tick against the due time of the blocks it released, in the phase) has a p99 above
-    /// <see cref="Thresholds.MaxReleaseClockLatenessP99Ms"/>. A late generator makes the run invalid, with or without a
-    /// symptom. Otherwise each symptom of a load the node did not take is a failed check named for it:
-    /// <c>files.upload.inFlight</c>, <c>files.upload.pace</c>, <c>files.upload.clockShortfallBytes</c>,
-    /// <c>files.upload.boundInWindow</c>. Failed uploads (their pauses lower the pace) are failed checks of their own and
-    /// do not turn the run invalid. The rule that decided is written into the report.
+    /// The share of the nominal window the generator's stalls may cover before it counts as late (0.5 %: 1.5 s of five
+    /// minutes; the lead's second decisions of 2026-12-06).
+    /// </summary>
+    public const double GeneratorStallShare = 0.005;
+
+    /// <summary>
+    /// The lead's rule for the upload phase's load (decisions of 2026-12-06, the first round's 2 and the second round's
+    /// 1 and 2). The generator was late when M3's saturation rule trips (scheduler lag p99 or CPU, as in
+    /// <see cref="Evaluate"/>), when the release clock's own lateness (each clock tick against the due time of the blocks
+    /// it released, in the phase) has a p99 above <see cref="Thresholds.MaxReleaseClockLatenessP99Ms"/>, or when its own
+    /// stalls could explain a missed pace: the release clock's lateness above 100 ms summed over the phase's window, or
+    /// the same of M3's scheduler-lag probe, exceeds <see cref="GeneratorStallShare"/> of the nominal window. A late
+    /// generator makes the run invalid, with or without a symptom. Otherwise each symptom of a load the node did not take
+    /// is a failed check named for it: <c>files.upload.inFlight</c>, <c>files.upload.pace</c>,
+    /// <c>files.upload.boundInWindow</c>. The bytes a slot's clock gave up are no check: they are reported (a short stall
+    /// of the generator gives some up and the pace still holds). Failed uploads (their pauses lower the pace) are failed
+    /// checks of their own and do not turn the run invalid. The rule that decided is written into the report.
     /// </summary>
     internal static UploadLoadDecision DecideUploadLoad(RunSummary s, FileSummary f, Thresholds t)
     {
         var late = new List<string>();
+        var own = new List<string>();
         if (s.SchedulerLag.Count > 0 && s.SchedulerLag.P99 > t.MaxSchedulerLagP99Ms)
         {
             late.Add(Text($"scheduler lag p99 {s.SchedulerLag.P99:F2} ms > {t.MaxSchedulerLagP99Ms} ms"));
@@ -259,18 +269,27 @@ internal static class LoadReport
             late.Add(Text($"CPU {s.CpuPercentOfAllotted:F1} % of {s.AllottedCores} allotted cores > {t.MaxCpuPercent} %"));
         }
 
-        bool clockLate = f.ClockTickLateness.Count > 0 && f.ClockTickLateness.P99 > t.MaxReleaseClockLatenessP99Ms;
-        if (clockLate)
+        if (f.ClockTickLateness.Count > 0 && f.ClockTickLateness.P99 > t.MaxReleaseClockLatenessP99Ms)
         {
-            late.Add(Text($"release clock lateness p99 {f.ClockTickLateness.P99:F2} ms in the phase > {t.MaxReleaseClockLatenessP99Ms} ms"));
+            own.Add(Text($"release clock lateness p99 {f.ClockTickLateness.P99:F2} ms in the phase > {t.MaxReleaseClockLatenessP99Ms} ms"));
         }
 
+        if (f.ClockStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"release clock stalls above 100 ms sum to {f.ClockStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window)"));
+        }
+
+        if (!double.IsNaN(f.SchedulerStallMs) && f.SchedulerStallMs > f.StallBoundMs)
+        {
+            own.Add(Text($"scheduler lag above 100 ms sums to {f.SchedulerStallMs:F0} ms in the phase > {f.StallBoundMs:F0} ms (0.5 % of the nominal window)"));
+        }
+
+        late.AddRange(own);
         double target = f.Concurrency * f.SlotBytesPerSecond;
         Check[] symptoms =
         [
             new("files.upload.inFlight", f.MinInFlight, f.Concurrency, f.UploadsStarted > 0 && f.MinInFlight >= f.Concurrency),
             new("files.upload.pace", f.AchievedBytesPerSecond, target, Math.Abs(f.AchievedBytesPerSecond - target) <= t.RateTolerance * target),
-            new("files.upload.clockShortfallBytes", f.ClockShortfallBytes, 0, f.ClockShortfallBytes == 0),
             new("files.upload.boundInWindow", f.UploadsBoundAfterWindow, 0, f.UploadsBoundAfterWindow == 0),
         ];
         Check[] seen = [.. symptoms.Where(static c => !c.Passed)];
@@ -278,13 +297,9 @@ internal static class LoadReport
         if (late.Count > 0)
         {
             // The load was not applied for a reason of the generator: no verdict on the product. M3's saturation reasons are
-            // already invalid reasons of their own (Evaluate); the release clock's is added here, and every symptom with it.
-            var invalid = new List<string>();
-            if (clockLate)
-            {
-                invalid.Add(Text($"generator late in the upload phase: {late[^1]}"));
-            }
-
+            // already invalid reasons of their own (Evaluate); the release clock's and the stall sums are added here, and
+            // every symptom with them.
+            var invalid = new List<string>(own.Select(reason => Text($"generator late in the upload phase: {reason}")));
             invalid.AddRange(seen.Select(c => Text($"upload phase not applied (the generator was late: {generator}): {Describe(c)}")));
             return new UploadLoadDecision("invalid: generator late", generator, invalid, []);
         }
@@ -293,7 +308,9 @@ internal static class LoadReport
             ? "held"
             : f.UploadsFailed > 0
                 ? Text($"failed: {f.UploadsFailed} upload(s) failed (their pauses count against the pace; the generator was on time)")
-                : "failed: the node did not take the load (the generator was on time)";
+                : f.SenderIdleEpisodes > 0 && seen.Any(static c => c.Name == "files.upload.inFlight")
+                    ? Text($"failed: the node did not take the load (the generator was on time; a slot found no welcomed free chat sender {f.SenderIdleEpisodes} time(s), {f.SenderIdleSeconds:F1} s in all)")
+                    : "failed: the node did not take the load (the generator was on time)";
         return new UploadLoadDecision(rule, generator, [], symptoms);
     }
 
@@ -301,7 +318,6 @@ internal static class LoadReport
     {
         "files.upload.inFlight" => Text($"{c.Value} uploads in flight at the least in the nominal window, not {c.Limit}"),
         "files.upload.pace" => Text($"{c.Value / 1e6:F2} MB/s on the wire in the nominal window, not within the tolerance of {c.Limit / 1e6:F2} MB/s"),
-        "files.upload.clockShortfallBytes" => Text($"the slots' clocks gave up {c.Value} bytes"),
         _ => Text($"{c.Value} upload(s) bound after the phase's window ended"),
     };
 
@@ -607,7 +623,11 @@ internal static class LoadReport
         {
             output.WriteLine(Text(
                 $"upload phase: {files.UploadsBound}/{files.UploadsStarted} bound, {files.UploadsFailed} failed, {files.AchievedBytesPerSecond / 1e6:F2} MB/s of {files.Concurrency * files.SlotBytesPerSecond / 1e6:F2}, in flight at least {files.MinInFlight}; fanout ack p99 in {files.FanoutAck[1].P99:F2} / outside {files.FanoutAck[0].P99:F2} ms, live p99 in {files.FanoutLive[1].P99:F2} / outside {files.FanoutLive[0].P99:F2} ms"));
-            output.WriteLine(Text($"upload phase load: {DecideUploadLoad(s, files, thresholds).Rule}; release clock lateness p99 {files.ClockTickLateness.P99:F2} ms"));
+            output.WriteLine(Text($"upload phase load: {DecideUploadLoad(s, files, thresholds).Rule}; release clock lateness p99 {files.ClockTickLateness.P99:F2} ms; stalls above 100 ms: clock {files.ClockStallMs:F0} ms, scheduler {(double.IsNaN(files.SchedulerStallMs) ? "no samples" : Text($"{files.SchedulerStallMs:F0} ms"))} (bound {files.StallBoundMs:F0} ms); clock skips {files.ClockSkips}, {files.ClockShortfallBytes} bytes (largest {files.MaxClockSkipBytes})"));
+            if (files.SenderIdleEpisodes > 0)
+            {
+                output.WriteLine(Text($"upload phase: a slot found no welcomed free chat sender {files.SenderIdleEpisodes} time(s), {files.SenderIdleSeconds:F1} s in all (longest {files.MaxSenderIdleMs:F0} ms)"));
+            }
         }
 
         if (s.Files is { } f && f.Unavailable.Values.Sum() is > 0 and long unavailable)
@@ -702,6 +722,13 @@ internal static class LoadReport
             WriteNumber(json, "maxReplaceGapMs", f.MaxReplaceGapMs);
             json.WriteNumber("clockSkips", f.ClockSkips);
             json.WriteNumber("clockShortfallBytes", f.ClockShortfallBytes);
+            json.WriteNumber("maxClockSkipBytes", f.MaxClockSkipBytes);
+            json.WriteStartObject("noFreeSender");
+            json.WriteNumber("times", f.SenderIdleEpisodes);
+            WriteNumber(json, "seconds", f.SenderIdleSeconds);
+            WriteNumber(json, "longestMs", f.MaxSenderIdleMs);
+            json.WriteString("note", "a slot that found no welcomed, free chat sender (one time lasts until it found one); the run refuses to start with fewer than twice as many welcomed chat senders as slots");
+            json.WriteEndObject();
             WriteDist(json, "uploadDurationMs", f.UploadDuration);
             WriteDist(json, "pacerLatenessMs", f.PacerLateness);
             WriteDist(json, "releaseClockLatenessMs", f.ClockTickLateness);
@@ -710,7 +737,12 @@ internal static class LoadReport
             json.WriteString("rule", decision.Rule);
             json.WriteString("generator", decision.Generator);
             json.WriteNumber("releaseClockLatenessP99LimitMs", t.MaxReleaseClockLatenessP99Ms);
-            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, or the release clock's lateness p99 in the phase over the limit); otherwise a symptom of the load is a failed check named for it");
+            WriteNumber(json, "releaseClockLatenessP99Ms", f.ClockTickLateness.P99);
+            WriteNumber(json, "releaseClockStallMs", f.ClockStallMs);
+            WriteNumber(json, "schedulerLagStallMs", f.SchedulerStallMs);
+            WriteNumber(json, "stallBoundMs", f.StallBoundMs);
+            json.WriteString("stallWindow", "[nominalFrom, phaseTo); a stall is the part of a lateness above 100 ms, each moment counted once; the bound is 0.5 % of the nominal window");
+            json.WriteString("note", "invalid only when the generator was late (M3's saturation rule, the release clock's lateness p99 in the phase over its limit, or either stall sum over its bound); otherwise a symptom of the load (in flight, pace, bound in window) is a failed check named for it; the clock shortfall is reported, not judged");
             json.WriteEndObject();
             json.WriteStartObject("uploadPaceMBps");
             json.WriteNumber("count", f.UploadPaceMBps.Length);

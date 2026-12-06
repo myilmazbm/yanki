@@ -444,6 +444,29 @@ internal sealed class FilesLoad
         return FilesRule.ShareSentence(run, ReadUnavailableAnswers(wsReport));
     }
 
+    /// <summary>The upload slots' idles for want of a free chat sender (<c>files.uploadPhase.noFreeSender</c> of the generator's report).</summary>
+    public static (long Times, double Seconds, double LongestMs) ReadNoFreeSender(string wsReport)
+    {
+        if (!File.Exists(wsReport))
+        {
+            return (0, 0, 0);
+        }
+
+        using FileStream stream = File.OpenRead(wsReport);
+        using JsonDocument document = JsonDocument.Parse(stream);
+        if (document.RootElement.TryGetProperty("files", out JsonElement files)
+            && files.TryGetProperty("uploadPhase", out JsonElement phase)
+            && phase.TryGetProperty("noFreeSender", out JsonElement idle))
+        {
+            return (
+                idle.GetProperty("times").GetInt64(),
+                idle.GetProperty("seconds").ValueKind == JsonValueKind.Number ? idle.GetProperty("seconds").GetDouble() : 0,
+                idle.GetProperty("longestMs").ValueKind == JsonValueKind.Number ? idle.GetProperty("longestMs").GetDouble() : 0);
+        }
+
+        return (0, 0, 0);
+    }
+
     /// <summary>The generator's 503 and UNAVAILABLE answers by step (<c>files.unavailableAnswers</c> of its report).</summary>
     public static Dictionary<string, long> ReadUnavailableAnswers(string wsReport)
     {

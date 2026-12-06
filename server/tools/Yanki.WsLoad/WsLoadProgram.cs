@@ -19,6 +19,11 @@ internal static class WsLoadProgram
             await output.WriteLineAsync("Interrupted.");
             return 130;
         }
+        catch (RunRefusedException refused)
+        {
+            await output.WriteLineAsync(refused.Message);
+            return 4;
+        }
 
         Verdict verdict = LoadReport.Evaluate(summary, options);
         if (options.ReportPath is { } reportPath)

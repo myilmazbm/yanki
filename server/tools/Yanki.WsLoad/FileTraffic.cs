@@ -54,6 +54,7 @@ internal sealed class FileTraffic : IAsyncDisposable
         _clock = new ReleaseClock(at => metrics.PhaseOf(at) == FileMetrics.InPhase);
         metrics.PacerLateness = _clock.Lateness;
         metrics.ClockTickLateness = _clock.TickLateness;
+        metrics.ClockStalls = _clock.StallsSnapshot;
     }
 
     /// <summary>The share of file messages that go to the fan-out channel (the base streams' proportion).</summary>
@@ -235,15 +236,28 @@ internal sealed class FileTraffic : IAsyncDisposable
     private async Task SlotAsync(UploadSlot slot, CancellationToken cancellationToken)
     {
         long start = _metrics.NominalFrom;
+        long idleSince = 0;
         while (Stopwatch.GetTimestamp() < _metrics.NominalTo && !cancellationToken.IsCancellationRequested)
         {
             if (PickUploader() is not { } client)
             {
-                // No client free: the slot is idle (the in-flight count shows it), it looks again in 10 ms.
+                // No chat sender welcomed and free: the slot is idle (the in-flight count shows it) and looks again in
+                // 10 ms. The run refused to start with fewer than twice as many welcomed senders as slots, so what is
+                // left to bring this about is senders that lost their connection; the idle is counted and reported.
+                if (idleSince == 0)
+                {
+                    idleSince = Stopwatch.GetTimestamp();
+                }
+
                 await Task.Delay(TimeSpan.FromMilliseconds(10), CancellationToken.None);
-                _metrics.CountFailure("upload:noFreeClient");
                 start = Stopwatch.GetTimestamp();
                 continue;
+            }
+
+            if (idleSince != 0)
+            {
+                _metrics.SenderIdle(Stopwatch.GetTimestamp() - idleSince);
+                idleSince = 0;
             }
 
             long end;
@@ -266,6 +280,11 @@ internal sealed class FileTraffic : IAsyncDisposable
                 long resume = Math.Min(Stopwatch.GetTimestamp() + Ticks.Of(FailurePause), _metrics.NominalTo);
                 await LoadRunner.DelayUntilAsync(resume, CancellationToken.None);
             }
+        }
+
+        if (idleSince != 0)
+        {
+            _metrics.SenderIdle(Math.Min(Stopwatch.GetTimestamp(), _metrics.NominalTo) - idleSince);
         }
     }
 
@@ -641,6 +660,8 @@ internal sealed class ReleaseClock : IDisposable
     private readonly Lock _gate = new();
     private readonly Thread _thread;
     private readonly Func<long, bool>? _counts;
+    private readonly List<(long From, long To)> _stalls = [];
+    private readonly long _stallTicks = Ticks.Of(UploadSlot.MaxBehind);
     private volatile bool _stopped;
 
     /// <param name="counts">Which tick moments <see cref="TickLateness"/> keeps (the upload phase); null keeps every tick.</param>
@@ -659,6 +680,20 @@ internal sealed class ReleaseClock : IDisposable
     /// already due when asked are not here: a slot behind its clock was held up by its request, not by the clock).
     /// </summary>
     public Histogram TickLateness { get; } = new();
+
+    /// <summary>
+    /// The clock's stalls: for every tick that released a block more than <see cref="UploadSlot.MaxBehind"/> after its due
+    /// time, the stretch from that limit to the tick (<c>[due + 100 ms, tick)</c> of the earliest block it released). That
+    /// stretch is what a slot's clock gives up (<see cref="UploadSlot"/>); the ticks follow each other, so the stretches
+    /// do not overlap. Every tick is kept here; the report cuts them by the phase's window (<see cref="Stalls.Within"/>).
+    /// </summary>
+    public IReadOnlyList<(long From, long To)> StallsSnapshot()
+    {
+        lock (_stalls)
+        {
+            return [.. _stalls];
+        }
+    }
 
     public Task WaitUntilAsync(long due)
     {
@@ -691,6 +726,19 @@ internal sealed class ReleaseClock : IDisposable
         }
     }
 
+    /// <summary>A tick at <paramref name="now"/> released a block due at <paramref name="earliestDue"/>.</summary>
+    internal void Stalled(long earliestDue, long now)
+    {
+        long from = earliestDue + _stallTicks;
+        if (now > from)
+        {
+            lock (_stalls)
+            {
+                _stalls.Add((from, now));
+            }
+        }
+    }
+
     private void Loop()
     {
         using var pacer = new Pacer();
@@ -712,6 +760,12 @@ internal sealed class ReleaseClock : IDisposable
             }
 
             bool counted = due.Count > 0 && (_counts?.Invoke(now) ?? true);
+            if (due.Count > 0)
+            {
+                // The queue gives the earliest due first.
+                Stalled(due[0].Due, now);
+            }
+
             foreach ((TaskCompletionSource waiter, long at) in due)
             {
                 Lateness.RecordTicks(now - at);
@@ -841,6 +895,13 @@ internal sealed class FileMetrics
     public long MaxReplaceGapTicks;
     public long ClockShortfallBytes;
     public long ClockSkips;
+    public long MaxClockSkipBytes;
+    public long SenderIdleEpisodes;
+    public long SenderIdleTicks;
+    public long MaxSenderIdleTicks;
+
+    /// <summary>The release clock's stalls (<see cref="ReleaseClock.StallsSnapshot"/>), set by the file traffic.</summary>
+    public Func<IReadOnlyList<(long From, long To)>>? ClockStalls { get; set; }
 
     public void SetPhase(long from, long nominalTo)
     {
@@ -881,14 +942,23 @@ internal sealed class FileMetrics
     {
         Interlocked.Increment(ref ClockSkips);
         Interlocked.Add(ref ClockShortfallBytes, bytes);
+        Max(ref MaxClockSkipBytes, bytes);
     }
 
-    public void ReplaceGap(long ticks)
+    /// <summary>A slot found no welcomed, free chat sender for <paramref name="ticks"/> (one episode, until it found one or the window ended).</summary>
+    public void SenderIdle(long ticks)
     {
-        long seen = Interlocked.Read(ref MaxReplaceGapTicks);
-        while (ticks > seen)
+        Interlocked.Increment(ref SenderIdleEpisodes);
+        Interlocked.Add(ref SenderIdleTicks, ticks);
+        Max(ref MaxSenderIdleTicks, ticks);
+    }
+
+    private static void Max(ref long location, long value)
+    {
+        long seen = Interlocked.Read(ref location);
+        while (value > seen)
         {
-            long previous = Interlocked.CompareExchange(ref MaxReplaceGapTicks, ticks, seen);
+            long previous = Interlocked.CompareExchange(ref location, value, seen);
             if (previous == seen)
             {
                 return;
@@ -897,6 +967,8 @@ internal sealed class FileMetrics
             seen = previous;
         }
     }
+
+    public void ReplaceGap(long ticks) => Max(ref MaxReplaceGapTicks, ticks);
 
     public void Bound(int slot, long start, long end, UploadClient upload)
     {
@@ -989,5 +1061,39 @@ internal sealed class FileMetrics
 
         Cover(cursor, to, count);
         return (min == int.MaxValue ? 0 : min, perSecond);
+    }
+}
+
+/// <summary>
+/// The generator's stalls cut by a window: the time inside [<c>from</c>, <c>to</c>) covered by at least one stretch
+/// (overlapping stretches count once). The decision's rule (docs/load-tools.md "Karar"): a stretch is the part of a
+/// lateness above 100 ms, so one stall of 150 ms gives 50 ms, what a slot's clock gives up for it.
+/// </summary>
+internal static class Stalls
+{
+    /// <summary>The lateness a stretch starts above (<see cref="UploadSlot.MaxBehind"/>: beyond it a slot gives bytes up).</summary>
+    public static readonly TimeSpan Above = UploadSlot.MaxBehind;
+
+    /// <summary>Stopwatch ticks of <paramref name="stretches"/> inside [<paramref name="from"/>, <paramref name="to"/>), each moment once.</summary>
+    public static long Within(IEnumerable<(long From, long To)> stretches, long from, long to)
+    {
+        if (to <= from)
+        {
+            return 0;
+        }
+
+        long total = 0;
+        long covered = from;
+        foreach ((long a, long b) in stretches.Select(x => (Math.Max(x.From, from), Math.Min(x.To, to))).Where(static x => x.Item2 > x.Item1).OrderBy(static x => x.Item1))
+        {
+            long start = Math.Max(a, covered);
+            if (b > start)
+            {
+                total += b - start;
+                covered = b;
+            }
+        }
+
+        return total;
     }
 }

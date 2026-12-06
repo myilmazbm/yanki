@@ -78,6 +78,20 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
             CultureInfo.InvariantCulture,
             $"ramp: {welcomed}/{_clients.Length} welcomed, {_clients.Count(c => c.Synced)} synced in {Stopwatch.GetElapsedTime(_metrics.StartedTicks).TotalSeconds:F1} s"));
 
+        if (options.HasUploads
+            && UploadSendersRefusal(_clients.Count(static c => c.Welcomed && c.ChatTargets.Length > 0), options.UploadConcurrency) is { } refusal)
+        {
+            // A configuration that cannot apply the load is not a run: nothing is sent, the clients leave.
+            _phase = "refused";
+            await context.Stopping.CancelAsync();
+            await Task.WhenAll(_clients.Select(c => c.CloseAsync()));
+            await run.CancelAsync();
+            await Task.WhenAll(workers.Select(w => w.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ContinueWith(static _ => { }, TaskScheduler.Default)));
+            await statusStop.CancelAsync();
+            await Quiet(status);
+            throw new RunRefusedException(refusal);
+        }
+
         long freq = Stopwatch.Frequency;
         long trafficStart = Stopwatch.GetTimestamp() + freq;
         long steadyStart = trafficStart + (long)(options.Warmup.TotalSeconds * freq);
@@ -156,6 +170,18 @@ internal sealed class LoadRunner(LoadOptions options, TextWriter output)
         double cpuPercent = wall > 0 ? 100.0 * cpuTime.TotalSeconds / (wall * cores) : double.NaN;
         return RunSummary.From(options, _metrics, _transport, _clients, connections, cpuPercent, cores, highResolution, context.FanoutConversation);
     }
+
+    /// <summary>
+    /// The start check of the upload phase (the lead's second decisions of 2026-12-06, 2): a slot takes a welcomed chat
+    /// sender that is free, so with fewer than twice as many welcomed chat senders as slots the generator's own pool could
+    /// leave a slot idle; the run refuses to start. Null when the configuration can apply the load.
+    /// </summary>
+    internal static string? UploadSendersRefusal(int welcomedChatSenders, int concurrency) =>
+        welcomedChatSenders >= 2L * concurrency
+            ? null
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Refused before the traffic: {welcomedChatSenders} welcomed chat senders at the start are fewer than twice --upload-concurrency ({2L * concurrency}); a configuration that cannot apply the load is not a run.");
 
     /// <summary>The HTTP origin of a WebSocket endpoint (ws → http, wss → https).</summary>
     internal static Uri HttpOrigin(Uri endpoint) =>
@@ -707,3 +733,6 @@ internal sealed class TrafficSchedule(LoadOptions options, RunContext context, V
         }
     }
 }
+
+/// <summary>The run did not start its traffic: its configuration cannot apply the load (the message says why).</summary>
+internal sealed class RunRefusedException(string message) : Exception(message);

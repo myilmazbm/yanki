@@ -164,6 +164,15 @@ internal static class FilesRule
         return Text($"the node marked the file share unavailable {run.Count} time(s) in the run, {run.Seconds:F1} s in all (longest {run.LongestSeconds:F1} s); 503/UNAVAILABLE answers to the generator: {answers} ({byStep})");
     }
 
+    /// <summary>
+    /// The sentence a run's summary line carries when an upload slot found no welcomed, free chat sender (the lead's
+    /// second decisions of 2026-12-06, 2); null when none did.
+    /// </summary>
+    public static string? IdleSentence((long Times, double Seconds, double LongestMs) idle) =>
+        idle.Times == 0
+            ? null
+            : Text($"an upload slot found no welcomed free chat sender {idle.Times} time(s), {idle.Seconds:F1} s in all (longest {idle.LongestMs:F0} ms)");
+
     private static string Describe(IReadOnlyDictionary<string, long> counts) =>
         string.Join(", ", counts.OrderBy(static p => p.Key, StringComparer.Ordinal).Select(static p => Text($"{p.Key} {p.Value}")));
 

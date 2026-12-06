@@ -42,7 +42,6 @@ public sealed class FileTrafficTests
         foreach ((FileSummary slow, string name) in new[]
         {
             (Held() with { AchievedBytesPerSecond = 120e6, ClockShortfallBytes = 0 }, "files.upload.pace"),
-            (Held() with { ClockShortfallBytes = 2_000_000 }, "files.upload.clockShortfallBytes"),
             (Held() with { UploadsBoundAfterWindow = 1 }, "files.upload.boundInWindow"),
             (Held() with { MinInFlight = 9 }, "files.upload.inFlight"),
         })
@@ -79,6 +78,119 @@ public sealed class FileTrafficTests
 
         // A clock that ticked on time in the phase (p99 under the limit) is not a late generator.
         Assert.Equal("held", Decide(Held() with { ClockTickLateness = new Dist(10_000, 1, 14, 30, 93) }).Rule);
+    }
+
+    [Fact]
+    public void A_short_generator_stall_harms_nothing_long_ones_are_invalid_and_a_slow_node_fails_on_the_pace()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        long t0 = Stopwatch.GetTimestamp();
+        long phaseFrom = t0;
+        long phaseTo = t0 + (300_000 * ms);
+
+        // One stall of 150 ms: the clock's tick comes 150 ms after the block's due time and the slot is 150 ms behind.
+        // The slot gives up the 50 ms beyond its 100 ms (a shortfall above zero), the stall sum is those 50 ms, and the
+        // pace stays inside its tolerance: the run is valid and passes.
+        using var clock = new ReleaseClock();
+        var metrics = new FileMetrics(LoadOptions.Parse(["--endpoints", "ws://127.0.0.1:1/ws"], TextWriter.Null)!);
+        long due = t0 + (60_000 * ms);
+        clock.Stalled(due, due + (150 * ms));
+        var slot = new UploadSlot(0, due, 12_500_000, clock, metrics);
+        _ = slot.WaitAsync(FileTraffic.BlockBytes, due + (150 * ms));
+        double stallMs = Stalls.Within(clock.StallsSnapshot(), phaseFrom, phaseTo) / (double)ms;
+        Assert.InRange(stallMs, 49.9, 50.1);
+        Assert.InRange(metrics.ClockShortfallBytes, 620_000, 630_000);
+        FileSummary shortStall = Held() with
+        {
+            ClockShortfallBytes = metrics.ClockShortfallBytes,
+            ClockSkips = metrics.ClockSkips,
+            MaxClockSkipBytes = metrics.MaxClockSkipBytes,
+            ClockStallMs = stallMs,
+            SchedulerStallMs = 120,
+            AchievedBytesPerSecond = 125_000_000 - (metrics.ClockShortfallBytes / 300.0),
+        };
+        (List<string> shortInvalid, List<Check> shortChecks) = Judge(shortStall);
+        Assert.Empty(shortInvalid);
+        Assert.All(shortChecks, static c => Assert.True(c.Passed, c.Name));
+        Assert.DoesNotContain(shortChecks, static c => c.Name.Contains("Shortfall", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("held", Decide(shortStall).Rule);
+
+        // Stalls of the generator summing above 0.5 % of the phase with a missed pace: invalid, by the release clock's sum
+        // and by M3's scheduler-lag probe alike, and no pace check is judged.
+        foreach (FileSummary stalled in new[]
+        {
+            Held() with { ClockStallMs = 1_600, AchievedBytesPerSecond = 120e6 },
+            Held() with { SchedulerStallMs = 1_600, AchievedBytesPerSecond = 120e6 },
+        })
+        {
+            (List<string> invalid, List<Check> checks) = Judge(stalled);
+            Assert.Contains(invalid, static r => r.Contains("above 100 ms sum", StringComparison.Ordinal));
+            Assert.DoesNotContain(checks, static c => c.Name.StartsWith("files.upload.", StringComparison.Ordinal));
+            Assert.Equal("invalid: generator late", Decide(stalled).Rule);
+        }
+
+        // The node slow, the generator on time (its stalls far under the bound): failed on the pace, valid.
+        FileSummary slowNode = Held() with { ClockStallMs = 40, SchedulerStallMs = 20, ClockShortfallBytes = 900_000_000, AchievedBytesPerSecond = 100e6 };
+        (List<string> slowInvalid, List<Check> slowChecks) = Judge(slowNode);
+        Assert.Empty(slowInvalid);
+        Assert.False(slowChecks.Single(static c => c.Name == "files.upload.pace").Passed);
+        Assert.Equal("failed: the node did not take the load (the generator was on time)", Decide(slowNode).Rule);
+    }
+
+    [Fact]
+    public void The_stall_sums_are_cut_by_the_phase_window()
+    {
+        long ms = Stopwatch.Frequency / 1000;
+        long from = 1_000_000 * ms;
+        long to = from + (300_000 * ms);
+
+        // Outside the window: nothing. Across its start: only the part inside. Overlapping stretches: each moment once.
+        Assert.Equal(0, Stalls.Within([(from - (900 * ms), from - (100 * ms))], from, to));
+        Assert.Equal(200 * ms, Stalls.Within([(from - (300 * ms), from + (200 * ms))], from, to));
+        Assert.Equal(400 * ms, Stalls.Within([(from + (1_000 * ms), from + (1_300 * ms)), (from + (1_200 * ms), from + (1_400 * ms))], from, to));
+        Assert.Equal(100 * ms, Stalls.Within([(to - (100 * ms), to + (5_000 * ms))], from, to));
+
+        // The release clock keeps a tick's stretch above 100 ms only, whatever the window; the report cuts it.
+        using var clock = new ReleaseClock();
+        long due = Stopwatch.GetTimestamp();
+        clock.Stalled(due, due + (90 * ms));
+        clock.Stalled(due, due + (400 * ms));
+        Assert.Equal((due + (100 * ms), due + (400 * ms)), Assert.Single(clock.StallsSnapshot()));
+
+        // M3's scheduler-lag probe: a send 150 ms late gives 50 ms; the window keeps only its own buckets' stretches.
+        var timeline = new LagTimeline(0, TimeSpan.FromMinutes(30), 5);
+        timeline.Add(from + (10_000 * ms), 150 * ms);
+        timeline.Add(from - (60_000 * ms), 2_000 * ms);
+        timeline.Add(from + (20_000 * ms), 40 * ms);
+        Assert.Equal(50 * ms, Stalls.Within(timeline.StallStretches(), from, to));
+    }
+
+    [Fact]
+    public void A_configuration_with_too_few_chat_senders_is_refused_and_an_idle_slot_is_reported()
+    {
+        // Fewer welcomed chat senders than twice the slots: refused before the traffic, with the sentence.
+        string? refusal = LoadRunner.UploadSendersRefusal(19, 10);
+        Assert.NotNull(refusal);
+        Assert.Contains("fewer than twice --upload-concurrency (20)", refusal, StringComparison.Ordinal);
+        Assert.Null(LoadRunner.UploadSendersRefusal(20, 10));
+
+        // The configurations the documents give pass: the small diagnostic (400 users, 3 slots) and line 8 (15,000, 10).
+        Assert.Null(LoadRunner.UploadSendersRefusal(400, 3));
+        Assert.Null(LoadRunner.UploadSendersRefusal(15_000, 10));
+
+        // A slot that found no free sender during the run is in the report and in the summary line's sentence.
+        LoadOptions options = LoadOptions.Parse(["--endpoints", "ws://127.0.0.1:1/ws"], TextWriter.Null)!;
+        FileSummary idle = Held() with { MinInFlight = 9, SenderIdleEpisodes = 2, SenderIdleSeconds = 0.8, MaxSenderIdleMs = 500 };
+        var summary = new RunSummary { Fanout = new StreamSummary { Name = "fanout" }, Files = idle };
+        using var report = new MemoryStream();
+        LoadReport.Write(summary, options, LoadReport.Evaluate(summary, options), report);
+        using var document = System.Text.Json.JsonDocument.Parse(report.ToArray());
+        System.Text.Json.JsonElement noFree = document.RootElement.GetProperty("files").GetProperty("uploadPhase").GetProperty("noFreeSender");
+        Assert.Equal(2, noFree.GetProperty("times").GetInt64());
+        Assert.Equal(0.8, noFree.GetProperty("seconds").GetDouble(), 3);
+        Assert.Contains("found no welcomed free chat sender 2 time(s)", Decide(idle).Rule, StringComparison.Ordinal);
+        Assert.Contains("2 time(s), 0.8 s in all (longest 500 ms)", FilesRule.IdleSentence((2, 0.8, 500)), StringComparison.Ordinal);
+        Assert.Null(FilesRule.IdleSentence((0, 0, 0)));
     }
 
     [Fact]
@@ -240,6 +352,8 @@ public sealed class FileTrafficTests
         UploadsBound = 40,
         MinInFlight = 10,
         AchievedBytesPerSecond = 125_000_000,
+        NominalSeconds = 300,
+        StallBoundMs = 1_500,
         FanoutAck = [Fast, Fast],
         ChatAck = [Fast, Fast],
         FanoutLive = [Fast, Fast],

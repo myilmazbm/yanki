@@ -134,6 +134,9 @@ internal static class LoadCommand
             case 3:
                 invalid.Add("yanki-wsload: the run is invalid (see generator.invalidReasons)");
                 break;
+            case 4:
+                invalid.Add("yanki-wsload refused to start its traffic: fewer welcomed chat senders than twice --upload-concurrency (wsload.log says how many); not a run");
+                break;
             default:
                 invalid.Add(string.Create(CultureInfo.InvariantCulture, $"yanki-wsload exited with {wsExit}"));
                 break;
@@ -173,8 +176,11 @@ internal static class LoadCommand
 
         // Decision 3 of 2026-12-06: the summary line names the share whenever the node marked it unavailable in the run or
         // the generator got 503 (whatever the verdict: a run that failed because of the share says so).
+        // The second decisions' 2: a slot that found no free chat sender is named too (only senders that lost their
+        // connection can bring it about once the generator's start check passed).
         string? share = files?.ShareSummary(wsReport, wsEndedUtc);
-        string summary = verdict.ToUpperInvariant() + (share is null ? string.Empty : "; " + share);
+        string? idle = files is null ? null : FilesRule.IdleSentence(FilesLoad.ReadNoFreeSender(wsReport));
+        string summary = verdict.ToUpperInvariant() + string.Concat(new[] { share, idle }.OfType<string>().Select(static x => "; " + x));
         await using (FileStream file = File.Create(reportPath))
         await using (var json = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true }))
         {
