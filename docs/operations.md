@@ -1809,7 +1809,9 @@ düğümde `yanki doctor`'ın `files-scanner` satırı gösterir (§14.4). Taram
 geçerli görünse de dosyalar "taranmadı" biter.
 
 **Listeler**: zararlı bulunanlar, taranamayanlar, taranmayanlar; tamamlanma zamanına göre yeniden eskiye, 100'lük sayfalar.
-Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur).
+Küçük resimler listelenmez (zararlı bulunan küçük resim denetim kaydında `file.harmful`, `kind` `thumbnail` olarak durur;
+`thumbnailOf` dosyasının, yani listedeki satırın kimliğidir). Zararlı listesindeki her satırın denetim kaydında aynı
+kimlikle (`target_id`) bir `file.harmful` satırı vardır; konuşma ve mesaj ikisinde de yoktur.
 Her liste amacının gerektirdiğini gösterir:
 
 - **Zararlı** bir güvenlik kaydıdır: gönderen, zaman, tür, boyut, SHA-256 (dosyayı başka bir yerdeki kopyasıyla, örneğin
@@ -1947,7 +1949,8 @@ saatte taranamayan dosya varsa Warning.
 - **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
 - **Temiz**: indirilebilir.
 - **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
-  verisinde konuşma, boyut, SHA-256 ve düğüm; dosya adı yok) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  yani admin panelinin zararlı listesindeki satırın kimliği; verisinde gönderen, tamamlanma anı, tür, boyut, SHA-256,
+  tarayıcının sonucu ve düğüm; konuşma, mesaj ve dosya adı yok, `docs/data-model.md`) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
   sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
   (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
   süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.

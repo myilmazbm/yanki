@@ -137,13 +137,13 @@ public sealed class FileCheckProcessor(
             && subject.ThumbnailOf is { } fileId
             && await store.ReadStateAsync(fileId, cancellationToken).ConfigureAwait(false) == ScanStatus.Infected)
         {
-            return await CommitAsync(subject, ScanStatus.Infected, null, sha256: null, claim, cancellationToken).ConfigureAwait(false);
+            return await CommitAsync(subject, ScanStatus.Infected, null, sha256: null, claim, HarmfulFinding.FollowsFile, cancellationToken).ConfigureAwait(false);
         }
 
         FilesOptions settings = options.Value;
         if (time.GetUtcNow().UtcDateTime - subject.CreatedAt >= TimeSpan.FromMinutes(settings.ScanDeadlineMinutes))
         {
-            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.TimedOut, sha256: null, claim, cancellationToken).ConfigureAwait(false);
+            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.TimedOut, sha256: null, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
         BlobInfo? info;
@@ -163,7 +163,7 @@ public sealed class FileCheckProcessor(
 
         if (!PartsAddUp(subject, info.Length))
         {
-            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.PartMismatch, sha256: null, claim, cancellationToken).ConfigureAwait(false);
+            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.PartMismatch, sha256: null, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
         // What the bytes will be used for, decided before they are read.
@@ -205,13 +205,13 @@ public sealed class FileCheckProcessor(
         if (!matched)
         {
             FileScanMetrics.Check(scanned: false, Stopwatch.GetElapsedTime(started));
-            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.PartMismatch, whole, claim, cancellationToken).ConfigureAwait(false);
+            return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.PartMismatch, whole, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
         if (!scan)
         {
             FileScanMetrics.Check(scanned: false, Stopwatch.GetElapsedTime(started));
-            return await CommitAsync(subject, ScanStatus.Skipped, notScanned, whole, claim, cancellationToken).ConfigureAwait(false);
+            return await CommitAsync(subject, ScanStatus.Skipped, notScanned, whole, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
         long scanStarted = Stopwatch.GetTimestamp();
@@ -238,7 +238,8 @@ public sealed class FileCheckProcessor(
                 $"The antimalware provider failed (HRESULT 0x{result.HResult:X8})."));
         }
 
-        return await CommitAsync(subject, state, detail, whole, claim, cancellationToken).ConfigureAwait(false);
+        HarmfulFinding? finding = state == ScanStatus.Infected ? HarmfulFinding.FromScanner(result.Result, after ?? before) : null;
+        return await CommitAsync(subject, state, detail, whole, claim, finding, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -259,7 +260,7 @@ public sealed class FileCheckProcessor(
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
         }
 
-        return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, cancellationToken).ConfigureAwait(false);
+        return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, finding: null, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -370,6 +371,7 @@ public sealed class FileCheckProcessor(
         ScanDetail? detail,
         byte[]? sha256,
         ClaimedJob? claim,
+        HarmfulFinding? finding,
         CancellationToken cancellationToken)
     {
         IAttachmentVerdictWriter writer = services.GetService<IAttachmentVerdictWriter>()
@@ -404,7 +406,7 @@ public sealed class FileCheckProcessor(
         if (state == ScanStatus.Infected)
         {
             FileScanLog.Harmful(logger, subject.Id);
-            await RemoveHarmfulContentAsync(subject, sha256, cancellationToken).ConfigureAwait(false);
+            await RemoveHarmfulContentAsync(subject, sha256, finding, cancellationToken).ConfigureAwait(false);
         }
 
         await store.DeleteSessionAsync(subject.Id, cancellationToken).ConfigureAwait(false);
@@ -460,7 +462,8 @@ public sealed class FileCheckProcessor(
     {
         if (subject.State == ScanStatus.Infected && !subject.ContentDeleted)
         {
-            await RemoveHarmfulContentAsync(subject, subject.Sha256?.ToArray(), cancellationToken).ConfigureAwait(false);
+            // The first run's finding is not stored: an audit line this run still has to write says "not recorded".
+            await RemoveHarmfulContentAsync(subject, subject.Sha256?.ToArray(), finding: null, cancellationToken).ConfigureAwait(false);
         }
 
         await store.DeleteSessionAsync(subject.Id, cancellationToken).ConfigureAwait(false);
@@ -471,17 +474,10 @@ public sealed class FileCheckProcessor(
     /// When a deletion fails (a handle still open, the share down) the row keeps <c>scan_status = 2</c> with
     /// <c>content_deleted_at</c> NULL, which is exactly what the sweeper looks for (IX_attachments_by_state).
     /// </summary>
-    private async Task RemoveHarmfulContentAsync(CheckSubject subject, byte[]? sha256, CancellationToken cancellationToken)
+    private async Task RemoveHarmfulContentAsync(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding, CancellationToken cancellationToken)
     {
         DateTime now = Now();
-        string data = JsonSerializer.Serialize(new Dictionary<string, object?>
-        {
-            ["conversationId"] = subject.ConversationId.ToString("D", CultureInfo.InvariantCulture),
-            ["kind"] = subject.Kind == AttachmentKind.Thumbnail ? "thumbnail" : "file",
-            ["size"] = subject.SizeBytes,
-            ["sha256"] = sha256 is null ? null : Convert.ToHexStringLower(sha256),
-            ["node"] = node.NodeId,
-        });
+        string data = HarmfulAuditData(subject, sha256, finding, node.NodeId);
         await store.WriteHarmfulAuditAsync(subject.Id, data, now, cancellationToken).ConfigureAwait(false);
         await DeleteContentAsync(subject.Id, subject.ObjectKey, cancellationToken).ConfigureAwait(false);
 
@@ -490,6 +486,40 @@ public sealed class FileCheckProcessor(
         {
             await DeleteContentAsync(thumbnail.Id, thumbnail.ObjectKey, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The <c>file.harmful</c> line's data (docs/data-model.md, <c>audit_logs</c>): a security record that an administrator
+    /// reads, so it holds what identifies the file and the finding and nothing of the conversation (docs/admin-api.md: an
+    /// administrator does not see who talked with whom). The line's target id is the attachment id, which is the
+    /// harmful list's <c>id</c>; a thumbnail's line names its file in <c>thumbnailOf</c> (thumbnails are not listed).
+    /// </summary>
+    private static string HarmfulAuditData(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding, string nodeId) =>
+        JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["kind"] = subject.Kind == AttachmentKind.Thumbnail ? "thumbnail" : "file",
+            ["thumbnailOf"] = subject.ThumbnailOf?.ToString("D", CultureInfo.InvariantCulture),
+            ["uploaderId"] = subject.UploaderId.ToString("D", CultureInfo.InvariantCulture),
+            ["uploadedAt"] = subject.CreatedAt.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+            ["mediaType"] = subject.MediaType,
+            ["size"] = subject.SizeBytes,
+            ["sha256"] = sha256 is null ? null : Convert.ToHexStringLower(sha256),
+            ["cause"] = finding?.Cause,
+            ["amsiResult"] = finding?.AmsiResult,
+            ["provider"] = finding?.Provider?.Identity,
+            ["providerVersion"] = finding?.Provider?.Version,
+            ["node"] = nodeId,
+        });
+
+    /// <summary>Why a file was found harmful, as the audit line records it.</summary>
+    /// <param name="Cause"><c>scanner</c>: the provider reported malware; <c>file</c>: a thumbnail of a harmful file (not scanned).</param>
+    /// <param name="AmsiResult">The provider's AMSI_RESULT value (<c>scanner</c> only).</param>
+    /// <param name="Provider">The provider registered just after the scan (<c>scanner</c> only).</param>
+    private sealed record HarmfulFinding(string Cause, int? AmsiResult, ScannerProvider? Provider)
+    {
+        public static HarmfulFinding FollowsFile { get; } = new("file", null, null);
+
+        public static HarmfulFinding FromScanner(int amsiResult, ScannerProvider? provider) => new("scanner", amsiResult, provider);
     }
 
     private async Task DeleteContentAsync(Guid id, string key, CancellationToken cancellationToken)
