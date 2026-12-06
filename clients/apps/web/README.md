@@ -6,12 +6,12 @@ da köken istisnası eklenmez.
 
 ## Komutlar (`clients/` içinden)
 
-| Komut                            | Ne yapar                                                                                                                                                               |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm --filter @yanki/web dev`   | Geliştirme sunucusu, `http://localhost:5173`                                                                                                                           |
-| `pnpm --filter @yanki/web build` | Üretim derlemesi `dist/`'e (özetli adlar `assets/` altında; her sıkıştırılabilir dosyanın yanında `.br` ve `.gz`); kaynak haritaları `dist`'in dışına, `sourcemaps/`'e |
-| `pnpm --filter @yanki/web size`  | Derlemenin ilk yükleme parçaları, gzip; bütçe 250 kB, aşımda sıfır olmayan çıkış                                                                                       |
-| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez)                                                                                                                          |
+| Komut                            | Ne yapar                                                                                                                                                                          |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm --filter @yanki/web dev`   | Geliştirme sunucusu, `http://localhost:5173`                                                                                                                                      |
+| `pnpm --filter @yanki/web build` | Üretim derlemesi `dist/`'e (özetli adlar `assets/` altında; her sıkıştırılabilir dosyanın yanında `.br` ve `.gz`); kaynak haritaları `dist`'in dışına, `sourcemaps/`'e            |
+| `pnpm --filter @yanki/web size`  | Derlemenin ilk yükleme parçaları, gzip; bütçe 250 kB, aşımda sıfır olmayan çıkış. Derlemez: kaynaklardan eski bir `dist`'i reddeder; derleyip ölçen `clients/`'ta `pnpm size`'dır |
+| `pnpm --filter @yanki/web test`  | Bileşen testleri (jsdom; tarayıcı indirilmez)                                                                                                                                     |
 
 ## Geliştirme döngüsü
 
@@ -192,8 +192,41 @@ sohbet). Liste `features/sidebar`'ın `chatRoute`'udur; açık konuşmanın yolu
   kümenin açıklaması, kişinin onayladığı bir yenilemede (ya da sekme devrinde) kaybolur, yalnız dosya adları söylenir; devir
   anında küçük resmi hazırlanan ya da tembel parçayı bekleyen seçim (dosyayı seçtikten sonraki bir iki saniye) kayıtta
   değildir ve sessizce düşer.
-- **İlk yük** 250 kB'ın 249,72 kB'ıdır (tembel parçaların kullandığı metinler tembel kataloglara taşındı; lider kabul etti). İlk
-  yükte yer gerektiren sonraki paket önce bir şeyi dışarı taşır.
+- **İlk yük**: aşağıdaki "İlk yük" bölümü (tembel parçaların kullandığı metinler tembel kataloglara taşındı; lider kabul etti).
+
+## İlk yük (bütçe 250 kB gzip)
+
+Tarayıcının ilk ekrandan önce indirdiği: giriş betiği, `index.html`'in `modulepreload` ettiği parçalar ve stil dosyası
+(`scripts/measure-size.mjs`). **245,49 / 250 kB** (`m4-first-load-room`, 2026-12-06, `clients/`'tan `pnpm size`;
+öncesi 249,94). Sınır yükseltilmez: ilk yüke bir şey ekleyen önce yer açar. Kaynak haritalarıyla ölçülen dökümü (JS 238,00 kB +
+CSS 7,49 kB; bir parçanın gzip'i kaynaklarına sıkıştırılmış paylarıyla bölündü, yaklaşıktır):
+
+| Ne                                          |    kB | Ne                                    |    kB |
+| ------------------------------------------- | ----: | ------------------------------------- | ----: |
+| react-dom (scheduler ile)                   | 56,82 | `features/composer`                   |  6,06 |
+| radix-ui (floating-ui, kaydırma kilidi ile) | 30,89 | `features/auth` (oturum açma sayfası) |  4,75 |
+| TanStack Router                             | 25,90 | `text` (biçimli metin)                |  4,37 |
+| react-virtuoso                              | 17,13 | kataloglar, Türkçe                    |  4,33 |
+| `features/timeline`                         | 14,83 | kataloglar, İngilizce                 |  3,91 |
+| `shell`                                     | 11,49 | lucide-react                          |  3,14 |
+| `@yanki/hooks`                              | 10,48 | `@yanki/core` (hatalar, oturum, uuid) |  2,36 |
+| `data`                                      |  9,50 | `platform`, `files`, `@yanki/i18n`    |  6,40 |
+| `ui`                                        |  8,45 | kalan (react, tepkiler, yollar …)     | 10,22 |
+| `features/sidebar`                          |  6,97 | CSS                                   |  7,49 |
+
+- **Dizin dosyası ilk yüke çekebilir.** `ui/index.ts` ya da `data/index.ts`'in dışa aktardığı bir modül, ilk yükte kullanılmasa
+  da ilk yüke girebilir (`RadioGroup` ile `Switch` girmişti, `messageLink.ts` girmedi; paketlerin `sideEffects: false`'ı
+  uygulamanın kendi modüllerinde yoktur). Yalnız tembel ekranların kullandığı modül kendi yolundan içe aktarılır: `ui/RadioGroup.tsx`, `ui/Switch.tsx`, `data/people/UserPicker.tsx`, `data/paged.ts`.
+- **Yalnız bir etkileşimden sonra gereken tembel parçadır**: "Sohbete git" (`features/sidebar/parts.ts`, kendi kataloğu
+  `jump/`; ilk istendiğinde ya da konuşmanın parçalarıyla boşta yüklenir) ve sekmenin mesaj bildirimleri
+  (`features/settings/parts.ts`, sayfanın ilk boş anında çizilir; başlangıç noktası ilk çizimde alınır, kodu gelmeden varan mesaj
+  da bildirilir). Sayfa başlığı, masaüstü köprüsünün başlatılması ve oturum kapanınca bildirimlerin kapatılması ilk yükte kaldı.
+- **Bilerek ilk yükte kalanlar**: oturum açma sayfası (oturumu olmayanın ilk ekranı), öteki sekme ekranı, oturum kapatırken
+  gönderilmemiş işler sorusu (çevrimdışıyken çıkar), hata ekranları ve hata raporlayıcı (parça yüklenemediğinde de çalışmalı),
+  menüler ve ipuçları (açılınca odak ilk öğeye hemen gider), ikinci dil (dil çalışırken bilinir; CSP satır içi betiğe izin
+  vermediğinden yalnız gösterilen dili önceden yükletmenin yolu yok, tembel katalog İngilizce ekranı bir gidiş dönüş geciktirirdi).
+- Bu paketteki tembel parçalar ilk yükün modüllerini (`index` parçası) doğrudan içe aktarıyor ve ilk yük bölünmedi; bölünme
+  olduysa `pnpm size`'ın listesinde yeni bir ilk yük parçası olarak görünür: her taşımadan sonra ölçün.
 
 ## Veri katmanının bağlanması (P17 (g))
 
