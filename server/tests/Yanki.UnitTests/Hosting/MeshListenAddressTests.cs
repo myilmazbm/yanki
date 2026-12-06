@@ -34,11 +34,21 @@ public sealed class MeshListenAddressTests
             MeshListener.EndpointsBeyondLoopback(["https://+:8443"], MeshNode, new ClusterOptions { MeshListenAddress = "10.0.0.5" }));
     }
 
+    [Fact]
+    public void An_address_no_network_card_holds_is_refused_with_the_setting_named_before_binding()
+    {
+        IPAddress[] machine = [IPAddress.Parse("10.0.0.5")];
+
+        MeshListener.RequireOnThisMachine(IPAddress.Parse("10.0.0.5"), machine);
+        MeshListener.RequireOnThisMachine(IPAddress.Loopback, []);
+        var refused = Assert.Throws<YankiStartupException>(() => MeshListener.RequireOnThisMachine(IPAddress.Parse("10.0.0.50"), machine));
+        Assert.StartsWith("Yanki:Cluster:MeshListenAddress '10.0.0.50' is not an address of this machine", refused.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("127.0.0.1")]
     [InlineData("::1")]
     [InlineData("10.0.0.5")]
-    [InlineData("fe80::1%3")]
     public void One_address_is_accepted(string value) =>
         Assert.True(new ValidateClusterOptions().Validate(null, new ClusterOptions { MeshListenAddress = value }).Succeeded);
 
@@ -50,6 +60,7 @@ public sealed class MeshListenAddressTests
     [InlineData("0.0.0.0", "names no single address")]
     [InlineData("::", "names no single address")]
     [InlineData("239.1.2.3", "broadcast or multicast")]
+    [InlineData("fe80::1%3", "link-local")]
     public void Anything_but_one_address_is_refused_with_the_setting_named(string value, string reason)
     {
         var result = new ValidateClusterOptions().Validate(null, new ClusterOptions { MeshListenAddress = value });

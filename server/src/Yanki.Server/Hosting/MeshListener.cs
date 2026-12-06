@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
@@ -103,6 +104,10 @@ internal static class MeshListener
         // Reading the options validates them: a refused Yanki:Cluster:MeshListenAddress stops here with its message,
         // never falls back to every address.
         var address = MeshAddress(services.GetRequiredService<IOptions<ClusterOptions>>().Value);
+        if (address is not null)
+        {
+            RequireOnThisMachine(address, MachineAddresses());
+        }
 
         void Configure(ListenOptions listen)
         {
@@ -140,6 +145,33 @@ internal static class MeshListener
             ? address
             : throw new YankiStartupException(error!);
     }
+
+    /// <summary>
+    /// Refuses a <c>Yanki:Cluster:MeshListenAddress</c> that no network interface of this machine holds (a typo, a
+    /// changed network card) with the setting's name, before Kestrel would fail on it with a socket error that names
+    /// nothing. A loopback address is always on the machine.
+    /// </summary>
+    /// <param name="address">The configured address.</param>
+    /// <param name="machineAddresses">The unicast addresses of this machine's network interfaces.</param>
+    public static void RequireOnThisMachine(IPAddress address, IEnumerable<IPAddress> machineAddresses)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(machineAddresses);
+
+        if (IPAddress.IsLoopback(address) || machineAddresses.Any(address.Equals))
+        {
+            return;
+        }
+
+        throw new YankiStartupException(
+            $"{ClusterOptions.SectionName}:{nameof(ClusterOptions.MeshListenAddress)} '{address}' is not an address of this machine: " +
+            "give an IP address one of its network cards holds (ipconfig lists them), or leave it unset to listen on every address.");
+    }
+
+    private static IEnumerable<IPAddress> MachineAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(static card => card.GetIPProperties().UnicastAddresses)
+            .Select(static unicast => unicast.Address);
 
     /// <summary>
     /// The endpoints this node would bind beyond loopback, one readable line each (<c>mesh port 9443 on every
