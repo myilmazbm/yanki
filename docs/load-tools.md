@@ -1018,7 +1018,15 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
   canlı p99 33,7 / 2,7 ms. Tarama p50 4,5 / p99 144 ms, evrede kuyruk en çok 93 bekleyen. Çalışma kümesi ort. 242 / 228 MB.
 - Dördüncüde canlı teslim sınırı atılacak bir değerle 10 ms yapıldı. Makine sakindi (canlı p99 evrede 2,8 / dışında 4,5
   ms), koşu geçti. Beşincide sınır 1 ms yapıldı ve karar "başarısız" oldu. Bütün pencerenin, evrenin ve evre dışının canlı
-  teslim denetimleri ayrı ayrı adlandırıldı. Evre içi ile dışı arasındaki fark bu ölçekte makinenin gürültüsüyle değişti.
+  teslim denetimleri ayrı ayrı adlandırıldı. Evre içi ile dışı arasındaki fark yerleşik bir sonuç değildir: üçüncü koşuda
+  bütün taban dağılımları evrede sıçradı (fan-out ack p99 33,2 / dışında 1,8 ms, sohbet ack 29,9 / 1,9, canlı fan-out 33,7 /
+  2,7, canlı sohbet 32,5 / 2,4 ms; 3 yuva, 37,5 MB/sn), ikincide iki pencere de 30 ms'nin üstündeydi, dördüncüde fark tersti.
+- İnceleme turundan sonra (aynı ölçek, 10 yuva, telde 125,01 MB/sn, 80/80 yükleme bağlandı, saat açığı 0) iki koşu daha
+  yapıldı. Birincide fark yine tersti (fan-out ack p99 evrede 3,2 / dışında 23,1 ms, canlı 5,6 / 24,6 ms), ikincide evre
+  biraz yüksekti (ack 2,9 / 1,8 ms, canlı 5,0 / 2,7 ms). Sıçrama yuva sayısıyla büyümedi; bu ölçekte iki yönde de görülen
+  onlarca milisaniyelik kuyruklar makinenin paylaşılan yükünden ayrılamıyor. Tam ölçekte (15.000 istemci, 10 yuva) evrenin
+  kuyruğu büyütüp büyütmediği ancak kayıtlı koşuların ayrı evre denetimleriyle görülür. İki koşuda tarama p99'u 157-240
+  ms, en uzun tarama ~10 sn'ydi; saat gecikmesi p99 ~14 ms, en çok 93 ms.
 
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
