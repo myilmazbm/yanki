@@ -3,6 +3,7 @@
 import { waitFor } from '@testing-library/react';
 import { STORAGE_SCHEMA_VERSION } from '@yanki/core';
 import { describe, expect, test } from 'vitest';
+import { IdbStorage } from '@yanki/storage-idb';
 import { newerOnDisk } from '../../src/data/activeTab.ts';
 import { databaseName } from '../../src/data/localData.ts';
 import { ALICE, BOB, signIn, tab, world } from './fakes.ts';
@@ -182,4 +183,31 @@ test("the store on disk: newer only above this code's schema, and only this name
   expect(
     await newerOnDisk({ databases: () => Promise.reject(new Error('denied')) }, name, NOW),
   ).toBeUndefined();
+});
+
+test("the app's reading of the disk agrees with the adapter's refusal at the open", async () => {
+  // The adapter keeps the native version per schema in its own code; this pins the app's copy to it.
+  const name = databaseName(ALICE);
+  for (const version of [NOW * 10, NOW * 10 + 1, (NOW + 1) * 10]) {
+    const factory = {
+      databases: () => Promise.resolve([{ name, version }]),
+      open: () => {
+        throw new Error('no engine in this test');
+      },
+    } as unknown as IDBFactory;
+    const refused = await new IdbStorage({
+      name,
+      indexedDB: factory,
+      IDBKeyRange: Object as never,
+    })
+      .open()
+      .then(
+        () => false,
+        (error: unknown) => error instanceof Error && error.name === 'StorageNewerError',
+      );
+    expect({ version, newer: await newerOnDisk(factory, name, NOW) }).toEqual({
+      version,
+      newer: refused,
+    });
+  }
 });
