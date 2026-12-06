@@ -12,13 +12,17 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Conversations;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
+using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 using Yanki.Core.Identity;
 using Yanki.Core.Sessions;
+using Yanki.Files.Scanning;
+using Yanki.Files.Sweeping;
 using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Contracts;
 using Yanki.Server.Diagnostics;
 using Yanki.Server.Endpoints;
+using Yanki.Server.FileMessages;
 using Yanki.Server.Logging;
 
 namespace Yanki.Server.Hosting;
@@ -336,22 +340,37 @@ internal static class YankiHostFactory
     /// <summary>
     /// The composition half of <see cref="ValidateStartup"/>: on a node that serves clients, resolves the seams the
     /// realtime path otherwise reaches only on a client's first frame (chat commands, delivery, the data writers and
-    /// readers, the session closer), so a missing or broken registration fails here and not on the first message.
-    /// It also refuses the module defaults that exist for hosts without the full composition: the in-memory bus on
-    /// a mesh node, and the realtime module's own authenticator (fail-closed or development) in place of the
-    /// sessions area's.
+    /// readers, the session closer) and those a file's verdict reaches only when it is published (the verdict writer
+    /// and publisher, the publication job's handler), so a missing or broken registration fails here and not on the
+    /// first message or the first file. On a <c>worker</c> node it resolves what the file check job and the sweeper
+    /// need (their services, through them the scanner, the share and the stores, and the verdict writer). Resolving
+    /// constructs singletons only: none of them reads the share, calls AMSI or opens SQL in its constructor, and the
+    /// hosted services among them start later, with the host. It also refuses the module defaults that exist for
+    /// hosts without the full composition: the in-memory bus on a mesh node, and the realtime module's own
+    /// authenticator (fail-closed or development) in place of the sessions area's.
     /// </summary>
     /// <param name="app">The built application.</param>
     /// <exception cref="YankiStartupException">A seam is missing or is a fallback.</exception>
     internal static void ValidateComposition(WebApplication app)
     {
         var plan = app.Services.GetRequiredService<HostingPlan>();
+        IServiceProvider services = app.Services;
+        if ((plan.Roles & NodeRole.Worker) == NodeRole.Worker)
+        {
+            Type[] workerSeams =
+            [
+                typeof(FileCheckWorker),
+                typeof(IAttachmentVerdictWriter),
+                typeof(FileSweeper),
+            ];
+            Resolve(services, workerSeams, "The node cannot run its background jobs");
+        }
+
         if (!plan.ServesClients)
         {
             return;
         }
 
-        IServiceProvider services = app.Services;
         Type[] seams =
         [
             typeof(IInboundFrameHandler),
@@ -369,18 +388,11 @@ internal static class YankiHostFactory
             typeof(IReadCursorWriter),
             typeof(IDeliveryReader),
             typeof(ISessionConnectionCloser),
+            typeof(IAttachmentVerdictWriter),
+            typeof(IAttachmentVerdictPublisher),
+            typeof(VerdictPublishWorker),
         ];
-        foreach (Type seam in seams)
-        {
-            try
-            {
-                _ = services.GetRequiredService(seam);
-            }
-            catch (InvalidOperationException ex)
-            {
-                throw new YankiStartupException($"The node cannot serve clients: {seam.Name} does not resolve ({ex.Message}).", ex);
-            }
-        }
+        Resolve(services, seams, "The node cannot serve clients");
 
         if (plan.MeshListener && services.GetRequiredService<IClusterBus>() is InMemoryClusterBus)
         {
@@ -394,6 +406,21 @@ internal static class YankiHostFactory
             throw new YankiStartupException(
                 "The node's session authenticator is the realtime module's default, not the sessions area's; " +
                 "no real session could connect.");
+        }
+    }
+
+    private static void Resolve(IServiceProvider services, Type[] seams, string failure)
+    {
+        foreach (Type seam in seams)
+        {
+            try
+            {
+                _ = services.GetRequiredService(seam);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new YankiStartupException($"{failure}: {seam.Name} does not resolve ({ex.Message}).", ex);
+            }
         }
     }
 

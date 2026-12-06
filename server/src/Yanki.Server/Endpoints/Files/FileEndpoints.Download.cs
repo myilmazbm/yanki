@@ -23,8 +23,9 @@ public static partial class FileEndpoints
     //
     // Order (docs/protocol.md "İndirme ve önizleme (T11)"), every request, nothing cached but the policy reader's own:
     //  1. one SQL read (SqlAttachmentDownloadReader) that returns a row only for a member who may see a bound file of a
-    //     live message at or above the visibility bound (and, for the preview, a clean thumbnail) -> otherwise 404, the
-    //     same body and the same work for every reason;
+    //     live message at or above the visibility bound (and, for the preview, a clean or not-scanned thumbnail of a file
+    //     that is neither harmful nor unscannable) -> otherwise 404, the same body and the same work for every reason;
+    //     a not-scanned thumbnail is then served only while the policy allows unscanned downloads, else the same 404;
     //  2. the file's state (download only): clean, or not scanned while the policy allows it (K5, read now), and its
     //     content present -> otherwise 409 file_unavailable;
     //  3. the share -> 503 (down, not configured, the object busy or any other share error at the open);
@@ -140,8 +141,24 @@ public static partial class FileEndpoints
             return services.Unavailable(PreviewSite, ex);
         }
 
-        // No clean, stored thumbnail of a visible file: the same 404 as every other reason (protocol: hasPreview false).
-        if (row is null || row.State != ScanStatus.Clean || !row.ContentPresent || row.Sha256 is not { Length: 32 })
+        // No usable, stored thumbnail of a visible file: the same 404 as every other reason (protocol: hasPreview false).
+        // A not-scanned thumbnail follows K5 as a file does (m4-files-integration B3): served only while the policy allows
+        // unscanned downloads; otherwise the same 404 (the contract gives the preview no 409).
+        bool allowed;
+        try
+        {
+            allowed = row is not null && await MayDownloadAsync(row, services.Policy, cancellationToken);
+        }
+        catch (DbException ex)
+        {
+            return services.Unavailable(PreviewSite, new DataUnavailableException(DataUnavailableException.DefaultMessage, ex));
+        }
+        catch (InvalidOperationException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return services.Unavailable(PreviewSite, new DataUnavailableException(DataUnavailableException.DefaultMessage, ex));
+        }
+
+        if (!allowed)
         {
             return ChatProblems.NotFound();
         }
@@ -151,8 +168,8 @@ public static partial class FileEndpoints
             services,
             PreviewSite,
             fileId,
-            row,
-            FileContract.ThumbnailMediaTypes.Contains(row.MediaType) ? row.MediaType : OctetStream,
+            row!,
+            FileContract.ThumbnailMediaTypes.Contains(row!.MediaType) ? row.MediaType : OctetStream,
             "inline",
             preview: true,
             cancellationToken);
@@ -283,7 +300,7 @@ public static partial class FileEndpoints
         }
 
         builder.Append("\"; filename*=UTF-8''");
-        foreach (byte b in new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetBytes(fileName))
+        foreach (byte b in new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false).GetBytes(WithoutFormatCharacters(fileName)))
         {
             if (IsAttrChar(b))
             {
@@ -292,6 +309,29 @@ public static partial class FileEndpoints
             else
             {
                 builder.Append('%').Append(Convert.ToHexString([b]));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// The name with every Unicode format character (category Cf: direction overrides and isolates, zero-width joiners,
+    /// tag characters) replaced by <c>_</c> (m4-files-integration B3): a saved name like <c>"report‮fdp.exe"</c> must
+    /// not show one extension and carry another.
+    /// </summary>
+    internal static string WithoutFormatCharacters(string fileName)
+    {
+        var builder = new StringBuilder(fileName.Length);
+        foreach (Rune rune in fileName.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.Format)
+            {
+                builder.Append('_');
+            }
+            else
+            {
+                builder.Append(rune.ToString());
             }
         }
 

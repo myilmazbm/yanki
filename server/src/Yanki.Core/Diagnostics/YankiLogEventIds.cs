@@ -38,9 +38,39 @@ public static class YankiLogEventIds
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 
-    /// <summary>m4-files-store: the blob store, the share probe and its record (4000–4099).</summary>
+    /// <summary>
+    /// M4, the files module (4000–4099), split into sub-ranges: m4-files-store's share monitor 4000–4009 (this constant),
+    /// m4-files-upload <see cref="FileUploadsFirst"/>, m4-files-download <see cref="FileDownloadsFirst"/>, m4-files-sweeper
+    /// <see cref="FileSweeperFirst"/> (docs/operations.md §13.7). A sub-range is <see cref="FilesSubRangeSize"/> ids wide
+    /// (the share monitor's 10), not <see cref="RangeSize"/>. 4100–4199 belong to the M1 directory code (Yanki.Identity)
+    /// and stay where they are.
+    /// </summary>
     public const int FilesStoreFirst = 4000;
 
-    /// <summary>Ids per range.</summary>
+    /// <summary>M4, m4-files-upload: the upload endpoints and protocol (4010–4039, <see cref="FilesSubRangeSize"/> ids).</summary>
+    public const int FileUploadsFirst = 4010;
+
+    /// <summary>M4, m4-files-download: the download and preview endpoints (4040–4069, <see cref="FilesSubRangeSize"/> ids).</summary>
+    public const int FileDownloadsFirst = 4040;
+
+    /// <summary>M4, m4-files-sweeper: the file sweeper (4070–4099, <see cref="FilesSubRangeSize"/> ids).</summary>
+    public const int FileSweeperFirst = 4070;
+
+    /// <summary>
+    /// Ids per sub-range of the files module's range (upload, download, sweeper); the share monitor's sub-range at
+    /// <see cref="FilesStoreFirst"/> is 10 wide. <c>First + RangeSize</c> is not the bound of these sub-ranges.
+    /// </summary>
+    public const int FilesSubRangeSize = 30;
+
+    /// <summary>M4, m4-files-scan: the check job, the scanner, its proof and Defender's status (4300–4399).</summary>
+    public const int FileScanFirst = 4300;
+
+    /// <summary>M4, m4-files-message: the verdict's publication job and the file policy of <c>Welcome</c> (4700–4799).</summary>
+    public const int FileMessagesFirst = 4700;
+
+    /// <summary>M4, m4-updates-server: the desktop update store and routes (4900–4999).</summary>
+    public const int DesktopUpdatesFirst = 4900;
+
+    /// <summary>Ids per range of a package (every constant above except the files module's sub-ranges, see <see cref="FilesSubRangeSize"/>).</summary>
     public const int RangeSize = 100;
 }

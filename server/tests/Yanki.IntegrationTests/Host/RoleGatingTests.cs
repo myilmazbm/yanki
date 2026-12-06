@@ -41,6 +41,11 @@ public sealed class RoleGatingTests : IDisposable
         ["ClientErrorWriter"] = NodeRole.Api,
         ["LossAuditWriter"] = NodeRole.Api,
         ["RetentionSweeper"] = NodeRole.Worker,
+
+        // M4 (m4-files-integration): the check job and the sweeper on worker nodes, the verdict's publication on api nodes.
+        ["FileCheckWorker"] = NodeRole.Worker,
+        ["FileSweeper"] = NodeRole.Worker,
+        ["VerdictPublishWorker"] = NodeRole.Api,
     };
 
     private readonly string _dataDirectory =

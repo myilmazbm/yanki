@@ -1,0 +1,195 @@
+{
+  "format": 2,
+  "featureLevel": 4,
+  "description": "M4 (T11, exit criterion 4). The download of a file message's attachment: 409 file_unavailable while it is being scanned, then 200 with the protocol's headers and a 206 range once clean; a non-member, a member added after the message (no history, so the message lies below the bound) and a request for an id that exists nowhere all get the same 404; the preview of a file without a thumbnail is that 404 too; an upload no message carries is 404 even through the right conversation; a harmful file is 409 to everyone, its sender included; after the message is deleted its file is 404.",
+  "seed": {
+    "users": ["alice", "bob", "carol", "dave"],
+    "conversations": [
+      {
+        "name": "c1",
+        "type": "group",
+        "owner": "alice",
+        "members": ["alice", "bob"],
+        "messages": [{ "sender": "alice", "count": 1 }]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "rapor.pdf", "mediaType": "application/pdf", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f1}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f1}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f1}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f1}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004001", "hello": { "protoVersion": 1, "token": "{{token:alice}}", "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a4001" } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "welcome": { "featureLevel": 4 } } },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004002", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000004002", "body": "", "attachmentIds": ["{{ref:f1}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004002", "id": "{{bind:m2}}", "seq": "2" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m2}}", "seq": "2", "kind": "MESSAGE_KIND_FILE", "attachments": [{ "id": "{{ref:f1}}", "name": "rapor.pdf", "state": "{{absent}}" }] } } }
+      ]
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/conversations/{{conv:c1}}/members", "json": { "userIds": ["{{user:dave}}"] } },
+      "response": { "status": 200, "json": { "membersRev": "2", "added": ["{{user:dave}}"] } }
+    },
+    { "actor": "alice", "dir": "s2c", "json": { "id": "…", "membershipChanged": { "conversationId": "{{conv:c1}}", "membersRev": "2", "addedUserIds": ["{{user:dave}}"] } } },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": { "status": 409, "json": { "status": 409, "code": "file_unavailable" } }
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m2}}", "rev": "1", "attachments": [{ "id": "{{ref:f1}}", "state": "ATTACHMENT_STATE_CLEAN" }] } } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": {
+        "status": 200,
+        "text": "hello",
+        "headers": {
+          "content-type": "application/pdf",
+          "content-disposition": "attachment; filename=\"rapor.pdf\"; filename*=UTF-8''rapor.pdf",
+          "etag": "\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"",
+          "accept-ranges": "bytes",
+          "x-content-type-options": "nosniff",
+          "cache-control": "private, max-age=31536000, immutable"
+        }
+      }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}", "headers": { "range": "bytes=1-3" } },
+      "response": { "status": 206, "text": "ell", "headers": { "content-range": "bytes 1-3/5" } }
+    },
+    {
+      "actor": "carol", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": { "status": 404, "json": { "title": "{{bind:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/0190f0a1-0000-7000-8000-0000000040ff/attachments/0190f0a1-0000-7000-8000-0000000040fe" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "dave", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}/preview" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "taslak.txt", "mediaType": "text/plain", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:u1}}" } } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:u1}}/parts/1", "headers": { "content-digest": "sha-256=:LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=:" }, "body": { "text": "hello" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:u1}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:u1}}", "completed": true } } }
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "clean" },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:u1}}" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:u1}}" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads", "json": { "conversationId": "{{conv:c1}}", "name": "zarar.bin", "mediaType": "application/octet-stream", "size": "5" } },
+      "response": { "status": 201, "json": { "upload": { "id": "{{bind:f2}}" } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "PUT", "path": "/api/v1/uploads/{{ref:f2}}/parts/1", "headers": { "content-digest": "sha-256=:fVkWup2SAJXOoiCJa0cbGSZGQMX4Y1DRle4930LmZ5M=:" }, "body": { "text": "zarar" } },
+      "response": { "status": 204 }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "POST", "path": "/api/v1/uploads/{{ref:f2}}/complete" },
+      "response": { "status": 200, "json": { "upload": { "id": "{{ref:f2}}", "completed": true } } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004003", "sendMessage": { "conversationId": "{{conv:c1}}", "clientMsgId": "0190f0a1-0000-7000-8000-200000004003", "body": "bak", "attachmentIds": ["{{ref:f2}}"] } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004003", "id": "{{bind:m3}}", "seq": "3" } },
+        { "id": "…", "messageAppended": { "message": { "id": "{{ref:m3}}", "seq": "3" } } }
+      ]
+    },
+    { "dir": "server-action", "action": "scan-settle", "verdict": "harmful" },
+    {
+      "actor": "alice", "dir": "s2c",
+      "json": { "id": "…", "messageChanged": { "message": { "id": "{{ref:m3}}", "attachments": [{ "id": "{{ref:f2}}", "state": "ATTACHMENT_STATE_HARMFUL" }] } } }
+    },
+    {
+      "actor": "alice", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f2}}" },
+      "response": { "status": 409, "json": { "title": "{{bind:fu}}", "status": 409, "code": "file_unavailable" } }
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f2}}", "headers": { "range": "bytes=0-0" } },
+      "response": { "status": 409, "json": { "title": "{{ref:fu}}", "status": 409, "code": "file_unavailable" } }
+    },
+    {
+      "actor": "alice", "dir": "c2s",
+      "json": { "rid": "0190f0a1-0000-7000-8000-100000004004", "deleteMessage": { "conversationId": "{{conv:c1}}", "messageId": "{{ref:m2}}" } }
+    },
+    {
+      "actor": "alice", "dir": "s2c",
+      "unordered": [
+        { "id": "…", "ack": { "rid": "0190f0a1-0000-7000-8000-100000004004", "id": "{{ref:m2}}" } },
+        { "id": "…", "messageChanged": { "message": { "id": "{{ref:m2}}", "deletedAt": "…", "attachments": "{{absent}}" } } }
+      ]
+    },
+    {
+      "actor": "bob", "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/conversations/{{conv:c1}}/attachments/{{ref:f1}}" },
+      "response": { "status": 404, "json": { "title": "{{ref:nf}}", "status": 404, "code": "not_found" } }
+    }
+  ]
+}

@@ -15,7 +15,6 @@ using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Protocol;
 using Yanki.Server;
-using Yanki.Server.FileMessages;
 using Yanki.Server.Hosting;
 using Yanki.Testing.Realtime;
 using ScanDetail = Yanki.Core.Domain.ScanDetail;
@@ -118,9 +117,9 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
     }
 
     /// <summary>
-    /// T10 "Yayın" in two role layouts: an <c>api</c> node publishes a verdict it wrote directly, and the job the write
-    /// committed repeats it (same rev, harmless); a verdict written by a node without <c>api</c> does nothing more than
-    /// the write, and an <c>api</c> node's handler publishes it from that job.
+    /// T10 "Yayın" in two role layouts: an <c>api</c> node publishes a verdict it wrote directly and completes the job the
+    /// write committed, so the members receive the rev once; a verdict written by a node without <c>api</c> does nothing
+    /// more than the write, and an <c>api</c> node's handler publishes it from that job (the safety net).
     /// </summary>
     [RequiresSqlServerFact]
     public async Task A_verdict_reaches_the_members_directly_and_through_the_job()
@@ -137,17 +136,30 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
 
         IAttachmentVerdictWriter writer = api.App.Services.GetRequiredService<IAttachmentVerdictWriter>();
 
-        // On an api node: write, then publish directly; the committed job publishes the same rev once more (either may
-        // come first).
+        // On an api node, as the check job does there: write, publish directly, then complete the committed job by its key
+        // so that it does not publish the same rev again. Only if this node's handler claimed the job in the moment
+        // between the write and the completion does the rev arrive a second time (harmless; then it is consumed here).
         VerdictPublication direct = (await writer.WriteAsync(Verdict(ids[0], ScanStatus.Clean), ct))!;
         await api.App.Services.GetRequiredService<IAttachmentVerdictPublisher>().PublishAsync(direct, ct);
-        for (int i = 0; i < 2; i++)
+        bool completed = await FileJobs.CompleteVerdictPublishAsync(api.App.Services.GetRequiredService<IJobQueue>(), direct, ct);
+        for (int i = 0; i < (completed ? 1 : 2); i++)
         {
-            ChatMessage repeated = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
-            Assert.Equal((first.Id, direct.Rev, AttachmentState.Clean), (repeated.Id, repeated.Rev, repeated.Attachments.Single().State));
+            ChatMessage published = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
+            Assert.Equal((first.Id, direct.Rev, AttachmentState.Clean), (published.Id, published.Rev, published.Attachments.Single().State));
         }
 
-        // A worker-only node: the write alone; the api node's handler publishes it from the committed job.
+        // The job is gone from the queue: no row of its key is pending or running; completed here, it was never claimed.
+        string key = FileJobs.VerdictPublishDedupeKey(direct);
+        while (!completed && await JobsAsync(key, "state < 2", ct) > 0)
+        {
+            await Task.Delay(50, ct); // the handler completes its claim just after it published
+        }
+
+        Assert.Equal(0, await JobsAsync(key, "state < 2", ct));
+        Assert.Equal(1, await JobsAsync(key, completed ? "state = 2 AND attempts = 0" : "state = 2", ct));
+
+        // A worker-only node: the write alone; the api node's handler publishes it from the committed job. That this is
+        // the next change bob receives also shows the direct rev was not published a second time.
         VerdictPublication handed = (await writer.WriteAsync(Verdict(ids[1], ScanStatus.Failed, ScanDetail.TimedOut), ct))!;
         ChatMessage changed = (await NextAsync(bob, ServerFrame.BodyOneofCase.MessageChanged, ct)).MessageChanged.Message;
         Assert.Equal((second.Id, handed.Rev, AttachmentState.Failed), (changed.Id, changed.Rev, changed.Attachments.Single().State));
@@ -358,6 +370,13 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
         return (created.Conversation!.Id, users[0], users[1]);
     }
 
+    /// <summary>The job rows holding <paramref name="key"/> that satisfy <paramref name="condition"/> (a fixed SQL predicate).</summary>
+    private Task<int> JobsAsync(string key, string condition, CancellationToken ct) =>
+        fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @k AND " + condition,
+            ct,
+            new SqlParameter("@k", System.Data.SqlDbType.NVarChar, 200) { Value = key });
+
     private async Task ExecuteAsync(string sql, CancellationToken ct)
     {
         await using SqlConnection connection = await fixture.OpenAsync(ct);
@@ -412,8 +431,7 @@ public sealed class FileMessageHostTests(YankiDatabaseFixture fixture, Xunit.Abs
             WebApplicationBuilder builder = YankiHostFactory.CreateBuilder(arguments);
             Modules.AddModules(builder);
 
-            // What the lead's line in Modules will add, and the level the test announces.
-            builder.Services.AddYankiFileMessages();
+            // The level the test announces (Modules registers the file messages since m4-files-integration).
             FeatureLevelTestHost.UseFeatureLevel(builder.Services, level);
             builder.Services.AddHostedService<DrainHostedService>();
 

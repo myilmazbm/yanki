@@ -39,6 +39,34 @@ public static class YankiInstruments
 
         /// <summary>M3: minute metrics, client error intake, retention and loss audit (m3-ops).</summary>
         public const string Operations = "Yanki.Operations";
+
+        /// <summary>M4: the files module: the check job and scanner (m4-files-scan), the sweeper (m4-files-sweeper).</summary>
+        public const string Files = "Yanki.Files";
+    }
+
+    /// <summary>
+    /// M4: instruments of <see cref="Meters.Files"/>. Tags: <c>outcome</c> (<c>clean</c>, <c>harmful</c>, <c>failed</c>,
+    /// <c>not_scanned</c>), <c>detail</c> (<c>none</c>, <c>part_mismatch</c>, <c>scanner_error</c>, <c>timed_out</c>,
+    /// <c>dead_lettered</c>, <c>no_proof</c>, <c>scanning_off</c>), <c>kind</c> (<c>file</c>, <c>thumbnail</c>), <c>mode</c>
+    /// (<c>hash</c>, <c>scan</c>); the sweeper's <c>pass</c> and <c>result</c> (docs/operations.md §13.6). No id, key or
+    /// file name is ever a tag.
+    /// </summary>
+    public static class Files
+    {
+        /// <summary>m4-files-scan: counter, <c>{verdict}</c>: verdicts written. Tags <c>outcome</c>, <c>detail</c>, <c>kind</c>.</summary>
+        public const string Verdicts = "yanki.files.verdicts";
+
+        /// <summary>m4-files-scan: histogram, <c>ms</c>: one check's read, hash and (when scanning) scan of a file. Tag <c>mode</c>.</summary>
+        public const string CheckDuration = "yanki.files.check_duration";
+
+        /// <summary>m4-files-scan: histogram, <c>ms</c>: the antimalware provider's call for one file.</summary>
+        public const string ScanDuration = "yanki.files.scan_duration";
+
+        /// <summary>m4-files-sweeper: counter, <c>{item}</c>: objects a sweeper pass handled. Tags <c>pass</c>, <c>result</c>.</summary>
+        public const string SweepItems = "yanki.files.sweep.items";
+
+        /// <summary>m4-files-sweeper: counter, <c>{pass}</c>: sweeper passes ended. Tags <c>pass</c>, <c>result</c> (the pass's outcome).</summary>
+        public const string SweepPasses = "yanki.files.sweep.passes";
     }
 
     /// <summary>Instruments of <see cref="Meters.Identity"/>: the SQL session lookup on a cache miss (m2-stab).</summary>

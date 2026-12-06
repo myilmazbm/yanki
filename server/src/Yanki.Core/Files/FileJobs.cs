@@ -113,6 +113,17 @@ public static class FileJobs
             cancellationToken);
     }
 
+    /// <summary>
+    /// After a direct publication of <paramref name="publication"/> succeeded: completes the publication job the verdict's
+    /// write committed for the same revision, unless a node has already claimed it (then that node publishes the same
+    /// revision once more, which is harmless). Returns true when the job was completed here and will not run.
+    /// </summary>
+    public static Task<bool> CompleteVerdictPublishAsync(IJobQueue jobs, VerdictPublication publication, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        return jobs.CompletePendingAsync(VerdictPublishDedupeKey(publication), cancellationToken);
+    }
+
     private static bool TryParse(string payload, out JsonElement root)
     {
         root = default;

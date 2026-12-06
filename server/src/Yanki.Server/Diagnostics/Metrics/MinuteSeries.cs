@@ -148,6 +148,19 @@ public static class MinuteSeriesCatalog
         new("ops.client_errors", YankiInstruments.Meters.Operations, YankiInstruments.Operations.ClientErrors, MinuteSeriesKind.Total,
             "Client error reports stored (a client release gone wrong shows here first).", YankiInstruments.Tags.Result, static v => Is(v, "stored")),
 
+        // Files (M4): what an operator acts on. A harmful or unscannable file, a check that slows (the share or the
+        // scanner), an upload part's latency, a sweeper pass that stopped (the share or SQL); the rest stays in the logs.
+        new("files.verdicts{outcome=harmful}", YankiInstruments.Meters.Files, YankiInstruments.Files.Verdicts, MinuteSeriesKind.Total,
+            "Files the scanner found harmful (each also writes event 4301 and an audit row).", "outcome", static v => Is(v, "harmful")),
+        new("files.verdicts{outcome=failed}", YankiInstruments.Meters.Files, YankiInstruments.Files.Verdicts, MinuteSeriesKind.Total,
+            "Files that could not be scanned (a part mismatch, a scanner error, the deadline): never downloadable.", "outcome", static v => Is(v, "failed")),
+        new("files.check_ms", YankiInstruments.Meters.Files, YankiInstruments.Files.CheckDuration, MinuteSeriesKind.Distribution,
+            "One file check on a worker node: read, hash and scan (a slow share or scanner shows here)."),
+        HttpRoute("/api/v1/uploads/{id}/parts/{part}", "One upload part (8 MiB): received, written, flushed and recorded before the answer."),
+        new("files.sweep_stopped", YankiInstruments.Meters.Files, YankiInstruments.Files.SweepPasses, MinuteSeriesKind.Total,
+            "Sweeper passes stopped before their end (share unavailable, SQL error, other failure; event 4070).", "result",
+            static v => Is(v, "share-unavailable") || Is(v, "sql-error") || Is(v, "failed")),
+
         // The process (the .NET runtime's own instruments).
         new("process.cpu_ms", RuntimeMeter, "dotnet.process.cpu.time", MinuteSeriesKind.Increase,
             "CPU time the process used in the minute (60,000 = one core busy).", Scale: 1000d),

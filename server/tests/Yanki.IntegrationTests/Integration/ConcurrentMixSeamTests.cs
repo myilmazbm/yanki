@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
+using Yanki.Core.Diagnostics;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
 using Yanki.Testing.Realtime;
@@ -58,10 +61,17 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     {
         using var cts = new CancellationTokenSource(Deadline);
         CancellationToken ct = cts.Token;
+
+        // m4-files-integration D: a ResyncRequired under load failed this test once (2026-12-05, a whole-suite run) and the
+        // frame does not say why; the nodes' counter does (one closed reason per send path). Recorded so the next failure
+        // names its cause, this test's three nodes apart from any other node in the process; the assertion is unchanged.
+        // Whether the failure can be made deterministic stays open until a failure has named its reason.
+        using var resyncs = new ResyncReasonRecorder();
         Guid[] users = await fixture.CreateUsersAsync(Actors + 3, "mix-", ct);
         Guid[] observers = users[Actors..];
 
         await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3);
+        resyncs.Own(Enumerable.Range(0, cluster.Count).Select(i => (object)cluster[i].Services.GetRequiredService<IMeterFactory>()));
         string ownerToken = await cluster.IssueTokenAsync(users[0], ct);
         Guid conversation = await cluster.CreateGroupAsync(0, ownerToken, users[1..], ct);
         string conversationId = conversation.ToString("D");
@@ -278,7 +288,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
             for (int node = 0; node < watchers.Count; node++)
             {
-                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, ct);
+                (List<long> appended, HashSet<long> live) = await WatchLiveAsync(watchers[node], conversationId, baseSeq, baseRev, expectedSeqs.Length, expectedRevs, resyncs.Describe, ct);
                 Assert.Equal(expectedSeqs, appended);
                 var missing = new HashSet<long>(expectedRevs);
                 missing.ExceptWith(live);
@@ -306,6 +316,61 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The reasons (tag <c>reason</c>) of every <c>ResyncRequired</c> counted in this test process while it lives, kept
+    /// apart by the meter's scope: a host's meters are made by its own <see cref="IMeterFactory"/>, so a measurement whose
+    /// meter came from one of this test's nodes' factories is this test's; every other one is another test's node
+    /// running at the same time, reported separately.
+    /// </summary>
+    private sealed class ResyncReasonRecorder : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly ConcurrentQueue<(object? Scope, string Reason)> _reasons = new();
+        private volatile object[] _own = [];
+
+        public ResyncReasonRecorder()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == YankiInstruments.Meters.Realtime && instrument.Name == YankiInstruments.Delivery.ResyncRequired)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == YankiInstruments.Tags.Reason)
+                    {
+                        _reasons.Enqueue((instrument.Meter.Scope, tag.Value as string ?? "?"));
+                    }
+                }
+            });
+            _listener.Start();
+        }
+
+        /// <summary>The meter factories of this test's nodes.</summary>
+        public void Own(IEnumerable<object> meterFactories) => _own = [.. meterFactories];
+
+        public string Describe()
+        {
+            object[] own = _own;
+            (object? Scope, string Reason)[] all = [.. _reasons];
+            string Group(IEnumerable<string> reasons)
+            {
+                string text = string.Join(", ", reasons.GroupBy(static r => r).Select(static g => $"{g.Key} x{g.Count()}"));
+                return text.Length == 0 ? "none" : text;
+            }
+
+            bool IsOwn((object? Scope, string Reason) r) => r.Scope is not null && own.Any(o => ReferenceEquals(o, r.Scope));
+            return $"this test's nodes: {Group(all.Where(IsOwn).Select(static r => r.Reason))}; " +
+                $"other nodes in the process: {Group(all.Where(r => !IsOwn(r)).Select(static r => r.Reason))}";
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     private static ClientFrame Send(string conversationId, string body) => new()
@@ -367,6 +432,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         long baseRev,
         int appendCount,
         long[] expectedRevs,
+        Func<string> resyncReasons,
         CancellationToken ct)
     {
         var appended = new List<long>(appendCount);
@@ -376,7 +442,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
         void Take(ServerFrame frame)
         {
-            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O}: {frame}");
+            Assert.True(frame.BodyCase != ServerFrame.BodyOneofCase.ResyncRequired, $"ResyncRequired at {DateTime.UtcNow:O} (ResyncRequired the nodes counted: {resyncReasons()}): {frame}");
             if (frame.BodyCase == ServerFrame.BodyOneofCase.MessageAppended
                 && frame.MessageAppended.Message.ConversationId == conversationId
                 && frame.MessageAppended.Message.Seq > baseSeq)

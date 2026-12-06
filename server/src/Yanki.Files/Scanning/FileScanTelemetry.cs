@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
 
 namespace Yanki.Files.Scanning;
@@ -12,17 +13,17 @@ namespace Yanki.Files.Scanning;
 /// </summary>
 public static class FileScanMetrics
 {
-    /// <summary>The meter (the files module's; the lead lists it in <c>YankiInstruments.Meters</c>).</summary>
-    public const string MeterName = "Yanki.Files";
+    /// <summary>The files module's meter.</summary>
+    public const string MeterName = YankiInstruments.Meters.Files;
 
     /// <summary>Verdicts written, by outcome, detail and kind.</summary>
-    public const string Verdicts = "yanki.files.verdicts";
+    public const string Verdicts = YankiInstruments.Files.Verdicts;
 
     /// <summary>One check's read (and scan) of a file, milliseconds, by mode.</summary>
-    public const string CheckDuration = "yanki.files.check_duration";
+    public const string CheckDuration = YankiInstruments.Files.CheckDuration;
 
     /// <summary>The provider call alone, milliseconds.</summary>
-    public const string ScanDuration = "yanki.files.scan_duration";
+    public const string ScanDuration = YankiInstruments.Files.ScanDuration;
 
     private static readonly Meter Meter = new(MeterName);
     private static readonly Counter<long> VerdictCounter = Meter.CreateCounter<long>(Verdicts, description: "File check verdicts written.");
@@ -69,53 +70,55 @@ public static class FileScanMetrics
 }
 
 /// <summary>
-/// The file check job's log events, ids 4300-4399 (m4-files-scan's range; the lead registers it in
-/// <c>YankiLogEventIds</c>). Ids, states and node ids only: never a file name, a user or a conversation.
+/// The file check job's log events, ids 4300-4399 (<c>YankiLogEventIds.FileScanFirst</c>). Ids, states and node ids only: never a file name, a user or a conversation.
 /// </summary>
 internal static partial class FileScanLog
 {
-    [LoggerMessage(EventId = 4300, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be scanned ({Detail}); it is never downloadable. Admin panel: files that could not be scanned.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be scanned ({Detail}); it is never downloadable. Admin panel: files that could not be scanned.")]
     public static partial void CouldNotBeScanned(ILogger logger, Guid attachmentId, string detail);
 
-    [LoggerMessage(EventId = 4301, Level = LogLevel.Warning, Message = "File {AttachmentId} was found harmful; its content is removed from the share and the row and an audit line stay.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 1, Level = LogLevel.Warning, Message = "File {AttachmentId} was found harmful; its content is removed from the share and the row and an audit line stay.")]
     public static partial void Harmful(ILogger logger, Guid attachmentId);
 
-    [LoggerMessage(EventId = 4302, Level = LogLevel.Warning, Message = "The content of harmful file {AttachmentId} could not be removed from the share now ({Error}); the sweeper removes it later.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 2, Level = LogLevel.Warning, Message = "The content of harmful file {AttachmentId} could not be removed from the share now ({Error}); the sweeper removes it later.")]
     public static partial void HarmfulRemovalDeferred(ILogger logger, Guid attachmentId, string error);
 
-    [LoggerMessage(EventId = 4303, Level = LogLevel.Warning, Message = "Files end 'not scanned' on this node: {Reason}. Run 'yanki doctor' (and 'yanki doctor --prove-scanner' after fixing the cause).")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 3, Level = LogLevel.Warning, Message = "Files end 'not scanned' on this node: {Reason}. Run 'yanki doctor' (and 'yanki doctor --prove-scanner' after fixing the cause).")]
     public static partial void NoValidProof(ILogger logger, string reason);
 
-    [LoggerMessage(EventId = 4304, Level = LogLevel.Warning, Message = "A file check attempt failed (attempt {Attempt} of {MaxAttempts}): {Error}")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 4, Level = LogLevel.Warning, Message = "A file check attempt failed (attempt {Attempt} of {MaxAttempts}): {Error}")]
     public static partial void AttemptFailed(ILogger logger, int attempt, int maxAttempts, string error);
 
-    [LoggerMessage(EventId = 4305, Level = LogLevel.Warning, Message = "The publication of a verdict could not be handed to an api node ({Error}); clients see the new revision at their next sync.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 5, Level = LogLevel.Warning, Message = "The direct publication of a verdict failed ({Error}); its publication job publishes it.")]
     public static partial void PublishLost(ILogger logger, string error);
 
-    [LoggerMessage(EventId = 4306, Level = LogLevel.Warning, Message = "The file check queue's maintenance failed ({Error}); it runs again shortly.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 6, Level = LogLevel.Warning, Message = "The file check queue's maintenance failed ({Error}); it runs again shortly.")]
     public static partial void MaintenanceFailed(ILogger logger, string error);
 
-    [LoggerMessage(EventId = 4307, Level = LogLevel.Error, Message = "The file check job cannot run on this node: no verdict writer is registered. Completed uploads stay 'scanning'.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 7, Level = LogLevel.Error, Message = "The file check job cannot run on this node: no verdict writer is registered. Completed uploads stay 'scanning'.")]
     public static partial void NoVerdictWriter(ILogger logger);
 
-    [LoggerMessage(EventId = 4308, Level = LogLevel.Information, Message = "The file check queue requeued {Stale} stale job(s) and gave {Orphans} pending file(s) a job.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 8, Level = LogLevel.Information, Message = "The file check queue requeued {Stale} stale job(s) and gave {Orphans} pending file(s) a job.")]
     public static partial void Maintained(ILogger logger, int stale, int orphans);
 
-    [LoggerMessage(EventId = 4309, Level = LogLevel.Warning, Message = "The verdict of file {AttachmentId} was not written: this worker's claim was taken over.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 9, Level = LogLevel.Warning, Message = "The verdict of file {AttachmentId} was not written: this worker's claim was taken over.")]
     public static partial void ClaimLost(ILogger logger, Guid attachmentId);
 
-    [LoggerMessage(EventId = 4311, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be read from the share now ({Error}); it is checked again shortly, until its scan deadline.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 11, Level = LogLevel.Warning, Message = "File {AttachmentId} could not be read from the share now ({Error}); it is checked again shortly, until its scan deadline.")]
     public static partial void ShareUnavailable(ILogger logger, Guid attachmentId, string error);
 
-    [LoggerMessage(EventId = 4312, Level = LogLevel.Information, Message = "A file check was interrupted by node shutdown; the file is given a new job (no attempt spent).")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 12, Level = LogLevel.Information, Message = "A file check was interrupted by node shutdown; the file is given a new job (no attempt spent).")]
     public static partial void Interrupted(ILogger logger);
 
-    [LoggerMessage(EventId = 4313, Level = LogLevel.Warning, Message = "The scanner proof on this node expires at {ExpiresAt:u} (in {Days} day(s)); after that files end 'not scanned'. Run 'yanki doctor --prove-scanner' before then.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 13, Level = LogLevel.Warning, Message = "The scanner proof on this node expires at {ExpiresAt:u} (in {Days} day(s)); after that files end 'not scanned'. Run 'yanki doctor --prove-scanner' before then.")]
     public static partial void ProofExpiresSoon(ILogger logger, DateTime expiresAt, int days);
 
-    [LoggerMessage(EventId = 4314, Message = "Microsoft Defender's status on this node: {Status}.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 14, Message = "Microsoft Defender's status on this node: {Status}.")]
     public static partial void DefenderStatus(ILogger logger, LogLevel level, string status);
 
-    [LoggerMessage(EventId = 4310, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 15, Level = LogLevel.Information, Message = "A verdict published directly could not complete its publication job ({Error}); the job publishes the same revision once more.")]
+    public static partial void PublishJobNotCompleted(ILogger logger, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 10, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
 }

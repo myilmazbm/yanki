@@ -157,6 +157,31 @@ public sealed class JobQueueTests(YankiDatabaseFixture fixture) : IClassFixture<
         Assert.NotEqual(first, third);
     }
 
+    /// <summary>
+    /// Completing by key takes only a pending job: one a worker holds stays its own (its claim completes it), and the
+    /// completed one is never handed out.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Completing_by_key_takes_a_pending_job_and_leaves_a_claimed_one()
+    {
+        var queue = fixture.Resolve<IJobQueue>();
+        var jobType = NewType("by-key");
+        var pendingKey = "by-key:" + Guid.NewGuid().ToString("N");
+        var claimedKey = "by-key:" + Guid.NewGuid().ToString("N");
+
+        var pending = await queue.EnqueueAsync(jobType, "{}", dedupeKey: pendingKey, cancellationToken: CancellationToken.None);
+        Assert.True(await queue.CompletePendingAsync(pendingKey, CancellationToken.None));
+        Assert.Equal(JobState.Succeeded, await StateAsync(pending));
+        Assert.False(await queue.CompletePendingAsync(pendingKey, CancellationToken.None));
+        Assert.Empty(await queue.ClaimAsync("w", [jobType], 10, CancellationToken.None));
+
+        await queue.EnqueueAsync(jobType, "{}", dedupeKey: claimedKey, cancellationToken: CancellationToken.None);
+        var claim = Assert.Single(await queue.ClaimAsync("w", [jobType], 10, CancellationToken.None));
+        Assert.False(await queue.CompletePendingAsync(claimedKey, CancellationToken.None));
+        Assert.Equal(JobState.Running, await StateAsync(claim.Id));
+        Assert.True(await queue.CompleteAsync(claim, CancellationToken.None));
+    }
+
     [RequiresSqlServerFact]
     public async Task Claims_of_a_dead_worker_are_requeued_once_they_go_stale()
     {

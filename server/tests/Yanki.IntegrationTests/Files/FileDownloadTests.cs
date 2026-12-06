@@ -146,15 +146,23 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         Assert.Equal(nowhere, await GetAsync(s.Bob, Url(s, thumbnailGone) + "/preview"));
 
         // Not scanned (K5): refused while the policy says no, served once it says yes (the policy is read per request
-        // through the reader's cache; the admin write invalidates it on its node, as here).
+        // through the reader's cache; the admin write invalidates it on its node, as here). The policy row is shared by
+        // the class's tests: it is turned off again whatever happens here.
         Guid notScanned = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Skipped);
         Assert.Equal(refused, await GetAsync(s.Bob, Url(s, notScanned)));
-        await SetUnscannedDownloadAsync(s, allowed: true);
-        Answer served = await GetAsync(s.Bob, Url(s, notScanned));
-        Assert.Equal(200, served.Status);
-        Assert.Equal(bytes, served.Bytes);
-        Assert.Equal(refused, await GetAsync(s.Bob, Url(s, harmfulStillThere)));
-        await SetUnscannedDownloadAsync(s, allowed: false);
+        try
+        {
+            await SetUnscannedDownloadAsync(s, allowed: true);
+            Answer served = await GetAsync(s.Bob, Url(s, notScanned));
+            Assert.Equal(200, served.Status);
+            Assert.Equal(bytes, served.Bytes);
+            Assert.Equal(refused, await GetAsync(s.Bob, Url(s, harmfulStillThere)));
+        }
+        finally
+        {
+            await SetUnscannedDownloadAsync(s, allowed: false);
+        }
+
         Assert.Equal(refused, await GetAsync(s.Bob, Url(s, notScanned)));
     }
 

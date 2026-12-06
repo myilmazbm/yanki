@@ -284,10 +284,11 @@ public sealed partial class FileSweeper(
 
             await store.DeleteAsync(BlobKeys.Temporary(session.Id), cancellationToken).ConfigureAwait(false);
 
-            // A session that completed and was then cancelled (the upload's cancel deletes the rows first, marks the session
-            // cancelled and leaves to this pass what the share refused) may still have its file at the final key. The key
-            // is made from the database's own id, no row has that id, and a fenced session can never complete again, so
-            // nothing can reference that file. The temporary object goes first, so a move still in flight cannot land after.
+            // A session that completed and was then cancelled may still have its file at the final key when no row has its
+            // id any more (a row removed by hand, or by an older build whose cancel deleted rows before content; today's
+            // cancel condemns the row and the deleted pass removes content first). The key is made from the database's own
+            // id, no row has that id, and a fenced session can never complete again, so nothing can reference that file.
+            // The temporary object goes first, so a move still in flight cannot land after.
             if (session.Id.Version == 7)
             {
                 await store.DeleteAsync(BlobKeys.Final(session.Id), cancellationToken).ConfigureAwait(false);
@@ -342,9 +343,11 @@ public sealed partial class FileSweeper(
     }
 
     /// <summary>
-    /// Rows condemned (a deleted message's attachments; an unbound file whose removal was interrupted) at least
-    /// <see cref="FilesOptions.DeletedContentGraceDays"/> ago: their thumbnails' and their own content, then the rows.
-    /// Harmful rows are not read: their content is the harmful pass's and their row stays (K7).
+    /// Condemned rows: a deleted message's attachments once <see cref="FilesOptions.DeletedContentGraceDays"/> have passed
+    /// (the grace exists so that a restored older backup still finds the files of the messages it brings back, so it
+    /// applies only to rows bound to a message); a condemned row no message bound (a cancelled upload whose cancel could not
+    /// finish, an unbound file whose removal was interrupted, their thumbnails) at once. Their thumbnails' and their own
+    /// content, then the rows. Harmful rows are not read: their content is the harmful pass's and their row stays (K7).
     /// </summary>
     private Task<FileSweepOutcome> SweepDeletedAsync(Tally tally, CancellationToken cancellationToken)
     {
@@ -539,12 +542,12 @@ public sealed partial class FileSweeper(
     }
 
     /// <summary>
-    /// Lists the final files month by month and counts those no attachment row names. They are never deleted. Such a file
-    /// comes from a database restored from a backup older than the file, a database that is not this share's, a row
-    /// removed by hand (in the last two it is still referenced by the right database), or from the upload's cancel of a
-    /// completed upload, which deletes the rows before the content: when the share refuses that delete, the sessions pass
-    /// removes the file while the cancelled session exists, and once the check job has removed the session nothing in SQL
-    /// names it any more. Whether such files may be deleted is the lead's decision (docs/operations.md 13.4).
+    /// Lists the final files month by month and counts those no attachment row names. They are never deleted (the lead's
+    /// decision, docs/m4-plan.md "Dalga 1'in durumu"). In normal operation no path creates one: every removal deletes the
+    /// content before the row (the cancel condemns the row first), and a crash between the steps leaves a row, never a
+    /// file alone. Such a file comes from a database restored from a backup older than the file, a database that is not
+    /// this share's, a row removed by hand (in the last two it is still referenced by the right database), the M4
+    /// migration's down step, or a committed row lost by the database itself (docs/operations.md 13.4).
     /// </summary>
     private async Task<FileSweepOutcome> ListFinalFilesAsync(Tally tally, CancellationToken cancellationToken)
     {
@@ -702,16 +705,16 @@ public sealed partial class FileSweeper(
         return new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
     }
 
-    [LoggerMessage(EventId = 4070, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass stopped before its end ({Reason}, {Error}); it had removed {Removed} and repaired {Repaired} objects, nothing half done was deleted, and the rest waits for the next run (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass stopped before its end ({Reason}, {Error}); it had removed {Removed} and repaired {Repaired} objects, nothing half done was deleted, and the rest waits for the next run (docs/operations.md 13.6).")]
     private static partial void LogPassStopped(ILogger logger, string pass, string reason, long removed, long repaired, string error);
 
-    [LoggerMessage(EventId = 4071, Level = LogLevel.Information, Message = "The file sweeper's {Pass} pass removed {Removed} and repaired {Repaired} objects (reached its bound: {Partial}).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 1, Level = LogLevel.Information, Message = "The file sweeper's {Pass} pass removed {Removed} and repaired {Repaired} objects (reached its bound: {Partial}).")]
     private static partial void LogPassDone(ILogger logger, string pass, long removed, long repaired, bool partial);
 
-    [LoggerMessage(EventId = 4072, Level = LogLevel.Warning, Message = "The file sweeper found {Count} files under files/ that no attachment row names; they are kept (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 2, Level = LogLevel.Warning, Message = "The file sweeper found {Count} files under files/ that no attachment row names; they are kept (docs/operations.md 13.6).")]
     private static partial void LogOrphans(ILogger logger, long count);
 
-    [LoggerMessage(EventId = 4073, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass left objects it cannot resolve: {Conflicts} with both a temporary and a final file, {Missing} with neither, {Foreign} with a key it did not make (docs/operations.md 13.6).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileSweeperFirst + 3, Level = LogLevel.Warning, Message = "The file sweeper's {Pass} pass left objects it cannot resolve: {Conflicts} with both a temporary and a final file, {Missing} with neither, {Foreign} with a key it did not make (docs/operations.md 13.6).")]
     private static partial void LogUnresolved(ILogger logger, string pass, long conflicts, long missing, long foreign);
 
     private sealed class Tally

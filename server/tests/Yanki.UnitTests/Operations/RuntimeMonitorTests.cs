@@ -7,8 +7,18 @@ namespace Yanki.UnitTests.Operations;
 /// The monitor's collection log (m3-gc): each suspension for a collection becomes one row that says what the collection
 /// was and where its pause went, from the runtime's own events.
 /// </summary>
+/// <remarks>
+/// Not run in parallel with other tests (m4-files-integration D): the log records every collection of the process, and a
+/// blocking generation-2 collection another test caused at the same moment (not compacting) was once taken for this
+/// class's forced compacting one ("a forced compacting collection compacted", three whole-suite runs). Alone, the only
+/// blocking generation-2 collections are the ones the tests force.
+/// </remarks>
+[Collection(Name)]
 public sealed class RuntimeMonitorTests
 {
+    /// <summary>The non-parallel collection of these tests.</summary>
+    public const string Name = "RuntimeMonitor (alone)";
+
     [Fact]
     public async Task A_collection_becomes_a_row_with_its_generation_its_pause_and_its_parts()
     {
@@ -102,3 +112,7 @@ public sealed class RuntimeMonitorTests
         return document.RootElement.GetProperty("gc").Clone();
     }
 }
+
+/// <summary>Runs <see cref="RuntimeMonitorTests"/> after every parallel collection, alone.</summary>
+[CollectionDefinition(RuntimeMonitorTests.Name, DisableParallelization = true)]
+public sealed class RuntimeMonitorAlone;
