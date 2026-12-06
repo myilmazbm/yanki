@@ -163,7 +163,7 @@ public sealed class UploadStallTests(YankiDatabaseFixture fixture) : IClassFixtu
         Assert.True(silent.IsCompleted, $"the silent part's stream was not ended (stalls counted: {stalls.Value})");
         Exception reset = await Assert.ThrowsAnyAsync<Exception>(() => silent);
         Assert.True(
-            reset is HttpRequestException { InnerException: HttpProtocolException } or HttpProtocolException,
+            reset is HttpRequestException { InnerException: HttpProtocolException } or HttpProtocolException or OperationCanceledException, // the RST_STREAM, seen while the body is still being sent or after
             $"the silent stream ended with {reset.GetType().Name} ({reset.InnerException?.GetType().Name}): {reset.Message}");
         Assert.True(stalls.Value >= 1);
 
