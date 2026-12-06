@@ -558,11 +558,13 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
  * and `WM_ENDSESSION` (`--test-presence session-query|session-end|session-called-off`); nothing is sent to Windows.
  * 1. An end called off gives the page back: hidden and not active at the query, visible and active after the call-off
  *    (the case that could leave the window stuck in "leaving").
- * 2. An end that goes ahead: a draft typed just before, the query and the end, then the process ended the hard way as
- *    Windows ends it at the end of a session (no quit, no grace): the draft is there at the next start. A build without
- *    the handler (`DESKTOP_SHELL_EXE`) ignores the switch, the page stays visible until the process is gone, and the
- *    draft is lost. The page is idle here: the shell adds no wait at a session end, so a page busy on its way out
- *    (`SESSION_BUSY_MS`, as `DRAFT_BUSY_MS` in `draftquit`) keeps its draft only if Windows leaves it the time.
+ * 2. An end that goes ahead: a draft typed just before, the query, the end `SESSION_GAP_MS` later (300 ms: Windows
+ *    sends it once every program answered; the shell adds no wait of its own), then the process ended the hard way as
+ *    Windows ends it (no quit, no grace): the draft is there at the next start. The page is busy for a moment on its way
+ *    out (`SESSION_BUSY_MS`, 150 ms, as `DRAFT_BUSY_MS` in `draftquit`). A build without the handler
+ *    (`DESKTOP_SHELL_EXE`) ignores the switch: the page learns it is hidden only when the process is gone, and the busy
+ *    page's draft is lost. (An idle page keeps it on both builds: WebView2 hides the page when its host goes and the
+ *    page's write starts at once.)
  */
 async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
   const { rig } = ctx;
@@ -571,7 +573,8 @@ async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
   expect(conversationId !== undefined, 'the user has no conversation');
   // Short folder names: the WebView2 profile's deepest files come near the 260-character path limit.
   const data = copyOf(ctx, await template(ctx, 'end-template', ordinal, false), 'end');
-  const busy = Number(process.env.SESSION_BUSY_MS ?? '0');
+  const busy = Number(process.env.SESSION_BUSY_MS ?? '150');
+  const gap = Number(process.env.SESSION_GAP_MS ?? '300');
   const draft = `oturum kapanmadan hemen önce ${String(Date.now())}`;
   const port = await freePort();
   const first = await withShell(
@@ -625,6 +628,9 @@ async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
         expect(typed === draft, `typed: ${String(typed)}`);
         const typedAt = Date.now();
         await say(shell, 'session-query');
+        // Windows says the session ends once every program has answered its question: the gap is Windows's, not the
+        // shell's (it adds none).
+        await sleep(gap);
         await say(shell, 'session-end');
         // As Windows ends a process at the end of the session: at once, without asking it.
         const killedAt = Date.now();
@@ -638,6 +644,7 @@ async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
           asked,
           calledOff,
           busyMs: busy,
+          gapMs: gap,
           typedToKillMs: killedAt - typedAt,
           hiddenToKillMs: hidden === undefined ? null : Math.round(killedAt - hidden.t),
         };
