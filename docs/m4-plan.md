@@ -1029,6 +1029,33 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   pay yapılandırılmışken bugünkü gibi Error.
   Ön koşul betiği düzeltildi (yeni kurulumda henüz kurulmamış veritabanını hata sayıyordu; var olup açılamayan
   veritabanını artık ayrı söyler). (a) ve (b) düzeltildikten sonra gerçek hizmette yeniden görülür (K2b penceresinde).
+- **CI'ın gösterdiklerinin iki düzeltme paketi birleşti** (2026-12-08; ikisi de yazıldı, bağımsız okundu, düzeltildi).
+  `m4-ci-desktop-fixes`: (a) `basics` senaryosu koşucuda (`DESKTOP_REAL_FOCUS=1`) önce başka bir programı öne alır,
+  kabuğun kendi yoklamasıyla o programın önde olduğunu görür ve ancak sonra yargılar; sahne kurulamadıysa bunu söyler
+  ("kabuğun penceresi yargılanmadı"); anahtarsız (sahibin makinesinde) bugünkü gibi koşar. (b) Kurulum provası,
+  makine kurulumu varken kaldırılan kullanıcı kopyasından geriye ne kaldığını satır satır yazar (kayıt değerleri,
+  bağlantı işleyicisi, kısayol, program klasörü, Windows Installer'ın kullanıcı için listelediği, kaldırma günlüğünün
+  "başka istemci var" diye bıraktığı bileşenler) ve sonunda koşucuyu ürünsüz bırakır; ürünün ve işletim belgesinin ne
+  yapacağına lider bu satırları gördükten sonra karar verir. (c) Yalnız gerçek kurulumun koşturduğu kodu koşmadan
+  önce okuyan üç okuyucunun (her bulgu bir başka okuyucuya çürüttürüldü) doğrulanan yedi bulgusu uygulandı; bunların
+  en önemlisi, koşunun imza kimliğini kaldıran adımın, kimliği üreten adım yarıda kaldığında hiçbir şey bulamayıp yine
+  de "kaldırıldı" demesiydi (artık sertifikaları koşunun kendi etiketiyle de arar).
+  `m4-ci-server-tests`: üç test de testin kusuruydu, üründe kusur yok. Gerçek tarayıcı testi, sağlayıcı kayıtlı olup
+  "hazır değilim" (0x80070015) dediğinde ürünün sözünü doğrular (sonuç hata hükmüdür: ne "temiz" ne "zararlı");
+  başka her hata bugünkü gibi testi düşürür. Ürünün bu yanıtı hiçbir yoldan "temiz"e çevirmediği ayrıca okundu
+  (tarayıcı, denetim işi, kanıt, `doctor`). Kimlik dikişi testlerinde 15 sn'lik bekçi düğümün açılışını ve hazırlığı
+  da sayıyordu; artık yalnız testin konusunu sayar, adım süreleri test çıktısına yazılır. **Liderin kararı:** sohbet
+  yazma testleri kendi koleksiyonunda tek başına koşar (64 eşzamanlı gönderenli testi koşucuda 70 sn sürdü ve yanında
+  koşan sınıfları 9–85 kat yavaşlattı).
+  `m4-ci-web-tests` (ek turu sürüyor) **gerçek bir ürün kusuru buldu**: eski sürümlü bir sekmenin "burada kullan"
+  isteği, yeni sürümlü sekme henüz açılırken (yükseltme sürerken) gönderilip açılış bittikten sonra ulaşırsa, çalışan
+  sekme uygulamayı o sekmeye bırakıyordu (2026-12-06 kararı yalnız "açılmakta olan" sahibi korumuştu). Düzeltme: daha
+  yüksek şemalı sahip, hangi evrede olursa olsun daha düşük şemalı isteğe uygulamayı bırakmaz. Kabul edilen sonucu:
+  `indexedDB.databases()` olmayan bir tarayıcıda eski sekme, yeni sekme kapanana kadar "öteki sekmeyi kapatın" notuyla
+  bekler (desteklenen tarayıcıların ve WebView2'nin hepsinde bu çağrı vardır).
+- **`main` doğrulandı** (2026-12-08 09:20Z, `b60a926`): web uçtan uca 45 akış, .NET 1.935 test ve 20 atlanan (sözleşme
+  150, bütünleştirme 810, arama 103, birim 794, yük araçları 78), kabuk 62 test iki kez, bildirim denetimi ve karar
+  testleri, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
