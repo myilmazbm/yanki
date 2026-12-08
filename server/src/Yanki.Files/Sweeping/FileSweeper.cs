@@ -84,6 +84,14 @@ public sealed partial class FileSweeper(
     /// <summary>An unstored row younger than this is left to the complete that is writing it.</summary>
     public static readonly TimeSpan UnstoredMinimumAge = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// A harmful row without its audit line is taken as one whose finisher ended (<see cref="FileContentLoss"/>) only once
+    /// its harmful state is this old: until then the request or job that committed it may still be writing the line with
+    /// its finding. Far above a finisher's few statements, and above the clock difference of nodes in one domain (Kerberos
+    /// refuses more than five minutes).
+    /// </summary>
+    public static readonly TimeSpan UnfinishedHarmfulMinimumAge = TimeSpan.FromMinutes(15);
+
     /// <summary>The first month whose final folder the listing reads (no file key is older than M4).</summary>
     public static readonly DateTimeOffset FirstFileMonth = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -371,7 +379,9 @@ public sealed partial class FileSweeper(
 
     /// <summary>
     /// Harmful files whose content is still there (K7): their content goes, the row stays with <c>content_deleted_at</c>.
-    /// Then the thumbnails of harmful files whose content is still there (the verdict deletes them too, docs/protocol.md
+    /// A row without its <c>file.harmful</c> audit line first gets it (the process that committed it ended before it wrote
+    /// it: <see cref="FileContentLoss.RecordMissedHarmfulAuditAsync"/>); such a row younger than
+    /// <see cref="UnfinishedHarmfulMinimumAge"/> is left to its own finisher and waits for the next run. Then the thumbnails of harmful files whose content is still there (the verdict deletes them too, docs/protocol.md
     /// "Küçük resim"; a delete that failed then is finished here, also once the file's own content is gone).
     /// </summary>
     private async Task<FileSweepOutcome> SweepHarmfulAsync(Tally tally, CancellationToken cancellationToken)
@@ -381,7 +391,7 @@ public sealed partial class FileSweeper(
             tally,
             after => sql.ReadHarmfulAsync(after, BatchSize, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
-            file => RemoveHarmfulContentAsync(file, sql.MarkContentDeletedAsync, now, cancellationToken),
+            file => RemoveHarmfulFileAsync(file, now, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         FileSweepOutcome thumbnails = await PagedAsync(
             tally,
@@ -390,6 +400,18 @@ public sealed partial class FileSweeper(
             thumbnail => RemoveHarmfulContentAsync(thumbnail, sql.MarkHarmfulThumbnailContentDeletedAsync, now, cancellationToken),
             cancellationToken).ConfigureAwait(false);
         return files == FileSweepOutcome.Partial ? files : thumbnails;
+    }
+
+    private async Task<FileSweepResult> RemoveHarmfulFileAsync(SweepAttachment file, DateTime now, CancellationToken cancellationToken)
+    {
+        if (loss is not null
+            && FinalKeyOf(file) is not null
+            && await loss.RecordMissedHarmfulAuditAsync(file.Id, now - UnfinishedHarmfulMinimumAge, cancellationToken).ConfigureAwait(false) == MissedAudit.TooYoung)
+        {
+            return FileSweepResult.Waiting; // Its finisher may be writing the line now; removing the content would hide the row from the next run.
+        }
+
+        return await RemoveHarmfulContentAsync(file, sql.MarkContentDeletedAsync, now, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<FileSweepResult> RemoveHarmfulContentAsync(

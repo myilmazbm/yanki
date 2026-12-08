@@ -420,7 +420,9 @@ public sealed partial class FileUploads(
     /// row, as everywhere in the files module: the transaction marks the sessions cancelled and condemns the completed rows
     /// (so no send can bind them, every later request is 404 and the unbound limit no longer counts them); after the
     /// commit the objects are deleted, and only then the rows and sessions whose objects are gone. What the share refuses
-    /// stays condemned (or cancelled) for the sweeper, which removes the content and then the row.
+    /// stays condemned (or cancelled) for the sweeper, which removes the content and then the row. The request's token stops
+    /// the cancel only before its transaction commits; the removal after it runs to its end (<see cref="FileCheckProcessor.AfterCommit"/>),
+    /// so a part's loss that cancelled the upload still records why.
     /// </summary>
     public async Task<UploadRefusal> CancelAsync(Guid userId, Guid id, CancellationToken cancellationToken)
     {
@@ -430,6 +432,7 @@ public sealed partial class FileUploads(
             return plan.Refusal;
         }
 
+        CancellationToken afterCommit = FileCheckProcessor.AfterCommit;
         var goneRows = new List<Guid>(plan.Rows.Count);
         var goneSessions = new List<Guid>(plan.Sessions.Count);
         if (share.IsAvailable)
@@ -439,8 +442,8 @@ public sealed partial class FileUploads(
                 // Only the key the row's own id makes (a row never deletes another row's file; the sweeper reports such a
                 // row). The temporary object first, then the final key: a move still in flight cannot land after.
                 if (string.Equals(row.ObjectKey, BlobKeys.Final(row.Id), StringComparison.Ordinal)
-                    && await TryDeleteAsync(BlobKeys.Temporary(row.Id), cancellationToken).ConfigureAwait(false)
-                    && await TryDeleteAsync(row.ObjectKey, cancellationToken).ConfigureAwait(false))
+                    && await TryDeleteAsync(BlobKeys.Temporary(row.Id), afterCommit).ConfigureAwait(false)
+                    && await TryDeleteAsync(row.ObjectKey, afterCommit).ConfigureAwait(false))
                 {
                     goneRows.Add(row.Id);
                     if (plan.Sessions.Contains(row.Id))
@@ -453,7 +456,7 @@ public sealed partial class FileUploads(
             foreach (Guid session in plan.Sessions)
             {
                 if (!plan.Rows.Any(row => row.Id == session)
-                    && await TryDeleteAsync(BlobKeys.Temporary(session), cancellationToken).ConfigureAwait(false))
+                    && await TryDeleteAsync(BlobKeys.Temporary(session), afterCommit).ConfigureAwait(false))
                 {
                     goneSessions.Add(session);
                 }
@@ -464,7 +467,7 @@ public sealed partial class FileUploads(
         {
             try
             {
-                await store.FinishCancelAsync(plan.ConversationId, goneRows, goneSessions, Now(), cancellationToken).ConfigureAwait(false);
+                await store.FinishCancelAsync(plan.ConversationId, goneRows, goneSessions, Now(), afterCommit).ConfigureAwait(false);
             }
             catch (DataUnavailableException)
             {
@@ -489,16 +492,17 @@ public sealed partial class FileUploads(
     {
         if (infected && upload.Kind == AttachmentKind.File)
         {
-            // Once the harmful row is committed nothing else finishes it (no check job exists for it, and the sweeper's
-            // harmful pass writes no audit line and no event): the finishing calls run whatever the client does meanwhile,
-            // as the download's refused send does (every statement keeps its command time-out).
+            // The request's token stops this only before the harmful row is committed (by RecordRefusedAsync here, by the
+            // verdict's write for a row a complete wrote meanwhile); what follows the commit runs to its end whatever the
+            // client does (FileCheckProcessor.AfterCommit). Before the commit, the client's repeat of the part meets the
+            // refused object again; if it never comes, the sweeper removes the object with the session.
             switch (await store.RecordRefusedAsync(upload.Id, userId, BlobKeys.Final(upload.Id), loss!.NodeId, Now(), cancellationToken).ConfigureAwait(false))
             {
                 case RecordRefused.Written:
-                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part, CancellationToken.None).ConfigureAwait(false);
+                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
                 case RecordRefused.RowExists:
-                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, CancellationToken.None).ConfigureAwait(false);
+                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
             }
         }
@@ -509,8 +513,7 @@ public sealed partial class FileUploads(
             DateTime opened = upload.SessionExpiresAt is { } expires ? expires - FileContract.UploadSessionLifetime : Now();
             await loss!.RecordUploadInfectedAsync(
                 new LostUpload(upload.Id, upload.Kind, upload.ThumbnailOf, upload.UploaderId, upload.Size, upload.MediaType, opened),
-                FileContentLoss.Sites.Part,
-                cancellationToken).ConfigureAwait(false);
+                FileContentLoss.Sites.Part).ConfigureAwait(false);
         }
         else
         {
