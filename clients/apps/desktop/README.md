@@ -60,7 +60,10 @@ gösterilen pencerede sayfa `focus` olayı alıyordu; açık sohbete gelen mesaj
 ## Pencerenin gösterilmesi ve ön plan (`ui::show_plan`)
 
 Pencere kişinin istediği yerde öne gelmeyi ister; kimsenin istemediği gösterme ön planı istemez. Bir sohbet uygulaması, kişi
-başka bir programda yazarken klavyeyi kendiliğinden almamalıdır. Windows ön planı, kişinin son girdisi yakınsa arka plandaki
+başka bir programda yazarken klavyeyi kendiliğinden almamalıdır. **Kabuk ön planı hiçbir yolda zorlamaz ve yapay girdi
+göndermez:** her yol Windows'a en çok bir kez, olağan çağrıyla sorar ve Windows karar verir. Windows reddederse pencere
+olduğu yerde kalır ve Windows bunu kendi yoluyla, görev çubuğu düğmesini yakıp söndürerek bildirir; kabuk yeniden denemez,
+başka bir iş parçacığının girdisine bağlanmaz, ön plan kilidini değiştirmez, tuş göndermez. Windows ön planı, kişinin son girdisi yakınsa arka plandaki
 bir sürece vermez; birkaç dakikadır klavyeye ve fareye dokunulmamış bir masaüstünde (ön plan kilidinin süresi dolmuştur,
 `SetForegroundWindow`, "Remarks") her isteği verir. CI koşucusu da böyledir.
 
@@ -89,17 +92,44 @@ kaydetmez; bu yol denenmedi). Kimsenin istemediği ve iki anahtardan birini taş
 | ---------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------- |
 | İlk boyama                                                             | Yukarıdaki tablo     | `ShowCause::PersonStart` ya da `UpdaterRelaunch`                                          |
 | Sayfanın yüklenmesi, gezinme, köken doğrulaması                        | Hayır                | Pencereye ya da WebView'e hiçbir odak çağrısı yoktur                                      |
-| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim | Evet                 | Kişinin kendi eylemi (`ShowCause::PersonAct`)                                             |
-| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                  | Evet                 | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`) |
+| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim | Evet, bir kez        | Kişinin kendi eylemi (`ShowCause::PersonAct`): tek `SetForegroundWindow`                  |
+| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                  | Evet, bir kez        | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`) |
 | Sınama derlemesinin `--test-show`'u                                    | Hayır                | `ui::show_without_activation`                                                             |
 
 Kişinin açılışı (`PersonStart`) bu paketten önceki ilk boyama gibidir: tao'nun `show()`'u (`SW_SHOW`) ön planı bir kez
-ister; kaydedilmiş büyütülmüş durum ikinci bir istek olmadan uygulanır. `set_focus()` çağrılmaz: tao'nunki Windows reddedince
-yapay bir Alt tuşu basışıyla (`SendInput`) yeniden dener (`force_window_active`); bir başlatma ön planı zorlamaz. Yankı'yı
-başlatıp başka bir pencereye geçen kişi, Windows'un kendi ön plan kuralıyla klavyesini korur. Kişinin çalışan kabuktaki
-eylemi (`PersonAct`: tepsi, bildirim, ikinci başlatma) bu paketten önce olduğu gibi tao'dan geçer: `show()`, gerekirse
-küçültmeden geri alma ve büyütme, `set_focus()`. Ön planı zorlayabilen tek yol budur: Windows reddederse tao'nun
-`set_focus()`'u yukarıdaki yapay Alt basışıyla yeniden dener.
+ister; kaydedilmiş büyütülmüş durum ikinci bir istek olmadan uygulanır. Yankı'yı başlatıp başka bir pencereye geçen kişi,
+Windows'un kendi ön plan kuralıyla klavyesini korur. Kişinin çalışan kabuktaki eylemi (`PersonAct`: tepsi, menü, bildirim,
+ikinci başlatma) pencereyi tao'dan gösterir (`show()`; sessiz gösterilmiş pencerede tao'yu yeniden uyumlu yapar), küçültülmüşse
+geri alır (`SW_RESTORE`), kaydedilmiş büyütülmüş durumu etkinleştirmeden uygular ve en sonda ön planı **bir kez**, olağan
+`SetForegroundWindow` ile ister (`ui::ask_foreground`; sonucu logda `window.shown`'un `foregroundGranted`'ı). tao'nun
+`set_focus()`'u hiçbir yerde çağrılmaz: Windows reddedince yapay bir Alt tuşu basışıyla (`SendInput`) yeniden dener (tao 0.38
+`force_window_active`). `src-tauri/clippy.toml` bu çağrıyı, `SendInput`/`keybd_event`/`mouse_event`'i, ön plan kilidini ve
+`SwitchToThisWindow`'u yasaklar; `SetForegroundWindow`'a yalnız `ui::ask_foreground` izinlidir (`allow` ile).
+
+Windows'un olağan isteği neden verdiği (`SetForegroundWindow`, "Remarks": son girdiyi alan, ön plandaki süreç, ön plandaki
+sürecin başlattığı süreç, `AllowSetForegroundWindow` ile hak devredilen süreç ister ve alır; ön plan kilidinin süresi
+dolmuşsa her süreç):
+
+- **Tepsi simgesi:** tıklamayı Gezgin alır ve simgenin penceresine iletir. Üreticinin örneği (Windows SDK, NotificationIcon)
+  seçimde açılır pencereyi gösterip düz `SetForegroundWindow` çağırır; `TrackPopupMenu`'nun açıklaması simge sahibinin
+  menüden önce kendi penceresini aynı çağrıyla öne almasını ister. tray-icon da menüden önce bunu yapar (zorlamadan).
+  Gezgin'in hakkı nasıl devrettiği bu sayfalarda yazılı değildir; olağan durumda verildiği üreticinin örneklerine dayanır.
+- **Tepsi menüsü:** menünün komutu `TrackPopupMenu` döndükten sonra gelir; o an menü kapalıdır ve ön plandaki süreç kabuğun
+  kendisidir (tray-icon menüden önce gizli penceresini öne almıştır): "ön plandaki süreç" koşulu.
+- **Bildirim:** üreticinin hızlı başlangıcı ("Sending a toast notification from the desktop") etkinleştirme geri çağrısında
+  pencerenin öne getirilmesini ister; Windows App SDK'nın geçiş kılavuzundaki yardımcı `SW_RESTORE` ve düz
+  `SetForegroundWindow` kullanır. Kabuk aynısını yapar.
+- **İkinci başlatma:** kişinin başlattığı süreç (Başlat menüsü, Gezgin) ön plandaki sürecin başlattığı süreçtir; tek örnek
+  eklentisi (2.5.5, `platform_impl/windows.rs`, ilk örneğe iletiden önce) `AllowSetForegroundWindow(pid)` ile hakkı ilk
+  örneğe devreder.
+- **Tarayıcıdan ya da başka bir programdan bağlantı:** tıklamayı alan ön plandaki program protokolün komut satırını başlatır;
+  kabuk çalışıyorsa bu bir ikinci başlatmadır (yukarıdaki devir), çalışmıyorsa kişinin açılışıdır.
+
+Etkinleşmeden sonra klavye sayfadadır, kabuğun bir odak çağrısı olmadan: etkinleşen ve küçültülmemiş pencereye
+`DefWindowProc` klavye odağını verir (`WM_ACTIVATE`, "Remarks"; tao `WM_ACTIVATE`'i işlemez), wry'nin pencereye taktığı alt
+sınıf o `WM_SETFOCUS`'ta odağı WebView'e taşır (wry 0.58, `webview2/mod.rs`, `parent_subclass_proc`:
+`MoveFocus(PROGRAMMATIC)`), sayfada odaklı öğe (yazma alanı) onu alır. tao'nun `set_focus()`'u da aynı etkinleşmeden geçerdi;
+klavye için bir şey katmıyordu.
 
 Güncelleyicinin yeniden başlattığı pencere tao'dan değil kabuğun kendi çağrısıyla gösterilir
 (`ShowWindow(SW_SHOWNOACTIVATE)`): tao 0.38, `focused(false)` ile kurulan pencerenin "odak verme" işaretini kurulumun
