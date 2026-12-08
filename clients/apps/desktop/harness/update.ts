@@ -1945,10 +1945,11 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
         const { code, end, again, begin, shown, running, logSince, returnedMs, version } = closed;
         // The restart is required (elevated or not): the one process that runs is the one whose start line came after
         // msiexec started, and it was started with the restart's own switch.
-        const restarted = again === undefined ? undefined : running[0];
+        const restarted = again === undefined ? undefined : running.list[0];
         const restartOk =
           again !== undefined &&
-          running.length === 1 &&
+          running.known &&
+          running.list.length === 1 &&
           restarted !== undefined &&
           restarted.pid === again.pid &&
           / --restarted(\s|$)/.test(restarted.commandLine) &&
@@ -1956,10 +1957,13 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
           begin?.afterUpdate === true &&
           shown?.activate !== true;
         const ms = (t: number) => String(Math.round(t));
+        const processes = running.known
+          ? undefined
+          : `the process list could not be read (exit ${String(running.exit)})`;
         const restartText =
           again === undefined
-            ? `no restart came within ${String(RESTART_WAIT_MS / 1000)} s after msiexec returned (msiexec returned ${ms(returnedMs)} ms after it started); yanki-desktop.exe processes ${String(running.length)}; the log from msiexec's start (kind, ms after it): ${logSince === '' ? 'nothing' : logSince}`
-            : `restarted ${ms(again.t - closed.from)} ms after msiexec started, ${ms(again.t - closed.from - returnedMs)} ms from its return (msiexec returned at ${ms(returnedMs)} ms): version ${text(again.version)}, pid ${text(again.pid)}; running ${String(running.length)} (${running.map((r) => `pid ${String(r.pid)}${r.pid === again.pid ? ' (the restarted one)' : ''}: ${restartSwitches(r.commandLine)}`).join(', ')}); --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}; window shown: ${shown === undefined ? 'no line' : `yes, asking for the foreground: ${shown.activate === true ? 'yes' : 'no'}`}`;
+            ? `no restart came within ${String(RESTART_WAIT_MS / 1000)} s after msiexec returned (msiexec returned ${ms(returnedMs)} ms after it started); ${processes ?? `yanki-desktop.exe processes ${String(running.list.length)}`}; the log from msiexec's start (kind, ms after it): ${logSince === '' ? 'nothing' : logSince}`
+            : `restarted ${ms(again.t - closed.from)} ms after msiexec started, ${ms(again.t - closed.from - returnedMs)} ms from its return (msiexec returned at ${ms(returnedMs)} ms): version ${text(again.version)}, pid ${text(again.pid)}; running ${processes ?? `${String(running.list.length)} (${running.list.map((r) => `pid ${String(r.pid)}${r.pid === again.pid ? ' (the restarted one)' : ''}: ${restartSwitches(r.commandLine)}`).join(', ')})`}; --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}; window shown: ${shown === undefined ? 'no line' : `yes, asking for the foreground: ${shown.activate === true ? 'yes' : 'no'}`}`;
         const markerKept = marker.fromDb !== null;
         // Kept is not enough: the page runs in WebView2's own processes, which outlive the shell, so the marker could
         // be stored with no moment at all. It must have been written (the page's clock and the log's are the same epoch
@@ -2468,20 +2472,38 @@ async function desktopProcesses(): Promise<number> {
   return Number.isNaN(n) ? -1 : n;
 }
 
-/** The yanki-desktop.exe processes that run, with their command lines (empty when Windows gives none). */
-async function desktopCommandLines(): Promise<{ pid: number; commandLine: string }[]> {
+/**
+ * The yanki-desktop.exe processes that run, with their command lines (empty when Windows gives none). `known` is false
+ * when the list could not be read (PowerShell's exit code was not 0 or its output was not the expected JSON): the
+ * caller then says so instead of failing with a parse error.
+ */
+async function desktopCommandLines(): Promise<{
+  known: boolean;
+  exit: number;
+  list: { pid: number; commandLine: string }[];
+}> {
   const r = await command('powershell.exe', [
     '-NoProfile',
     '-NonInteractive',
     '-Command',
     '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'" | Select-Object ProcessId,CommandLine) | ConvertTo-Json -Compress',
   ]);
-  const parsed = JSON.parse(r.stdout.trim() || '[]') as unknown;
-  const list = (Array.isArray(parsed) ? parsed : [parsed]) as {
-    ProcessId: number;
-    CommandLine: string | null;
-  }[];
-  return list.map((p) => ({ pid: p.ProcessId, commandLine: p.CommandLine ?? '' }));
+  if (r.code !== 0) return { known: false, exit: r.code, list: [] };
+  try {
+    const parsed = JSON.parse(r.stdout.trim() || '[]') as unknown;
+    const items = (Array.isArray(parsed) ? parsed : [parsed]) as unknown[];
+    const list = items.map((item) => {
+      const p = item as { ProcessId?: unknown; CommandLine?: unknown } | null;
+      if (typeof p?.ProcessId !== 'number') throw new Error('no process id');
+      return {
+        pid: p.ProcessId,
+        commandLine: typeof p.CommandLine === 'string' ? p.CommandLine : '',
+      };
+    });
+    return { known: true, exit: r.code, list };
+  } catch {
+    return { known: false, exit: r.code, list: [] };
+  }
 }
 
 /** The shell's switches a command line carries (the path, which may name a user, is left out). */
