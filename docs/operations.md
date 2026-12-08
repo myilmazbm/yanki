@@ -2785,9 +2785,10 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
     çalışan ve oturumdaki kullanıcıdan başka bir hesapla çalışan uygulama yeniden başlatılmaz; hatalı biten kurulumdan
     sonra yeniden başlatılıp başlatılmadığını Microsoft'un belgesi söylemez. Bu durumlarda kişi Yankı'yı kendisi açar
     (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma CI'da görüldü
-    (2026-12-08, `machineclose`: makine kurulumu aynı oturumdan yükseltilmiş güncellenince Yankı yeni sürümle, tek
-    örnek olarak ve öne gelmeden geri geldi; orada kabuk da kurulum da yükseltilmiş çalışıyordu, yani Windows bu
-    durumda yükseltilmiş uygulamayı da yeniden başlattı). Yükseltilmemiş bir kişinin oturumu laboratuvarda bakılacaktır.
+    (2026-12-08, `machineclose`: makine kurulumu aynı oturumdan yükseltilmiş güncellenince Yankı yeni sürümle ve tek
+    örnek olarak geri geldi; pencerenin gösterilip gösterilmediğini o koşunun çıktısı ayırt etmiyordu, durum artık
+    pencereyi de şart koşar. Orada kabuk da kurulum da yükseltilmiş çalışıyordu, yani Windows bu durumda yükseltilmiş
+    uygulamayı da yeniden başlattı). Yükseltilmemiş bir kişinin oturumu laboratuvarda bakılacaktır.
     Kaldırmada da uygulama kaydolur; kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
 - **"Otomatik uygulama kapatmayı devre dışı bırak" ilkesi** (`DisableAutomaticApplicationShutdown`, makine ilkesi,
   `HKLM\Software\Policies\Microsoft\Windows\Installer`): 1 iken Windows Installer Yeniden Başlatma Yöneticisi'ni hiç
@@ -2949,7 +2950,7 @@ bunların hiçbiri yapılmaz (K13).
     süreçleri kabuktan uzun yaşadığından yalnız depoda olması anın verildiğini göstermez), kurulu dosya B'dir.
     Yeniden başlatma: Microsoft'un belgesi yükseltilmiş çalışan uygulamanın yeniden başlatılmadığını söyler
     (`RmRestart`) ve koşucunun kabuğu yükseltilmiş çalışır; yine de durumun ilk koşusunda (2026-12-08) yeniden
-    başlatma geldi: tek örnek B, öne gelmeden. Gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden; gelmezse
+    başlatma geldi: tek örnek B. Gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden; gelmezse
     (msiexec döndükten sonra 60 s içinde) durum düşer, gözlemi msiexec'in dönüş zamanını, çalışan süreç sayısını ve
     logun msiexec'in başlangıcından sonraki satırlarını yazar. Penceresi gösterilmeyen bir yeniden başlatma da durumu
     düşürür: A'nın penceresi gösteriliyordu, yeniden başlatılan örnek de başlamasından sonra 90 s içinde kendi
