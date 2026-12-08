@@ -767,10 +767,13 @@ export class DataLayer {
       this.deps.lock.release();
       return;
     }
+    // A tab of a lower schema is not answered, starting or started: the start may be the upgrade
+    // that makes it out of date, and a started holder has opened the store at its own schema, which
+    // that tab's code cannot open. Its request may have been sent before the upgrade and arrive
+    // after it (the channel delivers later). It repeats its request, and only while the store on
+    // disk is still not newer than its code; once it is, it is out of date.
+    if (fromOlder) return;
     if (phase === 'starting') {
-      // A tab of a lower schema is not answered after the start: the start may be the upgrade that
-      // makes it out of date. It repeats its request, and only if the store is still not newer.
-      if (fromOlder) return;
       this.releaseAfterStart = true;
       this.releaseToNewer ||= fromNewer;
       return;

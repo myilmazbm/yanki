@@ -95,15 +95,35 @@ export class FakeLocks implements LockManagerLike {
   }
 }
 
-/** `BroadcastChannel` between the tabs of a test (delivery is asynchronous, as in browsers). */
+/**
+ * `BroadcastChannel` between the tabs of a test (delivery is asynchronous, as in browsers). A test
+ * that needs a message to arrive at a chosen moment holds the deliveries ({@link FakeBus.hold}) and
+ * hands them over itself ({@link FakeBus.deliver}): a message in flight while the receiver changes.
+ */
 export class FakeBus {
   private readonly channels = new Set<FakeChannel>();
   /** Every message any tab posted, in order. */
   readonly posted: unknown[] = [];
+  private held: (() => void)[] | null = null;
   channel(): ChannelLike {
-    const channel = new FakeChannel(this.channels, this.posted);
+    const channel = new FakeChannel(this.channels, this.posted, (send) => {
+      if (this.held === null) setTimeout(send, 0);
+      else this.held.push(send);
+    });
     this.channels.add(channel);
     return channel;
+  }
+
+  /** From now on messages stay in flight until {@link FakeBus.deliver}. */
+  hold(): void {
+    this.held ??= [];
+  }
+
+  /** Delivers every message held, now and in order, and stops holding. */
+  deliver(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    for (const send of held) send();
   }
 }
 
@@ -112,14 +132,15 @@ class FakeChannel implements ChannelLike {
   constructor(
     private readonly all: Set<FakeChannel>,
     private readonly posted: unknown[],
+    private readonly schedule: (send: () => void) => void,
   ) {}
   postMessage(message: unknown): void {
     this.posted.push(message);
     for (const other of this.all) {
       if (other === this) continue;
-      setTimeout(() => {
+      this.schedule(() => {
         for (const listener of other.listeners) listener({ data: message });
-      }, 0);
+      });
     }
   }
   addEventListener(_type: 'message', listener: (event: { data: unknown }) => void): void {

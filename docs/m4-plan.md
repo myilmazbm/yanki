@@ -893,8 +893,10 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   A16 ile karşılanır. **Karar turu bitti ve paket birleşti** (2026-12-06, `85023be`): iki yeni akış (A17: etkin olmayan
   sekme depo daha yeniyken "burada kullan"a basar, çalışan sekme hiçbir istek duymaz ve çalışmayı sürdürür; A18: daha
   yüksek şemalı istek alan etkin sekme bırakır ve "eski" der), web 45 akış. Bağımsız okuyucu bir yarış buldu ve
-  düzeltildi: bakış yalnız ilk istekten önce yapılıyordu; artık her yinelenen istekten önce yapılır ve hâlâ açılmakta olan
-  (yükseltmeyi yapıyor olabilecek) sahip, daha düşük şemalı isteği açılıştan sonraya saklamaz. Kabul: yerel sürüm
+  düzeltildi: bakış yalnız ilk istekten önce yapılıyordu; artık her yinelenen istekten önce yapılır ve sahip, hâlâ
+  açılmakta (yükseltmeyi yapıyor olabilecek) ya da açılmış olsun, daha düşük şemalı bir isteğe uygulamayı hiç bırakmaz:
+  yükseltmeden önce gönderilmiş bir istek ondan sonra gelebilir (2026-12-08, `m4-ci-web-tests`; eskimiş sahip yine
+  bırakır). Kabul: yerel sürüm
   kuralının (şema × 10) uygulamadaki kopyası kalır; bir birim testi onu depo bağdaştırıcısının reddiyle eşler. İlk yük
   246,85 / 250 kB (+0,95), çekirdek 35,60 / 36. `ci.yml`'in e2e işine tam geçmiş (`fetch-depth: 0`) liderce eklendi
   (A16 M3 commit'ini ister). Geçmiş yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve
