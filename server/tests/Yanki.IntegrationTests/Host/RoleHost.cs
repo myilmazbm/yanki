@@ -30,7 +30,7 @@ internal static class RoleHost
         "Yanki:Realtime:AllowDevTokens=false",
         "Yanki:Logging:Console=false",
         "Yanki:Logging:EventLog=false",
-        "Yanki:Logging:MinimumLevel=Error",
+        "Yanki:Logging:MinimumLevel=Warning",
 
         // A mesh node of a test listens on loopback only, and publishes 127.0.0.1 as the host its peers dial: a listener
         // beyond loopback makes Windows Firewall ask about the test host (LoopbackGuard refuses one).
