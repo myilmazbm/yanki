@@ -296,7 +296,11 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
 - **CI'daki gerçek tur** (`updatereal`, yalnız `CI=true` ve `DESKTOP_UPDATE_REAL=1`; `.github/workflows/desktop.yml`'nin
   `desktop-install` işi, `docs/operations.md` 17.8): A sürümünün MSI'ını koşucunun kullanıcısına kurar, kurulu ürün
   derlemesini `--background` ile açar ve tohumlanmış bir kullanıcıyla oturum açar (oturum çerezi, yalnız o açılışta
-  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` ile açılan DevTools kapısından); sırayla değiştirilmiş paketi, bilinmeyen
+  WebView2'nin makine ilkesiyle, `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, açılan
+  DevTools kapısından; ilk koşuda `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` kapıyı açmadı: belgelenmiş ve olası neden
+  yükseltilmiş süreçtir, ama değişken yükseltilmemiş süreçte de açmadı ve bunun nedeni bilinmiyor; ilke yolu henüz hiç
+  koşmadı, `docs/operations.md` 17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
+  yazar; sırayla değiştirilmiş paketi, bilinmeyen
   anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, B'ye güncellemeyi (oturum ve yerel veri
   durmalı) ve B'ye sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
   (`yanki updates sign --thumbprint`, anahtar Windows'un deposunda, dışa aktarılamaz). Her durum

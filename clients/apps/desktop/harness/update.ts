@@ -550,8 +550,9 @@ export function randomish(size: number): Uint8Array {
  * signed by the builds' trusted key is written by the product's own command, `yanki updates sign --thumbprint`, with
  * the key Windows holds for the run (not exportable); only the unknown key's envelope is made here. In order:
  * 1. `signedin`: a seeded user of the run's node is signed in inside the installed shell (its session cookie set over
- *    WebView2's DevTools port, opened for this one start by `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`); the application
- *    answers as that user and opens its local database; a marker of the run is written into the origin's storage.
+ *    WebView2's DevTools port, opened for this one start by the vendor's machine policy for additional browser
+ *    arguments: see `debugPortPolicy`); the application answers as that user and opens its local database; a marker of
+ *    the run is written into the origin's storage.
  * 2. `changedpackage`: a signed manifest whose package arrives with one byte changed: refused on its SHA-256.
  * 3. `unknownkey`: a manifest signed by a key the build does not trust: refused.
  * 4. `othersigner`: a package validly signed and trusted on this runner, by a certificate the build does not pin:
@@ -607,6 +608,13 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   const user = 5;
   const session = sessionTag(rig.token(user));
 
+  // The runner's account runs elevated (User Account Control off): WebView2 is documented to ignore its `WEBVIEW2_*`
+  // environment variables in an elevated host, the probable cause of the first run's closed port (see
+  // `debugPortPolicy`, which also says what is not explained). Said once, for whoever reads a failure below.
+  const groups = await command('whoami', ['/groups', '/fo', 'csv', '/nh']);
+  const elevated = groups.output.includes('S-1-16-12288') || groups.output.includes('S-1-16-16384');
+  ctx.log(`the harness runs ${elevated ? 'elevated (high integrity)' : 'not elevated'}`);
+
   const cases: { name: string; expected: string; observed: string; ok: boolean }[] = [];
   let installKind = '';
   const casesFile = join(ctx.out, 'cases.json');
@@ -619,17 +627,29 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     ctx.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${observed}`);
     expect(ok, `${name}: expected ${expected}; observed ${observed}`);
   };
+  /**
+   * What the installed shell looked like when its case ended (taken by `quit` before it asks the shell to quit): printed
+   * when the case fails, so that a runner run says where it stopped.
+   */
+  let snapshot: string[] = [];
   /** Runs one case; a wait that times out or a step that throws is recorded as the case's failure. */
   const attempt = async (
     name: string,
     expected: string,
     body: () => Promise<{ observed: string; ok: boolean }>,
   ) => {
+    snapshot = [];
     let outcome: { observed: string; ok: boolean };
     try {
       outcome = await body();
     } catch (error) {
       outcome = { observed: error instanceof Error ? error.message : String(error), ok: false };
+    }
+    if (!outcome.ok) {
+      for (const line of snapshot.length > 0
+        ? snapshot
+        : ['no installed shell was started by this case'])
+        ctx.log(`${name}: diagnosis: ${line}`);
     }
     record(name, expected, outcome.observed, outcome.ok);
   };
@@ -707,18 +727,16 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   );
 
   /**
-   * The installed product build, started as start at sign-in starts it; its entries in the shell's own log. With
-   * `debugPort`, WebView2 also opens its DevTools endpoint on 127.0.0.1 for this start only: the vendor's variable
-   * `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` is appended to the arguments the shell passes (CreateCoreWebView2-
-   * EnvironmentWithOptions); every other start runs without it.
+   * The installed product build, started as start at sign-in starts it; its entries in the shell's own log. It is
+   * given no `WEBVIEW2_*` variable, so that a variable cannot stand in the policy's way (`debugPortPolicy`).
    */
-  const start = (name: string, debugPort?: number) => {
+  let current: { pid: number | undefined; exitCode: () => number | null } | undefined;
+  const start = (name: string) => {
     ctx.log(`${name}: starting the installed shell`);
     const startedAt = Date.now();
-    const childEnv: NodeJS.ProcessEnv = { ...env };
-    delete childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
-    if (debugPort !== undefined)
-      childEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${String(debugPort)}`;
+    const childEnv: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(env))
+      if (!k.toUpperCase().startsWith('WEBVIEW2_')) childEnv[k] = v;
     const child = spawn(exe, ['--background'], {
       stdio: 'ignore',
       windowsHide: true,
@@ -728,6 +746,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     child.on('exit', (code) => {
       exited = code ?? -1;
     });
+    current = { pid: child.pid, exitCode: () => exited };
     const entries = () => readLog(logFile).filter((e) => e.t >= startedAt - 5);
     const waitFor = async (kind: string, predicate: (e: Entry) => boolean, timeoutMs: number) => {
       let hit: Entry | undefined;
@@ -769,8 +788,130 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     if (hit === undefined) throw new Error('unreachable');
     return hit;
   };
+  /**
+   * WebView2's DevTools endpoint (127.0.0.1) for the starts inside `body`, through the vendor's machine policy
+   * `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, value named after the
+   * executable: documented to be appended to the arguments the shell passes. The product build has no switch of its
+   * own for it. The first real run (2026-12-08) set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` instead and waited 90 s on
+   * a closed port. The documented and probable cause is elevation: the runner's account runs elevated, and an
+   * elevated host ignores environment and HKCU overrides while honouring HKLM policy (Microsoft, "Develop secure
+   * WebView2 apps", elevated host apps). It is not the whole explanation: on a developer machine the variable did not
+   * open the port in a non-elevated host either, while the same switch passed through the API did, and that refusal
+   * is unexplained. Whether this policy escapes the same unknown cause is unproven: the policy route has not run
+   * anywhere yet (writing HKLM is not allowed on the developer machine). The diagnosis below prints the WebView2
+   * command lines, which show whether `--remote-debugging-port` reached the browser process.
+   * The value is removed when `body` ends, before anything else is started.
+   */
+  const debugPortPolicy = async <T>(port: number, body: () => Promise<T>): Promise<T> => {
+    const key = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments';
+    const keyExisted = (await command('reg', ['query', key])).code === 0;
+    expect(
+      !keyExisted || (await command('reg', ['query', key, '/v', 'yanki-desktop.exe'])).code !== 0,
+      `${key} already names yanki-desktop.exe`,
+    );
+    const set = await command('reg', [
+      'add',
+      key,
+      '/v',
+      'yanki-desktop.exe',
+      '/t',
+      'REG_SZ',
+      '/d',
+      `--remote-debugging-port=${String(port)}`,
+      '/f',
+    ]);
+    expect(set.code === 0, `could not set ${key}: ${set.output.trim()}`);
+    try {
+      return await body();
+    } finally {
+      await command(
+        'reg',
+        keyExisted ? ['delete', key, '/v', 'yanki-desktop.exe', '/f'] : ['delete', key, '/f'],
+      );
+    }
+  };
+  /** The installed shell's state for the diagnosis: its process, its log's last lines, its WebView2 processes. */
+  const takeSnapshot = async () => {
+    const lines: string[] = [];
+    const c = current;
+    const code = c?.exitCode() ?? null;
+    lines.push(
+      c === undefined
+        ? 'no installed shell was started by this case'
+        : code === null
+          ? `the shell process started by this case is alive (pid ${String(c.pid)})`
+          : `the shell process started by this case exited with code ${String(code)}`,
+    );
+    const ps = await command('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "@(Get-CimInstance Win32_Process -Filter \"Name='yanki-desktop.exe' OR Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,CommandLine) | ConvertTo-Json -Compress",
+    ]);
+    let processes: {
+      ProcessId: number;
+      ParentProcessId: number;
+      Name: string;
+      CommandLine: string | null;
+    }[] = [];
+    try {
+      const parsed = JSON.parse(ps.output.trim() || '[]') as unknown;
+      processes = (Array.isArray(parsed) ? parsed : [parsed]) as typeof processes;
+    } catch {
+      lines.push(`the process list could not be read (exit ${String(ps.code)})`);
+    }
+    const profile = join(local, 'WebView2').toLowerCase();
+    const shells = processes.filter((p) => p.Name.toLowerCase() === 'yanki-desktop.exe');
+    const ours = processes.filter(
+      (p) =>
+        p.Name.toLowerCase() === 'msedgewebview2.exe' &&
+        (p.CommandLine ?? '').toLowerCase().includes(profile),
+    );
+    const others = processes.filter(
+      (p) => p.Name.toLowerCase() === 'msedgewebview2.exe' && !ours.includes(p),
+    );
+    lines.push(`yanki-desktop.exe processes: ${String(shells.length)}`);
+    for (const p of shells)
+      lines.push(
+        `  pid ${String(p.ProcessId)} (parent ${String(p.ParentProcessId)}): ${redact(p.CommandLine)}`,
+      );
+    lines.push(
+      `WebView2 processes on the shell's profile: ${String(ours.length)}; other WebView2 processes: ${String(others.length)}`,
+    );
+    for (const p of ours)
+      lines.push(
+        `  pid ${String(p.ProcessId)} (parent ${String(p.ParentProcessId)}): ${redact(p.CommandLine)}`,
+      );
+    const policy = await command('reg', [
+      'query',
+      'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments',
+    ]);
+    lines.push(
+      `WebView2 machine policy AdditionalBrowserArguments: ${policy.code === 0 ? policy.output.trim().replace(/\s+/g, ' ') : 'not set'}`,
+    );
+    const log = existsSync(logFile)
+      ? readFileSync(logFile, 'utf8')
+          .split(/\r?\n/)
+          .filter((l) => l.trim() !== '')
+      : [];
+    lines.push(
+      `the shell's log (${logFile}): ${String(log.length)} lines, the last ${String(Math.min(40, log.length))}:`,
+    );
+    for (const l of log.slice(-40)) lines.push(`  ${l}`);
+    snapshot = lines;
+  };
   /** Asks every running copy to quit (the single-instance channel), then waits for it and its WebView2 processes. */
   const quit = async () => {
+    // The diagnosis must never keep the shell from being asked to quit: a copy left running would make the next
+    // case's start reach it over the single-instance channel, and its failure would hide where the run stopped.
+    try {
+      await takeSnapshot();
+    } catch (error) {
+      snapshot = [
+        `the diagnosis could not be taken: ${error instanceof Error ? error.message : String(error)}`,
+      ];
+    }
+    current = undefined;
     await command(exe, ['--quit'], 30_000);
     await waitUntil('the shell exited', async () => (await desktopProcesses()) === 0, 60_000);
     const profile = join(local, 'WebView2');
@@ -904,62 +1045,64 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     `seeded user ${String(user)} signed in inside the installed shell: the application answered as that user and opened its local database`,
     async () => {
       const port = await freePort();
-      const p = start('signedin', port);
-      try {
-        const { browser, context, page } = await attach(port, rig.front.origin, 90_000);
+      return debugPortPolicy(port, async () => {
+        const p = start('signedin');
         try {
-          await context.addCookies([
-            {
-              name: SESSION_COOKIE,
-              value: rig.token(user),
-              domain: '127.0.0.1',
-              path: '/',
-              httpOnly: true,
-              secure: true,
-              sameSite: 'Lax',
-              expires: Math.floor(Date.now() / 1000) + (SESSION_HOURS - 1) * 3600,
-            },
-          ]);
-          const cookieSetAt = Date.now();
-          await page.reload();
-          await waitUntil(
-            'the application asked for its session with the cookie',
-            () => sessionAnswered(cookieSetAt) !== undefined,
-            60_000,
-          );
-          // From here on the application is signed in: a request of the sign-in page or a sign-in is a new sign-in.
-          signedInAt = sessionAnswered(cookieSetAt)?.at ?? cookieSetAt;
-          let seen = await origin(page);
-          await waitUntil(
-            "the application's local database",
-            async () => {
-              seen = await origin(page);
-              return appDatabases(seen.names).length > 0;
-            },
-            90_000,
-          );
-          await writeMarker(page);
-          const written = await origin(page);
-          before = {
-            userId: seen.userId,
-            sessionId: seen.sessionId,
-            databases: appDatabases(seen.names),
-          };
-          return {
-            observed: `session answered ${String(seen.status)} as a user: ${seen.userId === null ? 'no' : 'yes'}; application databases ${String(before.databases.length)}; marker written: ${written.fromDb === marker && written.fromStorage === marker ? 'yes' : 'no'}; window process exit: ${p.exitCode() === null ? 'running' : String(p.exitCode())}`,
-            ok:
-              seen.status === 200 &&
-              seen.userId !== null &&
-              before.databases.length > 0 &&
-              written.fromDb === marker &&
-              written.fromStorage === marker,
-          };
+          const { browser, context, page } = await attach(port, rig.front.origin, 90_000);
+          try {
+            await context.addCookies([
+              {
+                name: SESSION_COOKIE,
+                value: rig.token(user),
+                domain: '127.0.0.1',
+                path: '/',
+                httpOnly: true,
+                secure: true,
+                sameSite: 'Lax',
+                expires: Math.floor(Date.now() / 1000) + (SESSION_HOURS - 1) * 3600,
+              },
+            ]);
+            const cookieSetAt = Date.now();
+            await page.reload();
+            await waitUntil(
+              'the application asked for its session with the cookie',
+              () => sessionAnswered(cookieSetAt) !== undefined,
+              60_000,
+            );
+            // From here on the application is signed in: a request of the sign-in page or a sign-in is a new sign-in.
+            signedInAt = sessionAnswered(cookieSetAt)?.at ?? cookieSetAt;
+            let seen = await origin(page);
+            await waitUntil(
+              "the application's local database",
+              async () => {
+                seen = await origin(page);
+                return appDatabases(seen.names).length > 0;
+              },
+              90_000,
+            );
+            await writeMarker(page);
+            const written = await origin(page);
+            before = {
+              userId: seen.userId,
+              sessionId: seen.sessionId,
+              databases: appDatabases(seen.names),
+            };
+            return {
+              observed: `session answered ${String(seen.status)} as a user: ${seen.userId === null ? 'no' : 'yes'}; application databases ${String(before.databases.length)}; marker written: ${written.fromDb === marker && written.fromStorage === marker ? 'yes' : 'no'}; window process exit: ${p.exitCode() === null ? 'running' : String(p.exitCode())}`,
+              ok:
+                seen.status === 200 &&
+                seen.userId !== null &&
+                before.databases.length > 0 &&
+                written.fromDb === marker &&
+                written.fromStorage === marker,
+            };
+          } finally {
+            await browser.close();
+          }
         } finally {
-          await browser.close();
+          await quit();
         }
-      } finally {
-        await quit();
-      }
+      });
     },
   );
 
@@ -1185,32 +1328,34 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     "B's origin still holds the run's marker (IndexedDB and localStorage) and the application's own database, and answers with the same user's same session",
     async () => {
       const port = await freePort();
-      const p = start('localdatakept', port);
-      try {
-        const { browser, page } = await attach(port, rig.front.origin, 90_000);
+      return debugPortPolicy(port, async () => {
+        const p = start('localdatakept');
         try {
-          const seen = await origin(page);
-          const databases = appDatabases(seen.names);
-          const kept = before.databases.every((n) => databases.includes(n));
-          return {
-            observed: `marker in IndexedDB: ${seen.fromDb === marker ? 'yes' : 'no'}, in localStorage: ${seen.fromStorage === marker ? 'yes' : 'no'}; application databases before ${String(before.databases.length)}, now ${String(databases.length)}, all kept: ${kept ? 'yes' : 'no'}; session ${String(seen.status)}, same user: ${seen.userId !== null && seen.userId === before.userId ? 'yes' : 'no'}, same session: ${seen.sessionId !== null && seen.sessionId === before.sessionId ? 'yes' : 'no'}; version ${text(p.entries().find((e) => e.kind === 'process.start')?.version)}`,
-            ok:
-              seen.fromDb === marker &&
-              seen.fromStorage === marker &&
-              before.databases.length > 0 &&
-              kept &&
-              seen.status === 200 &&
-              seen.userId !== null &&
-              seen.userId === before.userId &&
-              seen.sessionId !== null &&
-              seen.sessionId === before.sessionId,
-          };
+          const { browser, page } = await attach(port, rig.front.origin, 90_000);
+          try {
+            const seen = await origin(page);
+            const databases = appDatabases(seen.names);
+            const kept = before.databases.every((n) => databases.includes(n));
+            return {
+              observed: `marker in IndexedDB: ${seen.fromDb === marker ? 'yes' : 'no'}, in localStorage: ${seen.fromStorage === marker ? 'yes' : 'no'}; application databases before ${String(before.databases.length)}, now ${String(databases.length)}, all kept: ${kept ? 'yes' : 'no'}; session ${String(seen.status)}, same user: ${seen.userId !== null && seen.userId === before.userId ? 'yes' : 'no'}, same session: ${seen.sessionId !== null && seen.sessionId === before.sessionId ? 'yes' : 'no'}; version ${text(p.entries().find((e) => e.kind === 'process.start')?.version)}`,
+              ok:
+                seen.fromDb === marker &&
+                seen.fromStorage === marker &&
+                before.databases.length > 0 &&
+                kept &&
+                seen.status === 200 &&
+                seen.userId !== null &&
+                seen.userId === before.userId &&
+                seen.sessionId !== null &&
+                seen.sessionId === before.sessionId,
+            };
+          } finally {
+            await browser.close();
+          }
         } finally {
-          await browser.close();
+          await quit();
         }
-      } finally {
-        await quit();
-      }
+      });
     },
   );
 
@@ -1268,6 +1413,22 @@ function command(
       ok({ code: -1, output });
     });
   });
+}
+
+/**
+ * A command line for the diagnosis. The shell's and WebView2's command lines carry paths, switches and the browser's
+ * own handles (the IPC pipe and shared-memory handles, the hosted-app id): none is a secret, the handles are replaced
+ * all the same, and a line is cut at 700 characters.
+ */
+function redact(line: string | null): string {
+  if (line === null) return '(command line not readable)';
+  return line
+    .replace(
+      /(--(?:mojo-named-platform-channel-pipe|mojo-platform-channel-handle|field-trial-handle|metrics-shmem-handle|shared-files)=)\S+/g,
+      '$1<handle>',
+    )
+    .replace(/(\/pfhostedapp:)\S+/g, '$1<id>')
+    .slice(0, 700);
 }
 
 /** The ProductVersion of an executable, as Windows reads it. */

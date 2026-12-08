@@ -2587,6 +2587,9 @@ denenmez (uygulama her açılışta kapanıp aynı denemeyi tekrarlamaz).
 Kullanıcının gördüğü: kendi kurduğu eski bir kopyası olan kişi, BT uygulamayı makineye kurduktan sonra Başlat menüsünde iki
 "Yankı" görür. Kendi kopyasını açarsa o kopya güncellenmez, yalnız yeni sürüm olduğunu söyler; `yanki://` bağlantıları da
 onun kopyasını açar (kullanıcının kaydı makinenin kaydından önce gelir). Makine kopyası yeni sürümdür ve düzgün çalışır.
+Makine kopyası `SERVER_URL` verilmeden kurulmuşsa ve kullanıcının kopyası bir adresle kurulmuşsa, makine kopyası da o
+adresi kullanır (uygulama önce makinenin, yoksa kullanıcının kurulum adresine bakar); kullanıcı kopyası kaldırılınca o
+kayıt da gider ve 17.2'deki sıra geçerli olur. İki tür yan yana bir geçiş durumudur; bu iki etki o durum bitince kalmaz.
 
 BT'nin yapacağı: makine kapsamına geçmeden **önce** (olmadıysa hemen sonra) kullanıcı kopyalarını kaldırmak. Bulmak için,
 yükseltilmiş PowerShell'de makinedeki her profilin kullanıcı kopyası listelenir (paket kullanıcı kapsamında hep bu klasöre
@@ -2600,8 +2603,17 @@ Get-ChildItem -Path "$env:SystemDrive\Users\*\AppData\Local\Programs\Yanki\Deskt
 Yazılım envanteri tutan dağıtım aracı da kullanıcı kapsamındaki kurulumları kullanıcı başına raporlar. Kaldırma o
 kullanıcının kendi oturumunda yapılır: kullanıcı "Yüklü uygulamalar"dan kaldırır, ya da dağıtım aracı kullanıcı olarak
 `msiexec /x Yanki.Desktop-<o kopyanın sürümü>.msi /qn` çalıştırır (kurulmuş olan paketin kendisiyle; ürün kodu pakete
-bağlıdır). Kullanıcı verisi (17.6) kalır; makine kopyası da aynı veri klasörünü kullanır. İki kopyanın yan yana
-gerçekte nasıl davrandığını laboratuvardaki prova kaydeder (bölüm 17.7, `-Rehearse`).
+bağlıdır). Kullanıcı verisi (17.6) kalır; makine kopyası da aynı veri klasörünü kullanır.
+
+**Kaldırma sırası serbesttir.** İki tür hiçbir bileşeni paylaşmaz: paketin yazdığı her şey (dosyalar, kayıt değerleri,
+`yanki://` anahtarı, kısayol) biri kullanıcı kapsamı, biri makine kapsamı için iki ayrı bileşendedir (ayrı bileşen
+kimlikleri, birbirini dışlayan koşullar). Bu yüzden kullanıcı kopyasını makine kopyası kuruluyken kaldırmak kullanıcının
+profilinde hiçbir şey bırakmaz ve makine kopyasına dokunmaz; makine kopyasını kullanıcı kopyası dururken kaldırmak da
+kullanıcı kopyasını eksiksiz bırakır. (2026-12-08'den önceki paketlerde iki tür aynı bileşen kimliklerini taşıyordu ve
+Windows Installer öteki türün ürününü bu bileşenlerin ikinci sahibi sayıyordu: makine kopyasının yanında kaldırılan
+kullanıcı kopyası `HKCU\Software\Yanki\Desktop` değerlerini ve Başlat menüsü kısayolunu geride bırakıyordu. O yapıda
+bir sürüm hiç dağıtılmadı.) Yukarıdaki iki kural ve BT'ye önerilen sıra yine geçerlidir: iki türün bir kullanıcıda
+birlikte yaşaması desteklenmez. Prova her iki sırayı da sınar (bölüm 17.7, `-Rehearse`).
 
 ### 17.2 Sunucu adresi (`SERVER_URL`)
 
@@ -2678,7 +2690,8 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 ### 17.6 Kaldırma ve kalanlar
 
 `msiexec /x Yanki.Desktop-<sürüm>.msi /qn` (ya da "Yüklü uygulamalar"). Paketin yazdığı her şey gider: dosyalar ve klasör,
-`SOFTWARE\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `yanki://` anahtarının tamamı, kısayol. Bilerek kalanlar:
+`SOFTWARE\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `yanki://` anahtarının tamamı, kısayol. Makinede öteki türden bir
+kopya kurulu olsa da böyledir ve o kopyaya dokunulmaz (iki tür bileşen paylaşmaz, 17.1). Bilerek kalanlar:
 
 - **Kullanıcı verisi** `%LOCALAPPDATA%\Yanki\Desktop` (oturum çerezi, yerel veri, ayarlar, log; bölüm 16), uygulamayı
   kullanan her kullanıcıda. Yeniden kurulumda oturum ve yerel veri yerinde bulunur. Silmek için uygulama kapalıyken klasör
@@ -2745,11 +2758,23 @@ bunların hiçbiri yapılmaz (K13).
   yalnız koşucunun kopyasında) ve B sürümü (depodaki) bu değerlerle derlenip imzalanır, B bir de başka imzalayanla
   imzalanır (`Build-DesktopCiPackages.ps1`). Sonra: imzası zorunlu tutularak kurmadan denetim; kurulum paketinin provası
   (kullanıcıya ve makineye kurulum, güncelleme, sürüm düşürmenin reddi, onarım, adres değişikliği, kaldırma, karışık
-  durum; satırları adımın günlüğündedir); gerçek güncelleme turu (`harness/main.ts updatereal`):
+  durum ve iki sırada kaldırma: biri kaldırılınca kendisinden hiçbir şey kalmaz, öteki eksiksiz durur; satırları
+  adımın günlüğündedir); gerçek güncelleme turu (`harness/main.ts updatereal`):
   - A kullanıcıya kurulur ve oturum açılınca başlatılır gibi (`--background`) açılır; kabuk kurulum türünü `user` okumalıdır.
   - **Oturum açma** (`signedin`): düğümün tohumlanmış bir kullanıcısı kurulu kabukta oturum açar (senaryoların yaptığı
-    gibi oturum çereziyle; çerez, yalnız bu açılışta WebView2'nin `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` değişkeniyle
-    127.0.0.1'de açılan DevTools kapısından konur). Uygulama düğüme oturumunu sorar ve o kullanıcı olarak 200 alır,
+    gibi oturum çereziyle; çerez, yalnız bu açılış için 127.0.0.1'de açılan DevTools kapısından konur). Kapıyı ürünün
+    kendi bir anahtarı açmaz: WebView2'nin her uygulamada okuduğu makine ilkesi açar
+    (`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, `yanki-desktop.exe` adlı değer;
+    açılıştan önce yazılır, durum bitince silinir). Ortam değişkeni (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`) kullanılmaz:
+    ilk gerçek koşu (2026-12-08) onunla kapıyı 90 saniye kapalı buldu. Belgelenmiş ve olası neden yükseltmedir:
+    koşucunun hesabı yükseltilmiş çalışır ve yükseltilmiş uygulamada WebView2 ortam değişkenlerini ve HKCU geçersiz
+    kılmalarını yok sayar, HKLM ilkesini uygular (Microsoft, "Develop secure WebView2 apps"). Tek açıklama bu değildir:
+    bir geliştirici makinesinde değişken yükseltilmemiş süreçte de kapıyı açmadı (aynı anahtar API'yle verilince açtı)
+    ve bunun nedeni bilinmiyor. İlke yolunun bu bilinmeyen nedenden etkilenmediği kanıtlanmadı; ilke yolu henüz hiçbir
+    yerde koşmadı (geliştirici makinesine HKLM yazılmaz), ilk kanıtı koşucunun bir sonraki koşusudur. Bir durum
+    düşerse tur, kabuğun o anki hâlini günlüğe yazar: kabuk süreci yaşıyor mu, `shell.jsonl`'nin son 40 satırı, kabuğun
+    ve profilindeki WebView2 süreçlerinin komut satırları (tanıtıcılar `<handle>` ile değiştirilmiş), ilkenin değeri.
+    Uygulama düğüme oturumunu sorar ve o kullanıcı olarak 200 alır,
     kendi yerel veritabanını (`yanki-chat-…`) açar; koşu, kökenin deposuna (IndexedDB ve localStorage) bir işaret yazar.
   - Değiştirilmiş paket, bilinmeyen anahtarla imzalanmış bildirim ve güvenilir ama sabitlenmemiş imzalayanlı paket
     reddedilir. Güvenilen anahtarla imzalanan bütün zarfları ürünün komutu yazar: `yanki updates sign --thumbprint`,
@@ -2764,7 +2789,7 @@ bunların hiçbiri yapılmaz (K13).
     alır; kullanıcının oturum açtığı andan beri oturum açma sayfasının ya da bir oturum açmanın hiçbir isteği yoktur
     (`/api/v1/auth/` altında `session` dışındaki her yol). Ön uç çerezin değerini değil, SHA-256'sının ilk 16 onaltılık
     hanesini kaydeder.
-  - **Yerel veri durur** (`localdatakept`): B bir kez daha DevTools kapısıyla açılır: işaret IndexedDB'de ve
+  - **Yerel veri durur** (`localdatakept`): B bir kez daha DevTools kapısıyla (aynı makine ilkesiyle) açılır: işaret IndexedDB'de ve
     localStorage'da, uygulamanın kendi veritabanı yerinde, oturum aynı kullanıcıya aittir.
   - Geçerli imzalı ama eski sürüm (A, daha büyük sırayla "en yeni" diye) B'ye sunulur ve hiçbir şey indirilmez; B kaldırılır.
 
