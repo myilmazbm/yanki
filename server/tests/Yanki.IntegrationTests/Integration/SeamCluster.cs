@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -134,7 +135,9 @@ internal sealed class SeamCluster : IAsyncDisposable
         }
 
         // A node accepts no session from SQL before its first session end poll (K4) and answers 503 until then; wait for
-        // it as SessionNodeHost does, so a test's first request does not race it (a slow runner lost that race).
+        // it as SessionNodeHost does, so a test's first request does not race it (a slow runner lost that race). This waits
+        // on an internal of the node: /readyz does not report this window today, so a load balancer would not wait for
+        // it. Whether readiness should cover it is an open product question for the lead; this wait does not settle it.
         var waited = System.Diagnostics.Stopwatch.StartNew();
         foreach (WebApplication node in _nodes)
         {
@@ -169,6 +172,7 @@ internal sealed class SeamCluster : IAsyncDisposable
         var socket = new ClientWebSocket();
         await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws", Path = "/ws" }.Uri, cancellationToken);
         var client = new RealtimeTestClient(socket);
+        Owners.AddOrUpdate(client, this);
         await client.HandshakeAsync(token, cancellationToken);
         return client;
     }
@@ -198,8 +202,10 @@ internal sealed class SeamCluster : IAsyncDisposable
     /// <summary>
     /// Sends a message and returns its <c>Ack</c>, skipping every other frame on the way. An <c>UNAVAILABLE</c> answer is
     /// retried as the protocol tells a client to ("Gönderim": the same <c>clientMsgId</c>, after a pause), at most
-    /// <see cref="UnavailableRetries"/> times, each retry written to <paramref name="output"/>: the node answers it when its
-    /// database did not answer within the request budget (a starved runner did), which is not what these tests examine.
+    /// <see cref="UnavailableRetries"/> times, each retry counted in the owning cluster's <see cref="SendRetries"/> and
+    /// written to <paramref name="output"/> (else the cluster's) and to stderr. The node answers it when its database did
+    /// not answer within the request budget; that this was the cause on the slow runner is inferred (reproduced with a
+    /// row lock held past the budget, not observed there).
     /// Every other error fails the send at once.
     /// </summary>
     public static async Task<Ack> SendAsync(
@@ -239,9 +245,19 @@ internal sealed class SeamCluster : IAsyncDisposable
             Assert.True(
                 error.Code == ErrorCode.Unavailable && attempt < UnavailableRetries,
                 string.Create(CultureInfo.InvariantCulture, $"send failed after {attempt + 1} attempt(s): {error}"));
-            output?.WriteLine(string.Create(
+            // A retry must stay visible when the test passes: it is counted on the cluster that made the client (summed up
+            // on dispose) and written to the test's output and to the process's stderr (the run's own output on CI).
+            SeamCluster? owner = Owners.TryGetValue(client, out SeamCluster? found) ? found : null;
+            if (owner is not null)
+            {
+                Interlocked.Increment(ref owner._sendRetries);
+            }
+
+            string line = string.Create(
                 CultureInfo.InvariantCulture,
-                $"{DateTime.UtcNow:O} send answered {error.Code}, retried with the same clientMsgId after {pause.TotalMilliseconds} ms"));
+                $"{DateTime.UtcNow:O} seam send answered {error.Code}, retried with the same clientMsgId after {pause.TotalMilliseconds} ms");
+            (output ?? owner?._output)?.WriteLine(line);
+            await Console.Error.WriteLineAsync(line);
             await Task.Delay(pause, cancellationToken);
             pause *= 2;
         }
@@ -249,6 +265,14 @@ internal sealed class SeamCluster : IAsyncDisposable
 
     /// <summary>How many times <see cref="SendAsync"/> retries an <c>UNAVAILABLE</c> answer (pauses 0.25 s doubling: 7.75 s in all).</summary>
     internal const int UnavailableRetries = 5;
+
+    /// <summary>The cluster each client of <see cref="ConnectAsync"/> belongs to, so a retried send is counted on it.</summary>
+    private static readonly ConditionalWeakTable<RealtimeTestClient, SeamCluster> Owners = new();
+
+    private int _sendRetries;
+
+    /// <summary>How many sends on this cluster's clients answered <c>UNAVAILABLE</c> and were retried so far.</summary>
+    public int SendRetries => Volatile.Read(ref _sendRetries);
 
     /// <summary>The next <c>MessageAppended</c> of <paramref name="conversationId"/>, skipping every other frame.</summary>
     public static async Task<MessageAppended> NextAppendedAsync(RealtimeTestClient client, Guid conversationId, CancellationToken cancellationToken)
@@ -298,6 +322,15 @@ internal sealed class SeamCluster : IAsyncDisposable
         foreach (string variable in _passwordVariables)
         {
             Environment.SetEnvironmentVariable(variable, null);
+        }
+
+        if (SendRetries > 0)
+        {
+            string summary = string.Create(
+                CultureInfo.InvariantCulture,
+                $"WARNING: {SendRetries} seam send(s) answered UNAVAILABLE and were retried; the test passed only after retrying.");
+            _output?.WriteLine(summary);
+            await Console.Error.WriteLineAsync(summary);
         }
 
         WriteNodeLogs();
