@@ -488,6 +488,9 @@ function Get-MsiexecLogPath {
 function Invoke-Msiexec {
     param([Parameter(Mandatory)][string[]] $Arguments, [Parameter(Mandatory)][string] $LogName)
     $log = Get-MsiexecLogPath $LogName
+    # The log's name is fixed: a log left by an earlier rehearsal on a reused machine must not pass for this run's (the
+    # remnant record reads it only when this run's msiexec wrote it).
+    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
     $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList ($Arguments + @('/l*v', "`"$log`"")) -Wait -PassThru
     Write-Host "         msiexec $($Arguments -join ' ') -> $($proc.ExitCode) (log $log)"
     return $proc.ExitCode
