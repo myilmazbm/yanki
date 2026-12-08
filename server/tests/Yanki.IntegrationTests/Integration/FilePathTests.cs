@@ -139,8 +139,9 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
 
     /// <summary>
     /// Scanning off: the file and its thumbnail end not scanned; neither is served until the policy allows it (K5). Both
-    /// checks end before the message is sent (the order a slow machine made by chance on CI): the delivered message
-    /// carries the state and no change follows.
+    /// orders of check and send: the first file's checks end before its message is sent (the order a slow machine made by
+    /// chance on CI), so the delivered message carries the state; the second file's checks are held until its message is
+    /// sent, so the state reaches the reader as a change of the delivered message.
     /// </summary>
     [RequiresSqlServerFact]
     public async Task A_file_not_scanned_is_served_only_while_the_policy_allows_it()
@@ -148,7 +149,16 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct = cts.Token;
         await SetUnscannedDownloadAsync(false, ct);
-        await using Node node = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "all", proof: false, ct: ct, "Yanki:Files:ScanWithAmsi=false");
+        var share = new GatedBlobStore(new ShareBlobStore(_share));
+        await using Node node = await Node.StartAsync(
+            fixture,
+            _share,
+            NodeFeatureLevel.M4,
+            "all",
+            proof: false,
+            services => services.AddSingleton<IBlobStore>(share),
+            ct,
+            "Yanki:Files:ScanWithAmsi=false");
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-unscanned-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
         using HttpClient bobHttp = await node.HttpAsync(bob, ct);
@@ -169,6 +179,20 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Ack ack = await SendAsync(aliceWs, conversation, string.Empty, [file], ct);
         ChatMessage shown = await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.NotScanned && a.HasPreview, ct);
         Assert.Equal(0L, shown.Rev);
+
+        // The other order: both checks wait at the hold while the message is sent; the not-scanned verdict written after
+        // the send takes a rev and reaches the reader as a change.
+        share.Hold(IsFinalKey);
+        Guid late = await UploadAsync(aliceHttp, conversation, UploadClient.Content(40_000, seed: 10), "foto2.png", "image/png", ct);
+        await UploadThumbnailAsync(aliceHttp, late, UploadClient.Content(900, seed: 11), ct);
+        await WaitAsync(() => Task.FromResult(share.HeldCalls >= 2), ct);
+        Ack lateAck = await SendAsync(aliceWs, conversation, string.Empty, [late], ct);
+        ChatMessage lateAppended = (await NextAsync(bobWs, ServerFrame.BodyOneofCase.MessageAppended, ct)).MessageAppended.Message;
+        Assert.Equal((lateAck.Id, AttachmentState.Unspecified), (lateAppended.Id, Assert.Single(lateAppended.Attachments).State));
+        share.ReleaseHeld();
+        ChatMessage lateShown = await ShownUntilAsync(
+            bobWs, lateAck.Id, static a => a.State == AttachmentState.NotScanned && a.HasPreview, ct, delivered: lateAppended);
+        Assert.True(lateShown.Rev >= 1);
 
         string download = $"/api/v1/conversations/{conversation:D}/attachments/{file:D}";
         Assert.Equal(409, (await GetAsync(bobHttp, download, ct)).Status);
