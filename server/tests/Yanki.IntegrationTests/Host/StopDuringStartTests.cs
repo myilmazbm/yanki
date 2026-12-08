@@ -57,9 +57,9 @@ public sealed class StopDuringStartTests : IDisposable
             exitCode = await ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit);
         }
 
-        // FailedSource is set exactly when 3851 is written; the log is read as well, after it had time to reach the file.
+        // FailedSource is set exactly when 3851 is written; the node's log is read as well, once it was disposed.
         Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
-        Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+        Assert.DoesNotContain(FailedEvent, await ReadLogAsync());
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class StopDuringStartTests : IDisposable
         }
 
         Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
-        Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+        Assert.DoesNotContain(FailedEvent, await ReadLogAsync());
     }
 
     [Theory]
@@ -97,12 +97,12 @@ public sealed class StopDuringStartTests : IDisposable
         if (raiseFault)
         {
             Assert.Equal((ExitCode.ServiceFailed, StopsBeforeTheStart.FaultSource), (exitCode, monitor.FailedSource));
-            Assert.Contains(FailedEvent, await ReadLogAsync(waitFor: FailedEvent));
+            Assert.Contains(FailedEvent, await ReadLogAsync());
         }
         else
         {
             Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
-            Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+            Assert.DoesNotContain(FailedEvent, await ReadLogAsync());
         }
     }
 
@@ -118,7 +118,7 @@ public sealed class StopDuringStartTests : IDisposable
         }
 
         Assert.Equal((ExitCode.ServiceFailed, nameof(FailsAtOnce)), (exitCode, monitor.FailedSource));
-        Assert.Contains(FailedEvent, await ReadLogAsync(waitFor: FailedEvent));
+        Assert.Contains(FailedEvent, await ReadLogAsync());
     }
 
     [Fact]
@@ -143,24 +143,10 @@ public sealed class StopDuringStartTests : IDisposable
         RoleHost.Build("all", _dataDirectory, early, late);
 
     /// <summary>
-    /// The node's log files as text (the error level and above: 3851 is Critical). The host's file sink may finish writing
-    /// a moment after the host is disposed (as every host test of the suite knows), so the text is read until it contains
-    /// <paramref name="waitFor"/> (at most 10 s), or after a 2 s settle when nothing is awaited.
+    /// The node's log files as text (the error level and above: 3851 is Critical), read once after the node was disposed:
+    /// the node owns its logger, and its disposal flushed and closed it (<see cref="NodeLoggerOwnershipTests"/>).
     /// </summary>
-    private async Task<string> ReadLogAsync(string? waitFor)
-    {
-        var until = DateTime.UtcNow + (waitFor is null ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(10));
-        string text = await ReadLogOnceAsync();
-        while (DateTime.UtcNow < until && (waitFor is null || !text.Contains(waitFor, StringComparison.Ordinal)))
-        {
-            await Task.Delay(200);
-            text = await ReadLogOnceAsync();
-        }
-
-        return text;
-    }
-
-    private async Task<string> ReadLogOnceAsync()
+    private async Task<string> ReadLogAsync()
     {
         string directory = Path.Combine(_dataDirectory, "logs");
         var text = new System.Text.StringBuilder();
