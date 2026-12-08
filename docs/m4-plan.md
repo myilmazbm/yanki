@@ -1441,6 +1441,24 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yüzde yüz).
 - **`main` doğrulandı** (2026-12-08 17:03Z, `09a80293`: .NET 1.968 test ve 20 atlanan (sözleşme 150, bütünleştirme
   840, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
+- **`m4-machineclose-restart` birleşti: güncelleme turu, ürünün sözünü şart koşuyor** (yazıldı, bağımsız okundu,
+  düzeltildi; karar turu da bağımsız okundu; yukarıdaki küçük borç kapandı). `machineclose` artık Windows
+  Installer'ın yeniden başlatmasını ister, yükseltilmiş olsun olmasın: msiexec döndükten sonra 60 sn içinde yeniden
+  başlatma gelmezse durum düşer. Yeniden başlatılan örnek doğrudan tanınır (msiexec başladıktan sonraki ilk
+  `process.start` satırının süreç kimliği çalışan tek süreçle aynı olmalı, komut satırı `--restarted` taşımalı);
+  durum yeniden başlatmanın msiexec'in başlangıcına ve dönüşüne göre zamanını da yazar (ilk yeşil koşunun çıktısında
+  bu sıra ve süre yoktu). İşaret adımının hatası artık yeniden başlatmanın hükmünün yerine geçmez, yanına yazılır;
+  süreç listesi okunamazsa durum bunu söyler.
+  **Liderin kararı: açık pencereyle kapanan Yankı, açık pencereyle geri gelmeli.** Ürünün sözü "kapandığı gibi geri
+  gelir"dir (tepsideyse tepside, değilse penceresi gösterilerek ve öne geçmeden). Durum, `window.shown` satırı hiç
+  yokken de "öne geçmedi" diye geçiyordu; artık yeniden başlatılan örneğin kendi satırını ister (`UpdaterRelaunch`,
+  öne geçme isteği yok), satırı ilk boyamaya kadar bekler (başlamasından sonra en çok 90 sn: turun yeni başlamış
+  kurulu kabuğa tanıdığı süre) ve süreçleri ondan sonra sayar. **Düzeltme:** yukarıdaki "öne geçmeden yeniden
+  başlattı" cümlesi o koşunun gösterdiğinden fazlasını söylüyordu: çıktı pencerenin gösterilip gösterilmediğini ayırt
+  etmiyordu; görülen, yeni sürümle ve tek kopya olarak geri geldiğidir. İşletim belgesi (17, 17.5) ve masaüstü
+  README'si buna göre düzeltildi. Durum bu makinede çalışamaz (burada hiçbir şey kurulmaz); hükmü koşucunun bir
+  sonraki masaüstü koşusu verir: yeniden başlatma pencereyle gelirse geçer, penceresiz gelirse ya da hiç gelmezse
+  adımı adıyla söyleyerek düşer (o zaman ürünün sözü tutulmuyor demektir ve iş oradan sürer).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
