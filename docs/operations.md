@@ -2648,8 +2648,12 @@ bunların hiçbiri yapılmaz (K13).
     kendi bir anahtarı açmaz: WebView2'nin her uygulamada okuduğu makine ilkesi açar
     (`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, `yanki-desktop.exe` adlı değer;
     açılıştan önce yazılır, durum bitince silinir). Ortam değişkeni (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`) kullanılmaz:
-    koşucunun hesabı yükseltilmiş çalışır ve WebView2 150'den beri yükseltilmiş uygulamada değişkeni yok sayar
-    (Microsoft, "Develop secure WebView2 apps"); ilk gerçek koşu (2026-12-08) kapıyı 90 saniye kapalı buldu. Bir durum
+    ilk gerçek koşu (2026-12-08) onunla kapıyı 90 saniye kapalı buldu. Belgelenmiş ve olası neden yükseltmedir:
+    koşucunun hesabı yükseltilmiş çalışır ve yükseltilmiş uygulamada WebView2 ortam değişkenlerini ve HKCU geçersiz
+    kılmalarını yok sayar, HKLM ilkesini uygular (Microsoft, "Develop secure WebView2 apps"). Tek açıklama bu değildir:
+    bir geliştirici makinesinde değişken yükseltilmemiş süreçte de kapıyı açmadı (aynı anahtar API'yle verilince açtı)
+    ve bunun nedeni bilinmiyor. İlke yolunun bu bilinmeyen nedenden etkilenmediği kanıtlanmadı; ilke yolu henüz hiçbir
+    yerde koşmadı (geliştirici makinesine HKLM yazılmaz), ilk kanıtı koşucunun bir sonraki koşusudur. Bir durum
     düşerse tur, kabuğun o anki hâlini günlüğe yazar: kabuk süreci yaşıyor mu, `shell.jsonl`'nin son 40 satırı, kabuğun
     ve profilindeki WebView2 süreçlerinin komut satırları (tanıtıcılar `<handle>` ile değiştirilmiş), ilkenin değeri.
     Uygulama düğüme oturumunu sorar ve o kullanıcı olarak 200 alır,

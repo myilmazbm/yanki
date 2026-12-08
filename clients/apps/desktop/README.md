@@ -297,8 +297,9 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   `desktop-install` işi, `docs/operations.md` 17.8): A sürümünün MSI'ını koşucunun kullanıcısına kurar, kurulu ürün
   derlemesini `--background` ile açar ve tohumlanmış bir kullanıcıyla oturum açar (oturum çerezi, yalnız o açılışta
   WebView2'nin makine ilkesiyle, `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, açılan
-  DevTools kapısından; `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` yükseltilmiş süreçte yok sayılır, `docs/operations.md`
-  17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
+  DevTools kapısından; ilk koşuda `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` kapıyı açmadı: belgelenmiş ve olası neden
+  yükseltilmiş süreçtir, ama değişken yükseltilmemiş süreçte de açmadı ve bunun nedeni bilinmiyor; ilke yolu henüz hiç
+  koşmadı, `docs/operations.md` 17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
   yazar; sırayla değiştirilmiş paketi, bilinmeyen
   anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, B'ye güncellemeyi (oturum ve yerel veri
   durmalı) ve B'ye sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar

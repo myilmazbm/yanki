@@ -608,8 +608,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   const user = 5;
   const session = sessionTag(rig.token(user));
 
-  // The runner's account runs elevated (User Account Control off): WebView2 then ignores its `WEBVIEW2_*` environment
-  // variables (see `debugPortPolicy`). Said once, for whoever reads a failure below.
+  // The runner's account runs elevated (User Account Control off): WebView2 is documented to ignore its `WEBVIEW2_*`
+  // environment variables in an elevated host, the probable cause of the first run's closed port (see
+  // `debugPortPolicy`, which also says what is not explained). Said once, for whoever reads a failure below.
   const groups = await command('whoami', ['/groups', '/fo', 'csv', '/nh']);
   const elevated = groups.output.includes('S-1-16-12288') || groups.output.includes('S-1-16-16384');
   ctx.log(`the harness runs ${elevated ? 'elevated (high integrity)' : 'not elevated'}`);
@@ -727,7 +728,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
 
   /**
    * The installed product build, started as start at sign-in starts it; its entries in the shell's own log. It is
-   * given no `WEBVIEW2_*` variable: WebView2 looks at its registry overrides only when none is set (`debugPortPolicy`).
+   * given no `WEBVIEW2_*` variable, so that a variable cannot stand in the policy's way (`debugPortPolicy`).
    */
   let current: { pid: number | undefined; exitCode: () => number | null } | undefined;
   const start = (name: string) => {
@@ -790,10 +791,15 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   /**
    * WebView2's DevTools endpoint (127.0.0.1) for the starts inside `body`, through the vendor's machine policy
    * `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, value named after the
-   * executable: appended to the arguments the shell passes. The product build has no switch of its own for it, and the
-   * environment variable `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` is ignored when the host runs elevated, as the
-   * runner's account does (Microsoft, "Develop secure WebView2 apps", elevated host apps: environment overrides and
-   * HKCU overrides are ignored, HKLM policy is honored; the first real run, 2026-12-08, waited 90 s on a closed port).
+   * executable: documented to be appended to the arguments the shell passes. The product build has no switch of its
+   * own for it. The first real run (2026-12-08) set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` instead and waited 90 s on
+   * a closed port. The documented and probable cause is elevation: the runner's account runs elevated, and an
+   * elevated host ignores environment and HKCU overrides while honouring HKLM policy (Microsoft, "Develop secure
+   * WebView2 apps", elevated host apps). It is not the whole explanation: on a developer machine the variable did not
+   * open the port in a non-elevated host either, while the same switch passed through the API did, and that refusal
+   * is unexplained. Whether this policy escapes the same unknown cause is unproven: the policy route has not run
+   * anywhere yet (writing HKLM is not allowed on the developer machine). The diagnosis below prints the WebView2
+   * command lines, which show whether `--remote-debugging-port` reached the browser process.
    * The value is removed when `body` ends, before anything else is started.
    */
   const debugPortPolicy = async <T>(port: number, body: () => Promise<T>): Promise<T> => {
