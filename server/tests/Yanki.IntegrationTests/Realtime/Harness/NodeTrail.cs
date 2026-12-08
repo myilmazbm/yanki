@@ -289,7 +289,8 @@ internal static class NodeTrail
 
     /// <summary>
     /// A line that names a credential or carries a connection string (a key of SQL Server's connection strings followed
-    /// by its value): never written, whatever wrote it.
+    /// by its value), a token in query or form shape, or a credential as a structured property of a JSON line: never
+    /// written, whatever wrote it (plain Microsoft logging of the sign-in and OIDC hosts included).
     /// </summary>
     internal static bool LooksSecret(string line) =>
         SecretMarkers.Any(marker => line.Contains(marker, StringComparison.OrdinalIgnoreCase));
@@ -298,6 +299,8 @@ internal static class NodeTrail
     [
         "Password=", "Pwd=", "Bearer ",
         "Data Source=", "Server=", "Initial Catalog=", "Database=", "Integrated Security=", "User ID=", "UID=",
+        "access_token=", "id_token=", "refresh_token=", "client_secret=",
+        "\"Password\":", "\"ConnectionString\":",
     ];
 
     /// <summary>The lengths of the log files in <paramref name="directory"/> now (empty when it cannot be read).</summary>
