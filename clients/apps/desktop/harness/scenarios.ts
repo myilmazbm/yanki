@@ -132,7 +132,14 @@ async function otherProgramInFront(shell: Shell): Promise<Stage> {
         throw new Failure(
           `the harness could not start another program to put in front (notepad.exe: ${spawnError.message}); the shell's window was not judged`,
         );
-      const probe = await probeNow(shell);
+      let probe: Entry;
+      try {
+        probe = await probeNow(shell);
+      } catch (e) {
+        throw new Failure(
+          `the harness could not put another program in front (the shell's probe did not answer: ${e instanceof Error ? e.message : String(e)}); the shell's window was not judged`,
+        );
+      }
       const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
       if (probe.foreground !== true && pid !== 0 && (pid === started || isNotepad(pid))) {
         front = pid;
