@@ -224,7 +224,9 @@ pub enum ShowStep {
 /// address" item, a notice, a second launch, a `yanki://` link handed over by one) and it may take the foreground,
 /// as far as Windows lets it. Otherwise the shell shows it on its own (the first paint of any start, whether a person,
 /// the installer after an update or a script started the process): it must not ask for the foreground, because by
-/// then the person may be typing in another program.
+/// then the person may be typing in another program. Open for the lead: whether a person's own cold start (from the
+/// Start menu, or a `yanki://` link clicked while the shell was not running) counts as a person's act; until it is
+/// decided its first paint is quiet like the others (`webview.rs`, `page.first-paint`).
 ///
 /// The quiet plan never goes through tao: tao 0.38 builds a window with `focused(false)` with its "do not focus"
 /// marker set, but clears the marker at the end of creating it (platform_impl/windows/window.rs, the `!focused` branch
@@ -293,12 +295,26 @@ pub fn show_window(app: &AppHandle, activate: bool) {
 /// Shows the window without activating it: `ShowWindow(SW_SHOWNOACTIVATE)`, not tao's `show()` (`show_plan`). False:
 /// it was shown already, or it has no handle.
 ///
-/// tao keeps believing the window hidden until the next `show()` or `hide()` through it. What that leaves: a `hide()`
-/// through tao alone would change nothing (`hide_window` hides it itself first); the person's own show (`show_plan`
-/// with `activate`) goes through tao's `show()` and puts it right; `set_focus` acts only after that. tao's own handlers
-/// change no flag of a window that is not maximized by tao's call (its DPI handler unsets "maximized" only when the size
-/// changes, which it does not for a maximized window), and the shell sets a size or position only before the first
-/// show (`restore_window_state`) and in test runs (`--test-bounds`).
+/// tao keeps believing the window hidden until the next `show()` or `hide()` through it (tao 0.38 learns "maximized"
+/// and "minimized" from WM_SIZE, never "visible"). The rule that keeps this safe: tao acts on its flags only when a
+/// call changes one (`WindowFlags::apply_diff` returns at once when old and new flags are equal, window_state.rs), and
+/// then, with "visible" unset, it hides the window (`SW_HIDE`). So while the window is shown this way, no tao call may
+/// change a flag. What the shell and tao do in that state:
+/// - tao's DPI handler (event_loop.rs, WM_DPICHANGED) unsets "maximized" when the inner size changes: for a window that
+///   is not maximized the flag is already unset (no change, nothing happens); for a maximized one it keeps the size
+///   (`allow_resize` is false) and makes no call. A scale change, a move to another monitor, docking or a remote
+///   session's reconnect therefore leave the window shown.
+/// - `set_position` and `set_size` unset "maximized" the same way: they change a flag only on a maximized window. The
+///   shell calls them before the first show (`restore_window_state`) and in test runs (`--test-bounds`, never on a
+///   maximized window in the flows).
+/// - Every other tao setter that changes a flag (resizable, always on top, decorations, focusable, ...) would hide
+///   the window: the shell calls none, and the pages have no window permission (`capabilities`).
+/// - `hide()` through tao alone would change nothing: `hide_window` hides it itself first.
+/// - The person's own show (`show_plan` with `activate`) goes through tao's `show()`, which brings tao back in step;
+///   `set_focus` acts only after that (it reads tao's "visible"). On that first `show()` tao writes the style without
+///   `WS_VISIBLE` (it believes the window hidden), refreshes the frame, then `SW_SHOW`s it: on a window already on
+///   screen this works like `WM_SETREDRAW` off and on, a repaint at most; not yet seen on a real desktop (the presence
+///   `focus` flow passes this path; a person's tray click on a window the shell showed on its own is the check).
 pub fn show_without_activation(window: &WebviewWindow) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_SHOWNOACTIVATE};
     let Ok(h) = window.hwnd() else {

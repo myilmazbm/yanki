@@ -64,13 +64,13 @@ uygulaması, kişi başka bir programda yazarken klavyeyi almamalıdır. Windows
 plandaki bir sürece vermez; birkaç dakikadır klavyeye ve fareye dokunulmamış bir masaüstünde (ön plan kilidinin süresi
 dolmuştur, `SetForegroundWindow`, "Remarks") her isteği verir. CI koşucusu da böyledir.
 
-| Yol                                                                                                      | Etkinleştirir mi | Neden                                                                                     |
-| -------------------------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| İlk boyamada gösterme (her açılış: kişinin, bir `yanki://` bağlantısının, güncellemeden sonra kurucunun) | Hayır            | Kabuk kendiliğinden gösterir; ilk boyama saniyeler sonra gelir                            |
-| Tepside başlama (`--background`, tepsideyken gelen güncelleme)                                           | Gösterilmez      |                                                                                           |
-| Sayfanın yüklenmesi, gezinme, köken doğrulaması                                                          | Hayır            | Pencereye ya da WebView'e hiçbir odak çağrısı yoktur                                      |
-| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim                                   | Evet             | Kişinin kendi eylemi                                                                      |
-| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                                                    | Evet             | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`) |
+| Yol                                                                                                      | Etkinleştirir mi | Neden                                                                                                              |
+| -------------------------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| İlk boyamada gösterme (her açılış: kişinin, bir `yanki://` bağlantısının, güncellemeden sonra kurucunun) | Hayır            | Kabuk kendiliğinden gösterir; ilk boyama saniyeler sonra gelir. Kişinin kendi açılışı için karar liderde (aşağıda) |
+| Tepside başlama (`--background`, tepsideyken gelen güncelleme)                                           | Gösterilmez      |                                                                                                                    |
+| Sayfanın yüklenmesi, gezinme, köken doğrulaması                                                          | Hayır            | Pencereye ya da WebView'e hiçbir odak çağrısı yoktur                                                               |
+| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim                                   | Evet             | Kişinin kendi eylemi                                                                                               |
+| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                                                    | Evet             | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`)                          |
 
 Kabuğun kendiliğinden gösterdiği pencere tao'dan değil kendi çağrısıyla gösterilir (`ShowWindow(SW_SHOWNOACTIVATE)`):
 tao 0.38, `focused(false)` ile kurulan pencerenin "odak verme" işaretini kurulumun sonunda siler, sonraki her `show()`
@@ -79,6 +79,18 @@ küçültmeden geri alma ve büyütme, `set_focus()`); kapatma ve çıkış penc
 kendiliğinden gösterilen pencereyi tao gizli sanar. Sınama derlemesi göstermeden önce, sonra, bir saniye sonra, WebView
 kurulunca ve ilk sayfa yüklenince öndeki pencerenin kimde olduğunu loga yazar (`focus.trace`); `basics` başarısız olunca
 bu satırları iletisine ekler. Ürün derlemesinde bu yoktur.
+
+**Açık karar (lider):** kişinin kendi soğuk açılışı (Başlat menüsünden ya da kabuk çalışmıyorken tıklanan bir `yanki://`
+bağlantısıyla; `--background` ve `--after-update` olmadan) kişinin eylemi sayılırsa ilk boyamadaki gösterme etkinleştirir
+(`webview.rs`, `page.first-paint`; tek satır). Bugün sessizdir. `basics`'in yeniden başlatması da böyle bir soğuk açılıştır:
+karar "etkinleştirir" olursa senaryonun iddiası ancak `--after-update` ile (ya da başka bir sessiz yolla) gösterilebilir.
+
+Kendiliğinden gösterilen pencerede tao'nun bayraklarıyla gerçek pencere ayrıdır ("görünür" bayrağı kapalı kalır). tao bir
+bayrağı değiştiren her çağrıda, "görünür" kapalıysa pencereyi gizler; bayrak değişmezse hiçbir şey yapmaz. DPI değişimi
+(başka ekrana taşıma, ölçek değişimi, uzak oturumun yeniden bağlanması) büyütülmemiş pencerede bayrak değiştirmez, büyütülmüş
+pencerede boyutu korur: pencere görünür kalır. Kabuk bu durumda bayrak değiştiren hiçbir tao çağrısı yapmaz
+(`ui::show_without_activation`'ın açıklaması). Kişinin ilk istediği gösterme tao'dan geçer ve tao'yu yeniden uyumlu yapar; o an
+pencere bir kez yeniden boyanabilir: gerçek masaüstünde henüz görülmedi (tepsiye bir tıklama ya da `focus` akışı sınar).
 
 ## Çıkış
 
