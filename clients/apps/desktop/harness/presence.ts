@@ -1054,7 +1054,13 @@ async function launchAgain(
   log: (line: string) => void,
 ): Promise<Record<string, unknown>> {
   const since = Date.now();
-  await shell.second([]);
+  // The second instance hands its start over to the running shell and exits 0 (as `basics` checks); anything else is a
+  // fault of the hand-over, not of the window's activation, and is said so before any decision is awaited.
+  const secondLaunch = await shell.second([]);
+  if (secondLaunch !== 0)
+    throw new Failure(
+      `${label}: the second launch did not hand over (exit ${String(secondLaunch)}); in front: ${JSON.stringify(holder(await probeNow(shell)))}`,
+    );
   let failure: unknown;
   try {
     await presenceAfter(shell, since, (e) => e.active === true && e.foreground === true);
@@ -1069,6 +1075,7 @@ async function launchAgain(
   const word = lastWord(shell);
   const seen = {
     label,
+    secondLaunch,
     cause: shown?.cause,
     foregroundGranted: shown?.foregroundGranted,
     ...holder(probe),
