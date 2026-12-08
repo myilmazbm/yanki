@@ -28,6 +28,7 @@ internal sealed class SeamCluster : IAsyncDisposable
 {
     private readonly List<WebApplication> _nodes = [];
     private readonly List<string> _passwordVariables = [];
+    private readonly List<string> _nodeIds = [];
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "seam-" + Guid.NewGuid().ToString("N"));
     private readonly ITestOutputHelper? _output;
 
@@ -94,7 +95,7 @@ internal sealed class SeamCluster : IAsyncDisposable
                 [
                     $"Yanki:Database:ConnectionString={database.ConnectionString}",
                     "Yanki:Database:CommandTimeoutSeconds=5",
-                    $"Yanki:Node:Id=seam{i.ToString(CultureInfo.InvariantCulture)}-{suffix}",
+                    $"Yanki:Node:Id={NodeId(i, suffix)}",
                     "Yanki:Cluster:Enabled=true",
                     $"Yanki:Cluster:MeshPort={RoleHost.FreePort().ToString(CultureInfo.InvariantCulture)}",
                     "Yanki:Cluster:Certificate:Source=Pfx",
@@ -132,6 +133,7 @@ internal sealed class SeamCluster : IAsyncDisposable
             Directory.CreateDirectory(data);
             WebApplication app = RoleHost.Build("api", data, [.. settings[i]]);
             _nodes.Add(app);
+            _nodeIds.Add(NodeId(i, suffix));
             await app.StartAsync();
         }
 
@@ -144,6 +146,9 @@ internal sealed class SeamCluster : IAsyncDisposable
             await Readiness.WaitAsync(probe);
         }
     }
+
+    private static string NodeId(int index, string suffix) =>
+        string.Create(CultureInfo.InvariantCulture, $"seam{index}-{suffix}");
 
     /// <summary>A real session for <paramref name="userId"/> (any node issues it: the session store is SQL).</summary>
     public async Task<string> IssueTokenAsync(Guid userId, CancellationToken cancellationToken)
@@ -321,10 +326,15 @@ internal sealed class SeamCluster : IAsyncDisposable
             _output?.WriteLine(summary);
             await Console.Error.WriteLineAsync(summary);
 
-            // Which cause the nodes logged (a slow session lookup, SQL): the lines a failure would show.
-            foreach (string line in NodeTrail.Describe())
+            // Which cause the nodes logged (a slow session lookup, SQL): this cluster's nodes only (a failure later gets
+            // every node of its scope from NodeTrailFramework).
+            for (int i = 0; i < _nodeIds.Count; i++)
             {
-                _output?.WriteLine(line);
+                string logs = Path.Combine(_directory, "node" + i.ToString(CultureInfo.InvariantCulture), "logs");
+                foreach (string line in NodeTrail.ReadLines("node " + _nodeIds[i], logs, _nodeIds[i]))
+                {
+                    _output?.WriteLine(line);
+                }
             }
         }
 
