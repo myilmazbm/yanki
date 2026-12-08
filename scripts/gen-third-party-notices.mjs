@@ -6,6 +6,12 @@
 //
 //   node scripts/gen-third-party-notices.mjs           rewrite the generated part
 //   node scripts/gen-third-party-notices.mjs --check   exit 1 when the file's package lists differ from the inputs
+//   node scripts/gen-third-party-notices.mjs --check --release
+//                                                      the release gate: what --check does, then exit 2 when the
+//                                                      committed file lists a package as pending (releaseGate below);
+//                                                      CI runs it on release tags before an installer is uploaded.
+//                                                      Plain --check never fails for a pending package, so a decision
+//                                                      that takes days does not turn main red; --release alone is refused
 //
 // Inputs, read locally; the script makes no network request:
 //   server/src/Yanki.Server/obj/project.assets.json    the restore output of yanki.exe (`dotnet restore server/Yanki.slnx`)
@@ -26,7 +32,8 @@
 // each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
-// is pending: the owner must decide on it before a release. One rule for NuGet, npm and crates: a package is pending
+// is pending: the owner must decide on it before a release (under --check --release: the file is up to date, but it
+// lists a pending package). One rule for NuGet, npm and crates: a package is pending
 // only when it is distributed (it ends up in yanki.exe or next to it, in the published web application, or compiled
 // into the desktop executable) AND either its licence is not plainly permissive, or it brings material or binaries
 // under other or unstated terms into the distributed program. Everything else that deserves a look is reported and
@@ -82,6 +89,8 @@ const WEB_HEADING = '## The web application';
 const DESKTOP_HEADING = '## The desktop application';
 const DESKTOP_OTHER_HEADING = '## The desktop application: crates of other targets';
 const FINGERPRINT_LABEL = 'Cargo.lock and Cargo.toml fingerprint';
+const PENDING_HEADING = '## Decision pending';
+const TEXTS_HEADING = '## Licence and notice texts';
 
 // Licences that need nothing but their text (and a NOTICE file where the package has one) to be redistributed.
 const PERMISSIVE = new Set([
@@ -203,6 +212,7 @@ export const ACCEPTED_BY_OWNER = [
 ];
 
 const check = process.argv.includes('--check');
+const release = process.argv.includes('--release');
 
 function fail(message) {
   console.error(`gen-third-party-notices: ${message}`);
@@ -1216,7 +1226,7 @@ function render(server, web, desktop, runtime) {
 
   const pending = all.filter((pkg) => pkg.pending);
   if (pending.length > 0) {
-    lines.push('## Decision pending', '');
+    lines.push(PENDING_HEADING, '');
     lines.push(
       'These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the',
       'desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or',
@@ -1268,7 +1278,7 @@ function render(server, web, desktop, runtime) {
     for (const notice of pkg.notices ?? []) add('Notice', notice, pkg);
     if (pkg.companion) add(pkg.companion.title, pkg.companion.text, pkg);
   }
-  lines.push('## Licence and notice texts', '');
+  lines.push(TEXTS_HEADING, '');
   const ordered = [...groups.values()].sort(
     (a, b) => compareOrdinal(a.title, b.title) || compareOrdinal(a.packages[0].name, b.packages[0].name),
   );
@@ -1308,7 +1318,46 @@ function recordedFingerprint(text) {
   return new RegExp(`${escaped} \\([^)]*\\):\\s+\`([0-9a-f]{64})\``).exec(text.slice(start))?.[1];
 }
 
+/**
+ * The release gate's reading of the committed file's generated part (from the marker on): the packages it lists as
+ * pending. Only what the generator itself writes counts, and only above the licence texts (whose quoted contents are
+ * not the generator's): a line that is exactly the "Decision pending" heading, with the package lines under it, and a
+ * crate row whose "Taken under" cell says "decision pending". Either one stops a release: the heading without a package
+ * line is still a pending section, and a crate marked pending in its table stops it even without the heading. The
+ * hand-written part above the marker is not read at all.
+ */
+export function releaseGate(generated) {
+  const textsAt = generated.indexOf(`\n${TEXTS_HEADING}\n`);
+  const lines = (textsAt < 0 ? generated : generated.slice(0, textsAt)).split('\n');
+  const pending = [];
+  let heading = false;
+  let inSection = false;
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      inSection = line.trimEnd() === PENDING_HEADING;
+      heading ||= inSection;
+      continue;
+    }
+    const listed = inSection ? /^- `([^`]+)` (\S+)/.exec(line) : undefined;
+    if (listed) pending.push(`${listed[1]} ${listed[2]}`);
+    const row = /^\| `([^`]+)` \| ([^ |]+) \|.*\| decision pending \| [^|]*\|$/.exec(line);
+    if (row) pending.push(`${row[1]} ${row[2]}`);
+  }
+  const unique = [...new Set(pending)];
+  return { heading, pending: unique, stops: heading || unique.length > 0 };
+}
+
+/**
+ * The exit code of a --check whose package lists are up to date: 0, and under --release 2 when the committed file lists
+ * a pending package. Plain --check never looks at pending packages.
+ */
+export function checkExitCode(generated, { release: gate = false } = {}) {
+  return gate && releaseGate(generated).stops ? 2 : 0;
+}
+
 function main() {
+  // The gate is a form of the check only: it never runs without what --check verifies first.
+  if (release && !check) fail('--release is the release gate of --check: run node scripts/gen-third-party-notices.mjs --check --release.');
   const server = readServerPackages();
   const webPackages = readWebPackages(!check);
   const cargoLock = readCargoLock();
@@ -1354,7 +1403,16 @@ function main() {
       `THIRD-PARTY-NOTICES.md is up to date (${server.packages.length} NuGet, ${webPackages.length} npm packages, ` +
         `${compiled.length} crates for ${DESKTOP_TARGET} and ${otherTargets.length} of other targets).`,
     );
-    process.exit(0);
+    const code = checkExitCode(generated, { release });
+    if (code !== 0) {
+      const { pending } = releaseGate(generated);
+      console.error(`Release stopped: THIRD-PARTY-NOTICES.md lists packages under "Decision pending"; the owner must decide on each first.`);
+      for (const id of pending) console.error(`  pending: ${id}`);
+      if (pending.length === 0) console.error('  (the "Decision pending" heading is there without a package line)');
+    } else if (release) {
+      console.log('Release gate: no package is listed as pending.');
+    }
+    process.exit(code);
   }
 
   const report = [];

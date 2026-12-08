@@ -1,9 +1,10 @@
-// The owner's decisions in the notices generator: what keeps a package accepted and what makes it pending again.
+// The owner's decisions in the notices generator: what keeps a package accepted and what makes it pending again;
+// and the release gate (--check --release), which stops a release while the committed file lists a pending package.
 //   node --test scripts/gen-third-party-notices.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { exitCodeFor, settle } from './gen-third-party-notices.mjs';
+import { checkExitCode, exitCodeFor, releaseGate, settle } from './gen-third-party-notices.mjs';
 
 const LOADER = ['arm64/WebView2Loader.dll', 'arm64/WebView2Loader.dll.lib', 'arm64/WebView2LoaderStatic.lib', 'x64/WebView2Loader.dll', 'x64/WebView2Loader.dll.lib', 'x64/WebView2LoaderStatic.lib', 'x86/WebView2Loader.dll', 'x86/WebView2Loader.dll.lib', 'x86/WebView2LoaderStatic.lib'];
 
@@ -78,4 +79,35 @@ test('a pending package that is not in the list stays pending, also under a simi
   ];
   for (const pkg of others) assert.equal(settle(pkg).pending, true, `${pkg.ecosystem} ${pkg.name} stays pending`);
   assert.equal(exitCodeFor([...shipped().map((pkg) => settle(pkg)), settle(others[0])]), 2);
+});
+
+test('the release gate: a committed file that lists a pending package ends 2 under --release and 0 without it', () => {
+  const generated = (middle) =>
+    [
+      '<!-- Generated ... -->',
+      '',
+      '## The desktop application',
+      '',
+      '| Crate | Version | Licence | Taken under | Use |',
+      '|---|---|---|---|---|',
+      '| `a` | 1.0.0 | MIT | MIT | compiled in |',
+      '',
+      ...middle,
+      '## Licence and notice texts',
+      '',
+      '```text',
+      '## Decision pending',
+      '```',
+      '',
+    ].join('\n');
+  const pending = generated(['## Decision pending', '', '- `some-gpl-package` 1.0.0 (web application): GPL-3.0-only', '']);
+  assert.equal(checkExitCode(pending, { release: true }), 2);
+  assert.equal(checkExitCode(pending, { release: false }), 0);
+  assert.deepEqual(releaseGate(pending).pending, ['some-gpl-package 1.0.0']);
+  // Nothing pending: the same heading quoted inside a licence text does not count.
+  const clean = generated(["## Accepted by the owner's decision", '', '- `isbot` 5.2.4 (web application): Unlicense; accepted 2026-12-08', '']);
+  assert.equal(checkExitCode(clean, { release: true }), 0);
+  // A crate marked pending in its table stops a release even when the heading is gone.
+  const row = clean.replace('| `a` | 1.0.0 | MIT | MIT | compiled in |', '| `b` | 2.0.0 | MPL-2.0 | decision pending | compiled in |');
+  assert.equal(checkExitCode(row, { release: true }), 2);
 });
