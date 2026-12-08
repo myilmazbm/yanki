@@ -1497,6 +1497,30 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kaçırmasında politika okuması, paylaşım yoklamasının meşgul makinede vazgeçmesi). `m4-ci-server-tests-4` (çalışıyor)
   nedeni kanıtıyla söyler, kaynağında düzeltir (paylaşım yoklaması çıkarsa durur ve lidere getirir) ve düğümleri olan
   bir test düştüğünde düğüm günlüklerinin işten geri gelmesini sağlar.
+- **İki iş akışı da baştan sona yeşil** (2026-12-08, `d7cd102d`): sunucu, istemciler, web akışları, dağıtım
+  betikleri, masaüstü kabuğu, kurulum provası (adres değişikliği 0) ve imzalı güncelleme turunun on beş durumu.
+  `machineclose` yeniden başlatmayı penceresiyle ikinci kez gösterdi (msiexec başladıktan 1374 ms sonra; pencere
+  başlamasından 754 ms sonra, `UpdaterRelaunch`, öne geçmeden).
+- **`m4-ci-server-tests-4` birleşti: koşucudaki 503 büyük olasılıkla oturum bakışıydı, ve düğüm günlüğü artık geri
+  geliyor** (yazıldı, bağımsız okundu, düzeltildi). Politika testinde ikinci düğümün 503'ü tasarlanmış yanıttır:
+  SQL aç kaldığında oturum sonu yoklaması düşer (olay 2103), düğüm önbelleğine güvenmeyip her isteğin oturumuna
+  SQL'den bakar ve bakış iki saniyede bitmezse 503 `unavailable` verir (2109; kimlik kuralı K4). Kanıt: `sessions`
+  tablosunda beş saniye tutulan bir şema kilidiyle test koşucudaki satırda, aynı iletiyle düştü; SQL çeyrek işlemciye
+  kısıldığında aynı zincir kendiliğinden de çıktı. Koşucudan günlük gelmediği için bu en iyi desteklenen nedendir,
+  kanıtlanmış değildir. Öteki adaylar tek tek denendi: politikanın önbellek kaçırmasındaki okuması ve açılışın kendi
+  SQL işi yavaş SQL'de bekler, 503 vermez (ancak 30 saniyelik komut sınırında; testin 37 saniyesine sığmaz); paylaşım
+  yoklaması sekiz saniyelik iş parçacığı havuzu tıkanmasında vazgeçmedi. Test artık bir istemcinin yaptığını yapar:
+  503 `unavailable` gelirse bekler ve yeniden sorar, testin kendi süre sınırı içinde (bütün bekleme boyunca hizmet
+  veremeyen düğüm yine düşürür), kaç kez karşılaştığını sayar ve çıktısına yazar; yükleme yardımcısının grup
+  oluşturması da 503'ü aynı istek kimliğiyle en çok beş kez yineler (protokol öyle der). **Kanıt artık geri geliyor:**
+  düğümleri olan bir test düştüğünde, ya da ancak yeniden deneyerek geçtiğinde, düğümlerinin günlüğünün son satırları
+  (uyarı ve üstü, düğüm başına en çok 200 satır; parola, bağlantı dizesi ya da belirteç taşıyabilecek satır atılır)
+  testin kendi çıktısına, yani işin zaten yüklediği sonuç dosyasına yazılır; geçen test bir şey bırakmaz; iş akışı
+  değişmedi. Böylece bir dahaki 503'te satırın olay numarası nedeni söyler (2103/2109 oturum bakışı, 4000/4040
+  paylaşım, 1091 SQL). Şimdilik yalnız bu test ve yükleme düğümleri kullanıyor. Bırakılanlar: yükleme ve indirme
+  yollarında tek bir durumu bekleyen yüz kadar sınama (ortak bir yeniden deneme, paylaşım asılıyken 503 bekleyen
+  testleri bozardı); koşucuda düşerlerse aynı iz onlara da bağlanır.
+- **`main` doğrulandı** (2026-12-08 20:06Z, `129bf61f`: .NET 1.968 test ve 20 atlanan (sözleşme 150, bütünleştirme 840, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok. Paketin kendi hedefli koşusu da geçti: 31 test).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
