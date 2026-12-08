@@ -61,8 +61,10 @@ gösterilen pencerede sayfa `focus` olayı alıyordu; açık sohbete gelen mesaj
 
 Pencere kişinin istediği yerde öne gelmeyi ister; kimsenin istemediği gösterme ön planı istemez. Bir sohbet uygulaması, kişi
 başka bir programda yazarken klavyeyi kendiliğinden almamalıdır. **Kabuk ön planı hiçbir yolda zorlamaz ve yapay girdi
-göndermez:** her yol Windows'a en çok bir kez, olağan çağrıyla sorar ve Windows karar verir. Windows reddederse pencere
-olduğu yerde kalır ve Windows bunu kendi yoluyla, görev çubuğu düğmesini yakıp söndürerek bildirir; kabuk yeniden denemez,
+göndermez:** Windows'a yalnız olağan çağrılarla sorar ve her birine Windows karar verir. Gizli ya da küçültülmüş pencereyi
+göstermek ya da geri almak (`SW_SHOW`, `SW_RESTORE`) Windows'un izin verdiği ölçüde etkinleştirir; kişinin eylemi bunlara en
+sonda tek bir açık `SetForegroundWindow` ekler. Windows reddederse pencere
+olduğu yerde kalır ve Windows bunu kendi yoluyla, görev çubuğu düğmesini yakıp söndürerek bildirir; kabuk reddedilen isteği yeniden denemez,
 başka bir iş parçacığının girdisine bağlanmaz, ön plan kilidini değiştirmez, tuş göndermez. Windows ön planı, kişinin son girdisi yakınsa arka plandaki
 bir sürece vermez; birkaç dakikadır klavyeye ve fareye dokunulmamış bir masaüstünde (ön plan kilidinin süresi dolmuştur,
 `SetForegroundWindow`, "Remarks") her isteği verir. CI koşucusu da böyledir.
@@ -92,15 +94,16 @@ kaydetmez; bu yol denenmedi). Kimsenin istemediği ve iki anahtardan birini taş
 | ---------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------- |
 | İlk boyama                                                             | Yukarıdaki tablo     | `ShowCause::PersonStart` ya da `UpdaterRelaunch`                                          |
 | Sayfanın yüklenmesi, gezinme, köken doğrulaması                        | Hayır                | Pencereye ya da WebView'e hiçbir odak çağrısı yoktur                                      |
-| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim | Evet, bir kez        | Kişinin kendi eylemi (`ShowCause::PersonAct`): tek `SetForegroundWindow`                  |
-| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                  | Evet, bir kez        | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`) |
+| Tepsi simgesine tıklama, menüde "Aç" ya da "Adresi değiştir", bildirim | Evet                 | Kişinin kendi eylemi (`ShowCause::PersonAct`): tek `SetForegroundWindow`                  |
+| İkinci başlatma, onun getirdiği `yanki://` bağlantısı                  | Evet                 | Kişinin eylemi; ikinci süreç ön plan hakkını ilkine devreder (`AllowSetForegroundWindow`) |
 | Sınama derlemesinin `--test-show`'u                                    | Hayır                | `ui::show_without_activation`                                                             |
 
 Kişinin açılışı (`PersonStart`) bu paketten önceki ilk boyama gibidir: tao'nun `show()`'u (`SW_SHOW`) ön planı bir kez
 ister; kaydedilmiş büyütülmüş durum ikinci bir istek olmadan uygulanır. Yankı'yı başlatıp başka bir pencereye geçen kişi,
 Windows'un kendi ön plan kuralıyla klavyesini korur. Kişinin çalışan kabuktaki eylemi (`PersonAct`: tepsi, menü, bildirim,
 ikinci başlatma) pencereyi tao'dan gösterir (`show()`; sessiz gösterilmiş pencerede tao'yu yeniden uyumlu yapar), küçültülmüşse
-geri alır (`SW_RESTORE`), kaydedilmiş büyütülmüş durumu etkinleştirmeden uygular ve en sonda ön planı **bir kez**, olağan
+geri alır (`SW_RESTORE`; gösterme ve geri alma da Windows'un izin verdiği ölçüde etkinleştirir), kaydedilmiş büyütülmüş durumu
+etkinleştirmeden uygular ve en sonda ön planı **bir kez daha, açıkça**, olağan
 `SetForegroundWindow` ile ister (`ui::ask_foreground`; sonucu logda `window.shown`'un `foregroundGranted`'ı). tao'nun
 `set_focus()`'u hiçbir yerde çağrılmaz: Windows reddedince yapay bir Alt tuşu basışıyla (`SendInput`) yeniden dener (tao 0.38
 `force_window_active`). `src-tauri/clippy.toml` bu çağrıyı, `SendInput`/`keybd_event`/`mouse_event`'i, ön plan kilidini ve
@@ -143,9 +146,11 @@ değiştiren her çağrıda, "görünür" kapalıysa pencereyi gizler; bayrak de
 taşıma, ölçek değişimi, uzak oturumun yeniden bağlanması) büyütülmemiş pencerede bayrak değiştirmez, büyütülmüş pencerede
 boyutu korur: pencere görünür kalır. Kabuk bu durumda bayrak değiştiren hiçbir tao çağrısı yapmaz
 (`ui::show_without_activation`'ın açıklaması). Kişinin sonraki gösterme isteği tao'dan geçer ve tao'yu yeniden uyumlu yapar; o
-an pencere bir kez yeniden boyanabilir (bilinen sınır): gerçek masaüstünde henüz görülmedi. CI koşucusundaki `focus` akışı bu
-yoldan geçer (kabuk güncelleyicinin yeniden başlatmasıyla açılır, ardından ikinci başlatma gelir) ve sonraki laboratuvar
-penceresinde tepsiye bir tıklamayla bakılır.
+an pencere bir kez yeniden boyanabilir (bilinen sınır): gerçek masaüstünde henüz görülmedi. `presence` dosyasının `focus` akışı
+bu yoldan geçer (kabuk güncelleyicinin yeniden başlatmasıyla açılır, ardından ikinci başlatma gelir) ama CI koşucusunun senaryo
+listesinde **henüz yoktur**; bu makinede kendini atlar. Bu yol ve tepsiye sol tıklamanın ön plan hakkı (tray-icon sol
+tıklamada `SetForegroundWindow` çağırmaz; hak yalnız Explorer'ın devrine dayanır) sonraki laboratuvar penceresinde tepsiye bir
+tıklamayla bakılır.
 
 ## Çıkış
 
@@ -274,7 +279,7 @@ derlemesini adlandırır.
 | `draftquit`  | Çıkıştan hemen önce yazılan taslak sonraki açılışta yerindedir; sayfanın gizlendikten sonraki yerel depo yazmaları ölçülür (`DRAFT_GRACE_MS` başka bir sınırla koşturur)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `sessionend` | Oturumun bitişi kabuğun işleyicisinden (sınama anahtarı; Windows'a bir şey gönderilmez): soruda sayfa `hidden` ve etkin değil, iptalde yeniden görünür ve etkin. Bitişte: taslak yazılır, soru, 300 ms sonra bitiş (`SESSION_GAP_MS`: Windows bitişi her program yanıtlayınca söyler; kabuk bekleme eklemez), sonra süreç Windows'un yaptığı gibi sert bitirilir; gizlenince 150 ms meşgul olan sayfanın (`SESSION_BUSY_MS`) taslağı sonraki açılışta yerindedir, işleyicisiz derlemede kaybolur. Aralık 0 iken meşgul sayfanın taslağı iki derlemede de kaybolur; boştaki sayfanınki iki derlemede de kalır (WebView2 sahibi gidince sayfayı gizler). Bu akış kabuğu `--quit` ile değil sert bitirir |
 | `updatewait` | Yükleme sürerken güncelleyici yeniden başlatmayı erteler (sayfa "elimde iş var" der) ve yükleme bitince devreder, çıkış düzenlidir; işi hiç bitmeyen sayfa yeniden başlatmayı yalnız sınıra kadar tutar (burada 15 sn, üründe dört saat), sonraki açılış dosyayı yeniden eklemeyi ister                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `focus`      | Yalnız CI koşucusunda (`DESKTOP_REAL_FOCUS=1`): kabuk güncelleyicinin yeniden başlatmasıyla açılır (sessiz gösterme), ikinci başlatmayla pencere gerçekten öne gelir, sonra başka bir program öne geçer; burada pencere odağı hiç almadığı için atlanır ve sonucu bunu yazar                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `focus`      | Yalnız CI koşucusunda (`DESKTOP_REAL_FOCUS=1`): kabuk güncelleyicinin yeniden başlatmasıyla açılır (sessiz gösterme), ikinci başlatmayla pencere gerçekten öne gelir (kabuğun tek açık ön plan isteği verilmezse, `window.shown`'un `foregroundGranted`'ı, akış düşer), sonra başka bir program öne geçer; burada pencere odağı hiç almadığı için atlanır ve sonucu bunu yazar                                                                                                                                                                                                                                                                                                                        |
 
 Dış bağlantı `links` senaryosundadır (uygulamanın çizdiği bağlantı, beş açılış yolu), bildirim tıklaması ve `yanki://`
 `basics`'tedir; burada yinelenmez.
