@@ -227,6 +227,8 @@ describe('upload: resume after a network cut (exit line 2)', () => {
 describe('one selection is one message (T12)', () => {
   it('keeps the set with a failed file, and sends the rest once that file is removed', async () => {
     const w = await world();
+    const queued: string[] = [];
+    w.sender.on('queued', (id) => queued.push(id));
     const setId = w.sender.select(
       w.conversationId,
       [
@@ -235,10 +237,15 @@ describe('one selection is one message (T12)', () => {
       ],
       'iki dosya',
     );
+    // The two uploads run independently: the refused one ends after its open, the good one after
+    // its read, its digest (Web Crypto, real time on the thread pool) and its part, in either
+    // order. Wait until neither is still on its way (or the set is gone, which the next line
+    // then reports): `settle()` only turns the event loop and the virtual clock, it does not
+    // wait for the digest.
     await until(
       w,
-      () => w.sender.sets()[0]?.files.some((f) => f.state === 'failed') === true,
-      'the blocked file fails',
+      () => w.sender.sets()[0]?.files.every((f) => f.state !== 'uploading') ?? true,
+      'both uploads end',
     );
     await w.settle();
     const [set] = w.sender.sets();
@@ -246,7 +253,9 @@ describe('one selection is one message (T12)', () => {
       ['ok.txt', 'done', undefined],
       ['setup.EXE', 'failed', 'blocked'],
     ]);
-    // Nothing was queued while a file of the set is failed; the work still counts as pending.
+    // Nothing was queued while a file of the set is failed (the good file has completed, so a
+    // queue that ignored the failed one would have sent by now); the work still counts as pending.
+    expect(queued).toEqual([]);
     expect(w.chat.outbox.list()).toEqual([]);
     expect(w.chat.hasPendingOperations()).toBe(true);
 
