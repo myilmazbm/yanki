@@ -66,20 +66,42 @@ public sealed class BackpressureTests
     {
         using CancellationTokenSource cts = TestTimeouts.Cts();
         await using RealtimeTestHost host = await RealtimeTestHost.StartAsync(o => o.OutboundQueueCapacity = 8);
+        host.Accepts.UseSendValve = true;
         await using RealtimeTestClient client = await host.ConnectAsync(cts.Token);
         Welcome welcome = await client.HandshakeAsync("dev:u1", cts.Token);
 
         ClientConnection connection = FindConnection(host, welcome.SessionId);
 
-        // Fill past the 75 % threshold (6 of 8), then confirm ephemeral frames are refused. The
-        // producer is a synchronous TryWrite, so it outruns the writer loop within a few iterations.
-        for (int i = 0; i < 100_000 && connection.QueuedFrames < 6; i++)
+        // The writer is held at the socket with the first frame in hand: the queue cannot shrink, so what is checked below
+        // still holds when the next frame is offered. (Without the valve the writer drains even when the client reads
+        // nothing: the in-memory transport never pushes back, and the queue could fall below the threshold between the
+        // check and the offer; that is how this test once failed.)
+        host.Accepts.Sends.Close();
+        try
         {
-            connection.Enqueue(ServerFrames.Pong(i, DateTimeOffset.UnixEpoch));
-        }
+            Assert.True(connection.Enqueue(ServerFrames.Pong(0, DateTimeOffset.UnixEpoch)));
+            await host.Accepts.Sends.WaitUntilHoldingAsync(cts.Token);
+            Assert.Equal(0, connection.QueuedFrames);
 
-        Assert.True(connection.QueuedFrames >= 6);
-        Assert.False(connection.Enqueue(ServerFrames.Pong(1, DateTimeOffset.UnixEpoch), ephemeral: true));
+            // Below the 75 % threshold (6 of 8) an ephemeral frame is queued; at it, refused, while durable frames
+            // still find their room.
+            for (int i = 1; i <= 5; i++)
+            {
+                Assert.True(connection.Enqueue(ServerFrames.Pong(i, DateTimeOffset.UnixEpoch)));
+            }
+
+            Assert.True(connection.Enqueue(ServerFrames.Pong(100, DateTimeOffset.UnixEpoch), ephemeral: true));
+            Assert.Equal(6, connection.QueuedFrames);
+            Assert.False(connection.Enqueue(ServerFrames.Pong(101, DateTimeOffset.UnixEpoch), ephemeral: true));
+            Assert.True(connection.Enqueue(ServerFrames.Pong(102, DateTimeOffset.UnixEpoch)));
+            Assert.False(connection.Enqueue(ServerFrames.Pong(103, DateTimeOffset.UnixEpoch), ephemeral: true));
+            Assert.True(connection.Enqueue(ServerFrames.Pong(104, DateTimeOffset.UnixEpoch)));
+            Assert.Equal(8, connection.QueuedFrames);
+        }
+        finally
+        {
+            host.Accepts.Sends.Open();
+        }
     }
 
     private static ClientConnection FindConnection(RealtimeTestHost host, string sessionId)
