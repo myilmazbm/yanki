@@ -1176,6 +1176,63 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 10:46Z, `25f0e89`): web uçtan uca 45 akış, .NET 1.947 test ve 20 atlanan (sözleşme
   150, bütünleştirme 819, arama 103, birim 797, yük araçları 78), kabuk 62 test iki kez, bildirim denetimi ve karar
   testleri, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
+- **Gönderimden sonraki ikinci CI turu (2026-12-08, `81dd42b`) ve gösterdikleri.** CI'ın dört işi de yeşil (sunucu,
+  kurulum betikleri, uçtan uca, istemciler). Masaüstü: kurulum provası iki kaldırma sırasını da doğruladı (makine
+  kurulumunun yanında kaldırılan kullanıcı kopyasından kayıt, bağlantı işleyicisi, kısayol, klasör, Windows Installer
+  kaydı kalmadı, "başka istemci var" diye tutulan bileşen yok; tersi de). Güncelleme turu ilk kez gerçekten kurulu ürün
+  kabuğunda koştu: kapı WebView2'nin makine ilkesiyle açıldı (yukarıdaki karar (1) koşucuyla sonuçlandı, yedek yola
+  gerek yok; ortam değişkeninin neden işlemediği açıklanmamış olarak kalır) ve `installed`, `signedin`,
+  `changedpackage`, `unknownkey`, `othersigner`, `published`, `installrefused` geçti. `positive` düştü ama güncelleme
+  gerçekte başarılıydı (0.0.65535 → 0.1.0; yeni sürüm `--after-update` ile tepside açıldı): Windows Installer'ın
+  Restart Manager'ı kabuğu teslimden 0,3 sn sonra oturum sonu yoluyla kapattı, tur ise yalnız sınama derlemesinin
+  sahte kurucusuyla yazılan bir günlük satırını bekliyordu. `basics` bilinen kusurla düştü (düzeltmesi
+  `m4-desktop-focus`).
+  `m4-update-round-rm` (birleşti; yazıldı, bağımsız okundu, düzeltildi): `positive` eski kabuğun iki bitiş yolunu da
+  kabul eder ve hangisi olduğunu yazar (kabuğun kendi gözetimi; ya da kurucunun kapatması: oturum sonu satırı, ardından
+  düzenli çıkış ve çıkış kodu 0 aranır); yeni sürümü kurucunun başlattığı ayrıca doğrulanır. `positive`'den sonraki
+  adımlar (hiç koşmamışlardı) gerçek kurulumun davranışına karşı okundu.
+  **İki ürün bulgusu ve liderin kararları** (paket `m4-desktop-installer-close`; kabuğun aynı dosyalarına dokunan
+  `m4-desktop-focus` birleşince başlar): (a) Kurucu kabuğu kapatırken sayfaya süre kalmıyor (0,5 ms; kabuğun kendi
+  kapanışında 300 ms). **Karar:** kabuğu ne sonlandırırsa sonlandırsın (kendi kapanışı, tepsiden çıkış, Windows
+  oturumunun bitmesi, kurucunun kapatma isteği) sayfaya haber verilir ve aynı sınırlı süre tanınır; Windows'un
+  kapanışı bu sınırın ötesinde bekletilmez. (b) Kurulum, kabuk kapatıldıktan sonra başarısız olursa Yankı kapalı kalır
+  (eski sürüm kuruludur ama çalışmaz; kişi mesaj kaçırdığında fark eder). BT'nin makine kurulumunu kendi aracıyla
+  güncellemesinde de kapatılan kabuğu geri getiren bir şey yoktur. **Karar:** çalışan bir Yankı'yı kapatan kurulumdan
+  sonra Yankı, kişi bir şey yapmadan yeniden çalışır: başarıda yeni, başarısızlıkta eski sürüm; kimsenin istemediği
+  pencere olarak (tepsideyse tepside, değilse öne geçmeden); her yolda tek kopya; başarısız kurulum kendiliğinden
+  yeniden denenmez (bugünkü kurallar). Düzenek paketin kurallarını bozmaz (ertelenmiş eylem, hizmet, zamanlanmış görev,
+  Run anahtarı yok) ve yalnız kurulumun kapattığını geri getirir (çökme ya da yeniden başlatmadan sonra değil: oturum
+  açılışında başlamak kişinin kendi ayarıdır). Windows'un yol vermediği bir durum çıkarsa paket önce bunu bildirir;
+  belge BT'ye ne olacağını söyler.
+- **Kabuk ön planı hiçbir yolda zorlamaz** (`m4-desktop-focus`'un karar turunun okuyucusu buldu; ikinci küçük tur
+  çalışıyor). Kişinin çalışan kabuk üzerindeki işi (tepsi tıklaması, bildirim, ikinci başlatma, bağlantı) pencere
+  kitaplığının odak çağrısıyla bitiyordu; o çağrı, Windows ön planı vermezse oturuma yapay bir Alt tuşu gönderip
+  yeniden deniyor: kişi o an hangi programdaysa oraya bir tuş basılmış olur. **Karar:** kabuk hiçbir yolda zorlamaz ve
+  yapay girdi göndermez; pencere gösterilir, ön plan olağan çağrıyla bir kez istenir, kararı Windows verir. Olağan
+  durumda Windows'un bu yollarda isteği neden kabul ettiği kaynaklardan gösterilir; bir yolda kabul etmeyecekse paket
+  durur ve bildirir. Ayrıca sınama koşularının kabukları tek kopya kanalında karşılaşabiliyordu (kanal uygulamanındır,
+  veri klasörünün değil): koşum artık başka bir kabuk çalışırken başlatmayı reddeder.
+- **`m4-stop-start-log` birleşti: her düğüm kendi günlük yazıcısının sahibidir** (neden kanıtlandı; liderin tahmini
+  doğruydu). Günlük kitaplığı, bizim kayıt biçimimizle, süreç genelindeki tek yazıcı üzerinden yazıyordu: aynı süreçte
+  kurulan her düğüm onu değiştiriyor, sonradan oluşan bir kategori o an kimin yazıcısı geçerliyse onu alıyor, kapanan
+  düğüm kendi yazıcısını değil o an geçerli olanı kapatıyordu. Üretimde bir süreç bir düğümdür ve bu görülmez;
+  testlerde bir düğümün olayı ötekinin klasörüne düşüyor ya da kayboluyordu (3851 testi düzeltmeden önce on koşunun
+  dördünde düştü, sonra on beşte on beş geçti). Düzeltme: düğümün yazıcısı kendi kabına verilir, istek günlüğü de onu
+  kullanır. Gerçek düğümün günlüğü satır satır aynıdır (aynı hedefler ve ayarlar, çıkışta boşaltma; açılış hatası
+  bugünkü yerine yazılır). Yan sonuçlar: bir düğümün günlük dosyası kapanışla birlikte tam ve kapalıdır (testlerdeki
+  bekleme kaldırıldı); oturum kapatma testinin "belirteç günlüğe yazılmaz" denetimi artık gerçekten kendi düğümünün
+  günlüğüne bakar; testlerin geçici klasörde bıraktığı artıkların (iki haftada 4.112 klasör, 95 MB: dosya kapanmadığı
+  için silinemiyordu) nedeni de buydu, lider eskileri temizler.
+- **`m4-event-ids` ve `m4-ci-file-tests` birleşti.** Olay numaraları yukarıda ((d) ve 2111 kararı). Dosya yolu
+  testleri: ürün doğruydu (gönderim ile hüküm aynı konuşma satırında sıraya girer: denetim gönderimden önce biterse
+  durum mesajın kendisiyle gelir, sonra biterse değişiklik olarak; arada pencere yok). Test artık sırayı kendisi
+  belirler; bağımsız okuyucu "taranmadı" hükmünün gönderimden sonra değişiklik olarak ulaştığını hiçbir testin
+  göstermediğini buldu, o da eklendi (sınıf iki işlemcide yirmide yirmi).
+- **İzleme listesine:** istemci deposunun yakınsama özellik testi bir tam doğrulamada 30 sn sınırını aştı (tek başına
+  2 sn; otuz ayrı tohumla otuzda otuz geçti; o an makinede dört paket çalışıyordu). Zaman aşımına uğrayan özellik testi
+  tohumunu yazmadığı için hiçbir şey söylemez: yinelerse test tohumu başta yazacak biçimde değiştirilir.
+- **`main` doğrulandı** (2026-12-08 11:28Z, `60c3dcf0`: olay numaraları ve dosya testleriyle; .NET 1.947 test ve 20
+  atlanan, web 45 akış, kabuk 62 test iki kez, kalan yok) ve yeniden (2026-12-08 11:44Z, `0b6db35d`: günlük yazıcısı düzeltmesi ve güncelleme turuyla; .NET 1.949 test ve 20 atlanan (sözleşme 150, bütünleştirme 821, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 62 test iki kez, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
