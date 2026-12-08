@@ -53,16 +53,16 @@ function messages(from: number, to: number) {
 }
 
 /**
- * The time limit of the tests that open a window far from the newest messages of a long conversation.
- * Their work is heavy, not a wait: in the tall viewport of `providers` every row the window holds is in
- * view, so the list pages on until the conversation's start (some ten loads, each drawing about 143
- * rows again). What each of their waits waits for comes once that drawing is done; a slow machine needs
- * more than the library's one second for the drawing still left when a wait begins (the read cursor of
- * "opening far behind" moves 150 ms after the last load is drawn). Measured on 2026-12-08, each test
- * alone on one processor of the development machine, slowed by a CPU cap: at most 1.5 s at full speed,
- * 2.4 s at a half, 12.7 s at a quarter, 22 s at an eighth. The CI runner took 1.9 to 5.4 s for them,
- * about this processor at a half to a quarter, so the limit holds on a machine two to four times
- * slower than the runner.
+ * The time limit of the tests that open a window far from the newest messages of a long
+ * conversation. Their work is heavy, not a wait: in the tall viewport of `providers` every row the
+ * window holds is in view, so the list pages on until the conversation's start (some ten loads,
+ * each drawing about 143 rows again). What each of their waits waits for comes once that drawing is
+ * done; a slow machine needs more than the library's one second for the drawing still left when a
+ * wait begins (the read cursor of "opening far behind" moves 150 ms after the last load is drawn).
+ * Measured on 2026-12-08, each test alone on one processor of the development machine, slowed by a
+ * CPU cap: at most 1.6 s at full speed (100 runs), 2.4 s at a half, 12.7 s at a quarter, 22 s at an
+ * eighth. The CI runner took 1.9 to 5.4 s for them, about this processor at a half to a quarter, so
+ * the limit holds on a machine two to four times slower than the runner.
  */
 const LONG_WINDOW = { timeout: 30_000 };
 
