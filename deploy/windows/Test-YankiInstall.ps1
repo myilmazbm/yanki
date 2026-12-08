@@ -8,8 +8,9 @@
     domain member, service as LocalSystem, SQL Server 2022 on another VM), driven over
     PowerShell Direct, with the upgrade sub-leg; all checks passed (docs/plan-v1.md,
     "M0 durumu"). The checks added in M3 (failure flag, clean stop without restart, the fault
-    drill's restart, index directory ACL, msalruntime.dll, licence and notices) have not run
-    on a VM yet. It
+    drill's restart, index directory ACL, msalruntime.dll, licence and notices) ran on a lab VM
+    (Windows Server 2025, SQL Server 2022) on 2026-12-08 with the upgrade sub-leg; all passed
+    (docs/m4-measurements.md, section 9.2). It
     installs and removes a Windows service, firewall rules and an event
     log source, so run it only on a throw-away VM, elevated, with -AcknowledgeServiceInstall.
     The machine must not already have a "Yanki" service or an HKLM\SOFTWARE\Yanki key.
