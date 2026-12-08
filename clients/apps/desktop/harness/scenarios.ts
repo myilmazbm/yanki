@@ -15,8 +15,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { BrowserContext } from 'playwright-core';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, dir, expect, invoke, median, waitUntil, withShell } from './lib.ts';
-import type { Shell } from './lib.ts';
+import { attach, dir, expect, Failure, invoke, median, waitUntil, withShell } from './lib.ts';
+import type { Entry, Shell } from './lib.ts';
 import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
 import { startForwardProxy, startSide } from './servers.ts';
@@ -24,7 +24,7 @@ import { updateReal, updateRound } from './update.ts';
 import { cutDesktop, cutWeb } from './cut.ts';
 import { measureBudgets, signedInTemplate } from './budgets.ts';
 import { flows } from './flows.ts';
-import { presenceFlows } from './presence.ts';
+import { presenceFlows, processName } from './presence.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -65,6 +65,131 @@ async function freshData(ctx: Context, name: string): Promise<string> {
   rmSync(data, { recursive: true, force: true });
   mkdirSync(data, { recursive: true });
   return Promise.resolve(data);
+}
+
+/**
+ * `DESKTOP_REAL_FOCUS=1`: a desktop of our own (the CI runner), where nothing else is in front and Windows gives the
+ * foreground to the first window shown, activated or not. `basics` then puts another program in front first, as a
+ * person's own window would be, and judges "shown without taking the foreground" against it. Without the switch (this
+ * machine: a person's windows are in front, and ours must never take the focus here) nothing is started and the
+ * scenario runs as it always did.
+ */
+const REAL_FOCUS = process.env.DESKTOP_REAL_FOCUS === '1';
+
+/** Another program the harness put in front of the desktop, seen there by the shell's own probe. */
+interface Stage {
+  /** The process the probe saw holding the foreground. */
+  readonly pid: number;
+  running(): boolean;
+  /** Ends the program; safe to call more than once. */
+  end(): void;
+  describe(): string;
+}
+
+const isNotepad = (pid: number) => /^notepad\.exe$/i.test(processName(pid) ?? '');
+
+/** Who holds the foreground by a probe of the shell, in words. */
+function foregroundOf(probe: Entry): string {
+  const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+  if (pid === 0) return 'no window';
+  const shell = probe.foreground === true ? ', the shell itself' : '';
+  return `pid ${String(pid)} (${processName(pid) ?? 'name unknown'}${shell})`;
+}
+
+async function probeNow(shell: Shell): Promise<Entry> {
+  const at = Date.now();
+  await shell.second(['--test-probe']);
+  return shell.waitFor('probe', (e) => e.t >= at, 15_000);
+}
+
+/**
+ * Starts notepad.exe (as the `focus` flow in presence.ts does) and waits until the probe of `shell`, a running hidden
+ * shell, says that Notepad holds the foreground and the shell does not. The program is ended when this fails.
+ */
+async function otherProgramInFront(shell: Shell): Promise<Stage> {
+  const other = spawn('notepad.exe', [], { stdio: 'ignore' });
+  let spawnError: Error | undefined;
+  other.on('error', (e) => {
+    spawnError = e;
+  });
+  const started = other.pid ?? 0;
+  let front = 0;
+  const end = () => {
+    other.kill();
+    // notepad.exe may hand its window to another Notepad process: the one seen in front is ended too, if it still is one.
+    if (front !== 0 && front !== started && isNotepad(front)) {
+      try {
+        process.kill(front);
+      } catch {
+        // Already gone.
+      }
+    }
+  };
+  const deadline = Date.now() + 15_000;
+  try {
+    for (;;) {
+      if (spawnError !== undefined)
+        throw new Failure(
+          `the harness could not start another program to put in front (notepad.exe: ${spawnError.message}); the shell's window was not judged`,
+        );
+      let probe: Entry;
+      try {
+        probe = await probeNow(shell);
+      } catch (e) {
+        throw new Failure(
+          `the harness could not put another program in front (the shell's probe did not answer: ${e instanceof Error ? e.message : String(e)}); the shell's window was not judged`,
+        );
+      }
+      const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+      if (probe.foreground !== true && pid !== 0 && (pid === started || isNotepad(pid))) {
+        front = pid;
+        break;
+      }
+      if (Date.now() > deadline)
+        throw new Failure(
+          `the harness could not put another program in front: 15 s after notepad.exe started (pid ${String(started)}) the shell's probe says the foreground belongs to ${foregroundOf(probe)}; the shell's window was not judged`,
+        );
+      await sleep(500);
+    }
+  } catch (e) {
+    end();
+    throw e;
+  }
+  return {
+    pid: front,
+    running: () =>
+      front === started ? other.exitCode === null && other.signalCode === null : isNotepad(front),
+    end,
+    describe: () => `notepad.exe, pid ${String(front)}`,
+  };
+}
+
+/**
+ * The relaunched window is judged. Without a stage exactly as before the switch existed; with one, the program put in
+ * front must still hold the foreground at the judgement, so that a failure says whose it is.
+ */
+function judgeShown(probe: Entry, stage: Stage | undefined): void {
+  if (stage === undefined) {
+    expect(
+      probe.visible === true && probe.foreground === false,
+      `focus taken: ${JSON.stringify(probe)}`,
+    );
+    return;
+  }
+  if (probe.foreground === true) {
+    expect(
+      stage.running(),
+      `the program the harness put in front (${stage.describe()}) ended before the judgement: the harness lost its stage, the shell's window was not judged: ${JSON.stringify(probe)}`,
+    );
+    throw new Failure(
+      `focus taken from another program in front (${stage.describe()}): ${JSON.stringify(probe)}`,
+    );
+  }
+  expect(probe.visible === true, `not shown: ${JSON.stringify(probe)}`);
+  expect(
+    probe.foregroundPid === stage.pid,
+    `the harness lost its stage: at the judgement the foreground belongs to ${foregroundOf(probe)}, not to the program it put in front (${stage.describe()}); the shell did not take it`,
+  );
 }
 
 /** Scenarios that start no test build of the shell (main.ts does not ask for it). */
@@ -778,7 +903,10 @@ export const scenarios: Record<string, Scenario> = {
     return out;
   },
 
-  /** Single instance, the tray counter, the window state, and a show that does not take the focus. */
+  /**
+   * Single instance, the tray counter, the window state, and a show that does not take the focus (with
+   * `DESKTOP_REAL_FOCUS=1`: with another program in front, see `REAL_FOCUS`).
+   */
   async basics(ctx) {
     const { rig } = ctx;
     const data = await freshData(ctx, 'basics');
@@ -786,124 +914,128 @@ export const scenarios: Record<string, Scenario> = {
     rmSync(other, { recursive: true, force: true });
     const port = await freePort();
     const r: Record<string, unknown> = {};
-    r.first = await withShell(
-      { name: 'basics-1', data, args: args(`${rig.front.origin}/`, port) },
-      async (shell) => {
-        await shell.waitFor('bridge.granted');
-        const { browser, context, page } = await attach(port, rig.front.origin);
-        await signIn(context, rig, 0);
-        const signedIn = Date.now();
-        await page.goto(`${rig.front.origin}/`);
-        await page.waitForSelector('nav', { timeout: 30_000 });
-        await shell.waitFor('bridge.hello', (e) => e.t >= signedIn, 20_000);
-        // Single instance: a second launch with another data folder hands over and exits; it starts no WebView2.
-        const started = Date.now();
-        const code = await shell.second(['--test-data-dir', other]);
-        const forwarded = await shell.waitFor('instance.second', (e) => e.t >= started);
-        expect(code === 0, `second launch exited with ${String(code)}`);
-        expect(
-          !existsSync(join(other, 'WebView2')),
-          'the second launch created a WebView2 profile',
-        );
-        // Tray counter and taskbar mark, through the bridge.
-        for (const count of [4, 12, 0]) {
-          const c = await invoke(page, 'desktop_set_unread', { count });
-          expect(c.ok, `set_unread ${String(count)}: ${String(c.error)}`);
-          await shell.waitFor('tray.unread', (e) => e.count === count && e.t >= started);
-        }
-        // A `yanki://` link handed over by a second launch (the Windows registration itself is the
-        // installer's): the page opens the conversation; a link naming anything else is refused.
-        const conversation = (await conversationsOf(rig, 0))[0] ?? '';
-        await shell.second(['--open-link', `yanki://chat/${conversation}`]);
-        const opened = await shell.waitFor('open.page', (e) => e.t >= started);
-        await page.waitForURL((u) => u.pathname === `/chat/${conversation}`);
-        await shell.second(['--open-link', 'yanki://evil.example/chat']);
-        await shell.waitFor('link.refused', (e) => e.t >= started);
-        // Window state.
-        await shell.second(['--test-bounds', '120,140,900,640']);
-        await shell.waitFor('test.bounds');
-        await sleep(500);
-        await browser.close();
-        return {
-          secondLaunchMs: Date.now() - started,
-          forwarded: forwarded.kind,
-          linkOpened: opened.kind,
-        };
-      },
-    );
-    const state = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
-      string,
-      unknown
-    >;
-    expect(
-      state.x === 120 && state.y === 140 && state.w === 900 && state.h === 640,
-      `saved ${JSON.stringify(state)}`,
-    );
-    // Relaunched, briefly visible: the window comes back where it was and is shown without taking the focus.
-    r.second = await withShell(
-      {
-        name: 'basics-2',
-        data,
-        args: ['--test-installed-url', `${rig.front.origin}/`],
-        visible: true,
-      },
-      async (shell) => {
-        const restored = await shell.waitFor('window.restored');
-        const shown = await shell.waitFor('window.shown', () => true, 30_000);
-        await shell.second(['--test-probe']);
-        const probe = await shell.waitFor('probe');
-        expect(shown.activate === false, 'the shell activated its own window');
-        expect(
-          probe.visible === true && probe.foreground === false,
-          `focus taken: ${JSON.stringify(probe)}`,
-        );
-        const size = probe.size as number[];
-        const position = probe.position as number[];
-        expect(
-          position[0] === 120 && position[1] === 140 && size[0] === 900 && size[1] === 640,
-          'not restored',
-        );
-        return { restored, probe };
-      },
-    );
-    // Closed maximized (the usual state of a chat window): shown maximized, still without taking the focus, and
-    // the saved rectangle is kept for "restore".
-    writeFileSync(
-      join(data, 'window-state.json'),
-      JSON.stringify({ x: 120, y: 140, w: 900, h: 640, maximized: true }),
-    );
-    r.third = await withShell(
-      {
-        name: 'basics-3',
-        data,
-        args: ['--test-installed-url', `${rig.front.origin}/`],
-        visible: true,
-      },
-      async (shell) => {
-        const shown = await shell.waitFor('window.shown', () => true, 30_000);
-        await shell.second(['--test-probe']);
-        const probe = await shell.waitFor('probe');
-        expect(
-          shown.activate === false && shown.maximized === true,
-          `shown ${JSON.stringify(shown)}`,
-        );
-        expect(
-          probe.visible === true && probe.foreground === false,
-          `focus taken: ${JSON.stringify(probe)}`,
-        );
-        expect(probe.zoomed === true, `not maximized: ${JSON.stringify(probe)}`);
-        return { shown, probe };
-      },
-    );
-    const after = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
-      string,
-      unknown
-    >;
-    expect(
-      after.maximized === true && after.x === 120 && after.y === 140 && after.w === 900,
-      `saved after the maximized run ${JSON.stringify(after)}`,
-    );
-    return { ...r, windowState: state, maximizedState: after };
+    let stage: Stage | undefined;
+    try {
+      r.first = await withShell(
+        { name: 'basics-1', data, args: args(`${rig.front.origin}/`, port) },
+        async (shell) => {
+          await shell.waitFor('bridge.granted');
+          const { browser, context, page } = await attach(port, rig.front.origin);
+          await signIn(context, rig, 0);
+          const signedIn = Date.now();
+          await page.goto(`${rig.front.origin}/`);
+          await page.waitForSelector('nav', { timeout: 30_000 });
+          await shell.waitFor('bridge.hello', (e) => e.t >= signedIn, 20_000);
+          // Single instance: a second launch with another data folder hands over and exits; it starts no WebView2.
+          const started = Date.now();
+          const code = await shell.second(['--test-data-dir', other]);
+          const forwarded = await shell.waitFor('instance.second', (e) => e.t >= started);
+          expect(code === 0, `second launch exited with ${String(code)}`);
+          expect(
+            !existsSync(join(other, 'WebView2')),
+            'the second launch created a WebView2 profile',
+          );
+          // Tray counter and taskbar mark, through the bridge.
+          for (const count of [4, 12, 0]) {
+            const c = await invoke(page, 'desktop_set_unread', { count });
+            expect(c.ok, `set_unread ${String(count)}: ${String(c.error)}`);
+            await shell.waitFor('tray.unread', (e) => e.count === count && e.t >= started);
+          }
+          // A `yanki://` link handed over by a second launch (the Windows registration itself is the
+          // installer's): the page opens the conversation; a link naming anything else is refused.
+          const conversation = (await conversationsOf(rig, 0))[0] ?? '';
+          await shell.second(['--open-link', `yanki://chat/${conversation}`]);
+          const opened = await shell.waitFor('open.page', (e) => e.t >= started);
+          await page.waitForURL((u) => u.pathname === `/chat/${conversation}`);
+          await shell.second(['--open-link', 'yanki://evil.example/chat']);
+          await shell.waitFor('link.refused', (e) => e.t >= started);
+          // Window state.
+          await shell.second(['--test-bounds', '120,140,900,640']);
+          await shell.waitFor('test.bounds');
+          await sleep(500);
+          await browser.close();
+          // On a desktop of our own, another program in front before the window is shown again: this hidden shell's
+          // probe says that it holds the foreground.
+          if (REAL_FOCUS) stage = await otherProgramInFront(shell);
+          return {
+            secondLaunchMs: Date.now() - started,
+            forwarded: forwarded.kind,
+            linkOpened: opened.kind,
+            ...(stage === undefined ? {} : { inFront: stage.describe() }),
+          };
+        },
+      );
+      const state = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      expect(
+        state.x === 120 && state.y === 140 && state.w === 900 && state.h === 640,
+        `saved ${JSON.stringify(state)}`,
+      );
+      // Relaunched, briefly visible: the window comes back where it was and is shown without taking the focus.
+      r.second = await withShell(
+        {
+          name: 'basics-2',
+          data,
+          args: ['--test-installed-url', `${rig.front.origin}/`],
+          visible: true,
+        },
+        async (shell) => {
+          const restored = await shell.waitFor('window.restored');
+          const shown = await shell.waitFor('window.shown', () => true, 30_000);
+          await shell.second(['--test-probe']);
+          const probe = await shell.waitFor('probe');
+          expect(shown.activate === false, 'the shell activated its own window');
+          judgeShown(probe, stage);
+          const size = probe.size as number[];
+          const position = probe.position as number[];
+          expect(
+            position[0] === 120 && position[1] === 140 && size[0] === 900 && size[1] === 640,
+            'not restored',
+          );
+          return { restored, probe };
+        },
+      );
+      // Closed maximized (the usual state of a chat window): shown maximized, still without taking the focus, and
+      // the saved rectangle is kept for "restore". With a stage, the second run's judgement has just seen the
+      // program still in front.
+      writeFileSync(
+        join(data, 'window-state.json'),
+        JSON.stringify({ x: 120, y: 140, w: 900, h: 640, maximized: true }),
+      );
+      r.third = await withShell(
+        {
+          name: 'basics-3',
+          data,
+          args: ['--test-installed-url', `${rig.front.origin}/`],
+          visible: true,
+        },
+        async (shell) => {
+          const shown = await shell.waitFor('window.shown', () => true, 30_000);
+          await shell.second(['--test-probe']);
+          const probe = await shell.waitFor('probe');
+          expect(
+            shown.activate === false && shown.maximized === true,
+            `shown ${JSON.stringify(shown)}`,
+          );
+          judgeShown(probe, stage);
+          expect(probe.zoomed === true, `not maximized: ${JSON.stringify(probe)}`);
+          return { shown, probe };
+        },
+      );
+      const after = JSON.parse(readFileSync(join(data, 'window-state.json'), 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      expect(
+        after.maximized === true && after.x === 120 && after.y === 140 && after.w === 900,
+        `saved after the maximized run ${JSON.stringify(after)}`,
+      );
+      return { ...r, windowState: state, maximizedState: after };
+    } finally {
+      stage?.end();
+    }
   },
 
   /** What WebView2 tries to reach besides the node (T1 (c)), and the shell's ping going through WebView2's stack. */

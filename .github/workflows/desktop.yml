@@ -203,6 +203,7 @@ jobs:
         working-directory: clients/apps/desktop
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+          DESKTOP_REAL_FOCUS: '1'
         run: node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update
 
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read

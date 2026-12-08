@@ -888,7 +888,7 @@ async function updateWait(ctx: Context): Promise<Record<string, unknown>> {
 }
 
 /** The image name of a process (`tasklist`), or `undefined`. */
-function processName(pid: number): string | undefined {
+export function processName(pid: number): string | undefined {
   if (pid === 0) return undefined;
   try {
     const out = execFileSync('tasklist', ['/FI', `PID eq ${String(pid)}`, '/FO', 'CSV', '/NH'], {
