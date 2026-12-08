@@ -230,9 +230,15 @@ jobs:
           path: ${{ runner.temp }}/desktop-scenarios/results/*.json
           if-no-files-found: ignore
 
+      # The server build above restored the server (no runtime identifier), as the server job of ci.yml does: the gate
+      # reads that restore output, the lock files and the SDK's targeting packs.
+      - name: Release gate of the third-party notices
+        if: github.ref_type == 'tag'
+        run: node scripts/gen-third-party-notices.mjs --check --release
+
       # Release tags only, as the server MSI: unsigned (the production certificate is M7's, K3), and its shell trusts
-      # no update key, so it never updates itself. A release still waits for the owner's decision on the dependencies
-      # under "Decision pending" in THIRD-PARTY-NOTICES.md.
+      # no update key, so it never updates itself. A release waits while THIRD-PARTY-NOTICES.md lists a package under
+      # "Decision pending" (docs/operations.md 4.1), and the gate step above enforces it.
       - name: Upload the desktop MSI
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
