@@ -3,7 +3,7 @@
 // every shell is asked to quit (never killed: a killed shell leaves its tray icon behind).
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
@@ -91,7 +91,122 @@ export async function profileProcesses(profile: string): Promise<number> {
   return out.split(/\r?\n/).filter((l) => l.toLowerCase().includes(needle)).length;
 }
 
-export function launchShell(spec: ShellSpec): Shell {
+/** The shell's version as the build has it (`CARGO_PKG_VERSION`, the `[package]` table of src-tauri/Cargo.toml). */
+export function shellVersion(): string {
+  const toml = readFileSync(join(desktopRoot, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const version = /^\[package\][^[]*?^version\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
+  if (version === undefined) throw new Error('no [package] version in src-tauri/Cargo.toml');
+  return version;
+}
+
+/**
+ * The start the updater's relaunch makes (`update.rs`, `LaunchAfterUpdate` in the package): the hand-over's record is
+ * written into `data` as the shell writes it before it hands a package to the installer (this version, the window
+ * shown at the hand-over), and the switch the installer passes is returned. The shell then takes the record as
+ * applied (`update.applied`), tells the page "updated" and shows its window at the first paint without asking for the
+ * foreground, as after a real update.
+ */
+export function updaterRelaunch(data: string): string[] {
+  mkdirSync(data, { recursive: true });
+  const attempt = {
+    version: shellVersion(),
+    sha256: '0'.repeat(64),
+    count: 1,
+    lastAt: Date.now(),
+    hidden: false,
+  };
+  writeFileSync(join(data, 'update-state.json'), JSON.stringify({ attempt }, null, 2));
+  return ['--after-update'];
+}
+
+/**
+ * The pids of the `yanki-desktop.exe` processes running now, from the query's output (`runningShellsQuery`): one
+ * line per process (`<pid> <command line>`), then `count <n>`. The answer is trusted only when the query ended with
+ * code 0 and its last line counts exactly the pid lines before it; anything else (PowerShell not started, the CIM
+ * query failed, the output cut short) is an error, never "no shell".
+ */
+export function parseRunningShells(stdout: string, code: number | null): number[] {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  const last = lines.pop();
+  const count = last === undefined ? undefined : /^count (\d+)$/.exec(last)?.[1];
+  const pids = lines.map((l) => Number(l.split(' ')[0]));
+  if (
+    code !== 0 ||
+    count === undefined ||
+    Number(count) !== pids.length ||
+    pids.some((pid) => !Number.isInteger(pid) || pid <= 0)
+  )
+    throw new Failure(
+      `the query for running shells failed (exit ${String(code)}, output ${JSON.stringify(stdout.slice(-200))}); nothing was started`,
+    );
+  return pids;
+}
+
+const runningShellsQuery =
+  "$ErrorActionPreference = 'Stop'; $p = @(Get-CimInstance Win32_Process -Filter \"Name='yanki-desktop.exe'\"); foreach ($x in $p) { [string]$x.ProcessId + ' ' + $x.CommandLine }; 'count ' + $p.Count";
+
+/** Every `yanki-desktop.exe` running now (test build or product, this run's or not), by pid. */
+async function runningShells(): Promise<number[]> {
+  const { stdout, stderr, code } = await new Promise<{
+    stdout: string;
+    stderr: string;
+    code: number | null;
+  }>((ok) => {
+    const ps = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', runningShellsQuery],
+      { windowsHide: true },
+    );
+    let out = '';
+    let err = '';
+    ps.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    ps.stderr.on('data', (d: Buffer) => (err += d.toString()));
+    ps.on('close', (c) => {
+      ok({ stdout: out, stderr: err, code: c });
+    });
+    ps.on('error', (e) => {
+      ok({ stdout: '', stderr: e.message, code: null });
+    });
+  });
+  if (stderr.trim() !== '' && code !== 0)
+    throw new Failure(
+      `the query for running shells failed: ${stderr.trim().slice(0, 300)}; nothing was started`,
+    );
+  return parseRunningShells(stdout, code);
+}
+
+/** The shells `launchShell` started that have not exited yet (named as this run's in `noRunningShell`). */
+const started = new Set<number>();
+
+/**
+ * Refuses a start while any `yanki-desktop.exe` runs. The single-instance channel is the application's identifier
+ * (`yanki.desktop` in tauri.conf.json: a mutex and a message window in the session), not the data folder, so a start
+ * made then hands its switches to the running shell, whoever started it: another run's shell, one an earlier run
+ * left behind, or one of this run's that did not end. A start the running shell does not take as a test command falls
+ * through to the person's show (`second_instance` in main.rs), which asks for the foreground. Called by `launchShell`
+ * before each start; a failed query refuses too.
+ */
+export async function noRunningShell(): Promise<void> {
+  const running = await runningShells();
+  if (running.length > 0) {
+    const ours = running.filter((pid) => started.has(pid));
+    const others = running.filter((pid) => !started.has(pid));
+    throw new Failure(
+      `a shell is already running (${[
+        ...(ours.length > 0 ? [`this run's: pid ${ours.join(', ')}`] : []),
+        ...(others.length > 0 ? [`not started by this run: pid ${others.join(', ')}`] : []),
+      ].join(
+        '; ',
+      )}): the single-instance channel is shared, so this start would be handed to it; nothing was started`,
+    );
+  }
+}
+
+export async function launchShell(spec: ShellSpec): Promise<Shell> {
+  await noRunningShell();
   mkdirSync(spec.data, { recursive: true });
   const log = join(spec.data, 'logs', 'shell.jsonl');
   const base = ['--test-data-dir', spec.data, ...(spec.visible === true ? [] : ['--test-hidden'])];
@@ -100,9 +215,12 @@ export function launchShell(spec: ShellSpec): Shell {
     stdio: 'ignore',
     windowsHide: true,
   });
+  const pid = child.pid;
+  if (pid !== undefined) started.add(pid);
   let exited: number | null = null;
   const exit = new Promise<number>((ok) =>
     child.on('exit', (code) => {
+      if (pid !== undefined) started.delete(pid);
       exited = code ?? -1;
       ok(exited);
     }),
@@ -176,7 +294,7 @@ export async function withShell<T>(
   spec: ShellSpec,
   body: (shell: Shell) => Promise<T>,
 ): Promise<T> {
-  const shell = launchShell(spec);
+  const shell = await launchShell(spec);
   try {
     return await body(shell);
   } finally {

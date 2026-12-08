@@ -15,7 +15,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { BrowserContext } from 'playwright-core';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, dir, expect, Failure, invoke, median, waitUntil, withShell } from './lib.ts';
+import {
+  attach,
+  dir,
+  expect,
+  Failure,
+  invoke,
+  median,
+  updaterRelaunch,
+  waitUntil,
+  withShell,
+} from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
@@ -68,11 +78,12 @@ async function freshData(ctx: Context, name: string): Promise<string> {
 }
 
 /**
- * `DESKTOP_REAL_FOCUS=1`: a desktop of our own (the CI runner), where nothing else is in front and Windows gives the
- * foreground to the first window shown, activated or not. `basics` then puts another program in front first, as a
- * person's own window would be, and judges "shown without taking the foreground" against it. Without the switch (this
- * machine: a person's windows are in front, and ours must never take the focus here) nothing is started and the
- * scenario runs as it always did.
+ * `DESKTOP_REAL_FOCUS=1`: a desktop of our own (the CI runner). Nothing has given it input, so the foreground lock
+ * time-out has expired and Windows grants every request for the foreground (SetForegroundWindow, "Remarks"), as it
+ * does on a person's desktop after a few minutes without keyboard or mouse; with nothing in front, any window shown
+ * would take it. `basics` therefore puts another program in front first, as a person's own window would be, and judges
+ * "shown without taking the foreground" against it. Without the switch (this machine: a person's windows are in front,
+ * and ours must never take the focus here) nothing is started and the scenario runs as it always did.
  */
 const REAL_FOCUS = process.env.DESKTOP_REAL_FOCUS === '1';
 
@@ -165,30 +176,58 @@ async function otherProgramInFront(shell: Shell): Promise<Stage> {
 }
 
 /**
- * The relaunched window is judged. Without a stage exactly as before the switch existed; with one, the program put in
- * front must still hold the foreground at the judgement, so that a failure says whose it is.
+ * The shell's `focus.trace` lines (test build, `ui::trace_focus`): who held the foreground before the window was
+ * shown, after it, a second later, when the WebView was created and when the first page had loaded, in the order
+ * they were written. A failure of the judgement below carries them, so that it names the step at which the foreground
+ * moved.
  */
-function judgeShown(probe: Entry, stage: Stage | undefined): void {
+function focusTrace(shell: Shell): string {
+  const lines = shell.entries().filter((e) => e.kind === 'focus.trace');
+  if (lines.length === 0) return 'focus trace: none (a test build without ui::trace_focus)';
+  return `focus trace: ${lines
+    .map(
+      (e) =>
+        `${String(e.step)}: foreground ${foregroundOf(e)}, threadActive ${String(e.threadActive)}, visible ${String(e.visible)}`,
+    )
+    .join('; ')}`;
+}
+
+/**
+ * The relaunched window is judged. Without a stage exactly as before the switch existed; with one, the program put in
+ * front must still hold the foreground at the judgement, so that a failure says whose it is. Every failure carries
+ * the shell's focus trace.
+ */
+function judgeShown(probe: Entry, stage: Stage | undefined, shell: Shell): void {
+  const trace = () => ` | ${focusTrace(shell)}`;
   if (stage === undefined) {
     expect(
       probe.visible === true && probe.foreground === false,
-      `focus taken: ${JSON.stringify(probe)}`,
+      `focus taken: ${JSON.stringify(probe)}${trace()}`,
     );
     return;
   }
   if (probe.foreground === true) {
     expect(
       stage.running(),
-      `the program the harness put in front (${stage.describe()}) ended before the judgement: the harness lost its stage, the shell's window was not judged: ${JSON.stringify(probe)}`,
+      `the program the harness put in front (${stage.describe()}) ended before the judgement: the harness lost its stage, the shell's window was not judged: ${JSON.stringify(probe)}${trace()}`,
     );
     throw new Failure(
-      `focus taken from another program in front (${stage.describe()}): ${JSON.stringify(probe)}`,
+      `focus taken from another program in front (${stage.describe()}): ${JSON.stringify(probe)}${trace()}`,
     );
   }
-  expect(probe.visible === true, `not shown: ${JSON.stringify(probe)}`);
+  expect(probe.visible === true, `not shown: ${JSON.stringify(probe)}${trace()}`);
   expect(
     probe.foregroundPid === stage.pid,
-    `the harness lost its stage: at the judgement the foreground belongs to ${foregroundOf(probe)}, not to the program it put in front (${stage.describe()}); the shell did not take it`,
+    `the harness lost its stage: at the judgement the foreground belongs to ${foregroundOf(probe)}, not to the program it put in front (${stage.describe()}); the shell did not take it${trace()}`,
+  );
+}
+
+/** The start was the updater's relaunch with the window shown (not in the tray), as `updaterRelaunch` set it up. */
+function relaunchedByUpdater(shell: Shell): void {
+  const start = shell.entries().find((e) => e.kind === 'update.start');
+  expect(
+    start?.afterUpdate === true && start.background === false,
+    `not the updater's relaunch with the window shown: ${JSON.stringify(start)}`,
   );
 }
 
@@ -973,28 +1012,36 @@ export const scenarios: Record<string, Scenario> = {
         state.x === 120 && state.y === 140 && state.w === 900 && state.h === 640,
         `saved ${JSON.stringify(state)}`,
       );
-      // Relaunched, briefly visible: the window comes back where it was and is shown without taking the focus.
+      // Relaunched by the updater (the switch the installer passes, the hand-over's record as the shell leaves it,
+      // the window shown at the hand-over), briefly visible: the window comes back where it was and is shown without
+      // taking the focus. A start a person made asks for the foreground by design (ui::first_paint_cause): it is not
+      // judged here.
       r.second = await withShell(
         {
           name: 'basics-2',
           data,
-          args: ['--test-installed-url', `${rig.front.origin}/`],
+          args: [...updaterRelaunch(data), '--test-installed-url', `${rig.front.origin}/`],
           visible: true,
         },
         async (shell) => {
           const restored = await shell.waitFor('window.restored');
+          const applied = await shell.waitFor('update.applied');
+          relaunchedByUpdater(shell);
           const shown = await shell.waitFor('window.shown', () => true, 30_000);
           await shell.second(['--test-probe']);
           const probe = await shell.waitFor('probe');
-          expect(shown.activate === false, 'the shell activated its own window');
-          judgeShown(probe, stage);
+          expect(
+            shown.activate === false,
+            `the shell activated its own window | ${focusTrace(shell)}`,
+          );
+          judgeShown(probe, stage, shell);
           const size = probe.size as number[];
           const position = probe.position as number[];
           expect(
             position[0] === 120 && position[1] === 140 && size[0] === 900 && size[1] === 640,
             'not restored',
           );
-          return { restored, probe };
+          return { restored, applied: applied.version, probe };
         },
       );
       // Closed maximized (the usual state of a chat window): shown maximized, still without taking the focus, and
@@ -1008,18 +1055,20 @@ export const scenarios: Record<string, Scenario> = {
         {
           name: 'basics-3',
           data,
-          args: ['--test-installed-url', `${rig.front.origin}/`],
+          args: [...updaterRelaunch(data), '--test-installed-url', `${rig.front.origin}/`],
           visible: true,
         },
         async (shell) => {
+          await shell.waitFor('update.applied');
+          relaunchedByUpdater(shell);
           const shown = await shell.waitFor('window.shown', () => true, 30_000);
           await shell.second(['--test-probe']);
           const probe = await shell.waitFor('probe');
           expect(
             shown.activate === false && shown.maximized === true,
-            `shown ${JSON.stringify(shown)}`,
+            `shown ${JSON.stringify(shown)} | ${focusTrace(shell)}`,
           );
-          judgeShown(probe, stage);
+          judgeShown(probe, stage, shell);
           expect(probe.zoomed === true, `not maximized: ${JSON.stringify(probe)}`);
           return { shown, probe };
         },

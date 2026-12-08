@@ -90,9 +90,9 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
             shell.log.event("test.bounds", json!({ "x": x, "y": y, "w": w, "h": h }));
         }
         if other.test_show {
-            // Shown the way the shell shows it on its own: no activation.
+            // Shown the way the shell shows it on its own: no activation (also in a `--test-hidden` run).
             if let Some(window) = app.get_webview_window(WINDOW) {
-                let _ = window.show();
+                ui::show_without_activation(&window);
                 shell.log.event("test.shown", json!({}));
             }
         }
@@ -121,11 +121,11 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
     }
     match other.open_link.as_deref().map(links::parse) {
         Some(Ok(links::Route::Path(path))) => {
-            ui::show_window(app, true);
+            ui::show_window(app, ui::ShowCause::PersonAct);
             webview::open_path(app, path);
         }
         Some(Err(reason)) => shell.log.event("link.refused", json!({ "reason": reason })),
-        _ => ui::show_window(app, true),
+        _ => ui::show_window(app, ui::ShowCause::PersonAct),
     }
 }
 
@@ -370,7 +370,7 @@ fn main() {
                 api.prevent_close();
                 if let Some(w) = app.get_webview_window(WINDOW) {
                     ui::save_window_state(&w);
-                    let _ = w.hide();
+                    ui::hide_window(&w);
                 }
                 app.state::<Shell>().log.event("window.hidden", json!({}));
                 // At once, not at the next look: the page stops counting as looked at with the window.

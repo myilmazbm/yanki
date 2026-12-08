@@ -28,7 +28,15 @@ import { chatList, composer, send, startDirectChat } from '../../web/e2e/flows/c
 import { newestMessage } from '../../web/e2e/flows/files.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, expect, invoke, launchShell, waitUntil, withShell } from './lib.ts';
+import {
+  attach,
+  expect,
+  invoke,
+  launchShell,
+  updaterRelaunch,
+  waitUntil,
+  withShell,
+} from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { chooseFromDisk } from './cut.ts';
 import { startCutProxy } from './cutproxy.ts';
@@ -272,8 +280,9 @@ async function presence(ctx: Context): Promise<Record<string, unknown>> {
         try {
           // Shown off the screens, the active window as far as the shell is told: read; the counter's base.
           await showOffScreen(shell);
-          // The session as the flow says it (the owner's may be locked while the flow runs).
+          // The session as the flow says it (the owner's may be locked or disconnected while the flow runs).
           await say(shell, 'unlock');
+          await say(shell, 'connect');
           await say(shell, 'foreground');
           // The counter with this conversation read: its starting value is the rest of the seeded conversations.
           await waitUntil(
@@ -372,8 +381,9 @@ async function trayLong(ctx: Context): Promise<Record<string, unknown>> {
         const observer = await Observer.open(port, rig.front.origin);
         try {
           await showOffScreen(shell);
-          // The session as the flow says it (the owner's may be locked while the flow runs), the window in front.
+          // The session as the flow says it (the owner's may be locked or disconnected), the window in front.
           await say(shell, 'unlock');
+          await say(shell, 'connect');
           await say(shell, 'foreground');
           await waitUntil(
             'read before the tray',
@@ -587,6 +597,7 @@ async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
         await ready(observer, selector);
         await showOffScreen(shell);
         await say(shell, 'unlock');
+        await say(shell, 'connect');
         const frontAt = await say(shell, 'foreground');
         await presenceAfter(shell, frontAt, (e) => e.active === true);
         const pageIs = async (visibility: string) => {
@@ -923,8 +934,12 @@ async function handOff(
   await shell.second(['--test-probe']);
   const probe = await shell.waitFor('probe', (e) => e.t >= probeAt, 15_000);
   const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+  // A show the hand-off caused answers whether Windows granted its one request (`ui::ask_foreground`); the shell never
+  // asks twice, so a refusal shows here and not as a forced foreground.
+  const shown = shell.entries().filter((e) => e.kind === 'window.shown' && e.t >= since);
   const seen = {
     label,
+    foregroundGranted: shown.at(-1)?.foregroundGranted,
     shellInFront: probe.foreground,
     foregroundPid: pid,
     foregroundProcess: processName(pid),
@@ -934,6 +949,19 @@ async function handOff(
   if (failure !== undefined)
     throw new Error(
       `${label}: ${failure instanceof Error ? failure.message : 'no decision'}; in front: ${JSON.stringify(seen)}`,
+    );
+  return seen;
+}
+
+/**
+ * A second launch is a person's act: its show makes one explicit request for the foreground (`ui::ask_foreground`),
+ * and on the runner (no recent input, the foreground lock has expired) Windows grants it. A refusal fails the flow
+ * even when the window came to the front another way: that request is the one a person's act relies on.
+ */
+function granted(seen: Record<string, unknown>): Record<string, unknown> {
+  if (seen.foregroundGranted !== true)
+    throw new Error(
+      `${String(seen.label)}: the shell's one request for the foreground was not granted: ${JSON.stringify(seen)}`,
     );
   return seen;
 }
@@ -963,10 +991,14 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
     );
     await send(edge.page, te, 'ilk');
     const port = await freePort();
-    const shell = launchShell({
+    // Started as the updater's relaunch: the first paint shows the window without asking for the foreground, so the
+    // second launch below is a person's first activating show after a quiet one (README, "Pencerenin gösterilmesi ve
+    // ön plan": the repaint to look for on that path).
+    const focusData = copyOf(ctx, data, 'focus');
+    const shell = await launchShell({
       name: 'focus',
-      data: copyOf(ctx, data, 'focus'),
-      args: args(rig, port, `/chat/${conversationId}`),
+      data: focusData,
+      args: args(rig, port, `/chat/${conversationId}`, updaterRelaunch(focusData)),
       visible: true,
     });
     try {
@@ -985,7 +1017,9 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
       let at = Date.now();
       await shell.second([]);
       handOffs.push(
-        await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
+        granted(
+          await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
+        ),
       );
       const first = await readAgain(room, 'activated', trayCount(shell));
       const base = trayCount(shell);
@@ -1004,7 +1038,7 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
       other.kill();
       at = Date.now();
       await shell.second([]);
-      handOffs.push(await handOff(shell, 'activated again', at, (e) => e.active === true));
+      handOffs.push(granted(await handOff(shell, 'activated again', at, (e) => e.active === true)));
       const again = await readAgain(room, 'activated again', base);
       observer.close();
       return { handOffs, first, unread, again };
