@@ -489,13 +489,16 @@ public sealed partial class FileUploads(
     {
         if (infected && upload.Kind == AttachmentKind.File)
         {
+            // Once the harmful row is committed nothing else finishes it (no check job exists for it, and the sweeper's
+            // harmful pass writes no audit line and no event): the finishing calls run whatever the client does meanwhile,
+            // as the download's refused send does (every statement keeps its command time-out).
             switch (await store.RecordRefusedAsync(upload.Id, userId, BlobKeys.Final(upload.Id), loss!.NodeId, Now(), cancellationToken).ConfigureAwait(false))
             {
                 case RecordRefused.Written:
-                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
+                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part, CancellationToken.None).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
                 case RecordRefused.RowExists:
-                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
+                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, CancellationToken.None).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
             }
         }
