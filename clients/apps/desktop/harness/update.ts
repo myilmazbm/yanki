@@ -628,20 +628,30 @@ $related = $i.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $i
 $count = [int]$related.GetType().InvokeMember('Count', 'GetProperty', $null, $related, $null)
 for ($n = 0; $n -lt $count; $n++) { [string]$related.GetType().InvokeMember('Item', 'GetProperty', $null, $related, @($n)) }`,
     );
-    const products = await command('pwsh', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-File',
-      listScript,
-      '-Msi',
-      msiA,
-    ]);
-    const codes = products.output
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => /^\{[0-9A-F-]{36}\}$/i.test(l));
-    if (products.code !== 0)
-      ctx.log(`clean-up: the installed products could not be listed: ${products.output.trim()}`);
+    // The listing's own result: `known` is false when it could not run, so that the last line never claims a clean
+    // state nobody checked.
+    const list = async (): Promise<{ known: boolean; codes: string[]; output: string }> => {
+      const r = await command('pwsh', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-File',
+        listScript,
+        '-Msi',
+        msiA,
+      ]);
+      const found = r.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => /^\{[0-9A-F-]{36}\}$/i.test(l));
+      return { known: r.code === 0, codes: found, output: r.output.trim() };
+    };
+    const products = await list();
+    if (!products.known)
+      ctx.log(`clean-up: the installed products could not be listed: ${products.output}`);
+    const codes = products.codes;
+    // A copy still running (a case that failed before its own quit, or whose quit threw) holds its files, and the
+    // removal would then need a restart (3010): it is asked to quit the way `quit` does, and stopped if it did not.
+    if ((await desktopProcesses()) !== 0) await stopDesktop(ctx);
     for (const code of codes) {
       let exit = -1;
       const until = Date.now() + 5 * 60_000;
@@ -659,8 +669,11 @@ for ($n = 0; $n -lt $count; $n++) { [string]$related.GetType().InvokeMember('Ite
         if (exit !== 1618 || Date.now() > until) break;
         await sleep(10_000);
       }
-      ctx.log(`clean-up: ${code} was still installed: msiexec /x ${String(exit)}`);
+      ctx.log(
+        `clean-up: ${code} was still installed: msiexec /x ${String(exit)}${exit === 0 || exit === 1605 ? '' : exit === 3010 ? ' (removed; Windows wants a restart to finish it)' : ' (NOT removed)'}`,
+      );
     }
+    const after = codes.length === 0 ? products : await list();
     for (const [key, value] of [
       ['HKLM\\Software\\Policies\\Microsoft\\Windows\\Installer', 'DisableMSI'],
       [
@@ -686,11 +699,51 @@ for ($n = 0; $n -lt $count; $n++) { [string]$related.GetType().InvokeMember('Ite
         : '',
     ].filter((s) => s !== '');
     ctx.log(
-      `clean-up: ${codes.length === 0 ? 'no product of the package was left installed' : `${String(codes.length)} product(s) removed`}; still registered: ${left.length === 0 ? 'nothing' : left.join(', ')}; yanki-desktop.exe processes ${String(await desktopProcesses())}`,
+      `clean-up: ${!products.known ? 'whether a product of the package was left installed is not known (the listing failed)' : codes.length === 0 ? 'no product of the package was left installed' : `${String(codes.length)} product(s) were left installed`}; products of the package now: ${!after.known ? 'not known (the listing failed)' : after.codes.length === 0 ? 'none' : after.codes.join(', ')}; still registered: ${left.length === 0 ? 'nothing' : left.join(', ')}; yanki-desktop.exe processes ${String(await desktopProcesses())}`,
     );
   } catch (error) {
     ctx.log(`clean-up: failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/**
+ * The clean-up's own end of a shell still running: each running copy's executable is asked to `--quit` (the
+ * single-instance channel, as `quit` does), then up to 60 s for the processes to go; what is still there is stopped.
+ * Logged either way; never throws past its caller's catch.
+ */
+async function stopDesktop(ctx: Context): Promise<void> {
+  const before = await desktopProcesses();
+  const paths = (
+    await command('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'" | ForEach-Object { $_.ExecutablePath }) | Where-Object { $_ } | Sort-Object -Unique',
+    ])
+  ).stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  for (const path of paths) await command(path, ['--quit'], 30_000);
+  const until = Date.now() + 60_000;
+  let left = await desktopProcesses();
+  while (left !== 0 && Date.now() < until) {
+    await sleep(1_000);
+    left = await desktopProcesses();
+  }
+  let stopped = 'no';
+  if (left !== 0) {
+    const r = await command('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Stop-Process -Name yanki-desktop -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; @(Get-Process -Name yanki-desktop -ErrorAction SilentlyContinue).Count',
+    ]);
+    stopped = `yes (${r.stdout.trim()} left)`;
+  }
+  ctx.log(
+    `clean-up: ${String(before)} yanki-desktop.exe process(es) still running before the removal: asked to quit (${String(paths.length)} executable(s)); stopped after 60 s: ${stopped}`,
+  );
 }
 
 async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
@@ -975,7 +1028,7 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
       CommandLine: string | null;
     }[] = [];
     try {
-      const parsed = JSON.parse(ps.output.trim() || '[]') as unknown;
+      const parsed = JSON.parse(ps.stdout.trim() || '[]') as unknown;
       processes = (Array.isArray(parsed) ? parsed : [parsed]) as typeof processes;
     } catch {
       lines.push(`the process list could not be read (exit ${String(ps.code)})`);
@@ -1424,15 +1477,15 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
   // tray offering one more try, nothing handed over again on its own, exactly one instance.
   await attempt(
     'failingpackage',
-    `B copied, one action that fails between InstallFiles and InstallFinalize, a package code of its own; the copy closed (exclusive access after the change script's process ended); signed again by the run's signer`,
+    `B copied, one action that fails between InstallFiles and InstallFinalize, a package code of its own; read back after the change script's process ended: as reported, nothing else changed; the copy closed (exclusive access); signed again by the run's signer`,
     async () => {
       const made = await failingPackage(msiB, join(ctx.out, 'failing'));
       served((await signed(3, versionB, made.copy)).served, readFileSync(made.copy));
       const late = made.failLate > made.installFiles && made.failLate < made.installFinalize;
       const ownCode = made.packageCode !== '' && made.packageCode !== made.packageCodeOfB;
       return {
-        observed: `YankiCiFailLate at ${String(made.failLate)} (InstallFiles ${String(made.installFiles)}, InstallFinalize ${String(made.installFinalize)}); package code ${ownCode ? 'its own' : 'NOT its own'}; exclusive access at attempt ${String(made.exclusive.attempts)} after ${String(made.exclusive.ms)} ms${made.exclusive.attempts > 1 ? ` (held by something outside the round first: ${made.exclusive.error})` : ''}; signed (exit 0) and its envelope signed with the run's key`,
-        ok: late && ownCode,
+        observed: `YankiCiFailLate at ${String(made.failLate)} (InstallFiles ${String(made.installFiles)}, InstallFinalize ${String(made.installFinalize)}); package code ${ownCode ? 'its own' : 'NOT its own'}; read back: ${made.differences.length === 0 ? 'as reported, one row more in CustomAction and InstallExecuteSequence, every other table as in B' : made.differences.join('; ')}; exclusive access at attempt ${String(made.exclusive.attempts)} after ${String(made.exclusive.ms)} ms${made.exclusive.attempts > 1 ? ` (held by something outside the round first: ${made.exclusive.error})` : ''}; signed (exit 0) and its envelope signed with the run's key`,
+        ok: late && ownCode && made.differences.length === 0,
       };
     },
   );
@@ -1997,7 +2050,7 @@ while ($true) {
     String(waitMs),
   ]);
   try {
-    const parsed = JSON.parse(r.output.trim().split(/\r?\n/).pop() ?? '') as {
+    const parsed = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() ?? '') as {
       ok: boolean;
       attempts: number;
       ms: number;
@@ -2009,7 +2062,10 @@ while ($true) {
   }
 }
 
-/** What `makeFailingCopy` did to the copy, from the change script's own report. */
+/**
+ * What `makeFailingCopy` did to the copy: the change script's own report, the differences found when the committed
+ * copy was read back (`readBack`; none when the copy is what the round says) and the exclusive-access check.
+ */
 export interface FailingCopy {
   readonly copy: string;
   readonly installFiles: number;
@@ -2017,13 +2073,14 @@ export interface FailingCopy {
   readonly installFinalize: number;
   readonly packageCodeOfB: string;
   readonly packageCode: string;
+  readonly differences: readonly string[];
   readonly exclusive: { ok: boolean; attempts: number; ms: number; error: string };
 }
 
 /**
  * The failing package without its signature: the change script in a process of its own, which has ended when this
- * goes on, then the copy opened for exclusive access in another process. Needs no certificate: the local check runs
- * it on a package built on a developer machine.
+ * goes on; the committed copy read back read-only in a second process; then the copy opened for exclusive access in
+ * a third. Needs no certificate: the local check runs it on a package built on a developer machine.
  */
 export async function makeFailingCopy(msi: string, folder: string): Promise<FailingCopy> {
   mkdirSync(folder, { recursive: true });
@@ -2041,13 +2098,142 @@ export async function makeFailingCopy(msi: string, folder: string): Promise<Fail
     copy,
   ]);
   expect(r.code === 0, `the failing package could not be made (the change script):\n${r.output}`);
-  const facts = JSON.parse(r.output.trim().split(/\r?\n/).pop() ?? '') as Omit<
-    FailingCopy,
-    'copy' | 'exclusive'
-  >;
-  // The change script's process has ended (command resolves on its exit): nothing of the round holds the copy now.
+  const facts = lastJson(r.stdout) as
+    Omit<FailingCopy, 'copy' | 'exclusive' | 'differences'> | undefined;
+  expect(
+    facts !== undefined,
+    `the failing package could not be made (the change script did not report what it did):\n${r.output}`,
+  );
+  // The change script's process has ended and its output is read (command resolves on 'close'). What it says it did
+  // is then read back from the committed copy by another process, read-only, against the real package.
+  const differences = await readBack(msi, copy, facts);
+  // Both processes have ended: nothing of the round holds the copy now.
   const exclusive = await exclusiveAccess(copy);
-  return { copy, ...facts, exclusive };
+  return { copy, ...facts, differences, exclusive };
+}
+
+/** The last line of `stdout` as JSON, or `undefined` when there is none or it is not JSON. */
+function lastJson(stdout: string): unknown {
+  try {
+    return JSON.parse(stdout.trim().split(/\r?\n/).pop() ?? '') as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `readBack`'s script: opens the real package and the copy read-only (msiOpenDatabaseModeReadOnly) and prints one
+ * JSON line: each one's package code (summary property 9) and the row count of every table, and for the copy the
+ * sequence of InstallFiles, YankiCiFailLate and InstallFinalize and YankiCiFailLate's CustomAction row. Table names
+ * are quoted with the grave accent, built from its code so that this text needs none.
+ */
+const READBACK_SCRIPT = String.raw`param([string] $Msi, [string] $Copy)
+$ErrorActionPreference = 'Stop'
+function Invoke-Com($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) {
+    return $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments)
+}
+$q = [string][char]96
+$installer = New-Object -ComObject WindowsInstaller.Installer
+# Returns the rows as one array of arrays (the leading comma keeps it whole): a caller does not wrap it in @() again.
+function Get-Rows($Db, [string] $Sql, [int] $Fields) {
+    $view = Invoke-Com $Db 'OpenView' 'InvokeMethod' @($Sql)
+    Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
+    $rows = @()
+    while ($null -ne ($row = Invoke-Com $view 'Fetch' 'InvokeMethod' $null)) {
+        $values = @(); for ($f = 1; $f -le $Fields; $f++) { $values += [string](Invoke-Com $row 'StringData' 'GetProperty' @($f)) }
+        $rows += ,$values
+    }
+    Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
+    return ,$rows
+}
+function Read-Package([string] $Path) {
+    $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($Path, 0)
+    $summary = Invoke-Com $db 'SummaryInformation' 'GetProperty' @(0)
+    $tables = [ordered]@{}
+    foreach ($t in (Get-Rows $db 'SELECT Name FROM _Tables' 1)) {
+        $tables[$t[0]] = (Get-Rows $db ('SELECT * FROM ' + $q + $t[0] + $q) 1).Count
+    }
+    $sequence = [ordered]@{}
+    foreach ($r in (Get-Rows $db "SELECT Action, Sequence FROM InstallExecuteSequence WHERE Action = 'InstallFiles' OR Action = 'YankiCiFailLate' OR Action = 'InstallFinalize'" 2)) {
+        $sequence[$r[0]] = [int]$r[1]
+    }
+    $action = Get-Rows $db "SELECT Type, Source, Target FROM CustomAction WHERE Action = 'YankiCiFailLate'" 3
+    return [ordered]@{
+        packageCode = [string](Invoke-Com $summary 'Property' 'GetProperty' @(9))
+        tables = $tables
+        sequence = $sequence
+        action = if ($action.Count -eq 1) { [ordered]@{ type = [int]$action[0][0]; source = $action[0][1]; target = $action[0][2] } } else { $null }
+    }
+}
+[ordered]@{ original = (Read-Package $Msi); copy = (Read-Package $Copy) } | ConvertTo-Json -Compress -Depth 5
+`;
+
+interface PackageRead {
+  packageCode: string;
+  tables: Record<string, number>;
+  sequence: Record<string, number>;
+  action: { type: number; source: string; target: string } | null;
+}
+
+/**
+ * The committed copy read back in a process of its own, after the change script's process ended, and compared with
+ * what that script reported and with the real package: its package code is the one reported and not B's; the late
+ * action is in CustomAction (type 1058, `cmd.exe /c exit 1`) and in InstallExecuteSequence at the reported place,
+ * between InstallFiles and InstallFinalize; every table has as many rows as in B but CustomAction and
+ * InstallExecuteSequence, which have one more each. Returns the differences (none: the copy is what the round says).
+ */
+async function readBack(
+  msi: string,
+  copy: string,
+  facts: Omit<FailingCopy, 'copy' | 'exclusive' | 'differences'>,
+): Promise<string[]> {
+  const scriptFile = join(dirname(copy), 'read-back.ps1');
+  writeFileSync(scriptFile, READBACK_SCRIPT);
+  const r = await command('pwsh', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-File',
+    scriptFile,
+    '-Msi',
+    msi,
+    '-Copy',
+    copy,
+  ]);
+  const read = lastJson(r.stdout) as { original: PackageRead; copy: PackageRead } | undefined;
+  if (r.code !== 0 || read === undefined)
+    return [`the copy could not be read back (exit ${String(r.code)}): ${r.output.trim()}`];
+  const out: string[] = [];
+  const { original: b, copy: c } = read;
+  if (c.packageCode !== facts.packageCode)
+    out.push(`package code ${c.packageCode}, the script reported ${facts.packageCode}`);
+  if (c.packageCode === b.packageCode) out.push(`package code ${c.packageCode} is B's`);
+  if (b.packageCode !== facts.packageCodeOfB)
+    out.push(`B's package code ${b.packageCode}, the script reported ${facts.packageCodeOfB}`);
+  const at = c.sequence.YankiCiFailLate;
+  if (at !== facts.failLate)
+    out.push(`YankiCiFailLate at ${String(at)}, the script reported ${String(facts.failLate)}`);
+  if (
+    c.sequence.InstallFiles !== facts.installFiles ||
+    c.sequence.InstallFinalize !== facts.installFinalize
+  )
+    out.push(
+      `InstallFiles ${String(c.sequence.InstallFiles)} and InstallFinalize ${String(c.sequence.InstallFinalize)}, the script reported ${String(facts.installFiles)} and ${String(facts.installFinalize)}`,
+    );
+  if (
+    c.action?.type !== 1058 ||
+    c.action.source !== 'TARGETDIR' ||
+    c.action.target !== '"[SystemFolder]cmd.exe" /c exit 1'
+  )
+    out.push(`YankiCiFailLate's CustomAction row is ${JSON.stringify(c.action)}`);
+  for (const name of new Set([...Object.keys(b.tables), ...Object.keys(c.tables)])) {
+    const more = name === 'CustomAction' || name === 'InstallExecuteSequence' ? 1 : 0;
+    const want = (b.tables[name] ?? -1) + more;
+    if (b.tables[name] === undefined || c.tables[name] !== want)
+      out.push(
+        `table ${name}: ${String(c.tables[name] ?? 'missing')} row(s), B has ${String(b.tables[name] ?? 'none')}`,
+      );
+  }
+  return out;
 }
 
 /**
@@ -2065,6 +2251,10 @@ async function failingPackage(msi: string, folder: string): Promise<FailingCopy>
   const signer = process.env.DESKTOP_CI_SIGNER;
   expect(signer !== undefined && signer !== '', 'DESKTOP_CI_SIGNER is not set');
   const made = await makeFailingCopy(msi, folder);
+  expect(
+    made.differences.length === 0,
+    `the failing package's copy is not what the round says (read back after the change script ended): ${made.differences.join('; ')}`,
+  );
   expect(
     made.exclusive.ok,
     `the failing package's copy is still in use after the change script's process ended (${String(made.exclusive.attempts)} attempt(s) in ${String(made.exclusive.ms)} ms): ${made.exclusive.error}`,
@@ -2088,25 +2278,54 @@ ${r.output}`,
   return made;
 }
 
-/** Runs a program to its end (or `timeoutMs`); its exit code and its output. */
+/**
+ * Runs a program to its end (or `timeoutMs`); its exit code, its output (stdout and stderr as they came) and its
+ * stdout alone (what a caller parses: a warning on stderr must not become the last line of a JSON report). Resolves on
+ * `close`, which Node emits after `exit` once the child's stdio streams have ended: at `exit` the pipes may still hold
+ * output that has not been read. A program whose own child inherited the pipes and outlives it (none of the round's
+ * parsed scripts has one) would hold `close` back: 10 s after `exit` the result is returned with what was read, and
+ * the output says so.
+ */
 function command(
   file: string,
   args: readonly string[],
   timeoutMs = 10 * 60_000,
-): Promise<{ code: number; output: string }> {
+): Promise<{ code: number; output: string; stdout: string }> {
   return new Promise((ok) => {
     const p = spawn(file, args, { windowsHide: true });
     let output = '';
-    p.stdout.on('data', (d: Buffer) => (output += d.toString()));
-    p.stderr.on('data', (d: Buffer) => (output += d.toString()));
+    let stdout = '';
+    p.stdout.setEncoding('utf8');
+    p.stderr.setEncoding('utf8');
+    p.stdout.on('data', (d: string) => {
+      stdout += d;
+      output += d;
+    });
+    p.stderr.on('data', (d: string) => (output += d));
+    let code: number | undefined;
+    let settled = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => p.kill(), timeoutMs);
-    p.on('exit', (code) => {
+    const done = (note = '') => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      ok({ code: code ?? -1, output });
+      if (grace !== undefined) clearTimeout(grace);
+      ok({ code: code ?? -1, output: output + note, stdout });
+    };
+    p.on('exit', (c) => {
+      code = c ?? -1;
+      grace = setTimeout(() => {
+        done('\n(its output was still open 10 s after it exited: what was read is shown)');
+      }, 10_000);
+    });
+    p.on('close', (c) => {
+      code ??= c ?? -1;
+      done();
     });
     p.on('error', () => {
-      clearTimeout(timer);
-      ok({ code: -1, output });
+      code = -1;
+      done();
     });
   });
 }
@@ -2135,7 +2354,7 @@ async function fileVersion(exe: string): Promise<string> {
     '-Command',
     `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.ProductVersion`,
   ]);
-  return r.code === 0 ? r.output.trim() : '';
+  return r.code === 0 ? r.stdout.trim() : '';
 }
 
 /**
@@ -2155,14 +2374,24 @@ async function installerRecord(
   ]);
   let events: { Id: number; Message: string | null }[] = [];
   try {
-    const parsed = JSON.parse(r.output.trim() || '[]') as unknown;
+    const parsed = JSON.parse(r.stdout.trim() || '[]') as unknown;
     events = (Array.isArray(parsed) ? parsed : [parsed]) as typeof events;
   } catch {
     // Not readable: the case says it saw nothing.
   }
   const failedActions = events
     .filter((e) => e.Id === 11722)
-    .map((e) => /Action ([A-Za-z0-9_.]+),/.exec(e.Message ?? '')?.[1] ?? '(action not named)');
+    .map((e) => {
+      // The round's own action is recognised anywhere in the text (the wording of 11722 is Windows Installer's, not
+      // ours); another action by the documented "Action <name>," form; else the raw text, shortened, so that a
+      // wording the round did not expect shows in the log instead of failing the case on a guess.
+      const message = e.Message ?? '';
+      if (message.includes('YankiCiFailLate')) return 'YankiCiFailLate';
+      return (
+        /Action ([A-Za-z0-9_.]+),/.exec(message)?.[1] ??
+        `(action not named: "${message.replace(/\s+/g, ' ').slice(0, 300)}")`
+      );
+    });
   const statuses = events
     .filter((e) => e.Id === 1033)
     .map((e) => Number.parseInt(/status: (\d+)/.exec(e.Message ?? '')?.[1] ?? '-1', 10));
@@ -2177,7 +2406,7 @@ async function desktopProcesses(): Promise<number> {
     '-Command',
     '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'").Count',
   ]);
-  const n = Number.parseInt(r.output.trim(), 10);
+  const n = Number.parseInt(r.stdout.trim(), 10);
   return Number.isNaN(n) ? -1 : n;
 }
 
@@ -2191,7 +2420,7 @@ function readJson(path: string): Record<string, unknown> | undefined {
 
 async function regValue(keyPath: string, name: string): Promise<string> {
   const r = await command('reg', ['query', keyPath, '/v', name]);
-  const line = r.output.split(/\r?\n/).find((l) => l.includes(name));
+  const line = r.stdout.split(/\r?\n/).find((l) => l.includes(name));
   const value = line?.split('REG_SZ')[1]?.trim();
   expect(value !== undefined && value !== '', `${keyPath}\\${name} is not set`);
   return value;
