@@ -7,14 +7,17 @@ namespace Yanki.IntegrationTests.Files;
 /// A share that misbehaves the way a dead SMB server does, around a real store: while <see cref="Hang"/> is on, every call
 /// waits, ignoring its cancellation token as a blocked file system call would, until <see cref="Release"/>; with
 /// <see cref="Delay"/> every call is that much slower. Counts the calls that entered, and those of the share probe
-/// (keys under <c>probe/</c>) separately.
+/// (keys under <c>probe/</c>) separately. <see cref="Hold"/> is the other use: it holds one step of a working share (the
+/// file check's first call on a completed file) so a test can order the check after something else.
 /// </summary>
 internal sealed class GatedBlobStore(IBlobStore inner) : IBlobStore
 {
     private readonly Lock _gate = new();
     private TaskCompletionSource? _hung;
+    private (Func<string, bool> Keys, TaskCompletionSource Gate)? _held;
     private int _calls;
     private int _probeCalls;
+    private int _heldCalls;
 
     /// <summary>Added to every call.</summary>
     public TimeSpan Delay { get; set; }
@@ -48,6 +51,36 @@ internal sealed class GatedBlobStore(IBlobStore inner) : IBlobStore
         hung?.TrySetResult();
     }
 
+    /// <summary>Calls of <see cref="GetInfoAsync"/> that reached the <see cref="Hold"/>.</summary>
+    public int HeldCalls => Volatile.Read(ref _heldCalls);
+
+    /// <summary>
+    /// From now on <see cref="GetInfoAsync"/> of a key <paramref name="keys"/> selects waits until <see cref="ReleaseHeld"/>.
+    /// Unlike <see cref="Hang"/> the wait honours its cancellation token (a held step, not a dead share). The file check
+    /// asks for a completed file's information (<c>files/…</c>) before it reads it, and no upload path does: holding
+    /// <see cref="BlobKeys.FinalPrefix"/> holds the checks and nothing else a test drives.
+    /// </summary>
+    public void Hold(Func<string, bool> keys)
+    {
+        lock (_gate)
+        {
+            _held ??= (keys, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        }
+    }
+
+    /// <summary>Lets every held call go on; later calls are not held.</summary>
+    public void ReleaseHeld()
+    {
+        TaskCompletionSource? gate;
+        lock (_gate)
+        {
+            gate = _held?.Gate;
+            _held = null;
+        }
+
+        gate?.TrySetResult();
+    }
+
     public async Task CreateTemporaryAsync(string key, CancellationToken cancellationToken)
     {
         await EnterAsync(key);
@@ -69,6 +102,18 @@ internal sealed class GatedBlobStore(IBlobStore inner) : IBlobStore
     public async Task<BlobInfo?> GetInfoAsync(string key, CancellationToken cancellationToken)
     {
         await EnterAsync(key);
+        Task? held;
+        lock (_gate)
+        {
+            held = _held is { } h && h.Keys(key) ? h.Gate.Task : null;
+        }
+
+        if (held is not null)
+        {
+            Interlocked.Increment(ref _heldCalls);
+            await held.WaitAsync(cancellationToken);
+        }
+
         return await inner.GetInfoAsync(key, cancellationToken);
     }
 

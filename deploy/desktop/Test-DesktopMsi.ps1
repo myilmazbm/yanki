@@ -14,11 +14,14 @@
         ALLUSERS=1), no custom action that runs elevated (no deferred or non-impersonated type), no reference to a
         system folder, every registry row on a context-redirected root (HKMU -1 or HKCR 0), nothing under a
         policy key or the Run key, no service, no firewall, environment, file-association or COM table;
+      * the two kinds share no component: every component exists as <name>User (condition NOT ALLUSERS) and
+        <name>Machine (ALLUSERS), with its own id, none of them an id of the construction before 2026-12-08; every
+        file, registry row and shortcut is written once by each set, the same in both;
       * the payload: exactly yanki-desktop.exe, LICENSE.txt, THIRD-PARTY-NOTICES.md and
         THIRD-PARTY-NOTICES-rust-std.html (the building toolchain's notices for the Rust standard library) under
-        ProgramFiles64Folder\Yanki\Desktop; the extracted binary is the product build (none of the test build's
-        switches), its version is the package's, and its Authenticode state is printed (-RequireSignature makes a
-        signature by -ExpectedSigner mandatory, for the binary and the package);
+        ProgramFiles64Folder\Yanki\Desktop, once per set and the same bytes in both; the extracted binary is the
+        product build (none of the test build's switches), its version is the package's, and its Authenticode state
+        is printed (-RequireSignature makes a signature by -ExpectedSigner mandatory, for the binary and the package);
       * what the shell reads: SOFTWARE\Yanki\Desktop InstallDir = [INSTALLDIR]; ServerUrl = [SERVER_URL] in a
         component that exists only when SERVER_URL is set, kept from the previous install of the same kind when an
         install is not given SERVER_URL; the yanki:// handler with exactly the values of links.rs (registration),
@@ -43,13 +46,15 @@
     (the docs' command; a plain /i of the installed package is maintenance and changes nothing). Then per machine with
     ALLUSERS=1: an update from the older package, values in HKLM, the common shortcut, RELAUNCH=1 starts nothing; then
     the unsupported mix the docs warn about: the older package installed per user beside the newer machine copy, and the
-    user copy's update (the newer package with RELAUNCH=1) recorded: expected is maintenance of the machine product (the
-    user copy stays at the older version, nothing starts); uninstall. After the user copy is removed beside the machine
-    copy, and again after the machine copy is removed, `recorded:` lines say what of the user copy is still there (its
-    HKCU values, the yanki:// handler, the shortcut, the program folder, Windows Installer's own record, and the
-    components the uninstall's log says were kept for another client). The rehearsal stops every process it started
-    and, at its very end (also after a failure), removes what the package wrote for a user and is still there, line by
-    line, so that the next step starts without the product.
+    user copy's update (the newer package with RELAUNCH=1): expected is maintenance of the machine product (the user
+    copy stays at the older version, nothing starts). Then removal in both orders, asserted: (1) the user copy removed
+    beside the machine copy leaves nothing of itself (HKCU values, yanki:// handler, shortcut, program folder, Windows
+    Installer's record, and no component kept "because another client exists" in the uninstall's log) and the machine
+    copy whole (values, handler, shortcut as Windows reads it, files, version); (2) the user copy installed again, the
+    machine copy removed beside it: nothing of the machine copy is left and the user copy is whole by the same checks;
+    then the user copy removed last. The rehearsal stops every process it started and, at its very end (also after a
+    failure), removes what the package wrote for a user and is still there, line by line, so that the next step
+    starts without the product.
 
 .PARAMETER MsiPath
     Package to check. Defaults to the newest artifacts\Yanki.Desktop-*.msi.
@@ -132,6 +137,17 @@ $LinkValues = @(
     @('yanki\DefaultIcon', '', "`"$ExeRef`",0"),
     @('yanki\shell\open\command', '', "`"$ExeRef`" --open-link `"%1`"")
 )
+# Every component exists twice, <name>User (condition NOT ALLUSERS) and <name>Machine (ALLUSERS), with this prefix to
+# the condition; the two kinds of installation share no component (Yanki.Desktop.wxs, Feature).
+$ComponentBases = [ordered]@{
+    DesktopExe = ''; LicenseFile = ''; ThirdPartyNoticesFile = ''; RustStdNoticesFile = ''
+    InstallRecord = ''; StartMenuShortcut = ''; ServerAddress = 'SERVER_URL AND '; LinkHandler = ''
+}
+# The component ids of the construction before 2026-12-08, shared by both kinds. None may come back: an installed
+# build of that construction would be counted as a client of the component and keep it at another product's removal.
+$RetiredComponentIds = @('{BDB06921-3B0A-42B2-91C3-AC23E7DEB8B4}', '{DD5411F3-7594-42CB-8B95-6506634C8E3E}',
+    '{A33E59EC-CF63-4AE5-BCAC-02B07224C89F}', '{35F48A16-F2BE-4ADC-9EC2-3EAE521B8AC9}', '{A1D7F85E-0C3F-48EE-A913-1DB0A5CDDE2C}',
+    '{3E8B6A1F-4C27-4D9B-A05E-7F2C9D14B6A3}', '{507D7E08-9328-47EF-A739-592E19363855}', '{5C0F7B2E-8D41-4A3B-9E6F-2B7C1D9A4E58}')
 # Single package authoring: a dual-purpose package references none of these.
 $SystemFolders = @('AdminToolsFolder', 'CommonAppDataFolder', 'FontsFolder', 'System16Folder', 'System64Folder',
     'SystemFolder', 'TempFolder', 'WindowsFolder', 'WindowsVolume', 'CommonFilesFolder', 'CommonFiles64Folder')
@@ -252,11 +268,13 @@ try {
     Write-Host '--- payload'
     $components = @{}
     foreach ($row in (Get-MsiTable 'SELECT `Component`,`Directory_`,`Attributes`,`Condition`,`KeyPath` FROM `Component`' 5)) { $components[$row[0]] = $row }
+    $componentIds = Get-MsiTable 'SELECT `Component`,`ComponentId` FROM `Component`' 2
     # The rehearsal names the components Windows Installer's log says it kept (the log writes their ids).
-    foreach ($row in (Get-MsiTable 'SELECT `Component`,`ComponentId` FROM `Component`' 2)) { $script:ComponentNames[$row[1].ToUpperInvariant()] = $row[0] }
+    foreach ($row in $componentIds) { $script:ComponentNames[$row[1].ToUpperInvariant()] = $row[0] }
     $files = Get-MsiTable 'SELECT `File`,`Component_`,`FileName` FROM `File`' 3
     $fileNames = @($files | ForEach-Object { ($_[2] -split '\|')[-1] } | Sort-Object)
-    Assert-True ((($fileNames -join ',') -eq (($ExpectedFiles | Sort-Object) -join ','))) "exactly $($ExpectedFiles -join ', ') are shipped (actual: $($fileNames -join ', '))"
+    $twice = @(@($ExpectedFiles) + @($ExpectedFiles) | Sort-Object)
+    Assert-True (($fileNames -join ',') -eq ($twice -join ',')) "exactly $($ExpectedFiles -join ', ') are shipped, each once per kind of installation (actual: $($fileNames -join ', '))"
     $outside = @($files | Where-Object { $components[$_[1]][1] -ne 'INSTALLDIR' })
     Assert-True ($outside.Count -eq 0) 'every file is installed to INSTALLDIR'
     $not64 = @($components.Values | Where-Object { ([int]$_[2] -band 0x100) -eq 0 })
@@ -264,9 +282,52 @@ try {
     $permanent = @($components.Values | Where-Object { ([int]$_[2] -band 0x10) -ne 0 })
     Assert-True ($permanent.Count -eq 0) 'no permanent component (uninstall removes everything the package wrote)'
 
+    # --- The two kinds of installation share no component ---------------------------------------------------------
+    # Windows Installer counts every product that registered a component id as a client of it, in either context: a
+    # component shared by the two kinds is kept when one kind is removed beside the other (the first real rehearsal,
+    # 2026-12-08). So each resource belongs to one component per kind, and the components' conditions exclude each
+    # other (ALLUSERS is "" per user and 1 per machine before any condition is evaluated, and in every later run of
+    # an installed product).
+    Write-Host '--- two kinds of installation, two sets of components'
+    $kindCondition = @{ User = 'NOT ALLUSERS'; Machine = 'ALLUSERS' }
+    $expectedComponents = [ordered]@{}
+    foreach ($base in $ComponentBases.Keys) {
+        foreach ($kind in 'User', 'Machine') { $expectedComponents["$base$kind"] = "$($ComponentBases[$base])$($kindCondition[$kind])" }
+    }
+    $actualNames = @($components.Keys | Sort-Object)
+    Assert-True (($actualNames -join ',') -ceq (@($expectedComponents.Keys | Sort-Object) -join ',')) "the components are exactly $($ComponentBases.Keys -join ', '), each as <name>User and <name>Machine (actual: $($actualNames -join ', '))"
+    foreach ($name in $expectedComponents.Keys) {
+        $actual = if ($components.ContainsKey($name)) { $components[$name][3] } else { '<missing>' }
+        Assert-True ($actual -ceq $expectedComponents[$name]) "$name is installed only when '$($expectedComponents[$name])' (actual: '$actual')"
+    }
+    function Get-Kind {
+        # The set a component belongs to, from its name; the checks above tie the name to the condition.
+        param([string] $Component)
+        if ($expectedComponents.Contains($Component) -and $Component -cmatch '(User|Machine)$') { return $Matches[1] }
+        return '<none>'
+    }
+    $ids = @($componentIds | ForEach-Object { $_[1].ToUpperInvariant() })
+    Assert-True (@($ids | Sort-Object -Unique).Count -eq $ids.Count) "every component has its own id ($($ids.Count) components, $(@($ids | Sort-Object -Unique).Count) ids)"
+    $retired = @($ids | Where-Object { $RetiredComponentIds -contains $_ })
+    Assert-True ($retired.Count -eq 0) "no component id of the construction before 2026-12-08, when both kinds shared them (found: $($retired -join ', '))"
+    $inFeature = @((Get-MsiTable 'SELECT `Feature_`,`Component_` FROM `FeatureComponents`' 2) | Where-Object { $_[0] -eq 'Desktop' } | ForEach-Object { $_[1] } | Sort-Object)
+    Assert-True (($inFeature -join ',') -ceq ($actualNames -join ',')) 'every component belongs to the one feature'
+
+    $registry = Get-MsiTable 'SELECT `Registry`,`Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`' 6
+    $shortcuts = Get-MsiTable 'SELECT `Shortcut`,`Directory_`,`Name`,`Component_`,`Target` FROM `Shortcut`' 5
+    # Every resource the package writes: once in each set, the same in both.
+    $resources = @(
+        @($files | ForEach-Object { , @("file INSTALLDIR\$(($_[2] -split '\|')[-1])", $_[1]) })
+        @($registry | ForEach-Object { , @("registry $(if ($_[1] -eq '0') { 'HKCR' } else { 'HKMU' })\$($_[2]) '$($_[3])' = $($_[4])", $_[5]) })
+        @($shortcuts | ForEach-Object { , @("shortcut $($_[1])\$(($_[2] -split '\|')[-1]) -> $($_[4])", $_[3]) })
+    )
+    foreach ($group in @($resources | Group-Object -Property { $_[0] })) {
+        $kinds = @($group.Group | ForEach-Object { Get-Kind $_[1] } | Sort-Object)
+        Assert-True (($kinds -join ',') -ceq 'Machine,User') "$($group.Name): one row in each set (actual: $($kinds -join ', '))"
+    }
+
     # --- What the shell reads -------------------------------------------------------------------------------------
     Write-Host '--- registry, shortcut, link handler'
-    $registry = Get-MsiTable 'SELECT `Registry`,`Root`,`Key`,`Name`,`Value`,`Component_` FROM `Registry`' 6
     $fixedRoot = @($registry | Where-Object { $_[1] -ne '-1' -and $_[1] -ne '0' })
     Assert-True ($fixedRoot.Count -eq 0) "every registry row uses a context-redirected root, HKMU (-1) or HKCR (0) (fixed: $(@($fixedRoot | ForEach-Object { $_[2] }) -join ', '))"
     $forbidden = @($registry | Where-Object { $_[2] -match '(^|\\)Policies(\\|$)' -or $_[2] -match 'CurrentVersion\\Run' })
@@ -274,36 +335,35 @@ try {
     function Find-Reg { param([string] $Root, [string] $Key, [string] $Name) return , @($registry | Where-Object { $_[1] -eq $Root -and $_[2] -eq $Key -and $_[3] -eq $Name }) }
 
     $installDir = Find-Reg -Root '-1' -Key 'SOFTWARE\Yanki\Desktop' -Name 'InstallDir'
-    Assert-True ($installDir.Count -eq 1 -and $installDir[0][4] -ceq '[INSTALLDIR]') 'SOFTWARE\Yanki\Desktop\InstallDir = [INSTALLDIR] (HKLM per machine, HKCU per user)'
-    if ($installDir.Count -eq 1) {
-        $c = $components[$installDir[0][5]]
-        Assert-True ($c[4] -eq $installDir[0][0] -and [string]::IsNullOrEmpty($c[3])) 'InstallDir is the key path of an unconditional component'
+    Assert-True ($installDir.Count -eq 2 -and @($installDir | Where-Object { $_[4] -cne '[INSTALLDIR]' }).Count -eq 0) 'SOFTWARE\Yanki\Desktop\InstallDir = [INSTALLDIR] (HKLM per machine, HKCU per user)'
+    foreach ($row in $installDir) {
+        $c = $components[$row[5]]
+        Assert-True ($c[4] -eq $row[0]) "InstallDir is the key path of $($row[5])"
     }
     $serverUrlRows = Find-Reg -Root '-1' -Key 'SOFTWARE\Yanki\Desktop' -Name 'ServerUrl'
-    Assert-True ($serverUrlRows.Count -eq 1 -and $serverUrlRows[0][4] -ceq '[SERVER_URL]') 'SOFTWARE\Yanki\Desktop\ServerUrl = [SERVER_URL]'
-    if ($serverUrlRows.Count -eq 1) {
-        $c = $components[$serverUrlRows[0][5]]
+    Assert-True ($serverUrlRows.Count -eq 2 -and @($serverUrlRows | Where-Object { $_[4] -cne '[SERVER_URL]' }).Count -eq 0) 'SOFTWARE\Yanki\Desktop\ServerUrl = [SERVER_URL]'
+    foreach ($row in $serverUrlRows) {
+        $c = $components[$row[5]]
         # 0x40 msidbComponentAttributesTransitive.
-        Assert-True ($c[3] -ceq 'SERVER_URL' -and ([int]$c[2] -band 0x40) -ne 0 -and $c[4] -eq $serverUrlRows[0][0]) 'ServerUrl is written only when SERVER_URL is set (component condition, transitive)'
+        Assert-True ($c[3] -cmatch '^SERVER_URL AND ' -and ([int]$c[2] -band 0x40) -ne 0 -and $c[4] -eq $row[0]) "ServerUrl is written only when SERVER_URL is set ($($row[5]): component condition, transitive)"
     }
 
     foreach ($v in $LinkValues) {
         $rows = Find-Reg -Root '0' -Key $v[0] -Name $v[1]
-        Assert-True ($rows.Count -eq 1 -and $rows[0][4] -ceq $v[2]) "HKCR\$($v[0]) $(if ($v[1]) { "'$($v[1])'" } else { '(default)' }) = $($v[2])"
+        Assert-True ($rows.Count -eq 2 -and @($rows | Where-Object { $_[4] -cne $v[2] }).Count -eq 0) "HKCR\$($v[0]) $(if ($v[1]) { "'$($v[1])'" } else { '(default)' }) = $($v[2])"
     }
     $forceDelete = Find-Reg -Root '0' -Key 'yanki' -Name '-'
-    Assert-True ($forceDelete.Count -eq 1) 'the yanki key is deleted as a whole at uninstall'
+    Assert-True ($forceDelete.Count -eq 2) 'the yanki key is deleted as a whole at uninstall (in either kind)'
     $linkRows = @($registry | Where-Object { $_[1] -eq '0' })
-    Assert-True ($linkRows.Count -eq ($LinkValues.Count + 1)) "HKCR carries only the link handler ($($linkRows.Count) rows)"
+    Assert-True ($linkRows.Count -eq 2 * ($LinkValues.Count + 1)) "HKCR carries only the link handler ($($linkRows.Count) rows)"
 
-    $shortcuts = Get-MsiTable 'SELECT `Shortcut`,`Directory_`,`Name`,`Component_`,`Target` FROM `Shortcut`' 5
-    Assert-True ($shortcuts.Count -eq 1) "exactly one shortcut (actual: $($shortcuts.Count))"
-    if ($shortcuts.Count -eq 1) {
-        $s = $shortcuts[0]
-        Assert-True ($s[1] -eq 'ProgramMenuFolder' -and ($s[2] -split '\|')[-1] -ceq $ProductName) "the shortcut is $ProductName in the Start menu (ProgramMenuFolder)"
-        Assert-True ($s[4] -ceq $ExeRef) "the shortcut targets $ExeRef (not advertised)"
-        $sp = @((Get-MsiTable 'SELECT `Shortcut_`,`PropertyKey`,`PropVariantValue` FROM `MsiShortcutProperty`' 3) | Where-Object { $_[0] -eq $s[0] })
-        Assert-True ($sp.Count -eq 1 -and $sp[0][1] -ceq 'System.AppUserModel.ID' -and $sp[0][2] -ceq $Aumid) "the shortcut carries System.AppUserModel.ID = $Aumid"
+    Assert-True ($shortcuts.Count -eq 2) "exactly one shortcut per kind (actual: $($shortcuts.Count))"
+    $shortcutProps = Get-MsiTable 'SELECT `Shortcut_`,`PropertyKey`,`PropVariantValue` FROM `MsiShortcutProperty`' 3
+    foreach ($s in $shortcuts) {
+        Assert-True ($s[1] -eq 'ProgramMenuFolder' -and ($s[2] -split '\|')[-1] -ceq $ProductName) "$($s[0]) is $ProductName in the Start menu (ProgramMenuFolder)"
+        Assert-True ($s[4] -ceq $ExeRef) "$($s[0]) targets $ExeRef (not advertised)"
+        $sp = @($shortcutProps | Where-Object { $_[0] -eq $s[0] })
+        Assert-True ($sp.Count -eq 1 -and $sp[0][1] -ceq 'System.AppUserModel.ID' -and $sp[0][2] -ceq $Aumid) "$($s[0]) carries System.AppUserModel.ID = $Aumid"
     }
 
     # --- WebView2, Windows version, downgrade ---------------------------------------------------------------------
@@ -364,11 +424,12 @@ try {
 
     # --- The updater's contract -----------------------------------------------------------------------------------
     Write-Host '--- RELAUNCH=1 (the updater)'
-    $exeFileKey = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $ExeName } | ForEach-Object { $_[0] })
+    # The binary of the user set: RELAUNCH=1 works in a per-user installation only.
+    $exeFileKey = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $ExeName -and (Get-Kind $_[1]) -eq 'User' } | ForEach-Object { $_[0] })
     $relaunch = if ($customActions.ContainsKey('LaunchAfterUpdate')) { $customActions['LaunchAfterUpdate'] } else { $null }
     # 210 = 18 (exe from an installed file) + 0x40 + 0x80 (asyncNoWait); no 0x400 (immediate), no 0x800.
     Assert-True ($null -ne $relaunch -and $relaunch[1] -eq '210' -and $exeFileKey.Count -eq 1 -and $relaunch[2] -eq $exeFileKey[0] -and $relaunch[3] -ceq '--after-update') `
-        'LaunchAfterUpdate starts the installed yanki-desktop.exe with --after-update, without waiting (type 210)'
+        'LaunchAfterUpdate starts the user set''s yanki-desktop.exe with --after-update, without waiting (type 210)'
     $relaunchSeq = Get-Seq $executeSeq 'LaunchAfterUpdate'
     Assert-True ($relaunchSeq -gt (Get-Seq $executeSeq 'InstallFinalize')) "LaunchAfterUpdate runs after InstallFinalize (sequence $relaunchSeq)"
     Assert-True ($relaunchSeq -gt 0 -and $executeSeq['LaunchAfterUpdate'][1] -ceq 'RELAUNCH = "1" AND NOT ALLUSERS AND NOT REMOVE~="ALL" AND UserSID <> "S-1-5-18"') `
@@ -386,14 +447,16 @@ try {
     # ICE38 and ICE43 want an HKCU key path for the shortcut's component and ICE57 refuses HKMU next to per-user
     # data: rules written before dual-purpose packages. The shortcut's component has the Start-menu folder as its
     # key path, right in both kinds of installation. ICE61 warns about AllowSameVersionUpgrades (as the server's).
+    # ICE30 warns that each file is installed to the same folder by two conditioned components: the user set's and the
+    # machine set's, whose conditions exclude each other (checked above, condition by condition).
     Push-Location $RepoRoot
     try {
-        $iceOut = & dotnet wix msi validate -sice ICE38 -sice ICE43 -sice ICE61 -intermediateFolder (Join-Path $WorkDir 'ice') $MsiPath 2>&1
+        $iceOut = & dotnet wix msi validate -sice ICE30 -sice ICE38 -sice ICE43 -sice ICE61 -intermediateFolder (Join-Path $WorkDir 'ice') $MsiPath 2>&1
         $iceCode = $LASTEXITCODE
     }
     finally { Pop-Location }
     $iceOut | ForEach-Object { Write-Host "         $_" }
-    Assert-True ($iceCode -eq 0) "ICE validation passes (wix msi validate, ICE38/43/61 suppressed; exit $iceCode)"
+    Assert-True ($iceCode -eq 0) "ICE validation passes (wix msi validate, ICE30/38/43/61 suppressed; exit $iceCode)"
 
     # --- Extracted payload ----------------------------------------------------------------------------------------
     Write-Host '--- extracted payload'
@@ -433,13 +496,15 @@ try {
     else {
         Assert-True $false "yanki-desktop.exe extracted to $exeOut"
     }
-    foreach ($name in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', $RustStdNotices) {
-        $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $name } | ForEach-Object { $_[0] })
-        $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
-        Assert-True ($path -and (Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 0) "$name is shipped and not empty"
+    foreach ($name in $ExpectedFiles) {
+        # Both sets ship the same bytes under one name.
+        $paths = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $name } | ForEach-Object { Join-Path $extract "File\$($_[0])" })
+        $present = @($paths | Where-Object { (Test-Path -LiteralPath $_) -and (Get-Item -LiteralPath $_).Length -gt 0 })
+        $hashes = @($present | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } | Sort-Object -Unique)
+        Assert-True ($paths.Count -eq 2 -and $present.Count -eq 2 -and $hashes.Count -eq 1) "$name is shipped, not empty, the same in both sets ($($present.Count) of $($paths.Count) extracted, $($hashes.Count) distinct)"
     }
     # The Rust toolchain's own share/doc/rust/COPYRIGHT-library.html, shipped unchanged (Build-DesktopMsi.ps1).
-    $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $RustStdNotices } | ForEach-Object { $_[0] })
+    $key = @($files | Where-Object { ($_[2] -split '\|')[-1] -eq $RustStdNotices -and (Get-Kind $_[1]) -eq 'User' } | ForEach-Object { $_[0] })
     $path = if ($key.Count -eq 1) { Join-Path $extract "File\$($key[0])" } else { '' }
     $head = if ($path -and (Test-Path -LiteralPath $path)) { [IO.File]::ReadAllText($path) } else { '' }
     $head = $head.Substring(0, [Math]::Min(400, $head.Length))
@@ -546,13 +611,16 @@ function Test-InstalledLayout {
     return $dir
 }
 
-# --- What a per-user copy leaves when it is removed beside a per-machine installation --------------------------------
-# On the first real run the mix part removed the per-user copy (its own package, exit 0) while the machine copy was
-# installed, and the copy's HKCU values were still there afterwards. The rehearsal records what remains (recorded,
-# never asserted: the lead decides what the product and docs/operations.md 17.1 say about it) and, at its very end,
-# removes it, so the next step starts on a runner without the product.
+# --- Both kinds on one machine: removal in either order leaves nothing of the removed kind --------------------------
+# On the first real run (2026-12-08, the construction before) the per-user copy removed with its own package beside
+# the machine copy left its HKCU values and its Start-menu shortcut: Windows Installer kept three components "because
+# another client exists", the machine product having registered the same component ids. The two kinds now share no
+# component, and the rehearsal asserts both orders. At its very end it still removes whatever a per-user copy left
+# (the safety net), so the next step starts on a runner without the product.
 $UserKey = 'HKCU:\SOFTWARE\Yanki\Desktop'
 $UserHandler = 'HKCU:\Software\Classes\yanki'
+$MachineKey = 'HKLM:\SOFTWARE\Yanki\Desktop'
+$MachineHandler = 'HKLM:\SOFTWARE\Classes\yanki'
 
 function Get-UserCopyRemnant {
     # Reads only and never throws: what cannot be read is reported as such.
@@ -602,42 +670,67 @@ function Get-UserCopyRemnant {
     return [pscustomobject]$r
 }
 
-function Write-UserCopyRemnant {
-    # `recorded:` lines only; nothing here fails the rehearsal or throws.
-    param([Parameter(Mandatory)][string] $When, [string] $LogName)
-    try {
-        $r = Get-UserCopyRemnant
-        $p = "         recorded: ${When}:"
-        if ($r.KeyPresent) { Write-Host "$p $UserKey is still there, values: $(if ($r.ValueList.Count) { $r.ValueList -join '; ' } else { 'none' })" }
-        else { Write-Host "$p $UserKey is gone" }
-        if ($r.HandlerPresent) { Write-Host "$p $UserHandler (yanki://) is still there, open command: $(if ($r.HandlerCommand) { $r.HandlerCommand } else { 'none' })" }
-        else { Write-Host "$p $UserHandler (yanki://) is gone" }
-        if ($r.HasShortcut) { Write-Host "$p the user's Start-menu shortcut $($r.Shortcut) is still there, target: $($r.ShortcutTarget)" }
-        else { Write-Host "$p the user's Start-menu shortcut $($r.Shortcut) is gone" }
-        if ($null -ne $r.Files) {
-            $exe = if ($r.Files -contains $ExeName) { "$ExeName is in it" } else { "$ExeName is not in it" }
-            Write-Host "$p the per-user program folder $($r.Folder) is still there ($exe; files: $(if ($r.Files.Count) { $r.Files -join ', ' } else { 'none' }))"
-        }
-        else { Write-Host "$p the per-user program folder $($r.Folder) is gone" }
-        Write-Host "$p Windows Installer lists for this user: $(if ($r.Registered) { "version $($r.Registered)" } else { 'nothing' })"
-        foreach ($u in $r.Unreadable) { Write-Host "$p could not read $u" }
-        if ($LogName) {
-            # Windows Installer writes "Disallowing uninstallation of component: {id} since another client exists" for
-            # each component it keeps because another product (in any context) has registered the same component id.
-            $log = Get-MsiexecLogPath $LogName
-            if (Test-Path -LiteralPath $log) {
-                $bytes = [IO.File]::ReadAllBytes($log)
-                $unicode = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or $bytes[1] -eq 0)
-                $text = if ($unicode) { [Text.Encoding]::Unicode.GetString($bytes) } else { [Text.Encoding]::UTF8.GetString($bytes) }
-                $kept = @([regex]::Matches($text, 'Disallowing uninstallation of component: (\{[0-9A-Fa-f-]+\})') |
-                        ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() } | Sort-Object -Unique |
-                        ForEach-Object { if ($script:ComponentNames.ContainsKey($_)) { "$($script:ComponentNames[$_]) $_" } else { $_ } })
-                Write-Host "$p the log of '$LogName' names $($kept.Count) component(s) kept because another client exists$(if ($kept.Count) { ': ' + ($kept -join ', ') })"
-            }
-            else { Write-Host "$p there is no log of '$LogName' (that msiexec did not run)" }
-        }
-    }
-    catch { Write-Host "         recorded: ${When}: the record stopped ($($_.Exception.Message))" }
+function Get-KeptComponent {
+    # The components the log of '$LogName' says Windows Installer kept because another product (in any context) has
+    # registered the same component id ("Disallowing uninstallation of component: {id} since another client exists"),
+    # by name; $null when that msiexec wrote no log.
+    param([Parameter(Mandatory)][string] $LogName)
+    $log = Get-MsiexecLogPath $LogName
+    if (-not (Test-Path -LiteralPath $log)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($log)
+    $unicode = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or $bytes[1] -eq 0)
+    $text = if ($unicode) { [Text.Encoding]::Unicode.GetString($bytes) } else { [Text.Encoding]::UTF8.GetString($bytes) }
+    $kept = @([regex]::Matches($text, 'Disallowing uninstallation of component: (\{[0-9A-Fa-f-]+\})') |
+            ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() } | Sort-Object -Unique |
+            ForEach-Object { if ($script:ComponentNames.ContainsKey($_)) { "$($script:ComponentNames[$_]) $_" } else { $_ } })
+    return , $kept
+}
+
+function Assert-NothingKept {
+    param([Parameter(Mandatory)][string] $When, [Parameter(Mandatory)][string] $LogName)
+    $kept = Get-KeptComponent $LogName
+    $what = if ($null -eq $kept) { "there is no log of '$LogName'" } elseif ($kept.Count) { $kept -join ', ' } else { 'none' }
+    Assert-True ($null -ne $kept -and $kept.Count -eq 0) "${When}: the uninstall's log names no component kept because another client exists ($what)"
+}
+
+function Assert-UserCopyGone {
+    # Everything a per-user copy writes is gone (Yanki.Desktop.wxs, the user set), and Windows Installer lists nothing
+    # for this user.
+    param([Parameter(Mandatory)][string] $When, [Parameter(Mandatory)][string] $LogName)
+    $r = Get-UserCopyRemnant
+    foreach ($u in $r.Unreadable) { Assert-True $false "${When}: could not read $u" }
+    Assert-True (-not $r.KeyPresent) "${When}: $UserKey is gone (values left: $(if ($r.ValueList.Count) { $r.ValueList -join '; ' } else { 'none' }))"
+    Assert-True (-not $r.HandlerPresent) "${When}: $UserHandler (yanki://) is gone"
+    Assert-True (-not $r.HasShortcut) "${When}: the user's Start-menu shortcut $($r.Shortcut) is gone"
+    Assert-True ($null -eq $r.Files) "${When}: the per-user program folder $($r.Folder) is gone"
+    Assert-True (-not $r.Registered) "${When}: Windows Installer lists nothing for this user ($(if ($r.Registered) { "version $($r.Registered)" } else { 'nothing' }))"
+    Assert-NothingKept -When $When -LogName $LogName
+}
+
+function Assert-MachineCopyGone {
+    param([Parameter(Mandatory)][string] $When, [Parameter(Mandatory)][string] $LogName)
+    $folder = Join-Path $env:ProgramFiles 'Yanki\Desktop'
+    $lnk = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$ProductName.lnk"
+    Assert-True (-not (Test-Path -LiteralPath $MachineKey)) "${When}: $MachineKey is gone"
+    Assert-True (-not (Test-Path -LiteralPath $MachineHandler)) "${When}: $MachineHandler (yanki://) is gone"
+    Assert-True (-not (Test-Path -LiteralPath $lnk)) "${When}: the common Start-menu shortcut $lnk is gone"
+    Assert-True (-not (Test-Path -LiteralPath $folder)) "${When}: the program folder $folder is gone"
+    $version = Get-InstalledVersion 'HKLM'
+    Assert-True (-not $version) "${When}: Windows Installer lists nothing per machine ($(if ($version) { "version $version" } else { 'nothing' }))"
+    Assert-NothingKept -When $When -LogName $LogName
+}
+
+function Assert-CopyWhole {
+    # One kind is still installed and complete after the other kind was removed: its values, link handler and
+    # shortcut as Windows reads them (Test-InstalledLayout), every shipped file in its folder, and its version.
+    param([ValidateSet('HKCU', 'HKLM')][string] $Hive, [string] $Expect, [string] $Version, [string] $When)
+    $classes = if ($Hive -eq 'HKLM') { 'HKLM:\SOFTWARE\Classes' } else { 'HKCU:\Software\Classes' }
+    $startMenu = [Environment]::GetFolderPath($(if ($Hive -eq 'HKLM') { 'CommonPrograms' } else { 'Programs' }))
+    $dir = Test-InstalledLayout -Hive $Hive -Classes $classes -StartMenu $startMenu -Expect $Expect -Label $When
+    $missing = @($ExpectedFiles | Where-Object { -not $dir -or -not (Test-Path -LiteralPath (Join-Path $dir $_)) })
+    Assert-True ($dir -and $missing.Count -eq 0) "${When}: every shipped file is in $dir (missing: $($missing -join ', '))"
+    $installed = Get-InstalledVersion $Hive
+    Assert-True ($installed -and $installed -eq $Version) "${When}: Windows Installer lists version $Version ($Hive; actual: $installed)"
 }
 
 function Remove-UserCopyRemnant {
@@ -760,25 +853,26 @@ function Invoke-Rehearsal {
 
     Write-Host ''
     Write-Host '--- rehearsal, per machine'
+    $userUrl = 'https://user.corp.example'
     try {
         Assert-True ((Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-older') -eq 0) 'per machine: the older package installs with ALLUSERS=1'
         $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', 'RELAUNCH=1') 'machine-update'
         Assert-True ($code -eq 0) "per machine: the update exits 0 (actual $code)"
         $dir = Test-InstalledLayout -Hive 'HKLM' -Classes 'HKLM:\SOFTWARE\Classes' -StartMenu $commonStartMenu -Expect $ServerUrl -Label 'per machine, updated (no SERVER_URL given)'
         Assert-True ($dir -like "$env:ProgramFiles\*") "per machine: installed under %ProgramFiles% ($dir)"
-        Assert-True (-not (Test-Path -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki')) 'per machine: nothing written under HKCU'
+        Assert-True (-not (Test-Path -LiteralPath $UserKey) -and -not (Test-Path -LiteralPath $UserHandler)) 'per machine: nothing written under HKCU'
         Start-Sleep -Seconds 5
         Assert-True (@(Get-DesktopProcess).Count -eq 0) 'per machine: RELAUNCH=1 starts nothing'
 
         # The unsupported mix (docs/operations.md 17.1): a user kept an older per-user copy and IT installed the newer
         # version per machine. The older package has its own ProductCode, so it installs per user beside the machine
         # copy. Its updater would run the newer package, whose ProductCode is installed per machine: expected is
-        # maintenance of the machine product, not an update of the user copy. Recorded for the lead's decision on
-        # the updater's rule; the assertions state the expectation.
+        # maintenance of the machine product, not an update of the user copy.
         $machineVersion = Get-InstalledVersion 'HKLM'
-        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', 'SERVER_URL=https://user.corp.example') 'mix-user-older'
+        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', "SERVER_URL=$userUrl") 'mix-user-older'
         $userOlder = Get-InstalledVersion 'HKCU'
         Assert-True ($code -eq 0 -and $userOlder -and $userOlder -ne $machineVersion) "mix: the older package installs per user beside the machine copy (exit $code, user $userOlder, machine $machineVersion)"
+        Assert-CopyWhole -Hive 'HKCU' -Expect $userUrl -Version $userOlder -When 'mix, the user copy beside the machine copy'
         $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'RELAUNCH=1') 'mix-user-update'
         Start-Sleep -Seconds 5
         $userAfter = Get-InstalledVersion 'HKCU'
@@ -787,18 +881,26 @@ function Invoke-Rehearsal {
         Assert-True ($userAfter -eq $userOlder -and (Get-InstalledVersion 'HKLM') -eq $machineVersion) 'mix: as expected, the update does not reach the user copy (maintenance of the machine product)'
         Assert-True ($running.Count -eq 0) 'mix: nothing was started'
         $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        if (Get-InstalledVersion 'HKCU') { Invoke-Msiexec @('/x', "`"$older`"", '/qn', '/norestart') 'mix-user-uninstall' | Out-Null }
-        Assert-True ($null -eq (Get-InstalledVersion 'HKCU') -and (Get-InstalledVersion 'HKLM') -eq $machineVersion) 'mix: removing the user copy (its own package) leaves the machine copy installed'
-        Write-UserCopyRemnant -When 'the user copy removed beside the machine copy' -LogName 'mix-user-uninstall'
-        if (-not (Get-InstalledVersion 'HKLM')) {
-            Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-again' | Out-Null
-        }
 
+        # Order 1: the user copy removed (its own package) beside the machine copy.
+        $code = Invoke-Msiexec @('/x', "`"$older`"", '/qn', '/norestart') 'mix-user-uninstall'
+        Assert-True ($code -eq 0) "order 1: the user copy's uninstall exits 0 (actual $code)"
+        Assert-UserCopyGone -When 'order 1, the user copy removed beside the machine copy' -LogName 'mix-user-uninstall'
+        Assert-CopyWhole -Hive 'HKLM' -Expect $ServerUrl -Version $machineVersion -When 'order 1, the machine copy untouched'
+
+        # Order 2: the machine copy removed beside a user copy.
+        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart', "SERVER_URL=$userUrl") 'mix-user-again'
+        Assert-True ($code -eq 0 -and (Get-InstalledVersion 'HKCU') -eq $userOlder) "order 2: the older package installs per user beside the machine copy again (exit $code)"
         $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'machine-uninstall'
-        Assert-True ($code -eq 0) "per machine: uninstall exits 0 (actual $code)"
-        Assert-True (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\yanki') -and
-            -not (Test-Path -LiteralPath (Join-Path $commonStartMenu "$ProductName.lnk")) -and -not (Test-Path -LiteralPath $dir)) 'per machine: values, handler, shortcut and folder removed'
-        Write-UserCopyRemnant -When 'the machine copy removed too' -LogName 'machine-uninstall'
+        Assert-True ($code -eq 0) "order 2: the machine copy's uninstall exits 0 (actual $code)"
+        Assert-MachineCopyGone -When 'order 2, the machine copy removed beside the user copy' -LogName 'machine-uninstall'
+        Assert-CopyWhole -Hive 'HKCU' -Expect $userUrl -Version $userOlder -When 'order 2, the user copy untouched'
+
+        # And the user copy alone, last.
+        $code = Invoke-Msiexec @('/x', "`"$older`"", '/qn', '/norestart') 'user-last-uninstall'
+        Assert-True ($code -eq 0) "the remaining user copy's uninstall exits 0 (actual $code)"
+        Assert-UserCopyGone -When 'the user copy removed last' -LogName 'user-last-uninstall'
+        Assert-True (-not (Test-Path -LiteralPath $MachineKey) -and -not (Test-Path -LiteralPath $MachineHandler)) 'nothing of the machine copy came back'
     }
     finally {
         Get-DesktopProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

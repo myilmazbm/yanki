@@ -95,7 +95,7 @@ describe('an out-of-date tab', () => {
     expect(b.clients).toHaveLength(0);
   });
 
-  test('a holder still starting (upgrading) does not hand over to a lower-schema request after its start', async () => {
+  test('a holder does not hand over to a lower-schema request sent before its upgrade, starting or started', async () => {
     const w = world();
     let started: () => void = () => undefined;
     const upgrade = new Promise<void>((resolve) => {
@@ -109,19 +109,33 @@ describe('an out-of-date tab', () => {
       expect(next.layer.state.getState().phase).toBe('starting');
     });
     await signIn(old, ALICE);
+    // O's requests are looked at before the upgrade (the store still at today's schema); the test
+    // decides when each reaches N.
+    w.bus.hold();
     old.layer.takeOver();
-    // O's first request (the store still at today's schema) reaches N while N starts.
     await waitFor(() => {
       expect(releaseRequests(w.bus.posted)).not.toEqual([]);
     });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The first reaches N while N starts: N keeps nothing of it for after its start.
+    w.bus.deliver();
+    expect(next.layer.state.getState().phase).toBe('starting');
+    // The next is sent, still before the upgrade, and is on its way while N's start ends.
+    w.bus.hold();
+    const sent = releaseRequests(w.bus.posted).length;
+    await waitFor(() => {
+      expect(releaseRequests(w.bus.posted).length).toBeGreaterThan(sent);
+    });
     upgraded = true;
     started();
     await nextIn;
+    expect(next.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
+    // It arrives at the started N, whose store O's code cannot open: N does not hand over.
+    w.bus.deliver();
+    expect(next.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
+    // O's next look at the disk finds the store newer: out of date, nothing taken.
     await waitFor(() => {
       expect(old.layer.state.getState()).toMatchObject({ phase: 'other-tab', outdated: true });
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(next.layer.state.getState()).toMatchObject({ phase: 'active', outdated: false });
     expect(next.clients[0]?.stopped).toBe(false);
     expect(w.dbs.log).toEqual(['N:open']);
