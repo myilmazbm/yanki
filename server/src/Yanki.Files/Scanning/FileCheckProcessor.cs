@@ -391,6 +391,29 @@ public sealed class FileCheckProcessor(
             : await EndContentMissingAsync(subject, claim: null, site, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Finishes a file upload refused as infected while it was still being uploaded, whose row was just written in its
+    /// final harmful state (<see cref="Uploads.UploadStore.RecordRefusedAsync"/>; the lead's decision on m4-files-av, F3):
+    /// what the verdict's commit does after a harmful verdict, and nothing else (no verdict is written: the row is
+    /// already harmful and bound to no message): events 4320 and 4301, the <c>file.harmful</c> audit line with the
+    /// finding <c>file-system</c> at <paramref name="site"/> and no SHA-256 (the whole file never existed), the content's
+    /// removal at both keys and of a thumbnail's (a failure is the sweeper's harmful pass).
+    /// </summary>
+    public async Task<CheckResult> FinishRefusedUploadAsync(Guid attachmentId, string site, CancellationToken cancellationToken)
+    {
+        CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        if (subject is not { State: ScanStatus.Infected })
+        {
+            return new CheckResult(CheckOutcome.Gone);
+        }
+
+        FileContentLoss.LogInfected(logger, subject.Id, site);
+        FileScanMetrics.Verdict(ScanStatus.Infected, null, subject.Kind);
+        FileScanLog.Harmful(logger, subject.Id);
+        await RemoveHarmfulContentAsync(subject, sha256: null, HarmfulFinding.FromFileSystem(site), cancellationToken).ConfigureAwait(false);
+        return new CheckResult(CheckOutcome.Written, ScanStatus.Infected);
+    }
+
     private async Task<CheckResult> EndInfectedAsync(CheckSubject subject, ClaimedJob? claim, string site, CancellationToken cancellationToken)
     {
         if (subject.State == ScanStatus.Infected)

@@ -1763,11 +1763,12 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
     süre sonra karantinaya alır (laboratuvarda yerel klasörde 7 ms ve 10 sn, `docs/m4-measurements.md` §10.3 (d)). Yankı bunu
     iki biçimde görür ve kaydeder: dosya sistemi bir çağrıyı "dosya virüslü" diye reddederse (Windows'un `ERROR_VIRUS_INFECTED`
     225 ve `ERROR_VIRUS_DELETED` 226 hataları; SMB üzerinden de aynı kodlar gelir) dosya **zararlı** biter: denetim satırı
-    `file.harmful` (`cause` `file-system`, `site` reddin olduğu adım), olay 4301 ve 4320 ve, ret ek satırı varken geldiyse
-    (tamamlama, denetim işi, indirme, önizleme, süpürücü), admin panelinin zararlı listesi. Çok parçalı bir yüklemede ret en
-    sık bir sonraki parçanın açılışında gelir; o anda ek satırı yoktur: yükleme iptal edilir, denetim satırı yükleme
-    kimliğiyle yazılır, olay 4301 ve 4320 yazılır, ama dosya zararlı listesinde **görünmez** (§14.5); onu denetim günlüğü ve
-    olay günlüğü gösterir. Karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
+    `file.harmful` (`cause` `file-system`, `site` reddin olduğu adım), olay 4301 ve 4320 ve admin panelinin zararlı listesi.
+    Çok parçalı bir yüklemede ret en sık bir sonraki parçanın açılışında gelir (`site` `part`); o anda henüz ek satırı yoktur,
+    Yankı onu o an son hâliyle, zararlı olarak yazar (gönderen, açılışın bildirdiği ad, tür ve boyut; SHA-256 yok, çünkü
+    dosyanın bütünü hiç oluşmadı; içerik yok, hiçbir mesaja bağlanamaz) ve dosya zararlı listesinde öteki zararlı dosyalar
+    gibi görünür (§14.5). Küçük resim parçasının reddi listede görünmez (küçük resimler listelenmez): yükleme iptal edilir,
+    denetim satırı yükleme kimliğiyle yazılır. Karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
     olay 4321 "sunucunun koruma geçmişine bakın" der. Kişi ikisinde de yüklemenin bittiğini görür (`404`, `docs/protocol.md`
     "Tamamlama sırası"), "pay ulaşılamıyor" diye bir saat bekletilmez. Algılamanın kendisi dosya sunucusunun Defender
     günlüğündedir (Operational 1116 ve 1117, koruma geçmişinde bir öğe); bir 4320 ya da 4321 gördüğünüzde aynı anda orada
@@ -2190,17 +2191,22 @@ açılacak bir düğümde §14.2'nin adımları payla birlikte yapılır.
   gerçek zamanlı koruması, §13.1). İçerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`,
   hedef ek kimliği, yani admin panelinin zararlı listesindeki satırın kimliği; verisinde gönderen, tamamlanma anı, tür, boyut,
   SHA-256, kaynağı (`cause`: `scanner` ya da `file-system` ve reddin adımı `site`), tarayıcının sonucu ve düğüm; konuşma, mesaj ve
-  dosya adı yok, `docs/data-model.md`) kalır. Dosya sistemi parçayı henüz ek satırı yokken reddettiyse yükleme iptal edilir ve
-  denetim satırı yükleme kimliğiyle yazılır; o dosya zararlı listesinde görünmez. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+  dosya adı yok, `docs/data-model.md`) kalır. Dosya sistemi bir dosyanın parçasını henüz ek satırı yokken reddettiyse ek
+  satırı o an zararlı olarak yazılır (SHA-256'sı yoktur, tamamlanma anı reddin anıdır) ve dosya listede öteki zararlı
+  dosyalar gibi görünür; bir küçük resmin parçası reddedildiyse yükleme iptal edilir ve denetim satırı yükleme kimliğiyle
+  yazılır (küçük resimler listelenmez). Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
   sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
   (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
   süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
-- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
+- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı denemeler bitene kadar hata verdi (düğümün geçerli kanıtı
+  olsun olmasın: hata her düğümde aynı denemelerle yinelenir; bir yinelemenin algılaması zararlı, kanıtsız düğümde "bir şey
+  bulmadı" yanıtı taranmadı biter) (ya da yönetici politikası içeriği engelledi,
   ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi, iş ölü kutusuna
   düştü ya da içerik pay ulaşılabilirken paydan kayboldu (olay 4321 yazar, 4300 değil; §13.1, §13.3). Kalıcıdır (onun yerine yalnız geç dönüp "zararlı" diyen bir tarama geçebilir, §14.6) ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
   dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
 - **Taranmadı**: tarama kapalı, sağlayıcı yok, dosya sağlayıcının okuduğu gösterilen boyuttan büyük, ya da düğümün geçerli
-  kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif) ve sağlayıcı bir şey algılamadı ya da hata verdi. Dosya
+  kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif) ve sağlayıcı bir şey algılamadı (hata verdiyse dosya
+  taranamadı biter, yukarıda). Dosya
   her yerde "taranmadı" diye işaretli görünür ve yalnız yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa
   indirilebilir (K5); varsayılan olarak indirilemez. Ayar açıkken sağlayıcının algılamadığı zararlı bir dosya da indirilir;
   algıladığı dosya zararlı biter (§14.1). Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.

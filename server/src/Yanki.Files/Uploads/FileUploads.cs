@@ -476,13 +476,30 @@ public sealed partial class FileUploads(
     }
 
     /// <summary>
-    /// Ends an upload whose temporary object the file system refused as infected or lost, before any attachment row exists:
-    /// the upload is cancelled (its object, if still there, goes now or with the sweeper), the loss is recorded (the
-    /// <c>file.harmful</c> audit line when refused; events 4320 or 4321) and the part answers 404: the upload no longer
-    /// exists. A file's cancel takes its thumbnails with it.
+    /// Ends an upload whose temporary object the file system refused as infected or lost, before any attachment row exists,
+    /// and the part answers 404: the upload no longer exists. A <b>file refused as infected</b> gets its attachment row
+    /// written in its final harmful state and ends as every harmful file ends, so it is in the admin's harmful list (the
+    /// lead's decision on m4-files-av, F3; <see cref="UploadStore.RecordRefusedAsync"/>); if a complete wrote the row
+    /// meanwhile, that row ends harmful. Otherwise (a thumbnail, which the list does not show, content lost, or a session
+    /// no longer open) the upload is cancelled (its object, if still there, goes now or with the sweeper; a file's cancel
+    /// takes its thumbnails with it) and the loss is recorded (the <c>file.harmful</c> audit line when refused; events
+    /// 4320 or 4321).
     /// </summary>
     private async Task<UploadRefusal> EndPartLossAsync(Guid userId, UploadRecord upload, bool infected, CancellationToken cancellationToken)
     {
+        if (infected && upload.Kind == AttachmentKind.File)
+        {
+            switch (await store.RecordRefusedAsync(upload.Id, userId, BlobKeys.Final(upload.Id), loss!.NodeId, Now(), cancellationToken).ConfigureAwait(false))
+            {
+                case RecordRefused.Written:
+                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
+                    return UploadRefusal.NotFound;
+                case RecordRefused.RowExists:
+                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
+                    return UploadRefusal.NotFound;
+            }
+        }
+
         await CancelAsync(userId, upload.Id, cancellationToken).ConfigureAwait(false);
         if (infected)
         {

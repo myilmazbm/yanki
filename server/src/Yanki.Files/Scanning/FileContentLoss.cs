@@ -144,9 +144,10 @@ public sealed record LostUpload(Guid Id, AttachmentKind Kind, Guid? ThumbnailOf,
 /// infected ends <b>harmful</b> by the documented path (<see cref="FileCheckProcessor.EndInfectedAsync(Guid, string, CancellationToken)"/>:
 /// the verdict writer's rule, the content's removal, the <c>file.harmful</c> audit line with the finding
 /// <c>file-system</c> and where, events 4301 and 4320, the admin list); a pending file whose content is gone from a
-/// reachable share ends "could not be scanned" (<see cref="ScanDetail.ContentMissing"/>, event 4321) at once. Before an
-/// attachment row exists (a part) there is no row to end: the caller cancels the upload and this class writes the audit
-/// line (infected) and the event.
+/// reachable share ends "could not be scanned" (<see cref="ScanDetail.ContentMissing"/>, event 4321) at once. A file
+/// refused at a part, before its row existed, gets its row written harmful by the caller and is then ended here like any
+/// other (<see cref="FinishRefusedUploadAsync"/>); a thumbnail refused there, and content lost there, have no row: the
+/// caller cancels the upload and this class writes the audit line (infected) and the event.
 /// </summary>
 public sealed class FileContentLoss(
     FileCheckProcessor processor,
@@ -156,6 +157,9 @@ public sealed class FileContentLoss(
     ILogger<FileContentLoss> logger,
     ContentProbePause? pause = null)
 {
+    /// <summary>This node's id (the <c>scanned_by</c> of a row this class's callers write harmful).</summary>
+    public string NodeId => node.NodeId;
+
     /// <summary>The pause between <see cref="ContentProbe"/>'s looks for the callers that end what it finds.</summary>
     public ContentProbePause Pause { get; } = pause ?? new ContentProbePause(time, ContentProbePause.DefaultLength);
 
@@ -179,9 +183,16 @@ public sealed class FileContentLoss(
         processor.EndContentMissingAsync(attachmentId, site, cancellationToken);
 
     /// <summary>
-    /// An upload whose temporary object the file system refused as infected before any attachment row existed (the caller
-    /// has cancelled it): the <c>file.harmful</c> audit line under the upload's id (finding <c>file-system</c>) and events
-    /// 4301 and 4320. The harmful list shows attachment rows, so this upload is in the audit log only.
+    /// A file upload refused as infected at a part, whose row the caller has just written harmful
+    /// (<see cref="Uploads.UploadStore.RecordRefusedAsync"/>): ends it as every harmful file ends, and it is in the harmful list.
+    /// </summary>
+    public Task<CheckResult> FinishRefusedUploadAsync(Guid uploadId, string site, CancellationToken cancellationToken) =>
+        processor.FinishRefusedUploadAsync(uploadId, site, cancellationToken);
+
+    /// <summary>
+    /// An upload whose temporary object the file system refused as infected and for which no row could be written (a
+    /// thumbnail, which the harmful list does not show, or a session that was no longer open; the caller has cancelled
+    /// it): the <c>file.harmful</c> audit line under the upload's id (finding <c>file-system</c>) and events 4301 and 4320.
     /// </summary>
     public async Task RecordUploadInfectedAsync(LostUpload upload, string site, CancellationToken cancellationToken)
     {

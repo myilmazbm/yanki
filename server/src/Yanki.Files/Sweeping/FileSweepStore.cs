@@ -161,6 +161,7 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         SELECT TOP (@limit) {AttachmentColumns}, a.created_at
           FROM dbo.attachments AS a
          WHERE a.stored_at IS NULL AND a.created_at < @cutoff AND a.deleted_at IS NULL AND a.content_deleted_at IS NULL
+           AND a.scan_status <> 2
            AND (a.created_at > @afterAt OR (a.created_at = @afterAt AND a.id > @afterId))
          ORDER BY a.created_at, a.id;
         """;
@@ -302,7 +303,10 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     public Task<IReadOnlyList<SweepAttachment>> ReadHarmfulThumbnailsAsync(SweepCursor after, int limit, CancellationToken cancellationToken) =>
         ReadPageAsync(ReadHarmfulThumbnailsSql, cutoff: null, after, limit, cancellationToken);
 
-    /// <summary>Rows whose move is not known to be done, created before <paramref name="cutoff"/>, not condemned (<c>IX_attachments_unstored</c>).</summary>
+    /// <summary>
+    /// Rows whose move is not known to be done, created before <paramref name="cutoff"/>, not condemned and not harmful
+    /// (<c>IX_attachments_unstored</c>; a harmful row's content, at either key, is the harmful pass's: it is never moved).
+    /// </summary>
     public Task<IReadOnlyList<SweepAttachment>> ReadUnstoredAsync(
         DateTime cutoff, SweepCursor after, int limit, CancellationToken cancellationToken) =>
         ReadPageAsync(ReadUnstoredSql, cutoff, after, limit, cancellationToken);

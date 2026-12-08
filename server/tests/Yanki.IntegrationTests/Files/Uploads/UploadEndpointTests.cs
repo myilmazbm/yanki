@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Core.Data;
 using Yanki.Core.Files;
 using Yanki.Data;
 using Yanki.Data.Modeling;
@@ -11,6 +12,7 @@ using Yanki.Files;
 using Yanki.Files.Sweeping;
 using Yanki.Files.Uploads;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.AdminFiles;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
 namespace Yanki.IntegrationTests.Files.Uploads;
@@ -351,7 +353,9 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         HttpClient alice = setup.Clients[0];
         byte[] file = Content(P + 10, seed: 23);
 
-        // Refused as infected when the next part opens it: the upload is cancelled, an audit line says why.
+        // Refused as infected when the next part opens it: the upload ends (404), an audit line says why, and the file is in
+        // the harmful list like any other harmful file (the lead's decision on m4-files-av, F3): its row is written harmful
+        // at once, with what the open declared, no hash, no content, no message, and nothing takes it as work.
         Guid refused = await OpenFileAsync(alice, setup.Conversation, file.Length);
         Assert.Equal(204, (await PutPartAsync(alice, refused, 1, Part(file, 1))).Status);
         setup.Faults!.Fault = (op, key) => op == FaultBlobStore.Ops.Writer && key == BlobKeys.Temporary(refused) ? new BlobInfectedException("refused") : null;
@@ -359,10 +363,40 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         setup.Faults.Fault = null;
         Assert.Equal(404, (await GetAsync(alice, refused)).Status);
         Assert.Equal(404, (await CompleteAsync(alice, refused)).Status);
+        Assert.Equal(404, (await PutPartAsync(alice, refused, 2, Part(file, 2))).Status);
         Assert.Equal(1, await fixture.ScalarAsync<int>(
-            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t AND data LIKE N'%\"cause\":\"file-system\"%'",
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t AND data LIKE N'%\"cause\":\"file-system\"%' AND data LIKE N'%\"site\":\"part\"%'",
             CancellationToken.None,
             new SqlParameter("@t", refused.ToString("D"))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND kind = 0 AND scan_status = 2 AND stored_at IS NULL AND message_id IS NULL"
+            + " AND sha256 IS NULL AND content_deleted_at IS NOT NULL AND deleted_at IS NULL",
+            CancellationToken.None,
+            IdParameter(refused)));
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM upload_sessions WHERE id = @id", CancellationToken.None, IdParameter(refused)));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(refused))));
+        Assert.False(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(refused))));
+
+        var admin = new AdminFileStore(fixture.Resolve<SqlConnectionSource>(), TimeProvider.System);
+        AdminFileRow? listed = null;
+        AdminFilePosition? after = null;
+        do
+        {
+            AdminFilePage page = await admin.ListAsync(AdminFileListState.Harmful, after, 500, CancellationToken.None);
+            listed = page.Rows.FirstOrDefault(row => row.Id == refused);
+            after = page.Next;
+        }
+        while (listed is null && after is not null);
+
+        Assert.NotNull(listed);
+        Assert.Equal((setup.UserIds[0], (long)file.Length, "application/pdf", (byte[]?)null), (listed.UploaderId, listed.SizeBytes, listed.MediaType, listed.Sha256));
+        Assert.NotNull(listed.ContentDeletedAt);
+
+        // No message can take it.
+        AppendResult bind = await fixture.Resolve<IChatMessageWriter>().AppendAsync(
+            new ChatAppendRequest(setup.Conversation, setup.UserIds[0], Guid.NewGuid(), "x", null, AttachmentIds: [refused]), CancellationToken.None);
+        Assert.Equal(AppendStatus.AttachmentRejected, bind.Status);
 
         // Gone from a share that answers: the same end, no 503 for the client to retry for a day.
         Guid gone = await OpenFileAsync(alice, setup.Conversation, file.Length);
@@ -491,6 +525,8 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
 
         public List<HttpClient> Clients { get; } = [];
 
+        public List<Guid> UserIds { get; } = [];
+
         public Guid Conversation { get; private set; }
 
         public UploadNode Node => _node;
@@ -515,6 +551,7 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
                 Guid[] ids = await fixture.CreateUsersAsync(users, "up-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
                 foreach (Guid user in ids)
                 {
+                    setup.UserIds.Add(user);
                     setup.Clients.Add(setup._node.Http(await setup._node.IssueTokenAsync(user)));
                 }
 

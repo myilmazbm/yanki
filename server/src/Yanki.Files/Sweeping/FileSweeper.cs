@@ -418,8 +418,9 @@ public sealed partial class FileSweeper(
     }
 
     /// <summary>
-    /// Rows whose move is not recorded (<c>stored_at</c> null), older than <see cref="UnstoredMinimumAge"/>, not condemned
-    /// and whose content is not known to be gone. The row was written before the move (T8), so its temporary object and its
+    /// Rows whose move is not recorded (<c>stored_at</c> null), older than <see cref="UnstoredMinimumAge"/>, not condemned,
+    /// not harmful (a harmful row's content is the harmful pass's, at either key; it is never moved) and whose content is
+    /// not known to be gone. The row was written before the move (T8), so its temporary object and its
     /// final key are both the database's: a file already at the final key is recorded; a temporary object alone is moved,
     /// then recorded (a move the file system refuses as infected ends the file harmful); both are left and reported;
     /// neither, on a share that answers, ends the file "could not be scanned" (content missing, marked gone so it is not
