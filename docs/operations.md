@@ -1767,7 +1767,9 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
     Çok parçalı bir yüklemede ret en sık bir sonraki parçanın açılışında gelir (`site` `part`); o anda henüz ek satırı yoktur,
     Yankı onu o an son hâliyle, zararlı olarak yazar (gönderen, açılışın bildirdiği ad, tür ve boyut; SHA-256 yok, çünkü
     dosyanın bütünü hiç oluşmadı; içerik yok, hiçbir mesaja bağlanamaz) ve dosya zararlı listesinde öteki zararlı dosyalar
-    gibi görünür (§14.5). Küçük resim parçasının reddi listede görünmez (küçük resimler listelenmez): yükleme iptal edilir,
+    gibi görünür (§14.5). İndirmenin yanıtı başladıktan sonra bir okuma reddedilirse dosya (önizlemede küçük resim) aynı
+    yoldan zararlı biter (`site` `download` ya da `preview`) ve bağlantı kesilir: istemci kısalmış gövdeyi bütün dosya sanamaz,
+    sonraki istek zararlı dosyanın yanıtını alır. Küçük resim parçasının reddi listede görünmez (küçük resimler listelenmez): yükleme iptal edilir,
     denetim satırı yükleme kimliğiyle yazılır. Karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
     olay 4321 "sunucunun koruma geçmişine bakın" der. Kişi ikisinde de yüklemenin bittiğini görür (`404`, `docs/protocol.md`
     "Tamamlama sırası"), "pay ulaşılamıyor" diye bir saat bekletilmez. Algılamanın kendisi dosya sunucusunun Defender

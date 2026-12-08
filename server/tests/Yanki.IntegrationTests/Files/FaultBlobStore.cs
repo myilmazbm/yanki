@@ -45,11 +45,14 @@ internal sealed class FaultBlobStore(IBlobStore inner) : IBlobStore
     /// </summary>
     public Func<string, Exception?>? ReadFault { get; set; }
 
+    /// <summary>How many bytes the reads of <see cref="ReadFault"/> deliver before they fail (0: the first read fails).</summary>
+    public long ReadFaultAfterBytes { get; set; }
+
     public async Task<Stream> OpenReadAsync(string key, CancellationToken cancellationToken)
     {
         Check(Ops.Read, key);
         Stream stream = await inner.OpenReadAsync(key, cancellationToken);
-        return ReadFault?.Invoke(key) is { } failure ? new FailingStream(stream, failure) : stream;
+        return ReadFault?.Invoke(key) is { } failure ? new FailingStream(stream, failure, ReadFaultAfterBytes) : stream;
     }
 
     public Task<BlobInfo?> GetInfoAsync(string key, CancellationToken cancellationToken)
@@ -86,31 +89,44 @@ internal sealed class FaultBlobStore(IBlobStore inner) : IBlobStore
         }
     }
 
-    private sealed class FailingStream(Stream inner, Exception failure) : Stream
+    /// <summary>The object's own stream until <paramref name="after"/> bytes were read from it, then every read fails.</summary>
+    private sealed class FailingStream(Stream inner, Exception failure, long after) : Stream
     {
+        private long _delivered;
+
         public override bool CanRead => true;
 
-        public override bool CanSeek => false;
+        public override bool CanSeek => after > 0 && inner.CanSeek;
 
         public override bool CanWrite => false;
 
         public override long Length => inner.Length;
 
-        public override long Position { get => inner.Position; set => throw new NotSupportedException(); }
+        public override long Position { get => inner.Position; set => inner.Position = CanSeek ? value : throw new NotSupportedException(); }
 
         public override void Flush()
         {
         }
 
-        public override int Read(byte[] buffer, int offset, int count) => throw failure;
+        public override int Read(byte[] buffer, int offset, int count) => _delivered < after
+            ? Deliver(inner.Read(buffer, offset, (int)Math.Min(count, after - _delivered)))
+            : throw failure;
 
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromException<int>(failure);
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => _delivered < after
+            ? Deliver(await inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length, after - _delivered)], cancellationToken))
+            : throw failure;
 
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => CanSeek ? inner.Seek(offset, origin) : throw new NotSupportedException();
 
         public override void SetLength(long value) => throw new NotSupportedException();
 
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private int Deliver(int read)
+        {
+            _delivered += read;
+            return read;
+        }
 
         protected override void Dispose(bool disposing)
         {

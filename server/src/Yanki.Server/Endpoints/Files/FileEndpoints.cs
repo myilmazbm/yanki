@@ -103,7 +103,8 @@ public static partial class FileEndpoints
             .Produces<Stream>(StatusCodes.Status200OK, OctetStream)
             .Produces<Stream>(StatusCodes.Status206PartialContent, OctetStream)
             .Produces(StatusCodes.Status416RangeNotSatisfiable)
-            .ChatProblemResponses(StatusCodes.Status404NotFound, StatusCodes.Status409Conflict);
+            .ChatProblemResponses(StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+            .Finally(static builder => WatchRefusedSend(builder, preview: false));
 
         group.MapGet("/conversations/{id}/attachments/{attachmentId}/preview", PreviewAsync)
             .WithName("FilesPreview")
@@ -111,7 +112,8 @@ public static partial class FileEndpoints
             .Produces<Stream>(StatusCodes.Status200OK, "image/jpeg", "image/png", "image/webp")
             .Produces<Stream>(StatusCodes.Status206PartialContent, "image/jpeg", "image/png", "image/webp")
             .Produces(StatusCodes.Status416RangeNotSatisfiable)
-            .ChatProblemResponses(StatusCodes.Status404NotFound);
+            .ChatProblemResponses(StatusCodes.Status404NotFound)
+            .Finally(static builder => WatchRefusedSend(builder, preview: true));
 
         return group;
     }

@@ -215,6 +215,43 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
     }
 
     [RequiresSqlServerFact]
+    public async Task A_send_the_file_system_refuses_after_it_began_ends_the_file_harmful_and_is_cut()
+    {
+        // The lead's decision 4 on m4-files-av: the object opened, the response started, then a read is refused as infected
+        // (ERROR_VIRUS_INFECTED as the raw stream raises it, through the store seam; no virus test text). The file ends
+        // harmful by the same path as everywhere else and the response is cut: the client never gets a whole-looking file.
+        using Scenario s = await ScenarioAsync();
+        byte[] bytes = RandomNumberGenerator.GetBytes(512 * 1024);
+        Guid file = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        s.Faults.ReadFaultAfterBytes = 192 * 1024;
+        s.Faults.ReadFault = key => key == BlobKeys.Final(file) ? new IOException("refused", unchecked((int)0x800700E1)) : null;
+
+        using (HttpResponseMessage response = await s.Bob.GetAsync(new Uri(Url(s, file), UriKind.Relative), HttpCompletionOption.ResponseHeadersRead))
+        {
+            Assert.Equal(200, (int)response.StatusCode);
+            await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                await using Stream body = await response.Content.ReadAsStreamAsync(CancellationToken.None);
+                await body.CopyToAsync(Stream.Null, CancellationToken.None);
+            });
+        }
+
+        s.Faults.ReadFault = null;
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(file))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t AND data LIKE N'%\"cause\":\"file-system\"%' AND data LIKE N'%\"site\":\"download\"%'",
+            CancellationToken.None,
+            new SqlParameter("@t", file.ToString("D"))));
+        Assert.False(File.Exists(Path.Combine(_share, BlobKeys.Final(file))));
+
+        // The next request is refused from SQL.
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_share_that_is_down_answers_503_only_after_the_404s_and_409s()
     {
         using Scenario s = await ScenarioAsync();
