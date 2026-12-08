@@ -191,6 +191,14 @@ pub fn last_attempt(attempt: Option<&Attempt>, running: &str) -> LastAttempt {
     }
 }
 
+/// A start by the installer (`--after-update`) comes up in the tray when the window was hidden at the hand-over, after
+/// a success (the new version) and after a failure (the old version, started by the package's fatal-error action) alike.
+/// A start with no hand-over on record (Restart Manager's restart after an installation the shell did not start) is
+/// decided by its own command line (`--background`, restart.rs).
+pub fn tray_after_installer(attempt: Option<&Attempt>, running: &str) -> bool {
+    attempt.is_some_and(|a| a.hidden) && last_attempt(attempt, running) != LastAttempt::None
+}
+
 /// The user is away enough for the restart: the window is not shown (in the tray), or there was no input for ten
 /// minutes. A user in the middle of typing is never interrupted.
 pub const IDLE_FOR_RESTART_MS: u64 = 10 * 60 * 1000;
@@ -310,6 +318,22 @@ mod tests {
         assert_eq!(last_attempt(None, "1.0.0"), LastAttempt::None);
         assert_eq!(last_attempt(Some(&a), "1.2.0"), LastAttempt::Applied);
         assert_eq!(last_attempt(Some(&a), "1.1.9"), LastAttempt::Failed);
+    }
+
+    #[test]
+    fn a_start_by_the_installer_after_a_failed_installation_shows_the_failure_and_does_not_loop() {
+        // Handed over from the tray; the package's fatal-error action starts the old version (1.1.9) afterwards.
+        let a = Attempt { hidden: true, ..Attempt::new("1.2.0", "aa", 0.0) };
+        assert!(tray_after_installer(Some(&a), "1.1.9"), "back in the tray, as it was");
+        assert_eq!(last_attempt(Some(&a), "1.1.9"), LastAttempt::Failed);
+        // The failure is shown, the same package is not handed over again on its own, the person may try once.
+        assert!(!may_attempt(Some(&a), "aa"));
+        assert!(retry_offered("failed", InstallKind::User, Some(&a), 1.0));
+        // After a success the new version comes up in the tray too; a window shown at the hand-over comes back shown.
+        assert!(tray_after_installer(Some(&a), "1.2.0"));
+        assert!(!tray_after_installer(Some(&Attempt { hidden: false, ..a.clone() }), "1.1.9"));
+        // Restart Manager's restart after an installation the shell did not start: no record, its command line decides.
+        assert!(!tray_after_installer(None, "1.2.0"));
     }
 
     #[test]

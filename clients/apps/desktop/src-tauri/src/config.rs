@@ -1,5 +1,7 @@
 //! Command line. Product switches: `--background` (start at sign-in: tray only), `--open-link <yanki://…>`, `--quit`
-//! (asks a running shell to exit), `--after-update` (the installer started the new version after an update).
+//! (asks a running shell to exit), `--after-update` (an installer started the application after an installation:
+//! the package's own start after the shell's update, Restart Manager's restart, restart.rs), `--wait-pid <pid>` (a
+//! successor waits for the run that started it to be gone, restart.rs).
 //!
 //! `--open-link` is the last switch read: everything after its value is ignored. The installer registers the
 //! protocol as `"<exe>" --open-link "%1"`, so whatever a link smuggles past `%1` (a quote, more switches) lands
@@ -20,6 +22,8 @@ pub struct Config {
     pub background: bool,
     pub quit: bool,
     pub after_update: bool,
+    /// The run this start waits for before anything else (`restart::wait_for_predecessor`).
+    pub wait_pid: Option<u32>,
     pub open_link: Option<String>,
     /// Any `--test-*` switch was given.
     pub test: bool,
@@ -94,6 +98,7 @@ pub fn parse(args: &[String]) -> Config {
             "--background" => c.background = true,
             "--quit" => c.quit = true,
             "--after-update" => c.after_update = true,
+            "--wait-pid" => c.wait_pid = value().parse().ok(),
             "--open-link" => {
                 c.open_link = Some(value());
                 // Terminal: nothing after the link is read.
