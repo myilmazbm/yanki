@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Yanki.Core.Hosting;
 using Yanki.Server.Cli;
 using Yanki.Server.Diagnostics.Metrics;
 
@@ -59,6 +60,50 @@ public sealed class StopDuringStartTests : IDisposable
         // FailedSource is set exactly when 3851 is written; the log is read as well, after it had time to reach the file.
         Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
         Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+    }
+
+    [Fact]
+    public async Task A_stop_from_another_thread_while_a_service_is_still_starting_ends_with_0()
+    {
+        // As the service manager raises it: on its own thread, while a hosted service (Kestrel in the laboratory) is in
+        // the middle of its start. The module's background services are running by then; the stop cancels them.
+        int exitCode;
+        HostExitMonitor monitor;
+        await using (var app = Build(early: null, late: static services => services.AddHostedService(static sp => new StartsSlowly(sp))))
+        {
+            monitor = app.Services.GetRequiredService<HostExitMonitor>();
+            exitCode = await ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit);
+        }
+
+        Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
+        Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_stop_before_the_monitor_started_fails_only_for_a_raised_host_fault(bool raiseFault)
+    {
+        // The stop arrives in StartingAsync, before any hosted service's StartAsync (the monitor is the first of those):
+        // no service can have failed, so only a host fault raised before the stop makes it a failure.
+        int exitCode;
+        HostExitMonitor monitor;
+        await using (var app = Build(early: services => services.AddHostedService(sp => new StopsBeforeTheStart(sp, raiseFault)), late: null))
+        {
+            monitor = app.Services.GetRequiredService<HostExitMonitor>();
+            exitCode = await ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit);
+        }
+
+        if (raiseFault)
+        {
+            Assert.Equal((ExitCode.ServiceFailed, StopsBeforeTheStart.FaultSource), (exitCode, monitor.FailedSource));
+            Assert.Contains(FailedEvent, await ReadLogAsync(waitFor: FailedEvent));
+        }
+        else
+        {
+            Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
+            Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
+        }
     }
 
     [Fact]
@@ -153,6 +198,52 @@ public sealed class StopDuringStartTests : IDisposable
 
             return Task.CompletedTask;
         }
+
+        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>Starts slowly; a moment into its start, another thread asks the host to stop.</summary>
+    private sealed class StartsSlowly(IServiceProvider services) : IHostedService
+    {
+        public async Task StartAsync(CancellationToken cancellationToken)
+        {
+            var lifetime = services.GetRequiredService<IHostApplicationLifetime>();
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None);
+                lifetime.StopApplication();
+            }, CancellationToken.None);
+
+            // The host links its start token to the stop: the stop ends this wait, as it ends Kestrel's start.
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>Asks the host to stop in <c>StartingAsync</c>, before any <c>StartAsync</c>; raises a host fault first if told to.</summary>
+    private sealed class StopsBeforeTheStart(IServiceProvider services, bool raiseFault) : IHostedLifecycleService
+    {
+        public const string FaultSource = "test.fault";
+
+        public Task StartingAsync(CancellationToken cancellationToken)
+        {
+            if (raiseFault)
+            {
+                services.GetRequiredService<HostFault>().Raise(FaultSource);
+            }
+
+            services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+            return Task.CompletedTask;
+        }
+
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
