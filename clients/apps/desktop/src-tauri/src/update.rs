@@ -158,6 +158,10 @@ pub struct Updater {
     busy_retry_ms: u64,
     /// The tray menu, as last built, offers "try the update again".
     menu_retry: AtomicBool,
+    /// This run handed a package to the installer and did not get it back (a refusal or 1618 clear it): the package's
+    /// own actions bring the application back, so the run does not register for Restart Manager's restart, and a
+    /// start by the installer that reaches it is owed a successor (restart.rs).
+    handing_over: AtomicBool,
     /// The restart held by the page's work in hand: how often it looks again, and for how long at most.
     pending_poll_ms: u64,
     pending_bound_ms: u64,
@@ -267,6 +271,7 @@ impl Updater {
             busy_at: Mutex::new(None),
             busy_retry_ms: t.busy_retry_ms.unwrap_or(rules::BUSY_RETRY_MS),
             menu_retry: AtomicBool::new(false),
+            handing_over: AtomicBool::new(false),
             pending_poll_ms: t.pending_poll_ms.unwrap_or(rules::PENDING_POLL_MS).max(1),
             pending_bound_ms: t.pending_bound_ms.unwrap_or(rules::PENDING_BOUND_MS),
         }
@@ -343,15 +348,21 @@ impl Updater {
 }
 
 /// Started by the installer (`--after-update`) after a hand-over made while the window was hidden in the tray: this
-/// run starts in the tray too, as `--background` does. Read before the window is built.
+/// run starts in the tray too, as `--background` does, whether the installation succeeded (the new version) or failed
+/// (the old one, started by the package's fatal-error action). Restart Manager's restart (`--restarted`) never reads the
+/// record: it follows an installation the shell did not start. Read before the window is built.
 pub fn starts_in_tray(config: &crate::config::Config, data: &std::path::Path) -> bool {
     if !config.after_update {
         return false;
     }
     let running = config.test_update.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let saved = FileStore { path: data.join(STATE_FILE) }.load();
-    let attempt = saved.attempt.as_ref();
-    attempt.is_some_and(|a| a.hidden) && rules::last_attempt(attempt, &running) == LastAttempt::Applied
+    rules::tray_after_installer(config.restarted, saved.attempt.as_ref(), &running)
+}
+
+/// This run handed a package over and the installation is under way or its result is not known yet.
+pub fn handed_over(app: &AppHandle) -> bool {
+    app.state::<Updater>().handing_over.load(Ordering::SeqCst)
 }
 
 /// The installation kind of a real run, from the installer's `InstallDir` values.
@@ -708,9 +719,12 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
         up.log.event("update.store-failed", json!({ "error": e }));
         return back("failed", version);
     }
+    // Set before the installer runs: its close request can come within a few hundred milliseconds.
+    up.handing_over.store(true, Ordering::SeqCst);
     let mut started = match up.installer.start(&path) {
         Ok(s) => s,
         Err(e) => {
+            up.handing_over.store(false, Ordering::SeqCst);
             up.log.event("update.hand-over-failed", json!({ "error": e }));
             return back("failed", version);
         }
@@ -721,7 +735,13 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
     let exit = package::watch(started.as_mut(), Duration::from_millis(rules::WATCH_INSTALLER_MS));
     let ms = watched.elapsed().as_millis() as u64;
     drop(file);
-    match rules::ending(exit) {
+    let ending = rules::ending(exit);
+    if ending != Ending::UnderWay {
+        // The run stays: nothing is owed to a start the installer may have made meanwhile.
+        up.handing_over.store(false, Ordering::SeqCst);
+        crate::restart::forget_successor();
+    }
+    match ending {
         Ending::UnderWay => {
             up.log.event("update.installer-running", json!({ "code": exit, "ms": ms }));
             let a = app.clone();

@@ -16,6 +16,7 @@ mod origin;
 mod policy;
 mod presence;
 mod registry;
+mod restart;
 mod seams;
 mod shell;
 mod ui;
@@ -80,6 +81,13 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
     shell.log.event("instance.second", json!({ "quit": other.quit, "link": other.open_link.is_some() }));
     if other.quit {
         ui::quit_app(app);
+        return;
+    }
+    // A start by an installer (the package's own start after an installation, Restart Manager's restart) that finds
+    // this run still going: no window, no foreground. A run on its way out owes one successor (restart.rs).
+    if other.after_update {
+        let ending = shell.presence.leaving() || update::handed_over(app);
+        restart::on_installer_start(app, ending);
         return;
     }
     // Test commands are honoured only by a shell that is itself a test run.
@@ -157,7 +165,7 @@ fn test_presence(app: &AppHandle, what: &str) {
         // window's messages call: nothing is sent to Windows and nothing system-wide happens.
         other => {
             if let Some(end) = presence::SessionEnd::from_name(other) {
-                presence::on_session_end(app, end, true);
+                presence::on_session_end(app, end, false, true);
             }
         }
     }
@@ -260,6 +268,10 @@ fn main() {
     if config.refused_test_switch {
         // A product build given a test switch: start nothing, write nothing (not even the log).
         std::process::exit(2);
+    }
+    // A successor started by a run on its way out waits for it to be gone: the single-instance lock is still that run's.
+    if let Some(pid) = config.wait_pid.filter(|_| config.after_update) {
+        restart::wait_for_predecessor(pid);
     }
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
@@ -380,6 +392,7 @@ fn main() {
         },
         RunEvent::Exit => {
             app.state::<Shell>().log.event("process.exit", json!({}));
+            restart::start_successor_if_owed(app);
         }
         _ => {}
     });

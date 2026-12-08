@@ -20,23 +20,29 @@
 //! for good). It is looked at again on every message that can change it (activation, size, show, session, power) and
 //! once a second besides: the decision is a few calls, never a cost the user feels.
 //!
-//! **Windows sign-out and shutdown** take the orderly quit's first step: when Windows asks whether the session may end
+//! **Windows sign-out and shutdown, and an installer's close request** (Restart Manager sends the same two messages
+//! with `ENDSESSION_CLOSEAPP` in `lParam`) take the orderly quit's steps: when Windows asks whether the session may end
 //! (`WM_QUERYENDSESSION`) and when it says it ends (`WM_ENDSESSION`, `wParam` true), the page is told it is not looked
-//! at and the WebView goes invisible, so the page stores what it holds. The shell adds no wait, never refuses or
-//! delays the end, shows nothing and passes the message on. An end called off (`WM_ENDSESSION`, `wParam` false) gives
-//! the page back: visible, and active again if the window is.
+//! at and the WebView goes invisible, so the page stores what it holds; before the shell passes the true
+//! `WM_ENDSESSION` on (after which the process may end at any moment), the page has had the same bounded moment as the
+//! shell's own quit, counted from the first of the two messages (`ui::session_grace_ms`: at most `LEAVE_GRACE_MS`,
+//! never more than a second; Windows allows five seconds for each message, Restart Manager thirty before it forces an
+//! application). The shell never refuses the end and shows nothing. An installer's close request is also when the shell
+//! registers for restart (restart.rs). An end called off (`WM_ENDSESSION`, `wParam` false) gives the page back:
+//! visible, and active again if the window is; a registration made for it is removed.
 
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, IsIconic, IsWindowVisible, KillTimer, SetTimer, GA_ROOTOWNER, WM_ACTIVATE,
-    WM_ACTIVATEAPP, WM_DESTROY, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SHOWWINDOW, WM_SIZE, WM_TIMER,
-    WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
-    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    GetAncestor, GetForegroundWindow, IsIconic, IsWindowVisible, KillTimer, SetTimer, ENDSESSION_CLOSEAPP,
+    GA_ROOTOWNER, WM_ACTIVATE, WM_ACTIVATEAPP, WM_DESTROY, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT,
+    WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 use crate::shell::Shell;
@@ -149,6 +155,8 @@ struct State {
     disconnected: bool,
     leaving: bool,
     session_ending: bool,
+    /// When the first word of the end that is under way came (the page's moment is counted from it).
+    first_notice: Option<Instant>,
     ever_visible: bool,
     /// The session notifications are registered (else the session is read on every look).
     registered: bool,
@@ -178,6 +186,11 @@ impl State {
     /// Windows's word on the end of the session. Called off, only the session's end is undone: a quit under way stays.
     fn session_end(&mut self, what: SessionEnd) {
         self.session_ending = what != SessionEnd::CalledOff;
+        if self.session_ending {
+            self.first_notice.get_or_insert_with(Instant::now);
+        } else {
+            self.first_notice = None;
+        }
     }
 
     /// Decides from the window as read (`visible`, `minimized`, `foreground`) and the state held.
@@ -323,7 +336,9 @@ unsafe extern "system" fn subclass(
         // moment (tao ends it itself). Nothing here waits; the answer is DefSubclassProc's, as before.
         WM_QUERYENDSESSION | WM_ENDSESSION => {
             if let (Some(app), Some(what)) = (APP.get(), SessionEnd::from_message(msg, wparam.0)) {
-                on_session_end(app, what, false);
+                // A bit mask: ENDSESSION_CLOSEAPP is Restart Manager's close request (an installation).
+                let close_app = (lparam.0 as u32) & ENDSESSION_CLOSEAPP != 0;
+                on_session_end(app, what, close_app, false);
             }
         }
         WM_ACTIVATE | WM_ACTIVATEAPP | WM_SIZE | WM_SHOWWINDOW | WM_POWERBROADCAST => later(None),
@@ -367,14 +382,34 @@ pub fn on_session_event(app: &AppHandle, code: u32, test: bool) {
     update(app);
 }
 
-/// The session ends, or its end was called off: Windows's word (the window's messages), or a test run's (`test`, the
-/// same handler). On the main thread. Before this returns the WebView's visibility is set and the word to the page is
-/// sent (ExecuteScript, asynchronous); the page acts on both afterwards, so nothing the page does has happened yet.
-pub fn on_session_end(app: &AppHandle, what: SessionEnd, test: bool) {
+/// The session ends, or its end was called off: Windows's word (the window's messages; `close_app`: Restart Manager's
+/// close request for an installation), or a test run's (`test`, the same handler). On the main thread. The WebView's
+/// visibility is set and the word to the page is sent (ExecuteScript) at the first word; the page acts on both in its
+/// own processes. At the end itself (`Ends`) this returns only when the page's moment, counted from the first word, is
+/// over: after that the message is passed on and the process may end at once.
+pub fn on_session_end(app: &AppHandle, what: SessionEnd, close_app: bool, test: bool) {
     let shell = app.state::<Shell>();
+    // Read before the end hides the WebView: the restart comes back as the person left the window.
+    let shown = app
+        .get_webview_window(WINDOW)
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
     shell.presence.with(|s| s.session_end(what));
-    shell.log.event("presence.session-end", json!({ "what": what.name(), "test": test }));
+    shell.log.event("presence.session-end", json!({ "what": what.name(), "test": test, "closeApp": close_app }));
+    match what {
+        SessionEnd::Query => crate::restart::on_close_request(app, close_app, shown),
+        SessionEnd::CalledOff => crate::restart::on_called_off(app),
+        SessionEnd::Ends => {}
+    }
     update(app);
+    if what == SessionEnd::Ends {
+        let bound = shell.config.test_leave_grace_ms.unwrap_or(crate::ui::LEAVE_GRACE_MS);
+        let since = shell.presence.with(|s| s.first_notice.map(|t| t.elapsed().as_millis() as u64)).unwrap_or(0);
+        let wait = crate::ui::session_grace_ms(bound, since);
+        if wait > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+        }
+        shell.log.event("presence.session-grace", json!({ "waitedMs": wait, "sinceFirstMs": since, "test": test }));
+    }
 }
 
 /// A test run stands for the foreground window (`Some`), or gives it back to Windows (`None`).

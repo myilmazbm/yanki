@@ -33,7 +33,9 @@
         InstallInitialize), a newer installed version stops the install (WIX_DOWNGRADE_DETECTED launch condition);
       * the updater's contract: RELAUNCH=1 starts the installed binary with --after-update, type 18 + asyncNoWait,
         immediate, after InstallFinalize, only in a per-user installation, never on uninstall and never as LocalSystem;
-        MSIRMSHUTDOWN=1 is set before InstallValidate for that case only;
+        on a failed installation the fatal-error action (sequence -3) starts the binary then installed in INSTALLDIR
+        with --after-update, type 34 + asyncNoWait, immediate, under the same conditions and only once INSTALLDIR is
+        resolved, in no UI sequence; MSIRMSHUTDOWN=1 is set before InstallValidate for that case only;
       * the policy templates (policy\Yanki.admx and both ADML files): the three values under
         SOFTWARE\Policies\Yanki\Desktop, every string and presentation they name present in both languages.
 
@@ -244,7 +246,7 @@ try {
     # 0x400 in-script (deferred, rollback, commit), 0x800 no impersonation.
     $elevated = @($customActions.Values | Where-Object { ([int]$_[1] -band 0x400) -ne 0 -or ([int]$_[1] -band 0x800) -ne 0 })
     Assert-True ($elevated.Count -eq 0) "no deferred or non-impersonated custom action (actual: $(@($elevated | ForEach-Object { $_[0] }) -join ', '))"
-    $expectedActions = @('KeepServerUrlMachine', 'KeepServerUrlUser', 'SetMSIRMSHUTDOWN', 'LaunchAfterUpdate')
+    $expectedActions = @('KeepServerUrlMachine', 'KeepServerUrlUser', 'SetMSIRMSHUTDOWN', 'LaunchAfterUpdate', 'LaunchAfterFailedUpdate')
     $unexpected = @($customActions.Keys | Where-Object { $expectedActions -notcontains $_ })
     Assert-True ($unexpected.Count -eq 0) "no custom action besides $($expectedActions -join ', ') (extra: $($unexpected -join ', '))"
 
@@ -435,6 +437,15 @@ try {
     Assert-True ($relaunchSeq -gt 0 -and $executeSeq['LaunchAfterUpdate'][1] -ceq 'RELAUNCH = "1" AND NOT ALLUSERS AND NOT REMOVE~="ALL" AND UserSID <> "S-1-5-18"') `
         'LaunchAfterUpdate only with RELAUNCH=1, per user, never on uninstall, never as LocalSystem'
     Assert-True (-not $uiSeq.ContainsKey('LaunchAfterUpdate')) 'LaunchAfterUpdate is not in the UI sequence'
+    # The failed installation's start (restart.rs): the binary in INSTALLDIR, whichever version the rollback left.
+    $failed = if ($customActions.ContainsKey('LaunchAfterFailedUpdate')) { $customActions['LaunchAfterFailedUpdate'] } else { $null }
+    # 226 = 34 (exe by path, working folder a Directory) + 0x40 + 0x80 (asyncNoWait); no 0x400, no 0x800.
+    Assert-True ($null -ne $failed -and $failed[1] -eq '226' -and $failed[2] -eq 'INSTALLDIR' -and $failed[3] -ceq ('"[INSTALLDIR]' + $ExeName + '" --after-update')) `
+        'LaunchAfterFailedUpdate starts INSTALLDIR''s yanki-desktop.exe with --after-update, without waiting (type 226)'
+    Assert-True ($executeSeq.ContainsKey('LaunchAfterFailedUpdate') -and $executeSeq['LaunchAfterFailedUpdate'][2] -eq '-3' -and
+        $executeSeq['LaunchAfterFailedUpdate'][1] -ceq 'RELAUNCH = "1" AND NOT ALLUSERS AND NOT REMOVE~="ALL" AND UserSID <> "S-1-5-18" AND INSTALLDIR') `
+        'LaunchAfterFailedUpdate is the fatal-error action (-3), only with RELAUNCH=1, per user, never on uninstall or as LocalSystem, once INSTALLDIR is resolved'
+    Assert-True (-not $uiSeq.ContainsKey('LaunchAfterFailedUpdate')) 'LaunchAfterFailedUpdate is not in the UI sequence'
     $rm = if ($customActions.ContainsKey('SetMSIRMSHUTDOWN')) { $customActions['SetMSIRMSHUTDOWN'] } else { $null }
     $rmSeq = Get-Seq $executeSeq 'SetMSIRMSHUTDOWN'
     Assert-True ($null -ne $rm -and $rm[1] -eq '51' -and $rm[2] -eq 'MSIRMSHUTDOWN' -and $rm[3] -eq '1' -and $rmSeq -gt 0 -and $rmSeq -lt (Get-Seq $executeSeq 'InstallValidate') -and

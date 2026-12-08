@@ -555,11 +555,27 @@ fn maximize_without_activation(window: &WebviewWindow) -> bool {
 pub const LEAVE_GRACE_MS: u64 = 300;
 /// The process ends this long after the bound even if the main thread does not get to it (a hung event loop).
 const LEAVE_HARD_STOP_MS: u64 = 5_000;
+/// The most the page is given when Windows ends the session or an installer closes the application, whatever a test
+/// run asks: Windows allows an application five seconds to answer each of the two messages before it offers to end it
+/// or ends it ("Shutdown Changes for Windows Vista"), Restart Manager thirty before it forces it (`RmShutdown`,
+/// `RmForceShutdown`). A fifth of the shorter one.
+pub const SESSION_GRACE_MAX_MS: u64 = 1_000;
+
+/// How long the true `WM_ENDSESSION` still waits before it is passed on: what is left of the page's moment (`bound`,
+/// `LEAVE_GRACE_MS` or a test run's, never above `SESSION_GRACE_MAX_MS`) since the first word of the end
+/// (`since_first_ms`). Windows sends the end at once after the question when every program answered (0.3 ms apart on
+/// the runner, 2026-12-08), so the moment is usually spent here; when the two came further apart it is partly or
+/// wholly spent already and nothing more is added.
+pub fn session_grace_ms(bound: u64, since_first_ms: u64) -> u64 {
+    bound.min(SESSION_GRACE_MAX_MS).saturating_sub(since_first_ms)
+}
 
 /// Ends the application in order (tray "Quit", a second launch's `--quit`, the updater's restart): the window goes, the
 /// WebView is made invisible so the page stores what it holds (its drafts), the page gets `LEAVE_GRACE_MS`, then the
 /// process exits. No question is asked: the person chose it. The bound is the shell's own timer, so a busy or broken
-/// page cannot hold the exit; a second quit while leaving changes nothing.
+/// page cannot hold the exit; a second quit while leaving changes nothing. Windows's end of the session and an
+/// installer's close request give the page the same moment in their own handler (`presence::on_session_end`). A
+/// successor owed to a start by the installer (restart.rs) is started on every way out.
 pub fn quit_app(app: &AppHandle) {
     let shell = app.state::<Shell>();
     if shell.presence.leaving() {
@@ -577,10 +593,12 @@ pub fn quit_app(app: &AppHandle) {
         std::thread::sleep(std::time::Duration::from_millis(grace));
         let b = a.clone();
         if a.run_on_main_thread(move || b.exit(0)).is_err() {
+            crate::restart::start_successor_if_owed(&a);
             std::process::exit(0);
         }
         std::thread::sleep(std::time::Duration::from_millis(LEAVE_HARD_STOP_MS));
         a.state::<Shell>().log.event("process.exit-forced", json!({}));
+        crate::restart::start_successor_if_owed(&a);
         std::process::exit(0);
     });
 }
@@ -737,6 +755,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_page_s_moment_at_a_session_end_is_bounded_and_counted_from_the_first_word() {
+        // The runner's installer close: the end 0.3 ms after the question; the whole moment is given at the end.
+        assert_eq!(session_grace_ms(LEAVE_GRACE_MS, 0), LEAVE_GRACE_MS);
+        // A sign-out where the end came later: only what is left, nothing once it is spent.
+        assert_eq!(session_grace_ms(LEAVE_GRACE_MS, 120), LEAVE_GRACE_MS - 120);
+        assert_eq!(session_grace_ms(LEAVE_GRACE_MS, 4_000), 0);
+        // Never more than a second, whatever a test run asks: Windows allows five for each message.
+        assert_eq!(session_grace_ms(60_000, 0), SESSION_GRACE_MAX_MS);
+        const { assert!(LEAVE_GRACE_MS <= SESSION_GRACE_MAX_MS && SESSION_GRACE_MAX_MS * 5 <= 5_000) };
     }
 
     #[test]
