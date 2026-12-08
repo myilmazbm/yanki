@@ -73,7 +73,8 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture, ITestOu
             Answer onA = await OpenTwoMiBAsync(uploaderOnA, conversation);
             Assert.Equal((422, "limit_exceeded"), (onA.Status, onA.Code));
             var waited = Stopwatch.StartNew();
-            var unavailable = new List<TimeSpan>();
+            TimeSpan limit = Yanki.Files.FilePolicyReader.CacheFor + TimeSpan.FromSeconds(10);
+            var unavailable = new List<string>();
             while (true)
             {
                 Answer onB = await OpenTwoMiBAsync(uploaderOnB, conversation);
@@ -84,30 +85,50 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture, ITestOu
                 }
 
                 Assert.True(
-                    waited.Elapsed < Yanki.Files.FilePolicyReader.CacheFor + TimeSpan.FromSeconds(10),
-                    $"node B still applies the old limit ({unavailable.Count} open(s) answered 503 meanwhile)");
+                    waited.Elapsed < limit,
+                    $"node B still applies the old limit (last answer {onB.Status} {onB.Body}; {unavailable.Count} answer(s) were 503 meanwhile)");
                 if (onB.Status == 503)
                 {
                     // Temporarily unavailable (docs/protocol.md "Hata eşlemesi": a client tries again after a pause), for
                     // example the session lookup of a node whose SQL answers slowly. Within the loop's own time limit only.
-                    Assert.Equal("unavailable", onB.Code);
-                    unavailable.Add(waited.Elapsed);
+                    Assert.True(onB.Code == "unavailable", $"open on B: {onB.Status} {onB.Body}");
+                    unavailable.Add(Retried("open", waited.Elapsed));
                     await Task.Delay(TimeSpan.FromSeconds(1));
                     continue;
                 }
 
                 Assert.True(onB.Status == 201, $"open on B after {waited.Elapsed.TotalSeconds:0.0} s: {onB.Status} {onB.Body}");
-                await CancelAsync(uploaderOnB, onB.Upload.GetProperty("id").GetGuid());
+
+                // The opened upload is cancelled, not left behind; the cancel meets the same slow session lookup the open can.
+                Guid opened = onB.Upload.GetProperty("id").GetGuid();
+                while (true)
+                {
+                    Answer cancelled = await CancelAsync(uploaderOnB, opened);
+                    if (cancelled.Status == 204)
+                    {
+                        break;
+                    }
+
+                    Assert.True(
+                        cancelled.Status == 503 && cancelled.Code == "unavailable" && waited.Elapsed < limit,
+                        $"cancel on B after {waited.Elapsed.TotalSeconds:0.0} s: {cancelled.Status} {cancelled.Body}");
+                    unavailable.Add(Retried("cancel", waited.Elapsed));
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                }
+
                 await Task.Delay(TimeSpan.FromSeconds(1));
             }
 
             if (unavailable.Count > 0)
             {
+                // The run says it needed a retry, and the nodes' warnings say which 503 it was (the session lookup and SQL
+                // log other events than the share being reported down): the same trail a failure writes.
                 string retried = string.Create(
                     CultureInfo.InvariantCulture,
-                    $"WARNING: node B answered 503 unavailable to {unavailable.Count} open(s) of the wait (at {string.Join(", ", unavailable.Select(static t => t.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)))} s) and the test tried again.");
+                    $"WARNING: node B answered 503 unavailable {unavailable.Count} time(s) during the wait ({string.Join(", ", unavailable)}) and the test tried again; the nodes' logs follow in the test's output.");
                 output.WriteLine(retried);
                 await Console.Error.WriteLineAsync(retried);
+                trail.Write();
             }
 
             // The audit row: who, from what (the defaults: no row before), to what; the same values again write none.
@@ -400,6 +421,9 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture, ITestOu
 
     private static Task<Answer> OpenTwoMiBAsync(HttpClient http, Guid conversation) =>
         OpenAsync(http, new { conversationId = conversation, name = "sunum.pdf", mediaType = "application/pdf", size = (2 * OneMiB).ToString(CultureInfo.InvariantCulture) });
+
+    private static string Retried(string what, TimeSpan at) =>
+        string.Create(CultureInfo.InvariantCulture, $"{what} at {at.TotalSeconds:0.0} s");
 
     private static string PolicyBody(string maxFileBytes, string blockedJson, bool allow, string revision) =>
         $$"""{"maxFileBytes":"{{maxFileBytes}}","blockedExtensions":{{blockedJson}},"unscannedDownloadAllowed":{{(allow ? "true" : "false")}},"revision":"{{revision}}"}""";

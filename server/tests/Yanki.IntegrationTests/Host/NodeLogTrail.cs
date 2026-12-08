@@ -6,7 +6,8 @@ namespace Yanki.IntegrationTests.Host;
 /// <summary>
 /// The log files of the nodes a test starts, written into the test's own output only when the test fails, so the result
 /// file the job already uploads carries what each node said (a node's log otherwise stays in its data directory on the
-/// runner and is deleted with it). A passing test writes nothing. Use it from an exception filter, which runs before the
+/// runner and is deleted with it). A passing test writes nothing, unless it calls <see cref="Write"/> because it passed
+/// only after trying an answer again. Use it from an exception filter, which runs before the
 /// test's <c>finally</c> disposes the nodes and deletes their folders:
 /// <code>
 /// try { ... }
@@ -47,9 +48,19 @@ internal sealed class NodeLogTrail(ITestOutputHelper output)
     /// </summary>
     public bool WriteOnFailure()
     {
+        Write();
+        return false;
+    }
+
+    /// <summary>
+    /// Writes every watched node's log into the test's output now (once per test): for a test that passes only after it
+    /// met an answer it had to try again, so the run says which cause the nodes logged.
+    /// </summary>
+    public void Write()
+    {
         if (Interlocked.Exchange(ref _written, 1) != 0)
         {
-            return false;
+            return;
         }
 
         (string Name, string Directory)[] nodes;
@@ -65,8 +76,6 @@ internal sealed class NodeLogTrail(ITestOutputHelper output)
                 output.WriteLine(line);
             }
         }
-
-        return false;
     }
 
     /// <summary>The lines <see cref="WriteOnFailure"/> writes for one node, each prefixed with the node's name.</summary>
