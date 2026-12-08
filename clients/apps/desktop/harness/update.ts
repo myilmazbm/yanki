@@ -1721,12 +1721,28 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
               begin?.afterUpdate === true &&
               shown?.activate !== true;
         const markerKept = marker.fromDb !== null;
+        // Kept is not enough: the page runs in WebView2's own processes, which outlive the shell, so the marker could be
+        // stored with no moment at all. It must have been written (the page's clock and the log's are the same epoch
+        // milliseconds) after Windows's first word of the end and no later than the end of the page's moment, which the
+        // shell writes only after it waited, and so before the shell's own exit.
+        const firstWord = end.lines.find(
+          (e) => e.kind === 'presence.session-end' && e.test === false,
+        );
+        const exitLine = end.lines.find((e) => e.kind === 'process.exit');
+        const inMoment =
+          marker.fromDb !== null &&
+          firstWord !== undefined &&
+          end.grace !== undefined &&
+          exitLine !== undefined &&
+          marker.fromDb >= firstWord.t &&
+          marker.fromDb <= end.grace.t &&
+          marker.fromDb <= exitLine.t;
         return {
           observed: [
             `msiexec ${String(code)}, installed file version ${version}`,
             `A ended: ${end.text}`,
             `restarted: ${again === undefined ? `no${elevated ? ' (the shell runs elevated: RmRestart restarts no elevated application)' : ''}` : `version ${text(again.version)}, --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}, window shown asking for the foreground: ${shown?.activate === true ? 'yes' : 'no'}`}; yanki-desktop.exe processes ${String(instances)}`,
-            `the hidden page's marker after 150 ms of work: IndexedDB ${markerKept ? `yes (written ${String(Math.round((marker.fromDb ?? 0) - (end.grace?.t ?? 0)))} ms from the end of the page's moment)` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
+            `the hidden page's marker after 150 ms of work: IndexedDB ${markerKept ? `yes, written ${firstWord === undefined ? '(no session-end line)' : `${String(Math.round((marker.fromDb ?? 0) - firstWord.t))} ms after Windows's first word`} and ${end.grace === undefined ? '(no page moment line)' : `${String(Math.round((marker.fromDb ?? 0) - end.grace.t))} ms from the end of the page's moment`}; inside the moment: ${inMoment ? 'yes' : 'no'}` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
           ].join('; '),
           ok:
             code === 0 &&
@@ -1735,7 +1751,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
             end.closeApp &&
             end.registered?.ok === true &&
             restartOk &&
-            markerKept,
+            inMoment,
         };
       } finally {
         // B if the update went ahead, A if it did not (the other one answers that it is not installed).

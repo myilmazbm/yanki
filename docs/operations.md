@@ -2847,7 +2847,9 @@ bunların hiçbiri yapılmaz (K13).
     görünür) açılır; sayfaya, gizlendiğini öğrenince 150 ms meşgul kalıp sonra depoya bir işaret yazan bir dinleyici
     konur; A bir dakikadan uzun çalıştıktan sonra tur B'yi makineye kurar (yükseltilmiş, kişinin oturumunda: BT'nin
     masadan ya da kişinin elle yaptığı kurulum gibi). Beklenen: A kurucunun kapatma isteğiyle (`closeApp`) düzenli biter,
-    yeniden başlatma için kaydolur, sayfanın işareti bir sonraki açılışta depodadır (an kullanıldı), kurulu dosya B'dir.
+    yeniden başlatma için kaydolur, sayfanın işareti bir sonraki açılışta depodadır ve anın içinde yazılmıştır (zamanı
+    Windows'un ilk sözünden sonra, `presence.session-grace` ve `process.exit` satırlarından öncedir: WebView2'nin
+    süreçleri kabuktan uzun yaşadığından yalnız depoda olması anın verildiğini göstermez), kurulu dosya B'dir.
     Koşucunun kabuğu yükseltilmiş çalıştığından Windows onu yeniden başlatmaz (`RmRestart`): yeniden başlatma burada
     beklenmez; gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
     oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
