@@ -70,7 +70,12 @@ public static class YankiLogEventIds
     /// </summary>
     public const int FilesSubRangeSize = 30;
 
-    /// <summary>M4, m4-files-scan: the check job, the scanner, its proof and Defender's status (4300–4399).</summary>
+    /// <summary>
+    /// M4, m4-files-scan: the check job, the scanner, its proof and Defender's status (4300–4399; in use 4300–4323, all in
+    /// <c>FileScanTelemetry</c>). m4-files-av added 4319 (an automatic proof failed), 4320 (the file system refused content
+    /// as infected), 4321 (content gone from a reachable share), 4322 (the automatic proof cannot run) and 4323 (the node's
+    /// own proof call is stuck); docs/operations.md §13.7 and §14.6 list them.
+    /// </summary>
     public const int FileScanFirst = 4300;
 
     /// <summary>M4, m4-files-message: the verdict's publication job and the file policy of <c>Welcome</c> (4700–4799).</summary>
