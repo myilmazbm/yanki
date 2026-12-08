@@ -88,7 +88,9 @@ if ($Remove) {
             $removed++
         }
     }
-    if (-not $WhatIfPreference -and (Get-RunCertificate).Count -gt 0) {
+    # @(): PowerShell unrolls the array a function returns, so "none left" arrives as $null, which has no Count under
+    # strict mode (nor does a single certificate in Windows PowerShell 5.1).
+    if (-not $WhatIfPreference -and @(Get-RunCertificate).Count -gt 0) {
         throw 'A throw-away certificate of this run survived its removal.'
     }
     if ($removed -eq 0) { Write-Host 'No certificate of this run was found: there was nothing to remove.' }
