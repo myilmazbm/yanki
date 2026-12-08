@@ -581,8 +581,10 @@ export function randomish(size: number): Uint8Array {
  * 10. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: nothing is downloaded.
  * Then B is uninstalled. Between 6 and 7: `failingpackage` (the throw-away package that fails late, `failingPackage`)
  * and `installfailed` (A hands it over, the installation fails after A was closed, A comes back); after 10:
- * `machineclose` (a per-machine copy updated from outside). Each case is written to `<out>/cases.json` as it ends (the
- * job's summary reads it). A case that fails stops the round; `leftAfterRound` then removes what is still installed.
+ * `machineclose` (a per-machine copy updated from outside: A closed in order by the installer's close request, and
+ * Windows Installer's restart of B required, elevated or not, with its window shown without asking for the
+ * foreground). Each case is written to `<out>/cases.json` as it ends (the job's summary reads it). A case that fails
+ * stops the round; `leftAfterRound` then removes what is still installed.
  * Inputs (environment): `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B`, `DESKTOP_UPDATE_MSI_OTHER` (B signed by the
  * other certificate), `DESKTOP_UPDATE_VERSION_A`, `DESKTOP_UPDATE_VERSION_B`, `YANKI_UPDATE_KEYS` (the public key the
  * builds trust) and `DESKTOP_CI_UPDATE_KEY` (the thumbprint of its certificate in CurrentUser\My); made by the job for
@@ -1747,12 +1749,49 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
   // than a minute (RegisterApplicationRestart: "only ... if it has been running for a minimum of 60 seconds"). Then B
   // is installed for the machine. Expected: A leaves through its session-end handler with the installer's close
   // request, registers for Restart Manager's restart and gives the page its moment; the marker is in the origin's
-  // storage at the next start. Restart Manager restarts no application that runs elevated (RmRestart, "Remarks"), and
-  // the runner's shell runs elevated: a restart is therefore not expected here; if one comes, it must be one instance
-  // of B, started quietly by the installer.
+  // storage at the next start. Windows Installer then restarts the registered application ("Using Windows Installer
+  // with Restart Manager": "Restart Manager restarts registered applications after the installation"), and the case
+  // requires that restart: exactly one instance of B, the process the restart started (its own `process.start` line,
+  // its pid, its command line with the restart's switch `--restarted`), judged as an installer's start
+  // (`update.start` with `afterUpdate`), and back the way it was closed: A's window was shown, so the restart's window
+  // is shown too, without asking for the foreground (its own `window.shown` line, cause `UpdaterRelaunch`, `activate`
+  // false; docs/operations.md 17.5). No restart within `RESTART_WAIT_MS` after msiexec returned fails the case,
+  // elevated or not, and so does a restart whose window is not shown within `SHOW_WAIT_MS` of its start.
+  // The shell shows the window at its page's first paint (`webview::lifecycle`, `ui::first_paint_cause`), not at its
+  // start, so the case waits for the line itself. `SHOW_WAIT_MS` is the limit the round already gives a freshly started
+  // installed shell to have its page up (`attach(..., 90_000)` in every case that attaches, and 90 s for B's page to
+  // ask for its session in `positive`), counted from the restart's `process.start`. The restarted instance needs for
+  // that paint what A had: the address A's installation wrote for the machine, which B's installation keeps (the
+  // package's `KeepServerUrlMachine`), the rig's front (up for the whole round, no interception since `olderversion`)
+  // and the WebView2 runtime on the same profile. The block's debug-port policy is still set when it starts, with the
+  // arguments A started with, so its WebView2 gets the same switch; the case never connects to the restarted instance
+  // (the harness disconnected from A's page before msiexec) and asks it to quit only after the wait, so nothing of the
+  // case keeps the page from painting. Only an installer's start writes cause `UpdaterRelaunch` (`--after-update`, or
+  // `--restarted` without `--background`); A's lines precede its exit, and the marker step starts with
+  // `--background` after the block, so the line is the restarted instance's. Microsoft's page says RmRestart restarts
+  // no application that runs elevated (RmRestart, "Remarks"); the runner did otherwise: on 2026-12-08 (`bf741c46`)
+  // the shell and the installation both ran elevated in the runner's one session and B came back, one instance, not
+  // asking for the foreground (docs/operations.md 17.5; that run's text printed "no" also for no `window.shown` line,
+  // so it did not show that the window was shown). That is one elevated run on the runner: a person's non-elevated
+  // session is the laboratory's to look at, and a deployment as SYSTEM from session 0 is not staged here at all.
+  // The restart is recognised from lines written after msiexec started (`from`): the harness starts nothing between
+  // `from` and the count of processes, A's own lines all precede its exit, and a per-machine installation starts
+  // nothing of its own (`LaunchAfterUpdate` and `LaunchAfterFailedUpdate` need RELAUNCH=1 and a per-user
+  // installation), so the first `process.start` after `from` is the restart; the pid and the command line of the one
+  // process that runs then confirm it. The green run's log printed no times for the order of msiexec's return and the
+  // restart (Windows Installer restarts at the end of the installation, before or as msiexec returns): the case now
+  // prints both, measured from `from`, and looks for the restart from `from` on, so a restart before msiexec returned
+  // counts.
+  // The marker step after it starts the installed shell again (`--background`): `quit(exeM)` has asked the restarted
+  // instance to quit over the single-instance channel (five seconds after its `process.start`, its channel is up) and
+  // waited until no yanki-desktop.exe and no WebView2 process of the profile is left, and Restart Manager restarts
+  // once, so the marker start is the only instance and reads the profile itself. A restart later than the wait has
+  // already failed the case; the marker step's own failure then does not replace the case's text.
+  const RESTART_WAIT_MS = 60_000;
+  const SHOW_WAIT_MS = 90_000;
   await attempt(
     'machineclose',
-    `${versionA} per machine, the window shown, updated to ${versionB} for the machine from the person's session: A ended by the installer's close request in order, registered for a restart, the page's moment used (a marker the hidden page wrote after 150 ms of work is kept); restart: ${elevated ? 'NOT SHOWN here (the shell runs elevated, RmRestart restarts no elevated application)' : 'one instance of B, quietly'}`,
+    `${versionA} per machine, the window shown, updated to ${versionB} for the machine from the person's session: A ended by the installer's close request in order, registered for a restart, the page's moment used (a marker the hidden page wrote after 150 ms of work is kept); restarted by Windows Installer within ${String(RESTART_WAIT_MS / 1000)} s after msiexec returned: exactly one instance of B, the restarted process (--restarted), an installer's start (--after-update), its window shown within ${String(SHOW_WAIT_MS / 1000)} s of its start without asking for the foreground (window.shown, UpdaterRelaunch)`,
     async () => {
       const installedM = await msiexec(
         ['/i', msiA, '/qn', '/norestart', 'ALLUSERS=1', `SERVER_URL=${rig.front.origin}/`],
@@ -1814,94 +1853,171 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
               ['/i', msiB, '/qn', '/norestart', 'ALLUSERS=1'],
               'update-machine',
             );
+            const returned = Date.now();
             await waitUntil('A ended', () => p.exitCode() !== null, 60_000).catch(() => undefined);
-            // Windows Installer restarts registered applications after the installation: wait for one for 30 s.
+            // Windows Installer restarts registered applications at the end of the installation: the first start
+            // after `from` (also one before msiexec returned), waited for until RESTART_WAIT_MS after the return.
             const again = await p
-              .waitFor('process.start', (e) => e.t >= from, 30_000)
+              .waitFor(
+                'process.start',
+                (e) => e.t >= from,
+                Math.max(0, returned + RESTART_WAIT_MS - Date.now()),
+              )
               .catch(() => undefined);
-            await sleep(5_000);
-            const instances = await desktopProcesses();
-            const end = endOf(p, from);
-            const begin =
-              again === undefined
-                ? undefined
-                : p.entries().find((e) => e.kind === 'update.start' && e.t >= again.t);
+            // The restarted instance shows its window at its page's first paint: its own `window.shown`, waited for
+            // up to SHOW_WAIT_MS from its `process.start`, before the processes are read and before it is asked to quit.
             const shown =
               again === undefined
                 ? undefined
-                : p.entries().find((e) => e.kind === 'window.shown' && e.t >= again.t);
-            return { code, end, again, begin, shown, instances, version: await fileVersion(exeM) };
+                : await p
+                    .waitFor(
+                      'window.shown',
+                      (e) => e.t >= again.t,
+                      Math.max(0, again.t + SHOW_WAIT_MS - Date.now()),
+                    )
+                    .catch(() => undefined);
+            // At least five seconds after the restart's start (or after the wait for one), so that a second instance
+            // would be seen and the single-instance channel the quit uses is up.
+            const settle = (again?.t ?? Date.now()) + 5_000 - Date.now();
+            if (settle > 0) await sleep(settle);
+            const running = await desktopCommandLines();
+            const readAt = Date.now();
+            const end = endOf(p, from);
+            const after = (kind: string) =>
+              again === undefined
+                ? undefined
+                : p.entries().find((e) => e.kind === kind && e.t >= again.t && e.t <= readAt);
+            const begin = after('update.start');
+            // What the log holds from the restart's start on (kinds and times), for a restart that showed no window.
+            const logSinceRestart =
+              again === undefined
+                ? ''
+                : p
+                    .entries()
+                    .filter((e) => e.t >= again.t && e.t <= readAt)
+                    .slice(0, 40)
+                    .map((e) => `${e.kind} ${String(Math.round(e.t - again.t))}`)
+                    .join(', ');
+            // What the log holds from msiexec's start on (kinds and times), for a case that saw no restart.
+            const logSince = p
+              .entries()
+              .filter((e) => e.t >= from)
+              .slice(0, 40)
+              .map((e) => `${e.kind} ${String(Math.round(e.t - from))}`)
+              .join(', ');
+            return {
+              code,
+              from,
+              end,
+              again,
+              begin,
+              shown,
+              running,
+              logSince,
+              logSinceRestart,
+              returnedMs: returned - from,
+              version: await fileVersion(exeM),
+            };
           } finally {
             await quit(exeM);
           }
         });
-        // The marker, read at the next start (B, for the machine).
+        // The marker, read at the next start (B, for the machine). A failure here (a late restart met by this start,
+        // an attach that times out) is reported beside the restart's verdict, not instead of it.
         const port2 = await freePort();
-        const marker = await debugPortPolicy(port2, async () => {
-          start('machineclose-marker', { exe: exeM, args: ['--background'] });
-          try {
-            const { browser, page } = await attach(port2, rig.front.origin, 90_000);
+        const readMarker = () =>
+          debugPortPolicy(port2, async () => {
+            start('machineclose-marker', { exe: exeM, args: ['--background'] });
             try {
-              return await page.evaluate(
-                async ([db, key]) => {
-                  const fromStorage = localStorage.getItem(key);
-                  const names = (await indexedDB.databases()).map((d) => d.name);
-                  const fromDb = names.includes(db)
-                    ? await new Promise<unknown>((ok) => {
-                        const open = indexedDB.open(db);
-                        open.onerror = () => {
-                          ok(null);
-                        };
-                        open.onsuccess = () => {
-                          const conn = open.result;
-                          try {
-                            const get = conn
-                              .transaction('m', 'readonly')
-                              .objectStore('m')
-                              .get('hidden');
-                            get.onsuccess = () => {
-                              conn.close();
-                              ok(get.result);
-                            };
-                            get.onerror = () => {
+              const { browser, page } = await attach(port2, rig.front.origin, 90_000);
+              try {
+                return await page.evaluate(
+                  async ([db, key]) => {
+                    const fromStorage = localStorage.getItem(key);
+                    const names = (await indexedDB.databases()).map((d) => d.name);
+                    const fromDb = names.includes(db)
+                      ? await new Promise<unknown>((ok) => {
+                          const open = indexedDB.open(db);
+                          open.onerror = () => {
+                            ok(null);
+                          };
+                          open.onsuccess = () => {
+                            const conn = open.result;
+                            try {
+                              const get = conn
+                                .transaction('m', 'readonly')
+                                .objectStore('m')
+                                .get('hidden');
+                              get.onsuccess = () => {
+                                conn.close();
+                                ok(get.result);
+                              };
+                              get.onerror = () => {
+                                conn.close();
+                                ok(null);
+                              };
+                            } catch {
                               conn.close();
                               ok(null);
-                            };
-                          } catch {
-                            conn.close();
-                            ok(null);
-                          }
-                        };
-                      })
-                    : null;
-                  return { fromStorage, fromDb: typeof fromDb === 'number' ? fromDb : null };
-                },
-                [GRACE_DB, GRACE_KEY] as const,
-              );
+                            }
+                          };
+                        })
+                      : null;
+                    return { fromStorage, fromDb: typeof fromDb === 'number' ? fromDb : null };
+                  },
+                  [GRACE_DB, GRACE_KEY] as const,
+                );
+              } finally {
+                await browser.close();
+              }
             } finally {
-              await browser.close();
+              await quit(exeM);
             }
-          } finally {
-            await quit(exeM);
-          }
-        });
-        const { code, end, again, begin, shown, instances, version } = closed;
-        // Without a restart the case shows the close, the registration and the moment, NOT that Yanki comes back: an
-        // elevated shell is never restarted (RmRestart, "Remarks"), and the runner's shell is elevated. The case says
-        // so in its observed text and in its own log line instead of letting "ok" stand for a restart nobody saw.
-        const restartNotShown = again === undefined && elevated;
-        if (restartNotShown)
-          ctx.log(
-            "machineclose: Restart Manager's restart NOT SHOWN on this runner (the shell runs elevated); only the close, the registration and the page's moment are judged",
-          );
+          });
+        let marker: { fromStorage: string | null; fromDb: number | null } = {
+          fromStorage: null,
+          fromDb: null,
+        };
+        let markerError: string | undefined;
+        try {
+          marker = await readMarker();
+        } catch (error) {
+          markerError = error instanceof Error ? error.message : String(error);
+        }
+        const {
+          code,
+          end,
+          again,
+          begin,
+          shown,
+          running,
+          logSince,
+          logSinceRestart,
+          returnedMs,
+          version,
+        } = closed;
+        // The restart is required (elevated or not): the one process that runs is the one whose start line came after
+        // msiexec started, and it was started with the restart's own switch.
+        const restarted = again === undefined ? undefined : running.list[0];
         const restartOk =
+          again !== undefined &&
+          running.known &&
+          running.list.length === 1 &&
+          restarted !== undefined &&
+          restarted.pid === again.pid &&
+          / --restarted(\s|$)/.test(restarted.commandLine) &&
+          again.version === versionB &&
+          begin?.afterUpdate === true &&
+          shown?.cause === 'UpdaterRelaunch' &&
+          shown.activate === false;
+        const ms = (t: number) => String(Math.round(t));
+        const processes = running.known
+          ? undefined
+          : `the process list could not be read (exit ${String(running.exit)})`;
+        const restartText =
           again === undefined
-            ? // No restart: nothing of Yanki may run then (A ended, nothing else was started).
-              restartNotShown && instances === 0
-            : instances === 1 &&
-              again.version === versionB &&
-              begin?.afterUpdate === true &&
-              shown?.activate !== true;
+            ? `no restart came within ${String(RESTART_WAIT_MS / 1000)} s after msiexec returned (msiexec returned ${ms(returnedMs)} ms after it started); ${processes ?? `yanki-desktop.exe processes ${String(running.list.length)}`}; the log from msiexec's start (kind, ms after it): ${logSince === '' ? 'nothing' : logSince}`
+            : `${shown === undefined ? `restarted, but no window was shown within ${String(SHOW_WAIT_MS / 1000)} s; ` : ''}restarted ${ms(again.t - closed.from)} ms after msiexec started, ${ms(again.t - closed.from - returnedMs)} ms from its return (msiexec returned at ${ms(returnedMs)} ms): version ${text(again.version)}, pid ${text(again.pid)}; running ${processes ?? `${String(running.list.length)} (${running.list.map((r) => `pid ${String(r.pid)}${r.pid === again.pid ? ' (the restarted one)' : ''}: ${restartSwitches(r.commandLine)}`).join(', ')})`}; --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}; ${shown === undefined ? `window shown: no line within ${String(SHOW_WAIT_MS / 1000)} s; the log since the restart (kind, ms after its start): ${logSinceRestart === '' ? 'nothing' : logSinceRestart}` : `window shown ${ms(shown.t - again.t)} ms after the restart's start, cause ${text(shown.cause)}, asking for the foreground: ${shown.activate === false ? 'no' : shown.activate === true ? 'yes' : text(shown.activate)}`}`;
         const markerKept = marker.fromDb !== null;
         // Kept is not enough: the page runs in WebView2's own processes, which outlive the shell, so the marker could
         // be stored with no moment at all. It must have been written (the page's clock and the log's are the same epoch
@@ -1923,8 +2039,8 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
           observed: [
             `msiexec ${String(code)}, installed file version ${version}`,
             `A ended: ${end.text}`,
-            `restarted: ${again === undefined ? (restartNotShown ? 'NOT SHOWN (no restart came; the shell runs elevated and RmRestart restarts no elevated application: that Yanki comes back is not proven by this case)' : 'no') : `version ${text(again.version)}, --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}, window shown asking for the foreground: ${shown?.activate === true ? 'yes' : 'no'}`}; yanki-desktop.exe processes ${String(instances)}`,
-            `the hidden page's marker after 150 ms of work: IndexedDB ${markerKept ? `yes, written ${firstWord === undefined ? '(no session-end line)' : `${String(Math.round((marker.fromDb ?? 0) - firstWord.t))} ms after Windows's first word`} and ${end.grace === undefined ? '(no page moment line)' : `${String(Math.round((marker.fromDb ?? 0) - end.grace.t))} ms from the end of the page's moment`}; inside the moment: ${inMoment ? 'yes' : 'no'}` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
+            restartText,
+            `the hidden page's marker after 150 ms of work: ${markerError === undefined ? '' : `not read (${markerError}) `}IndexedDB ${markerKept ? `yes, written ${firstWord === undefined ? '(no session-end line)' : `${String(Math.round((marker.fromDb ?? 0) - firstWord.t))} ms after Windows's first word`} and ${end.grace === undefined ? '(no page moment line)' : `${String(Math.round((marker.fromDb ?? 0) - end.grace.t))} ms from the end of the page's moment`}; inside the moment: ${inMoment ? 'yes' : 'no'}` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
           ].join('; '),
           ok:
             code === 0 &&
@@ -2408,6 +2524,52 @@ async function desktopProcesses(): Promise<number> {
   ]);
   const n = Number.parseInt(r.stdout.trim(), 10);
   return Number.isNaN(n) ? -1 : n;
+}
+
+/**
+ * The yanki-desktop.exe processes that run, with their command lines (empty when Windows gives none). `known` is false
+ * when the list could not be read (PowerShell's exit code was not 0 or its output was not the expected JSON): the
+ * caller then says so instead of failing with a parse error.
+ */
+async function desktopCommandLines(): Promise<{
+  known: boolean;
+  exit: number;
+  list: { pid: number; commandLine: string }[];
+}> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'" | Select-Object ProcessId,CommandLine) | ConvertTo-Json -Compress',
+  ]);
+  if (r.code !== 0) return { known: false, exit: r.code, list: [] };
+  try {
+    const parsed = JSON.parse(r.stdout.trim() || '[]') as unknown;
+    const items = (Array.isArray(parsed) ? parsed : [parsed]) as unknown[];
+    const list = items.map((item) => {
+      const p = item as { ProcessId?: unknown; CommandLine?: unknown } | null;
+      if (typeof p?.ProcessId !== 'number') throw new Error('no process id');
+      return {
+        pid: p.ProcessId,
+        commandLine: typeof p.CommandLine === 'string' ? p.CommandLine : '',
+      };
+    });
+    return { known: true, exit: r.code, list };
+  } catch {
+    return { known: false, exit: r.code, list: [] };
+  }
+}
+
+/** The shell's switches a command line carries (the path, which may name a user, is left out). */
+function restartSwitches(commandLine: string): string {
+  const found = ['--restarted', '--background', '--after-update'].filter((s) =>
+    new RegExp(` ${s}(\\s|$)`).test(commandLine),
+  );
+  return commandLine === ''
+    ? 'no command line'
+    : found.length === 0
+      ? 'none of --restarted, --background, --after-update'
+      : found.join(' ');
 }
 
 function readJson(path: string): Record<string, unknown> | undefined {

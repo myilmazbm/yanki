@@ -2950,7 +2950,10 @@ bunların hiçbiri yapılmaz (K13).
     Yeniden başlatma: Microsoft'un belgesi yükseltilmiş çalışan uygulamanın yeniden başlatılmadığını söyler
     (`RmRestart`) ve koşucunun kabuğu yükseltilmiş çalışır; yine de durumun ilk koşusunda (2026-12-08) yeniden
     başlatma geldi: tek örnek B, öne gelmeden. Gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden; gelmezse
-    durum bunu gözleminde ve kendi log satırında "NOT SHOWN" diye yazar ve Yankı'nın geri geldiğini kanıtlamış sayılmaz.
+    (msiexec döndükten sonra 60 s içinde) durum düşer, gözlemi msiexec'in dönüş zamanını, çalışan süreç sayısını ve
+    logun msiexec'in başlangıcından sonraki satırlarını yazar. Penceresi gösterilmeyen bir yeniden başlatma da durumu
+    düşürür: A'nın penceresi gösteriliyordu, yeniden başlatılan örnek de başlamasından sonra 90 s içinde kendi
+    `window.shown` satırını (`UpdaterRelaunch`, öne gelmeden) yazmalıdır.
     Gerçek bir kişinin yükseltilmemiş oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan
     çalışan dağıtım aracı da (tek oturum).
 
