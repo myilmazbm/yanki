@@ -1587,6 +1587,27 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   sınırı 30 → 45 dakika. İzlenecek: sonraki koşularda sunucu işinin süresi ve kırmızı sayısı; kırmızılar sürerse
   karar geri alınır ve neden başka yerde aranır. İki testin kendisine dokunulmadı; `m4-ci-node-trail` (çalışıyor)
   düşen her testin düğüm günlüklerini geri getirecek.
+- **Teker teker koşan ilk CI koşusu yeşil** (2026-12-08, `2c7615e9`): sunucu işi 24 dakika (önce yaklaşık 15; sınır
+  45): sözleşme 4 dk 13 sn, bütünleştirme 15 dk 50 sn (önce 5 ila 6 dk), arama 1 dk 3 sn (önce 1 dk 40 sn). Tek koşu
+  kararı kanıtlamaz; sonraki koşularda kırmızı sayısı izlenir.
+- **`m4-ci-node-trail` birleşti: düşen sunucu testi, düğümlerinin günlüğünü kendi sonucunda getirir** (yazıldı,
+  bağımsız okundu, düzeltildi). Hiçbir test elden geçirilmedi: bütünleştirme ve sözleşme derlemelerinin test
+  çatısı (xUnit'in kendi çatısı, yalnız ileti yolu sarılı) bir test düştüğünde o testin, sınıfının ve koleksiyonunun
+  başlattığı ürün düğümlerinin son uyarı ve hata satırlarını düşen testin çıktısına ekler; çıktı işin zaten
+  yüklediği sonuç dosyasına gider, iş akışı değişmedi. Geçen test hiçbir şey yazmaz (geçen bütün takımın sonuç
+  dosyalarında sıfır satır; süre aynı: 451 sn önce, 447 sn sonra). Kapsam: `RoleHost` (25 test), yükleme düğümleri
+  (24), bağlantı kümesi (6), arama düğümleri (3), uygulama fabrikası üstündeki düğümler (105), kendi kurucusuyla
+  açılanlar (64); günlüğü yalnız bellekte tutulanlar: mesh kümesi (18), gerçek zamanlı test düğümü (31), giriş ve
+  OIDC test düğümleri (38); `yanki.exe` alt süreçleri ayrıca izlenir. Sınırlar: düğüm başına son 200 satır, satır
+  başına 4000 karakter; aynı iletinin yinelemelerinden ilk üçü kalır, gerisi sayılır (yeniden bağlanan bir eşin
+  satırı nedeni söyleyen satırı itmesin; okuyucunun bulgusu); parola, bağlantı dizesi ya da belirteç taşıyabilecek
+  satır atılır (bağlantı dizesi anahtarları, `access_token=`, `client_secret=` ve yapısal `Password` alanları
+  dahil). Sınıf ya da koleksiyon temizliğinde düşen bir düğümün satırları sonuç dosyasının koşu düzeyindeki
+  çıktısına düşer ("Cleanup Failure" kaydına bakılır). `RoleHost`'un günlük düzeyi hata → uyarı (68 düğümde 297 →
+  357 satır; sel yok). Bağlantı kümesi artık geçen testler için günlük yazmaz. Denenmeyen iki yol (yalnız derlenip
+  okundu): çatının kendi koşucusunda beklenmeyen hata (süreç hemen düşer, askıda kalmaz) ve yeniden denemeyle geçen
+  bağlantı kümesi testi.
+- **`main` doğrulandı** (2026-12-08 21:29Z, `b3838df2`: .NET 1.974 test ve 20 atlanan (sözleşme 150, bütünleştirme 846, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
