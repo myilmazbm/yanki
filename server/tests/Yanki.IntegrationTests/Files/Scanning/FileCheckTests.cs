@@ -165,6 +165,37 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
+    public async Task Without_a_valid_proof_a_scanner_error_is_retried_and_ends_as_a_scanner_error()
+    {
+        // The lead's decision on m4-files-av (F5): a provider error is a provider error, proof or not. It is retried as on
+        // a proven node; a retry's own answer is judged afresh; the last attempt's error ends "could not be scanned".
+        Harness h = await CreateAsync(proof: false);
+        Guid plain = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        Guid harmful = await SeedAsync([.. RandomNumberGenerator.GetBytes(100), .. Marker]);
+        Guid failing = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        static ClaimedJob Attempt(Guid id, int attempt) => new(Guid.NewGuid(), FileJobs.CheckJobType, FileJobs.CheckPayload(id), attempt, IJobQueue.DefaultMaxAttempts);
+
+        h.Scanner.Error = true;
+        foreach (Guid id in new[] { plain, harmful })
+        {
+            await Assert.ThrowsAsync<ScannerFailedException>(() => h.Processor.CheckAsync(id, Attempt(id, 1), Token));
+        }
+
+        Assert.Empty(h.Writer.Verdicts); // nothing written: the queue retries
+
+        // The last attempt's error ends "could not be scanned: scanner error", not "not scanned".
+        Assert.Equal(
+            new CheckResult(CheckOutcome.Written, ScanStatus.Failed, ScanDetail.ScannerError),
+            await h.Processor.CheckAsync(failing, claim: null, Token));
+
+        // The retries answer: a detection ends harmful, a "no detection" without a proof ends "not scanned".
+        h.Scanner.Error = false;
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Infected), await h.Processor.CheckAsync(harmful, null, Token));
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Skipped, ScanDetail.NoProof), await h.Processor.CheckAsync(plain, null, Token));
+        Assert.Equal(5, h.Scanner.Calls);
+    }
+
+    [RequiresSqlServerFact]
     public async Task The_proof_does_not_depend_on_the_file_limit_and_a_row_of_the_old_rule_reads_as_any_row()
     {
         // m4-files-av (a): the proof is the sample alone; a proof row far smaller than the limit (the sample's length) is
@@ -1483,6 +1514,9 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
         public bool Throw { get; set; }
 
+        /// <summary>Every call answers a provider error (the call itself failed), as a provider that is off does.</summary>
+        public bool Error { get; set; }
+
         private readonly object _gate = new();
         private bool _closed;
         private int _blocked;
@@ -1548,6 +1582,11 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             if (Throw)
             {
                 throw new InvalidOperationException("fake scanner failure");
+            }
+
+            if (Error)
+            {
+                return new ScanResult(ScanVerdict.Error, unchecked((int)0x80004005), 0);
             }
 
             LastLength = buffer.Length;

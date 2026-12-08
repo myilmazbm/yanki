@@ -88,7 +88,8 @@ public sealed class ScannerFailedException : Exception
 /// process wrote a proof meanwhile, (4) the provider answered "no detection" by the documented rule, and (5) the provider
 /// registered just after the scan is the same one. A provider is given every file it is registered for, proof or not
 /// (m4-files-av (c)): its "malware" ends the file harmful whatever the proof says; its "no detection" without a valid proof
-/// ends "not scanned" (<see cref="ScanDetail.NoProof"/>).</para>
+/// ends "not scanned" (<see cref="ScanDetail.NoProof"/>); its error is retried and ends "could not be scanned"
+/// (<see cref="ScanDetail.ScannerError"/>) exactly as on a node with a proof.</para>
 /// <para><b>What the file system says.</b> An object the file system refuses as infected (<see cref="BlobInfectedException"/>:
 /// the server's real-time protection) ends the file harmful by the same path, its finding "file-system"; a file whose
 /// temporary and final objects are both simply not there on a reachable share ends "could not be scanned"
@@ -322,14 +323,13 @@ public sealed class FileCheckProcessor(
             ScanVerdict.NoDetection => (ScanStatus.Clean, null),
             ScanVerdict.BlockedByAdmin or ScanVerdict.RiskReported => (ScanStatus.Failed, ScanDetail.ScannerError),
 
-            // A provider error on a node without a valid proof: the provider judged nothing, and the node could not have
-            // called the file clean anyway. It ends as it did before m4-files-av gave such a node's files to the provider
-            // ("not scanned"), without retries (a registered provider that is off answers every call with an error).
-            ScanVerdict.Error when !proven => (ScanStatus.Skipped, ScanDetail.NoProof),
+            // A provider error is a provider error, proof or not (the lead's decision on m4-files-av, F5): it is retried
+            // like any other and, when the attempts are used up, the file ends "could not be scanned: scanner error". A
+            // retry's own answer is judged afresh: a detection ends harmful, a "no detection" without a proof "not scanned".
             _ => (ScanStatus.Failed, ScanDetail.ScannerError),
         };
 
-        if (result.Verdict == ScanVerdict.Error && proven && claim is not null && claim.Attempts < claim.MaxAttempts)
+        if (result.Verdict == ScanVerdict.Error && claim is not null && claim.Attempts < claim.MaxAttempts)
         {
             throw new ScannerFailedException(string.Create(
                 CultureInfo.InvariantCulture,

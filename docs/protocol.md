@@ -1742,9 +1742,11 @@ sonradan değişebilir. Metin alanlarının üçü de yükleme açılırken doğ
 mesajın türü `MESSAGE_KIND_FILE`'dır; gövdesi isteğe bağlı açıklamadır (boş olabilir).
 
 **Durumların anlamı** (T8, T13, K5). Tamamlamadan sonra çalışan iş eki şu durumlardan birinde bitirir: **temiz** (geçerli
-tarayıcı kanıtı olan düğümde tarandı, tehdit yok); **zararlı** (tarayıcı tehdit buldu; içerik silinir, kayıt ve denetim satırı
-kalır, K7); **taranamadı** (tarayıcı hata verdi ya da belirlenen sürede bitmedi, iş ölü kutusuna düştü, **ya da** bir parçanın
-baytları SQL'deki SHA-256'sıyla uyuşmadı); **taranmadı** (düğümün geçerli tarayıcı kanıtı yok ya da tarama kapalı). İndirme
+tarayıcı kanıtı olan düğümde tarandı, tehdit yok); **zararlı** (tarayıcı tehdit buldu, düğümün geçerli kanıtı olsun olmasın,
+ya da dosya sistemi içeriği virüslü diye reddetti; içerik silinir, kayıt ve denetim satırı kalır, K7); **taranamadı** (tarayıcı
+hata verdi ve denemeler bitti, düğümün geçerli kanıtı olsun olmasın, ya da belirlenen sürede bitmedi, iş ölü kutusuna düştü,
+içerik pay ulaşılabilirken paydan kayboldu, **ya da** bir parçanın baytları SQL'deki SHA-256'sıyla uyuşmadı); **taranmadı**
+(tarama kapalı, kayıtlı sağlayıcı yok, ya da düğümün geçerli tarayıcı kanıtı yokken tarayıcı bir şey bulmadı). İndirme
 yalnız temiz dosyada ve, yönetici "taranmadan indirilebilir" ayarını açtıysa, taranmadı durumundaki dosyada mümkündür (K5); bu
 dosyalar her yerde taranmadı olarak işaretli görünür. Zararlı ve taranamadı durumundaki dosya hiç kimseye, gönderen dahil, hiçbir
 yoldan verilmez.
