@@ -1730,8 +1730,11 @@ bu kılavuzdaki numaralar bir izleme kuralında (System Center, Event Forwarding
 numaraları kütüphaneden kütüphaneye çakışır) 50.000–65.535 aralığında, ileti kalıbından türetilen bir numara alır: aynı
 metin her süreçte aynı numarayı alır, hiçbir zaman düğümün bir numarasına denk gelmez. M4'ten önceki sürümler numarayı
 ileti kalıbından türetiyordu (laboratuvarda 3851, 62525 olarak görünmüştü): eski bir düğümde kural numarayla değil
-kaynak ve metinle yazılır. Bilinen eski bir çakışma: M0–M2'nin birkaç numarası iki alanda birden kullanılıyor (1001–1005
-göç ve gerçek zamanlı log, 1101, 2101–2105 oturumlar ve gelen çerçeveler); bunlarda numaranın yanında metne de bakın.
+kaynak ve metinle yazılır. Düğümün her numarası tek bir olayındır (bir birim testi yeni bir çakışmayı yakalar). M0–M2'den
+kalan birkaç ortak numara M4'te ayrıldı: veritabanı göçünün satırları 1001–1005'ten 1094–1098'e, oturum sonunun bağlantı
+kapatma satırı 1101'den 1109'a, gelen çerçeve hattının dört satırı 2101 ve 2103–2105'ten 3401–3404'e, aynı hattın
+kaldırılmış ayar uyarısı 2111'den 3405'e taşındı; 1000–1017 gerçek zamanlı bağlantının, 1100–1108 teslimatın, 2100–2199
+oturumların numaraları olarak kaldı.
 
 ---
 

@@ -111,7 +111,7 @@ internal sealed partial class RealtimeSessionConnectionCloser(
         }
     }
 
-    [LoggerMessage(EventId = 1101, Level = LogLevel.Information,
+    [LoggerMessage(EventId = 1109, Level = LogLevel.Information,
         Message = "Session end ({Reason}) for {SessionCount} session(s) closed {ConnectionCount} connection(s) on this node.")]
     private static partial void LogSessionsClosed(ILogger logger, int sessionCount, int connectionCount, SessionEndReason reason);
 }

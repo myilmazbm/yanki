@@ -3,7 +3,8 @@ namespace Yanki.Core.Diagnostics;
 /// <summary>
 /// M3: the log event id range of each wave-1 server package (m3-contracts-seams). A package numbers its
 /// <c>LoggerMessage</c> events inside its own range only, so that sixteen packages never collide and an operator can
-/// tell the area of an event from its id. Ids below 3000 belong to M0–M2 code and stay where they are. Logs carry no
+/// tell the area of an event from its id. Ids below 3000 belong to M0–M2 code and stay where they are (M4 moved the few
+/// that two areas shared: every id names one event, <c>EventLogEventIdTests</c> keeps it so). Logs carry no
 /// token, password, personal data or message body, and no user–conversation pair (docs/m3-plan.md §4).
 /// </summary>
 public static class YankiLogEventIds
@@ -20,7 +21,11 @@ public static class YankiLogEventIds
     /// <summary>m3-message-data: the message SQL paths (3300–3399).</summary>
     public const int MessageDataFirst = 3300;
 
-    /// <summary>m3-hub: the hub's M3 requests, hints and resyncs (3400–3499; the large-gap Information line of P14 a is here).</summary>
+    /// <summary>
+    /// m3-hub: the hub's M3 requests, hints and resyncs (3400–3499; the large-gap Information line of P14 a is here). Since
+    /// M4 (m4-event-ids) also the M2 inbound pipeline's lines 3401–3404, which shared 2101 and 2103–2105 with the sessions,
+    /// and its removed-setting warning 3405, which was 2111 inside the sessions' range (2100–2199).
+    /// </summary>
     public const int HubFirst = 3400;
 
     /// <summary>m3-search-index: the index (3500–3599).</summary>
