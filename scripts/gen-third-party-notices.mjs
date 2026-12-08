@@ -182,6 +182,9 @@ export const ACCEPTED_BY_OWNER = [
       'MPL-2.0 section 3.2: the crate is compiled in unmodified, its licence text is reproduced below, and the recipient is ' +
       'told where the source code of exactly the distributed version is',
   },
+  // The SDK package's NOTICE.txt (Antlr3.Runtime, StringTemplate4) covers its tools/wv2winrt code generator only, not the
+  // loader: the crate's x64/WebView2LoaderStatic.lib is byte-identical to the package's build/native/x64 copy (1.0.3800.47)
+  // and names neither component, so nothing of NOTICE.txt is reproduced.
   {
     ecosystem: 'cargo',
     name: 'webview2-com-sys',
