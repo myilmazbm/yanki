@@ -545,7 +545,14 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   paketler. Prova, makine kopyasının yanına eski sürümün kullanıcı kopyasını kurup yeni paketle güncellemeyi dener ve ne
   olduğunu loga yazar (beklenen: makine ürününün bakım kipi, kullanıcı kopyası eski sürümde); ayrıca
   `REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...` ile adres değişikliğini sınar. Prova ürün ikilisini gerçekten başlatır
-  (yalnız atılabilir makinede). İmza (K3) bir sertifika adıyla: CI'da koşucuda üretilen deneme sertifikasının parmak
+  (yalnız atılabilir makinede). Her `msiexec` ayrıntılı log yazar (`%TEMP%\yanki-desktop-rehearsal-<adım>.log`); adımın
+  beklemediği bir kodla biterse prova o logun söyleyen satırlarını basar (kullanılan dosyalar, yeniden başlatmaya
+  bırakılanlar, Yeniden Başlatma Yöneticisi, numaralı hatalar, başarısız eylemler, son kod; en çok 40 satır, komut satırı
+  ve Windows Installer'ın kendi yeniden başlatma anahtarları dışında hiçbir özellik değeri yok). Prova, bir `msiexec`
+  başladığında paketi ya da kurulumun bir dosyasını kendisi tutmaz: veritabanı nesneleri kullanıldıkları yerde bırakılır,
+  kısayol bitmiş bir alt PowerShell sürecinde okunur. Adres değişikliği adımı yine yalnız 0'ı kabul eder: atılabilir
+  koşucuda bir 3010 aranacak bir nedendir ve basılan satırlar onu adlandırır (3010'un yöneticiye anlamı
+  `docs/operations.md` 17.2). İmza (K3) bir sertifika adıyla: CI'da koşucuda üretilen deneme sertifikasının parmak
   iziyle (`-CertificateThumbprint`), elle `-CertificateFile <pfx> -CertificatePassword <SecureString> -AllowUntrustedRoot`
   (Windows SDK'nın `signtool`'u gerekir; çekme isteklerinde imza yoktur); denetim
   `-RequireSignature -ExpectedSigner <parmak izi>`. Paket ve `artifacts/` yalnız sürüm etiketinde yüklenir.

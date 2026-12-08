@@ -58,6 +58,13 @@
     failure), removes what the package wrote for a user and is still there, line by line, so that the next step
     starts without the product.
 
+    Every msiexec writes a verbose log (%TEMP%\yanki-desktop-rehearsal-<step>.log). When one ends with a code its step
+    did not expect, the rehearsal prints that log's telling lines, bounded (Select-MsiexecLogLine: files in use,
+    restarts scheduled, Restart Manager, numbered errors, failed actions, the final code; no command line and no
+    property value except Windows Installer's own restart switches). Nothing the script opened holds a package or a
+    file of the installation when an msiexec starts: the package database's objects are released where they are used,
+    and shortcuts are read by a child PowerShell that has ended (Read-Shortcut).
+
 .PARAMETER MsiPath
     Package to check. Defaults to the newest artifacts\Yanki.Desktop-*.msi.
 
@@ -181,6 +188,20 @@ function Assert-True {
     else { Write-Host "  [FAIL] $Message"; $script:Failures.Add($Message) }
 }
 
+function Close-ComObject {
+    # Releases this process's references to COM objects now, not when the garbage collector gets to them. Windows
+    # Installer's automation keeps a package open while any view, record or summary object of its database lives,
+    # also after the database object itself was released (shown 2026-12-08: an exclusive open of the package failed
+    # until every one of them was released or collected).
+    # Each object is its own argument: an [object[]] parameter would enumerate a COM collection (ProductsEx) into its
+    # items and never release the collection itself.
+    foreach ($o in $args) {
+        if ($null -eq $o) { continue }
+        $base = $o.psobject.BaseObject
+        if ([Runtime.InteropServices.Marshal]::IsComObject($base)) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($base) }
+    }
+}
+
 # --- Read-only database access ------------------------------------------------------------------------------------
 $script:Installer = New-Object -ComObject WindowsInstaller.Installer
 # Mode 0 = msiOpenDatabaseModeReadOnly.
@@ -190,18 +211,24 @@ function Get-MsiTable {
     param([Parameter(Mandatory)][string] $Query, [Parameter(Mandatory)][int] $ColumnCount)
     $db = $script:Database
     $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($Query))
-    $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
     $rows = @()
-    while ($true) {
-        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
-        if (-not $record) { break }
-        $row = @()
-        for ($i = 1; $i -le $ColumnCount; $i++) {
-            $row += [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @([int]$i))
+    try {
+        $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+        while ($true) {
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if (-not $record) { break }
+            try {
+                $row = @()
+                for ($i = 1; $i -le $ColumnCount; $i++) {
+                    $row += [string]$record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @([int]$i))
+                }
+                $rows += , $row
+            }
+            finally { Close-ComObject $record }
         }
-        $rows += , $row
+        $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
     }
-    $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+    finally { Close-ComObject $view }
     return , $rows
 }
 
@@ -229,7 +256,8 @@ try {
     Assert-True ((Get-Prop 'ProductVersion') -eq $shellVersion) "ProductVersion $(Get-Prop 'ProductVersion') equals the shell's Cargo.toml version $shellVersion"
     Assert-True ((Get-Prop 'ProductName') -ceq $ProductName) "ProductName is $ProductName (actual: $(Get-Prop 'ProductName'))"
     $summary = $script:Database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $script:Database, @(0))
-    $template = [string]$summary.GetType().InvokeMember('Property', 'GetProperty', $null, $summary, @([int]7))
+    try { $template = [string]$summary.GetType().InvokeMember('Property', 'GetProperty', $null, $summary, @([int]7)) }
+    finally { Close-ComObject $summary }
     Assert-True ($template -eq 'x64;1033') "64-bit package (Template $template)"
 
     # --- Kinds of installation ------------------------------------------------------------------------------------
@@ -546,8 +574,9 @@ try {
     }
 }
 finally {
-    if ($script:Database) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:Database) }
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:Installer)
+    # Every view, record and summary object was released where it was used (Get-MsiTable, identity): with these two
+    # gone nothing of this process holds the package when the rehearsal's first msiexec starts.
+    Close-ComObject $script:Database $script:Installer
     $script:Database = $null
     if (-not $KeepWorkDir -and (Test-Path -LiteralPath $WorkDir)) {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -561,15 +590,92 @@ function Get-MsiexecLogPath {
     return Join-Path $env:TEMP "yanki-desktop-rehearsal-$LogName.log"
 }
 
+function Read-MsiexecLog {
+    # The text of an msiexec log (/l*v writes UTF-16 or the ANSI code page depending on the Windows Installer version);
+    # $null when there is none.
+    param([Parameter(Mandatory)][string] $Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $unicode = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or $bytes[1] -eq 0)
+    if ($unicode) { return [Text.Encoding]::Unicode.GetString($bytes) }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+
+# The properties whose values may be printed from a log: Windows Installer's own restart and Restart Manager switches.
+# Every other property line (PROPERTY CHANGE, the Property(S|C|N) dump) and the command line are never printed: they
+# carry what the step was given (SERVER_URL, and whatever a later package may pass).
+$MsiexecLogProperties = @('ReplacedInUseFiles', 'MsiSystemRebootPending', 'REBOOT', 'REBOOTPROMPT', 'MSIRMSHUTDOWN',
+    'MSIRESTARTMANAGERCONTROL', 'MSIDISABLERMRESTART')
+$MsiexecLogMaxLines = 40
+$MsiexecLogMaxWidth = 300
+
+function Select-MsiexecLogLine {
+    # The lines of an msiexec log that say why a step ended as it did, bounded: Restart Manager's session and what it
+    # found ("RESTART MANAGER:"), a file held in use (Info 1603, "in use", the .rbf a held file is renamed to), work
+    # left to the next restart (Info 19xx; 1902 "Deleting file": the new file is already in place and the held old one,
+    # renamed, is deleted at the restart; 1903 "Replacing file": the new file waits and the old one stays until the
+    # restart), any other reboot or restart line (ScheduleReboot, "requires a system restart",
+    # MsiSystemRebootPending), numbered errors, failed actions ("Return value 3"), the engine's final code and the
+    # product's status line. Property lines only for $MsiexecLogProperties; the command line never. At most
+    # $MsiexecLogMaxLines lines in all (the first and the last ones and one line between them saying how many were
+    # left out), each cut to $MsiexecLogMaxWidth characters; a message repeated with the same text is printed once
+    # with its count.
+    param([AllowNull()][string] $Text)
+    if (-not $Text) { return , @() }
+    $include = '(?i)RESTART MANAGER:|\bInfo (1603|19\d\d)\.|\bin use\b|\.rbf\b|reboot|restart|\bError \d{4}\.|Return value 3\.|MainEngineThread is returning \d+|error status: \d+'
+    $propertyLine = '(?i)PROPERTY CHANGE: \w+ (\w+) property|Property\(\w\): (\w+) = '
+    $picked = New-Object System.Collections.Generic.List[string]
+    $count = @{}
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '(?i)command ?line') { continue }
+        if ($line -match $propertyLine) {
+            # A property line is printed for its name, never for its value.
+            $name = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            if ($MsiexecLogProperties -notcontains $name) { continue }
+        }
+        elseif ($line -notmatch $include) { continue }
+        # The same message at another time or from another thread is the same fact.
+        $key = $line -replace '^MSI \([a-zA-Z]\) \([0-9A-Fa-f:]+\) \[[0-9:]+\]: ', ''
+        $key = $key.Trim()
+        if ($count.ContainsKey($key)) { $count[$key]++; continue }
+        $count[$key] = 1
+        $picked.Add($key)
+    }
+    $lines = @($picked | ForEach-Object {
+            $l = if ($count[$_] -gt 1) { "$_ (x$($count[$_]))" } else { $_ }
+            if ($l.Length -gt $MsiexecLogMaxWidth) { $l.Substring(0, $MsiexecLogMaxWidth) + '...' } else { $l }
+        })
+    if ($lines.Count -gt $MsiexecLogMaxLines) {
+        # One of the $MsiexecLogMaxLines lines is the one that says how many were left out.
+        $kept = $MsiexecLogMaxLines - 1
+        $head = [int]($kept * 0.6)
+        $tail = $kept - $head
+        $lines = @($lines[0..($head - 1)]) + @("... $($lines.Count - $kept) line(s) left out ...") + @($lines[($lines.Count - $tail)..($lines.Count - 1)])
+    }
+    return , $lines
+}
+
 function Invoke-Msiexec {
-    param([Parameter(Mandatory)][string[]] $Arguments, [Parameter(Mandatory)][string] $LogName)
+    # Runs msiexec with a verbose log. When it ends with a code the step did not expect, the telling lines of that log
+    # are printed (Select-MsiexecLogLine) so that the job's log names the cause; the whole log stays on the machine.
+    param([Parameter(Mandatory)][string[]] $Arguments, [Parameter(Mandatory)][string] $LogName, [int[]] $Expected = @(0))
     $log = Get-MsiexecLogPath $LogName
     # The log's name is fixed: a log left by an earlier rehearsal on a reused machine must not pass for this run's (the
     # remnant record reads it only when this run's msiexec wrote it).
     if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
     $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList ($Arguments + @('/l*v', "`"$log`"")) -Wait -PassThru
-    Write-Host "         msiexec $($Arguments -join ' ') -> $($proc.ExitCode) (log $log)"
-    return $proc.ExitCode
+    $code = $proc.ExitCode
+    Write-Host "         msiexec $($Arguments -join ' ') -> $code (log $log)"
+    if ($Expected -notcontains $code) {
+        try {
+            $lines = Select-MsiexecLogLine (Read-MsiexecLog $log)
+            Write-Host "         exit $code, expected $($Expected -join ' or '): what the log says about files in use, restarts and errors ($($lines.Count) line(s)):"
+            foreach ($l in $lines) { Write-Host "           | $l" }
+            if ($lines.Count -eq 0) { Write-Host '           | (no such line; or no log was written)' }
+        }
+        catch { Write-Host "         the log could not be read ($($_.Exception.Message))" }
+    }
+    return $code
 }
 
 function Get-DesktopProcess {
@@ -586,14 +692,61 @@ function Get-InstalledVersion {
     # (unmanaged) products, HKLM = per-machine products.
     param([ValidateSet('HKCU', 'HKLM')][string] $Hive)
     $context = if ($Hive -eq 'HKLM') { 4 } else { 2 }
+    # Every object is released before this returns (Close-ComObject); Count and Item instead of foreach, whose
+    # enumerator would be one more object only the garbage collector releases.
     $installer = New-Object -ComObject WindowsInstaller.Installer
-    $products = $installer.GetType().InvokeMember('ProductsEx', 'GetProperty', $null, $installer, @('', '', $context))
-    foreach ($p in $products) {
-        # A per-machine product on a shared image may be partly registered; its unreadable name is not ours.
-        try { $name = $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('ProductName')) } catch { continue }
-        if ($name -ceq $ProductName) { return $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('VersionString')) }
+    $products = $null
+    try {
+        $products = $installer.GetType().InvokeMember('ProductsEx', 'GetProperty', $null, $installer, @('', '', $context))
+        $n = [int]$products.GetType().InvokeMember('Count', 'GetProperty', $null, $products, $null)
+        for ($i = 0; $i -lt $n; $i++) {
+            $p = $products.GetType().InvokeMember('Item', 'GetProperty', $null, $products, @([int]$i))
+            try {
+                # A per-machine product on a shared image may be partly registered; its unreadable name is not ours.
+                try { $name = $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('ProductName')) } catch { continue }
+                if ($name -ceq $ProductName) { return [string]$p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('VersionString')) }
+            }
+            finally { Close-ComObject $p }
+        }
+        return $null
     }
-    return $null
+    finally { Close-ComObject $products $installer }
+}
+
+function Read-Shortcut {
+    # A shortcut as Windows reads it: System.AppUserModel.ID through the shell's property system (Shell.Application,
+    # the way Explorer and the Start menu read it) and the target (WScript.Shell). Read by a child PowerShell that has
+    # ended when this returns: the shell's objects, and whatever the shell caches behind them, end with that process,
+    # so nothing of this process can hold the .lnk when the next msiexec replaces it. (Releasing the objects here
+    # releases only this process's references, not the shell's own.) Returns Aumid, Target and Error.
+    param([Parameter(Mandatory)][string] $Path)
+    $quote = { param([string] $s) "'" + $s.Replace("'", "''") + "'" }
+    $folder = & $quote (Split-Path -Parent $Path)
+    $leaf = & $quote (Split-Path -Leaf $Path)
+    $full = & $quote $Path
+    # Base64 out: the values reach this process unchanged whatever the console's code page.
+    $code = @"
+`$ErrorActionPreference = 'Stop'
+`$b = { param([string] `$s) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(`$s)) }
+`$id = (New-Object -ComObject Shell.Application).NameSpace($folder).ParseName($leaf).ExtendedProperty('System.AppUserModel.ID')
+`$target = (New-Object -ComObject WScript.Shell).CreateShortcut($full).TargetPath
+[Console]::Out.WriteLine('shortcut:' + (& `$b ([string]`$id)) + '|' + (& `$b ([string]`$target)))
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+    $result = [pscustomobject]@{ Aumid = $null; Target = $null; Error = $null }
+    $out = @(& (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand $encoded 2>&1 | ForEach-Object { "$_" })
+    $exit = $LASTEXITCODE
+    $line = @($out | Where-Object { $_ -match '^shortcut:([A-Za-z0-9+/=]*)\|([A-Za-z0-9+/=]*)$' } | Select-Object -First 1)
+    if ($exit -eq 0 -and $line.Count -eq 1 -and $line[0] -match '^shortcut:([A-Za-z0-9+/=]*)\|([A-Za-z0-9+/=]*)$') {
+        $result.Aumid = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1]))
+        $result.Target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[2]))
+    }
+    else {
+        $said = (@($out | Select-Object -First 3) -join ' ')
+        if ($said.Length -gt 300) { $said = $said.Substring(0, 300) + '...' }
+        $result.Error = "the reading process ended with $exit ($said)"
+    }
+    return $result
 }
 
 function Test-InstalledLayout {
@@ -614,9 +767,8 @@ function Test-InstalledLayout {
     $lnk = Join-Path $StartMenu "$ProductName.lnk"
     $shortcutId = $null
     if (Test-Path -LiteralPath $lnk) {
-        $shell = New-Object -ComObject Shell.Application
-        $item = $shell.NameSpace($StartMenu).ParseName("$ProductName.lnk")
-        $shortcutId = $item.ExtendedProperty('System.AppUserModel.ID')
+        $read = Read-Shortcut $lnk
+        $shortcutId = if ($read.Error) { "<unread: $($read.Error)>" } else { $read.Aumid }
     }
     Assert-True ($shortcutId -eq $Aumid) "${Label}: the shortcut $lnk carries System.AppUserModel.ID $Aumid as Windows reads it (actual: $shortcutId)"
     return $dir
@@ -668,7 +820,9 @@ function Get-UserCopyRemnant {
     try {
         if (Test-Path -LiteralPath $r.Shortcut) {
             $r.HasShortcut = $true
-            $r.ShortcutTarget = (New-Object -ComObject WScript.Shell).CreateShortcut($r.Shortcut).TargetPath
+            $read = Read-Shortcut $r.Shortcut
+            if ($read.Error) { throw $read.Error }
+            $r.ShortcutTarget = $read.Target
         }
     }
     catch { $r.Unreadable += "$($r.Shortcut) ($($_.Exception.Message))" }
@@ -686,11 +840,8 @@ function Get-KeptComponent {
     # registered the same component id ("Disallowing uninstallation of component: {id} since another client exists"),
     # by name; $null when that msiexec wrote no log.
     param([Parameter(Mandatory)][string] $LogName)
-    $log = Get-MsiexecLogPath $LogName
-    if (-not (Test-Path -LiteralPath $log)) { return $null }
-    $bytes = [IO.File]::ReadAllBytes($log)
-    $unicode = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or $bytes[1] -eq 0)
-    $text = if ($unicode) { [Text.Encoding]::Unicode.GetString($bytes) } else { [Text.Encoding]::UTF8.GetString($bytes) }
+    $text = Read-MsiexecLog (Get-MsiexecLogPath $LogName)
+    if ($null -eq $text) { return $null }
     $kept = @([regex]::Matches($text, 'Disallowing uninstallation of component: (\{[0-9A-Fa-f-]+\})') |
             ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() } | Sort-Object -Unique |
             ForEach-Object { if ($script:ComponentNames.ContainsKey($_)) { "$($script:ComponentNames[$_]) $_" } else { $_ } })
@@ -825,7 +976,9 @@ function Invoke-Rehearsal {
         }
         Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, updated (no SERVER_URL given)' | Out-Null
 
-        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart') 'user-downgrade'
+        # 1603: the launch condition NOT WIX_DOWNGRADE_DETECTED stops it (docs/operations.md 17.5); another code prints
+        # the log's telling lines.
+        $code = Invoke-Msiexec @('/i', "`"$older`"", '/qn', '/norestart') 'user-downgrade' -Expected 1603
         Assert-True ($code -ne 0 -and (Get-InstalledVersion 'HKCU') -eq $newVersion) "per user: the older package is refused (exit $code) and $newVersion stays"
 
         foreach ($procId in $started) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
