@@ -1061,7 +1061,15 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
               ? await p.waitFor('update.install-refused', () => true, 60_000).catch(() => undefined)
               : undefined;
           const running = p.entries().find((e) => e.kind === 'update.installer-running');
-          const failed = p.entries().some((e) => e.kind === 'update.state' && e.state === 'failed');
+          // The shell writes the refusal first and its state after it: wait for the state, do not read it once.
+          const failed =
+            refused !== undefined &&
+            (await p
+              .waitFor('update.state', (e) => e.state === 'failed' && e.t >= refused.t, 10_000)
+              .then(
+                () => true,
+                () => false,
+              ));
           const observed =
             refused !== undefined
               ? `installer ended with ${String(refused.code)} after ${String(refused.ms)} ms; application open: ${p.exitCode() === null ? 'yes' : 'no'}; state failed: ${failed ? 'yes' : 'no'}`
@@ -1134,7 +1142,8 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           (r) =>
             r.at >= applied.t &&
             r.path === SESSION_PATH &&
-            (r.session !== session || r.status !== 200),
+            // A request still in flight has no status yet: it is not an answer.
+            (r.session !== session || (r.status !== undefined && r.status !== 200)),
         );
         sessionAfter = {
           observed: `B (${text(applied.version)}, started by the installer) asked for its session with the signed-in user's cookie: ${answered ? 'answered 200' : 'not within 90 s'}; other session answers after the update: ${String(otherSessions.length)}; requests of the sign-in page or a sign-in since the user was signed in: ${String(signIns.length)}`,

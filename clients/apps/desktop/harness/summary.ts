@@ -5,10 +5,13 @@
 // failure's details stay in the job log.
 //   DESKTOP_OUT=<folder> node harness/summary.ts "<title>"
 import { appendFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { outRoot } from './lib.ts';
+import { join, resolve } from 'node:path';
 
-const out = outRoot();
+// Not lib.ts: it imports playwright-core, which is missing when the job failed before the clients were installed,
+// and this step runs after any failure (always()).
+const raw = process.env.DESKTOP_OUT;
+if (raw === undefined || raw === '') throw new Error('DESKTOP_OUT is not set');
+const out = resolve(raw);
 const title = process.argv[2] ?? 'Desktop scenarios';
 const lines: string[] = [`### ${title}`, ''];
 const cell = (text: string) =>
