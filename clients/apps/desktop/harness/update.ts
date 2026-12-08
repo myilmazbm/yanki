@@ -1579,7 +1579,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   // of B, started quietly by the installer.
   await attempt(
     'machineclose',
-    `${versionA} per machine, the window shown, updated to ${versionB} for the machine from the person's session: A ended by the installer's close request in order, registered for a restart, the page's moment used (a marker the hidden page wrote after 150 ms of work is kept); restart: ${elevated ? 'none expected (the shell runs elevated)' : 'one instance of B, quietly'}`,
+    `${versionA} per machine, the window shown, updated to ${versionB} for the machine from the person's session: A ended by the installer's close request in order, registered for a restart, the page's moment used (a marker the hidden page wrote after 150 ms of work is kept); restart: ${elevated ? 'NOT SHOWN here (the shell runs elevated, RmRestart restarts no elevated application)' : 'one instance of B, quietly'}`,
     async () => {
       const installedM = await msiexec(
         ['/i', msiA, '/qn', '/norestart', 'ALLUSERS=1', `SERVER_URL=${rig.front.origin}/`],
@@ -1713,18 +1713,26 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           }
         });
         const { code, end, again, begin, shown, instances, version } = closed;
+        // Without a restart the case shows the close, the registration and the moment, NOT that Yanki comes back: an
+        // elevated shell is never restarted (RmRestart, "Remarks"), and the runner's shell is elevated. The case says
+        // so in its observed text and in its own log line instead of letting "ok" stand for a restart nobody saw.
+        const restartNotShown = again === undefined && elevated;
+        if (restartNotShown)
+          ctx.log(
+            "machineclose: Restart Manager's restart NOT SHOWN on this runner (the shell runs elevated); only the close, the registration and the page's moment are judged",
+          );
         const restartOk =
           again === undefined
-            ? elevated
+            ? restartNotShown
             : instances === 1 &&
               again.version === versionB &&
               begin?.afterUpdate === true &&
               shown?.activate !== true;
         const markerKept = marker.fromDb !== null;
-        // Kept is not enough: the page runs in WebView2's own processes, which outlive the shell, so the marker could be
-        // stored with no moment at all. It must have been written (the page's clock and the log's are the same epoch
-        // milliseconds) after Windows's first word of the end and no later than the end of the page's moment, which the
-        // shell writes only after it waited, and so before the shell's own exit.
+        // Kept is not enough: the page runs in WebView2's own processes, which outlive the shell, so the marker could
+        // be stored with no moment at all. It must have been written (the page's clock and the log's are the same epoch
+        // milliseconds) after Windows's first word of the end and no later than the end of the page's moment, which
+        // the shell writes only after it waited, and so before the shell's own exit.
         const firstWord = end.lines.find(
           (e) => e.kind === 'presence.session-end' && e.test === false,
         );
@@ -1741,7 +1749,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           observed: [
             `msiexec ${String(code)}, installed file version ${version}`,
             `A ended: ${end.text}`,
-            `restarted: ${again === undefined ? `no${elevated ? ' (the shell runs elevated: RmRestart restarts no elevated application)' : ''}` : `version ${text(again.version)}, --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}, window shown asking for the foreground: ${shown?.activate === true ? 'yes' : 'no'}`}; yanki-desktop.exe processes ${String(instances)}`,
+            `restarted: ${again === undefined ? (restartNotShown ? 'NOT SHOWN (no restart came; the shell runs elevated and RmRestart restarts no elevated application: that Yanki comes back is not proven by this case)' : 'no') : `version ${text(again.version)}, --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}, window shown asking for the foreground: ${shown?.activate === true ? 'yes' : 'no'}`}; yanki-desktop.exe processes ${String(instances)}`,
             `the hidden page's marker after 150 ms of work: IndexedDB ${markerKept ? `yes, written ${firstWord === undefined ? '(no session-end line)' : `${String(Math.round((marker.fromDb ?? 0) - firstWord.t))} ms after Windows's first word`} and ${end.grace === undefined ? '(no page moment line)' : `${String(Math.round((marker.fromDb ?? 0) - end.grace.t))} ms from the end of the page's moment`}; inside the moment: ${inMoment ? 'yes' : 'no'}` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
           ].join('; '),
           ok:

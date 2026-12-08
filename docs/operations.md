@@ -2851,7 +2851,8 @@ bunların hiçbiri yapılmaz (K13).
     Windows'un ilk sözünden sonra, `presence.session-grace` ve `process.exit` satırlarından öncedir: WebView2'nin
     süreçleri kabuktan uzun yaşadığından yalnız depoda olması anın verildiğini göstermez), kurulu dosya B'dir.
     Koşucunun kabuğu yükseltilmiş çalıştığından Windows onu yeniden başlatmaz (`RmRestart`): yeniden başlatma burada
-    beklenmez; gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
+    beklenmez ve gösterilmez (durum gözleminde ve kendi log satırında "NOT SHOWN" yazar; Yankı'nın geri geldiğini bu
+    durum kanıtlamaz); gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
     oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
 
   Her durum sert denetimdir: biri düşerse iş kırmızıdır. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
