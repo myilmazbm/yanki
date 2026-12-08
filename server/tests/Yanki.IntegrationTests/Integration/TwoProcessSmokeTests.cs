@@ -14,6 +14,7 @@ using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
 using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
+using Yanki.Testing;
 using Yanki.Testing.Realtime;
 
 namespace Yanki.IntegrationTests.Integration;
@@ -206,11 +207,13 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
     {
         private readonly Process _process;
         private readonly StringBuilder _output = new();
+        private readonly IDisposable? _trail;
 
-        private YankiProcess(Process process, Uri client)
+        private YankiProcess(Process process, Uri client, IDisposable? trail)
         {
             _process = process;
             Client = client;
+            _trail = trail;
         }
 
         public Uri Client { get; }
@@ -305,7 +308,11 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
             LoopbackGuard.CheckNodeArguments([.. start.ArgumentList]);
 
             var process = new Process { StartInfo = start };
-            var node = new YankiProcess(process, new Uri($"http://127.0.0.1:{clientPort.ToString(CultureInfo.InvariantCulture)}"));
+            // The node's log lines go to the test's output if the test fails (read when the process has ended).
+            var node = new YankiProcess(
+                process,
+                new Uri($"http://127.0.0.1:{clientPort.ToString(CultureInfo.InvariantCulture)}"),
+                NodeTrail.Watch(nodeId, Path.Combine(data, "logs")));
             process.OutputDataReceived += (_, e) => node.Append(e.Data);
             process.ErrorDataReceived += (_, e) => node.Append(e.Data);
             process.Start();
@@ -358,6 +365,7 @@ public sealed class TwoProcessSmokeTests(YankiDatabaseFixture fixture) : IClassF
             }
 
             _process.Dispose();
+            _trail?.Dispose();
         }
 
         private void Append(string? line)

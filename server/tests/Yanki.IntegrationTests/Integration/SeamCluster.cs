@@ -13,6 +13,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
+using Yanki.Testing;
 using Yanki.Testing.Realtime;
 
 namespace Yanki.IntegrationTests.Integration;
@@ -27,6 +28,7 @@ internal sealed class SeamCluster : IAsyncDisposable
 {
     private readonly List<WebApplication> _nodes = [];
     private readonly List<string> _passwordVariables = [];
+    private readonly List<string> _nodeIds = [];
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "seam-" + Guid.NewGuid().ToString("N"));
     private readonly ITestOutputHelper? _output;
 
@@ -42,8 +44,8 @@ internal sealed class SeamCluster : IAsyncDisposable
     /// <summary>
     /// Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.
     /// Node <c>i</c> pins the thumbprint of node <c>j</c> when <paramref name="pins"/> says so (default: every node).
-    /// Node ids sort by index, so a lower index dials a higher one. With <paramref name="output"/>, every node's log lines
-    /// (warnings and above) go to the test's output when the cluster is disposed: a failure then shows what each node said.
+    /// Node ids sort by index, so a lower index dials a higher one. Every node's log lines (warnings and above) go to the
+    /// test's output if the test fails (NodeTrail, for every test); <paramref name="output"/> receives the retry warnings.
     /// </summary>
     public static async Task<SeamCluster> StartAsync(
         string connectionString,
@@ -93,7 +95,7 @@ internal sealed class SeamCluster : IAsyncDisposable
                 [
                     $"Yanki:Database:ConnectionString={database.ConnectionString}",
                     "Yanki:Database:CommandTimeoutSeconds=5",
-                    $"Yanki:Node:Id=seam{i.ToString(CultureInfo.InvariantCulture)}-{suffix}",
+                    $"Yanki:Node:Id={NodeId(i, suffix)}",
                     "Yanki:Cluster:Enabled=true",
                     $"Yanki:Cluster:MeshPort={RoleHost.FreePort().ToString(CultureInfo.InvariantCulture)}",
                     "Yanki:Cluster:Certificate:Source=Pfx",
@@ -131,6 +133,7 @@ internal sealed class SeamCluster : IAsyncDisposable
             Directory.CreateDirectory(data);
             WebApplication app = RoleHost.Build("api", data, [.. settings[i]]);
             _nodes.Add(app);
+            _nodeIds.Add(NodeId(i, suffix));
             await app.StartAsync();
         }
 
@@ -143,6 +146,9 @@ internal sealed class SeamCluster : IAsyncDisposable
             await Readiness.WaitAsync(probe);
         }
     }
+
+    private static string NodeId(int index, string suffix) =>
+        string.Create(CultureInfo.InvariantCulture, $"seam{index}-{suffix}");
 
     /// <summary>A real session for <paramref name="userId"/> (any node issues it: the session store is SQL).</summary>
     public async Task<string> IssueTokenAsync(Guid userId, CancellationToken cancellationToken)
@@ -319,77 +325,19 @@ internal sealed class SeamCluster : IAsyncDisposable
                 $"WARNING: {SendRetries} seam send(s) answered UNAVAILABLE and were retried; the test passed only after retrying.");
             _output?.WriteLine(summary);
             await Console.Error.WriteLineAsync(summary);
+
+            // Which cause the nodes logged (a slow session lookup, SQL): this cluster's nodes only (a failure later gets
+            // every node of its scope from NodeTrailFramework).
+            for (int i = 0; i < _nodeIds.Count; i++)
+            {
+                string logs = Path.Combine(_directory, "node" + i.ToString(CultureInfo.InvariantCulture), "logs");
+                foreach (string line in NodeTrail.ReadLines("node " + _nodeIds[i], logs, _nodeIds[i]))
+                {
+                    _output?.WriteLine(line);
+                }
+            }
         }
 
-        WriteNodeLogs();
         RoleHost.DeleteDataDirectory(_directory);
     }
-
-    /// <summary>
-    /// Each node's log lines (the nodes log warnings and above) into the test's output, node by node: the first
-    /// <see cref="MaxLinesPerTemplate"/> lines of each message template, then how many more there were (a refused peer
-    /// redials twice a second, and its line must not hide the others).
-    /// </summary>
-    private void WriteNodeLogs()
-    {
-        if (_output is null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < _nodes.Count; i++)
-        {
-            string node = "node" + i.ToString(CultureInfo.InvariantCulture);
-            string logs = Path.Combine(_directory, node, "logs");
-            if (!Directory.Exists(logs))
-            {
-                continue;
-            }
-
-            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (string file in Directory.GetFiles(logs, "*.log"))
-            {
-                try
-                {
-                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var reader = new StreamReader(stream);
-                    while (reader.ReadLine() is { } line)
-                    {
-                        string template = TemplateOf(line);
-                        int count = seen.GetValueOrDefault(template) + 1;
-                        seen[template] = count;
-                        if (count <= MaxLinesPerTemplate)
-                        {
-                            _output.WriteLine($"{node}: {line}");
-                        }
-                    }
-                }
-                catch (IOException ex)
-                {
-                    _output.WriteLine($"{node}: log not readable ({ex.GetType().Name})");
-                }
-            }
-
-            foreach ((string template, int count) in seen.Where(entry => entry.Value > MaxLinesPerTemplate))
-            {
-                _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{node}: {count - MaxLinesPerTemplate} more of \"{template}\""));
-            }
-        }
-    }
-
-    /// <summary>The message template of a JSON log line, or the line itself.</summary>
-    private static string TemplateOf(string line)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(line);
-            return document.RootElement.TryGetProperty("@mt", out JsonElement template) ? template.GetString() ?? line : line;
-        }
-        catch (JsonException)
-        {
-            return line;
-        }
-    }
-
-    private const int MaxLinesPerTemplate = 3;
 }

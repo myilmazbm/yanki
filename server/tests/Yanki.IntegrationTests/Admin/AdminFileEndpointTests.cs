@@ -164,10 +164,6 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture, ITestOu
             Assert.False(after.Json.GetProperty("unscannedDownloadAllowed").GetBoolean());
             Assert.Equal(1, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM audit_logs WHERE action = N'file_policy.update'", CancellationToken.None));
         }
-        catch (Exception) when (trail.WriteOnFailure())
-        {
-            throw;
-        }
         finally
         {
             if (a is not null)
