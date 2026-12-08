@@ -120,50 +120,93 @@ export function updaterRelaunch(data: string): string[] {
 }
 
 /**
- * The shells already running that are not this run's (any `yanki-desktop.exe`, test build or product, whose command
- * line names no data folder under `DESKTOP_OUT`), by pid. The single-instance channel is the application's identifier (`yanki.desktop` in tauri.conf.json: a mutex and
- * a message window in the session), not the data folder, so a start while another run's shell is up would hand its
- * switches to that shell and exit.
+ * The pids of the `yanki-desktop.exe` processes running now, from the query's output (`runningShellsQuery`): one
+ * line per process (`<pid> <command line>`), then `count <n>`. The answer is trusted only when the query ended with
+ * code 0 and its last line counts exactly the pid lines before it; anything else (PowerShell not started, the CIM
+ * query failed, the output cut short) is an error, never "no shell".
  */
-async function foreignShells(): Promise<number[]> {
-  const script =
-    "Get-CimInstance Win32_Process -Filter \"Name='yanki-desktop.exe'\" | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }";
-  const out = await new Promise<string>((ok) => {
-    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      windowsHide: true,
-    });
-    let text = '';
-    ps.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    ps.on('exit', () => {
-      ok(text);
-    });
-    ps.on('error', () => {
-      ok('');
-    });
-  });
-  const ours = outRoot().toLowerCase();
-  return out
+export function parseRunningShells(stdout: string, code: number | null): number[] {
+  const lines = stdout
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l !== '' && !l.toLowerCase().includes(ours))
-    .map((l) => Number(l.split(' ')[0]))
-    .filter((pid) => Number.isInteger(pid) && pid > 0);
+    .filter((l) => l !== '');
+  const last = lines.pop();
+  const count = last === undefined ? undefined : /^count (\d+)$/.exec(last)?.[1];
+  const pids = lines.map((l) => Number(l.split(' ')[0]));
+  if (
+    code !== 0 ||
+    count === undefined ||
+    Number(count) !== pids.length ||
+    pids.some((pid) => !Number.isInteger(pid) || pid <= 0)
+  )
+    throw new Failure(
+      `the query for running shells failed (exit ${String(code)}, output ${JSON.stringify(stdout.slice(-200))}); nothing was started`,
+    );
+  return pids;
 }
 
-/**
- * Refuses to go on while a shell that is not this run's is running (`foreignShells`): every start of this run would
- * be handed to it. Called by `launchShell` before each start.
- */
-export async function noForeignShell(): Promise<void> {
-  const foreign = await foreignShells();
-  if (foreign.length > 0)
-    throw new Failure(
-      `another run's shell is running (pid ${foreign.join(', ')}): the single-instance channel is shared, so this run's starts would be handed to it; nothing was started`,
+const runningShellsQuery =
+  "$ErrorActionPreference = 'Stop'; $p = @(Get-CimInstance Win32_Process -Filter \"Name='yanki-desktop.exe'\"); foreach ($x in $p) { [string]$x.ProcessId + ' ' + $x.CommandLine }; 'count ' + $p.Count";
+
+/** Every `yanki-desktop.exe` running now (test build or product, this run's or not), by pid. */
+async function runningShells(): Promise<number[]> {
+  const { stdout, stderr, code } = await new Promise<{
+    stdout: string;
+    stderr: string;
+    code: number | null;
+  }>((ok) => {
+    const ps = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', runningShellsQuery],
+      { windowsHide: true },
     );
+    let out = '';
+    let err = '';
+    ps.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    ps.stderr.on('data', (d: Buffer) => (err += d.toString()));
+    ps.on('close', (c) => {
+      ok({ stdout: out, stderr: err, code: c });
+    });
+    ps.on('error', (e) => {
+      ok({ stdout: '', stderr: e.message, code: null });
+    });
+  });
+  if (stderr.trim() !== '' && code !== 0)
+    throw new Failure(
+      `the query for running shells failed: ${stderr.trim().slice(0, 300)}; nothing was started`,
+    );
+  return parseRunningShells(stdout, code);
+}
+
+/** The shells `launchShell` started that have not exited yet (named as this run's in `noRunningShell`). */
+const started = new Set<number>();
+
+/**
+ * Refuses a start while any `yanki-desktop.exe` runs. The single-instance channel is the application's identifier
+ * (`yanki.desktop` in tauri.conf.json: a mutex and a message window in the session), not the data folder, so a start
+ * made then hands its switches to the running shell, whoever started it: another run's shell, one an earlier run
+ * left behind, or one of this run's that did not end. A start the running shell does not take as a test command falls
+ * through to the person's show (`second_instance` in main.rs), which asks for the foreground. Called by `launchShell`
+ * before each start; a failed query refuses too.
+ */
+export async function noRunningShell(): Promise<void> {
+  const running = await runningShells();
+  if (running.length > 0) {
+    const ours = running.filter((pid) => started.has(pid));
+    const others = running.filter((pid) => !started.has(pid));
+    throw new Failure(
+      `a shell is already running (${[
+        ...(ours.length > 0 ? [`this run's: pid ${ours.join(', ')}`] : []),
+        ...(others.length > 0 ? [`not started by this run: pid ${others.join(', ')}`] : []),
+      ].join(
+        '; ',
+      )}): the single-instance channel is shared, so this start would be handed to it; nothing was started`,
+    );
+  }
 }
 
 export async function launchShell(spec: ShellSpec): Promise<Shell> {
-  await noForeignShell();
+  await noRunningShell();
   mkdirSync(spec.data, { recursive: true });
   const log = join(spec.data, 'logs', 'shell.jsonl');
   const base = ['--test-data-dir', spec.data, ...(spec.visible === true ? [] : ['--test-hidden'])];
@@ -172,9 +215,12 @@ export async function launchShell(spec: ShellSpec): Promise<Shell> {
     stdio: 'ignore',
     windowsHide: true,
   });
+  const pid = child.pid;
+  if (pid !== undefined) started.add(pid);
   let exited: number | null = null;
   const exit = new Promise<number>((ok) =>
     child.on('exit', (code) => {
+      if (pid !== undefined) started.delete(pid);
       exited = code ?? -1;
       ok(exited);
     }),

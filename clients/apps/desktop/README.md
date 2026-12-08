@@ -177,8 +177,10 @@ Tek bir senaryo ya da akış adıyla koşar (`node harness/main.ts files`). Sena
 makinede `load-running.flag` altında koşulur; kabuk tek örneklidir, yani aynı makinede iki koşu yan yana yapılamaz (ikincinin
 kabuğu birincininkine devreder ve çıkar). Tek örnek kanalı veri klasörüne değil uygulamanın kimliğine bağlıdır
 (`tauri.conf.json`'daki `yanki.desktop`: oturumdaki bir muteks ve bir ileti penceresi); bu yüzden düzenek her başlatmadan
-önce, veri klasörü bu koşunun `DESKTOP_OUT`'u altında olmayan bir `yanki-desktop.exe` çalışıyor mu diye bakar ve varsa hiçbir
-şey başlatmadan düşer (`lib.ts`, `noForeignShell`). Dosyası temiz bitmesi gereken akışlardan (`session`, `message`, `files`,
+önce herhangi bir `yanki-desktop.exe` çalışıyor mu diye bakar (sınama ya da ürün derlemesi; başka bir koşunun, önceki bir
+koşunun geride bıraktığı ya da bu koşunun bitmemiş kabuğu: devralan kabuk sınama komutu olmayan bir başlatmayı kişinin
+eylemi sayar ve ön planı ister) ve varsa hiçbir şey başlatmadan düşer; sorgu başarısız olursa da düşer, boş yanıtı "yok"
+saymaz (`lib.ts`, `noRunningShell`). Dosyası temiz bitmesi gereken akışlardan (`session`, `message`, `files`,
 `reconnect`, `leaving`, `updatewait`, `cut-desktop`, `cut-web`) birini adlandıran koşu, içindeki bütün senaryolar için düğüm olarak web
 akışlarının **sınama düğümünü** (`yanki-testnode.exe`, sahte tarayıcı, payı koşunun klasöründe) alır; bunlardan hiçbirini
 adlandırmayan koşu (yukarıdaki ilk satır, `setup`, `earlylink`, `samename` dahil) ürün düğümünü (`harness/rig.ts`); ikisi de `dotnet build` ile önceden derlenir (`server/tools/Yanki.TestNode`).
