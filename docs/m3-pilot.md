@@ -189,9 +189,17 @@ derlemeleri (yayın zamanı ve commit) yazar.
 | 2026-12-03 | 2026-12-02 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 02:00 stopped (stop command); 02:00 upgraded 20261202T195500Z-ad175175dc -> 20261203T020006Z-4bfa53f057; 02:00 started (build 20261203T020006Z-4bfa53f057); 03:18 stopped (stop command); 04:47 started (build 20261203T020006Z-4bfa53f057); 17:58 stopped (stop command); 17:58 upgraded 20261203T020006Z-4bfa53f057 -> 20261203T175820Z-73e5f53679; 17:58 started (build 20261203T175820Z-73e5f53679); 23:41 paused: the machine is reserved (lead: recorded re-take of M3's exit measurement (m3-retake), reserved from 2026-12-03 23:40Z until its engineer removes this file after the last recorded run) | 20261202T195500Z-ad175175dc, 20261203T020006Z-4bfa53f057, 20261203T175820Z-73e5f53679 | - |
 | 2026-12-04 | 2026-12-03 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 04:58 resumed after the pause; 11:04 stopped (stop command); 11:04 upgraded 20261203T175820Z-73e5f53679 -> 20261204T110400Z-32afef46eb; 11:04 started (build 20261204T110400Z-32afef46eb) | 20261203T175820Z-73e5f53679, 20261204T110400Z-32afef46eb | - |
 | 2026-12-05 | 2026-12-04 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261204T110400Z-32afef46eb | - |
+| 2026-12-06 | 2026-12-05 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 03:00 stopped (stop command); 03:00 upgraded 20261204T110400Z-32afef46eb -> 20261206T030009Z-52590d809d; 03:00 started (build 20261206T030009Z-52590d809d); 08:04 paused: the machine is reserved (lead: m4-desktop-e2e owed runs (scenarios, flows, cut flows, measure, facts, client tests, size) waits for the load flag, from 08:04:16Z); 08:06 resumed after the pause | 20261204T110400Z-32afef46eb, 20261206T030009Z-52590d809d | - |
+| 2026-12-07 | 2026-12-06 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261206T030009Z-52590d809d | - |
 
 Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır. Hafta gün 2–8'in
 satırları temizse kapanır; gün 8'in satırı yazılmadan pilot son kez durdurulduysa kayıt "gün 7'nin trafiği kanıtsız" der.
+
+2026-12-06 satırının iki kesintisi: 03:00'teki yükseltme pilotu M4 derlemesine geçirir (bilerek, ajan oturumları
+arasında). 08:04–08:06 duraklaması bir ölçüm değildir ve liderin hatasıdır: lider bir paketin bekleyen koşularını sıraya
+koymak için makine ayırma dosyasını oluşturdu; o dosya pilotun duraklatma dosyasıdır. Pilot 08:04:31Z'den 08:06:20Z'ye
+kadar (1 dk 49 sn) durakladı, dosya fark edilince kaldırıldı; o sırada kayıtlı bir ölçüm koşmuyordu. Dosya bundan sonra
+yalnız kayıtlı ölçüm için oluşturulur. Günün denetimi tamdır (30 / 30, uyuşmazlık yok).
 
 ## 5. Bulgular
 

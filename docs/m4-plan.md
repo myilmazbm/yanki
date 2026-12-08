@@ -936,6 +936,30 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **Üçüncü dalganın araç yarısı ve kapanış denetiminin birinci bölümünün düzeltmeleri bitti** (2026-12-06). Çalışan paket
   yok. Bekleyenler: `m4-measure` (2026-12-10'dan sonra), `m4-lab` (sahibin vereceği gün), kapanış denetiminin ikinci
   bölümü; pilotun günlük satırları (M3'ün 8. kalemi).
+- **Sahibin üç yanıtı (2026-12-08): "gönder, kabul et, lab gününü de başlatabilirsin."**
+  (a) *Gönderim.* `main` olduğu gibi gönderilir; geçmiş yeniden yazılmaz. Gönderimden önce, ilk denetimden (2026-12-05,
+  1.277 commit) sonra eklenen 454 commit mekanik taramadan ve dört bağımsız okuyucudan geçti: ağaçta bulgu yok. Yalnız
+  geçmişte kalan ve gönderimle yayımlanan kalemler sahibin bildikleridir (planların eski sürümlerindeki kullanım
+  tahminleri ve öteki ikisi); okuyucular bunlara bir commit iletisindeki zararsız bir cümleyi ekledi (bir koşu sırasında
+  oturumun kilitli olduğu). Yalnız `main` gönderilir, etiket gönderilmez; ilk CI koşuları okunur ve `docs/m3-plan.md`
+  P22 (F)'ye yazılır; kabuk akışlarının CI satırları ancak ondan sonra eklenir.
+  (b) *Lisans.* Bildirim dosyasında karar bekleyen beş paket koşullarıyla kabul edildi: `yanki.exe`'de
+  Microsoft.Data.SqlClient'ın SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop, web uygulamasında `isbot`,
+  masaüstünde `option-ext` (MPL-2.0) ve WebView2 yükleyicisini statik bağlayan `webview2-com-sys`. Uygulaması
+  `m4-licence-decision` paketidir: üreteçte "sahibin kararıyla kabul edildi" listesi (karar tarihiyle; listede olmayan
+  yeni bir paket yine bekler), `option-ext` için kaynağın yerini gösteren satır, WebView2 SDK'sının lisans metni,
+  oturum aracısının dağıtımdan çıkarılıp çıkarılamayacağına bakış. Sürüm etiketini artık karar değil bu paketin
+  birleşmesi tutar.
+  (c) *Laboratuvar.* Pencere açıldı. Var olan sınama düğümünde yapılacaklar tek pakettir (`m4-lab-node`): K2a'nın beş
+  denetimi (kurulum, hizmetin arızadan sonra geri gelmesi, yedek ve geri yükleme, gerçek dizinle oturum açma, panelden
+  eşitleme) ve K2b'nin istemci makinesi istemeyen bölümü (gerçek pay, gerçek AMSI, K8). Laboratuvarda oluşturulacaklar
+  sahibe yazıldı ve iş bitince kaldırılır: düğümde hizmet, program ve veri klasörleri, bir güvenlik duvarı kuralı,
+  kendinden imzalı bir sertifika, bir paylaşım klasörü; SQL sunucusunda küçük bir veritabanı ve düğümün makine
+  hesabının girişi; dizinde tek bir birim altında en çok üç deneme kullanıcısı ve bir grup. Yeni sanal makine, rol
+  kurulumu, yeniden başlatma, sunucu düzeyinde SQL ayarı ve Defender ayarı yoktur. Tarayıcıdan sessiz Windows oturumu
+  (etki alanı üyesi ikinci bir makine ister), masaüstünün çevrimdışı kurulumu ve güncelleme turunun laboratuvar ayağı
+  K2b'nin istemci makinelerine (pilot haftasından sonra) kalır; ADFS (OIDC) laboratuvarda yoktur ve adlı istisna olarak
+  durur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
