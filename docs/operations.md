@@ -200,8 +200,11 @@ olmasını bekler ve `yanki doctor` çalıştırır. Servis başlamazsa (ya da R
 adresi, yoksa ilk `https` adresi; joker (`+`, `*`, `0.0.0.0`, `[::]`) ya da bir ad yerine `127.0.0.1` (hiçbir adın
 çözülmesi gerekmez), bir IP adresi yazılmışsa o adres. `https`'te sertifika yalnız bu soru için denetlenmez (düğümün
 sertifikası genel adı taşır, `127.0.0.1`'i değil; soruyla hiçbir şey gönderilmez). Hazır, HTTP 200 ve gövdede `Healthy` ya
-da `Degraded` demektir (yük dengeleyicinin kuralı); başka her yanıt hazır değildir. Düğüm süresinde hazır olmazsa betik
-düşen denetimleri düğümün kendi yazdığı gibi basar (ör. `sql: Unhealthy: SQL Server accepted this node's login but would
+da `Degraded` demektir (yük dengeleyicinin kuralı); başka her yanıt hazır değildir. Her soru yanıtı en çok 15 sn bekler ve
+kalan süreye göre kısaltılmaz (hazır olmayan bir yanıt birkaç saniye sürebilir: SQL Server'a ulaşılamazken düğümün `sql`
+denetimi tek başına 4 sn'ye varabilir); bu yüzden bekleme `-ReadyTimeoutSeconds`'tan en çok bir soru kadar uzun sürebilir.
+Düğüm süresinde hazır olmazsa betik düğümün **verdiği son yanıtı** kullanır (son soru yanıtsız kaldıysa bunu ayrıca bir
+satırla söyler) ve düşen denetimleri düğümün kendi yazdığı gibi basar (ör. `sql: Unhealthy: SQL Server accepted this node's login but would
 not open the database for it (SQL error 4060) …`), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
 READY"). Çıkış kodları: 0 kuruldu (ve `-NoStart` yoksa hazır), 2 kuruldu ve çalışıyor ama hazır değil, 1 (fırlatılan
 hata) başka her şey. Bir dağıtım aracı 2'yi başarı saymamalıdır. `-WhatIf` bekleme adımını hedef adresiyle yazar.

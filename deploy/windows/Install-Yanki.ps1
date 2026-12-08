@@ -147,8 +147,10 @@
     How long to wait, after the start, for GET /readyz to answer HTTP 200 with status Healthy or
     Degraded. Default 120. The node is asked on this machine: the first http URL of its Urls (else
     the first https one), with 127.0.0.1 for a wildcard or a host name, and without checking the
-    certificate for that one request (nothing is sent). When it does not answer ready in time the
-    script prints which checks fail and ends with exit code 2.
+    certificate for that one request (nothing is sent). Each probe waits up to 15 s for its answer and
+    is not shortened near the end, so the wait may run one probe past this time. When the node does
+    not answer ready in time the script prints the failing checks of the last answer the node gave
+    (and says so when the last probe got no answer) and ends with exit code 2.
 
 .PARAMETER AclOnly
     Only (re-)apply the folder ACLs (the index directory's protected ACL included) and
@@ -403,19 +405,32 @@ function Invoke-YankiReadyProbe {
 
 # Asks /readyz until it answers ready or the time is up. Ready means HTTP 200 with the readiness JSON
 # whose status is Healthy or Degraded (the load balancer's rule); any other answer is not ready.
+# Every probe gets the full ProbeTimeoutSeconds, not the time left: an unhealthy answer can take a few
+# seconds (the node's SQL check alone may take about 4 s while SQL Server is unreachable), and a probe cut
+# short would turn the node's reason into a timeout. The wait therefore ends at most one probe after the
+# deadline. When it ends not ready, the answer reported is the last one the node actually gave; when the
+# last probe got no answer after an earlier one did, that is reported too (LastProbe), so a node that
+# stopped answering is not hidden behind its older answer.
 function Wait-YankiReady {
-    param([Parameter(Mandatory)][string] $Url, [Parameter(Mandatory)][int] $TimeoutSeconds)
+    param(
+        [Parameter(Mandatory)][string] $Url,
+        [Parameter(Mandatory)][int] $TimeoutSeconds,
+        [int] $ProbeTimeoutSeconds = 15
+    )
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $lastAnswered = $null
     $last = $null
     while ($true) {
-        $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
-        $last = Invoke-YankiReadyProbe -Url $Url -TimeoutSeconds ([Math]::Max(1, [Math]::Min(10, $remaining)))
+        $last = Invoke-YankiReadyProbe -Url $Url -TimeoutSeconds $ProbeTimeoutSeconds
         $status = if ($last.Body -and $last.Body.PSObject.Properties['status']) { [string]$last.Body.status } else { '' }
         if ($last.Status -eq 200 -and ($status -eq 'Healthy' -or $status -eq 'Degraded')) {
             return [pscustomobject]@{ Ready = $true; Answer = $last }
         }
+        if ($last.Status -ne 0) { $lastAnswered = $last }
         if ([DateTime]::UtcNow -ge $deadline) {
-            return [pscustomobject]@{ Ready = $false; Answer = $last }
+            if (-not $lastAnswered) { return [pscustomobject]@{ Ready = $false; Answer = $last; LastProbe = $null } }
+            $lastProbe = if ($last.Status -eq 0) { $last } else { $null }
+            return [pscustomobject]@{ Ready = $false; Answer = $lastAnswered; LastProbe = $lastProbe }
         }
         Start-Sleep -Seconds 3
     }
@@ -1051,6 +1066,9 @@ if (-not $NoStart -and -not $startError) {
         }
         else {
             $notReady = @(Format-YankiReadyAnswer -Answer $wait.Answer)
+            if ($wait.LastProbe) {
+                $notReady += "  (the last probe got no answer: $($wait.LastProbe.Error); the node's last answer is above)"
+            }
             Write-Warning ("The node runs but did not answer ready within $ReadyTimeoutSeconds s on ${readyUrl}:" +
                 [Environment]::NewLine + ($notReady -join [Environment]::NewLine))
         }
