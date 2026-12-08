@@ -10,8 +10,15 @@ namespace Yanki.IntegrationTests.Data;
 /// The M2 write paths against a real SQL Server: the send batch (T4), delete (K5), the read cursor, and the
 /// conversation and member writes (T10, K7, K9), including the races the contracts promise to survive.
 /// </summary>
+/// <remarks>
+/// Runs alone: the 64-way append storm fills the SQL instance of a small machine. On the CI runner it took 70 s
+/// (under a second on a developer's machine) and the classes running beside it met their own time limits.
+/// </remarks>
+[Collection(Name)]
 public sealed class ChatWriteTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
+    public const string Name = "chat-write-storm";
+
     private static readonly CancellationToken Ct = CancellationToken.None;
 
     private IChatMessageWriter Writer => fixture.Resolve<IChatMessageWriter>();
@@ -345,4 +352,10 @@ public sealed class ChatWriteTests(YankiDatabaseFixture fixture) : IClassFixture
 
     private static ChatAppendRequest Request(Guid conversationId, Guid senderId, string body) =>
         new(conversationId, senderId, Guid.NewGuid(), string.Create(CultureInfo.InvariantCulture, $"{body}"), null);
+}
+
+/// <summary>Runs <see cref="ChatWriteTests"/> alone: its append storm takes the whole SQL instance of a small machine.</summary>
+[CollectionDefinition(ChatWriteTests.Name, DisableParallelization = true)]
+public sealed class ChatWriteRunsAlone
+{
 }
