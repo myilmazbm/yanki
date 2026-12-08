@@ -74,24 +74,36 @@ public sealed class ScannerFailedException : Exception
 /// <summary>
 /// The job after every completed upload (<see cref="FileJobs.CheckJobType"/>; M4 plan T8, T13; docs/protocol.md "Dosya
 /// mesajı (T10)", "Yükleme (T8)"): in ONE read of the stored file it compares each part's SHA-256 with its recorded row,
-/// computes the whole SHA-256 and, when scanning is on and this node holds a valid proof, gives the same bytes to the
-/// scanner as one buffer. It writes the verdict through <see cref="IAttachmentVerdictWriter"/>, which commits the
+/// computes the whole SHA-256 and, when scanning is on and a provider is registered, gives the same bytes to the scanner
+/// as one buffer, with or without a valid proof (m4-files-av (c)). It writes the verdict through <see cref="IAttachmentVerdictWriter"/>, which commits the
 /// verdict's publication job with any revision it takes; on an <c>api</c> node it also publishes at once and then
 /// completes that job, so the verdict is published once. A row that is gone or condemned when the job runs is done: no verdict, no error, no retry.
 /// </summary>
 /// <remarks>
-/// <para><b>Never "clean" without proof.</b> "Clean" is written only when (1) every recorded part matched, (2) scanning is
-/// on, (3) the node's proof was valid for the provider registered just before the scan, covers both the policy's limit
-/// and this file, is younger than its maximum age and (for Microsoft Defender alone) Defender's status does not say it is
-/// off or passive, (4) the provider answered "no detection" by the documented rule, and (5) the provider registered just
-/// after the scan is the same one. Anything else is "harmful", "could not be scanned" or "not scanned".</para>
+/// <para><b>Never "clean" without proof; a detection always counts.</b> "Clean" is written only when (1) every recorded
+/// part matched, (2) scanning is on, (3) the node's proof was valid for the provider registered just before the scan (it
+/// detected the test sample with exactly that provider identity and version, is younger than its maximum age and, for
+/// Microsoft Defender alone, Defender's status does not say it is off or passive), the file is not larger than the
+/// provider is shown to read (<see cref="ScanBuffer.MaxLength"/>), and the proof is still valid after the scan when this
+/// process wrote a proof meanwhile, (4) the provider answered "no detection" by the documented rule, and (5) the provider
+/// registered just after the scan is the same one. A provider is given every file it is registered for, proof or not
+/// (m4-files-av (c)): its "malware" ends the file harmful whatever the proof says; its "no detection" without a valid proof
+/// ends "not scanned" (<see cref="ScanDetail.NoProof"/>).</para>
+/// <para><b>What the file system says.</b> An object the file system refuses as infected (<see cref="BlobInfectedException"/>:
+/// the server's real-time protection) ends the file harmful by the same path, its finding "file-system"; a file whose
+/// temporary and final objects are both simply not there on a reachable share ends "could not be scanned"
+/// (<see cref="ScanDetail.ContentMissing"/>) at once instead of waiting for its deadline (<see cref="FileContentLoss"/>).</para>
 /// <para>The verdict states (docs/protocol.md): a part that does not match, a missing session or parts that do not add up
 /// end <see cref="ScanStatus.Failed"/> / <see cref="ScanDetail.PartMismatch"/>; a provider error on the last attempt, an
 /// admin block or a provider risk level <see cref="ScanDetail.ScannerError"/>; past the deadline
-/// <see cref="ScanDetail.TimedOut"/>; scanning off <see cref="ScanStatus.Skipped"/> / <see cref="ScanDetail.ScanningOff"/>;
-/// no valid proof <see cref="ScanDetail.NoProof"/>.</para>
+/// <see cref="ScanDetail.TimedOut"/>; the content gone from a reachable share <see cref="ScanDetail.ContentMissing"/>;
+/// scanning off <see cref="ScanStatus.Skipped"/> / <see cref="ScanDetail.ScanningOff"/>; no provider, a file above
+/// what the provider reads, or "no detection" without a valid proof <see cref="ScanDetail.NoProof"/>.</para>
 /// <para>No SQL transaction is open across share I/O. The bytes are read into native memory (<see cref="ScanBuffer"/>), a
 /// pooled 1 MiB block at a time, and only when they will be scanned; a hash-only check holds one block.</para>
+/// <para>The proof's row is read once per file, as before; a proof written by this process during the scan (the
+/// automatic renewal, <see cref="ScannerProofRenewal"/>) is seen through <see cref="ScannerProofStore.Writes"/>, and only
+/// then is the row read a second time.</para>
 /// </remarks>
 public sealed class FileCheckProcessor(
     FileCheckStore store,
@@ -99,7 +111,6 @@ public sealed class FileCheckProcessor(
     IMalwareScanner scanner,
     ScannerProofStore proofs,
     DefenderStatusMonitor defender,
-    FilePolicyReader policies,
     IOptions<FilesOptions> options,
     INodeInfo node,
     TimeProvider time,
@@ -160,6 +171,10 @@ public sealed class FileCheckProcessor(
         {
             info = await blobs.GetInfoAsync(subject.ObjectKey, cancellationToken).ConfigureAwait(false);
         }
+        catch (BlobInfectedException)
+        {
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+        }
         catch (Exception ex) when (IsShareError(ex))
         {
             return ShareUnavailable(subject.Id, ex);
@@ -167,7 +182,16 @@ public sealed class FileCheckProcessor(
 
         if (info is null)
         {
-            return new CheckResult(CheckOutcome.NotStoredYet);
+            // Not at its final key: complete has not moved it yet (its temporary object is there), or the content is gone
+            // from a reachable share (neither object is there, twice; m4-files-av (d) 2), or the file system refuses it.
+            ContentPresence presence = await ContentProbe.ProbeAsync(
+                blobs, services.GetService<IFileShareStatus>(), [BlobKeys.Temporary(subject.Id), subject.ObjectKey], cancellationToken).ConfigureAwait(false);
+            return presence switch
+            {
+                ContentPresence.Gone => await EndContentMissingAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false),
+                ContentPresence.Infected => await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false),
+                _ => new CheckResult(CheckOutcome.NotStoredYet),
+            };
         }
 
         if (!PartsAddUp(subject, info.Length))
@@ -175,9 +199,12 @@ public sealed class FileCheckProcessor(
             return await CommitAsync(subject, ScanStatus.Failed, ScanDetail.PartMismatch, sha256: null, claim, finding: null, cancellationToken).ConfigureAwait(false);
         }
 
-        // What the bytes will be used for, decided before they are read.
+        // What the bytes will be used for, decided before they are read. A registered provider is given the file whether or
+        // not the node holds a valid proof (m4-files-av (c)): the proof decides only what its "no detection" may be called.
         ScannerProvider? before = null;
         ScanDetail? notScanned = null;
+        bool proven = false;
+        long proofWrites = ScannerProofStore.Writes;
         if (!settings.ScanWithAmsi)
         {
             notScanned = ScanDetail.ScanningOff;
@@ -185,14 +212,15 @@ public sealed class FileCheckProcessor(
         else
         {
             before = scanner.ReadProvider();
-            ScannerProof? proof = await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
-            EffectiveFilePolicy policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
             ProofStatus status = subject.SizeBytes > ScanBuffer.MaxLength
                 ? ProofStatus.SizeNotCovered
-                : ScannerProofs.Evaluate(proof, before, Math.Max(policy.MaxFileBytes, subject.SizeBytes), Conditions(before, fresh: false));
+                : ScannerProofs.Evaluate(await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false), before, Conditions(before, fresh: false));
             NoteProofStatus(status);
-            if (status != ProofStatus.Valid)
+            proven = status == ProofStatus.Valid;
+            if (before is null || subject.SizeBytes > ScanBuffer.MaxLength)
             {
+                // Nothing to give it to, or more than the provider is shown to read (a file above it was allowed by an
+                // older policy): hashed only.
                 notScanned = ScanDetail.NoProof;
             }
         }
@@ -205,6 +233,15 @@ public sealed class FileCheckProcessor(
         try
         {
             (matched, whole) = await ReadAsync(subject, buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (BlobInfectedException)
+        {
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+        }
+        catch (BlobNotFoundException)
+        {
+            // Gone between the length and the read (only a move or a removal does that; the next job looks again).
+            return new CheckResult(CheckOutcome.NotStoredYet);
         }
         catch (Exception ex) when (IsShareError(ex))
         {
@@ -256,18 +293,33 @@ public sealed class FileCheckProcessor(
         }
 
 
+        // A proof written by this process while the provider ran (the automatic renewal; a failed attempt writes too): the
+        // row is read again, so a "no detection" is called clean only on the proof as it stands now.
+        if (proven && result.Verdict == ScanVerdict.NoDetection && ScannerProofStore.Writes != proofWrites)
+        {
+            ScannerProof? now = await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
+            proven = ScannerProofs.Evaluate(now, after, Conditions(after, fresh: false)) == ProofStatus.Valid;
+        }
+
         (ScanStatus state, ScanDetail? detail) = result.Verdict switch
         {
+            // A detection counts whatever the proof says (m4-files-av (c)).
             ScanVerdict.Malware => (ScanStatus.Infected, (ScanDetail?)null),
 
-            // The provider that answered is not the one the proof was checked for: the answer proves nothing.
-            ScanVerdict.NoDetection when after is null || after != before => (ScanStatus.Skipped, ScanDetail.NoProof),
+            // Without a valid proof, or when the provider that answered is not the one the proof was checked for, the
+            // answer proves nothing.
+            ScanVerdict.NoDetection when !proven || after is null || after != before => (ScanStatus.Skipped, ScanDetail.NoProof),
             ScanVerdict.NoDetection => (ScanStatus.Clean, null),
             ScanVerdict.BlockedByAdmin or ScanVerdict.RiskReported => (ScanStatus.Failed, ScanDetail.ScannerError),
+
+            // A provider error on a node without a valid proof: the provider judged nothing, and the node could not have
+            // called the file clean anyway. It ends as it did before m4-files-av gave such a node's files to the provider
+            // ("not scanned"), without retries (a registered provider that is off answers every call with an error).
+            ScanVerdict.Error when !proven => (ScanStatus.Skipped, ScanDetail.NoProof),
             _ => (ScanStatus.Failed, ScanDetail.ScannerError),
         };
 
-        if (result.Verdict == ScanVerdict.Error && claim is not null && claim.Attempts < claim.MaxAttempts)
+        if (result.Verdict == ScanVerdict.Error && proven && claim is not null && claim.Attempts < claim.MaxAttempts)
         {
             throw new ScannerFailedException(string.Create(
                 CultureInfo.InvariantCulture,
@@ -297,6 +349,72 @@ public sealed class FileCheckProcessor(
         }
 
         return await CommitAsync(subject, ScanStatus.Failed, detail, sha256: null, claim: null, finding: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ends <paramref name="attachmentId"/> harmful because the file system refused its content as infected at
+    /// <paramref name="site"/> (m4-files-av (d) 1): the normal harmful path (the verdict writer's rule that harmful replaces
+    /// any state, the content's removal attempted at both keys, the <c>file.harmful</c> audit line with the finding
+    /// <c>file-system</c>, events 4301 and 4320, the admin list). A row gone or condemned is left alone; a row already
+    /// harmful is only tidied.
+    /// </summary>
+    public async Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, CancellationToken cancellationToken)
+    {
+        CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        return subject is null
+            ? new CheckResult(CheckOutcome.Gone)
+            : await EndInfectedAsync(subject, claim: null, site, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ends a pending <paramref name="attachmentId"/> "could not be scanned" (<see cref="ScanDetail.ContentMissing"/>) because
+    /// its content is not on a reachable share (m4-files-av (d) 2; the caller has confirmed it with
+    /// <see cref="ContentProbe"/>). Event 4321 says so. The row is marked as having no content (<c>content_deleted_at</c>),
+    /// so the sweeper's unstored pass does not report it every run; a row already decided only gets that mark. A gone or
+    /// condemned row is left alone.
+    /// </summary>
+    public async Task<CheckResult> EndContentMissingAsync(Guid attachmentId, string site, CancellationToken cancellationToken)
+    {
+        CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        return subject is null
+            ? new CheckResult(CheckOutcome.Gone)
+            : await EndContentMissingAsync(subject, claim: null, site, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<CheckResult> EndInfectedAsync(CheckSubject subject, ClaimedJob? claim, string site, CancellationToken cancellationToken)
+    {
+        if (subject.State == ScanStatus.Infected)
+        {
+            await TidyDecidedAsync(subject, cancellationToken).ConfigureAwait(false);
+            return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
+        }
+
+        FileContentLoss.LogInfected(logger, subject.Id, site);
+        return await CommitAsync(subject, ScanStatus.Infected, null, subject.Sha256 is { Length: 32 } sha ? sha.ToArray() : null, claim, HarmfulFinding.FromFileSystem(site), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<CheckResult> EndContentMissingAsync(CheckSubject subject, ClaimedJob? claim, string site, CancellationToken cancellationToken)
+    {
+        if (subject.State != ScanStatus.Pending)
+        {
+            if (!subject.ContentDeleted)
+            {
+                await store.MarkContentDeletedAsync(subject.Id, Now(), cancellationToken).ConfigureAwait(false);
+            }
+
+            return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
+        }
+
+        CheckResult result = await CommitAsync(subject, ScanStatus.Failed, ScanDetail.ContentMissing, sha256: null, claim, finding: null, cancellationToken)
+            .ConfigureAwait(false);
+        if (result.Outcome == CheckOutcome.Written)
+        {
+            await store.MarkContentDeletedAsync(subject.Id, Now(), cancellationToken).ConfigureAwait(false);
+            FileContentLoss.LogContentMissing(logger, subject.Id, site);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -479,8 +597,9 @@ public sealed class FileCheckProcessor(
         VerdictPublication? publication = await writer.WriteAsync(verdict, cancellationToken).ConfigureAwait(false);
 
         FileScanMetrics.Verdict(state, detail, subject.Kind);
-        if (state == ScanStatus.Failed)
+        if (state == ScanStatus.Failed && detail != ScanDetail.ContentMissing)
         {
+            // A file whose content disappeared says so in its own event (4321, FileContentLoss), not here.
             FileScanLog.CouldNotBeScanned(logger, subject.Id, FileScanMetrics.Detail(detail));
         }
 
@@ -565,6 +684,13 @@ public sealed class FileCheckProcessor(
         DateTime now = Now();
         string data = HarmfulAuditData(subject, sha256, finding, node.NodeId);
         await store.WriteHarmfulAuditAsync(subject.Id, data, now, cancellationToken).ConfigureAwait(false);
+        if (finding?.Cause == HarmfulFinding.FileSystemCause)
+        {
+            // Refused before or during its move: the content may still be at its temporary key (first, so a move in flight
+            // cannot land after the final key was deleted).
+            await DeleteTemporaryAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+        }
+
         await DeleteContentAsync(subject.Id, subject.ObjectKey, cancellationToken).ConfigureAwait(false);
 
         if (subject.Kind == AttachmentKind.File
@@ -580,8 +706,9 @@ public sealed class FileCheckProcessor(
     /// administrator does not see who talked with whom). The line's target id is the attachment id, which is the
     /// harmful list's <c>id</c>; a thumbnail's line names its file in <c>thumbnailOf</c> (thumbnails are not listed).
     /// </summary>
-    private static string HarmfulAuditData(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding, string nodeId) =>
-        JsonSerializer.Serialize(new Dictionary<string, object?>
+    internal static string HarmfulAuditData(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding, string nodeId)
+    {
+        var data = new Dictionary<string, object?>
         {
             ["kind"] = subject.Kind == AttachmentKind.Thumbnail ? "thumbnail" : "file",
             ["thumbnailOf"] = subject.ThumbnailOf?.ToString("D", CultureInfo.InvariantCulture),
@@ -595,17 +722,47 @@ public sealed class FileCheckProcessor(
             ["provider"] = finding?.Provider?.Identity,
             ["providerVersion"] = finding?.Provider?.Version,
             ["node"] = nodeId,
-        });
+        };
+
+        // The file system's finding names where it was refused (the scanner's keys keep their order and meaning).
+        if (finding?.Site is { } site)
+        {
+            data["site"] = site;
+        }
+
+        return JsonSerializer.Serialize(data);
+    }
 
     /// <summary>Why a file was found harmful, as the audit line records it.</summary>
-    /// <param name="Cause"><c>scanner</c>: the provider reported malware; <c>file</c>: a thumbnail of a harmful file (not scanned).</param>
+    /// <param name="Cause">
+    /// <c>scanner</c>: the provider reported malware; <c>file</c>: a thumbnail of a harmful file (not scanned);
+    /// <c>file-system</c>: the file system refused the content as infected (the server's real-time protection; m4-files-av).
+    /// </param>
     /// <param name="AmsiResult">The provider's AMSI_RESULT value (<c>scanner</c> only).</param>
     /// <param name="Provider">The provider registered just after the scan (<c>scanner</c> only).</param>
-    private sealed record HarmfulFinding(string Cause, int? AmsiResult, ScannerProvider? Provider)
+    /// <param name="Site">Where the file system refused it (<c>file-system</c> only; <see cref="FileContentLoss.Sites"/>).</param>
+    internal sealed record HarmfulFinding(string Cause, int? AmsiResult, ScannerProvider? Provider, string? Site = null)
     {
+        public const string FileSystemCause = "file-system";
+
         public static HarmfulFinding FollowsFile { get; } = new("file", null, null);
 
         public static HarmfulFinding FromScanner(int amsiResult, ScannerProvider? provider) => new("scanner", amsiResult, provider);
+
+        public static HarmfulFinding FromFileSystem(string site) => new(FileSystemCause, null, null, site);
+    }
+
+    /// <summary>Deletes a file's temporary object; a failure is left to the sweeper (its harmful pass deletes both keys).</summary>
+    private async Task DeleteTemporaryAsync(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await blobs.DeleteAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            FileScanLog.HarmfulRemovalDeferred(logger, id, ex.GetType().Name);
+        }
     }
 
     private async Task DeleteContentAsync(Guid id, string key, CancellationToken cancellationToken)
@@ -633,9 +790,10 @@ public sealed class FileCheckProcessor(
     /// <summary>
     /// The maintenance's look at this node's proof, so the signals do not wait for the next upload: event 4303 when the
     /// proof stops being valid (expired, Defender off, provider changed), event 4313 once a day from
-    /// <see cref="ExpiryWarningDays"/> days before it expires. Does nothing when scanning is off.
+    /// <see cref="ExpiryWarningDays"/> days before it expires unless the node renews it by itself
+    /// (<paramref name="renewsItself"/>: <see cref="ScannerProofRenewal"/>). Does nothing when scanning is off.
     /// </summary>
-    public async Task ReviewProofAsync(CancellationToken cancellationToken)
+    public async Task ReviewProofAsync(CancellationToken cancellationToken, bool renewsItself = false)
     {
         if (!options.Value.ScanWithAmsi)
         {
@@ -644,11 +802,10 @@ public sealed class FileCheckProcessor(
 
         ScannerProvider? provider = scanner.ReadProvider();
         ScannerProof? proof = await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
-        EffectiveFilePolicy policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
         ProofConditions conditions = Conditions(provider, fresh: false);
-        ProofStatus status = ScannerProofs.Evaluate(proof, provider, policy.MaxFileBytes, conditions);
+        ProofStatus status = ScannerProofs.Evaluate(proof, provider, conditions);
         NoteProofStatus(status);
-        if (status == ProofStatus.Valid && DaysToExpiry(proof!, conditions) is int days and <= ExpiryWarningDays)
+        if (!renewsItself && status == ProofStatus.Valid && DaysToExpiry(proof!, conditions) is int days and <= ExpiryWarningDays)
         {
             lock (_noteGate)
             {

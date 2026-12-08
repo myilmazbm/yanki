@@ -160,7 +160,7 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     private const string ReadUnstoredSql = $"""
         SELECT TOP (@limit) {AttachmentColumns}, a.created_at
           FROM dbo.attachments AS a
-         WHERE a.stored_at IS NULL AND a.created_at < @cutoff AND a.deleted_at IS NULL
+         WHERE a.stored_at IS NULL AND a.created_at < @cutoff AND a.deleted_at IS NULL AND a.content_deleted_at IS NULL
            AND (a.created_at > @afterAt OR (a.created_at = @afterAt AND a.id > @afterId))
          ORDER BY a.created_at, a.id;
         """;

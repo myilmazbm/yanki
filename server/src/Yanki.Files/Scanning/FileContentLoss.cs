@@ -1,0 +1,178 @@
+using Microsoft.Extensions.Logging;
+using Yanki.Core.Domain;
+using Yanki.Core.Files;
+using Yanki.Core.Hosting;
+
+namespace Yanki.Files.Scanning;
+
+/// <summary>What <see cref="ContentProbe"/> found.</summary>
+public enum ContentPresence
+{
+    /// <summary>One of the objects is there (the first one found ends the look).</summary>
+    Present,
+
+    /// <summary>None of the objects is there, on a share that was reachable before and after, in two looks.</summary>
+    Gone,
+
+    /// <summary>The file system refused one of them as infected (<see cref="BlobInfectedException"/>).</summary>
+    Infected,
+
+    /// <summary>The share could not answer (an outage, a denied or busy object, the share status down): nothing is judged.</summary>
+    Unknown,
+}
+
+/// <summary>
+/// How the product tells the three cases of m4-files-av (d) 3 apart before it ends an upload: <b>infected</b> (the file
+/// system's own error for it, <see cref="BlobInfectedException"/>), <b>gone</b> (every object of the upload answers "file
+/// not found" while the share's root is reachable, and the share status says the share is up before and after, in two
+/// looks one after the other) and <b>unreachable</b> (anything else: an outage code, a missing or unreachable root,
+/// a denied or busy object, the status down). Only "gone" and "infected" end an upload; "unknown" keeps answering 503
+/// and retrying, as an outage always did.
+/// </summary>
+/// <remarks>
+/// <para>Each object is opened for reading (an open fails with the real error; <see cref="File.Exists(string)"/> would
+/// turn a network error into "not there"), the temporary object first: a complete's move is one rename, so when the
+/// temporary object is gone the final one is there, and the order never sees both missing in the middle of a move.</para>
+/// <para>A slow or flapping share: a call that fails with a network code is an outage (the store reports it to the share
+/// status, which the probe of docs/operations.md 13.3 owns and this class does not change); "not found" counts only while
+/// the root answers and the status is up at both ends of both looks, so a share that drops in between makes the answer
+/// "unknown", never "gone". A share whose root answers but whose objects are not there (a wrong folder, a DFS target that
+/// is not in step) is judged "gone": docs/operations.md 13.1 asks every node to see the same share.</para>
+/// </remarks>
+public static class ContentProbe
+{
+    /// <summary>Looks for <paramref name="keys"/> twice; see the class.</summary>
+    /// <param name="blobs">The store.</param>
+    /// <param name="share">This node's share status, or null where none is registered (then the store's own root check decides).</param>
+    /// <param name="keys">The upload's objects, the temporary one first.</param>
+    /// <param name="cancellationToken">Cancels the look.</param>
+    public static async Task<ContentPresence> ProbeAsync(
+        IBlobStore blobs,
+        IFileShareStatus? share,
+        IReadOnlyList<string> keys,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(blobs);
+        ArgumentNullException.ThrowIfNull(keys);
+        ContentPresence first = await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
+        if (first != ContentPresence.Gone)
+        {
+            return first;
+        }
+
+        // The second look: a share that dropped or came back in between makes it "unknown" (its status, its root).
+        return await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<ContentPresence> LookAsync(IBlobStore blobs, IFileShareStatus? share, IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        if (share is { IsAvailable: false })
+        {
+            return ContentPresence.Unknown;
+        }
+
+        foreach (string key in keys)
+        {
+            try
+            {
+                Stream stream = await blobs.OpenReadAsync(key, cancellationToken).ConfigureAwait(false);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                return ContentPresence.Present;
+            }
+            catch (BlobInfectedException)
+            {
+                return ContentPresence.Infected;
+            }
+            catch (BlobNotFoundException)
+            {
+                // Not there, and the store found the root reachable (IBlobStore's contract): look at the next one.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return ContentPresence.Unknown;
+            }
+        }
+
+        return share is { IsAvailable: false } ? ContentPresence.Unknown : ContentPresence.Gone;
+    }
+}
+
+/// <summary>An upload that ended before any attachment row existed (a part's object refused or gone).</summary>
+/// <param name="Id">The upload's id.</param>
+/// <param name="Kind">File or thumbnail.</param>
+/// <param name="ThumbnailOf">A thumbnail's file.</param>
+/// <param name="UploaderId">Who sent it.</param>
+/// <param name="Size">The declared size.</param>
+/// <param name="MediaType">The declared media type.</param>
+/// <param name="OpenedAt">When it was opened (UTC).</param>
+public sealed record LostUpload(Guid Id, AttachmentKind Kind, Guid? ThumbnailOf, Guid UploaderId, long Size, string MediaType, DateTime OpenedAt);
+
+/// <summary>
+/// Content that the file system's protection took (m4-files-av (d); docs/operations.md 13.1 and 14): the one place every
+/// caller (complete, a part, the check job, download and preview, the sweeper) ends such a file. An object refused as
+/// infected ends <b>harmful</b> by the documented path (<see cref="FileCheckProcessor.EndInfectedAsync(Guid, string, CancellationToken)"/>:
+/// the verdict writer's rule, the content's removal, the <c>file.harmful</c> audit line with the finding
+/// <c>file-system</c> and where, events 4301 and 4320, the admin list); a pending file whose content is gone from a
+/// reachable share ends "could not be scanned" (<see cref="ScanDetail.ContentMissing"/>, event 4321) at once. Before an
+/// attachment row exists (a part) there is no row to end: the caller cancels the upload and this class writes the audit
+/// line (infected) and the event.
+/// </summary>
+public sealed class FileContentLoss(FileCheckProcessor processor, FileCheckStore store, INodeInfo node, TimeProvider time, ILogger<FileContentLoss> logger)
+{
+    /// <summary>Where the file system refused or lost an object (the <c>site</c> of events 4320, 4321 and the audit line; a closed set).</summary>
+    public static class Sites
+    {
+        public const string Part = "part";
+        public const string Complete = "complete";
+        public const string Check = "check";
+        public const string Download = "download";
+        public const string Preview = "preview";
+        public const string Sweeper = "sweeper";
+    }
+
+    /// <summary>Ends <paramref name="attachmentId"/> harmful: the file system refused it at <paramref name="site"/>.</summary>
+    public Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, CancellationToken cancellationToken) =>
+        processor.EndInfectedAsync(attachmentId, site, cancellationToken);
+
+    /// <summary>Ends a pending <paramref name="attachmentId"/> "could not be scanned": its content is gone (confirmed by <see cref="ContentProbe"/>).</summary>
+    public Task<CheckResult> EndContentMissingAsync(Guid attachmentId, string site, CancellationToken cancellationToken) =>
+        processor.EndContentMissingAsync(attachmentId, site, cancellationToken);
+
+    /// <summary>
+    /// An upload whose temporary object the file system refused as infected before any attachment row existed (the caller
+    /// has cancelled it): the <c>file.harmful</c> audit line under the upload's id (finding <c>file-system</c>) and events
+    /// 4301 and 4320. The harmful list shows attachment rows, so this upload is in the audit log only.
+    /// </summary>
+    public async Task RecordUploadInfectedAsync(LostUpload upload, string site, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(upload);
+        LogInfected(logger, upload.Id, site);
+        var subject = new CheckSubject(
+            upload.Id,
+            upload.Kind,
+            upload.ThumbnailOf,
+            upload.UploaderId,
+            upload.Size,
+            BlobKeys.Temporary(upload.Id),
+            ScanStatus.Pending,
+            ContentDeleted: false,
+            Sha256: null,
+            upload.OpenedAt,
+            PartSize: null,
+            PartCount: null,
+            Parts: [],
+            upload.MediaType);
+        string data = FileCheckProcessor.HarmfulAuditData(subject, sha256: null, FileCheckProcessor.HarmfulFinding.FromFileSystem(site), node.NodeId);
+        DateTime now = time.GetUtcNow().UtcDateTime;
+        await store.WriteHarmfulAuditAsync(upload.Id, data, new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc), cancellationToken)
+            .ConfigureAwait(false);
+        FileScanLog.Harmful(logger, upload.Id);
+    }
+
+    /// <summary>An upload whose temporary object disappeared before any attachment row existed (the caller has cancelled it): event 4321.</summary>
+    public void RecordUploadContentMissing(Guid uploadId, string site) => LogContentMissing(logger, uploadId, site);
+
+    internal static void LogInfected(ILogger logger, Guid id, string site) => FileScanLog.FileSystemInfected(logger, id, site);
+
+    internal static void LogContentMissing(ILogger logger, Guid id, string site) => FileScanLog.ContentMissing(logger, id, site);
+}

@@ -6,6 +6,7 @@ using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Core.Ids;
+using Yanki.Files.Scanning;
 
 namespace Yanki.Files.Uploads;
 
@@ -32,6 +33,12 @@ namespace Yanki.Files.Uploads;
 /// its own connection. If the enqueue fails transiently the complete answers 503 and its repeat enqueues again (the
 /// dedupe key keeps one live job); if the client never repeats, the scan package's sweep finds the pending attachment
 /// without a live job (<c>IX_attachments_pending</c>, docs/data-model.md "Tarama kuyruğu").</para>
+/// <para><b>Content the file system took</b> (m4-files-av (d); <see cref="FileContentLoss"/>, <see cref="ContentProbe"/>).
+/// When the share refuses the upload's object as infected, or the object is simply not there on a reachable share, the
+/// upload ends at once and every later request of it answers <c>404</c> (the upload no longer exists; docs/protocol.md
+/// "Tamamlama sırası"): at complete the attachment row ends harmful (refused) or "could not be scanned"
+/// (<see cref="ScanDetail.ContentMissing"/>), at a part, before any row exists, the upload is cancelled. A share that cannot
+/// answer keeps the old answer, 503, and the client retries.</para>
 /// </remarks>
 public sealed partial class FileUploads(
     UploadStore store,
@@ -41,7 +48,8 @@ public sealed partial class FileUploads(
     IJobQueue jobs,
     UuidV7 ids,
     TimeProvider time,
-    ILogger<FileUploads> logger)
+    ILogger<FileUploads> logger,
+    FileContentLoss? loss = null)
 {
     /// <summary>The block a part is received in: read from the body, hashed, written at its offset (files study, point 4).</summary>
     public const int ReceiveBlockBytes = 1024 * 1024;
@@ -248,14 +256,27 @@ public sealed partial class FileUploads(
             if (received == ReceiveResult.ObjectMissing)
             {
                 // The temporary object is gone: a complete moved it after the read above (the part is recorded now),
-                // a cancel removed it, or it was lost. SQL tells which; only the last is a share failure.
+                // a cancel removed it, or it was lost. SQL tells which; a loss on a share that answers ends the upload
+                // (m4-files-av (d) 2), only a share that cannot answer is a share failure.
                 if (await AnswerFromSqlAsync(userId, id, part, expected, cancellationToken).ConfigureAwait(false) is { } settled)
                 {
                     return settled;
                 }
 
+                ContentPresence presence = await ProbeAsync(id, finalKey: null, cancellationToken).ConfigureAwait(false);
+                if (presence is ContentPresence.Gone or ContentPresence.Infected && loss is not null)
+                {
+                    return await EndPartLossAsync(userId, upload, presence == ContentPresence.Infected, cancellationToken).ConfigureAwait(false);
+                }
+
                 ShareFailed("part", nameof(BlobNotFoundException));
                 return UploadRefusal.Unavailable;
+            }
+
+            if (received == ReceiveResult.Infected && loss is not null)
+            {
+                // The server's real-time protection refused the temporary object (m4-files-av (d) 1).
+                return await EndPartLossAsync(userId, upload, infected: true, cancellationToken).ConfigureAwait(false);
             }
 
             if (received != ReceiveResult.Stored)
@@ -345,6 +366,12 @@ public sealed partial class FileUploads(
             // Moved now, or AlreadyMoved: a repeat finds the file in place and finishes the row.
             await blobs.MoveAsync(BlobKeys.Temporary(id), finalKey, cancellationToken).ConfigureAwait(false);
         }
+        catch (BlobInfectedException) when (loss is not null)
+        {
+            // The server's real-time protection refused the assembled file: it ends harmful, the upload is over (404).
+            await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
+            return UploadOutcome.Refused(UploadRefusal.NotFound);
+        }
         catch (BlobNotFoundException)
         {
             // Neither object exists: cancelled meanwhile (the rows are gone), or the temporary object was lost.
@@ -352,6 +379,21 @@ public sealed partial class FileUploads(
             if (Check(now, userId) is { } gone)
             {
                 return UploadOutcome.Refused(gone);
+            }
+
+            // Gone from a share that answers (twice): not an outage. The upload ends at once and the attachment "could not be
+            // scanned"; a share that cannot answer is still 503 (m4-files-av (d) 2, 3).
+            switch (await ProbeAsync(id, finalKey, cancellationToken).ConfigureAwait(false))
+            {
+                case ContentPresence.Gone when loss is not null:
+                    await loss.EndContentMissingAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
+                    return UploadOutcome.Refused(UploadRefusal.NotFound);
+                case ContentPresence.Infected when loss is not null:
+                    await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
+                    return UploadOutcome.Refused(UploadRefusal.NotFound);
+                case ContentPresence.Present:
+                    // Moved (or written back) meanwhile: the repeat finishes it.
+                    return UploadOutcome.Refused(UploadRefusal.Unavailable);
             }
 
             LogMoveFailure(logger, "missing");
@@ -433,6 +475,39 @@ public sealed partial class FileUploads(
         return UploadRefusal.None;
     }
 
+    /// <summary>
+    /// Ends an upload whose temporary object the file system refused as infected or lost, before any attachment row exists:
+    /// the upload is cancelled (its object, if still there, goes now or with the sweeper), the loss is recorded (the
+    /// <c>file.harmful</c> audit line when refused; events 4320 or 4321) and the part answers 404: the upload no longer
+    /// exists. A file's cancel takes its thumbnails with it.
+    /// </summary>
+    private async Task<UploadRefusal> EndPartLossAsync(Guid userId, UploadRecord upload, bool infected, CancellationToken cancellationToken)
+    {
+        await CancelAsync(userId, upload.Id, cancellationToken).ConfigureAwait(false);
+        if (infected)
+        {
+            DateTime opened = upload.SessionExpiresAt is { } expires ? expires - FileContract.UploadSessionLifetime : Now();
+            await loss!.RecordUploadInfectedAsync(
+                new LostUpload(upload.Id, upload.Kind, upload.ThumbnailOf, upload.UploaderId, upload.Size, upload.MediaType, opened),
+                FileContentLoss.Sites.Part,
+                cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            loss!.RecordUploadContentMissing(upload.Id, FileContentLoss.Sites.Part);
+        }
+
+        return UploadRefusal.NotFound;
+    }
+
+    /// <summary>Looks for the upload's objects (temporary first) on this node's share (<see cref="ContentProbe"/>).</summary>
+    private Task<ContentPresence> ProbeAsync(Guid id, string? finalKey, CancellationToken cancellationToken) =>
+        ContentProbe.ProbeAsync(
+            blobs,
+            share,
+            finalKey is null ? [BlobKeys.Temporary(id)] : [BlobKeys.Temporary(id), finalKey],
+            cancellationToken);
+
     /// <summary>Deletes one object of a cancelled upload; false when the share refused (a writer still open, the share down).</summary>
     private async Task<bool> TryDeleteAsync(string key, CancellationToken cancellationToken)
     {
@@ -463,13 +538,16 @@ public sealed partial class FileUploads(
     }
 
     /// <summary>
-    /// Cancelled; condemned (cancelled, or with its or its file's deleted message); or a thumbnail whose file has neither
-    /// an attachment row nor an open session (the file was cancelled, or expired and was fenced or removed by the sweeper:
-    /// the thumbnail follows its file, docs/protocol.md "İptal edilmiş yükleme sonra 404 alır" and "temizlendikten sonra 404").
+    /// Cancelled; condemned (cancelled, or with its or its file's deleted message); ended before its file was in place
+    /// (its row decided while <c>stored_at</c> is empty: the file system refused or lost the content, m4-files-av (d), or
+    /// its scan deadline passed); or a thumbnail whose file has neither an attachment row nor an open session (the file
+    /// was cancelled, or expired and was fenced or removed by the sweeper: the thumbnail follows its file, docs/protocol.md
+    /// "İptal edilmiş yükleme sonra 404 alır" and "temizlendikten sonra 404").
     /// </summary>
     private static bool IsGone(UploadRecord upload) =>
         upload.SessionState == UploadSessionState.Cancelled
         || upload.Attachment?.DeletedAt is not null
+        || upload.Attachment is { StoredAt: null, ScanStatus: not ScanStatus.Pending }
         || upload.FileAttachment?.DeletedAt is not null
         || (upload.Kind == AttachmentKind.Thumbnail
             && upload.FileAttachment is null
@@ -592,6 +670,9 @@ public sealed partial class FileUploads(
 
         /// <summary>The bytes were right but the temporary object does not exist.</summary>
         ObjectMissing,
+
+        /// <summary>The bytes were right but the file system refused the temporary object as infected.</summary>
+        Infected,
     }
 
     /// <summary>
@@ -626,6 +707,7 @@ public sealed partial class FileUploads(
         IBlobWriter? writer = null;
         bool shareFailed = !share.IsAvailable;
         bool missing = false;
+        bool infected = false;
         byte[] block = ArrayPool<byte>.Shared.Rent(ReceiveBlockBytes);
         try
         {
@@ -640,6 +722,11 @@ public sealed partial class FileUploads(
                     // Not a share failure by itself; the caller asks SQL (the body is still read for the order).
                     shareFailed = true;
                     missing = true;
+                }
+                catch (BlobInfectedException)
+                {
+                    shareFailed = true;
+                    infected = true;
                 }
                 catch (BlobStoreException ex)
                 {
@@ -681,7 +768,12 @@ public sealed partial class FileUploads(
                     catch (BlobStoreException ex)
                     {
                         shareFailed = true;
-                        ShareFailed("part", ex.GetType().Name);
+                        infected |= ex is BlobInfectedException;
+                        if (!infected)
+                        {
+                            ShareFailed("part", ex.GetType().Name);
+                        }
+
                         await writer.DisposeAsync().ConfigureAwait(false);
                         writer = null;
                     }
@@ -707,12 +799,16 @@ public sealed partial class FileUploads(
 
             if (shareFailed || writer is null)
             {
-                return missing ? ReceiveResult.ObjectMissing : ReceiveResult.ShareFailed;
+                return infected ? ReceiveResult.Infected : missing ? ReceiveResult.ObjectMissing : ReceiveResult.ShareFailed;
             }
 
             try
             {
                 await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (BlobInfectedException)
+            {
+                return ReceiveResult.Infected;
             }
             catch (BlobStoreException ex)
             {

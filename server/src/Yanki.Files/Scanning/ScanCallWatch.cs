@@ -137,10 +137,11 @@ public sealed class ScanCallWatch
 
 /// <summary>
 /// The scanner's part of the node's health (<c>/readyz</c>, tag <c>ready</c>): degraded while a provider call is stuck
-/// (<see cref="ScanCallWatch"/>), never unhealthy: chat does not depend on scanning, and files that cannot be scanned end
-/// "could not be scanned" at their deadline. Healthy otherwise and on a node that does not scan.
+/// (<see cref="ScanCallWatch"/>) or while the node's automatic scanner proof keeps failing (<see cref="ScannerProofRenewal"/>),
+/// never unhealthy: chat does not depend on scanning, files that cannot be scanned end "could not be scanned" at their
+/// deadline, and without a proof a detection still counts. Healthy otherwise and on a node that does not scan.
 /// </summary>
-public sealed class FileScannerHealthCheck(ScanCallWatch watch) : IHealthCheck
+public sealed class FileScannerHealthCheck(ScanCallWatch watch, ScannerProofRenewal? renewal = null) : IHealthCheck
 {
     /// <summary>Name of the check.</summary>
     public const string Name = "files-scanner";
@@ -149,9 +150,9 @@ public sealed class FileScannerHealthCheck(ScanCallWatch watch) : IHealthCheck
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<StuckScanCall> stuck = watch.Stuck();
-        return Task.FromResult(stuck.Count == 0
-            ? HealthCheckResult.Healthy("No antimalware provider call is stuck.")
-            : HealthCheckResult.Degraded(
+        if (stuck.Count > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
                 string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
                     $"{stuck.Count} antimalware provider call(s) stuck since {stuck[0].Deadline:u}: new files end 'could not be scanned' at their deadline. Restart the service; chat is not affected."),
@@ -160,5 +161,20 @@ public sealed class FileScannerHealthCheck(ScanCallWatch watch) : IHealthCheck
                     ["stuckCalls"] = stuck.Count,
                     ["stuckSince"] = stuck[0].Deadline.UtcDateTime,
                 }));
+        }
+
+        if (renewal?.FailingSince is { } since)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"The node's automatic scanner proof has been failing since {since:u}: files in which the provider detects nothing end 'not scanned' (detections still count). See 'yanki doctor'."),
+                data: new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["proofFailingSince"] = since,
+                }));
+        }
+
+        return Task.FromResult(HealthCheckResult.Healthy("No antimalware provider call is stuck."));
     }
 }

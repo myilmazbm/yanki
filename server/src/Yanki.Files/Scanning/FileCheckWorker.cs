@@ -38,6 +38,8 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// scan deadline bounds those retries and the dead letters keep the repeated failures of the provider or of the check
 /// itself. Several workers may run the maintenance at once: enqueueing dedupes,
 /// and the maintenance writes its verdicts only for a file still pending.
+/// <para><b>The node's own proof.</b> Each maintenance pass gives <see cref="ScannerProofRenewal"/> one look (m4-files-av
+/// (b)) before the proof's signals are reviewed.</para>
 /// <para><b>A provider call that hangs</b> (closing audit, line 3). The maintenance runs in its own loop, on its own
 /// schedule, never behind the scan slots: two provider calls that never return hold both slots and stop the claims, but
 /// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
@@ -65,7 +67,8 @@ public sealed class FileCheckWorker(
     TimeProvider time,
     FileCheckTimings timings,
     ScanCallWatch calls,
-    ILogger<FileCheckWorker> logger) : BackgroundService
+    ILogger<FileCheckWorker> logger,
+    ScannerProofRenewal? renewal = null) : BackgroundService
 {
     /// <summary>Files checked at once on one node (T13: two 100 MiB scans run in parallel in ~150 ms).</summary>
     public const int MaxConcurrentChecks = 2;
@@ -366,8 +369,22 @@ public sealed class FileCheckWorker(
 
         try
         {
+            // The node's own proof (m4-files-av (b)): made when none matches the provider now or the stored one nears its
+            // age, never because the service started; a failed attempt waits a growing pause.
+            if (renewal is not null)
+            {
+                await renewal.RenewIfDueAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
+        }
+
+        try
+        {
             // The proof's signals (expired, about to expire, Defender off) must not wait for the next upload.
-            await processor.ReviewProofAsync(cancellationToken).ConfigureAwait(false);
+            await processor.ReviewProofAsync(cancellationToken, renewsItself: renewal?.Enabled == true).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

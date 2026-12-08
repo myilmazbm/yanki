@@ -8,7 +8,8 @@ namespace Yanki.Files.Scanning;
 /// <summary>
 /// The file check job's instruments (meter <see cref="MeterName"/>). Every tag comes from a closed set: <c>outcome</c>
 /// (<c>clean</c>, <c>harmful</c>, <c>failed</c>, <c>not_scanned</c>), <c>detail</c> (<c>none</c>, <c>part_mismatch</c>,
-/// <c>scanner_error</c>, <c>timed_out</c>, <c>dead_lettered</c>, <c>no_proof</c>, <c>scanning_off</c>), <c>kind</c>
+/// <c>scanner_error</c>, <c>timed_out</c>, <c>dead_lettered</c>, <c>no_proof</c>, <c>scanning_off</c>,
+/// <c>content_missing</c>), <c>kind</c>
 /// (<c>file</c>, <c>thumbnail</c>), <c>mode</c> (<c>hash</c>, <c>scan</c>).
 /// </summary>
 public static class FileScanMetrics
@@ -65,6 +66,7 @@ public static class FileScanMetrics
         ScanDetail.DeadLettered => "dead_lettered",
         ScanDetail.NoProof => "no_proof",
         ScanDetail.ScanningOff => "scanning_off",
+        ScanDetail.ContentMissing => "content_missing",
         _ => "other",
     };
 }
@@ -83,7 +85,7 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 2, Level = LogLevel.Warning, Message = "The content of harmful file {AttachmentId} could not be removed from the share now ({Error}); the sweeper removes it later.")]
     public static partial void HarmfulRemovalDeferred(ILogger logger, Guid attachmentId, string error);
 
-    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 3, Level = LogLevel.Warning, Message = "Files end 'not scanned' on this node: {Reason}. Run 'yanki doctor' (and 'yanki doctor --prove-scanner' after fixing the cause).")]
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 3, Level = LogLevel.Warning, Message = "No valid scanner proof on this node: {Reason}. Files are still given to the provider and a detection still ends them harmful; files in which it detects nothing end 'not scanned'. Run 'yanki doctor'.")]
     public static partial void NoValidProof(ILogger logger, string reason);
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 4, Level = LogLevel.Warning, Message = "A file check attempt failed (attempt {Attempt} of {MaxAttempts}): {Error}")]
@@ -124,6 +126,21 @@ internal static partial class FileScanLog
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 17, Level = LogLevel.Warning, Message = "The antimalware provider call for file {AttachmentId} returned too late ({Verdict} after {Seconds} s): its verdict was discarded and the file's lasting state stands.")]
     public static partial void LateVerdictDiscarded(ILogger logger, Guid attachmentId, string verdict, long seconds);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 18, Level = LogLevel.Information, Message = "The scanner proof on this node was renewed by the node itself ({Reason}): the provider detected the test sample. Microsoft Defender records it as a detection (events 1116 and 1117, one protection history entry).")]
+    public static partial void ProofRenewed(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 19, Level = LogLevel.Warning, Message = "The node's automatic scanner proof failed ({Reason}); it is tried again after a pause that grows to {MaxMinutes} minutes, and this line is not repeated until a proof succeeds. Files in which the provider detects nothing end 'not scanned'; detections still count. Run 'yanki doctor'.")]
+    public static partial void ProofRenewalFailing(ILogger logger, string reason, int maxMinutes);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 20, Level = LogLevel.Warning, Message = "The file system refused the content of file {AttachmentId} as infected at the {Site} step: the server's real-time protection detected it. The file ends harmful (audit line file.harmful, cause file-system); its protection history has the detection.")]
+    public static partial void FileSystemInfected(ILogger logger, Guid attachmentId, string site);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 21, Level = LogLevel.Warning, Message = "The content of file {AttachmentId} disappeared from the share at the {Site} step while the share was reachable; the server's protection may have removed it: look at its protection history. The upload ended and the file could not be scanned.")]
+    public static partial void ContentMissing(ILogger logger, Guid attachmentId, string site);
+
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 22, Level = LogLevel.Warning, Message = "The node cannot renew its scanner proof by itself: {Reason}. Run 'yanki doctor --prove-scanner' or fix the cause.")]
+    public static partial void ProofRenewalCannotRun(ILogger logger, string reason);
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 10, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);

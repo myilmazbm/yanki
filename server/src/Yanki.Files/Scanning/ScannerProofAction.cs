@@ -15,18 +15,20 @@ namespace Yanki.Files.Scanning;
 public sealed record ProofAttempt(bool Attempted, bool Detected, string Message);
 
 /// <summary>
-/// The operator's action that makes this node's scanner proof (M4 plan T13 (b), exit line 3; <c>yanki doctor
-/// --prove-scanner</c>): an in-memory buffer as large as the file limit in force, zeros with the test sample at its END,
-/// scanned in one call; the outcome is stored in <c>scanner_proofs</c> with the provider's identity and version, a failed
-/// attempt too. Nothing is written to disk. The service never runs this by itself (T13: no detection event at every
-/// start); whether it should renew a stale proof by itself is the lead's decision after the laboratory (K8).
+/// The action that makes this node's scanner proof (M4 plan T13 (b) as corrected by m4-files-av (a), exit line 3): the
+/// standard test file as it is defined, the sample alone as the whole buffer, scanned in one call; the outcome is stored
+/// in <c>scanner_proofs</c> with the provider's identity and version and the buffer's size (the sample's length), a failed
+/// attempt too. A detection proves that the registered provider answers detections through AMSI; it says nothing about
+/// size and does not depend on the file limit (the laboratory: the provider detected the sample alone, and nothing at the
+/// end of a larger buffer, which the standard file's definition does not ask for either). Nothing is written to disk.
+/// Run by an operator (<c>yanki doctor --prove-scanner</c>) and by the worker's automatic renewal
+/// (<see cref="ScannerProofRenewal"/>), never merely because the service started.
 /// </summary>
 public sealed class ScannerProofAction(
     IMalwareScanner scanner,
     IScannerTestSample sample,
     ScannerProofStore proofs,
     DefenderStatusMonitor defender,
-    FilePolicyReader policies,
     IOptions<FilesOptions> options,
     INodeInfo node,
     IConfiguration configuration,
@@ -63,19 +65,19 @@ public sealed class ScannerProofAction(
             return Refused("The antimalware provider's version cannot be read, so no proof can be tied to it.");
         }
 
-        long size = (await policies.GetAsync(cancellationToken).ConfigureAwait(false)).MaxFileBytes;
         byte[] bytes = sample.CreateBytes();
+        long size = bytes.Length;
         ScanResult result;
         try
         {
-            if (bytes.Length == 0 || bytes.Length > size)
+            if (bytes.Length == 0)
             {
-                return Refused("The file limit is smaller than the test sample.");
+                return Refused("The test sample is empty.");
             }
 
+            // The sample alone, the whole buffer: the standard test file as it is defined.
             using ScanBuffer buffer = ScanBuffer.Allocate(size);
-            buffer.Clear();
-            buffer.Write(size - bytes.Length, bytes, 0, bytes.Length);
+            buffer.Write(0, bytes, 0, bytes.Length);
             result = scanner.Scan(buffer, "yanki-scanner-proof");
             buffer.Clear();
         }
@@ -108,8 +110,8 @@ public sealed class ScannerProofAction(
             DefenderStatus status = defender.Get(provider, fresh: true);
             int maxAgeDays = options.Value.ScannerProofMaxAgeDays;
             return status.InvalidatesProof
-                ? new ProofAttempt(true, true, $"The scanner detected the test sample at the end of a {sizeText} buffer, but Microsoft Defender's status is {status.Describe()}: files on this node end 'not scanned' until that is fixed.")
-                : new ProofAttempt(true, true, string.Create(CultureInfo.InvariantCulture, $"The scanner detected the test sample at the end of a {sizeText} buffer: this node may call files clean for {maxAgeDays} day(s) (Yanki:Files:ScannerProofMaxAgeDays)."));
+                ? new ProofAttempt(true, true, $"The scanner detected the test sample ({sizeText}, the whole buffer), but Microsoft Defender's status is {status.Describe()}: files on this node in which the scanner detects nothing end 'not scanned' until that is fixed.")
+                : new ProofAttempt(true, true, string.Create(CultureInfo.InvariantCulture, $"The scanner detected the test sample ({sizeText}, the whole buffer): this node may call files clean for {maxAgeDays} day(s) (Yanki:Files:ScannerProofMaxAgeDays)."));
         }
 
         string why = !sameProvider
@@ -119,7 +121,7 @@ public sealed class ScannerProofAction(
                 ScanVerdict.Error => string.Create(CultureInfo.InvariantCulture, $"the provider call failed (HRESULT 0x{result.HResult:X8})"),
                 _ => string.Create(CultureInfo.InvariantCulture, $"the provider answered {result.Result} ({result.Verdict})"),
             };
-        return new ProofAttempt(true, false, $"The scanner did NOT detect the test sample at the end of a {sizeText} buffer ({why}): files on this node end 'not scanned'.");
+        return new ProofAttempt(true, false, $"The scanner did NOT detect the test sample ({sizeText}, the whole buffer; {why}): files on this node in which the scanner detects nothing end 'not scanned' (a detection still counts).");
     }
 
     private static ProofAttempt Refused(string message) => new(false, false, message);

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.Options;
 
 namespace Yanki.Core.Configuration;
@@ -42,13 +42,23 @@ public sealed class FilesOptions
     public int ScanJobStaleSeconds { get; set; } = 300;
 
     /// <summary>
-    /// T13 (review F3): a scanner proof older than this many days is not valid; files end "not scanned" until an operator
-    /// proves the scanner again (<c>yanki doctor --prove-scanner</c>). Fails closed on purpose: a provider that silently
-    /// stopped scanning (real-time protection off, an engine update) leaves the registration a proof is matched to
-    /// unchanged. Doctor and event 4313 warn seven days before (docs/operations.md §14.3).
+    /// T13 (review F3): a scanner proof older than this many days is not valid; files whose scan detects nothing end "not
+    /// scanned" until the proof is made again. Fails closed on purpose: a provider that silently stopped scanning
+    /// (real-time protection off, an engine update) leaves the registration a proof is matched to unchanged. A worker node
+    /// renews its proof by itself shortly before this age (<see cref="ScannerProofAutomatic"/>); with that off, doctor and
+    /// event 4313 warn seven days before (docs/operations.md §14.3).
     /// </summary>
     [Range(1, 365)]
     public int ScannerProofMaxAgeDays { get; set; } = 30;
+
+    /// <summary>
+    /// m4-files-av: a <c>worker</c> node makes its scanner proof by itself when no stored proof matches the provider
+    /// registered now or the stored one is near its maximum age (never merely because the service started). False: only
+    /// <c>yanki doctor --prove-scanner</c> makes it. Unset: on, except in the Development environment, where a developer's
+    /// machine never makes the antivirus test string by itself (set it true there to have it). Scanning itself is not
+    /// switched by this (<see cref="ScanWithAmsi"/>).
+    /// </summary>
+    public bool? ScannerProofAutomatic { get; set; }
 
     /// <summary>How often <c>api</c> and <c>worker</c> nodes probe the share (write, flush, rename, read, delete).</summary>
     [Range(5, 3_600)]

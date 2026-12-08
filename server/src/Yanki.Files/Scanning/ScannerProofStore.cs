@@ -7,10 +7,19 @@ namespace Yanki.Files.Scanning;
 
 /// <summary>
 /// Reads and writes <c>scanner_proofs</c> (docs/data-model.md): one row per node. The check job reads its own node's row
-/// before every scan; <c>yanki doctor</c> reads all of them; only the proof action writes. One short statement each.
+/// before every scan; <c>yanki doctor</c> reads all of them; only the proof action writes (by an operator's command or the
+/// worker's automatic renewal). One short statement each.
 /// </summary>
 public sealed class ScannerProofStore(SqlConnectionSource connections)
 {
+    private static long _writes;
+
+    /// <summary>
+    /// How many proof writes this process has begun (counted before and after each write). The check job compares it before
+    /// and after a scan: a change means a proof was written meanwhile, and only then is the row read again.
+    /// </summary>
+    public static long Writes => Interlocked.Read(ref _writes);
+
     private const string Columns = "node_id, provider, provider_version, proven_size_bytes, detected, checked_at";
 
     private const string ReadSql = $"SELECT {Columns} FROM scanner_proofs WHERE node_id = @node;";
@@ -56,6 +65,19 @@ public sealed class ScannerProofStore(SqlConnectionSource connections)
     public async Task WriteAsync(ScannerProof proof, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(proof);
+        Interlocked.Increment(ref _writes);
+        try
+        {
+            await WriteCoreAsync(proof, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _writes);
+        }
+    }
+
+    private async Task WriteCoreAsync(ScannerProof proof, CancellationToken cancellationToken)
+    {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new SqlCommand(UpsertSql, connection) { CommandTimeout = connections.CommandTimeoutSeconds };
         command.Parameters.Add("@node", SqlDbType.NVarChar, 128).Value = proof.NodeId;

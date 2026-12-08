@@ -8,6 +8,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Data.FileDownloads;
 using Yanki.Files;
+using Yanki.Files.Scanning;
 using Yanki.Identity;
 using Yanki.Server.Endpoints.Chat;
 
@@ -238,6 +239,14 @@ public static partial class FileEndpoints
         {
             return ContentFault("missing");
         }
+        catch (BlobInfectedException) when (services.Loss is { } loss && ObjectOf(row.ObjectKey) is { } objectId)
+        {
+            // The server's real-time protection refused the stored object (m4-files-av (d) 1): the file (or the thumbnail)
+            // ends harmful by the documented path, and the answer is what its new state gives: the file's 409, the
+            // preview's 404.
+            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, cancellationToken);
+            return preview ? ChatProblems.NotFound() : FileUnavailable();
+        }
         catch (BlobBusyException)
         {
             // A sharing or lock violation, or access denied (the object pending deletion, or the account lost its rights).
@@ -266,6 +275,17 @@ public static partial class FileEndpoints
             lastModified: null,
             entityTag: new EntityTagHeaderValue("\"" + Convert.ToHexStringLower(row.Sha256!) + "\""),
             enableRangeProcessing: true);
+    }
+
+    /// <summary>The attachment whose final key <paramref name="key"/> is (the key is made from its id only), or null.</summary>
+    private static Guid? ObjectOf(string key)
+    {
+        int slash = key.LastIndexOf('/');
+        return slash >= 0
+            && Guid.TryParseExact(key.AsSpan(slash + 1), "N", out Guid id)
+            && string.Equals(BlobKeys.Final(id), key, StringComparison.Ordinal)
+                ? id
+                : null;
     }
 
     /// <summary><c>409 file_unavailable</c>: the file's state does not let it out (the client shows the message's state).</summary>
