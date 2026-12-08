@@ -34,8 +34,9 @@
                  wrote. The machine policy HKLM\SOFTWARE\Policies\Yanki\Desktop\ServerUrl overrides it; the
                  package never writes the policy key (it is the administrator's; policy\Yanki.admx).
     RELAUNCH     "1": once the installation has finished, start the application as the installing user, without
-                 waiting for it, with the switch -after-update (two dashes). Per-user installations only; in a
-                 per-machine installation the property does nothing.
+                 waiting for it, with the switch -after-update (two dashes); when the installation fails, start the
+                 version that is installed then (the old one, after the rollback) the same way. Per-user
+                 installations only; in a per-machine installation the property does nothing.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
@@ -134,9 +135,23 @@
          lays down. -->
     <CustomAction Id="LaunchAfterUpdate" FileRef="YankiDesktopExeUser" ExeCommand="--after-update"
                   Execute="immediate" Return="asyncNoWait" />
+    <!-- RELAUNCH=1 and the installation failed (the fatal-error termination action, InstallExecuteSequence -3): start
+         the version that is installed now, which after the rollback is the one the shell's update replaced, so that
+         the person is not left without Yanki after Restart Manager closed it. Type 34 (an executable by its path in
+         INSTALLDIR) + asyncNoWait, immediate, as the installing user: not type 18, which names the file of this
+         package's component (not installed when the installation failed). The same conditions as LaunchAfterUpdate,
+         and INSTALLDIR resolved (CostFinalize ran): a failure before that is reported while the shell still watches
+         the installer and never closed it. The started shell reads what happened from its own record (a failure:
+         the note, no retry on its own) and a start that finds the shell still running changes nothing (restart.rs).
+         The two never both run: one installation ends either in success or in a fatal error. -->
+    <CustomAction Id="LaunchAfterFailedUpdate" Directory="INSTALLDIR"
+                  ExeCommand="&quot;[INSTALLDIR]yanki-desktop.exe&quot; --after-update"
+                  Execute="immediate" Return="asyncNoWait" />
     <InstallExecuteSequence>
       <Custom Action="LaunchAfterUpdate" After="InstallFinalize"
               Condition="RELAUNCH = &quot;1&quot; AND NOT ALLUSERS AND NOT REMOVE~=&quot;ALL&quot; AND UserSID &lt;&gt; &quot;S-1-5-18&quot;" />
+      <Custom Action="LaunchAfterFailedUpdate" OnExit="error"
+              Condition="RELAUNCH = &quot;1&quot; AND NOT ALLUSERS AND NOT REMOVE~=&quot;ALL&quot; AND UserSID &lt;&gt; &quot;S-1-5-18&quot; AND INSTALLDIR" />
     </InstallExecuteSequence>
 
     <!-- %ProgramFiles%\Yanki\Desktop per machine, %LocalAppData%\Programs\Yanki\Desktop per user (Windows Installer
