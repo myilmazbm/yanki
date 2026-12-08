@@ -58,10 +58,16 @@ yazılmaz, notlar laboratuvarda kalır.
 - [ ] `DOMAIN\kullanici` ya da boşluklu ad: form biçim uyarısı verir, istek gitmez.
 - [ ] Parola alanı tarayıcının parola yöneticisine önerilir (`autocomplete`), sayfa kaynağında ya da adreste parola yok.
 - Not edilecekler: LDAPS ya da imzalı bind, ilk girişin süresi, görülen her ileti.
+- Laboratuvarda koşuldu (2026-12-08, `docs/m4-measurements.md` §9.5): kurulu Edge, başsız, düğümün sertifikası yalnız
+  deneme bağlamınca kabul edildi. Bu bölümün maddeleri geçti (boşluklu ad ve sayfa kaynağı denenmedi, adres denendi).
+  "Çok fazla deneme" iletisi kalan süreyi saniye olarak verir ("… 899 saniye sonra yeniden deneyin."). "Her yöntemden
+  sonra"nın ilki ve üçüncüsü geçti (konsolda yalnız beklenen 401/429 ve kesilen Windows denemesi); ikincisinin iletisi
+  panelden iptalle değil, dizinde devre dışı bırakılıp eşitlenen kullanıcıda görüldü.
 
 ## Her yöntemden sonra
 
 - [ ] Sohbet listesi, bir sohbet açma ve bir mesaj gönderme çalışır (WebSocket çerezle bağlanır).
-- [ ] Yönetici panelinden oturum iptal edilir: açık sekme giriş sayfasına döner, "Oturumunuz sonlandırıldı" der.
+- [ ] Yönetici panelinden oturum iptal edilir: açık sekme giriş sayfasına döner, "Oturumunuz kapatıldı. Devam etmek için
+      yeniden giriş yapın." der (laboratuvarda, dizinde devre dışı bırakılıp eşitlenen kullanıcının açık sayfasında görüldü).
 - [ ] Geliştirici araçları konsolunda içerik güvenliği politikası ihlali yok.
 - Sonuç (yöntem başına geçti/kaldı ve notlar) pilot kaydına yazılır; kalan her madde lidere gider.

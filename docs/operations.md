@@ -255,11 +255,12 @@ sc.exe qc Yanki            # START_TYPE AUTO_START (DELAYED)
 
 Bilinen açıklar:
 
-- Hata bayrağı iki kurulum yolunda da okunarak ve betiklerin kuru çalıştırmalarıyla doğrulandı (`Install-Yanki.ps1
-  -WhatIf`, `Test-Msi.ps1`'in tablo denetimleri); gerçek bir servis kurulumunda henüz görülmedi. `Test-Msi.ps1
-  -RehearseService` (CI koşucusu ya da atılabilir VM) MSI'yi gerçekten kurar, bayrağı, temiz durdurmanın yeniden
-  başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını denetler. Sonuncusu çalışan
-  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2).
+- Hata bayrağı iki kurulum yolunda da gerçek bir servis kurulumunda görüldü (2026-12-08, laboratuvarın sınama düğümü):
+  `Test-YankiInstall.ps1` ve `Test-Msi.ps1 -RehearseService` bayrağı, tam açılmış düğümün temiz durdurmasının yeniden
+  başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını gösterdi; sonuncusu çalışan
+  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2). Açılmakta olan düğüme
+  verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; `docs/m4-measurements.md`
+  §9.3).
 - MSI'nin kendi servis durdurması boşaltmayı (`DrainSeconds`, varsayılan 30 sn) beklemek
   için tasarlanmamıştır. **Bir kez ölçüldü** (2026-11-25, laboratuvar VM'i, Windows Server
   2025): çalışan bir düğümde `msiexec /x … /qn /norestart` 31,3 sn sonra 0 koduyla çıktı;
@@ -353,7 +354,8 @@ yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir
 `/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,
 5/10/30 sn kurtarma ayarını, hata bayrağını ve `Stop-Service`'in 0 ile bitip yeniden başlatılmadığını, betik yolunda
 ayrıca indeks klasörünün korumalı ACL'ini, `msalruntime.dll`'in kurulmadığını ve `LICENSE.txt` ile
-`THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler henüz bir VM'de koşmadı). `-UpgradeMsiPath` ile
+`THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler 2026-12-08'de laboratuvarın sınama düğümünde,
+Windows Server 2025 ve SQL Server 2022 ile, yükseltme alt adımıyla birlikte koştu ve hepsi geçti; `docs/m4-measurements.md` §9.2). `-UpgradeMsiPath` ile
 verilen daha yüksek sürümlü ikinci bir MSI (`Build-Msi.ps1 -Version 0.1.1 -SkipPublish`),
 özel `SERVICE_ACCOUNT` ve `DATADIR` ile kurulmuş bir düğümün bu iki değeri vermeden
 yükseltildiğinde hesabını, `--data-dir`'ini ve kurtarma ayarını koruduğunu denetler. Servis
@@ -1180,7 +1182,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Belirti | Muhtemel sebep | Bakılacak yer |
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
-| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023), servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5) | Düğüm logunda olay 3851 (Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
+| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5) | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
@@ -1304,7 +1306,10 @@ dediğimiz her değer, aksi yazmadıkça, 2026-11-26'daki son tam koşudandır (
 LDAP formu düz HTTP'yi reddeder (`403 https_required`); tek istisna `Yanki:Server:AllowInsecureHttp=true` olan
 laboratuvar düğümüdür. Sertifika bölüm 3'teki gibi `LocalMachine\My`'den okunur; SAN'lar istemcilerin kullandığı her adı
 (ve IP ile bağlanılacaksa adresi) taşır. Laboratuvar kabulü kendinden imzalı bir sertifikayla yapıldı; sürücü onu
-parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven deposuna sertifika eklenmez.
+parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven deposuna sertifika eklenmez. Dikkat:
+`New-SelfSignedCertificate -CertStoreLocation Cert:\LocalMachine\My` aynı sertifikanın bir kopyasını
+`LocalMachine\CA`'ya (ara sertifika yetkilileri) da koyar (laboratuvarda 2026-12-08'de görüldü); sertifikayı ürettikten
+hemen sonra o kopyayı silin, işiniz bitince `My`'deki asıl sertifikayı da.
 
 ### 11.3 Active Directory kimlik kaynağı
 
@@ -1611,13 +1616,14 @@ için Information düzeyinde bir log satırı yazılır.
 
 ### 12.5 Çıkış kodu
 
-`yanki serve` (ve servis) bir arka plan hizmeti çöktüğünde kendini durdurur (hata Critical düzeyinde loglanır). Durma başladığı
+`yanki serve` (ve servis) bir arka plan hizmeti çöktüğünde kendini durdurur (hata Critical düzeyinde loglanır; JSON logda düzey `Fatal` yazar). Durma başladığı
 anda görevi başarısız biten bir hizmet varsa (hata ya da durma istenmeden gelen iptal) süreç **4** (`ServiceFailed`) koduyla çıkar; servis olarak çalışırken Hizmet Denetim
 Yöneticisi'ne son `SERVICE_STOPPED` durumunda **1067** bildirilir (aşağıda, "Sistem günlüğünde ne görünür"; SCM sürecin dönüş
 değerini değil bu durumu okur). Operatörün ya da
-SCM'nin istediği durdurma 0 ile biter. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
+SCM'nin istediği durdurma, açılışını bitirmiş düğümde, 0 ile biter; açılmakta olan düğümde bugün 4 ile biter ve
+kurtarma eylemi onu yeniden başlatır (laboratuvarda görüldü, `docs/pilot.md` açık A2). Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
 kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarlar, bölüm 4.1 "Hata bayrağı"). Mesh döngüsünün
-kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
+kendi korumasındaki bir çöküş (Critical log, JSON logda `Fatal`; host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
 (T11); SCM'ye yine 1067 bildirilir. Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.
 
@@ -1626,14 +1632,17 @@ kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServ
 yoktur (yalnız `ExitCode` özelliği var; .NET 10.0.15'te bakıldı), o alana yazmak sınıfın özel alanına yansıma ile dokunmak
 olurdu. Service Control Manager bildirilen kodu bir Win32 hatası sayar ve Sistem günlüğüne o hatanın sistem metniyle yazar
 (olay 7023). Sürecin kodu 4 orada *"The system cannot open the file"* diye okunur ve yöneticiyi olmayan bir dosya sorununa
-gönderirdi; bu yüzden düğüm SCM'ye 4'ü değil, metni doğru olan **1067**'yi (ERROR_PROCESS_ABORTED) bildirir. Satır şuna
-benzer: *"The Yanki service terminated with the following error: The process terminated unexpectedly."* Bu, düğümün kendini
-durdurduğu anlamına gelir (süreç gerçekten çöktüğünde SCM 7023 değil 7031/7034 yazar); `sc.exe query Yanki` durmuş
+gönderirdi; bu yüzden düğüm SCM'ye 4'ü değil, metni doğru olan **1067**'yi (ERROR_PROCESS_ABORTED) bildirir. Laboratuvarda
+görülen satır (2026-12-08, Windows Server 2025): *"The Yanki service terminated with the following error: The process
+terminated unexpectedly."* (7023) ve aynı saniyede, kurtarma eylemi çalıştığı için, **7031**: *"The Yanki service terminated
+unexpectedly. It has done this 1 time(s). The following corrective action will be taken in 5000 milliseconds: Restart the
+service."* Yani düğümün kendini durdurduğu yerde 7023'ün ardından 7031 de gelir. Ayırt eden 7023'tür: 7023 varsa düğüm
+kendini durdurmuştur; 7023 olmadan yalnız 7031/7034 varsa süreç gerçekten çökmüştür (bu laboratuvarda görülmedi). `sc.exe query Yanki` durmuş
 serviste `WIN32_EXIT_CODE` alanında 1067 gösterir. Sürecin kendi kodu 4 kalır (komut satırında `yanki serve` ya da süreci izleyen
-bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (Critical; düşen hizmetin ya da
-mesh döngüsünün adı) ve aynı satır Uygulama günlüğünde (kaynak `Yanki`) yer alır. Kurtarma eylemleri bu durumda çalışır
-(hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar;
-gerçek satır ancak prova CI'da koştuğunda kayda geçer.
+bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (JSON logda `Fatal`, logging düzeyi Critical; düşen hizmetin ya da
+mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`, düzeyi Error) yer alır; oradaki olay numarası 3851
+değildir (laboratuvarda 62525), metinle aranır. Kurtarma eylemleri bu durumda çalışır
+(hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
 
 **Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
 (`docs/configuration.md`, M3 seçenekleri): düğüm açıldıktan o kadar saniye sonra bir arka plan hizmeti bilerek hata verir
