@@ -525,11 +525,11 @@ internal static class NodeTrail
             return lines;
         }
 
-        private void Add(string template, string line)
+        private void Add(string template, bool secret, string line)
         {
             lock (_lines)
             {
-                if (LooksSecret(line))
+                if (secret || LooksSecret(line))
                 {
                     _dropped++;
                     return;
@@ -568,11 +568,15 @@ internal static class NodeTrail
 
                 // The template a structured call carries ({OriginalFormat}), else the event id, else the message: with the
                 // category, what makes two lines repeats of each other.
-                string template = state is IReadOnlyList<KeyValuePair<string, object?>> values
-                    && values.FirstOrDefault(static pair => pair.Key == "{OriginalFormat}").Value is string format
-                        ? format
-                        : eventId.Id != 0 ? eventId.Id.ToString(CultureInfo.InvariantCulture) : message;
-                node.Add(category + " " + template, string.Create(
+                var values = state as IReadOnlyList<KeyValuePair<string, object?>>;
+                string template = values?.FirstOrDefault(static pair => pair.Key == "{OriginalFormat}").Value is string format
+                    ? format
+                    : eventId.Id != 0 ? eventId.Id.ToString(CultureInfo.InvariantCulture) : message;
+
+                // A credential passed as a structured property ({Password}) is rendered as its bare value: the property's
+                // name is judged as a JSON file line's would be.
+                bool secretProperty = values?.Any(static pair => LooksSecret("\"" + pair.Key + "\":")) == true;
+                node.Add(category + " " + template, secretProperty, string.Create(
                     CultureInfo.InvariantCulture,
                     $"{node._time.GetUtcNow():HH:mm:ss.fff} {logLevel} [{category}] {eventId.Id}: {message}{(exception is null ? string.Empty : " | " + exception.GetType().Name + ": " + exception.Message)}"));
             }
