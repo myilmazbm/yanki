@@ -54,10 +54,10 @@ pub enum Registration {
 }
 
 pub fn registration(close_app: bool, handed_over: bool, test: bool) -> Registration {
-    if test {
-        Registration::TestRun
-    } else if !close_app {
+    if !close_app {
         Registration::NotAnInstallersClose
+    } else if test {
+        Registration::TestRun
     } else if handed_over {
         Registration::OwnUpdate
     } else {
@@ -177,6 +177,8 @@ mod tests {
         // The shell's own update: the package's actions bring it back, so Restart Manager must not as well.
         assert_eq!(registration(true, true, false), Registration::OwnUpdate);
         assert_eq!(registration(true, false, true), Registration::TestRun);
+        // A test run's session words carry no close request: nothing is logged for them.
+        assert_eq!(registration(false, false, true), Registration::NotAnInstallersClose);
     }
 
     #[test]
