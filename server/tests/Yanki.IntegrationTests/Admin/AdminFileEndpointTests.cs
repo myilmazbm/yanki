@@ -3,9 +3,11 @@ using System.Globalization;
 using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
+using Xunit.Abstractions;
 using Yanki.Data.Modeling;
 using Yanki.IntegrationTests.Data;
 using Yanki.IntegrationTests.Files.Uploads;
+using Yanki.IntegrationTests.Host;
 using Yanki.Server.AdminFiles;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
@@ -20,7 +22,7 @@ namespace Yanki.IntegrationTests.Admin;
 /// filtered index and carries only what its purpose needs (never a name, conversation or message). Who may call the
 /// routes at all: <c>AdminAuthorizationTests</c> (these routes are in its table).
 /// </summary>
-public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private const long OneMiB = 1024 * 1024;
 
@@ -32,10 +34,13 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClas
         string suffix = Guid.NewGuid().ToString("N")[..6];
         UploadNode? a = null;
         UploadNode? b = null;
+        var trail = new NodeLogTrail(output);
         try
         {
             a = await UploadNode.StartAsync(fixture.ConnectionString, share, "admin-files-a-" + suffix);
+            trail.Watch("A", a.LogDirectory);
             b = await UploadNode.StartAsync(fixture.ConnectionString, share, "admin-files-b-" + suffix);
+            trail.Watch("B", b.LogDirectory);
             Guid[] users = await fixture.CreateUsersAsync(2, "admin-files-" + suffix + "-", CancellationToken.None);
             Guid admin = users[0];
             Guid uploader = users[1];
@@ -68,6 +73,8 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClas
             Answer onA = await OpenTwoMiBAsync(uploaderOnA, conversation);
             Assert.Equal((422, "limit_exceeded"), (onA.Status, onA.Code));
             var waited = Stopwatch.StartNew();
+            TimeSpan limit = Yanki.Files.FilePolicyReader.CacheFor + TimeSpan.FromSeconds(10);
+            var unavailable = new List<string>();
             while (true)
             {
                 Answer onB = await OpenTwoMiBAsync(uploaderOnB, conversation);
@@ -77,10 +84,51 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClas
                     break;
                 }
 
-                Assert.Equal(201, onB.Status);
-                Assert.True(waited.Elapsed < Yanki.Files.FilePolicyReader.CacheFor + TimeSpan.FromSeconds(10), "node B still applies the old limit");
-                await CancelAsync(uploaderOnB, onB.Upload.GetProperty("id").GetGuid());
+                Assert.True(
+                    waited.Elapsed < limit,
+                    $"node B still applies the old limit (last answer {onB.Status} {onB.Body}; {unavailable.Count} answer(s) were 503 meanwhile)");
+                if (onB.Status == 503)
+                {
+                    // Temporarily unavailable (docs/protocol.md "Hata eşlemesi": a client tries again after a pause), for
+                    // example the session lookup of a node whose SQL answers slowly. Within the loop's own time limit only.
+                    Assert.True(onB.Code == "unavailable", $"open on B: {onB.Status} {onB.Body}");
+                    unavailable.Add(Retried("open", waited.Elapsed));
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                    continue;
+                }
+
+                Assert.True(onB.Status == 201, $"open on B after {waited.Elapsed.TotalSeconds:0.0} s: {onB.Status} {onB.Body}");
+
+                // The opened upload is cancelled, not left behind; the cancel meets the same slow session lookup the open can.
+                Guid opened = onB.Upload.GetProperty("id").GetGuid();
+                while (true)
+                {
+                    Answer cancelled = await CancelAsync(uploaderOnB, opened);
+                    if (cancelled.Status == 204)
+                    {
+                        break;
+                    }
+
+                    Assert.True(
+                        cancelled.Status == 503 && cancelled.Code == "unavailable" && waited.Elapsed < limit,
+                        $"cancel on B after {waited.Elapsed.TotalSeconds:0.0} s: {cancelled.Status} {cancelled.Body}");
+                    unavailable.Add(Retried("cancel", waited.Elapsed));
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                }
+
                 await Task.Delay(TimeSpan.FromSeconds(1));
+            }
+
+            if (unavailable.Count > 0)
+            {
+                // The run says it needed a retry, and the nodes' warnings say which 503 it was (the session lookup and SQL
+                // log other events than the share being reported down): the same trail a failure writes.
+                string retried = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"WARNING: node B answered 503 unavailable {unavailable.Count} time(s) during the wait ({string.Join(", ", unavailable)}) and the test tried again; the nodes' logs follow in the test's output.");
+                output.WriteLine(retried);
+                await Console.Error.WriteLineAsync(retried);
+                trail.Write();
             }
 
             // The audit row: who, from what (the defaults: no row before), to what; the same values again write none.
@@ -115,6 +163,10 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClas
             Assert.Equal("1048576", after.Json.GetProperty("maxFileBytes").GetString());
             Assert.False(after.Json.GetProperty("unscannedDownloadAllowed").GetBoolean());
             Assert.Equal(1, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM audit_logs WHERE action = N'file_policy.update'", CancellationToken.None));
+        }
+        catch (Exception) when (trail.WriteOnFailure())
+        {
+            throw;
         }
         finally
         {
@@ -369,6 +421,9 @@ public sealed class AdminFileEndpointTests(YankiDatabaseFixture fixture) : IClas
 
     private static Task<Answer> OpenTwoMiBAsync(HttpClient http, Guid conversation) =>
         OpenAsync(http, new { conversationId = conversation, name = "sunum.pdf", mediaType = "application/pdf", size = (2 * OneMiB).ToString(CultureInfo.InvariantCulture) });
+
+    private static string Retried(string what, TimeSpan at) =>
+        string.Create(CultureInfo.InvariantCulture, $"{what} at {at.TotalSeconds:0.0} s");
 
     private static string PolicyBody(string maxFileBytes, string blockedJson, bool allow, string revision) =>
         $$"""{"maxFileBytes":"{{maxFileBytes}}","blockedExtensions":{{blockedJson}},"unscannedDownloadAllowed":{{(allow ? "true" : "false")}},"revision":"{{revision}}"}""";

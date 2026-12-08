@@ -32,6 +32,9 @@ internal sealed class UploadNode : IAsyncDisposable
 
     public Uri Address => RoleHost.ClientAddress(App);
 
+    /// <summary>The node's log folder (<see cref="NodeLogTrail.Watch"/>); deleted with the node.</summary>
+    public string LogDirectory => Path.Combine(_dataDirectory, "logs");
+
     /// <summary>Starts a node with <paramref name="roles"/> on <paramref name="connectionString"/> and <paramref name="share"/>.</summary>
     public static Task<UploadNode> StartAsync(string connectionString, string share, string nodeId, string roles = "api", params string[] settings) =>
         StartAsync(connectionString, share, nodeId, roles, services: null, settings);
@@ -51,6 +54,9 @@ internal sealed class UploadNode : IAsyncDisposable
                 $"Yanki:Files:ShareUnc={share}",
                 "Yanki:Files:ShareProbeIntervalSeconds=5",
                 $"Yanki:Node:Id={nodeId}",
+
+                // Warnings and above (every reason of a 503, and the 5xx request line): a failed test's NodeLogTrail shows them.
+                "Yanki:Logging:MinimumLevel=Warning",
                 .. settings,
             ]);
         try
@@ -184,18 +190,42 @@ internal static class UploadClient
     public static int[] ReceivedParts(Answer state) =>
         state.Upload.GetProperty("receivedParts").EnumerateArray().Select(static p => p.GetInt32()).ToArray();
 
-    /// <summary>Creates a group of <paramref name="members"/> through the chat API and returns its id.</summary>
+    /// <summary>
+    /// Creates a group of <paramref name="members"/> through the chat API and returns its id. A <c>503 unavailable</c> (for
+    /// example a session lookup on a node whose SQL answers slowly) is tried again as the protocol tells a client to: the
+    /// same <c>requestId</c> after a pause (the create is idempotent on it), at most <see cref="CreateGroupRetries"/> times,
+    /// each retry written to the process's stderr (the run's own output on CI), so a run that needed one says so.
+    /// </summary>
     public static async Task<Guid> CreateGroupAsync(HttpClient owner, params Guid[] members)
     {
-        using HttpResponseMessage response = await owner.PostAsJsonAsync(
-            new Uri("/api/v1/conversations/group", UriKind.Relative),
-            new { requestId = Guid.NewGuid(), memberUserIds = members, title = "dosyalar" },
-            CancellationToken.None);
-        string text = await response.Content.ReadAsStringAsync(CancellationToken.None);
-        Assert.True(response.IsSuccessStatusCode, $"create group: {(int)response.StatusCode} {text}");
-        using JsonDocument body = JsonDocument.Parse(text);
-        return body.RootElement.GetProperty("conversation").GetProperty("id").GetGuid();
+        var request = new { requestId = Guid.NewGuid(), memberUserIds = members, title = "dosyalar" };
+        TimeSpan pause = TimeSpan.FromMilliseconds(250);
+        for (int attempt = 0; ; attempt++)
+        {
+            using HttpResponseMessage response = await owner.PostAsJsonAsync(
+                new Uri("/api/v1/conversations/group", UriKind.Relative),
+                request,
+                CancellationToken.None);
+            string text = await response.Content.ReadAsStringAsync(CancellationToken.None);
+            if (response.IsSuccessStatusCode)
+            {
+                using JsonDocument body = JsonDocument.Parse(text);
+                return body.RootElement.GetProperty("conversation").GetProperty("id").GetGuid();
+            }
+
+            Assert.True(
+                (int)response.StatusCode == 503 && attempt < CreateGroupRetries && new Answer(503, text).Code == "unavailable",
+                string.Create(CultureInfo.InvariantCulture, $"create group after {attempt + 1} attempt(s): {(int)response.StatusCode} {text}"));
+            await Console.Error.WriteLineAsync(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{DateTime.UtcNow:O} WARNING: create group answered 503 unavailable (retry {attempt + 1} of at most {CreateGroupRetries}), tried again with the same requestId after {pause.TotalMilliseconds} ms"));
+            await Task.Delay(pause);
+            pause *= 2;
+        }
     }
+
+    /// <summary>How many times <see cref="CreateGroupAsync"/> retries a <c>503 unavailable</c> (pauses 0.25 s doubling: 7.75 s in all).</summary>
+    internal const int CreateGroupRetries = 5;
 
     /// <summary>The path of <paramref name="key"/> under <paramref name="share"/>.</summary>
     public static string PathOf(string share, string key) => Path.Combine(share, key.Replace('/', Path.DirectorySeparatorChar));
