@@ -1671,6 +1671,20 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Hizmet hesabının hakları**: kök klasörde ve altında değiştirme (Modify): dosya ve klasör oluşturma, yazma, okuma, silme,
   yeniden adlandırma. Kökü Yankı oluşturmaz; yoksa pay "erişilemez" sayılır. Paylaşım izni ve NTFS izni birlikte bu hakları
   vermelidir.
+- **Payı açan sunucu**: Windows Server 2025'te ilk SMB payı (gizli `$` payı da) açılınca Windows dosya sunucusu rol
+  hizmetini kurulu işaretler (`FS-FileServer`) ve güvenlik duvarına kurallar ekler: Domain profilinde açık "File and Printer
+  Sharing (Restrictive)" kuralları ve her profilde açık "File Server Remote Management" (DCOM, WMI, SMB) kuralları; payı
+  kaldırmak bunları geri almaz (laboratuvarda görüldü, `docs/m4-measurements.md` §10.1). Pay çoğu kurulumda zaten olan bir
+  dosya sunucusundadır; bir sunucuda ilk payı açan yönetici bu değişikliği bilmelidir.
+- **Bilinen kusur (karar bekliyor): gerçek zamanlı virüs koruması zararlı bir dosyayı Yankı'dan önce alırsa.** Laboratuvarda,
+  payın düğümün kendi yerel klasörü olduğu tek bir denemede, düğümün Defender'ı sınama metnini taşıyan parçayı yazıldığı
+  geçici dosyada Yankı'nın kendi taramasından önce aldı. Tamamlama o zaman `503` döndü ("pay ulaşılamıyor"; pay
+  erişilebilirdi), düğüm logunda 4010 ve 4011 göründü, dosya hiçbir mesaja bağlanamadı, ne olay 4301 ne denetim kaydı
+  yazıldı; ek bir saat "taranıyor" kaldı ve süpürücü her 10 dakikada 4073 yazdı, sonra panelde "taranamadı (süre)" oldu.
+  Algılama Defender'ın kendi günlüğündedir (`docs/m4-measurements.md` §10.3 (d)). Bu bir ürün kusurudur, beklenen davranış
+  değildir: protokolün "dosya gitti" için ayrı bir yanıtı yoktur ve düzeltmesi bekleniyor. Gerçek bir UNC payında (dosya
+  sunucusunun koruması) aynı yarışın olup olmadığı gösterilmedi. Böyle bir 4011 görürseniz Defender'ın Operational
+  günlüğünde aynı anda bir 1116 arayın.
 - **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
   durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
@@ -1891,7 +1905,8 @@ kaldırmak M3'teki gibi bir katılımcının kopyaladığı bağlantıyla modera
 - **Taranmayan**: tarama kapalı ya da kanıt geçersizdi (satırın nedeni ve düğümü hangisi olduğunu söyler; ekranın üstü
   düğümün kanıtını gösterir). Önce nedeni giderin; kanıt yenilendikten sonra tamamlanan dosyalar taranır, önceden
   "taranmadı" bitenler yeniden taranmaz. Bu dosyaların indirilmesine izin vermek ancak riskin bilinerek kabul edildiği
-  durumda "taranmadan indirilebilir"le yapılır.
+  durumda "taranmadan indirilebilir"le yapılır: kanıtı geçersiz düğümde Yankı dosyaları hiç taramamıştır, zararlı bir dosya da
+  indirilir (§14.1).
 
 **Sayılar**: ekranın sonunda dakikalık dosya serileri son 24 saat için, Metrikler ekranındaki gibi düğüm başına çizilir:
 zararlı ve taranamayan dosyalar (`files.verdicts{outcome=…}`), denetim süresi (`files.check_ms`, p99), yükleme parçası süresi
@@ -1916,7 +1931,20 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
 kanıtı varken** "temiz" der: standart antivirüs sınama metni, dosya sınırı büyüklüğündeki bir bellek arabelleğinin **sonunda**
 algılanmıştır ve kanıt, şu an kayıtlı sağlayıcının kimliği ve sürümüyle (`scanner_proofs`) saklanmıştır. Kanıt yoksa, başka bir
 sağlayıcı ya da sürümle yapılmışsa, dosya sınırını (ya da dosyayı) kapsamıyorsa ya da tarama sırasında sağlayıcı değiştiyse
-dosya **taranmadı** biter.
+dosya **taranmadı** biter. **Uyarı:** geçerli kanıt yokken düğüm sağlayıcıyı **hiç çağırmaz** (yalnız SHA-256 hesaplanır):
+zararlı bir dosya da "taranmadı" biter ve "taranmadan indirilebilir" açıksa herkese indirilir; o durumda Yankı hiçbir tarama
+yapmaz, tek koruma sunucuların kendi gerçek zamanlı korumasıdır. (Kanıtsız düğümün de sağlayıcıyı çağırıp bir algılamayı
+uygulaması, "temiz" hiç yazmadan, açık bir tasarım sorusudur: `docs/m4-measurements.md` §10.5.)
+
+**Laboratuvarda görülen** (2026-12-08, `docs/m4-measurements.md` §10.3): Windows Server 2025 üzerindeki Defender, platform
+4.18.26100.4 ve motor 1.1.26100.4 sürümleriyle (imzalar güncel), sınama metnini yalnız arabelleğin **başındayken** algıladı;
+69 baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Sınama dosyasının tanımı da
+metnin dosyanın başında durmasını ister; bir arabelleğin sonunda algılayan bir Defender sürümü şimdiye dek gösterilmedi.
+Böyle bir düğümde kanıt yalnız 68 baytlık bir dosya sınırında geçerli olur, varsayılan sınırda `doctor --prove-scanner`
+"did NOT detect" der ve dosyalar "taranmadı" biter. Kanıtın bu kuralı yeniden kararlaştırılacaktır (`docs/m4-plan.md` T13).
+`doctor --prove-scanner` algılamıyorsa önce Defender'ın platform ve motor sürümlerinin güncel olduğunu denetleyin (imzalardan
+ayrı güncellenirler; `Get-MpComputerStatus` `AMProductVersion`, `AMEngineVersion`), güncelleyip kanıtı yeniden deneyin;
+güncellemenin sonucu değiştirdiği gösterilmedi. "Taranmadan indirilebilir"i açmadan önce yukarıdaki uyarıyı okuyun.
 
 ### 14.2 Kurulumdan sonra operatörün yapacakları
 
@@ -1934,8 +1962,12 @@ dosya **taranmadı** biter.
    Komut dosya sınırı (varsayılan 100 MiB) büyüklüğünde bir bellek arabelleği ayırır, sonuna standart sınama metnini koyar,
    tek çağrıyla taratır ve sonucu (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu
    basar. Diske hiçbir şey yazılmaz. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
-   yazabilir ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Algılanmazsa çıkış kodu 0 değildir
-   ve o düğümdeki dosyalar "taranmadı" biter.
+   yazar ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Laboratuvarda her algılayan kanıt
+   Defender'ın Operational günlüğüne bir **1116** (Warning, `Virus:DOS/EICAR_Test_File`, kaynak AMSI, yol
+   `amsi:_\Device\…\yanki.exe`, kullanıcı komutu çalıştıran hesap) ve 9–12 sn sonra bir **1117** ("Action: Quarantine",
+   başarılı; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazdı ve algılama geçmişine bir öğe ekledi; her yeni
+   kanıt aynısını yeniden ekler. Algılamayan deneme Defender'da iz bırakmaz. Algılanmazsa çıkış kodu 0 değildir ve o
+   düğümdeki dosyalar "taranmadı" biter (bir neden §14.1'in sonunda).
 4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
 
 Hizmet sınama metnini **kendiliğinden taramaz** (her açılışta bir algılama olayı üretmesin diye). Kanıtı yalnız operatör
@@ -2020,6 +2052,7 @@ saatte taranamayan dosya varsa Warning.
   dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
 - **Taranmadı**: tarama kapalı ya da düğümün geçerli kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif). Dosya her yerde "taranmadı" diye işaretli görünür ve yalnız
   yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa indirilebilir (K5); varsayılan olarak indirilemez.
+  Kanıt yokken düğüm tarayıcıyı hiç çağırmadığı için ayar açıkken zararlı bir dosya da indirilir (§14.1).
   Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.
 
 ### 14.6 Kuyruk, olaylar ve metrikler
