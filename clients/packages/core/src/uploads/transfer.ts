@@ -23,11 +23,14 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  *   bytes go**: after a `503 unavailable` on a part or the completion the upload waits by reading its
  *   state (one small request per waiting upload per back-off interval) and sends again only once the
  *   state no longer carries `unavailable` ("Yükleme (T8)"). A state read that says so at a resume (a
- *   reload, the person's retry, after a lost connection) waits the same way before any part. A "yes"
- *   that the next send finds false again (two nodes that disagree for a moment, a flapping share)
- *   doubles the "yes" answers in a row needed before the next send (2, 4, 8, at most 16), until a
- *   part or the completion goes through. An older server never writes the flag: every "yes" is then
- *   such a flap, and the same doubling bounds what it costs. What ends such a wait besides the server
+ *   reload, the person's retry, after a lost connection) waits the same way before any part. A part
+ *   that a "yes" let go and that gets `503 unavailable` again (two nodes that disagree for a moment, a
+ *   flapping share) is a flap: before the part goes again the upload asks at least 2, 4, 8, at most
+ *   16 questions, counted whatever they answer, and sends on the first "yes" after them, so a "yes"
+ *   after a long outage sends at once. Flaps count until a part or the completion goes through; no
+ *   other failure counts as one. The completion carries no body: it goes again on the first "yes"
+ *   and is never a flap. An older server never writes the flag: every "yes" is then a flap, and the
+ *   same doubling bounds what it costs. What ends such a wait besides the server
  *   coming back: the abort (at once, also in the middle of a wait), the level, and every answer that
  *   is not `503 unavailable`: the server's expiry is `410` (a part or the open session 24 hours after
  *   the open; once the completion has begun, the attachment row written, 7 days after that), a cancel
@@ -165,7 +168,7 @@ export class Transfer {
   /** Waits in a row (every transient failure): the back-off's step. */
   private waits = 0;
   private unavailable = false;
-  /** The state's "yes" answers acted on since the last progress (each send they let go failed). */
+  /** Parts a "yes" let go that got `503 unavailable` again, since the last progress (at most 4). */
   private flaps = 0;
 
   constructor(
@@ -201,22 +204,21 @@ export class Transfer {
   /**
    * After `503 unavailable` (`cause`) on a part or the completion of upload `id`, or a state read
    * that said so: waits and reads the state, again and again, until it no longer says
-   * `unavailable` (as many times in a row as the flaps require). Sends nothing but state reads.
+   * `unavailable` and at least `needed` questions were asked (whatever they answered: the flaps'
+   * bound, not "yes" answers in a row). Sends nothing but state reads.
    */
-  private async untilServerTakes(id: string, cause?: YankiApiError): Promise<UploadState> {
-    const { api, signal } = this.options;
-    const needed = 2 ** this.flaps;
-    let yes = 0;
-    for (;;) {
+  private async untilServerTakes(
+    id: string,
+    cause?: YankiApiError,
+    needed = 2 ** this.flaps,
+  ): Promise<UploadState> {
+    for (let asked = 1; ; asked++) {
       await this.backOff(cause);
-      const state = await this.retrying(() => api.state(id, signal), false);
-      if (state.completed) return state;
-      yes = state.unavailable === true ? 0 : yes + 1;
-      if (yes >= needed) {
-        // A 503 to the send this "yes" lets go is a flap: the next wait needs twice as many (at most 16).
-        this.flaps = Math.min(this.flaps + 1, 4);
-        return state;
-      }
+      const state = await this.retrying(
+        () => this.options.api.state(id, this.options.signal),
+        false,
+      );
+      if (state.completed || (state.unavailable !== true && asked >= needed)) return state;
     }
   }
 
@@ -284,7 +286,8 @@ export class Transfer {
         this.aborted();
         if (!transient(error)) throw error;
         if (waitOn !== undefined && asksToWait(error)) {
-          const state = await this.untilServerTakes(waitOn, error);
+          // No body to save: the first "yes" lets it go, and its 503 is no flap.
+          const state = await this.untilServerTakes(waitOn, error, 1);
           if (state.completed) {
             this.moved();
             return state as T;
@@ -380,7 +383,10 @@ export class Transfer {
         if (!transient(error)) throw error;
         if (asksToWait(error)) {
           // The server said "wait": no part goes until its state says it takes files again (the
-          // answer also says whether the part was recorded meanwhile).
+          // answer also says whether the part was recorded meanwhile). A send after a wait went on a
+          // "yes" of the state (only a state read without "unavailable" lets a part go): its 503 is
+          // a flap. The first 503 since the last progress is not.
+          if (this.waits > 0) this.flaps = Math.min(this.flaps + 1, 4);
           state = await this.untilServerTakes(state.id, error);
           continue;
         }

@@ -323,6 +323,54 @@ describe('upload: resume after a network cut (exit line 2)', () => {
     expect(w.server.uploads.filter(isPart).at(-1)?.status).toBe(204);
   });
 
+  /** The state reads before each request that `is` picks. */
+  const questionsBefore = (w: World, is: (r: FakeUploadRequest) => boolean): number[] => {
+    const between: number[] = [];
+    let run = 0;
+    for (const r of w.server.uploads) {
+      if (isState(r)) run += 1;
+      if (is(r)) {
+        between.push(run);
+        run = 0;
+      }
+    }
+    return between;
+  };
+
+  it('sends the part on the first "yes" after a long outage, flaps or not', async () => {
+    const w = await world();
+    // Two flaps at the start (the first three sends get 503), then twenty "no" answers, then "yes".
+    let gets = 0;
+    let puts = 0;
+    w.server.cutUpload = (request) => {
+      if (isState(request)) gets += 1;
+      if (isPart(request)) puts += 1;
+      w.server.reference.shareUnavailable = isPart(request) ? puts <= 3 : gets > 3 && gets < 24;
+      return undefined;
+    };
+    w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
+    await until(w, () => w.sender.sets().length === 0, 'the set is queued', 5_000);
+    // Four questions were due after the second flap; they were asked during the outage, so the
+    // twenty-fourth question, the first "yes", let the part go.
+    expect(questionsBefore(w, isPart)).toEqual([0, 1, 2, 21]);
+    expect(w.server.uploads.filter(isPart).map((r) => r.status)).toEqual([503, 503, 503, 204]);
+  });
+
+  it('asks the completion again on the first "yes", without doubling', async () => {
+    const w = await world();
+    // The completion gets 503 unavailable five times while the state says "yes" (a busy object).
+    const isComplete = (r: FakeUploadRequest): boolean => r.path.endsWith('/complete');
+    let completes = 0;
+    w.server.cutUpload = (request) => {
+      if (isComplete(request)) completes += 1;
+      w.server.reference.shareUnavailable = isComplete(request) && completes <= 5;
+      return undefined;
+    };
+    w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
+    await until(w, () => w.sender.sets().length === 0, 'the set is queued', 5_000);
+    expect(questionsBefore(w, isComplete)).toEqual([0, 1, 1, 1, 1, 1]);
+  });
+
   it("gives a picture's thumbnail up within its attempts while the share is down", async () => {
     const w = await world();
     // The opens go through; every part (the file's 10 bytes, the thumbnail's 20) answers 503.
