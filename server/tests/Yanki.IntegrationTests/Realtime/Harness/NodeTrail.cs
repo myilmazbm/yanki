@@ -34,9 +34,11 @@ namespace Yanki.Testing;
 /// the test's output. When the test passes, the scope is dropped: nothing is written anywhere.
 /// </para>
 /// <para>
-/// Bounds and guard (the same as <c>NodeLogTrail</c>): the last <see cref="MaxLinesPerNode"/> lines of each node, each cut
-/// at <see cref="MaxLineChars"/> characters; only lines carrying the node's own id (a folder may be shared by several
-/// nodes of the process); a line that names a credential (<see cref="LooksSecret"/>) is dropped, never written.
+/// Bounds and guard (the same as <c>NodeLogTrail</c>): of each message template only the first three lines are kept and the
+/// rest counted in one line at the end (a peer that redials twice a second must not push the line naming the cause out);
+/// of what is kept, the last <see cref="MaxLinesPerNode"/> lines of each node, each cut at <see cref="MaxLineChars"/>
+/// characters; only lines carrying the node's own id (a folder may be shared by several nodes of the process); a line
+/// that names a credential (<see cref="LooksSecret"/>) is dropped, never written.
 /// </para>
 /// </remarks>
 internal static class NodeTrail
@@ -136,6 +138,7 @@ internal static class NodeTrail
 
         string? marker = nodeId is null ? null : "\"NodeId\":" + JsonSerializer.Serialize(nodeId);
         var tail = new Queue<string>(MaxLinesPerNode);
+        var repeats = new Repeats();
         int total = 0;
         int dropped = 0;
         string[] files;
@@ -172,12 +175,17 @@ internal static class NodeTrail
                     }
 
                     total++;
+                    if (!repeats.Admit(TemplateOf(line)))
+                    {
+                        continue;
+                    }
+
                     if (tail.Count == MaxLinesPerNode)
                     {
                         tail.Dequeue();
                     }
 
-                    tail.Enqueue(line.Length > MaxLineChars ? string.Concat(line.AsSpan(0, MaxLineChars), "...") : line);
+                    tail.Enqueue(Cut(line));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -186,11 +194,97 @@ internal static class NodeTrail
             }
         }
 
-        lines.Insert(0, string.Create(
-            CultureInfo.InvariantCulture,
-            $"--- {name}: the last {tail.Count} of {total} log lines{(dropped > 0 ? $"; {dropped} dropped as possibly secret" : string.Empty)} ---"));
+        lines.Insert(0, Header(name, tail.Count, total, "log lines", repeats, dropped));
         lines.AddRange(tail.Select(line => name + ": " + line));
+        repeats.Summarize(name, lines);
         return lines;
+    }
+
+    /// <summary>
+    /// The message template of a node's compact JSON line (<c>@mt</c>), or the line itself when it has none: lines of one
+    /// template count as repeats of each other.
+    /// </summary>
+    private static string TemplateOf(string line)
+    {
+        if (!line.Contains("\"@mt\":", StringComparison.Ordinal))
+        {
+            return line;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            return document.RootElement.TryGetProperty("@mt", out JsonElement template) && template.GetString() is { } text
+                ? text
+                : line;
+        }
+        catch (JsonException)
+        {
+            return line;
+        }
+    }
+
+    private static string Cut(string line) =>
+        line.Length > MaxLineChars ? string.Concat(line.AsSpan(0, MaxLineChars), "...") : line;
+
+    private static string Header(string name, int kept, int total, string what, Repeats repeats, int dropped) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"--- {name}: the last {kept} of {total} {what}{(repeats.Suppressed > 0 ? $"; {repeats.Suppressed} repeats beyond the first {Repeats.MaxLinesPerTemplate} of their template counted at the end" : string.Empty)}{(dropped > 0 ? $"; {dropped} dropped as possibly secret" : string.Empty)} ---");
+
+    /// <summary>
+    /// The first <see cref="MaxLinesPerTemplate"/> lines of each message template are kept, the rest only counted: a refused
+    /// peer redials twice a second, and its line must not push the one that names the cause out of the kept tail.
+    /// </summary>
+    private sealed class Repeats
+    {
+        /// <summary>Lines kept per message template.</summary>
+        public const int MaxLinesPerTemplate = 3;
+
+        /// <summary>Templates followed per node; past it a new template's lines are all kept (the tail still bounds them).</summary>
+        private const int MaxTemplates = 1000;
+
+        private readonly Dictionary<string, int> _seen = new(StringComparer.Ordinal);
+
+        /// <summary>Lines counted, not kept.</summary>
+        public int Suppressed { get; private set; }
+
+        /// <summary>Counts a line of <paramref name="template"/>; true when it is to be kept.</summary>
+        public bool Admit(string template)
+        {
+            if (!_seen.TryGetValue(template, out int count))
+            {
+                if (_seen.Count < MaxTemplates)
+                {
+                    _seen[template] = 1;
+                }
+
+                return true;
+            }
+
+            _seen[template] = ++count;
+            if (count <= MaxLinesPerTemplate)
+            {
+                return true;
+            }
+
+            Suppressed++;
+            return false;
+        }
+
+        /// <summary>One line per template that repeated beyond the kept ones, saying how many more there were.</summary>
+        public void Summarize(string name, List<string> lines)
+        {
+            foreach ((string template, int count) in _seen)
+            {
+                if (count > MaxLinesPerTemplate && !LooksSecret(template))
+                {
+                    lines.Add(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{name}: {count - MaxLinesPerTemplate} more of \"{Cut(template)}\""));
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -392,7 +486,8 @@ internal static class NodeTrail
 
     /// <summary>
     /// A host composed with plain Microsoft logging (a mesh, search or realtime harness node, a sign-in host): no log file,
-    /// so the warnings and above it logs are kept in memory, the last <see cref="MaxLinesPerNode"/>. A node of the product
+    /// so the warnings and above it logs are kept in memory, the last <see cref="MaxLinesPerNode"/> (with the same cap per
+    /// template as a file's lines: category and message template, else event id). A node of the product
     /// never uses it (its Serilog logger factory takes no providers from the container).
     /// </summary>
     internal sealed class MemoryNode : TrackedNode, ILoggerProvider
@@ -401,6 +496,7 @@ internal static class NodeTrail
         private readonly string _name;
         private readonly Queue<string> _lines = new(MaxLinesPerNode);
         private readonly TimeProvider _time;
+        private readonly Repeats _repeats = new();
         private int _total;
         private int _dropped;
 
@@ -418,16 +514,15 @@ internal static class NodeTrail
             var lines = new List<string>();
             lock (_lines)
             {
-                lines.Add(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"--- {_name} ({Where}, {state}): the last {_lines.Count} of {_total} warnings and above{(_dropped > 0 ? $"; {_dropped} dropped as possibly secret" : string.Empty)} ---"));
+                lines.Add(Header($"{_name} ({Where}, {state})", _lines.Count, _total, "warnings and above", _repeats, _dropped));
                 lines.AddRange(_lines.Select(line => _name + ": " + line));
+                _repeats.Summarize(_name, lines);
             }
 
             return lines;
         }
 
-        private void Add(string line)
+        private void Add(string template, string line)
         {
             lock (_lines)
             {
@@ -438,12 +533,17 @@ internal static class NodeTrail
                 }
 
                 _total++;
+                if (!_repeats.Admit(template))
+                {
+                    return;
+                }
+
                 if (_lines.Count == MaxLinesPerNode)
                 {
                     _lines.Dequeue();
                 }
 
-                _lines.Enqueue(line.Length > MaxLineChars ? string.Concat(line.AsSpan(0, MaxLineChars), "...") : line);
+                _lines.Enqueue(Cut(line));
             }
         }
 
@@ -462,7 +562,14 @@ internal static class NodeTrail
                 }
 
                 string message = formatter(state, exception);
-                node.Add(string.Create(
+
+                // The template a structured call carries ({OriginalFormat}), else the event id, else the message: with the
+                // category, what makes two lines repeats of each other.
+                string template = state is IReadOnlyList<KeyValuePair<string, object?>> values
+                    && values.FirstOrDefault(static pair => pair.Key == "{OriginalFormat}").Value is string format
+                        ? format
+                        : eventId.Id != 0 ? eventId.Id.ToString(CultureInfo.InvariantCulture) : message;
+                node.Add(category + " " + template, string.Create(
                     CultureInfo.InvariantCulture,
                     $"{node._time.GetUtcNow():HH:mm:ss.fff} {logLevel} [{category}] {eventId.Id}: {message}{(exception is null ? string.Empty : " | " + exception.GetType().Name + ": " + exception.Message)}"));
             }
