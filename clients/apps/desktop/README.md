@@ -448,12 +448,19 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   yükseltilmiş süreçtir, ama değişken yükseltilmemiş süreçte de açmadı ve bunun nedeni bilinmiyor; ilke yolu ilk
   koşusunda, 2026-12-08, kapıyı açtı, `docs/operations.md` 17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
   yazar; sırayla değiştirilmiş paketi, bilinmeyen
-  anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, B'ye güncellemeyi (oturum ve yerel veri
-  durmalı; A'yı kurucunun mu kapattığını, kendi izlemesinden sonra mı çıktığını yazar, ikisi de doğrudur) ve B'ye
-  sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
-  (`yanki updates sign --thumbprint`, anahtar Windows'un deposunda, dışa aktarılamaz). Her durum
+  anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, geç başarısız olan paketi (`failingpackage`,
+  `installfailed`), B'ye güncellemeyi (oturum ve yerel veri durmalı; A'yı kurucunun mu kapattığını, kendi izlemesinden
+  sonra mı çıktığını yazar, ikisi de doğrudur), B'ye sunulan eski sürümü ve makine kurulumunun dışarıdan güncellenmesini
+  (`machineclose`) dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
+  (`yanki updates sign --thumbprint`, anahtar Windows'un deposunda, dışa aktarılamaz). Başarısız paketi değiştiren betik
+  kendi sürecinde koşar ve imzadan önce biter: Windows Installer nesnelerinin tuttuğu tanıtıcıları süreç biterken Windows
+  kapatır; kopya sonra başka bir süreçte salt okunur geri okunup B ile karşılaştırılır (paket kodu, eylemin satırı ve
+  yeri, tabloların satır sayıları), başka bir süreçte paylaşımsız açılabilmeli, imza da ayrı bir süreçtedir (ilk koşuda aynı süreçte
+  imzalanınca signtool dosyayı kullanımda buldu). Tur hangi durumda biterse bitsin sonunda paketin UpgradeCode'una ait
+  kurulu kalan her ürünü ürün koduyla kaldırır ve iki makine ilkesinden kalanı siler (`clean-up:` satırları). Her durum
   `<out>/updatereal/cases.json`'a yazılır, `harness/summary.ts` işin özetine çevirir. Girdiler `updateReal`'in başında
-  yazılıdır (üç MSI, iki sürüm, güvenilen açık anahtar ve anahtarın sertifika parmak izi). Bu makinede koşturulmaz.
+  yazılıdır (üç MSI, iki sürüm, güvenilen açık anahtar ve anahtarın sertifika parmak izi). Bu makinede koşturulmaz;
+  başarısız paketin imzasız kopyası (`makeFailingCopy`) bu makinede bir MSI üzerinde denenebilir.
 
 ## Bilinen ve kabul edilenler
 
