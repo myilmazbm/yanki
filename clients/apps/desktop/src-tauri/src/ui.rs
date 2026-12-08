@@ -255,9 +255,11 @@ pub fn first_paint_cause(config: &crate::config::Config) -> Option<ShowCause> {
 }
 
 /// What showing the window does. The shell never forces the foreground and never sends input (lead's decision after the
-/// `m4-desktop-focus` decisions round): every path asks Windows at most once by the ordinary call and Windows decides.
-/// When Windows refuses, the window stays where it is and Windows flashes its taskbar button (`SetForegroundWindow`,
-/// "Remarks"); the shell does not retry, attach to another thread's input, change the foreground lock or send a key.
+/// `m4-desktop-focus` decisions round): only ordinary calls ask Windows, and Windows decides each of them. The show or
+/// restore of a hidden or minimized window activates as Windows allows (`SW_SHOW`, `SW_RESTORE`); a person's act adds
+/// one explicit `SetForegroundWindow`, last. When Windows refuses, the window stays where it is and Windows flashes its
+/// taskbar button (`SetForegroundWindow`, "Remarks"); the shell does not retry a refused request, attach to another
+/// thread's input, change the foreground lock or send a key.
 /// tao's `set_focus()` is never called (clippy.toml names it): when `SetForegroundWindow` fails it presses a synthetic
 /// Alt key (`SendInput`) and asks again (tao 0.38 `force_window_active`, platform_impl/windows/window.rs).
 /// - `PersonStart`: tao's `show()`, which asks Windows for the foreground once (`SW_SHOW`), as the first paint did
@@ -717,12 +719,22 @@ mod tests {
             vec![TaoShow, Unminimize, MaximizeNoActivate, Foreground]
         );
         // No cause ends in a forced foreground: the plan has no step for tao's `set_focus()` (clippy.toml forbids the
-        // call) and no cause asks more than once.
+        // call). The activating show and restore (`SW_SHOW`, `SW_RESTORE`) are ordinary requests Windows decides; a
+        // person's act adds exactly one explicit request, as the last step, and nothing asks again after it. A
+        // window hidden in the tray while minimized therefore meets three ordinary requests, none repeated.
         for cause in [ShowCause::PersonStart, ShowCause::UpdaterRelaunch, ShowCause::PersonAct] {
             for (minimized, maximize) in [(false, false), (true, false), (false, true), (true, true)] {
                 let steps = show_plan(cause, minimized, maximize);
                 let want = usize::from(cause == ShowCause::PersonAct);
                 assert_eq!(requests(&steps), want, "{cause:?} {minimized} {maximize}");
+                if want == 1 {
+                    assert_eq!(steps.last(), Some(&Foreground), "{cause:?} {minimized} {maximize}");
+                }
+                // Each kind of activating step at most once.
+                for kind in [TaoShow, Unminimize, Foreground] {
+                    let n = steps.iter().filter(|s| **s == kind).count();
+                    assert!(n <= 1, "{cause:?} {minimized} {maximize} {kind:?}");
+                }
             }
         }
     }
