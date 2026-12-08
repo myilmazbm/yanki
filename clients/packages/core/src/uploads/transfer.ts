@@ -18,10 +18,14 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  * - `503 unavailable` is the server saying "wait" (the file share is out of reach, docs/protocol.md
  *   "Dosya hata kodları"): it does not count toward the attempts, so the upload keeps backing off at
  *   the cap for as long as the server says so and goes on by itself when it takes files again. It
- *   proves the request was answered, not lost, so a part is sent again without a state read first:
- *   one request per waiting upload per cap interval. What ends such a wait besides the server coming
- *   back: the abort (at once, also in the middle of a wait), the level, and every answer that is not
- *   `503 unavailable` (the session's expiry is `410`, a cancel elsewhere `404`).
+ *   proves the request was answered, not lost: a part is sent again without a state read first (one
+ *   request per waiting upload per cap interval, a part's whole body included, which the server
+ *   reads and hashes before it answers), and the lost connections counted before it were not in a
+ *   row, so it sets their count back to zero. What ends such a wait besides the server coming back:
+ *   the abort (at once, also in the middle of a wait), the level, and every answer that is not `503
+ *   unavailable`: the server's expiry is `410` (a part or the open session 24 hours after the open;
+ *   once the completion has begun, the attachment row written, 7 days after that), a cancel
+ *   elsewhere `404`.
  * - Every call first asks {@link TransferOptions.allowed} (the effective feature level, "Düzey 4
  *   (T14)"): below it the upload stops as `network`, its session kept for a retry.
  * - A part answered `422 part_digest_mismatch` is sent again at once (at most twice more): its
@@ -144,7 +148,7 @@ interface AbortEvents {
 
 /** Runs one upload to its completion; resolves with the file's attachment object. */
 export class Transfer {
-  /** Failures in a row that use up the attempts (every transient one but `503 unavailable`). */
+  /** Failures in a row that use up the attempts (every transient one but `503 unavailable`, which ends the row). */
   private failures = 0;
   /** Waits in a row (every transient failure): the back-off's step. */
   private waits = 0;
@@ -186,7 +190,10 @@ export class Transfer {
   private async backOff(error: YankiApiError): Promise<void> {
     const wait = asksToWait(error);
     this.waitsOnServer(wait);
-    if (!wait) {
+    if (wait) {
+      // Answered: the connection works, so the losses before this answer were not in a row.
+      this.failures = 0;
+    } else {
       this.failures += 1;
       if (this.failures >= (this.options.maxAttempts ?? 10))
         throw new TransferError('network', error);

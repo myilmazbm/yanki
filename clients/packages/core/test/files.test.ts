@@ -267,6 +267,27 @@ describe('upload: resume after a network cut (exit line 2)', () => {
     expect(puts).toBe(10);
   });
 
+  it('does not end a wait on the share for lost connections spread over it', async () => {
+    const w = await world();
+    let puts = 0;
+    w.server.cutUpload = (request) => {
+      if (request.method !== 'PUT') return undefined;
+      puts += 1;
+      // Forty parts: every third one is lost (more losses than the attempts), the rest 503.
+      w.server.reference.shareUnavailable = puts <= 40;
+      return puts <= 40 && puts % 3 === 0 ? 'before' : undefined;
+    };
+    w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
+    await until(
+      w,
+      () => w.sender.sets().length === 0 || w.sender.sets()[0]?.files[0]?.state === 'failed',
+      'the set is queued once the share is back',
+      1_000,
+    );
+    expect(w.sender.sets()).toHaveLength(0);
+    expect(puts).toBe(41);
+  });
+
   it('ends a wait on the share at once when the file is cancelled', async () => {
     const w = await world();
     w.server.reference.shareUnavailable = true;
