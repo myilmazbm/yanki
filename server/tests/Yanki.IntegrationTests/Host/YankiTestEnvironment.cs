@@ -30,6 +30,9 @@ internal static class YankiTestEnvironment
 
     static YankiTestEnvironment()
     {
+        // A host that fails its start reports why on stderr only; the factory quotes it in the test's failure.
+        StandardErrorTail.Install();
+
         Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Development");
 
         // The host wires Yanki.Data, so readiness depends on a reachable, migrated database. Reuse
