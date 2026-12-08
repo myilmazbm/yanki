@@ -1824,7 +1824,7 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
   dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
   bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
-  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında; parça o zaman bir kez daha gider. Üç saatlik bir kesintide
+  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (pay yeni gidip geldiyse en çok 16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve

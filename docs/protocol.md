@@ -1880,9 +1880,11 @@ alan istemci aynı isteği yinelemez; geri çekilmenin aralığıyla (azami aral
 tamamlamayı ancak durum `unavailable` taşımadığında bir kez yeniden gönderir (yanıt parçanın bu arada kaydedilip
 kaydedilmediğini de söyler). Bir sürdürmenin (sayfa yenilenmesi, kullanıcının yeniden denemesi, kopan bağlantıdan sonraki durum
 okuması) okuduğu durum `unavailable` taşıyorsa istemci hiçbir parça göndermeden aynı biçimde bekler. Durumun "alabilirim"
-dediği ama hemen ardından `503 unavailable` alan gönderimde (bir an anlaşamayan iki düğüm, gidip gelen pay) istemci bir sonraki
-gönderimden önce art arda gereken "alabilirim" yanıtlarının sayısını ikiye katlar (2, 4, 8, en çok 16); bir parça ya da tamamlama
-geçince sayı bire döner. Alan düzey 4'e eklemelidir: onu yazmayan daha eski bir düzey 4 sunucuda her "alabilirim" böyle bir
+demesiyle giden bir parça yine `503 unavailable` alırsa (bir an anlaşamayan iki düğüm, gidip gelen pay) bu bir yanılmadır:
+istemci parçayı yeniden göndermeden önce en az 2, 4, 8, en çok 16 kez durumu sorar (yanıtları ne olursa olsun sayılır) ve bunlardan
+sonraki ilk "alabilirim"de gönderir; uzun bir kesintiden sonra pay dönünce parça böylece ilk "alabilirim"de gider. Bir parça ya da
+tamamlama geçince sayı bire döner; başka bir hata (kopan bağlantı) yanılma sayılmaz. Gövdesi olmayan tamamlama katlanmaz: ilk
+"alabilirim"de yinelenir ve yanılma sayılmaz. Alan düzey 4'e eklemelidir: onu yazmayan daha eski bir düzey 4 sunucuda her "alabilirim" böyle bir
 yanılmadır ve aynı katlama bekleyen bir parçanın gönderimini 16 aralıkta bire indirir; alanı tanımayan istemci onu yok sayar ve
 kendi kuralıyla yineler.
 
