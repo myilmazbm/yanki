@@ -1053,6 +1053,51 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yüksek şemalı sahip, hangi evrede olursa olsun daha düşük şemalı isteğe uygulamayı bırakmaz. Kabul edilen sonucu:
   `indexedDB.databases()` olmayan bir tarayıcıda eski sekme, yeni sekme kapanana kadar "öteki sekmeyi kapatın" notuyla
   bekler (desteklenen tarayıcıların ve WebView2'nin hepsinde bu çağrı vardır).
+- **`m4-lab-node-files` birleşti: dosyalar ve gerçek tarayıcı laboratuvarın sınama düğümünde** (2026-12-08; kayıt
+  `docs/m4-measurements.md` 10. bölüm; yazıldı, bağımsız okundu, düzeltildi). **Kriterin 3. satırı ve 10. satırının
+  laboratuvar yarısı bu koşuyla kapanmaz**; kayıt neyin gösterilmediğini söyler.
+  *Laboratuvarda istenmeyen bir değişiklik kaldı ve sahibe söylendi:* paylaşım açılınca Windows Server 2025 dosya
+  sunucusu rol hizmetini kendiliğinden "kurulu" yaptı, on üç güvenlik duvarı kuralı ekledi ve on kuralın profilini
+  değiştirdi. Mühendis iki dakika içinde durdu ve paylaşımı kaldırdı; rol hizmeti ve kurallar kaldı (kaldırma kendisi
+  de rol ve kural değişikliğidir: karar sahibindir; tam liste liderin notlarındadır). Bu yüzden düğüm payı yerel klasör
+  olarak kullandı: SMB, makine hesabının erişimi ve paylaşımın gitmesi **gösterilmedi**. Lider salt okunur durum
+  denetimini kendisi koştu: bunun ve Defender'ın kendi geçmiş kayıtlarının dışında bizden bir şey kalmadı; M1'in yedi
+  sertifika kopyası ve eski yedek geçmişi satırları kaldırıldı.
+  *Görülenler:* 100 MiB'lık dosya gerçek tarayıcıdan (8,84 sn, kaynağın, paydaki dosyanın ve indirilenin SHA-256'sı
+  eşit); klasöre erişim kesilince düğüm 3,7 sn'de fark etti, hazır kaldı (bozulmuş, 200), yükleme ve indirme 503 verdi,
+  sohbet sürdü (mesaj 72 ms), erişim dönünce 5,9 sn'de toparlandı; 13.4'ün yedek sırası (yedekten önceki dosya aynı
+  baytlarla iniyor, sonraki 404).
+  *Tarayıcının gösterdiği üç şey ve liderin kararları* (T13 düzeltilir; paket `m4-files-av`):
+  (a) **Kanıt kuralı tasarlandığı gibi hiçbir zaman geçemez; hata liderindir.** T13 (b) sınama metninin en büyük dosya
+  boyutundaki arabelleğin *sonunda* algılanmasını istiyordu. Bu hiç denenmemişti (K8 geliştirme makinesinde yasaklar;
+  ön çalışma sınırı yalnız süreden çıkarmıştı). Laboratuvar: Defender metni yalnız arabelleğin tamamı o metinken
+  algılıyor (68 bayt geçti; 69 bayt, 4 KiB, 1 MiB, 100 MiB ve 128 MiB geçmedi). Bu, sınama dosyasının kendi tanımıdır.
+  Sonuç: geçerli kanıt oluşmuyor, her dosya "taranmadı" bitiyordu. **Karar:** kanıt, sınama dosyasının tanımındaki
+  hâlidir (yalnız o metin); kayıtlı sağlayıcının AMSI üzerinden algılama bildirdiğini kanıtlar, boyut hakkında bir şey
+  söylemez. Boyut sınırı (128 MiB) ön çalışmanın süre ölçümüne dayanır ve belgede öyle yazılır. "Temiz" şunu söyler:
+  sınama dosyasını algıladığı görülen sağlayıcıya arabelleğin tamamı verildi ve algılama bildirmedi.
+  (b) **Kanıt kendiliğinden yenilenir.** Laboratuvar gösterdi: her başarılı kanıt Defender günlüğüne iki olay (1116,
+  1117) ve koruma geçmişine bir kayıt bırakır, çalıştıran hesabın adıyla; başarısız kanıt hiçbir şey bırakmaz. **Karar:**
+  `worker` düğümü kanıtı kendisi yeniler: saklı kanıt sağlayıcının bugünkü kimliğine ve sürümüne uymuyorsa ya da ömrü
+  dolmuşsa (her açılışta değil); `doctor --prove-scanner` yöneticinin elinde kalır; kurum isterse kendiliğinden
+  yenilemeyi kapatır. Belge bu olayları güvenlik ekibine anlatır.
+  (c) **Kanıt yokken de tarama yapılır.** Geçerli kanıtı olmayan düğüm bugün AMSI'yi hiç çağırmıyor; "taranmadan
+  indirilebilir" açıksa zararlı dosya da herkese iner. **Karar:** sağlayıcı kayıtlıysa her dosya ona verilir; algılama
+  her zaman geçerlidir (dosya zararlı biter), "algılanmadı" ise kanıtsız düğümde "taranmadı" olarak kalır.
+  (d) **Zararlı içeriği çoğu kez sunucunun gerçek zamanlı koruması bizden önce kaldırır.** Sınama metni yüklenince
+  Defender geçici dosyayı 7 ms sonra algıladı ve 10 sn sonra karantinaya aldı; tamamlama "pay kullanılamıyor" (503)
+  yanıtladı, ek bir saat "taranıyor" kaldı ve "taranamadı (süre)" bitti; zararlı listesi boş, denetim satırı yok.
+  **Karar:** (1) dosya sistemi "bu dosya virüslü" derse (Windows'un bunun için ayırdığı hata kodları) dosya belgelenen
+  zararlı yolundan biter (denetim satırı, olay, liste; kaynağı "dosya sisteminin koruması"). (2) Pay ulaşılabilirken
+  kaydedilmiş bir parça ya da dosya yoksa bu pay kesintisi değildir: yükleme hemen sonlanır (istemci sonsuza dek
+  yeniden denemez; tamamlama, sözleşmenin "bu yükleme artık yok" yanıtını verir), ek hemen "taranamadı" olur ve
+  yöneticiye nedeni yazılır ("içerik paydan kayboldu; sunucunun koruma geçmişine bakın"). (3) İşletim belgesi iki
+  düzeni de anlatır: gerçek zamanlı koruma pay klasörünü kapsıyorsa çoğu kez o karar verir ve Yankı bunu kaydeder;
+  kurum klasörü gerçek zamanlı taramanın dışında tutarsa karar yalnız Yankı'nın taramasıdır. Hangisinin seçileceği
+  kurumun güvenlik kararıdır; ürün ikisinde de doğru davranır.
+  Küçük web notu (sonraki toparlamaya): pay yokken yükleme kutusu "%0 yüklendi"de bekliyor, nedenini söylemiyor.
+  3. satır ve 10. satırın laboratuvar yarısı, `m4-files-av` birleştikten sonra gerçek bir paylaşımla (dosya sunucusu
+  rolü olan bir sunucuda; sahibin kararı) yeniden görülür.
 - **`main` doğrulandı** (2026-12-08 09:20Z, `b60a926`): web uçtan uca 45 akış, .NET 1.935 test ve 20 atlanan (sözleşme
   150, bütünleştirme 810, arama 103, birim 794, yük araçları 78), kabuk 62 test iki kez, bildirim denetimi ve karar
   testleri, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
