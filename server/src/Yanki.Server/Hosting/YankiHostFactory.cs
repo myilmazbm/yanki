@@ -170,13 +170,22 @@ internal static class YankiHostFactory
         // would otherwise duplicate everything the Serilog event log sink writes.
         builder.Logging.ClearProviders();
 
+        // The node owns its logger (M4, m4-stop-start-log): preserveStaticLogger keeps the process-wide Log.Logger out of
+        // the node. Without it the library assigns the node's logger to Log.Logger, every category logger binds to
+        // whatever Log.Logger is at the moment it is created, and the factory's disposal calls Log.CloseAndFlush, which
+        // closes whatever Log.Logger is then. One process is one node in production, so nothing differed there; a test
+        // process builds many nodes at once and their events landed in one another's folders. With it, the logger
+        // factory writes to and disposes (flushing every sink) this node's logger only, and the diagnostic context binds
+        // through it. The request logging middleware is pointed at the same logger in ConfigureApplication.
         var isDevelopment = builder.Environment.IsDevelopment();
-        builder.Services.AddSerilog((services, configuration) => YankiLogging.Configure(
-            configuration,
-            services.GetRequiredService<IOptions<LoggingOptions>>().Value,
-            services.GetRequiredService<INodeInfo>(),
-            isDevelopment,
-            isWindowsService));
+        builder.Services.AddSerilog(
+            (services, configuration) => YankiLogging.Configure(
+                configuration,
+                services.GetRequiredService<IOptions<LoggingOptions>>().Value,
+                services.GetRequiredService<INodeInfo>(),
+                isDevelopment,
+                isWindowsService),
+            preserveStaticLogger: true);
     }
 
     private static void AddCoreServices(WebApplicationBuilder builder)
@@ -628,7 +637,13 @@ internal static class YankiHostFactory
             app.UseHsts();
         }
 
-        app.UseSerilogRequestLogging(options => options.GetLevel = YankiRequestLogging.GetLevel);
+        // The node's own logger (AddLogging): without one the middleware writes each request through Log.Logger.
+        var requestLogger = app.Services.GetRequiredService<Serilog.ILogger>();
+        app.UseSerilogRequestLogging(options =>
+        {
+            options.GetLevel = YankiRequestLogging.GetLevel;
+            options.Logger = requestLogger;
+        });
         WebAppHosting.Use(app);
 
         // Identity slots (M1). Explicit, so they run after forwarded headers (scheme and client

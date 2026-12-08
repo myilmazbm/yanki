@@ -893,8 +893,10 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   A16 ile karşılanır. **Karar turu bitti ve paket birleşti** (2026-12-06, `85023be`): iki yeni akış (A17: etkin olmayan
   sekme depo daha yeniyken "burada kullan"a basar, çalışan sekme hiçbir istek duymaz ve çalışmayı sürdürür; A18: daha
   yüksek şemalı istek alan etkin sekme bırakır ve "eski" der), web 45 akış. Bağımsız okuyucu bir yarış buldu ve
-  düzeltildi: bakış yalnız ilk istekten önce yapılıyordu; artık her yinelenen istekten önce yapılır ve hâlâ açılmakta olan
-  (yükseltmeyi yapıyor olabilecek) sahip, daha düşük şemalı isteği açılıştan sonraya saklamaz. Kabul: yerel sürüm
+  düzeltildi: bakış yalnız ilk istekten önce yapılıyordu; artık her yinelenen istekten önce yapılır ve sahip, hâlâ
+  açılmakta (yükseltmeyi yapıyor olabilecek) ya da açılmış olsun, daha düşük şemalı bir isteğe uygulamayı hiç bırakmaz:
+  yükseltmeden önce gönderilmiş bir istek ondan sonra gelebilir (2026-12-08, `m4-ci-web-tests`; eskimiş sahip yine
+  bırakır). Kabul: yerel sürüm
   kuralının (şema × 10) uygulamadaki kopyası kalır; bir birim testi onu depo bağdaştırıcısının reddiyle eşler. İlk yük
   246,85 / 250 kB (+0,95), çekirdek 35,60 / 36. `ci.yml`'in e2e işine tam geçmiş (`fetch-depth: 0`) liderce eklendi
   (A16 M3 commit'ini ister). Geçmiş yeniden yazılırsa ("temizle") A16'nın sabitlediği commit kimliği de değişir ve
@@ -1047,7 +1049,7 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   da sayıyordu; artık yalnız testin konusunu sayar, adım süreleri test çıktısına yazılır. **Liderin kararı:** sohbet
   yazma testleri kendi koleksiyonunda tek başına koşar (64 eşzamanlı gönderenli testi koşucuda 70 sn sürdü ve yanında
   koşan sınıfları 9–85 kat yavaşlattı).
-  `m4-ci-web-tests` (ek turu sürüyor) **gerçek bir ürün kusuru buldu**: eski sürümlü bir sekmenin "burada kullan"
+  `m4-ci-web-tests` **gerçek bir ürün kusuru buldu**: eski sürümlü bir sekmenin "burada kullan"
   isteği, yeni sürümlü sekme henüz açılırken (yükseltme sürerken) gönderilip açılış bittikten sonra ulaşırsa, çalışan
   sekme uygulamayı o sekmeye bırakıyordu (2026-12-06 kararı yalnız "açılmakta olan" sahibi korumuştu). Düzeltme: daha
   yüksek şemalı sahip, hangi evrede olursa olsun daha düşük şemalı isteğe uygulamayı bırakmaz. Kabul edilen sonucu:
@@ -1101,6 +1103,136 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 09:20Z, `b60a926`): web uçtan uca 45 akış, .NET 1.935 test ve 20 atlanan (sözleşme
   150, bütünleştirme 810, arama 103, birim 794, yük araçları 78), kabuk 62 test iki kez, bildirim denetimi ve karar
   testleri, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
+- **`m4-lab-findings` birleşti: laboratuvarın gerçek hizmette gösterdiği beş kusur** (2026-12-08, `6c996ea`; yazıldı,
+  bağımsız okundu, düzeltildi; kararlar yukarıda (a)–(e)).
+  (a) Düğüm daha açılırken gelen durdurma istenmiş durdurmadır: süreç 0 ile biter, hiçbir hizmet "düştü" sayılmaz, 3851
+  yazılmaz (çıkış gözcüsü ilk barındırılan hizmettir ve kararı durdurma başladığı anda verir; çerçevenin kendi "Hosting
+  failed to start" satırı kalır ve belgede yazılıdır). Kendi nedeniyle başlayamayan düğüm bugünkü gibi hatayla biter.
+  (b) `Install-Yanki.ps1` hizmeti başlattıktan sonra `/readyz`'i bekler (`-ReadyTimeoutSeconds`, varsayılan 120 sn);
+  hazır değilse düğümün söylediği denetimleri yazar, `doctor`'ı yine koşturur ve 2 ile çıkar ("kuruldu, hazır değil";
+  0 kuruldu ve hazır, 1 hata). SQL'de kimseye yetki vermez; işletim belgesi 4.1, DBA'nın kurulumdan önce
+  hazırlayacaklarını yazılacağı biçimde verir.
+  (c) `/readyz` reddedilen oturumu, hesabın açamadığı veritabanını ve eksik okuma hakkını SQL hata numarasıyla söyler;
+  hesap, sunucu ve veritabanı adı yazmaz. Nedeni öğrenmek için yapılan ikinci deneme yalnız sağlıksız yanıtta ve en çok
+  30 saniyede bir yapılır; sağlıklı yanıtın maliyeti değişmedi. Yeni olay 1093 (neden değişince bir kez).
+  (d) Uygulama günlüğüne düğümün kendi olay numarası yazılır (1–49.999); numarasız satırlar ve kütüphanelerin satırları
+  50.000–65.535 aralığında, ileti kalıbından türeyen bir numara alır. Bu, M0–M2'den kalan ortak numaraları görünür kıldı
+  (1001–1005, 1101, 2101–2105 iki ayrı olayda). **Karar:** düğümün her olay numarası tek bir olayındır; paket
+  `m4-event-ids` (yazıldı, okundu; çakışan dokuz numara ayrıldı, bir test yeni çakışmayı yakalar; birleşmesi sırada).
+  İncelemenin bıraktığı karar: oturumların belgelenmiş aralığında (2100–2199) kalan son gelen-hat uyarısı 2111, 3405'e
+  taşınır (henüz yayın yok; aralıklar belgelerde söylendiği gibi kalsın).
+  (e) Pay yapılandırılmamışken `doctor`'ın tarayıcı satırı Warning'dir.
+  Sonraki laboratuvar penceresinde gerçek hizmette görülecekler: (a); (b) veritabanı kullanıcısı olmayan hesapla
+  "sql: Unhealthy … (SQL error 4060)" ve çıkış 2, yetki sonradan gelince düğümün yeniden başlatılmadan hazır olması;
+  (d) Uygulama günlüğünde 3851'in kendi numarasıyla görünmesi.
+  *Doğrulamada bir kalan:* `6c996ea`'nın tam doğrulamasında (10:20Z) paketin eklediği bir test düştü: açılışta düşen
+  hizmet için çıkış kodu (4) ve neden doğruydu, ama 3851 satırı o düğümün günlük dosyasında on saniyede bulunamadı;
+  sonraki tam koşuda geçti. Karar doğru verildiğine ve olay aynı çağrıda yazıldığına göre kusur kararda değil, satırın
+  nereye yazıldığındadır. Liderin kanıtlanmamış tahmini: aynı süreçte kurulan düğümler (yalnız testlerde olur) günlük
+  yazıcısını paylaşıyor ve bir düğümün satırı ötekinin klasörüne düşebiliyor. `m4-stop-start-log` nedeni kanıtlar ve
+  kaynağında düzeltir (çalışıyor).
+- **CI'ın gösterdiklerinin iki paketi daha birleşti** (2026-12-08).
+  `m4-ci-web-tests` (`25f0e89`; karar turu bağımsız okundu ve düzeltildi): sekme kuralının düzeltmesi (yukarıda) ve
+  koşucuda düşen web testleri. Zaman çizelgesinin üç testi şansa beklemiyor, işi ağır (bin mesajlık pencere on kez
+  yeniden çiziliyor): bir işlemcinin çeyreğinde beş saniyelik varsayılan sınır doluyor. Bu üç teste ölçümden çıkan
+  açık bir sınır verildi (60 sn; işlemcinin sekizde birinde en uzunu 33 sn). Turun okuyucusu daha önemlisini buldu:
+  "atlama okundu imlecine dokunmaz" denetimi hiçbir üründe düşemezdi (sınama verisinde imleç zaten en yeni mesajdaydı).
+  Düzeltildi; atlama kuralı üründen çıkarılınca test artık düşüyor.
+  `m4-desktop-contexts` (`65a5368`; yazıldı, bağımsız okundu, düzeltildi): **karar uygulandı, iki kurulum türü hiçbir
+  bileşeni paylaşmaz.** Paketin sekiz bileşeninin her biri kullanıcı kurulumu ve makine kurulumu için ayrı kimlikle
+  iki kez vardır (16 bileşen, kurulum türü koşuluyla). Prova iki kaldırma sırasını artık kaydetmez, doğrular: makine
+  kurulumunun yanında kaldırılan kullanıcı kopyasından bir şey kalmaz ve makine kurulumuna dokunulmaz; tersi de.
+  Yayın olmadığı için bileşen kimlikleri serbestçe değişti; provanın "eski" paketi aynı kaynaktan üretildiğinden bu
+  değişiklikten önceki bir paketten yükseltme sınanmış olmaz (öyle bir paket dağıtılmadı).
+  Güncelleme turunun kurulu kabuğa bağlanamaması: belgelenmiş ve olası neden, WebView2 150'den beri yükseltilmiş
+  süreçte `WEBVIEW2_*` ortam değişkenlerinin yok sayılmasıdır (koşucu yükseltilmiş koşar). Ama değişken geliştirme
+  makinesinde yükseltilmemiş koşuda da (158; uygulama kendi argümanlarını verirken) kapıyı açmadı ve bu açıklanamadı.
+  Tur artık koşucuda kapıyı WebView2'nin makine ilkesiyle açar (yalnız koşucuda, yalnız turun iki adımı boyunca; ürün
+  derlemesinin kendi hata ayıklama anahtarı yine yoktur) ve bir adım düşerse kendini anlatır (kabuk yaşıyor mu, komut
+  satırları, ilke değeri, kabuğun günlüğünün son satırları).
+  **Liderin kararları:** (1) İlke yolu kanıtlanmış değildir; sıradaki koşucu günlüğü karar verir. Tarayıcı sürecinin
+  komut satırında kapı argümanı varken bağlantı reddediliyorsa neden başka yerdedir; argüman yoksa ilke de
+  uygulanmamıştır ve tur, üründe değişiklik istemeyen yedek yola geçirilir (ön yüz `/chat/<koşu kimliği>`
+  gezinmesinde oturumu kurar, kurulu kabuk o bağlantıyla açılır, işaret aynı kökenden okunur). (2) İki tür bir
+  kullanıcıda yan yanayken `SERVER_URL` verilmeden kurulmuş makine kopyası kullanıcı kopyasının adresini kullanır
+  (uygulama önce makinenin, yoksa kullanıcının kurulum adresine bakar). Kabuk değiştirilmez: bu bir geçiş durumudur,
+  işletim belgesi 17.1 iki etkiyi de söyler (bağlantıların kullanıcı kopyasını açması, adres).
+- **Kabuğun penceresi başka programın önüne geçiyordu: neden bulundu ve üründeydi** (`m4-desktop-focus`; yazıldı,
+  bağımsız okundu, düzeltildi; karar turu çalışıyor). Kabuk penceresini pencere kitaplığının gösterme çağrısıyla
+  gösteriyordu; kitaplık "odak alma" işaretini pencere kurulurken siliyor, sonraki her gösterme etkinleştiren gösterme
+  oluyordu. Geliştirme makinesinde Windows'un ön plan kilidi (yakın zamanda girdi var) isteği hep reddettiği için hiç
+  görülmedi; bir süredir klavyeye ve fareye dokunmamış kişi koşucunun durumundadır ve önündeki pencere klavyeyi
+  Yankı'ya kaptırırdı. Düzeltme: kabuk kendi kendine gösterdiği pencereyi etkinleştirmeyen göstermeyle gösterir.
+  **Liderin kararları:** (1) Kişinin kendi başlattığı açılış kişinin işidir (Başlat menüsü, kısayol, `yanki://`
+  bağlantısı; `--background` ve `--after-update` olmadan): pencere eskisi gibi öne gelmeyi ister ve kararı Windows
+  verir (Yankı'yı açıp başka pencereye geçmiş kişinin klavyesi alınmaz; kabuk zorlamaz, yeniden denemez). Sessiz
+  gösterme kimsenin istemediği pencere içindir: güncellemeden sonraki yeniden açılış. Tepsi tıklaması, ikinci
+  başlatma, bildirim ve bağlantı pencereyi öne getirir. (2) `basics` senaryosu güncellemenin yeniden açılışını
+  yargılar: iddia, Yankı kendini yeniden başlattığında kişinin önündeki pencerenin klavyeyi kaybetmemesidir. Kişinin
+  kendi açılışının öne gelip gelmediği koşucuda yargılanmaz (koşucunun girdi durumuna bağlıdır, ürüne değil).
+  (3) Kabul edilen sınır: sessizce gösterilmiş pencereyi kitaplık "gizli" sanmayı sürdürür. O sırada bayrak değiştiren
+  bir kitaplık çağrısı pencereyi gizler (kural `ui.rs`'te yazılıdır; kabuk bugün böyle bir çağrı yapmıyor) ve kişinin
+  ilk tıklamasında bir yeniden çizim görülebilir; koşucuda ve sonraki laboratuvar penceresinde bakılır.
+- **`main` doğrulandı** (2026-12-08 10:46Z, `25f0e89`): web uçtan uca 45 akış, .NET 1.947 test ve 20 atlanan (sözleşme
+  150, bütünleştirme 819, arama 103, birim 797, yük araçları 78), kabuk 62 test iki kez, bildirim denetimi ve karar
+  testleri, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok.
+- **Gönderimden sonraki ikinci CI turu (2026-12-08, `81dd42b`) ve gösterdikleri.** CI'ın dört işi de yeşil (sunucu,
+  kurulum betikleri, uçtan uca, istemciler). Masaüstü: kurulum provası iki kaldırma sırasını da doğruladı (makine
+  kurulumunun yanında kaldırılan kullanıcı kopyasından kayıt, bağlantı işleyicisi, kısayol, klasör, Windows Installer
+  kaydı kalmadı, "başka istemci var" diye tutulan bileşen yok; tersi de). Güncelleme turu ilk kez gerçekten kurulu ürün
+  kabuğunda koştu: kapı WebView2'nin makine ilkesiyle açıldı (yukarıdaki karar (1) koşucuyla sonuçlandı, yedek yola
+  gerek yok; ortam değişkeninin neden işlemediği açıklanmamış olarak kalır) ve `installed`, `signedin`,
+  `changedpackage`, `unknownkey`, `othersigner`, `published`, `installrefused` geçti. `positive` düştü ama güncelleme
+  gerçekte başarılıydı (0.0.65535 → 0.1.0; yeni sürüm `--after-update` ile tepside açıldı): Windows Installer'ın
+  Restart Manager'ı kabuğu teslimden 0,3 sn sonra oturum sonu yoluyla kapattı, tur ise yalnız sınama derlemesinin
+  sahte kurucusuyla yazılan bir günlük satırını bekliyordu. `basics` bilinen kusurla düştü (düzeltmesi
+  `m4-desktop-focus`).
+  `m4-update-round-rm` (birleşti; yazıldı, bağımsız okundu, düzeltildi): `positive` eski kabuğun iki bitiş yolunu da
+  kabul eder ve hangisi olduğunu yazar (kabuğun kendi gözetimi; ya da kurucunun kapatması: oturum sonu satırı, ardından
+  düzenli çıkış ve çıkış kodu 0 aranır); yeni sürümü kurucunun başlattığı ayrıca doğrulanır. `positive`'den sonraki
+  adımlar (hiç koşmamışlardı) gerçek kurulumun davranışına karşı okundu.
+  **İki ürün bulgusu ve liderin kararları** (paket `m4-desktop-installer-close`; kabuğun aynı dosyalarına dokunan
+  `m4-desktop-focus` birleşince başlar): (a) Kurucu kabuğu kapatırken sayfaya süre kalmıyor (0,5 ms; kabuğun kendi
+  kapanışında 300 ms). **Karar:** kabuğu ne sonlandırırsa sonlandırsın (kendi kapanışı, tepsiden çıkış, Windows
+  oturumunun bitmesi, kurucunun kapatma isteği) sayfaya haber verilir ve aynı sınırlı süre tanınır; Windows'un
+  kapanışı bu sınırın ötesinde bekletilmez. (b) Kurulum, kabuk kapatıldıktan sonra başarısız olursa Yankı kapalı kalır
+  (eski sürüm kuruludur ama çalışmaz; kişi mesaj kaçırdığında fark eder). BT'nin makine kurulumunu kendi aracıyla
+  güncellemesinde de kapatılan kabuğu geri getiren bir şey yoktur. **Karar:** çalışan bir Yankı'yı kapatan kurulumdan
+  sonra Yankı, kişi bir şey yapmadan yeniden çalışır: başarıda yeni, başarısızlıkta eski sürüm; kimsenin istemediği
+  pencere olarak (tepsideyse tepside, değilse öne geçmeden); her yolda tek kopya; başarısız kurulum kendiliğinden
+  yeniden denenmez (bugünkü kurallar). Düzenek paketin kurallarını bozmaz (ertelenmiş eylem, hizmet, zamanlanmış görev,
+  Run anahtarı yok) ve yalnız kurulumun kapattığını geri getirir (çökme ya da yeniden başlatmadan sonra değil: oturum
+  açılışında başlamak kişinin kendi ayarıdır). Windows'un yol vermediği bir durum çıkarsa paket önce bunu bildirir;
+  belge BT'ye ne olacağını söyler.
+- **Kabuk ön planı hiçbir yolda zorlamaz** (`m4-desktop-focus`'un karar turunun okuyucusu buldu; ikinci küçük tur
+  çalışıyor). Kişinin çalışan kabuk üzerindeki işi (tepsi tıklaması, bildirim, ikinci başlatma, bağlantı) pencere
+  kitaplığının odak çağrısıyla bitiyordu; o çağrı, Windows ön planı vermezse oturuma yapay bir Alt tuşu gönderip
+  yeniden deniyor: kişi o an hangi programdaysa oraya bir tuş basılmış olur. **Karar:** kabuk hiçbir yolda zorlamaz ve
+  yapay girdi göndermez; pencere gösterilir, ön plan olağan çağrıyla bir kez istenir, kararı Windows verir. Olağan
+  durumda Windows'un bu yollarda isteği neden kabul ettiği kaynaklardan gösterilir; bir yolda kabul etmeyecekse paket
+  durur ve bildirir. Ayrıca sınama koşularının kabukları tek kopya kanalında karşılaşabiliyordu (kanal uygulamanındır,
+  veri klasörünün değil): koşum artık başka bir kabuk çalışırken başlatmayı reddeder.
+- **`m4-stop-start-log` birleşti: her düğüm kendi günlük yazıcısının sahibidir** (neden kanıtlandı; liderin tahmini
+  doğruydu). Günlük kitaplığı, bizim kayıt biçimimizle, süreç genelindeki tek yazıcı üzerinden yazıyordu: aynı süreçte
+  kurulan her düğüm onu değiştiriyor, sonradan oluşan bir kategori o an kimin yazıcısı geçerliyse onu alıyor, kapanan
+  düğüm kendi yazıcısını değil o an geçerli olanı kapatıyordu. Üretimde bir süreç bir düğümdür ve bu görülmez;
+  testlerde bir düğümün olayı ötekinin klasörüne düşüyor ya da kayboluyordu (3851 testi düzeltmeden önce on koşunun
+  dördünde düştü, sonra on beşte on beş geçti). Düzeltme: düğümün yazıcısı kendi kabına verilir, istek günlüğü de onu
+  kullanır. Gerçek düğümün günlüğü satır satır aynıdır (aynı hedefler ve ayarlar, çıkışta boşaltma; açılış hatası
+  bugünkü yerine yazılır). Yan sonuçlar: bir düğümün günlük dosyası kapanışla birlikte tam ve kapalıdır (testlerdeki
+  bekleme kaldırıldı); oturum kapatma testinin "belirteç günlüğe yazılmaz" denetimi artık gerçekten kendi düğümünün
+  günlüğüne bakar; testlerin geçici klasörde bıraktığı artıkların (iki haftada 4.112 klasör, 95 MB: dosya kapanmadığı
+  için silinemiyordu) nedeni de buydu, lider eskileri temizler.
+- **`m4-event-ids` ve `m4-ci-file-tests` birleşti.** Olay numaraları yukarıda ((d) ve 2111 kararı). Dosya yolu
+  testleri: ürün doğruydu (gönderim ile hüküm aynı konuşma satırında sıraya girer: denetim gönderimden önce biterse
+  durum mesajın kendisiyle gelir, sonra biterse değişiklik olarak; arada pencere yok). Test artık sırayı kendisi
+  belirler; bağımsız okuyucu "taranmadı" hükmünün gönderimden sonra değişiklik olarak ulaştığını hiçbir testin
+  göstermediğini buldu, o da eklendi (sınıf iki işlemcide yirmide yirmi).
+- **İzleme listesine:** istemci deposunun yakınsama özellik testi bir tam doğrulamada 30 sn sınırını aştı (tek başına
+  2 sn; otuz ayrı tohumla otuzda otuz geçti; o an makinede dört paket çalışıyordu). Zaman aşımına uğrayan özellik testi
+  tohumunu yazmadığı için hiçbir şey söylemez: yinelerse test tohumu başta yazacak biçimde değiştirilir.
+- **`main` doğrulandı** (2026-12-08 11:28Z, `60c3dcf0`: olay numaraları ve dosya testleriyle; .NET 1.947 test ve 20
+  atlanan, web 45 akış, kabuk 62 test iki kez, kalan yok) ve yeniden (2026-12-08 11:44Z, `0b6db35d`: günlük yazıcısı düzeltmesi ve güncelleme turuyla; .NET 1.949 test ve 20 atlanan (sözleşme 150, bütünleştirme 821, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 62 test iki kez, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

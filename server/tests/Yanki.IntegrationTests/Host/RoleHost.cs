@@ -45,7 +45,20 @@ internal static class RoleHost
     /// As <see cref="Build(string, string, string[])"/>, with <paramref name="services"/> called before the modules register
     /// theirs (a module that registers with <c>TryAdd</c> then keeps the test's fake).
     /// </summary>
-    public static WebApplication Build(string roles, string dataDirectory, Action<IServiceCollection>? services, params string[] settings)
+    public static WebApplication Build(string roles, string dataDirectory, Action<IServiceCollection>? services, params string[] settings) =>
+        Build(roles, dataDirectory, services, servicesAfterModules: null, settings);
+
+    /// <summary>
+    /// As <see cref="Build(string, string, Action{IServiceCollection}?, string[])"/>, with <paramref name="servicesAfterModules"/>
+    /// called after the modules and the drain registered theirs: a hosted service added there starts after every module's
+    /// and before Kestrel's (which the web application builder pins last).
+    /// </summary>
+    public static WebApplication Build(
+        string roles,
+        string dataDirectory,
+        Action<IServiceCollection>? services,
+        Action<IServiceCollection>? servicesAfterModules,
+        params string[] settings)
     {
         var arguments = new HostStartupArguments(
             ConfigFile: null,
@@ -67,6 +80,7 @@ internal static class RoleHost
         services?.Invoke(builder.Services);
         Modules.AddModules(builder);
         builder.Services.AddHostedService<DrainHostedService>();
+        servicesAfterModules?.Invoke(builder.Services);
 
         var app = builder.Build();
         YankiHostFactory.ValidateStartup(app);
@@ -77,8 +91,9 @@ internal static class RoleHost
 
     /// <summary>
     /// Removes a node's data directory after the node was disposed, best effort like every host test of the suite: the
-    /// host's file logger may release its file a moment after <c>DisposeAsync</c> returns, and a leftover folder under
-    /// the temporary directory is harmless, while a failed clean-up must not fail the test.
+    /// node's disposal closes its own log file, but another process (a scanner, an indexer) may hold a file of the folder
+    /// for a moment, and a leftover folder under the temporary directory is harmless, while a failed clean-up must not
+    /// fail the test.
     /// </summary>
     public static void DeleteDataDirectory(string dataDirectory)
     {

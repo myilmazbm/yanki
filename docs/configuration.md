@@ -319,7 +319,7 @@ Yeniden bağlanan istemcilerin yetişme okumaları (resume'un SQL okumaları, `G
 `GET /api/v1/conversations/{id}/changes`) düğüm başına tek bir kabulden geçer; yazma yolu (gönderim, düzenleme, tepki, silme,
 okundu imleci) ve geçmiş sayfaları geçmez. Nasıl çalıştığı: `docs/realtime.md` "Yakalama kabulü". M2'nin
 `ReplayMaxConcurrentReads` anahtarı bu kabulün içine alındı ve kaldırıldı: yazılmışsa okunmaz ve düğüm başlarken bir uyarı
-yazar (`api` rolünde, olay 2111, yeni anahtarın adı ve değeriyle); ayarlanmış bir değer `CatchUpMaxConcurrentReads`'e elle taşınır.
+yazar (`api` rolünde, olay 3405, yeni anahtarın adı ve değeriyle); ayarlanmış bir değer `CatchUpMaxConcurrentReads`'e elle taşınır.
 
 | Anahtar | Tür | Varsayılan | Aralık | Açıklama |
 |---|---|---|---|---|

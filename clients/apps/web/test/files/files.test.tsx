@@ -474,10 +474,17 @@ test('sent while uploading: outgoing with its caption, queued when done; given u
 });
 
 test('a failed file of a draft set refuses the send, at that file; removed, the rest goes', async () => {
-  const { runtime, choose, sends } = field();
+  // The two files upload side by side and either may end first: the good one's part waits until
+  // the bad one has failed, then goes.
+  let open: () => void = () => undefined;
+  const { runtime, choose, sends } = field({ parts: new Promise((resolve) => (open = resolve)) });
   choose(text('iyi.txt'), text('kötü.txt'));
   await screen.findByText(t('failedRejected'));
-  expect(screen.getByText(t('waitingOthers'))).toBeTruthy();
+  expect(
+    screen.getByRole('progressbar', { name: t('progressLabel', { name: 'iyi.txt' }) }),
+  ).toBeTruthy();
+  open();
+  await screen.findByText(t('waitingOthers'));
   expect(screen.getByRole('button', { name: t('retryFile', { name: 'kötü.txt' }) })).toBeTruthy();
 
   const refused = sending('bekle');
