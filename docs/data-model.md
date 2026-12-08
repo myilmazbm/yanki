@@ -369,7 +369,8 @@ aralığın orada olduğunun tek kanıtıdır.
 - `sha256 binary(32) NULL`: bütün dosyanın özeti; tamamlamadan sonra parçaları denetleyen iş yazar. Tamamlama o işi
   `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
-  Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm).
+  Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm). İçeriği pay ulaşılabilirken paydan kaybolan ek
+  (`ContentMissing`) `content_deleted_at`'i de alır: içerik yoktur, süpürücünün yerine alma geçişi onu her turda yeniden okumaz.
 - `has_preview bit`: telin "önizlemesi var"ı. Anlamı: dosyanın temiz ya da taranmadı durumunda biten bir küçük resmi var ve
   dosyanın kendisi zararlı ya da taranamadı durumunda değil (taranan küçük resim saymaz; dosya taranırken de 1 olabilir;
   `docs/protocol.md`, `hasPreview` satırı). Önizleme ucunun onu verip vermediği dosyanın kendi indirmesiyle aynı kurala bağlıdır:
@@ -400,11 +401,15 @@ aralığın orada olduğunun tek kanıtıdır.
 | `IX_attachments_by_state (scan_status, created_at) INCLUDE (kind, conversation_id, uploader_id, message_id, media_type, size_bytes, sha256, scanned_at, content_deleted_at) WHERE scan_status IN (2, 3, 4)` | Admin panelinin dosya listeleri (`state` = `harmful`, `failed`, `not-scanned`; yalnız dosyalar, `kind = 0`; yeniden eskiye, imleç `(created_at, id)`): sayfa başına tek geriye doğru aralık. Zararlı listesinin okuduğu her sütun (`id`, `media_type`, `size_bytes`, `created_at`, `scanned_at`, `uploader_id`, `sha256`, `content_deleted_at`) indekstedir; taranamadı ve taranmadı listeleri ayrıca `scan_detail` ve `scanned_by`'ı okur, indeks bunları taşımaz: sayfanın her satırı için birincil anahtardan bir arama (en çok 501). Hiçbir liste `file_name`, `conversation_id` ya da `message_id` okumaz (`AdminFileStore`); süpürücü: içeriği henüz silinmemiş zararlı dosyalar |
 | `IX_attachments_uploader_unbound (uploader_id, created_at) INCLUDE (kind, thumbnail_of, size_bytes, deleted_at) WHERE message_id IS NULL` | Kullanıcı başına bağlanmamış yükleme sınırı (T8; her yükleme açılışında, m4-files-upload): çağıranın tamamlanmış ve bağlanmamış dosyaları ve küçük resimleri, sayıları ve boyut toplamları. Aralık `created_at > şimdi − 7 gün − 24 sa`'ten başlar (küçük resim dosyasından en çok 24 saat önce tamamlanabilir); küçük resim dosyası bağlanana kadar sayılır: `thumbnail_of` dosyanın satırına anahtarla gider. Açık oturumlar `upload_sessions`'tan eklenir |
 
-**`scanner_proofs`** — Düğüm başına bir satır, PK `node_id nvarchar(128)`: tarayıcının kanıtı (T13 (b)). `provider` (kayıttan
-okunan sağlayıcı kimliği), `provider_version`, `proven_size_bytes` (sınama metninin sonunda bulunduğu arabelleğin boyutu),
-`detected bit` (kanıt geçerli mi; başarısız deneme de yazılır), `checked_at`. "Temiz" yalnız satırı `detected = 1` olan, şu
-anki sağlayıcıyı ve sürümü adlandıran ve politikanın dosya sınırını kapsayan düğümde verilir. Tarama işi kendi satırını,
-`yanki doctor` hepsini okur. Başka indeks yok.
+**`scanner_proofs`** — Düğüm başına bir satır, PK `node_id nvarchar(128)`: tarayıcının kanıtı (T13 (b), `m4-files-av` (a) ile
+düzeltildi). `provider` (kayıttan okunan sağlayıcı kimliği), `provider_version`, `proven_size_bytes` (taranan arabelleğin
+boyutu: bugünkü kuralda arabellek yalnız sınama metnidir, ürünün kanıtında 68), `detected bit` (sağlayıcı sınama metnini
+algıladı mı; başarısız deneme de yazılır), `checked_at`. "Temiz" yalnız satırı `detected = 1` olan, şu anki sağlayıcıyı ve
+sürümü adlandıran ve en uzun ömründen genç kanıtı olan düğümde verilir; boyut ve dosya sınırı kurala girmez. `m4-files-av`'den
+önceki kuralın satırı (metin, dosya sınırı büyüklüğündeki arabelleğin sonunda) `detected = 1` ise bugünkü kanıtın kanıtladığını
+(sağlayıcı AMSI üzerinden algılama bildiriyor) daha zor bir yerde kanıtlamıştır ve her satır gibi okunur; o kural hiç geçmediği
+için böyle bir satır bilinmez. Satırı `yanki doctor --prove-scanner` ve `worker` düğümünün kendiliğinden yenilemesi yazar;
+tarama işi kendi satırını, `yanki doctor` hepsini okur. Başka indeks yok.
 
 **`file_share_checks`** — Düğüm başına bir satır, PK `node_id`: düğümün payı kendi (hizmet) kimliğiyle son denetimi.
 `identity nvarchar(256)`, `available bit`, `failed_step` (`ShareProbeStep`), `error_code int` (HRESULT), `latency_ms`,
@@ -610,7 +615,7 @@ kayıt anlamlı kalsın. Sıralı GUID PK sayesinde ekleme kümelenmiş indeksin
 
   | `action` | `target_type` / `target_id` | Ne zaman |
   |---|---|---|
-  | `file.harmful` | `attachment` / ek kimliği | Tarayıcı dosyayı (ya da küçük resmi) zararlı buldu; `data`: `kind` (`file`, `thumbnail`), `thumbnailOf` (küçük resmin dosyası, dosyada `null`), `uploaderId` (gönderen), `uploadedAt` (tamamlanma anı), `mediaType`, `size`, `sha256` (okunmadıysa `null`), `cause` (`scanner`: sağlayıcı zararlı dedi; `file`: zararlı dosyanın küçük resmi, taranmadı; `null`: ilk koşu satırı yazamadan durdu, sonraki koşu yazdı), `amsiResult` ve `provider`, `providerVersion` (yalnız `scanner`'da; sağlayıcının AMSI_RESULT değeri ve taramadan hemen sonra kayıtlı sağlayıcı), `node`. Yönetici bu satırı okur: konuşma, mesaj ve dosya adı yoktur (`docs/admin-api.md`). Hedef kimliği admin panelinin zararlı listesindeki `id`'dir; küçük resim listelenmez, satırı `thumbnailOf` ile dosyanın satırına bağlanır. Aktör yoktur (`actor_id`, `actor_name` boş) |
+  | `file.harmful` | `attachment` / ek kimliği | Tarayıcı dosyayı (ya da küçük resmi) zararlı buldu; `data`: `kind` (`file`, `thumbnail`), `thumbnailOf` (küçük resmin dosyası, dosyada `null`), `uploaderId` (gönderen), `uploadedAt` (tamamlanma anı), `mediaType`, `size`, `sha256` (okunmadıysa `null`), `cause` (`scanner`: sağlayıcı zararlı dedi; `file`: zararlı dosyanın küçük resmi, taranmadı; `file-system`: dosya sistemi içeriği virüslü diye reddetti, yani sunucunun gerçek zamanlı koruması algıladı, `m4-files-av`; `null`: ilk koşu satırı yazamadan durdu, sonraki koşu yazdı), `amsiResult` ve `provider`, `providerVersion` (yalnız `scanner`'da; sağlayıcının AMSI_RESULT değeri ve taramadan hemen sonra kayıtlı sağlayıcı), `site` (yalnız `file-system`'de: reddin olduğu adım, `part`, `complete`, `check`, `download`, `preview`, `sweeper`), `node`. Parça adımında reddedilen yüklemenin henüz ek satırı yoktur: satır yükleme kimliğiyle yazılır, zararlı listesinde görünmez. Yönetici bu satırı okur: konuşma, mesaj ve dosya adı yoktur (`docs/admin-api.md`). Hedef kimliği admin panelinin zararlı listesindeki `id`'dir; küçük resim listelenmez, satırı `thumbnailOf` ile dosyanın satırına bağlanır. Aktör yoktur (`actor_id`, `actor_name` boş) |
   | `file_policy.update` | `file_policy` / `1` | Kurum yöneticisi admin panelinden dosya politikasını değiştirir (`m4-admin-files`), politika satırının yazıldığı işlemde; `data`: `from`, `to` (`maxFileBytes`, `blockedExtensions`, `unscannedDownloadAllowed`), `fromDefault` (önce satır yoktu), `added`, `removed` (listenin farkı). Aktör yöneticidir, `ip_address` isteğin istemci adresidir; değerleri değiştirmeyen yazım satır yazmaz |
   | `desktop_update.publish` | `desktop_release` / sürüm (`MAJOR.MINOR.BUILD`) | `yanki updates publish` yeni bir sürümü ve zarfını yazar; `data`: `version`, `sequence`, `keyId` |
   | `desktop_update.withdraw` | `desktop_release` / geri çekilen sürüm | `yanki updates withdraw` sürümü geri çeker ve yeni zarfı yazar; `data`: `version`, `sequence`, `keyId`, `offers` (zarfın sunduğu sürüm ya da hiçbir şey sunmuyorsa `null`) |
@@ -976,7 +981,7 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `NotifyLevel` | `conversation_members.notify_level` | 0 All · 1 Mentions · 2 None |
 | `MessageKind` | `messages.kind` | 0 Text · 1 System · 2 File · 3 Call |
 | `ScanStatus` | `attachments.scan_status` | 0 Pending · 1 Clean · 2 Infected (zararlı) · 3 Failed (taranamadı) · 4 Skipped (taranmadı); sayılar teldeki `AttachmentState`'in aynısıdır. Taranmadı durumundaki dosya yalnız politika taranmadan indirmeye izin verdiği sürece indirilir (K5): indirme ucu politikayı her istekte okur, durum değişmez |
-| `ScanDetail` | `attachments.scan_detail` | 0 PartMismatch · 1 ScannerError · 2 TimedOut · 3 DeadLettered · 4 NoProof · 5 ScanningOff |
+| `ScanDetail` | `attachments.scan_detail` | 0 PartMismatch · 1 ScannerError · 2 TimedOut · 3 DeadLettered · 4 NoProof · 5 ScanningOff · 6 ContentMissing (içerik pay ulaşılabilirken paydan kayboldu; `m4-files-av`) |
 | `AttachmentKind` | `attachments.kind`, `upload_sessions.kind` | 0 File · 1 Thumbnail |
 | `UploadSessionState` | `upload_sessions.state` | 0 Open · 1 Completed · 2 Cancelled |
 | `ShareProbeStep` | `file_share_checks.failed_step` | 0 Root · 1 Write · 2 Flush · 3 Rename · 4 Read · 5 Delete · 6 Timeout |

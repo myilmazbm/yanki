@@ -1900,7 +1900,10 @@ tamamlama → `200`. **Tamamlama yinelenebilir ve dosyayı okumaz**: parçaları
 almadan önce SQL'e yazar; tamamlanmış oturumda yineleme aynı yanıtı (aynı eki) döndürür; dosyayı yerinde bulan yineleme satırı
 bitirir. İçeriği kanıtlayan tamamlamadan sonra (tarama kapalıyken de) çalışan iştir: dosyayı bir kez okur, her parçanın SHA-256'sını
 SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve tarama açıksa aynı baytları tarayıcıya verir; uyuşmayan parça
-eki taranamadı durumunda bitirir.
+eki taranamadı durumunda bitirir. **İçeriği paydan giden yükleme**: pay ulaşılabilirken kaydedilmiş parçaların geçici dosyası
+ya da birleşmiş dosya payda yoksa, ya da dosya sistemi onu virüslü diye reddederse (sunucunun gerçek zamanlı koruması), bu
+"pay ulaşılamıyor" değildir: yükleme o an sona erer ve artık yoktur; tamamlama (ve sonraki her parça, durum ve tamamlama
+isteği) yukarıdaki `404`'ü alır, ek taranamadı (içerik kayboldu) ya da zararlı biter. Pay ulaşılamıyorsa yanıt `503` kalır.
 
 **İptal sırası**: `404`; dosya bir mesaja bağlı, ya da tamamlanmış bir küçük resmin dosyası bir mesaja bağlı → `409 conflict`
 (dosya ve önizlemesi mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve paydaki dosya kaldırılır; süresi geçmiş yüklemenin
