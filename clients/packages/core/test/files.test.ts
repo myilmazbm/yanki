@@ -7,7 +7,14 @@ import { createFakeClock, flush, startFakeChatServer } from '@yanki/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createChatClient, MemoryStorage, StorageNewerError } from '../src/index.js';
 import type { ChatClient, MessageView, OutboxEntry } from '../src/index.js';
-import { createFileSender, UPLOADS_KEY } from '../src/uploads/index.js';
+import {
+  createFileSender,
+  createUploadApi,
+  Transfer,
+  TransferError,
+  UPLOADS_KEY,
+  webCryptoSha256,
+} from '../src/uploads/index.js';
 import type { FileSender, UploadSource } from '../src/uploads/index.js';
 import { seededRandom } from './helpers.js';
 
@@ -142,11 +149,11 @@ async function world(
  * Advance virtual time until `done` holds (the back-off waits are virtual; hashing and reading the
  * source take real time, so each round also yields to the event loop for a moment).
  */
-async function until(w: World, done: () => boolean, what: string): Promise<void> {
+async function until(w: World, done: () => boolean, what: string, stepMs = 250): Promise<void> {
   for (let i = 0; i < 2_000 && !done(); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2));
     await flush();
-    await w.clock.advanceAsync(250);
+    await w.clock.advanceAsync(stepMs);
   }
   if (!done()) throw new Error(`timed out: ${what}`);
 }
@@ -204,23 +211,106 @@ describe('upload: resume after a network cut (exit line 2)', () => {
     });
   }
 
-  it('fails as network, backing off, when only the parts fail (the share is down)', async () => {
+  it('waits at the cap for as long as the share is down, and goes on when it is back', async () => {
     const w = await world();
     const puts: number[] = [];
     w.server.cutUpload = (request) => {
       if (request.method === 'PUT') {
-        // The state read answers from SQL (200) while every part answers 503.
-        w.server.reference.shareUnavailable = true;
+        // Every part answers 503 unavailable, far more often than the attempts allow.
+        w.server.reference.shareUnavailable = puts.length < 25;
         puts.push(w.clock.now());
       }
       return undefined;
     };
+    const file = (): ReturnType<FileSender['sets']>[number]['files'][number] | undefined =>
+      w.sender.sets()[0]?.files[0];
+    w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
+    await until(
+      w,
+      () => puts.length >= 20 || file()?.state === 'failed',
+      'twenty parts answered 503',
+      1_000,
+    );
+    expect(file()?.state).toBe('uploading');
+    expect(file()?.serverUnavailable).toBe(true);
+    const gaps = puts.slice(1).map((at, i) => at - (puts[i] ?? 0));
+    // Backing off up to the cap (30 s ±20 %), never beyond it.
+    expect(gaps[0]).toBeLessThan(2_000);
+    for (const gap of gaps.slice(6)) {
+      expect(gap).toBeGreaterThanOrEqual(24_000);
+      expect(gap).toBeLessThanOrEqual(36_500);
+    }
+    // One request per wait: the part again, no state read in between.
+    const upload = w.server.uploads.filter((r) => r.method !== 'POST');
+    expect(upload.every((r) => r.method === 'PUT')).toBe(true);
+
+    await until(
+      w,
+      () => w.sender.sets().length === 0,
+      'the set is queued once the share is back',
+      1_000,
+    );
+    expect(puts).toHaveLength(26);
+  });
+
+  it('still stops after its attempts when the connection is lost', async () => {
+    const w = await world();
+    let puts = 0;
+    w.server.cutUpload = (request) => {
+      if (request.method !== 'PUT') return undefined;
+      puts += 1;
+      return 'before';
+    };
     w.sender.select(w.conversationId, [{ source: sourceOf(bytesOf(10)), name: 'a.txt' }]);
     await until(w, () => w.sender.sets()[0]?.files[0]?.state === 'failed', 'the file fails');
     expect(w.sender.sets()[0]?.files[0]?.failure).toBe('network');
-    expect(puts).toHaveLength(10);
-    const gaps = puts.slice(1).map((at, i) => at - (puts[i] ?? 0));
-    expect(gaps.at(-1)).toBeGreaterThan(8 * (gaps[0] ?? 0));
+    expect(puts).toBe(10);
+  });
+
+  it('ends a wait on the share at once when the file is cancelled', async () => {
+    const w = await world();
+    w.server.reference.shareUnavailable = true;
+    const api = createUploadApi({
+      baseUrl: 'https://yanki.corp.example',
+      fetch: w.server.uploadFetch,
+      getToken: () => Promise.resolve(w.server.token(w.me)),
+    });
+    const controller = new AbortController();
+    let waiting = false;
+    const transfer = new Transfer(
+      {
+        api,
+        timers: {
+          setTimeout: (handler: () => void, ms: number) => w.clock.setTimeout(handler, ms),
+          clearTimeout: (handle: unknown) => {
+            w.clock.clearTimeout(handle);
+          },
+          now: () => w.clock.now(),
+        },
+        random: seededRandom(9),
+        sha256: webCryptoSha256,
+        signal: controller.signal,
+        maxFileBytes: PART,
+        onServerUnavailable: (unavailable) => {
+          waiting = unavailable;
+        },
+      },
+      sourceOf(bytesOf(10)),
+    );
+    let ended: unknown;
+    transfer
+      .run({ conversationId: w.conversationId, name: 'a.txt', mediaType: 'text/plain', size: 10 })
+      .catch((error: unknown) => {
+        ended = error;
+      });
+    // Into the waits at the cap (the open itself answers 503 while the share is down).
+    await until(w, () => w.server.uploads.length >= 8, 'eight answers of 503', 1_000);
+    expect(waiting).toBe(true);
+    // No virtual time passes: only the abort can end the wait.
+    controller.abort();
+    for (let i = 0; i < 5; i += 1) await flush();
+    expect(ended).toBeInstanceOf(TransferError);
+    expect((ended as TransferError).reason).toBe('aborted');
   });
 });
 

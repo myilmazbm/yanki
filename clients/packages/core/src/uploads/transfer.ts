@@ -15,6 +15,13 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  *   whether the cut fell inside a part (its answer lost), between two parts or at the completion.
  *   The failures in a row are counted until a part or the completion succeeds: a state read in
  *   between does not reset them (the state answers from SQL while the share may be down).
+ * - `503 unavailable` is the server saying "wait" (the file share is out of reach, docs/protocol.md
+ *   "Dosya hata kodları"): it does not count toward the attempts, so the upload keeps backing off at
+ *   the cap for as long as the server says so and goes on by itself when it takes files again. It
+ *   proves the request was answered, not lost, so a part is sent again without a state read first:
+ *   one request per waiting upload per cap interval. What ends such a wait besides the server coming
+ *   back: the abort (at once, also in the middle of a wait), the level, and every answer that is not
+ *   `503 unavailable` (the session's expiry is `410`, a cancel elsewhere `404`).
  * - Every call first asks {@link TransferOptions.allowed} (the effective feature level, "Düzey 4
  *   (T14)"): below it the upload stops as `network`, its session kept for a retry.
  * - A part answered `422 part_digest_mismatch` is sent again at once (at most twice more): its
@@ -78,7 +85,10 @@ export interface TransferOptions {
   random: () => number;
   sha256: Sha256;
   signal?: AbortSignalLike;
-  /** Transient failures in a row before the upload ends as `network`. Default 10 (~3.5 min). */
+  /**
+   * Transient failures in a row before the upload ends as `network`. Default 10 (~2.5 min). A `503
+   * unavailable` does not count: the server is answering, and asks the client to wait.
+   */
   maxAttempts?: number;
   /** The node's file limit, to tell `too-large` from `too-many-unsent`. */
   maxFileBytes: number;
@@ -88,9 +98,9 @@ export interface TransferOptions {
   onProgress?(recordedBytes: number, totalBytes: number): void;
   /**
    * The upload is waiting because the server answered `503 unavailable` (on the upload routes: the
-   * file share cannot be reached; docs/protocol.md) and retries by itself (`true`), or no longer
-   * (`false`: a part or the completion went through, or the last failure was another one, such as a
-   * lost connection). Called on changes only.
+   * file share cannot be reached; docs/protocol.md) and retries by itself, for as long as the
+   * server answers so (`true`), or no longer (`false`: a part or the completion went through, or the
+   * last failure was another one, such as a lost connection). Called on changes only.
    */
   onServerUnavailable?(unavailable: boolean): void;
   /** Called for each part body put on the wire (tests count what was sent). */
@@ -122,9 +132,22 @@ function failure(error: unknown, size: number, maxFileBytes: number): TransferEr
 const transient = (error: unknown): error is YankiApiError =>
   error instanceof YankiApiError && error.transient;
 
+/** The server asks the client to wait (`503 unavailable`; on the upload routes: the share). */
+const asksToWait = (error: YankiApiError): boolean =>
+  error.status === 503 && error.code === 'unavailable';
+
+/** The platform's `AbortSignal` (the sender's), seen through {@link AbortSignalLike}. */
+interface AbortEvents {
+  addEventListener?(type: 'abort', listener: () => void): void;
+  removeEventListener?(type: 'abort', listener: () => void): void;
+}
+
 /** Runs one upload to its completion; resolves with the file's attachment object. */
 export class Transfer {
+  /** Failures in a row that use up the attempts (every transient one but `503 unavailable`). */
   private failures = 0;
+  /** Waits in a row (every transient failure): the back-off's step. */
+  private waits = 0;
   private unavailable = false;
 
   constructor(
@@ -152,21 +175,46 @@ export class Transfer {
   /** A part or the completion went through: the failures in a row end. */
   private moved(): void {
     this.failures = 0;
+    this.waits = 0;
     this.waitsOnServer(false);
   }
 
-  /** Waits the back-off of the failures in a row; ends as `network` once they are too many. */
+  /**
+   * Waits the back-off of the failures in a row; ends as `network` once those that count are too
+   * many. `503 unavailable` does not count: the wait goes on at the cap while the server says so.
+   */
   private async backOff(error: YankiApiError): Promise<void> {
-    this.waitsOnServer(error.status === 503 && error.code === 'unavailable');
-    this.failures += 1;
-    if (this.failures >= (this.options.maxAttempts ?? 10))
-      throw new TransferError('network', error);
+    const wait = asksToWait(error);
+    this.waitsOnServer(wait);
+    if (!wait) {
+      this.failures += 1;
+      if (this.failures >= (this.options.maxAttempts ?? 10))
+        throw new TransferError('network', error);
+    }
+    // The step stops growing at the cap (2^5 s > 30 s).
+    this.waits = Math.min(this.waits + 1, 6);
     const delay = Math.max(
       error.retryAfterMs ?? 0,
-      backoffDelayMs(this.failures - 1, BACKOFF, this.options.random),
+      backoffDelayMs(this.waits - 1, BACKOFF, this.options.random),
     );
-    await new Promise<void>((resolve) => this.options.timers.setTimeout(resolve, delay));
+    await this.sleep(delay);
     this.aborted();
+  }
+
+  /** `ms` on the timers; an abort ends it at once (when the signal can say so). */
+  private sleep(ms: number): Promise<void> {
+    const { timers } = this.options;
+    const signal = this.options.signal as (AbortSignalLike & AbortEvents) | undefined;
+    if (signal?.aborted === true) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const done = (): void => {
+        timers.clearTimeout(handle);
+        signal?.removeEventListener?.('abort', done);
+        resolve();
+      };
+      const handle = timers.setTimeout(done, ms);
+      signal?.addEventListener?.('abort', done);
+    });
   }
 
   /**
@@ -266,8 +314,12 @@ export class Transfer {
         this.aborted();
         if (!transient(error)) throw error;
         await this.backOff(error);
-        // The server's record decides what goes next (the part may have arrived). Its success
-        // is no progress: only a part or the completion resets the failures in a row.
+        // The server said "wait": the same part goes again (were it recorded meanwhile, its
+        // repeat is answered from SQL), with no state read in between.
+        if (asksToWait(error)) continue;
+        // The answer may be lost: the server's record decides what goes next (the part may have
+        // arrived). Its success is no progress: only a part or the completion resets the
+        // failures in a row.
         state = await this.retrying(() => api.state(state.id, signal), false);
       }
     }

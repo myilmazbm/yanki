@@ -2018,7 +2018,7 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 | 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > duyurulan `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar. Duyuru eski olabileceğinden ("Düzey 4 (T14)") ikinci metin iki olası nedeni de söyler: gönderilmemiş yüklemeler sınırda ya da dosya sunucunun bugünkü sınırından büyük; yeniden bağlanmak güncel sınırı gösterir) |
 | 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
 | 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
-| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden |
+| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden; sunucu böyle yanıtladıkça istemci azami aralıkla denemeyi sürdürür (deneme sayısına katmaz) |
 
 Ayırt edilenler, istemcinin farklı davrandığı yerlerdir; birleştirilenler (`404`: yok, başkasının, iptal edilmiş, silinmiş mesajın,
 görünürlük dışında; `ATTACHMENT_REJECTED`) ayırt edilince bir şeyin varlığını sızdıracak yerlerdir.
