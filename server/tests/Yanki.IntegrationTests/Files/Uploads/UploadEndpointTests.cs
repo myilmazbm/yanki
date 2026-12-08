@@ -282,6 +282,28 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
             return null;
         };
 
+        // The known state, not the share: held unavailable while the share is in place, the answer still says so (a read
+        // that probed the share, itself or through the monitor, would find it and leave the flag out).
+        IFileShareStatus status = setup.Node.App.Services.GetRequiredService<IFileShareStatus>();
+        bool held = false;
+        for (int attempt = 0; attempt < 5 && !held; attempt++)
+        {
+            await setup.WaitForShareStateAsync(FileShareState.Available);
+            status.ReportUnavailable();
+            Answer known = await GetAsync(alice, id);
+
+            // Only the node's own probe makes it available again; if one finished meanwhile the answer proves nothing.
+            held = status.State == FileShareState.Unavailable;
+            if (held)
+            {
+                Assert.True(known.Upload.GetProperty("unavailable").GetBoolean());
+            }
+        }
+
+        Assert.True(held);
+        await setup.WaitForShareStateAsync(FileShareState.Available);
+        Assert.False((await GetAsync(alice, id)).Upload.TryGetProperty("unavailable", out _));
+
         await setup.TakeShareAwayAsync();
         await setup.WaitForShareStateAsync(FileShareState.Unavailable);
         Answer waiting = await GetAsync(alice, id);
