@@ -180,11 +180,17 @@ export default defineConfig({
     // moved out of dist (buildOutput).
     sourcemap: 'hidden',
     rolldownOptions: {
-      onwarn(warning, warn) {
+      // Every other log goes on to Vite's own handler unchanged: it prints warnings and fails the
+      // build on an import it cannot resolve.
+      onLog(level, log, handler) {
         // Tailwind's generated CSS has no source map to chain; the JS maps are what matters.
-        if (warning.code === 'SOURCEMAP_BROKEN' && warning.plugin?.startsWith('@tailwindcss/vite'))
+        if (
+          level === 'warn' &&
+          log.code === 'SOURCEMAP_BROKEN' &&
+          log.plugin?.startsWith('@tailwindcss/vite')
+        )
           return;
-        warn(warning);
+        handler(level, log);
       },
     },
   },
