@@ -332,7 +332,12 @@ kurulmaz (MSI dışarıda bırakır, `Test-Msi.ps1` denetler).
 2026-12-08 itibarıyla karar bekleyen paket yoktur: o gün "Decision pending" altındaki beş paketi (yanki.exe'de
 Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop; web uygulamasında `isbot`; masaüstü
 uygulamasında `option-ext` ve `webview2-com-sys`) sahip koşullarıyla kabul etti ve üreteç 0 ile biter. Kural aynen
-geçerlidir: dosyada "Decision pending" başlığı altında paket varken `v*` sürüm etiketi konmaz.
+geçerlidir: dosyada "Decision pending" başlığı altında paket varken `v*` sürüm etiketi konmaz. Kuralı bir denetim uygular:
+`node scripts/gen-third-party-notices.mjs --check --release` önce `--check`'in yaptığını yapar, sonra kayıtlı dosyanın
+üretilen kısmında "Decision pending" başlığı ya da "Taken under" sütununda "decision pending" yazan bir Rust paketi varsa
+paketleri yazar ve 2 ile biter (`--release` tek başına reddedilir). CI onu yalnız sürüm etiketinde, kurulum paketi
+yüklenmeden hemen önce çalıştırır (`ci.yml`'de `msi` işi, `desktop.yml`'de `desktop` işi): bekleyen paket varken etiketin
+iki MSI'ı yüklenmez. Etiketin konmasını engellemez; düz `--check` bekleyen paket yüzünden `main`'i kırmızıya çevirmez.
 
 Rust standart kütüphanesinin bildirimleri bir kişinin hatırlamasına bırakılmaz: masaüstü kurulum paketinin derlemesi,
 yürütülebilir dosyayı derleyen araç zincirinin kendi dosyasını (`rustc --print sysroot` altında
