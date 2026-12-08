@@ -288,6 +288,28 @@ describe('upload: resume after a network cut (exit line 2)', () => {
     expect(puts).toBe(41);
   });
 
+  it("gives a picture's thumbnail up within its attempts while the share is down", async () => {
+    const w = await world();
+    // The opens go through; every part (the file's 10 bytes, the thumbnail's 20) answers 503.
+    w.server.cutUpload = (request) => {
+      w.server.reference.shareUnavailable = request.method === 'PUT';
+      return undefined;
+    };
+    w.sender.select(w.conversationId, [
+      {
+        source: sourceOf(bytesOf(10)),
+        name: 'foto.png',
+        mediaType: 'image/png',
+        thumbnail: { source: sourceOf(bytesOf(20, 3)), mediaType: 'image/png' },
+      },
+    ]);
+    const parts = (bytes: number): number =>
+      w.server.uploads.filter((r) => r.method === 'PUT' && r.bytes === bytes).length;
+    await until(w, () => parts(10) >= 20, 'the file waits through twenty parts', 1_000);
+    expect(w.sender.sets()[0]?.files[0]?.state).toBe('uploading');
+    expect(parts(20)).toBe(3);
+  });
+
   it('ends a wait on the share at once when the file is cancelled', async () => {
     const w = await world();
     w.server.reference.shareUnavailable = true;

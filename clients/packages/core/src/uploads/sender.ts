@@ -334,7 +334,9 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
                 sha256,
                 signal: controller.signal,
                 maxFileBytes: 0,
+                // Best effort: it gives up quickly, during an outage of the share too.
                 maxAttempts: 3,
+                unavailableUsesAttempts: true,
                 allowed,
                 onOpened: (thumbnailId) => {
                   // The file was cancelled, failed or restarted while the thumbnail opened.

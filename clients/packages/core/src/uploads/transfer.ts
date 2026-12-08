@@ -25,7 +25,7 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  *   the abort (at once, also in the middle of a wait), the level, and every answer that is not `503
  *   unavailable`: the server's expiry is `410` (a part or the open session 24 hours after the open;
  *   once the completion has begun, the attachment row written, 7 days after that), a cancel
- *   elsewhere `404`.
+ *   elsewhere `404`. {@link TransferOptions.unavailableUsesAttempts} opts out (the thumbnail).
  * - Every call first asks {@link TransferOptions.allowed} (the effective feature level, "Düzey 4
  *   (T14)"): below it the upload stops as `network`, its session kept for a retry.
  * - A part answered `422 part_digest_mismatch` is sent again at once (at most twice more): its
@@ -94,6 +94,12 @@ export interface TransferOptions {
    * unavailable` does not count: the server is answering, and asks the client to wait.
    */
   maxAttempts?: number;
+  /**
+   * A `503 unavailable` uses up an attempt like any other transient failure, so the transfer ends
+   * within {@link maxAttempts} during an outage too. Default `false`; the thumbnail, best effort,
+   * sets it.
+   */
+  unavailableUsesAttempts?: boolean;
   /** The node's file limit, to tell `too-large` from `too-many-unsent`. */
   maxFileBytes: number;
   /** The upload was opened (its id is the attachment's). */
@@ -148,7 +154,7 @@ interface AbortEvents {
 
 /** Runs one upload to its completion; resolves with the file's attachment object. */
 export class Transfer {
-  /** Failures in a row that use up the attempts (every transient one but `503 unavailable`, which ends the row). */
+  /** Failures in a row that use up the attempts (not `503 unavailable`: it ends the row). */
   private failures = 0;
   /** Waits in a row (every transient failure): the back-off's step. */
   private waits = 0;
@@ -190,7 +196,7 @@ export class Transfer {
   private async backOff(error: YankiApiError): Promise<void> {
     const wait = asksToWait(error);
     this.waitsOnServer(wait);
-    if (wait) {
+    if (wait && this.options.unavailableUsesAttempts !== true) {
       // Answered: the connection works, so the losses before this answer were not in a row.
       this.failures = 0;
     } else {
