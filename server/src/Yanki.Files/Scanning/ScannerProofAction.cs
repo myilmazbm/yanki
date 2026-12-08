@@ -33,8 +33,15 @@ public sealed class ScannerProofAction(
     INodeInfo node,
     IConfiguration configuration,
     TimeProvider time,
-    ILogger<ScannerProofAction> logger)
+    ILogger<ScannerProofAction> logger,
+    ScanCallWatch? calls = null)
 {
+    /// <summary>
+    /// How long the proof's provider call may run before it counts as stuck (<see cref="ScanCallWatch.BeginProof"/>): the
+    /// sample is a few dozen bytes and is scanned in milliseconds, so a call this old is a provider that hangs.
+    /// </summary>
+    public static readonly TimeSpan ProofCallDeadline = TimeSpan.FromMinutes(5);
+
     /// <summary>Makes the proof for this node.</summary>
     public async Task<ProofAttempt> RunAsync(CancellationToken cancellationToken)
     {
@@ -78,7 +85,20 @@ public sealed class ScannerProofAction(
             // The sample alone, the whole buffer: the standard test file as it is defined.
             using ScanBuffer buffer = ScanBuffer.Allocate(size);
             buffer.Write(0, bytes, 0, bytes.Length);
-            result = scanner.Scan(buffer, "yanki-scanner-proof");
+            // Watched like a file's call: a provider that hangs here shows in health, the gauge and doctor (event 4323).
+            long? call = calls?.BeginProof();
+            try
+            {
+                result = scanner.Scan(buffer, "yanki-scanner-proof");
+            }
+            finally
+            {
+                if (call is { } handle)
+                {
+                    calls!.End(handle);
+                }
+            }
+
             buffer.Clear();
         }
         finally

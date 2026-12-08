@@ -38,8 +38,11 @@ public sealed record FileCheckTimings(TimeSpan PollInterval, TimeSpan Maintenanc
 /// scan deadline bounds those retries and the dead letters keep the repeated failures of the provider or of the check
 /// itself. Several workers may run the maintenance at once: enqueueing dedupes,
 /// and the maintenance writes its verdicts only for a file still pending.
-/// <para><b>The node's own proof.</b> Each maintenance pass gives <see cref="ScannerProofRenewal"/> one look (m4-files-av
-/// (b)) before the proof's signals are reviewed.</para>
+/// <para><b>The node's own proof.</b> Each maintenance pass starts one look at the proof (m4-files-av (b)): the automatic
+/// renewal (<see cref="ScannerProofRenewal"/>), then the review of the proof's signals. The look runs beside the
+/// maintenance, never inside it, because the renewal calls the provider: a proof call that hangs must not stop the claims'
+/// renewal, the deadline or the stuck-call report. A pass skips the look while the previous one still runs (one at a time);
+/// a proof call that hangs is watched like a file's (<see cref="ScanCallWatch.BeginProof"/>, event 4323).</para>
 /// <para><b>A provider call that hangs</b> (closing audit, line 3). The maintenance runs in its own loop, on its own
 /// schedule, never behind the scan slots: two provider calls that never return hold both slots and stop the claims, but
 /// not the deadline. A file whose call is still running at its deadline, and every file queued behind it, ends "could
@@ -79,6 +82,9 @@ public sealed class FileCheckWorker(
     // The claims of the jobs this process is running now (a claim is a value: id and attempts tell two claims of one job
     // apart). Added right after the claim, removed when its run ends.
     private readonly ConcurrentDictionary<ClaimedJob, byte> _held = new();
+
+    // The look at the node's proof (renewal, then review): started by the maintenance loop only, never awaited by it.
+    private Task _proofLook = Task.CompletedTask;
 
     private string WorkerId => node.NodeId;
 
@@ -230,7 +236,7 @@ public sealed class FileCheckWorker(
         finally
         {
             await maintenance.ConfigureAwait(false);
-            await Task.WhenAll(_running.Values).ConfigureAwait(false);
+            await Task.WhenAll(_running.Values.Append(_proofLook)).ConfigureAwait(false);
         }
     }
 
@@ -244,6 +250,7 @@ public sealed class FileCheckWorker(
             {
                 ReportStuckCalls();
                 await MaintainSafelyAsync(stoppingToken).ConfigureAwait(false);
+                StartProofLook(stoppingToken);
             }
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
@@ -258,7 +265,14 @@ public sealed class FileCheckWorker(
     {
         foreach (StuckScanCall call in calls.NewlyStuck())
         {
-            FileScanLog.ScanCallStuck(logger, call.AttachmentId, call.StartedAt, call.Deadline);
+            if (call.IsProof)
+            {
+                FileScanLog.ProofCallStuck(logger, call.StartedAt, call.Deadline);
+            }
+            else
+            {
+                FileScanLog.ScanCallStuck(logger, call.AttachmentId, call.StartedAt, call.Deadline);
+            }
         }
     }
 
@@ -366,7 +380,28 @@ public sealed class FileCheckWorker(
         {
             FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }
+    }
 
+    /// <summary>
+    /// Starts the look at the node's proof beside the maintenance, unless the previous look still runs (a proof call that
+    /// hangs keeps one look, never a pile of them). Called from the maintenance loop only.
+    /// </summary>
+    private void StartProofLook(CancellationToken cancellationToken)
+    {
+        if (!_proofLook.IsCompleted)
+        {
+            return;
+        }
+
+        _proofLook = Task.Run(() => LookAtProofAsync(cancellationToken), CancellationToken.None);
+    }
+
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "A failed look is retried at the next interval; it must not stop the checks.")]
+    private async Task LookAtProofAsync(CancellationToken cancellationToken)
+    {
         try
         {
             // The node's own proof (m4-files-av (b)): made when none matches the provider now or the stored one nears its
@@ -376,7 +411,11 @@ public sealed class FileCheckWorker(
                 await renewal.RenewIfDueAsync(cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
         {
             FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }
@@ -384,9 +423,13 @@ public sealed class FileCheckWorker(
         try
         {
             // The proof's signals (expired, about to expire, Defender off) must not wait for the next upload.
-            await processor.ReviewProofAsync(cancellationToken, renewsItself: renewal?.Enabled == true).ConfigureAwait(false);
+            await processor.ReviewProofAsync(cancellationToken, renewsItself: renewal?.RenewsItself == true).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopping.
+        }
+        catch (Exception ex)
         {
             FileScanLog.MaintenanceFailed(logger, ex.GetType().Name);
         }

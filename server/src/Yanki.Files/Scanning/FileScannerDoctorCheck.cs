@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -107,10 +108,14 @@ public sealed class FileScannerDoctorCheck(
             defender.Get(provider, fresh: true));
         details["defenderStatus"] = conditions.Defender.Describe();
         details["proofMaxAgeDays"] = options.Value.ScannerProofMaxAgeDays.ToString(CultureInfo.InvariantCulture);
-        bool renewsItself = ScannerProofRenewal.IsEnabled(options.Value, environment);
+        bool switchedOn = ScannerProofRenewal.IsEnabled(options.Value, environment);
+        bool pinned = services.GetService<IConfiguration>() is { } configuration && ScannerProofRenewal.IsNodeIdPinned(configuration);
+        bool renewsItself = switchedOn && pinned;
         details["proofRenewal"] = renewsItself
             ? "automatic: the running worker renews the proof itself when it is missing, stale or near its age (Yanki:Files:ScannerProofAutomatic)"
-            : "off: only 'yanki doctor --prove-scanner' makes the proof (Yanki:Files:ScannerProofAutomatic)";
+            : switchedOn
+                ? "CANNOT RUN: Yanki:Files:ScannerProofAutomatic is on but Yanki:Node:Id is not set, so the worker refuses to make a proof; only 'yanki doctor --prove-scanner' can, and it needs Yanki:Node:Id too"
+                : "off: only 'yanki doctor --prove-scanner' makes the proof (Yanki:Files:ScannerProofAutomatic)";
         string makeIt = renewsItself
             ? "The running worker makes the proof by itself (retrying with a growing pause; its health says when it keeps failing); 'yanki doctor --prove-scanner' makes it now."
             : "Run 'yanki doctor --prove-scanner'.";

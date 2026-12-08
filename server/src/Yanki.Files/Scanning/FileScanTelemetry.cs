@@ -142,6 +142,9 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 22, Level = LogLevel.Warning, Message = "The node cannot renew its scanner proof by itself: {Reason}. Run 'yanki doctor --prove-scanner' or fix the cause.")]
     public static partial void ProofRenewalCannotRun(ILogger logger, string reason);
 
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 23, Level = LogLevel.Error, Message = "The antimalware provider call of the node's own scanner proof is stuck: it started at {StartedAt:u} and is still running at {Deadline:u}. Files are still checked and ended at their deadline; the call cannot be cancelled and no new proof is attempted until it returns. Restart the service.")]
+    public static partial void ProofCallStuck(ILogger logger, DateTimeOffset startedAt, DateTimeOffset deadline);
+
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 10, Level = LogLevel.Information, Message = "Scanner proof attempt on node {NodeId}: detected {Detected}, buffer {Bytes} bytes, provider {Provider} {Version}.")]
     public static partial void ProofAttempt(ILogger logger, string nodeId, bool detected, long bytes, string provider, string version);
 }

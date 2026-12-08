@@ -87,10 +87,31 @@ public sealed class ScannerProofRenewal(
     private DateTime? _failingSince;
     private DateTime _nextAttempt = DateTime.MinValue;
     private TimeSpan _pause = TimeSpan.Zero;
-    private bool _cannotRunSaid;
+    private string? _cannotRun;
 
     /// <summary>True when the switch (or its default for this environment) has the node renew its proof itself.</summary>
     public bool Enabled => IsEnabled(options.Value, environment);
+
+    /// <summary>
+    /// True when the node really renews its proof itself: the switch is on and <c>Yanki:Node:Id</c> is pinned (without it
+    /// every attempt is refused, so the expiry warnings must stay on).
+    /// </summary>
+    public bool RenewsItself => RenewsItselfWith(options.Value, environment, configuration);
+
+    /// <summary>
+    /// Why the switch is on but no proof can be made by the node (for example no pinned <c>Yanki:Node:Id</c>), or null. The
+    /// node's health says it while it lasts, as it says a failing proof.
+    /// </summary>
+    public string? CannotRunReason
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _cannotRun;
+            }
+        }
+    }
 
     /// <summary>When the automatic proof started failing, or null while it is not failing.</summary>
     public DateTime? FailingSince
@@ -111,6 +132,23 @@ public sealed class ScannerProofRenewal(
         return options.ScannerProofAutomatic ?? environment?.IsDevelopment() != true;
     }
 
+    /// <summary>
+    /// <see cref="RenewsItself"/> for a reader without an instance (<c>yanki doctor</c>): the switch is on and
+    /// <c>Yanki:Node:Id</c> is pinned.
+    /// </summary>
+    public static bool RenewsItselfWith(FilesOptions options, IHostEnvironment? environment, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return IsEnabled(options, environment) && IsNodeIdPinned(configuration);
+    }
+
+    /// <summary>True when <c>Yanki:Node:Id</c> is set (a generated id changes with every process).</summary>
+    public static bool IsNodeIdPinned(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return !string.IsNullOrWhiteSpace(configuration["Yanki:Node:Id"]);
+    }
+
     /// <summary>How long before expiry a proof of <paramref name="maxAge"/> is renewed.</summary>
     public static TimeSpan Lead(TimeSpan maxAge) => TimeSpan.FromTicks(Math.Min(RenewBefore.Ticks, maxAge.Ticks / 10));
 
@@ -125,7 +163,7 @@ public sealed class ScannerProofRenewal(
 
         // The service's proof is keyed by its node id; a generated id changes with every process, so a proof made under it
         // would be renewed at every start.
-        if (string.IsNullOrWhiteSpace(configuration["Yanki:Node:Id"]))
+        if (!IsNodeIdPinned(configuration))
         {
             SayCannotRun("Yanki:Node:Id is not set, so a proof would be lost at every restart");
             return RenewalOutcome.Refused;
@@ -230,7 +268,7 @@ public sealed class ScannerProofRenewal(
             _failingSince = null;
             _pause = TimeSpan.Zero;
             _nextAttempt = DateTime.MinValue;
-            _cannotRunSaid = false;
+            _cannotRun = null;
         }
     }
 
@@ -238,12 +276,12 @@ public sealed class ScannerProofRenewal(
     {
         lock (_gate)
         {
-            if (_cannotRunSaid)
+            if (_cannotRun is not null)
             {
                 return;
             }
 
-            _cannotRunSaid = true;
+            _cannotRun = reason;
         }
 
         FileScanLog.ProofRenewalCannotRun(logger, reason);
