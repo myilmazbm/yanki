@@ -44,13 +44,35 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
     /// <inheritdoc />
     public string Name => "sql";
 
+    /// <summary>Whom this process logs in to SQL Server as: the configured SQL login, or its own Windows identity.</summary>
+    private string CheckedAs()
+    {
+        if (connections.SqlLogin is { } login)
+        {
+            return $"SQL login '{login}'";
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return identity.Name;
+        }
+
+        return $@"{Environment.UserDomainName}\{Environment.UserName}";
+    }
+
     /// <inheritdoc />
     public async Task<DoctorResult> RunAsync(CancellationToken cancellationToken)
     {
+        // M4 (m4-lab-findings (c)): doctor connects as whoever runs it, usually an administrator, not as the service
+        // account; the line says so, so that an OK here is not read as "the service can log in".
+        string checkedAs = CheckedAs();
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["database"] = connections.DatabaseName,
+            ["checkedAs"] = checkedAs,
         };
+        string asWhom = $" (checked as {checkedAs}; the service connects as its own account: its /readyz says whether it can)";
 
         bool readCommittedSnapshot;
         bool asyncStatistics;
@@ -85,14 +107,14 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
             details["error"] = ex.Message;
             return DoctorResult.Error(
                 $"Database '{connections.DatabaseName}' does not exist or is not accessible to this login; " +
-                "run 'yanki migrate' to create it, or check the login's rights.",
+                "run 'yanki migrate' to create it, or check the login's rights" + asWhom + ".",
                 details);
         }
         catch (SqlException ex)
         {
             details["error"] = ex.Message;
             return DoctorResult.Error(
-                $"Cannot reach SQL Server database '{connections.DatabaseName}'.",
+                $"Cannot reach SQL Server database '{connections.DatabaseName}'{asWhom}.",
                 details);
         }
         catch (InvalidOperationException ex)
@@ -164,7 +186,7 @@ public sealed class SqlDoctorCheck(SqlConnectionSource connections, IServiceScop
         }
 
         var summary = $"SQL Server {details["productVersion"]} ({details["edition"]}), " +
-            $"database '{connections.DatabaseName}'";
+            $"database '{connections.DatabaseName}', checked as {checkedAs}";
 
         return problems.Count == 0
             ? DoctorResult.Ok($"{summary}: ready.", details)

@@ -1,3 +1,4 @@
+using Yanki.Server.Diagnostics.Metrics;
 using Yanki.Server.Hosting;
 
 namespace Yanki.Server.Cli;
@@ -11,10 +12,7 @@ internal static class ServeCommand
     /// <summary>Builds the host, wires the modules and serves until shutdown.</summary>
     /// <param name="arguments">Parsed command line values.</param>
     /// <param name="cancellationToken">Cancelled on Ctrl+C or service stop.</param>
-    /// <returns>
-    /// <see cref="ExitCode.Success"/> after a requested shutdown; <see cref="ExitCode.ServiceFailed"/> when the host
-    /// stopped because a background service failed (<see cref="Diagnostics.Metrics.HostExitMonitor"/>).
-    /// </returns>
+    /// <returns>The exit code of <see cref="ServeAsync"/>.</returns>
     public static async Task<int> RunAsync(HostStartupArguments arguments, CancellationToken cancellationToken)
     {
         var builder = YankiHostFactory.CreateBuilder(arguments);
@@ -31,12 +29,60 @@ internal static class ServeCommand
         YankiHostFactory.ConfigureApplication(app);
         Modules.MapModules(app);
 
+        return await ServeAsync(app, cancellationToken);
+    }
+
+    /// <summary>Starts a built node, serves until it stops and returns the process's exit code.</summary>
+    /// <param name="app">The built, configured and mapped node.</param>
+    /// <param name="cancellationToken">Cancelled on Ctrl+C or service stop.</param>
+    /// <returns>
+    /// <see cref="ExitCode.Success"/> after a requested stop, also one that arrives while the node is still starting or
+    /// one that runs out of time; <see cref="ExitCode.ServiceFailed"/> when the host stopped because a background service
+    /// or a mesh loop failed (<see cref="HostExitMonitor"/>).
+    /// </returns>
+    /// <remarks>
+    /// One rule for every stop (M4, m4-lab-findings (a), with m4-audit-fixes-server's stop that runs out of time): once a
+    /// stop has begun, a cancellation that surfaces from the host is that stop's, and the exit code is the monitor's
+    /// decision, taken at the moment the stop began. A start that is cancelled although no stop has begun (a hosted
+    /// service's own timeout, say) is not a stop: it is reported as a failure. Any other exception from the start (a port
+    /// in use, a certificate that cannot be used, a hosted service that throws) propagates unchanged to the command line,
+    /// which reports it with its own exit code.
+    /// </remarks>
+    internal static async Task<int> ServeAsync(WebApplication app, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
         // Resolved before the host runs: whoever owns the host (a test factory, say) may dispose its services as it
         // stops it, and the monitor's decision is a field of the singleton that outlives the container.
-        var exitMonitor = app.Services.GetService<Diagnostics.Metrics.HostExitMonitor>();
+        var exitMonitor = app.Services.GetService<HostExitMonitor>();
+        var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+        bool StopBegan() => lifetime.ApplicationStopping.IsCancellationRequested || cancellationToken.IsCancellationRequested;
 
-        await app.StartAsync(cancellationToken);
-        await app.WaitForShutdownAsync(cancellationToken);
+        try
+        {
+            await app.StartAsync(cancellationToken);
+        }
+        catch (OperationCanceledException ex) when (!StopBegan())
+        {
+            throw new InvalidOperationException(
+                "The node's start was cancelled although no stop was requested; see the exception for what cancelled it.", ex);
+        }
+        catch (OperationCanceledException)
+        {
+            // A stop that arrived while the node was still starting: the host gave up the rest of its start. The monitor
+            // decided at the moment the stop began; if it had not started yet, nothing but a host fault can fail the stop.
+            exitMonitor?.DecideStopBeforeMonitorStarted();
+            return exitMonitor?.ExitCode ?? ExitCode.Success;
+        }
+
+        try
+        {
+            await app.WaitForShutdownAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (StopBegan())
+        {
+            // A stop that ran out of its time: still the stop that was decided when it began.
+        }
 
         return exitMonitor?.ExitCode ?? ExitCode.Success;
     }

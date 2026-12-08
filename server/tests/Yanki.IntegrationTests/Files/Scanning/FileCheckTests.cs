@@ -121,6 +121,13 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Contains("--prove-scanner", noProofDoctor.Message, StringComparison.Ordinal);
         Assert.Equal(ScannerProofs.Describe(ProofStatus.NoProof), noProofDoctor.Details!["proof"]);
 
+        // m4-lab-findings (e): on a node without a file share (files are off) the same state is a Warning that says so;
+        // the share line is no stricter (a Warning too).
+        DoctorResult noShareDoctor = await h.Doctor(shareConfigured: false).RunAsync(Token);
+        Assert.Equal(DoctorSeverity.Warning, noShareDoctor.Severity);
+        Assert.Contains("Files are off on this node", noShareDoctor.Message, StringComparison.Ordinal);
+        Assert.Contains("No valid scanner proof", noShareDoctor.Message, StringComparison.Ordinal);
+
         // A proof that did not detect.
         await WriteProofAsync(Provider, FileContract.MaxFileBytesCeiling, detected: false);
         Guid notDetected = await SeedAsync(RandomNumberGenerator.GetBytes(100));
@@ -1103,7 +1110,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
         public DefenderStatusMonitor Defender { get; }
 
-        public FileScannerDoctorCheck Doctor()
+        public FileScannerDoctorCheck Doctor(bool shareConfigured = true)
         {
             SqlConnectionSource sql = _fixture.Resolve<SqlConnectionSource>();
             return new FileScannerDoctorCheck(
@@ -1115,7 +1122,8 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 new FilePolicyReader(sql, _fixture.Clock),
                 _store,
                 new ServiceCollection().BuildServiceProvider(),
-                _clock);
+                _clock,
+                new ShareBlobStore(shareConfigured ? _options.Value.ShareUnc : null));
         }
 
         public FakeWriter Writer { get; }

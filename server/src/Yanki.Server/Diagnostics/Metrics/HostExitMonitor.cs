@@ -13,10 +13,22 @@ namespace Yanki.Server.Diagnostics.Metrics;
 /// a stop the SCM or an operator asked for stays 0.
 /// </summary>
 /// <remarks>
-/// The decision is taken once, at the moment the stop begins (<see cref="IHostApplicationLifetime.ApplicationStopping"/>):
+/// <para>The decision is taken once, at the moment the stop begins (<see cref="IHostApplicationLifetime.ApplicationStopping"/>):
 /// a service that fails afterwards, while the host is already stopping, does not turn a requested stop into a failure.
 /// A fault that is not a background service's execute task (a mesh loop's guard, which logs at Critical and stops the
-/// host itself) marks <see cref="HostFault"/> before it stops the host; the monitor reads that flag the same way.
+/// host itself) marks <see cref="HostFault"/> before it stops the host; the monitor reads that flag the same way.</para>
+/// <para>M4 (m4-lab-findings (a)): a stop that arrives while the node is still starting is a requested stop too. While
+/// the host starts, its start token is linked to <see cref="IHostApplicationLifetime.ApplicationStopping"/>, and every
+/// background service started from then on gets that cancelled token: its execute task ends cancelled because of the
+/// stop. So the monitor must see the stop when it begins, not after. It is registered as the first hosted service
+/// (<see cref="MetricsRegistration"/>), so it watches before any service starts; the host's link to the start token was
+/// registered before the monitor's callback and the cancellation runs the newest callback first, so the decision sees the
+/// services as they were when the stop began (<c>StopDuringStartTests</c> pins this at three moments of the start). A
+/// stop that began before the monitor itself started (the service manager stopped the node before any hosted service
+/// started) cannot have been caused by a failed service: only a raised <see cref="HostFault"/> fails it
+/// (<see cref="DecideStopBeforeMonitorStarted"/>). One rule with the stop that runs out of its time
+/// (m4-audit-fixes-server): a requested stop ends with 0 whenever it arrives and however long it takes
+/// (<see cref="Cli.ServeCommand.ServeAsync"/>).</para>
 /// </remarks>
 public sealed partial class HostExitMonitor(
     IServiceProvider services,
@@ -36,6 +48,7 @@ public sealed partial class HostExitMonitor(
 
     private int _exitCode = Cli.ExitCode.Success;
     private string? _failed;
+    private int _decided;
 
     /// <summary>The code the process should end with: <see cref="ExitCode.Success"/> unless a background service failed.</summary>
     public int ExitCode => Volatile.Read(ref _exitCode);
@@ -46,6 +59,13 @@ public sealed partial class HostExitMonitor(
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        if (lifetime.ApplicationStopping.IsCancellationRequested)
+        {
+            // The stop began before this first hosted service started: no service has run, none can have failed.
+            DecideStopBeforeMonitorStarted();
+            return Task.CompletedTask;
+        }
+
         lifetime.ApplicationStopping.Register(static state => ((HostExitMonitor)state!).Decide(), this);
         return Task.CompletedTask;
     }
@@ -54,16 +74,39 @@ public sealed partial class HostExitMonitor(
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
+    /// The decision for a stop that began before the monitor watched (the host's start was cancelled before this, its
+    /// first hosted service, started; or the monitor started after the stop had begun): only a raised host fault fails
+    /// it, because no service ran before the stop. Does nothing once a decision was taken.
+    /// </summary>
+    internal void DecideStopBeforeMonitorStarted()
+    {
+        if (Volatile.Read(ref _decided) != 0 || fault?.Source is not { } failed)
+        {
+            Volatile.Write(ref _decided, 1);
+            return;
+        }
+
+        Fail(failed);
+    }
+
+    /// <summary>
     /// Looks for a host fault or a failed background service and records the exit code; as a Windows service it also
     /// sets <see cref="ServiceFailedWin32ExitCode"/> on the service status.
     /// </summary>
     internal void Decide()
     {
+        Volatile.Write(ref _decided, 1);
         if ((fault?.Source ?? FindFailedService()) is not { } failed)
         {
             return;
         }
 
+        Fail(failed);
+    }
+
+    private void Fail(string failed)
+    {
+        Volatile.Write(ref _decided, 1);
         Volatile.Write(ref _failed, failed);
         Volatile.Write(ref _exitCode, Cli.ExitCode.ServiceFailed);
         LogServiceFailed(logger, failed, Cli.ExitCode.ServiceFailed);
