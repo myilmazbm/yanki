@@ -482,6 +482,9 @@ function Invoke-Msiexec {
 
 function Get-DesktopProcess {
     param([string] $Folder)
+    # A caller that counts wraps the call in @(): PowerShell unrolls what a function returns, so "no process" arrives
+    # as nothing at all, and under strict mode nothing has no Count (the first real rehearsal, on the CI runner,
+    # stopped there).
     return @(Get-CimInstance -ClassName Win32_Process -Filter "Name='$ExeName'" | Where-Object {
             -not $Folder -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($Folder, [StringComparison]::OrdinalIgnoreCase)) })
 }
@@ -567,7 +570,7 @@ function Invoke-Rehearsal {
         $code = Invoke-Msiexec @('/fa', "`"$MsiPath`"", '/qn', '/norestart') 'user-repair'
         Assert-True ($code -eq 0) "per user: repair exits 0 (actual $code)"
         Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, repaired' | Out-Null
-        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per user: repair starts nothing'
+        Assert-True (@(Get-DesktopProcess).Count -eq 0) 'per user: repair starts nothing'
 
         # Changing the address (docs/operations.md 17.2): a plain /i of the installed package is maintenance and
         # rewrites nothing; REINSTALL=ALL with m and u rewrites the values (ServerAddress is transitive).
@@ -578,7 +581,7 @@ function Invoke-Rehearsal {
         $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'REINSTALL=ALL', 'REINSTALLMODE=omus', "SERVER_URL=$changedUrl") 'user-address-change'
         Assert-True ($code -eq 0) "per user: REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=... exits 0 (actual $code)"
         Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $changedUrl -Label 'per user, address changed' | Out-Null
-        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per user: the address change starts nothing'
+        Assert-True (@(Get-DesktopProcess).Count -eq 0) 'per user: the address change starts nothing'
 
         $code = Invoke-Msiexec @('/x', "`"$MsiPath`"", '/qn', '/norestart') 'user-uninstall'
         Assert-True ($code -eq 0) "per user: uninstall exits 0 (actual $code)"
@@ -604,7 +607,7 @@ function Invoke-Rehearsal {
         Assert-True ($dir -like "$env:ProgramFiles\*") "per machine: installed under %ProgramFiles% ($dir)"
         Assert-True (-not (Test-Path -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKCU:\Software\Classes\yanki')) 'per machine: nothing written under HKCU'
         Start-Sleep -Seconds 5
-        Assert-True ((Get-DesktopProcess).Count -eq 0) 'per machine: RELAUNCH=1 starts nothing'
+        Assert-True (@(Get-DesktopProcess).Count -eq 0) 'per machine: RELAUNCH=1 starts nothing'
 
         # The unsupported mix (docs/operations.md 17.1): a user kept an older per-user copy and IT installed the newer
         # version per machine. The older package has its own ProductCode, so it installs per user beside the machine
