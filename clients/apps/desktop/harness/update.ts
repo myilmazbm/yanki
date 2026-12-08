@@ -764,7 +764,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
       if (hit === undefined) throw new Error('unreachable');
       return hit;
     };
-    return { startedAt, pid: child.pid, entries, waitFor, exitCode: () => exited };
+    return { startedAt, entries, waitFor, exitCode: () => exited };
   };
   type Product = ReturnType<typeof start>;
   // A look ends 20 s to 3 min after the start, then the download and the checks: eight minutes is generous.
@@ -1272,9 +1272,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
         // A's lines are those after its hand-over and before the first start of another process (the log is one file
         // for every start; the harness starts nothing while this case waits, so that start is the installer's).
         const all = p.entries();
-        const startB = all.find(
-          (e) => e.kind === 'process.start' && e.t >= handed.t && e.pid !== p.pid,
-        );
+        // The time bound alone tells the installer's start from A's own (A's `process.start` precedes the hand-over);
+        // a pid is not compared, Windows may give B the pid A just freed.
+        const startB = all.find((e) => e.kind === 'process.start' && e.t >= handed.t);
         const linesA = all.filter(
           (e) => e.t >= handed.t && (startB === undefined || e.t < startB.t),
         );
@@ -1287,13 +1287,27 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
         const exitLine = linesA.find(
           (e) => e.kind === 'process.exit' || e.kind === 'process.exit-forced',
         );
+        // Ended by the installer means the orderly way out: Windows's `session-end` (a query alone, or a called-off
+        // end, is not an end), then the shell's own `process.exit` after it, and the process ending with code 0. A
+        // shell Restart Manager had to force (it hung or failed after the query) has none of the last two.
+        const endWord = sessionEnds.find((e) => e.what === 'session-end');
+        const exitAfterEnd =
+          endWord === undefined
+            ? undefined
+            : linesA.find((e) => e.kind === 'process.exit' && e.t >= endWord.t);
+        const byInstaller =
+          endWord !== undefined && exitAfterEnd !== undefined && p.exitCode() === 0;
         // A session end after the own watch's line is the installer meeting a shell already leaving: still the watch.
         const ending =
           ownWatch !== undefined
             ? `its own watch (installer under way at ${text(ownWatch.ms)} ms, then it quit)`
-            : sessionEnd !== undefined
-              ? `ended by the installer (${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(sessionEnd.t - handed.t))} ms after the hand-over)`
+            : byInstaller
+              ? `ended by the installer (${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(endWord.t - handed.t))} ms after the hand-over, then process.exit)`
               : undefined;
+        const notEnded =
+          sessionEnd === undefined
+            ? 'neither by its own watch nor by the installer'
+            : `not in order: Windows's ${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(sessionEnd.t - handed.t))} ms after the hand-over, but no session-end followed by process.exit and exit code 0`;
         const exitA = `${exitLine === undefined ? 'no exit line' : `${exitLine.kind} ${String(Math.round(exitLine.t - handed.t))} ms after the hand-over`}, process exit code ${String(p.exitCode())}, seen ${String(Math.round(endedAt - handed.t))} ms after the hand-over`;
         // Started by the installer: a process other than the one this case started, with `--after-update` (the
         // harness never gives that switch), after the hand-over.
@@ -1334,7 +1348,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           observed: [
             `A signed in before the update: ${signedInA ? 'yes' : 'no'}`,
             `handed over ${text(handed.version)} (download route ${text(route)}${firstPathError === undefined || firstPathError === null ? '' : `, first path failed: ${text(firstPathError)}`})`,
-            `version A ended: ${ending ?? 'neither by its own watch nor by the installer'} (${exitA})`,
+            `version A ended: ${ending ?? notEnded} (${exitA})`,
             `the installer started ${startB === undefined ? 'no other process' : `pid ${text(startB.pid)} (version ${text(startB.version)}), ${String(Math.round(startB.t - handed.t))} ms after the hand-over`}`,
             `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}, installation kind ${text(restarted?.installKind)}`,
             `applied ${text(applied.version)}, installed file version ${runningB}`,
