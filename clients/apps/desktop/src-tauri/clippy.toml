@@ -1,0 +1,15 @@
+# The shell never forces the foreground and never sends synthetic input (README, "Pencerenin gosterilmesi ve on plan").
+# tao's `set_focus()` presses a synthetic Alt key and asks again when Windows refuses (tao 0.38,
+# `force_window_active`). A person's act asks once, through `ui::ask_foreground`: the one place that may call
+# `SetForegroundWindow` (it says so with an `allow`).
+disallowed-methods = [
+  { path = "tauri::webview::WebviewWindow::set_focus", reason = "forces the foreground; use ui::show_window" },
+  { path = "tauri::window::Window::set_focus", reason = "forces the foreground; use ui::show_window" },
+  { path = "tauri::webview::Webview::set_focus", reason = "focus follows activation; use ui::show_window" },
+  { path = "windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow", reason = "only ui::ask_foreground" },
+  { path = "windows::Win32::UI::WindowsAndMessaging::LockSetForegroundWindow", reason = "no foreground lock" },
+  { path = "windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow", reason = "never forces the foreground" },
+  { path = "windows::Win32::UI::Input::KeyboardAndMouse::SendInput", reason = "no synthetic input" },
+  { path = "windows::Win32::UI::Input::KeyboardAndMouse::keybd_event", reason = "no synthetic input" },
+  { path = "windows::Win32::UI::Input::KeyboardAndMouse::mouse_event", reason = "no synthetic input" },
+]

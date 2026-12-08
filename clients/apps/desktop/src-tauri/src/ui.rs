@@ -206,15 +206,13 @@ pub fn set_unread(app: &AppHandle, count: u32) -> tauri::Result<()> {
 /// One step of bringing the window up (`show_plan`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShowStep {
-    /// tao's `show()`: `ShowWindow(SW_SHOW)`, which activates (see `show_plan`).
+    /// tao's `show()`: `ShowWindow(SW_SHOW)` while tao believes the window hidden, nothing otherwise (see `show_plan`).
     TaoShow,
-    /// Restored from the taskbar if the person had minimized it (`SW_RESTORE`, activates).
+    /// Restored from the taskbar if the person had minimized it (tao's `unminimize()`, `SW_RESTORE`).
     Unminimize,
-    /// `SW_MAXIMIZE` (activates).
-    Maximize,
-    /// tao's `set_focus()`: `SetForegroundWindow`, retried after a synthetic Alt key press when Windows refuses
-    /// (`force_window_active`).
-    Focus,
+    /// The one request for the foreground of a person's act: the ordinary `SetForegroundWindow`, once
+    /// (`ask_foreground`). Windows decides; nothing retries it.
+    Foreground,
     /// The shell's own `ShowWindow(SW_SHOWNOACTIVATE)` (`show_without_activation`).
     ShowNoActivate,
     /// `maximize_without_activation`.
@@ -256,16 +254,20 @@ pub fn first_paint_cause(config: &crate::config::Config) -> Option<ShowCause> {
     }
 }
 
-/// What showing the window does.
+/// What showing the window does. The shell never forces the foreground and never sends input (lead's decision after the
+/// `m4-desktop-focus` decisions round): every path asks Windows at most once by the ordinary call and Windows decides.
+/// When Windows refuses, the window stays where it is and Windows flashes its taskbar button (`SetForegroundWindow`,
+/// "Remarks"); the shell does not retry, attach to another thread's input, change the foreground lock or send a key.
+/// tao's `set_focus()` is never called (clippy.toml names it): when `SetForegroundWindow` fails it presses a synthetic
+/// Alt key (`SendInput`) and asks again (tao 0.38 `force_window_active`, platform_impl/windows/window.rs).
 /// - `PersonStart`: tao's `show()`, which asks Windows for the foreground once (`SW_SHOW`), as the first paint did
-///   before the quiet show existed; Windows decides (a person who started Yankı and went on to another window keeps
-///   the keyboard by Windows' own foreground rule). No `set_focus`: tao's (`force_window_active`) retries with a
-///   synthetic Alt key press when Windows refuses, and a start never forces the foreground. A saved maximized
-///   state is applied without a second activation.
+///   before the quiet show existed (a person who started Yankı and went on to another window keeps the keyboard by
+///   Windows' own foreground rule). A saved maximized state is applied without a second activation.
 /// - `UpdaterRelaunch`: shown without asking for the foreground (`show_without_activation`), maximized the same way.
-/// - `PersonAct`: brought up, restored, maximized as saved and focused (tao's `set_focus`), as before the quiet show
-///   existed. The one path that can force the foreground: tao's `set_focus` retries with the synthetic Alt key
-///   press when Windows refuses.
+/// - `PersonAct`: brought up through tao (`show()`, which brings tao back in step after a quiet show), restored if the
+///   person had minimized it, maximized as saved without activation, then the one `SetForegroundWindow`
+///   (`ShowStep::Foreground`): what the vendor's own samples do for a notification area click and a notice click. The
+///   person's act gives the shell's process the right to it (README, "Pencerenin gösterilmesi ve ön plan").
 ///
 /// The quiet plan never goes through tao: tao 0.38 builds a window with `focused(false)` with its "do not focus"
 /// marker set, but clears the marker at the end of creating it (platform_impl/windows/window.rs, the `!focused` branch
@@ -273,6 +275,11 @@ pub fn first_paint_cause(config: &crate::config::Config) -> Option<ShowCause> {
 /// window_state.rs, the last step of `apply_diff`). Windows grants that activation whenever the foreground lock lets
 /// it: always on a desktop without recent input (the foreground lock time-out has expired), which is a CI runner, and a
 /// person who has not touched the keyboard or mouse for a few minutes.
+///
+/// The keyboard follows the activation without any focus call of the shell: `DefWindowProc` gives the activated,
+/// not minimized window the keyboard focus (`WM_ACTIVATE`, "Remarks"; tao handles no `WM_ACTIVATE`), and wry's subclass
+/// of the window moves it into the WebView on that `WM_SETFOCUS` (wry 0.58 webview2/mod.rs, `parent_subclass_proc`:
+/// `MoveFocus(PROGRAMMATIC)`), where the page's own focused element (the composer) takes it.
 pub fn show_plan(cause: ShowCause, minimized: bool, maximize: bool) -> Vec<ShowStep> {
     let mut steps = Vec::new();
     match cause {
@@ -282,9 +289,9 @@ pub fn show_plan(cause: ShowCause, minimized: bool, maximize: bool) -> Vec<ShowS
                 steps.push(ShowStep::Unminimize);
             }
             if maximize {
-                steps.push(ShowStep::Maximize);
+                steps.push(ShowStep::MaximizeNoActivate);
             }
-            steps.push(ShowStep::Focus);
+            steps.push(ShowStep::Foreground);
         }
         ShowCause::PersonStart => {
             steps.push(ShowStep::TaoShow);
@@ -317,6 +324,7 @@ pub fn show_window(app: &AppHandle, cause: ShowCause) {
     let maximize = shell.maximize_on_show.swap(false, Ordering::Relaxed);
     let minimized = window.is_minimized().unwrap_or(false);
     let mut maximized = false;
+    let mut granted = None;
     for step in show_plan(cause, minimized, maximize) {
         match step {
             ShowStep::TaoShow => {
@@ -325,10 +333,7 @@ pub fn show_window(app: &AppHandle, cause: ShowCause) {
             ShowStep::Unminimize => {
                 let _ = window.unminimize();
             }
-            ShowStep::Maximize => maximized = window.maximize().is_ok(),
-            ShowStep::Focus => {
-                let _ = window.set_focus();
-            }
+            ShowStep::Foreground => granted = Some(ask_foreground(&window)),
             ShowStep::ShowNoActivate => {
                 show_without_activation(&window);
             }
@@ -336,11 +341,30 @@ pub fn show_window(app: &AppHandle, cause: ShowCause) {
         }
     }
     shell.shown.store(true, Ordering::Relaxed);
-    shell
-        .log
-        .event("window.shown", json!({ "activate": activate, "cause": format!("{cause:?}"), "maximized": maximized }));
+    shell.log.event(
+        "window.shown",
+        json!({
+            "activate": activate,
+            "cause": format!("{cause:?}"),
+            "maximized": maximized,
+            "foregroundGranted": granted,
+        }),
+    );
     trace_focus(app, "after-show");
     trace_focus_later(app, "after-show-1s", 1_000);
+}
+
+/// The one request for the foreground a person's act makes (`ShowStep::Foreground`): the ordinary
+/// `SetForegroundWindow`, once. True: Windows granted it. When Windows refuses, nothing more is done: no retry, no
+/// attached input, no change of the foreground lock, no key; Windows flashes the taskbar button. The only call of
+/// `SetForegroundWindow` in the shell (clippy.toml names it, with tao's `set_focus()` and the input calls).
+#[allow(clippy::disallowed_methods)]
+fn ask_foreground(window: &WebviewWindow) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    let Ok(h) = window.hwnd() else {
+        return false;
+    };
+    unsafe { SetForegroundWindow(windows::Win32::Foundation::HWND(h.0 as _)).as_bool() }
 }
 
 /// Shows the window without activating it: `ShowWindow(SW_SHOWNOACTIVATE)`, not tao's `show()` (`show_plan`). False:
@@ -363,7 +387,7 @@ pub fn show_window(app: &AppHandle, cause: ShowCause) {
 ///   the window: the shell calls none, and the pages have no window permission (`capabilities`).
 /// - `hide()` through tao alone would change nothing: `hide_window` hides it itself first.
 /// - The person's next show (`ShowCause::PersonAct`) goes through tao's `show()`, which brings tao back in step;
-///   `set_focus` acts only after that (it reads tao's "visible"). On that first `show()` tao writes the style without
+///   its one `SetForegroundWindow` follows. On that first `show()` tao writes the style without
 ///   `WS_VISIBLE` (it believes the window hidden), refreshes the frame, then `SW_SHOW`s it: on a window already on
 ///   screen this works like `WM_SETREDRAW` off and on, a repaint at most; not yet seen on a real desktop (the presence
 ///   `focus` flow passes this path; a person's tray click on a window the shell showed on its own is the check).
@@ -654,23 +678,26 @@ mod tests {
         first_paint_cause(&config).map(|c| (c, show_plan(c, false, true)))
     }
 
-    /// Whether a plan asks Windows for the foreground (`SW_SHOW`, `SW_RESTORE`, `SW_MAXIMIZE`, `SetForegroundWindow`).
+    /// Whether a plan asks Windows for the foreground (`SW_SHOW`, `SW_RESTORE`, `SetForegroundWindow`).
     fn asks(steps: &[ShowStep]) -> bool {
-        steps
-            .iter()
-            .any(|s| matches!(s, ShowStep::TaoShow | ShowStep::Unminimize | ShowStep::Maximize | ShowStep::Focus))
+        steps.iter().any(|s| matches!(s, ShowStep::TaoShow | ShowStep::Unminimize | ShowStep::Foreground))
+    }
+
+    /// How many explicit requests for the foreground a plan makes (`SetForegroundWindow`).
+    fn requests(steps: &[ShowStep]) -> usize {
+        steps.iter().filter(|s| **s == ShowStep::Foreground).count()
     }
 
     #[test]
     fn a_person_s_start_and_act_ask_for_the_foreground_the_updater_s_relaunch_does_not() {
         use ShowStep::*;
         // A person's cold start: the Start-menu shortcut (no switch) and the protocol's command line (`--open-link`).
-        // Shown through tao's activating show, once: no focus call (tao's retries with a synthetic key press).
+        // Shown through tao's activating show, once: no further request.
         for args in [&[][..], &["--open-link", "yanki://chat/0190f3a2-0000-7000-8000-000000000001"][..]] {
             let (cause, steps) = first_paint(args, false).expect("shown");
             assert_eq!(cause, ShowCause::PersonStart, "{args:?}");
             assert_eq!(steps, vec![TaoShow, MaximizeNoActivate], "{args:?}");
-            assert!(cause.activates() && asks(&steps));
+            assert!(cause.activates() && asks(&steps) && requests(&steps) == 0);
         }
         // The updater's relaunch with the window shown at the hand-over: never asks.
         let (cause, steps) = first_paint(&["--after-update"], false).expect("shown");
@@ -682,9 +709,22 @@ mod tests {
         // in the tray.
         assert_eq!(first_paint(&["--background"], false), None);
         assert_eq!(first_paint(&["--after-update"], true), None);
-        // A person asked the running shell: brought up, restored, maximized as saved and focused.
-        assert_eq!(show_plan(ShowCause::PersonAct, false, false), vec![TaoShow, Focus]);
-        assert_eq!(show_plan(ShowCause::PersonAct, true, true), vec![TaoShow, Unminimize, Maximize, Focus]);
+        // A person asked the running shell (tray, menu, notice, second launch): brought up, restored if minimized,
+        // maximized as saved without activation, and the foreground asked for once, last, by the ordinary call.
+        assert_eq!(show_plan(ShowCause::PersonAct, false, false), vec![TaoShow, Foreground]);
+        assert_eq!(
+            show_plan(ShowCause::PersonAct, true, true),
+            vec![TaoShow, Unminimize, MaximizeNoActivate, Foreground]
+        );
+        // No cause ends in a forced foreground: the plan has no step for tao's `set_focus()` (clippy.toml forbids the
+        // call) and no cause asks more than once.
+        for cause in [ShowCause::PersonStart, ShowCause::UpdaterRelaunch, ShowCause::PersonAct] {
+            for (minimized, maximize) in [(false, false), (true, false), (false, true), (true, true)] {
+                let steps = show_plan(cause, minimized, maximize);
+                let want = usize::from(cause == ShowCause::PersonAct);
+                assert_eq!(requests(&steps), want, "{cause:?} {minimized} {maximize}");
+            }
+        }
     }
 
     #[test]
