@@ -1671,6 +1671,14 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Hizmet hesabının hakları**: kök klasörde ve altında değiştirme (Modify): dosya ve klasör oluşturma, yazma, okuma, silme,
   yeniden adlandırma. Kökü Yankı oluşturmaz; yoksa pay "erişilemez" sayılır. Paylaşım izni ve NTFS izni birlikte bu hakları
   vermelidir.
+- **Payı açan sunucu**: Windows Server 2025'te ilk SMB payı (gizli `$` payı da) açılınca Windows dosya sunucusu rol
+  hizmetini kurulu işaretler (`FS-FileServer`) ve güvenlik duvarına kurallar ekler: Domain profilinde açık "File and Printer
+  Sharing (Restrictive)" kuralları ve her profilde açık "File Server Remote Management" (DCOM, WMI, SMB) kuralları; payı
+  kaldırmak bunları geri almaz (laboratuvarda görüldü, `docs/m4-measurements.md` §10.1). Pay çoğu kurulumda zaten olan bir
+  dosya sunucusundadır; bir sunucuda ilk payı açan yönetici bu değişikliği bilmelidir.
+- **Gerçek zamanlı virüs koruması** pay sunucusunda (ve düğümde) çalışırken zararlı bir dosyanın parçasını, yazıldığı geçici
+  dosyada Yankı'nın kendi taramasından önce alabilir: o zaman tamamlama `503` döner, düğüm logunda 4010 ve 4011 görünür, dosya
+  hiçbir mesaja bağlanamaz ve ne olay 4301 ne denetim kaydı yazılır; algılama Defender'ın kendi günlüğündedir (laboratuvarda görüldü, `docs/m4-measurements.md` §10.3 (d)).
 - **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
   durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
@@ -1916,7 +1924,14 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
 kanıtı varken** "temiz" der: standart antivirüs sınama metni, dosya sınırı büyüklüğündeki bir bellek arabelleğinin **sonunda**
 algılanmıştır ve kanıt, şu an kayıtlı sağlayıcının kimliği ve sürümüyle (`scanner_proofs`) saklanmıştır. Kanıt yoksa, başka bir
 sağlayıcı ya da sürümle yapılmışsa, dosya sınırını (ya da dosyayı) kapsamıyorsa ya da tarama sırasında sağlayıcı değiştiyse
-dosya **taranmadı** biter.
+dosya **taranmadı** biter. Geçerli kanıt yokken düğüm sağlayıcıyı **hiç çağırmaz** (yalnız SHA-256 hesaplanır): zararlı bir
+dosya da "taranmadı" biter ve "taranmadan indirilebilir" açıksa indirilir; o durumda tek koruma sunucunun kendi gerçek zamanlı
+korumasıdır.
+
+**Laboratuvarda görülen** (2026-12-08, `docs/m4-measurements.md` §10.3): Windows Server 2025'in kendi Defender yapısı
+(platform 4.18.26100.4, motor 1.1.26100.4) sınama metnini yalnız arabelleğin **başındayken** algıladı; 69 baytlık ya da daha
+büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Böyle bir düğümde kanıt yalnız 68 baytlık bir dosya
+sınırında geçerli olur, varsayılan sınırda `doctor --prove-scanner` "did NOT detect" der ve dosyalar "taranmadı" biter.
 
 ### 14.2 Kurulumdan sonra operatörün yapacakları
 
@@ -1934,8 +1949,12 @@ dosya **taranmadı** biter.
    Komut dosya sınırı (varsayılan 100 MiB) büyüklüğünde bir bellek arabelleği ayırır, sonuna standart sınama metnini koyar,
    tek çağrıyla taratır ve sonucu (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu
    basar. Diske hiçbir şey yazılmaz. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
-   yazabilir ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Algılanmazsa çıkış kodu 0 değildir
-   ve o düğümdeki dosyalar "taranmadı" biter.
+   yazar ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Laboratuvarda her algılayan kanıt
+   Defender'ın Operational günlüğüne bir **1116** (Warning, `Virus:DOS/EICAR_Test_File`, kaynak AMSI, yol
+   `amsi:_\Device\…\yanki.exe`, kullanıcı komutu çalıştıran hesap) ve 9–12 sn sonra bir **1117** ("Action: Quarantine",
+   başarılı; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazdı ve algılama geçmişine bir öğe ekledi; her yeni
+   kanıt aynısını yeniden ekler. Algılamayan deneme Defender'da iz bırakmaz. Algılanmazsa çıkış kodu 0 değildir ve o
+   düğümdeki dosyalar "taranmadı" biter (bir neden §14.1'in sonunda).
 4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
 
 Hizmet sınama metnini **kendiliğinden taramaz** (her açılışta bir algılama olayı üretmesin diye). Kanıtı yalnız operatör
