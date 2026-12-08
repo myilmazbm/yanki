@@ -996,6 +996,39 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kusurun testte mi üründe mi olduğuna `m4-ci-web-tests` bakıyor. Kurulum provasının kalanı, makineye kurulum ve imzalı
   güncelleme turu henüz hiç koşmadı; bu bölümler koşmadan önce üç okuyucuya okutuluyor. Ürün notu (sonraki web
   toparlamasına): ekran okuyucuya "ivedi" duyuran bölge hiç boşalmıyor (son hata metni sayfada kalıyor).
+- **`m4-lab-carryover` birleşti: M3'ten devreden beş denetim laboratuvarın sınama düğümünde koştu** (2026-12-08; kayıt
+  `docs/m4-measurements.md` 9. bölüm; yazıldı, bağımsız okundu, düzeltildi). Çıkış kriterinin 11. satırı bu kayıtla
+  karşılanır; adlı sapmalar kayıttadır (hizmet LocalSystem olarak, şifreli birim yok, SQL Server 2022, kendinden imzalı
+  sertifika, tek düğüm, tek orman). Görülenler: iki kurulum yolu ve yükseltme (M3'ün hiç makinede koşmamış denetimleri
+  dahil); kılavuzun kendi yolu cümle cümle; kendini durduran düğümün yeniden başlatılması ve tam açılmış düğümün istenen
+  durdurmasının 0 ile bitmesi (Sistem ve Uygulama günlüğünün gerçek satırları kılavuza yazıldı); yedek, geri yükleme ve
+  dizinin geri yüklenen veritabanından yeniden kurulması; Kerberos ve LDAP ile oturum (arama tabanının dışındaki kullanıcı
+  iki yoldan da reddedildi); gerçek tarayıcıda form girişi, iki kişi arasında mesaj, çıkış; panelden başlatılan eşitleme
+  (ad değişikliği göründü, dizinde kapatılan kullanıcının oturumu 9,1 sn'de bitti). Gösterilemeyenler adlarıyla durur:
+  tarayıcıdan sessiz Windows oturumu (istemci makineleri, K2b) ve OIDC (laboratuvarda ADFS yok). Laboratuvar temiz
+  bırakıldı; lider salt okunur durum denetimini kendisi de koştu. Bizden kalan iki eski iz bulundu ve bir sonraki
+  laboratuvar paketinde kaldırılacak: M1 koşusunun süresi dolmuş yedi sertifika kopyası (ara sertifika deposunda) ve M0
+  koşusunun üç kurulum günlüğü.
+  **Laboratuvarın gösterdiği ürün kusurları ve liderin kararları** (paket `m4-lab-findings`):
+  (a) *Açılmakta olan düğüme gelen durdurma isteği arıza sayılıyor*: süreç 4 ile bitiyor, bir arka plan hizmeti düşmüş
+  yazılıyor ve Windows hizmeti yeniden başlatıyor (iki kez görüldü). Yükseltme ya da kaldırma, kurtarma eyleminin yeni
+  başlattığı bir düğümü durdurursa hizmet kendiliğinden geri gelir. **Karar:** açılış bitmeden gelen durdurma istenen
+  durdurmadır: süreç 0 ile biter, hiçbir hizmet düşmüş sayılmaz, olay 3851 yazılmaz.
+  (b) *Kurulum "tamamlandı" diyor, düğüm hazır değil*: kılavuzun sırasıyla veritabanını `yanki migrate` kurar, hizmet
+  hesabının veritabanı kullanıcısı henüz yoktur, hizmet başlar ve `/readyz` 503 verir; betik bunu söylemez. **Karar:**
+  kurulum betiği hizmeti başlattıktan sonra düğümün hazır olmasını bekler; hazır değilse hangi denetimin düştüğünü yazar
+  ve "kuruldu, hazır değil"i ayrı bir çıkış koduyla bildirir; kılavuzun sırası yeniden başlatma istemeden hazır bir
+  düğüme varır. Betik veritabanında kimseye yetki vermez (SQL izinleri DBA'nındır).
+  (c) *`/readyz` oturum açamayan hizmet hesabını "2 sn içinde yanıt vermedi" diye anlatıyor.* **Karar:** SQL denetimi
+  oturum açma ve veritabanını açma hatasını adıyla söyler (hesap adı yazmadan).
+  (d) *Uygulama günlüğünde olay numaraları düğümünkiler değil* (3851, 62525 olarak görünür: günlük yazıcısı numarayı
+  ileti kalıbından türetiyor). **Karar:** Uygulama günlüğüne düğümün kendi olay numarası yazılır; belgelerdeki numaralar
+  izleme kurallarında kullanılabilir olmalıdır.
+  (e) *M4 derlemesinde `doctor`, dosya payı hiç yapılandırılmamışken de tarayıcı kanıtı yok diye Error veriyor.*
+  **Karar:** tarayıcı satırı, pay satırından sert olmaz: düğüm dosya kabul edemiyorken (pay yapılandırılmamış) Warning,
+  pay yapılandırılmışken bugünkü gibi Error.
+  Ön koşul betiği düzeltildi (yeni kurulumda henüz kurulmamış veritabanını hata sayıyordu; var olup açılamayan
+  veritabanını artık ayrı söyler). (a) ve (b) düzeltildikten sonra gerçek hizmette yeniden görülür (K2b penceresinde).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
