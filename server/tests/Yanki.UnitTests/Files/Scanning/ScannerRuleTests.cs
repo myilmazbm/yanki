@@ -11,6 +11,9 @@ namespace Yanki.UnitTests.Files.Scanning;
 /// </summary>
 public sealed class ScannerRuleTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    /// <summary>HRESULT_FROM_WIN32(ERROR_NOT_READY): what AMSI answers when Defender is registered with real-time protection off.</summary>
+    private const int DeviceNotReady = unchecked((int)0x80070015);
+
     private static readonly DefenderStatusReading Active = new("Normal", true, true, true);
     private static readonly ScannerProvider Provider = new("{2781761E-28E0-4109-99FE-B9D127C57AFE} Example", "4.18.1.0 example.dll");
 
@@ -178,7 +181,10 @@ public sealed class ScannerRuleTests(Xunit.Abstractions.ITestOutputHelper output
             return;
         }
 
+        // Only the one error a registered provider that is off gives is accepted: any other HRESULT (E_INVALIDARG from a
+        // broken call, for example) would turn every scan into "could not be scanned" and must fail here.
         output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The provider did not scan: HRESULT 0x{result.HResult:X8}, verdict {result.Verdict}."));
+        Assert.Equal(DeviceNotReady, result.HResult);
         Assert.Equal(ScanVerdict.Error, result.Verdict);
     }
 }
