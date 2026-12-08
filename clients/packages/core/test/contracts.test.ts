@@ -1,9 +1,5 @@
-import { createFakeClock, startMemoryServer } from '@yanki/test-utils';
-import type {
-  MemorySocket,
-  TimerHostLike,
-  WebSocketLike as MockWebSocketLike,
-} from '@yanki/test-utils';
+import { createFakeClock, MemorySocket, startMemoryServer } from '@yanki/test-utils';
+import type { TimerHostLike, WebSocketLike as MockWebSocketLike } from '@yanki/test-utils';
 import { describe, expect, it } from 'vitest';
 import type { TimerHost, WebSocketFactory, WebSocketLike } from '../src/index.js';
 import { WS_CLOSED, WS_CLOSING, WS_CONNECTING, WS_OPEN } from '../src/index.js';
@@ -28,7 +24,9 @@ describe('cross-package contracts', () => {
     const server = startMemoryServer();
     const factory: WebSocketFactory = server.webSocketFactory;
     const socket = factory('ws://mock.yanki.local/ws');
-    expect(mockSocketIsAWebSocket(socket as MemorySocket).readyState).toBe(WS_CONNECTING);
+    if (!(socket instanceof MemorySocket))
+      throw new Error('the memory server made a socket that is not a MemorySocket');
+    expect(mockSocketIsAWebSocket(socket).readyState).toBe(WS_CONNECTING);
     expect(mirroredSocketIsAWebSocket(socket).readyState).toBe(WS_CONNECTING);
   });
 
