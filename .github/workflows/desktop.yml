@@ -200,11 +200,35 @@ jobs:
       # shell are stopped and removed by the harness. network, stall and startup are observations and measurements
       # (README), not checks: they do not run here.
       - name: Shell scenarios on the test build
+        id: scenarios
         working-directory: clients/apps/desktop
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
           DESKTOP_REAL_FOCUS: '1'
         run: node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update
+
+      # The product's flows inside the shell's WebView2, against the test node, with a person in the installed Edge at
+      # the other end (README, "Ürünün akışları kabukta"). They run even when a scenario above failed, so that one
+      # failure does not hide the rest; they need what the scenarios needed, so not when that step never ran.
+      - name: The product's flows in the shell
+        id: flows
+        if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
+        working-directory: clients/apps/desktop
+        env:
+          DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+        run: node harness/main.ts session message files reconnect leaving
+
+      # The window and leaving: who is looking, the draft at quit, the session's end, the updater waiting for work in
+      # hand, and `focus`, which exists only for this runner: a second launch must really bring the window to the front
+      # with another program in front, by the shell's one ordinary request (it fails when Windows did not grant it).
+      # `traylong` (ten minutes in the tray) is an observation and does not run here.
+      - name: The window and leaving flows
+        if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
+        working-directory: clients/apps/desktop
+        env:
+          DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+          DESKTOP_REAL_FOCUS: '1'
+        run: node harness/main.ts presence draftquit sessionend updatewait focus
 
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read
       # only, ICE validation, the payload (the binary is the product build, the Rust standard library's notices are in

@@ -147,10 +147,10 @@ taşıma, ölçek değişimi, uzak oturumun yeniden bağlanması) büyütülmemi
 boyutu korur: pencere görünür kalır. Kabuk bu durumda bayrak değiştiren hiçbir tao çağrısı yapmaz
 (`ui::show_without_activation`'ın açıklaması). Kişinin sonraki gösterme isteği tao'dan geçer ve tao'yu yeniden uyumlu yapar; o
 an pencere bir kez yeniden boyanabilir (bilinen sınır): gerçek masaüstünde henüz görülmedi. `presence` dosyasının `focus` akışı
-bu yoldan geçer (kabuk güncelleyicinin yeniden başlatmasıyla açılır, ardından ikinci başlatma gelir) ama CI koşucusunun senaryo
-listesinde **henüz yoktur**; bu makinede kendini atlar. Bu yol ve tepsiye sol tıklamanın ön plan hakkı (tray-icon sol
-tıklamada `SetForegroundWindow` çağırmaz; hak yalnız Explorer'ın devrine dayanır) sonraki laboratuvar penceresinde tepsiye bir
-tıklamayla bakılır.
+bu yoldan geçer (kabuk güncelleyicinin yeniden başlatmasıyla açılır, ardından ikinci başlatma gelir); CI koşucusunda koşar
+(`desktop.yml`, "The window and leaving flows"), bu makinede kendini atlar. Tepsiye sol tıklamanın ön plan hakkı (tray-icon sol
+tıklamada `SetForegroundWindow` çağırmaz; hak yalnız Explorer'ın devrine dayanır) koşucuda sınanamaz: sonraki laboratuvar
+penceresinde tepsiye bir tıklamayla bakılır.
 
 ## Çıkış
 
