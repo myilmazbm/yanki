@@ -902,7 +902,15 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   };
   /** Asks every running copy to quit (the single-instance channel), then waits for it and its WebView2 processes. */
   const quit = async () => {
-    await takeSnapshot();
+    // The diagnosis must never keep the shell from being asked to quit: a copy left running would make the next
+    // case's start reach it over the single-instance channel, and its failure would hide where the run stopped.
+    try {
+      await takeSnapshot();
+    } catch (error) {
+      snapshot = [
+        `the diagnosis could not be taken: ${error instanceof Error ? error.message : String(error)}`,
+      ];
+    }
     current = undefined;
     await command(exe, ['--quit'], 30_000);
     await waitUntil('the shell exited', async () => (await desktopProcesses()) === 0, 60_000);
