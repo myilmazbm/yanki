@@ -1774,7 +1774,10 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   return { versionA, versionB, installKind, cases };
 }
 
-/** `failingPackage`'s script: copy, one error action before InstallFinalize, commit, sign again. */
+/**
+ * `failingPackage`'s script: copy, one deferred action that fails just before InstallFinalize, a package code of its
+ * own, commit, sign again.
+ */
 const FAILING_SCRIPT = String.raw`param([string] $Msi, [string] $Copy, [string] $Sign, [string] $Signer)
 $ErrorActionPreference = 'Stop'
 Copy-Item -LiteralPath $Msi -Destination $Copy -Force
@@ -1802,9 +1805,19 @@ function Get-Ints([string] $Sql) {
 $finalize = @(Get-Ints "SELECT Sequence FROM InstallExecuteSequence WHERE Action = 'InstallFinalize'")[0]
 $before = @(Get-Ints 'SELECT Sequence FROM InstallExecuteSequence' | Where-Object { $_ -lt $finalize } | Sort-Object)[-1]
 if ($finalize - $before -lt 2) { throw "no free sequence number before InstallFinalize ($before, $finalize)" }
+$files = @(Get-Ints "SELECT Sequence FROM InstallExecuteSequence WHERE Action = 'InstallFiles'")[0]
 $sequence = $finalize - 1
-Close-View (Invoke-Sql "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('YankiCiFailLate', 19, '', 'CI: this package fails on purpose after the running application was closed')")
+if ($sequence -le $files) { throw "the failing action would not come after InstallFiles ($files, $sequence)" }
+# 1058 = 34 (an executable by its path, Source the working directory) + 1024 (deferred: it runs while the script is
+# executed, after InstallFiles replaced A's files and RemoveExistingProducts removed A, so that only the rollback puts A
+# back). Impersonated, return code checked: exit 1 fails the installation (1722, then 1603).
+Close-View (Invoke-Sql "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('YankiCiFailLate', 1058, 'TARGETDIR', '""[SystemFolder]cmd.exe"" /c exit 1')")
 Close-View (Invoke-Sql "INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES ('YankiCiFailLate', '', $sequence)")
+# A package code of its own (summary information, PID_REVNUMBER): one code names one exact package, and the real B is
+# installed on the same runner after this copy.
+$summary = Invoke-Com $db 'SummaryInformation' 'GetProperty' @(20)
+Invoke-Com $summary 'Property' 'SetProperty' @(9, ('{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')) | Out-Null
+Invoke-Com $summary 'Persist' 'InvokeMethod' $null | Out-Null
 Invoke-Com $db 'Commit' 'InvokeMethod' $null | Out-Null
 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
 & $Sign -Path $Copy -CertificateThumbprint $Signer
@@ -1812,9 +1825,12 @@ if (-not $?) { exit 1 }
 `;
 
 /**
- * The round's throw-away failing package (case `installfailed`): a copy of `msi` with one custom action of type 19
- * (an error that ends the installation) sequenced just before InstallFinalize, so the installation fails after
- * Restart Manager closed the running application (InstallValidate), then signed again by the run's signer
+ * The round's throw-away failing package (case `installfailed`): a copy of `msi` with one deferred custom action
+ * (type 1058: `cmd.exe /c exit 1`) sequenced just before InstallFinalize, so the installation fails while its script
+ * runs: after Restart Manager closed the running application (InstallValidate), after A was removed and B's files were
+ * written, so that only the rollback puts A back into INSTALLDIR before the fatal-error action starts it. The copy gets
+ * a package code of its own (the real B keeps its own and is installed later in the run). Signed again by the run's
+ * signer
  * (`DESKTOP_CI_SIGNER`, Sign-DesktopPackage.ps1). The database is changed through Windows Installer's own automation
  * object; the real package is not touched. Returns the copy's path.
  */

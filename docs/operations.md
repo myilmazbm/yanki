@@ -2820,8 +2820,10 @@ bunların hiçbiri yapılmaz (K13).
   - Windows Installer makine ilkesiyle bir anlığına kapatılır (`DisableMSI` = 2): kabuğun beş saniyelik izlemesi
     kurucunun gerçek ret kodunu görür, uygulama açık kalır; ilke kaldırılır.
   - **Kabuk kapandıktan sonra kurulum hatası** (`installfailed`): B'nin bu koşuya özgü, atılabilir bir kopyası (tur onu
-    Windows Installer'ın kendi nesnesiyle değiştirir: `InstallFinalize`'tan hemen önce kurulumu bitiren tek bir hata
-    eylemi, sonra koşunun imzalayanıyla yeniden imzalar; gerçek B'ye dokunulmaz) sunulur. A onu devreder, kurucu A'yı
+    Windows Installer'ın kendi nesnesiyle değiştirir: `InstallFinalize`'tan hemen önce, betik yürütülürken başarısız
+    olan tek bir ertelenmiş eylem (`cmd.exe /c exit 1`; A kaldırılıp B'nin dosyaları yazıldıktan sonra, A'yı yalnız geri
+    alma yerine koyar), kendine ait bir paket kodu, sonra koşunun imzalayanıyla yeniden imzalar; gerçek B'ye
+    dokunulmaz) sunulur. A onu devreder, kurucu A'yı
     kapatır, kurulum hatayla biter; paketin ölümcül hata eylemi kurulu kalan A'yı `--after-update` ile başlatır. Beklenen:
     A tepside geri gelir, durum "failed", tepsi menüsünde "bir kez daha dene" var, A'nın ilk bakışı aynı paketi yeniden
     devretmez ("earlier attempts failed"), kurulu dosya A'dır, tek bir `yanki-desktop.exe` çalışır.
