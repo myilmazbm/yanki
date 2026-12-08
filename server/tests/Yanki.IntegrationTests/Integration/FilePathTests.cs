@@ -44,30 +44,42 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
 
     public void Dispose() => RoleHost.DeleteDataDirectory(_share);
 
-    /// <summary>A clean file and its thumbnail, from the open to another member's download and preview.</summary>
+    /// <summary>
+    /// A clean file and its thumbnail, from the open to another member's download and preview. The two checks are held
+    /// until the message is sent, so the state reaches the reader as changes of the delivered message (the other order is
+    /// <see cref="A_file_not_scanned_is_served_only_while_the_policy_allows_it"/>'s).
+    /// </summary>
     [RequiresSqlServerFact]
     public async Task A_clean_file_goes_from_the_open_to_another_members_download()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct = cts.Token;
-        await using Node node = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "all", proof: true, ct: ct);
+        var share = new GatedBlobStore(new ShareBlobStore(_share));
+        share.Hold(IsFinalKey);
+        await using Node node = await Node.StartAsync(
+            fixture, _share, NodeFeatureLevel.M4, "all", proof: true, services => services.AddSingleton<IBlobStore>(share), ct);
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-clean-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
         using HttpClient bobHttp = await node.HttpAsync(bob, ct);
-        await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await node.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await node.ConnectAsync(alice, ct);
+        await using Reader bobWs = await node.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(3 * 1024 * 1024 + 17, seed: 1);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "foto.png", "image/png", ct);
         byte[] thumbnailBytes = UploadClient.Content(2000, seed: 2);
         Guid thumbnail = await UploadThumbnailAsync(aliceHttp, file, thumbnailBytes, ct);
 
+        // Both checks have started and wait at the hold (it honours the node's stop if the test ends here): the message
+        // is sent while both rows are pending.
+        await WaitAsync(() => Task.FromResult(share.HeldCalls >= 2), ct);
         Ack ack = await SendAsync(aliceWs, conversation, "rapor", [file], ct);
         ChatMessage appended = (await NextAsync(bobWs, ServerFrame.BodyOneofCase.MessageAppended, ct)).MessageAppended.Message;
-        Assert.Equal((MessageKind.File, ack.Id), (appended.Kind, appended.Id));
+        Assert.Equal((MessageKind.File, ack.Id, AttachmentState.Unspecified), (appended.Kind, appended.Id, Assert.Single(appended.Attachments).State));
+        share.ReleaseHeld();
 
         // Both the file and the thumbnail are checked; the message changes until it shows clean with a preview.
-        ChatMessage shown = await ChangedUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean && a.HasPreview, ct);
+        ChatMessage shown = await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean && a.HasPreview, ct, delivered: appended);
+        Assert.True(shown.Rev >= 1);
         Assert.Equal(file.ToString("D"), Assert.Single(shown.Attachments).Id);
 
         (int status, byte[] body) = await GetAsync(bobHttp, $"/api/v1/conversations/{conversation:D}/attachments/{file:D}", ct);
@@ -80,25 +92,34 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_sessions WHERE id IN (@a, @b)", ct, Id("@a", file), Id("@b", thumbnail)));
     }
 
-    /// <summary>A file the (fake) scanner calls harmful: nobody gets it, the sender included; its content is gone; the audit row stays.</summary>
+    /// <summary>
+    /// A file the (fake) scanner calls harmful after its message was sent: nobody gets it, the sender included; its
+    /// content is gone; the audit row stays. The check is held until the send: a verdict before it makes the send itself
+    /// refuse the file (step 8), which is not this test's case.
+    /// </summary>
     [RequiresSqlServerFact]
     public async Task A_harmful_file_reaches_nobody_and_leaves_its_row_and_audit_line()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct = cts.Token;
-        await using Node node = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "all", proof: true, ct: ct);
+        var share = new GatedBlobStore(new ShareBlobStore(_share));
+        share.Hold(IsFinalKey);
+        await using Node node = await Node.StartAsync(
+            fixture, _share, NodeFeatureLevel.M4, "all", proof: true, services => services.AddSingleton<IBlobStore>(share), ct);
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-harm-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
         using HttpClient bobHttp = await node.HttpAsync(bob, ct);
-        await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await node.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await node.ConnectAsync(alice, ct);
+        await using Reader bobWs = await node.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(200_000, seed: 3);
         Marker.CopyTo(content, 150_000);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "belge.bin", "application/octet-stream", ct);
+        await WaitAsync(() => Task.FromResult(share.HeldCalls >= 1), ct);
         Ack ack = await SendAsync(aliceWs, conversation, string.Empty, [file], ct);
+        share.ReleaseHeld();
 
-        ChatMessage shown = await ChangedUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Harmful, ct);
+        ChatMessage shown = await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Harmful, ct);
         Assert.False(Assert.Single(shown.Attachments).HasPreview);
         foreach (HttpClient client in new[] { aliceHttp, bobHttp })
         {
@@ -116,26 +137,62 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             new SqlParameter("@t", file.ToString("D"))));
     }
 
-    /// <summary>Scanning off: the file and its thumbnail end not scanned; neither is served until the policy allows it (K5).</summary>
+    /// <summary>
+    /// Scanning off: the file and its thumbnail end not scanned; neither is served until the policy allows it (K5). Both
+    /// orders of check and send: the first file's checks end before its message is sent (the order a slow machine made by
+    /// chance on CI), so the delivered message carries the state; the second file's checks are held until its message is
+    /// sent, so the state reaches the reader as a change of the delivered message.
+    /// </summary>
     [RequiresSqlServerFact]
     public async Task A_file_not_scanned_is_served_only_while_the_policy_allows_it()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct = cts.Token;
         await SetUnscannedDownloadAsync(false, ct);
-        await using Node node = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "all", proof: false, ct: ct, "Yanki:Files:ScanWithAmsi=false");
+        var share = new GatedBlobStore(new ShareBlobStore(_share));
+        await using Node node = await Node.StartAsync(
+            fixture,
+            _share,
+            NodeFeatureLevel.M4,
+            "all",
+            proof: false,
+            services => services.AddSingleton<IBlobStore>(share),
+            ct,
+            "Yanki:Files:ScanWithAmsi=false");
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-unscanned-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
         using HttpClient bobHttp = await node.HttpAsync(bob, ct);
-        await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await node.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await node.ConnectAsync(alice, ct);
+        await using Reader bobWs = await node.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(50_000, seed: 4);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "foto.png", "image/png", ct);
         byte[] thumbnailBytes = UploadClient.Content(1000, seed: 5);
-        await UploadThumbnailAsync(aliceHttp, file, thumbnailBytes, ct);
+        Guid thumbnail = await UploadThumbnailAsync(aliceHttp, file, thumbnailBytes, ct);
+        await WaitAsync(
+            async () => await CountAsync(
+                "SELECT COUNT(*) FROM attachments WHERE (id = @a AND scan_status = 4 AND has_preview = 1) OR (id = @b AND scan_status = 4)",
+                ct,
+                Id("@a", file),
+                Id("@b", thumbnail)) == 2,
+            ct);
         Ack ack = await SendAsync(aliceWs, conversation, string.Empty, [file], ct);
-        await ChangedUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.NotScanned && a.HasPreview, ct);
+        ChatMessage shown = await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.NotScanned && a.HasPreview, ct);
+        Assert.Equal(0L, shown.Rev);
+
+        // The other order: both checks wait at the hold while the message is sent; the not-scanned verdict written after
+        // the send takes a rev and reaches the reader as a change.
+        share.Hold(IsFinalKey);
+        Guid late = await UploadAsync(aliceHttp, conversation, UploadClient.Content(40_000, seed: 10), "foto2.png", "image/png", ct);
+        await UploadThumbnailAsync(aliceHttp, late, UploadClient.Content(900, seed: 11), ct);
+        await WaitAsync(() => Task.FromResult(share.HeldCalls >= 2), ct);
+        Ack lateAck = await SendAsync(aliceWs, conversation, string.Empty, [late], ct);
+        ChatMessage lateAppended = (await NextAsync(bobWs, ServerFrame.BodyOneofCase.MessageAppended, ct)).MessageAppended.Message;
+        Assert.Equal((lateAck.Id, AttachmentState.Unspecified), (lateAppended.Id, Assert.Single(lateAppended.Attachments).State));
+        share.ReleaseHeld();
+        ChatMessage lateShown = await ShownUntilAsync(
+            bobWs, lateAck.Id, static a => a.State == AttachmentState.NotScanned && a.HasPreview, ct, delivered: lateAppended);
+        Assert.True(lateShown.Rev >= 1);
 
         string download = $"/api/v1/conversations/{conversation:D}/attachments/{file:D}";
         Assert.Equal(409, (await GetAsync(bobHttp, download, ct)).Status);
@@ -190,7 +247,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-hang-", ct);
             using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
             using HttpClient bobHttp = await node.HttpAsync(bob, ct);
-            await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
+            await using Reader aliceWs = await node.ConnectAsync(alice, ct);
             string nodeId = node.App.Services.GetRequiredService<INodeInfo>().NodeId;
 
             // G1: the running service's own record, with the process's identity, as doctor reads it.
@@ -252,18 +309,18 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-delete-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
         using HttpClient bobHttp = await node.HttpAsync(bob, ct);
-        await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await node.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await node.ConnectAsync(alice, ct);
+        await using Reader bobWs = await node.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(10_000, seed: 6);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "not.txt", "text/plain", ct);
         Ack ack = await SendAsync(aliceWs, conversation, "x", [file], ct);
-        await ChangedUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
+        await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
         string download = $"/api/v1/conversations/{conversation:D}/attachments/{file:D}";
         Assert.Equal(200, (await GetAsync(bobHttp, download, ct)).Status);
 
         string rid = Guid.NewGuid().ToString("D");
-        await aliceWs.SendAsync(
+        await aliceWs.Client.SendAsync(
             new ClientFrame { Rid = rid, DeleteMessage = new DeleteMessage { ConversationId = conversation.ToString("D"), MessageId = ack.Id } },
             ct);
         await AnswerAsync(aliceWs, rid, ct);
@@ -292,8 +349,8 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         await using Node api = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "api", proof: false, ct: ct);
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-stop-", ct);
         using HttpClient aliceHttp = await api.HttpAsync(alice, ct);
-        await using RealtimeTestClient aliceWs = await api.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await api.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await api.ConnectAsync(alice, ct);
+        await using Reader bobWs = await api.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(20_000, seed: 7);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "a.txt", "text/plain", ct);
@@ -313,7 +370,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             "SELECT COUNT(*) FROM jobs WHERE type = N'file-verdict-publish' AND payload LIKE N'%' + @m + N'%'",
             ct,
             new SqlParameter("@m", Guid.Parse(ack.Id).ToString("N"))));
-        ChatMessage shown = await ChangedUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
+        ChatMessage shown = await ShownUntilAsync(bobWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
         Assert.True(shown.Rev >= 1);
     }
 
@@ -332,14 +389,14 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-levels-", ct);
         using HttpClient aliceHttp = await level4.HttpAsync(alice, ct);
         using HttpClient bobOn3 = await level3.HttpAsync(bob, ct);
-        await using RealtimeTestClient aliceWs = await level4.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs3 = await level3.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await level4.ConnectAsync(alice, ct);
+        await using Reader bobWs3 = await level3.ConnectAsync(bob, ct);
         Welcome welcome3 = level3.LastWelcome!;
 
         byte[] content = UploadClient.Content(30_000, seed: 8);
         Guid file = await UploadAsync(aliceHttp, conversation, content, "liste.pdf", "application/pdf", ct);
         Ack ack = await SendAsync(aliceWs, conversation, "bak", [file], ct);
-        await ChangedUntilAsync(aliceWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
+        await ShownUntilAsync(aliceWs, ack.Id, static a => a.State == AttachmentState.Clean, ct);
 
         Assert.Equal((3u, 0u), (welcome3.FeatureLevel, welcome3.Limits.MaxFileBytes));
         (int historyStatus, byte[] history) = await GetAsync(bobOn3, $"/api/v1/conversations/{conversation:D}/messages", ct);
@@ -352,7 +409,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         (int downloadStatus, byte[] downloaded) = await GetAsync(bobOn3, $"/api/v1/conversations/{conversation:D}/attachments/{file:D}", ct);
         Assert.Equal(200, downloadStatus);
         Assert.Equal(content, downloaded);
-        Assert.True(bobWs3.Socket.State == WebSocketState.Open);
+        Assert.True(bobWs3.Client.Socket.State == WebSocketState.Open);
     }
 
     /// <summary>
@@ -373,8 +430,8 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         await using Node node = await Node.StartAsync(fixture, _share, NodeFeatureLevel.M4, "api,worker", proof: true, ct: ct);
         (Guid conversation, Guid alice, Guid bob) = await GroupAsync("path-measure-", ct);
         using HttpClient aliceHttp = await node.HttpAsync(alice, ct);
-        await using RealtimeTestClient aliceWs = await node.ConnectAsync(alice, ct);
-        await using RealtimeTestClient bobWs = await node.ConnectAsync(bob, ct);
+        await using Reader aliceWs = await node.ConnectAsync(alice, ct);
+        await using Reader bobWs = await node.ConnectAsync(bob, ct);
 
         byte[] content = UploadClient.Content(100 * 1024 * 1024, seed: 9);
         Guid file = await UploadClient.OpenFileAsync(aliceHttp, conversation, content.Length, "buyuk.bin", "application/octet-stream");
@@ -391,7 +448,7 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         TimeSpan completed = clock.Elapsed;
         Ack sent = await SendAsync(aliceWs, conversation, string.Empty, [file], ct);
         TimeSpan acked = clock.Elapsed;
-        await ChangedUntilAsync(bobWs, sent.Id, static a => a.State == AttachmentState.Clean, ct);
+        await ShownUntilAsync(bobWs, sent.Id, static a => a.State == AttachmentState.Clean, ct);
         TimeSpan clean = clock.Elapsed;
 
         double ms(TimeSpan t) => Math.Round(t.TotalMilliseconds, 1);
@@ -428,54 +485,60 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         return id;
     }
 
-    private static async Task<Ack> SendAsync(RealtimeTestClient client, Guid conversation, string body, Guid[] attachments, CancellationToken ct)
+    private static async Task<Ack> SendAsync(Reader reader, Guid conversation, string body, Guid[] attachments, CancellationToken ct)
     {
         string rid = Guid.NewGuid().ToString("D");
         var send = new SendMessage { ConversationId = conversation.ToString("D"), ClientMsgId = Guid.NewGuid().ToString("D"), Body = body };
         send.AttachmentIds.AddRange(attachments.Select(static a => a.ToString("D")));
-        await client.SendAsync(new ClientFrame { Rid = rid, SendMessage = send }, ct);
-        return await AnswerAsync(client, rid, ct);
+        await reader.Client.SendAsync(new ClientFrame { Rid = rid, SendMessage = send }, ct);
+        return await AnswerAsync(reader, rid, ct);
     }
 
-    private static async Task<Ack> AnswerAsync(RealtimeTestClient client, string rid, CancellationToken ct)
+    private static async Task<Ack> AnswerAsync(Reader reader, string rid, CancellationToken ct)
     {
-        while (true)
-        {
-            ServerFrame frame = await client.ExpectFrameAsync(ct);
-            if (frame.BodyCase == ServerFrame.BodyOneofCase.Ack && frame.Ack.Rid == rid)
-            {
-                return frame.Ack;
-            }
-
-            Assert.False(frame.BodyCase == ServerFrame.BodyOneofCase.Error && frame.Error.Rid == rid, $"error {frame.Error?.Code}");
-        }
+        ServerFrame frame = await reader.TakeAsync(
+            f => (f.BodyCase == ServerFrame.BodyOneofCase.Ack && f.Ack.Rid == rid) || (f.BodyCase == ServerFrame.BodyOneofCase.Error && f.Error.Rid == rid),
+            ct);
+        Assert.False(frame.BodyCase == ServerFrame.BodyOneofCase.Error, $"error {frame.Error?.Code}");
+        return frame.Ack;
     }
 
-    private static async Task<ServerFrame> NextAsync(RealtimeTestClient client, ServerFrame.BodyOneofCase body, CancellationToken ct)
-    {
-        while (true)
-        {
-            ServerFrame frame = await client.ExpectFrameAsync(ct);
-            if (frame.BodyCase == body)
-            {
-                return frame;
-            }
-        }
-    }
+    private static Task<ServerFrame> NextAsync(Reader reader, ServerFrame.BodyOneofCase body, CancellationToken ct) =>
+        reader.TakeAsync(f => f.BodyCase == body, ct);
 
-    /// <summary>The <c>MessageChanged</c> of <paramref name="messageId"/> whose single attachment satisfies <paramref name="done"/>.</summary>
-    private static async Task<ChatMessage> ChangedUntilAsync(RealtimeTestClient client, string messageId, Func<Attachment, bool> done, CancellationToken ct)
+    /// <summary>
+    /// Message <paramref name="messageId"/> as this reader has it once its single attachment satisfies
+    /// <paramref name="done"/>: the state it was delivered with (its <c>MessageAppended</c>, or <paramref name="delivered"/>
+    /// when the test took that frame already) or a later <c>MessageChanged</c>, the highest rev holding (the clients' rev
+    /// rule). Both are needed: a check that ends before the send leaves no change to wait for, the delivered message carries
+    /// its state (docs/protocol.md, send step 10; "Tarama sonucunun yazımı").
+    /// </summary>
+    private static async Task<ChatMessage> ShownUntilAsync(
+        Reader reader, string messageId, Func<Attachment, bool> done, CancellationToken ct, ChatMessage? delivered = null)
     {
-        while (true)
+        ChatMessage? current = delivered;
+        while (current is null || current.Attachments.Count != 1 || !done(current.Attachments[0]))
         {
-            ServerFrame frame = await NextAsync(client, ServerFrame.BodyOneofCase.MessageChanged, ct);
-            ChatMessage message = frame.MessageChanged.Message;
-            if (message.Id == messageId && message.Attachments.Count == 1 && done(message.Attachments[0]))
+            ServerFrame frame = await reader.TakeAsync(f => MessageOf(f)?.Id == messageId, ct);
+            ChatMessage message = MessageOf(frame)!;
+            if (current is null || message.Rev >= current.Rev)
             {
-                return message;
+                current = message;
             }
         }
+
+        return current;
     }
+
+    private static ChatMessage? MessageOf(ServerFrame frame) => frame.BodyCase switch
+    {
+        ServerFrame.BodyOneofCase.MessageAppended => frame.MessageAppended.Message,
+        ServerFrame.BodyOneofCase.MessageChanged => frame.MessageChanged.Message,
+        _ => null,
+    };
+
+    /// <summary>A completed file's key (what the file check asks the share about first).</summary>
+    private static bool IsFinalKey(string key) => key.StartsWith(BlobKeys.FinalPrefix, StringComparison.Ordinal);
 
     private static async Task<(int Status, byte[] Body)> GetAsync(HttpClient http, string path, CancellationToken ct)
     {
@@ -668,14 +731,14 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             return client;
         }
 
-        public async Task<RealtimeTestClient> ConnectAsync(Guid userId, CancellationToken ct)
+        public async Task<Reader> ConnectAsync(Guid userId, CancellationToken ct)
         {
             string token = await TokenAsync(userId, ct);
             var socket = new ClientWebSocket();
             await socket.ConnectAsync(new UriBuilder(RoleHost.ClientAddress(App)) { Scheme = "ws", Path = "/ws" }.Uri, ct);
             var client = new RealtimeTestClient(socket);
             LastWelcome = await client.HandshakeAsync(token, ct);
-            return client;
+            return new Reader(client);
         }
 
         public async ValueTask DisposeAsync()
@@ -684,5 +747,41 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
             await App.DisposeAsync();
             RoleHost.DeleteDataDirectory(_directory);
         }
+    }
+
+    /// <summary>
+    /// One connection as the test reads it: a frame read while looking for another is kept, in arrival order, for a later
+    /// look instead of being dropped (the sender's own <c>MessageAppended</c> may come before its <c>Ack</c>).
+    /// </summary>
+    private sealed class Reader(RealtimeTestClient client) : IAsyncDisposable
+    {
+        private readonly List<ServerFrame> _kept = [];
+
+        public RealtimeTestClient Client => client;
+
+        /// <summary>The first frame, kept or new, that <paramref name="match"/> selects.</summary>
+        public async Task<ServerFrame> TakeAsync(Func<ServerFrame, bool> match, CancellationToken ct)
+        {
+            int index = _kept.FindIndex(f => match(f));
+            if (index >= 0)
+            {
+                ServerFrame kept = _kept[index];
+                _kept.RemoveAt(index);
+                return kept;
+            }
+
+            while (true)
+            {
+                ServerFrame frame = await client.ExpectFrameAsync(ct);
+                if (match(frame))
+                {
+                    return frame;
+                }
+
+                _kept.Add(frame);
+            }
+        }
+
+        public ValueTask DisposeAsync() => client.DisposeAsync();
     }
 }
