@@ -132,7 +132,26 @@ internal sealed class SeamCluster : IAsyncDisposable
             _nodes.Add(app);
             await app.StartAsync();
         }
+
+        // A node accepts no session from SQL before its first session end poll (K4) and answers 503 until then; wait for
+        // it as SessionNodeHost does, so a test's first request does not race it (a slow runner lost that race).
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        foreach (WebApplication node in _nodes)
+        {
+            var cache = node.Services.GetRequiredService<Yanki.Identity.Sessions.SessionCache>();
+            while (!cache.PollSucceededOnce)
+            {
+                if (waited.Elapsed > FirstPollLimit)
+                {
+                    throw new TimeoutException("A seam node's first session end poll did not succeed within 30 s.");
+                }
+
+                await Task.Delay(10);
+            }
+        }
     }
+
+    private static readonly TimeSpan FirstPollLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>A real session for <paramref name="userId"/> (any node issues it: the session store is SQL).</summary>
     public async Task<string> IssueTokenAsync(Guid userId, CancellationToken cancellationToken)
