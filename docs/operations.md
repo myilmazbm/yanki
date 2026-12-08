@@ -1820,7 +1820,13 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 
 ### 13.3 Pay kesintisinde ne olur
 
-- Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
+- Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
+  dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
+  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Bu soru düğümde her
+  zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
+  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında; parça o zaman bir kez daha gider. Üç saatlik bir kesintide
+  bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
+  başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
