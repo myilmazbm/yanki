@@ -1233,6 +1233,56 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   tohumunu yazmadığı için hiçbir şey söylemez: yinelerse test tohumu başta yazacak biçimde değiştirilir.
 - **`main` doğrulandı** (2026-12-08 11:28Z, `60c3dcf0`: olay numaraları ve dosya testleriyle; .NET 1.947 test ve 20
   atlanan, web 45 akış, kabuk 62 test iki kez, kalan yok) ve yeniden (2026-12-08 11:44Z, `0b6db35d`: günlük yazıcısı düzeltmesi ve güncelleme turuyla; .NET 1.949 test ve 20 atlanan (sözleşme 150, bütünleştirme 821, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 62 test iki kez, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **Üçüncü CI turu (2026-12-08, `4604a82f`): imzalı güncelleme turu gerçek kurulu üründe baştan sona geçti.** CI'ın
+  dört işi yine yeşil. Masaüstü kurulum işi ilk kez bütünüyle yeşil (`[updatereal] passed`): kurulum; kurulu kabukta
+  oturum; üç ret (değiştirilmiş paket, bilinmeyen anahtar, başka imzacı); yayın; kurucunun reddi (1625: uygulama açık
+  kalır, durum "başarısız"); güncelleme (0.0.65535 → 0.1.0: eski kabuğu kurucu teslimden 304 ms sonra kapattı, yeni
+  sürümü 2,4 sn sonra `--after-update` ile tepside başlattı; sabitlenmiş adres ve WebView2 profili yerinde); oturum
+  güncellemeden sonra geçerli (200, yeniden giriş yok); yerel veri yerinde (IndexedDB ve localStorage işaretleri, aynı
+  kullanıcı, aynı oturum); eski sürüm teklifi kurulmaz; kaldırma 0. Kurulum provası iki kaldırma sırasını yine doğruladı.
+  Çıkış kriterinin güncelleme satırının CI ayağı budur; laboratuvar ayağı (gerçek istemci makinesi, vekil sunucu, kurum
+  CA'sı) K2b penceresindedir. Kabuk işinde yalnız `basics` düştü (bilinen kusur; düzeltmesi bu kayıtla birleşti).
+- **`m4-desktop-focus` birleşti** (yazıldı, bağımsız okundu, düzeltildi; iki karar turu, ikisi de bağımsız okundu).
+  Bugün geçerli olan: kabuğun kendi kendine gösterdiği pencere (güncelleyicinin yeniden açılışı) etkinleştirilmeden
+  gösterilir; kişinin kendi açılışı tek bir olağan göstermedir; kişinin çalışan kabuk üzerindeki işi (tepsi, bildirim,
+  ikinci başlatma, bağlantı) pencereyi gösterir ya da geri yükler ve ön planı bir kez, olağan çağrıyla ister. Pencere
+  kitaplığının odak çağrısı, yapay girdi ve ön plan kilidini değiştiren çağrılar kabukta bir derleme kuralıyla
+  yasaktır. Klavyenin sayfaya geçmesi etkinleşmenin kendisiyle olur (kaynaklardan gösterildi). Sınama koşumu başka bir
+  kabuk çalışırken başlatmayı reddeder.
+  **Liderin kararı (son turun bulgusu):** bu yolların hiçbiri hiçbir yerde koşmuyordu (geliştirme makinesinde pencere
+  hiç etkinleştirilmez; koşucunun senaryo listesinde yoktu). `desktop.yml`'ye iki adım eklendi: ürünün akışları kabukta
+  (`session message files reconnect leaving`) ve pencere ile çıkış akışları (`presence draftquit sessionend updatewait
+  focus`). İkisi de koşucuda ilk kez koşacak; düşen olursa önceki CI turları gibi okunur ve kaynağında düzeltilir.
+  `focus`, ikinci başlatmanın pencereyi başka bir program öndeyken gerçekten öne getirdiğini ister ve Windows isteği
+  vermediyse düşer. Koşucuda sınanamayan: tepsiye sol tıklamada Windows'un ön planı vermesi yalnız Explorer'ın hakkı
+  devretmesine dayanır (bunu söyleyen bir üretici sayfası bulunamadı; Microsoft'un kendi örnekleri aynı çağrıyı yapar).
+  K2b penceresinde elle bakılır; kabul edilen sınır (sessiz göstermeden sonraki ilk tıklamada yeniden çizim) da orada.
+- **`m4-files-av` yazıldı, bağımsız okundu, düzeltildi; liderin kararları ve karar turu** (tur çalışıyor; dal eski bir
+  tabandaydı, tur onu bugünkü `main`'e de getirir). Kurulan: kanıt sınama dosyasının kendisidir ve dosya sınırından
+  bağımsızdır; `worker` kanıtı kendisi yeniler (kanıt yokken, sağlayıcı ya da sürümü değişince, son deneme
+  başarısızken, ömrün sonuna yaklaşınca; yalnız yeniden başladı diye değil; başarısız deneme 1 dakikadan 1 saate
+  uzayan aralıkla yinelenir ve bir kez söylenir; anahtar `Yanki:Files:ScannerProofAutomatic`; varsayılan ömür 30 gün:
+  düğüm başına ayda yaklaşık bir koruma geçmişi kaydı ve sağlayıcı sürümü değiştikçe birer tane); kanıt yokken de her
+  dosya sağlayıcıya verilir; dosya sisteminin "virüslü" yanıtı (Windows hata kodları 225 ve 226) her adımda zararlı
+  yoluna gider; pay ulaşılabilirken içerik yoksa yükleme hemen biter (404, "içerik kayboldu"), gerçek kesinti 503
+  kalır (ayrım: iki bakış, arada 2 sn, payın durumu iki uçta da "var"). Okuyucunun on bulgusundan yedisi düzeltildi:
+  en önemlileri, kanıt çağrısının bakım döngüsünü tutabilmesi (artık yanında koşar, takılırsa yeni olay 4323) ve
+  tamamlaması yarıda kalmış sağlam bir yüklemenin "kayboldu" sayılabilmesiydi. Yeni olaylar 4319–4323.
+  **Liderin kararları:** (1) Yükleme sürerken sunucunun korumasının reddettiği dosya da zararlı listesinde görünür
+  (gerçek zamanlı koruma açıkken zararlı dosyanın olağan sonu budur; bugün yalnız denetim kaydında ve olaylardaydı):
+  kim, ne zaman, bildirilen ad ve boyut, içerik yok. (2) Sağlayıcı hatası, kanıt olsa da olmasa da sağlayıcı
+  hatasıdır: yeniden denenir, denemeler bitince "taranamadı: tarayıcı hatası"; kanıtsız düğümde yalnız "algılanmadı"
+  yanıtı "taranmadı" biter. (3) Sözleşmenin açıklamaları kurala uyar: `coversLimit` adı kalır ve hep doğrudur (kanıt
+  boyut hakkında bir şey söylemez), yönetim ayrıntısına `content-missing` eklenir; kilit liderin ayrı commit'idir.
+  (4) İndirme sürerken gelen "virüslü" yanıtı dosyayı zararlı bitirir ve bağlantıyı keser (yarım dosya bütün
+  sanılmasın); baytların gönderilme biçimi değişmez.
+- **Başlayan iki paket:** `m4-desktop-installer-close` (yukarıdaki (a) ve (b): önce üretici belgelerinden inceleme,
+  inceleme sınırların izin vermediği bir şey isterse yazmadan önce lidere döner) ve `m4-deps-alerts` (deponun gösterdiği
+  on dokuz bağımlılık uyarısı, hepsi istemci kilit dosyasında, çoğu geliştirme araçları: önce "kişiye giden bir şey
+  etkilendi mi" tablosu, sonra uyarıyı kapatan en küçük güncelleme).
+- **`main` doğrulandı** (2026-12-08 12:24Z, `b2d18e77`: masaüstü odak düzeltmesi ve koşucunun iki yeni adımıyla; .NET 1.949 test ve
+  20 atlanan (sözleşme 150, bütünleştirme 821, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 63 test iki
+  kez, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

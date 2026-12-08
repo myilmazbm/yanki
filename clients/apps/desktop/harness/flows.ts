@@ -203,6 +203,7 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
         await shell.second(['--test-show']);
         await shell.waitFor('test.shown');
         await shell.second(['--test-presence', 'unlock']);
+        await shell.second(['--test-presence', 'connect']);
         await shell.second(['--test-presence', 'foreground']);
         await openChat(person.page, rig, t, conversationId);
         await waitUntil('the conversation read', () =>
