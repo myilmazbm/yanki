@@ -58,10 +58,7 @@ public sealed class HostLifetimeTests(YankiApplicationFactory factory) : IClassF
         await using var shuttingDown = new YankiApplicationFactory();
         using var client = shuttingDown.CreateClient();
 
-        using (var before = await client.GetAsync(new Uri("/readyz", UriKind.Relative), TestToken))
-        {
-            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
-        }
+        await Readiness.WaitAsync(client, TestToken);
 
         shuttingDown.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
 

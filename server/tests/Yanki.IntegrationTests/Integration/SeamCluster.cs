@@ -134,27 +134,15 @@ internal sealed class SeamCluster : IAsyncDisposable
             await app.StartAsync();
         }
 
-        // A node accepts no session from SQL before its first session end poll (K4) and answers 503 until then; wait for
-        // it as SessionNodeHost does, so a test's first request does not race it (a slow runner lost that race). This waits
-        // on an internal of the node: /readyz does not report this window today, so a load balancer would not wait for
-        // it. Whether readiness should cover it is an open product question for the lead; this wait does not settle it.
-        var waited = System.Diagnostics.Stopwatch.StartNew();
+        // A node accepts no session from SQL before its first session end poll (K4) and answers 503 until then; its
+        // readiness says so, so wait for each node's /readyz as a load balancer does: a test's first request does not
+        // race the poll (a slow runner lost that race).
         foreach (WebApplication node in _nodes)
         {
-            var cache = node.Services.GetRequiredService<Yanki.Identity.Sessions.SessionCache>();
-            while (!cache.PollSucceededOnce)
-            {
-                if (waited.Elapsed > FirstPollLimit)
-                {
-                    throw new TimeoutException("A seam node's first session end poll did not succeed within 30 s.");
-                }
-
-                await Task.Delay(10);
-            }
+            using var probe = new HttpClient { BaseAddress = RoleHost.ClientAddress(node) };
+            await Readiness.WaitAsync(probe);
         }
     }
-
-    private static readonly TimeSpan FirstPollLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>A real session for <paramref name="userId"/> (any node issues it: the session store is SQL).</summary>
     public async Task<string> IssueTokenAsync(Guid userId, CancellationToken cancellationToken)

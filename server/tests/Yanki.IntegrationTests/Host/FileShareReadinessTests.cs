@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,9 +37,8 @@ public sealed class FileShareReadinessTests
 
         Assert.Equal(FileShareState.Unavailable, status.State);
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri("/readyz", UriKind.Relative));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        // Ready (200) once its first session end poll has succeeded, as a load balancer sees it; degraded by the share.
+        using JsonDocument document = JsonDocument.Parse(await Readiness.WaitAsync(client));
         Assert.Equal("Degraded", document.RootElement.GetProperty("status").GetString());
         JsonElement share = document.RootElement.GetProperty("checks").EnumerateArray()
             .Single(check => check.GetProperty("name").GetString() == FileShareHealthCheck.Name);
