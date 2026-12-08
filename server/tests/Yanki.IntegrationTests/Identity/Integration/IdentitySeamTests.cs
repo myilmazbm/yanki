@@ -31,8 +31,9 @@ namespace Yanki.IntegrationTests.Identity.Integration;
 /// Each test has two hang guards of <see cref="TestTimeouts.Default"/>: one for its setup (rows, sessions, a first
 /// sync, a handshake) and one, started after it, for its subject. A node's start is bounded by
 /// <see cref="SessionNodeHost"/> itself, which also pays the node's first request. On a busy CI runner one guard
-/// over the node's start, the setup and the subject together ran out; the steps' times are written to the test's
-/// output so a slow run says where its time went.
+/// over the node's start, the setup and the subject together ran out (which of the three took the time there is not
+/// known: the runner's results give only each test's total); the steps' times are written to the test's output so a
+/// slow run says where its time went.
 /// </remarks>
 public sealed class IdentitySeamTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
