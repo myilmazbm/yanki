@@ -290,13 +290,13 @@ export default {
     other: '{count} worker nodes hold no valid scanner proof: {nodes}.',
   },
   scannersFailingBody:
-    'Files checked on these nodes end “not scanned”: while “Downloadable without a scan” below is off nobody can download them and image previews do not show. “yanki doctor --prove-scanner” on the node makes the proof.',
+    'Files in which the scanner finds nothing end “not scanned” on these nodes (files it finds something in still end harmful): while “Downloadable without a scan” below is off nobody can download them and image previews do not show. The node makes the proof itself (when automatic renewal is on); “yanki doctor --prove-scanner” on the node makes it now.',
   scannersHoldTitle: {
     one: 'The scanner proof is valid on the {count} worker node.',
     other: 'The scanner proof is valid on all {count} worker nodes.',
   },
   scannersHoldBody:
-    'Each proof shows that the scanner saw a file at the {limit} limit and is valid for {days} days; renew it before then with “yanki doctor --prove-scanner” on the node.',
+    'Each proof shows that the scanner detected the standard test file and is valid for {days} days; the node renews it before then (with automatic renewal off, “yanki doctor --prove-scanner” on the node does).',
   scannersCaption: 'Worker nodes and their scanner proofs',
   colProof: 'Proof',
   colProvider: 'Scanner',
@@ -322,7 +322,7 @@ export default {
   policySizeInvalid: 'Enter a whole number: at least 1 byte, at most {max}.',
   policyRaisedTitle: 'You are raising the limit.',
   policyRaisedBody:
-    'If a worker node’s scanner proof was made at a size below the new limit, files completed on that node from now on end “not scanned”. After saving, run “yanki doctor --prove-scanner” on each worker node.',
+    'The scanner proof does not depend on the file limit. The limit can be at most 128 MiB (the scanner was measured to read up to that size); larger files take longer to upload and to scan.',
   policyLoweredTitle: 'You are lowering the limit a long way.',
   policyLoweredBody:
     'If you save, every upload of a file larger than this is refused: {size}. Make sure the unit is right.',
@@ -347,10 +347,10 @@ export default {
   policyUnscannedMeaning:
     'When on, files in the “not scanned” state can be downloaded and their previews show (marked “not scanned” everywhere); when off, nobody can download them.',
   policyUnscannedOn:
-    'On: files no virus scanner has seen can be downloaded. This also opens the not scanned files and image previews of messages sent before.',
+    'On: files no virus scanner has called clean can be downloaded. This also opens the not scanned files and image previews of messages sent before.',
   policyUnscannedConfirmTitle: 'Allow downloading files that were not scanned?',
   policyUnscannedConfirmBody:
-    'Files no virus scanner has seen, those in older messages included, open to everyone’s download and preview. A harmful file can spread this way. The change goes to the audit log.',
+    'Files no virus scanner has called clean, those in older messages included, open to everyone’s download and preview. A harmful file can spread this way. The change goes to the audit log.',
   policyUnscannedConfirm: 'Allow and save',
   policySave: 'Save the policy',
   policyUnchanged: 'No change.',
@@ -369,9 +369,9 @@ export default {
   filesStateHint_harmful:
     'The scanner found malware: the content is deleted, the record stays; nobody can download it.',
   filesStateHint_failed:
-    'The file arrived damaged, the scanner failed or the scan did not finish in time. Permanent; nobody can download it.',
+    'The file arrived damaged, the scanner failed, the scan did not finish in time or its content disappeared from the share. Permanent; nobody can download it.',
   filesStateHint_notScanned:
-    'Scanning was off or the node held no valid proof. Downloadable only while “Downloadable without a scan” is on.',
+    'Scanning was off, or the node held no valid proof and the scanner found nothing. Downloadable only while “Downloadable without a scan” is on.',
   filesListHint:
     'Newest first by completion. No list shows a file’s name, content, conversation or message. The harmful list is a security record (sender, SHA-256); the other two are an operational signal (why, which node) and do not show the sender. Nothing is done from the lists: a harmful file’s content is already deleted and the members see its state; a message is removed from the moderation screen with a link a participant copied.',
   colCompletedAt: 'Completed',
@@ -390,6 +390,8 @@ export default {
   detail_deadLettered: 'The scan job failed repeatedly',
   detail_noProof: 'The node held no valid scanner proof',
   detail_scanningOff: 'Scanning is off on the node',
+  detail_contentMissing:
+    'The content disappeared from the share: the server’s protection may have removed it, see its protection history',
   filesNumbersHeading: 'File numbers (last 24 hours)',
   filesNumbersEmpty: 'This series has no rows in the last 24 hours.',
   seriesHarmful: 'Files found harmful',

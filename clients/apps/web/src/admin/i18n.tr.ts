@@ -297,10 +297,10 @@ export default defineCatalog({
     other: '{count} worker düğümünün geçerli tarayıcı kanıtı yok: {nodes}.',
   },
   scannersFailingBody:
-    'Bu düğümlerde denetlenen dosyalar "taranmadı" biter: aşağıdaki "Taranmadan indirilebilir" ayarı kapalıyken kimse onları indiremez ve görsellerin önizlemesi görünmez. Kanıtı düğümde "yanki doctor --prove-scanner" yapar.',
+    'Bu düğümlerde tarayıcının bir şey bulmadığı dosyalar "taranmadı" biter (bulduğu dosyalar yine zararlı olur): aşağıdaki "Taranmadan indirilebilir" ayarı kapalıyken kimse onları indiremez ve görsellerin önizlemesi görünmez. Düğüm kanıtı kendisi yapar (kendiliğinden yenileme açıksa); hemen yapmak için düğümde "yanki doctor --prove-scanner".',
   scannersHoldTitle: { other: '{count} worker düğümünün hepsinde tarayıcı kanıtı geçerli.' },
   scannersHoldBody:
-    'Her kanıt tarayıcının {limit} sınırındaki bir dosyayı gördüğünü gösterir ve {days} gün geçerlidir; süresi dolmadan düğümde "yanki doctor --prove-scanner" ile yenilenir.',
+    'Her kanıt tarayıcının standart sınama dosyasını algıladığını gösterir ve {days} gün geçerlidir; düğüm onu süresi dolmadan kendisi yeniler (kendiliğinden yenileme kapalıysa düğümde "yanki doctor --prove-scanner" ile).',
   scannersCaption: 'Worker düğümleri ve tarayıcı kanıtları',
   colProof: 'Kanıt',
   colProvider: 'Tarayıcı',
@@ -326,7 +326,7 @@ export default defineCatalog({
   policySizeInvalid: 'Bir tam sayı girin: en az 1 bayt, en çok {max}.',
   policyRaisedTitle: 'Sınırı yükseltiyorsunuz.',
   policyRaisedBody:
-    'Bir worker düğümünün tarayıcı kanıtı yeni sınırdan küçük bir boyutla yapıldıysa o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Kaydettikten sonra her worker düğümünde "yanki doctor --prove-scanner" çalıştırın.',
+    'Tarayıcı kanıtı dosya sınırına bağlı değildir. Sınır en çok 128 MiB olabilir (tarayıcının o boyuta kadar okuduğu ölçüldü); büyük dosyaların yüklenmesi ve taranması daha uzun sürer.',
   policyLoweredTitle: 'Sınırı çok düşürüyorsunuz.',
   policyLoweredBody:
     'Kaydederseniz bu boyuttan büyük her dosyanın yüklenmesi reddedilir: {size}. Birimin doğru olduğundan emin olun.',
@@ -348,10 +348,10 @@ export default defineCatalog({
   policyUnscannedMeaning:
     'Açıkken "taranmadı" durumundaki dosyalar indirilebilir ve önizlemeleri görünür (her yerde "taranmadı" diye işaretli); kapalıyken kimse onları indiremez.',
   policyUnscannedOn:
-    'Açık: hiçbir virüs tarayıcısının görmediği dosyalar indirilebilir. Bu, daha önce gönderilmiş mesajlardaki taranmamış dosyaları ve görsel önizlemelerini de açar.',
+    'Açık: hiçbir virüs tarayıcısının temiz demediği dosyalar indirilebilir. Bu, daha önce gönderilmiş mesajlardaki taranmamış dosyaları ve görsel önizlemelerini de açar.',
   policyUnscannedConfirmTitle: 'Taranmamış dosyaların indirilmesine izin verilsin mi?',
   policyUnscannedConfirmBody:
-    'Hiçbir virüs tarayıcısının görmediği dosyalar, eski mesajlardakiler dahil, herkesin indirmesine ve önizlemesine açılır. Zararlı bir dosya bu yoldan yayılabilir. Değişiklik denetim kaydına yazılır.',
+    'Hiçbir virüs tarayıcısının temiz demediği dosyalar, eski mesajlardakiler dahil, herkesin indirmesine ve önizlemesine açılır. Zararlı bir dosya bu yoldan yayılabilir. Değişiklik denetim kaydına yazılır.',
   policyUnscannedConfirm: 'İzin ver ve kaydet',
   policySave: 'Politikayı kaydet',
   policyUnchanged: 'Değişiklik yok.',
@@ -370,9 +370,9 @@ export default defineCatalog({
   filesStateHint_harmful:
     'Tarayıcı kötü amaçlı yazılım buldu: içerik silinir, kayıt kalır; kimse indiremez.',
   filesStateHint_failed:
-    'Dosya bozuk geldi, tarayıcı hata verdi ya da tarama süresinde bitmedi. Kalıcıdır; kimse indiremez.',
+    'Dosya bozuk geldi, tarayıcı hata verdi, tarama süresinde bitmedi ya da içeriği paydan kayboldu. Kalıcıdır; kimse indiremez.',
   filesStateHint_notScanned:
-    'Tarama kapalıydı ya da düğümün geçerli kanıtı yoktu. Yalnız "Taranmadan indirilebilir" açıkken indirilir.',
+    'Tarama kapalıydı ya da düğümün geçerli kanıtı yoktu ve tarayıcı bir şey bulmadı. Yalnız "Taranmadan indirilebilir" açıkken indirilir.',
   filesListHint:
     'Tamamlanma zamanına göre yeniden eskiye. Hiçbir listede dosyanın adı, içeriği, konuşması ya da mesajı yoktur. Zararlı listesi bir güvenlik kaydıdır (gönderen, SHA-256); diğer ikisi işletim sinyalidir (neden, hangi düğüm) ve göndereni göstermez. Listelerden işlem yapılmaz: zararlı dosyanın içeriği zaten silinmiştir ve üyeler durumunu görür; bir mesajı kaldırmak, bir katılımcının kopyaladığı bağlantıyla moderasyon ekranından yapılır.',
   colCompletedAt: 'Tamamlanma',
@@ -391,6 +391,8 @@ export default defineCatalog({
   detail_deadLettered: 'Tarama işi defalarca başarısız oldu',
   detail_noProof: 'Düğümün geçerli tarayıcı kanıtı yoktu',
   detail_scanningOff: 'Düğümde tarama kapalı',
+  detail_contentMissing:
+    'İçerik paydan kayboldu: sunucunun koruması kaldırmış olabilir, koruma geçmişine bakın',
   filesNumbersHeading: 'Dosya sayıları (son 24 saat)',
   filesNumbersEmpty: 'Bu seride son 24 saatte satır yok.',
   seriesHarmful: 'Zararlı bulunan dosyalar',
