@@ -23,7 +23,8 @@ public static class YankiLogEventIds
 
     /// <summary>
     /// m3-hub: the hub's M3 requests, hints and resyncs (3400–3499; the large-gap Information line of P14 a is here). Since
-    /// M4 (m4-event-ids) also the M2 inbound pipeline's lines 3401–3404, which shared 2101 and 2103–2105 with the sessions.
+    /// M4 (m4-event-ids) also the M2 inbound pipeline's lines 3401–3404, which shared 2101 and 2103–2105 with the sessions,
+    /// and its removed-setting warning 3405, which was 2111 inside the sessions' range (2100–2199).
     /// </summary>
     public const int HubFirst = 3400;
 
