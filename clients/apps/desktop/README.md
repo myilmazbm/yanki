@@ -360,8 +360,10 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   Güncelleme:
   `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve beş
   saniye izler. Çalışan kabuğu Windows Installer kendisi kapatır: `InstallValidate`'te Yeniden Başlatma
-  Yöneticisi'yle (`MSIRMSHUTDOWN=1`); kabuk bunu oturumun kapanması gibi karşılar ve düzenli çıkar (`presence.session-end`,
-  `process.exit`; ilk gerçek koşuda devirden yaklaşık 0,3 saniye sonra). İzlemenin sonunda kurulum sürüyor ve kabuk hâlâ
+  Yöneticisi'yle (`MSIRMSHUTDOWN=1`; `DisableAutomaticApplicationShutdown` ilkesinin açık olduğu makinede kapatmaz ve
+  güncelleme 3010 isteyebilir, `docs/operations.md` 17.5); kabuk isteği oturum sonu işleyicisinden alır, logunda
+  `presence.session-end` ve `process.exit` görünür (ilk gerçek koşuda devirden yaklaşık 0,3 saniye sonra; sayfanın bu yolda
+  verisini saklayıp saklamadığı gösterilmedi, "Çık"ın beklemesi bu yolda yoktur). İzlemenin sonunda kurulum sürüyor ve kabuk hâlâ
   açıksa kabuk kendisi çıkar (`update.installer-running`); sonunu beklemesi gerekmez. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
   yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1618
   başka bir kurulum sürüyor (geçici: sonra yeniden dene). **Bunların dışındaki her kod o sürüm için kalıcı başarısızlıktır**:

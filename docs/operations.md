@@ -2668,9 +2668,11 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 - **Kendini güncelleyen kopya** (yalnız kullanıcı kapsamı ve makinede makine kurulumu yokken, 17.1): uygulama doğruladığı paketi `msiexec /i <dosya> /qn /norestart
   RELAUNCH=1` ile çalıştırır. Çalışan uygulamayı Windows Installer kendisi kapatır: dosyaları değiştirmeden önce Yeniden
   Başlatma Yöneticisi ile (sessiz kurulumda her zaman; `RELAUNCH=1` ile yanıt vermeyen süreç de sonlandırılır,
-  `MSIRMSHUTDOWN=1`). Uygulama bunu oturumun kapanması gibi karşılar ve düzenli çıkar; logunda devrin
-  (`update.handed-over`) ardından `presence.session-end` satırları ve `process.exit` görünür (ilk gerçek koşuda, CI,
-  2026-12-08, devirden yaklaşık 0,3 saniye sonra). Kurucu uygulamayı devirden sonraki beş saniyelik izlemenin sonuna kadar
+  `MSIRMSHUTDOWN=1`). Uygulama bu isteği oturum sonu işleyicisinden alır; logunda devrin (`update.handed-over`)
+  ardından `presence.session-end` satırları (`session-query`, `session-end`) ve `process.exit` görünür (ilk gerçek
+  koşuda, CI, 2026-12-08, devirden yaklaşık 0,3 saniye sonra; `process.exit` son satırdan 0,2 ms sonra). Sayfanın bu
+  yolda, tepsi menüsünden "Çık"ta olduğu gibi, görünmediğini bildirip taslaklarını saklayıp saklamadığı gösterilmedi:
+  "Çık"ın sayfaya verdiği bekleme bu yolda yoktur. Kurucu uygulamayı devirden sonraki beş saniyelik izlemenin sonuna kadar
   kapatmamışsa ve kurulum sürüyorsa uygulama kendisi çıkar (`update.installer-running`, ardından `process.quit`). Eski
   sürüm yeni dosyalardan önce, aynı kurulum işlemi içinde kaldırılır (yarıda kalan güncelleme eski sürüme döner). Kurulum
   bitince paket yeni sürümü aynı kullanıcı olarak, beklemeden, `--after-update` ile başlatır.
@@ -2793,7 +2795,9 @@ bunların hiçbiri yapılmaz (K13).
     doğrular, dosyayı tutarken `msiexec`'e verir. A iki yoldan biriyle biter, ikisi de doğrudur: kurucu onu Yeniden
     Başlatma Yöneticisi ile kapatır (kabuğun oturum sonu işleyicisi; ilk gerçek koşuda böyle oldu) ya da kabuğun beş
     saniyelik izlemesi kurulumun sürdüğünü görür ve kabuk kendisi çıkar. Tur hangisinin olduğunu ve devirden kaç ms sonra
-    olduğunu yazar; A'nın süreci 60 saniyede bitmezse ya da ikisinin hiçbiri olmadıysa durum düşer. B kurulur ve
+    olduğunu yazar; A'nın süreci 60 saniyede bitmezse ya da ikisinin hiçbiri olmadıysa durum düşer (kurucunun
+    kapatması sayılmak için Windows'un `session-end` satırı, ondan sonra `process.exit` ve sürecin 0 koduyla bitmesi
+    gerekir: yalnız sorgu ya da zorla sonlandırılan süreç sayılmaz). B kurulur ve
     kurucu onu `--after-update` ile tepside açar (turun başlattığı süreçten başka bir süreç); kabuğun verisi
     (sabitlenen köken, WebView2 profili) yerinde kalır.
   - **Oturum durur** (`sessionkept`): kurucunun başlattığı B'nin penceresi düğüme oturumunu aynı çerezle sorar ve 200
