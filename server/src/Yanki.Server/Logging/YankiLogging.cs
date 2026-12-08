@@ -78,7 +78,8 @@ internal static class YankiLogging
                 source: LoggingOptions.EventLogSourceName,
                 manageEventSource: false,
                 formatProvider: CultureInfo.InvariantCulture,
-                restrictedToMinimumLevel: LogEventLevel.Warning);
+                restrictedToMinimumLevel: LogEventLevel.Warning,
+                eventIdProvider: new NodeEventIdProvider());
         }
     }
 

@@ -18,6 +18,9 @@ namespace Yanki.Server.Diagnostics.Metrics;
 /// </remarks>
 public static class MetricsRegistration
 {
+    private static readonly Func<IServiceProvider, IHostedService> MonitorAsHostedService =
+        static sp => sp.GetRequiredService<HostExitMonitor>();
+
     /// <summary>Adds m3-ops' host-side services.</summary>
     public static IServiceCollection AddYankiOperations(this IServiceCollection services, IConfiguration configuration)
     {
@@ -30,7 +33,13 @@ public static class MetricsRegistration
 
         services.TryAddSingleton<HostFault>();
         services.TryAddSingleton<HostExitMonitor>();
-        services.AddHostedService(static sp => sp.GetRequiredService<HostExitMonitor>());
+
+        // The first hosted service of the node (m4-lab-findings (a)): it must watch for the stop before any other service
+        // starts, so that a stop arriving during the start is judged as it began (HostExitMonitor's remarks).
+        if (!services.Any(static d => d.ServiceType == typeof(IHostedService) && d.ImplementationFactory == MonitorAsHostedService))
+        {
+            services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(MonitorAsHostedService));
+        }
 
         // The fault drill exists only on a node whose configuration asks for it (never in normal operation).
         if (FaultDrillService.IsArmed(configuration))

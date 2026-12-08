@@ -5,6 +5,7 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Domain;
+using Yanki.Core.Files;
 using Yanki.Core.Hosting;
 
 namespace Yanki.Files.Scanning;
@@ -17,6 +18,12 @@ namespace Yanki.Files.Scanning;
 /// provider calls stuck past their deadline (its minute series <see cref="StuckCallsSeries"/>). It scans
 /// nothing; the proof is made by <c>yanki doctor --prove-scanner</c> (<see cref="ScannerProofAction"/>).
 /// </summary>
+/// <remarks>
+/// M4 (m4-lab-findings (e)): the line is not stricter than the <c>files-share</c> line. While no file share is configured
+/// on this node (<c>Yanki:Files:ShareUnc</c> empty: files are off, uploads and downloads answer 503) nothing can reach the
+/// scanner, so what would be an Error is a Warning that says so and keeps the reason; with a share configured the line is
+/// what it was.
+/// </remarks>
 public sealed class FileScannerDoctorCheck(
     IOptions<FilesOptions> options,
     INodeInfo node,
@@ -26,7 +33,8 @@ public sealed class FileScannerDoctorCheck(
     FilePolicyReader policies,
     FileCheckStore checks,
     IServiceProvider services,
-    TimeProvider time) : IDoctorCheck
+    TimeProvider time,
+    IBlobStore store) : IDoctorCheck
 {
     /// <summary>The window of the "could not be scanned" signal.</summary>
     public static readonly TimeSpan SignalWindow = TimeSpan.FromHours(24);
@@ -50,11 +58,29 @@ public sealed class FileScannerDoctorCheck(
     public string Name => "files-scanner";
 
     /// <inheritdoc />
+    public async Task<DoctorResult> RunAsync(CancellationToken cancellationToken)
+    {
+        DoctorResult result = await RunCoreAsync(cancellationToken).ConfigureAwait(false);
+        if (result.Severity != DoctorSeverity.Error || store.IsConfigured)
+        {
+            return result;
+        }
+
+        var details = result.Details is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(result.Details, StringComparer.Ordinal);
+        details["share"] = "not configured";
+        return DoctorResult.Warning(
+            "Files are off on this node (Yanki:Files:ShareUnc is not set), so nothing is scanned here; once a share is configured " +
+            "this is an error: " + result.Message,
+            details);
+    }
+
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "A doctor check never throws; a failed read is reported as the check's result.")]
-    public async Task<DoctorResult> RunAsync(CancellationToken cancellationToken)
+    private async Task<DoctorResult> RunCoreAsync(CancellationToken cancellationToken)
     {
         var details = new Dictionary<string, string>(StringComparer.Ordinal);
         bool scanning = options.Value.ScanWithAmsi;
