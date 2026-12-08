@@ -440,11 +440,16 @@ değiştirildi, aynı kullanıcı yönetici grubuna eklendi, üçüncü kullanı
 - `docs/pilot.md` (0, A2; 2; 3.2; 3.5; 3.6), `docs/operations.md` (4.1 "Kabul testi" ve "Bilinen açıklar", 10, 11.2, 12.5),
   `clients/apps/web/e2e/lab-signin.md` (bölüm 3 ve iptalden sonraki ileti).
 
-## 10. Laboratuvar: gerçek pay ve gerçek tarayıcı
+## 10. Laboratuvar: pay (SMB'siz, yerel klasör) ve gerçek tarayıcı
 
 `docs/m4-plan.md` çıkış kriterinin 3. satırı (gerçek tarayıcı bir kez, K8) ve 10. satırının laboratuvar yarısı (payın
-denetimleri ve kesintisi), aynı gün aynı sınama düğümünde (2026-12-08, 08:27–09:38 UTC), bölüm 9'daki kurulumun aynısıyla
-(kılavuzun betik yolu, bütün roller, LocalSystem, HTTPS 8443) ve bu kez dosyalarla. Ham günlükler ve yardımcı betikler
+denetimleri ve kesintisi) için yapılan deneme, aynı gün aynı sınama düğümünde (2026-12-08, 08:27–09:38 UTC), bölüm 9'daki
+kurulumun aynısıyla (kılavuzun betik yolu, bütün roller, LocalSystem, HTTPS 8443) ve bu kez dosyalarla. **İkisi de bu
+denemeyle kapanmaz.** Kriter 10'un laboratuvar yarısı açık kalır: pay bir SMB payı değil düğümün yerel klasörüydü (10.1),
+UNC, SMB, makine hesabının pay erişimi ve paylaşım izni hiç sınanmadı, kesinti de yerel bir NTFS klasörüne eklenen Deny
+girdisiydi, bir dosya sunucusunun ya da payın gitmesi değil; yalnız pay kısmı, dosya sunucusu rolü zaten olan bir sunucuda
+yeniden koşulmalıdır. Kriter 3 bu Defender sürümüyle geçerli bir kanıt alınamadığı için gösterilemedi (10.3 b; kanıtın
+kuralı liderin kararını bekler, 10.5). Ham günlükler ve yardımcı betikler
 laboratuvarı adlandırdıkları için depoda değil, paketin karalama klasöründedir; bu bölüm onların özetidir. Standart
 antivirüs sınama metni yalnız sınama düğümünün içinde, bir sürecin belleğinde bayt olarak kuruldu; geliştirme makinesinde
 kurulmadı, yazılmadı, gönderilmedi.
@@ -456,12 +461,16 @@ kurulmadı, yazılmadı, gönderilmedi.
 | Yapı | `main` 7380ba0; `docs/pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish`; derleme bu makinede işlemci 0-23'te |
 | Düğüm, SQL, dizin | Bölüm 9.1'deki gibi (tek düğüm, 2 sanal işlemci, 4 GB; SQL Server 2022; tek forest, deneme birimi, üç deneme kullanıcısı, bir grup). Kaynağın kullanıcı süzgeci yok: üç kullanıcı da kapsamda |
 | İstemci | Bu makinenin kurulu Edge'i (158.0.4370.45), başsız, bağlam başına atılan profil, laboratuvarın iç anahtarı üzerinden; düğüm adı tarayıcının kendi çözümleyici anahtarıyla eşlendi, sertifika yalnız deneme bağlamınca kabul edildi. Bu makinede pilot sürüyordu (işlemci 24-31) |
-| Defender (düğüm) | Windows Server 2025'in kendi Defender'ı: platform 4.18.26100.4, motor 1.1.26100.4, imzalar 1.463.660.0 (önceki gece); `AMRunningMode Normal`, gerçek zamanlı koruma, erişimde koruma, IOAV ve davranış izleme açık; kurcalama koruması kapalı; kayıtlı tek AMSI sağlayıcısı Defender. Yalnız okundu, hiçbir ayarına dokunulmadı |
-| Sapma: pay | **SMB payı kurulmadı, düğüm payın klasörünü yerel yol olarak kullandı** (`Yanki:Files:ShareUnc = C:\…\share`; tek düğümde buna izin verilir). Gizli bir SMB payı açıldığında Windows Server 2025 **dosya sunucusu rol hizmetini kurulu işaretledi** (`FS-FileServer`: önce `Available`, sonra `Installed`) ve güvenlik duvarına 13 kural ekledi (Domain profilinde açık on "File and Printer Sharing (Restrictive)" kuralı ve her profilde açık üç "File Server Remote Management" kuralı; var olan on "Restrictive" kuralın profili `Any`'den `Private, Public`'e geçti). Laboratuvarın kuralı rol kurulmasını yasakladığı için pay iki dakika içinde kaldırıldı ve iş paysız sürdü; payı kaldırmak rol hizmetini ve kuralları geri almadı (bölüm 10.6). Gösterilemeyenler: UNC yolu, SMB üzerinden yazma ve yeniden adlandırma, makine hesabının pay erişimi, paylaşım izni, DFS |
+| Defender (düğüm) | Sunucunun Defender'ı: platform 4.18.26100.4, motor 1.1.26100.4, imzalar 1.463.660.0 (önceki gece). Platformun ve motorun en güncel sürüm olup olmadığı bakılmadı (imzalardan ayrı güncellenirler); M4'ün ön çalışması geliştirme makinesinde aynı platform ve motor sürümünü kaydetmişti; `AMRunningMode Normal`, gerçek zamanlı koruma, erişimde koruma, IOAV ve davranış izleme açık; kurcalama koruması kapalı; kayıtlı tek AMSI sağlayıcısı Defender. Yalnız okundu, hiçbir ayarına dokunulmadı |
+| Sapma: pay | **SMB payı kurulmadı, düğüm payın klasörünü yerel yol olarak kullandı** (`Yanki:Files:ShareUnc = C:\…\share`; tek düğümde buna izin verilir). Gizli bir SMB payı açıldığında Windows Server 2025 **dosya sunucusu rol hizmetini kurulu işaretledi** (`FS-FileServer`: önce `Available`, sonra `Installed`) ve güvenlik duvarına 13 kural ekledi (Domain profilinde açık on "File and Printer Sharing (Restrictive)" kuralı ve her profilde açık üç "File Server Remote Management" kuralı; var olan on "Restrictive" kuralın profili `Any`'den `Private, Public`'e geçti). Laboratuvarın kuralı rol kurulmasını yasakladığı için pay iki dakika içinde kaldırıldı ve iş paysız sürdü; payı kaldırmak rol hizmetini ve kuralları geri almadı; işin sonunda laboratuvarda kaldılar (bölüm 10.7). Gösterilemeyenler: UNC yolu, SMB üzerinden yazma ve yeniden adlandırma, makine hesabının pay erişimi, paylaşım izni, DFS, bir SMB payının ya da dosya sunucusunun gitmesi |
 | Sapma: hizmet hesabı | LocalSystem; `doctor`'ın gördüğü hizmet kimliği `NT AUTHORITY\SYSTEM` |
 | Sapma: ölçek | Tek düğüm; parçalar, tamamlama ve tarama aynı düğümde |
 
-### 10.2 Pay (kriter 10, laboratuvar yarısı)
+### 10.2 Pay (kriter 10, laboratuvar yarısı: açık)
+
+Bu bölümdeki her şey düğümün **yerel klasöründe** görüldü: SMB, UNC ve paylaşım izni yoktu (10.1). Kriteri kapatmaz; pay
+kısmının UNC üzerinden yeniden koşusunda `doctor files-share`, makine hesabının erişimi, kesinti (paylaşım erişimini almak
+ya da payı durdurmak), sınama metninin yüklenmesi (10.3 d) ve bağlamanın anı (aşağıda) yeniden alınır.
 
 **Kurulum.** `Test-YankiPrerequisites.ps1 -FileShare <klasör>` `FileShare` Pass ("reachable and writable by the current
 identity"; 15 denetim, 0 Fail). `Install-Yanki.ps1 … -FileShare <klasör>` `Yanki:Files:ShareUnc`'u yazdı (`ScanWithAmsi true`).
@@ -477,10 +486,10 @@ açık sohbetinde gördü.
 |---|---|
 | Parça istekleri | 15 `PUT` (100 MiB'ın 13'ü, resmin 1'i, küçük resmin 1'i), hepsi 204; tarayıcının bildirdiği protokol `h2` (tek kökene tek bağlantı) |
 | İlk parçadan son parçanın yanıtına | 8,84 sn; 101,5 MiB / 8,84 sn = **11,5 MiB/sn** |
-| İlk parçadan okuyanın satırına (bağlama ve teslim dahil) | 8,92 sn. Bağlamanın (`SendMessage`'ın yanıtı) ayrı anı yakalanmadı: tarayıcının WebSocket'i dinleyici eklenmeden açılmıştı |
+| İlk parçadan okuyanın satırına (bağlama ve teslim dahil) | 8,92 sn. Görevin istediği "ilk parçadan bağlamaya" süresi **ölçülmedi**: bağlamanın (`SendMessage`'ın yanıtı) anı yakalanmadı, tarayıcının WebSocket'i dinleyici eklenmeden açılmıştı. Bu satır onun yerine geçmez; yeniden koşuda dinleyici sayfa soketi açmadan eklenir |
 | Sonuç | İkisi de **taranmadı** (10.3: bu düğümde geçerli kanıt alınamadı), son parçadan en çok 1 sn sonra; resmin `hasPreview` `true` |
 | SHA-256 | Paydaki dosya = kaynak = indirilen (100 MiB ve resim) |
-| Okuyanın görünümü | "taranmadı" yazısı, küçük resim, görüntüleyici resmi 1600 piksel genişliğinde açtı; indirme bağlantısı 100 MiB'ı 0,45 sn'de kaydetti. İndirme ve önizleme, yönetici panelin yolundan "taranmadan indirilebilir"i açtığı için mümkündü (K5) |
+| Okuyanın görünümü | "taranmadı" yazısı, küçük resim, görüntüleyici resmi 1600 piksel genişliğinde açtı; indirme bağlantısı 100 MiB'ı 0,45 sn'de kaydetti. İndirme ve önizleme, yönetici panelin yolundan "taranmadan indirilebilir"i açtığı için mümkündü (K5). Varsayılan politikada (temiz bir dosyayla) küçük resim ve görüntüleyici gösterilmedi |
 
 Koşullar: bu makinenin Edge'i, laboratuvarın iç sanal anahtarı, düğüm 2 sanal işlemci, kendinden imzalı TLS, tarayıcı
 işlemci 0-23'te, makinede pilot çalışırken. Sayılar tanı amaçlıdır. Düğümün içinden, ağsız, aynı 100 MiB 13 parçada 0,37 sn'de
@@ -488,7 +497,9 @@ gitti (PowerShell, tek bağlantı): tarayıcıdaki süreyi düğümün pay yazma
 
 **Payın kesintisi** (`docs/operations.md` 13.2, 13.3). Pay klasörünü yeniden adlandırma, düğüm onu açık tuttuğu için
 reddedildi; erişim bunun yerine hizmetin kimliği (`SYSTEM`) için klasöre eklenen tek bir Deny girdisiyle alındı ve girdi
-silinerek geri verildi. Hizmet yeniden başlatılmadı.
+silinerek geri verildi. Hizmet yeniden başlatılmadı. Bu, yerel bir klasörde bir ACL reddidir: bir SMB payının ya da dosya
+sunucusunun gitmesi değildir (SMB'nin zaman aşımları bir erişim reddinden çok daha uzun olabilir); aşağıdaki süreler ve
+yanıtlar o durumu göstermez.
 
 | An | Görülen |
 |---|---|
@@ -539,12 +550,14 @@ olayları), algılama geçmişi ve karantina boştu. Ürünün gördüğü (`doc
 | 69 (sınama metninden önce bir sıfır bayt) | algılanmadı | hiçbir olay |
 | 68 (arabellek yalnız sınama metni) | **algılandı**, çıkış 0 (iki kez) | her seferinde 1116 ve 1117 (10.3 e) |
 
-Her deneme `scanner_proofs`'a yazıldı (sağlayıcı, sürüm, boyut, `detected`) ve düğüm logunda 4310 oldu. **Bu Defender yapısı
-sınama metnini yalnız arabelleğin başındayken algılıyor**: kanıtın kuralı (metin, dosya sınırı büyüklüğündeki arabelleğin
-**sonunda**) 68 bayttan büyük hiçbir sınırda geçerli kanıt veremiyor. Bu düğümde dosyalar ancak sınır 68 bayt iken "temiz"
-olabildi; varsayılan sınırda her dosya **taranmadı** bitti (`doctor` Error, olay 4303, K5'in durumu). Ön çalışmanın
-geliştirme makinesindeki daha yeni Defender yapısı aynı metni 128 MiB'ın sonunda algılamıştı (`docs/operations.md` 14.1);
-farkın nedeni (platform ve motor sürümü mü, başka bir ayar mı) burada aranmadı. Lidere bildirildi (10.5).
+Her deneme `scanner_proofs`'a yazıldı (sağlayıcı, sürüm, boyut, `detected`) ve düğüm logunda 4310 oldu. **Bu Defender
+sürümü sınama metnini yalnız arabelleğin başındayken algıladı**: kanıtın kuralı (metin, dosya sınırı büyüklüğündeki
+arabelleğin **sonunda**; `docs/m4-plan.md` T13 b) 68 bayttan büyük hiçbir sınırda geçerli kanıt veremedi. Bu düğümde dosyalar
+ancak sınır 68 bayt iken "temiz" olabildi; varsayılan sınırda her dosya **taranmadı** bitti (`doctor` Error, olay 4303, K5'in
+durumu). Bu, sınama dosyasının yayımlanan tanımıyla uyumludur: tanım metnin dosyanın **başında** durmasını ister.
+Sonda algılama hiçbir yerde gösterilmemişti: ön çalışma geliştirme makinesinde sınama metni kullanmadı (sınırın üstündeki
+arabelleğin taranmadığını süreden çıkardı, `docs/operations.md` 14.1), ve aynı platform ve motor sürümünü kaydetti. Başka
+bir sürümün sonda algılayıp algılamadığı bilinmiyor. Kanıtın kuralı liderin kararını bekler (10.5).
 
 **(c) Zararsız dosya.** Düğümün içinden, ürünün yükleme yolundan, bir deneme kullanıcısı rastgele baytları yükledi, mesaja
 bağladı, öteki üye indirdi.
@@ -592,9 +605,14 @@ Okuyanlar (her biri kendi oturumuyla, dosyanın kimliğiyle):
 İçerik paydan Defender'ın karantinasıyla gitti (pay boş: ne `tmp` ne `files` altında dosya). **Ürünün zararlı yolu bu
 düğümde hiç işlemedi; işleyen Defender'ın kendi korumasıydı.** Kişinin gördüğü "pay ulaşılamıyor" (503, yeniden dene)
 oldu, yöneticinin gördüğü düğüm logunda 4010, 4011 ve 4073 ile Defender'ın günlüğündeki algılamadır; denetim satırı yok,
-panelde dosya ancak bir saat sonra "taranamadı (süre)" olarak görünür. Ek satırı bir saat "taranıyor" kaldı, sonra "taranamadı (süre)" oldu. Geçerli bir kanıtla aynı denemenin farkı olmazdı: gerçek zamanlı
-koruma dosyayı tamamlamadan önce aldı (kanıt bu Defender'la ancak 68 baytlık sınırda geçerlidir); bu yüzden ikinci bir
-algılama üretilmedi.
+panelde dosya ancak bir saat sonra "taranamadı (süre)" olarak görünür. Ek satırı bir saat "taranıyor" kaldı, sonra
+"taranamadı (süre)" oldu. Bu bir ürün kusurudur ve protokolün kararını bekler (10.5); belgelenmiş davranış değildir.
+
+**Gösterilmeyen:** geçerli bir kanıtla ve gerçek bir UNC payında aynı denemenin ne olacağı. Burada pay düğümün kendi yerel
+klasörüydü; parçayı `yanki.exe`'nin yerel yazmasından 23 ms sonra (parça isteğinin yanıtından 7 ms sonra) algılayan düğümün kendi Defender'ıydı. Gerçek bir payda dosyayı
+SMB üzerinden yazılırken dosya sunucusunun koruması görür; yarışın olup olmadığı ve süresi orada farklı olabilir. Geçerli
+kanıtla deneme yapılmadı (bu sürümde ancak 68 baytlık sınırda geçerlidir). Sınama metninin yüklenmesi, pay kısmının UNC
+üzerinden yeniden koşusuna (10.2) dahildir.
 
 **(e) Bir algılamanın bıraktıkları.** Bu işin bütün algılamaları (08:27–09:38 UTC):
 
@@ -618,27 +636,48 @@ Laboratuvarda bu öğeler Defender'ındır ve bizce silinmedi (sınama düğüm�
   tarihleri iş tanımının söylediği gibi 2026-11-25 değil 2026-11-26 08:23–08:48 UTC (günlüklerin ilk satırı da 26
   Kasım). Lidere bırakıldı.
 - SQL sunucusunda bu adların yedek ve geri yükleme geçmişi `msdb.dbo.sp_delete_database_backuphistory` ile silindi:
-  `YankiLabM4` önce 2 yedek ve 2 geri yükleme satırı (biri bölüm 9'un, biri bu işin), `YankiM2Load` 1 yedek satırı, sonra
-  ikisi de 0; `TalkySmoke`'un satırı yoktu, ona dokunulmadı.
+  laboratuvarın veritabanının önce 2 yedek ve 2 geri yükleme satırı (biri bölüm 9'un, biri bu işin), M2'nin ölçüm
+  veritabanının 1 yedek satırı vardı, sonra ikisinin de 0; M0'ın duman sınaması veritabanının satırı yoktu, ona dokunulmadı.
 
 ### 10.5 Görülen ürün kusurları ve açıklar (lidere bildirildi)
 
-1. **Kanıt bu Defender yapısında hiç geçerli olamıyor** (10.3 b): kural metni arabelleğin sonuna koyuyor, motor onu yalnız
-   başta tanıyor. Windows Server 2025'in kendi Defender'ıyla kurulan her düğümde dosyalar "taranmadı" biter; yönetici K5'in
-   ayarını açmadıkça kimse indiremez.
-2. **Geçerli kanıt yokken düğüm AMSI'yi hiç çağırmıyor**: zararlı bir dosya "taranmadı" biter ve "taranmadan indirilebilir"
-   açıksa herkese verilir; tek koruma sunucunun gerçek zamanlı korumasıdır.
-3. **Gerçek zamanlı koruma dosyayı aldığında tamamlama `503 unavailable` diyor** (protokolde "pay ulaşılamıyor; geri
-   çekilmeyle yeniden dene"): istemci sonsuza dek yeniden dener, kişi nedenini öğrenmez; yönetici 4010 ve 4011 görür, denetim
-   satırı yoktur; panel dosyayı bir saat sonra "taranamadı (süre)" diye gösterir, zararlı diye değil.
+1. **Kanıtın kuralı bu Defender sürümünde hiç karşılanamıyor** (10.3 b; plan kararı, açık): kural metni arabelleğin sonuna
+   koyuyor, motor onu yalnız başta tanıyor (sınama dosyasının tanımı da başta olmasını ister). Bu sürümle kurulan her düğümde
+   dosyalar "taranmadı" biter; yönetici K5'in ayarını açmadıkça kimse indiremez. T13 (b)'nin kuralı liderin kararıdır; karar
+   verilene kadar kriter 3 kapanmaz ve 1 MiB ile 100 MiB için "son parçadan temize" süresi ölçülemez.
+2. **Tasarım sorusu (K5, T13 b): geçerli kanıtı olmayan düğüm AMSI'yi hiç çağırmıyor** (`FileCheckProcessor`: kanıt yoksa
+   yalnız SHA-256). Bu planın kendi tasarımıdır, bir kodlama hatası değil; ama "taranmadan indirilebilir" açıkken zararlı bir
+   dosya da herkese verilir ve tek koruma sunucunun gerçek zamanlı korumasıdır. Soru: kanıtı olmayan düğüm de AMSI'yi
+   çağırıp bir algılamayı uygulamalı mı (hiçbir zaman "temiz" yazmadan)?
+3. **Gerçek zamanlı koruma dosyayı aldığında tamamlama `503 unavailable` diyor** (protokol kararı, açık): protokolün
+   tamamlama sırasında "ne geçici ne son nesne var" için bir yanıt yok; `503` protokolde "pay ulaşılamıyor; geri çekilmeyle
+   yeniden dene" demektir. Protokole göre istemci geri çekilmeyle yeniden dener ve kişi nedenini öğrenmez (bu, protokolden
+   okundu; laboratuvarda yükleme PowerShell'den yapıldı, bir istemcinin yeniden denemesi gözlenmedi). Yönetici 4010 ve 4011
+   görür, denetim satırı yoktur; panel dosyayı bir saat sonra "taranamadı (süre)" diye gösterir, zararlı diye değil.
    Tamamlanmamış yüklemenin ek satırı o saat boyunca "taranıyor" kalır, kuyruk bakımı ona her 30 sn'de boşuna bir iş verir
    ve süpürücü her 10 dakikada 4073 yazar.
 4. **Kesintide web uygulaması "%0 yüklendi"de bekliyor**, payın yokluğunu söylemiyor (10.2).
 5. Bir SMB payı açmak Windows Server 2025'te dosya sunucusu rol hizmetini kuruyor ve güvenlik duvarı kurallarını açıyor
-   (10.1): kurulum belgesi bunu söylemiyordu (10.6).
+   (10.1): kurulum belgesi bunu söylemiyordu (`docs/operations.md` 13.1'e eklendi). Laboratuvarda kalanlar 10.7'dedir.
 
 ### 10.6 Laboratuvarın düzelttiği belgeler
 
-`docs/operations.md` 13.1 (SMB payının Windows Server 2025'te kurduğu rol hizmeti ve kurallar), 14.1 ve 14.2 (bu Defender
-yapısında kanıtın sonucu; kanıtın Defender'da bıraktığı; kanıt yokken AMSI'nin çağrılmaması; gerçek zamanlı korumanın
-yüklemeyi önce alması), `docs/pilot.md` 3.2 ve 3.5 (`-FileShare`; kanıtın bu Defender'la alınamaması).
+`docs/operations.md` 13.1 (SMB payının Windows Server 2025'te kurduğu rol hizmeti ve kurallar; gerçek zamanlı korumanın
+yüklemeyi önce alması, bilinen kusur olarak), 14 (bu Defender sürümünde kanıtın sonucu; kanıtın Defender'da bıraktığı;
+kanıt yokken AMSI'nin çağrılmaması; "taranmadan indirilebilir"in o durumda anlamı), `docs/pilot.md` 3.5 (`-FileShare` ile
+3.2'deki komut; kanıtın bu Defender sürümüyle alınamaması).
+
+### 10.7 Laboratuvarda kalanlar
+
+Temizlikten sonraki durum denetimi (09:38Z) ürünün hiçbir izini bulmadı; şunlar kaldı:
+
+- **Dosya sunucusu rol hizmeti** (`FS-FileServer`) sınama düğümünde `Installed`: SMB payını açmak onu kurulu işaretledi (10.1).
+- **Güvenlik duvarında 13 yeni kural**: Domain profilinde açık on "File and Printer Sharing (Restrictive)" kuralı ve her
+  profilde açık üç "File Server Remote Management" kuralı (DCOM, WMI, SMB); var olan on "Restrictive" kuralın (kapalı)
+  profili `Any`'den `Private, Public`'e geçti. Kural adları karalama günlüğündedir.
+- Defender'ın öğeleri (10.3 e): üç algılama geçmişi öğesi, bir karantina öğesi, Operational olayları.
+- Silinmeyen üç eski MSI günlüğü (10.4).
+
+Rol hizmetinin ve kuralların geri alınıp alınmayacağı (rolü kaldırmak bir yeniden başlatma isteyebilir) liderin kararıdır;
+laboratuvarın sahibine söylenir. Rol kalırsa sınama düğümü, pay kısmının UNC üzerinden yeniden koşusu (10.2) için dosya
+sunucusu rolü olan bir sunucu sayılabilir.
