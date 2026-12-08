@@ -1293,7 +1293,9 @@ M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tab
 
 Oluşturma ve göç adımları, sıcak yolun 5 s'lik `CommandTimeoutSeconds`'ı yerine koşucunun kendi
 **30 dakikalık** komut zaman aşımıyla çalışır (dolu bir tabloda indeks yeniden oluşturmak dakikalar
-sürer); `GetStatusAsync` kısa zaman aşımını korur.
+sürer). `MigrateOnStartup` ile başlayan bir düğümün ilk durum okuması ve büyük tablo satır sayımı kilidin
+60 saniyesini bekler (yavaş cevap veren bir veritabanı başlatmayı çıkış koduyla bitirmez); `yanki doctor` ve
+`yanki migrate`'in durum okuması `CommandTimeoutSeconds`'ı korur.
 
 `yanki doctor`'ın `sql` kontrolü: veritabanı yoksa veya oturuma erişilebilir değilse (SQL hatası
 4060) ve hiç göç uygulanmamışsa **Error** ("run 'yanki migrate'"); göçlerin bir kısmı bekliyorsa
