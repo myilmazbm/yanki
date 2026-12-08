@@ -177,7 +177,7 @@ public sealed record FilePolicyConflictDto(
 /// <param name="ContentDeleted">Harmful list only: the content is gone from the share (K7); omitted when false.</param>
 /// <param name="Detail">
 /// The other two lists only: why (<c>part-mismatch</c>, <c>scanner-error</c>, <c>timed-out</c>, <c>dead-lettered</c>,
-/// <c>no-proof</c>, <c>scanning-off</c>); omitted when not recorded.
+/// <c>no-proof</c>, <c>scanning-off</c>, <c>content-missing</c>); omitted when not recorded.
 /// </param>
 /// <param name="Node">The other two lists only: the node that wrote the state; omitted when not recorded.</param>
 public sealed record AdminFileDto(
@@ -206,7 +206,7 @@ public sealed record AdminFilesResponse(
 /// in a node's configuration (<c>Yanki:Files:ScanWithAmsi</c>), the provider registered on the node now and Microsoft
 /// Defender's own status; <c>yanki doctor</c> on the node shows them.
 /// </summary>
-/// <param name="FileLimitBytes">The stored policy's file limit (an int64 string), the size a proof must cover.</param>
+/// <param name="FileLimitBytes">The stored policy's file limit (an int64 string). Since M4's correction a proof says nothing about size.</param>
 /// <param name="ProofMaxAgeDays">The maximum age the expiry times are computed with (<c>Yanki:Files:ScannerProofMaxAgeDays</c> of the answering node).</param>
 /// <param name="Nodes">Every node registered with the worker role (at most 100), by node id.</param>
 public sealed record AdminFileScannersResponse(
@@ -219,8 +219,8 @@ public sealed record AdminFileScannersResponse(
 /// <param name="Alive">Its heartbeat is recent (the cluster's liveness window, by the SQL Server clock).</param>
 /// <param name="LastSeenAt">Its last heartbeat.</param>
 /// <param name="ProofHolds">
-/// The node's proof holds by what SQL records: the test string was detected, the proof is not older than the maximum age
-/// and it covers the file limit. False: files checked on this node end "not scanned".
+/// The node's proof holds by what SQL records: the test string was detected and the proof is not older than the maximum
+/// age. False: on this node a detection still ends a file harmful, but "no detection" ends it "not scanned".
 /// </param>
 /// <param name="Proof">The node's last proof attempt; omitted when it never made one.</param>
 public sealed record AdminFileScannerNodeDto(
@@ -234,11 +234,14 @@ public sealed record AdminFileScannerNodeDto(
 /// <param name="Detected">The scanner detected the test string (a failed attempt is stored too).</param>
 /// <param name="Provider">The antimalware provider the proof was made with.</param>
 /// <param name="ProviderVersion">Its version then.</param>
-/// <param name="ProvenBytes">The size of the buffer the test string ended (an int64 string).</param>
+/// <param name="ProvenBytes">The size of the buffer the test string was scanned in (an int64 string): the test string alone since M4's correction.</param>
 /// <param name="CheckedAt">When the proof was made.</param>
 /// <param name="ExpiresAt">When it stops being valid by age.</param>
 /// <param name="Expired">It is older than the maximum age now.</param>
-/// <param name="CoversLimit"><paramref name="ProvenBytes"/> is at least the file limit.</param>
+/// <param name="CoversLimit">
+/// Always true: since M4's correction the proof is the test string alone and says nothing about size, so no limit is left
+/// for it to cover. Kept, with its name, for older clients.
+/// </param>
 public sealed record AdminScannerProofDto(
     bool Detected,
     string Provider,

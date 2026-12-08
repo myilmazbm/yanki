@@ -2120,13 +2120,15 @@ karşılaştırma yazımın kendi kilidi altında yapılır, iki yazıcıdan iki
 **Dosya** nesnesi (K11 (a): hiçbir listede ad, içerik, konuşma ya da mesaj yoktur; her liste amacının gerektirdiğini taşır):
 `{"id", "mediaType", "size", "state", "createdAt", "scannedAt"?}`; zararlı listesinde ayrıca `"uploaderId"`, `"sha256"`?,
 `"contentDeleted"`?; taranamadı ve taranmadı listelerinde ayrıca `"detail"`? (`part-mismatch`, `scanner-error`, `timed-out`,
-`dead-lettered`, `no-proof`, `scanning-off`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
+`dead-lettered`, `no-proof`, `scanning-off`, `content-missing`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
 sıralanır.
 
 **Tarayıcı düğümü** (SQL'in tuttuğu kadarıyla, `cluster_nodes` ve `scanner_proofs`; tek sorgu): `{"nodeId", "alive",
 "lastSeenAt", "proofHolds", "proof"?: {"detected", "provider", "providerVersion", "provenBytes", "checkedAt", "expiresAt",
-"expired", "coversLimit"}}`. İşçi rolüyle kayıtlı her düğüm listelenir; `proofHolds` kanıtın tespit ettiğini, en büyük yaştan
-genç olduğunu ve dosya sınırını kapsadığını söyler, `false` ise o düğümde denetlenen dosyalar "taranmadı" biter. Taramanın
+"expired", "coversLimit"}}`. İşçi rolüyle kayıtlı her düğüm listelenir; `proofHolds` kanıtın tespit ettiğini ve en büyük
+yaştan genç olduğunu söyler, `false` ise o düğümde bir algılama dosyayı yine zararlı bitirir, "bir şey bulunmadı" ise
+"taranmadı" bitirir. Kanıt M4'ün düzeltmesinden beri yalnız sınama metnidir ve boyut hakkında bir şey söylemez:
+`provenBytes` o metnin boyutudur, `coversLimit` her zaman `true`'dur ve eski istemciler için adıyla kalır. Taramanın
 düğümün yapılandırmasında açık olup olmadığı, düğümde şu an kayıtlı sağlayıcı ve Defender'ın kendi durumu SQL'de yoktur;
 düğümde `yanki doctor` gösterir.
 

@@ -1339,7 +1339,7 @@ export interface components {
       contentDeleted?: boolean;
       /**
        * @description The other two lists only: why (`part-mismatch`, `scanner-error`, `timed-out`, `dead-lettered`,
-       *     `no-proof`, `scanning-off`); omitted when not recorded.
+       *     `no-proof`, `scanning-off`, `content-missing`); omitted when not recorded.
        */
       detail?: null | string;
       /** @description The other two lists only: the node that wrote the state; omitted when not recorded. */
@@ -1357,8 +1357,8 @@ export interface components {
        */
       lastSeenAt: string;
       /**
-       * @description The node's proof holds by what SQL records: the test string was detected, the proof is not older than the maximum age
-       *     and it covers the file limit. False: files checked on this node end "not scanned".
+       * @description The node's proof holds by what SQL records: the test string was detected and the proof is not older than the maximum
+       *     age. False: on this node a detection still ends a file harmful, but "no detection" ends it "not scanned".
        */
       proofHolds: boolean;
       proof?: null | components['schemas']['AdminScannerProofDto'];
@@ -1372,7 +1372,7 @@ export interface components {
     AdminFileScannersResponse: {
       /**
        * Format: int64
-       * @description The stored policy's file limit (an int64 string), the size a proof must cover.
+       * @description The stored policy's file limit (an int64 string). Since M4's correction a proof says nothing about size.
        */
       fileLimitBytes: string;
       /**
@@ -1570,7 +1570,7 @@ export interface components {
       providerVersion: string;
       /**
        * Format: int64
-       * @description The size of the buffer the test string ended (an int64 string).
+       * @description The size of the buffer the test string was scanned in (an int64 string): the test string alone since M4's correction.
        */
       provenBytes: string;
       /**
@@ -1585,7 +1585,10 @@ export interface components {
       expiresAt: string;
       /** @description It is older than the maximum age now. */
       expired: boolean;
-      /** @description ProvenBytes is at least the file limit. */
+      /**
+       * @description Always true: since M4's correction the proof is the test string alone and says nothing about size, so no limit is left
+       *     for it to cover. Kept, with its name, for older clients.
+       */
       coversLimit: boolean;
     };
     /** @description One search node's index state (`search_nodes`); optional fields are omitted when unknown. */
