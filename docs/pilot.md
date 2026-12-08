@@ -192,11 +192,14 @@ yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("Sha
 adım `docs/operations.md` §14.2'dir (her `worker` düğümünde, güvenlik ekibine önceden haber verilerek `doctor
 --prove-scanner`); dosyalar kullanılacaksa pay da §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \\<sunucu>\<pay>`
 eklenir (ya da sonradan `appsettings.json`'da `Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın
-`files-share` satırı `serviceIdentity` ile OK olmalıdır. **Laboratuvarda kanıt alınamadı**: Windows Server 2025'in kendi
-Defender yapısı sınama metnini dosya sınırı büyüklüğündeki arabelleğin sonunda algılamadı, `files-scanner` Error kaldı ve
-her dosya "taranmadı" bitti (`docs/operations.md` §14.1, `docs/m4-measurements.md` §10.3). Pilot dosyalarla koşacaksa önce
-düğümde `doctor --prove-scanner` denenir; algılamıyorsa dosyalar ancak yönetici panelde "taranmadan indirilebilir"i açarsa
-indirilir (K5).
+`files-share` satırı `serviceIdentity` ile OK olmalıdır. **Laboratuvarda kanıt alınamadı**: düğümün Defender'ı (platform
+4.18.26100.4, motor 1.1.26100.4) sınama metnini dosya sınırı büyüklüğündeki arabelleğin sonunda algılamadı, `files-scanner`
+Error kaldı ve her dosya "taranmadı" bitti (`docs/operations.md` §14.1, `docs/m4-measurements.md` §10.3); kanıtın kuralı
+yeniden kararlaştırılacaktır. Pilot dosyalarla koşacaksa önce düğümde Defender'ın platform ve motor sürümlerinin güncel
+olduğu denetlenir, sonra `doctor --prove-scanner` denenir. Algılamıyorsa dosyalar ancak yönetici panelde "taranmadan
+indirilebilir"i açarsa indirilir (K5). **Bunu açmadan önce bilin:** geçerli kanıt yokken düğüm tarayıcıyı hiç çağırmaz,
+Yankı hiçbir dosyayı taramaz; ayar açıkken zararlı bir dosya da herkese indirilir ve tek koruma sunucuların kendi gerçek
+zamanlı korumasıdır.
 
 ### 3.6 Servis arızadan sonra geri gelir mi
 
