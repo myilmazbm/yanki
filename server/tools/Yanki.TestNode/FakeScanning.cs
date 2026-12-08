@@ -10,7 +10,7 @@ namespace Yanki.TestNode;
 /// <summary>
 /// The fakes, the way <c>FilePathTests</c> makes them: a scanner that calls a buffer harmful when it holds a harmless
 /// marker, a proof sample that is that marker, and, at the start, the proof <c>yanki doctor --prove-scanner</c> makes (the
-/// sample at the end of a buffer of the file limit's size, scanned once, recorded for this node). No antivirus test string
+/// sample alone as the whole buffer, as the product's proof is since m4-files-av, scanned once, recorded for this node). No antivirus test string
 /// exists anywhere in this process.
 /// </summary>
 /// <remarks>
