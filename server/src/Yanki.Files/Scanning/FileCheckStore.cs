@@ -25,7 +25,7 @@ public sealed record RecordedPart(int Number, int Size, ReadOnlyMemory<byte> Sha
 /// <param name="ObjectKey">The final key.</param>
 /// <param name="State">The scan state now.</param>
 /// <param name="ContentDeleted">True when <c>content_deleted_at</c> is set.</param>
-/// <param name="Sha256">The whole SHA-256 when already written.</param>
+/// <param name="Sha256">The whole SHA-256 when already written; null when the row has none (see <see cref="FileCheckStore.LoadAsync"/>).</param>
 /// <param name="CreatedAt">When complete made the row (UTC); the scan deadline counts from here.</param>
 /// <param name="PartSize">The session's part size; null when the session row is gone.</param>
 /// <param name="PartCount">The session's part count; null when the session row is gone.</param>
@@ -187,7 +187,8 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         string key = reader.GetString(4);
         ScanStatus state = (ScanStatus)reader.GetByte(5);
         bool contentDeleted = reader.GetInt32(6) == 1;
-        ReadOnlyMemory<byte>? sha = await reader.IsDBNullAsync(7, cancellationToken).ConfigureAwait(false) ? null : (byte[])reader.GetValue(7);
+        // NULL stays null: a bare "? null : (byte[])" would type the null as byte[] and turn it into an empty, present hash.
+        ReadOnlyMemory<byte>? sha = await reader.IsDBNullAsync(7, cancellationToken).ConfigureAwait(false) ? (ReadOnlyMemory<byte>?)null : (byte[])reader.GetValue(7);
         DateTime created = DateTime.SpecifyKind(reader.GetDateTime(8), DateTimeKind.Utc);
         int? partSize = await reader.IsDBNullAsync(9, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt32(9);
         int? partCount = await reader.IsDBNullAsync(10, cancellationToken).ConfigureAwait(false) ? null : reader.GetInt32(10);

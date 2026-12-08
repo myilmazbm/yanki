@@ -367,7 +367,10 @@ aralığın orada olduğunun tek kanıtıdır.
   eki ancak `stored_at` doluyken bağlayabilir.
 - `file_name`, `media_type`, `size_bytes`, `placeholder`, `width`, `height`: oturumdan.
 - `sha256 binary(32) NULL`: bütün dosyanın özeti; tamamlamadan sonra parçaları denetleyen iş yazar. Tamamlama o işi
-  `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler.
+  `file-check:{ek kimliği, N biçimi}` tekil anahtarıyla kuyruğa ekler. Dosya bütünüyle okunmadan biten ekte boş kalır (iş
+  henüz çalışmadı, süresi doldu, iş ölü kutusuna düştü, uzunluğu kayıtla uyuşmadı, içeriği kayboldu, dosya sistemi onu
+  okunmadan reddetti, zararlı dosyanın küçük resmi, parça adımında reddedilen yükleme): her okuyan boşu "özet yok" diye okur
+  (indirme ve önizleme vermez, admin listesi ve denetim satırı `null` yazar), hiçbir yol onu boş bir özet saymaz.
 - `scan_status` (`ScanStatus`), `scan_detail` (`ScanDetail`, yalnız taranamadı ve taranmadı durumlarında), `scanned_at` (durumun
   Pending'den çıktığı an), `scanned_by nvarchar(128)` (son durumu yazan düğüm). İçeriği pay ulaşılabilirken paydan kaybolan ek
   (`ContentMissing`) `content_deleted_at`'i de alır: içerik yoktur, süpürücünün yerine alma geçişi onu her turda yeniden okumaz.

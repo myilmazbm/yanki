@@ -636,6 +636,28 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
     }
 
     [RequiresSqlServerFact]
+    public async Task A_harmful_row_without_a_hash_keeps_no_hash_when_a_later_run_finishes_it()
+    {
+        // The lead's decision on m4-files-av (6): a row the first run ended harmful without reading it (no SHA-256) and left
+        // before its audit line; the next run finishes it. The missing hash stays missing ("sha256": null), never "".
+        Harness h = await CreateAsync();
+        Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        await ExecuteAsync(
+            "UPDATE attachments SET scan_status = 2, sha256 = NULL WHERE id = @id",
+            new SqlParameter("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) });
+
+        Assert.Equal(new CheckResult(CheckOutcome.AlreadyDecided, ScanStatus.Infected), await h.Processor.CheckAsync(id, claim: null, Token));
+
+        string? data = await fixture.ScalarAsync<string>(
+            "SELECT data FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
+            Token,
+            new SqlParameter("@t", id.ToString("D")));
+        using JsonDocument line = JsonDocument.Parse(data!);
+        Assert.Equal(JsonValueKind.Null, line.RootElement.GetProperty("sha256").ValueKind);
+        Assert.False(File.Exists(PathOf(id)));
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_harmful_file_loses_its_content_and_its_thumbnails_while_the_rows_and_one_audit_line_stay()
     {
         Harness h = await CreateAsync();
