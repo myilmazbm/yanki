@@ -477,7 +477,7 @@ süreç bu yüzden başlamayı reddetmez.
 | Yol | Amaç |
 |---|---|
 | `GET /healthz` | Canlılık. Hiçbir kontrol çalıştırmaz, her zaman `200 {"status":"ok"}` döner. Servis izleyicisi bunu kullanır. |
-| `GET /readyz` | Hazır olma. `ready` etiketli sağlık kontrolleri + `drain` kontrolü. Düğüm boşalırken `503`. Yük dengeleyici bunu kullanır. Kimlik doğrulamasız olduğundan hata mesajları (`error`) yalnızca Development'ta döner; hatalar sunucu logundadır. |
+| `GET /readyz` | Hazır olma. `ready` etiketli sağlık kontrolleri + `drain` kontrolü (`api` rolünde ilk oturum sonu yoklamasını bekleyen `sessions` dahil; liste `docs/operations.md` §5). Düğüm boşalırken `503`. Yük dengeleyici bunu kullanır. Kimlik doğrulamasız olduğundan hata mesajları (`error`) yalnızca Development'ta döner; hatalar sunucu logundadır. |
 | `GET /api/v1/ping` | `{ version, nodeId, roles[], serverTime, publicOrigin? }`; `publicOrigin` `PublicUrl`'in kökenidir, ayarlanmamışsa yoktur (masaüstü kabuğu köprüyü buna göre sabitler, `docs/protocol.md` "Düğümün kendi kökeni (M4)"). |
 | `GET /openapi/v1.json` | Yalnızca Development. |
 | `GET /`, `GET /<istemci rotası>`, `GET /assets/…` | Web uygulaması (`api` rolü, `Yanki:Web`; `docs/operations.md` §4.4). Sunucu yollarının altında hiçbir zaman `index.html` dönmez. |

@@ -25,6 +25,13 @@ Doğrulayıcı yalnız token'a bakar; çerezin Origin kararı çağıranındır 
 3. İlk yoklama: düğümün oturum sonu yoklaması bir kez başarılı olmadan biçimi doğru token SQL'de aranmaz ve önbelleğe girmez;
    çağrı `InvalidOperationException` atar (geçici hata: HTTP 503, WS'te yeniden denenebilir kapanış). Böylece düğümün kabul
    ettiği her oturum ilk yoklama penceresi başladıktan sonra okunmuştur ve iptali o pencerelerden birinde görülür.
+   Bu açılış penceresini düğümün hazır olması da söyler (M4, `m4-ci-server-tests-3`): `api` rolündeki düğümün `/readyz`'i ilk
+   yoklama başarılı olana kadar 503'tür (`sessions` denetimi `Unhealthy`), yük dengeleyici oturumları geri çevrilecek bir
+   düğüme kimseyi göndermez. Denetim yalnız bir bayrak okur (SQL'e gitmez, istek yolunda değildir), yalnız yoklamanın
+   çalıştığı `api` rolünde kayıtlıdır ve ilk başarıdan sonra düğümün ömrü boyunca sağlıklıdır: sonraki bir yoklamanın
+   başarısızlığı hazır olmayı değiştirmez. Çalışan bir düğümde başarısız yoklamanın anlamı K4'ün kuralıdır (aşağıda, "Önbellek
+   ve iptal yarışları"): son başarılı yoklamanın başlangıcından `CacheTrustWindowMs` sonra önbelleğe güvenilmez ve her arama
+   SQL'e gider; SQL de yoksa geçici hata verilir ve düğümü hazır olmaktan `sql` denetimi çıkarır.
 4. SQL: önbelleği kaçıran aramalar o an bekleyen öteki aramalarla **tek ifadede** toplanır (`SessionLookupBatcher`): ifade
    token özetlerini `OPENJSON` ile alır ve her biri için `token_hash` UQ indeksinde bir arama yapar (iç içe döngü). Bilinmeyen,
    iptal edilmiş, süresi (kayan veya mutlak) dolmuş ve kullanıcısı etkin olmayan oturumların hepsini aynı `WHERE` eler: aynı
@@ -60,7 +67,8 @@ fail-closed ve dev doğrulayıcısı kullanılmaz (`HostCompositionTests`).
 ## Önbellek ve iptal yarışları
 
 - Düğüm önbelleği boş başlar ve ilk başarılı yoklamaya kadar ne SQL'den oturum kabul eder ne önbelleğe alır; yeniden başlayan
-  düğüm iptali kaçıramaz (`SessionEndPollTests`: ilk yoklama başarısızken oturum kabul edilmez).
+  düğüm iptali kaçıramaz (`SessionEndPollTests`: ilk yoklama başarısızken oturum kabul edilmez). O sürede düğüm hazır da
+  değildir (`SessionReadinessTests`: ilk yoklama engelliyken `/readyz` 503, sonra 200, sonraki yoklamalar başarısızken 200).
 - Sona eren oturum, bağlantıları kapatılmadan **önce** önbellekten düşer (`SessionEndDispatcher`).
 - SQL okuması ile önbelleğe ekleme arasındaki yarış: okuma öncesi alınan dönem (`Epoch`) eklemeden sonra değişmişse girdi
   tutulmaz (ekle, tam bariyer, dönemi oku / dönemi artır, düşür). Böylece iptalden hemen önce okunmuş bir oturum önbellekte

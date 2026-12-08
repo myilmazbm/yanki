@@ -205,7 +205,8 @@ kalan süreye göre kısaltılmaz (hazır olmayan bir yanıt birkaç saniye sür
 denetimi tek başına 4 sn'ye varabilir); bu yüzden bekleme `-ReadyTimeoutSeconds`'tan en çok bir soru kadar uzun sürebilir.
 Düğüm süresinde hazır olmazsa betik düğümün **verdiği son yanıtı** kullanır (son soru yanıtsız kaldıysa bunu ayrıca bir
 satırla söyler) ve düşen denetimleri düğümün kendi yazdığı gibi basar (ör. `sql: Unhealthy: SQL Server accepted this node's login but would
-not open the database for it (SQL error 4060) …`), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
+not open the database for it (SQL error 4060) …`; SQL'e ulaşamayan yeni bir `api` düğümünde bunun yanında `sessions: Unhealthy:
+The session end poll has not succeeded yet since the node started …` satırı da çıkar, denetimler §5'te), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
 READY"). Çıkış kodları: 0 kuruldu (ve `-NoStart` yoksa hazır), 2 kuruldu ve çalışıyor ama hazır değil, 1 (fırlatılan
 hata) başka her şey. Bir dağıtım aracı 2'yi başarı saymamalıdır. `-WhatIf` bekleme adımını hedef adresiyle yazar.
 `Urls` yalnız `<DataDir>\appsettings.json` ve `appsettings.Local.json`'dan okunur; başka yerden gelen bir `Urls` (ortam
@@ -982,6 +983,13 @@ sıralı okuma hızına bağlıdır. Bu yüzden düğümün belleği doc values'
   503 → almamalı. Prob aralığı 5 sn, 2 ardışık başarısızlıkta havuzdan çıkarma.
   `/healthz` yalnızca sürecin ayakta olduğunu söyler; **yük dengeleyici `/readyz`
   kullanmalıdır**, aksi halde boşaltma çalışmaz.
+- **`/readyz`'in denetimleri** (yanıt gövdesinde `checks`, adlarıyla): `sql` (SQL Server'a ulaşılıyor ve şema var), `drain`
+  (düğüm boşaltmada değil), `sessions` (yalnız `api` rolünde: düğüm açıldığından beri oturum sonu yoklaması en az bir kez
+  başarılı oldu), `search` (`search` rolünde indeks sorgu alıyor; §4.5), `files-share` (§13) ve `files-scanner` (§14). Yeni
+  açılan bir `api` düğümü `sessions` denetimi geçene kadar hazır değildir: o ana kadar oturumu SQL'den okunması gereken
+  her isteği geçici hatayla (503) geri çevirir (K4, `docs/identity-sessions.md`). Bu, açılışta çoğunlukla tek bir SQL
+  okumasıdır (yoklama açılışta hemen, sonra 250 ms'de bir koşar); `sessions` bir kez geçtikten sonra düğüm kapanana dek
+  geçer, sonraki yoklamaların başarısızlığı onu düşürmez (o durumda SQL'e ulaşılamıyorsa `sql` düşer).
 - **Oturum yapışkanlığı gerekmez.** WebSocket bağlantısı doğal olarak bir düğüme bağlıdır;
   kopunca istemci yeniden bağlanır ve başka bir düğüme düşebilir — `seq` tabanlı resync bunu
   görünmez kılar.
@@ -1247,6 +1255,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
 | TLS el sıkışması başarısız, servis ayakta | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, anahtar dosyası ACL'i |
 | İstemci 401, tarayıcıda kimlik istemi | SPN eksik veya iki hesapta kayıtlı | `setspn -Q HTTP/yanki.corp` |
+| (M4) Yeni açılan `api` düğümü `/readyz` 503, yalnız `sessions` girdisi `Unhealthy` ("The session end poll has not succeeded yet …") | Düğümün oturum sonu yoklaması açılıştan beri hiç başarılı olmadı: oturum tablosunu okuyamıyor (SQL yavaş ya da kilit arkasında; `sql` denetimi yeşil olabilir, o ayrı bir bağlantı havuzunu dener). Bu sürede düğüm oturumu SQL'den okunacak her isteği 503 ile geri çevirir; hazır olmaması yük dengeleyicinin oraya kimseyi göndermemesi içindir | Düğüm logunda olay **2103** (Warning, yoklama başarısız; başarısızlık serisinin başında bir kez, istisnasıyla) ve **2104** (toparlandı); `yanki doctor` (`sql`). Bir kez geçtikten sonra `sessions` düğüm kapanana dek düşmez |
 | Yük dengeleyici bütün düğümleri "down" görüyor | Prob `/healthz` yerine `/readyz` olmalı ya da düğüm boşaltmada | `Invoke-WebRequest .../readyz` |
 | Mesajlar geliyor ama gecikmeli, farklı düğümlerde | Mesh kurulmamış ya da peer'ler birbirinin sertifikasını reddediyor | `yanki doctor` (`mesh`, `mesh-peers`, `clock`); düğüm logunda "Mesh TLS: refused" Warning'i ve parmak izi; `Test-NetConnection <eş> -Port 9443` |
 | İstemciler ara sıra 503 (`/sync`, geçmiş) ya da WebSocket `UNAVAILABLE` alıyor | Veritabanına o an ulaşılamadı: havuzdan bağlantı alınamadı (`connection`) ya da ifade başarısız oldu (`statement`) | Düğüm logunda olay 1091 (Warning): yer (`GET /api/v1/sync`, `ws SendMessage`, `ws replay page` …), aşama, tür (`pool_timeout`, `sql_error`), SQL hata numarası ve sınıfı, süre; saniyede en çok bir satır, sonraki satır arada yazılmayanların sayısını verir. Bağlantı aşamasında 1 ms'nin altında süren hata SQL'e gitmemiştir (havuzun önceki hatası). Belirteç, bağlantı dizesi ve sağlayıcının ileti metni yazılmaz |
