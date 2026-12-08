@@ -91,8 +91,9 @@ internal static class RoleHost
 
     /// <summary>
     /// Removes a node's data directory after the node was disposed, best effort like every host test of the suite: the
-    /// host's file logger may release its file a moment after <c>DisposeAsync</c> returns, and a leftover folder under
-    /// the temporary directory is harmless, while a failed clean-up must not fail the test.
+    /// node's disposal closes its own log file, but another process (a scanner, an indexer) may hold a file of the folder
+    /// for a moment, and a leftover folder under the temporary directory is harmless, while a failed clean-up must not
+    /// fail the test.
     /// </summary>
     public static void DeleteDataDirectory(string dataDirectory)
     {
