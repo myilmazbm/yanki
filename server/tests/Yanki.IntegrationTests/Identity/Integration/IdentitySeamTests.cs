@@ -17,6 +17,7 @@ using Yanki.IntegrationTests.Identity.Sessions;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Protocol;
 using Yanki.Testing.Realtime;
+using Xunit.Abstractions;
 
 namespace Yanki.IntegrationTests.Identity.Integration;
 
@@ -26,7 +27,15 @@ namespace Yanki.IntegrationTests.Identity.Integration;
 /// every real implementation; the only stand-in is the LDAP wire (<see cref="FakeDirectory"/> behind
 /// <c>ILdapConnector</c>), because no domain controller exists here.
 /// </summary>
-public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+/// <remarks>
+/// Each test has two hang guards of <see cref="TestTimeouts.Default"/>: one for its setup (rows, sessions, a first
+/// sync, a handshake) and one, started after it, for its subject. A node's start is bounded by
+/// <see cref="SessionNodeHost"/> itself, which also pays the node's first request. On a busy CI runner one guard
+/// over the node's start, the setup and the subject together ran out (which of the three took the time there is not
+/// known: the runner's results give only each test's total); the steps' times are written to the test's output so a
+/// slow run says where its time went.
+/// </remarks>
+public sealed class IdentitySeamTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private const string Password = "Correct-Horse-1";
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
@@ -34,13 +43,20 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
     [RequiresSqlServerFact]
     public async Task An_ldap_sign_in_ends_in_a_session_the_real_authenticator_accepts_over_http_and_websocket()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         var directory = new FakeDirectory();
         await using SessionNodeHost node = await StartNodeAsync(directory);
+        steps.Mark("node started");
         string suffix = DirectoryHarness.NewSuffix();
-        await CreateSourceAsync(DirectoryHarness.Config(suffix), cts.Token);
+        using (CancellationTokenSource setup = TestTimeouts.Cts())
+        {
+            await CreateSourceAsync(DirectoryHarness.Config(suffix), setup.Token);
+        }
+
         directory.Add($"alice@{suffix}");
         using HttpClient http = node.Server.CreateClient();
+        steps.Mark("setup");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
 
         // A Bearer client: real verifier (LDAP bind on the fake wire), real completer, real issuer.
         using HttpResponseMessage signedIn = await SignInLdapAsync(http, $"alice@{suffix}", bearer: true, cts.Token);
@@ -84,20 +100,25 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
 
         Assert.Equal(2, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM audit_logs WHERE action = 'sign_in.ldap.succeeded' AND actor_id = @user;", cts.Token, new SqlParameter("@user", userId)));
+        steps.Mark("subject");
     }
 
     [RequiresSqlServerFact]
     public async Task An_admin_revocation_closes_the_sessions_websocket_on_another_node_within_one_second()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         await using SessionNodeHost nodeA = await StartNodeAsync(new FakeDirectory());
         await using SessionNodeHost nodeB = await StartNodeAsync(new FakeDirectory());
-        (Guid adminId, string adminToken) = await AdminSessionAsync(nodeA, cts.Token);
-        Guid userId = (await fixture.CreateUsersAsync(1, "seam-revoked-", cts.Token))[0];
-        IssuedSession target = await IssueAsync(nodeA, userId, cts.Token);
+        steps.Mark("nodes started");
+        using CancellationTokenSource setup = TestTimeouts.Cts();
+        (Guid adminId, string adminToken) = await AdminSessionAsync(nodeA, setup.Token);
+        Guid userId = (await fixture.CreateUsersAsync(1, "seam-revoked-", setup.Token))[0];
+        IssuedSession target = await IssueAsync(nodeA, userId, setup.Token);
 
-        await using RealtimeTestClient client = await nodeB.ConnectAsync(cts.Token);
-        await client.HandshakeAsync(target.Token, cts.Token);
+        await using RealtimeTestClient client = await ConnectAsync(nodeB, setup.Token);
+        await client.HandshakeAsync(target.Token, setup.Token);
+        steps.Mark("setup");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
         Task<ServerMessage> closed = client.ReceiveAsync(cts.Token);
 
         using HttpClient http = nodeA.Server.CreateClient();
@@ -119,29 +140,37 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
         Assert.Equal(1, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM audit_logs WHERE action = 'session.revoke' AND target_id = @id AND actor_id = @admin;",
             cts.Token, new SqlParameter("@id", target.SessionId.ToString("D")), new SqlParameter("@admin", adminId)));
+        steps.Mark("subject");
     }
 
     [RequiresSqlServerFact]
     public async Task A_user_the_sync_disables_loses_its_sessions_through_the_real_revoker()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         var directory = new FakeDirectory();
         await using SessionNodeHost node = await StartNodeAsync(directory);
+        steps.Mark("node started");
+        using CancellationTokenSource setup = TestTimeouts.Cts();
         string suffix = DirectoryHarness.NewSuffix();
-        Guid source = await CreateSourceAsync(DirectoryHarness.Config(suffix), cts.Token);
+        Guid source = await CreateSourceAsync(DirectoryHarness.Config(suffix), setup.Token);
         FakeUser leaver = directory.Add($"leaver@{suffix}");
         directory.Add($"stayer@{suffix}");
 
         var syncer = node.Resolve<DirectorySyncer>();
-        await syncer.RunAsync(source, cts.Token);
-        Guid userId = await UserIdAsync(source, leaver.ObjectGuid, cts.Token);
-        IssuedSession session = await IssueAsync(node, userId, cts.Token);
-        await using RealtimeTestClient client = await node.ConnectAsync(cts.Token);
-        await client.HandshakeAsync(session.Token, cts.Token);
+        await syncer.RunAsync(source, setup.Token);
+        steps.Mark("source created and first sync");
+        Guid userId = await UserIdAsync(source, leaver.ObjectGuid, setup.Token);
+        IssuedSession session = await IssueAsync(node, userId, setup.Token);
+        steps.Mark("session issued");
+        await using RealtimeTestClient client = await ConnectAsync(node, setup.Token);
+        await client.HandshakeAsync(session.Token, setup.Token);
+        steps.Mark("websocket handshake (setup)");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
 
         // Disabled in the directory: the next sync's planner marks the user Disabled.
         leaver.Disabled = true;
         await syncer.RunAsync(source, cts.Token);
+        steps.Mark("second sync");
 
         Assert.Equal((byte)UserState.Disabled, await fixture.ScalarAsync<byte>(
             "SELECT state FROM users WHERE id = @id;", cts.Token, new SqlParameter("@id", userId)));
@@ -151,14 +180,23 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
         Assert.Equal(ErrorCode.Unauthenticated, error.Error.Code);
         Assert.Equal(RealtimeCloseCodes.PolicyViolation, (await client.ExpectCloseAsync(cts.Token)).CloseStatus);
         Assert.Null(await node.Resolve<ISessionAuthenticator>().AuthenticateAsync(session.Token, cts.Token));
+        steps.Mark("subject");
     }
 
     [RequiresSqlServerFact]
     public async Task Each_real_source_kind_stores_its_secret_protected_never_returns_it_and_keeps_it_only_for_the_same_target()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         await using SessionNodeHost node = await StartNodeAsync(new FakeDirectory());
-        (_, string adminToken) = await AdminSessionAsync(node, cts.Token);
+        steps.Mark("node started");
+        string adminToken;
+        using (CancellationTokenSource setup = TestTimeouts.Cts())
+        {
+            (_, adminToken) = await AdminSessionAsync(node, setup.Token);
+        }
+
+        steps.Mark("setup");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
         using HttpClient http = node.Server.CreateClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
         const string BindSecret = "bind-Secret-0123";
@@ -195,20 +233,33 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
         Assert.Equal(0, await fixture.ScalarAsync<int>(
             "SELECT COUNT(*) FROM audit_logs WHERE data LIKE @a OR data LIKE @b OR data LIKE '%Protected%';",
             cts.Token, new SqlParameter("@a", $"%{BindSecret}%"), new SqlParameter("@b", $"%{ClientSecret}%")));
+        steps.Mark("subject");
     }
 
     [RequiresSqlServerFact]
     public async Task The_manual_sync_trigger_enqueues_one_deduplicated_job_through_the_real_trigger()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         await using SessionNodeHost node = await StartNodeAsync(new FakeDirectory());
-        (Guid adminId, string adminToken) = await AdminSessionAsync(node, cts.Token);
-        Guid source = await CreateSourceAsync(DirectoryHarness.Config(DirectoryHarness.NewSuffix()), cts.Token);
+        steps.Mark("node started");
+        Guid adminId;
+        string adminToken;
+        Guid source;
+        using (CancellationTokenSource setup = TestTimeouts.Cts())
+        {
+            (adminId, adminToken) = await AdminSessionAsync(node, setup.Token);
+            source = await CreateSourceAsync(DirectoryHarness.Config(DirectoryHarness.NewSuffix()), setup.Token);
+        }
+
+        steps.Mark("admin session and source (setup)");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
         using HttpClient http = node.Server.CreateClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
         Guid first = await RequestSyncAsync(http, source, cts.Token);
+        steps.Mark("first sync request");
         Guid second = await RequestSyncAsync(http, source, cts.Token);
+        steps.Mark("second sync request");
 
         Assert.Equal(first, second);
         await using (SqlConnection connection = await fixture.OpenAsync(cts.Token))
@@ -230,23 +281,32 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
         Guid oidc = await CreateSourceAsync("{}", cts.Token, IdentitySourceKind.Oidc);
         using var refused = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/admin/identity-sources/{oidc:D}/sync");
         Assert.Equal(HttpStatusCode.NotFound, (await http.SendAsync(refused, cts.Token)).StatusCode);
+        steps.Mark("subject");
     }
 
     [RequiresSqlServerFact]
     public async Task The_cli_grant_and_the_directory_sync_do_not_overwrite_each_other()
     {
-        using CancellationTokenSource cts = TestTimeouts.Cts();
+        var steps = new Steps(output);
         const string AdminGroup = "CN=Yanki Admins,OU=Groups,DC=corp,DC=example";
         var directory = new FakeDirectory();
         await using SessionNodeHost node = await StartNodeAsync(directory);
+        steps.Mark("node started");
         string suffix = DirectoryHarness.NewSuffix();
-        Guid source = await CreateSourceAsync(DirectoryHarness.Config(suffix, AdminGroup), cts.Token);
         FakeUser person = directory.Add($"person@{suffix}");
         var syncer = node.Resolve<DirectorySyncer>();
         var grants = node.Resolve<OrgAdminGrants>();
+        Guid source;
+        Guid userId;
+        using (CancellationTokenSource setup = TestTimeouts.Cts())
+        {
+            source = await CreateSourceAsync(DirectoryHarness.Config(suffix, AdminGroup), setup.Token);
+            await syncer.RunAsync(source, setup.Token);
+            userId = await UserIdAsync(source, person.ObjectGuid, setup.Token);
+        }
 
-        await syncer.RunAsync(source, cts.Token);
-        Guid userId = await UserIdAsync(source, person.ObjectGuid, cts.Token);
+        steps.Mark("source and first sync (setup)");
+        using CancellationTokenSource cts = TestTimeouts.Cts();
         Assert.Equal((false, false), await AdminFlagsAsync(userId, cts.Token));
 
         // The CLI grant survives a sync that finds the user outside the admin group.
@@ -265,6 +325,7 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
         person.MemberOf.Clear();
         await syncer.RunAsync(source, cts.Token);
         Assert.Equal((false, false), await AdminFlagsAsync(userId, cts.Token));
+        steps.Mark("subject");
     }
 
     private Task<SessionNodeHost> StartNodeAsync(FakeDirectory directory) =>
@@ -278,6 +339,15 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
                 "Yanki:Identity:Directory:SyncEnabled=false",
             ],
             services => services.AddSingleton<ILdapConnector>(directory));
+
+    /// <summary>
+    /// Opens a WebSocket in a test's setup. The test server aborts the request when the token given to the
+    /// connect fires, and a WebSocket's request lasts as long as the connection; so the setup's guard bounds only
+    /// the connect here, the subject's receives carry the subject's guard, and the node's disposal ends the
+    /// connection.
+    /// </summary>
+    private static Task<RealtimeTestClient> ConnectAsync(SessionNodeHost node, CancellationToken setup) =>
+        node.ConnectAsync(CancellationToken.None).WaitAsync(setup);
 
     private async Task<Guid> CreateSourceAsync(string config, CancellationToken ct, IdentitySourceKind kind = IdentitySourceKind.ActiveDirectory)
     {
@@ -406,6 +476,22 @@ public sealed class IdentitySeamTests(YankiDatabaseFixture fixture) : IClassFixt
 
         Assert.DoesNotContain("dp1:", text, StringComparison.Ordinal);
         Assert.DoesNotContain("Protected", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>Writes each step's time to the test's output, so a slow run says where its time went.</summary>
+    private sealed class Steps(ITestOutputHelper output)
+    {
+        private readonly Stopwatch _total = Stopwatch.StartNew();
+        private TimeSpan _last;
+
+        public void Mark(string step)
+        {
+            TimeSpan now = _total.Elapsed;
+            output.WriteLine(string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"{now.TotalMilliseconds,8:0} ms (+{(now - _last).TotalMilliseconds:0}) {step}"));
+            _last = now;
+        }
     }
 
     private static async Task<Guid> RequestSyncAsync(HttpClient http, Guid source, CancellationToken ct)
