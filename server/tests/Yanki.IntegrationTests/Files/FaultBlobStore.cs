@@ -39,10 +39,17 @@ internal sealed class FaultBlobStore(IBlobStore inner) : IBlobStore
         return inner.OpenWriterAsync(key, cancellationToken);
     }
 
-    public Task<Stream> OpenReadAsync(string key, CancellationToken cancellationToken)
+    /// <summary>
+    /// Returns the exception the reads of an opened object throw (the open succeeds), or null: a file system that refuses
+    /// the content in the middle of a read, after the open, with an untranslated <see cref="IOException"/>.
+    /// </summary>
+    public Func<string, Exception?>? ReadFault { get; set; }
+
+    public async Task<Stream> OpenReadAsync(string key, CancellationToken cancellationToken)
     {
         Check(Ops.Read, key);
-        return inner.OpenReadAsync(key, cancellationToken);
+        Stream stream = await inner.OpenReadAsync(key, cancellationToken);
+        return ReadFault?.Invoke(key) is { } failure ? new FailingStream(stream, failure) : stream;
     }
 
     public Task<BlobInfo?> GetInfoAsync(string key, CancellationToken cancellationToken)
@@ -76,6 +83,43 @@ internal sealed class FaultBlobStore(IBlobStore inner) : IBlobStore
         if (Fault?.Invoke(operation, key) is { } failure)
         {
             throw failure;
+        }
+    }
+
+    private sealed class FailingStream(Stream inner, Exception failure) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => inner.Length;
+
+        public override long Position { get => inner.Position; set => throw new NotSupportedException(); }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw failure;
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromException<int>(failure);
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                inner.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

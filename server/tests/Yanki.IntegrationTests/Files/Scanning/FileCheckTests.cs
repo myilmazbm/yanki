@@ -956,6 +956,93 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(RenewalOutcome.Renewed, await renewal.RenewIfDueAsync(Token));
         Assert.Equal(HealthStatus.Healthy, (await health.CheckHealthAsync(new HealthCheckContext(), Token)).Status);
         Assert.Equal(1, h.Logged(YankiLogEventIds.FileScanFirst + 19));
+
+        // The switch on but Yanki:Node:Id not pinned: every attempt is refused, so the node does not count as renewing its
+        // proof (the expiry warnings stay on) and its health says it cannot.
+        ScannerProofRenewal unpinned = h.Renewal(pinnedNodeId: false);
+        Assert.True(unpinned.Enabled);
+        Assert.False(unpinned.RenewsItself);
+        Assert.True(renewal.RenewsItself);
+        Assert.Equal(RenewalOutcome.Refused, await unpinned.RenewIfDueAsync(Token));
+        Assert.Equal(HealthStatus.Degraded, (await new FileScannerHealthCheck(h.Watch, unpinned).CheckHealthAsync(new HealthCheckContext(), Token)).Status);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_proof_call_that_never_returns_does_not_stop_the_maintenance_and_is_said_once()
+    {
+        // The automatic proof calls the provider. A call that hangs must not hold the maintenance: a pending file still ends
+        // at its deadline, the proof call is reported stuck once (4323) and the health says it, and no second attempt
+        // piles up behind it.
+        var clock = new FakeTimeProvider(fixture.Clock.GetUtcNow());
+        var queue = new SqlJobQueue(fixture.Resolve<SqlConnectionSource>(), clock);
+        Harness h = await CreateAsync(proof: false, clock: clock, queue: queue, automatic: true);
+        await DrainAsync(h);
+
+        h.Scanner.Block();
+        FileCheckWorker worker = h.WorkerWith(h.Renewal(), queue);
+        using var stop = new CancellationTokenSource();
+        await worker.StartAsync(stop.Token);
+        try
+        {
+            await h.Scanner.WaitForBlockedAsync(1); // the proof's call, at the first look
+            Guid id = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+
+            clock.Advance(TimeSpan.FromMinutes(61));
+            await WaitForAsync(() => Task.FromResult(h.Writer.Verdicts.Any(v => v.AttachmentId == id)));
+            AttachmentVerdict ended = Assert.Single(h.Writer.Verdicts, v => v.AttachmentId == id);
+            Assert.Equal((ScanStatus.Failed, (ScanDetail?)ScanDetail.TimedOut), (ended.State, ended.Detail));
+
+            await WaitForAsync(() => Task.FromResult(h.Logged(YankiLogEventIds.FileScanFirst + 23) == 1));
+            clock.Advance(FileCheckTimings.Default.MaintenanceInterval);
+            Guid later = await SeedAsync(RandomNumberGenerator.GetBytes(100), createdAgo: TimeSpan.FromMinutes(61));
+            clock.Advance(FileCheckTimings.Default.MaintenanceInterval);
+            await WaitForAsync(() => Task.FromResult(h.Writer.Verdicts.Any(v => v.AttachmentId == later)));
+            Assert.Equal(1, h.Logged(YankiLogEventIds.FileScanFirst + 23));
+            Assert.Equal(0, h.Logged(StuckEvent));
+            HealthCheckResult health = await h.Health().CheckHealthAsync(new HealthCheckContext(), Token);
+            Assert.Equal(HealthStatus.Degraded, health.Status);
+            Assert.Contains("scanner proof", health.Description, StringComparison.Ordinal);
+        }
+        finally
+        {
+            h.Scanner.Release();
+            await stop.CancelAsync();
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task The_content_probe_looks_again_only_after_its_pause()
+    {
+        // A share failing over to a target that is not in step yet: the object is missing at the first look and back within
+        // the pause. The second look waits the pause (on the caller's clock) and finds it: not "gone".
+        Directory.CreateDirectory(_root);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        int reads = 0;
+        var blobs = new FaultBlobStore(new ShareBlobStore(_root))
+        {
+            Fault = (op, _) =>
+            {
+                if (op == FaultBlobStore.Ops.Read)
+                {
+                    Interlocked.Increment(ref reads);
+                }
+
+                return null;
+            },
+        };
+        string key = BlobKeys.Temporary(UuidV7.Shared.Next());
+        Task<ContentPresence> probe = ContentProbe.ProbeAsync(blobs, null, [key], new ContentProbePause(clock, ContentProbePause.DefaultLength), Token);
+        await WaitForAsync(() => Task.FromResult(Volatile.Read(ref reads) == 1));
+        await Task.Delay(200, Token);
+        Assert.False(probe.IsCompleted);
+        Assert.Equal(1, Volatile.Read(ref reads));
+
+        string path = Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllBytesAsync(path, [1, 2, 3], Token);
+        clock.Advance(ContentProbePause.DefaultLength);
+        Assert.Equal(ContentPresence.Present, await probe);
     }
 
     [RequiresSqlServerFact]
@@ -977,6 +1064,15 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         }
 
         Assert.Equal(1, h.Logged(YankiLogEventIds.FileScanFirst + 20));
+
+        // ... and in the middle of the read, after the open: the raw stream's IOException carries ERROR_VIRUS_INFECTED as
+        // HRESULT_FROM_WIN32 (225); harmful all the same, not a share outage retried until the deadline.
+        Guid midway = await SeedAsync(RandomNumberGenerator.GetBytes(100));
+        h.Blobs.ReadFault = key => key == BlobKeys.Final(midway) ? new IOException("refused", unchecked((int)0x800700E1)) : null;
+        Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Infected), await h.Processor.CheckAsync(midway, null, Token));
+        h.Blobs.ReadFault = null;
+        Assert.False(File.Exists(PathOf(midway)));
+        Assert.Equal(2, h.Logged(YankiLogEventIds.FileScanFirst + 20));
 
         // (d) 2: neither the final nor the temporary object is there, the share answers: "could not be scanned" at once,
         // its own reason and event, and the row says its content is gone (the sweeper's unstored pass skips it).
@@ -1219,6 +1315,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             services.AddSingleton<IAttachmentVerdictWriter>(Writer = new FakeWriter(fixture));
             services.AddSingleton<IAttachmentVerdictPublisher>(Publisher = new FakePublisher());
             services.AddSingleton(fixture.Resolve<IJobQueue>());
+            services.AddSingleton(ContentProbePause.None); // the clock is fake; the pause has its own test
             ServiceProvider provider = services.BuildServiceProvider();
 
             SqlConnectionSource sql = fixture.Resolve<SqlConnectionSource>();
@@ -1311,22 +1408,37 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 _node,
                 Configuration(pinnedNodeId),
                 _clock,
-                NullLogger<ScannerProofAction>.Instance);
+                NullLogger<ScannerProofAction>.Instance,
+                Watch);
         }
 
         /// <summary>The worker's automatic proof as the host builds it (a new instance is what a restart gives).</summary>
-        public ScannerProofRenewal Renewal() =>
+        public ScannerProofRenewal Renewal(bool pinnedNodeId = true) =>
             new(
-                ProofAction(pinnedNodeId: true),
+                ProofAction(pinnedNodeId),
                 Scanner,
                 new ScannerProofStore(_fixture.Resolve<SqlConnectionSource>()),
                 Defender,
                 Blobs,
                 _options,
                 _node,
-                Configuration(pinnedNodeId: true),
+                Configuration(pinnedNodeId),
                 _clock,
                 new CapturedLogger<ScannerProofRenewal>(Logs));
+
+        /// <summary>A worker as the host builds it on a node that renews its own proof.</summary>
+        public FileCheckWorker WorkerWith(ScannerProofRenewal renewal, IJobQueue queue) =>
+            new(
+                Processor,
+                _store,
+                queue,
+                _options,
+                _node,
+                _clock,
+                FileCheckTimings.Default,
+                Watch,
+                new CapturedLogger<FileCheckWorker>(Logs),
+                renewal);
 
         private IConfiguration Configuration(bool pinnedNodeId) =>
             new ConfigurationBuilder()

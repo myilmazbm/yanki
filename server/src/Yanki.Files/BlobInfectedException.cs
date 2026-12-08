@@ -41,4 +41,16 @@ public sealed class BlobInfectedException : BlobStoreException
 
     /// <summary>True when <paramref name="win32Code"/> is one of the two codes.</summary>
     public static bool IsInfectedCode(int win32Code) => win32Code is ErrorVirusInfected or ErrorVirusDeleted;
+
+    /// <summary>
+    /// True when <paramref name="ex"/> carries one of the two codes (its <see cref="Exception.HResult"/> as a Win32 code or
+    /// as HRESULT_FROM_WIN32): a raw stream's read that the file system refused after the open, which no store call
+    /// translated.
+    /// </summary>
+    public static bool IsInfected(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        int code = (ex.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? ex.HResult & 0xFFFF : ex.HResult;
+        return IsInfectedCode(code);
+    }
 }

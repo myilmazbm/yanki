@@ -502,7 +502,7 @@ public sealed partial class FileSweeper(
             return FileSweepResult.Missing;
         }
 
-        switch (await ContentProbe.ProbeAsync(store, status, [temporaryKey, finalKey], cancellationToken).ConfigureAwait(false))
+        switch (await ContentProbe.ProbeAsync(store, status, [temporaryKey, finalKey], loss.Pause, cancellationToken).ConfigureAwait(false))
         {
             case ContentPresence.Gone:
                 await loss.EndContentMissingAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);

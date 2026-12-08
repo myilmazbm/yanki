@@ -185,7 +185,11 @@ public sealed class FileCheckProcessor(
             // Not at its final key: complete has not moved it yet (its temporary object is there), or the content is gone
             // from a reachable share (neither object is there, twice; m4-files-av (d) 2), or the file system refuses it.
             ContentPresence presence = await ContentProbe.ProbeAsync(
-                blobs, services.GetService<IFileShareStatus>(), [BlobKeys.Temporary(subject.Id), subject.ObjectKey], cancellationToken).ConfigureAwait(false);
+                blobs,
+                services.GetService<IFileShareStatus>(),
+                [BlobKeys.Temporary(subject.Id), subject.ObjectKey],
+                services.GetService<ContentProbePause>() ?? new ContentProbePause(time, ContentProbePause.DefaultLength),
+                cancellationToken).ConfigureAwait(false);
             return presence switch
             {
                 ContentPresence.Gone => await EndContentMissingAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false),
@@ -236,6 +240,12 @@ public sealed class FileCheckProcessor(
         }
         catch (BlobInfectedException)
         {
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (BlobInfectedException.IsInfected(ex))
+        {
+            // Refused in the middle of the read, after the open: the stream is the file system's own, so the code arrives
+            // untranslated. Harmful all the same, never a share outage.
             return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
         }
         catch (BlobNotFoundException)

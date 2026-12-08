@@ -15,7 +15,7 @@ public static class FileScanningRegistration
     /// its worker (started on <c>worker</c> nodes only), the watch of provider calls with its readiness entry
     /// (<c>files-scanner</c>, tag <c>ready</c>, degraded at worst), and the <c>files-scanner</c> doctor check. Idempotent; expects
     /// <c>AddYankiFiles</c> (options, blob store, policy reader), <c>AddYankiData</c> and the host's <c>IMeterFactory</c>. A test registers its own
-    /// <see cref="IMalwareScanner"/>, <see cref="IDefenderStatusReader"/>, <see cref="IScannerTestSample"/> or <see cref="FileCheckTimings"/> first. The verdict
+    /// <see cref="IMalwareScanner"/>, <see cref="IDefenderStatusReader"/>, <see cref="IScannerTestSample"/>, <see cref="FileCheckTimings"/> or <see cref="ContentProbePause"/> first. The verdict
     /// writer and publisher are m4-files-message's; without a writer the worker logs an error and does not run.
     /// </summary>
     public static IServiceCollection AddYankiFileScanning(this IServiceCollection services)
@@ -34,6 +34,7 @@ public static class FileScanningRegistration
         services.TryAddSingleton<IDefenderStatusReader, WmiDefenderStatusReader>();
         services.TryAddSingleton<DefenderStatusMonitor>();
         services.TryAddSingleton(FileCheckTimings.Default);
+        services.TryAddSingleton(static sp => new ContentProbePause(sp.GetService<TimeProvider>() ?? TimeProvider.System, ContentProbePause.DefaultLength));
         services.TryAddSingleton<ScannerProofStore>();
         services.TryAddSingleton<FileCheckStore>();
         services.TryAddSingleton<FileCheckProcessor>();

@@ -22,6 +22,30 @@ public enum ContentPresence
 }
 
 /// <summary>
+/// The pause between <see cref="ContentProbe"/>'s two looks, on the caller's clock: long enough for a share that is failing
+/// over (to another DFS target, another cluster node) to be seen as down by the store's calls or the share probe before a
+/// second "not found" can count. Registered by <c>AddYankiFileScanning</c> with <see cref="DefaultLength"/>; a test that
+/// runs on a fake clock registers <see cref="None"/>.
+/// </summary>
+/// <param name="time">The clock the pause is taken from.</param>
+/// <param name="length">The pause; zero or less for none.</param>
+public sealed class ContentProbePause(TimeProvider time, TimeSpan length)
+{
+    /// <summary>The product's pause.</summary>
+    public static readonly TimeSpan DefaultLength = TimeSpan.FromSeconds(2);
+
+    /// <summary>No pause (tests on a fake clock).</summary>
+    public static ContentProbePause None { get; } = new(TimeProvider.System, TimeSpan.Zero);
+
+    /// <summary>The pause.</summary>
+    public TimeSpan Length => length;
+
+    /// <summary>Waits the pause.</summary>
+    public Task WaitAsync(CancellationToken cancellationToken) =>
+        length > TimeSpan.Zero ? Task.Delay(length, time, cancellationToken) : Task.CompletedTask;
+}
+
+/// <summary>
 /// How the product tells the three cases of m4-files-av (d) 3 apart before it ends an upload: <b>infected</b> (the file
 /// system's own error for it, <see cref="BlobInfectedException"/>), <b>gone</b> (every object of the upload answers "file
 /// not found" while the share's root is reachable, and the share status says the share is up before and after, in two
@@ -36,8 +60,10 @@ public enum ContentPresence
 /// <para>A slow or flapping share: a call that fails with a network code is an outage (the store reports it to the share
 /// status, which the probe of docs/operations.md 13.3 owns and this class does not change); "not found" counts only while
 /// the root answers and the status is up at both ends of both looks, so a share that drops in between makes the answer
-/// "unknown", never "gone". A share whose root answers but whose objects are not there (a wrong folder, a DFS target that
-/// is not in step) is judged "gone": docs/operations.md 13.1 asks every node to see the same share.</para>
+/// "unknown", never "gone". The two looks are a pause apart (<see cref="ContentProbePause"/>, 2 s): a share that is failing
+/// over usually shows a network error or a down status within it. A share whose root answers but whose objects stay
+/// missing through the pause (a wrong folder, a DFS target that is not in step) is judged "gone": docs/operations.md 13.1
+/// asks every node to see the same share.</para>
 /// </remarks>
 public static class ContentProbe
 {
@@ -45,22 +71,27 @@ public static class ContentProbe
     /// <param name="blobs">The store.</param>
     /// <param name="share">This node's share status, or null where none is registered (then the store's own root check decides).</param>
     /// <param name="keys">The upload's objects, the temporary one first.</param>
+    /// <param name="pause">The pause between the looks.</param>
     /// <param name="cancellationToken">Cancels the look.</param>
     public static async Task<ContentPresence> ProbeAsync(
         IBlobStore blobs,
         IFileShareStatus? share,
         IReadOnlyList<string> keys,
+        ContentProbePause pause,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(blobs);
         ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(pause);
         ContentPresence first = await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
         if (first != ContentPresence.Gone)
         {
             return first;
         }
 
-        // The second look: a share that dropped or came back in between makes it "unknown" (its status, its root).
+        await pause.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        // The second look, after the pause: a share that dropped or came back in between makes it "unknown" (its status, its root).
         return await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
     }
 
@@ -117,8 +148,17 @@ public sealed record LostUpload(Guid Id, AttachmentKind Kind, Guid? ThumbnailOf,
 /// attachment row exists (a part) there is no row to end: the caller cancels the upload and this class writes the audit
 /// line (infected) and the event.
 /// </summary>
-public sealed class FileContentLoss(FileCheckProcessor processor, FileCheckStore store, INodeInfo node, TimeProvider time, ILogger<FileContentLoss> logger)
+public sealed class FileContentLoss(
+    FileCheckProcessor processor,
+    FileCheckStore store,
+    INodeInfo node,
+    TimeProvider time,
+    ILogger<FileContentLoss> logger,
+    ContentProbePause? pause = null)
 {
+    /// <summary>The pause between <see cref="ContentProbe"/>'s looks for the callers that end what it finds.</summary>
+    public ContentProbePause Pause { get; } = pause ?? new ContentProbePause(time, ContentProbePause.DefaultLength);
+
     /// <summary>Where the file system refused or lost an object (the <c>site</c> of events 4320, 4321 and the audit line; a closed set).</summary>
     public static class Sites
     {

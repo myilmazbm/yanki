@@ -287,6 +287,27 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
     }
 
     [RequiresSqlServerFact]
+    public async Task A_repeated_complete_finishes_a_file_the_check_decided_before_its_complete_could_mark_it_stored()
+    {
+        // The move succeeded but the complete stopped before marking the row stored (SQL failed, the client went away); a
+        // minute later the check job's orphan pass judged the file at its final key. The repeat the protocol allows still
+        // finishes the row: only content that is gone or refused makes the upload "no longer exist" (m4-files-av (d)).
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 24);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        await ExecuteAsync("UPDATE attachments SET stored_at = NULL, scan_status = 1 WHERE id = @id", id);
+
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND stored_at IS NOT NULL AND scan_status = 1",
+            CancellationToken.None,
+            IdParameter(id)));
+    }
+
+    [RequiresSqlServerFact]
     public async Task Content_gone_from_a_reachable_share_ends_the_upload_at_once_and_a_share_that_cannot_answer_still_gets_503()
     {
         await using var setup = await Setup.StartAsync(fixture, users: 2, faults: true);

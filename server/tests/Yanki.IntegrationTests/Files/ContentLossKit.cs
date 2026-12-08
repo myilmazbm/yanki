@@ -13,7 +13,8 @@ namespace Yanki.IntegrationTests.Files;
 
 /// <summary>
 /// The product's <see cref="FileContentLoss"/> over a test's store and the real SQL verdict writer, for tests that build
-/// their services by hand (download, sweeper): no scanner is registered and nothing is scanned or published.
+/// their services by hand (download, sweeper): no scanner is registered and nothing is scanned or published. The pause
+/// between the content probe's looks is none (the callers may run on a fake clock).
 /// </summary>
 internal static class ContentLossKit
 {
@@ -24,6 +25,7 @@ internal static class ContentLossKit
         ServiceProvider services = new ServiceCollection()
             .AddMetrics()
             .AddSingleton<IAttachmentVerdictWriter>(new SqlAttachmentVerdictWriter(connections, time))
+            .AddSingleton(ContentProbePause.None)
             .BuildServiceProvider();
         var store = new FileCheckStore(connections);
         var processor = new FileCheckProcessor(
@@ -38,7 +40,7 @@ internal static class ContentLossKit
             new ScanCallWatch(time, node, services.GetRequiredService<IMeterFactory>()),
             services,
             NullLogger<FileCheckProcessor>.Instance);
-        return new FileContentLoss(processor, store, node, time, NullLogger<FileContentLoss>.Instance);
+        return new FileContentLoss(processor, store, node, time, NullLogger<FileContentLoss>.Instance, ContentProbePause.None);
     }
 
     private sealed class NoScanner : IMalwareScanner

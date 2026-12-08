@@ -34,7 +34,8 @@ public sealed class UploadStore(SqlConnectionSource connections)
                fa.id, fa.message_id, fa.created_at, fa.deleted_at,
                fs.state, fs.expires_at,
                c.archived,
-               p.sha256
+               p.sha256,
+               a.content_deleted_at
           FROM (SELECT @id AS id) AS k
           LEFT JOIN dbo.upload_sessions AS s ON s.id = k.id
           LEFT JOIN dbo.attachments AS a ON a.id = k.id
@@ -592,7 +593,8 @@ public sealed class UploadStore(SqlConnectionSource connections)
                     ScanStatus: (ScanStatus)reader.GetByte(24),
                     HasPreview: reader.GetBoolean(25),
                     CreatedAt: Utc(reader.GetDateTime(29)),
-                    DeletedAt: ReadTime(reader, 30)),
+                    DeletedAt: ReadTime(reader, 30),
+                    ContentDeletedAt: ReadTime(reader, 39)),
             };
         }
 
@@ -802,13 +804,16 @@ public sealed record UploadRecord
 }
 
 /// <summary>The parts of an <c>attachments</c> row the upload path reads.</summary>
+/// <remarks><c>ContentDeletedAt</c>: when the row's content left the share (harmful, or gone from a reachable share); always
+/// null for a file's row read beside its thumbnail.</remarks>
 public sealed record AttachmentRecord(
     Guid? MessageId,
     DateTime? StoredAt,
     ScanStatus ScanStatus,
     bool HasPreview,
     DateTime CreatedAt,
-    DateTime? DeletedAt);
+    DateTime? DeletedAt,
+    DateTime? ContentDeletedAt = null);
 
 /// <summary>
 /// What a cancel removes from the share after its transaction: the upload's condemned rows (thumbnails first) and its

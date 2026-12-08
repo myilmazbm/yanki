@@ -506,6 +506,7 @@ public sealed partial class FileUploads(
             blobs,
             share,
             finalKey is null ? [BlobKeys.Temporary(id)] : [BlobKeys.Temporary(id), finalKey],
+            loss?.Pause ?? new ContentProbePause(time, ContentProbePause.DefaultLength),
             cancellationToken);
 
     /// <summary>Deletes one object of a cancelled upload; false when the share refused (a writer still open, the share down).</summary>
@@ -538,16 +539,16 @@ public sealed partial class FileUploads(
     }
 
     /// <summary>
-    /// Cancelled; condemned (cancelled, or with its or its file's deleted message); ended before its file was in place
-    /// (its row decided while <c>stored_at</c> is empty: the file system refused or lost the content, m4-files-av (d), or
-    /// its scan deadline passed); or a thumbnail whose file has neither an attachment row nor an open session (the file
+    /// Cancelled; condemned (cancelled, or with its or its file's deleted message); its content gone before its file was in
+    /// place (<c>stored_at</c> empty and the row harmful or marked content-deleted: the file system refused or lost the
+    /// content, m4-files-av (d)); or a thumbnail whose file has neither an attachment row nor an open session (the file
     /// was cancelled, or expired and was fenced or removed by the sweeper: the thumbnail follows its file, docs/protocol.md
     /// "İptal edilmiş yükleme sonra 404 alır" and "temizlendikten sonra 404").
     /// </summary>
     private static bool IsGone(UploadRecord upload) =>
         upload.SessionState == UploadSessionState.Cancelled
         || upload.Attachment?.DeletedAt is not null
-        || upload.Attachment is { StoredAt: null, ScanStatus: not ScanStatus.Pending }
+        || upload.Attachment is { StoredAt: null } and ({ ScanStatus: ScanStatus.Infected } or { ContentDeletedAt: not null })
         || upload.FileAttachment?.DeletedAt is not null
         || (upload.Kind == AttachmentKind.Thumbnail
             && upload.FileAttachment is null
