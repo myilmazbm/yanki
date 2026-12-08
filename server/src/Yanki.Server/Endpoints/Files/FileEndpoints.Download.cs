@@ -307,10 +307,17 @@ public static partial class FileEndpoints
         }
         catch (IOException ex) when (BlobInfectedException.IsInfected(ex))
         {
-            await EndRefusedSendAsync(context, preview);
-            if (context.Response.HasStarted)
+            try
             {
-                context.Abort();
+                await EndRefusedSendAsync(context, preview);
+            }
+            finally
+            {
+                // Cut even when the verdict could not be written (SQL away): the body must never look whole.
+                if (context.Response.HasStarted)
+                {
+                    context.Abort();
+                }
             }
 
             throw;
