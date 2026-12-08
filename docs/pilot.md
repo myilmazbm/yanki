@@ -182,7 +182,7 @@ başlatılması bağlantıları düşürür, yeniden bağlanan açık sekmeler d
 3. Denetim:
 
 ```powershell
-& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData   # Error satırı olmamalı (aşağıdaki istisna)
+& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData   # Error satırı olmamalı (dosyasız pilotta iki M4 satırı Warning, aşağıda)
 Invoke-WebRequest https://yanki.corp.example:8443/readyz -UseBasicParsing   # 200
 sc.exe qfailureflag Yanki   # FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE
 ```
