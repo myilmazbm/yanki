@@ -7,6 +7,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Xunit.Abstractions;
 using Yanki.Core.Domain;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Host;
@@ -26,9 +27,11 @@ internal sealed class SeamCluster : IAsyncDisposable
     private readonly List<WebApplication> _nodes = [];
     private readonly List<string> _passwordVariables = [];
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "yanki-tests", "seam-" + Guid.NewGuid().ToString("N"));
+    private readonly ITestOutputHelper? _output;
 
-    private SeamCluster()
+    private SeamCluster(ITestOutputHelper? output)
     {
+        _output = output;
     }
 
     public WebApplication this[int node] => _nodes[node];
@@ -38,11 +41,16 @@ internal sealed class SeamCluster : IAsyncDisposable
     /// <summary>
     /// Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.
     /// Node <c>i</c> pins the thumbprint of node <c>j</c> when <paramref name="pins"/> says so (default: every node).
-    /// Node ids sort by index, so a lower index dials a higher one.
+    /// Node ids sort by index, so a lower index dials a higher one. With <paramref name="output"/>, every node's log lines
+    /// (warnings and above) go to the test's output when the cluster is disposed: a failure then shows what each node said.
     /// </summary>
-    public static async Task<SeamCluster> StartAsync(string connectionString, int count, Func<int, int, bool>? pins = null)
+    public static async Task<SeamCluster> StartAsync(
+        string connectionString,
+        int count,
+        Func<int, int, bool>? pins = null,
+        ITestOutputHelper? output = null)
     {
-        var cluster = new SeamCluster();
+        var cluster = new SeamCluster(output);
         try
         {
             await cluster.StartNodesAsync(connectionString, count, pins ?? (static (_, _) => true));
@@ -168,28 +176,60 @@ internal sealed class SeamCluster : IAsyncDisposable
         return body.RootElement.GetProperty("conversation").GetProperty("id").GetGuid();
     }
 
-    /// <summary>Sends a message and returns its <c>Ack</c>, skipping every other frame on the way.</summary>
-    public static async Task<Ack> SendAsync(RealtimeTestClient client, Guid conversationId, string body, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sends a message and returns its <c>Ack</c>, skipping every other frame on the way. An <c>UNAVAILABLE</c> answer is
+    /// retried as the protocol tells a client to ("Gönderim": the same <c>clientMsgId</c>, after a pause), at most
+    /// <see cref="UnavailableRetries"/> times, each retry written to <paramref name="output"/>: the node answers it when its
+    /// database did not answer within the request budget (a starved runner did), which is not what these tests examine.
+    /// Every other error fails the send at once.
+    /// </summary>
+    public static async Task<Ack> SendAsync(
+        RealtimeTestClient client,
+        Guid conversationId,
+        string body,
+        CancellationToken cancellationToken,
+        ITestOutputHelper? output = null)
     {
-        string rid = Guid.NewGuid().ToString("D");
-        await client.SendAsync(
-            new ClientFrame
-            {
-                Rid = rid,
-                SendMessage = new SendMessage { ConversationId = conversationId.ToString("D"), ClientMsgId = Guid.NewGuid().ToString("D"), Body = body },
-            },
-            cancellationToken);
-        while (true)
+        string clientMsgId = Guid.NewGuid().ToString("D");
+        TimeSpan pause = TimeSpan.FromMilliseconds(250);
+        for (int attempt = 0; ; attempt++)
         {
-            ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
-            if (frame.BodyCase == ServerFrame.BodyOneofCase.Ack && frame.Ack.Rid == rid)
+            string rid = Guid.NewGuid().ToString("D");
+            await client.SendAsync(
+                new ClientFrame
+                {
+                    Rid = rid,
+                    SendMessage = new SendMessage { ConversationId = conversationId.ToString("D"), ClientMsgId = clientMsgId, Body = body },
+                },
+                cancellationToken);
+            Error? error = null;
+            while (error is null)
             {
-                return frame.Ack;
+                ServerFrame frame = await client.ExpectFrameAsync(cancellationToken);
+                if (frame.BodyCase == ServerFrame.BodyOneofCase.Ack && frame.Ack.Rid == rid)
+                {
+                    return frame.Ack;
+                }
+
+                if (frame.BodyCase == ServerFrame.BodyOneofCase.Error && frame.Error.Rid == rid)
+                {
+                    error = frame.Error;
+                }
             }
 
-            Assert.False(frame.BodyCase == ServerFrame.BodyOneofCase.Error && frame.Error.Rid == rid, $"send failed: {frame.Error}");
+            Assert.True(
+                error.Code == ErrorCode.Unavailable && attempt < UnavailableRetries,
+                string.Create(CultureInfo.InvariantCulture, $"send failed after {attempt + 1} attempt(s): {error}"));
+            output?.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{DateTime.UtcNow:O} send answered {error.Code}, retried with the same clientMsgId after {pause.TotalMilliseconds} ms"));
+            await Task.Delay(pause, cancellationToken);
+            pause *= 2;
         }
     }
+
+    /// <summary>How many times <see cref="SendAsync"/> retries an <c>UNAVAILABLE</c> answer (pauses 0.25 s doubling: 7.75 s in all).</summary>
+    internal const int UnavailableRetries = 5;
 
     /// <summary>The next <c>MessageAppended</c> of <paramref name="conversationId"/>, skipping every other frame.</summary>
     public static async Task<MessageAppended> NextAppendedAsync(RealtimeTestClient client, Guid conversationId, CancellationToken cancellationToken)
@@ -241,17 +281,75 @@ internal sealed class SeamCluster : IAsyncDisposable
             Environment.SetEnvironmentVariable(variable, null);
         }
 
-        try
+        WriteNodeLogs();
+        RoleHost.DeleteDataDirectory(_directory);
+    }
+
+    /// <summary>
+    /// Each node's log lines (the nodes log warnings and above) into the test's output, node by node: the first
+    /// <see cref="MaxLinesPerTemplate"/> lines of each message template, then how many more there were (a refused peer
+    /// redials twice a second, and its line must not hide the others).
+    /// </summary>
+    private void WriteNodeLogs()
+    {
+        if (_output is null)
         {
-            Directory.Delete(_directory, recursive: true);
+            return;
         }
-        catch (IOException)
+
+        for (int i = 0; i < _nodes.Count; i++)
         {
-            // Best effort: log files may still be open for a moment.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Best effort.
+            string node = "node" + i.ToString(CultureInfo.InvariantCulture);
+            string logs = Path.Combine(_directory, node, "logs");
+            if (!Directory.Exists(logs))
+            {
+                continue;
+            }
+
+            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (string file in Directory.GetFiles(logs, "*.log"))
+            {
+                try
+                {
+                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    while (reader.ReadLine() is { } line)
+                    {
+                        string template = TemplateOf(line);
+                        int count = seen.GetValueOrDefault(template) + 1;
+                        seen[template] = count;
+                        if (count <= MaxLinesPerTemplate)
+                        {
+                            _output.WriteLine($"{node}: {line}");
+                        }
+                    }
+                }
+                catch (IOException ex)
+                {
+                    _output.WriteLine($"{node}: log not readable ({ex.GetType().Name})");
+                }
+            }
+
+            foreach ((string template, int count) in seen.Where(entry => entry.Value > MaxLinesPerTemplate))
+            {
+                _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{node}: {count - MaxLinesPerTemplate} more of \"{template}\""));
+            }
         }
     }
+
+    /// <summary>The message template of a JSON log line, or the line itself.</summary>
+    private static string TemplateOf(string line)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            return document.RootElement.TryGetProperty("@mt", out JsonElement template) ? template.GetString() ?? line : line;
+        }
+        catch (JsonException)
+        {
+            return line;
+        }
+    }
+
+    private const int MaxLinesPerTemplate = 3;
 }
