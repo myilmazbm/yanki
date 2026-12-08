@@ -1683,8 +1683,11 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
     süre sonra karantinaya alır (laboratuvarda yerel klasörde 7 ms ve 10 sn, `docs/m4-measurements.md` §10.3 (d)). Yankı bunu
     iki biçimde görür ve kaydeder: dosya sistemi bir çağrıyı "dosya virüslü" diye reddederse (Windows'un `ERROR_VIRUS_INFECTED`
     225 ve `ERROR_VIRUS_DELETED` 226 hataları; SMB üzerinden de aynı kodlar gelir) dosya **zararlı** biter: denetim satırı
-    `file.harmful` (`cause` `file-system`, `site` reddin olduğu adım), olay 4301 ve 4320, admin panelinin zararlı listesi;
-    karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
+    `file.harmful` (`cause` `file-system`, `site` reddin olduğu adım), olay 4301 ve 4320 ve, ret ek satırı varken geldiyse
+    (tamamlama, denetim işi, indirme, önizleme, süpürücü), admin panelinin zararlı listesi. Çok parçalı bir yüklemede ret en
+    sık bir sonraki parçanın açılışında gelir; o anda ek satırı yoktur: yükleme iptal edilir, denetim satırı yükleme
+    kimliğiyle yazılır, olay 4301 ve 4320 yazılır, ama dosya zararlı listesinde **görünmez** (§14.5); onu denetim günlüğü ve
+    olay günlüğü gösterir. Karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
     olay 4321 "sunucunun koruma geçmişine bakın" der. Kişi ikisinde de yüklemenin bittiğini görür (`404`, `docs/protocol.md`
     "Tamamlama sırası"), "pay ulaşılamıyor" diye bir saat bekletilmez. Algılamanın kendisi dosya sunucusunun Defender
     günlüğündedir (Operational 1116 ve 1117, koruma geçmişinde bir öğe); bir 4320 ya da 4321 gördüğünüzde aynı anda orada
@@ -1730,11 +1733,13 @@ davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapal�
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
   son dosya) okumak için açılınca "dosya yok" derken payın kökü yanıt veriyorsa ve düğümün pay durumu (§13.2) iki bakışın da
-  başında ve sonunda "erişilebilir" diyorsa, art arda iki bakışta, içerik **kaybolmuştur** (yükleme biter, ek taranamadı:
+  başında ve sonunda "erişilebilir" diyorsa, aralarında iki saniye olan iki bakışta, içerik **kaybolmuştur** (yükleme biter, ek taranamadı:
   içerik kayboldu); bunun dışındaki her şey (ağ hata kodları, kök yok ya da erişilemez, erişim reddi, meşgul nesne, durum
   "erişilemez") **kesintidir** ve eskisi gibi `503` ile yeniden denenir. Yavaş ya da gidip gelen bir payda "yok" yanıtı ancak
   kök yanıt verirken ve durum iki bakış boyunca açıkken sayılır; arada düşen pay yargıyı "bilinmiyor"a çevirir, hiçbir zaman
-  "kayboldu"ya. Denetimin kuralı (§13.2) değişmedi. Bütün düğümlerin aynı payı görmesi (§13.1) burada da şarttır: kökü yanıt
+  "kayboldu"ya. İki saniyelik ara, başka bir hedefe (DFS, küme düğümü) geçmekte olan bir payın o sırada bir ağ hatası ya da
+  "erişilemez" durumuyla görünmesine ve geri gelen bir nesnenin ikinci bakışta bulunmasına zaman tanır; bu ara yalnız bir
+  nesne bulunamadığında beklenir, başarılı yüklemenin yolunda değildir. Denetimin kuralı (§13.2) değişmedi. Bütün düğümlerin aynı payı görmesi (§13.1) burada da şarttır: kökü yanıt
   veren ama nesneleri taşımayan bir hedef (yanlış klasör, eşzamanlanmamış bir DFS hedefi) "kayboldu" sayılır.
 - Tarama işleri payı erişilemez bulunca yeniden denenir. Süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye okumaz
   (depo kesintiyi ayrı bir hata olarak verir): o turu bırakır, olay **4070**'i yazar ve on dakika sonraki turda kaldığı yerden
@@ -1841,7 +1846,7 @@ koduna aittir.
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
-| 4300–4399 | Tarama işi, tarayıcı ve dosya sisteminin aldığı içerik | 4300–4322 | §14.6 |
+| 4300–4399 | Tarama işi, tarayıcı ve dosya sisteminin aldığı içerik | 4300–4323 | §14.6 |
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
 | 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
@@ -2003,7 +2008,12 @@ son deneme `scanner_proofs`'tadır); olay **4319** bunu bir kez söyler ve kanı
 sağlığında `files-scanner` **bozulmuş** (Degraded) olur, `doctor` Error verir. Başarılı yenileme olay **4318**'dir. Kanıt hiçbir
 şekilde sayılamayacakken (sağlayıcı yok, sürümü okunamıyor, Defender kapalı ya da pasif) deneme yapılmaz; bunlar operatörün
 düzelteceği şeylerdir ve `doctor` söyler. `Yanki:Node:Id` sabit değilse kendiliğinden yenileme çalışmaz (her açılışta yeni bir
-kimlik, her açılışta yeni bir kanıt demek olurdu): olay **4322** bir kez söyler.
+kimlik, her açılışta yeni bir kanıt demek olurdu): olay **4322** bir kez söyler, düğümün sağlığında `files-scanner` bozulmuş
+olur ve `doctor`'ın `proofRenewal` satırı "CANNOT RUN" der; bu düğüm kendini yenileyen düğüm sayılmaz, §14.3'teki bitiş
+uyarıları (yedi gün önce `doctor` ve olay 4313) açık kalır. Kanıt denemesi bakımın içinde değil yanında çalışır: sağlayıcının
+kanıt çağrısı takılırsa bakım sürer (talepler yenilenir, süresi dolan dosyalar taranamadı biter), yeni bir kanıt denemesi
+başlatılmaz, beş dakika sonra olay **4323** (Error, bir kez) yazılır ve takılı çağrı bir dosyanınki gibi sağlıkta, sayaçta ve
+`doctor`'da görünür. Çıkış yine hizmetin yeniden başlatılmasıdır.
 
 - **Kapatmak**: `Yanki:Files:ScannerProofAutomatic` = `false`. O zaman kanıtı yalnız operatör yapar (3. adım) ve §14.3'teki
   uyarılar (yedi gün önce `doctor` ve olay 4313) geçerlidir. Taramayı kapatmaz. Ayar boşken `Development` ortamında kapalıdır
@@ -2142,7 +2152,7 @@ Warning. Çalışan hizmetin kendiliğinden yenilemesi başarısız oluyorsa bun
   **Çıkış hizmetin yeniden başlatılmasıdır**; sağlayıcının neden takıldığı (güncelleme, bozuk kurulum) Defender'ın ya da
   ürünün kendi günlüğündedir. Yeniden başlatmadan sonra takılı çağrıların dosyaları zaten taranamadı bitmiştir; operatör
   isterse kullanıcı yeniden yükler.
-- Olaylar 4300–4317: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+- Olaylar 4300–4323: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
   kanıt yok, 4304 bir deneme başarısız, 4305 doğrudan yayın başarısız (yayın işi yayınlar),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
   geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
@@ -2151,7 +2161,7 @@ Warning. Çalışan hizmetin kendiliğinden yenilemesi başarısız oluyorsa bun
   sağlayıcı çağrısı takıldı (Error), 4317 geç dönen çağrının sonucu atıldı, 4318 kanıt kendiliğinden yenilendi, 4319
   kendiliğinden kanıt başarısız (başarılı olana kadar bir kez), 4320 dosya sistemi içeriği virüslü diye reddetti (adımıyla),
   4321 içerik pay ulaşılabilirken paydan kayboldu (adımıyla), 4322 kendiliğinden kanıt çalışamıyor (`Yanki:Node:Id` yok; bir
-  kez). Hiçbiri dosya adı, kullanıcı ya da konuşma taşımaz.
+  kez), 4323 düğümün kendi kanıtının sağlayıcı çağrısı beş dakikadır dönmüyor (Error, bir kez). Hiçbiri dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`,
   `content_missing` dahil;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız

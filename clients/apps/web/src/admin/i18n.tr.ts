@@ -368,7 +368,7 @@ export default defineCatalog({
   filesState_failed: 'Taranamayanlar',
   filesState_notScanned: 'Taranmayanlar',
   filesStateHint_harmful:
-    'Tarayıcı kötü amaçlı yazılım buldu: içerik silinir, kayıt kalır; kimse indiremez.',
+    "Yankı'nın tarayıcısı ya da sunucunun gerçek zamanlı koruması kötü amaçlı yazılım buldu; hangisi olduğunu file.harmful denetim satırı söyler. İçerik silinir, kayıt kalır; kimse indiremez.",
   filesStateHint_failed:
     'Dosya bozuk geldi, tarayıcı hata verdi, tarama süresinde bitmedi ya da içeriği paydan kayboldu. Kalıcıdır; kimse indiremez.',
   filesStateHint_notScanned:

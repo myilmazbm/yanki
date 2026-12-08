@@ -367,7 +367,7 @@ export default {
   filesState_failed: 'Could not be scanned',
   filesState_notScanned: 'Not scanned',
   filesStateHint_harmful:
-    'The scanner found malware: the content is deleted, the record stays; nobody can download it.',
+    "Yankı's scanner or the server's real-time protection found malware; the file.harmful audit line says which. The content is deleted, the record stays; nobody can download it.",
   filesStateHint_failed:
     'The file arrived damaged, the scanner failed, the scan did not finish in time or its content disappeared from the share. Permanent; nobody can download it.',
   filesStateHint_notScanned:
