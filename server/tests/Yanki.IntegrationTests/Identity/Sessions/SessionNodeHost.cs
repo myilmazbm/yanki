@@ -19,6 +19,9 @@ internal sealed class SessionNodeHost : IAsyncDisposable
     /// <summary>The public url every test node is configured with; its origin is the cookie allow-list.</summary>
     public const string PublicUrl = "https://yanki.test";
 
+    /// <summary>How long a node may take to become ready: its first end poll, then its first request.</summary>
+    private static readonly TimeSpan StartLimit = TimeSpan.FromSeconds(30);
+
     private readonly WebApplication _app;
     private readonly string _dataDirectory;
 
@@ -83,12 +86,23 @@ internal sealed class SessionNodeHost : IAsyncDisposable
         var waited = System.Diagnostics.Stopwatch.StartNew();
         while (!cache.PollSucceededOnce)
         {
-            if (waited.Elapsed > TimeSpan.FromSeconds(30))
+            if (waited.Elapsed > StartLimit)
             {
                 throw new TimeoutException("The node's first session end poll did not succeed within 30 s.");
             }
 
             await Task.Delay(10);
+        }
+
+        // A node's first request builds its routing (every endpoint's request delegate): hundreds of
+        // milliseconds of the node's start, not of the request a test is about, and many times that on a
+        // busy CI runner. A load balancer's first probe pays it in production; this one pays it here, so a
+        // test's time limit covers only its own requests.
+        using (var probeLimit = new CancellationTokenSource(StartLimit))
+        using (HttpClient probe = app.GetTestServer().CreateClient())
+        using (HttpResponseMessage live = await probe.GetAsync(new Uri(Yanki.Server.Endpoints.YankiEndpoints.LivenessPath, UriKind.Relative), probeLimit.Token))
+        {
+            live.EnsureSuccessStatusCode();
         }
 
         return new SessionNodeHost(app, dataDirectory);
