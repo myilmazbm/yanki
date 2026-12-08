@@ -29,6 +29,7 @@ import { newestMessage } from '../../web/e2e/flows/files.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
 import {
+  Failure,
   attach,
   expect,
   invoke,
@@ -239,7 +240,15 @@ async function readAgain(
     },
     20_000,
   );
-  await waitUntil(`${label}: the counter returned`, () => trayCount(shell) === counter, 15_000);
+  await waitUntil(
+    `${label}: the counter returned`,
+    () => trayCount(shell) === counter,
+    15_000,
+  ).catch((e: unknown) => {
+    throw new Failure(
+      `${e instanceof Error ? e.message : String(e)} to ${String(counter)} (it is ${String(trayCount(shell))})`,
+    );
+  });
   return { readAfterMs: Date.now() - at, page: await room.observer.state() };
 }
 
@@ -569,7 +578,9 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
  * 1. An end called off gives the page back: hidden and not active at the query, visible and active after the call-off
  *    (the case that could leave the window stuck in "leaving").
  * 2. An end that goes ahead: a draft typed just before, the query, the end `SESSION_GAP_MS` later (300 ms: Windows
- *    sends it once every program answered; the shell adds no wait of its own), then the process ended the hard way as
+ *    sends it once every program answered; the shell itself waits only what is left of its 300 ms moment since the
+ *    query, which is nothing here: an installer's close request, where both words come together, is the update
+ *    round's case), then the process ended the hard way as
  *    Windows ends it (no quit, no grace): the draft is there at the next start. The page is busy for a moment on its way
  *    out (`SESSION_BUSY_MS`, 150 ms, as `DRAFT_BUSY_MS` in `draftquit`). A build without the handler
  *    (`DESKTOP_SHELL_EXE`) ignores the switch: the page learns it is hidden only when the process is gone, and the busy
@@ -912,64 +923,254 @@ export function processName(pid: number): string | undefined {
   }
 }
 
-/**
- * A foreground hand-off (the window activated, another program in front): waits for the shell's decision, then asks
- * the shell's probe which process holds the foreground and logs it, so a hand-off Windows refused (its foreground lock:
- * neither the shell nor the other program in front) is told apart from a fault of the shell (the shell in front, its
- * decision not following). The probe's answer is in the error when the decision does not come.
- */
-async function handOff(
-  shell: Shell,
-  label: string,
-  since: number,
-  want: (e: Record<string, unknown>) => boolean,
-): Promise<Record<string, unknown>> {
-  let failure: unknown;
-  try {
-    await presenceAfter(shell, since, want);
-  } catch (e) {
-    failure = e;
-  }
-  const probeAt = Date.now();
+const isNotepad = (pid: number) => /^notepad\.exe$/i.test(processName(pid) ?? '');
+
+/** The shell's own probe, now (`--test-probe`). */
+async function probeNow(shell: Shell): Promise<Entry> {
+  const at = Date.now();
   await shell.second(['--test-probe']);
-  const probe = await shell.waitFor('probe', (e) => e.t >= probeAt, 15_000);
+  return shell.waitFor('probe', (e) => e.t >= at, 15_000);
+}
+
+/** Who holds the foreground by a probe of the shell. */
+function holder(probe: Entry): Record<string, unknown> {
   const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
-  // A show the hand-off caused answers whether Windows granted its one request (`ui::ask_foreground`); the shell never
-  // asks twice, so a refusal shows here and not as a forced foreground.
-  const shown = shell.entries().filter((e) => e.kind === 'window.shown' && e.t >= since);
-  const seen = {
-    label,
-    foregroundGranted: shown.at(-1)?.foregroundGranted,
+  return {
     shellInFront: probe.foreground,
     foregroundPid: pid,
     foregroundProcess: processName(pid),
     shellPid: probe.pid,
   };
-  console.info(`[focus] hand-off ${JSON.stringify(seen)}`);
-  if (failure !== undefined)
-    throw new Error(
-      `${label}: ${failure instanceof Error ? failure.message : 'no decision'}; in front: ${JSON.stringify(seen)}`,
+}
+
+/** The shell's last presence decision, as logged. */
+const lastWord = (shell: Shell) => kinds(shell, 'presence').at(-1);
+
+/** Another program the flow started (notepad.exe, as `basics` in scenarios.ts), to stand in front of the window. */
+interface Other {
+  readonly started: number;
+  /** The Notepad process the shell's probe saw holding the foreground (0: not yet seen). */
+  front: number;
+  error: Error | undefined;
+  /** Ends the program and the Notepad process seen in front; safe to call more than once. */
+  end(): void;
+}
+
+function startOther(): Other {
+  const child = spawn('notepad.exe', [], { stdio: 'ignore' });
+  const other: Other = {
+    started: child.pid ?? 0,
+    front: 0,
+    error: undefined,
+    end: () => {
+      child.kill();
+      // notepad.exe may hand its window to another Notepad process: the one seen in front is ended too.
+      if (other.front !== 0 && other.front !== other.started && isNotepad(other.front)) {
+        try {
+          process.kill(other.front);
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+  };
+  child.on('error', (e) => {
+    other.error = e;
+  });
+  return other;
+}
+
+/**
+ * Waits until the shell's own probe says that `other` holds the foreground (not the shell), and the shell's last
+ * decision says the window is not active. A failure here is the harness's (it could not set the stage), and says so.
+ */
+async function seenInFront(
+  shell: Shell,
+  other: Other,
+  label: string,
+  log: (line: string) => void,
+): Promise<Record<string, unknown> & { wordAt: number }> {
+  const deadline = Date.now() + 15_000;
+  let probe: Entry | undefined;
+  for (;;) {
+    if (other.error !== undefined)
+      throw new Failure(
+        `${label}: the harness could not start another program (notepad.exe: ${other.error.message}); the window was not judged`,
+      );
+    probe = await probeNow(shell);
+    const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+    if (probe.foreground !== true && pid !== 0 && (pid === other.started || isNotepad(pid))) {
+      other.front = pid;
+      break;
+    }
+    if (Date.now() > deadline)
+      throw new Failure(
+        `${label}: the harness could not put another program in front: 15 s after notepad.exe started (pid ${String(other.started)}) the shell's probe says ${JSON.stringify(holder(probe))}; the window was not judged`,
+      );
+    await sleep(500);
+  }
+  await waitUntil(
+    `${label}: the shell's decision says the window is not active (another program holds the foreground: ${JSON.stringify(holder(probe))})`,
+    () => lastWord(shell)?.active === false,
+    15_000,
+  );
+  const word = lastWord(shell);
+  const seen = { label, ...holder(probe), word, wordAt: word?.t ?? Date.now() };
+  log(`in front ${JSON.stringify(seen)}`);
+  return seen;
+}
+
+/**
+ * The window has not been looked at since `since` (another program in front): no decision of the shell said active, so
+ * the page cannot have marked the conversation read, and the server says it is still unread.
+ */
+async function notLookedAt(
+  room: Room,
+  since: number,
+  label: string,
+): Promise<{ lastSeq: number; lastReadSeq: number }> {
+  const active = kinds(room.shell, 'presence', since).filter((e) => e.active === true);
+  expect(
+    active.length === 0,
+    `${label}: the window was active while another program was meant to be in front: ${JSON.stringify(active)}`,
+  );
+  const s = await readState(room.rig, room.reader, room.conversationId);
+  expect(
+    s.lastReadSeq < s.lastSeq,
+    `${label}: the conversation is already read: ${JSON.stringify(s)}`,
+  );
+  return s;
+}
+
+/**
+ * A second launch, as a person's (the Start menu, a shortcut) while another program is in front: the shell shows the
+ * window and makes its one request for the foreground (`ui::ask_foreground`). Waits for the shell's decision "active,
+ * in front" made after the launch, then reads the show's answer (`window.shown`) and asks the shell's probe which
+ * process holds the foreground, and logs all of it. The probe's answer is in the error when the decision does not
+ * come, so that a request Windows refused (the other program still in front) is told apart from a fault of the shell
+ * (the shell in front, its decision not following).
+ */
+async function launchAgain(
+  shell: Shell,
+  label: string,
+  log: (line: string) => void,
+): Promise<Record<string, unknown>> {
+  const since = Date.now();
+  // The second instance hands its start over to the running shell and exits 0 (as `basics` checks); anything else is a
+  // fault of the hand-over, not of the window's activation, and is said so before any decision is awaited.
+  const secondLaunch = await shell.second([]);
+  if (secondLaunch !== 0)
+    throw new Failure(
+      `${label}: the second launch did not hand over (exit ${String(secondLaunch)}); in front: ${JSON.stringify(holder(await probeNow(shell)))}`,
     );
+  let failure: unknown;
+  try {
+    await presenceAfter(shell, since, (e) => e.active === true && e.foreground === true);
+  } catch (e) {
+    failure = e;
+  }
+  // The show is logged when its steps are done; the decision follows the activation's messages, usually after it.
+  const shown = await shell
+    .waitFor('window.shown', (e) => e.t >= since, 5_000)
+    .catch(() => undefined);
+  const probe = await probeNow(shell);
+  const word = lastWord(shell);
+  const seen = {
+    label,
+    secondLaunch,
+    cause: shown?.cause,
+    foregroundGranted: shown?.foregroundGranted,
+    ...holder(probe),
+    word:
+      word === undefined
+        ? undefined
+        : {
+            t: word.t,
+            active: word.active,
+            foreground: word.foreground,
+            locked: word.locked,
+            disconnected: word.disconnected,
+          },
+  };
+  log(`hand-off ${JSON.stringify(seen)}`);
+  if (failure !== undefined) {
+    // The runner's own reason not to activate: the shell never decides active in a locked or disconnected session.
+    const runner =
+      word?.locked === true || word?.disconnected === true
+        ? ' (the shell reads the session as locked or disconnected: the runner, not the product)'
+        : '';
+    throw new Failure(
+      `${label}: ${failure instanceof Error ? failure.message : 'no decision'}${runner}; in front: ${JSON.stringify(seen)}`,
+    );
+  }
   return seen;
 }
 
 /**
  * A second launch is a person's act: its show makes one explicit request for the foreground (`ui::ask_foreground`),
- * and on the runner (no recent input, the foreground lock has expired) Windows grants it. A refusal fails the flow
- * even when the window came to the front another way: that request is the one a person's act relies on.
+ * and on the runner (no input ever, so the foreground lock time-out has expired) Windows grants it. A refusal fails the
+ * flow even when the window came to the front another way: that request is the one a person's act relies on. The
+ * runner's own reason to refuse would be a locked or disconnected session; the shell then never decides active, so
+ * that case ends in `launchAgain`, whose message names it.
  */
 function granted(seen: Record<string, unknown>): Record<string, unknown> {
   if (seen.foregroundGranted !== true)
-    throw new Error(
+    throw new Failure(
       `${String(seen.label)}: the shell's one request for the foreground was not granted: ${JSON.stringify(seen)}`,
     );
+  expect(
+    seen.shellInFront === true,
+    `${String(seen.label)}: granted and decided active, but the shell's probe says another window holds the foreground: ${JSON.stringify(seen)}`,
+  );
   return seen;
 }
 
 /**
- * The window really activated, then another program in front of it (a CI runner only: `DESKTOP_REAL_FOCUS=1`; on the
- * owner's machine the shell's window never takes the focus). Read while active; a message while the other program is
- * in front is not; activated again from a second launch, read.
+ * How many of `reader`'s conversations other than `conversationId` the page counts as unread, from the server's rows
+ * by the page's rule (`countsAsUnread` in @yanki/hooks; a conversation never opened holds no message, so its unread
+ * count is `lastSeq - lastReadSeq`). The seed leaves some of the reader's conversations unread; nobody writes to them
+ * in this flow, so this is the counter once the open conversation is read.
+ */
+async function countedElsewhere(rig: Rig, reader: number, conversationId: string): Promise<number> {
+  const sync = await rig.api(reader, '/api/v1/sync');
+  const rows = (
+    sync.body as {
+      conversations: {
+        id: string;
+        lastSeq: string;
+        lastReadSeq: string;
+        muted?: boolean;
+        notifyLevel?: string;
+        mentionCount?: number;
+        lastEveryoneSeq?: string;
+      }[];
+    }
+  ).conversations;
+  return rows.filter((c) => {
+    if (c.id === conversationId || c.muted === true) return false;
+    switch (c.notifyLevel ?? 'all') {
+      case 'none':
+        return false;
+      case 'mentions':
+        return (c.mentionCount ?? 0) > 0 || Number(c.lastEveryoneSeq ?? 0) > Number(c.lastReadSeq);
+      default:
+        return Number(c.lastSeq) > Number(c.lastReadSeq);
+    }
+  }).length;
+}
+
+/**
+ * The window really activated by a person's second launch, with another program in front each time (a CI runner only:
+ * `DESKTOP_REAL_FOCUS=1`; on the owner's machine the shell's window never takes the focus and nothing is started).
+ * 1. The person works in another program (Notepad, started before the shell) when the updater relaunches the shell: the
+ *    window is shown without the foreground, the open conversation stays unread and counted.
+ * 2. A second launch: the window comes to the front by the shell's one request, granted; the conversation is marked
+ *    read because of it and the counter drops to the other conversations' count (`countedElsewhere`).
+ * 3. Another program comes in front (a second Notepad): a message to the open conversation is not marked read, the
+ *    counter rises, the notification is raised.
+ * 4. A second launch again, the other program still in front (it is never ended before: ending it gives the
+ *    foreground to some other window, possibly the shell's, which would read the message before the launch asks):
+ *    granted, read, the counter back.
  */
 async function focus(ctx: Context): Promise<Record<string, unknown>> {
   if (process.env.DESKTOP_REAL_FOCUS !== '1')
@@ -978,9 +1179,13 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
         'needs a desktop session where the window may take the foreground (the CI runner, DESKTOP_REAL_FOCUS=1); this machine is not one',
     };
   const { rig } = ctx;
+  const log = (line: string) => {
+    ctx.log(line);
+  };
   const [reader, sender] = PEOPLE.focus;
   const data = await template(ctx, 'focus-template', reader, true);
   const edge = await edgePerson(rig, sender, join(ctx.out, 'edge-focus'));
+  const others: Other[] = [];
   try {
     const te = await textsOf(edge.page);
     await chatList(edge.page, te).waitFor({ timeout: 30_000 });
@@ -990,11 +1195,14 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
       (await who(rig, reader)).displayName,
     );
     await send(edge.page, te, 'ilk');
+    const base = await countedElsewhere(rig, reader, conversationId);
     const port = await freePort();
     // Started as the updater's relaunch: the first paint shows the window without asking for the foreground, so the
     // second launch below is a person's first activating show after a quiet one (README, "Pencerenin gösterilmesi ve
     // ön plan": the repaint to look for on that path).
     const focusData = copyOf(ctx, data, 'focus');
+    const first = startOther();
+    others.push(first);
     const shell = await launchShell({
       name: 'focus',
       data: focusData,
@@ -1004,48 +1212,53 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
     try {
       await shell.waitFor('bridge.hello', () => true, 60_000);
       const observer = await Observer.open(port, rig.front.origin);
-      const room: Room = {
-        rig,
-        shell,
-        observer,
-        reader,
-        conversationId,
-        send: (b) => send(edge.page, te, b),
-      };
-      // A second launch brings the window up as the person does: it takes the foreground.
-      const handOffs: Record<string, unknown>[] = [];
-      let at = Date.now();
-      await shell.second([]);
-      handOffs.push(
-        granted(
-          await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
-        ),
-      );
-      const first = await readAgain(room, 'activated', trayCount(shell));
-      const base = trayCount(shell);
-      // Another program comes in front.
-      at = Date.now();
-      const other = spawn('notepad.exe', [], { stdio: 'ignore' });
-      handOffs.push(
-        await handOff(
+      try {
+        const room: Room = {
+          rig,
           shell,
-          'another program in front',
-          at,
-          (e) => e.active === false && e.foreground === false,
-        ),
-      );
-      const unread = await arrivesUnread(room, 'another program in front');
-      other.kill();
-      at = Date.now();
-      await shell.second([]);
-      handOffs.push(granted(await handOff(shell, 'activated again', at, (e) => e.active === true)));
-      const again = await readAgain(room, 'activated again', base);
-      observer.close();
-      return { handOffs, first, unread, again };
+          observer,
+          reader,
+          conversationId,
+          send: (b) => send(edge.page, te, b),
+        };
+        // 1. Shown quietly behind the other program; the page has the conversation and counts it.
+        await shell.waitFor('window.shown', (e) => e.cause === 'UpdaterRelaunch', 30_000);
+        const inFront: Record<string, unknown>[] = [];
+        inFront.push(await seenInFront(shell, first, 'before the second launch', log));
+        await waitUntil(
+          `before the second launch: the counter counts the open conversation and the ${String(base)} others`,
+          () => trayCount(shell) === base + 1,
+          30_000,
+        ).catch((e: unknown) => {
+          throw new Failure(
+            `${e instanceof Error ? e.message : String(e)} (the counter is ${String(trayCount(shell))})`,
+          );
+        });
+        const unreadBefore = await notLookedAt(room, shell.spawnedAt, 'before the second launch');
+        // 2. Activated by a second launch.
+        const handOffs: Record<string, unknown>[] = [];
+        handOffs.push(granted(await launchAgain(shell, 'activated', log)));
+        const read = await readAgain(room, 'activated', base);
+        // 3. Another program in front; a message stays unread.
+        const second = startOther();
+        others.push(second);
+        const away = await seenInFront(shell, second, 'another program in front', log);
+        inFront.push(away);
+        const unread = await arrivesUnread(room, 'another program in front');
+        // From the decision "not active" on (the window was active until the other program came in front).
+        await notLookedAt(room, away.wordAt, 'another program in front');
+        // 4. Activated again by a second launch, the other program still in front.
+        handOffs.push(granted(await launchAgain(shell, 'activated again', log)));
+        const again = await readAgain(room, 'activated again', base);
+        return { base, unreadBefore, inFront, handOffs, read, unread, again };
+      } finally {
+        observer.close();
+      }
     } finally {
       await shell.quit();
     }
   } finally {
+    for (const other of others) other.end();
     await edge.close();
   }
 }

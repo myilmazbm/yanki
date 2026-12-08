@@ -1307,6 +1307,98 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   küçük resmin kendi denetimiyle ayrı gelir); `m4-files-av` birleşince bakılır.
 - **`main` doğrulandı** (2026-12-08 13:11Z, `f22d0f78`: .NET 1.949 test ve 20 atlanan, web 45 akış, kabuk 63 test iki
   kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **`m4-files-av` birleşti** (2026-12-08; yazıldı, bağımsız okundu, düzeltildi; karar turu da bağımsız okundu ve
+  düzeltildi; sözleşme kilidi liderin ayrı commit'iyle yenilendi: yalnız açıklamalar ve yönetim ayrıntısına eklenen
+  `content-missing` değeri değişti). Kararların dördü de kuruldu: yükleme sürerken reddedilen dosya zararlı listesinde
+  görünür (ek satırı o anda son hâliyle yazılır: içerik yok, özet yok, mesaja bağlanamaz, hiçbir iş onu "yapılacak"
+  saymaz; `createdAt` bu dosyada reddin anıdır); sağlayıcı hatası kanıtsız düğümde de yeniden denenir ve "taranamadı:
+  tarayıcı hatası" biter; indirme sürerken gelen "virüslü" yanıtı dosyayı zararlı bitirir ve yanıtı keser (baytlar aynı
+  yoldan gider; 100 MiB indirme önce 122/123 ms, sonra 125/110 ms); belgeler ve sözleşme açıklamaları kurala uyar. Turun
+  okuyucusunun bulduğu en önemli şey: reddedilen yüklemenin geçici dosyası silinemezse (aynı anda başka bir parça
+  yazılıyorsa) "içerik silindi" işaretleniyor ve virüslü dosya payda sonsuza dek kalabiliyordu; artık işaret yalnız
+  geçici dosya gerçekten gidince konur, kalanı temizlik geçişi siler. Ayrıca saklanan özetin yokluğu boş değer diye
+  okunuyordu (denetim satırına boş özet yazılabiliyordu); kaynağında düzeltildi.
+  Sonraki laboratuvar penceresinin denetim listesi paketin raporundadır (kanıtın 68 baytta ve 128 MiB sınırında
+  tutması, kanıtın kendiliğinden yenilenmesi, gerçek zamanlı koruma açık ve kapalıyken yükleme, gerçek paylaşımda
+  225/226'nın hangi adımda geldiği, paylaşım kesintisinin 503 kalması, takılan kanıt çağrısının 4323'ü).
+  Takip paketi `m4-files-followups` (başladı): bir dosyanın son durumu yazıldıktan sonra kalan adımların (denetim
+  satırı, olaylar, içeriğin kaldırılması) isteği yapan gitse de sonuna kadar koşması (parça adımında düzeltildi,
+  tamamlama adımında açık); bir kez düşen `files-unscanned` web akışı; iki küçük web notu (ekran okuyucu duyuru
+  bölgesinin hiç boşalmaması; paylaşım kesintisinde yükleme kutusunun nedenini söylememesi).
+- **`m4-desktop-installer-close` birleşti** (yazıldı, bağımsız okundu, düzeltildi). Kurulan: (a) kabuğu ne
+  sonlandırırsa sonlandırsın sayfa aynı sınırlı anı alır (oturum sonu iletisinde, ilk iletiden sayılan 300 ms'nin
+  kalanı kadar, en çok 1 sn; Windows bu iletilere beş saniye tanır). İncelemenin gösterdiği: taslaklar yazıldıkça zaten
+  saklanıyor (son değişiklikten 400 ms sonra); bu an olmadan kaybolabilecek olan yalnız son 400 ms'dir. (b) Kabuğun
+  kendi güncellemesi başarısız olursa paketin ölümcül hata eylemi kurulu kalan eski sürümü başlatır (hemen çalışan,
+  kişi adına çalışan bir eylem; paketin kuralları bozulmadı); Yankı tepside ya da öne geçmeden geri gelir, hata notu
+  gösterilir, kendiliğinden yeniden denenmez. Kabuğun başlatmadığı kurulum (BT masada, ya da paketi elle çalıştıran
+  kişi) için kabuk yalnız kurucunun kapatma isteğinde Windows'un Yeniden Başlatma Yöneticisi'ne kaydolur (çökme,
+  donma ve bilgisayarın yeniden başlaması için değil; kalıcı hiçbir şey yazılmaz). Her yolda tek kopya: çalışan
+  kabuğa ulaşan böyle bir başlatma pencere göstermez. Güncelleme turuna iki adım eklendi: geç başarısız olan kurulum
+  (gerçekten dosyalar değiştikten sonra düşen, koşunun kendi imzaladığı atılacak bir paket) ve makine kurulumunun
+  dışarıdan güncellenmesi.
+  **Liderin kararları:** (1) *Kabul edilen sınır, yöneticinin bilmesi gereken:* yazılım dağıtım aracı kurulumu SYSTEM
+  hesabıyla başka bir oturumdan çalıştırdığında Windows, kişinin oturumundaki Yankı'yı ne kapatabilir ne yeniden
+  başlatabilir (Microsoft'un belgesi). Açık Yankı açık kalır, kurulum 3010 ile biter, yeni sürüm bilgisayar yeniden
+  başlayınca çalışır. Bunu aşmanın yolu kurucunun içinde SYSTEM hesabıyla çalışan bir eylemdir; paketin kuralı bunu
+  yasaklar (kurucu bildirimsel ve denetlenebilir kalır) ve kural değişmez. BT güncellemeyi kimsenin çalışmadığı saatte
+  dağıtır ya da yeniden başlatmayı planlar; işletim belgesi 17.5 bunu söyler. Paket bu noktada incelemeden sonra
+  durup sormalıydı (görev öyle diyordu); karar şimdi verildi ve sahibe söylenir. (2) Yeniden Başlatma Yöneticisi'nin
+  kişinin kendi oturumundaki yeniden başlatması koşucuda gösterilemez (koşucunun kabuğu yükseltilmiş çalışır ve
+  Windows yükseltilmiş uygulamayı yeniden başlatmaz): adım bunu "gösterilmedi" diye yazar, belge "Microsoft'un
+  belgesinden çıkarılmıştır" der, ve K2b penceresinde gerçek bir istemci makinesinde elle bakılır (paket elle
+  çalıştırılır; Yankı kendiliğinden, tek kopya olarak, öne geçmeden geri gelmelidir). Görülene kadar bu yol kanıtlı
+  sayılmaz.
+- **Beşinci CI turu (2026-12-08, `2ac934a4`).** Deponun açık bağımlılık uyarısı kalmadı (0). İstemci işi ve masaüstü
+  kurulum işi yeşil (imzalı güncelleme turu üçüncü kez baştan sona geçti). Sunucu işi bir dosya yolu testinde düştü:
+  dosya ve küçük resmi yüklenmiş, denetlenmiş, öteki üye indirmişken iki yükleme oturumu satırından biri sayım anında
+  hâlâ tablodaydı (önceki dört koşuda geçmişti). Testin erken sayması mı, yoksa tamamlanmış bir dosyanın oturum
+  satırının geride kalabilmesi mi olduğunu paket `m4-ci-upload-session-row` (çalışıyor) kanıtıyla söyler. Çekirdeğin
+  önceki turda düşen dosya testi için `m4-ci-core-files-test` döndü: ürün doğru, test hatalıydı (reddedilen dosyanın
+  yanındaki sağlam dosya kendi başına biter; test, beklemediği bir durumu denetliyordu ve işlemcinin çeyreğinde onda on
+  düşüyordu); düzeltilmiş test yüzde yüz geçer ve "başarısız dosya varken mesaj kuyruğa girmez" denetimi artık
+  onaylanıp kuyruktan çıkmış bir mesajı da yakalar. Birleşmesi sıradaki doğrulamayladır.
+- **`main` doğrulandı** (2026-12-08 13:49Z, `2e9e234b`: dosya ve tarayıcı paketi, yenilenen kilit ve kurulum paketiyle;
+  .NET 1.965 test ve 20 atlanan (sözleşme 150, bütünleştirme 837, arama 103, birim 797, yük araçları 78), web 45 akış,
+  kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **Altıncı CI turu (2026-12-08, `66590d7a`): dosya ve kurulum paketleri koşucuda ilk kez koştu; yedi kırmızının
+  hepsi bir pakete ya da hazır bir düzeltmeye bağlandı.** Bilinen ve düzeltmesi bu kayıtla birleşen ikisi: çekirdeğin
+  dosya testi (`m4-ci-core-files-test`) ve `focus` akışı (`m4-desktop-focus-flow`: akış artık iki ikinci başlatmadan
+  önce de başka bir programın önde olduğunu görür ve önde bırakır, sayacı olması gereken değerle karşılaştırır,
+  devretmeyen başlatmayı ve kilitli ya da kopuk koşucu oturumunu adıyla söyler). Bilinen ve düzeltmesi birleşmeyi
+  bekleyen: dosya yolu testinin oturum satırı sayımı (`m4-ci-upload-session-row`: **ürün doğru, test erken sayıyordu**;
+  oturum satırı, hüküm yazılıp duyurulduktan sonra denetim işinin son adımı olarak silinir, bilerek; geride kalan
+  satırın maliyeti yoktur; veri modeli belgesi artık bu sırayı söyler). Yeni dördü: (1) bir uç nokta testinde düğüm
+  "açılmadan çıktı" ve (2) çok düğümlü bir testte gönderim "hizmet geçici olarak kullanılamıyor" yanıtını aldı:
+  `m4-ci-server-tests-3` (çalışıyor) ikisinin de testin mi ürünün mü kusuru olduğunu kanıtıyla söyler (yavaş
+  makinede açılamayan düğüm birinci derecede ürün kusuru olurdu); (3) web'in dosyalarda klavyeyle gezinme akışı resmin
+  "aç" düğmesini 15 sn'de bulamadı: `m4-files-followups`'ın turuna verilir (aynı akışlar); (4) güncelleme turunun yeni
+  adımı için bilerek bozulan paket imzalanamadı (koşumun değiştirme betiği dosyayı açık tutuyordu; geliştirme
+  makinesindeki ön denetim imzacının yerine dosyayı tek başına istemeyen bir vekil kullandığı için bunu göremezdi):
+  `m4-update-round-failpkg` (çalışıyor) koşumu düzeltir ve iki yeni adımı yeniden okur. Kurulum provası ve turun
+  `installrefused`'a kadarki adımları yine geçti.
+- **`main` doğrulandı** (2026-12-08 14:13Z, `630981ac`: çekirdek testi ve `focus` akışı düzeltmeleriyle; .NET 1.965
+  test ve 20 atlanan, web 45 akış, kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB;
+  kalan yok).
+- **Yedinci CI turu (2026-12-08, `bc4c044d`): CI'ın dört işi yeşil, masaüstü kabuk işi ilk kez bütünüyle yeşil.**
+  `focus` koşucuda geçti ve satırları beklenen gibidir: ikinci başlatmadan önce başka bir program önde ve kabuk "etkin
+  değil" diyor; ikinci başlatmada kabuğun tek açık isteği verildi (`foregroundGranted: true`, neden `PersonAct`),
+  pencere önde ve açık sohbet okundu; ikinci bir program öne geçince gelen mesaj okunmadı; sonraki ikinci başlatmada
+  yine verildi. Böylece kabuğun ön plan kuralı iki yönüyle de koşucuda kanıtlıdır: kendi kendine gösterilen pencere ön
+  planı almaz (`basics`), kişinin işi pencereyi olağan istekle öne getirir (`focus`). Kalan tek kırmızı güncelleme
+  turunun yeni adımıydı (bozulan paketin imzalanması).
+  `m4-update-round-failpkg` birleşti (yazıldı, bağımsız okundu, düzeltildi). Neden kanıtlandı: değiştirme betiği paketi
+  aynı süreçte imzalıyordu ve Windows Installer'ın otomasyon nesneleri (özet bilgisi ve her görünüm) çöp toplayıcı
+  çalışana dek dosyayı açık tutuyordu. Artık değişiklik kendi sürecinde yapılır ve o süreç biter; kopya ayrı bir
+  süreçte geri okunur (yalnız iki tabloda birer satır fazla, paket kodu kendisinin, başka her şey gerçek paketle
+  aynı); dosyanın tek başına açılabildiği görülür; ancak ondan sonra imzalanır (imzacının çevresinde yeniden deneme
+  yok). Geç başarısızlığın bizim eylemimizden geldiği Windows Installer'ın kendi olay kaydıyla doğrulanır. Tur, hangi
+  adımda düşerse düşsün, sonunda paketin kurulu kalan her ürününü ürün koduyla kaldırır ve neyi kaldırdığını yazar
+  (önceki düşüşte eski sürüm koşucuda kurulu kalmıştı). Koşumun komut çıktısı artık alt sürecin boruları kapanınca
+  okunur (çıkışta okumak eksik çıktı verebiliyordu).
+  `m4-ci-upload-session-row` birleşti (yukarıda).
+- **`main` doğrulandı** (2026-12-08 15:15Z, `40581acd`: .NET 1.965 test ve 20 atlanan, web 45 akış, kabuk 68 test iki
+  kez, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

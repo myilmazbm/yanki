@@ -2897,10 +2897,18 @@ bunların hiçbiri yapılmaz (K13).
     kurucunun gerçek ret kodunu görür, uygulama açık kalır; ilke kaldırılır.
   - **Kabuk kapandıktan sonra kurulum hatası** (`installfailed`): B'nin bu koşuya özgü, atılabilir bir kopyası (tur onu
     Windows Installer'ın kendi nesnesiyle değiştirir: `InstallFinalize`'tan hemen önce, betik yürütülürken başarısız
-    olan tek bir ertelenmiş eylem (`cmd.exe /c exit 1`; A kaldırılıp B'nin dosyaları yazıldıktan sonra, A'yı yalnız geri
-    alma yerine koyar), kendine ait bir paket kodu, sonra koşunun imzalayanıyla yeniden imzalar; gerçek B'ye
-    dokunulmaz) sunulur. A onu devreder, kurucu A'yı
+    olan tek bir ertelenmiş eylem (`YankiCiFailLate`, `cmd.exe /c exit 1`; A kaldırılıp B'nin dosyaları yazıldıktan
+    sonra, A'yı yalnız geri alma yerine koyar) ve kendine ait bir paket kodu; gerçek B'ye dokunulmaz) sunulur. Kopyayı
+    değiştiren betik kendi sürecinde koşar ve imzadan önce biter (`failingpackage`): Windows Installer'ın görünüm, özet
+    bilgisi ve veritabanı nesneleri dosyayı .NET onları bıraktığında kapatır, süreç bitince ise Windows hepsini kapatır.
+    İlk gerçek koşu (2026-12-08) aynı süreçte imzaladı ve signtool dosyayı kullanımda buldu. Betik bittikten sonra kopya
+    ayrı bir süreçte salt okunur geri okunur ve gerçek B ile karşılaştırılır: paket kodu betiğin yazdığıdır ve B'ninki
+    değildir, `YankiCiFailLate` CustomAction'da (tür 1058) ve InstallExecuteSequence'ta betiğin yazdığı yerdedir
+    (InstallFiles ile InstallFinalize arasında), bu iki tabloda birer satır fazla, öbür her tablonun satır sayısı B'ninkiyle
+    aynıdır; bir fark durumu düşürür. Sonra kopya ayrı bir süreçte paylaşımsız açılabilmelidir (açılamazsa durum düşer ve tutanı tur dışında bir şey olarak adlandırır; kaç denemede
+    açıldığı yazılır), en son ayrı bir süreçte koşunun imzalayanıyla yeniden imzalanır. A onu devreder, kurucu A'yı
     kapatır, kurulum hatayla biter; paketin ölümcül hata eylemi kurulu kalan A'yı `--after-update` ile başlatır. Beklenen:
+    Windows Installer'ın uygulama günlüğündeki kaydı (olay 11722) başarısız eylem olarak `YankiCiFailLate`'i adlandırır,
     A tepside geri gelir, durum "failed", tepsi menüsünde "bir kez daha dene" var, A'nın ilk bakışı aynı paketi yeniden
     devretmez ("earlier attempts failed"), kurulu dosya A'dır, tek bir `yanki-desktop.exe` çalışır.
   - Oturumu açık A, B'yi bulur, WebView2'nin yığınıyla indirir (WinHTTP'ye düşerse durum başarısızdır), imzaları
@@ -2933,7 +2941,13 @@ bunların hiçbiri yapılmaz (K13).
     durum kanıtlamaz); gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
     oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
 
-  Her durum sert denetimdir: biri düşerse iş kırmızıdır. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
+  Her durum sert denetimdir: biri düşerse iş kırmızıdır ve tur orada durur. Tur nasıl biterse bitsin sonunda kendi
+  güvenlik ağı koşar: paketin UpgradeCode'una ait, kullanıcıya ya da makineye kurulu kalan her ürünü ürün koduyla
+  kaldırır (paket yoluyla değil: kurulu kalan, kendi paket kodu olan başarısız kopya olabilir; süren bir kurulum 1618
+  dönerse beş dakikaya kadar yeniden dener; kaldırmadan önce hâlâ çalışan `yanki-desktop.exe`'den `--quit` ile çıkmasını
+  ister, 60 saniyede çıkmayanı durdurur), turun bir anlığına koyduğu iki makine ilkesinden kalanı siler ve ne
+  bulduğunu `clean-up:` satırlarıyla yazar; kurulu ürünler listelenemezse temiz demez, "bilinmiyor" yazar ve kaldırmadan
+  sonra listeyi yeniden okur. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
   beklenen ve görülen sonucuyla işin özet sayfasına yazılır (ad, yol, anahtar yok). Bu iş hiçbir sır okumaz (okuyacak
   sır yoktur), önbellek kullanmaz, hiçbir şey yüklemez.
 
@@ -2954,7 +2968,8 @@ kimlik sağlayıcısıyla oturum açma (koşucudaki oturum tohumlanmış kullan�
 WPAD (iki indirme yolu, vekil çözümleyici anahtarı açık ve kapalı, kimlik soran vekil); özel CA'lı https düğüm
 (koşucuda düğüm 127.0.0.1 üzerinde http'dir); standart (yönetici olmayan) hesapla yükseltme istemeden kurulum
 (koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup İlkesi, makine kapsamında güncellemenin BT'ce yapılması);
-1618 (başka kurulum sürerken) ve kabuk kapandıktan sonra başarısız olan bir kurulumdan sonra eski sürümün açılması;
+1618 (başka kurulum sürerken); kabuk kapandıktan sonra başarısız olan bir kurulumdan sonra eski sürümün açılması
+`installfailed` ilk kez geçene kadar (2026-12-08'deki ilk koşusunda başarısız paket imzalanamadı, durum koşmadı);
 imza anahtarının gerçek bir donanım modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki anahtar Windows'un
 yazılım anahtar deposundadır; bulunuşu ve kullanılışı aynı yoldandır); gerçek bildirimler ve sistem tarayıcısı;
 internete çıkışı olmayan makine. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
