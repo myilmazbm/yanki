@@ -20,12 +20,20 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { Page } from 'playwright-core';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, expect, profileProcesses, readLog, waitUntil, withShell } from './lib.ts';
+import {
+  attach,
+  desktopRoot,
+  expect,
+  profileProcesses,
+  readLog,
+  waitUntil,
+  withShell,
+} from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Context } from './scenarios.ts';
@@ -730,17 +738,22 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   );
 
   /**
-   * The installed product build, started as start at sign-in starts it; its entries in the shell's own log. It is
-   * given no `WEBVIEW2_*` variable, so that a variable cannot stand in the policy's way (`debugPortPolicy`).
+   * The installed product build, started as start at sign-in starts it (or, with `how`, another installed copy and
+   * other switches: the machine case starts the per-machine copy as a person does, without a switch); its entries in
+   * the shell's own log. It is given no `WEBVIEW2_*` variable, so that a variable cannot stand in the policy's way
+   * (`debugPortPolicy`).
    */
   let current: { pid: number | undefined; exitCode: () => number | null } | undefined;
-  const start = (name: string) => {
+  const start = (
+    name: string,
+    how: { exe: string; args: string[] } = { exe, args: ['--background'] },
+  ) => {
     ctx.log(`${name}: starting the installed shell`);
     const startedAt = Date.now();
     const childEnv: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(env))
       if (!k.toUpperCase().startsWith('WEBVIEW2_')) childEnv[k] = v;
-    const child = spawn(exe, ['--background'], {
+    const child = spawn(how.exe, how.args, {
       stdio: 'ignore',
       windowsHide: true,
       env: childEnv,
@@ -904,7 +917,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     snapshot = lines;
   };
   /** Asks every running copy to quit (the single-instance channel), then waits for it and its WebView2 processes. */
-  const quit = async () => {
+  const quit = async (installed = exe) => {
     // The diagnosis must never keep the shell from being asked to quit: a copy left running would make the next
     // case's start reach it over the single-instance channel, and its failure would hide where the run stopped.
     try {
@@ -915,7 +928,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
       ];
     }
     current = undefined;
-    await command(exe, ['--quit'], 30_000);
+    await command(installed, ['--quit'], 30_000);
     await waitUntil('the shell exited', async () => (await desktopProcesses()) === 0, 60_000);
     const profile = join(local, 'WebView2');
     await waitUntil(
@@ -925,6 +938,71 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
     );
   };
   const handedOver = (p: Product) => p.entries().some((e) => e.kind === 'update.handed-over');
+  /**
+   * How a run ended after `from` (a hand-over, an installation started by the round), from its lines up to the first
+   * start of another process (the log is one file for every start; the harness starts nothing meanwhile, so that start
+   * is the installer's). Ended by the installer means the orderly way out: Windows's `session-end` (a query alone, or a
+   * called-off end, is not an end), the page's moment (`presence.session-grace`, written before the end is passed on),
+   * then the shell's own `process.exit`, and the process ending with code 0. A shell Restart Manager had to force (it
+   * hung or failed after the query) has none of the last three.
+   */
+  const endOf = (p: Product, from: number) => {
+    const all = p.entries();
+    // The time bound alone tells the next start from this run's own (which precedes `from`); a pid is not compared,
+    // Windows may give the next process the pid this one just freed.
+    const next = all.find((e) => e.kind === 'process.start' && e.t >= from);
+    const lines = all.filter((e) => e.t >= from && (next === undefined || e.t < next.t));
+    const ownWatch = lines.find((e) => e.kind === 'update.installer-running');
+    const sessionEnds = lines.filter((e) => e.kind === 'presence.session-end' && e.test === false);
+    const endWord = sessionEnds.find((e) => e.what === 'session-end');
+    const grace =
+      endWord === undefined
+        ? undefined
+        : lines.find(
+            (e) => e.kind === 'presence.session-grace' && e.test === false && e.t >= endWord.t,
+          );
+    const exitLine = lines.find(
+      (e) => e.kind === 'process.exit' || e.kind === 'process.exit-forced',
+    );
+    const exitAfterEnd =
+      grace === undefined
+        ? undefined
+        : lines.find((e) => e.kind === 'process.exit' && e.t >= grace.t);
+    const byInstaller = exitAfterEnd !== undefined && p.exitCode() === 0;
+    const closeApp = sessionEnds.some((e) => e.closeApp === true);
+    const registered = lines.find((e) => e.kind === 'restart.registered');
+    const notRegistered = lines.find((e) => e.kind === 'restart.not-registered');
+    const ms = (e: Entry) => String(Math.round(e.t - from));
+    const how =
+      ownWatch !== undefined
+        ? `its own watch (installer under way at ${text(ownWatch.ms)} ms, then it quit)`
+        : byInstaller && grace !== undefined
+          ? `ended by the installer (${sessionEnds.map((e) => text(e.what)).join(', ')} from ${ms(sessionEnds[0] ?? grace)} ms, close request of an installation: ${closeApp ? 'yes' : 'no'}; the page's moment ${text(grace.waitedMs)} ms; then process.exit)`
+          : undefined;
+    const notEnded =
+      sessionEnds[0] === undefined
+        ? 'neither by its own watch nor by the installer'
+        : `not in order: Windows's ${sessionEnds.map((e) => text(e.what)).join(', ')} from ${ms(sessionEnds[0])} ms, but no session-end, page's moment and process.exit in that order with exit code 0`;
+    const exit = `${exitLine === undefined ? 'no exit line' : `${exitLine.kind} ${ms(exitLine)} ms after`}, process exit code ${String(p.exitCode())}`;
+    const restart =
+      registered !== undefined
+        ? `registered for Restart Manager's restart (${registered.ok === true ? 'ok' : 'failed'}${registered.background === true ? ', tray' : ''})`
+        : notRegistered !== undefined
+          ? `not registered for a restart (${text(notRegistered.reason)})`
+          : 'no restart registration line';
+    return {
+      next,
+      lines,
+      ownWatch,
+      byInstaller,
+      grace,
+      closeApp,
+      registered,
+      notRegistered,
+      text: `${how ?? notEnded} (${exit}); ${restart}`,
+      ok: how !== undefined,
+    };
+  };
   const text = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
   const describe = (e: Entry) =>
     `${e.kind}${e.step === undefined ? '' : ` at ${text(e.step)}`}${e.reason === undefined ? '' : `: ${text(e.reason)}`}`;
@@ -1236,6 +1314,78 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   rmSync(join(local, 'update-state.json'), { force: true });
   rmSync(join(local, 'updates'), { recursive: true, force: true });
 
+  // 6b. The installation fails after Restart Manager closed A (a throw-away package of this run: B with one action
+  // that fails just before InstallFinalize, re-signed by the run's signer; the real B is not touched). The package's
+  // fatal-error action starts the installed version, which is A again: in the tray as it was, the failure shown, the
+  // tray offering one more try, nothing handed over again on its own, exactly one instance.
+  const failing = await failingPackage(msiB, join(ctx.out, 'failing'));
+  served((await signed(3, versionB, failing)).served, readFileSync(failing));
+  await attempt(
+    'installfailed',
+    `a package that fails after A was closed: ${versionA} running again (started by the package's fatal-error action with --after-update, in the tray), the failure shown, one more try offered, nothing handed over again, one instance`,
+    async () => {
+      const p = start('installfailed');
+      try {
+        const handed = await p.waitFor('update.handed-over', () => true, lookTimeout);
+        await waitUntil('version A ended after the hand-over', () => p.exitCode() !== null, 60_000);
+        const back = await p.waitFor('process.start', (e) => e.t >= handed.t, 3 * 60_000);
+        const begin = await p.waitFor(
+          'update.start',
+          (e) => e.t >= back.t && e.afterUpdate === true,
+          60_000,
+        );
+        const failedState = await p
+          .waitFor('update.state', (e) => e.t >= back.t && e.state === 'failed', 60_000)
+          .catch(() => undefined);
+        const offered = await p
+          .waitFor(
+            'tray.menu',
+            (e) => e.t >= back.t && Array.isArray(e.items) && e.items.includes('update-retry'),
+            60_000,
+          )
+          .catch(() => undefined);
+        // Its first look (20 s to 3 min after its start) finds the same package and does not hand it over again.
+        const look = await p
+          .waitFor(
+            'update.not-installing',
+            (e) => e.t >= back.t && e.reason === 'earlier attempts failed',
+            lookTimeout,
+          )
+          .catch(() => undefined);
+        const again = p.entries().some((e) => e.kind === 'update.handed-over' && e.t > handed.t);
+        const endA = endOf(p, handed.t);
+        const instances = await desktopProcesses();
+        const installed = await fileVersion(exe);
+        return {
+          observed: [
+            `version A ended: ${endA.text}`,
+            `started again ${String(Math.round(back.t - handed.t))} ms after the hand-over: version ${text(back.version)}, --after-update: yes, in the tray: ${begin.background === true ? 'yes' : 'no'}, last attempt ${text(begin.last)}`,
+            `state failed: ${failedState === undefined ? 'no' : 'yes'}; one more try offered: ${offered === undefined ? 'no' : 'yes'}`,
+            `its look: ${look === undefined ? 'did not end with "earlier attempts failed"' : 'not handed over again (earlier attempts failed)'}; handed over again: ${again ? 'yes' : 'no'}`,
+            `installed file version ${installed}; yanki-desktop.exe processes ${String(instances)}`,
+          ].join('; '),
+          ok:
+            endA.ok &&
+            endA.registered === undefined &&
+            back.version === versionA &&
+            begin.background === true &&
+            begin.last === 'Failed' &&
+            failedState !== undefined &&
+            offered !== undefined &&
+            look !== undefined &&
+            !again &&
+            installed === versionA &&
+            instances === 1,
+        };
+      } finally {
+        await quit();
+      }
+    },
+  );
+  rig.front.intercept = null;
+  rmSync(join(local, 'update-state.json'), { force: true });
+  rmSync(join(local, 'updates'), { recursive: true, force: true });
+
   // 7. The update itself. 8. B's window keeps the session (checked while B, started by the installer, runs).
   let sessionAfter: { observed: string; ok: boolean } = {
     observed: 'not reached (the update did not complete)',
@@ -1259,9 +1409,11 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
         const route = download?.route;
         const firstPathError = download?.firstPathError;
         // After the hand-over version A ends one of two ways, both right: Windows Installer's Restart Manager ends it
-        // (the package asks for it, `MSIRMSHUTDOWN=1`; the shell leaves through its session-end handler), or its own
-        // watch sees the installer still under way after `WATCH_INSTALLER_MS` (`update.installer-running`) and it
-        // quits. The process waited for is the one this case started, by its handle: never another start's.
+        // (the package asks for it, `MSIRMSHUTDOWN=1`; the shell leaves through its session-end handler, which gives the
+        // page its moment), or its own watch sees the installer still under way after `WATCH_INSTALLER_MS`
+        // (`update.installer-running`) and it quits. The process waited for is the one this case started, by its
+        // handle: never another start's. The run handed the package over itself, so it must not register for Restart
+        // Manager's restart (the package's start is the one way back: one instance).
         await waitUntil('version A ended after the hand-over', () => p.exitCode() !== null, 60_000);
         const endedAt = Date.now();
         const applied = await p.waitFor(
@@ -1269,46 +1421,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           (e) => e.version === versionB,
           10 * 60_000,
         );
-        // A's lines are those after its hand-over and before the first start of another process (the log is one file
-        // for every start; the harness starts nothing while this case waits, so that start is the installer's).
         const all = p.entries();
-        // The time bound alone tells the installer's start from A's own (A's `process.start` precedes the hand-over);
-        // a pid is not compared, Windows may give B the pid A just freed.
-        const startB = all.find((e) => e.kind === 'process.start' && e.t >= handed.t);
-        const linesA = all.filter(
-          (e) => e.t >= handed.t && (startB === undefined || e.t < startB.t),
-        );
-        const ownWatch = linesA.find((e) => e.kind === 'update.installer-running');
-        // Windows's own word (not a test run's): `session-query`, then `session-end`.
-        const sessionEnds = linesA.filter(
-          (e) => e.kind === 'presence.session-end' && e.test === false,
-        );
-        const sessionEnd = sessionEnds[0];
-        const exitLine = linesA.find(
-          (e) => e.kind === 'process.exit' || e.kind === 'process.exit-forced',
-        );
-        // Ended by the installer means the orderly way out: Windows's `session-end` (a query alone, or a called-off
-        // end, is not an end), then the shell's own `process.exit` after it, and the process ending with code 0. A
-        // shell Restart Manager had to force (it hung or failed after the query) has none of the last two.
-        const endWord = sessionEnds.find((e) => e.what === 'session-end');
-        const exitAfterEnd =
-          endWord === undefined
-            ? undefined
-            : linesA.find((e) => e.kind === 'process.exit' && e.t >= endWord.t);
-        const byInstaller =
-          endWord !== undefined && exitAfterEnd !== undefined && p.exitCode() === 0;
-        // A session end after the own watch's line is the installer meeting a shell already leaving: still the watch.
-        const ending =
-          ownWatch !== undefined
-            ? `its own watch (installer under way at ${text(ownWatch.ms)} ms, then it quit)`
-            : byInstaller
-              ? `ended by the installer (${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(endWord.t - handed.t))} ms after the hand-over, then process.exit)`
-              : undefined;
-        const notEnded =
-          sessionEnd === undefined
-            ? 'neither by its own watch nor by the installer'
-            : `not in order: Windows's ${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(sessionEnd.t - handed.t))} ms after the hand-over, but no session-end followed by process.exit and exit code 0`;
-        const exitA = `${exitLine === undefined ? 'no exit line' : `${exitLine.kind} ${String(Math.round(exitLine.t - handed.t))} ms after the hand-over`}, process exit code ${String(p.exitCode())}, seen ${String(Math.round(endedAt - handed.t))} ms after the hand-over`;
+        const endA = endOf(p, handed.t);
+        const startB = endA.next;
         // Started by the installer: a process other than the one this case started, with `--after-update` (the
         // harness never gives that switch), after the hand-over.
         const restarted =
@@ -1340,6 +1455,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
             // A request still in flight has no status yet: it is not an answer.
             (r.session !== session || (r.status !== undefined && r.status !== 200)),
         );
+        // Exactly one instance once B settled: the package's start and nothing else (A did not register for a restart).
+        await sleep(10_000);
+        const instances = await desktopProcesses();
         sessionAfter = {
           observed: `B (${text(applied.version)}, started by the installer) asked for its session with the signed-in user's cookie: ${answered ? 'answered 200' : 'not within 90 s'}; other session answers after the update: ${String(otherSessions.length)}; requests of the sign-in page or a sign-in since the user was signed in: ${String(signIns.length)}`,
           ok: answered && otherSessions.length === 0 && signIns.length === 0,
@@ -1348,17 +1466,20 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           observed: [
             `A signed in before the update: ${signedInA ? 'yes' : 'no'}`,
             `handed over ${text(handed.version)} (download route ${text(route)}${firstPathError === undefined || firstPathError === null ? '' : `, first path failed: ${text(firstPathError)}`})`,
-            `version A ended: ${ending ?? notEnded} (${exitA})`,
+            `version A ended: ${endA.text}, seen ${String(Math.round(endedAt - handed.t))} ms after the hand-over`,
             `the installer started ${startB === undefined ? 'no other process' : `pid ${text(startB.pid)} (version ${text(startB.version)}), ${String(Math.round(startB.t - handed.t))} ms after the hand-over`}`,
             `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}, installation kind ${text(restarted?.installKind)}`,
             `applied ${text(applied.version)}, installed file version ${runningB}`,
             `pinned origin kept: ${pinKept ? 'yes' : 'no'}`,
             `WebView2 profile kept: ${profileKept ? 'yes' : 'no'}`,
+            `yanki-desktop.exe processes 10 s after: ${String(instances)}`,
           ].join('; '),
           ok:
             signedInA &&
             route === 'devtools' &&
-            ending !== undefined &&
+            endA.ok &&
+            endA.registered === undefined &&
+            instances === 1 &&
             startB?.version === versionB &&
             restarted?.background === true &&
             restarted.installKind === 'user' &&
@@ -1444,7 +1565,255 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
 
   const removed = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-b');
   record('uninstalled', 'msiexec /x exits 0', `exit ${String(removed)}`, removed === 0);
+
+  // 11. A per-machine installation updated from outside while a person's Yanki runs, the way IT does it at the desk
+  // or a person runs the package elevated: in the person's own session. (A deployment tool runs as SYSTEM in session
+  // 0, where Restart Manager cannot close an application of another session (RmShutdown, "Remarks"): the runner has
+  // one session and cannot stage that.) A is started as a person starts it (the window shown); the page hides itself
+  // busy for a moment and writes a marker when it learns it is hidden, as the drafts' store does; A has run for more
+  // than a minute (RegisterApplicationRestart: "only ... if it has been running for a minimum of 60 seconds"). Then B
+  // is installed for the machine. Expected: A leaves through its session-end handler with the installer's close
+  // request, registers for Restart Manager's restart and gives the page its moment; the marker is in the origin's
+  // storage at the next start. Restart Manager restarts no application that runs elevated (RmRestart, "Remarks"), and
+  // the runner's shell runs elevated: a restart is therefore not expected here; if one comes, it must be one instance
+  // of B, started quietly by the installer.
+  await attempt(
+    'machineclose',
+    `${versionA} per machine, the window shown, updated to ${versionB} for the machine from the person's session: A ended by the installer's close request in order, registered for a restart, the page's moment used (a marker the hidden page wrote after 150 ms of work is kept); restart: ${elevated ? 'none expected (the shell runs elevated)' : 'one instance of B, quietly'}`,
+    async () => {
+      const installedM = await msiexec(
+        ['/i', msiA, '/qn', '/norestart', 'ALLUSERS=1', `SERVER_URL=${rig.front.origin}/`],
+        'install-a-machine',
+      );
+      expect(
+        installedM === 0,
+        `the per-machine installation of A ended with ${String(installedM)}`,
+      );
+      const exeM = join(
+        await regValue('HKLM\\SOFTWARE\\Yanki\\Desktop', 'InstallDir'),
+        'yanki-desktop.exe',
+      );
+      const GRACE_DB = 'yanki-ci-grace-marker';
+      const GRACE_KEY = 'yanki.ci.graceMarker';
+      try {
+        const port = await freePort();
+        const closed = await debugPortPolicy(port, async () => {
+          const p = start('machineclose', { exe: exeM, args: [] });
+          try {
+            const { browser, page } = await attach(port, rig.front.origin, 90_000);
+            try {
+              await waitUntil(
+                'the page is visible',
+                async () => (await page.evaluate(() => document.visibilityState)) === 'visible',
+                60_000,
+              );
+              await page.evaluate(
+                ([db, key]) => {
+                  document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState !== 'hidden') return;
+                    const end = performance.now() + 150;
+                    while (performance.now() < end);
+                    const at = Date.now();
+                    localStorage.setItem(key, String(at));
+                    const open = indexedDB.open(db, 1);
+                    open.onupgradeneeded = () => {
+                      open.result.createObjectStore('m');
+                    };
+                    open.onsuccess = () => {
+                      const conn = open.result;
+                      const tx = conn.transaction('m', 'readwrite');
+                      tx.objectStore('m').put(at, 'hidden');
+                      tx.oncomplete = () => {
+                        conn.close();
+                      };
+                    };
+                  });
+                },
+                [GRACE_DB, GRACE_KEY] as const,
+              );
+            } finally {
+              await browser.close();
+            }
+            const ran = Date.now() - p.startedAt;
+            if (ran < 70_000) await sleep(70_000 - ran);
+            const from = Date.now();
+            const code = await msiexec(
+              ['/i', msiB, '/qn', '/norestart', 'ALLUSERS=1'],
+              'update-machine',
+            );
+            await waitUntil('A ended', () => p.exitCode() !== null, 60_000).catch(() => undefined);
+            // Windows Installer restarts registered applications after the installation: wait for one for 30 s.
+            const again = await p
+              .waitFor('process.start', (e) => e.t >= from, 30_000)
+              .catch(() => undefined);
+            await sleep(5_000);
+            const instances = await desktopProcesses();
+            const end = endOf(p, from);
+            const begin =
+              again === undefined
+                ? undefined
+                : p.entries().find((e) => e.kind === 'update.start' && e.t >= again.t);
+            const shown =
+              again === undefined
+                ? undefined
+                : p.entries().find((e) => e.kind === 'window.shown' && e.t >= again.t);
+            return { code, end, again, begin, shown, instances, version: await fileVersion(exeM) };
+          } finally {
+            await quit(exeM);
+          }
+        });
+        // The marker, read at the next start (B, for the machine).
+        const port2 = await freePort();
+        const marker = await debugPortPolicy(port2, async () => {
+          start('machineclose-marker', { exe: exeM, args: ['--background'] });
+          try {
+            const { browser, page } = await attach(port2, rig.front.origin, 90_000);
+            try {
+              return await page.evaluate(
+                async ([db, key]) => {
+                  const fromStorage = localStorage.getItem(key);
+                  const names = (await indexedDB.databases()).map((d) => d.name);
+                  const fromDb = names.includes(db)
+                    ? await new Promise<unknown>((ok) => {
+                        const open = indexedDB.open(db);
+                        open.onerror = () => {
+                          ok(null);
+                        };
+                        open.onsuccess = () => {
+                          const conn = open.result;
+                          try {
+                            const get = conn
+                              .transaction('m', 'readonly')
+                              .objectStore('m')
+                              .get('hidden');
+                            get.onsuccess = () => {
+                              conn.close();
+                              ok(get.result);
+                            };
+                            get.onerror = () => {
+                              conn.close();
+                              ok(null);
+                            };
+                          } catch {
+                            conn.close();
+                            ok(null);
+                          }
+                        };
+                      })
+                    : null;
+                  return { fromStorage, fromDb: typeof fromDb === 'number' ? fromDb : null };
+                },
+                [GRACE_DB, GRACE_KEY] as const,
+              );
+            } finally {
+              await browser.close();
+            }
+          } finally {
+            await quit(exeM);
+          }
+        });
+        const { code, end, again, begin, shown, instances, version } = closed;
+        const restartOk =
+          again === undefined
+            ? elevated
+            : instances === 1 &&
+              again.version === versionB &&
+              begin?.afterUpdate === true &&
+              shown?.activate !== true;
+        const markerKept = marker.fromDb !== null;
+        return {
+          observed: [
+            `msiexec ${String(code)}, installed file version ${version}`,
+            `A ended: ${end.text}`,
+            `restarted: ${again === undefined ? `no${elevated ? ' (the shell runs elevated: RmRestart restarts no elevated application)' : ''}` : `version ${text(again.version)}, --after-update: ${begin?.afterUpdate === true ? 'yes' : 'no'}, window shown asking for the foreground: ${shown?.activate === true ? 'yes' : 'no'}`}; yanki-desktop.exe processes ${String(instances)}`,
+            `the hidden page's marker after 150 ms of work: IndexedDB ${markerKept ? `yes (written ${String(Math.round((marker.fromDb ?? 0) - (end.grace?.t ?? 0)))} ms from the end of the page's moment)` : 'no'}, localStorage ${marker.fromStorage === null ? 'no' : 'yes'}`,
+          ].join('; '),
+          ok:
+            code === 0 &&
+            version === versionB &&
+            end.ok &&
+            end.closeApp &&
+            end.registered?.ok === true &&
+            restartOk &&
+            markerKept,
+        };
+      } finally {
+        const removedM = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-machine');
+        ctx.log(`machineclose: the per-machine copy removed (msiexec /x ${String(removedM)})`);
+      }
+    },
+  );
   return { versionA, versionB, installKind, cases };
+}
+
+/** `failingPackage`'s script: copy, one error action before InstallFinalize, commit, sign again. */
+const FAILING_SCRIPT = String.raw`param([string] $Msi, [string] $Copy, [string] $Sign, [string] $Signer)
+$ErrorActionPreference = 'Stop'
+Copy-Item -LiteralPath $Msi -Destination $Copy -Force
+function Invoke-Com($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) {
+    return $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments)
+}
+$installer = New-Object -ComObject WindowsInstaller.Installer
+# 1: msiOpenDatabaseModeTransact. No name below is a reserved word of Windows Installer's SQL: no quotes needed.
+$db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($Copy, 1)
+function Invoke-Sql([string] $Sql) {
+    $view = Invoke-Com $db 'OpenView' 'InvokeMethod' @($Sql)
+    Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
+    return $view
+}
+function Close-View($View) { Invoke-Com $View 'Close' 'InvokeMethod' $null | Out-Null }
+function Get-Ints([string] $Sql) {
+    $view = Invoke-Sql $Sql
+    $out = @()
+    while ($null -ne ($row = Invoke-Com $view 'Fetch' 'InvokeMethod' $null)) {
+        $out += [int](Invoke-Com $row 'IntegerData' 'GetProperty' @(1))
+    }
+    Close-View $view
+    return $out
+}
+$finalize = @(Get-Ints "SELECT Sequence FROM InstallExecuteSequence WHERE Action = 'InstallFinalize'")[0]
+$before = @(Get-Ints 'SELECT Sequence FROM InstallExecuteSequence' | Where-Object { $_ -lt $finalize } | Sort-Object)[-1]
+if ($finalize - $before -lt 2) { throw "no free sequence number before InstallFinalize ($before, $finalize)" }
+$sequence = $finalize - 1
+Close-View (Invoke-Sql "INSERT INTO CustomAction (Action, Type, Source, Target) VALUES ('YankiCiFailLate', 19, '', 'CI: this package fails on purpose after the running application was closed')")
+Close-View (Invoke-Sql "INSERT INTO InstallExecuteSequence (Action, Condition, Sequence) VALUES ('YankiCiFailLate', '', $sequence)")
+Invoke-Com $db 'Commit' 'InvokeMethod' $null | Out-Null
+[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+& $Sign -Path $Copy -CertificateThumbprint $Signer
+if (-not $?) { exit 1 }
+`;
+
+/**
+ * The round's throw-away failing package (case `installfailed`): a copy of `msi` with one custom action of type 19
+ * (an error that ends the installation) sequenced just before InstallFinalize, so the installation fails after
+ * Restart Manager closed the running application (InstallValidate), then signed again by the run's signer
+ * (`DESKTOP_CI_SIGNER`, Sign-DesktopPackage.ps1). The database is changed through Windows Installer's own automation
+ * object; the real package is not touched. Returns the copy's path.
+ */
+async function failingPackage(msi: string, folder: string): Promise<string> {
+  const signer = process.env.DESKTOP_CI_SIGNER;
+  expect(signer !== undefined && signer !== '', 'DESKTOP_CI_SIGNER is not set');
+  mkdirSync(folder, { recursive: true });
+  const copy = join(folder, basename(msi));
+  const scriptFile = join(folder, 'make-failing.ps1');
+  writeFileSync(scriptFile, FAILING_SCRIPT);
+  const sign = join(desktopRoot, '..', '..', '..', 'deploy', 'desktop', 'Sign-DesktopPackage.ps1');
+  const r = await command('pwsh', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-File',
+    scriptFile,
+    '-Msi',
+    msi,
+    '-Copy',
+    copy,
+    '-Sign',
+    sign,
+    '-Signer',
+    signer,
+  ]);
+  expect(r.code === 0, `the failing package could not be made:\n${r.output}`);
+  return copy;
 }
 
 /** Runs a program to its end (or `timeoutMs`); its exit code and its output. */
