@@ -13,7 +13,8 @@
       LogonAsService  the service account holds SeServiceLogonRight
       Sql             reachable with System.Data.SqlClient, version and edition reported; a database
                       that does not exist yet (yanki migrate creates it) is reported, and the
-                      server is checked through master
+                      server is checked through master; a database that exists but this
+                      account cannot open fails
       Ports           8443 (and 8080 with -EnableHttp, 9443 with -EnableMesh) are free
       Certificate     thumbprint present in LocalMachine\My, has a private key, not expired
       MeshCertificate with -EnableMesh: as Certificate, and valid for TLS client and server
@@ -251,6 +252,7 @@ else {
         if ($builder.ConnectTimeout -gt 15 -or $builder.ConnectTimeout -eq 0) { $builder.ConnectTimeout = 15 }
         $connection = New-Object System.Data.SqlClient.SqlConnection($builder.ConnectionString)
         $missingDatabase = $null
+        $inaccessibleDatabase = $null
         try { $connection.Open() }
         catch {
             # A new installation: the database does not exist yet and `yanki migrate` (Install-Yanki.ps1) creates
@@ -265,6 +267,18 @@ else {
             $connection.Dispose()
             $connection = New-Object System.Data.SqlClient.SqlConnection($builder.ConnectionString)
             $connection.Open()
+            # 4060 also means "the database exists but this login has no user in it" (an upgrade, a re-install, a
+            # database the DBA made beforehand). DB_ID tells the two apart: the account that runs yanki migrate holds
+            # dbcreator (CREATE DATABASE), which is enough to see every database's row.
+            $probe = $connection.CreateCommand()
+            $probe.CommandText = 'SELECT DB_ID(@name)'
+            $null = $probe.Parameters.AddWithValue('@name', $missingDatabase)
+            $databaseId = $probe.ExecuteScalar()
+            $probe.Dispose()
+            if ($null -ne $databaseId -and $databaseId -isnot [System.DBNull]) {
+                $inaccessibleDatabase = $missingDatabase
+                $missingDatabase = $null
+            }
         }
         $command = $connection.CreateCommand()
         $command.CommandText = "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(64))"
@@ -279,7 +293,10 @@ else {
             $detail += "; database '$missingDatabase' does not exist yet: yanki migrate creates it (this account needs dbcreator, docs/operations.md 4.1 'SQL izinleri')"
         }
         # SQL Server 2022 = 16, 2025 = 17.
-        if ($major -ge 17) { Add-Result -Check 'Sql' -Status 'Pass' -Detail $detail }
+        if ($inaccessibleDatabase) {
+            Add-Result -Check 'Sql' -Status 'Fail' -Detail "$detail; database '$inaccessibleDatabase' exists but this account cannot open it (no user for this login there, or the database is not online): yanki migrate needs db_owner in it (docs/operations.md 4.1 'SQL izinleri')"
+        }
+        elseif ($major -ge 17) { Add-Result -Check 'Sql' -Status 'Pass' -Detail $detail }
         elseif ($major -ge 16) { Add-Result -Check 'Sql' -Status 'Warn' -Detail "$detail - Yanki targets SQL Server 2025 (major 17)." }
         else { Add-Result -Check 'Sql' -Status 'Fail' -Detail "$detail - SQL Server 2022 or later required." }
 
