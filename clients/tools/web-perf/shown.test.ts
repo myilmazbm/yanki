@@ -44,7 +44,11 @@ function page(rowBox: Box = box(500, 560)) {
   const text = new Node(row, rowBox);
   let hit: (x: number, y: number) => ElementLike | null = () => text;
   const view: View = {
-    style: (element) => (element as Node).style,
+    style: (element) => {
+      if (!(element instanceof Node))
+        throw new Error('the page asked for the style of an element it did not make');
+      return element.style;
+    },
     hit: (x, y) => hit(x, y),
     width: 1000,
     height: 1000,
