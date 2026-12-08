@@ -28,7 +28,15 @@ import { chatList, composer, send, startDirectChat } from '../../web/e2e/flows/c
 import { newestMessage } from '../../web/e2e/flows/files.ts';
 import { texts } from '../../web/e2e/flows/text.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, expect, invoke, launchShell, waitUntil, withShell } from './lib.ts';
+import {
+  attach,
+  expect,
+  invoke,
+  launchShell,
+  updaterRelaunch,
+  waitUntil,
+  withShell,
+} from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { chooseFromDisk } from './cut.ts';
 import { startCutProxy } from './cutproxy.ts';
@@ -966,10 +974,14 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
     );
     await send(edge.page, te, 'ilk');
     const port = await freePort();
-    const shell = launchShell({
+    // Started as the updater's relaunch: the first paint shows the window without asking for the foreground, so the
+    // second launch below is a person's first activating show after a quiet one (README, "Pencerenin gösterilmesi ve
+    // ön plan": the repaint to look for on that path).
+    const focusData = copyOf(ctx, data, 'focus');
+    const shell = await launchShell({
       name: 'focus',
-      data: copyOf(ctx, data, 'focus'),
-      args: args(rig, port, `/chat/${conversationId}`),
+      data: focusData,
+      args: args(rig, port, `/chat/${conversationId}`, updaterRelaunch(focusData)),
       visible: true,
     });
     try {

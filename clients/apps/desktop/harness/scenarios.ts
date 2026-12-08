@@ -15,7 +15,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { BrowserContext } from 'playwright-core';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, dir, expect, Failure, invoke, median, waitUntil, withShell } from './lib.ts';
+import {
+  attach,
+  dir,
+  expect,
+  Failure,
+  invoke,
+  median,
+  updaterRelaunch,
+  waitUntil,
+  withShell,
+} from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { conversationsOf, SESSION_COOKIE, SESSION_HOURS } from './rig.ts';
 import type { Rig } from './rig.ts';
@@ -209,6 +219,15 @@ function judgeShown(probe: Entry, stage: Stage | undefined, shell: Shell): void 
   expect(
     probe.foregroundPid === stage.pid,
     `the harness lost its stage: at the judgement the foreground belongs to ${foregroundOf(probe)}, not to the program it put in front (${stage.describe()}); the shell did not take it${trace()}`,
+  );
+}
+
+/** The start was the updater's relaunch with the window shown (not in the tray), as `updaterRelaunch` set it up. */
+function relaunchedByUpdater(shell: Shell): void {
+  const start = shell.entries().find((e) => e.kind === 'update.start');
+  expect(
+    start?.afterUpdate === true && start.background === false,
+    `not the updater's relaunch with the window shown: ${JSON.stringify(start)}`,
   );
 }
 
@@ -993,16 +1012,21 @@ export const scenarios: Record<string, Scenario> = {
         state.x === 120 && state.y === 140 && state.w === 900 && state.h === 640,
         `saved ${JSON.stringify(state)}`,
       );
-      // Relaunched, briefly visible: the window comes back where it was and is shown without taking the focus.
+      // Relaunched by the updater (the switch the installer passes, the hand-over's record as the shell leaves it,
+      // the window shown at the hand-over), briefly visible: the window comes back where it was and is shown without
+      // taking the focus. A start a person made asks for the foreground by design (ui::first_paint_cause): it is not
+      // judged here.
       r.second = await withShell(
         {
           name: 'basics-2',
           data,
-          args: ['--test-installed-url', `${rig.front.origin}/`],
+          args: [...updaterRelaunch(data), '--test-installed-url', `${rig.front.origin}/`],
           visible: true,
         },
         async (shell) => {
           const restored = await shell.waitFor('window.restored');
+          const applied = await shell.waitFor('update.applied');
+          relaunchedByUpdater(shell);
           const shown = await shell.waitFor('window.shown', () => true, 30_000);
           await shell.second(['--test-probe']);
           const probe = await shell.waitFor('probe');
@@ -1017,7 +1041,7 @@ export const scenarios: Record<string, Scenario> = {
             position[0] === 120 && position[1] === 140 && size[0] === 900 && size[1] === 640,
             'not restored',
           );
-          return { restored, probe };
+          return { restored, applied: applied.version, probe };
         },
       );
       // Closed maximized (the usual state of a chat window): shown maximized, still without taking the focus, and
@@ -1031,10 +1055,12 @@ export const scenarios: Record<string, Scenario> = {
         {
           name: 'basics-3',
           data,
-          args: ['--test-installed-url', `${rig.front.origin}/`],
+          args: [...updaterRelaunch(data), '--test-installed-url', `${rig.front.origin}/`],
           visible: true,
         },
         async (shell) => {
+          await shell.waitFor('update.applied');
+          relaunchedByUpdater(shell);
           const shown = await shell.waitFor('window.shown', () => true, 30_000);
           await shell.second(['--test-probe']);
           const probe = await shell.waitFor('probe');
