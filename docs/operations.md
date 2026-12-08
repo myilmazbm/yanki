@@ -2714,6 +2714,14 @@ birlikte yaşaması desteklenmez. Prova her iki sırayı da sınar (bölüm 17.7
   (makine kapsamında yükseltilmiş; kullanıcı kapsamında her kullanıcı kendi oturumunda). Kurulu paketi yalnız
   `/i ... SERVER_URL=...` ile yeniden çalıştırmak **adresi değiştirmez**: Windows Installer bakım kipine girer, hiçbir
   bileşeni yeniden kurmaz ve 0 ile çıkar. Çok kullanıcıyı yeni adrese taşımanın en kolay yolu ilkedir (aşağıda).
+- **Adres değiştirme de 3010 ile bitebilir** (güncelleme gibi): `REINSTALLMODE=omus` Başlat menüsü kısayolunu yeniden
+  yazar; kurulumun değiştirmesi gereken bir dosyayı o anda başka bir süreç açık tutuyorsa Windows Installer onu bir sonraki
+  yeniden başlatmaya bırakır ve 3010 döner. 3010 bir başarı kodudur: kurulumun işi bitmiştir, `ServerUrl` yeni adresle
+  yazılmıştır ve uygulama onu bir sonraki açılışında okur. Tutulan dosya için Windows Installer ya dosyayı yeniden
+  adlandırıp yenisini hemen yerine koyar ve eskisini yeniden başlatmada siler, ya da yenisini yeniden başlatmada yerine
+  koyar (Microsoft, "Windows Installer Error Messages", 1902 ve 1903); kısayol ya da program o arada eski haliyle
+  kalabilir. Dağıtım aracı 3010'u başarı saymalıdır (17.5, "Çıkış kodları"). CI'daki prova bu adımda 2026-12-08'de bir
+  kez 3010 aldı; adres yine yazılmıştı.
 - Hiç adres yoksa uygulama ilk açılışta kullanıcıya sorar.
 - **Kurumun kendi sertifika yetkilisi.** Sunucunun sertifikasını kurumun kendi CA'sı verdiyse, o CA'nın kökü (ve varsa ara
   sertifikaları) istemci makinelerin güvenilen depolarında olmalıdır: kök "Güvenilen Kök Sertifika Yetkilileri"nde, ara
@@ -2805,8 +2813,13 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
   (değer yeniden yazmak için 17.2'deki `REINSTALL` komutu).
 - **Onarım**: `msiexec /fa Yanki.Desktop-<sürüm>.msi /qn` (makine kapsamında yükseltilmiş). Adres korunur, uygulama
   başlatılmaz.
-- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız bir dosya değiştirilemediyse); 1618 başka
-  bir kurulum sürüyor (sonra yeniden denenir). Diğer her kod kalıcı başarısızlıktır ve aynı koşulda yeniden denemek
+- **Çıkış kodları**: 0 başarılı; 3010 başarılı, yeniden başlatma gerekir (yalnız kurulumun değiştirmesi gereken bir dosyayı
+  o anda başka bir süreç tuttuysa; güncellemede de, onarımda da, adres değiştirmede de olabilir, 17.2: kayıt değerleri
+  yazılmıştır, yalnız tutulan dosya yeniden başlatmayı bekler); 1618 başka bir kurulum sürüyor (sonra yeniden denenir).
+  Dağıtım aracı 0'ı ve 3010'u başarı saymalıdır: Configuration Manager Windows Installer dağıtım türüne bunları
+  kendiliğinden ekler (0 "Success (no reboot)", 3010 "Soft Reboot", 1641 "Hard Reboot", 1618 "Fast Retry"; Microsoft,
+  "Create applications", "Default return codes"); başka bir araçta 3010'un başarı olarak tanımlı olduğuna bakılır, yoksa
+  başarılı bir kurulum hata olarak raporlanır. Diğer her kod kalıcı başarısızlıktır ve aynı koşulda yeniden denemek
   sonucu değiştirmez: 1603 (WebView2 yok, daha yeni sürüm kurulu ya da başka hata; ayrıntı `/l*v <log>` ile alınan
   logdadır), 1625 (kurulum sistem ilkesiyle yasak: `DisableUserInstalls` ya da `DisableMSI` ilkesi kullanıcı kapsamını
   engeller; o makinelerde makine kapsamı kullanılır), 1730 ve diğerleri. Kendini güncelleyen kopya bu durumda yalnız
