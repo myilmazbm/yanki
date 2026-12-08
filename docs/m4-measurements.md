@@ -433,6 +433,9 @@ değiştirildi, aynı kullanıcı yönetici grubuna eklendi, üçüncü kullanı
 - `deploy/windows/Test-YankiPrerequisites.ps1`: veritabanı henüz yokken (SQL 4060) `Sql`'i Fail sayıyordu; şimdi sunucuyu
   `master` üzerinden denetler ve veritabanını `migrate`'in kuracağını yazar. Düzeltme sınama düğümünde koşuldu: önce Fail,
   sonra Warn (yalnız SQL Server 2022 için).
+  SQL Server 4060'ı veritabanı var ama hesabın orada kullanıcısı yokken de verir; bu yüzden betik sonradan `master`'da
+  `DB_ID` ile bakar: veritabanı yoksa yukarıdaki satır, varsa **Fail** (hesap onu açamıyor). Bu ikinci hâl laboratuvarda
+  değil, geliştirme makinesinin LocalDB'sinde (çevrimdışı bırakılmış bir deneme veritabanıyla, 4060) görüldü.
 - `deploy/windows/Test-YankiInstall.ps1`'in başlığı: M3 denetimlerinin bir sanal makinede koştuğu yazıldı.
 - `docs/pilot.md` (0, A2; 2; 3.2; 3.5; 3.6), `docs/operations.md` (4.1 "Kabul testi" ve "Bilinen açıklar", 10, 11.2, 12.5),
   `clients/apps/web/e2e/lab-signin.md` (bölüm 3 ve iptalden sonraki ileti).
