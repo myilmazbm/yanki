@@ -28,7 +28,7 @@ jobs:
   server:
     name: server (windows)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -90,8 +90,12 @@ jobs:
           Write-Host "LocalDB major version $major (minimum $env:YANKI_MIN_SQL_MAJOR)."
           if ($major -lt [int]$env:YANKI_MIN_SQL_MAJOR) { throw "LocalDB $major is older than the minimum $env:YANKI_MIN_SQL_MAJOR." }
 
+      # The test collections of an assembly run one at a time here (xUnit.MaxParallelThreads=1). The runner has a few
+      # slow processors and SQL Server shares them: classes that each start two or three nodes starved each other,
+      # and tests that had nothing to do with each other failed in the same second (2026-12-08). A developer's
+      # machine keeps the default. The job's time limit above allows for the longer run.
       - name: Test
-        run: dotnet test server/Yanki.slnx --no-build --logger trx --results-directory artifacts/test-results -m:1
+        run: dotnet test server/Yanki.slnx --no-build --logger trx --results-directory artifacts/test-results -m:1 -- xUnit.MaxParallelThreads=1
 
       - name: Upload test results
         if: always()
