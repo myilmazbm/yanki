@@ -426,7 +426,9 @@ bölümün başında). `Test-YankiPrerequisites.ps1` ve `yanki doctor` SQL'i onl
 (`doctor`'ın `sql` satırı `checkedAs` ile kimi denediğini yazar); servis hesabının girip giremediğini düğümün kendi
 `/readyz`'i söyler: girişi reddedilirse `sql` girdisi "refused this node's login (SQL error 18456)", veritabanını
 açamazsa "would not open the database for it (SQL error 4060)", okuma hakkı yoksa "SQL error 229" der (hesap, sunucu ve
-veritabanı adı yazılmaz; düğüm logunda olay 1093). Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
+veritabanı adı yazılmaz; düğüm logunda olay 1093). Bu sebebi düğüm ayrı, havuzsuz bir bağlantıyla öğrenir ve en çok 30 sn'de
+bir yeniden sorar (arada her prob öğrenileni söyler; SQL'e ulaşılamazken prob 2 sn'de, 30 sn'de bir 4 sn'de yanıtlanır); DBA hakkı verince
+ilk başarılı bağlantı öğrenileni hemen siler. Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
 `-SkipMigrate` ile kurulum sonrası) çalıştırtın.
 
 **SQL dosyaları ve disk.** `yanki migrate` veritabanını sunucunun `model` ayarlarıyla oluşturur (64 MB'lık otomatik

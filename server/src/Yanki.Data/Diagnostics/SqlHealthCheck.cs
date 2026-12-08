@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -22,17 +23,25 @@ namespace Yanki.Data.Diagnostics;
 /// Server answers both at once, but SqlClient treats "cannot open database" (4060) as transient and waits its connect
 /// retry interval (10 s) before trying again, so the pooled open outlasts the budget and the answer used to be "did not
 /// answer within 2 s". When the open runs out of time, one unpooled open without retries (the one <c>yanki doctor</c>
-/// uses) is made, with its own two second budget, to learn the cause; only an unhealthy answer pays it. The answer is
-/// anonymous (<c>/readyz</c> is not authenticated): it carries the SQL error number and what it means, never the
+/// uses) is made, with its own two second budget, to learn the cause. What it learned (a refusal, or nothing) is kept
+/// for <see cref="CauseWindow"/> per connection source, and the probes in that window answer from it: at most one extra
+/// unpooled open per window, so a plain outage (the network, an exhausted pool) costs each probe the two second budget,
+/// not twice that. A pooled open that succeeds forgets the cause at once. The answer is anonymous (<c>/readyz</c> is not authenticated): it carries the SQL error number and what it means, never the
 /// account, the server, the database or the connection string. The node log carries the error number (event
 /// <see cref="CauseEventId"/>, written when the cause changes, not on every probe).</para>
 /// </remarks>
-public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILogger<SqlHealthCheck>? logger = null) : IHealthCheck
+public sealed partial class SqlHealthCheck(
+    SqlConnectionSource connections,
+    ILogger<SqlHealthCheck>? logger = null,
+    TimeProvider? timeProvider = null) : IHealthCheck
 {
     /// <summary>The event id of the line that names a new readiness failure cause with its SQL error number.</summary>
     public const int CauseEventId = 1093;
 
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long what the unpooled open learned answers the probes before it is asked again.</summary>
+    internal static readonly TimeSpan CauseWindow = TimeSpan.FromSeconds(30);
 
     /// <summary>SQL errors that mean the login itself was refused: failed, untrusted domain, disabled, locked out, password expired or to be changed.</summary>
     private static readonly int[] LoginRefused = [18456, 18452, 18470, 18486, 18487, 18488];
@@ -48,10 +57,13 @@ public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILog
         "IF OBJECT_ID(N'dbo.__EFMigrationsHistory') IS NULL SELECT 0 " +
         "ELSE SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory) THEN 1 ELSE 0 END;";
 
-    // The check is created for every probe (AddCheck<T>), so the last cause written to the log is the process's.
-    private static int s_lastLoggedCause;
+    // The check is created for every probe (AddCheck<T>), so what outlives a probe lives with the connection source,
+    // which is one per node (and one per test that builds its own).
+    private static readonly ConditionalWeakTable<SqlConnectionSource, CauseState> s_states = new();
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly CauseState _state = s_states.GetValue(connections, static _ => new CauseState());
 
     /// <inheritdoc />
     public async Task<HealthCheckResult> CheckHealthAsync(
@@ -68,14 +80,14 @@ public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILog
             opened = true;
             await using var command = new SqlCommand(ProbeSql, connection) { CommandTimeout = 2 };
             var schemaPresent = Convert.ToInt32(await command.ExecuteScalarAsync(timeout.Token), CultureInfo.InvariantCulture) == 1;
-            Volatile.Write(ref s_lastLoggedCause, 0);
+            _state.Forget();
             return schemaPresent
                 ? HealthCheckResult.Healthy("SQL Server reachable.")
                 : HealthCheckResult.Unhealthy("The Yanki schema has not been created in this database; run 'yanki migrate'.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            if (!opened && await ProbeRefusalAsync(cancellationToken) is { } refused)
+            if (!opened && await KnownRefusalAsync(cancellationToken) is { } refused)
             {
                 return refused;
             }
@@ -91,6 +103,40 @@ public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILog
         catch (InvalidOperationException ex)
         {
             return HealthCheckResult.Unhealthy("The SQL Server connection could not be opened.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Why the pooled open ran out of time, as the unpooled open learned it within <see cref="CauseWindow"/>; the open is
+    /// made again only when the window has passed and no other probe is making it. Null when nothing was learned.
+    /// </summary>
+    private async Task<HealthCheckResult?> KnownRefusalAsync(CancellationToken cancellationToken)
+    {
+        long now = _time.GetTimestamp();
+        Learned? learned = Volatile.Read(ref _state.Learned);
+        if (learned is not null && _time.GetElapsedTime(learned.At, now) < CauseWindow)
+        {
+            return learned.Result;
+        }
+
+        if (Interlocked.CompareExchange(ref _state.Probing, 1, 0) != 0)
+        {
+            return learned?.Result; // Another probe asks now; until it knows, the previous answer stands.
+        }
+
+        try
+        {
+            HealthCheckResult? result = await ProbeRefusalAsync(cancellationToken);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                Volatile.Write(ref _state.Learned, new Learned(now, result));
+            }
+
+            return result;
+        }
+        finally
+        {
+            Volatile.Write(ref _state.Probing, 0);
         }
     }
 
@@ -142,7 +188,7 @@ public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILog
         }
 
         int cause = database ?? login ?? permission ?? 0;
-        if (Interlocked.Exchange(ref s_lastLoggedCause, cause) != cause)
+        if (Interlocked.Exchange(ref _state.LastLogged, cause) != cause)
         {
             LogCause(_logger, cause);
         }
@@ -161,6 +207,24 @@ public sealed partial class SqlHealthCheck(SqlConnectionSource connections, ILog
         }
 
         return Array.IndexOf(numbers, ex.Number) >= 0 ? ex.Number : null;
+    }
+
+    /// <summary>What an unpooled open learned (a refusal, or null for nothing) and when (a <see cref="TimeProvider"/> timestamp).</summary>
+    private sealed record Learned(long At, HealthCheckResult? Result);
+
+    /// <summary>The readiness state of one connection source that outlives a probe.</summary>
+    private sealed class CauseState
+    {
+        public Learned? Learned;
+        public int Probing;
+        public int LastLogged;
+
+        /// <summary>The pooled open worked: what was learned and what was logged no longer hold.</summary>
+        public void Forget()
+        {
+            Volatile.Write(ref Learned, null);
+            Volatile.Write(ref LastLogged, 0);
+        }
     }
 
     [LoggerMessage(EventId = CauseEventId, Level = LogLevel.Warning,
