@@ -273,11 +273,15 @@ public sealed class UploadStore(SqlConnectionSource connections)
 
     // Cancel, last step (a short transaction after the objects are gone, under the conversation's lock, T10): a condemned
     // row whose content is deleted goes; a harmful one stays with its content marked gone (K7, as the sweeper and the
-    // scan job leave it).
+    // scan job leave it), but only once it has its file.harmful audit line: a harmful row without one (the process that
+    // committed it ended before it wrote it) is left unmarked, so the sweeper's harmful pass meets it, writes the line
+    // and then marks it (its objects are gone already, which counts as deleted there).
     private const string FinishCancelRowSql = """
         DELETE FROM dbo.attachments WHERE id = @id AND deleted_at IS NOT NULL AND scan_status <> 2;
         UPDATE dbo.attachments SET content_deleted_at = @now
-         WHERE id = @id AND deleted_at IS NOT NULL AND scan_status = 2 AND content_deleted_at IS NULL;
+         WHERE id = @id AND deleted_at IS NOT NULL AND scan_status = 2 AND content_deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM dbo.audit_logs
+                        WHERE target_type = N'attachment' AND target_id = @target AND action = N'file.harmful');
         """;
 
     // A cancelled session whose temporary object is gone, once no row that may still be deleted has its id (its parts go
@@ -581,7 +585,7 @@ public sealed class UploadStore(SqlConnectionSource connections)
     /// <summary>
     /// The last step of a cancel, after the share's objects are gone: in one short transaction under the conversation's
     /// lock, the condemned <paramref name="rows"/> whose content is deleted (a harmful one keeps its row, its content
-    /// marked gone), then the cancelled <paramref name="sessions"/> whose temporary object is deleted.
+    /// marked gone once its audit line exists), then the cancelled <paramref name="sessions"/> whose temporary object is deleted.
     /// </summary>
     public Task FinishCancelAsync(Guid conversationId, IReadOnlyList<Guid> rows, IReadOnlyList<Guid> sessions, DateTime now, CancellationToken cancellationToken)
     {
@@ -601,6 +605,7 @@ public sealed class UploadStore(SqlConnectionSource connections)
                 await using var command = new SqlCommand(FinishCancelRowSql, connection, transaction) { CommandTimeout = connections.CommandTimeoutSeconds };
                 AddId(command, "@id", row);
                 AddTime(command, "@now", now);
+                command.Parameters.Add("@target", SqlDbType.NVarChar, 128).Value = row.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
                 await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 

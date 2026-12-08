@@ -125,7 +125,8 @@ public sealed class ScannerFailedException : Exception
 /// publication job publishes it anyway. A node that stops in that window waits for it as for any request in flight (the
 /// host's drain); a process that ends before it finished (a kill, a crash, a drain run out) leaves a harmful row whose
 /// content is not marked deleted, and the sweeper's harmful pass, at the next run of any worker, writes a missing audit
-/// line before it removes the content (<see cref="RecordMissedHarmfulAuditAsync"/>).</para>
+/// line before it removes the content (<see cref="RecordMissedHarmfulAuditAsync"/>), also when the row was condemned since
+/// (a cancel leaves such a row unmarked for it; a deleted message condemns it).</para>
 /// <para>The proof's row is read once per file, as before; a proof written by this process during the scan (the
 /// automatic renewal, <see cref="ScannerProofRenewal"/>) is seen through <see cref="ScannerProofStore.Writes"/>, and only
 /// then is the row read a second time.</para>
@@ -458,10 +459,12 @@ public sealed class FileCheckProcessor(
     /// <param name="cancellationToken">Cancels the look (nothing is committed before the one statement).</param>
     public async Task<MissedAudit> RecordMissedHarmfulAuditAsync(Guid attachmentId, DateTime decidedBefore, CancellationToken cancellationToken)
     {
-        CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        // A condemned row too (a cancel, a deleted message): the condemned pass skips harmful rows, so this pass is the only
+        // one that ever meets it, and the line is owed all the same.
+        CheckSubject? subject = await store.LoadIncludingCondemnedAsync(attachmentId, cancellationToken).ConfigureAwait(false);
         if (subject is not { State: ScanStatus.Infected })
         {
-            return MissedAudit.NotNeeded; // Condemned or gone (its content is the deleted pass's), or no longer harmful.
+            return MissedAudit.NotNeeded; // Gone, or not harmful.
         }
 
         string data = HarmfulAuditData(subject, subject.Sha256?.ToArray(), finding: null, node.NodeId);

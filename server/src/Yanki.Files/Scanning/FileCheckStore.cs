@@ -67,17 +67,32 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     /// <summary><c>audit_logs.action</c> of a file the scanner found harmful (K7: the row and this line stay).</summary>
     public const string HarmfulAuditAction = "file.harmful";
 
-    private const string LoadSql = """
+    private const string LoadColumnsSql = """
         SELECT a.kind, a.thumbnail_of, a.uploader_id, a.size_bytes, a.object_key, a.scan_status,
                CASE WHEN a.content_deleted_at IS NULL THEN 0 ELSE 1 END, a.sha256, a.created_at, s.part_size, s.part_count,
                a.media_type
           FROM attachments AS a
           LEFT JOIN upload_sessions AS s ON s.id = a.id
-         WHERE a.id = @id AND a.deleted_at IS NULL;
+        """;
+
+    private const string LoadPartsSql = """
         SELECT p.part_number, p.size_bytes, p.sha256
           FROM upload_parts AS p
          WHERE p.session_id = @id
          ORDER BY p.part_number;
+        """;
+
+    private const string LoadSql = $"""
+        {LoadColumnsSql}
+         WHERE a.id = @id AND a.deleted_at IS NULL;
+        {LoadPartsSql}
+        """;
+
+    // A harmful row's audit line is owed whether or not the row was condemned since (a cancel, a deleted message).
+    private const string LoadIncludingCondemnedSql = $"""
+        {LoadColumnsSql}
+         WHERE a.id = @id;
+        {LoadPartsSql}
         """;
 
     private const string ClaimHeldSql = "SELECT COUNT(*) FROM jobs WHERE id = @job AND state = 1 AND attempts = @attempts;";
@@ -188,10 +203,20 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     /// cancelled upload, a deleted message's file, an unbound file past its lifetime). A condemned row is never checked: its
     /// content is on its way out (the cancel or the sweeper removes it), so the job is done with it.
     /// </summary>
-    public async Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken)
+    public Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken) =>
+        ReadSubjectAsync(LoadSql, id, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="LoadAsync"/>, also for a condemned row: only for what a committed final state
+    /// still owes whatever happened to the row since (the sweeper's late audit line of a harmful row).
+    /// </summary>
+    public Task<CheckSubject?> LoadIncludingCondemnedAsync(Guid id, CancellationToken cancellationToken) =>
+        ReadSubjectAsync(LoadIncludingCondemnedSql, id, cancellationToken);
+
+    private async Task<CheckSubject?> ReadSubjectAsync(string sql, Guid id, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using SqlCommand command = Command(LoadSql, connection);
+        await using SqlCommand command = Command(sql, connection);
         AddId(command, "@id", id);
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))

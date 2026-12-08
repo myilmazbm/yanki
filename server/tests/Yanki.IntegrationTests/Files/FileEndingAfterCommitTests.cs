@@ -12,6 +12,7 @@ using Yanki.Data.Modeling;
 using Yanki.Files;
 using Yanki.Files.Scanning;
 using Yanki.Files.Sweeping;
+using Yanki.Files.Uploads;
 using Yanki.IntegrationTests.Data;
 
 namespace Yanki.IntegrationTests.Files;
@@ -137,6 +138,47 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
         Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM audit_logs WHERE target_id = @t", ct, new SqlParameter("@t", young.ToString("D"))));
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_harmful_row_without_its_audit_line_that_was_condemned_or_cancelled_since_still_gets_it()
+    {
+        // The same ended process, then an ordinary follow-up: the sender deleted the message (the row is condemned), or the
+        // client cancelled the upload after the part's 404 (the cancel deleted the objects). The condemned pass skips harmful
+        // rows, so the harmful pass must still meet both and write the line; a cancelled row that has its line is marked at once.
+        CancellationToken ct = CancellationToken.None;
+        Directory.CreateDirectory(_root);
+        Guid conversation = await fixture.CreateConversationAsync(ct);
+        DateTime now = Now();
+        DateTime old = now - FileSweeper.UnfinishedHarmfulMinimumAge - TimeSpan.FromMinutes(1);
+        Guid condemned = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(condemned, conversation, now.AddHours(-1), ScanStatus.Infected, scannedAt: old, ct, deletedAt: now);
+        WriteBlob(BlobKeys.Final(condemned));
+        Guid cancelled = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(cancelled, conversation, now.AddHours(-1), ScanStatus.Infected, scannedAt: old, ct, deletedAt: now);
+        Guid finished = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(finished, conversation, now.AddHours(-1), ScanStatus.Infected, scannedAt: old, ct, deletedAt: now);
+        await ExecuteAsync(
+            "INSERT INTO audit_logs (id, at, action, target_type, target_id, data) VALUES (NEWID(), SYSUTCDATETIME(), N'file.harmful', N'attachment', @t, N'{}')",
+            ct,
+            new SqlParameter("@t", finished.ToString("D")));
+
+        // The cancel's last step, its objects already deleted.
+        await new UploadStore(fixture.Resolve<SqlConnectionSource>()).FinishCancelAsync(conversation, [cancelled, finished], [], now, ct);
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NULL", ct, Id(cancelled)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(finished)));
+
+        var status = new FileShareStatus();
+        FileSweepPassReport report = await CreateSweeper(new ShareBlobStore(_root, status), status).RunPassAsync(FileSweepPass.Harmful, ct);
+
+        Assert.Equal(2, report.Count(FileSweepResult.Removed));
+        Assert.False(BlobExists(BlobKeys.Final(condemned)));
+        foreach (Guid id in new[] { condemned, cancelled })
+        {
+            Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(id)));
+            using JsonDocument line = JsonDocument.Parse(await AuditDataAsync(id, ct) ?? "null");
+            Assert.Equal(JsonValueKind.Null, line.RootElement.GetProperty("cause").ValueKind);
+        }
+    }
+
     private FileSweeper CreateSweeper(IBlobStore store, FileShareStatus status) =>
         new(
             store,
@@ -162,13 +204,13 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
 
     private bool BlobExists(string key) => File.Exists(Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar)));
 
-    private Task InsertAttachmentAsync(Guid id, Guid conversation, DateTime createdAt, ScanStatus scan, DateTime? scannedAt, CancellationToken ct) =>
+    private Task InsertAttachmentAsync(Guid id, Guid conversation, DateTime createdAt, ScanStatus scan, DateTime? scannedAt, CancellationToken ct, DateTime? deletedAt = null) =>
         ExecuteAsync(
             """
             INSERT INTO attachments (id, kind, thumbnail_of, conversation_id, uploader_id, message_id, position, object_key,
                 stored_at, file_name, media_type, size_bytes, scan_status, scanned_at, has_preview, created_at, deleted_at)
             VALUES (@id, 0, NULL, @conversation, @conversation, NULL, NULL, @key,
-                NULL, N'name', 'application/pdf', 4, @scan, @scanned, 0, @created, NULL);
+                NULL, N'name', 'application/pdf', 4, @scan, @scanned, 0, @created, @deleted);
             """,
             ct,
             Id(id),
@@ -176,7 +218,8 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
             new SqlParameter("@key", SqlDbType.VarChar, 200) { Value = BlobKeys.Final(id) },
             new SqlParameter("@scan", SqlDbType.TinyInt) { Value = (byte)scan },
             new SqlParameter("@scanned", SqlDbType.DateTime2) { Scale = 3, Value = scannedAt is { } at ? at : DBNull.Value },
-            new SqlParameter("@created", SqlDbType.DateTime2) { Scale = 3, Value = createdAt });
+            new SqlParameter("@created", SqlDbType.DateTime2) { Scale = 3, Value = createdAt },
+            new SqlParameter("@deleted", SqlDbType.DateTime2) { Scale = 3, Value = deletedAt is { } gone ? gone : DBNull.Value });
 
     private Task<string?> AuditDataAsync(Guid id, CancellationToken ct) =>
         fixture.ScalarAsync<string>(
