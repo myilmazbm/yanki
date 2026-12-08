@@ -100,6 +100,9 @@ internal sealed partial class MigrateOnStartupHostedService(
         await using SqlCommand command = connections.NewCommand(
             "SELECT COALESCE(SUM(p.rows), 0) FROM sys.partitions AS p WHERE p.object_id = OBJECT_ID(@table) AND p.index_id IN (0, 1);",
             connection);
+
+        // A step of the start, like the status read before it: it waits as long as that read, not the hot-path budget.
+        command.CommandTimeout = (int)EfMigrationRunner.StartStatusCommandTimeout.TotalSeconds;
         command.Parameters.Add("@table", System.Data.SqlDbType.NVarChar, 256).Value = "dbo." + table;
         object? value = await command.ExecuteScalarAsync(cancellationToken);
         return value is long count ? count : 0;
