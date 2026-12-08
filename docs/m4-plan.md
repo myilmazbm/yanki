@@ -1459,6 +1459,44 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   README'si buna göre düzeltildi. Durum bu makinede çalışamaz (burada hiçbir şey kurulmaz); hükmü koşucunun bir
   sonraki masaüstü koşusu verir: yeniden başlatma pencereyle gelirse geçer, penceresiz gelirse ya da hiç gelmezse
   adımı adıyla söyleyerek düşer (o zaman ürünün sözü tutulmuyor demektir ve iş oradan sürer).
+- **Koşucunun hükmü: kurulumun kapattığı Yankı, penceresiyle ve öne geçmeden geri geliyor** (2026-12-08, `595a94a5`,
+  masaüstü koşusunun ikinci denemesi; bütün tur yeşil). `machineclose`: yeniden başlatma msiexec başladıktan 1300 ms
+  sonra, dönüşünden 15 ms sonra geldi; çalışan tek süreç yeniden başlatılan süreçti ve komut satırı `--restarted`
+  taşıyordu; penceresi başlamasından 598 ms sonra `UpdaterRelaunch` nedeniyle, öne geçme istemeden gösterildi; A
+  kurucunun kapatma isteğiyle düzenli bitti (sayfanın anı 288 ms, işaret anın içinde yazıldı). Bu, yeniden
+  başlatmanın görüldüğü ikinci, pencerenin görüldüğü ilk koşudur; ikisi de kabuk ve kurulum yükseltilmiş çalışırken.
+  Yükseltilmemiş bir kişinin oturumu K2b'de elle bakılacak olarak kalıyor.
+- **Kurulum provası bir kez 3010 ile döndü; nedeni bilinmiyor, bir dahaki sefere kendisi söyleyecek**
+  (`m4-desktop-rehearsal-3010` birleşti: yazıldı, bağımsız okundu, düzeltildi). Aynı koşunun ilk denemesinde kişi
+  kapsamındaki adres değişikliği adımı (`REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=...`) 0 yerine 3010 ("bitti,
+  yeniden başlatma gerekli") verdi; adres yine de yazılmıştı, sonraki bütün denetimler geçti, aynı adım önceki dört
+  koşuda ve ikinci denemede 0 verdi. Kurucunun o adıma ait günlüğü koşucuda kaldı. **Liderin tahmini çürütüldü:**
+  provanın kısayolu `Shell.Application` ile okuyup nesneleri bırakmaması dosyayı tutmuyor (bu makinede kısayol her
+  durumda yeniden adlandırılabildi, yazılabildi ve tek başına açılabildi; koşucu başka bir Windows sürümüdür, o
+  yüzden okuma yine de bitmiş bir alt sürece taşındı). Baş şüpheli yine kısayol: `omus`'un onarımdan (`/fa`, 0 verdi)
+  farkı kısayolu ve kayıt değerlerini yeniden yazmasıdır; kimin tuttuğu (Başlat menüsü, Explorer, başka bir şey)
+  bilinmiyor. Yapılanlar: (1) msiexec bir adımın beklemediği kodla bitince prova o adımın günlüğünden anlatan
+  satırları yazar (kullanımdaki dosyalar, yeniden başlatmaya bırakılan işler, Yeniden Başlatma Yöneticisi'nin
+  bulduğu süreçler, hata satırı; en çok 40 satır, komut satırı ve kısa bir listenin dışındaki özellik değerleri
+  yazılmaz). Okurken: Windows Installer'ın 1902 satırı "yeni dosya yerinde, tutulan eski dosya yeniden başlatmada
+  silinecek", 1903 satırı "yeni dosya bekliyor, eski dosya yeniden başlatmaya kadar kalıyor" demektir. (2) Gerçek bir
+  kusur da bulundu ve giderildi (3010'un nedeni değil): prova paketin veritabanı nesnesini bırakıyor ama görünüm,
+  kayıt ve özet nesnelerini çöp toplayıcıya bırakıyordu; paket o ana dek açık kalıyordu. Artık her biri kullanılır
+  kullanılmaz bırakılır. (3) İşletim belgesi 17.2 ve 17.5: adres değişikliği ya da güncelleme bir dosya tutuluyorsa
+  3010 ile bitebilir; adres yazılmıştır, tutulan dosya yeniden başlatmada değişir, dağıtım araçları 0 ve 3010'u başarı
+  sayar. Prova 0'ı şart koşmayı sürdürür (gevşetilmedi): bir sonraki 3010 koşuyu yine kırmızı yapar, ama nedenini
+  yazarak; o satırlar buraya işlenir ve iş oradan sürer. **Liderin iş akışı değişikliği:** prova bir denetimde düşse
+  de güncelleme turu çalışır (iş kırmızı kalır); prova hatalarını kaydedip sürer ve kurduğunu kaldırır, bir prova
+  denetimini kaybeden koşu turun hükmünü yine vermeli. Küçük borçlar: prova Windows PowerShell 5.1'den elle
+  çalıştırılır ve kısayol okunamazsa hata kaydı yerine betik durur (CI pwsh kullanır); güncelleme turunun düzeneği
+  paket nesnelerini aynı biçimde tutuyor olabilir (bakılacak).
+- **CI, `a2032731`: sunucu işi bir kez kırmızı** (`595a94a5` koşusunda aynı test geçti, bütün CI yeşil).
+  `AdminFileEndpointTests`'in politika değişikliği testinde ikinci düğüm, önbelleğindeki politikanın eskidiği sıralarda
+  bir yükleme açılışına 201 ya da 422 yerine 503 verdi. Koşucudan düğüm günlüğü gelmediği için neden bilinmiyor
+  (adaylar: başarısız bir oturum sonu yoklamasından sonraki oturum bakışı, açılışın kendi SQL işi, önbellek
+  kaçırmasında politika okuması, paylaşım yoklamasının meşgul makinede vazgeçmesi). `m4-ci-server-tests-4` (çalışıyor)
+  nedeni kanıtıyla söyler, kaynağında düzeltir (paylaşım yoklaması çıkarsa durur ve lidere getirir) ve düğümleri olan
+  bir test düştüğünde düğüm günlüklerinin işten geri gelmesini sağlar.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
