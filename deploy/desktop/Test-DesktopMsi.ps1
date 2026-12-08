@@ -611,13 +611,15 @@ $MsiexecLogMaxWidth = 300
 
 function Select-MsiexecLogLine {
     # The lines of an msiexec log that say why a step ended as it did, bounded: Restart Manager's session and what it
-    # found ("RESTART MANAGER:"), a file held in use (Info 1603, "in use", the .rbf a held file is renamed to), a
-    # scheduled replacement or deletion at the next restart (Info 1902, 1903, 1914), any other reboot or restart line
-    # (ScheduleReboot, "requires a system restart", MsiSystemRebootPending), numbered errors, failed actions
-    # ("Return value 3"), the engine's final code and the product's status line. Property lines only for
-    # $MsiexecLogProperties; the command line never. At most $MsiexecLogMaxLines lines (the first and the last ones,
-    # with a line saying how many were left out), each cut to $MsiexecLogMaxWidth characters; a message repeated with
-    # the same text is printed once with its count.
+    # found ("RESTART MANAGER:"), a file held in use (Info 1603, "in use", the .rbf a held file is renamed to), work
+    # left to the next restart (Info 19xx; 1902 "Deleting file": the new file is already in place and the held old one,
+    # renamed, is deleted at the restart; 1903 "Replacing file": the new file waits and the old one stays until the
+    # restart), any other reboot or restart line (ScheduleReboot, "requires a system restart",
+    # MsiSystemRebootPending), numbered errors, failed actions ("Return value 3"), the engine's final code and the
+    # product's status line. Property lines only for $MsiexecLogProperties; the command line never. At most
+    # $MsiexecLogMaxLines lines in all (the first and the last ones and one line between them saying how many were
+    # left out), each cut to $MsiexecLogMaxWidth characters; a message repeated with the same text is printed once
+    # with its count.
     param([AllowNull()][string] $Text)
     if (-not $Text) { return , @() }
     $include = '(?i)RESTART MANAGER:|\bInfo (1603|19\d\d)\.|\bin use\b|\.rbf\b|reboot|restart|\bError \d{4}\.|Return value 3\.|MainEngineThread is returning \d+|error status: \d+'
@@ -644,9 +646,11 @@ function Select-MsiexecLogLine {
             if ($l.Length -gt $MsiexecLogMaxWidth) { $l.Substring(0, $MsiexecLogMaxWidth) + '...' } else { $l }
         })
     if ($lines.Count -gt $MsiexecLogMaxLines) {
-        $head = [int]($MsiexecLogMaxLines * 0.6)
-        $tail = $MsiexecLogMaxLines - $head
-        $lines = @($lines[0..($head - 1)]) + @("... $($lines.Count - $MsiexecLogMaxLines) line(s) left out ...") + @($lines[($lines.Count - $tail)..($lines.Count - 1)])
+        # One of the $MsiexecLogMaxLines lines is the one that says how many were left out.
+        $kept = $MsiexecLogMaxLines - 1
+        $head = [int]($kept * 0.6)
+        $tail = $kept - $head
+        $lines = @($lines[0..($head - 1)]) + @("... $($lines.Count - $kept) line(s) left out ...") + @($lines[($lines.Count - $tail)..($lines.Count - 1)])
     }
     return , $lines
 }
