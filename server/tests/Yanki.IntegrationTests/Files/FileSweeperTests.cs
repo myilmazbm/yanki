@@ -235,6 +235,43 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
     }
 
     [RequiresSqlServerFact]
+    public async Task An_unstored_file_the_share_refuses_ends_harmful_and_one_whose_content_is_gone_ends_at_once_and_is_not_reported_again()
+    {
+        // m4-files-av (d): the interrupted move the sweeper finishes meets the file system's refusal; another row's
+        // content is simply gone from the share that answers (the server's protection took the temporary object).
+        CancellationToken ct = CancellationToken.None;
+        await ResetAsync(ct);
+        Guid conversation = await fixture.CreateConversationAsync(ct);
+        DateTime old = Now().AddHours(-1);
+        Guid refused = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(refused, conversation, old, storedAt: null, scan: ScanStatus.Pending, ct: ct);
+        WriteBlob(BlobKeys.Temporary(refused));
+        Guid gone = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(gone, conversation, old, storedAt: null, scan: ScanStatus.Pending, ct: ct);
+        Guid timedOut = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(timedOut, conversation, old, storedAt: null, scan: ScanStatus.Failed, ct: ct);
+        var status = new FileShareStatus();
+        var store = new FaultBlobStore(new ShareBlobStore(_root, status))
+        {
+            Fault = (op, key) => op == FaultBlobStore.Ops.Move && key == BlobKeys.Temporary(refused) ? new BlobInfectedException("refused") : null,
+        };
+        FileSweeper sweeper = CreateSweeper(store: store, status: status, loss: true);
+
+        FileSweepPassReport report = await sweeper.RunPassAsync(FileSweepPass.Unstored, ct);
+
+        Assert.Equal(FileSweepOutcome.Complete, report.Outcome);
+        Assert.Equal((3, 0), (report.Count(FileSweepResult.Repaired), report.Count(FileSweepResult.Missing)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL", ct, Id(refused)));
+        Assert.False(BlobExists(BlobKeys.Temporary(refused)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 3 AND scan_detail = 6 AND content_deleted_at IS NOT NULL", ct, Id(gone)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 3 AND content_deleted_at IS NOT NULL", ct, Id(timedOut)));
+
+        // The next run reads none of them: no event 4073 every ten minutes.
+        FileSweepPassReport next = await sweeper.RunPassAsync(FileSweepPass.Unstored, ct);
+        Assert.Empty(next.Counts);
+    }
+
+    [RequiresSqlServerFact]
     public async Task Listed_files_only_the_old_unnamed_temporary_goes_and_an_unnamed_final_file_is_reported_not_deleted()
     {
         CancellationToken ct = CancellationToken.None;
@@ -415,16 +452,18 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
         Assert.True(validator.Validate(null, new FilesOptions { DeletedContentGraceDays = -1 }).Failed);
     }
 
-    private FileSweeper CreateSweeper(int graceDays = 7, IBlobStore? store = null, FileShareStatus? status = null)
+    private FileSweeper CreateSweeper(int graceDays = 7, IBlobStore? store = null, FileShareStatus? status = null, bool loss = false)
     {
         status ??= new FileShareStatus();
+        store ??= new ShareBlobStore(_root, status);
         return new FileSweeper(
-            store ?? new ShareBlobStore(_root, status),
+            store,
             status,
             new FileSweepStore(fixture.Resolve<SqlConnectionSource>()),
             Options.Create(new FilesOptions { ShareUnc = _root, DeletedContentGraceDays = graceDays }),
             fixture.Clock,
-            NullLogger<FileSweeper>.Instance);
+            NullLogger<FileSweeper>.Instance,
+            loss ? ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store) : null);
     }
 
     private DateTime Now()

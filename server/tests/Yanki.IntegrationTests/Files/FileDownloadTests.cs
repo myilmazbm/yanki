@@ -173,6 +173,48 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
     }
 
     [RequiresSqlServerFact]
+    public async Task A_stored_file_or_thumbnail_the_file_system_refuses_ends_harmful_and_answers_as_harmful()
+    {
+        // m4-files-av (d) 1: the server's real-time protection refuses the stored object at the open (a definition
+        // update after the file was called clean). The file ends harmful by the documented path; the answer is the
+        // harmful file's (409 file_unavailable) and the preview's (404), not 503.
+        using Scenario s = await ScenarioAsync();
+        byte[] bytes = RandomNumberGenerator.GetBytes(200);
+        Guid file = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        Guid other = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        Guid thumbnail = await AddThumbnailAsync(s, other, s.AliceId, RandomNumberGenerator.GetBytes(100), ScanStatus.Clean, "image/png");
+        s.Faults.Fault = (op, key) => op == FaultBlobStore.Ops.Read && (key == BlobKeys.Final(file) || key == BlobKeys.Final(thumbnail))
+            ? new BlobInfectedException("refused")
+            : null;
+
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+        Assert.Equal((404, NotFound), Pair(await GetAsync(s.Bob, Url(s, other) + "/preview")));
+        s.Faults.Fault = null;
+
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(file))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(thumbnail))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 1 AND has_preview = 0",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(other))));
+        Assert.False(File.Exists(Path.Combine(_share, BlobKeys.Final(file))));
+        Assert.Equal(2, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id IN (@a, @b) AND data LIKE N'%\"cause\":\"file-system\"%'",
+            CancellationToken.None,
+            new SqlParameter("@a", file.ToString("D")),
+            new SqlParameter("@b", thumbnail.ToString("D"))));
+
+        // ... and from now on every member gets the harmful file's answer from SQL, before the share is touched.
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_share_that_is_down_answers_503_only_after_the_404s_and_409s()
     {
         using Scenario s = await ScenarioAsync();
@@ -342,13 +384,15 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         var status = new FileShareStatus();
         var connections = fixture.Resolve<SqlConnectionSource>();
         var policy = new FilePolicyReader(connections, TimeProvider.System);
+        var blobs = new FaultBlobStore(new ShareBlobStore(_share, status));
         var services = new DownloadEndpointServices(
             TimeProvider.System,
             NullLogger<DownloadEndpointServices>.Instance,
             connections,
-            new ShareBlobStore(_share, status),
+            blobs,
             status,
-            policy);
+            policy,
+            ContentLossKit.Create(connections, blobs));
 
         var factory = new YankiApplicationFactory();
         WebApplicationFactory<Yanki.Server.Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(collection =>
@@ -357,7 +401,7 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
             collection.RemoveAll<DownloadEndpointServices>();
             collection.AddSingleton(services);
         }));
-        return new Scenario(factory, host, status, policy, conversation, other, users[0], users[1], users[2], users[3]);
+        return new Scenario(factory, host, status, policy, conversation, other, users[0], users[1], users[2], users[3]) { Faults = blobs };
     }
 
     private async Task AddMemberAsync(Guid conversation, Guid user, long visibleFromSeq)
@@ -544,6 +588,9 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         private readonly Dictionary<Guid, HttpClient> _clients = [];
 
         public FileShareStatus Status => status;
+
+        /// <summary>The share as the endpoints see it (m4-files-av: a call can be made to fail as a file system does).</summary>
+        public FaultBlobStore Faults { get; init; } = null!;
 
         public FilePolicyReader Policy => policy;
 
