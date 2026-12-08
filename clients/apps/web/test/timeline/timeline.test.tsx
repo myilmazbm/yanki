@@ -52,6 +52,20 @@ function messages(from: number, to: number) {
   return Array.from({ length: to - from + 1 }, (_, index) => message(from + index));
 }
 
+/**
+ * The time limit of the tests that open a window far from the newest messages of a long conversation.
+ * Their work is heavy, not a wait: in the tall viewport of `providers` every row the window holds is in
+ * view, so the list pages on until the conversation's start (some ten loads, each drawing about 143
+ * rows again). What each of their waits waits for comes once that drawing is done; a slow machine needs
+ * more than the library's one second for the drawing still left when a wait begins (the read cursor of
+ * "opening far behind" moves 150 ms after the last load is drawn). Measured on 2026-12-08, each test
+ * alone on one processor of the development machine, slowed by a CPU cap: at most 1.5 s at full speed,
+ * 2.4 s at a half, 12.7 s at a quarter, 22 s at an eighth. The CI runner took 1.9 to 5.4 s for them,
+ * about this processor at a half to a quarter, so the limit holds on a machine two to four times
+ * slower than the runner.
+ */
+const LONG_WINDOW = { timeout: 30_000 };
+
 test('opens at the newest message, reports it seen; a new message renders only its own row', async () => {
   const chat = new FakeChat();
   chat.add(...messages(1, 30));
@@ -310,59 +324,70 @@ test('thread replies are not rows of the main timeline', async () => {
   expect(screen.queryByText('a reply')).toBeNull();
 });
 
-test('opening far behind: at the first unread message, in a bounded window, without paging there', async () => {
-  const chat = new FakeChat();
-  // 3,000 messages; the device holds the newest 500 (H = 2,500), the reader stopped at 100.
-  const all = messages(1, 3000);
-  chat.serverOnly = all.slice(0, 2500);
-  chat.frontier = 2500n;
-  chat.add(...all.slice(2500));
-  chat.patch({ lastReadSeq: 100n, unread: 2900n });
-  render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
-  const divider = await screen.findByRole('separator', {
-    name: /new messages|yeni mesajlar/i,
-    hidden: true,
-  });
-  expect(divider.closest('[data-seq]')?.getAttribute('data-seq')).toBe('101');
-  // Its surroundings were read (a detached range), not 48 pages from the newest one; the window
-  // stays bounded (this list renders every row it holds: its viewport is tall).
-  expect(chat.arounds.at(0)).toEqual([101n, 'around']);
-  expect(chat.stored.filter((m) => m.seq < 2400n).length).toBeLessThan(500);
-  expect(document.querySelectorAll('[data-seq]').length).toBeLessThanOrEqual(260);
-  // Reading it moves the read cursor (this is not a jump).
-  await waitFor(() => {
-    expect(chat.reads.length).toBeGreaterThan(0);
-  });
-});
+test(
+  'opening far behind: at the first unread message, in a bounded window, without paging there',
+  async () => {
+    const chat = new FakeChat();
+    // 3,000 messages; the device holds the newest 500 (H = 2,500), the reader stopped at 100.
+    const all = messages(1, 3000);
+    chat.serverOnly = all.slice(0, 2500);
+    chat.frontier = 2500n;
+    chat.add(...all.slice(2500));
+    chat.patch({ lastReadSeq: 100n, unread: 2900n });
+    render(<ConversationTimeline conversationId={CONVERSATION} />, { wrapper: providers(chat) });
+    const divider = await screen.findByRole(
+      'separator',
+      { name: /new messages|yeni mesajlar/i, hidden: true },
+      LONG_WINDOW,
+    );
+    expect(divider.closest('[data-seq]')?.getAttribute('data-seq')).toBe('101');
+    // Its surroundings were read (a detached range), not 48 pages from the newest one; the window
+    // stays bounded (this list renders every row it holds: its viewport is tall).
+    expect(chat.arounds.at(0)).toEqual([101n, 'around']);
+    expect(chat.stored.filter((m) => m.seq < 2400n).length).toBeLessThan(500);
+    expect(document.querySelectorAll('[data-seq]').length).toBeLessThanOrEqual(260);
+    // Reading it moves the read cursor (this is not a jump).
+    await waitFor(() => {
+      expect(chat.reads.length).toBeGreaterThan(0);
+    }, LONG_WINDOW);
+  },
+  LONG_WINDOW.timeout,
+);
 
-test('a jump outside the held window: its surroundings, the cursor untouched, the way back', async () => {
-  const chat = new FakeChat();
-  const all = messages(1, 1000);
-  chat.serverOnly = all.slice(0, 900);
-  chat.frontier = 900n;
-  chat.add(...all.slice(900));
-  chat.patch({ lastReadSeq: 1000n });
-  const leave = vi.fn();
-  const { rerender } = render(
-    <ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} onLeaveTarget={leave} />,
-    { wrapper: providers(chat) },
-  );
-  const target = await screen.findByText('message 300');
-  expect(target.closest('article')?.className).toContain('bg-selected');
-  expect(chat.arounds.at(0)).toEqual([300n, 'around']);
-  // Only the surroundings were read; the newest messages are not in the window.
-  expect(screen.queryByText('message 1000')).toBeNull();
-  // The read cursor did not move while the jump is shown.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  expect(chat.reads).toEqual([]);
+test(
+  'a jump outside the held window: its surroundings, the cursor untouched, the way back',
+  async () => {
+    const chat = new FakeChat();
+    const all = messages(1, 1000);
+    chat.serverOnly = all.slice(0, 900);
+    chat.frontier = 900n;
+    chat.add(...all.slice(900));
+    chat.patch({ lastReadSeq: 1000n });
+    const leave = vi.fn();
+    const { rerender } = render(
+      <ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} onLeaveTarget={leave} />,
+      { wrapper: providers(chat) },
+    );
+    const target = await screen.findByText('message 300', {}, LONG_WINDOW);
+    expect(target.closest('article')?.className).toContain('bg-selected');
+    expect(chat.arounds.at(0)).toEqual([300n, 'around']);
+    // Only the surroundings were read; the newest messages are not in the window.
+    expect(screen.queryByText('message 1000')).toBeNull();
+    // The read cursor did not move while the jump is shown.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(chat.reads).toEqual([]);
 
-  await userEvent.click(screen.getByText(/^(Back to the newest messages|En yeni mesajlara dön)$/));
-  expect(leave).toHaveBeenCalledTimes(1);
-  rerender(<ConversationTimeline conversationId={CONVERSATION} onLeaveTarget={leave} />);
-  await screen.findByText('message 1000');
-  expect(screen.queryByText('message 300')).toBeNull();
-  expect(screen.queryByText(/^(Back to the newest messages|En yeni mesajlara dön)$/)).toBeNull();
-});
+    await userEvent.click(
+      screen.getByText(/^(Back to the newest messages|En yeni mesajlara dön)$/),
+    );
+    expect(leave).toHaveBeenCalledTimes(1);
+    rerender(<ConversationTimeline conversationId={CONVERSATION} onLeaveTarget={leave} />);
+    await screen.findByText('message 1000', {}, LONG_WINDOW);
+    expect(screen.queryByText('message 300')).toBeNull();
+    expect(screen.queryByText(/^(Back to the newest messages|En yeni mesajlara dön)$/)).toBeNull();
+  },
+  LONG_WINDOW.timeout,
+);
 
 test('a jump to a thread reply shows its root unmarked; a jump to a message marks it (P20 (gy) 5)', async () => {
   const chat = new FakeChat();
@@ -456,35 +481,40 @@ test('the start-of-conversation marker is read only while the first row is drawn
   expect(away.getAttribute('aria-hidden')).toBe('true');
 });
 
-test('a window that does not reach the newest message says that new messages came (P20 (gm))', async () => {
-  const chat = new FakeChat();
-  const all = messages(1, 1000);
-  chat.serverOnly = all.slice(0, 900);
-  chat.frontier = 900n;
-  chat.add(...all.slice(900));
-  chat.patch({ lastReadSeq: 1000n, unread: 0n });
-  render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} />, {
-    wrapper: providers(chat),
-  });
-  await screen.findByText('message 300');
-  const button = (name: RegExp) => screen.findByRole('button', { name, hidden: true });
-  await button(/^(Go to the newest messages|En yeni mesajlara git)$/);
+test(
+  'a window that does not reach the newest message says that new messages came (P20 (gm))',
+  async () => {
+    const chat = new FakeChat();
+    const all = messages(1, 1000);
+    chat.serverOnly = all.slice(0, 900);
+    chat.frontier = 900n;
+    chat.add(...all.slice(900));
+    chat.patch({ lastReadSeq: 1000n, unread: 0n });
+    render(<ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} />, {
+      wrapper: providers(chat),
+    });
+    await screen.findByText('message 300', {}, LONG_WINDOW);
+    const button = (name: RegExp) =>
+      screen.findByRole('button', { name, hidden: true }, LONG_WINDOW);
+    await button(/^(Go to the newest messages|En yeni mesajlara git)$/);
 
-  // A message of another arrives at the newest messages, outside the window.
-  act(() => {
-    chat.add(message(1001));
-    chat.patch({ unread: 1n });
-  });
-  await button(/^(New messages|Yeni mesajlar var)$/);
-  // A row read after it lowers the count again: the new message is still not seen.
-  act(() => {
-    chat.patch({ unread: 0n });
-  });
-  const latest = await button(/^(New messages|Yeni mesajlar var)$/);
-  expect(screen.queryByText('message 1001')).toBeNull();
-  await userEvent.click(latest);
-  await screen.findByText('message 1001');
-});
+    // A message of another arrives at the newest messages, outside the window.
+    act(() => {
+      chat.add(message(1001));
+      chat.patch({ unread: 1n });
+    });
+    await button(/^(New messages|Yeni mesajlar var)$/);
+    // A row read after it lowers the count again: the new message is still not seen.
+    act(() => {
+      chat.patch({ unread: 0n });
+    });
+    const latest = await button(/^(New messages|Yeni mesajlar var)$/);
+    expect(screen.queryByText('message 1001')).toBeNull();
+    await userEvent.click(latest);
+    await screen.findByText('message 1001', {}, LONG_WINDOW);
+  },
+  LONG_WINDOW.timeout,
+);
 
 test('messages stored before the window learns that it no longer reaches the newest one count as new', async () => {
   // The reader is scrolled up in a window that reaches the newest message (a jump's target near
