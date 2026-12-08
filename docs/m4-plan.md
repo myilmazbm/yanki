@@ -1521,6 +1521,72 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yollarında tek bir durumu bekleyen yüz kadar sınama (ortak bir yeniden deneme, paylaşım asılıyken 503 bekleyen
   testleri bozardı); koşucuda düşerlerse aynı iz onlara da bağlanır.
 - **`main` doğrulandı** (2026-12-08 20:06Z, `129bf61f`: .NET 1.968 test ve 20 atlanan (sözleşme 150, bütünleştirme 840, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok. Paketin kendi hedefli koşusu da geçti: 31 test).
+- **`m4-files-followups` birleşti: dosyanın sonu yarıda kalmaz, paylaşım kesintisinde yükleme kendiliğinden sürer**
+  (yazıldı, bağımsız okundu, düzeltildi; iki karar turu da bağımsız okundu). Bir dosyanın sonu (zararlı, tarama
+  hatası, taranmadı) kaydı işlendikten sonra artık iptal edilemez: karar yazıldıysa içerik işareti, denetim satırı ve
+  olay da yazılır (her yerde; isteği yapan gitmiş olsa da). Karar veren süreç satırı yazamadan bittiyse süpürücü
+  eksik `file.harmful` denetim satırını sonradan yazar (kararı en az 15 dakika önce verilmiş satırlar; böyle bir
+  dosyanın içeriği en çok 15 dakika daha kalabilir; `docs/operations.md` 13.6, `docs/data-model.md`). Zararlı bir
+  küçük resmin içeriği, mahkûm dosyası silinirken satırına bakılmadan gitmiş sayılmıyor artık.
+  **Liderin kararları.** (1) *Tepsinin cümlesi doğru olmalı:* "Sunucu şu anda dosya alamıyor; yükleme kendiliğinden
+  sürecek." her uzunlukta kesinti için geçerlidir. Yükleme yollarındaki 503 `unavailable` sunucunun "bekle" demesidir:
+  aktarımın deneme hakkını tüketmez, kopan bağlantı sayacını sıfırlar (503 bağlantının çalıştığını kanıtlar); aktarım
+  30 saniyelik tavanda (yüzde 20 yayılımla) bekler ve paylaşım gelince kendiliğinden sürer; kişi her an iptal
+  edebilir. Geri kalan her şey eski kuralında (kopan bağlantı, başka 5xx, 429: on deneme, sonra "ağ" hatası). Küçük
+  resim üç denemesini korur (en iyi çaba; kesintide bekletilmez). Böyle bir beklemeyi sunucunun dönmesinden başka ne
+  bitirir: kişinin iptali, çıkışı ya da sayfadan ayrılması; düzeyin 4'ün altına düşmesi; oturumun süresi (parça ya da
+  açık oturum: açılıştan 24 saat sonra 410, kişi "Yüklemenin süresi doldu; dosyayı yeniden ekleyin." görür; tamamlama
+  başladıysa ek satırının yazılmasından 7 gün sonra). (2) *Beklerken dosya baytı gönderilmez:* ilk karar tek başına,
+  parça üzerinde bekleyen her dosya için 24 ila 36 saniyede bir 8 MiB'a kadar parçayı yeniden yollatıyordu (sunucu
+  okuyup özetini alıp 503 diyordu: bekleyen dosya başına yaklaşık 0,28 MB/sn, kişinin bağlantısında saatte yaklaşık
+  bir gigabayt; okuyucunun bulgusu). *Tasarım:* yüklemenin durum okuması
+  (`GET /api/v1/uploads/{id}`) tamamlanmamış bir yükleme için, yanıt veren düğümün bildiği paylaşım durumu
+  "ulaşılamıyor" iken `unavailable: true` taşır (eklemeli alan; kaynak düğümün son yoklaması ve deponun kendi
+  çağrılarında gördüğü hatalardır; paylaşıma dokunmaz, yolun her zamanki tek SQL okumasına bir bellek bayrağı ekler;
+  yoklama kuralı 13.3 değişmedi). Bir parçada ya da tamamlamada 503 `unavailable` alan istemci isteği yinelemeyi
+  bırakır, bekleme aralığında (1 saniyeden 30 saniyelik tavana, yüzde 20 yayılımla) durumu sorar ve bayraksız ilk
+  yanıtta bir kez gönderir; sayfa yenilemesi ya da kişinin yeniden denemesi de bayrağı görürse parça göndermeden
+  bekler. Düğümlerin bir an anlaşamaması ya da gidip gelen paylaşım döngüye dönmez: "alıyorum" yanıtından sonra
+  gönderilen parça yine 503 alırsa bir sonraki gönderimden önce sorulacak soru sayısı ikiye katlanır (1, 2, 4, 8, en
+  çok 16: en kötü durumda yaklaşık sekiz dakikada bir gövde); sayılan sorudur, yanıt değil, o yüzden uzun bir
+  kesintiden sonra ilk "alıyorum"da hemen gönderilir (okuyucunun bulgusu: ilk yazımda dönüş 2 ila 16 aralık
+  gecikiyordu). Gövdesi olmayan tamamlama katlanmaz. Üç saatlik kesintide bekleyen 8 MiB'lık bir parça için: önce
+  yaklaşık 360 gövde (2,9 GiB, okunup özeti alınıp atılan), şimdi parça bir kez, yaklaşık 360 küçük soru (toplam 0,2
+  MB kadar) ve paylaşım dönünce parça bir kez daha. Reddedilen yollar: durum yolunun kesintide 503 vermesi (yolun
+  anlamını bozar: sayfa yenilemesi yüklemenin tamamlandığını, gönderen ret nedenini oradan öğrenir), yalnız
+  `Retry-After` (aynı gönderimi seyreltir, dönüşü kendi süresi kadar geciktirir), gövdeyi okumadan 503 (protokolün
+  yanıt sırasını bozar; tarayıcı gövdeyi yine yollar). Eski bir sayfa yeni sunucuda alanı yok sayar ve eski maliyetle
+  sürer (M4 henüz dağıtılmadı: yalnız pilot ve geliştirme sayfaları, bir de kabuğun güncellenene dek taşıdığı sayfa);
+  yeni istemci alanı bilmeyen 4. düzey bir sunucuda katlanmayla yaklaşık sekiz dakikada bir gövdeye iner. OpenAPI
+  belgesi yalnız bu alanla değişti; kilit liderin ayrı commit'idir. Çekirdeğin yükleme girişi 7,00 kB'lık bütçesinin
+  tam sınırında (7162/7168 bayt): oraya bir sonraki ekleme bütçe kararı ister.
+  (3) Web'in tembel yükleme parçasının bütçesi 14,50 → 15,00 kB (ilk yük ve çekirdek bütçeleri oynamadı). (4)
+  *Kabul edilen sınır:* dosya sisteminin koruması bir parçayı reddettiğinde isteği yapan, reddedilen satır yazılmadan
+  gittiyse hiçbir kayıt kalmaz (zararlı satırı hiç işlenmemiştir, süpürücü oturumun nesnesini siler; tespit sunucunun
+  kendi koruma geçmişindedir). Yeni düzenek gerektirir; şimdilik yapılmıyor.
+  Akışlar: `files-unscanned` iddia ettiği önizlemeyi bekler; `files-keyboard` düğmeyi, önizlemesini ve indirme
+  bağlantısını, sonra düğmenin sekme sırasına girmesini bekler. Koşucuda bir kez düşmesinin nedeni kanıtlanmadı
+  (burada iki işlemcide, sayfanın işlemcisi altı kat yavaşlatılarak ve küçük resim altı saniye tutularak yeniden
+  üretilemedi): yinelenirse hata bağlamı ve ekran görüntüsü saklanır; yeni bekleme, End'e basıldığında düğmenin var
+  olup olmadığını gösterir. Duyurucu 7 saniye sonra boşalır (ekran okuyucu eski cümleyi yeniden okumaz).
+- **`main` doğrulandı** (2026-12-08 20:22Z, `befe5efb`: .NET 1.974 test ve 20 atlanan (sözleşme 150, bütünleştirme
+  846, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi, boyutlar; kalan
+  yok. Sözleşme kilidi liderin ayrı commit'i: yalnız OpenAPI belgesinin özeti değişti).
+- **CI, `01648285`: sunucu işi yine kırmızı, bu kez iki ayrı test aynı saniyede** (öteki işler yeşil).
+  `UploadTwoNodeTests` (bir parçayı alan düğümün düzenli durdurulması: durum okuması beklenen gövdeyi taşımadı;
+  sınama yardımcısı durumu yazmadan düştüğü için yanıtın ne olduğu görünmüyor) ve `SearchEndToEndTests` (düzenleme
+  ve silmenin sonuçlara ulaşması: on örnekten ikisi 6,2 ve 7,3 sn sürdü, ötekiler yarım saniye). İkisinin tek ortak
+  yanı aynı anda koşmalarıdır: koşucu o an tıkandı. **Liderin kararı: koşucuda testler birbirine karşı yarışmaz.**
+  Sunucu işi artık bir derlemenin test sınıflarını teker teker koşturur (`xUnit.MaxParallelThreads=1`; bu makinede
+  denendi: koşucu "1 iş parçacığı" yazıyor); geliştirici makinesi ve liderin doğrulaması varsayılanı (paralel) korur.
+  Gerekçe: koşucunun birkaç yavaş işlemcisini SQL Server da paylaşıyor; her biri iki üç düğüm başlatan sınıflar
+  birbirini aç bırakıyor ve iki günde beş kez, her seferinde başka bir test, ürünün tasarlanmış "şu an hizmet
+  veremiyorum" yanıtına ya da bir süre hedefinin aşılmasına düştü. Tek tek testleri onarmak her seferinde bir paket
+  tutuyordu. Aç koşucunun yararı da oldu (açılış kusuru, hazırlık denetimi oradan çıktı); koşucu teker teker
+  koşarken de yavaştır, o yüzden bu tür bulgular kesilmez, yalnız testlerin birbirine yaptığı kesilir. İşin süre
+  sınırı 30 → 45 dakika. İzlenecek: sonraki koşularda sunucu işinin süresi ve kırmızı sayısı; kırmızılar sürerse
+  karar geri alınır ve neden başka yerde aranır. İki testin kendisine dokunulmadı; `m4-ci-node-trail` (çalışıyor)
+  düşen her testin düğüm günlüklerini geri getirecek.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
