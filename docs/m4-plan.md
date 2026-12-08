@@ -1361,6 +1361,61 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 13:49Z, `2e9e234b`: dosya ve tarayıcı paketi, yenilenen kilit ve kurulum paketiyle;
   .NET 1.965 test ve 20 atlanan (sözleşme 150, bütünleştirme 837, arama 103, birim 797, yük araçları 78), web 45 akış,
   kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **Altıncı CI turu (2026-12-08, `66590d7a`): dosya ve kurulum paketleri koşucuda ilk kez koştu; yedi kırmızının
+  hepsi bir pakete ya da hazır bir düzeltmeye bağlandı.** Bilinen ve düzeltmesi bu kayıtla birleşen ikisi: çekirdeğin
+  dosya testi (`m4-ci-core-files-test`) ve `focus` akışı (`m4-desktop-focus-flow`: akış artık iki ikinci başlatmadan
+  önce de başka bir programın önde olduğunu görür ve önde bırakır, sayacı olması gereken değerle karşılaştırır,
+  devretmeyen başlatmayı ve kilitli ya da kopuk koşucu oturumunu adıyla söyler). Bilinen ve düzeltmesi birleşmeyi
+  bekleyen: dosya yolu testinin oturum satırı sayımı (`m4-ci-upload-session-row`: **ürün doğru, test erken sayıyordu**;
+  oturum satırı, hüküm yazılıp duyurulduktan sonra denetim işinin son adımı olarak silinir, bilerek; geride kalan
+  satırın maliyeti yoktur; veri modeli belgesi artık bu sırayı söyler). Yeni dördü: (1) bir uç nokta testinde düğüm
+  "açılmadan çıktı" ve (2) çok düğümlü bir testte gönderim "hizmet geçici olarak kullanılamıyor" yanıtını aldı:
+  `m4-ci-server-tests-3` (çalışıyor) ikisinin de testin mi ürünün mü kusuru olduğunu kanıtıyla söyler (yavaş
+  makinede açılamayan düğüm birinci derecede ürün kusuru olurdu); (3) web'in dosyalarda klavyeyle gezinme akışı resmin
+  "aç" düğmesini 15 sn'de bulamadı: `m4-files-followups`'ın turuna verilir (aynı akışlar); (4) güncelleme turunun yeni
+  adımı için bilerek bozulan paket imzalanamadı (koşumun değiştirme betiği dosyayı açık tutuyordu; geliştirme
+  makinesindeki ön denetim imzacının yerine dosyayı tek başına istemeyen bir vekil kullandığı için bunu göremezdi):
+  `m4-update-round-failpkg` (çalışıyor) koşumu düzeltir ve iki yeni adımı yeniden okur. Kurulum provası ve turun
+  `installrefused`'a kadarki adımları yine geçti.
+- **`main` doğrulandı** (2026-12-08 14:13Z, `630981ac`: çekirdek testi ve `focus` akışı düzeltmeleriyle; .NET 1.965
+  test ve 20 atlanan, web 45 akış, kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB;
+  kalan yok).
+- **Yedinci CI turu (2026-12-08, `bc4c044d`): CI'ın dört işi yeşil, masaüstü kabuk işi ilk kez bütünüyle yeşil.**
+  `focus` koşucuda geçti ve satırları beklenen gibidir: ikinci başlatmadan önce başka bir program önde ve kabuk "etkin
+  değil" diyor; ikinci başlatmada kabuğun tek açık isteği verildi (`foregroundGranted: true`, neden `PersonAct`),
+  pencere önde ve açık sohbet okundu; ikinci bir program öne geçince gelen mesaj okunmadı; sonraki ikinci başlatmada
+  yine verildi. Böylece kabuğun ön plan kuralı iki yönüyle de koşucuda kanıtlıdır: kendi kendine gösterilen pencere ön
+  planı almaz (`basics`), kişinin işi pencereyi olağan istekle öne getirir (`focus`). Kalan tek kırmızı güncelleme
+  turunun yeni adımıydı (bozulan paketin imzalanması).
+  `m4-update-round-failpkg` birleşti (yazıldı, bağımsız okundu, düzeltildi). Neden kanıtlandı: değiştirme betiği paketi
+  aynı süreçte imzalıyordu ve Windows Installer'ın otomasyon nesneleri (özet bilgisi ve her görünüm) çöp toplayıcı
+  çalışana dek dosyayı açık tutuyordu. Artık değişiklik kendi sürecinde yapılır ve o süreç biter; kopya ayrı bir
+  süreçte geri okunur (yalnız iki tabloda birer satır fazla, paket kodu kendisinin, başka her şey gerçek paketle
+  aynı); dosyanın tek başına açılabildiği görülür; ancak ondan sonra imzalanır (imzacının çevresinde yeniden deneme
+  yok). Geç başarısızlığın bizim eylemimizden geldiği Windows Installer'ın kendi olay kaydıyla doğrulanır. Tur, hangi
+  adımda düşerse düşsün, sonunda paketin kurulu kalan her ürününü ürün koduyla kaldırır ve neyi kaldırdığını yazar
+  (önceki düşüşte eski sürüm koşucuda kurulu kalmıştı). Koşumun komut çıktısı artık alt sürecin boruları kapanınca
+  okunur (çıkışta okumak eksik çıktı verebiliyordu).
+  `m4-ci-upload-session-row` birleşti (yukarıda).
+- **`main` doğrulandı** (2026-12-08 15:15Z, `40581acd`: .NET 1.965 test ve 20 atlanan, web 45 akış, kabuk 68 test iki
+  kez, bildirim denetimi; kalan yok).
+- **Sekizinci CI turu (2026-12-08, `bf741c46`): iki iş akışının bütün işleri ilk kez birlikte yeşil.** CI: sunucu,
+  kurulum betikleri, uçtan uca, istemciler. Masaüstü: kapsam, kabuk işi (on iki senaryo, kabuktaki beş ürün akışı,
+  pencere ve çıkış akışları), kurulum işi (kurulum provası, imzalı güncelleme turu: 980 sn).
+  Güncelleme turunun yeni adımları ilk koşularında geçti ve **"kurulum, kapattığı Yankı'yı geri getirir" kararı
+  koşucuda kanıtlandı:** (1) *geç başarısız olan kurulum* (`installfailed`): kurucu kabuğu kapattı (kabuk sayfaya
+  300 ms'lik anını verdi), dosyalar değiştikten sonra kurulum 1603 ile düştü (düşen eylem bizimki; Windows Installer'ın
+  kendi kaydından), geri alma eski sürümü yerine koydu ve paketin eylemi onu devirden 1,9 sn sonra tepside başlattı:
+  durum "başarısız", bir kez daha deneme sunuluyor, kendiliğinden yeniden devir yok, tek süreç. (2) *başarılı
+  güncelleme* (`positive`): aynı an verildi, yeni sürüm 1,7 sn sonra tepside, tek süreç. (3) *makine kurulumunun
+  dışarıdan güncellenmesi* (`machineclose`): kabuk kurucunun kapatma isteğinde Yeniden Başlatma Yöneticisi'ne kaydoldu,
+  sayfanın işareti anın içinde yazıldı ve **Windows Yankı'yı yeni sürümle, tek kopya olarak, öne geçmeden yeniden
+  başlattı.** Bu, kararın (2) numaralı öngörüsünü ("koşucuda gösterilemez: kabuk yükseltilmiş çalışır") aştı:
+  Microsoft'un belgesi yükseltilmiş uygulamanın yeniden başlatılmadığını söyler, ama kurulum da yükseltilmiş
+  çalıştığında başlatıldığı görüldü. İşletim belgesi buna göre düzeltildi. K2b'de kalan: yükseltilmemiş bir kişinin
+  oturumunda aynı yol (elle). Küçük borç: `machineclose` yeniden başlatma gelmezse hâlâ "gösterilmedi" deyip geçiyor;
+  artık görüldüğüne göre adım onu şart koşmalı (masaüstünün bir sonraki paketine eklenir).
+  Tur sonunda koşucuda paketin kurulu hiçbir ürünü kalmadı (kendi temizlik satırı).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

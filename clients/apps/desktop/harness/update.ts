@@ -20,7 +20,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import type { Page } from 'playwright-core';
@@ -579,18 +579,175 @@ export function randomish(size: number): Uint8Array {
  * 9. `localdatakept`: B started once more with the DevTools port: the marker, the application's own database and the
  *    same user are there.
  * 10. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: nothing is downloaded.
- * Then B is uninstalled. Each case is written to `<out>/cases.json` as it ends (the job's summary reads it).
+ * Then B is uninstalled. Between 6 and 7: `failingpackage` (the throw-away package that fails late, `failingPackage`)
+ * and `installfailed` (A hands it over, the installation fails after A was closed, A comes back); after 10:
+ * `machineclose` (a per-machine copy updated from outside). Each case is written to `<out>/cases.json` as it ends (the
+ * job's summary reads it). A case that fails stops the round; `leftAfterRound` then removes what is still installed.
  * Inputs (environment): `DESKTOP_UPDATE_MSI_A`, `DESKTOP_UPDATE_MSI_B`, `DESKTOP_UPDATE_MSI_OTHER` (B signed by the
  * other certificate), `DESKTOP_UPDATE_VERSION_A`, `DESKTOP_UPDATE_VERSION_B`, `YANKI_UPDATE_KEYS` (the public key the
  * builds trust) and `DESKTOP_CI_UPDATE_KEY` (the thumbprint of its certificate in CurrentUser\My); made by the job for
  * this run. Never on a developer's machine.
  */
 export async function updateReal(ctx: Context): Promise<Record<string, unknown>> {
-  const env = process.env;
   expect(
-    env.CI === 'true' && env.DESKTOP_UPDATE_REAL === '1',
+    process.env.CI === 'true' && process.env.DESKTOP_UPDATE_REAL === '1',
     'updatereal runs on a CI runner only (CI=true, DESKTOP_UPDATE_REAL=1)',
   );
+  try {
+    return await updateRealCases(ctx);
+  } finally {
+    await leftAfterRound(ctx);
+  }
+}
+
+/**
+ * The round's own safety net, after it ended either way (a case that fails stops the round where it is, which can be
+ * with A or B installed for the runner's user, or with the machine copy of the last case): every product of the
+ * package's UpgradeCode still registered, per user or per machine, is removed by its product code (`msiexec /x
+ * {code}`: not by a package path, because the copy installed may be the failing package, whose package code no file of
+ * the run but that copy has), and the two machine policies the round sets for a moment are removed if a step left
+ * them. An installation still under way (a hand-over in progress when a case failed) answers 1618: tried again for up
+ * to five minutes. What it found and did is logged; a clean run logs that nothing was left. It never throws: the
+ * round's own failure is the one that is reported.
+ */
+async function leftAfterRound(ctx: Context): Promise<void> {
+  try {
+    const msiA = process.env.DESKTOP_UPDATE_MSI_A ?? '';
+    const listScript = join(ctx.out, 'installed-products.ps1');
+    writeFileSync(
+      listScript,
+      String.raw`param([string] $Msi)
+$ErrorActionPreference = 'Stop'
+$i = New-Object -ComObject WindowsInstaller.Installer
+$db = $i.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $i, @($Msi, 0))
+$view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Value FROM Property WHERE Property = 'UpgradeCode'"))
+$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+$row = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+$upgrade = [string]$row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, @(1))
+$related = $i.GetType().InvokeMember('RelatedProducts', 'GetProperty', $null, $i, @($upgrade))
+$count = [int]$related.GetType().InvokeMember('Count', 'GetProperty', $null, $related, $null)
+for ($n = 0; $n -lt $count; $n++) { [string]$related.GetType().InvokeMember('Item', 'GetProperty', $null, $related, @($n)) }`,
+    );
+    // The listing's own result: `known` is false when it could not run, so that the last line never claims a clean
+    // state nobody checked.
+    const list = async (): Promise<{ known: boolean; codes: string[]; output: string }> => {
+      const r = await command('pwsh', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-File',
+        listScript,
+        '-Msi',
+        msiA,
+      ]);
+      const found = r.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => /^\{[0-9A-F-]{36}\}$/i.test(l));
+      return { known: r.code === 0, codes: found, output: r.output.trim() };
+    };
+    const products = await list();
+    if (!products.known)
+      ctx.log(`clean-up: the installed products could not be listed: ${products.output}`);
+    const codes = products.codes;
+    // A copy still running (a case that failed before its own quit, or whose quit threw) holds its files, and the
+    // removal would then need a restart (3010): it is asked to quit the way `quit` does, and stopped if it did not.
+    if ((await desktopProcesses()) !== 0) await stopDesktop(ctx);
+    for (const code of codes) {
+      let exit = -1;
+      const until = Date.now() + 5 * 60_000;
+      for (;;) {
+        exit = (
+          await command(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'msiexec.exe'), [
+            '/x',
+            code,
+            '/qn',
+            '/norestart',
+            '/l*v',
+            join(ctx.out, `msiexec-cleanup-${code.replace(/[{}]/g, '')}.log`),
+          ])
+        ).code;
+        if (exit !== 1618 || Date.now() > until) break;
+        await sleep(10_000);
+      }
+      ctx.log(
+        `clean-up: ${code} was still installed: msiexec /x ${String(exit)}${exit === 0 || exit === 1605 ? '' : exit === 3010 ? ' (removed; Windows wants a restart to finish it)' : ' (NOT removed)'}`,
+      );
+    }
+    const after = codes.length === 0 ? products : await list();
+    for (const [key, value] of [
+      ['HKLM\\Software\\Policies\\Microsoft\\Windows\\Installer', 'DisableMSI'],
+      [
+        'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments',
+        'yanki-desktop.exe',
+      ],
+    ] as const) {
+      if ((await command('reg', ['query', key, '/v', value])).code === 0) {
+        const removed = await command('reg', ['delete', key, '/v', value, '/f']);
+        ctx.log(
+          `clean-up: ${key}\\${value} was still set: removed ${removed.code === 0 ? 'yes' : 'no'}`,
+        );
+      }
+    }
+    const left = [
+      (await command('reg', ['query', 'HKCU\\Software\\Yanki\\Desktop', '/v', 'InstallDir']))
+        .code === 0
+        ? 'a per-user InstallDir'
+        : '',
+      (await command('reg', ['query', 'HKLM\\SOFTWARE\\Yanki\\Desktop', '/v', 'InstallDir']))
+        .code === 0
+        ? 'a per-machine InstallDir'
+        : '',
+    ].filter((s) => s !== '');
+    ctx.log(
+      `clean-up: ${!products.known ? 'whether a product of the package was left installed is not known (the listing failed)' : codes.length === 0 ? 'no product of the package was left installed' : `${String(codes.length)} product(s) were left installed`}; products of the package now: ${!after.known ? 'not known (the listing failed)' : after.codes.length === 0 ? 'none' : after.codes.join(', ')}; still registered: ${left.length === 0 ? 'nothing' : left.join(', ')}; yanki-desktop.exe processes ${String(await desktopProcesses())}`,
+    );
+  } catch (error) {
+    ctx.log(`clean-up: failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * The clean-up's own end of a shell still running: each running copy's executable is asked to `--quit` (the
+ * single-instance channel, as `quit` does), then up to 60 s for the processes to go; what is still there is stopped.
+ * Logged either way; never throws past its caller's catch.
+ */
+async function stopDesktop(ctx: Context): Promise<void> {
+  const before = await desktopProcesses();
+  const paths = (
+    await command('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'" | ForEach-Object { $_.ExecutablePath }) | Where-Object { $_ } | Sort-Object -Unique',
+    ])
+  ).stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
+  for (const path of paths) await command(path, ['--quit'], 30_000);
+  const until = Date.now() + 60_000;
+  let left = await desktopProcesses();
+  while (left !== 0 && Date.now() < until) {
+    await sleep(1_000);
+    left = await desktopProcesses();
+  }
+  let stopped = 'no';
+  if (left !== 0) {
+    const r = await command('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Stop-Process -Name yanki-desktop -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; @(Get-Process -Name yanki-desktop -ErrorAction SilentlyContinue).Count',
+    ]);
+    stopped = `yes (${r.stdout.trim()} left)`;
+  }
+  ctx.log(
+    `clean-up: ${String(before)} yanki-desktop.exe process(es) still running before the removal: asked to quit (${String(paths.length)} executable(s)); stopped after 60 s: ${stopped}`,
+  );
+}
+
+async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
+  const env = process.env;
   const need = (name: string) => {
     const v = env[name];
     expect(v !== undefined && v !== '', `${name} is not set`);
@@ -871,7 +1028,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
       CommandLine: string | null;
     }[] = [];
     try {
-      const parsed = JSON.parse(ps.output.trim() || '[]') as unknown;
+      const parsed = JSON.parse(ps.stdout.trim() || '[]') as unknown;
       processes = (Array.isArray(parsed) ? parsed : [parsed]) as typeof processes;
     } catch {
       lines.push(`the process list could not be read (exit ${String(ps.code)})`);
@@ -1318,8 +1475,20 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   // that fails just before InstallFinalize, re-signed by the run's signer; the real B is not touched). The package's
   // fatal-error action starts the installed version, which is A again: in the tray as it was, the failure shown, the
   // tray offering one more try, nothing handed over again on its own, exactly one instance.
-  const failing = await failingPackage(msiB, join(ctx.out, 'failing'));
-  served((await signed(3, versionB, failing)).served, readFileSync(failing));
+  await attempt(
+    'failingpackage',
+    `B copied, one action that fails between InstallFiles and InstallFinalize, a package code of its own; read back after the change script's process ended: as reported, nothing else changed; the copy closed (exclusive access); signed again by the run's signer`,
+    async () => {
+      const made = await failingPackage(msiB, join(ctx.out, 'failing'));
+      served((await signed(3, versionB, made.copy)).served, readFileSync(made.copy));
+      const late = made.failLate > made.installFiles && made.failLate < made.installFinalize;
+      const ownCode = made.packageCode !== '' && made.packageCode !== made.packageCodeOfB;
+      return {
+        observed: `YankiCiFailLate at ${String(made.failLate)} (InstallFiles ${String(made.installFiles)}, InstallFinalize ${String(made.installFinalize)}); package code ${ownCode ? 'its own' : 'NOT its own'}; read back: ${made.differences.length === 0 ? 'as reported, one row more in CustomAction and InstallExecuteSequence, every other table as in B' : made.differences.join('; ')}; exclusive access at attempt ${String(made.exclusive.attempts)} after ${String(made.exclusive.ms)} ms${made.exclusive.attempts > 1 ? ` (held by something outside the round first: ${made.exclusive.error})` : ''}; signed (exit 0) and its envelope signed with the run's key`,
+        ok: late && ownCode && made.differences.length === 0,
+      };
+    },
+  );
   await attempt(
     'installfailed',
     `a package that fails after A was closed: ${versionA} running again (started by the package's fatal-error action with --after-update, in the tray), the failure shown, one more try offered, nothing handed over again, one instance`,
@@ -1356,9 +1525,12 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
         const endA = endOf(p, handed.t);
         const instances = await desktopProcesses();
         const installed = await fileVersion(exe);
+        const record = await installerRecord(p.startedAt);
+        const failedInOurs = record.failedActions.includes('YankiCiFailLate');
         return {
           observed: [
             `version A ended: ${endA.text}`,
+            `Windows Installer's record: failed actions ${record.failedActions.length === 0 ? 'none' : record.failedActions.join(', ')}, installation status ${record.statuses.length === 0 ? 'none' : record.statuses.map(String).join(', ')}`,
             `started again ${String(Math.round(back.t - handed.t))} ms after the hand-over: version ${text(back.version)}, --after-update: yes, in the tray: ${begin.background === true ? 'yes' : 'no'}, last attempt ${text(begin.last)}`,
             `state failed: ${failedState === undefined ? 'no' : 'yes'}; one more try offered: ${offered === undefined ? 'no' : 'yes'}`,
             `its look: ${look === undefined ? 'did not end with "earlier attempts failed"' : 'not handed over again (earlier attempts failed)'}; handed over again: ${again ? 'yes' : 'no'}`,
@@ -1367,6 +1539,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           ok:
             endA.ok &&
             endA.registered === undefined &&
+            failedInOurs &&
             back.version === versionA &&
             begin.background === true &&
             begin.last === 'Failed' &&
@@ -1723,7 +1896,8 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           );
         const restartOk =
           again === undefined
-            ? restartNotShown
+            ? // No restart: nothing of Yanki may run then (A ended, nothing else was started).
+              restartNotShown && instances === 0
             : instances === 1 &&
               again.version === versionB &&
               begin?.afterUpdate === true &&
@@ -1775,10 +1949,18 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
 }
 
 /**
- * `failingPackage`'s script: copy, one deferred action that fails just before InstallFinalize, a package code of its
- * own, commit, sign again.
+ * `makeFailingCopy`'s change script: copy, one deferred action that fails just before InstallFinalize, a package code
+ * of its own, commit; then one JSON line with what it did. It does not sign: the copy stays open in this process until
+ * the process ends. Windows Installer's automation objects each hold a handle on the database, and the database stays
+ * open until the last of them is closed: the views (`View.Close` ends a view's execution, it does not close its
+ * handle), the summary information and the database itself. A PowerShell object is closed only when .NET releases its
+ * wrapper, which the garbage collector does when it chooses. The first runner run (2026-12-08) signed inside this
+ * process with only the database released, and signtool found the copy in use; so did every local run of that order
+ * (the copy opened for exclusive access where the signer started, three runs of three). The process boundary closes
+ * them all for certain: Windows closes every handle of a process as it ends (ExitProcess), before the harness sees
+ * the end.
  */
-const FAILING_SCRIPT = String.raw`param([string] $Msi, [string] $Copy, [string] $Sign, [string] $Signer)
+const FAILING_SCRIPT = String.raw`param([string] $Msi, [string] $Copy)
 $ErrorActionPreference = 'Stop'
 Copy-Item -LiteralPath $Msi -Destination $Copy -Force
 function Invoke-Com($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) {
@@ -1816,32 +1998,95 @@ Close-View (Invoke-Sql "INSERT INTO InstallExecuteSequence (Action, Condition, S
 # A package code of its own (summary information, PID_REVNUMBER): one code names one exact package, and the real B is
 # installed on the same runner after this copy.
 $summary = Invoke-Com $db 'SummaryInformation' 'GetProperty' @(20)
-Invoke-Com $summary 'Property' 'SetProperty' @(9, ('{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}')) | Out-Null
+$packageCodeOfB = [string](Invoke-Com $summary 'Property' 'GetProperty' @(9))
+$packageCode = '{' + [guid]::NewGuid().ToString().ToUpperInvariant() + '}'
+Invoke-Com $summary 'Property' 'SetProperty' @(9, $packageCode) | Out-Null
 Invoke-Com $summary 'Persist' 'InvokeMethod' $null | Out-Null
 Invoke-Com $db 'Commit' 'InvokeMethod' $null | Out-Null
-[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
-& $Sign -Path $Copy -CertificateThumbprint $Signer
-if (-not $?) { exit 1 }
+[ordered]@{ installFiles = $files; failLate = $sequence; installFinalize = $finalize; packageCodeOfB = $packageCodeOfB; packageCode = $packageCode } | ConvertTo-Json -Compress
+# Nothing is released here on purpose: the copy is closed by this process's end (see above), not by a release that
+# might miss one object.
 `;
 
 /**
- * The round's throw-away failing package (case `installfailed`): a copy of `msi` with one deferred custom action
- * (type 1058: `cmd.exe /c exit 1`) sequenced just before InstallFinalize, so the installation fails while its script
- * runs: after Restart Manager closed the running application (InstallValidate), after A was removed and B's files were
- * written, so that only the rollback puts A back into INSTALLDIR before the fatal-error action starts it. The copy gets
- * a package code of its own (the real B keeps its own and is installed later in the run). Signed again by the run's
- * signer
- * (`DESKTOP_CI_SIGNER`, Sign-DesktopPackage.ps1). The database is changed through Windows Installer's own automation
- * object; the real package is not touched. Returns the copy's path.
+ * Opens `path` for reading and writing with no sharing at all, as a signer must have it, and closes it at once, in a
+ * process of its own. Tried for up to `waitMs`: the round's own holders are closed for certain before this runs (the
+ * change script's process has ended), so a wait here can only be something outside the round, which on a runner is
+ * its antivirus scanning a file just written; the attempts and the time are returned, so that such a wait shows in
+ * the log instead of being hidden.
  */
-async function failingPackage(msi: string, folder: string): Promise<string> {
-  const signer = process.env.DESKTOP_CI_SIGNER;
-  expect(signer !== undefined && signer !== '', 'DESKTOP_CI_SIGNER is not set');
+async function exclusiveAccess(
+  path: string,
+  waitMs = 10_000,
+): Promise<{ ok: boolean; attempts: number; ms: number; error: string }> {
+  const script = String.raw`param([string] $Path, [int] $WaitMs)
+$watch = [Diagnostics.Stopwatch]::StartNew(); $attempts = 0; $error1 = ''
+while ($true) {
+    $attempts++
+    try {
+        [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None').Dispose()
+        [ordered]@{ ok = $true; attempts = $attempts; ms = $watch.ElapsedMilliseconds; error = $error1 } | ConvertTo-Json -Compress
+        exit 0
+    } catch {
+        $e = $_.Exception; while ($null -ne $e.InnerException) { $e = $e.InnerException }
+        if ($error1 -eq '') { $error1 = $e.Message }
+        if ($watch.ElapsedMilliseconds -ge $WaitMs) {
+            [ordered]@{ ok = $false; attempts = $attempts; ms = $watch.ElapsedMilliseconds; error = $error1 } | ConvertTo-Json -Compress
+            exit 1
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}`;
+  const scriptFile = join(dirname(path), 'exclusive-access.ps1');
+  writeFileSync(scriptFile, script);
+  const r = await command('pwsh', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-File',
+    scriptFile,
+    '-Path',
+    path,
+    '-WaitMs',
+    String(waitMs),
+  ]);
+  try {
+    const parsed = JSON.parse(r.stdout.trim().split(/\r?\n/).pop() ?? '') as {
+      ok: boolean;
+      attempts: number;
+      ms: number;
+      error: string;
+    };
+    return { ...parsed, ok: parsed.ok && r.code === 0 };
+  } catch {
+    return { ok: false, attempts: 0, ms: 0, error: `the check could not run: ${r.output.trim()}` };
+  }
+}
+
+/**
+ * What `makeFailingCopy` did to the copy: the change script's own report, the differences found when the committed
+ * copy was read back (`readBack`; none when the copy is what the round says) and the exclusive-access check.
+ */
+export interface FailingCopy {
+  readonly copy: string;
+  readonly installFiles: number;
+  readonly failLate: number;
+  readonly installFinalize: number;
+  readonly packageCodeOfB: string;
+  readonly packageCode: string;
+  readonly differences: readonly string[];
+  readonly exclusive: { ok: boolean; attempts: number; ms: number; error: string };
+}
+
+/**
+ * The failing package without its signature: the change script in a process of its own, which has ended when this
+ * goes on; the committed copy read back read-only in a second process; then the copy opened for exclusive access in
+ * a third. Needs no certificate: the local check runs it on a package built on a developer machine.
+ */
+export async function makeFailingCopy(msi: string, folder: string): Promise<FailingCopy> {
   mkdirSync(folder, { recursive: true });
   const copy = join(folder, basename(msi));
   const scriptFile = join(folder, 'make-failing.ps1');
   writeFileSync(scriptFile, FAILING_SCRIPT);
-  const sign = join(desktopRoot, '..', '..', '..', 'deploy', 'desktop', 'Sign-DesktopPackage.ps1');
   const r = await command('pwsh', [
     '-NoProfile',
     '-NonInteractive',
@@ -1851,34 +2096,236 @@ async function failingPackage(msi: string, folder: string): Promise<string> {
     msi,
     '-Copy',
     copy,
-    '-Sign',
-    sign,
-    '-Signer',
-    signer,
   ]);
-  expect(r.code === 0, `the failing package could not be made:\n${r.output}`);
-  return copy;
+  expect(r.code === 0, `the failing package could not be made (the change script):\n${r.output}`);
+  const facts = lastJson(r.stdout) as
+    Omit<FailingCopy, 'copy' | 'exclusive' | 'differences'> | undefined;
+  expect(
+    facts !== undefined,
+    `the failing package could not be made (the change script did not report what it did):\n${r.output}`,
+  );
+  // The change script's process has ended and its output is read (command resolves on 'close'). What it says it did
+  // is then read back from the committed copy by another process, read-only, against the real package.
+  const differences = await readBack(msi, copy, facts);
+  // Both processes have ended: nothing of the round holds the copy now.
+  const exclusive = await exclusiveAccess(copy);
+  return { copy, ...facts, differences, exclusive };
 }
 
-/** Runs a program to its end (or `timeoutMs`); its exit code and its output. */
+/** The last line of `stdout` as JSON, or `undefined` when there is none or it is not JSON. */
+function lastJson(stdout: string): unknown {
+  try {
+    return JSON.parse(stdout.trim().split(/\r?\n/).pop() ?? '') as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `readBack`'s script: opens the real package and the copy read-only (msiOpenDatabaseModeReadOnly) and prints one
+ * JSON line: each one's package code (summary property 9) and the row count of every table, and for the copy the
+ * sequence of InstallFiles, YankiCiFailLate and InstallFinalize and YankiCiFailLate's CustomAction row. Table names
+ * are quoted with the grave accent, built from its code so that this text needs none.
+ */
+const READBACK_SCRIPT = String.raw`param([string] $Msi, [string] $Copy)
+$ErrorActionPreference = 'Stop'
+function Invoke-Com($Object, [string] $Name, [string] $Kind, [object[]] $Arguments) {
+    return $Object.GetType().InvokeMember($Name, $Kind, $null, $Object, $Arguments)
+}
+$q = [string][char]96
+$installer = New-Object -ComObject WindowsInstaller.Installer
+# Returns the rows as one array of arrays (the leading comma keeps it whole): a caller does not wrap it in @() again.
+function Get-Rows($Db, [string] $Sql, [int] $Fields) {
+    $view = Invoke-Com $Db 'OpenView' 'InvokeMethod' @($Sql)
+    Invoke-Com $view 'Execute' 'InvokeMethod' $null | Out-Null
+    $rows = @()
+    while ($null -ne ($row = Invoke-Com $view 'Fetch' 'InvokeMethod' $null)) {
+        $values = @(); for ($f = 1; $f -le $Fields; $f++) { $values += [string](Invoke-Com $row 'StringData' 'GetProperty' @($f)) }
+        $rows += ,$values
+    }
+    Invoke-Com $view 'Close' 'InvokeMethod' $null | Out-Null
+    return ,$rows
+}
+function Read-Package([string] $Path) {
+    $db = Invoke-Com $installer 'OpenDatabase' 'InvokeMethod' @($Path, 0)
+    $summary = Invoke-Com $db 'SummaryInformation' 'GetProperty' @(0)
+    $tables = [ordered]@{}
+    foreach ($t in (Get-Rows $db 'SELECT Name FROM _Tables' 1)) {
+        $tables[$t[0]] = (Get-Rows $db ('SELECT * FROM ' + $q + $t[0] + $q) 1).Count
+    }
+    $sequence = [ordered]@{}
+    foreach ($r in (Get-Rows $db "SELECT Action, Sequence FROM InstallExecuteSequence WHERE Action = 'InstallFiles' OR Action = 'YankiCiFailLate' OR Action = 'InstallFinalize'" 2)) {
+        $sequence[$r[0]] = [int]$r[1]
+    }
+    $action = Get-Rows $db "SELECT Type, Source, Target FROM CustomAction WHERE Action = 'YankiCiFailLate'" 3
+    return [ordered]@{
+        packageCode = [string](Invoke-Com $summary 'Property' 'GetProperty' @(9))
+        tables = $tables
+        sequence = $sequence
+        action = if ($action.Count -eq 1) { [ordered]@{ type = [int]$action[0][0]; source = $action[0][1]; target = $action[0][2] } } else { $null }
+    }
+}
+[ordered]@{ original = (Read-Package $Msi); copy = (Read-Package $Copy) } | ConvertTo-Json -Compress -Depth 5
+`;
+
+interface PackageRead {
+  packageCode: string;
+  tables: Record<string, number>;
+  sequence: Record<string, number>;
+  action: { type: number; source: string; target: string } | null;
+}
+
+/**
+ * The committed copy read back in a process of its own, after the change script's process ended, and compared with
+ * what that script reported and with the real package: its package code is the one reported and not B's; the late
+ * action is in CustomAction (type 1058, `cmd.exe /c exit 1`) and in InstallExecuteSequence at the reported place,
+ * between InstallFiles and InstallFinalize; every table has as many rows as in B but CustomAction and
+ * InstallExecuteSequence, which have one more each. Returns the differences (none: the copy is what the round says).
+ */
+async function readBack(
+  msi: string,
+  copy: string,
+  facts: Omit<FailingCopy, 'copy' | 'exclusive' | 'differences'>,
+): Promise<string[]> {
+  const scriptFile = join(dirname(copy), 'read-back.ps1');
+  writeFileSync(scriptFile, READBACK_SCRIPT);
+  const r = await command('pwsh', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-File',
+    scriptFile,
+    '-Msi',
+    msi,
+    '-Copy',
+    copy,
+  ]);
+  const read = lastJson(r.stdout) as { original: PackageRead; copy: PackageRead } | undefined;
+  if (r.code !== 0 || read === undefined)
+    return [`the copy could not be read back (exit ${String(r.code)}): ${r.output.trim()}`];
+  const out: string[] = [];
+  const { original: b, copy: c } = read;
+  if (c.packageCode !== facts.packageCode)
+    out.push(`package code ${c.packageCode}, the script reported ${facts.packageCode}`);
+  if (c.packageCode === b.packageCode) out.push(`package code ${c.packageCode} is B's`);
+  if (b.packageCode !== facts.packageCodeOfB)
+    out.push(`B's package code ${b.packageCode}, the script reported ${facts.packageCodeOfB}`);
+  const at = c.sequence.YankiCiFailLate;
+  if (at !== facts.failLate)
+    out.push(`YankiCiFailLate at ${String(at)}, the script reported ${String(facts.failLate)}`);
+  if (
+    c.sequence.InstallFiles !== facts.installFiles ||
+    c.sequence.InstallFinalize !== facts.installFinalize
+  )
+    out.push(
+      `InstallFiles ${String(c.sequence.InstallFiles)} and InstallFinalize ${String(c.sequence.InstallFinalize)}, the script reported ${String(facts.installFiles)} and ${String(facts.installFinalize)}`,
+    );
+  if (
+    c.action?.type !== 1058 ||
+    c.action.source !== 'TARGETDIR' ||
+    c.action.target !== '"[SystemFolder]cmd.exe" /c exit 1'
+  )
+    out.push(`YankiCiFailLate's CustomAction row is ${JSON.stringify(c.action)}`);
+  for (const name of new Set([...Object.keys(b.tables), ...Object.keys(c.tables)])) {
+    const more = name === 'CustomAction' || name === 'InstallExecuteSequence' ? 1 : 0;
+    const want = (b.tables[name] ?? -1) + more;
+    if (b.tables[name] === undefined || c.tables[name] !== want)
+      out.push(
+        `table ${name}: ${String(c.tables[name] ?? 'missing')} row(s), B has ${String(b.tables[name] ?? 'none')}`,
+      );
+  }
+  return out;
+}
+
+/**
+ * The round's throw-away failing package (case `installfailed`): a copy of `msi` with one deferred custom action
+ * (type 1058: `cmd.exe /c exit 1`) sequenced just before InstallFinalize, so the installation fails while its script
+ * runs: after Restart Manager closed the running application (InstallValidate), after A was removed and B's files were
+ * written, so that only the rollback puts A back into INSTALLDIR before the fatal-error action starts it. The copy gets
+ * a package code of its own (the real B keeps its own and is installed later in the run). The database is changed
+ * through Windows Installer's own automation object in a process that has ended before anything else opens the copy
+ * (`makeFailingCopy`); the copy must then open for exclusive access; only then is it signed again by the run's
+ * signer (`DESKTOP_CI_SIGNER`, Sign-DesktopPackage.ps1), in a process of its own. The real package is not touched.
+ * A step that fails throws a message naming that step.
+ */
+async function failingPackage(msi: string, folder: string): Promise<FailingCopy> {
+  const signer = process.env.DESKTOP_CI_SIGNER;
+  expect(signer !== undefined && signer !== '', 'DESKTOP_CI_SIGNER is not set');
+  const made = await makeFailingCopy(msi, folder);
+  expect(
+    made.differences.length === 0,
+    `the failing package's copy is not what the round says (read back after the change script ended): ${made.differences.join('; ')}`,
+  );
+  expect(
+    made.exclusive.ok,
+    `the failing package's copy is still in use after the change script's process ended (${String(made.exclusive.attempts)} attempt(s) in ${String(made.exclusive.ms)} ms): ${made.exclusive.error}`,
+  );
+  const sign = join(desktopRoot, '..', '..', '..', 'deploy', 'desktop', 'Sign-DesktopPackage.ps1');
+  const r = await command('pwsh', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-File',
+    sign,
+    '-Path',
+    made.copy,
+    '-CertificateThumbprint',
+    signer,
+  ]);
+  expect(
+    r.code === 0,
+    `the failing package could not be signed:
+${r.output}`,
+  );
+  return made;
+}
+
+/**
+ * Runs a program to its end (or `timeoutMs`); its exit code, its output (stdout and stderr as they came) and its
+ * stdout alone (what a caller parses: a warning on stderr must not become the last line of a JSON report). Resolves on
+ * `close`, which Node emits after `exit` once the child's stdio streams have ended: at `exit` the pipes may still hold
+ * output that has not been read. A program whose own child inherited the pipes and outlives it (none of the round's
+ * parsed scripts has one) would hold `close` back: 10 s after `exit` the result is returned with what was read, and
+ * the output says so.
+ */
 function command(
   file: string,
   args: readonly string[],
   timeoutMs = 10 * 60_000,
-): Promise<{ code: number; output: string }> {
+): Promise<{ code: number; output: string; stdout: string }> {
   return new Promise((ok) => {
     const p = spawn(file, args, { windowsHide: true });
     let output = '';
-    p.stdout.on('data', (d: Buffer) => (output += d.toString()));
-    p.stderr.on('data', (d: Buffer) => (output += d.toString()));
+    let stdout = '';
+    p.stdout.setEncoding('utf8');
+    p.stderr.setEncoding('utf8');
+    p.stdout.on('data', (d: string) => {
+      stdout += d;
+      output += d;
+    });
+    p.stderr.on('data', (d: string) => (output += d));
+    let code: number | undefined;
+    let settled = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => p.kill(), timeoutMs);
-    p.on('exit', (code) => {
+    const done = (note = '') => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      ok({ code: code ?? -1, output });
+      if (grace !== undefined) clearTimeout(grace);
+      ok({ code: code ?? -1, output: output + note, stdout });
+    };
+    p.on('exit', (c) => {
+      code = c ?? -1;
+      grace = setTimeout(() => {
+        done('\n(its output was still open 10 s after it exited: what was read is shown)');
+      }, 10_000);
+    });
+    p.on('close', (c) => {
+      code ??= c ?? -1;
+      done();
     });
     p.on('error', () => {
-      clearTimeout(timer);
-      ok({ code: -1, output });
+      code = -1;
+      done();
     });
   });
 }
@@ -1907,7 +2354,48 @@ async function fileVersion(exe: string): Promise<string> {
     '-Command',
     `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.ProductVersion`,
   ]);
-  return r.code === 0 ? r.output.trim() : '';
+  return r.code === 0 ? r.stdout.trim() : '';
+}
+
+/**
+ * Windows Installer's own record in the Application event log since `since` (epoch ms): event 11722 (a custom action
+ * failed: its text names the action, "Action <name>, location: ..., command: ...") and event 1033 (an installation
+ * ended: "Installation success or error status: <code>"). Read so that the failing case can say where the
+ * installation failed, which the shell cannot see (it quit while the installer ran).
+ */
+async function installerRecord(
+  since: number,
+): Promise<{ failedActions: string[]; statuses: number[] }> {
+  const r = await command('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `@(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'MsiInstaller'; Id = 11722, 1033; StartTime = [DateTimeOffset]::FromUnixTimeMilliseconds(${String(Math.floor(since))}).LocalDateTime } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | Select-Object Id, Message) | ConvertTo-Json -Compress`,
+  ]);
+  let events: { Id: number; Message: string | null }[] = [];
+  try {
+    const parsed = JSON.parse(r.stdout.trim() || '[]') as unknown;
+    events = (Array.isArray(parsed) ? parsed : [parsed]) as typeof events;
+  } catch {
+    // Not readable: the case says it saw nothing.
+  }
+  const failedActions = events
+    .filter((e) => e.Id === 11722)
+    .map((e) => {
+      // The round's own action is recognised anywhere in the text (the wording of 11722 is Windows Installer's, not
+      // ours); another action by the documented "Action <name>," form; else the raw text, shortened, so that a
+      // wording the round did not expect shows in the log instead of failing the case on a guess.
+      const message = e.Message ?? '';
+      if (message.includes('YankiCiFailLate')) return 'YankiCiFailLate';
+      return (
+        /Action ([A-Za-z0-9_.]+),/.exec(message)?.[1] ??
+        `(action not named: "${message.replace(/\s+/g, ' ').slice(0, 300)}")`
+      );
+    });
+  const statuses = events
+    .filter((e) => e.Id === 1033)
+    .map((e) => Number.parseInt(/status: (\d+)/.exec(e.Message ?? '')?.[1] ?? '-1', 10));
+  return { failedActions, statuses };
 }
 
 /** How many yanki-desktop.exe processes run. */
@@ -1918,7 +2406,7 @@ async function desktopProcesses(): Promise<number> {
     '-Command',
     '@(Get-CimInstance Win32_Process -Filter "Name=\'yanki-desktop.exe\'").Count',
   ]);
-  const n = Number.parseInt(r.output.trim(), 10);
+  const n = Number.parseInt(r.stdout.trim(), 10);
   return Number.isNaN(n) ? -1 : n;
 }
 
@@ -1932,7 +2420,7 @@ function readJson(path: string): Record<string, unknown> | undefined {
 
 async function regValue(keyPath: string, name: string): Promise<string> {
   const r = await command('reg', ['query', keyPath, '/v', name]);
-  const line = r.output.split(/\r?\n/).find((l) => l.includes(name));
+  const line = r.stdout.split(/\r?\n/).find((l) => l.includes(name));
   const value = line?.split('REG_SZ')[1]?.trim();
   expect(value !== undefined && value !== '', `${keyPath}\\${name} is not set`);
   return value;

@@ -80,7 +80,8 @@ export async function profileProcesses(profile: string): Promise<number> {
     });
     let text = '';
     ps.stdout.on('data', (d: Buffer) => (text += d.toString()));
-    ps.on('exit', () => {
+    // 'close', not 'exit': at 'exit' stdout may still hold lines not read, and a short list reads as "none left".
+    ps.on('close', () => {
       ok(text);
     });
     ps.on('error', () => {
