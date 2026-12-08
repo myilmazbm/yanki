@@ -24,9 +24,12 @@
  * - **A tab of an older version** (its page loaded before the server was upgraded). From M4 on a
  *   request names the requesting tab's store schema. A holder whose own schema is lower hands over
  *   exactly as for any request, then knows it is out of date (the gate offers the reload). A
- *   request without the number (an M3 tab's) or with the same number is answered as before. And
- *   "use here" looks first: a store on disk that is newer than the tab's code ({@link newerOnDisk})
- *   means no request is sent, so an out-of-date tab never takes the app from a working one.
+ *   request without the number (an M3 tab's) or with the same number is answered as before. A
+ *   request with a lower number is never answered, by a holder still starting or started: it may
+ *   have been sent before the holder's start upgraded the store and arrive after it. And "use
+ *   here" looks first, before every request: a store on disk that is newer than the tab's code
+ *   ({@link newerOnDisk}) means no request is sent and the wait ends, so an out-of-date tab never
+ *   takes the app from a working one.
  */
 
 /** What this module uses of `navigator.locks`. */
