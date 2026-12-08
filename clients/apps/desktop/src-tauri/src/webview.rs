@@ -52,6 +52,8 @@ thread_local! {
     /// Bumped by every top-level navigation the policy allows and every new confirmation: a confirmation retry
     /// scheduled under an older value does nothing.
     static CONFIRM_GEN: Cell<u64> = const { Cell::new(0) };
+    /// The first page of the run finished loading (test runs trace the foreground then, `ui::trace_focus`).
+    static FIRST_LOADED: Cell<bool> = const { Cell::new(false) };
     static CHECKS: RefCell<HashMap<u64, (ICoreWebView2SaveFileSecurityCheckStartingEventArgs, ICoreWebView2Deferral)>> =
         RefCell::new(HashMap::new());
 }
@@ -89,6 +91,7 @@ pub fn install(app: &AppHandle, first: Option<Url>) {
             }
         };
         CORE.with(|c| *c.borrow_mut() = Some(core.clone()));
+        ui::trace_focus(&app, "webview-created");
         if let Err(e) = register(&app, &core) {
             shell.log.event("webview.register-failed", json!({ "hresult": format!("{:#x}", e.code().0) }));
         }
@@ -291,6 +294,10 @@ unsafe fn on_navigation_completed(
     let shell_nav = shell.nav.lock().map(|p| p.is_shell_navigation(id)).unwrap_or(false);
     match completion {
         Completion::Loaded => {
+            // The builder's blank page does not count.
+            if url.scheme() != "about" && !FIRST_LOADED.with(|f| f.replace(true)) {
+                ui::trace_focus(app, "page-loaded");
+            }
             if origin::is_local(&url) {
                 return Ok(());
             }

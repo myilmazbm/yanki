@@ -203,8 +203,56 @@ pub fn set_unread(app: &AppHandle, count: u32) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Shows the window. `activate`: the user asked (tray, notice, a second launch) and it may take the focus; the shell
-/// showing it on its own (first paint) never takes it.
+/// One step of bringing the window up (`show_plan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowStep {
+    /// tao's `show()`: `ShowWindow(SW_SHOW)`, which activates (see `show_plan`).
+    TaoShow,
+    /// Restored from the taskbar if the person had minimized it (`SW_RESTORE`, activates).
+    Unminimize,
+    /// `SW_MAXIMIZE` (activates).
+    Maximize,
+    /// tao's `set_focus()`: `SetForegroundWindow`.
+    Focus,
+    /// The shell's own `ShowWindow(SW_SHOWNOACTIVATE)` (`show_without_activation`).
+    ShowNoActivate,
+    /// `maximize_without_activation`.
+    MaximizeNoActivate,
+}
+
+/// What showing the window does. `activate`: a person asked for the window (the tray icon or its "open" or "change
+/// address" item, a notice, a second launch, a `yanki://` link handed over by one) and it may take the foreground,
+/// as far as Windows lets it. Otherwise the shell shows it on its own (the first paint of any start, whether a person,
+/// the installer after an update or a script started the process): it must not ask for the foreground, because by
+/// then the person may be typing in another program.
+///
+/// The quiet plan never goes through tao: tao 0.38 builds a window with `focused(false)` with its "do not focus"
+/// marker set, but clears the marker at the end of creating it (platform_impl/windows/window.rs, the `!focused` branch
+/// at the end of `init`), so every later `show()` is `ShowWindow(SW_SHOW)` ("activates the window",
+/// window_state.rs, the last step of `apply_diff`). Windows grants that activation whenever the foreground lock lets
+/// it: always on a desktop without recent input (the foreground lock time-out has expired), which is a CI runner, and a
+/// person who has not touched the keyboard or mouse for a few minutes.
+pub fn show_plan(activate: bool, minimized: bool, maximize: bool) -> Vec<ShowStep> {
+    let mut steps = Vec::new();
+    if activate {
+        steps.push(ShowStep::TaoShow);
+        if minimized {
+            steps.push(ShowStep::Unminimize);
+        }
+        if maximize {
+            steps.push(ShowStep::Maximize);
+        }
+        steps.push(ShowStep::Focus);
+    } else {
+        steps.push(ShowStep::ShowNoActivate);
+        if maximize {
+            steps.push(ShowStep::MaximizeNoActivate);
+        }
+    }
+    steps
+}
+
+/// Shows the window (`show_plan` says how).
 pub fn show_window(app: &AppHandle, activate: bool) {
     let shell = app.state::<Shell>();
     if shell.config.test_hidden {
@@ -214,27 +262,123 @@ pub fn show_window(app: &AppHandle, activate: bool) {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return;
     };
+    trace_focus(app, "before-show");
     let maximize = shell.maximize_on_show.swap(false, Ordering::Relaxed);
-    // Built with focused(false) and never maximized while hidden: show() uses SW_SHOWNOACTIVATE.
-    let _ = window.show();
-    if window.is_minimized().unwrap_or(false) && activate {
-        let _ = window.unminimize();
-    }
+    let minimized = window.is_minimized().unwrap_or(false);
     let mut maximized = false;
-    if maximize {
-        if activate {
-            // SW_MAXIMIZE activates, which is what the user asked for here.
-            maximized = window.maximize().is_ok();
-        } else {
-            maximized = maximize_without_activation(&window);
+    for step in show_plan(activate, minimized, maximize) {
+        match step {
+            ShowStep::TaoShow => {
+                let _ = window.show();
+            }
+            ShowStep::Unminimize => {
+                let _ = window.unminimize();
+            }
+            ShowStep::Maximize => maximized = window.maximize().is_ok(),
+            ShowStep::Focus => {
+                let _ = window.set_focus();
+            }
+            ShowStep::ShowNoActivate => {
+                show_without_activation(&window);
+            }
+            ShowStep::MaximizeNoActivate => maximized = maximize_without_activation(&window),
         }
-    }
-    if activate {
-        let _ = window.set_focus();
     }
     shell.shown.store(true, Ordering::Relaxed);
     shell.log.event("window.shown", json!({ "activate": activate, "maximized": maximized }));
+    trace_focus(app, "after-show");
+    trace_focus_later(app, "after-show-1s", 1_000);
 }
+
+/// Shows the window without activating it: `ShowWindow(SW_SHOWNOACTIVATE)`, not tao's `show()` (`show_plan`). False:
+/// it was shown already, or it has no handle.
+///
+/// tao keeps believing the window hidden until the next `show()` or `hide()` through it. What that leaves: a `hide()`
+/// through tao alone would change nothing (`hide_window` hides it itself first); the person's own show (`show_plan`
+/// with `activate`) goes through tao's `show()` and puts it right; `set_focus` acts only after that. tao's own handlers
+/// change no flag of a window that is not maximized by tao's call (its DPI handler unsets "maximized" only when the size
+/// changes, which it does not for a maximized window), and the shell sets a size or position only before the first
+/// show (`restore_window_state`) and in test runs (`--test-bounds`).
+pub fn show_without_activation(window: &WebviewWindow) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, ShowWindow, SW_SHOWNOACTIVATE};
+    let Ok(h) = window.hwnd() else {
+        return false;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(h.0 as _);
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    true
+}
+
+/// Hides the window: itself first (a window shown by `show_without_activation` is hidden in tao's eyes, and tao's
+/// `hide()` would do nothing), then through tao, so that tao's state says hidden either way.
+pub fn hide_window(window: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    if let Ok(h) = window.hwnd() {
+        let _ = unsafe { ShowWindow(windows::Win32::Foundation::HWND(h.0 as _), SW_HIDE) };
+    }
+    let _ = window.hide();
+}
+
+/// Test runs only (nothing of it is in the product build): who holds the foreground at a step around showing the
+/// window, so that a run where the window took it names the step at which it moved. `threadActive`: the window is the
+/// UI thread's active window (an activation Windows did not turn into the foreground still shows there).
+#[cfg(feature = "test-run")]
+pub fn trace_focus(app: &AppHandle, step: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible};
+    let shell = app.state::<Shell>();
+    if !shell.config.test {
+        return;
+    }
+    let hwnd =
+        app.get_webview_window(WINDOW).and_then(|w| w.hwnd().ok()).map(|h| windows::Win32::Foundation::HWND(h.0 as _));
+    let (foreground, foreground_pid, thread_active, visible) = unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        if !fg.is_invalid() {
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+        }
+        let active = GetActiveWindow();
+        (
+            hwnd.is_some_and(|h| h == fg),
+            pid,
+            hwnd.is_some_and(|h| h == active),
+            hwnd.is_some_and(|h| IsWindowVisible(h).as_bool()),
+        )
+    };
+    shell.log.event(
+        "focus.trace",
+        json!({ "step": step, "foreground": foreground, "foregroundPid": foreground_pid, "pid": std::process::id(),
+                "threadActive": thread_active, "visible": visible }),
+    );
+}
+
+#[cfg(not(feature = "test-run"))]
+#[inline(always)]
+pub fn trace_focus(_app: &AppHandle, _step: &str) {}
+
+/// `trace_focus` once more after a moment, on the UI thread (test runs only).
+#[cfg(feature = "test-run")]
+pub fn trace_focus_later(app: &AppHandle, step: &'static str, ms: u64) {
+    if !app.state::<Shell>().config.test {
+        return;
+    }
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || trace_focus(&b, step));
+    });
+}
+
+#[cfg(not(feature = "test-run"))]
+#[inline(always)]
+pub fn trace_focus_later(_app: &AppHandle, _step: &'static str, _ms: u64) {}
 
 /// Whether Windows itself has the window maximized (tao learns it from the WM_SIZE that follows, which a handler
 /// running in between would not see yet).
@@ -329,7 +473,7 @@ pub fn quit_app(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window(WINDOW) {
         save_window_state(&window);
-        let _ = window.hide();
+        hide_window(&window);
     }
     let grace = shell.config.test_leave_grace_ms.unwrap_or(LEAVE_GRACE_MS).min(LEAVE_HARD_STOP_MS);
     shell.log.event("process.quit", json!({ "graceMs": grace }));
@@ -428,6 +572,17 @@ mod tests {
         assert!(on_some_monitor(&WindowState { x: 2500, ..on }, &monitors));
         assert!(!on_some_monitor(&WindowState { x: -5000, ..on }, &monitors));
         assert!(!on_some_monitor(&WindowState { w: 10, ..on }, &monitors));
+    }
+
+    #[test]
+    fn only_a_person_s_show_asks_for_the_foreground() {
+        use ShowStep::*;
+        // The shell on its own (first paint, maximized or not): never tao's show, never a focus call.
+        assert_eq!(show_plan(false, false, false), vec![ShowNoActivate]);
+        assert_eq!(show_plan(false, true, true), vec![ShowNoActivate, MaximizeNoActivate]);
+        // A person asked: brought up, restored, maximized as saved and focused.
+        assert_eq!(show_plan(true, false, false), vec![TaoShow, Focus]);
+        assert_eq!(show_plan(true, true, true), vec![TaoShow, Unminimize, Maximize, Focus]);
     }
 
     #[test]
