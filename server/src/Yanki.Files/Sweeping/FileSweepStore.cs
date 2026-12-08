@@ -177,11 +177,15 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         """;
 
     // The thumbnails of a removed file (or of a file session that expired before its file completed) follow it; a harmful
-    // thumbnail keeps its row with the content marked gone.
+    // thumbnail keeps its row with the content marked gone, but only once it has its file.harmful audit line: one without
+    // it (the process that committed its verdict ended before the line) is left unmarked, so the harmful pass meets it,
+    // writes the line and then marks it (its objects are gone already, which counts as deleted there), as the cancel does.
     private const string DeleteThumbnailSql = """
         DELETE FROM dbo.attachments WHERE id = @id AND thumbnail_of = @file AND scan_status <> 2;
         UPDATE dbo.attachments SET content_deleted_at = @now
-         WHERE id = @id AND thumbnail_of = @file AND scan_status = 2 AND content_deleted_at IS NULL;
+         WHERE id = @id AND thumbnail_of = @file AND scan_status = 2 AND content_deleted_at IS NULL
+           AND EXISTS (SELECT 1 FROM dbo.audit_logs
+                        WHERE target_type = N'attachment' AND target_id = @target AND action = N'file.harmful');
         """;
 
     private const string MarkContentDeletedSql = """
@@ -331,7 +335,8 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
 
     /// <summary>
     /// Deletes a condemned row and its thumbnails' rows, under the conversation's lock, after their content is gone. The
-    /// row goes only while it is still condemned and not harmful; harmful thumbnails keep their row (content marked gone).
+    /// row goes only while it is still condemned and not harmful; harmful thumbnails keep their row (content marked gone once
+    /// their audit line exists; without it the harmful pass writes the line and then marks it).
     /// </summary>
     /// <returns>True when the row was deleted.</returns>
     public Task<bool> DeleteCondemnedAsync(
@@ -486,6 +491,7 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
             AddId(command, "@id", thumbnail.Id);
             AddId(command, "@file", fileId);
             AddTime(command, "@now", now);
+            command.Parameters.Add("@target", SqlDbType.NVarChar, 128).Value = thumbnail.Id.ToString("D", CultureInfo.InvariantCulture);
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }

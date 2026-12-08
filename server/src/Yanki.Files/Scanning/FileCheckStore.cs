@@ -67,17 +67,32 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     /// <summary><c>audit_logs.action</c> of a file the scanner found harmful (K7: the row and this line stay).</summary>
     public const string HarmfulAuditAction = "file.harmful";
 
-    private const string LoadSql = """
+    private const string LoadColumnsSql = """
         SELECT a.kind, a.thumbnail_of, a.uploader_id, a.size_bytes, a.object_key, a.scan_status,
                CASE WHEN a.content_deleted_at IS NULL THEN 0 ELSE 1 END, a.sha256, a.created_at, s.part_size, s.part_count,
                a.media_type
           FROM attachments AS a
           LEFT JOIN upload_sessions AS s ON s.id = a.id
-         WHERE a.id = @id AND a.deleted_at IS NULL;
+        """;
+
+    private const string LoadPartsSql = """
         SELECT p.part_number, p.size_bytes, p.sha256
           FROM upload_parts AS p
          WHERE p.session_id = @id
          ORDER BY p.part_number;
+        """;
+
+    private const string LoadSql = $"""
+        {LoadColumnsSql}
+         WHERE a.id = @id AND a.deleted_at IS NULL;
+        {LoadPartsSql}
+        """;
+
+    // A harmful row's audit line is owed whether or not the row was condemned since (a cancel, a deleted message).
+    private const string LoadIncludingCondemnedSql = $"""
+        {LoadColumnsSql}
+         WHERE a.id = @id;
+        {LoadPartsSql}
         """;
 
     private const string ClaimHeldSql = "SELECT COUNT(*) FROM jobs WHERE id = @job AND state = 1 AND attempts = @attempts;";
@@ -97,11 +112,30 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         """;
 
     // Idempotent: a job delivered twice, or the sweeper, never writes a second line (IX (target_type, target_id, at)).
+    // One statement whose look holds its key range (UPDLOCK, HOLDLOCK) until the insert, so two writers at the same moment
+    // (a finisher and the sweeper, two tidying runs) cannot both find "no line".
     private const string AuditSql = """
-        IF NOT EXISTS (SELECT 1 FROM audit_logs
-                        WHERE target_type = N'attachment' AND target_id = @target AND action = @action)
-            INSERT INTO audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
-            VALUES (@audit_id, @now, NULL, NULL, @action, N'attachment', @target, NULL, @data);
+        INSERT INTO audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
+        SELECT @audit_id, @now, NULL, NULL, @action, N'attachment', @target, NULL, @data
+         WHERE NOT EXISTS (SELECT 1 FROM audit_logs WITH (UPDLOCK, HOLDLOCK)
+                            WHERE target_type = N'attachment' AND target_id = @target AND action = @action);
+        """;
+
+    // The same insert, only for a row decided harmful before @before (scanned_at: the verdict's or the refusal's moment;
+    // created_at where a hand-made row has none); then 1 written, 0 a line exists, 2 no line but the row is too young.
+    private const string MissedAuditSql = """
+        DECLARE @written int;
+        INSERT INTO audit_logs (id, at, actor_id, actor_name, action, target_type, target_id, ip_address, data)
+        SELECT @audit_id, @now, NULL, NULL, @action, N'attachment', @target, NULL, @data
+         WHERE NOT EXISTS (SELECT 1 FROM audit_logs WITH (UPDLOCK, HOLDLOCK)
+                            WHERE target_type = N'attachment' AND target_id = @target AND action = @action)
+           AND EXISTS (SELECT 1 FROM attachments
+                        WHERE id = @id AND scan_status = 2 AND COALESCE(scanned_at, created_at) < @before);
+        SET @written = @@ROWCOUNT;
+        SELECT CASE WHEN @written = 1 THEN 1
+                    WHEN EXISTS (SELECT 1 FROM audit_logs
+                                  WHERE target_type = N'attachment' AND target_id = @target AND action = @action) THEN 0
+                    ELSE 2 END;
         """;
 
     // IX_attachments_pending gives the pending rows oldest first (a condemned one is not an orphan: the job is done with
@@ -169,10 +203,20 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
     /// cancelled upload, a deleted message's file, an unbound file past its lifetime). A condemned row is never checked: its
     /// content is on its way out (the cancel or the sweeper removes it), so the job is done with it.
     /// </summary>
-    public async Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken)
+    public Task<CheckSubject?> LoadAsync(Guid id, CancellationToken cancellationToken) =>
+        ReadSubjectAsync(LoadSql, id, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="LoadAsync"/>, also for a condemned row: only for what a committed final state
+    /// still owes whatever happened to the row since (the sweeper's late audit line of a harmful row).
+    /// </summary>
+    public Task<CheckSubject?> LoadIncludingCondemnedAsync(Guid id, CancellationToken cancellationToken) =>
+        ReadSubjectAsync(LoadIncludingCondemnedSql, id, cancellationToken);
+
+    private async Task<CheckSubject?> ReadSubjectAsync(string sql, Guid id, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using SqlCommand command = Command(LoadSql, connection);
+        await using SqlCommand command = Command(sql, connection);
         AddId(command, "@id", id);
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -280,6 +324,30 @@ public sealed class FileCheckStore(SqlConnectionSource connections)
         command.Parameters.Add("@data", SqlDbType.NVarChar, -1).Value = data;
         AddTime(command, "@now", now);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The audit line of a harmful row whose finisher ended before it wrote one (<see cref="FileCheckProcessor.RecordMissedHarmfulAuditAsync"/>):
+    /// written only when the row has none and was decided harmful before <paramref name="decidedBefore"/>.
+    /// </summary>
+    public async Task<MissedAudit> WriteMissedHarmfulAuditAsync(Guid id, string data, DateTime now, DateTime decidedBefore, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = Command(MissedAuditSql, connection);
+        command.Parameters.Add("@audit_id", SqlDbType.UniqueIdentifier).Value = SequentialGuid.Next();
+        command.Parameters.Add("@action", SqlDbType.NVarChar, 64).Value = HarmfulAuditAction;
+        command.Parameters.Add("@target", SqlDbType.NVarChar, 128).Value = id.ToString("D", CultureInfo.InvariantCulture);
+        command.Parameters.Add("@data", SqlDbType.NVarChar, -1).Value = data;
+        AddId(command, "@id", id);
+        AddTime(command, "@now", now);
+        AddTime(command, "@before", decidedBefore);
+        object? result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt32(result, CultureInfo.InvariantCulture) switch
+        {
+            1 => MissedAudit.Written,
+            2 => MissedAudit.TooYoung,
+            _ => MissedAudit.NotNeeded,
+        };
     }
 
     /// <summary>Pending attachments completed before <paramref name="youngerThan"/> that have no live check job, oldest first.</summary>

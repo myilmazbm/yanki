@@ -22,7 +22,8 @@ const BUDGET = 250 * 1024;
  * The file interface's lazy parts (docs/m4-plan.md T12), gzip, by the chunks named after their
  * modules (a part may be split between chunks; its budget is their sum): the uploads with the
  * core's upload entry, the thumbnail maker and the writing field's part (`runtime`, `Tray`;
- * measured 13.3 kB), a message's tiles (`AttachmentList`, 4.9 kB), the picture viewer (`Viewer`,
+ * measured 13.3 kB; 15 kB since the transfer waits on the server's 503 for as long as it lasts,
+ * m4-files-followups, 14.59 kB then), a message's tiles (`AttachmentList`, 4.9 kB), the picture viewer (`Viewer`,
  * 2.0 kB), and the blurhash the first two share (1.0 kB).
  */
 const LAZY_BUDGETS = [
@@ -30,7 +31,7 @@ const LAZY_BUDGETS = [
     label: 'files: uploads',
     chunks: /^assets\/(runtime|Tray)-[\w-]+\.js$/,
     count: 2,
-    budget: 14.5 * 1024,
+    budget: 15 * 1024,
   },
   {
     label: 'files: tiles',

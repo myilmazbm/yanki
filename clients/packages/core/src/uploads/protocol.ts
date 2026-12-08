@@ -57,6 +57,11 @@ export interface UploadState {
   expiresAt?: number;
   /** The completed file's attachment object (state and `hasPreview` included). */
   attachment?: StoredAttachment;
+  /**
+   * State read only: the answering node cannot take file bytes now (its file share is out of
+   * reach), so a part or the completion would get `503 unavailable`. Absent from an older server.
+   */
+  unavailable?: boolean;
 }
 
 /** The file form of `POST /api/v1/uploads`. */
@@ -209,6 +214,7 @@ export function parseUpload(body: unknown): UploadState {
     if (!Number.isNaN(at)) upload.expiresAt = at;
   }
   if (raw.attachment != null) upload.attachment = parseAttachment(raw.attachment);
+  if (raw.unavailable === true) upload.unavailable = true;
   return upload;
 }
 

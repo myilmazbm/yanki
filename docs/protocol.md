@@ -1834,10 +1834,11 @@ eşlemesi"; M4'ün kodları "Dosya hata kodları (M4)"). Yolun biçimce geçersi
 | `DELETE /api/v1/uploads/{id}` | → `204` |
 
 **Yükleme nesnesi** (yalnız yükleyene): `{"id", "conversationId", "mediaType", "size", "partBytes", "receivedParts",
-"expiresAt"?, "name"?, "previewOf"?, "completed"?, "bound"?, "attachment"?}`. `partBytes` 8 MiB'dır (8.388.608, JSON sayı);
+"expiresAt"?, "name"?, "previewOf"?, "completed"?, "bound"?, "attachment"?, "unavailable"?}`. `partBytes` 8 MiB'dır (8.388.608, JSON sayı);
 `receivedParts` SQL'e kaydedilmiş parça numaraları, artan (doğrunun kaynağı sunucudur); `expiresAt` yüklemenin düşeceği an
 (bağlanınca yoktur); `name` yalnız dosyada, `previewOf` yalnız küçük resimde; `completed` ve `bound` yalnız `true` iken yazılır;
-`attachment` tamamlanmış dosyanın, mesajın taşıyacağı ek nesnesidir (durumu ve `hasPreview` dahil).
+`attachment` tamamlanmış dosyanın, mesajın taşıyacağı ek nesnesidir (durumu ve `hasPreview` dahil); `unavailable` yalnız
+durum ucunun yanıtında, tamamlanmamış yüklemede ve yalnız `true` iken yazılır (aşağıda "Pay beklerken").
 
 **Parçalar.** Parça numaraları 1'den başlar; parça sayısı `⌈size / partBytes⌉`'tir; sonuncu dışındaki her parça tam `partBytes`,
 sonuncusu kalandır. Parçalar herhangi bir sırada ve paralel gelebilir.
@@ -1870,6 +1871,22 @@ taşımaz. **Bilinen sınır** (M4): henüz kaydedilmemiş aynı parça iki dü�
 aralık kaybedenin baytlarını kazananın özetiyle taşıyabilir; ikinci gönderen `204` ya da `409` alır, tamamlamadan sonraki iş dosyayı
 taranamadı (parça uyuşmazlığı) durumunda bitirir. Sonuç hiçbir zaman temiz değildir; uyumlu istemci bir parçayı yinelerken
 baytlarını değiştirmez.
+
+**Pay beklerken.** Yanıtı veren düğüm, bildiği pay durumuna göre (son pay denetimi ve dosya çağrılarının bulduğu kesinti,
+`docs/operations.md` §13.2) payı erişilemez sayıyorsa durum ucu tamamlanmamış yüklemenin nesnesine `"unavailable": true` yazar:
+o düğümde parça ve tamamlama şu an `503 unavailable` alır. Bu yanıt paya bakmaz ve her zamanki tek SQL okumasından başka bir şey
+okumaz. **Sunucu dosya alamadığını söylerken istemci dosya baytı göndermez**: bir parçaya ya da tamamlamaya `503 unavailable`
+alan istemci aynı isteği yinelemez; geri çekilmenin aralığıyla (azami aralık, yayılımıyla) durumu okur ve parçayı ya da
+tamamlamayı ancak durum `unavailable` taşımadığında bir kez yeniden gönderir (yanıt parçanın bu arada kaydedilip
+kaydedilmediğini de söyler). Bir sürdürmenin (sayfa yenilenmesi, kullanıcının yeniden denemesi, kopan bağlantıdan sonraki durum
+okuması) okuduğu durum `unavailable` taşıyorsa istemci hiçbir parça göndermeden aynı biçimde bekler. Durumun "alabilirim"
+demesiyle giden bir parça yine `503 unavailable` alırsa (bir an anlaşamayan iki düğüm, gidip gelen pay) bu bir yanılmadır:
+istemci parçayı yeniden göndermeden önce en az 2, 4, 8, en çok 16 kez durumu sorar (yanıtları ne olursa olsun sayılır) ve bunlardan
+sonraki ilk "alabilirim"de gönderir; uzun bir kesintiden sonra pay dönünce parça böylece ilk "alabilirim"de gider. Bir parça ya da
+tamamlama geçince sayı bire döner; başka bir hata (kopan bağlantı) yanılma sayılmaz. Gövdesi olmayan tamamlama katlanmaz: ilk
+"alabilirim"de yinelenir ve yanılma sayılmaz. Alan düzey 4'e eklemelidir: onu yazmayan daha eski bir düzey 4 sunucuda her "alabilirim" böyle bir
+yanılmadır ve aynı katlama bekleyen bir parçanın gönderimini 16 aralıkta bire indirir; alanı tanımayan istemci onu yok sayar ve
+kendi kuralıyla yineler.
 
 **Durgun parça.** Düğüm bir parçanın gövdesini beklerken istemciden **30 saniye** (`FileContract.PartStallTimeout`, ayar
 değildir) tek bayt gelmezse isteği keser: yanıt yazılmaz, istek iptal edilir (HTTP/1.1'de bağlantısı kapanır; HTTP/2'de yalnız o
@@ -2018,7 +2035,7 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 | 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > duyurulan `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar. Duyuru eski olabileceğinden ("Düzey 4 (T14)") ikinci metin iki olası nedeni de söyler: gönderilmemiş yüklemeler sınırda ya da dosya sunucunun bugünkü sınırından büyük; yeniden bağlanmak güncel sınırı gösterir) |
 | 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
 | 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
-| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden |
+| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden; sunucu böyle yanıtladıkça istemci azami aralıkla denemeyi sürdürür (deneme sayısına katmaz); yükleme uçlarında parça ve tamamlama yinelenmez, durum `unavailable` taşımayana dek durum okunur ("Yükleme (T8)", **Pay beklerken**) |
 
 Ayırt edilenler, istemcinin farklı davrandığı yerlerdir; birleştirilenler (`404`: yok, başkasının, iptal edilmiş, silinmiş mesajın,
 görünürlük dışında; `ATTACHMENT_REJECTED`) ayırt edilince bir şeyin varlığını sızdıracak yerlerdir.

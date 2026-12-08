@@ -110,7 +110,8 @@ internal static class UploadAnswers
                 attachment.Placeholder,
                 State(attachment.ScanStatus),
                 attachment.HasPreview)
-            : null);
+            : null,
+        upload.Unavailable);
 
     /// <summary>The wire state of a stored scan status (the numbers are the wire's).</summary>
     public static AttachmentState State(ScanStatus status) => status switch

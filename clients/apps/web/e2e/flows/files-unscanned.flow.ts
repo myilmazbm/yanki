@@ -64,7 +64,11 @@ test('files not scanned: refused while the policy forbids, served once it allows
   ).toBeVisible();
   await composer(eren.page, t).fill('taranmamış belge');
   await composer(eren.page, t).press('Enter');
-  const [file] = await filesSettled(fatma.api, conversationId, 'ATTACHMENT_STATE_NOT_SCANNED');
+  // The file's verdict and its thumbnail's are separate checks: the preview's mark is waited for
+  // (a thumbnail that never ended "not scanned" fails the wait), not read in passing.
+  const [file] = await filesSettled(fatma.api, conversationId, 'ATTACHMENT_STATE_NOT_SCANNED', {
+    preview: true,
+  });
   if (file === undefined) throw new Error('no file');
   expect(file.hasPreview).toBe(true);
 

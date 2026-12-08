@@ -1,7 +1,7 @@
 // The file interface (m4-web-files) where a regression would hide: the rule for asking a preview
 // or the bytes (state, policy, a 404), a selection of ten and of eleven files, a picture that
 // cannot be decoded, a set with one failed file, and what a reload leaves behind.
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import type { ChatClient, StoredAttachment } from '@yanki/core';
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import { UPLOADS_KEY as CORE_UPLOADS_KEY } from '@yanki/core/uploads';
@@ -291,7 +291,13 @@ test('a picture the browser cannot decode goes without a preview', async () => {
  * wait for `parts` when given (a slow line); a file named "kötü.txt" is refused when opened.
  */
 function filesHost(
-  options: { kv?: Map<string, string>; parts?: Promise<void>; maxFileBytes?: number } = {},
+  options: {
+    kv?: Map<string, string>;
+    parts?: Promise<void>;
+    maxFileBytes?: number;
+    /** Answers a part instead of the server (each call), when it returns something. */
+    part?: () => Promise<Response> | undefined;
+  } = {},
 ): {
   host: FilesHost;
   requests: string[];
@@ -367,6 +373,8 @@ function filesHost(
       uploads.set(made, { size: Number(body.size), name: body.name, mediaType: body.mediaType });
       return json(201, { upload: { ...upload(false).upload, id: made, size: body.size } });
     }
+    const answered = init.method === 'PUT' ? options.part?.() : undefined;
+    if (answered !== undefined) return answered;
     if (init.method === 'PUT')
       return (options.parts ?? Promise.resolve()).then(() => new Response(null, { status: 204 }));
     if (init.method === 'POST') return json(200, upload(true));
@@ -472,6 +480,42 @@ test('sent while uploading: outgoing with its caption, queued when done; given u
   });
   expect(second.backs()).toBe(0);
 });
+
+test('the server that cannot take files says why the upload waits; a lost connection does not', async () => {
+  // The first part meets a lost connection, the second the server's "the file share is out of
+  // reach" (503 unavailable); the third goes through. The client retries by itself all along.
+  const answers: (() => Promise<Response>)[] = [
+    () => Promise.reject(new TypeError('Failed to fetch')),
+    () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ title: 'x', status: 503, detail: 'x', code: 'unavailable' }),
+          {
+            status: 503,
+          },
+        ),
+      ),
+  ];
+  let puts = 0;
+  const { choose } = field({
+    part: () => {
+      puts += 1;
+      return answers.shift()?.();
+    },
+  });
+  choose(text('bekleyen.txt'));
+  // The tray's own words (the sentence is also announced, in the live region outside it).
+  const tray = within(screen.getByRole('region', { name: t('trayLabel') }));
+  await waitFor(() => {
+    expect(puts).toBe(1);
+  });
+  await tray.findByText(t('uploading', { percent: '0' }));
+  expect(tray.queryByText(t('serverUnavailable'))).toBeNull();
+  await tray.findByText(t('serverUnavailable'), undefined, { timeout: 5_000 });
+  expect(puts).toBe(2);
+  await tray.findByText(t('uploaded'), undefined, { timeout: 10_000 });
+  expect(tray.queryByText(t('serverUnavailable'))).toBeNull();
+}, 20_000);
 
 test('a failed file of a draft set refuses the send, at that file; removed, the rest goes', async () => {
   // The two files upload side by side and either may end first: the good one's part waits until

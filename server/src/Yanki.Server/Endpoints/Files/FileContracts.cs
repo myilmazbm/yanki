@@ -106,6 +106,11 @@ public sealed record OpenUploadRequest(
 /// <param name="Completed">Every part recorded and the completion accepted; omitted when false.</param>
 /// <param name="Bound">A message carries this file; omitted when false.</param>
 /// <param name="Attachment">File form, once completed: the attachment as a message will carry it (state and preview flag included).</param>
+/// <param name="Unavailable">
+/// State read only, of an upload not completed: the answering node cannot take file bytes now (its file share is out of
+/// reach by the node's last known state), so a part or the completion would be answered <c>503 unavailable</c>. A client
+/// that got that answer waits by reading the state and sends again only once this is absent. Omitted when false.
+/// </param>
 public sealed record UploadStateDto(
     Guid Id,
     Guid ConversationId,
@@ -118,7 +123,8 @@ public sealed record UploadStateDto(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PreviewOf = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Completed = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Bound = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AttachmentDto? Attachment = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AttachmentDto? Attachment = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unavailable = false)
 {
     /// <summary>Never the name.</summary>
     public override string ToString() => $"UploadStateDto {{ Id = {Id}, Size = {Size}, Completed = {Completed} }}";

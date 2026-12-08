@@ -18,13 +18,22 @@ namespace Yanki.IntegrationTests.Files;
 /// </summary>
 internal static class ContentLossKit
 {
-    public static FileContentLoss Create(SqlConnectionSource connections, IBlobStore blobs, TimeProvider? time = null)
+    /// <param name="connections">The test database.</param>
+    /// <param name="blobs">The test share.</param>
+    /// <param name="time">The clock (the system's by default).</param>
+    /// <param name="writer">Wraps the real verdict writer (a test that acts around the commit).</param>
+    public static FileContentLoss Create(
+        SqlConnectionSource connections,
+        IBlobStore blobs,
+        TimeProvider? time = null,
+        Func<IAttachmentVerdictWriter, IAttachmentVerdictWriter>? writer = null)
     {
         time ??= TimeProvider.System;
+        IAttachmentVerdictWriter verdicts = new SqlAttachmentVerdictWriter(connections, time);
         NodeInfo node = NodeInfo.Create(new NodeOptions { Id = "loss-" + Guid.NewGuid().ToString("N")[..8], Roles = "worker" }, time);
         ServiceProvider services = new ServiceCollection()
             .AddMetrics()
-            .AddSingleton<IAttachmentVerdictWriter>(new SqlAttachmentVerdictWriter(connections, time))
+            .AddSingleton(writer is null ? verdicts : writer(verdicts))
             .AddSingleton(ContentProbePause.None)
             .BuildServiceProvider();
         var store = new FileCheckStore(connections);

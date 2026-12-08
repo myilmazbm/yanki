@@ -9,6 +9,7 @@ export default {
   uploading: '{percent}% uploaded',
   uploaded: 'Uploaded',
   waitingOthers: 'Uploaded; waiting for the other files',
+  serverUnavailable: 'The server cannot take files right now; the upload will continue by itself.',
   outgoing: 'Will be sent when the upload finishes',
   outgoingStopped: 'A file could not be uploaded: will be sent once it is tried again or removed',
   remove: 'Remove',

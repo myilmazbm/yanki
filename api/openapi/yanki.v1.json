@@ -9812,6 +9812,11 @@
                 "$ref": "#/components/schemas/AttachmentDto"
               }
             ]
+          },
+          "unavailable": {
+            "type": "boolean",
+            "description": "State read only, of an upload not completed: the answering node cannot take file bytes now (its file share is out of\nreach by the node's last known state), so a part or the completion would be answered `503 unavailable`. A client\nthat got that answer waits by reading the state and sends again only once this is absent. Omitted when false.",
+            "default": false
           }
         },
         "description": "M4 (T8): an upload as its uploader sees it (`GET /api/v1/uploads/{id}`, the open and the complete). The server is\nthe source of truth for which parts arrived."

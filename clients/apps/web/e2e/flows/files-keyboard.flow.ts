@@ -66,21 +66,42 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await moveFocusTo(page, field);
   await page.keyboard.press('Enter');
   await expect(field).toHaveValue('');
+  // On the server: both files clean, then the picture's preview mark, which comes with its
+  // thumbnail's own check as a later change of the message (the last one it gets; the notes have
+  // no thumbnail).
   const files = await filesSettled(carl.api, conversationId, 'ATTACHMENT_STATE_CLEAN');
   expect(files.map((file) => file.name)).toEqual(['harbour.png', 'notes.txt']);
+  await expect
+    .poll(
+      async () =>
+        (await newestMessage(carl.api, conversationId))?.attachments?.find(
+          (file) => file.name === 'harbour.png',
+        )?.hasPreview,
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   // One message: the text is the files' caption, not a message of its own.
   expect((await newestMessage(carl.api, conversationId))?.body).toBe('the harbour and my notes');
 
-  // The picture, reached with the timeline's keys: the feed, End (the newest row), then Tab.
+  // Carl's own page draws the picture's open button only once it holds the message as stored (its
+  // Ack) and the picture clean, both delivered to the page, not read from the server as above; the
+  // preview is drawn last. The keys below are pressed once the page shows all of it. No row is
+  // active before the feed takes the focus, so the button is still out of the tab order here.
+  const pictureButton = page.getByRole('button', {
+    name: t.fileView('openPicture', { name: 'harbour.png' }),
+  });
+  await expect(pictureButton).toHaveCount(1, { timeout: 30_000 });
+  await expect(pictureButton.locator('img[src^="blob:"]')).toHaveCount(1);
+  const link = page.getByRole('link', { name: t.fileView('downloadFile', { name: 'notes.txt' }) });
+  await expect(link).toHaveCount(1);
+
+  // The picture, reached with the timeline's keys: the feed, End (the newest row: its controls
+  // join the tab order), then Tab.
   const feed = timeline(page, t);
   await moveFocusTo(page, feed, 'Shift+Tab');
   await page.keyboard.press('End');
-  // The active row's control (a row measured off screen draws a copy that takes no focus).
-  const open = page
-    .getByRole('button', {
-      name: t.fileView('openPicture', { name: 'harbour.png' }),
-    })
-    .and(page.locator(':not([tabindex="-1"])'));
+  const open = pictureButton.and(page.locator(':not([tabindex="-1"])'));
+  await expect(open).toHaveCount(1);
   await moveFocusTo(page, open);
   await page.keyboard.press('Enter');
   const viewer = page.getByRole('dialog', { name: 'harbour.png' });
@@ -96,7 +117,6 @@ test('files by keyboard alone, in English', async ({ person }, testInfo) => {
   await expect(open).toBeFocused();
 
   // The other file's download, with Enter.
-  const link = page.getByRole('link', { name: t.fileView('downloadFile', { name: 'notes.txt' }) });
   await moveFocusTo(page, link);
   const download = page.waitForEvent('download');
   await page.keyboard.press('Enter');

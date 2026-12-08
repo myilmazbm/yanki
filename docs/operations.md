@@ -1820,7 +1820,13 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 
 ### 13.3 Pay kesintisinde ne olur
 
-- Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
+- Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
+  dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
+  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Bu soru düğümde her
+  zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
+  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (pay yeni gidip geldiyse en çok 16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
+  bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
+  başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
@@ -1887,7 +1893,7 @@ süpürebilir.
 | Tamamlanmış yüklemenin oturum satırı ve parçaları | 25 saat dolduktan ve dosyanın denetim işi sonucunu yazdıktan sonra | yalnız satırlar (dosya ekindir) |
 | Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur (yarıda kalırsa işaretli satır bir sonraki turda gider) |
 | Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. Bekleme süresi yalnız bir mesaja bağlanmış satırlar içindir: eski bir veritabanı yedeği mesajı geri getirdiğinde dosyası payda olsun diye (§13.4). **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
-| Zararlı bulunan dosyanın ve küçük resminin içeriği (tarama silemediyse) | bir sonraki turda | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7); küçük resmin satırı da kalır, içeriği gitti diye işaretlenir. Zararlı satırları süpürücü hiç silmez |
+| Zararlı bulunan dosyanın ve küçük resminin içeriği (tarama silemediyse) | bir sonraki turda; denetim satırı eksikse kararından en az 15 dk sonra | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7); küçük resmin satırı da kalır, içeriği gitti diye işaretlenir. Zararlı satırları süpürücü hiç silmez. Zararlı bulunan bir dosyanın (ya da küçük resmin) denetim satırını yazacak süreç satırdan önce sona erdiyse (öldürme, çökme, süresi dolan boşaltma), süpürücünün zararlı geçişi bu satırı bulgu olmadan (`cause` `null`) yazar ve olay 4301'i kendi düğümünde verir; bu yüzden böyle bir dosyanın içeriği payda en çok 15 dakika (karar anından) daha kalabilir. Satır, dosya o arada iptal edilmiş, mesajı silinmiş ya da küçük resmin dosyası kaldırılmış olsa da yazılır: satırı eksik zararlı bir satırın içeriği, satır yazılmadan gitti diye işaretlenmez |
 | Yerine alması yarım kalmış ek (`stored_at` boş, zararlı değil: zararlı ekin içeriği hangi anahtarda olursa olsun zararlı geçişinindir, yerine alınmaz) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer (dosya sistemi yerine almayı virüs hatasıyla reddederse dosya zararlı biter, §13.1); ikisi de varsa dokunulmaz ve olay 4073 sayar; hiçbiri yoksa ve pay yanıt veriyorsa (§13.3) içerik kayıptır: bekleyen ek taranamadı (içerik kayboldu) olur, içeriği yok diye işaretlenir ve bir daha okunmaz (bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider); pay yanıt veremiyorsa dokunulmaz ve 4073 sayar |
 | Hiçbir oturumun ve satırın adlandırmadığı geçici dosya | kimliğinin zamanı da son yazımı da 25 saatten eskiyse | silinir (açılış her zaman yeni bir kimlik alır: o kadar eski bir kimliğe artık oturum açılamaz) |
 | Hiçbir satırın ve hiçbir oturumun adlandırmadığı son dosya (`files/…`) | **hiç** | günde bir sayılır, olay 4072; nereden geldiği, neden silinmediği ve ne yapılacağı §13.4, 2. madde |
@@ -1918,7 +1924,9 @@ tamamlanmış küçük resim satırı kendi başına okunmaz. Geçerli anahtar b
 dışındaki dosyalar listelenmez. Zararlı satırlar bilerek kalır (K7).
 
 **Log ve ölçüler.** Bir geçiş bitmeden durduğunda olay **4070** (Warning): hangi geçiş, neden (`share-unavailable`,
-`sql-error`, `failed`), o ana kadar kaç nesne kaldırdığı; yöneticinin arayacağı satır budur. Bir şey kaldıran ya da onaran geçiş
+`sql-error`, `failed`), o ana kadar kaç nesne kaldırdığı; yöneticinin arayacağı satır budur. Zararlı geçişi, kararı veren süreç denetim
+satırını yazamadan sona ermiş bir zararlı satır için **4301**'i (zararlı bulundu) verir: olay
+süpürücünün düğümünde çıkar ve bulgu taşımaz (denetim satırında `cause` `null`). Bir şey kaldıran ya da onaran geçiş
 **4071** (Information), satırsız son dosyalar **4072** (Warning, yalnız sayı), çözülemeyen nesneler **4073** (Warning: iki
 dosyalı, dosyasız, yabancı anahtarlı). Ölçüler `Yanki.Files` ölçerinde: `yanki.files.sweep.items{pass, result}` ve
 `yanki.files.sweep.passes{pass, result}`; `pass` ∈ `sessions`, `unbound`, `deleted`, `harmful`, `unstored`, `temporary`,

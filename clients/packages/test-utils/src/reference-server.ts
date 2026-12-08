@@ -2626,8 +2626,12 @@ export class ReferenceServer {
       case 'PUT uploads/*/parts/*':
         this.putPart(userId, a, c, request);
         return { status: 204, headers: {}, json: undefined };
-      case 'GET uploads/*':
-        return ok(200, { upload: this.uploadJson(this.ownUpload(userId, a)) });
+      case 'GET uploads/*': {
+        // The state read also says when the node cannot take file bytes now ("Yükleme (T8)").
+        const upload = this.uploadJson(this.ownUpload(userId, a));
+        if (this.shareUnavailable && upload.completed !== true) upload.unavailable = true;
+        return ok(200, { upload });
+      }
       case 'POST uploads/*/complete':
         return ok(200, { upload: this.uploadJson(this.completeUpload(userId, a)) });
       case 'DELETE uploads/*':

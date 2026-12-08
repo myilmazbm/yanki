@@ -55,6 +55,12 @@ export interface FileView {
   recordedBytes: number;
   /** Why it failed (`state: 'failed'`). */
   failure?: TransferFailure;
+  /**
+   * Uploading, and waiting because the server cannot take files right now (it answered `503
+   * unavailable`: the file share is out of reach); the upload goes on by itself. Absent otherwise
+   * (a lost connection, another failure, progress).
+   */
+  serverUnavailable?: true;
 }
 
 export interface FileSetView {
@@ -304,6 +310,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
     file.controller = controller;
     file.state = 'uploading';
     delete file.failure;
+    delete file.serverUnavailable;
     const transfer = new Transfer(
       {
         api,
@@ -327,7 +334,9 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
                 sha256,
                 signal: controller.signal,
                 maxFileBytes: 0,
+                // Best effort: it gives up quickly, during an outage of the share too.
                 maxAttempts: 3,
+                unavailableUsesAttempts: true,
                 allowed,
                 onOpened: (thumbnailId) => {
                   // The file was cancelled, failed or restarted while the thumbnail opened.
@@ -355,6 +364,12 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
               });
           }
         },
+        onServerUnavailable: (unavailable) => {
+          if (file.controller !== controller) return;
+          if (unavailable) file.serverUnavailable = true;
+          else delete file.serverUnavailable;
+          changed();
+        },
         onProgress: (bytes) => {
           if (file.recordedBytes === bytes) return;
           file.recordedBytes = bytes;
@@ -368,6 +383,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
       .then((attachment) => {
         if (file.controller !== controller) return;
         file.state = 'done';
+        delete file.serverUnavailable;
         file.attachment = attachment;
         file.recordedBytes = file.size;
         changed();
@@ -379,6 +395,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
         logger.info('an upload failed', { reason });
         file.state = 'failed';
         file.failure = reason;
+        delete file.serverUnavailable;
         // A session that cannot continue is opened afresh by a retry; the old one (and its
         // thumbnail) is given up on the server rather than left to hold the unsent limit.
         if (reason !== 'network') {
@@ -515,6 +532,7 @@ export function createFileSender(chat: ChatClient, options: FileSenderOptions): 
             recordedBytes: f.recordedBytes,
           };
           if (f.failure !== undefined) view.failure = f.failure;
+          if (f.serverUnavailable === true) view.serverUnavailable = true;
           return view;
         }),
       })),

@@ -47,6 +47,19 @@ public enum CheckOutcome
     StoreUnavailable,
 }
 
+/// <summary>What <see cref="FileCheckProcessor.RecordMissedHarmfulAuditAsync"/> found for a harmful row.</summary>
+public enum MissedAudit
+{
+    /// <summary>The row has its audit line (or is not a harmful row any more): nothing was written.</summary>
+    NotNeeded,
+
+    /// <summary>The line was missing and is written now.</summary>
+    Written,
+
+    /// <summary>The line is missing but the row was decided too recently: its own finisher may still write it.</summary>
+    TooYoung,
+}
+
 /// <summary>The result of one run.</summary>
 /// <param name="Outcome">What happened.</param>
 /// <param name="State">The verdict's state when one was written.</param>
@@ -102,6 +115,19 @@ public sealed class ScannerFailedException : Exception
 /// what the provider reads, or "no detection" without a valid proof <see cref="ScanDetail.NoProof"/>.</para>
 /// <para>No SQL transaction is open across share I/O. The bytes are read into native memory (<see cref="ScanBuffer"/>), a
 /// pooled 1 MiB block at a time, and only when they will be scanned; a hash-only check holds one block.</para>
+/// <para><b>A caller's cancellation stops the work only before the final state is committed.</b> Every site that ends a
+/// file (complete, a part, this job, download and preview, the sweeper) ends it here, so the rule lives here once: the
+/// caller's token governs the reads, the scan and the read of a large file, up to the moment the verdict is handed to its
+/// writer (whose batch commits before it reads its result, so the write itself already runs with <see cref="AfterCommit"/>);
+/// once the verdict (or, at a part, the refused row) is committed, what follows it (the <c>file.harmful</c> audit line, event 4301, the
+/// content's removal and its mark, event 4321 of content gone, the session's removal) runs with <see cref="AfterCommit"/>, which no
+/// caller can cancel; each SQL statement keeps its command time-out and each share call is one bounded file-system call.
+/// Only the immediate publication takes the caller's token: it is an optimization, and the verdict's committed
+/// publication job publishes it anyway. A node that stops in that window waits for it as for any request in flight (the
+/// host's drain); a process that ends before it finished (a kill, a crash, a drain run out) leaves a harmful row whose
+/// content is not marked deleted, and the sweeper's harmful pass, at the next run of any worker, writes a missing audit
+/// line before it removes the content (<see cref="RecordMissedHarmfulAuditAsync"/>), also when the row was condemned since
+/// (a cancel leaves such a row unmarked for it; a deleted message condemns it).</para>
 /// <para>The proof's row is read once per file, as before; a proof written by this process during the scan (the
 /// automatic renewal, <see cref="ScannerProofRenewal"/>) is seen through <see cref="ScannerProofStore.Writes"/>, and only
 /// then is the row read a second time.</para>
@@ -129,6 +155,12 @@ public sealed class FileCheckProcessor(
     private ProofStatus? _lastProofStatus;
     private int? _lastExpiryWarningDays;
 
+    /// <summary>
+    /// The token of every step after a final state is committed (see the class): none a caller can cancel. A step there is
+    /// bounded by its own time-out (the SQL command time-out; one file-system call on the share).
+    /// </summary>
+    internal static CancellationToken AfterCommit => CancellationToken.None;
+
     /// <summary>True when the verdict writer this job needs is registered (m4-files-message).</summary>
     public bool CanRun => services.GetService<IAttachmentVerdictWriter>() is not null;
 
@@ -147,7 +179,7 @@ public sealed class FileCheckProcessor(
 
         if (subject.State != ScanStatus.Pending)
         {
-            await TidyDecidedAsync(subject, cancellationToken).ConfigureAwait(false);
+            await TidyDecidedAsync(subject).ConfigureAwait(false);
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
         }
 
@@ -397,11 +429,12 @@ public sealed class FileCheckProcessor(
     /// what the verdict's commit does after a harmful verdict, and nothing else (no verdict is written: the row is
     /// already harmful and bound to no message): events 4320 and 4301, the <c>file.harmful</c> audit line with the
     /// finding <c>file-system</c> at <paramref name="site"/> and no SHA-256 (the whole file never existed), the content's
-    /// removal at both keys and of a thumbnail's (a failure is the sweeper's harmful pass).
+    /// removal at both keys and of a thumbnail's (a failure is the sweeper's harmful pass). All of it follows a committed
+    /// final state, so none of it takes a caller's token (<see cref="AfterCommit"/>).
     /// </summary>
-    public async Task<CheckResult> FinishRefusedUploadAsync(Guid attachmentId, string site, CancellationToken cancellationToken)
+    public async Task<CheckResult> FinishRefusedUploadAsync(Guid attachmentId, string site)
     {
-        CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        CheckSubject? subject = await store.LoadAsync(attachmentId, AfterCommit).ConfigureAwait(false);
         if (subject is not { State: ScanStatus.Infected })
         {
             return new CheckResult(CheckOutcome.Gone);
@@ -410,15 +443,46 @@ public sealed class FileCheckProcessor(
         FileContentLoss.LogInfected(logger, subject.Id, site);
         FileScanMetrics.Verdict(ScanStatus.Infected, null, subject.Kind);
         FileScanLog.Harmful(logger, subject.Id);
-        await RemoveHarmfulContentAsync(subject, sha256: null, HarmfulFinding.FromFileSystem(site), cancellationToken).ConfigureAwait(false);
+        await RemoveHarmfulContentAsync(subject, sha256: null, HarmfulFinding.FromFileSystem(site)).ConfigureAwait(false);
         return new CheckResult(CheckOutcome.Written, ScanStatus.Infected);
+    }
+
+    /// <summary>
+    /// The sweeper's look at a harmful row whose content is not marked deleted (its harmful pass), before it removes that
+    /// content: when the row has no <c>file.harmful</c> audit line, the process that committed the harmful state ended
+    /// before it wrote one (a kill, a crash, a drain that ran out; see the class), and this writes it now, without the
+    /// finding (not recorded: the first run's finding is not stored) and with event 4301. A row decided harmful less than
+    /// <paramref name="decidedBefore"/> ago may still have its own finisher at work, which writes the line with its finding:
+    /// it is <see cref="MissedAudit.TooYoung"/> and its content is left to the next run.
+    /// </summary>
+    /// <param name="attachmentId">The harmful row.</param>
+    /// <param name="decidedBefore">Rows whose harmful state was written before this moment (UTC) are old enough.</param>
+    /// <param name="cancellationToken">Cancels the look (nothing is committed before the one statement).</param>
+    public async Task<MissedAudit> RecordMissedHarmfulAuditAsync(Guid attachmentId, DateTime decidedBefore, CancellationToken cancellationToken)
+    {
+        // A condemned row too (a cancel, a deleted message): the condemned pass skips harmful rows, so this pass is the only
+        // one that ever meets it, and the line is owed all the same.
+        CheckSubject? subject = await store.LoadIncludingCondemnedAsync(attachmentId, cancellationToken).ConfigureAwait(false);
+        if (subject is not { State: ScanStatus.Infected })
+        {
+            return MissedAudit.NotNeeded; // Gone, or not harmful.
+        }
+
+        string data = HarmfulAuditData(subject, subject.Sha256?.ToArray(), finding: null, node.NodeId);
+        MissedAudit result = await store.WriteMissedHarmfulAuditAsync(subject.Id, data, Now(), decidedBefore, cancellationToken).ConfigureAwait(false);
+        if (result == MissedAudit.Written)
+        {
+            FileScanLog.Harmful(logger, subject.Id);
+        }
+
+        return result;
     }
 
     private async Task<CheckResult> EndInfectedAsync(CheckSubject subject, ClaimedJob? claim, string site, CancellationToken cancellationToken)
     {
         if (subject.State == ScanStatus.Infected)
         {
-            await TidyDecidedAsync(subject, cancellationToken).ConfigureAwait(false);
+            await TidyDecidedAsync(subject).ConfigureAwait(false);
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
         }
 
@@ -433,7 +497,7 @@ public sealed class FileCheckProcessor(
         {
             if (!subject.ContentDeleted)
             {
-                await store.MarkContentDeletedAsync(subject.Id, Now(), cancellationToken).ConfigureAwait(false);
+                await store.MarkContentDeletedAsync(subject.Id, Now(), AfterCommit).ConfigureAwait(false);
             }
 
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
@@ -443,7 +507,7 @@ public sealed class FileCheckProcessor(
             .ConfigureAwait(false);
         if (result.Outcome == CheckOutcome.Written)
         {
-            await store.MarkContentDeletedAsync(subject.Id, Now(), cancellationToken).ConfigureAwait(false);
+            await store.MarkContentDeletedAsync(subject.Id, Now(), AfterCommit).ConfigureAwait(false);
             FileContentLoss.LogContentMissing(logger, subject.Id, site);
         }
 
@@ -482,7 +546,7 @@ public sealed class FileCheckProcessor(
 
             if (current.State == ScanStatus.Infected)
             {
-                await TidyDecidedAsync(current, cancellationToken).ConfigureAwait(false);
+                await TidyDecidedAsync(current).ConfigureAwait(false);
                 return new CheckResult(CheckOutcome.AlreadyDecided, current.State);
             }
 
@@ -627,8 +691,14 @@ public sealed class FileCheckProcessor(
             sha256 is null ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>(sha256), // not an empty hash
             node.NodeId,
             time.GetUtcNow());
-        VerdictPublication? publication = await writer.WriteAsync(verdict, cancellationToken).ConfigureAwait(false);
 
+        // The last point the caller can stop: the writer commits inside its batch and reads its result row afterwards, so a
+        // cancellation that reached that read would throw out of a committed verdict and skip all that follows. The batch is
+        // one short statement bounded by its command time-out.
+        cancellationToken.ThrowIfCancellationRequested();
+        VerdictPublication? publication = await writer.WriteAsync(verdict, AfterCommit).ConfigureAwait(false);
+
+        // Committed: from here on nothing is the caller's to stop (AfterCommit; the class's remarks).
         FileScanMetrics.Verdict(state, detail, subject.Kind);
         if (state == ScanStatus.Failed && detail != ScanDetail.ContentMissing)
         {
@@ -644,10 +714,10 @@ public sealed class FileCheckProcessor(
         if (state == ScanStatus.Infected)
         {
             FileScanLog.Harmful(logger, subject.Id);
-            await RemoveHarmfulContentAsync(subject, sha256, finding, cancellationToken).ConfigureAwait(false);
+            await RemoveHarmfulContentAsync(subject, sha256, finding).ConfigureAwait(false);
         }
 
-        await store.DeleteSessionAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+        await store.DeleteSessionAsync(subject.Id, AfterCommit).ConfigureAwait(false);
         return new CheckResult(CheckOutcome.Written, state, detail);
     }
 
@@ -658,6 +728,8 @@ public sealed class FileCheckProcessor(
     /// a failure here loses nothing. When this publication succeeded, the job of the same revision is completed by its
     /// dedupe key, so the verdict is read and fanned out once; only a job another <c>api</c> node claimed in the moment
     /// between the write and this completion still runs and publishes the same revision again (harmless: rev rule).
+    /// It runs after the verdict's commit with the caller's token, the one step there that may: a caller that went away
+    /// only leaves the publication to the job, and nothing after this step is skipped.
     /// </summary>
     private async Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
     {
@@ -669,6 +741,10 @@ public sealed class FileCheckProcessor(
         try
         {
             await publisher.PublishAsync(publication, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return; // The caller went away: the publication job publishes it.
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -685,6 +761,10 @@ public sealed class FileCheckProcessor(
         {
             await FileJobs.CompleteVerdictPublishAsync(jobs, publication, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away: the job runs and publishes the same revision again (harmless: rev rule).
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             string error = ex.GetType().Name;
@@ -695,43 +775,42 @@ public sealed class FileCheckProcessor(
     /// <summary>
     /// A decided attachment met again (the job delivered twice, or after a crash between the verdict and the clean-up):
     /// finishes what the first run may have left (a harmful file's content, the upload session). Writes nothing else.
+    /// The row's final state is committed, so this takes no caller's token (<see cref="AfterCommit"/>).
     /// </summary>
-    private async Task TidyDecidedAsync(CheckSubject subject, CancellationToken cancellationToken)
+    private async Task TidyDecidedAsync(CheckSubject subject)
     {
         if (subject.State == ScanStatus.Infected && !subject.ContentDeleted)
         {
             // The first run's finding is not stored: an audit line this run still has to write says "not recorded".
-            await RemoveHarmfulContentAsync(subject, subject.Sha256?.ToArray(), finding: null, cancellationToken).ConfigureAwait(false);
+            await RemoveHarmfulContentAsync(subject, subject.Sha256?.ToArray(), finding: null).ConfigureAwait(false);
         }
 
-        await store.DeleteSessionAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+        await store.DeleteSessionAsync(subject.Id, AfterCommit).ConfigureAwait(false);
     }
 
     /// <summary>
     /// K7: a harmful file's content leaves the share; its row and one audit line stay. A file's thumbnail goes with it.
     /// When a deletion fails (a handle still open, the share down) the row keeps <c>scan_status = 2</c> with
-    /// <c>content_deleted_at</c> NULL, which is exactly what the sweeper looks for (IX_attachments_by_state).
+    /// <c>content_deleted_at</c> NULL, which is exactly what the sweeper looks for (IX_attachments_by_state). It always
+    /// follows a committed harmful state, so it takes no caller's token (<see cref="AfterCommit"/>).
     /// </summary>
-    private async Task RemoveHarmfulContentAsync(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding, CancellationToken cancellationToken)
+    private async Task RemoveHarmfulContentAsync(CheckSubject subject, byte[]? sha256, HarmfulFinding? finding)
     {
         DateTime now = Now();
         string data = HarmfulAuditData(subject, sha256, finding, node.NodeId);
-        await store.WriteHarmfulAuditAsync(subject.Id, data, now, cancellationToken).ConfigureAwait(false);
-        bool temporaryGone = true;
-        if (finding?.Cause == HarmfulFinding.FileSystemCause)
-        {
-            // Refused before or during its move: the content may still be at its temporary key (first, so a move in flight
-            // cannot land after the final key was deleted). When that delete fails (another part's writer still holds the
-            // object, the share blinked), the row is not marked: the sweeper's harmful pass deletes both keys later.
-            temporaryGone = await DeleteTemporaryAsync(subject.Id, cancellationToken).ConfigureAwait(false);
-        }
+        await store.WriteHarmfulAuditAsync(subject.Id, data, now, AfterCommit).ConfigureAwait(false);
 
-        await DeleteContentAsync(subject.Id, subject.ObjectKey, markDeleted: temporaryGone, cancellationToken).ConfigureAwait(false);
+        // The temporary key first, whatever the finding (a file refused before or during its move has its content there;
+        // a row tidied after an interrupted first run does not know where its content was refused), so a move in flight
+        // cannot land after the final key was deleted. When that delete fails (another part's writer still holds the
+        // object, the share blinked), the row is not marked: the sweeper's harmful pass deletes both keys later.
+        bool temporaryGone = await DeleteTemporaryAsync(subject.Id).ConfigureAwait(false);
+        await DeleteContentAsync(subject.Id, subject.ObjectKey, markDeleted: temporaryGone).ConfigureAwait(false);
 
         if (subject.Kind == AttachmentKind.File
-            && await store.FindThumbnailAsync(subject.Id, cancellationToken).ConfigureAwait(false) is { ContentDeleted: false } thumbnail)
+            && await store.FindThumbnailAsync(subject.Id, AfterCommit).ConfigureAwait(false) is { ContentDeleted: false } thumbnail)
         {
-            await DeleteContentAsync(thumbnail.Id, thumbnail.ObjectKey, markDeleted: true, cancellationToken).ConfigureAwait(false);
+            await DeleteContentAsync(thumbnail.Id, thumbnail.ObjectKey, markDeleted: true).ConfigureAwait(false);
         }
     }
 
@@ -791,11 +870,11 @@ public sealed class FileCheckProcessor(
     /// Deletes a file's temporary object (an object already absent counts as deleted); false when the delete failed, which
     /// is left to the sweeper (its harmful pass deletes both keys of a row whose content is not marked deleted).
     /// </summary>
-    private async Task<bool> DeleteTemporaryAsync(Guid id, CancellationToken cancellationToken)
+    private async Task<bool> DeleteTemporaryAsync(Guid id)
     {
         try
         {
-            await blobs.DeleteAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
+            await blobs.DeleteAsync(BlobKeys.Temporary(id), AfterCommit).ConfigureAwait(false);
             return true;
         }
         catch (IOException ex)
@@ -805,11 +884,11 @@ public sealed class FileCheckProcessor(
         }
     }
 
-    private async Task DeleteContentAsync(Guid id, string key, bool markDeleted, CancellationToken cancellationToken)
+    private async Task DeleteContentAsync(Guid id, string key, bool markDeleted)
     {
         try
         {
-            await blobs.DeleteAsync(key, cancellationToken).ConfigureAwait(false);
+            await blobs.DeleteAsync(key, AfterCommit).ConfigureAwait(false);
         }
         catch (IOException ex)
         {
@@ -819,7 +898,7 @@ public sealed class FileCheckProcessor(
 
         if (markDeleted)
         {
-            await store.MarkContentDeletedAsync(id, Now(), cancellationToken).ConfigureAwait(false);
+            await store.MarkContentDeletedAsync(id, Now(), AfterCommit).ConfigureAwait(false);
         }
     }
 

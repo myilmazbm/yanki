@@ -214,18 +214,30 @@ export async function newestMessage(
   return page.messages.at(-1);
 }
 
-/** Waits until the newest message's files are all in `state` (a `AttachmentState` name). */
+/**
+ * Waits until the newest message's files are all in `state` (a `AttachmentState` name) and, with
+ * `preview`, all have their preview. A file's preview mark is not part of its own verdict: it comes
+ * with its thumbnail's own check, as a later change of the message, so a flow that asserts it waits
+ * for it here.
+ */
 export async function filesSettled(
   api: ServerView,
   conversationId: string,
   state: string,
+  options: { readonly preview?: boolean } = {},
 ): Promise<ServerAttachment[]> {
   let files: ServerAttachment[] = [];
   await expect
     .poll(
       async () => {
         files = (await newestMessage(api, conversationId))?.attachments ?? [];
-        return files.length > 0 && files.every((file) => file.state === state);
+        return (
+          files.length > 0 &&
+          files.every(
+            (file) =>
+              file.state === state && (options.preview !== true || file.hasPreview === true),
+          )
+        );
       },
       { timeout: 30_000 },
     )

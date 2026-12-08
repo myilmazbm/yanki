@@ -148,6 +148,9 @@ public sealed record LostUpload(Guid Id, AttachmentKind Kind, Guid? ThumbnailOf,
 /// refused at a part, before its row existed, gets its row written harmful by the caller and is then ended here like any
 /// other (<see cref="FinishRefusedUploadAsync"/>); a thumbnail refused there, and content lost there, have no row: the
 /// caller cancels the upload and this class writes the audit line (infected) and the event.
+/// <para>A caller's token stops the work only before the final state is committed; everything after the commit runs to
+/// its end whatever the caller does (<see cref="FileCheckProcessor"/>'s remarks, which name who finishes what a process
+/// that ended in that window left).</para>
 /// </summary>
 public sealed class FileContentLoss(
     FileCheckProcessor processor,
@@ -185,16 +188,23 @@ public sealed class FileContentLoss(
     /// <summary>
     /// A file upload refused as infected at a part, whose row the caller has just written harmful
     /// (<see cref="Uploads.UploadStore.RecordRefusedAsync"/>): ends it as every harmful file ends, and it is in the harmful list.
+    /// It follows the commit, so no caller can cancel it.
     /// </summary>
-    public Task<CheckResult> FinishRefusedUploadAsync(Guid uploadId, string site, CancellationToken cancellationToken) =>
-        processor.FinishRefusedUploadAsync(uploadId, site, cancellationToken);
+    public Task<CheckResult> FinishRefusedUploadAsync(Guid uploadId, string site) =>
+        processor.FinishRefusedUploadAsync(uploadId, site);
+
+    /// <summary>The sweeper's harmful pass: a missing audit line of a harmful row (<see cref="FileCheckProcessor.RecordMissedHarmfulAuditAsync"/>).</summary>
+    public Task<MissedAudit> RecordMissedHarmfulAuditAsync(Guid attachmentId, DateTime decidedBefore, CancellationToken cancellationToken) =>
+        processor.RecordMissedHarmfulAuditAsync(attachmentId, decidedBefore, cancellationToken);
 
     /// <summary>
     /// An upload whose temporary object the file system refused as infected and for which no row could be written (a
     /// thumbnail, which the harmful list does not show, or a session that was no longer open; the caller has cancelled
     /// it): the <c>file.harmful</c> audit line under the upload's id (finding <c>file-system</c>) and events 4301 and 4320.
+    /// The cancel is committed, so no caller can cancel this. A process that ends before the line is written leaves no
+    /// row for anyone to find: that line is lost (a thumbnail, or a session another request had already ended).
     /// </summary>
-    public async Task RecordUploadInfectedAsync(LostUpload upload, string site, CancellationToken cancellationToken)
+    public async Task RecordUploadInfectedAsync(LostUpload upload, string site)
     {
         ArgumentNullException.ThrowIfNull(upload);
         LogInfected(logger, upload.Id, site);
@@ -215,7 +225,7 @@ public sealed class FileContentLoss(
             upload.MediaType);
         string data = FileCheckProcessor.HarmfulAuditData(subject, sha256: null, FileCheckProcessor.HarmfulFinding.FromFileSystem(site), node.NodeId);
         DateTime now = time.GetUtcNow().UtcDateTime;
-        await store.WriteHarmfulAuditAsync(upload.Id, data, new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc), cancellationToken)
+        await store.WriteHarmfulAuditAsync(upload.Id, data, new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc), FileCheckProcessor.AfterCommit)
             .ConfigureAwait(false);
         FileScanLog.Harmful(logger, upload.Id);
     }

@@ -8,6 +8,7 @@ export default defineCatalog({
   uploading: '%{percent} yüklendi',
   uploaded: 'Yüklendi',
   waitingOthers: 'Yüklendi; öteki dosyalar bekleniyor',
+  serverUnavailable: 'Sunucu şu anda dosya alamıyor; yükleme kendiliğinden sürecek.',
   outgoing: 'Yükleme bitince gönderilecek',
   outgoingStopped: 'Bir dosya yüklenemedi: yeniden denenince ya da çıkarılınca gönderilecek',
   remove: 'Çıkar',

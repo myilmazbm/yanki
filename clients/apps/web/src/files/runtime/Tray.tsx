@@ -242,6 +242,15 @@ function FileRow({
     if (failed && !said.current) announce(t('announceFailed', { name }), 'assertive');
     said.current = failed;
   }, [failed, name, t]);
+  // The server said it cannot take files now (its file share is out of reach): the row says why it
+  // waits, once to a screen reader too; not for a lost connection (the page's own status says that)
+  // nor for a refusal (a failure).
+  const waiting = file.state === 'uploading' && file.serverUnavailable === true;
+  const told = useRef(false);
+  useEffect(() => {
+    if (waiting && !told.current) announce(t('serverUnavailable'));
+    told.current = waiting;
+  }, [waiting, t]);
   const failure = file.failure ?? 'rejected';
   const status = failed
     ? failure === 'too-large'
@@ -251,7 +260,9 @@ function FileRow({
       ? set.files.every((other) => other.state === 'done')
         ? t('uploaded')
         : t('waitingOthers')
-      : t('uploading', { percent: format.number(percent, 'integer') });
+      : waiting
+        ? t('serverUnavailable')
+        : t('uploading', { percent: format.number(percent, 'integer') });
   return (
     <li
       className={cx(
