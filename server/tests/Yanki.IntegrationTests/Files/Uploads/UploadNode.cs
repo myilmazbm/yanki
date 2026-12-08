@@ -32,6 +32,9 @@ internal sealed class UploadNode : IAsyncDisposable
 
     public Uri Address => RoleHost.ClientAddress(App);
 
+    /// <summary>The node's log folder (<see cref="NodeLogTrail.Watch"/>); deleted with the node.</summary>
+    public string LogDirectory => Path.Combine(_dataDirectory, "logs");
+
     /// <summary>Starts a node with <paramref name="roles"/> on <paramref name="connectionString"/> and <paramref name="share"/>.</summary>
     public static Task<UploadNode> StartAsync(string connectionString, string share, string nodeId, string roles = "api", params string[] settings) =>
         StartAsync(connectionString, share, nodeId, roles, services: null, settings);
@@ -51,6 +54,9 @@ internal sealed class UploadNode : IAsyncDisposable
                 $"Yanki:Files:ShareUnc={share}",
                 "Yanki:Files:ShareProbeIntervalSeconds=5",
                 $"Yanki:Node:Id={nodeId}",
+
+                // Warnings and above (every reason of a 503, and the 5xx request line): a failed test's NodeLogTrail shows them.
+                "Yanki:Logging:MinimumLevel=Warning",
                 .. settings,
             ]);
         try
