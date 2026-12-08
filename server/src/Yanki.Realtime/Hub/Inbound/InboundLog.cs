@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Yanki.Core.Diagnostics;
 
 namespace Yanki.Realtime.Hub.Inbound;
 
@@ -8,19 +9,19 @@ namespace Yanki.Realtime.Hub.Inbound;
 /// </summary>
 internal static partial class InboundLog
 {
-    [LoggerMessage(EventId = 2101, Level = LogLevel.Error,
+    [LoggerMessage(EventId = YankiLogEventIds.HubFirst + 1, Level = LogLevel.Error,
         Message = "Connection {ConnectionId}: the {RequestType} request failed unexpectedly; answered INTERNAL.")]
     public static partial void RequestFailed(ILogger logger, Guid connectionId, string requestType, Exception exception);
 
-    [LoggerMessage(EventId = 2103, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = YankiLogEventIds.HubFirst + 2, Level = LogLevel.Warning,
         Message = "Connection {ConnectionId}: the resume replay read failed; the client was told to resync.")]
     public static partial void ReplayReadFailed(ILogger logger, Guid connectionId, Exception exception);
 
-    [LoggerMessage(EventId = 2104, Level = LogLevel.Error,
+    [LoggerMessage(EventId = YankiLogEventIds.HubFirst + 3, Level = LogLevel.Error,
         Message = "Connection {ConnectionId}: the resume replay failed unexpectedly.")]
     public static partial void ReplayFailed(ILogger logger, Guid connectionId, Exception exception);
 
-    [LoggerMessage(EventId = 2105, Level = LogLevel.Warning,
+    [LoggerMessage(EventId = YankiLogEventIds.HubFirst + 4, Level = LogLevel.Warning,
         Message = "No live delivery (IHubDelivery) is registered: connections get Welcome but no live events and no resume replay.")]
     public static partial void NoLiveDelivery(ILogger logger);
 

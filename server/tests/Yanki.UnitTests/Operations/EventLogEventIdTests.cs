@@ -47,23 +47,19 @@ public sealed partial class EventLogEventIdTests
     }
 
     [Fact]
-    public void No_new_event_id_is_shared_by_two_different_events()
+    public void No_event_id_is_shared_by_two_different_events()
     {
-        // Pairs that existed before M4's lab findings (M0-M2 code: the migration runner and the realtime log both number
-        // from 1001, the session close and the delivery log share 1101, the identity sessions and the hub's inbound log
-        // both number from 2101). Renumbering them changes log lines of those areas and is the lead's decision (the
-        // m4-lab-findings report); the list keeps a new collision from joining them.
-        int[] known = [1001, 1002, 1004, 1005, 1101, 2101, 2103, 2104, 2105];
-
+        // An operator's monitoring rule names one id (docs/operations.md 12.5), so one id is one event across the node.
+        // M4 (m4-event-ids) moved the M0-M2 pairs: the migration runner 1001-1005 to 1094-1098, the session close's
+        // connection line 1101 to 1109, the hub's inbound lines 2101 and 2103-2105 to 3401-3404.
         var shared = LoggerMessageIds()
             .GroupBy(static e => e.Id)
             .Where(static g => g.Select(static e => e.Method).Distinct(StringComparer.Ordinal).Count() > 1)
-            .Select(static g => g.Key)
-            .Where(id => !known.Contains(id))
-            .Order()
+            .OrderBy(static g => g.Key)
+            .Select(static g => $"{g.Key}: {string.Join(", ", g.Select(static e => e.Method).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))}")
             .ToList();
 
-        Assert.Empty(shared);
+        Assert.True(shared.Count == 0, $"Event ids shared by different events: {string.Join("; ", shared)}");
     }
 
     /// <summary>Every <c>[LoggerMessage]</c> method with an explicit id in the node's assemblies.</summary>

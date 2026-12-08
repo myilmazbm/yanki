@@ -156,26 +156,26 @@ public sealed partial class EfMigrationRunner(
         await command.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
-    [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = "Creating database {Database}.")]
+    [LoggerMessage(EventId = 1094, Level = LogLevel.Information, Message = "Creating database {Database}.")]
     private static partial void LogCreatingDatabase(ILogger logger, string database);
 
-    [LoggerMessage(EventId = 1002, Level = LogLevel.Debug, Message = "No pending migrations for {Database}.")]
+    [LoggerMessage(EventId = 1095, Level = LogLevel.Debug, Message = "No pending migrations for {Database}.")]
     private static partial void LogNothingPending(ILogger logger, string database);
 
     [LoggerMessage(
-        EventId = 1003,
+        EventId = 1096,
         Level = LogLevel.Information,
         Message = "Applying {Count} migration(s) to {Database}: {Migrations}.")]
     private static partial void LogApplying(ILogger logger, int count, string database, string migrations);
 
     [LoggerMessage(
-        EventId = 1004,
+        EventId = 1097,
         Level = LogLevel.Information,
         Message = "Applied {Count} migration(s) to {Database}.")]
     private static partial void LogApplied(ILogger logger, int count, string database);
 
     [LoggerMessage(
-        EventId = 1005,
+        EventId = 1098,
         Level = LogLevel.Warning,
         Message = "Could not release the migration lock {Resource}; it is released when its connection closes.")]
     private static partial void LogLockReleaseFailed(ILogger logger, Exception exception, string resource);
