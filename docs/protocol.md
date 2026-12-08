@@ -2121,7 +2121,7 @@ karşılaştırma yazımın kendi kilidi altında yapılır, iki yazıcıdan iki
 `{"id", "mediaType", "size", "state", "createdAt", "scannedAt"?}`; zararlı listesinde ayrıca `"uploaderId"`, `"sha256"`?,
 `"contentDeleted"`?; taranamadı ve taranmadı listelerinde ayrıca `"detail"`? (`part-mismatch`, `scanner-error`, `timed-out`,
 `dead-lettered`, `no-proof`, `scanning-off`, `content-missing`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
-sıralanır.
+sıralanır; parça adımında reddedilen bir dosyada (zararlı listesi) tamamlama hiç olmamıştır ve `createdAt` reddin anıdır.
 
 **Tarayıcı düğümü** (SQL'in tuttuğu kadarıyla, `cluster_nodes` ve `scanner_proofs`; tek sorgu): `{"nodeId", "alive",
 "lastSeenAt", "proofHolds", "proof"?: {"detected", "provider", "providerVersion", "provenBytes", "checkedAt", "expiresAt",
