@@ -258,7 +258,7 @@ Where a crate offers a choice, "Taken under" is the licence the project uses: th
 crate's own order whose text the crate carries. The Rust standard library and the C runtime in the executable are
 described in the hand-written part above.
 Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with their dependency lists and of the manifest's text):
-`1639c91edb20ef53d37f15e1082a55cd60607aee571bfdb42d6336350aa94914`. The crates:
+`cc958563ac1eed8db69faf1358884cc1c5c613591ecf5f6c643c4a774e427aef`. The crates:
 
 | Crate | Version | Licence | Taken under | Use |
 |---|---|---|---|---|
@@ -384,7 +384,7 @@ Cargo.lock and Cargo.toml fingerprint (SHA-256 of the lock file's entries with t
 | `num-conv` | 0.2.2 | MIT OR Apache-2.0 | MIT | compiled in |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | MIT | compiled in |
 | `once_cell` | 1.21.4 | MIT OR Apache-2.0 | MIT | compiled in |
-| `option-ext` | 0.2.0 | MPL-2.0 | decision pending | compiled in |
+| `option-ext` | 0.2.0 | MPL-2.0 | MPL-2.0, by the owner's decision | compiled in |
 | `p256` | 0.14.0 | Apache-2.0 OR MIT | Apache-2.0 | compiled in |
 | `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | MIT | compiled in |
 | `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | MIT | compiled in |
@@ -731,20 +731,21 @@ of the lock file without building the shell.
 | `zvariant_derive` | 5.15.1 |
 | `zvariant_utils` | 4.2.0 |
 
-## Decision pending
+## Accepted by the owner's decision
 
-These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the
-desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or
-they bring material or binaries under other or unstated terms into the distributed program (for a crate the reason
-follows its licence). Each one waits for the owner's decision before a release: replace, remove or accept with its
-conditions. Their texts are reproduced below so that the file stays complete. A package that only lacks a licence
-text gets the standard text and is not listed here, nor is a crate that is used only at build time or not built.
+These packages are distributed and the rule above would hold them pending: their licence is not one of the plainly
+permissive ones, or they bring material under other terms into the distributed program. The owner accepted each one
+on the date given, with the condition the project observes for it. The acceptance is for the licence as recorded in
+the generator (`ACCEPTED_BY_OWNER` in `scripts/gen-third-party-notices.mjs`: the licence expression, or the SHA-256 of
+the licence file the package ships, and the material that made it pending), not for a version: a later version under
+the same licence stays accepted, while a changed licence expression or text or new material under other terms makes
+the package pending again. Their texts are reproduced below.
 
-- `Microsoft.Data.SqlClient.SNI.runtime` 6.0.3 (yanki.exe): see LICENSE.txt in the package
-- `Microsoft.Identity.Client.NativeInterop` 0.20.6 (yanki.exe): see LICENSE in the package
-- `isbot` 5.2.4 (web application): Unlicense
-- `option-ext` 0.2.0 (desktop application, compiled in): MPL-2.0; not plainly permissive
-- `webview2-com-sys` 0.39.1 (desktop application, compiled in): MIT; arm64/WebView2Loader.dll, arm64/WebView2Loader.dll.lib, arm64/WebView2LoaderStatic.lib, x64/WebView2Loader.dll, x64/WebView2Loader.dll.lib, x64/WebView2LoaderStatic.lib, x86/WebView2Loader.dll, x86/WebView2Loader.dll.lib, x86/WebView2LoaderStatic.lib: Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is linked statically into the executable. The crate states no licence for them and carries no licence text
+- `Microsoft.Data.SqlClient.SNI.runtime` 6.0.3 (yanki.exe): see LICENSE.txt in the package (SHA-256 9335e8bad875dd7be4eebd55d2335eb6433d1cea61aadb3817af7807bef8932a); accepted 2026-12-08; its Distributable Code terms (reproduced below): the native library is shipped unmodified, in object code form, only as part of yanki.exe's program files and never on its own, and Microsoft's trademarks are not used in the product's name.
+- `Microsoft.Identity.Client.NativeInterop` 0.20.6 (yanki.exe): see LICENSE in the package (SHA-256 0fe665c2ada5962fd01190ab5b2947b9a9d2c625a9f8225577441eb3256e14e3); accepted 2026-12-08; only the managed assembly is distributed, unmodified (it comes with Microsoft.Data.SqlClient); the native broker library msalruntime.dll is not installed: the MSI excludes it and Install-Yanki.ps1 leaves it out, and the install test (deploy/windows/msi/Test-Msi.ps1) checks that it is absent.
+- `isbot` 5.2.4 (web application): Unlicense; accepted 2026-12-08; a public-domain dedication that asks for nothing; its text is reproduced below as the package ships it.
+- `option-ext` 0.2.0 (desktop application, compiled in): MPL-2.0; accepted 2026-12-08; MPL-2.0 section 3.2: the crate is compiled in unmodified, its licence text is reproduced below, and the recipient is told where the source code of exactly the distributed version is. Source of exactly this version: the crate's page for this version, https://crates.io/crates/option-ext/0.2.0; its source archive https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate (SHA-256 04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d, as Cargo.lock records); the repository its manifest names, https://github.com/soc/option-ext.git, at commit 272f22fc9ea1ac6b08f01704af52c4ac338df4e2.
+- `webview2-com-sys` 0.39.1 (desktop application, compiled in): MIT; accepted 2026-12-08; Microsoft's WebView2 loader (x64/WebView2LoaderStatic.lib) is linked statically and unmodified; the WebView2 SDK's licence, which asks binary redistributions to reproduce its notice, is reproduced below from the SDK package the crate was built from (Microsoft.Web.WebView2 1.0.3800.47, LICENSE.txt; SHA-256 0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55).
 
 ## Licence and notice texts
 
@@ -14434,6 +14435,40 @@ IF YOU COMPLY WITH THESE LICENSE TERMS, YOU HAVE THE RIGHTS BELOW.
 12. LIMITATION ON AND EXCLUSION OF REMEDIES AND DAMAGES. YOU CAN RECOVER FROM MICROSOFT AND ITS SUPPLIERS ONLY DIRECT DAMAGES UP TO U.S. $5.00. YOU CANNOT RECOVER ANY OTHER DAMAGES, INCLUDING CONSEQUENTIAL, LOST PROFITS, SPECIAL, INDIRECT OR INCIDENTAL DAMAGES.
     This limitation applies to (a) anything related to the software, services, content (including code) on third party Internet sites, or third party applications; and (b) claims for breach of contract, breach of warranty, guarantee or condition, strict liability, negligence, or other tort to the extent permitted by applicable law.
     It also applies even if Microsoft knew or should have known about the possibility of the damages. The above limitation or exclusion may not apply to you because your state or country may not allow the exclusion or limitation of incidental, consequential or other damages.
+```
+
+### Licence: the WebView2 SDK (Microsoft.Web.WebView2 1.0.3800.47, LICENSE.txt)
+
+Applies to: `webview2-com-sys` 0.39.1.
+
+```text
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors 
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### Notice
