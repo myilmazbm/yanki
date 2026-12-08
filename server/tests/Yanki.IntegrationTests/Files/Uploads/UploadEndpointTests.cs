@@ -398,6 +398,29 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
             new ChatAppendRequest(setup.Conversation, setup.UserIds[0], Guid.NewGuid(), "x", null, AttachmentIds: [refused]), CancellationToken.None);
         Assert.Equal(AppendStatus.AttachmentRejected, bind.Status);
 
+        // Refused while its temporary object cannot be deleted (another part's writer still holds it, or the share blinks
+        // for that one call): the row is harmful but its content is not marked deleted, so the sweeper's harmful pass
+        // (which reads exactly such rows) deletes the object later instead of nothing ever touching it again.
+        Guid held = await OpenFileAsync(alice, setup.Conversation, file.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, held, 1, Part(file, 1))).Status);
+        setup.Faults.Fault = (op, key) => key != BlobKeys.Temporary(held) ? null : op switch
+        {
+            FaultBlobStore.Ops.Writer => new BlobInfectedException("refused"),
+            FaultBlobStore.Ops.Delete => new BlobBusyException("another writer holds it"),
+            _ => null,
+        };
+        Assert.Equal(404, (await PutPartAsync(alice, held, 2, Part(file, 2))).Status);
+        setup.Faults.Fault = null;
+        Assert.True(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(held))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NULL AND deleted_at IS NULL"
+            + " AND object_key = @key",
+            CancellationToken.None,
+            IdParameter(held),
+            new SqlParameter("@key", BlobKeys.Final(held))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t", CancellationToken.None, new SqlParameter("@t", held.ToString("D"))));
+
         // Gone from a share that answers: the same end, no 503 for the client to retry for a day.
         Guid gone = await OpenFileAsync(alice, setup.Conversation, file.Length);
         Assert.Equal(204, (await PutPartAsync(alice, gone, 1, Part(file, 1))).Status);

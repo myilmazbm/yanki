@@ -717,19 +717,21 @@ public sealed class FileCheckProcessor(
         DateTime now = Now();
         string data = HarmfulAuditData(subject, sha256, finding, node.NodeId);
         await store.WriteHarmfulAuditAsync(subject.Id, data, now, cancellationToken).ConfigureAwait(false);
+        bool temporaryGone = true;
         if (finding?.Cause == HarmfulFinding.FileSystemCause)
         {
             // Refused before or during its move: the content may still be at its temporary key (first, so a move in flight
-            // cannot land after the final key was deleted).
-            await DeleteTemporaryAsync(subject.Id, cancellationToken).ConfigureAwait(false);
+            // cannot land after the final key was deleted). When that delete fails (another part's writer still holds the
+            // object, the share blinked), the row is not marked: the sweeper's harmful pass deletes both keys later.
+            temporaryGone = await DeleteTemporaryAsync(subject.Id, cancellationToken).ConfigureAwait(false);
         }
 
-        await DeleteContentAsync(subject.Id, subject.ObjectKey, cancellationToken).ConfigureAwait(false);
+        await DeleteContentAsync(subject.Id, subject.ObjectKey, markDeleted: temporaryGone, cancellationToken).ConfigureAwait(false);
 
         if (subject.Kind == AttachmentKind.File
             && await store.FindThumbnailAsync(subject.Id, cancellationToken).ConfigureAwait(false) is { ContentDeleted: false } thumbnail)
         {
-            await DeleteContentAsync(thumbnail.Id, thumbnail.ObjectKey, cancellationToken).ConfigureAwait(false);
+            await DeleteContentAsync(thumbnail.Id, thumbnail.ObjectKey, markDeleted: true, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -785,20 +787,25 @@ public sealed class FileCheckProcessor(
         public static HarmfulFinding FromFileSystem(string site) => new(FileSystemCause, null, null, site);
     }
 
-    /// <summary>Deletes a file's temporary object; a failure is left to the sweeper (its harmful pass deletes both keys).</summary>
-    private async Task DeleteTemporaryAsync(Guid id, CancellationToken cancellationToken)
+    /// <summary>
+    /// Deletes a file's temporary object (an object already absent counts as deleted); false when the delete failed, which
+    /// is left to the sweeper (its harmful pass deletes both keys of a row whose content is not marked deleted).
+    /// </summary>
+    private async Task<bool> DeleteTemporaryAsync(Guid id, CancellationToken cancellationToken)
     {
         try
         {
             await blobs.DeleteAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (IOException ex)
         {
             FileScanLog.HarmfulRemovalDeferred(logger, id, ex.GetType().Name);
+            return false;
         }
     }
 
-    private async Task DeleteContentAsync(Guid id, string key, CancellationToken cancellationToken)
+    private async Task DeleteContentAsync(Guid id, string key, bool markDeleted, CancellationToken cancellationToken)
     {
         try
         {
@@ -810,7 +817,10 @@ public sealed class FileCheckProcessor(
             return;
         }
 
-        await store.MarkContentDeletedAsync(id, Now(), cancellationToken).ConfigureAwait(false);
+        if (markDeleted)
+        {
+            await store.MarkContentDeletedAsync(id, Now(), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
