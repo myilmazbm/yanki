@@ -370,7 +370,11 @@ jobs:
       # `yanki updates sign` with the key Windows holds and published; the installer refusing under a machine policy;
       # the update to B, with the session and the local data kept. Every case is a hard check: one failure fails the
       # step.
+      # The round also runs when a check of the rehearsal failed (the job stays red): the rehearsal records its
+      # failures, goes on and removes what it installed, and a run that loses one rehearsal check should still give
+      # the round's verdict (2026-12-08: one rehearsal step answered 3010 once and the round did not run at all).
       - name: Signed update round
+        if: ${{ !cancelled() && steps.rehearsal.conclusion != 'skipped' }}
         working-directory: clients/apps/desktop
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-update-round
