@@ -210,11 +210,14 @@ bir pencere olarak (tepsideyse tepside, değilse öne gelmeden):
   uygulamayı yeniden başlatır, yükseltilmiş çalışanı ve oturumdaki kullanıcıdan başkasının çalıştırdığını hiç başlatmaz
   (`RegisterApplicationRestart`, `RmRestart`). Koşucu yükseltilmiş uygulama için bunun tersini gösterdi: 2026-12-08'de
   (`bf741c46`) `machineclose`'ta kabuk da kurulum da koşucunun tek oturumunda yükseltilmiş çalışırken Windows Installer
-  Yankı'yı yeni sürümle, tek örnek olarak ve öne gelmeden yeniden başlattı (`docs/operations.md` 17.5). Bu, koşucudaki
-  tek bir yükseltilmiş koşudur; yükseltilmemiş bir kişinin oturumu laboratuvarda bakılacaktır. `machineclose` bu
-  yeniden başlatmayı artık şart koşar: msiexec döndükten sonra 60 s içinde gelmezse durum düşer. SYSTEM olarak başka bir
-  oturumdan (oturum 0) çalışan dağıtım aracı kişinin oturumundaki uygulamayı ne kapatabilir ne yeniden başlatabilir
-  (`RmShutdown`, "Remarks"): Yankı açık kalır, dosya yeniden başlatmada değişir (3010).
+  Yankı'yı yeni sürümle ve tek örnek olarak yeniden başlattı (`docs/operations.md` 17.5); pencerenin gösterilip
+  gösterilmediğini o koşunun çıktısı ayırt etmiyordu. Bu, koşucudaki tek bir yükseltilmiş koşudur; yükseltilmemiş bir
+  kişinin oturumu laboratuvarda bakılacaktır. `machineclose` bu yeniden başlatmayı artık şart koşar: msiexec döndükten
+  sonra 60 s içinde gelmezse durum düşer; pencere kapanırken gösteriliyordu, bu yüzden yeniden başlatılan örneğin
+  penceresi de başlamasından sonra 90 s içinde öne gelmeden gösterilmelidir (kendi `window.shown` satırı,
+  `UpdaterRelaunch`), gösterilmezse durum yine düşer. SYSTEM olarak başka bir oturumdan (oturum 0) çalışan dağıtım aracı
+  kişinin oturumundaki uygulamayı ne kapatabilir ne yeniden başlatabilir (`RmShutdown`, "Remarks"): Yankı açık kalır,
+  dosya yeniden başlatmada değişir (3010).
 - **Çalışan bir kabuğa ulaşan `--after-update`** (tek örnek kanalıyla): hiçbir şey değiştirmez, pencere göstermez. Kabuk
   zaten çıkış yolundaysa (paketi devretmiş ve izliyor ya da ayrılıyor) çıkarken bir halef başlatır: `--after-update
 --wait-pid <pid>`; halef bu süreç bitene kadar (en çok 10 s) bekler, sonra tek örnek kilidini alır. Bir kez.
