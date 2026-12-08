@@ -18,7 +18,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
 | A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
-| A2 | Kapandı (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Kalan: **açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; lidere bildirildi). | Açılıştan hemen sonra (ilk saniyelerde) verilen `Stop-Service` hizmeti durdurmayabilir: birkaç saniye sonra `Get-Service Yanki` ile bakın, çalışıyorsa yeniden durdurun. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
+| A2 | Açık. Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Açık kalan ürün kusuru: **açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi (olay 3851, "Fatal" satırı, bir arka plan hizmeti düşmüş sayıldı) ve SCM onu yeniden başlattı (laboratuvarda iki kez). Düzeltme sunucudadır; karar liderindir. | Servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
 | A3 | Bazı bağımlılıklar için sahibin kararı bekleniyor: `THIRD-PARTY-NOTICES.md` dosyasının "Decision pending" bölümünde listelenenler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2"). | Bir sürüm etiketi ve dışarıya MSI dağıtımı yapılmaz. | Pilot kurumun içinde, depodan derlenen yayınla kurulabilir; dağıtım kararı sahibindir. |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 
@@ -197,21 +197,22 @@ adım `docs/operations.md` §14.2'dir (her `worker` düğümünde, güvenlik eki
 Düğüm, bir arka plan hizmeti ya da mesh döngüsü çöktüğünde kendini durdurur ve **4** koduyla biter (`docs/operations.md`
 §12.5). Windows kurtarma eylemlerini varsayılan olarak yalnız süreç çöktüğünde çalıştırır; bu bir çökme değildir. Bu
 yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: böyle biten servis (SCM'ye 1067 bildirir) 5 sn sonra yeniden başlar (sonra 10 sn,
-30 sn; sayaç günde bir sıfırlanır). `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden başlatılmaz.
+30 sn; sayaç günde bir sıfırlanır). Açılışını bitirmiş düğümde `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden
+başlatılmaz; açılmakta olan düğümde bu bugün tutmaz (açık A2).
 
 Neyin kanıtlandığı:
 
 | İddia | Nasıl kanıtlandı |
 |---|---|
-| Betik bayrağı ayarlar | Okuyarak ve `Install-Yanki.ps1 -WhatIf` çıktısında "Set the failure flag" adımı. |
-| MSI bayrağı ayarlar | `Test-Msi.ps1`'in tablo denetimleri: `ConfigureServiceFailureFlag` eylemi, türü, komutu, sırası ve koşulu (bu geliştirme makinesinde derlenen MSI'de geçti; MSI kurulmadı). |
-| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (açık A2'deki kalan). |
+| Betik bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
+| MSI bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
+| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (açık A2). |
 | Düğüm bilerek 4 koduyla düşer | Bu geliştirme makinesinde, düğüm sıradan bir süreç olarak `--set Yanki:Operations:FaultDrillAfterSeconds=3` ile çalıştırıldı: 3 sn sonra olay 3853 ve 3851 (`FaultDrillService`), çıkış kodu 4. Bir entegrasyon testi aynı yolu sınar. Laboratuvarda kurulu serviste de görüldü. |
 | Kendini durduran servis yeniden başlatılır | Görüldü (2026-12-08, laboratuvar): üç tatbikatta (betik yolu, MSI yolu, kılavuzun yoluyla kurulmuş düğüm) SCM 1067'yi kaydetti, servis 5 sn sonra yeni bir süreçte yeniden çalıştı, log tatbikatı adlandırdı (`docs/m4-measurements.md` §9.2, §9.3). |
 
 Bir yeniden başlatma olduğunda iz şuradadır (laboratuvarda görülen gerçek satırlar, 2026-12-08):
 
-- Düğüm logunda olay **3851** (Fatal; hangi hizmetin düştüğünü adlandırır): *"The host stops because "FaultDrillService"
+- Düğüm logunda olay **3851** (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; hangi hizmetin düştüğünü adlandırır): *"The host stops because "FaultDrillService"
   failed; the process ends with exit code 4 so that the service manager restarts it."*
 - Uygulama günlüğünde (kaynak `Yanki`) aynı metin, düzeyi Error. Bu günlükteki olay numarası düğümün numarası (3851)
   **değildir** (laboratuvarda 62525): günlükte numarayla değil kaynak ve metinle arayın.
