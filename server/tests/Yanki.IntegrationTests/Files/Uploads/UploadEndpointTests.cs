@@ -258,6 +258,48 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
     }
 
     [RequiresSqlServerFact]
+    public async Task The_state_read_says_unavailable_from_the_shares_known_state_and_touches_no_object_of_the_upload()
+    {
+        // The question a client waiting on 503 unavailable asks instead of sending a part again (docs/protocol.md "Yükleme
+        // (T8)"): answered from the node's known share state, never by looking at the share for this upload.
+        await using var setup = await Setup.StartAsync(fixture, users: 2, faults: true);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 8);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Guid done = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, done, 1, bytes)).Status);
+        Assert.Equal(200, (await CompleteAsync(alice, done)).Status);
+        Assert.False((await GetAsync(alice, id)).Upload.TryGetProperty("unavailable", out _));
+
+        var touched = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        setup.Faults!.Fault = (op, key) =>
+        {
+            if (key == BlobKeys.Temporary(id) || key == BlobKeys.Final(id))
+            {
+                touched.Enqueue(op);
+            }
+
+            return null;
+        };
+
+        await setup.TakeShareAwayAsync();
+        await setup.WaitForShareStateAsync(FileShareState.Unavailable);
+        Answer waiting = await GetAsync(alice, id);
+        Assert.Equal(200, waiting.Status);
+        Assert.True(waiting.Upload.GetProperty("unavailable").GetBoolean());
+        Assert.Empty(touched);
+
+        // A completed upload needs nothing of the share: no flag.
+        Assert.False((await GetAsync(alice, done)).Upload.TryGetProperty("unavailable", out _));
+
+        // The part the flag stands for is indeed refused, and once the node knows the share is back the flag is gone.
+        Assert.Equal((503, "unavailable"), Pair(await PutPartAsync(alice, id, 1, bytes)));
+        await setup.BringShareBackAsync();
+        Assert.False((await GetAsync(alice, id)).Upload.TryGetProperty("unavailable", out _));
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_file_the_file_system_refuses_at_complete_ends_harmful_and_the_upload_answers_404()
     {
         // m4-files-av (d) 1: the server's real-time protection refuses the assembled file at the move (ERROR_VIRUS_INFECTED
@@ -610,13 +652,19 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
         public async Task BringShareBackAsync()
         {
             Directory.Move(Away, Share);
+            await WaitForShareStateAsync(FileShareState.Available);
+        }
+
+        /// <summary>Waits (at most 20 s) until the node's known share state is <paramref name="state"/>.</summary>
+        public async Task WaitForShareStateAsync(FileShareState state)
+        {
             IFileShareStatus status = _node.App.Services.GetRequiredService<IFileShareStatus>();
-            for (int i = 0; i < 200 && status.State != FileShareState.Available; i++)
+            for (int i = 0; i < 200 && status.State != state; i++)
             {
                 await Task.Delay(100);
             }
 
-            Assert.Equal(FileShareState.Available, status.State);
+            Assert.Equal(state, status.State);
         }
 
         public async ValueTask DisposeAsync()

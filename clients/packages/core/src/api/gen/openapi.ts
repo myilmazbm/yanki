@@ -2822,6 +2822,13 @@ export interface components {
        */
       bound?: boolean;
       attachment?: null | components['schemas']['AttachmentDto'];
+      /**
+       * @description State read only, of an upload not completed: the answering node cannot take file bytes now (its file share is out of
+       *     reach by the node's last known state), so a part or the completion would be answered `503 unavailable`. A client
+       *     that got that answer waits by reading the state and sends again only once this is absent. Omitted when false.
+       * @default false
+       */
+      unavailable?: boolean;
     };
     /** @description A user as the directory shows it. */
     UserDto: {

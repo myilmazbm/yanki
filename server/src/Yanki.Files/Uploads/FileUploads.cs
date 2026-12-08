@@ -300,13 +300,23 @@ public sealed partial class FileUploads(
         }
     }
 
-    /// <summary>The upload as the server holds it (docs/protocol.md, <c>GET /api/v1/uploads/{id}</c>).</summary>
+    /// <summary>
+    /// The upload as the server holds it (docs/protocol.md, <c>GET /api/v1/uploads/{id}</c>). It is also the question a client
+    /// waiting on <c>503 unavailable</c> asks instead of sending a part again: an upload not completed carries
+    /// <see cref="UploadView.Unavailable"/> while the share is out of reach by the node's known state
+    /// (<see cref="IFileShareStatus"/>: the monitor's last probe and the store's own failures). The answer costs the one SQL
+    /// read it always did; the share is neither probed nor touched.
+    /// </summary>
     public async Task<UploadOutcome> GetAsync(Guid userId, Guid id, CancellationToken cancellationToken)
     {
         UploadRecord? upload = await store.LoadAsync(id, part: null, withParts: true, cancellationToken).ConfigureAwait(false);
-        return Check(upload, userId) is { } refusal
-            ? UploadOutcome.Refused(refusal)
-            : UploadOutcome.Accepted(View(upload!));
+        if (Check(upload, userId) is { } refusal)
+        {
+            return UploadOutcome.Refused(refusal);
+        }
+
+        UploadView view = View(upload!);
+        return UploadOutcome.Accepted(view.Completed || share.IsAvailable ? view : view with { Unavailable = true });
     }
 
     /// <summary>

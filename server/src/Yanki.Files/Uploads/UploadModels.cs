@@ -85,6 +85,7 @@ public sealed record OpenUpload(
 /// <param name="Completed">The complete was accepted and the file is in place.</param>
 /// <param name="Bound">A message carries the file.</param>
 /// <param name="Attachment">File form, once completed: what a message carries.</param>
+/// <param name="Unavailable">The state read of an upload not completed, on a node whose share is out of reach by its known state.</param>
 public sealed record UploadView(
     Guid Id,
     AttachmentKind Kind,
@@ -98,7 +99,8 @@ public sealed record UploadView(
     Guid? PreviewOf,
     bool Completed,
     bool Bound,
-    AttachmentView? Attachment)
+    AttachmentView? Attachment,
+    bool Unavailable = false)
 {
     /// <summary>Never the name.</summary>
     public override string ToString() => $"UploadView {{ Id = {Id}, Size = {Size}, Completed = {Completed} }}";
