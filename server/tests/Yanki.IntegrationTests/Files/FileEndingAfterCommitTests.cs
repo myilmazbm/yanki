@@ -181,6 +181,45 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
         }
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_harmful_thumbnail_without_its_audit_line_whose_condemned_file_the_sweeper_removes_still_gets_it()
+    {
+        // The thumbnail's own verdict was harmful and its process ended before the line; within the harmful pass's wait
+        // the uploader removed the file and the cancel could not finish (the share refused the delete, or its node ended),
+        // so the condemned pass removes the file and its thumbnail's content. The thumbnail's row stays harmful; before,
+        // it was marked content-gone there and the harmful pass never met it again: no line, ever.
+        CancellationToken ct = CancellationToken.None;
+        Directory.CreateDirectory(_root);
+        Guid conversation = await fixture.CreateConversationAsync(ct);
+        DateTime now = Now();
+        Guid file = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(file, conversation, now.AddHours(-1), ScanStatus.Clean, scannedAt: now.AddHours(-1), ct, deletedAt: now);
+        WriteBlob(BlobKeys.Final(file));
+        Guid thumbnail = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(thumbnail, conversation, now.AddHours(-1), ScanStatus.Infected, scannedAt: now, ct, thumbnailOf: file);
+        WriteBlob(BlobKeys.Final(thumbnail));
+        var status = new FileShareStatus();
+        FileSweeper sweeper = CreateSweeper(new ShareBlobStore(_root, status), status);
+
+        // The harmful pass runs first and leaves the young thumbnail to its own finisher; the condemned pass removes the file.
+        Assert.Equal(1, (await sweeper.RunPassAsync(FileSweepPass.Harmful, ct)).Count(FileSweepResult.Waiting));
+        Assert.Equal(1, (await sweeper.RunPassAsync(FileSweepPass.Deleted, ct)).Count(FileSweepResult.Removed));
+        Assert.Equal(0, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id", ct, Id(file)));
+        Assert.False(BlobExists(BlobKeys.Final(thumbnail)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NULL", ct, Id(thumbnail)));
+
+        // Past the wait, the harmful pass writes the line ("not recorded") and only then marks the content gone.
+        await ExecuteAsync(
+            "UPDATE attachments SET scanned_at = @at WHERE id = @id",
+            ct,
+            Id(thumbnail),
+            new SqlParameter("@at", SqlDbType.DateTime2) { Scale = 3, Value = now - FileSweeper.UnfinishedHarmfulMinimumAge - TimeSpan.FromMinutes(1) });
+        Assert.Equal(1, (await sweeper.RunPassAsync(FileSweepPass.Harmful, ct)).Count(FileSweepResult.Removed));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(thumbnail)));
+        using JsonDocument line = JsonDocument.Parse(await AuditDataAsync(thumbnail, ct) ?? "null");
+        Assert.Equal(("thumbnail", JsonValueKind.Null), (line.RootElement.GetProperty("kind").GetString(), line.RootElement.GetProperty("cause").ValueKind));
+    }
+
     private FileSweeper CreateSweeper(IBlobStore store, FileShareStatus status) =>
         new(
             store,
@@ -206,16 +245,18 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
 
     private bool BlobExists(string key) => File.Exists(Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar)));
 
-    private Task InsertAttachmentAsync(Guid id, Guid conversation, DateTime createdAt, ScanStatus scan, DateTime? scannedAt, CancellationToken ct, DateTime? deletedAt = null) =>
+    private Task InsertAttachmentAsync(Guid id, Guid conversation, DateTime createdAt, ScanStatus scan, DateTime? scannedAt, CancellationToken ct, DateTime? deletedAt = null, Guid? thumbnailOf = null) =>
         ExecuteAsync(
             """
             INSERT INTO attachments (id, kind, thumbnail_of, conversation_id, uploader_id, message_id, position, object_key,
                 stored_at, file_name, media_type, size_bytes, scan_status, scanned_at, has_preview, created_at, deleted_at)
-            VALUES (@id, 0, NULL, @conversation, @conversation, NULL, NULL, @key,
-                NULL, N'name', 'application/pdf', 4, @scan, @scanned, 0, @created, @deleted);
+            VALUES (@id, CASE WHEN @of IS NULL THEN 0 ELSE 1 END, @of, @conversation, @conversation, NULL, NULL, @key,
+                NULL, N'name', CASE WHEN @of IS NULL THEN 'application/pdf' ELSE 'image/jpeg' END,
+                4, @scan, @scanned, 0, @created, @deleted);
             """,
             ct,
             Id(id),
+            new SqlParameter("@of", SqlDbType.Binary, 16) { Value = thumbnailOf is { } of ? MessageIdStorage.ToBytes(of) : DBNull.Value },
             new SqlParameter("@conversation", SqlDbType.UniqueIdentifier) { Value = conversation },
             new SqlParameter("@key", SqlDbType.VarChar, 200) { Value = BlobKeys.Final(id) },
             new SqlParameter("@scan", SqlDbType.TinyInt) { Value = (byte)scan },
