@@ -55,7 +55,8 @@ internal sealed class UploadNode : IAsyncDisposable
                 "Yanki:Files:ShareProbeIntervalSeconds=5",
                 $"Yanki:Node:Id={nodeId}",
 
-                // Warnings and above (every reason of a 503, and the 5xx request line): a failed test's NodeLogTrail shows them.
+                // Warnings and above (every reason of a 503, and the 5xx request line): a failed test's output shows them
+                // (NodeTrail).
                 "Yanki:Logging:MinimumLevel=Warning",
                 .. settings,
             ]);
