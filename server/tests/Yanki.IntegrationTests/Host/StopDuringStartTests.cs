@@ -16,6 +16,8 @@ public sealed class StopDuringStartTests : IDisposable
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(90);
 
+    private const string FailedEvent = "\"Id\":3851";
+
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "yanki-tests", "stopstart-" + Guid.NewGuid().ToString("N"));
 
@@ -54,8 +56,9 @@ public sealed class StopDuringStartTests : IDisposable
             exitCode = await ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit);
         }
 
+        // FailedSource is set exactly when 3851 is written; the log is read as well, after it had time to reach the file.
         Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
-        Assert.DoesNotContain("\"Id\":3851", await ReadLogAsync());
+        Assert.DoesNotContain(FailedEvent, await ReadLogAsync(waitFor: null));
     }
 
     [Fact]
@@ -70,7 +73,7 @@ public sealed class StopDuringStartTests : IDisposable
         }
 
         Assert.Equal((ExitCode.ServiceFailed, nameof(FailsAtOnce)), (exitCode, monitor.FailedSource));
-        Assert.Contains("\"Id\":3851", await ReadLogAsync());
+        Assert.Contains(FailedEvent, await ReadLogAsync(waitFor: FailedEvent));
     }
 
     [Fact]
@@ -94,8 +97,25 @@ public sealed class StopDuringStartTests : IDisposable
     private Microsoft.AspNetCore.Builder.WebApplication Build(Action<IServiceCollection>? early, Action<IServiceCollection>? late) =>
         RoleHost.Build("all", _dataDirectory, early, late);
 
-    /// <summary>The node's log files as text (the error level and above: 3851 is Critical).</summary>
-    private async Task<string> ReadLogAsync()
+    /// <summary>
+    /// The node's log files as text (the error level and above: 3851 is Critical). The host's file sink may finish writing
+    /// a moment after the host is disposed (as every host test of the suite knows), so the text is read until it contains
+    /// <paramref name="waitFor"/> (at most 10 s), or after a 2 s settle when nothing is awaited.
+    /// </summary>
+    private async Task<string> ReadLogAsync(string? waitFor)
+    {
+        var until = DateTime.UtcNow + (waitFor is null ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(10));
+        string text = await ReadLogOnceAsync();
+        while (DateTime.UtcNow < until && (waitFor is null || !text.Contains(waitFor, StringComparison.Ordinal)))
+        {
+            await Task.Delay(200);
+            text = await ReadLogOnceAsync();
+        }
+
+        return text;
+    }
+
+    private async Task<string> ReadLogOnceAsync()
     {
         string directory = Path.Combine(_dataDirectory, "logs");
         var text = new System.Text.StringBuilder();
