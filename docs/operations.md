@@ -2775,9 +2775,11 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
     gelir. Windows'un kendi sınırları: yalnız en az 60 saniyedir çalışan uygulama yeniden başlatılır; yükseltilmiş
     çalışan ve oturumdaki kullanıcıdan başka bir hesapla çalışan uygulama yeniden başlatılmaz; hatalı biten kurulumdan
     sonra yeniden başlatılıp başlatılmadığını Microsoft'un belgesi söylemez. Bu durumlarda kişi Yankı'yı kendisi açar
-    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma Microsoft'un belgesinden
-    çıkarılmıştır ve CI'da henüz görülmedi (koşucunun kabuğu yükseltilmiş çalışır). Kaldırmada da uygulama kaydolur;
-    kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
+    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma CI'da görüldü
+    (2026-12-08, `machineclose`: makine kurulumu aynı oturumdan yükseltilmiş güncellenince Yankı yeni sürümle, tek
+    örnek olarak ve öne gelmeden geri geldi; orada kabuk da kurulum da yükseltilmiş çalışıyordu, yani Windows bu
+    durumda yükseltilmiş uygulamayı da yeniden başlattı). Yükseltilmemiş bir kişinin oturumu laboratuvarda bakılacaktır.
+    Kaldırmada da uygulama kaydolur; kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
 - **"Otomatik uygulama kapatmayı devre dışı bırak" ilkesi** (`DisableAutomaticApplicationShutdown`, makine ilkesi,
   `HKLM\Software\Policies\Microsoft\Windows\Installer`): 1 iken Windows Installer Yeniden Başlatma Yöneticisi'ni hiç
   kullanmaz, 2 iken yalnız kullanılan dosyaları bulmak için kullanır (Microsoft, "DisableAutomaticApplicationShutdown").
@@ -2936,10 +2938,12 @@ bunların hiçbiri yapılmaz (K13).
     yeniden başlatma için kaydolur, sayfanın işareti bir sonraki açılışta depodadır ve anın içinde yazılmıştır (zamanı
     Windows'un ilk sözünden sonra, `presence.session-grace` ve `process.exit` satırlarından öncedir: WebView2'nin
     süreçleri kabuktan uzun yaşadığından yalnız depoda olması anın verildiğini göstermez), kurulu dosya B'dir.
-    Koşucunun kabuğu yükseltilmiş çalıştığından Windows onu yeniden başlatmaz (`RmRestart`): yeniden başlatma burada
-    beklenmez ve gösterilmez (durum gözleminde ve kendi log satırında "NOT SHOWN" yazar; Yankı'nın geri geldiğini bu
-    durum kanıtlamaz); gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
-    oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
+    Yeniden başlatma: Microsoft'un belgesi yükseltilmiş çalışan uygulamanın yeniden başlatılmadığını söyler
+    (`RmRestart`) ve koşucunun kabuğu yükseltilmiş çalışır; yine de durumun ilk koşusunda (2026-12-08) yeniden
+    başlatma geldi: tek örnek B, öne gelmeden. Gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden; gelmezse
+    durum bunu gözleminde ve kendi log satırında "NOT SHOWN" diye yazar ve Yankı'nın geri geldiğini kanıtlamış sayılmaz.
+    Gerçek bir kişinin yükseltilmemiş oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan
+    çalışan dağıtım aracı da (tek oturum).
 
   Her durum sert denetimdir: biri düşerse iş kırmızıdır ve tur orada durur. Tur nasıl biterse bitsin sonunda kendi
   güvenlik ağı koşar: paketin UpgradeCode'una ait, kullanıcıya ya da makineye kurulu kalan her ürünü ürün koduyla
@@ -2968,8 +2972,7 @@ kimlik sağlayıcısıyla oturum açma (koşucudaki oturum tohumlanmış kullan�
 WPAD (iki indirme yolu, vekil çözümleyici anahtarı açık ve kapalı, kimlik soran vekil); özel CA'lı https düğüm
 (koşucuda düğüm 127.0.0.1 üzerinde http'dir); standart (yönetici olmayan) hesapla yükseltme istemeden kurulum
 (koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup İlkesi, makine kapsamında güncellemenin BT'ce yapılması);
-1618 (başka kurulum sürerken); kabuk kapandıktan sonra başarısız olan bir kurulumdan sonra eski sürümün açılması
-`installfailed` ilk kez geçene kadar (2026-12-08'deki ilk koşusunda başarısız paket imzalanamadı, durum koşmadı);
+1618 (başka kurulum sürerken);
 imza anahtarının gerçek bir donanım modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki anahtar Windows'un
 yazılım anahtar deposundadır; bulunuşu ve kullanılışı aynı yoldandır); gerçek bildirimler ve sistem tarayıcısı;
 internete çıkışı olmayan makine. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
