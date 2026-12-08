@@ -50,7 +50,11 @@ internal sealed partial class MigrateOnStartupHostedService(
         await using var scope = scopeFactory.CreateAsyncScope();
         var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
 
-        var status = await runner.GetStatusAsync(cancellationToken);
+        // The status read is the first step of the migration, not a request: it waits as the lock and the migration do
+        // (a node must not fail its start because the database answered one read late).
+        var status = runner is EfMigrationRunner ef
+            ? await ef.GetStatusAsync(EfMigrationRunner.StartStatusCommandTimeout, cancellationToken)
+            : await runner.GetStatusAsync(cancellationToken);
         if (status.DatabaseExists && status.Pending.Count == 0)
         {
             LogUpToDate(logger, status.Applied.Count);
