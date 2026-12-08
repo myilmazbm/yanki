@@ -11,7 +11,8 @@ namespace Yanki.Identity.Sessions;
 /// <see cref="SessionOptions.CacheTrustWindow"/> the cache is no longer trusted and every lookup goes to SQL), not a
 /// readiness question; a node whose SQL is gone is unready by the <c>sql</c> check.
 /// </summary>
-/// <remarks>It reads one flag: no SQL, no allocation, nothing on a request path but the probe's.</remarks>
+/// <remarks>It reads one flag: no SQL, nothing on a request path but the probe's. Its two answers are cached; the only
+/// allocation is the check object itself, which the registration's factory makes once per probe.</remarks>
 internal sealed class SessionEndPollHealthCheck(SessionCache cache) : IHealthCheck
 {
     /// <summary>Name of the check in the readiness answer.</summary>
