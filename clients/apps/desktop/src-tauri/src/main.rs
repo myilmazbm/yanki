@@ -121,11 +121,11 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
     }
     match other.open_link.as_deref().map(links::parse) {
         Some(Ok(links::Route::Path(path))) => {
-            ui::show_window(app, true);
+            ui::show_window(app, ui::ShowCause::PersonAct);
             webview::open_path(app, path);
         }
         Some(Err(reason)) => shell.log.event("link.refused", json!({ "reason": reason })),
-        _ => ui::show_window(app, true),
+        _ => ui::show_window(app, ui::ShowCause::PersonAct),
     }
 }
 

@@ -210,8 +210,10 @@ unsafe fn lifecycle(app: &AppHandle, core: &ICoreWebView2) {
                     "page.first-paint",
                     json!({ "origin": shell.current_origin.lock().ok().and_then(|c| c.clone()) }),
                 );
-                if !shell.shown.load(Ordering::Relaxed) && !shell.config.background {
-                    ui::show_window(&a, false);
+                if !shell.shown.load(Ordering::Relaxed) {
+                    if let Some(cause) = ui::first_paint_cause(&shell.config) {
+                        ui::show_window(&a, cause);
+                    }
                 }
             }
             Ok(())
@@ -909,7 +911,7 @@ pub fn activate_window(app: &AppHandle) -> crate::seams::OnActivate {
     let a = app.clone();
     Arc::new(move || {
         let b = a.clone();
-        let _ = a.run_on_main_thread(move || ui::show_window(&b, true));
+        let _ = a.run_on_main_thread(move || ui::show_window(&b, ui::ShowCause::PersonAct));
     })
 }
 

@@ -142,7 +142,7 @@ pub fn desktop_notify(
         let b = a.clone();
         let path = path.clone();
         let _ = a.run_on_main_thread(move || {
-            ui::show_window(&b, true);
+            ui::show_window(&b, ui::ShowCause::PersonAct);
             if let Some(path) = path {
                 webview::open_path(&b, path);
             }
