@@ -89,7 +89,18 @@ public sealed class FilePathTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Assert.Equal(200, previewStatus);
         Assert.Equal(thumbnailBytes, preview);
         Assert.Equal(SHA256.HashData(content), await ShaAsync(file, ct));
-        Assert.Equal(0, await CountAsync("SELECT COUNT(*) FROM upload_sessions WHERE id IN (@a, @b)", ct, Id("@a", file), Id("@b", thumbnail)));
+
+        // The sessions go, with their parts: each check job deletes its own as its last step, after its verdict is written
+        // and published (docs/data-model.md, upload_sessions), so a reader can see "clean" and download a moment before
+        // that (a CI runner did). Only the job deletes them here: the sweeper's first pass comes three minutes after start
+        // and a completed session expires a day after its open, both far beyond this test's time-out.
+        await WaitAsync(
+            async () => await CountAsync(
+                "SELECT (SELECT COUNT(*) FROM upload_sessions WHERE id IN (@a, @b)) + (SELECT COUNT(*) FROM upload_parts WHERE session_id IN (@a, @b))",
+                ct,
+                Id("@a", file),
+                Id("@b", thumbnail)) == 0,
+            ct);
     }
 
     /// <summary>

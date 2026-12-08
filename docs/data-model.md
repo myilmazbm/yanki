@@ -348,7 +348,11 @@ tersi), aradaki yarım durumu süpürücü tamamlar.
 - `CHECK`'ler: boyutlar negatif değil, `part_count >= 1`; `kind = 1` ancak ve ancak `thumbnail_of` doluysa; `width` ve
   `height` ikisi birlikte NULL ya da her biri 1 ile 65.535 arası (`ck_upload_sessions_dimensions`).
 - Satır ve parçaları tamamlamadan sonra da durur: parçaları denetleyen iş onları okur, işini bitirince oturumu siler
-  (parçalar `ON DELETE CASCADE` ile gider); silmeyen işin artığını süpürücü `expires_at`'ten bulur.
+  (parçalar `ON DELETE CASCADE` ile gider); silmeyen işin artığını süpürücü `expires_at`'ten bulur. Silme işin son adımıdır
+  ve sonucun işleminin dışında, ayrı bir deyimdir: sonuç commit edilip yayımlandıktan (zararlı dosyada içeriği de silindikten)
+  sonra gelir. Bu yüzden sonucu (örneğin "temiz") görüp dosyayı indiren bir istemci ya da sınama oturum satırını kısa bir süre
+  daha bulabilir; satırların gittiğini sınayan, onu beklemelidir. Sonuçla silme arasında çöken işin bıraktığı oturumu iş
+  yeniden teslim edildiğinde siler (`FileCheckProcessor.TidyDecidedAsync`, sonuç yeniden yazılmaz).
 
 **`upload_parts`** — Alınmış parça. PK `(session_id, part_number)` kümelenmiş: bir oturumun parçaları anahtarın tek aralığıdır
 (durum sorgusu, tamamlamanın "her parça var, boyutlar tutuyor" denetimi, işin parça parça karşılaştırması); aynı parçanın
