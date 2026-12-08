@@ -13,6 +13,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Host;
 using Yanki.Protocol.V1;
+using Yanki.Testing;
 using Yanki.Testing.Realtime;
 
 namespace Yanki.IntegrationTests.Integration;
@@ -42,8 +43,8 @@ internal sealed class SeamCluster : IAsyncDisposable
     /// <summary>
     /// Starts <paramref name="count"/> api nodes on the (already migrated) database of <paramref name="connectionString"/>.
     /// Node <c>i</c> pins the thumbprint of node <c>j</c> when <paramref name="pins"/> says so (default: every node).
-    /// Node ids sort by index, so a lower index dials a higher one. With <paramref name="output"/>, every node's log lines
-    /// (warnings and above) go to the test's output when the cluster is disposed: a failure then shows what each node said.
+    /// Node ids sort by index, so a lower index dials a higher one. Every node's log lines (warnings and above) go to the
+    /// test's output if the test fails (NodeTrail, for every test); <paramref name="output"/> receives the retry warnings.
     /// </summary>
     public static async Task<SeamCluster> StartAsync(
         string connectionString,
@@ -319,77 +320,14 @@ internal sealed class SeamCluster : IAsyncDisposable
                 $"WARNING: {SendRetries} seam send(s) answered UNAVAILABLE and were retried; the test passed only after retrying.");
             _output?.WriteLine(summary);
             await Console.Error.WriteLineAsync(summary);
+
+            // Which cause the nodes logged (a slow session lookup, SQL): the lines a failure would show.
+            foreach (string line in NodeTrail.Describe())
+            {
+                _output?.WriteLine(line);
+            }
         }
 
-        WriteNodeLogs();
         RoleHost.DeleteDataDirectory(_directory);
     }
-
-    /// <summary>
-    /// Each node's log lines (the nodes log warnings and above) into the test's output, node by node: the first
-    /// <see cref="MaxLinesPerTemplate"/> lines of each message template, then how many more there were (a refused peer
-    /// redials twice a second, and its line must not hide the others).
-    /// </summary>
-    private void WriteNodeLogs()
-    {
-        if (_output is null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < _nodes.Count; i++)
-        {
-            string node = "node" + i.ToString(CultureInfo.InvariantCulture);
-            string logs = Path.Combine(_directory, node, "logs");
-            if (!Directory.Exists(logs))
-            {
-                continue;
-            }
-
-            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (string file in Directory.GetFiles(logs, "*.log"))
-            {
-                try
-                {
-                    using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var reader = new StreamReader(stream);
-                    while (reader.ReadLine() is { } line)
-                    {
-                        string template = TemplateOf(line);
-                        int count = seen.GetValueOrDefault(template) + 1;
-                        seen[template] = count;
-                        if (count <= MaxLinesPerTemplate)
-                        {
-                            _output.WriteLine($"{node}: {line}");
-                        }
-                    }
-                }
-                catch (IOException ex)
-                {
-                    _output.WriteLine($"{node}: log not readable ({ex.GetType().Name})");
-                }
-            }
-
-            foreach ((string template, int count) in seen.Where(entry => entry.Value > MaxLinesPerTemplate))
-            {
-                _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{node}: {count - MaxLinesPerTemplate} more of \"{template}\""));
-            }
-        }
-    }
-
-    /// <summary>The message template of a JSON log line, or the line itself.</summary>
-    private static string TemplateOf(string line)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(line);
-            return document.RootElement.TryGetProperty("@mt", out JsonElement template) ? template.GetString() ?? line : line;
-        }
-        catch (JsonException)
-        {
-            return line;
-        }
-    }
-
-    private const int MaxLinesPerTemplate = 3;
 }
