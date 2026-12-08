@@ -63,7 +63,8 @@ test('admin files: a new limit set on the panel judges the next upload', async (
     await amount.fill('128');
     await expect(page.getByText(t.admin('policyRaisedTitle'))).toBeVisible();
     await page.getByRole('button', { name: t.admin('policySave') }).click();
-    await expect(page.getByText(t.admin('policySaved'))).toBeVisible();
+    // In the main region: the same sentence is also in the live region that announces it.
+    await expect(page.getByRole('main').getByText(t.admin('policySaved'))).toBeVisible();
     expect((await admin.api.get<{ maxFileBytes: string }>(policyUrl)).maxFileBytes).toBe(
       String(128 * MIB),
     );
