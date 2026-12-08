@@ -185,6 +185,35 @@ public sealed class MigrationTests(YankiDatabaseFixture fixture) : IClassFixture
         Assert.Equal(HealthStatus.Healthy, report.Entries["sql"].Status);
     }
 
+    [RequiresSqlServerFact]
+    public async Task The_sql_health_check_names_a_database_the_login_cannot_open_without_naming_anyone()
+    {
+        // The laboratory's case (m4-lab-findings (c)): the service account had no user in the database. Locally the same
+        // SQL answer (4060) comes from a database that does not exist; SqlClient's connect retry used to turn it into
+        // "did not answer within 2 s".
+        string database = "yanki_missing_" + Guid.NewGuid().ToString("N");
+        var builder = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = database, ConnectTimeout = 15 };
+        var check = new SqlHealthCheck(new SqlConnectionSource(
+            Options.Create(new DatabaseOptions { ConnectionString = builder.ConnectionString })));
+
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
+        Assert.Contains("SQL error 4060", result.Description, StringComparison.Ordinal);
+        foreach (string name in new[] { database, builder.DataSource, Environment.UserName, builder.ConnectionString })
+        {
+            Assert.DoesNotContain(name, result.Description, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The doctor line says whom it tried as.
+        var doctor = new SqlDoctorCheck(new SqlConnectionSource(
+            Options.Create(new DatabaseOptions { ConnectionString = builder.ConnectionString })), fixture.Resolve<IServiceScopeFactory>());
+        var line = await doctor.RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Error, line.Severity);
+        Assert.Contains(Environment.UserName, line.Details!["checkedAs"], StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("checked as", line.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>The fixture's server, pointed at tempdb: reachable, but without a Yanki schema.</summary>
     private string TempDbConnectionString() =>
         new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = "tempdb" }.ConnectionString;

@@ -20,6 +20,9 @@ public sealed class SqlConnectionSource
 
         var builder = new SqlConnectionStringBuilder(_options.ConnectionString);
         DatabaseName = builder.InitialCatalog;
+        SqlLogin = builder.IntegratedSecurity || builder.Authentication != SqlAuthenticationMethod.NotSpecified || builder.UserID.Length == 0
+            ? null
+            : builder.UserID;
         MasterConnectionString = new SqlConnectionStringBuilder(_options.ConnectionString)
         {
             InitialCatalog = "master",
@@ -51,6 +54,12 @@ public sealed class SqlConnectionSource
 
     /// <summary>Appended to a configured <c>Application Name</c> for the session-check pool.</summary>
     public const string SessionCheckApplicationSuffix = " (session check)";
+
+    /// <summary>
+    /// The SQL login of the configured connection string (<c>User ID</c>), or null when the connection logs in with the
+    /// process's Windows identity or another authentication method: <c>yanki doctor</c> says whom it tried as.
+    /// </summary>
+    public string? SqlLogin { get; }
 
     /// <summary>Initial catalog of the configured connection string.</summary>
     public string DatabaseName { get; }

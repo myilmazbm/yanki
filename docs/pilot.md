@@ -18,7 +18,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
 | A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
-| A2 | Açık. Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Açık kalan ürün kusuru: **açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi (olay 3851, "Fatal" satırı, bir arka plan hizmeti düşmüş sayıldı) ve SCM onu yeniden başlattı (laboratuvarda iki kez). Düzeltme sunucudadır; karar liderindir. | Servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
+| A2 | Düzeltildi, gerçek serviste yeniden görülmeyi bekliyor. Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Aynı gün görülen kusur (**açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi, olay 3851 yazıldı, SCM onu yeniden başlattı) bu sürümde düzeltildi: açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, 3851 yazılmaz (`docs/operations.md` §12.5). Bir sonraki laboratuvar penceresinde kurulu serviste yeniden görülür. | Düzeltmeden önceki bir sürümde: servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
 | A3 | Kapandı: karar bekleyen beş bağımlılığı sahip 2026-12-08'de koşullarıyla kabul etti; `THIRD-PARTY-NOTICES.md` onları "Accepted by the owner's decision" bölümünde koşullarıyla listeler ve karar bekleyen paket yoktur. Lisansı ya da getirdiği malzeme değişen ya da yeni gelen bir paket yine karar bekler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2" ve "Sahibin kararıyla kabul edilenler"). | – | – |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 
@@ -41,7 +41,7 @@ Ayrıntılar `docs/operations.md`'dedir; tek düğümlü pilotun seçimleri aşa
 | Ne | Nerede | Pilotun seçimi |
 |---|---|---|
 | Windows Server 2022/2025, etki alanı üyesi, x64 | `docs/operations.md` §1 | Tek sunucu, bütün roller (`all`): `api`, `worker`, `search`, `push-relay`. LiveKit kurulmaz (aramalar M5'tedir); dosya payı gerekmez (ekler M4'tedir); yük dengeleyici gerekmez. |
-| SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını `yanki migrate` kurar (kurulumu yapan hesap `dbcreator` ya da veritabanında `db_owner`); gMSA'ya `db_datareader` + `db_datawriter`, veritabanı kurulduktan sonra (§3.2). SQL Server'ın sertifikası düğümün güvendiği bir CA'dan olmalıdır: değilse `Encrypt=true` bağlantısı "The certificate chain was issued by an authority that is not trusted" ile kurulamaz (`TrustServerCertificate=true` yalnız laboratuvar içindir). |
+| SQL Server (2025 önerilir) ve veritabanı izinleri | §1, §4.1 "SQL izinleri" | Veritabanını kurulumdan önce DBA boş olarak kurar, gMSA'ya kullanıcı ve `db_datareader` + `db_datawriter`, kurulumu yapan hesaba `db_owner` verir (§3.2; komutlar `docs/operations.md` §4.1); şemayı `yanki migrate` kurar. SQL Server'ın sertifikası düğümün güvendiği bir CA'dan olmalıdır: değilse `Encrypt=true` bağlantısı "The certificate chain was issued by an authority that is not trusted" ile kurulamaz (`TrustServerCertificate=true` yalnız laboratuvar içindir). |
 | gMSA ve "Log on as a service" | §2 | `CORP\yanki$`. LocalSystem yalnız laboratuvar içindir. |
 | SPN | §2, §11.1 | `HTTP/yanki.corp.example` yalnız gMSA'da. Port SPN'e girmez. |
 | Sertifika | §3 | Konu ya da SAN `yanki.corp.example`; `LocalMachine\My`'de, özel anahtarını gMSA okuyabilir. |
@@ -103,13 +103,14 @@ tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.
 Çıktı beklediğiniz gibiyse aynı komutu `-WhatIf` olmadan çalıştırın. Betiğin yaptıkları `docs/operations.md` §4.1
 "Betik yolu"ndadır. Pilot için önemli olanlar:
 
-- **Veritabanı yeni kuruluyorsa, servis ilk açılışında ona giremez.** Komut veritabanını `yanki migrate` ile kurar ve
-  hemen ardından servisi başlatır; gMSA'nın veritabanı kullanıcısı (§2) ancak bu andan sonra eklenebilir. Komut yine
-  "Install complete." der ve `doctor`'ın `sql` satırı OK'dir (`doctor` sizin kimliğinizle bağlanır), ama düğüm logunda
-  `Login failed for user 'CORP\yanki$'` vardır ve `/readyz` 503 döner. Komuttan hemen sonra DBA gMSA'yı veritabanına
-  kullanıcı olarak ekler ve `db_datareader` + `db_datawriter` verir, sonra `Restart-Service Yanki`; `/readyz` 200 olur
-  (laboratuvarda böyle görüldü, `docs/m4-measurements.md` §9.2). Veritabanını DBA önceden boş olarak kurup kullanıcıyı
-  eklemişse bu adım gerekmez.
+- **Komuttan önce DBA veritabanını boş olarak kurar ve gMSA'ya kullanıcı verir** (`docs/operations.md` §4.1 "Önce
+  veritabanı ve servis hesabı": `CREATE DATABASE`, gMSA'nın girişi ve kullanıcısı, `db_datareader` + `db_datawriter`,
+  kurulumu yapan size `db_owner`). Komut şemayı bu veritabanına `yanki migrate` ile kurar, servisi başlatır ve düğüm
+  **hazır olana kadar** bekler (en çok 120 sn, `-ReadyTimeoutSeconds`); hazır olunca "Install complete: the node answers
+  ready." der ve 0 ile biter. Servis ilk açılışında veritabanına giremezse komut "Installed, NOT READY" der, düşen
+  denetimi düğümün yazdığı gibi basar (ör. `sql: … (SQL error 4060)`: gMSA'nın veritabanında kullanıcısı yok) ve **2** ile
+  biter; `doctor`'ın `sql` satırı yine OK olabilir, çünkü `doctor` sizin kimliğinizle bağlanır (`checkedAs`). O zaman DBA
+  kullanıcıyı ekler, sonra `Restart-Service Yanki` ve `/readyz` 200 olmalıdır.
 
 - `-PublicUrl` kullanıcıların tarayıcıda açacağı adrestir, **portuyla birlikte** (yük dengeleyici yoksa 8443). Oturum çerezi
   yalnız bu kökenden kabul edilir; yanlışsa sayfa açılır ama kimse giriş yapamaz (§4.4).
@@ -181,24 +182,33 @@ başlatılması bağlantıları düşürür, yeniden bağlanan açık sekmeler d
 3. Denetim:
 
 ```powershell
-& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData   # Error satırı olmamalı (aşağıdaki istisna)
+& 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir D:\YankiData   # Error satırı olmamalı (dosyasız pilotta iki M4 satırı Warning, aşağıda)
 Invoke-WebRequest https://yanki.corp.example:8443/readyz -UseBasicParsing   # 200
 sc.exe qfailureflag Yanki   # FAILURE_ACTIONS_ON_NONCRASH_FAILURES: TRUE
 ```
 
 `doctor`'ın satırları `docs/operations.md` §9 ve §11.6'dadır. **M4 yapısıyla iki satır daha vardır** ve dosya payı
 yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("ShareUnc is not set: files are off") ve
-`files-scanner` **Error** ("No valid scanner proof on this node … Run 'yanki doctor --prove-scanner'"). Error'u kaldıran
-adım `docs/operations.md` §14.2'dir (her `worker` düğümünde, güvenlik ekibine önceden haber verilerek `doctor
---prove-scanner`); dosyalar kullanılacaksa pay da §13.1'deki gibi yazılır.
+`files-scanner` Warning ("Files are off on this node … once a share is configured this is an error: No valid scanner proof
+on this node … Run 'yanki doctor --prove-scanner'"); ikisi de dosyasız bir pilotta beklenir. Pilot dosyalarla yapılacaksa
+pay §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \<sunucu>\<pay>` eklenir (ya da sonradan `appsettings.json`'da
+`Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın `files-share` satırı `serviceIdentity` ile OK
+olmalıdır. Pay yazılınca `files-scanner` Error olur: onu kaldıran adım `docs/operations.md` §14.2'dir (her `worker`
+düğümünde, güvenlik ekibine önceden haber verilerek `doctor --prove-scanner`). **Laboratuvarda kanıt alınamadı**
+(2026-12-08): düğümün Defender'ı (platform 4.18.26100.4, motor 1.1.26100.4) sınama metnini dosya sınırı büyüklüğündeki
+arabelleğin sonunda algılamadı, `files-scanner` Error kaldı ve her dosya "taranmadı" bitti (`docs/operations.md` §14.1,
+`docs/m4-measurements.md` §10.3). Kanıtın kuralı bu yüzden değiştiriliyor (`docs/m4-plan.md`, `m4-files-av`); o yapı
+gelene kadar dosyalar ancak yönetici panelde "taranmadan indirilebilir"i açarsa indirilir (K5). **Bunu açmadan önce
+bilin:** bugünkü yapıda geçerli kanıt yokken düğüm tarayıcıyı hiç çağırmaz, Yankı hiçbir dosyayı taramaz; ayar açıkken
+zararlı bir dosya da herkese indirilir ve tek koruma sunucuların kendi gerçek zamanlı korumasıdır.
 
 ### 3.6 Servis arızadan sonra geri gelir mi
 
 Düğüm, bir arka plan hizmeti ya da mesh döngüsü çöktüğünde kendini durdurur ve **4** koduyla biter (`docs/operations.md`
 §12.5). Windows kurtarma eylemlerini varsayılan olarak yalnız süreç çöktüğünde çalıştırır; bu bir çökme değildir. Bu
 yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: böyle biten servis (SCM'ye 1067 bildirir) 5 sn sonra yeniden başlar (sonra 10 sn,
-30 sn; sayaç günde bir sıfırlanır). Açılışını bitirmiş düğümde `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden
-başlatılmaz; açılmakta olan düğümde bu bugün tutmaz (açık A2).
+30 sn; sayaç günde bir sıfırlanır). `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden başlatılmaz; bu sürümden
+beri açılmakta olan düğümde de (açık A2, gerçek serviste yeniden görülmeyi bekliyor).
 
 Neyin kanıtlandığı:
 
@@ -206,7 +216,7 @@ Neyin kanıtlandığı:
 |---|---|
 | Betik bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
 | MSI bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
-| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (açık A2). |
+| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı; bu sürümde düzeltildi, bir bütünleştirme testi açılışın üç anında sınar, kurulu serviste yeniden görülmeyi bekliyor (açık A2). |
 | Düğüm bilerek 4 koduyla düşer | Bu geliştirme makinesinde, düğüm sıradan bir süreç olarak `--set Yanki:Operations:FaultDrillAfterSeconds=3` ile çalıştırıldı: 3 sn sonra olay 3853 ve 3851 (`FaultDrillService`), çıkış kodu 4. Bir entegrasyon testi aynı yolu sınar. Laboratuvarda kurulu serviste de görüldü. |
 | Kendini durduran servis yeniden başlatılır | Görüldü (2026-12-08, laboratuvar): üç tatbikatta (betik yolu, MSI yolu, kılavuzun yoluyla kurulmuş düğüm) SCM 1067'yi kaydetti, servis 5 sn sonra yeni bir süreçte yeniden çalıştı, log tatbikatı adlandırdı (`docs/m4-measurements.md` §9.2, §9.3). |
 
@@ -214,8 +224,8 @@ Bir yeniden başlatma olduğunda iz şuradadır (laboratuvarda görülen gerçek
 
 - Düğüm logunda olay **3851** (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; hangi hizmetin düştüğünü adlandırır): *"The host stops because "FaultDrillService"
   failed; the process ends with exit code 4 so that the service manager restarts it."*
-- Uygulama günlüğünde (kaynak `Yanki`) aynı metin, düzeyi Error. Bu günlükteki olay numarası düğümün numarası (3851)
-  **değildir** (laboratuvarda 62525): günlükte numarayla değil kaynak ve metinle arayın.
+- Uygulama günlüğünde (kaynak `Yanki`) aynı metin, düzeyi Error. Bu sürümden beri olay numarası da düğümünkidir (3851);
+  laboratuvardaki eski sürümde 62525 görünmüştü (`docs/operations.md` §12.5, "Uygulama günlüğünün olay numaraları").
 - Sistem günlüğünde Service Control Manager'ın iki olayı, aynı saniyede: **7023** *"The Yanki service terminated with the
   following error: The process terminated unexpectedly."* ve **7031** *"The Yanki service terminated unexpectedly. It has
   done this 1 time(s). The following corrective action will be taken in 5000 milliseconds: Restart the service."*
