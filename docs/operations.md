@@ -2901,8 +2901,11 @@ bunların hiçbiri yapılmaz (K13).
     sonra, A'yı yalnız geri alma yerine koyar) ve kendine ait bir paket kodu; gerçek B'ye dokunulmaz) sunulur. Kopyayı
     değiştiren betik kendi sürecinde koşar ve imzadan önce biter (`failingpackage`): Windows Installer'ın görünüm, özet
     bilgisi ve veritabanı nesneleri dosyayı .NET onları bıraktığında kapatır, süreç bitince ise Windows hepsini kapatır.
-    İlk gerçek koşu (2026-12-08) aynı süreçte imzaladı ve signtool dosyayı kullanımda buldu. Sonra kopya ayrı bir süreçte
-    paylaşımsız açılabilmelidir (açılamazsa durum düşer ve tutanı tur dışında bir şey olarak adlandırır; kaç denemede
+    İlk gerçek koşu (2026-12-08) aynı süreçte imzaladı ve signtool dosyayı kullanımda buldu. Betik bittikten sonra kopya
+    ayrı bir süreçte salt okunur geri okunur ve gerçek B ile karşılaştırılır: paket kodu betiğin yazdığıdır ve B'ninki
+    değildir, `YankiCiFailLate` CustomAction'da (tür 1058) ve InstallExecuteSequence'ta betiğin yazdığı yerdedir
+    (InstallFiles ile InstallFinalize arasında), bu iki tabloda birer satır fazla, öbür her tablonun satır sayısı B'ninkiyle
+    aynıdır; bir fark durumu düşürür. Sonra kopya ayrı bir süreçte paylaşımsız açılabilmelidir (açılamazsa durum düşer ve tutanı tur dışında bir şey olarak adlandırır; kaç denemede
     açıldığı yazılır), en son ayrı bir süreçte koşunun imzalayanıyla yeniden imzalanır. A onu devreder, kurucu A'yı
     kapatır, kurulum hatayla biter; paketin ölümcül hata eylemi kurulu kalan A'yı `--after-update` ile başlatır. Beklenen:
     Windows Installer'ın uygulama günlüğündeki kaydı (olay 11722) başarısız eylem olarak `YankiCiFailLate`'i adlandırır,
@@ -2941,8 +2944,10 @@ bunların hiçbiri yapılmaz (K13).
   Her durum sert denetimdir: biri düşerse iş kırmızıdır ve tur orada durur. Tur nasıl biterse bitsin sonunda kendi
   güvenlik ağı koşar: paketin UpgradeCode'una ait, kullanıcıya ya da makineye kurulu kalan her ürünü ürün koduyla
   kaldırır (paket yoluyla değil: kurulu kalan, kendi paket kodu olan başarısız kopya olabilir; süren bir kurulum 1618
-  dönerse beş dakikaya kadar yeniden dener), turun bir anlığına koyduğu iki makine ilkesinden kalanı siler ve ne
-  bulduğunu `clean-up:` satırlarıyla yazar. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
+  dönerse beş dakikaya kadar yeniden dener; kaldırmadan önce hâlâ çalışan `yanki-desktop.exe`'den `--quit` ile çıkmasını
+  ister, 60 saniyede çıkmayanı durdurur), turun bir anlığına koyduğu iki makine ilkesinden kalanı siler ve ne
+  bulduğunu `clean-up:` satırlarıyla yazar; kurulu ürünler listelenemezse temiz demez, "bilinmiyor" yazar ve kaldırmadan
+  sonra listeyi yeniden okur. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
   beklenen ve görülen sonucuyla işin özet sayfasına yazılır (ad, yol, anahtar yok). Bu iş hiçbir sır okumaz (okuyacak
   sır yoktur), önbellek kullanmaz, hiçbir şey yüklemez.
 
