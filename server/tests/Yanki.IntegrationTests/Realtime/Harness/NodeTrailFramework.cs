@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
@@ -7,7 +8,9 @@ namespace Yanki.Testing;
 /// <summary>
 /// xUnit's own framework with one addition: every test that fails gets the log lines of the product nodes it started (and
 /// of those its class and collection fixtures run) appended to its output, which lands in the result file (trx) the CI
-/// job uploads. A passing test is not touched. See <see cref="NodeTrail"/> for how nodes are found and read.
+/// job uploads. A cleanup failure (a test's, a class or collection fixture's disposal) has no output: the lines follow its
+/// first exception message, which the runner writes into the job's log. A passing test is not touched. See
+/// <see cref="NodeTrail"/> for how nodes are found and read.
 /// </summary>
 /// <remarks>
 /// Why here: under xUnit 2 a host that is disposed cannot know whether its test failed, the node-owning test classes share
@@ -37,10 +40,15 @@ public sealed class NodeTrailFramework : XunitTestFramework
             IEnumerable<IXunitTestCase> testCases, IMessageSink executionMessageSink, ITestFrameworkExecutionOptions executionOptions) =>
             _ = RunAsync(testCases.ToList(), executionMessageSink, executionOptions);
 
+        /// <remarks>
+        /// An exception here would, in xUnit's <c>async void</c>, end the test process, and the runner would fail the run at
+        /// once. It is reported to the runner and then thrown again on the thread pool, which ends the process the same way:
+        /// swallowed, it would leave the runner waiting for an assembly finished message that never comes.
+        /// </remarks>
         [SuppressMessage(
             "Design",
             "CA1031:Do not catch general exception types",
-            Justification = "Reported to the runner as xUnit reports an error outside a test; nothing else could see it.")]
+            Justification = "Reported to the runner, then thrown again as xUnit's own async void would.")]
         private async Task RunAsync(
             List<IXunitTestCase> testCases, IMessageSink executionMessageSink, ITestFrameworkExecutionOptions executionOptions)
         {
@@ -52,6 +60,8 @@ public sealed class NodeTrailFramework : XunitTestFramework
             catch (Exception ex)
             {
                 executionMessageSink.OnMessage(new ErrorMessage(testCases, ex));
+                ExceptionDispatchInfo failure = ExceptionDispatchInfo.Capture(ex);
+                ThreadPool.UnsafeQueueUserWorkItem(static state => ((ExceptionDispatchInfo)state!).Throw(), failure);
             }
         }
     }
@@ -90,6 +100,22 @@ public sealed class NodeTrailFramework : XunitTestFramework
                 case ITestFailed failed:
                     message = WithTrail(failed);
                     break;
+                case ITestCleanupFailure failure:
+                    message = WithTrail(failure, messages => new TestCleanupFailure(
+                        failure.Test, failure.ExceptionTypes, messages, failure.StackTraces, failure.ExceptionParentIndices));
+                    break;
+                case ITestCaseCleanupFailure failure:
+                    message = WithTrail(failure, messages => new TestCaseCleanupFailure(
+                        failure.TestCase, failure.ExceptionTypes, messages, failure.StackTraces, failure.ExceptionParentIndices));
+                    break;
+                case ITestClassCleanupFailure failure:
+                    message = WithTrail(failure, messages => new TestClassCleanupFailure(
+                        failure.TestCases, failure.TestClass, failure.ExceptionTypes, messages, failure.StackTraces, failure.ExceptionParentIndices));
+                    break;
+                case ITestCollectionCleanupFailure failure:
+                    message = WithTrail(failure, messages => new TestCollectionCleanupFailure(
+                        failure.TestCases, failure.TestCollection, failure.ExceptionTypes, messages, failure.StackTraces, failure.ExceptionParentIndices));
+                    break;
                 case ITestFinished:
                     NodeTrail.Leave(Test);
                     break;
@@ -106,6 +132,8 @@ public sealed class NodeTrailFramework : XunitTestFramework
 
         public void Dispose() => inner.Dispose();
 
+        private const string Title = "=== the log lines of the product nodes of this test, its class and its collection (NodeTrail) ===";
+
         private static IMessageSinkMessage WithTrail(ITestFailed failed)
         {
             List<string> lines = NodeTrail.Describe();
@@ -120,8 +148,7 @@ public sealed class NodeTrailFramework : XunitTestFramework
                 output += Environment.NewLine;
             }
 
-            output += "=== the log lines of the product nodes of this test, its class and its collection (NodeTrail) ===" + Environment.NewLine
-                + string.Join(Environment.NewLine, lines) + Environment.NewLine;
+            output += Title + Environment.NewLine + string.Join(Environment.NewLine, lines) + Environment.NewLine;
             return new TestFailed(
                 failed.Test,
                 failed.ExecutionTime,
@@ -130,6 +157,23 @@ public sealed class NodeTrailFramework : XunitTestFramework
                 failed.Messages,
                 failed.StackTraces,
                 failed.ExceptionParentIndices);
+        }
+
+        /// <summary>
+        /// A cleanup failure (a test's, or a class or collection fixture's disposal: a node that would not stop) has no
+        /// output; the nodes' lines go after its first exception message, which the runner writes into the job's log.
+        /// </summary>
+        private static IMessageSinkMessage WithTrail(IFailureInformation failure, Func<string[], IMessageSinkMessage> rebuild)
+        {
+            List<string> lines = NodeTrail.Describe();
+            if (lines.Count == 0 || failure.Messages is not { Length: > 0 } messages)
+            {
+                return (IMessageSinkMessage)failure;
+            }
+
+            string[] copy = [.. messages];
+            copy[0] = copy[0] + Environment.NewLine + Title + Environment.NewLine + string.Join(Environment.NewLine, lines);
+            return rebuild(copy);
         }
     }
 }
