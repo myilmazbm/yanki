@@ -1091,10 +1091,16 @@ async function launchAgain(
           },
   };
   log(`hand-off ${JSON.stringify(seen)}`);
-  if (failure !== undefined)
+  if (failure !== undefined) {
+    // The runner's own reason not to activate: the shell never decides active in a locked or disconnected session.
+    const runner =
+      word?.locked === true || word?.disconnected === true
+        ? ' (the shell reads the session as locked or disconnected: the runner, not the product)'
+        : '';
     throw new Failure(
-      `${label}: ${failure instanceof Error ? failure.message : 'no decision'}; in front: ${JSON.stringify(seen)}`,
+      `${label}: ${failure instanceof Error ? failure.message : 'no decision'}${runner}; in front: ${JSON.stringify(seen)}`,
     );
+  }
   return seen;
 }
 
@@ -1102,18 +1108,13 @@ async function launchAgain(
  * A second launch is a person's act: its show makes one explicit request for the foreground (`ui::ask_foreground`),
  * and on the runner (no input ever, so the foreground lock time-out has expired) Windows grants it. A refusal fails the
  * flow even when the window came to the front another way: that request is the one a person's act relies on. The
- * runner's own reason to refuse would be a locked or disconnected session (the shell's decision carries both): the
- * message names it.
+ * runner's own reason to refuse would be a locked or disconnected session; the shell then never decides active, so
+ * that case ends in `launchAgain`, whose message names it.
  */
 function granted(seen: Record<string, unknown>): Record<string, unknown> {
-  const word = seen.word as Record<string, unknown> | undefined;
-  const runner =
-    word?.locked === true || word?.disconnected === true
-      ? ' (the shell reads the session as locked or disconnected: the runner, not the product)'
-      : '';
   if (seen.foregroundGranted !== true)
     throw new Failure(
-      `${String(seen.label)}: the shell's one request for the foreground was not granted${runner}: ${JSON.stringify(seen)}`,
+      `${String(seen.label)}: the shell's one request for the foreground was not granted: ${JSON.stringify(seen)}`,
     );
   expect(
     seen.shellInFront === true,
