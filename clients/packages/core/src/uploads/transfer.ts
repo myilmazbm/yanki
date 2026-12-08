@@ -86,6 +86,13 @@ export interface TransferOptions {
   onOpened?(uploadId: string): void;
   /** Bytes the server has recorded, after each part and each state read. */
   onProgress?(recordedBytes: number, totalBytes: number): void;
+  /**
+   * The upload is waiting because the server answered `503 unavailable` (on the upload routes: the
+   * file share cannot be reached; docs/protocol.md) and retries by itself (`true`), or no longer
+   * (`false`: a part or the completion went through, or the last failure was another one, such as a
+   * lost connection). Called on changes only.
+   */
+  onServerUnavailable?(unavailable: boolean): void;
   /** Called for each part body put on the wire (tests count what was sent). */
   onPartSent?(part: number, bytes: number): void;
   /**
@@ -118,6 +125,7 @@ const transient = (error: unknown): error is YankiApiError =>
 /** Runs one upload to its completion; resolves with the file's attachment object. */
 export class Transfer {
   private failures = 0;
+  private unavailable = false;
 
   constructor(
     private readonly options: TransferOptions,
@@ -134,8 +142,22 @@ export class Transfer {
     if (this.options.allowed?.() === false) throw new TransferError('network');
   }
 
+  /** Whether the upload waits on the server's `503 unavailable` ({@link TransferOptions.onServerUnavailable}). */
+  private waitsOnServer(unavailable: boolean): void {
+    if (unavailable === this.unavailable) return;
+    this.unavailable = unavailable;
+    this.options.onServerUnavailable?.(unavailable);
+  }
+
+  /** A part or the completion went through: the failures in a row end. */
+  private moved(): void {
+    this.failures = 0;
+    this.waitsOnServer(false);
+  }
+
   /** Waits the back-off of the failures in a row; ends as `network` once they are too many. */
   private async backOff(error: YankiApiError): Promise<void> {
+    this.waitsOnServer(error.status === 503 && error.code === 'unavailable');
     this.failures += 1;
     if (this.failures >= (this.options.maxAttempts ?? 10))
       throw new TransferError('network', error);
@@ -156,7 +178,7 @@ export class Transfer {
       this.mayCall();
       try {
         const result = await call();
-        if (progress) this.failures = 0;
+        if (progress) this.moved();
         return result;
       } catch (error) {
         this.aborted();
@@ -237,7 +259,7 @@ export class Transfer {
             if (!mismatch || attempt >= DIGEST_RETRIES) throw error;
           }
         }
-        this.failures = 0;
+        this.moved();
         state = { ...state, receivedParts: [...state.receivedParts, next] };
       } catch (error) {
         if (error instanceof TransferError) throw error;

@@ -1,5 +1,6 @@
 // The same announcement twice in a row must reach the live region twice (it is emptied first);
-// the polite region does not keep an old message for good (P20 (gc)).
+// neither region keeps an old message for good (P20 (gc)): it is not read again later, and it is
+// not found as page text once the moment has passed.
 import { afterEach, expect, test, vi } from 'vitest';
 import { announce, CLEAR_DELAY_MS, mountAnnouncer } from '../../src/ui/announcer.ts';
 
@@ -24,7 +25,7 @@ test('repeated text is re-announced and regions exist before the first message',
   expect(polite?.textContent).toBe('3 yeni mesaj');
 });
 
-test('the polite region empties itself, and an older timer never empties a newer message', () => {
+test('both regions empty themselves, and an older timer never empties a newer message', () => {
   vi.useFakeTimers();
   mountAnnouncer();
   const polite = document.querySelector('[data-announcer="polite"]');
@@ -40,8 +41,14 @@ test('the polite region empties itself, and an older timer never empties a newer
   expect(polite?.textContent).toBe('Kaydedildi.');
   vi.advanceTimersByTime(100);
   expect(polite?.textContent).toBe('');
-  // The assertive region keeps its message (what the user must hear stays until the next one).
+  // The assertive region too: placed (and so spoken) at once, kept while a reader speaks it, then
+  // emptied; an announcement of the other region does not touch its timer.
   announce('Bağlantı koptu.', 'assertive');
-  vi.advanceTimersByTime(50 + CLEAR_DELAY_MS);
+  vi.advanceTimersByTime(50);
   expect(assertive?.textContent).toBe('Bağlantı koptu.');
+  announce('Kaydedildi.');
+  vi.advanceTimersByTime(CLEAR_DELAY_MS - 1);
+  expect(assertive?.textContent).toBe('Bağlantı koptu.');
+  vi.advanceTimersByTime(1);
+  expect(assertive?.textContent).toBe('');
 });
