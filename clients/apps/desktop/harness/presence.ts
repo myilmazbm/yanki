@@ -934,8 +934,12 @@ async function handOff(
   await shell.second(['--test-probe']);
   const probe = await shell.waitFor('probe', (e) => e.t >= probeAt, 15_000);
   const pid = typeof probe.foregroundPid === 'number' ? probe.foregroundPid : 0;
+  // A show the hand-off caused answers whether Windows granted its one request (`ui::ask_foreground`); the shell never
+  // asks twice, so a refusal shows here and not as a forced foreground.
+  const shown = shell.entries().filter((e) => e.kind === 'window.shown' && e.t >= since);
   const seen = {
     label,
+    foregroundGranted: shown.at(-1)?.foregroundGranted,
     shellInFront: probe.foreground,
     foregroundPid: pid,
     foregroundProcess: processName(pid),
