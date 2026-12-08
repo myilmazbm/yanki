@@ -298,11 +298,12 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   derlemesini `--background` ile açar ve tohumlanmış bir kullanıcıyla oturum açar (oturum çerezi, yalnız o açılışta
   WebView2'nin makine ilkesiyle, `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, açılan
   DevTools kapısından; ilk koşuda `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` kapıyı açmadı: belgelenmiş ve olası neden
-  yükseltilmiş süreçtir, ama değişken yükseltilmemiş süreçte de açmadı ve bunun nedeni bilinmiyor; ilke yolu henüz hiç
-  koşmadı, `docs/operations.md` 17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
+  yükseltilmiş süreçtir, ama değişken yükseltilmemiş süreçte de açmadı ve bunun nedeni bilinmiyor; ilke yolu ilk
+  koşusunda, 2026-12-08, kapıyı açtı, `docs/operations.md` 17.8); bir durum düşerse kabuğun o anki hâlini (süreç, `shell.jsonl`'nin sonu, WebView2 komut satırları) günlüğe
   yazar; sırayla değiştirilmiş paketi, bilinmeyen
   anahtarı, sabitlenmemiş imzalayanı, makine ilkesiyle reddeden kurucuyu, B'ye güncellemeyi (oturum ve yerel veri
-  durmalı) ve B'ye sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
+  durmalı; A'yı kurucunun mu kapattığını, kendi izlemesinden sonra mı çıktığını yazar, ikisi de doğrudur) ve B'ye
+  sunulan eski sürümü dener. Güvenilen anahtarın bütün zarflarını ürünün komutu yazar
   (`yanki updates sign --thumbprint`, anahtar Windows'un deposunda, dışa aktarılamaz). Her durum
   `<out>/updatereal/cases.json`'a yazılır, `harness/summary.ts` işin özetine çevirir. Girdiler `updateReal`'in başında
   yazılıdır (üç MSI, iki sürüm, güvenilen açık anahtar ve anahtarın sertifika parmak izi). Bu makinede koşturulmaz.
@@ -357,9 +358,13 @@ Paketin yazdıkları yukarıdaki değerlerin aynısıdır: `SOFTWARE\Yanki\Deskt
   sürüm olduğunu söyler, ve `yanki://` bağlantıları onun kopyasını açar (`HKCU`'daki kayıt `HKLM`'dekinden önce gelir). BT
   makine kurulumundan önce, olmadıysa hemen sonra, kullanıcı kopyalarını kaldırır (bölüm 17.1 nasıl bulunacağını söyler).
   Güncelleme:
-  `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır, beş
-  saniye izler ve (kurulum sürüyorsa) çıkar; sonunu beklemesi gerekmez: paket `InstallValidate`'te Yeniden Başlatma Yöneticisi'yle (`MSIRMSHUTDOWN=1`) hâlâ kapanmakta
-  olan süreci bitirir. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
+  `msiexec /i <dosya> /qn /norestart RELAUNCH=1` (dosya `.msi` uzantısıyla, `msiexec`'e tam yoluyla; yalnız kullanıcı kapsamında). Kabuk `msiexec`'i başlatır ve beş
+  saniye izler. Çalışan kabuğu Windows Installer kendisi kapatır: `InstallValidate`'te Yeniden Başlatma
+  Yöneticisi'yle (`MSIRMSHUTDOWN=1`; `DisableAutomaticApplicationShutdown` ilkesinin açık olduğu makinede kapatmaz ve
+  güncelleme 3010 isteyebilir, `docs/operations.md` 17.5); kabuk isteği oturum sonu işleyicisinden alır, logunda
+  `presence.session-end` ve `process.exit` görünür (ilk gerçek koşuda devirden yaklaşık 0,3 saniye sonra; sayfanın bu yolda
+  verisini saklayıp saklamadığı gösterilmedi, "Çık"ın beklemesi bu yolda yoktur). İzlemenin sonunda kurulum sürüyor ve kabuk hâlâ
+  açıksa kabuk kendisi çıkar (`update.installer-running`); sonunu beklemesi gerekmez. Başarıdan sonra paket ikiliyi `--after-update` ile başlatır (bugünkü `config.rs` bilinmeyen anahtarı
   yok sayar; anlamını güncelleyici ekler). `msiexec` çıkış kodları: 0 kuruldu; 3010 kuruldu, yeniden başlatma gerekir; 1618
   başka bir kurulum sürüyor (geçici: sonra yeniden dene). **Bunların dışındaki her kod o sürüm için kalıcı başarısızlıktır**:
   güncelleyici "yeni sürüm var, BT'ye başvurun" der ve o sürümü kendiliğinden yeniden denemez. Örnekler: 1603 (daha yeni sürüm

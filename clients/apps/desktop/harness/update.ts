@@ -562,7 +562,10 @@ export function randomish(size: number): Uint8Array {
  *    the five-second watch sees the real code, the application stays. The policy is removed and the attempt is
  *    forgotten (the shell's update state is deleted) before the next case.
  * 7. `positive`: A (signed in) finds B, verifies it (manifest signature, SHA-256, Authenticode and pinned signer),
- *    hands it to `msiexec` while it holds the file; B is installed and started with `--after-update`.
+ *    hands it to `msiexec` while it holds the file; A ends, either ended by Windows Installer's Restart Manager (its
+ *    session-end handler, the usual way: the package sets `MSIRMSHUTDOWN=1`) or quitting after its own watch saw the
+ *    installer under way (`update.installer-running`); which one is recorded; B is installed and started by the
+ *    installer with `--after-update`.
  * 8. `sessionkept`: B's window, started by the installer, asks the node for its session with the same cookie and is
  *    answered as the signed-in user; nothing asked for a sign-in since `signedin`.
  * 9. `localdatakept`: B started once more with the DevTools port: the marker, the application's own database and the
@@ -797,9 +800,9 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
    * elevated host ignores environment and HKCU overrides while honouring HKLM policy (Microsoft, "Develop secure
    * WebView2 apps", elevated host apps). It is not the whole explanation: on a developer machine the variable did not
    * open the port in a non-elevated host either, while the same switch passed through the API did, and that refusal
-   * is unexplained. Whether this policy escapes the same unknown cause is unproven: the policy route has not run
-   * anywhere yet (writing HKLM is not allowed on the developer machine). The diagnosis below prints the WebView2
-   * command lines, which show whether `--remote-debugging-port` reached the browser process.
+   * is unexplained. The policy route opened the port on its first runner run (2026-12-08, `81dd42b`: `signedin`
+   * passed); it is not run on the developer machine (writing HKLM is not allowed there). The diagnosis below prints the
+   * WebView2 command lines, which show whether `--remote-debugging-port` reached the browser process.
    * The value is removed when `body` ends, before anything else is started.
    */
   const debugPortPolicy = async <T>(port: number, body: () => Promise<T>): Promise<T> => {
@@ -1240,7 +1243,7 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
   };
   await attempt(
     'positive',
-    `${versionA} -> ${versionB}: A signed in; downloaded through WebView2 (route devtools), handed over while the shell held the package, installed, started with --after-update in the tray; the shell's data kept`,
+    `${versionA} -> ${versionB}: A signed in; downloaded through WebView2 (route devtools), handed over while the shell held the package; A ended by the installer (Restart Manager) or by its own watch; ${versionB} installed and started by the installer with --after-update in the tray; the shell's data kept`,
     async () => {
       const pinBefore = readJson(join(local, 'state.json'))?.pin;
       const profileBefore = existsSync(join(local, 'WebView2'));
@@ -1248,7 +1251,6 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
       try {
         const handed = await p.waitFor('update.handed-over', () => true, lookTimeout);
         const signedInA = sessionAnswered(p.startedAt, handed.t) !== undefined;
-        const underWay = await p.waitFor('update.installer-running', () => true, 60_000);
         // T5: WebView2's own network stack carries the package; WinHTTP is only the fallback after the first path
         // errors, so a fallback here fails the case and names that error.
         const download = p
@@ -1256,15 +1258,65 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           .find((e) => e.kind === 'update.package' && e.route !== undefined);
         const route = download?.route;
         const firstPathError = download?.firstPathError;
-        await waitUntil('version A quit for the installer', () => p.exitCode() !== null, 60_000);
+        // After the hand-over version A ends one of two ways, both right: Windows Installer's Restart Manager ends it
+        // (the package asks for it, `MSIRMSHUTDOWN=1`; the shell leaves through its session-end handler), or its own
+        // watch sees the installer still under way after `WATCH_INSTALLER_MS` (`update.installer-running`) and it
+        // quits. The process waited for is the one this case started, by its handle: never another start's.
+        await waitUntil('version A ended after the hand-over', () => p.exitCode() !== null, 60_000);
+        const endedAt = Date.now();
         const applied = await p.waitFor(
           'update.applied',
           (e) => e.version === versionB,
           10 * 60_000,
         );
-        const restarted = p
-          .entries()
-          .find((e) => e.kind === 'update.start' && e.afterUpdate === true);
+        // A's lines are those after its hand-over and before the first start of another process (the log is one file
+        // for every start; the harness starts nothing while this case waits, so that start is the installer's).
+        const all = p.entries();
+        // The time bound alone tells the installer's start from A's own (A's `process.start` precedes the hand-over);
+        // a pid is not compared, Windows may give B the pid A just freed.
+        const startB = all.find((e) => e.kind === 'process.start' && e.t >= handed.t);
+        const linesA = all.filter(
+          (e) => e.t >= handed.t && (startB === undefined || e.t < startB.t),
+        );
+        const ownWatch = linesA.find((e) => e.kind === 'update.installer-running');
+        // Windows's own word (not a test run's): `session-query`, then `session-end`.
+        const sessionEnds = linesA.filter(
+          (e) => e.kind === 'presence.session-end' && e.test === false,
+        );
+        const sessionEnd = sessionEnds[0];
+        const exitLine = linesA.find(
+          (e) => e.kind === 'process.exit' || e.kind === 'process.exit-forced',
+        );
+        // Ended by the installer means the orderly way out: Windows's `session-end` (a query alone, or a called-off
+        // end, is not an end), then the shell's own `process.exit` after it, and the process ending with code 0. A
+        // shell Restart Manager had to force (it hung or failed after the query) has none of the last two.
+        const endWord = sessionEnds.find((e) => e.what === 'session-end');
+        const exitAfterEnd =
+          endWord === undefined
+            ? undefined
+            : linesA.find((e) => e.kind === 'process.exit' && e.t >= endWord.t);
+        const byInstaller =
+          endWord !== undefined && exitAfterEnd !== undefined && p.exitCode() === 0;
+        // A session end after the own watch's line is the installer meeting a shell already leaving: still the watch.
+        const ending =
+          ownWatch !== undefined
+            ? `its own watch (installer under way at ${text(ownWatch.ms)} ms, then it quit)`
+            : byInstaller
+              ? `ended by the installer (${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(endWord.t - handed.t))} ms after the hand-over, then process.exit)`
+              : undefined;
+        const notEnded =
+          sessionEnd === undefined
+            ? 'neither by its own watch nor by the installer'
+            : `not in order: Windows's ${sessionEnds.map((e) => text(e.what)).join(', ')} from ${String(Math.round(sessionEnd.t - handed.t))} ms after the hand-over, but no session-end followed by process.exit and exit code 0`;
+        const exitA = `${exitLine === undefined ? 'no exit line' : `${exitLine.kind} ${String(Math.round(exitLine.t - handed.t))} ms after the hand-over`}, process exit code ${String(p.exitCode())}, seen ${String(Math.round(endedAt - handed.t))} ms after the hand-over`;
+        // Started by the installer: a process other than the one this case started, with `--after-update` (the
+        // harness never gives that switch), after the hand-over.
+        const restarted =
+          startB === undefined
+            ? undefined
+            : all.find(
+                (e) => e.kind === 'update.start' && e.t >= startB.t && e.afterUpdate === true,
+              );
         const runningB = await fileVersion(exe);
         const pinAfter = readJson(join(local, 'state.json'))?.pin;
         const pinKept =
@@ -1296,7 +1348,8 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           observed: [
             `A signed in before the update: ${signedInA ? 'yes' : 'no'}`,
             `handed over ${text(handed.version)} (download route ${text(route)}${firstPathError === undefined || firstPathError === null ? '' : `, first path failed: ${text(firstPathError)}`})`,
-            `installer under way at ${text(underWay.ms)} ms`,
+            `version A ended: ${ending ?? notEnded} (${exitA})`,
+            `the installer started ${startB === undefined ? 'no other process' : `pid ${text(startB.pid)} (version ${text(startB.version)}), ${String(Math.round(startB.t - handed.t))} ms after the hand-over`}`,
             `started with --after-update: ${restarted === undefined ? 'no' : 'yes'}, in the tray: ${restarted?.background === true ? 'yes' : 'no'}, installation kind ${text(restarted?.installKind)}`,
             `applied ${text(applied.version)}, installed file version ${runningB}`,
             `pinned origin kept: ${pinKept ? 'yes' : 'no'}`,
@@ -1305,6 +1358,8 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
           ok:
             signedInA &&
             route === 'devtools' &&
+            ending !== undefined &&
+            startB?.version === versionB &&
             restarted?.background === true &&
             restarted.installKind === 'user' &&
             runningB === versionB &&
