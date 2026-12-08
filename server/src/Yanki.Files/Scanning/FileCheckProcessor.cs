@@ -117,8 +117,9 @@ public sealed class ScannerFailedException : Exception
 /// pooled 1 MiB block at a time, and only when they will be scanned; a hash-only check holds one block.</para>
 /// <para><b>A caller's cancellation stops the work only before the final state is committed.</b> Every site that ends a
 /// file (complete, a part, this job, download and preview, the sweeper) ends it here, so the rule lives here once: the
-/// caller's token governs the reads, the scan and the read of a large file, and the verdict's own write; once the verdict
-/// (or, at a part, the refused row) is committed, what follows it (the <c>file.harmful</c> audit line, event 4301, the
+/// caller's token governs the reads, the scan and the read of a large file, up to the moment the verdict is handed to its
+/// writer (whose batch commits before it reads its result, so the write itself already runs with <see cref="AfterCommit"/>);
+/// once the verdict (or, at a part, the refused row) is committed, what follows it (the <c>file.harmful</c> audit line, event 4301, the
 /// content's removal and its mark, event 4321 of content gone, the session's removal) runs with <see cref="AfterCommit"/>, which no
 /// caller can cancel; each SQL statement keeps its command time-out and each share call is one bounded file-system call.
 /// Only the immediate publication takes the caller's token: it is an optimization, and the verdict's committed
@@ -690,7 +691,12 @@ public sealed class FileCheckProcessor(
             sha256 is null ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>(sha256), // not an empty hash
             node.NodeId,
             time.GetUtcNow());
-        VerdictPublication? publication = await writer.WriteAsync(verdict, cancellationToken).ConfigureAwait(false);
+
+        // The last point the caller can stop: the writer commits inside its batch and reads its result row afterwards, so a
+        // cancellation that reached that read would throw out of a committed verdict and skip all that follows. The batch is
+        // one short statement bounded by its command time-out.
+        cancellationToken.ThrowIfCancellationRequested();
+        VerdictPublication? publication = await writer.WriteAsync(verdict, AfterCommit).ConfigureAwait(false);
 
         // Committed: from here on nothing is the caller's to stop (AfterCommit; the class's remarks).
         FileScanMetrics.Verdict(state, detail, subject.Kind);

@@ -38,7 +38,8 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
     public async Task A_caller_that_goes_away_once_the_harmful_state_is_committed_still_leaves_the_audit_line_and_the_removal()
     {
         // The complete site: the move was refused as infected and the request is cancelled in the moment after the verdict's
-        // commit (the client closed the tab). Before the rule the audit line, the event and the removal were lost for good.
+        // commit, while the writer still reads its result (the client closed the tab). Before the rule the audit line, the
+        // event and the removal were lost for good.
         CancellationToken ct = CancellationToken.None;
         Directory.CreateDirectory(_root);
         Guid conversation = await fixture.CreateConversationAsync(ct);
@@ -65,8 +66,8 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
     [RequiresSqlServerFact]
     public async Task A_caller_that_goes_away_before_the_commit_leaves_a_pending_row_that_the_sweeper_ends_harmful()
     {
-        // The same refusal, but the request is gone before the verdict is written: nothing is committed and nothing is
-        // finished by this caller. The row stays pending with its refused temporary object; the client's repeat of the
+        // The same refusal, but the request is gone before the verdict is handed to its writer: nothing is committed and
+        // nothing is finished by this caller. The row stays pending with its refused temporary object; the client's repeat of the
         // complete would end it, and without one the sweeper's unstored pass does, with its own audit line.
         CancellationToken ct = CancellationToken.None;
         Directory.CreateDirectory(_root);
@@ -81,7 +82,8 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
         };
 
         using var request = new CancellationTokenSource();
-        FileContentLoss loss = ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store, writer: inner => new CancelBeforeWrite(inner, request));
+        await request.CancelAsync();
+        FileContentLoss loss = ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store, writer: _ => new NoWrite());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, request.Token));
         Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 0 AND content_deleted_at IS NULL", ct, Id(id)));
         Assert.Null(await AuditDataAsync(id, ct));
@@ -240,24 +242,25 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
 
     private static SqlParameter Id(Guid id) => new("@id", SqlDbType.Binary, 16) { Value = MessageIdStorage.ToBytes(id) };
 
-    /// <summary>The real writer; the caller's token is cancelled the moment its commit returned.</summary>
+    /// <summary>
+    /// The real writer; the caller's token is cancelled the moment its batch committed, before the writer reads its result
+    /// row with the token it was given (as the real writer does after its COMMIT).
+    /// </summary>
     private sealed class CancelAfterWrite(IAttachmentVerdictWriter inner, CancellationTokenSource caller) : IAttachmentVerdictWriter
     {
         public async Task<VerdictPublication?> WriteAsync(AttachmentVerdict verdict, CancellationToken cancellationToken)
         {
-            VerdictPublication? publication = await inner.WriteAsync(verdict, cancellationToken);
+            VerdictPublication? publication = await inner.WriteAsync(verdict, CancellationToken.None);
             await caller.CancelAsync();
+            cancellationToken.ThrowIfCancellationRequested();
             return publication;
         }
     }
 
-    /// <summary>The caller's token is cancelled just before the commit.</summary>
-    private sealed class CancelBeforeWrite(IAttachmentVerdictWriter inner, CancellationTokenSource caller) : IAttachmentVerdictWriter
+    /// <summary>A writer the test must never reach (the caller went away before the hand-over).</summary>
+    private sealed class NoWrite : IAttachmentVerdictWriter
     {
-        public async Task<VerdictPublication?> WriteAsync(AttachmentVerdict verdict, CancellationToken cancellationToken)
-        {
-            await caller.CancelAsync();
-            return await inner.WriteAsync(verdict, cancellationToken);
-        }
+        public Task<VerdictPublication?> WriteAsync(AttachmentVerdict verdict, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The verdict was handed to its writer after the caller went away.");
     }
 }
