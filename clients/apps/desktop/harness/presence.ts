@@ -578,7 +578,9 @@ async function draftQuit(ctx: Context): Promise<Record<string, unknown>> {
  * 1. An end called off gives the page back: hidden and not active at the query, visible and active after the call-off
  *    (the case that could leave the window stuck in "leaving").
  * 2. An end that goes ahead: a draft typed just before, the query, the end `SESSION_GAP_MS` later (300 ms: Windows
- *    sends it once every program answered; the shell adds no wait of its own), then the process ended the hard way as
+ *    sends it once every program answered; the shell itself waits only what is left of its 300 ms moment since the
+ *    query, which is nothing here: an installer's close request, where both words come together, is the update
+ *    round's case), then the process ended the hard way as
  *    Windows ends it (no quit, no grace): the draft is there at the next start. The page is busy for a moment on its way
  *    out (`SESSION_BUSY_MS`, 150 ms, as `DRAFT_BUSY_MS` in `draftquit`). A build without the handler
  *    (`DESKTOP_SHELL_EXE`) ignores the switch: the page learns it is hidden only when the process is gone, and the busy
