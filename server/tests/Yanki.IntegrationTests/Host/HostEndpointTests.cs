@@ -28,16 +28,13 @@ public sealed class HostEndpointTests(YankiApplicationFactory factory) : IClassF
     {
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync(new Uri("/readyz", UriKind.Relative), Token);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        using var document = JsonDocument.Parse(
-            await response.Content.ReadAsStringAsync(Token));
+        // Ready once the node can serve a signed-in person (its first session end poll); a load balancer waits for that.
+        using var document = JsonDocument.Parse(await Readiness.WaitAsync(client, Token));
         Assert.Equal("Healthy", document.RootElement.GetProperty("status").GetString());
 
         var checks = document.RootElement.GetProperty("checks").EnumerateArray().ToList();
         Assert.Contains(checks, check => check.GetProperty("name").GetString() == "drain");
+        Assert.Contains(checks, check => check.GetProperty("name").GetString() == "sessions");
     }
 
     [Fact]
@@ -83,10 +80,7 @@ public sealed class HostEndpointTests(YankiApplicationFactory factory) : IClassF
         await using var draining = new YankiApplicationFactory();
         using var client = draining.CreateClient();
 
-        using (var before = await client.GetAsync(new Uri("/readyz", UriKind.Relative), Token))
-        {
-            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
-        }
+        await Readiness.WaitAsync(client, Token);
 
         var coordinator = draining.Services.GetRequiredService<IDrainCoordinator>();
         await coordinator.BeginDrainAsync(TimeSpan.Zero, Token);

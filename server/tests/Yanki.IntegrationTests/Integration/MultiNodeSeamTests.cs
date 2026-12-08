@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Xunit.Abstractions;
 using Yanki.IntegrationTests.Data;
 using Yanki.Protocol.V1;
 using Yanki.Testing.Realtime;
@@ -11,7 +12,7 @@ namespace Yanki.IntegrationTests.Integration;
 /// a message crosses nodes, a member removed on one node stops receiving on another, and concurrent senders spread
 /// over the nodes leave one gapless order that every node delivers in sequence.
 /// </summary>
-public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
+public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
 
@@ -23,7 +24,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
         Guid[] users = await fixture.CreateUsersAsync(4, "seam-x-", ct);
         (Guid sender, Guid peer, Guid removed, Guid witness) = (users[0], users[1], users[2], users[3]);
 
-        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3);
+        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3, output: output);
         string senderToken = await cluster.IssueTokenAsync(sender, ct);
         Guid conversation = await cluster.CreateGroupAsync(0, senderToken, [peer, removed, witness], ct);
 
@@ -36,7 +37,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
         // Until the links are up a message may arrive by catch-up; wait for one that crosses live to both nodes.
         await WarmUpAsync(onA, conversation, [onB, removedOnC, witnessOnC], ct);
 
-        Ack first = await SeamCluster.SendAsync(onA, conversation, "first", ct);
+        Ack first = await SeamCluster.SendAsync(onA, conversation, "first", ct, output);
         foreach (RealtimeTestClient receiver in new[] { onB, removedOnC, witnessOnC })
         {
             MessageAppended appended = await SeamCluster.NextAppendedAsync(receiver, conversation, ct);
@@ -53,7 +54,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
             Assert.True(response.IsSuccessStatusCode, $"remove member: {(int)response.StatusCode}");
         }
 
-        Ack second = await SeamCluster.SendAsync(onA, conversation, "second", ct);
+        Ack second = await SeamCluster.SendAsync(onA, conversation, "second", ct, output);
         Assert.Equal(first.Seq + 1, second.Seq);
         Assert.Equal(second.Seq, (await SeamCluster.NextAppendedAsync(onB, conversation, ct)).Message.Seq);
 
@@ -76,7 +77,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
         Guid[] users = await fixture.CreateUsersAsync(senders + 3, "seam-c-", ct);
         Guid[] observers = users[senders..];
 
-        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3);
+        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 3, output: output);
         string ownerToken = await cluster.IssueTokenAsync(users[0], ct);
         Guid conversation = await cluster.CreateGroupAsync(0, ownerToken, users[1..], ct);
 
@@ -107,7 +108,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
                     await start.WaitAsync(ct);
                     for (int m = 0; m < perSender; m++)
                     {
-                        acked.Add((await SeamCluster.SendAsync(c, conversation, "load", ct)).Seq);
+                        acked.Add((await SeamCluster.SendAsync(c, conversation, "load", ct, output)).Seq);
                     }
                 },
                 ct))];
@@ -146,7 +147,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
         CancellationToken ct = cts.Token;
         Guid[] users = await fixture.CreateUsersAsync(2, "seam-k4-", ct);
 
-        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 2, pins: static (node, peer) => node == 1 || peer == 0);
+        await using SeamCluster cluster = await SeamCluster.StartAsync(fixture.ConnectionString, 2, pins: static (node, peer) => node == 1 || peer == 0, output);
         string senderToken = await cluster.IssueTokenAsync(users[1], ct);
         Guid conversation = await cluster.CreateGroupAsync(1, senderToken, [users[0]], ct);
         await using RealtimeTestClient onDialler = await cluster.ConnectAsync(0, await cluster.IssueTokenAsync(users[0], ct), ct);
@@ -154,7 +155,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
 
         // Long enough for several dial attempts.
         await Task.Delay(TimeSpan.FromSeconds(2), ct);
-        Ack sent = await SeamCluster.SendAsync(onListener, conversation, "unlinked", ct);
+        Ack sent = await SeamCluster.SendAsync(onListener, conversation, "unlinked", ct, output);
         MessageAppended appended = await SeamCluster.NextAppendedAsync(onDialler, conversation, ct);
         Assert.Equal(sent.Seq, appended.Message.Seq);
         Assert.Equal(DeliveryPath.CatchUp, appended.Path);
@@ -164,7 +165,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
     /// Sends probes from <paramref name="sender"/> until one reaches every receiver on the live path (the mesh links
     /// are up); drains each receiver up to that probe and returns its seq.
     /// </summary>
-    private static async Task<long> WarmUpAsync(
+    private async Task<long> WarmUpAsync(
         RealtimeTestClient sender,
         Guid conversation,
         IReadOnlyList<RealtimeTestClient> receivers,
@@ -172,7 +173,7 @@ public sealed class MultiNodeSeamTests(YankiDatabaseFixture fixture) : IClassFix
     {
         while (true)
         {
-            Ack probe = await SeamCluster.SendAsync(sender, conversation, "probe", ct);
+            Ack probe = await SeamCluster.SendAsync(sender, conversation, "probe", ct, output);
             bool live = true;
             foreach (RealtimeTestClient receiver in receivers)
             {
