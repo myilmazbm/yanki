@@ -33,7 +33,13 @@
          failure flag, so that the restart also follows a stop with a non-zero exit code
          (the node ends with 4 when a background service fails), not only a crash;
       8. adds the firewall rules through Set-YankiFirewall.ps1;
-      9. starts the service and runs `yanki doctor`.
+      9. starts the service, waits up to -ReadyTimeoutSeconds until the node's /readyz answers
+         ready and runs `yanki doctor`.
+
+    Exit codes: 0 installed (and, unless -NoStart, ready); 2 installed and running but NOT
+    ready (the script prints the failing readiness checks as the node reported them); 1 (an
+    error, thrown) anything else, including a service that did not start. The script grants
+    nothing in SQL Server: the database permissions are the DBA's (docs/operations.md 4.1).
 
     Service identity: use a gMSA (passwordless) in production, LocalSystem in a lab.
     The script deliberately accepts no password: a Yanki node must never run under a
@@ -135,7 +141,14 @@
     Do not run `yanki migrate`. For sites where a DBA applies the schema.
 
 .PARAMETER NoStart
-    Register the service but leave it stopped.
+    Register the service but leave it stopped (no readiness wait).
+
+.PARAMETER ReadyTimeoutSeconds
+    How long to wait, after the start, for GET /readyz to answer HTTP 200 with status Healthy or
+    Degraded. Default 120. The node is asked on this machine: the first http URL of its Urls (else
+    the first https one), with 127.0.0.1 for a wildcard or a host name, and without checking the
+    certificate for that one request (nothing is sent). When it does not answer ready in time the
+    script prints which checks fail and ends with exit code 2.
 
 .PARAMETER AclOnly
     Only (re-)apply the folder ACLs (the index directory's protected ACL included) and
@@ -213,6 +226,7 @@ param(
     [switch] $SkipMigrate,
     [switch] $SkipDoctor,
     [switch] $NoStart,
+    [ValidateRange(10, 3600)][int] $ReadyTimeoutSeconds = 120,
     [switch] $AclOnly,
     [switch] $ConfigOnly,
     [switch] $Force
@@ -283,6 +297,142 @@ function Test-Elevated {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# The address the node's /readyz is asked on, from this machine. The first http URL of the list is
+# preferred (no certificate involved), else the first https one. A wildcard host (+, *, 0.0.0.0, [::])
+# or a host name is asked on 127.0.0.1: Kestrel listens on every address for those, and no name has to
+# resolve; a literal IP address is asked on itself.
+function Get-YankiReadyUrl {
+    param([string[]] $NodeUrls)
+    $candidates = @($NodeUrls | Where-Object { $_ -like 'http://*' }) + @($NodeUrls | Where-Object { $_ -like 'https://*' })
+    foreach ($candidate in $candidates) {
+        if ($candidate -notmatch '^(?<scheme>https?)://(?<host>\[[^\]]*\]|[^:/]+)(:(?<port>\d+))?') { continue }
+        $scheme = $Matches['scheme']
+        $hostPart = $Matches['host']
+        $port = if ($Matches['port']) { [int]$Matches['port'] } elseif ($scheme -eq 'https') { 443 } else { 80 }
+        $address = $null
+        $literal = $hostPart.Trim('[', ']')
+        if ([System.Net.IPAddress]::TryParse($literal, [ref] $address) -and
+            -not $address.Equals([System.Net.IPAddress]::Any) -and -not $address.Equals([System.Net.IPAddress]::IPv6Any)) {
+            $target = $hostPart
+        }
+        else {
+            $target = '127.0.0.1'
+        }
+        return '{0}://{1}:{2}/readyz' -f $scheme, $target, $port
+    }
+    return $null
+}
+
+# The Urls the node binds, as the service will read them: DataDir\appsettings.Local.json over
+# DataDir\appsettings.json, else the node's default. Only these two files are read: a node that takes
+# its Urls from elsewhere (an environment variable, --urls) is asked on the default.
+function Get-YankiConfiguredUrlList {
+    param([string] $Directory)
+    foreach ($name in @('appsettings.Local.json', 'appsettings.json')) {
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        try {
+            $json = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
+        catch {
+            continue
+        }
+        $yanki = $json.PSObject.Properties['Yanki']
+        if (-not $yanki) { continue }
+        $server = $yanki.Value.PSObject.Properties['Server']
+        if (-not $server) { continue }
+        $urls = $server.Value.PSObject.Properties['Urls']
+        if ($urls -and @($urls.Value).Count -gt 0) { return @($urls.Value | ForEach-Object { [string]$_ }) }
+    }
+    return @('https://+:8443')
+}
+
+# One GET of the node's /readyz. The certificate is not checked for this request only (the node may
+# serve a certificate for its public name or a self-signed one, and 127.0.0.1 matches neither); the
+# answer is read for readiness and nothing is sent. Returns the HTTP status (0 when no answer) and the
+# parsed body (null when it is not the readiness JSON).
+function Invoke-YankiReadyProbe {
+    param([Parameter(Mandatory)][string] $Url, [Parameter(Mandatory)][int] $TimeoutSeconds)
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        # PowerShell 7: its web cmdlet skips the check per request; a script block as the validation
+        # callback would run on a thread without a runspace there.
+        try {
+            $answer = Invoke-WebRequest -Uri $Url -UseBasicParsing -SkipCertificateCheck -SkipHttpErrorCheck `
+                -MaximumRedirection 0 -TimeoutSec $TimeoutSeconds -NoProxy -ErrorAction Stop
+        }
+        catch {
+            return [pscustomobject]@{ Status = 0; Body = $null; Error = $_.Exception.Message }
+        }
+        $content = $answer.Content
+        if ($content -is [byte[]]) { $content = [System.Text.Encoding]::UTF8.GetString($content) }
+        $body = $null
+        try { $body = $content | ConvertFrom-Json } catch { $body = $null }
+        return [pscustomobject]@{ Status = [int]$answer.StatusCode; Body = $body; Error = $null }
+    }
+
+    # Windows PowerShell 5.1: the synchronous request runs the validation callback on this thread.
+    $request = [System.Net.HttpWebRequest]::Create($Url)
+    $request.Method = 'GET'
+    $request.Timeout = $TimeoutSeconds * 1000
+    $request.ReadWriteTimeout = $TimeoutSeconds * 1000
+    $request.AllowAutoRedirect = $false
+    $request.UseDefaultCredentials = $false
+    $request.Proxy = $null
+    if ($Url -like 'https://*') { $request.ServerCertificateValidationCallback = { $true } }
+    $response = $null
+    try {
+        try {
+            $response = $request.GetResponse()
+        }
+        catch [System.Net.WebException] {
+            $response = $_.Exception.Response
+            if (-not $response) { return [pscustomobject]@{ Status = 0; Body = $null; Error = $_.Exception.Message } }
+        }
+        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        $body = $null
+        try { $body = $text | ConvertFrom-Json } catch { $body = $null }
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Body = $body; Error = $null }
+    }
+    finally {
+        if ($response) { $response.Close() }
+    }
+}
+
+# Asks /readyz until it answers ready or the time is up. Ready means HTTP 200 with the readiness JSON
+# whose status is Healthy or Degraded (the load balancer's rule); any other answer is not ready.
+function Wait-YankiReady {
+    param([Parameter(Mandatory)][string] $Url, [Parameter(Mandatory)][int] $TimeoutSeconds)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $last = $null
+    while ($true) {
+        $remaining = [int][Math]::Ceiling(($deadline - [DateTime]::UtcNow).TotalSeconds)
+        $last = Invoke-YankiReadyProbe -Url $Url -TimeoutSeconds ([Math]::Max(1, [Math]::Min(10, $remaining)))
+        $status = if ($last.Body -and $last.Body.PSObject.Properties['status']) { [string]$last.Body.status } else { '' }
+        if ($last.Status -eq 200 -and ($status -eq 'Healthy' -or $status -eq 'Degraded')) {
+            return [pscustomobject]@{ Ready = $true; Answer = $last }
+        }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            return [pscustomobject]@{ Ready = $false; Answer = $last }
+        }
+        Start-Sleep -Seconds 3
+    }
+}
+
+# The lines that say why the node is not ready: every check that is not Healthy, as the node wrote it.
+function Format-YankiReadyAnswer {
+    param([Parameter(Mandatory)] $Answer)
+    if ($Answer.Status -eq 0) { return @("no answer: $($Answer.Error)") }
+    if (-not $Answer.Body -or -not $Answer.Body.PSObject.Properties['checks']) {
+        return @("HTTP $($Answer.Status), not the readiness answer")
+    }
+    $lines = @("HTTP $($Answer.Status), status $($Answer.Body.status)")
+    foreach ($check in @($Answer.Body.checks)) {
+        if ($check.status -ne 'Healthy') { $lines += "  $($check.name): $($check.status): $($check.description)" }
+    }
+    return $lines
 }
 
 # Runs sc.exe and throws on a non-zero exit code, honouring -WhatIf.
@@ -885,6 +1035,28 @@ elseif ($PSCmdlet.ShouldProcess($ServiceName, 'Start service')) {
     }
 }
 
+# Running is not ready: the node may run and still refuse traffic (the service account cannot log in
+# to SQL, say). Wait, for a bounded time, until it answers ready, and say which check fails if it does not.
+$notReady = $null
+if (-not $NoStart -and -not $startError) {
+    $nodeUrls = if ($renderConfig) { $Urls } else { Get-YankiConfiguredUrlList -Directory $DataDir }
+    $readyUrl = Get-YankiReadyUrl -NodeUrls $nodeUrls
+    if (-not $readyUrl) {
+        Write-Warning "No http or https URL in the node's Urls ($($nodeUrls -join ';')): readiness not checked."
+    }
+    elseif ($PSCmdlet.ShouldProcess($readyUrl, "Wait up to $ReadyTimeoutSeconds s for the node to answer ready")) {
+        $wait = Wait-YankiReady -Url $readyUrl -TimeoutSeconds $ReadyTimeoutSeconds
+        if ($wait.Ready) {
+            Write-Host "ready    $readyUrl answered ready ($($wait.Answer.Body.status))"
+        }
+        else {
+            $notReady = @(Format-YankiReadyAnswer -Answer $wait.Answer)
+            Write-Warning ("The node runs but did not answer ready within $ReadyTimeoutSeconds s on ${readyUrl}:" +
+                [Environment]::NewLine + ($notReady -join [Environment]::NewLine))
+        }
+    }
+}
+
 if ($SkipDoctor) {
     Write-Host 'doctor   skipped (-SkipDoctor).'
 }
@@ -901,5 +1073,24 @@ if ($startError) {
     throw "Service $ServiceName did not start: $startError Logs: $LogsDir (and the Application event log, source $ServiceName)."
 }
 
+if ($notReady) {
+    # Installed, not ready: its own exit code, so that a deployment tool does not read it as success.
+    Write-Host ''
+    Write-Host ("Installed, NOT READY: the service runs but its /readyz does not answer ready. " +
+        'The failing check is above, as the node itself reported it; yanki doctor ran as you, not as the service account. ' +
+        'Fix the cause (for SQL: docs/operations.md 4.1, "SQL izinleri"), then Restart-Service ' + $ServiceName +
+        ' and check /readyz again. Exit code 2.')
+    exit 2
+}
+
 Write-Host ''
-Write-Host 'Install complete.'
+if ($WhatIfPreference) {
+    Write-Host 'Dry run complete (-WhatIf): nothing was changed.'
+}
+elseif ($NoStart) {
+    Write-Host 'Install complete (service not started: -NoStart).'
+}
+else {
+    Write-Host 'Install complete: the node answers ready.'
+}
+exit 0

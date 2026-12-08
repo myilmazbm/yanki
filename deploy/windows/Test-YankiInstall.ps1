@@ -16,7 +16,8 @@
     The machine must not already have a "Yanki" service or an HKLM\SOFTWARE\Yanki key.
 
     Script leg: Install-Yanki.ps1 (publish output, http-only lab URL on -Port, NodeId
-    smoke-script) -> sc.exe qc / qfailure / qfailureflag show delayed auto start, three
+    smoke-script) exits 0, i.e. its own readiness wait saw /readyz answer ready (exit code 2
+    is "installed, not ready", M4) -> GET /readyz answers 200 -> sc.exe qc / qfailure / qfailureflag show delayed auto start, three
     restarts and the failure flag -> GET /api/v1/ping returns the node id -> the index
     directory has a protected ACL without BUILTIN\Users, msalruntime.dll is not installed,
     LICENSE.txt and THIRD-PARTY-NOTICES.md are -> a second install run leaves
@@ -31,7 +32,7 @@
     qfailureflag show delayed auto start, restart after 5 s / 10 s / 30 s and the failure
     flag; LocalSystem and the default --data-dir are registered and remembered under
     HKLM\SOFTWARE\Yanki -> Install-Yanki.ps1 -AclOnly and -ConfigOnly (NodeId smoke-msi) ->
-    yanki migrate -> Start-Service -> ping -> Stop-Service (exit code 0, no restart) ->
+    yanki migrate -> Start-Service -> ping -> /readyz answers 200 -> Stop-Service (exit code 0, no restart) ->
     msiexec /x (the remembered values stay).
 
     The restart after a failure is checked on the script path above and, for the MSI, by
@@ -49,8 +50,10 @@
     Prints one PASS/FAIL line per check and exits 1 on the first failed step.
 
 .PARAMETER SqlConnectionString
-    Connection string the node uses; the database is created by `yanki migrate` if the
-    installing account may create it.
+    Connection string the node uses. Prepare the database first, as docs/operations.md 4.1
+    says (the DBA creates it empty and gives the service account, here the machine account
+    DOMAIN\MACHINE$ of LocalSystem, a user with db_datareader and db_datawriter): the
+    readiness checks need the service to log in. The installing account runs `yanki migrate`.
 
 .PARAMETER PublishDir
     Publish output for the script leg. Default <repo>\artifacts\publish.
@@ -98,6 +101,7 @@ $Uninstall = Join-Path $PSScriptRoot 'Uninstall-Yanki.ps1'
 $FaultDrill = Join-Path $PSScriptRoot 'Invoke-YankiFaultDrill.ps1'
 $Url = "http://+:$Port"
 $PingUrl = "http://127.0.0.1:$Port/api/v1/ping"
+$ReadyUrl = "http://127.0.0.1:$Port/readyz"
 $ScriptDataDir = Join-Path $env:ProgramData 'YankiSmoke'
 $MsiDataDir = Join-Path $env:ProgramData 'Yanki'
 $UpgradeDataDir = 'C:\YankiSmokeData'
@@ -124,6 +128,17 @@ function Test-Ping {
         catch { Start-Sleep -Seconds 2 }
     }
     Write-Check ($nodeSeen -eq $NodeId) "GET $PingUrl returns nodeId '$NodeId' (got '$nodeSeen')"
+}
+
+# Ready, not only running: the service account can log in to SQL and every readiness check passes.
+function Test-Ready {
+    param([Parameter(Mandatory)][string] $When)
+    $status = 0
+    for ($i = 0; $i -lt 30 -and $status -ne 200; $i++) {
+        try { $status = [int](Invoke-WebRequest -Uri $ReadyUrl -UseBasicParsing -TimeoutSec 5).StatusCode }
+        catch { Start-Sleep -Seconds 2 }
+    }
+    Write-Check ($status -eq 200) "GET $ReadyUrl answers 200 (ready) $When"
 }
 
 function Test-Running {
@@ -244,7 +259,9 @@ try {
         SqlConnectionString = $SqlConnectionString; Confirm = $false
     }
     & $Install @installArgs
+    Write-Check ($LASTEXITCODE -eq 0) "Install-Yanki.ps1 exits 0: installed and ready (got $LASTEXITCODE; 2 = installed, not ready)"
     Test-Running 'after the first install'
+    Test-Ready 'after the first install'
 
     $qc = & "$env:SystemRoot\System32\sc.exe" qc Yanki | Out-String
     Write-Check ($qc -match 'AUTO_START\s+\(DELAYED\)') 'sc.exe qc: Automatic (Delayed Start)'
@@ -316,6 +333,7 @@ try {
     Start-Service -Name Yanki
     Test-Running 'after Start-Service'
     Test-Ping -NodeId 'smoke-msi'
+    Test-Ready 'after Start-Service (MSI install)'
     Assert-Step 'MSI'
 
     # The MSI's own service stop waits at most 30 s, less than the node's drain
