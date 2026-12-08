@@ -10,11 +10,13 @@
 //!   Manager asks this run to close (`WM_QUERYENDSESSION` with `ENDSESSION_CLOSEAPP`), the shell registers for restart
 //!   at that moment (`RegisterApplicationRestart`: "the last opportunity ... is while processing WM_QUERYENDSESSION"),
 //!   with `RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT`, so the registration serves an installation's close
-//!   only. Windows Installer restarts registered applications after the installation ("Using Windows Installer with
+//!   only, and with its own switch (`--restarted`, which is a start by an installer as `--after-update` is, but never
+//!   reads the record of an earlier update of the shell's: `update::starts_in_tray`). Windows Installer restarts registered applications after the installation ("Using Windows Installer with
 //!   Restart Manager"). It never registers at any other time: a sign-out or a shutdown (no `ENDSESSION_CLOSEAPP`) leaves
 //!   nothing registered, so Windows's "restart apps after sign-in" has nothing of the shell to restart, and start at
 //!   sign-in stays the person's own setting (autostart.rs). An end called off removes the registration.
-//! - **A start by the installer that reaches a run still going** (`--after-update` handed over by the single-instance
+//! - **A start by the installer that reaches a run still going** (`--after-update` or `--restarted` handed over by the
+//!   single-instance
 //!   channel): it changes nothing and shows nothing. If this run is itself on its way out (it handed a package over and
 //!   is watching or leaving), it owes one successor: when it exits it starts `--after-update --wait-pid <its pid>`,
 //!   which waits for this process to be gone before it takes the single-instance lock. Once, whatever arrives.
@@ -32,12 +34,13 @@ use crate::shell::Shell;
 
 /// The arguments Restart Manager starts the shell with after an installation closed it (the executable's name is
 /// added by Windows): a start by an installer, shown without taking the foreground (`ui::ShowCause::UpdaterRelaunch`),
-/// in the tray if the window was not shown.
+/// in the tray if the window was not shown. `--restarted`, not `--after-update`: the window is decided by this command line
+/// alone (a failed attempt of the shell's own stays on record and would otherwise put a shown window in the tray).
 pub fn restart_arguments(window_shown: bool) -> &'static str {
     if window_shown {
-        "--after-update"
+        "--restarted"
     } else {
-        "--after-update --background"
+        "--restarted --background"
     }
 }
 
@@ -183,14 +186,14 @@ mod tests {
 
     #[test]
     fn the_restart_comes_back_as_it_was_left_and_quietly() {
-        assert_eq!(restart_arguments(true), "--after-update");
-        assert_eq!(restart_arguments(false), "--after-update --background");
+        assert_eq!(restart_arguments(true), "--restarted");
+        assert_eq!(restart_arguments(false), "--restarted --background");
         // Both are a start by an installer: shown without asking for the foreground, or in the tray.
         for (shown, tray) in [(true, false), (false, true)] {
             let mut argv = vec!["yanki-desktop.exe".to_string()];
             argv.extend(restart_arguments(shown).split(' ').map(String::from));
             let config = crate::config::parse(&argv);
-            assert!(config.after_update && config.background == tray);
+            assert!(config.after_update && config.restarted && config.background == tray);
             let cause = crate::ui::first_paint_cause(&config);
             assert!(cause.is_none_or(|c| !c.activates()), "{shown}: {cause:?}");
         }

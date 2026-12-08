@@ -349,14 +349,15 @@ impl Updater {
 
 /// Started by the installer (`--after-update`) after a hand-over made while the window was hidden in the tray: this
 /// run starts in the tray too, as `--background` does, whether the installation succeeded (the new version) or failed
-/// (the old one, started by the package's fatal-error action). Read before the window is built.
+/// (the old one, started by the package's fatal-error action). Restart Manager's restart (`--restarted`) never reads the
+/// record: it follows an installation the shell did not start. Read before the window is built.
 pub fn starts_in_tray(config: &crate::config::Config, data: &std::path::Path) -> bool {
     if !config.after_update {
         return false;
     }
     let running = config.test_update.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let saved = FileStore { path: data.join(STATE_FILE) }.load();
-    rules::tray_after_installer(saved.attempt.as_ref(), &running)
+    rules::tray_after_installer(config.restarted, saved.attempt.as_ref(), &running)
 }
 
 /// This run handed a package over and the installation is under way or its result is not known yet.

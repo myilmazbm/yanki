@@ -1,7 +1,9 @@
 //! Command line. Product switches: `--background` (start at sign-in: tray only), `--open-link <yanki://…>`, `--quit`
-//! (asks a running shell to exit), `--after-update` (an installer started the application after an installation:
-//! the package's own start after the shell's update, Restart Manager's restart, restart.rs), `--wait-pid <pid>` (a
-//! successor waits for the run that started it to be gone, restart.rs).
+//! (asks a running shell to exit), `--after-update` (the package started the application after the shell's own update,
+//! success or failure), `--restarted` (Restart Manager restarted it after an installation the shell did not start,
+//! restart.rs; a start by an installer as `--after-update` is, but its window is decided by its own command line, never
+//! by the record of an earlier update of the shell's), `--wait-pid <pid>` (a successor waits for the run that started it
+//! to be gone, restart.rs).
 //!
 //! `--open-link` is the last switch read: everything after its value is ignored. The installer registers the
 //! protocol as `"<exe>" --open-link "%1"`, so whatever a link smuggles past `%1` (a quote, more switches) lands
@@ -22,6 +24,8 @@ pub struct Config {
     pub background: bool,
     pub quit: bool,
     pub after_update: bool,
+    /// Restart Manager's restart (`--restarted`; `after_update` is set too).
+    pub restarted: bool,
     /// The run this start waits for before anything else (`restart::wait_for_predecessor`).
     pub wait_pid: Option<u32>,
     pub open_link: Option<String>,
@@ -98,6 +102,10 @@ pub fn parse(args: &[String]) -> Config {
             "--background" => c.background = true,
             "--quit" => c.quit = true,
             "--after-update" => c.after_update = true,
+            "--restarted" => {
+                c.after_update = true;
+                c.restarted = true;
+            }
             "--wait-pid" => c.wait_pid = value().parse().ok(),
             "--open-link" => {
                 c.open_link = Some(value());

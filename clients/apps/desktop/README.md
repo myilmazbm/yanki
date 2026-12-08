@@ -73,17 +73,17 @@ bir sürece vermez; birkaç dakikadır klavyeye ve fareye dokunulmamış bir mas
 **Sürecin başlatıldığı yollar** (ilk boyamadaki gösterme `ui::first_paint_cause` ile komut satırından seçilir; kural
 `ui.rs`'in birim sınamasında):
 
-| Başlatan                                                                                                                        | Anahtarlar                                            | Kişi istedi mi | İlk boyamada öne gelmeyi ister mi                                                |
-| ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | -------------- | -------------------------------------------------------------------------------- |
-| Başlat menüsü kısayolu (paketin `StartMenuShortcut`'ı, hedef `yanki-desktop.exe`)                                               | yok                                                   | Evet           | Evet: tao'nun `show()`'u bir kez ister, Windows karar verir                      |
-| Kabuk çalışmıyorken tıklanan `yanki://` bağlantısı (paketin protokol kaydı: `"<exe>" --open-link "%1"`)                         | `--open-link`                                         | Evet           | Evet, aynı yoldan                                                                |
-| Oturum açılışında başlama (`autostart.rs`, `Run` değeri; tepsi menüsünden kişi açar)                                            | `--background`                                        | Hayır          | Gösterilmez (tepside)                                                            |
-| Güncelleyicinin yeniden başlatması, devir pencere görünürken yapıldıysa (`msiexec … RELAUNCH=1`, paketin `LaunchAfterUpdate`'i) | `--after-update`                                      | Hayır          | Hayır: `SW_SHOWNOACTIVATE`                                                       |
-| Aynısı, devir pencere tepsideyken yapıldıysa (`update::starts_in_tray`, kayıttaki `hidden`)                                     | `--after-update`                                      | Hayır          | Gösterilmez (tepside)                                                            |
-| Kabuğun kendi güncellemesi kurulum hatasıyla bittiyse (paketin `LaunchAfterFailedUpdate`'i, kurulu kalan eski sürüm)            | `--after-update`                                      | Hayır          | Devirdeki gibi: tepside ya da `SW_SHOWNOACTIVATE`; hata notu                     |
-| Kişinin ya da BT'nin kurulumu kabuğu kapattıysa (Yeniden Başlatma Yöneticisi'nin yeniden başlatması, `restart.rs`)              | `--after-update` (pencere gizliyse `--background` da) | Hayır          | Kapandığı gibi: tepside ya da `SW_SHOWNOACTIVATE`                                |
-| İkinci başlatma (yukarıdakilerden biri, kabuk çalışırken)                                                                       | ne verildiyse                                         | —              | Pencere kurmaz: anahtarlarını çalışan kabuğa devreder ve çıkar (aşağıdaki tablo) |
-| `--quit`, kabuk çalışmıyorken                                                                                                   | `--quit`                                              | —              | Hiçbir şey göstermeden çıkar                                                     |
+| Başlatan                                                                                                                        | Anahtarlar                                         | Kişi istedi mi | İlk boyamada öne gelmeyi ister mi                                                |
+| ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------- | -------------------------------------------------------------------------------- |
+| Başlat menüsü kısayolu (paketin `StartMenuShortcut`'ı, hedef `yanki-desktop.exe`)                                               | yok                                                | Evet           | Evet: tao'nun `show()`'u bir kez ister, Windows karar verir                      |
+| Kabuk çalışmıyorken tıklanan `yanki://` bağlantısı (paketin protokol kaydı: `"<exe>" --open-link "%1"`)                         | `--open-link`                                      | Evet           | Evet, aynı yoldan                                                                |
+| Oturum açılışında başlama (`autostart.rs`, `Run` değeri; tepsi menüsünden kişi açar)                                            | `--background`                                     | Hayır          | Gösterilmez (tepside)                                                            |
+| Güncelleyicinin yeniden başlatması, devir pencere görünürken yapıldıysa (`msiexec … RELAUNCH=1`, paketin `LaunchAfterUpdate`'i) | `--after-update`                                   | Hayır          | Hayır: `SW_SHOWNOACTIVATE`                                                       |
+| Aynısı, devir pencere tepsideyken yapıldıysa (`update::starts_in_tray`, kayıttaki `hidden`)                                     | `--after-update`                                   | Hayır          | Gösterilmez (tepside)                                                            |
+| Kabuğun kendi güncellemesi kurulum hatasıyla bittiyse (paketin `LaunchAfterFailedUpdate`'i, kurulu kalan eski sürüm)            | `--after-update`                                   | Hayır          | Devirdeki gibi: tepside ya da `SW_SHOWNOACTIVATE`; hata notu                     |
+| Kişinin ya da BT'nin kurulumu kabuğu kapattıysa (Yeniden Başlatma Yöneticisi'nin yeniden başlatması, `restart.rs`)              | `--restarted` (pencere gizliyse `--background` da) | Hayır          | Kapandığı gibi: tepside ya da `SW_SHOWNOACTIVATE`; eski devir kaydı okunmaz      |
+| İkinci başlatma (yukarıdakilerden biri, kabuk çalışırken)                                                                       | ne verildiyse                                      | —              | Pencere kurmaz: anahtarlarını çalışan kabuğa devreder ve çıkar (aşağıdaki tablo) |
+| `--quit`, kabuk çalışmıyorken                                                                                                   | `--quit`                                           | —              | Hiçbir şey göstermeden çıkar                                                     |
 
 Kabuk `RegisterApplicationRestart`'ı yalnız bir kurulumun kapatma isteği sırasında çağırır (`WM_QUERYENDSESSION`,
 `ENDSESSION_CLOSEAPP`; kendi devrettiği güncellemede hiç), bayrakları `RESTART_NO_CRASH | RESTART_NO_HANG |
@@ -203,12 +203,15 @@ bir pencere olarak (tepsideyse tepside, değilse öne gelmeden):
   hata notunu gösterir, o paketi kendiliğinden yeniden devretmez, tepsi menüsü günde bir kez bir deneme daha sunar.
 - **Kabuğun başlatmadığı bir kurulum** (BT, paketi elle çalıştıran kişi): kapatma isteğinde (`ENDSESSION_CLOSEAPP`) kabuk
   `RegisterApplicationRestart`'la kaydolur ("the last opportunity ... is while processing WM_QUERYENDSESSION"), komut
-  satırı `--after-update` (pencere gizliyse `--background` da). Windows Installer kayıtlı uygulamaları kurulumdan sonra
-  yeniden başlatır ("Using Windows Installer with Restart Manager"); hatalı kurulumdan sonra da yapıp yapmadığı belgede
-  yazmıyor. Windows yalnız en az 60 saniyedir çalışan uygulamayı yeniden başlatır, yükseltilmiş çalışanı ve oturumdaki
-  kullanıcıdan başkasının çalıştırdığını hiç başlatmaz (`RegisterApplicationRestart`, `RmRestart`). SYSTEM olarak başka bir
-  oturumdan (oturum 0) çalışan dağıtım aracı kişinin oturumundaki uygulamayı ne kapatabilir ne yeniden başlatabilir
-  (`RmShutdown`, "Remarks"): Yankı açık kalır, dosya yeniden başlatmada değişir (3010).
+  satırı `--restarted` (pencere gizliyse `--background` da; `--after-update` gibi bir kurucu başlatmasıdır, ama penceresini
+  yalnız kendi komut satırı belirler: kabuğun kendi güncellemesinden kalan, örneğin başarısız bir devrin kaydı okunmaz).
+  Windows Installer kayıtlı uygulamaları kurulumdan sonra yeniden başlatır ("Using Windows Installer with Restart
+  Manager"); hatalı kurulumdan sonra da yapıp yapmadığı belgede yazmıyor. Windows yalnız en az 60 saniyedir çalışan
+  uygulamayı yeniden başlatır, yükseltilmiş çalışanı ve oturumdaki kullanıcıdan başkasının çalıştırdığını hiç başlatmaz
+  (`RegisterApplicationRestart`, `RmRestart`). Bu yeniden başlatma henüz hiçbir koşuda görülmedi: CI koşucusunun kabuğu
+  yükseltilmiş çalışır, `machineclose` yalnız kaydı ve kapanışı gösterir. SYSTEM olarak başka bir oturumdan (oturum 0)
+  çalışan dağıtım aracı kişinin oturumundaki uygulamayı ne kapatabilir ne yeniden başlatabilir (`RmShutdown`,
+  "Remarks"): Yankı açık kalır, dosya yeniden başlatmada değişir (3010).
 - **Çalışan bir kabuğa ulaşan `--after-update`** (tek örnek kanalıyla): hiçbir şey değiştirmez, pencere göstermez. Kabuk
   zaten çıkış yolundaysa (paketi devretmiş ve izliyor ya da ayrılıyor) çıkarken bir halef başlatır: `--after-update
 --wait-pid <pid>`; halef bu süreç bitene kadar (en çok 10 s) bekler, sonra tek örnek kilidini alır. Bir kez.

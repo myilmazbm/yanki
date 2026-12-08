@@ -2699,8 +2699,9 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
     gelir. Windows'un kendi sınırları: yalnız en az 60 saniyedir çalışan uygulama yeniden başlatılır; yükseltilmiş
     çalışan ve oturumdaki kullanıcıdan başka bir hesapla çalışan uygulama yeniden başlatılmaz; hatalı biten kurulumdan
     sonra yeniden başlatılıp başlatılmadığını Microsoft'un belgesi söylemez. Bu durumlarda kişi Yankı'yı kendisi açar
-    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Kaldırmada da uygulama kaydolur; kaldırmadan
-    sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
+    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma Microsoft'un belgesinden
+    çıkarılmıştır ve CI'da henüz görülmedi (koşucunun kabuğu yükseltilmiş çalışır). Kaldırmada da uygulama kaydolur;
+    kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
 - **"Otomatik uygulama kapatmayı devre dışı bırak" ilkesi** (`DisableAutomaticApplicationShutdown`, makine ilkesi,
   `HKLM\Software\Policies\Microsoft\Windows\Installer`): 1 iken Windows Installer Yeniden Başlatma Yöneticisi'ni hiç
   kullanmaz, 2 iken yalnız kullanılan dosyaları bulmak için kullanır (Microsoft, "DisableAutomaticApplicationShutdown").
@@ -2848,7 +2849,7 @@ bunların hiçbiri yapılmaz (K13).
     masadan ya da kişinin elle yaptığı kurulum gibi). Beklenen: A kurucunun kapatma isteğiyle (`closeApp`) düzenli biter,
     yeniden başlatma için kaydolur, sayfanın işareti bir sonraki açılışta depodadır (an kullanıldı), kurulu dosya B'dir.
     Koşucunun kabuğu yükseltilmiş çalıştığından Windows onu yeniden başlatmaz (`RmRestart`): yeniden başlatma burada
-    beklenmez; gelirse tek örnek B olmalı, `--after-update` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
+    beklenmez; gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
     oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
 
   Her durum sert denetimdir: biri düşerse iş kırmızıdır. Sonuç, sürümler, kabuğun okuduğu kurulum türü ve her durumun
