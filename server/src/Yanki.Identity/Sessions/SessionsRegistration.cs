@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Yanki.Core.Hosting;
 using Yanki.Core.Sessions;
 
@@ -24,7 +25,7 @@ internal static class SessionsRegistration
     /// Registers the real <c>ISessionAuthenticator</c> (a plain <c>AddSingleton</c>, which wins over the
     /// realtime module's fail-closed and development fallbacks), <c>ISessionIssuer</c>, <c>ISessionRevoker</c>,
     /// the <see cref="IdentityAuthenticationSchemes.Session"/> handler (never the default scheme), <see cref="ISignInCompleter"/>, the revocation poll
-    /// and the expiry sweep. Binds <see cref="IdentityConfigurationSections.Sessions"/>.
+    /// with its readiness check (<see cref="SessionEndPollHealthCheck"/>, api nodes) and the expiry sweep. Binds <see cref="IdentityConfigurationSections.Sessions"/>.
     /// </summary>
     public static void AddServices(IServiceCollection services, IConfiguration configuration)
     {
@@ -79,6 +80,23 @@ internal static class SessionsRegistration
 
         services.AddSingleton<SessionEndPoller>();
         services.AddHostedServiceForRole<SessionEndPoller>(NodeRole.Api);
+
+        // Readiness waits for the end poll's first success, on exactly the nodes the poll runs on (the api role, judged
+        // when the health check service is built, after the node's roles are known). A container without a node (a
+        // test of this module alone) has neither the poll nor the check.
+        services.AddHealthChecks();
+        services.AddOptions<HealthCheckServiceOptions>().Configure<IServiceProvider>(static (options, provider) =>
+        {
+            if (provider.GetService<INodeInfo>() is { } node && node.HasRole(NodeRole.Api))
+            {
+                options.Registrations.Add(new HealthCheckRegistration(
+                    SessionEndPollHealthCheck.Name,
+                    static sp => new SessionEndPollHealthCheck(sp.GetRequiredService<SessionCache>()),
+                    HealthStatus.Unhealthy,
+                    ["ready"]));
+            }
+        });
+
         services.AddSingleton<SessionActivityWriter>();
         services.AddHostedServiceForRole<SessionActivityWriter>(NodeRole.Api);
         services.AddSingleton<SessionSweeper>();

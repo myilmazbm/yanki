@@ -36,9 +36,19 @@ public sealed partial class EfMigrationRunner(
     /// <summary>
     /// Command timeout for creating the database and applying migrations. The configured timeout is
     /// the hot-path budget (seconds); a migration that rebuilds an index on a populated table needs
-    /// minutes. Status queries keep the configured timeout.
+    /// minutes. Status queries keep the configured timeout, except the one a migrating start begins with
+    /// (<see cref="StartStatusCommandTimeout"/>).
     /// </summary>
     private static readonly TimeSpan MigrationCommandTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Command timeout of the status read with which a service start that migrates begins
+    /// (<see cref="MigrateOnStartupHostedService"/>): as long as the start would wait for another node's migration lock.
+    /// With the configured (hot-path) timeout a database that answered its first read a few seconds late (a busy or
+    /// starved server, another session's schema lock) ended the start with an exit code; the start then waits instead,
+    /// as it waits for the lock and for the migration itself.
+    /// </summary>
+    internal static readonly TimeSpan StartStatusCommandTimeout = TimeSpan.FromMilliseconds(LockTimeoutMilliseconds);
 
     /// <inheritdoc />
     public async Task<MigrationStatus> GetStatusAsync(CancellationToken cancellationToken)
@@ -54,6 +64,24 @@ public sealed partial class EfMigrationRunner(
         var applied = (await dbContext.Database.GetAppliedMigrationsAsync(cancellationToken)).ToList();
         var pending = (await dbContext.Database.GetPendingMigrationsAsync(cancellationToken)).ToList();
         return new MigrationStatus(applied, pending, DatabaseExists: true);
+    }
+
+    /// <summary><see cref="GetStatusAsync(CancellationToken)"/> with <paramref name="commandTimeout"/> for its statements.</summary>
+    /// <param name="commandTimeout">The statements' command timeout; the configured one is restored afterwards.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    internal async Task<MigrationStatus> GetStatusAsync(TimeSpan commandTimeout, CancellationToken cancellationToken)
+    {
+        // The context is pooled and scoped: restore its timeout so later queries on it stay short.
+        var configured = dbContext.Database.GetCommandTimeout();
+        dbContext.Database.SetCommandTimeout(commandTimeout);
+        try
+        {
+            return await GetStatusAsync(cancellationToken);
+        }
+        finally
+        {
+            dbContext.Database.SetCommandTimeout(configured);
+        }
     }
 
     /// <inheritdoc />

@@ -1399,6 +1399,23 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   `m4-ci-upload-session-row` birleşti (yukarıda).
 - **`main` doğrulandı** (2026-12-08 15:15Z, `40581acd`: .NET 1.965 test ve 20 atlanan, web 45 akış, kabuk 68 test iki
   kez, bildirim denetimi; kalan yok).
+- **Sekizinci CI turu (2026-12-08, `bf741c46`): iki iş akışının bütün işleri ilk kez birlikte yeşil.** CI: sunucu,
+  kurulum betikleri, uçtan uca, istemciler. Masaüstü: kapsam, kabuk işi (on iki senaryo, kabuktaki beş ürün akışı,
+  pencere ve çıkış akışları), kurulum işi (kurulum provası, imzalı güncelleme turu: 980 sn).
+  Güncelleme turunun yeni adımları ilk koşularında geçti ve **"kurulum, kapattığı Yankı'yı geri getirir" kararı
+  koşucuda kanıtlandı:** (1) *geç başarısız olan kurulum* (`installfailed`): kurucu kabuğu kapattı (kabuk sayfaya
+  300 ms'lik anını verdi), dosyalar değiştikten sonra kurulum 1603 ile düştü (düşen eylem bizimki; Windows Installer'ın
+  kendi kaydından), geri alma eski sürümü yerine koydu ve paketin eylemi onu devirden 1,9 sn sonra tepside başlattı:
+  durum "başarısız", bir kez daha deneme sunuluyor, kendiliğinden yeniden devir yok, tek süreç. (2) *başarılı
+  güncelleme* (`positive`): aynı an verildi, yeni sürüm 1,7 sn sonra tepside, tek süreç. (3) *makine kurulumunun
+  dışarıdan güncellenmesi* (`machineclose`): kabuk kurucunun kapatma isteğinde Yeniden Başlatma Yöneticisi'ne kaydoldu,
+  sayfanın işareti anın içinde yazıldı ve **Windows Yankı'yı yeni sürümle, tek kopya olarak, öne geçmeden yeniden
+  başlattı.** Bu, kararın (2) numaralı öngörüsünü ("koşucuda gösterilemez: kabuk yükseltilmiş çalışır") aştı:
+  Microsoft'un belgesi yükseltilmiş uygulamanın yeniden başlatılmadığını söyler, ama kurulum da yükseltilmiş
+  çalıştığında başlatıldığı görüldü. İşletim belgesi buna göre düzeltildi. K2b'de kalan: yükseltilmemiş bir kişinin
+  oturumunda aynı yol (elle). Küçük borç: `machineclose` yeniden başlatma gelmezse hâlâ "gösterilmedi" deyip geçiyor;
+  artık görüldüğüne göre adım onu şart koşmalı (masaüstünün bir sonraki paketine eklenir).
+  Tur sonunda koşucuda paketin kurulu hiçbir ürünü kalmadı (kendi temizlik satırı).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

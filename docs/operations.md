@@ -205,7 +205,8 @@ kalan süreye göre kısaltılmaz (hazır olmayan bir yanıt birkaç saniye sür
 denetimi tek başına 4 sn'ye varabilir); bu yüzden bekleme `-ReadyTimeoutSeconds`'tan en çok bir soru kadar uzun sürebilir.
 Düğüm süresinde hazır olmazsa betik düğümün **verdiği son yanıtı** kullanır (son soru yanıtsız kaldıysa bunu ayrıca bir
 satırla söyler) ve düşen denetimleri düğümün kendi yazdığı gibi basar (ör. `sql: Unhealthy: SQL Server accepted this node's login but would
-not open the database for it (SQL error 4060) …`), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
+not open the database for it (SQL error 4060) …`; SQL'e ulaşamayan yeni bir `api` düğümünde bunun yanında `sessions: Unhealthy:
+The session end poll has not succeeded yet since the node started …` satırı da çıkar, denetimler §5'te), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
 READY"). Çıkış kodları: 0 kuruldu (ve `-NoStart` yoksa hazır), 2 kuruldu ve çalışıyor ama hazır değil, 1 (fırlatılan
 hata) başka her şey. Bir dağıtım aracı 2'yi başarı saymamalıdır. `-WhatIf` bekleme adımını hedef adresiyle yazar.
 `Urls` yalnız `<DataDir>\appsettings.json` ve `appsettings.Local.json`'dan okunur; başka yerden gelen bir `Urls` (ortam
@@ -982,6 +983,13 @@ sıralı okuma hızına bağlıdır. Bu yüzden düğümün belleği doc values'
   503 → almamalı. Prob aralığı 5 sn, 2 ardışık başarısızlıkta havuzdan çıkarma.
   `/healthz` yalnızca sürecin ayakta olduğunu söyler; **yük dengeleyici `/readyz`
   kullanmalıdır**, aksi halde boşaltma çalışmaz.
+- **`/readyz`'in denetimleri** (yanıt gövdesinde `checks`, adlarıyla): `sql` (SQL Server'a ulaşılıyor ve şema var), `drain`
+  (düğüm boşaltmada değil), `sessions` (yalnız `api` rolünde: düğüm açıldığından beri oturum sonu yoklaması en az bir kez
+  başarılı oldu), `search` (`search` rolünde indeks sorgu alıyor; §4.5), `files-share` (§13) ve `files-scanner` (§14). Yeni
+  açılan bir `api` düğümü `sessions` denetimi geçene kadar hazır değildir: o ana kadar oturumu SQL'den okunması gereken
+  her isteği geçici hatayla (503) geri çevirir (K4, `docs/identity-sessions.md`). Bu, açılışta çoğunlukla tek bir SQL
+  okumasıdır (yoklama açılışta hemen, sonra 250 ms'de bir koşar); `sessions` bir kez geçtikten sonra düğüm kapanana dek
+  geçer, sonraki yoklamaların başarısızlığı onu düşürmez (o durumda SQL'e ulaşılamıyorsa `sql` düşer).
 - **Oturum yapışkanlığı gerekmez.** WebSocket bağlantısı doğal olarak bir düğüme bağlıdır;
   kopunca istemci yeniden bağlanır ve başka bir düğüme düşebilir — `seq` tabanlı resync bunu
   görünmez kılar.
@@ -1247,6 +1255,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
 | TLS el sıkışması başarısız, servis ayakta | gMSA sertifikanın özel anahtarını okuyamıyor | Bölüm 3, anahtar dosyası ACL'i |
 | İstemci 401, tarayıcıda kimlik istemi | SPN eksik veya iki hesapta kayıtlı | `setspn -Q HTTP/yanki.corp` |
+| (M4) Yeni açılan `api` düğümü `/readyz` 503, yalnız `sessions` girdisi `Unhealthy` ("The session end poll has not succeeded yet …") | Düğümün oturum sonu yoklaması açılıştan beri hiç başarılı olmadı: oturum tablosunu okuyamıyor (SQL yavaş ya da kilit arkasında; `sql` denetimi yeşil olabilir, o ayrı bir bağlantı havuzunu dener). Bu sürede düğüm oturumu SQL'den okunacak her isteği 503 ile geri çevirir; hazır olmaması yük dengeleyicinin oraya kimseyi göndermemesi içindir | Düğüm logunda olay **2103** (Warning, yoklama başarısız; başarısızlık serisinin başında bir kez, istisnasıyla) ve **2104** (toparlandı); `yanki doctor` (`sql`). Bir kez geçtikten sonra `sessions` düğüm kapanana dek düşmez |
 | Yük dengeleyici bütün düğümleri "down" görüyor | Prob `/healthz` yerine `/readyz` olmalı ya da düğüm boşaltmada | `Invoke-WebRequest .../readyz` |
 | Mesajlar geliyor ama gecikmeli, farklı düğümlerde | Mesh kurulmamış ya da peer'ler birbirinin sertifikasını reddediyor | `yanki doctor` (`mesh`, `mesh-peers`, `clock`); düğüm logunda "Mesh TLS: refused" Warning'i ve parmak izi; `Test-NetConnection <eş> -Port 9443` |
 | İstemciler ara sıra 503 (`/sync`, geçmiş) ya da WebSocket `UNAVAILABLE` alıyor | Veritabanına o an ulaşılamadı: havuzdan bağlantı alınamadı (`connection`) ya da ifade başarısız oldu (`statement`) | Düğüm logunda olay 1091 (Warning): yer (`GET /api/v1/sync`, `ws SendMessage`, `ws replay page` …), aşama, tür (`pool_timeout`, `sql_error`), SQL hata numarası ve sınıfı, süre; saniyede en çok bir satır, sonraki satır arada yazılmayanların sayısını verir. Bağlantı aşamasında 1 ms'nin altında süren hata SQL'e gitmemiştir (havuzun önceki hatası). Belirteç, bağlantı dizesi ve sağlayıcının ileti metni yazılmaz |
@@ -2777,9 +2786,11 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
     gelir. Windows'un kendi sınırları: yalnız en az 60 saniyedir çalışan uygulama yeniden başlatılır; yükseltilmiş
     çalışan ve oturumdaki kullanıcıdan başka bir hesapla çalışan uygulama yeniden başlatılmaz; hatalı biten kurulumdan
     sonra yeniden başlatılıp başlatılmadığını Microsoft'un belgesi söylemez. Bu durumlarda kişi Yankı'yı kendisi açar
-    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma Microsoft'un belgesinden
-    çıkarılmıştır ve CI'da henüz görülmedi (koşucunun kabuğu yükseltilmiş çalışır). Kaldırmada da uygulama kaydolur;
-    kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
+    (ya da oturum açılınca başlatma açıksa bir sonraki oturumda açılır). Bu yeniden başlatma CI'da görüldü
+    (2026-12-08, `machineclose`: makine kurulumu aynı oturumdan yükseltilmiş güncellenince Yankı yeni sürümle, tek
+    örnek olarak ve öne gelmeden geri geldi; orada kabuk da kurulum da yükseltilmiş çalışıyordu, yani Windows bu
+    durumda yükseltilmiş uygulamayı da yeniden başlattı). Yükseltilmemiş bir kişinin oturumu laboratuvarda bakılacaktır.
+    Kaldırmada da uygulama kaydolur; kaldırmadan sonra Windows silinmiş dosyayı başlatamaz ve bir şey açılmaz.
 - **"Otomatik uygulama kapatmayı devre dışı bırak" ilkesi** (`DisableAutomaticApplicationShutdown`, makine ilkesi,
   `HKLM\Software\Policies\Microsoft\Windows\Installer`): 1 iken Windows Installer Yeniden Başlatma Yöneticisi'ni hiç
   kullanmaz, 2 iken yalnız kullanılan dosyaları bulmak için kullanır (Microsoft, "DisableAutomaticApplicationShutdown").
@@ -2938,10 +2949,12 @@ bunların hiçbiri yapılmaz (K13).
     yeniden başlatma için kaydolur, sayfanın işareti bir sonraki açılışta depodadır ve anın içinde yazılmıştır (zamanı
     Windows'un ilk sözünden sonra, `presence.session-grace` ve `process.exit` satırlarından öncedir: WebView2'nin
     süreçleri kabuktan uzun yaşadığından yalnız depoda olması anın verildiğini göstermez), kurulu dosya B'dir.
-    Koşucunun kabuğu yükseltilmiş çalıştığından Windows onu yeniden başlatmaz (`RmRestart`): yeniden başlatma burada
-    beklenmez ve gösterilmez (durum gözleminde ve kendi log satırında "NOT SHOWN" yazar; Yankı'nın geri geldiğini bu
-    durum kanıtlamaz); gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden. Gerçek bir kişinin yükseltilmemiş
-    oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan çalışan dağıtım aracı da (tek oturum).
+    Yeniden başlatma: Microsoft'un belgesi yükseltilmiş çalışan uygulamanın yeniden başlatılmadığını söyler
+    (`RmRestart`) ve koşucunun kabuğu yükseltilmiş çalışır; yine de durumun ilk koşusunda (2026-12-08) yeniden
+    başlatma geldi: tek örnek B, öne gelmeden. Gelirse tek örnek B olmalı, `--restarted` ile ve öne gelmeden; gelmezse
+    durum bunu gözleminde ve kendi log satırında "NOT SHOWN" diye yazar ve Yankı'nın geri geldiğini kanıtlamış sayılmaz.
+    Gerçek bir kişinin yükseltilmemiş oturumunda yeniden başlatma CI'da gösterilemez; SYSTEM olarak başka oturumdan
+    çalışan dağıtım aracı da (tek oturum).
 
   Her durum sert denetimdir: biri düşerse iş kırmızıdır ve tur orada durur. Tur nasıl biterse bitsin sonunda kendi
   güvenlik ağı koşar: paketin UpgradeCode'una ait, kullanıcıya ya da makineye kurulu kalan her ürünü ürün koduyla
@@ -2970,8 +2983,7 @@ kimlik sağlayıcısıyla oturum açma (koşucudaki oturum tohumlanmış kullan�
 WPAD (iki indirme yolu, vekil çözümleyici anahtarı açık ve kapalı, kimlik soran vekil); özel CA'lı https düğüm
 (koşucuda düğüm 127.0.0.1 üzerinde http'dir); standart (yönetici olmayan) hesapla yükseltme istemeden kurulum
 (koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup İlkesi, makine kapsamında güncellemenin BT'ce yapılması);
-1618 (başka kurulum sürerken); kabuk kapandıktan sonra başarısız olan bir kurulumdan sonra eski sürümün açılması
-`installfailed` ilk kez geçene kadar (2026-12-08'deki ilk koşusunda başarısız paket imzalanamadı, durum koşmadı);
+1618 (başka kurulum sürerken);
 imza anahtarının gerçek bir donanım modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki anahtar Windows'un
 yazılım anahtar deposundadır; bulunuşu ve kullanılışı aynı yoldandır); gerçek bildirimler ve sistem tarayıcısı;
 internete çıkışı olmayan makine. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir

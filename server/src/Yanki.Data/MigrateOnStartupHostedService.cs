@@ -50,7 +50,11 @@ internal sealed partial class MigrateOnStartupHostedService(
         await using var scope = scopeFactory.CreateAsyncScope();
         var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
 
-        var status = await runner.GetStatusAsync(cancellationToken);
+        // The status read is the first step of the migration, not a request: it waits as the lock and the migration do
+        // (a node must not fail its start because the database answered one read late).
+        var status = runner is EfMigrationRunner ef
+            ? await ef.GetStatusAsync(EfMigrationRunner.StartStatusCommandTimeout, cancellationToken)
+            : await runner.GetStatusAsync(cancellationToken);
         if (status.DatabaseExists && status.Pending.Count == 0)
         {
             LogUpToDate(logger, status.Applied.Count);
@@ -96,6 +100,9 @@ internal sealed partial class MigrateOnStartupHostedService(
         await using SqlCommand command = connections.NewCommand(
             "SELECT COALESCE(SUM(p.rows), 0) FROM sys.partitions AS p WHERE p.object_id = OBJECT_ID(@table) AND p.index_id IN (0, 1);",
             connection);
+
+        // A step of the start, like the status read before it: it waits as long as that read, not the hot-path budget.
+        command.CommandTimeout = (int)EfMigrationRunner.StartStatusCommandTimeout.TotalSeconds;
         command.Parameters.Add("@table", System.Data.SqlDbType.NVarChar, 256).Value = "dbo." + table;
         object? value = await command.ExecuteScalarAsync(cancellationToken);
         return value is long count ? count : 0;
