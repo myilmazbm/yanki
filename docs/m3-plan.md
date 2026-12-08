@@ -2119,6 +2119,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   derlemesi 0 uyarı, arama 88 / birim 667 / yük araçları 60 (bütün çözümün testleri 32afef4'te koşmuştu; o baştan beri
   sunucu kodu değişmedi). (C) ve (D) kapandı. **Kalan: (E) pilotun günlük satırları (son satır 2026-12-10) ve (F)
   gönderimden sonraki ilk CI koşusu.**
+  *(F) kapandı (2026-12-08).* `main` sahibin sözüyle ("gönder") 2026-12-08'de gönderildi; o günden beri doğrulanan her
+  baş gönderiliyor. İlk koşular kırmızıydı ve buldukları aynı gün düzeltildi (ayrıntı `docs/m4-plan.md`, "Gönderimden
+  sonraki ilk CI koşuları" ve sonraki kayıtlar): masaüstü kapsam adımı büyük gönderimde yanlış "dokunmuyor" dedi;
+  üçüncü taraf bildirim dosyası bir parmak izi gerideydi (yerel doğrulama betiği o denetimi koşmuyordu, artık koşuyor);
+  bir akışın konum belirleyicisi koşucuda iki öğeye uyuyordu; koşucunun iki yavaş işlemcisinde zamana duyarlı sunucu
+  ve web testleri düştü. Bunların çoğu testin kusuruydu; biri gerçek ürün kusuruydu (çalışan sekme, eski şemalı bir
+  sekmenin gecikmiş isteğine uygulamayı bırakıyordu; düzeltildi). Sonuç: `81dd42b` ve `4604a82f` başlarında CI'ın
+  dört işi de yeşil (sunucu: derleme ve bütün .NET testleri; kurulum betikleri; gerçek düğüme karşı akışlar; istemci
+  zinciri). Madde 1, 6 ve 7'nin "CI reddeder" ve "CI'da kapı" satırları artık bugünkü `main` üzerinde koşmuş işlere
+  dayanır. Masaüstü işleri M4'ündür ve orada izlenir. **Kalan yalnız (E): pilotun günlük satırları.**
 
 ## 4. İş paketleri
 
