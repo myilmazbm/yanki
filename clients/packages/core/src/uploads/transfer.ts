@@ -18,13 +18,19 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  * - `503 unavailable` is the server saying "wait" (the file share is out of reach, docs/protocol.md
  *   "Dosya hata kodları"): it does not count toward the attempts, so the upload keeps backing off at
  *   the cap for as long as the server says so and goes on by itself when it takes files again. It
- *   proves the request was answered, not lost: a part is sent again without a state read first (one
- *   request per waiting upload per cap interval, a part's whole body included, which the server
- *   reads and hashes before it answers), and the lost connections counted before it were not in a
- *   row, so it sets their count back to zero. What ends such a wait besides the server coming back:
- *   the abort (at once, also in the middle of a wait), the level, and every answer that is not `503
- *   unavailable`: the server's expiry is `410` (a part or the open session 24 hours after the open;
- *   once the completion has begun, the attachment row written, 7 days after that), a cancel
+ *   proves the request was answered, not lost, so the lost connections counted before it were not in
+ *   a row: it sets their count back to zero. **While the server says it cannot take files, no file
+ *   bytes go**: after a `503 unavailable` on a part or the completion the upload waits by reading its
+ *   state (one small request per waiting upload per back-off interval) and sends again only once the
+ *   state no longer carries `unavailable` ("Yükleme (T8)"). A state read that says so at a resume (a
+ *   reload, the person's retry, after a lost connection) waits the same way before any part. A "yes"
+ *   that the next send finds false again (two nodes that disagree for a moment, a flapping share)
+ *   doubles the "yes" answers in a row needed before the next send (2, 4, 8, at most 16), until a
+ *   part or the completion goes through. An older server never writes the flag: every "yes" is then
+ *   such a flap, and the same doubling bounds what it costs. What ends such a wait besides the server
+ *   coming back: the abort (at once, also in the middle of a wait), the level, and every answer that
+ *   is not `503 unavailable`: the server's expiry is `410` (a part or the open session 24 hours after
+ *   the open; once the completion has begun, the attachment row written, 7 days after that), a cancel
  *   elsewhere `404`. {@link TransferOptions.unavailableUsesAttempts} opts out (the thumbnail).
  * - Every call first asks {@link TransferOptions.allowed} (the effective feature level, "Düzey 4
  *   (T14)"): below it the upload stops as `network`, its session kept for a retry.
@@ -124,6 +130,8 @@ export interface TransferOptions {
 
 const BACKOFF = { initialMs: 1_000, maxMs: 30_000, factor: 2, jitter: 0.2 } as const;
 const DIGEST_RETRIES = 2;
+/** At most 2^4 = 16 "yes" answers in a row before a send, after flaps. */
+const MAX_FLAPS = 4;
 
 function failure(error: unknown, size: number, maxFileBytes: number): TransferError {
   if (error instanceof TransferError) return error;
@@ -143,8 +151,17 @@ const transient = (error: unknown): error is YankiApiError =>
   error instanceof YankiApiError && error.transient;
 
 /** The server asks the client to wait (`503 unavailable`; on the upload routes: the share). */
-const asksToWait = (error: YankiApiError): boolean =>
-  error.status === 503 && error.code === 'unavailable';
+const asksToWait = (error: unknown): error is YankiApiError =>
+  error instanceof YankiApiError && error.status === 503 && error.code === 'unavailable';
+
+/** A state read's `unavailable`, waited on as the `503` it stands for. */
+const unavailableState = (): YankiApiError =>
+  new YankiApiError({
+    reason: 'http',
+    status: 503,
+    code: 'unavailable',
+    message: 'the upload state says the server cannot take files now',
+  });
 
 /** The platform's `AbortSignal` (the sender's), seen through {@link AbortSignalLike}. */
 interface AbortEvents {
@@ -159,6 +176,10 @@ export class Transfer {
   /** Waits in a row (every transient failure): the back-off's step. */
   private waits = 0;
   private unavailable = false;
+  /** Sends answered `503 unavailable` right after a "yes" of the state, since the last progress. */
+  private flaps = 0;
+  /** The last send went on the state's "yes" (a `503 unavailable` to it is a flap). */
+  private onYes = false;
 
   constructor(
     private readonly options: TransferOptions,
@@ -186,7 +207,58 @@ export class Transfer {
   private moved(): void {
     this.failures = 0;
     this.waits = 0;
+    this.flaps = 0;
+    this.onYes = false;
     this.waitsOnServer(false);
+  }
+
+  /**
+   * After `503 unavailable` (`cause`) on a part or the completion of upload `id`, or a state read
+   * that said so: waits and reads the state, again and again, until it no longer says
+   * `unavailable` (as many times in a row as the flaps require). Sends nothing but state reads.
+   */
+  private async untilServerTakes(id: string, cause: YankiApiError): Promise<UploadState> {
+    const { api, signal } = this.options;
+    if (this.onYes) this.flaps = Math.min(this.flaps + 1, MAX_FLAPS);
+    this.onYes = false;
+    const needed = 2 ** this.flaps;
+    let yes = 0;
+    for (;;) {
+      await this.backOff(cause);
+      const state = await this.retrying(() => api.state(id, signal), false);
+      if (state.completed) return state;
+      yes = state.unavailable === true ? 0 : yes + 1;
+      if (yes >= needed) {
+        this.onYes = true;
+        return state;
+      }
+    }
+  }
+
+  /** The completion, repeated after transient failures; after `503 unavailable` it waits on the state. */
+  private async complete(id: string): Promise<UploadState> {
+    const { api, signal } = this.options;
+    for (;;) {
+      this.mayCall();
+      try {
+        const state = await api.complete(id, signal);
+        this.moved();
+        return state;
+      } catch (error) {
+        this.aborted();
+        if (!transient(error)) throw error;
+        if (asksToWait(error)) {
+          const state = await this.untilServerTakes(id, error);
+          if (state.completed) {
+            this.moved();
+            return state;
+          }
+          continue;
+        }
+        this.onYes = false;
+        await this.backOff(error);
+      }
+    }
   }
 
   /**
@@ -268,7 +340,7 @@ export class Transfer {
         if (state.completed && state.attachment !== undefined) return state.attachment;
         state = await this.sendMissing(state);
         try {
-          state = await this.retrying(() => api.complete(state.id, signal));
+          state = await this.complete(state.id);
         } catch (error) {
           // Some part is not recorded after all: read the truth and send it.
           if (!(error instanceof YankiApiError && error.code === 'parts_missing')) throw error;
@@ -281,7 +353,7 @@ export class Transfer {
   }
 
   /** Sends every part `receivedParts` does not list; after a transient failure, reads it again. */
-  private async sendMissing(state: UploadState): Promise<UploadState> {
+  private async sendMissing(state: UploadState, source = this.source): Promise<UploadState> {
     const { api, signal, sha256 } = this.options;
     const size = state.size;
     const count = Math.ceil(size / state.partBytes);
@@ -296,12 +368,17 @@ export class Transfer {
         }
       }
       if (next === 0) return state;
+      if (state.unavailable === true) {
+        // A resume or a state read after a lost connection: the server cannot take the part now.
+        state = await this.untilServerTakes(state.id, unavailableState());
+        continue;
+      }
       this.mayCall();
       const start = (next - 1) * state.partBytes;
       const end = Math.min(size, start + state.partBytes);
       let bytes: Uint8Array<ArrayBuffer>;
       try {
-        bytes = await this.source.read(start, end);
+        bytes = await source.read(start, end);
       } catch (cause) {
         throw new TransferError('unreadable', cause);
       }
@@ -326,10 +403,14 @@ export class Transfer {
         if (error instanceof TransferError) throw error;
         this.aborted();
         if (!transient(error)) throw error;
+        if (asksToWait(error)) {
+          // The server said "wait": no part goes until its state says it takes files again (the
+          // answer also says whether the part was recorded meanwhile).
+          state = await this.untilServerTakes(state.id, error);
+          continue;
+        }
+        this.onYes = false;
         await this.backOff(error);
-        // The server said "wait": the same part goes again (were it recorded meanwhile, its
-        // repeat is answered from SQL), with no state read in between.
-        if (asksToWait(error)) continue;
         // The answer may be lost: the server's record decides what goes next (the part may have
         // arrived). Its success is no progress: only a part or the completion resets the
         // failures in a row.
@@ -352,16 +433,16 @@ export class Transfer {
    * until its file is bound, so the caller cancels it with its file).
    */
   async thumbnail(fileId: string, source: UploadSource, mediaType: string): Promise<void> {
-    const { api, signal, sha256 } = this.options;
-    const state = await this.retrying(() =>
+    const { api, signal } = this.options;
+    let state = await this.retrying(() =>
       api.open({ previewOf: fileId, mediaType, size: source.size }, signal),
     );
     this.options.onOpened?.(state.id);
-    const bytes = await source.read(0, source.size);
-    const digest = await sha256(bytes);
-    await this.retrying(() => api.putPart(state.id, 1, bytes, digest, signal));
+    // The same part loop as a file's: no body goes while the server says it cannot take files.
+    state = await this.sendMissing(state, source);
+    if (state.completed) return;
     try {
-      await this.retrying(() => api.complete(state.id, signal));
+      await this.complete(state.id);
     } catch (error) {
       if (!(error instanceof YankiApiError && error.status === 409 && error.code === 'conflict'))
         throw error;
