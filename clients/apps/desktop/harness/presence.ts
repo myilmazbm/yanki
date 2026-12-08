@@ -954,6 +954,19 @@ async function handOff(
 }
 
 /**
+ * A second launch is a person's act: its show makes one explicit request for the foreground (`ui::ask_foreground`),
+ * and on the runner (no recent input, the foreground lock has expired) Windows grants it. A refusal fails the flow
+ * even when the window came to the front another way: that request is the one a person's act relies on.
+ */
+function granted(seen: Record<string, unknown>): Record<string, unknown> {
+  if (seen.foregroundGranted !== true)
+    throw new Error(
+      `${String(seen.label)}: the shell's one request for the foreground was not granted: ${JSON.stringify(seen)}`,
+    );
+  return seen;
+}
+
+/**
  * The window really activated, then another program in front of it (a CI runner only: `DESKTOP_REAL_FOCUS=1`; on the
  * owner's machine the shell's window never takes the focus). Read while active; a message while the other program is
  * in front is not; activated again from a second launch, read.
@@ -1004,7 +1017,9 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
       let at = Date.now();
       await shell.second([]);
       handOffs.push(
-        await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
+        granted(
+          await handOff(shell, 'activated', at, (e) => e.active === true && e.foreground === true),
+        ),
       );
       const first = await readAgain(room, 'activated', trayCount(shell));
       const base = trayCount(shell);
@@ -1023,7 +1038,7 @@ async function focus(ctx: Context): Promise<Record<string, unknown>> {
       other.kill();
       at = Date.now();
       await shell.second([]);
-      handOffs.push(await handOff(shell, 'activated again', at, (e) => e.active === true));
+      handOffs.push(granted(await handOff(shell, 'activated again', at, (e) => e.active === true)));
       const again = await readAgain(room, 'activated again', base);
       observer.close();
       return { handOffs, first, unread, again };
