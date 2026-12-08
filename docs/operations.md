@@ -137,6 +137,39 @@ sonlandırıyorsa `external_tls: true` kullanın ve dosyaları hiç oluşturmay�
 
 ### 4.1 Tek sunucu (küçük kurulum ve laboratuvar)
 
+**Önce veritabanı ve servis hesabı (DBA).** Servis ilk açılışında veritabanına kendi hesabıyla girer; o hesabın girişi ve
+veritabanında kullanıcısı yoksa düğüm çalışır ama hazır olmaz (`/readyz` 503, `sql` girdisi "SQL error 4060" ya da
+"18456"). Kurulum betiği SQL'de kimseye yetki vermez. Bu yüzden sıra şudur: DBA veritabanını **boş olarak** kurar, servis
+hesabına giriş, kullanıcı ve iki rol verir, kurulumu yapacak yöneticiye veritabanında `db_owner` verir; sonra kurulum
+betiği çalışır, `yanki migrate` şemayı bu boş veritabanına kurar ve servis ilk açılışında hazır olur (laboratuvarın kurulum
+denetimi bu sırayla geçti, `docs/m4-measurements.md` §9.2). SQL Server'da, DBA olarak (`sysadmin` ya da `securityadmin` ile
+`dbcreator`), adları kendi ortamınızınkilerle değiştirerek:
+
+```sql
+CREATE DATABASE [Yanki];
+CREATE LOGIN [CORP\yanki$] FROM WINDOWS;          -- servis hesabı (gMSA)
+CREATE LOGIN [CORP\yanki-admin] FROM WINDOWS;     -- kurulumu yapan yönetici; girişi zaten varsa bu satırı atlayın
+GO
+USE [Yanki];
+CREATE USER [CORP\yanki$] FOR LOGIN [CORP\yanki$];
+ALTER ROLE db_datareader ADD MEMBER [CORP\yanki$];
+ALTER ROLE db_datawriter ADD MEMBER [CORP\yanki$];
+CREATE USER [CORP\yanki-admin] FOR LOGIN [CORP\yanki-admin];
+ALTER ROLE db_owner ADD MEMBER [CORP\yanki-admin];
+GO
+```
+
+Servis LocalSystem olarak çalışıyorsa (yalnız laboratuvar) SQL Server'a bilgisayar hesabıyla gelir: giriş ve kullanıcı
+`[CORP\<makine-adı>$]` içindir. Veritabanını DBA değil kurulumu yapan yönetici kuracaksa (`dbcreator` ile `yanki migrate`
+onu kendisi oluşturur), betiği `-NoStart` ile çalıştırın, DBA yukarıdaki `USE [Yanki]` bölümünün servis hesabı satırlarını
+çalıştırsın, sonra `Start-Service Yanki` ve hazır olduğunu görün:
+
+```powershell
+Invoke-WebRequest https://yanki.corp.example:8443/readyz -UseBasicParsing   # 200; 503 ise gövde düşen denetimi söyler
+```
+
+Her iki yolda servis bir kez başlar; yeniden başlatma gerekmez.
+
 ```powershell
 .\deploy\windows\Install-Yanki.ps1 `
     -ServiceAccount 'CORP\yanki$' `
@@ -158,9 +191,22 @@ aşağıda "MSI yükü"; projenin lisansı `LICENSE.txt` olarak ve `THIRD-PARTY-
 durur), `appsettings.json`'ı şablondan üretir, `yanki migrate` ile şemayı uygular, servisi
 **Automatic (Delayed Start)** olarak `"<InstallDir>\yanki.exe" --data-dir "<DataDir>"`
 komut satırıyla kaydeder, kurtarma eylemlerini 5 sn / 10 sn / 30 sn olarak ve hata bayrağını ayarlar (aşağıda
-"Kurtarma ayarları"), güvenlik duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır ve `yanki doctor`
-çalıştırır. Servis başlamazsa (ya da Running bildirip 5 sn içinde düşerse) `doctor` yine
+"Kurtarma ayarları"), güvenlik duvarı kurallarını ekler (`Set-YankiFirewall.ps1`), servisi başlatır, düğümün **hazır**
+olmasını bekler ve `yanki doctor` çalıştırır. Servis başlamazsa (ya da Running bildirip 5 sn içinde düşerse) `doctor` yine
 çalışır, betik hata verir ve `<DataDir>\logs`'u gösterir.
+
+*Hazır olmayı beklemek (M4).* Çalışan servis hazır demek değildir. Betik servisi başlattıktan sonra düğümün `/readyz`'ini en
+çok `-ReadyTimeoutSeconds` (varsayılan 120) boyunca sorar. Soru bu makineden sorulur: düğümün `Urls`'ündeki ilk `http`
+adresi, yoksa ilk `https` adresi; joker (`+`, `*`, `0.0.0.0`, `[::]`) ya da bir ad yerine `127.0.0.1` (hiçbir adın
+çözülmesi gerekmez), bir IP adresi yazılmışsa o adres. `https`'te sertifika yalnız bu soru için denetlenmez (düğümün
+sertifikası genel adı taşır, `127.0.0.1`'i değil; soruyla hiçbir şey gönderilmez). Hazır, HTTP 200 ve gövdede `Healthy` ya
+da `Degraded` demektir (yük dengeleyicinin kuralı); başka her yanıt hazır değildir. Düğüm süresinde hazır olmazsa betik
+düşen denetimleri düğümün kendi yazdığı gibi basar (ör. `sql: Unhealthy: SQL Server accepted this node's login but would
+not open the database for it (SQL error 4060) …`), `doctor`'ı yine çalıştırır ve **2** koduyla biter ("Installed, NOT
+READY"). Çıkış kodları: 0 kuruldu (ve `-NoStart` yoksa hazır), 2 kuruldu ve çalışıyor ama hazır değil, 1 (fırlatılan
+hata) başka her şey. Bir dağıtım aracı 2'yi başarı saymamalıdır. `-WhatIf` bekleme adımını hedef adresiyle yazar.
+`Urls` yalnız `<DataDir>\appsettings.json` ve `appsettings.Local.json`'dan okunur; başka yerden gelen bir `Urls` (ortam
+değişkeni) için betik varsayılan `https://+:8443`'ü sorar.
 
 Var olan bir düğümde betik `<DataDir>\appsettings.json`'ı **korur** (bunu tek satırla
 söyler); dosya yalnızca `-ConfigOnly` veya `-Force` ile, zaman damgalı bir yedek alınarak
@@ -176,7 +222,7 @@ verin.
 
 **MSI yolu** (kurumsal dağıtım araçları için). MSI dosyaları kurar, servisi **durmuş**
 olarak kaydeder ve Olay Günlüğü kaynağını oluşturur; `appsettings.json` yazmaz, güvenlik
-duvarına dokunmaz ve servisi başlatmaz. Sıra:
+duvarına dokunmaz ve servisi başlatmaz. Veritabanı ve servis hesabı yukarıdaki gibi önceden hazırlanır. Sıra:
 
 ```powershell
 # msiexec bir GUI programıdır: PowerShell onu beklemeden sonraki satıra geçer. -Wait ile
@@ -189,6 +235,7 @@ if ($p.ExitCode -ne 0) { throw "msiexec exited with $($p.ExitCode); see install.
 & 'C:\Program Files\Yanki\yanki.exe' migrate --data-dir 'D:\YankiData'
 .\deploy\windows\Set-YankiFirewall.ps1
 Start-Service Yanki
+Invoke-WebRequest https://yanki.corp.example:8443/readyz -UseBasicParsing   # 200 olmalı; 503 ise gövde düşen denetimi söyler
 & 'C:\Program Files\Yanki\yanki.exe' doctor --data-dir 'D:\YankiData'
 ```
 
@@ -260,7 +307,8 @@ Bilinen açıklar:
   başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını gösterdi; sonuncusu çalışan
   düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2). Açılmakta olan düğüme
   verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; `docs/m4-measurements.md`
-  §9.3).
+  §9.3). Bu sürümde düzeltildi (açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, §12.5; bir bütünleştirme
+  testi açılışın üç anında sınar); gerçek serviste bir sonraki laboratuvar penceresinde yeniden görülecek.
 - MSI'nin kendi servis durdurması boşaltmayı (`DrainSeconds`, varsayılan 30 sn) beklemek
   için tasarlanmamıştır. **Bir kez ölçüldü** (2026-11-25, laboratuvar VM'i, Windows Server
   2025): çalışan bir düğümde `msiexec /x … /qn /norestart` 31,3 sn sonra 0 koduyla çıktı;
@@ -351,7 +399,9 @@ derler ve iş akışı yapıtı olarak yayımlar. El ile tetiklenen çalıştır
 yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir.
 
 **Kabul testi.** `deploy\windows\Test-YankiInstall.ps1` her iki yolu gerçekten kurar ve
-`/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,
+`/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); M4'ten beri betik yolunda `Install-Yanki.ps1`'in 0
+ile bittiğini (2: kuruldu, hazır değil) ve iki yolda da `/readyz`'in 200 döndüğünü denetler (veritabanını ve servis
+hesabının kullanıcısını yukarıdaki sırayla önceden hazırlayın; bu denetimler henüz gerçek bir kurulumda koşmadı); iki yolda da gecikmeli otomatik başlatmayı,
 5/10/30 sn kurtarma ayarını, hata bayrağını ve `Stop-Service`'in 0 ile bitip yeniden başlatılmadığını, betik yolunda
 ayrıca indeks klasörünün korumalı ACL'ini, `msalruntime.dll`'in kurulmadığını ve `LICENSE.txt` ile
 `THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler 2026-12-08'de laboratuvarın sınama düğümünde,
@@ -368,9 +418,12 @@ Server 2025, SQL Server 2022) yükseltme alt adımıyla birlikte tüm denetimler
 ise o Windows kimliğiyle) çalışır: veritabanı yoksa oluşturur (`dbcreator`), varsa üzerinde
 `db_owner` gerekir (`ALTER DATABASE … READ_COMMITTED_SNAPSHOT` ve şema değişiklikleri); kilit
 için `master`'da `sp_getapplock` kullanır. Servis hesabı (gMSA) şema değiştirmez: veritabanında
-bir login/kullanıcı ile `db_datareader` ve `db_datawriter` yeterlidir.
-`Test-YankiPrerequisites.ps1` SQL'i betiği çalıştıran hesapla dener, gMSA ile değil; gMSA
-login'ini DBA ile ayrıca doğrulayın. Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
+bir login/kullanıcı ile `db_datareader` ve `db_datawriter` yeterlidir; bunları kurulumdan **önce** DBA verir (komutlar bu
+bölümün başında). `Test-YankiPrerequisites.ps1` ve `yanki doctor` SQL'i onları çalıştıran hesapla dener, gMSA ile değil
+(`doctor`'ın `sql` satırı `checkedAs` ile kimi denediğini yazar); servis hesabının girip giremediğini düğümün kendi
+`/readyz`'i söyler: girişi reddedilirse `sql` girdisi "refused this node's login (SQL error 18456)", veritabanını
+açamazsa "would not open the database for it (SQL error 4060)", okuma hakkı yoksa "SQL error 229" der (hesap, sunucu ve
+veritabanı adı yazılmaz; düğüm logunda olay 1093). Şemayı DBA uyguluyorsa ona `yanki migrate`'i (veya
 `-SkipMigrate` ile kurulum sonrası) çalıştırtın.
 
 **SQL dosyaları ve disk.** `yanki migrate` veritabanını sunucunun `model` ayarlarıyla oluşturur (64 MB'lık otomatik
@@ -1166,8 +1219,8 @@ Bugün var olan denetimler (tam liste):
 | `search-feed` | (`search` rolünde) `Yanki:Search:FeedRecheckMarginMs` `Yanki:Cluster:MaxClockSkewMs`'ten büyük ve `FeedMarginMs`'ten küçük mü (değilse Warning: sıra dışı commit olan satır yaklaşık `FeedMarginMs` sonra aranabilir olur; 0 bilerek kapatmadır) |
 | `search-retention` | (`search` ya da `worker` rolünde) `message_changes` saklama süresi ölçülen en uzun yeniden kurmadan uzun mu (değilse Error), bir günlük kesinti payı kalıyor mu (değilse Warning); hazır olmayan arama düğümleri (Warning; saklama süresinden uzun süredir yazılmamış satırlar artık olmayan süreçlerindir, yok sayılır ve ayrıca listelenir) |
 | `files-share` | (M4; `api` ya da `worker` rolünde) Dosya payı (§13): `doctor`'ın çalıştığı kimlikle kök, yazma, diske boşaltma, yeniden adlandırma, geri okuma, silme ve gecikme (bir adım başarısızsa Error, 500 ms'den yavaşsa Warning); çalışan hizmetin kendi kimliğiyle kaydettiği son denetim (`file_share_checks`: başarısızsa Error, kayıt yoksa ya da 5 dakikadan eskiyse Warning). Pay yazılmamışsa Warning |
-| `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
-| `sql` | Veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
+| `files-scanner` | (M4) Kötü amaçlı yazılım taraması (§14): tarama açık mı, AMSI sağlayıcısı kayıtlı mı, bu `worker` düğümünün geçerli bir kanıtı var mı ve hangi boyut için (yoksa Error: `yanki doctor --prove-scanner`; pay yazılmamış düğümde Warning, §14.4), hangi düğümler tarar ve yayınlar, son 24 saatte taranamayan (varsa Warning) ve taranmayan dosya sayısı. Kendisi tarama yapmaz |
+| `sql` | `doctor`'ın hangi hesapla bağlandığı (`checkedAs`: çalıştıran kişinin Windows kimliği ya da bağlantı dizesindeki SQL girişi; servis hesabı değildir, servisin girip giremediğini `/readyz` söyler), veritabanına erişim (ana bağlantı dizesiyle ve oturum denetimi havuzunun `Application Name`'iyle; ikincisi reddedilirse Error, `docs/configuration.md` "Oturum denetimi havuzu"), beklenen ayarlar (`READ_COMMITTED_SNAPSHOT` ve `AUTO_UPDATE_STATISTICS_ASYNC` açık; kapalıysa uyarı, `docs/data-model.md` "İstatistikler") ve bekleyen göçler (bekleyen göç uyarıdır: `yanki migrate`) |
 
 Mesh eşleri ve `jobs` gecikmesi (M2) ve LiveKit (M5) denetimleri ilgili
 özellikle gelir; SQL'e göre saat kayması denetimi M2 için açık bir iştir. Disk alanı ve saat
@@ -1182,7 +1235,8 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Belirti | Muhtemel sebep | Bakılacak yer |
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
-| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5) | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
+| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5). İstenen bir durdurma (açılış sırasında gelen dahil) bu satırları üretmez | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğünde (kaynak `Yanki`) aynı olay 3851 numarasıyla (M4'ten önceki sürümlerde başka bir numarayla, §12.5). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
+| (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `Restart-Service Yanki` ve `/readyz`. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
@@ -1620,8 +1674,15 @@ için Information düzeyinde bir log satırı yazılır.
 anda görevi başarısız biten bir hizmet varsa (hata ya da durma istenmeden gelen iptal) süreç **4** (`ServiceFailed`) koduyla çıkar; servis olarak çalışırken Hizmet Denetim
 Yöneticisi'ne son `SERVICE_STOPPED` durumunda **1067** bildirilir (aşağıda, "Sistem günlüğünde ne görünür"; SCM sürecin dönüş
 değerini değil bu durumu okur). Operatörün ya da
-SCM'nin istediği durdurma, açılışını bitirmiş düğümde, 0 ile biter; açılmakta olan düğümde bugün 4 ile biter ve
-kurtarma eylemi onu yeniden başlatır (laboratuvarda görüldü, `docs/pilot.md` açık A2). Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
+SCM'nin istediği durdurma 0 ile biter ve yeniden başlatılmaz: düğüm açılışını bitirmişken de, **henüz açılırken** de
+(M4; laboratuvarda 2026-12-08'de açılmakta olan düğüme gelen `Stop-Service` düğümü 4 ile bitirmiş ve SCM onu yeniden
+başlatmıştı, bu sürümde düzeltildi; gerçek serviste bir sonraki laboratuvar penceresinde yeniden görülür). Kural tektir:
+durdurma başladığı anda başarısız biten bir hizmet yoksa durdurma istenmiştir; sonradan gelen iptaller, durdurmanın süresi
+(`ShutdownTimeout`) dolsa bile, durdurmanındır. Açılış sırasında istenen durdurmada host açılışın kalanını bırakır; düğüm
+logunda (ve Uygulama günlüğünde) çerçevenin kendi "Hosting failed to start" Error satırı `TaskCanceledException` ile
+görünebilir: bu bir arıza değildir, 3851 yazılmaz, süreç 0 ile biter. Açılışın kendisi başka bir sebeple başarısızsa (port
+kullanımda, sertifika kullanılamıyor, bir hizmet açılırken hata veriyor) süreç bugünkü gibi 1 ile biter; durdurma
+istenmeden iptal edilen bir açılış da 1'dir. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
 kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarlar, bölüm 4.1 "Hata bayrağı"). Mesh döngüsünün
 kendi korumasındaki bir çöküş (Critical log, JSON logda `Fatal`; host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
@@ -1640,8 +1701,8 @@ service."* Yani düğümün kendini durdurduğu yerde 7023'ün ardından 7031 de
 kendini durdurmuştur; 7023 olmadan yalnız 7031/7034 varsa süreç gerçekten çökmüştür (bu laboratuvarda görülmedi). `sc.exe query Yanki` durmuş
 serviste `WIN32_EXIT_CODE` alanında 1067 gösterir. Sürecin kendi kodu 4 kalır (komut satırında `yanki serve` ya da süreci izleyen
 bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (JSON logda `Fatal`, logging düzeyi Critical; düşen hizmetin ya da
-mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`, düzeyi Error) yer alır; oradaki olay numarası 3851
-değildir (laboratuvarda 62525), metinle aranır. Kurtarma eylemleri bu durumda çalışır
+mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`, düzeyi Error, olay numarası **3851**) yer alır
+(aşağıda "Uygulama günlüğünün olay numaraları"). Kurtarma eylemleri bu durumda çalışır
 (hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
 
 **Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
@@ -1655,6 +1716,17 @@ ayarlıyken Error verir. Prova `deploy\windows\Invoke-YankiFaultDrill.ps1` ile y
 değişkeni yalnız durmuş servisin ortamına koyar, servisin 1067 ile bitip yeni bir süreçte yeniden başladığını görür,
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
 -RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
+
+**Uygulama günlüğünün olay numaraları (M4).** Düğüm Warning ve üstü satırlarını Uygulama günlüğüne (kaynak `Yanki`) de
+yazar. Düğümün kendi kodunun bir olay numarası taşıyan satırı orada **aynı numarayla** görünür (3851, 1091, 4000, 4316 …):
+bu kılavuzdaki numaralar bir izleme kuralında (System Center, Event Forwarding, `Get-WinEvent -FilterHashtable
+@{LogName='Application'; ProviderName='Yanki'; Id=3851}`) kullanılabilir. Düğümün numaraları 1–49.999 aralığındadır
+(bugün hepsi 5.000'in altında). Numarası olmayan satırlar ve çerçevenin, kütüphanelerin satırları (onların küçük
+numaraları kütüphaneden kütüphaneye çakışır) 50.000–65.535 aralığında, ileti kalıbından türetilen bir numara alır: aynı
+metin her süreçte aynı numarayı alır, hiçbir zaman düğümün bir numarasına denk gelmez. M4'ten önceki sürümler numarayı
+ileti kalıbından türetiyordu (laboratuvarda 3851, 62525 olarak görünmüştü): eski bir düğümde kural numarayla değil
+kaynak ve metinle yazılır. Bilinen eski bir çakışma: M0–M2'nin birkaç numarası iki alanda birden kullanılıyor (1001–1005
+göç ve gerçek zamanlı log, 1101, 2101–2105 oturumlar ve gelen çerçeveler); bunlarda numaranın yanında metne de bakın.
 
 ---
 
@@ -1698,7 +1770,8 @@ erişilemez bulunca) düğüm logu olay **4000**'i (Warning) yazar; `/readyz` 20
 paya bakmaz. Bir denetim geçince olay **4001** (Information) yazılır ve dosya uçları yeniden çalışır. Bir denetim
 `ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır (ölü bir SMB payında bir dosya çağrısı çok daha
 uzun bloklanabilir; o bekleyişi istekler değil denetim öder). Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
-davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir.
+davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir; o
+düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yoktur, §14.4).
 
 ### 13.3 Pay kesintisinde ne olur
 
@@ -2002,7 +2075,11 @@ da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir 
 
 Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; takılı çağrı varsa, sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
 Defender'ın durumu kapalı/pasif diyorsa Error; kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24
-saatte taranamayan dosya varsa Warning.
+saatte taranamayan dosya varsa Warning. **Pay yazılmamış düğümde** (`Yanki:Files:ShareUnc` boş: dosyalar o düğümde kapalıdır,
+yükleme ve indirme 503 verir) satır `files-share` satırından sert değildir (M4): Error olacak her durum Warning olur, ileti
+"Files are off on this node (Yanki:Files:ShareUnc is not set), so nothing is scanned here; once a share is configured this is
+an error: …" diye başlar ve asıl sebebi yazar, ayrıntılarda `share: not configured` görünür. Pay yazılır yazılmaz satır yine
+yukarıdaki gibidir. Dosyalarla açılacak bir düğümde §14.2'nin adımları payla birlikte yapılır.
 
 ### 14.5 Kullanıcılar için durumlar
 
