@@ -130,8 +130,6 @@ export interface TransferOptions {
 
 const BACKOFF = { initialMs: 1_000, maxMs: 30_000, factor: 2, jitter: 0.2 } as const;
 const DIGEST_RETRIES = 2;
-/** At most 2^4 = 16 "yes" answers in a row before a send, after flaps. */
-const MAX_FLAPS = 4;
 
 function failure(error: unknown, size: number, maxFileBytes: number): TransferError {
   if (error instanceof TransferError) return error;
@@ -151,17 +149,8 @@ const transient = (error: unknown): error is YankiApiError =>
   error instanceof YankiApiError && error.transient;
 
 /** The server asks the client to wait (`503 unavailable`; on the upload routes: the share). */
-const asksToWait = (error: unknown): error is YankiApiError =>
-  error instanceof YankiApiError && error.status === 503 && error.code === 'unavailable';
-
-/** A state read's `unavailable`, waited on as the `503` it stands for. */
-const unavailableState = (): YankiApiError =>
-  new YankiApiError({
-    reason: 'http',
-    status: 503,
-    code: 'unavailable',
-    message: 'the upload state says the server cannot take files now',
-  });
+const asksToWait = (error: YankiApiError): boolean =>
+  error.status === 503 && error.code === 'unavailable';
 
 /** The platform's `AbortSignal` (the sender's), seen through {@link AbortSignalLike}. */
 interface AbortEvents {
@@ -176,10 +165,8 @@ export class Transfer {
   /** Waits in a row (every transient failure): the back-off's step. */
   private waits = 0;
   private unavailable = false;
-  /** Sends answered `503 unavailable` right after a "yes" of the state, since the last progress. */
+  /** The state's "yes" answers acted on since the last progress (each send they let go failed). */
   private flaps = 0;
-  /** The last send went on the state's "yes" (a `503 unavailable` to it is a flap). */
-  private onYes = false;
 
   constructor(
     private readonly options: TransferOptions,
@@ -208,7 +195,6 @@ export class Transfer {
     this.failures = 0;
     this.waits = 0;
     this.flaps = 0;
-    this.onYes = false;
     this.waitsOnServer(false);
   }
 
@@ -217,10 +203,8 @@ export class Transfer {
    * that said so: waits and reads the state, again and again, until it no longer says
    * `unavailable` (as many times in a row as the flaps require). Sends nothing but state reads.
    */
-  private async untilServerTakes(id: string, cause: YankiApiError): Promise<UploadState> {
+  private async untilServerTakes(id: string, cause?: YankiApiError): Promise<UploadState> {
     const { api, signal } = this.options;
-    if (this.onYes) this.flaps = Math.min(this.flaps + 1, MAX_FLAPS);
-    this.onYes = false;
     const needed = 2 ** this.flaps;
     let yes = 0;
     for (;;) {
@@ -229,44 +213,25 @@ export class Transfer {
       if (state.completed) return state;
       yes = state.unavailable === true ? 0 : yes + 1;
       if (yes >= needed) {
-        this.onYes = true;
+        // A 503 to the send this "yes" lets go is a flap: the next wait needs twice as many (at most 16).
+        this.flaps = Math.min(this.flaps + 1, 4);
         return state;
       }
     }
   }
 
-  /** The completion, repeated after transient failures; after `503 unavailable` it waits on the state. */
-  private async complete(id: string): Promise<UploadState> {
-    const { api, signal } = this.options;
-    for (;;) {
-      this.mayCall();
-      try {
-        const state = await api.complete(id, signal);
-        this.moved();
-        return state;
-      } catch (error) {
-        this.aborted();
-        if (!transient(error)) throw error;
-        if (asksToWait(error)) {
-          const state = await this.untilServerTakes(id, error);
-          if (state.completed) {
-            this.moved();
-            return state;
-          }
-          continue;
-        }
-        this.onYes = false;
-        await this.backOff(error);
-      }
-    }
+  /** The completion; after `503 unavailable` it waits on the state ({@link retrying}). */
+  private complete(id: string): Promise<UploadState> {
+    return this.retrying(() => this.options.api.complete(id, this.options.signal), true, id);
   }
 
   /**
    * Waits the back-off of the failures in a row; ends as `network` once those that count are too
    * many. `503 unavailable` does not count: the wait goes on at the cap while the server says so.
+   * No `error`: a state read said `unavailable`, which stands for that `503`.
    */
-  private async backOff(error: YankiApiError): Promise<void> {
-    const wait = asksToWait(error);
+  private async backOff(error?: YankiApiError): Promise<void> {
+    const wait = error === undefined || asksToWait(error);
     this.waitsOnServer(wait);
     if (wait && this.options.unavailableUsesAttempts !== true) {
       // Answered: the connection works, so the losses before this answer were not in a row.
@@ -279,7 +244,7 @@ export class Transfer {
     // The step stops growing at the cap (2^5 s > 30 s).
     this.waits = Math.min(this.waits + 1, 6);
     const delay = Math.max(
-      error.retryAfterMs ?? 0,
+      error?.retryAfterMs ?? 0,
       backoffDelayMs(this.waits - 1, BACKOFF, this.options.random),
     );
     await this.sleep(delay);
@@ -305,8 +270,10 @@ export class Transfer {
   /**
    * `call`, again after each transient failure. `progress`: its success proves the upload moves on
    * and resets the failures in a row (a part, the completion, the open); a state read does not.
+   * `waitOn` (the completion of that upload): after `503 unavailable` the call waits on the state
+   * ({@link untilServerTakes}) instead of going again; a state that says completed is the answer.
    */
-  private async retrying<T>(call: () => Promise<T>, progress = true): Promise<T> {
+  private async retrying<T>(call: () => Promise<T>, progress = true, waitOn?: string): Promise<T> {
     for (;;) {
       this.mayCall();
       try {
@@ -316,6 +283,14 @@ export class Transfer {
       } catch (error) {
         this.aborted();
         if (!transient(error)) throw error;
+        if (waitOn !== undefined && asksToWait(error)) {
+          const state = await this.untilServerTakes(waitOn, error);
+          if (state.completed) {
+            this.moved();
+            return state as T;
+          }
+          continue;
+        }
         await this.backOff(error);
       }
     }
@@ -370,7 +345,7 @@ export class Transfer {
       if (next === 0) return state;
       if (state.unavailable === true) {
         // A resume or a state read after a lost connection: the server cannot take the part now.
-        state = await this.untilServerTakes(state.id, unavailableState());
+        state = await this.untilServerTakes(state.id);
         continue;
       }
       this.mayCall();
@@ -409,7 +384,6 @@ export class Transfer {
           state = await this.untilServerTakes(state.id, error);
           continue;
         }
-        this.onYes = false;
         await this.backOff(error);
         // The answer may be lost: the server's record decides what goes next (the part may have
         // arrived). Its success is no progress: only a part or the completion resets the
