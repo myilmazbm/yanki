@@ -1361,6 +1361,25 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 13:49Z, `2e9e234b`: dosya ve tarayıcı paketi, yenilenen kilit ve kurulum paketiyle;
   .NET 1.965 test ve 20 atlanan (sözleşme 150, bütünleştirme 837, arama 103, birim 797, yük araçları 78), web 45 akış,
   kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **Altıncı CI turu (2026-12-08, `66590d7a`): dosya ve kurulum paketleri koşucuda ilk kez koştu; yedi kırmızının
+  hepsi bir pakete ya da hazır bir düzeltmeye bağlandı.** Bilinen ve düzeltmesi bu kayıtla birleşen ikisi: çekirdeğin
+  dosya testi (`m4-ci-core-files-test`) ve `focus` akışı (`m4-desktop-focus-flow`: akış artık iki ikinci başlatmadan
+  önce de başka bir programın önde olduğunu görür ve önde bırakır, sayacı olması gereken değerle karşılaştırır,
+  devretmeyen başlatmayı ve kilitli ya da kopuk koşucu oturumunu adıyla söyler). Bilinen ve düzeltmesi birleşmeyi
+  bekleyen: dosya yolu testinin oturum satırı sayımı (`m4-ci-upload-session-row`: **ürün doğru, test erken sayıyordu**;
+  oturum satırı, hüküm yazılıp duyurulduktan sonra denetim işinin son adımı olarak silinir, bilerek; geride kalan
+  satırın maliyeti yoktur; veri modeli belgesi artık bu sırayı söyler). Yeni dördü: (1) bir uç nokta testinde düğüm
+  "açılmadan çıktı" ve (2) çok düğümlü bir testte gönderim "hizmet geçici olarak kullanılamıyor" yanıtını aldı:
+  `m4-ci-server-tests-3` (çalışıyor) ikisinin de testin mi ürünün mü kusuru olduğunu kanıtıyla söyler (yavaş
+  makinede açılamayan düğüm birinci derecede ürün kusuru olurdu); (3) web'in dosyalarda klavyeyle gezinme akışı resmin
+  "aç" düğmesini 15 sn'de bulamadı: `m4-files-followups`'ın turuna verilir (aynı akışlar); (4) güncelleme turunun yeni
+  adımı için bilerek bozulan paket imzalanamadı (koşumun değiştirme betiği dosyayı açık tutuyordu; geliştirme
+  makinesindeki ön denetim imzacının yerine dosyayı tek başına istemeyen bir vekil kullandığı için bunu göremezdi):
+  `m4-update-round-failpkg` (çalışıyor) koşumu düzeltir ve iki yeni adımı yeniden okur. Kurulum provası ve turun
+  `installrefused`'a kadarki adımları yine geçti.
+- **`main` doğrulandı** (2026-12-08 14:13Z, `630981ac`: çekirdek testi ve `focus` akışı düzeltmeleriyle; .NET 1.965
+  test ve 20 atlanan, web 45 akış, kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB;
+  kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
