@@ -1738,8 +1738,12 @@ export async function updateReal(ctx: Context): Promise<Record<string, unknown>>
             markerKept,
         };
       } finally {
-        const removedM = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-machine');
-        ctx.log(`machineclose: the per-machine copy removed (msiexec /x ${String(removedM)})`);
+        // B if the update went ahead, A if it did not (the other one answers that it is not installed).
+        const removedB = await msiexec(['/x', msiB, '/qn', '/norestart'], 'uninstall-machine-b');
+        const removedA = await msiexec(['/x', msiA, '/qn', '/norestart'], 'uninstall-machine-a');
+        ctx.log(
+          `machineclose: the per-machine copy removed (msiexec /x B ${String(removedB)}, /x A ${String(removedA)})`,
+        );
       }
     },
   );
