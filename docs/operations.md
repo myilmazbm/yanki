@@ -307,12 +307,37 @@ koşullarla gelen malzeme (üçüncü taraf lisans dosyası, gömülü kaynak, i
 dosyaya derleniyor ya da bağlanıyorsa karar bekler (statik bağlanan WebView2 yükleyicisi gibi); yalnız testler, örnekler
 ya da ölçümlerdeyse raporlanır ve metni çoğaltılır. Okunmamış malzeme okunana kadar karar bekler; okuma, üreteçteki iki
 listeden birine (`REVIEWED_OTHER_TERMS`, `REVIEWED_BUNDLED`) dosya adlarıyla yazılır. Karar bekleyen paketler dosyada
-"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık
-altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her paket için karar (değiştirmek, çıkarmak
-ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz karşılanmadı**: dosyada "Decision pending" başlığı
-altında paketler var (yanki.exe'de Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı;
-web uygulamasında `isbot`; masaüstü uygulamasında MPL-2.0 lisanslı `option-ext` ve WebView2 yükleyicisini statik
-bağlanan ikili olarak getiren `webview2-com-sys`).
+"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir (başlık yalnız bekleyen paket varken çıkar). Kod 2
+bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her
+paket için karar (değiştirmek, çıkarmak ya da koşullarıyla kabul etmek) sahibindir.
+
+*Sahibin kararıyla kabul edilenler.* Sahibin kabul ettiği paketler üreteçte tek bir listede (`ACCEPTED_BY_OWNER`) adıyla
+ve kabul edilen lisansın kimliğiyle durur: ekosistem, paketin tam adı, karar tarihi, nerede dağıtıldığı, gözetilen koşul ve
+kimlik. Kimlik, paketin bildirdiği lisans ifadesidir (SPDX); paket yalnız bir lisans dosyasını gösteriyorsa o dosyanın adı
+ve baytlarının SHA-256 özetidir (NuGet paketinde ayrıca yanında kurulan yerel dosyaların listesi); bir Rust paketinde
+ayrıca onu karar bekletmiş malzemedir (dosya yollarıyla) ve varsa üretecin dışarıdan çoğalttığı lisans metninin özeti.
+Sürüm kimliğe girmez: aynı kimlikle gelen yeni bir sürüm kabul edilmiş kalır, bir bağımlılık güncellemesi yayını
+durdurmaz. Lisans ifadesi ya da metni değişen, başka koşullarla yeni malzeme getiren ya da listede olmayan paket eskisi gibi
+karar bekler ve çıkış kodu yine 2'dir; ad öneki, büyük/küçük harf farkı ya da sürüm aralığı kabul sayılmaz. Kabul edilen
+paketler dosyada "Accepted by the owner's decision" başlığı altında tarih, kullanıldığı yer, lisans ve koşulla birer
+satırda listelenir; metinleri aşağıda çoğaltılır. `option-ext` (MPL-2.0) satırı, dağıtılan sürümün kaynak kodunun nereden
+alınacağını paketin kendi bilgilerinden yazar (crates.io'daki sürüm sayfası, `Cargo.lock`'taki özetiyle paket arşivi,
+bildirdiği depo ve yayımlandığı commit). `webview2-com-sys`'in statik bağladığı WebView2 yükleyicisi için WebView2 SDK'sının
+lisans metni, paketin derlendiği SDK sürümünün nuget.org'daki `Microsoft.Web.WebView2` paketinden alınıp
+`scripts/licenses/Microsoft.Web.WebView2-LICENSE.txt` olarak depodadır (ilk satırı paketi, sürümü ve dosyayı adlandırır);
+paket başka bir SDK sürümüne geçerse üreteç kod 1 ile durur ve metin o sürümün paketinden yenilenir.
+Microsoft.Identity.Client.NativeInterop'un yalnız yönetilen kısmı dağıtılır: yerel aracı kütüphanesi `msalruntime.dll`
+kurulmaz (MSI dışarıda bırakır, `Test-Msi.ps1` denetler).
+
+2026-12-08 itibarıyla karar bekleyen paket yoktur: o gün "Decision pending" altındaki beş paketi (yanki.exe'de
+Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop; web uygulamasında `isbot`; masaüstü
+uygulamasında `option-ext` ve `webview2-com-sys`) sahip koşullarıyla kabul etti ve üreteç 0 ile biter. Kural aynen
+geçerlidir: dosyada "Decision pending" başlığı altında paket varken `v*` sürüm etiketi konmaz. Kuralı bir denetim uygular:
+`node scripts/gen-third-party-notices.mjs --check --release` önce `--check`'in yaptığını yapar, sonra kayıtlı dosyanın
+üretilen kısmında "Decision pending" başlığı ya da "Taken under" sütununda "decision pending" yazan bir Rust paketi varsa
+paketleri yazar ve 2 ile biter (`--release` tek başına reddedilir). CI onu yalnız sürüm etiketinde, kurulum paketi
+yüklenmeden hemen önce çalıştırır (`ci.yml`'de `msi` işi, `desktop.yml`'de `desktop` işi): bekleyen paket varken etiketin
+iki MSI'ı yüklenmez. Etiketin konmasını engellemez; düz `--check` bekleyen paket yüzünden `main`'i kırmızıya çevirmez.
 
 Rust standart kütüphanesinin bildirimleri bir kişinin hatırlamasına bırakılmaz: masaüstü kurulum paketinin derlemesi,
 yürütülebilir dosyayı derleyen araç zincirinin kendi dosyasını (`rustc --print sysroot` altında
@@ -2583,7 +2608,8 @@ bunların hiçbiri yapılmaz (K13).
   kurmadan denetimi (Rust standart kütüphanesinin bildirimleri dahil). Önbellek (indirilen kutular ve derleme çıktıları)
   yalnız `main`'e gönderimde yazılır, etikette hiç okunmaz; çekme isteğinin yazabileceği önbellek GitHub'ın kuralıyla
   yalnız o isteğe görünür. Paket yalnız sürüm etiketinde yüklenir: imzasızdır ve içindeki kabuk hiçbir güncelleme
-  anahtarına güvenmez (kendini hiç güncellemez); sürüm, `THIRD-PARTY-NOTICES.md`'deki "Decision pending" kararını bekler.
+  anahtarına güvenmez (kendini hiç güncellemez); `THIRD-PARTY-NOTICES.md`'de "Decision pending" altında paket varken
+  sürüm çıkmaz (§4.1, "Çıkış kodu 2").
 - **`desktop-install`** (Windows; yaklaşık 50–65 dakika; masaüstüne dokunan `main` gönderiminde, her sürüm etiketinde,
   elle başlatmada ve haftada bir (pazartesi 04:23 UTC, varsayılan dalda: barındırılan görüntünün değişmesi gönderim
   olmadan da görünsün); çekme isteğinde hiçbir zaman): çıkış kriterinin 5. satırının kanıtı. Koşucuda yalnız o koşu için

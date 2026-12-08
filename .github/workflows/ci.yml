@@ -56,6 +56,9 @@ jobs:
       - name: Check the third-party notices
         run: node scripts/gen-third-party-notices.mjs --check
 
+      - name: Test the notices generator's decisions
+        run: node --test scripts/gen-third-party-notices.test.mjs
+
       # -m:1 keeps MSBuild single-node: the runners are 2-core and node reuse has caused
       # flaky file locks on Windows.
       - name: Build
@@ -336,10 +339,20 @@ jobs:
         shell: pwsh
         run: ./deploy/windows/msi/Test-Msi.ps1 -RehearseService -AcknowledgeServiceInstall
 
+      # Build-Msi.ps1's publish left the server's restore output for win-x64; the gate reads the
+      # restore output the server job's check reads, so it restores as that job does first.
+      - name: Release gate of the third-party notices
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          dotnet restore server/Yanki.slnx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/gen-third-party-notices.mjs --check --release
+
       # Only release tags publish the package. A manual run is a rehearsal: on a public
       # repository its artifact would be a public download of an MSI. The package carries the
-      # licence and the third-party notices; a release still waits for the owner's decision on
-      # the dependencies under "Decision pending" in THIRD-PARTY-NOTICES.md (docs/pilot.md, section 0).
+      # licence and the third-party notices; a release waits while THIRD-PARTY-NOTICES.md lists a
+      # package under "Decision pending" (docs/operations.md 4.1), and the gate step above enforces it.
       - name: Upload MSI
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7

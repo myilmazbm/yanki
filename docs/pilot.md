@@ -19,7 +19,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 |---|---|---|---|
 | A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
 | A2 | Düğümü bilerek düşürmenin yolu artık var (arıza tatbikatı, `Yanki:Operations:FaultDrillAfterSeconds`) ve prova onu kullanır, ama prova gerçek bir servis kurulumunda henüz koşmadı. | "Kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm yeniden başlatılır" ancak `Test-Msi.ps1 -RehearseService` CI'da (ya da atılabilir bir VM'de) koşunca kanıtlanır (§3.6). | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
-| A3 | Bazı bağımlılıklar için sahibin kararı bekleniyor: `THIRD-PARTY-NOTICES.md` dosyasının "Decision pending" bölümünde listelenenler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2"). | Bir sürüm etiketi ve dışarıya MSI dağıtımı yapılmaz. | Pilot kurumun içinde, depodan derlenen yayınla kurulabilir; dağıtım kararı sahibindir. |
+| A3 | Kapandı: karar bekleyen beş bağımlılığı sahip 2026-12-08'de koşullarıyla kabul etti; `THIRD-PARTY-NOTICES.md` onları "Accepted by the owner's decision" bölümünde koşullarıyla listeler ve karar bekleyen paket yoktur. Lisansı ya da getirdiği malzeme değişen ya da yeni gelen bir paket yine karar bekler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2" ve "Sahibin kararıyla kabul edilenler"). | – | – |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 
 ## 1. Sahibin kararları ve tedarik edilecekler (yöneticinin karşılaştığı sırayla)
