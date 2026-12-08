@@ -1380,6 +1380,25 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 14:13Z, `630981ac`: çekirdek testi ve `focus` akışı düzeltmeleriyle; .NET 1.965
   test ve 20 atlanan, web 45 akış, kabuk 68 test iki kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB;
   kalan yok).
+- **Yedinci CI turu (2026-12-08, `bc4c044d`): CI'ın dört işi yeşil, masaüstü kabuk işi ilk kez bütünüyle yeşil.**
+  `focus` koşucuda geçti ve satırları beklenen gibidir: ikinci başlatmadan önce başka bir program önde ve kabuk "etkin
+  değil" diyor; ikinci başlatmada kabuğun tek açık isteği verildi (`foregroundGranted: true`, neden `PersonAct`),
+  pencere önde ve açık sohbet okundu; ikinci bir program öne geçince gelen mesaj okunmadı; sonraki ikinci başlatmada
+  yine verildi. Böylece kabuğun ön plan kuralı iki yönüyle de koşucuda kanıtlıdır: kendi kendine gösterilen pencere ön
+  planı almaz (`basics`), kişinin işi pencereyi olağan istekle öne getirir (`focus`). Kalan tek kırmızı güncelleme
+  turunun yeni adımıydı (bozulan paketin imzalanması).
+  `m4-update-round-failpkg` birleşti (yazıldı, bağımsız okundu, düzeltildi). Neden kanıtlandı: değiştirme betiği paketi
+  aynı süreçte imzalıyordu ve Windows Installer'ın otomasyon nesneleri (özet bilgisi ve her görünüm) çöp toplayıcı
+  çalışana dek dosyayı açık tutuyordu. Artık değişiklik kendi sürecinde yapılır ve o süreç biter; kopya ayrı bir
+  süreçte geri okunur (yalnız iki tabloda birer satır fazla, paket kodu kendisinin, başka her şey gerçek paketle
+  aynı); dosyanın tek başına açılabildiği görülür; ancak ondan sonra imzalanır (imzacının çevresinde yeniden deneme
+  yok). Geç başarısızlığın bizim eylemimizden geldiği Windows Installer'ın kendi olay kaydıyla doğrulanır. Tur, hangi
+  adımda düşerse düşsün, sonunda paketin kurulu kalan her ürününü ürün koduyla kaldırır ve neyi kaldırdığını yazar
+  (önceki düşüşte eski sürüm koşucuda kurulu kalmıştı). Koşumun komut çıktısı artık alt sürecin boruları kapanınca
+  okunur (çıkışta okumak eksik çıktı verebiliyordu).
+  `m4-ci-upload-session-row` birleşti (yukarıda).
+- **`main` doğrulandı** (2026-12-08 15:15Z, `40581acd`: .NET 1.965 test ve 20 atlanan, web 45 akış, kabuk 68 test iki
+  kez, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
