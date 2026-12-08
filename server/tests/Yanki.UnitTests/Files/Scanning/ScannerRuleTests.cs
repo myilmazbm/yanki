@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Yanki.Core.Domain;
 using Yanki.Files.Scanning;
@@ -8,8 +9,11 @@ namespace Yanki.UnitTests.Files.Scanning;
 /// The two rules a regression would turn into a silent "clean" (M4 plan T13): how an AMSI answer is read, and when a
 /// node's proof is valid. Plus one harmless call to the real AMSI where a provider is registered (no test string).
 /// </summary>
-public sealed class ScannerRuleTests
+public sealed class ScannerRuleTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    /// <summary>HRESULT_FROM_WIN32(ERROR_NOT_READY): what AMSI answers when Defender is registered with real-time protection off.</summary>
+    private const int DeviceNotReady = unchecked((int)0x80070015);
+
     private static readonly DefenderStatusReading Active = new("Normal", true, true, true);
     private static readonly ScannerProvider Provider = new("{2781761E-28E0-4109-99FE-B9D127C57AFE} Example", "4.18.1.0 example.dll");
 
@@ -27,6 +31,8 @@ public sealed class ScannerRuleTests
     [InlineData(0, int.MinValue, ScanVerdict.Malware)] // unsigned in amsi.h: 0x80000000 is above 32768
     [InlineData(unchecked((int)0x80070057), 1, ScanVerdict.Error)] // a failed call is an error whatever the result says
     [InlineData(1, 0, ScanVerdict.Error)] // S_FALSE is not S_OK
+    [InlineData(unchecked((int)0x80070015), 0, ScanVerdict.Error)] // "the device is not ready" (a provider that is off) with a CLEAN result
+    [InlineData(unchecked((int)0x80070015), 1, ScanVerdict.Error)] // ... or with NOT_DETECTED: still no scan
     public void An_AMSI_answer_is_read_by_the_documented_rule(int hresult, int result, ScanVerdict expected) =>
         Assert.Equal(expected, AmsiResults.Interpret(hresult, result));
 
@@ -137,14 +143,28 @@ public sealed class ScannerRuleTests
         }
     }
 
+    /// <summary>
+    /// A harmless buffer is never called harmful, and never called anything but an error when the provider did not
+    /// scan. Where the provider answers (S_OK), the answer must be "no detection". Where it is registered but answers
+    /// with an error (a GitHub-hosted runner: Defender is installed with real-time protection off, and AMSI answers
+    /// 0x80070015, "the device is not ready"), the scanner's result must be the error verdict: that is what makes the
+    /// product end the case as a machine without a working scanner (docs/operations.md 14; K5): the proof attempt
+    /// records "not detected", so files end "not scanned", and a check job that meets the error with a proof in hand
+    /// ends the file "could not be scanned". Which case ran is written to the test's output.
+    /// </summary>
+    /// <remarks>
+    /// What an "S_OK, not detected" from a provider that did not really scan would mean is not this test's to decide:
+    /// that is why "no detection" is never "clean" without the node's proof (<see cref="ScannerProofs"/>).
+    /// </remarks>
     [Fact]
-    public void The_real_scanner_reads_a_harmless_buffer_without_calling_it_anything_but_no_detection()
+    public void The_real_scanner_answers_a_harmless_buffer_with_no_detection_or_with_an_error_never_anything_else()
     {
         using var scanner = new AmsiScanner();
         ScannerProvider? provider = scanner.ReadProvider();
         if (provider is null)
         {
-            return; // No AMSI provider on this machine: nothing to call (the job then ends files "not scanned").
+            output.WriteLine("No AMSI provider is registered here: nothing to call (the job then ends files \"not scanned\").");
+            return;
         }
 
         using ScanBuffer buffer = ScanBuffer.Allocate(4096);
@@ -153,8 +173,18 @@ public sealed class ScannerRuleTests
 
         ScanResult result = scanner.Scan(buffer, "yanki-unit-test");
 
-        Assert.Equal(0, result.HResult);
-        Assert.Equal(ScanVerdict.NoDetection, result.Verdict);
         Assert.Equal(provider, scanner.ReadProvider());
+        if (result.HResult == 0)
+        {
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The provider answered: AMSI_RESULT {result.Result}, verdict {result.Verdict}."));
+            Assert.Equal(ScanVerdict.NoDetection, result.Verdict);
+            return;
+        }
+
+        // Only the one error a registered provider that is off gives is accepted: any other HRESULT (E_INVALIDARG from a
+        // broken call, for example) would turn every scan into "could not be scanned" and must fail here.
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The provider did not scan: HRESULT 0x{result.HResult:X8}, verdict {result.Verdict}."));
+        Assert.Equal(DeviceNotReady, result.HResult);
+        Assert.Equal(ScanVerdict.Error, result.Verdict);
     }
 }

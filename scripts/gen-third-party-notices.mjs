@@ -6,6 +6,12 @@
 //
 //   node scripts/gen-third-party-notices.mjs           rewrite the generated part
 //   node scripts/gen-third-party-notices.mjs --check   exit 1 when the file's package lists differ from the inputs
+//   node scripts/gen-third-party-notices.mjs --check --release
+//                                                      the release gate: what --check does, then exit 2 when the
+//                                                      committed file lists a package as pending (releaseGate below);
+//                                                      CI runs it on release tags before an installer is uploaded.
+//                                                      Plain --check never fails for a pending package, so a decision
+//                                                      that takes days does not turn main red; --release alone is refused
 //
 // Inputs, read locally; the script makes no network request:
 //   server/src/Yanki.Server/obj/project.assets.json    the restore output of yanki.exe (`dotnet restore server/Yanki.slnx`)
@@ -26,7 +32,8 @@
 // each is used), so CI can run it right after `dotnet restore`.
 //
 // Exit codes: 0 done (or up to date); 1 the file is behind (--check) or an input is missing; 2 generated, but a package
-// is pending: the owner must decide on it before a release. One rule for NuGet, npm and crates: a package is pending
+// is pending: the owner must decide on it before a release (under --check --release: the file is up to date, but it
+// lists a pending package). One rule for NuGet, npm and crates: a package is pending
 // only when it is distributed (it ends up in yanki.exe or next to it, in the published web application, or compiled
 // into the desktop executable) AND either its licence is not plainly permissive, or it brings material or binaries
 // under other or unstated terms into the distributed program. Everything else that deserves a look is reported and
@@ -39,6 +46,20 @@
 //     found to be tests, examples, benches or build-machine tools only (REVIEWED_OTHER_TERMS, REVIEWED_BUNDLED).
 // Material inside a crate that is compiled into the executable and has not been read yet counts as unstated terms:
 // pending until someone reads it and records the reading in one of those two lists.
+//
+// The owner's decisions (ACCEPTED_BY_OWNER): a package the rule above makes pending is accepted only when it is in that
+// list by its exact ecosystem and name AND the licence identity the list records is the one the package ships: the SPDX
+// expression where the package states one, the SHA-256 of the licence file's bytes where it only points at a file, the
+// native files a NuGet package lays down, and for a crate every piece of material that made it pending (the expression
+// when it is not plainly permissive; bundled files and other-terms files, by path, that a reading found compiled in).
+// The version is not part of the identity: an update under the same identity stays accepted. Anything else (a changed
+// expression or text, new material, a package not in the list) is pending as before, and the exit code is 2 as before.
+// An accepted package is listed under "Accepted by the owner's decision" with the condition the project observes.
+//
+// Licence texts the generator adds from outside a package (COMPANION_LICENSES): the WebView2 SDK's licence for the loader
+// that webview2-com-sys links statically, committed under scripts/licenses/ from Microsoft's own package of the SDK
+// version the crate was built from. The generator stops with exit code 1 when the crate's SDK version is not the version
+// the committed text names, so that the text is renewed when the crate moves.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -68,6 +89,8 @@ const WEB_HEADING = '## The web application';
 const DESKTOP_HEADING = '## The desktop application';
 const DESKTOP_OTHER_HEADING = '## The desktop application: crates of other targets';
 const FINGERPRINT_LABEL = 'Cargo.lock and Cargo.toml fingerprint';
+const PENDING_HEADING = '## Decision pending';
+const TEXTS_HEADING = '## Licence and notice texts';
 
 // Licences that need nothing but their text (and a NOTICE file where the package has one) to be redistributed.
 const PERMISSIVE = new Set([
@@ -103,7 +126,93 @@ const REVIEWED_LICENSE_FILES = new Map([
   ['Lucene.Net.Analysis.Common', 'Apache-2.0'],
 ]);
 
+const WEBVIEW2_LOADER_FILES = [
+  'arm64/WebView2Loader.dll',
+  'arm64/WebView2Loader.dll.lib',
+  'arm64/WebView2LoaderStatic.lib',
+  'x64/WebView2Loader.dll',
+  'x64/WebView2Loader.dll.lib',
+  'x64/WebView2LoaderStatic.lib',
+  'x86/WebView2Loader.dll',
+  'x86/WebView2Loader.dll.lib',
+  'x86/WebView2LoaderStatic.lib',
+];
+
+// The owner's decisions on packages that the rule makes pending (see the head of this file). `identity` is what was
+// accepted; the generator compares it with what the package ships, field by field, and a difference makes the package
+// pending again. `condition` is what the project observes for it, printed in the file.
+export const ACCEPTED_BY_OWNER = [
+  {
+    ecosystem: 'nuget',
+    name: 'Microsoft.Data.SqlClient.SNI.runtime',
+    decided: '2026-12-08',
+    where: 'yanki.exe',
+    identity: {
+      licenseFile: 'LICENSE.txt',
+      sha256: '9335e8bad875dd7be4eebd55d2335eb6433d1cea61aadb3817af7807bef8932a',
+      natives: ['Microsoft.Data.SqlClient.SNI.dll'],
+    },
+    condition:
+      'its Distributable Code terms (reproduced below): the native library is shipped unmodified, in object code form, ' +
+      "only as part of yanki.exe's program files and never on its own, and Microsoft's trademarks are not used in the " +
+      "product's name",
+  },
+  {
+    ecosystem: 'nuget',
+    name: 'Microsoft.Identity.Client.NativeInterop',
+    decided: '2026-12-08',
+    where: 'yanki.exe',
+    identity: {
+      licenseFile: 'LICENSE',
+      sha256: '0fe665c2ada5962fd01190ab5b2947b9a9d2c625a9f8225577441eb3256e14e3',
+      natives: ['msalruntime.dll'],
+    },
+    condition:
+      'only the managed assembly is distributed, unmodified (it comes with Microsoft.Data.SqlClient); the native broker ' +
+      'library msalruntime.dll is not installed: the MSI excludes it and Install-Yanki.ps1 leaves it out, and the install ' +
+      'test (deploy/windows/msi/Test-Msi.ps1) checks that it is absent',
+  },
+  {
+    ecosystem: 'npm',
+    name: 'isbot',
+    decided: '2026-12-08',
+    where: 'web application',
+    identity: { expression: 'Unlicense' },
+    condition: 'a public-domain dedication that asks for nothing; its text is reproduced below as the package ships it',
+  },
+  {
+    ecosystem: 'cargo',
+    name: 'option-ext',
+    decided: '2026-12-08',
+    where: 'desktop application, compiled in',
+    identity: { expression: 'MPL-2.0', material: [] },
+    sourcePointer: true,
+    condition:
+      'MPL-2.0 section 3.2: the crate is compiled in unmodified, its licence text is reproduced below, and the recipient is ' +
+      'told where the source code of exactly the distributed version is',
+  },
+  // The SDK package's NOTICE.txt (Antlr3.Runtime, StringTemplate4) covers its tools/wv2winrt code generator only, not the
+  // loader: the crate's x64/WebView2LoaderStatic.lib is byte-identical to the package's build/native/x64 copy (1.0.3800.47)
+  // and names neither component, so nothing of NOTICE.txt is reproduced.
+  {
+    ecosystem: 'cargo',
+    name: 'webview2-com-sys',
+    decided: '2026-12-08',
+    where: 'desktop application, compiled in',
+    identity: {
+      expression: 'MIT',
+      material: [{ kind: 'bundled', files: WEBVIEW2_LOADER_FILES }],
+      companionSha256: '0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55',
+    },
+    condition:
+      "Microsoft's WebView2 loader (x64/WebView2LoaderStatic.lib) is linked statically and unmodified; the WebView2 SDK's " +
+      'licence, which asks binary redistributions to reproduce its notice, is reproduced below from the SDK package the ' +
+      'crate was built from',
+  },
+];
+
 const check = process.argv.includes('--check');
+const release = process.argv.includes('--release');
 
 function fail(message) {
   console.error(`gen-third-party-notices: ${message}`);
@@ -247,6 +356,9 @@ function describeNugetPackage(pkg) {
     return {
       ...pkg,
       license: reviewed ?? `see ${license.value} in the package`,
+      // The licence's identity for the owner's decisions: the file's name and the SHA-256 of its bytes as shipped.
+      licenseFile: license.value,
+      licenseSha256: text === undefined ? undefined : createHash('sha256').update(readFileSync(path)).digest('hex'),
       copyright,
       licenseText: text,
       notices,
@@ -490,7 +602,7 @@ function readCargoLock() {
     .digest('hex');
   const crates = entries
     .filter((entry) => entry.source)
-    .map((entry) => ({ name: entry.name, version: entry.version }))
+    .map((entry) => ({ name: entry.name, version: entry.version, source: entry.source, checksum: entry.checksum }))
     .sort((a, b) => compareOrdinal(`${a.name}@${a.version}`, `${b.name}@${b.version}`));
   return { crates, fingerprint };
 }
@@ -540,7 +652,7 @@ function readDesktopCrates(lockCrates) {
   const metadata = JSON.parse(cargo(['metadata', '--format-version', '1', '--filter-platform', DESKTOP_TARGET]));
   const linked = cargoTree('normal,no-proc-macro');
   const built = cargoTree('normal,build');
-  const inLock = new Set(lockCrates.map((crate) => `${crate.name}@${crate.version}`));
+  const inLock = new Map(lockCrates.map((crate) => [`${crate.name}@${crate.version}`, crate]));
   const crates = [];
   for (const pkg of metadata.packages) {
     if (!pkg.source) continue; // the shell itself
@@ -554,6 +666,9 @@ function readDesktopCrates(lockCrates) {
       expression: pkg.license ?? undefined,
       licenseFile: pkg.license_file ?? undefined,
       authors: pkg.authors ?? [],
+      repository: pkg.repository ?? undefined,
+      source: pkg.source,
+      checksum: inLock.get(id).checksum,
       dir: dirname(pkg.manifest_path),
     });
   }
@@ -618,21 +733,12 @@ const REVIEWED_BUNDLED = new Map([
   [
     'webview2-com-sys',
     {
-      files: [
-        'arm64/WebView2Loader.dll',
-        'arm64/WebView2Loader.dll.lib',
-        'arm64/WebView2LoaderStatic.lib',
-        'x64/WebView2Loader.dll',
-        'x64/WebView2Loader.dll.lib',
-        'x64/WebView2LoaderStatic.lib',
-        'x86/WebView2Loader.dll',
-        'x86/WebView2Loader.dll.lib',
-        'x86/WebView2LoaderStatic.lib',
-      ],
+      files: WEBVIEW2_LOADER_FILES,
       linked: true,
       note:
         "Microsoft's WebView2 loader from the WebView2 SDK, as binaries; on the MSVC target x64/WebView2LoaderStatic.lib is " +
-        'linked statically into the executable. The crate states no licence for them and carries no licence text',
+        'linked statically into the executable. The crate states no licence for them and carries no licence text; the ' +
+        "SDK's own licence is reproduced from scripts/licenses (COMPANION_LICENSES)",
     },
   ],
 ]);
@@ -744,6 +850,12 @@ function standardLicenseText(id, holder) {
  */
 function describeCrate(crate) {
   const reasons = [];
+  // One cause per reason, in a form the owner's decisions compare (ownerAcceptance): what made the crate pending.
+  const causes = [];
+  const pend = (message, cause) => {
+    reasons.push(message);
+    causes.push(cause);
+  };
   const looks = [];
   const files = crateFiles(crate.dir, (name) => LICENSE_FILE.test(name) && !/\.spdx$/i.test(name)).map((path) => {
     const text = readText(join(crate.dir, path));
@@ -771,7 +883,7 @@ function describeCrate(crate) {
   const permissive = tree ? spdxOptions(tree).filter((option) => option.every((id) => PERMISSIVE.has(id))) : [];
   const option = permissive.find((ids) => ids.every((id) => textsFor(id).length > 0)) ?? permissive[0];
   const used = option?.join(' AND ');
-  if (!used) reasons.push(tree ? 'not plainly permissive' : `no SPDX expression (${license})`);
+  if (!used) pend(tree ? 'not plainly permissive' : `no SPDX expression (${license})`, { kind: tree ? 'licence' : 'no-spdx' });
 
   const chosen = [];
   const notices = [];
@@ -807,8 +919,9 @@ function describeCrate(crate) {
     if (ids.length > 0 && ids.every((id) => PERMISSIVE.has(id))) return looks.push(message);
     const reviewed = REVIEWED_OTHER_TERMS.get(crate.name);
     const same = reviewed && reviewed.path === file.path && reviewed.ids.join(',') === ids.join(',');
-    if (!same) return reasons.push(`${message}, not read yet`);
-    return (reviewed.linked ? reasons : looks).push(`${message}: ${reviewed.note}`);
+    if (!same) return pend(`${message}, not read yet`, { kind: 'other-terms', path: file.path, ids, read: false });
+    if (reviewed.linked) return pend(`${message}: ${reviewed.note}`, { kind: 'other-terms', path: file.path, ids, read: true });
+    return looks.push(`${message}: ${reviewed.note}`);
   };
   for (const file of top) {
     if (chosen.includes(file)) continue;
@@ -826,13 +939,68 @@ function describeCrate(crate) {
   if (bundled.length > 0) {
     const reviewed = REVIEWED_BUNDLED.get(crate.name);
     const same = reviewed && reviewed.files.length === bundled.length && reviewed.files.every((path, i) => path === bundled[i]);
-    if (!same) reasons.push(`bundles native code or binaries, not read yet: ${bundled.join(', ')}`);
-    else (reviewed.linked ? reasons : looks).push(`${bundled.join(', ')}: ${reviewed.note}`);
+    if (!same) pend(`bundles native code or binaries, not read yet: ${bundled.join(', ')}`, { kind: 'bundled', files: bundled, read: false });
+    else if (reviewed.linked) pend(`${bundled.join(', ')}: ${reviewed.note}`, { kind: 'bundled', files: bundled, read: true });
+    else looks.push(`${bundled.join(', ')}: ${reviewed.note}`);
   }
 
+  const companion = COMPANION_LICENSES.get(crate.name)?.(crate);
+
   // Pending only when distributed: a crate used at build time or not built keeps its reasons in the report.
-  return { ...crate, license, used, text, notices, reasons, looks, pending: crate.use === 'compiled in' && reasons.length > 0 };
+  return { ...crate, license, used, text, notices, companion, reasons, causes, looks, pending: crate.use === 'compiled in' && reasons.length > 0 };
 }
+
+/**
+ * The WebView2 SDK version webview2-com-sys was built from: its bindings name the SDK's target product version
+ * (CORE_WEBVIEW_TARGET_PRODUCT_VERSION, "<browser major>.0.<build>.<patch>", the SDK being 1.0.<build>.<patch>), and the
+ * loader DLL the crate ships next to the static library of the target (same SDK, same folder) carries the SDK version in
+ * its version resource (UTF-16); the two must agree. The static library itself carries no version string.
+ */
+function webview2SdkVersion(crate) {
+  const bindings = join(crate.dir, 'src', 'bindings.rs');
+  const product = existsSync(bindings)
+    ? /CORE_WEBVIEW_TARGET_PRODUCT_VERSION\s*:[^=]*=\s*windows_core::w!\("\d+\.0\.(\d+)\.(\d+)"\)/.exec(readFileSync(bindings, 'utf8'))
+    : undefined;
+  if (!product) fail(`${crate.name} ${crate.version}: no CORE_WEBVIEW_TARGET_PRODUCT_VERSION in src/bindings.rs; read the crate and renew COMPANION_LICENSES.`);
+  const version = `1.0.${product[1]}.${product[2]}`;
+  const loader = join(crate.dir, 'x64', 'WebView2Loader.dll');
+  if (!existsSync(loader) || !readFileSync(loader).includes(Buffer.from(`\0${version}\0`, 'utf16le'))) {
+    fail(`${crate.name} ${crate.version}: its bindings name WebView2 SDK ${version}, but x64/WebView2Loader.dll does not carry that version.`);
+  }
+  return version;
+}
+
+/**
+ * A licence text committed under scripts/licenses with a first line "<package> <version>, <file> ..." that names where it
+ * was taken from; the rest is the text as the package ships it, byte for byte. Its SHA-256 is of those bytes.
+ */
+function committedLicense(file, packageId, version, crate) {
+  const path = join(licenseDir, file);
+  if (!existsSync(path)) fail(`scripts/licenses/${file} is missing (the licence text for ${crate.name}).`);
+  const bytes = readFileSync(path);
+  const newline = bytes.indexOf(0x0a);
+  const first = bytes.subarray(0, newline < 0 ? bytes.length : newline).toString('utf8').replace(/\r$/, '');
+  const named = new RegExp(`^${packageId.replace(/\./g, '\\.')} (\\S+), (\\S+) `).exec(first);
+  if (!named) fail(`scripts/licenses/${file}: the first line must name ${packageId}, its version and the file the text was taken from.`);
+  if (named[1] !== version) {
+    fail(
+      `${crate.name} ${crate.version} is built from ${packageId} ${version}, but scripts/licenses/${file} holds the text of ` +
+        `${named[1]}: take LICENSE.txt from ${packageId} ${version} on nuget.org and renew the file and the accepted identity.`,
+    );
+  }
+  const body = bytes.subarray(newline + 1);
+  return {
+    title: `Licence: the WebView2 SDK (${packageId} ${version}, ${named[2]})`,
+    from: `${packageId} ${version}, ${named[2]}`,
+    text: body.toString('utf8').replace(/\r\n?/g, '\n').trimEnd(),
+    sha256: createHash('sha256').update(body).digest('hex'),
+  };
+}
+
+// Licence texts from outside a crate that the crate's distributed material needs, by crate name.
+const COMPANION_LICENSES = new Map([
+  ['webview2-com-sys', (crate) => committedLicense('Microsoft.Web.WebView2-LICENSE.txt', 'Microsoft.Web.WebView2', webview2SdkVersion(crate), crate)],
+]);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Licences
@@ -904,6 +1072,90 @@ function licenseTextOf(pkg, used) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The owner's decisions
+
+const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+
+/**
+ * Whether the owner's decision covers a pending package: { entry, accepted, why }. `entry` is the list's entry for the
+ * exact ecosystem and name (undefined when there is none); `accepted` is true only when every field of the recorded
+ * identity equals what the package ships and every cause that made the package pending is one the decision named;
+ * `why` says what differs.
+ */
+export function ownerAcceptance(pkg, accepted = ACCEPTED_BY_OWNER) {
+  const entry = accepted.find((item) => item.ecosystem === pkg.ecosystem && item.name === pkg.name);
+  if (!entry) return { entry, accepted: false, why: 'not in the owner\'s accepted list' };
+  const id = entry.identity;
+  const no = (why) => ({ entry, accepted: false, why });
+  if (pkg.ecosystem === 'nuget') {
+    if (!id.licenseFile || pkg.licenseFile !== id.licenseFile) return no(`its licence file is ${pkg.licenseFile ?? 'none'}, the decision names ${id.licenseFile}`);
+    if (!id.sha256 || pkg.licenseSha256 !== id.sha256) return no(`its ${id.licenseFile} has SHA-256 ${pkg.licenseSha256 ?? 'none'}, the decision names ${id.sha256}`);
+    if (!sameList(pkg.natives ?? [], id.natives ?? [])) return no(`its native files are [${(pkg.natives ?? []).join(', ')}], the decision names [${(id.natives ?? []).join(', ')}]`);
+    return { entry, accepted: true };
+  }
+  if (pkg.ecosystem === 'npm') {
+    if (!id.expression || pkg.license !== id.expression) return no(`its licence is '${pkg.license}', the decision names '${id.expression}'`);
+    return { entry, accepted: true };
+  }
+  if (pkg.ecosystem === 'cargo') {
+    if (!id.expression || pkg.expression !== id.expression) return no(`its licence is '${pkg.expression ?? 'none'}', the decision names '${id.expression}'`);
+    for (const cause of pkg.causes ?? []) {
+      if (cause.kind === 'licence') continue; // the expression, compared above
+      const named = (id.material ?? []).some(
+        (item) =>
+          cause.read === true &&
+          item.kind === cause.kind &&
+          (cause.kind === 'bundled' ? sameList(cause.files, item.files) : cause.path === item.path && sameList(cause.ids, item.ids)),
+      );
+      if (!named) return no(`it is pending for material the decision does not name (${cause.kind}${cause.read ? '' : ', not read yet'})`);
+    }
+    if ((id.companionSha256 ?? undefined) !== (pkg.companion?.sha256 ?? undefined)) {
+      return no(`the licence text reproduced for its material has SHA-256 ${pkg.companion?.sha256 ?? 'none'}, the decision names ${id.companionSha256 ?? 'none'}`);
+    }
+    return { entry, accepted: true };
+  }
+  return no(`unknown ecosystem ${pkg.ecosystem}`);
+}
+
+/** A pending package the owner's decision covers is no longer pending; it carries the decision instead. */
+export function settle(pkg, accepted = ACCEPTED_BY_OWNER) {
+  if (!pkg.pending) return pkg;
+  const decision = ownerAcceptance(pkg, accepted);
+  return decision.accepted ? { ...pkg, pending: false, accepted: decision.entry } : { ...pkg, acceptance: decision };
+}
+
+/** The exit code of a generation: 2 while a distributed package is pending, 0 otherwise. */
+export function exitCodeFor(packages) {
+  return packages.some((pkg) => pkg.pending) ? 2 : 0;
+}
+
+/** Where the source code of exactly this crate version can be obtained, from its own metadata. */
+function sourcePointer(crate) {
+  if (crate.source !== 'registry+https://github.com/rust-lang/crates.io-index') {
+    fail(`${crate.name} ${crate.version} does not come from crates.io (${crate.source}); its source pointer cannot be produced.`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(crate.checksum ?? '')) fail(`${crate.name} ${crate.version} has no checksum in Cargo.lock.`);
+  const parts = [
+    `the crate's page for this version, https://crates.io/crates/${crate.name}/${crate.version}`,
+    `its source archive https://static.crates.io/crates/${crate.name}/${crate.name}-${crate.version}.crate (SHA-256 ${crate.checksum}, as Cargo.lock records)`,
+  ];
+  const vcsPath = crate.dir && join(crate.dir, '.cargo_vcs_info.json');
+  const vcs = vcsPath && existsSync(vcsPath) ? JSON.parse(readFileSync(vcsPath, 'utf8')) : undefined;
+  if (crate.repository && /^[0-9a-f]{40}$/.test(vcs?.git?.sha1 ?? '')) {
+    parts.push(`the repository its manifest names, ${crate.repository}, at commit ${vcs.git.sha1}${vcs.path_in_vcs ? `, folder ${vcs.path_in_vcs}` : ''}`);
+  }
+  return parts.join('; ');
+}
+
+function acceptedLine(pkg) {
+  const decision = pkg.accepted;
+  const licence = pkg.ecosystem === 'nuget' ? `${pkg.license} (SHA-256 ${pkg.licenseSha256})` : pkg.license;
+  const source = decision.sourcePointer ? `. Source of exactly this version: ${sourcePointer(pkg)}` : '';
+  const companion = pkg.companion ? ` (${pkg.companion.from}; SHA-256 ${pkg.companion.sha256})` : '';
+  return `- \`${pkg.name}\` ${pkg.version} (${decision.where}): ${licence}; accepted ${decision.decided}; ${decision.condition}${companion}${source}.`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The file
 
 function fence(text) {
@@ -918,7 +1170,9 @@ function table(packages) {
 
 function desktopTable(crates) {
   const cell = (value) => value.replace(/\|/g, '\\|');
-  const rows = crates.map((crate) => `| \`${crate.name}\` | ${crate.version} | ${cell(crate.license)} | ${cell(crate.used ?? (crate.pending ? 'decision pending' : 'none needed: not distributed'))} | ${crate.use} |`);
+  const taken = (crate) =>
+    crate.used ?? (crate.accepted ? `${crate.license}, by the owner's decision` : crate.pending ? 'decision pending' : 'none needed: not distributed');
+  const rows = crates.map((crate) => `| \`${crate.name}\` | ${crate.version} | ${cell(crate.license)} | ${cell(taken(crate))} | ${crate.use} |`);
   return ['| Crate | Version | Licence | Taken under | Use |', '|---|---|---|---|---|', ...rows].join('\n');
 }
 
@@ -972,7 +1226,7 @@ function render(server, web, desktop, runtime) {
 
   const pending = all.filter((pkg) => pkg.pending);
   if (pending.length > 0) {
-    lines.push('## Decision pending', '');
+    lines.push(PENDING_HEADING, '');
     lines.push(
       'These packages are distributed (in yanki.exe or next to it, in the published web application, or compiled into the',
       'desktop executable), and either their licence is not one of the plainly permissive ones the generator accepts, or',
@@ -983,13 +1237,31 @@ function render(server, web, desktop, runtime) {
       '',
     );
     for (const pkg of pending) {
+      const lapsed = pkg.acceptance?.entry ? `; the owner's acceptance of ${pkg.acceptance.entry.decided} does not cover it: ${pkg.acceptance.why}` : '';
       if (pkg.ecosystem === 'cargo') {
-        lines.push(`- \`${pkg.name}\` ${pkg.version} (desktop application, ${pkg.use}): ${pkg.license}; ${pkg.reasons.join('; ')}`);
+        lines.push(`- \`${pkg.name}\` ${pkg.version} (desktop application, ${pkg.use}): ${pkg.license}; ${pkg.reasons.join('; ')}${lapsed}`);
       } else {
-        lines.push(`- \`${pkg.name}\` ${pkg.version} (${pkg.ecosystem === 'nuget' ? 'yanki.exe' : 'web application'}): ${pkg.license}`);
+        lines.push(`- \`${pkg.name}\` ${pkg.version} (${pkg.ecosystem === 'nuget' ? 'yanki.exe' : 'web application'}): ${pkg.license}${lapsed}`);
       }
     }
     lines.push('');
+  }
+
+  const accepted = all.filter((pkg) => pkg.accepted);
+  if (accepted.length > 0) {
+    lines.push("## Accepted by the owner's decision", '');
+    lines.push(
+      'These packages are distributed and the rule above would hold them pending: their licence is not one of the plainly',
+      'permissive ones, or they bring material under other terms into the distributed program. The owner accepted each one',
+      'on the date given, with the condition the project observes for it. The acceptance is for the licence as recorded in',
+      'the generator (`ACCEPTED_BY_OWNER` in `scripts/gen-third-party-notices.mjs`: the licence expression, or the SHA-256 of',
+      'the licence file the package ships, and the material that made it pending), not for a version: a later version under',
+      'the same licence stays accepted, while a changed licence expression or text or new material under other terms makes',
+      'the package pending again. Their texts are reproduced below.',
+      '',
+      ...accepted.map(acceptedLine),
+      '',
+    );
   }
 
   // Texts: each distinct text once, with the packages it applies to.
@@ -1004,8 +1276,9 @@ function render(server, web, desktop, runtime) {
   for (const pkg of all) {
     if (pkg.text) add(`Licence: ${pkg.used ?? pkg.license}`, pkg.text, pkg);
     for (const notice of pkg.notices ?? []) add('Notice', notice, pkg);
+    if (pkg.companion) add(pkg.companion.title, pkg.companion.text, pkg);
   }
-  lines.push('## Licence and notice texts', '');
+  lines.push(TEXTS_HEADING, '');
   const ordered = [...groups.values()].sort(
     (a, b) => compareOrdinal(a.title, b.title) || compareOrdinal(a.packages[0].name, b.packages[0].name),
   );
@@ -1045,106 +1318,170 @@ function recordedFingerprint(text) {
   return new RegExp(`${escaped} \\([^)]*\\):\\s+\`([0-9a-f]{64})\``).exec(text.slice(start))?.[1];
 }
 
-const server = readServerPackages();
-const webPackages = readWebPackages(!check);
-const cargoLock = readCargoLock();
-const current = existsSync(noticesPath) ? readFileSync(noticesPath, 'utf8').replace(/\r\n?/g, '\n') : '';
-
-if (check) {
-  const at = current.indexOf(MARKER);
-  if (at < 0) fail('THIRD-PARTY-NOTICES.md has no generated part: run node scripts/gen-third-party-notices.mjs.');
-  const generated = current.slice(at);
-  let stale = false;
-  for (const [heading, packages] of [
-    [SERVER_HEADING, server.packages],
-    [WEB_HEADING, webPackages],
-  ]) {
-    const { missing, extra } = difference(
-      packages.map((pkg) => `${pkg.name}@${pkg.version}`),
-      tableRows(generated, heading),
-    );
-    for (const id of missing) console.error(`missing under "${heading}": ${id}`);
-    for (const id of extra) console.error(`no longer distributed, still under "${heading}": ${id}`);
-    stale ||= missing.length > 0 || extra.length > 0;
+/**
+ * The release gate's reading of the committed file's generated part (from the marker on): the packages it lists as
+ * pending. Only what the generator itself writes counts, and only above the licence texts (whose quoted contents are
+ * not the generator's): a line that is exactly the "Decision pending" heading, with the package lines under it, and a
+ * crate row whose "Taken under" cell says "decision pending". Either one stops a release: the heading without a package
+ * line is still a pending section, and a crate marked pending in its table stops it even without the heading. The
+ * hand-written part above the marker is not read at all.
+ */
+export function releaseGate(generated) {
+  const textsAt = generated.indexOf(`\n${TEXTS_HEADING}\n`);
+  const lines = (textsAt < 0 ? generated : generated.slice(0, textsAt)).split('\n');
+  const pending = [];
+  let heading = false;
+  let inSection = false;
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      inSection = line.trimEnd() === PENDING_HEADING;
+      heading ||= inSection;
+      continue;
+    }
+    const listed = inSection ? /^- `([^`]+)` (\S+)/.exec(line) : undefined;
+    if (listed) pending.push(`${listed[1]} ${listed[2]}`);
+    const row = /^\| `([^`]+)` \| ([^ |]+) \|.*\| decision pending \| [^|]*\|$/.exec(line);
+    if (row) pending.push(`${row[1]} ${row[2]}`);
   }
-  // The crates: every lock entry is in one of the two desktop tables, once; and the lock file is the one the tables were
-  // generated from (its fingerprint covers what the rows do not show: sources, checksums, dependency edges, and the
-  // manifest's features).
-  const compiled = tableRows(generated, DESKTOP_HEADING);
-  const otherTargets = tableRows(generated, DESKTOP_OTHER_HEADING);
-  const listed = [...compiled, ...otherTargets];
-  const { missing, extra } = difference(
-    cargoLock.crates.map((crate) => `${crate.name}@${crate.version}`),
-    listed,
-  );
-  for (const id of missing) console.error(`missing under "${DESKTOP_HEADING}" (or "${DESKTOP_OTHER_HEADING}"): ${id}`);
-  for (const id of extra) console.error(`no longer in Cargo.lock, still under "${DESKTOP_HEADING}" or "${DESKTOP_OTHER_HEADING}": ${id}`);
-  const twice = compiled.filter((id) => otherTargets.includes(id));
-  for (const id of twice) console.error(`listed under both desktop tables: ${id}`);
-  const recorded = recordedFingerprint(generated);
-  const moved = missing.length === 0 && extra.length === 0 && recorded !== cargoLock.fingerprint;
-  if (moved) console.error(`Cargo.lock or Cargo.toml changed (fingerprint ${cargoLock.fingerprint}, the file records ${recorded ?? 'none'})`);
-  stale ||= missing.length > 0 || extra.length > 0 || twice.length > 0 || recorded !== cargoLock.fingerprint;
-  if (stale) fail('THIRD-PARTY-NOTICES.md is behind the lock files: run node scripts/gen-third-party-notices.mjs and commit.');
+  const unique = [...new Set(pending)];
+  return { heading, pending: unique, stops: heading || unique.length > 0 };
+}
+
+/**
+ * The exit code of a --check whose package lists are up to date: 0, and under --release 2 when the committed file lists
+ * a pending package. Plain --check never looks at pending packages.
+ */
+export function checkExitCode(generated, { release: gate = false } = {}) {
+  return gate && releaseGate(generated).stops ? 2 : 0;
+}
+
+function main() {
+  // The gate is a form of the check only: it never runs without what --check verifies first.
+  if (release && !check) fail('--release is the release gate of --check: run node scripts/gen-third-party-notices.mjs --check --release.');
+  const server = readServerPackages();
+  const webPackages = readWebPackages(!check);
+  const cargoLock = readCargoLock();
+  const current = existsSync(noticesPath) ? readFileSync(noticesPath, 'utf8').replace(/\r\n?/g, '\n') : '';
+
+  if (check) {
+    const at = current.indexOf(MARKER);
+    if (at < 0) fail('THIRD-PARTY-NOTICES.md has no generated part: run node scripts/gen-third-party-notices.mjs.');
+    const generated = current.slice(at);
+    let stale = false;
+    for (const [heading, packages] of [
+      [SERVER_HEADING, server.packages],
+      [WEB_HEADING, webPackages],
+    ]) {
+      const { missing, extra } = difference(
+        packages.map((pkg) => `${pkg.name}@${pkg.version}`),
+        tableRows(generated, heading),
+      );
+      for (const id of missing) console.error(`missing under "${heading}": ${id}`);
+      for (const id of extra) console.error(`no longer distributed, still under "${heading}": ${id}`);
+      stale ||= missing.length > 0 || extra.length > 0;
+    }
+    // The crates: every lock entry is in one of the two desktop tables, once; and the lock file is the one the tables were
+    // generated from (its fingerprint covers what the rows do not show: sources, checksums, dependency edges, and the
+    // manifest's features).
+    const compiled = tableRows(generated, DESKTOP_HEADING);
+    const otherTargets = tableRows(generated, DESKTOP_OTHER_HEADING);
+    const listed = [...compiled, ...otherTargets];
+    const { missing, extra } = difference(
+      cargoLock.crates.map((crate) => `${crate.name}@${crate.version}`),
+      listed,
+    );
+    for (const id of missing) console.error(`missing under "${DESKTOP_HEADING}" (or "${DESKTOP_OTHER_HEADING}"): ${id}`);
+    for (const id of extra) console.error(`no longer in Cargo.lock, still under "${DESKTOP_HEADING}" or "${DESKTOP_OTHER_HEADING}": ${id}`);
+    const twice = compiled.filter((id) => otherTargets.includes(id));
+    for (const id of twice) console.error(`listed under both desktop tables: ${id}`);
+    const recorded = recordedFingerprint(generated);
+    const moved = missing.length === 0 && extra.length === 0 && recorded !== cargoLock.fingerprint;
+    if (moved) console.error(`Cargo.lock or Cargo.toml changed (fingerprint ${cargoLock.fingerprint}, the file records ${recorded ?? 'none'})`);
+    stale ||= missing.length > 0 || extra.length > 0 || twice.length > 0 || recorded !== cargoLock.fingerprint;
+    if (stale) fail('THIRD-PARTY-NOTICES.md is behind the lock files: run node scripts/gen-third-party-notices.mjs and commit.');
+    console.log(
+      `THIRD-PARTY-NOTICES.md is up to date (${server.packages.length} NuGet, ${webPackages.length} npm packages, ` +
+        `${compiled.length} crates for ${DESKTOP_TARGET} and ${otherTargets.length} of other targets).`,
+    );
+    const code = checkExitCode(generated, { release });
+    if (code !== 0) {
+      const { pending } = releaseGate(generated);
+      console.error(`Release stopped: THIRD-PARTY-NOTICES.md lists packages under "Decision pending"; the owner must decide on each first.`);
+      for (const id of pending) console.error(`  pending: ${id}`);
+      if (pending.length === 0) console.error('  (the "Decision pending" heading is there without a package line)');
+    } else if (release) {
+      console.log('Release gate: no package is listed as pending.');
+    }
+    process.exit(code);
+  }
+
+  const report = [];
+  const classify = (pkg, where) => {
+    const used = permissiveChoice(pkg.license);
+    const found = licenseTextOf(pkg, used);
+    const text =
+      found && !found.own
+        ? `(The package carries no licence file; the standard ${used} text follows${holderNote(used.split(/\s+AND\s+/), found.holder, 'author')}.)\n\n${found.text}`
+        : found?.text;
+    if (pkg.problem) report.push(`${pkg.name} ${pkg.version} (${where}): ${pkg.problem}`);
+    if (!used) report.push(`${pkg.name} ${pkg.version} (${where}): licence '${pkg.license}' is not plainly permissive`);
+    else if (!found) report.push(`${pkg.name} ${pkg.version} (${where}): no licence text in the package and no standard ${used} text in the generator`);
+    else if (!found.own) report.push(`${pkg.name} ${pkg.version} (${where}): no licence file in the package; the standard ${used} text is reproduced`);
+    if (pkg.natives?.length) report.push(`${pkg.name} ${pkg.version} (${where}): native files ${pkg.natives.join(', ')}`);
+    // The one rule: every NuGet and npm package listed is distributed, and its native files come under its own licence,
+    // so it is pending exactly when that licence is not plainly permissive. A missing text is only reported.
+    return { ...pkg, used, text, pending: !used };
+  };
+  const serverDescribed = server.packages.map((pkg) => settle(classify(describeNugetPackage(pkg), 'yanki.exe')));
+  const webDescribed = webPackages.map((pkg) => settle(classify(describeNpmPackage(pkg), 'web application')));
+  const desktopCrates = readDesktopCrates(cargoLock.crates);
+  const desktopDescribed = desktopCrates.crates.map((crate) => settle(describeCrate(crate)));
+  for (const crate of desktopDescribed) {
+    const where = `desktop application, ${crate.use}`;
+    const tail = crate.pending || crate.accepted ? '' : ' (not distributed, so no decision is needed)';
+    for (const reason of crate.reasons) report.push(`${crate.name} ${crate.version} (${where}): ${reason}${tail}`);
+    for (const look of crate.looks) report.push(`${crate.name} ${crate.version} (${where}): ${look}`);
+  }
+  const all = [...serverDescribed, ...webDescribed, ...desktopDescribed];
+  for (const pkg of all) {
+    if (pkg.accepted) report.push(`${pkg.name} ${pkg.version}: accepted by the owner's decision of ${pkg.accepted.decided}`);
+    else if (pkg.acceptance?.entry) report.push(`${pkg.name} ${pkg.version}: in the owner's accepted list, but pending again: ${pkg.acceptance.why}`);
+  }
+  // An entry of the list that matched nothing pending: the package left, or no longer needs a decision. Reported only.
+  for (const entry of ACCEPTED_BY_OWNER) {
+    if (!all.some((pkg) => pkg.ecosystem === entry.ecosystem && pkg.name === entry.name && (pkg.accepted || pkg.acceptance))) {
+      report.push(`${entry.name} (${entry.where}): in the owner's accepted list, but nothing distributed under that name needs the decision`);
+    }
+  }
+
+  // The runtime packs' licence and notices: the newest pack of the target's major.minor in the package folder.
+  const runtimeTexts = [];
+  for (const framework of server.frameworks) {
+    const id = `${framework}.Runtime.win-x64`;
+    const pack = newestVersionDir(join(nugetRoot(), id.toLowerCase()), `${server.tfmVersion}.`);
+    const files = pack ? packageFiles(pack) : [];
+    if (files.length === 0) report.push(`${id} ${server.tfmVersion}: no runtime pack with licence files in ${nugetRoot()} (restore with -r win-x64)`);
+    for (const file of files) runtimeTexts.push({ from: id, text: readText(file.path) });
+  }
+
+  const head = current.includes(MARKER) ? current.slice(0, current.indexOf(MARKER)).trimEnd() : current.trimEnd();
+  const desktop = { crates: desktopDescribed, other: desktopCrates.other, fingerprint: cargoLock.fingerprint };
+  const output = `${head}\n\n${render(serverDescribed, webDescribed, desktop, { version: server.tfmVersion, frameworks: server.frameworks, texts: runtimeTexts })}`;
+  writeFileSync(noticesPath, output.endsWith('\n') ? output : `${output}\n`);
   console.log(
-    `THIRD-PARTY-NOTICES.md is up to date (${server.packages.length} NuGet, ${webPackages.length} npm packages, ` +
-      `${compiled.length} crates for ${DESKTOP_TARGET} and ${otherTargets.length} of other targets).`,
+    `THIRD-PARTY-NOTICES.md written: ${serverDescribed.length} NuGet, ${webDescribed.length} npm packages, ` +
+      `${desktopDescribed.length} crates for ${DESKTOP_TARGET} (${desktopCrates.other.length} of other targets).`,
   );
-  process.exit(0);
-}
-
-const report = [];
-const classify = (pkg, where) => {
-  const used = permissiveChoice(pkg.license);
-  const found = licenseTextOf(pkg, used);
-  const text =
-    found && !found.own
-      ? `(The package carries no licence file; the standard ${used} text follows${holderNote(used.split(/\s+AND\s+/), found.holder, 'author')}.)\n\n${found.text}`
-      : found?.text;
-  if (pkg.problem) report.push(`${pkg.name} ${pkg.version} (${where}): ${pkg.problem}`);
-  if (!used) report.push(`${pkg.name} ${pkg.version} (${where}): licence '${pkg.license}' is not plainly permissive`);
-  else if (!found) report.push(`${pkg.name} ${pkg.version} (${where}): no licence text in the package and no standard ${used} text in the generator`);
-  else if (!found.own) report.push(`${pkg.name} ${pkg.version} (${where}): no licence file in the package; the standard ${used} text is reproduced`);
-  if (pkg.natives?.length) report.push(`${pkg.name} ${pkg.version} (${where}): native files ${pkg.natives.join(', ')}`);
-  // The one rule: every NuGet and npm package listed is distributed, and its native files come under its own licence,
-  // so it is pending exactly when that licence is not plainly permissive. A missing text is only reported.
-  return { ...pkg, used, text, pending: !used };
-};
-const serverDescribed = server.packages.map((pkg) => classify(describeNugetPackage(pkg), 'yanki.exe'));
-const webDescribed = webPackages.map((pkg) => classify(describeNpmPackage(pkg), 'web application'));
-const desktopCrates = readDesktopCrates(cargoLock.crates);
-const desktopDescribed = desktopCrates.crates.map(describeCrate);
-for (const crate of desktopDescribed) {
-  const where = `desktop application, ${crate.use}`;
-  const tail = crate.pending ? '' : ' (not distributed, so no decision is needed)';
-  for (const reason of crate.reasons) report.push(`${crate.name} ${crate.version} (${where}): ${reason}${tail}`);
-  for (const look of crate.looks) report.push(`${crate.name} ${crate.version} (${where}): ${look}`);
-}
-
-// The runtime packs' licence and notices: the newest pack of the target's major.minor in the package folder.
-const runtimeTexts = [];
-for (const framework of server.frameworks) {
-  const id = `${framework}.Runtime.win-x64`;
-  const pack = newestVersionDir(join(nugetRoot(), id.toLowerCase()), `${server.tfmVersion}.`);
-  const files = pack ? packageFiles(pack) : [];
-  if (files.length === 0) report.push(`${id} ${server.tfmVersion}: no runtime pack with licence files in ${nugetRoot()} (restore with -r win-x64)`);
-  for (const file of files) runtimeTexts.push({ from: id, text: readText(file.path) });
-}
-
-const head = current.includes(MARKER) ? current.slice(0, current.indexOf(MARKER)).trimEnd() : current.trimEnd();
-const desktop = { crates: desktopDescribed, other: desktopCrates.other, fingerprint: cargoLock.fingerprint };
-const output = `${head}\n\n${render(serverDescribed, webDescribed, desktop, { version: server.tfmVersion, frameworks: server.frameworks, texts: runtimeTexts })}`;
-writeFileSync(noticesPath, output.endsWith('\n') ? output : `${output}\n`);
-console.log(
-  `THIRD-PARTY-NOTICES.md written: ${serverDescribed.length} NuGet, ${webDescribed.length} npm packages, ` +
-    `${desktopDescribed.length} crates for ${DESKTOP_TARGET} (${desktopCrates.other.length} of other targets).`,
-);
-if (report.length > 0) {
-  console.error('Reported (each line deserves a look):');
-  for (const line of report) console.error(`  ${line}`);
-  const pending = [...serverDescribed, ...webDescribed, ...desktopDescribed].filter((pkg) => pkg.pending);
+  if (report.length > 0) {
+    console.error('Reported (each line deserves a look):');
+    for (const line of report) console.error(`  ${line}`);
+  }
+  const pending = all.filter((pkg) => pkg.pending);
   if (pending.length > 0) {
     console.error(`Pending, the owner must decide before a release: ${pending.map((pkg) => `${pkg.name} ${pkg.version}`).join(', ')}`);
-    process.exit(2);
   }
+  process.exit(exitCodeFor(all));
 }
+
+// Run when started as a script; a test imports the decision functions without running anything.
+if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) main();

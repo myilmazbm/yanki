@@ -34,7 +34,10 @@
 
 .PARAMETER Remove
     The end of the run: removes the four certificates (and their keys) and the root from LocalMachine\Root. The runner
-    is discarded anyway; this keeps the job's own promise that nothing outlives it.
+    is discarded anyway; this keeps the job's own promise that nothing outlives it. It finds them by the thumbprints
+    in GITHUB_ENV and by the run's id in their subjects (GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT), so a creating step that
+    failed before it wrote GITHUB_ENV leaves nothing behind either; it ends with an error while one of them is still
+    there, and says when it found none.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -45,7 +48,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP -or -not $env:GITHUB_ENV) {
+if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP -or -not $env:GITHUB_ENV -or -not $env:GITHUB_RUN_ID) {
     throw 'This script runs on a GitHub Actions runner only.'
 }
 if (-not $AcknowledgeThrowAwayRunner) { throw 'It changes the trusted roots of this machine: pass -AcknowledgeThrowAwayRunner.' }
@@ -59,18 +62,39 @@ function Get-SpkiSha256 {
     return ([Security.Cryptography.SHA256]::HashData($spki) | ForEach-Object { $_.ToString('x2') }) -join ''
 }
 
+# Every certificate of this run carries the run's id in its subject (GitHub sets GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT
+# for each run): the removal finds them by it even when the creating step failed before it wrote GITHUB_ENV, and it
+# never touches a certificate of anybody else.
+$runTag = "run-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)"
+function Get-RunCertificate {
+    return @(Get-ChildItem -LiteralPath 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\Root' |
+            Where-Object { $_.Subject -like "CN=Yanki CI throw-away * $runTag" })
+}
+
 if ($Remove) {
+    $paths = [Collections.Generic.List[string]]::new()
     foreach ($name in 'DESKTOP_CI_SIGNER', 'DESKTOP_CI_OTHER_SIGNER', 'DESKTOP_CI_ROOT', 'DESKTOP_CI_UPDATE_KEY') {
         $thumb = [Environment]::GetEnvironmentVariable($name)
         if (-not $thumb) { continue }
-        foreach ($path in "Cert:\CurrentUser\My\$thumb", "Cert:\LocalMachine\Root\$thumb") {
-            if ((Test-Path -LiteralPath $path) -and $PSCmdlet.ShouldProcess($path, 'Remove')) {
-                Remove-Item -LiteralPath $path -DeleteKey -ErrorAction SilentlyContinue
-                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
-            }
+        $paths.Add("Cert:\CurrentUser\My\$thumb"); $paths.Add("Cert:\LocalMachine\Root\$thumb")
+    }
+    # A creating step that failed before writing GITHUB_ENV leaves certificates nothing points to: find them by subject.
+    foreach ($certificate in Get-RunCertificate) { $paths.Add($certificate.PSPath) }
+    $removed = 0
+    foreach ($path in $paths) {
+        if ((Test-Path -LiteralPath $path) -and $PSCmdlet.ShouldProcess($path, 'Remove')) {
+            Remove-Item -LiteralPath $path -DeleteKey -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+            $removed++
         }
     }
-    Write-Host 'The run signing identity is removed.'
+    # @(): PowerShell unrolls the array a function returns, so "none left" arrives as $null, which has no Count under
+    # strict mode (nor does a single certificate in Windows PowerShell 5.1).
+    if (-not $WhatIfPreference -and @(Get-RunCertificate).Count -gt 0) {
+        throw 'A throw-away certificate of this run survived its removal.'
+    }
+    if ($removed -eq 0) { Write-Host 'No certificate of this run was found: there was nothing to remove.' }
+    else { Write-Host "The run signing identity is removed ($removed certificate(s))." }
     return
 }
 
@@ -79,7 +103,7 @@ $notAfter = (Get-Date).AddDays(2)
 # --- 1. The chain ---------------------------------------------------------------------------------------------------
 $rootParams = @{
     Type              = 'Custom'
-    Subject           = 'CN=Yanki CI throw-away root'
+    Subject           = "CN=Yanki CI throw-away root $runTag"
     KeyAlgorithm      = 'RSA'
     KeyLength         = 3072
     HashAlgorithm     = 'SHA256'
@@ -108,8 +132,8 @@ function New-RunSigner {
     }
     return New-SelfSignedCertificate @leafParams
 }
-$signer = New-RunSigner 'CN=Yanki CI throw-away signer'
-$other = New-RunSigner 'CN=Yanki CI throw-away other signer'
+$signer = New-RunSigner "CN=Yanki CI throw-away signer $runTag"
+$other = New-RunSigner "CN=Yanki CI throw-away other signer $runTag"
 
 # --- 2. Trust the root, then delete its private key -----------------------------------------------------------------
 # The public part only. X509Certificate2(byte[]) rather than X509CertificateLoader (.NET 9, PowerShell 7.5 and later):
@@ -135,7 +159,7 @@ foreach ($leaf in $signer, $other) {
 # SubjectPublicKeyInfo is the P-256 form the shell parses.
 $updateParams = @{
     Type              = 'Custom'
-    Subject           = 'CN=Yanki CI throw-away update key'
+    Subject           = "CN=Yanki CI throw-away update key $runTag"
     KeyAlgorithm      = 'ECDSA_nistP256'
     CurveExport       = 'CurveName'
     Provider          = 'Microsoft Software Key Storage Provider'

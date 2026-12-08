@@ -255,11 +255,12 @@ sc.exe qc Yanki            # START_TYPE AUTO_START (DELAYED)
 
 Bilinen açıklar:
 
-- Hata bayrağı iki kurulum yolunda da okunarak ve betiklerin kuru çalıştırmalarıyla doğrulandı (`Install-Yanki.ps1
-  -WhatIf`, `Test-Msi.ps1`'in tablo denetimleri); gerçek bir servis kurulumunda henüz görülmedi. `Test-Msi.ps1
-  -RehearseService` (CI koşucusu ya da atılabilir VM) MSI'yi gerçekten kurar, bayrağı, temiz durdurmanın yeniden
-  başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını denetler. Sonuncusu çalışan
-  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2).
+- Hata bayrağı iki kurulum yolunda da gerçek bir servis kurulumunda görüldü (2026-12-08, laboratuvarın sınama düğümü):
+  `Test-YankiInstall.ps1` ve `Test-Msi.ps1 -RehearseService` bayrağı, tam açılmış düğümün temiz durdurmasının yeniden
+  başlatılmadığını ve kendini durduran (SCM'ye 1067 bildiren) düğümün yeniden başlatıldığını gösterdi; sonuncusu çalışan
+  düğümü arıza tatbikatıyla bilerek düşürür (bölüm 12.5, "Arıza tatbikatı"; `docs/pilot.md` açık A2). Açılmakta olan düğüme
+  verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı (laboratuvarda iki kez; `docs/m4-measurements.md`
+  §9.3).
 - MSI'nin kendi servis durdurması boşaltmayı (`DrainSeconds`, varsayılan 30 sn) beklemek
   için tasarlanmamıştır. **Bir kez ölçüldü** (2026-11-25, laboratuvar VM'i, Windows Server
   2025): çalışan bir düğümde `msiexec /x … /qn /norestart` 31,3 sn sonra 0 koduyla çıktı;
@@ -307,12 +308,37 @@ koşullarla gelen malzeme (üçüncü taraf lisans dosyası, gömülü kaynak, i
 dosyaya derleniyor ya da bağlanıyorsa karar bekler (statik bağlanan WebView2 yükleyicisi gibi); yalnız testler, örnekler
 ya da ölçümlerdeyse raporlanır ve metni çoğaltılır. Okunmamış malzeme okunana kadar karar bekler; okuma, üreteçteki iki
 listeden birine (`REVIEWED_OTHER_TERMS`, `REVIEWED_BUNDLED`) dosya adlarıyla yazılır. Karar bekleyen paketler dosyada
-"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir. Kod 2 bir yayının durması demektir: o başlık
-altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her paket için karar (değiştirmek, çıkarmak
-ya da koşullarıyla kabul etmek) sahibindir. Yayın ön koşulu **henüz karşılanmadı**: dosyada "Decision pending" başlığı
-altında paketler var (yanki.exe'de Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop'un yönetilen kısmı;
-web uygulamasında `isbot`; masaüstü uygulamasında MPL-2.0 lisanslı `option-ext` ve WebView2 yükleyicisini statik
-bağlanan ikili olarak getiren `webview2-com-sys`).
+"Decision pending" başlığı altında, nerede kullanıldıklarıyla listelenir (başlık yalnız bekleyen paket varken çıkar). Kod 2
+bir yayının durması demektir: o başlık altında paket varken sürüm etiketi konmaz ve kurulum paketi dışarı verilmez; her
+paket için karar (değiştirmek, çıkarmak ya da koşullarıyla kabul etmek) sahibindir.
+
+*Sahibin kararıyla kabul edilenler.* Sahibin kabul ettiği paketler üreteçte tek bir listede (`ACCEPTED_BY_OWNER`) adıyla
+ve kabul edilen lisansın kimliğiyle durur: ekosistem, paketin tam adı, karar tarihi, nerede dağıtıldığı, gözetilen koşul ve
+kimlik. Kimlik, paketin bildirdiği lisans ifadesidir (SPDX); paket yalnız bir lisans dosyasını gösteriyorsa o dosyanın adı
+ve baytlarının SHA-256 özetidir (NuGet paketinde ayrıca yanında kurulan yerel dosyaların listesi); bir Rust paketinde
+ayrıca onu karar bekletmiş malzemedir (dosya yollarıyla) ve varsa üretecin dışarıdan çoğalttığı lisans metninin özeti.
+Sürüm kimliğe girmez: aynı kimlikle gelen yeni bir sürüm kabul edilmiş kalır, bir bağımlılık güncellemesi yayını
+durdurmaz. Lisans ifadesi ya da metni değişen, başka koşullarla yeni malzeme getiren ya da listede olmayan paket eskisi gibi
+karar bekler ve çıkış kodu yine 2'dir; ad öneki, büyük/küçük harf farkı ya da sürüm aralığı kabul sayılmaz. Kabul edilen
+paketler dosyada "Accepted by the owner's decision" başlığı altında tarih, kullanıldığı yer, lisans ve koşulla birer
+satırda listelenir; metinleri aşağıda çoğaltılır. `option-ext` (MPL-2.0) satırı, dağıtılan sürümün kaynak kodunun nereden
+alınacağını paketin kendi bilgilerinden yazar (crates.io'daki sürüm sayfası, `Cargo.lock`'taki özetiyle paket arşivi,
+bildirdiği depo ve yayımlandığı commit). `webview2-com-sys`'in statik bağladığı WebView2 yükleyicisi için WebView2 SDK'sının
+lisans metni, paketin derlendiği SDK sürümünün nuget.org'daki `Microsoft.Web.WebView2` paketinden alınıp
+`scripts/licenses/Microsoft.Web.WebView2-LICENSE.txt` olarak depodadır (ilk satırı paketi, sürümü ve dosyayı adlandırır);
+paket başka bir SDK sürümüne geçerse üreteç kod 1 ile durur ve metin o sürümün paketinden yenilenir.
+Microsoft.Identity.Client.NativeInterop'un yalnız yönetilen kısmı dağıtılır: yerel aracı kütüphanesi `msalruntime.dll`
+kurulmaz (MSI dışarıda bırakır, `Test-Msi.ps1` denetler).
+
+2026-12-08 itibarıyla karar bekleyen paket yoktur: o gün "Decision pending" altındaki beş paketi (yanki.exe'de
+Microsoft.Data.SqlClient SNI kütüphanesi ve Microsoft.Identity.Client.NativeInterop; web uygulamasında `isbot`; masaüstü
+uygulamasında `option-ext` ve `webview2-com-sys`) sahip koşullarıyla kabul etti ve üreteç 0 ile biter. Kural aynen
+geçerlidir: dosyada "Decision pending" başlığı altında paket varken `v*` sürüm etiketi konmaz. Kuralı bir denetim uygular:
+`node scripts/gen-third-party-notices.mjs --check --release` önce `--check`'in yaptığını yapar, sonra kayıtlı dosyanın
+üretilen kısmında "Decision pending" başlığı ya da "Taken under" sütununda "decision pending" yazan bir Rust paketi varsa
+paketleri yazar ve 2 ile biter (`--release` tek başına reddedilir). CI onu yalnız sürüm etiketinde, kurulum paketi
+yüklenmeden hemen önce çalıştırır (`ci.yml`'de `msi` işi, `desktop.yml`'de `desktop` işi): bekleyen paket varken etiketin
+iki MSI'ı yüklenmez. Etiketin konmasını engellemez; düz `--check` bekleyen paket yüzünden `main`'i kırmızıya çevirmez.
 
 Rust standart kütüphanesinin bildirimleri bir kişinin hatırlamasına bırakılmaz: masaüstü kurulum paketinin derlemesi,
 yürütülebilir dosyayı derleyen araç zincirinin kendi dosyasını (`rustc --print sysroot` altında
@@ -328,7 +354,8 @@ yükler; karar gelmeden prova yapılırsa yapıt çalıştırmadan sonra silinir
 `/api/v1/ping`'in düğüm kimliğini döndüğünü denetler (M0 çıkış kriteri); iki yolda da gecikmeli otomatik başlatmayı,
 5/10/30 sn kurtarma ayarını, hata bayrağını ve `Stop-Service`'in 0 ile bitip yeniden başlatılmadığını, betik yolunda
 ayrıca indeks klasörünün korumalı ACL'ini, `msalruntime.dll`'in kurulmadığını ve `LICENSE.txt` ile
-`THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler henüz bir VM'de koşmadı). `-UpgradeMsiPath` ile
+`THIRD-PARTY-NOTICES.md`'nin kurulduğunu denetler (M3'te eklenen bu denetimler 2026-12-08'de laboratuvarın sınama düğümünde,
+Windows Server 2025 ve SQL Server 2022 ile, yükseltme alt adımıyla birlikte koştu ve hepsi geçti; `docs/m4-measurements.md` §9.2). `-UpgradeMsiPath` ile
 verilen daha yüksek sürümlü ikinci bir MSI (`Build-Msi.ps1 -Version 0.1.1 -SkipPublish`),
 özel `SERVICE_ACCOUNT` ve `DATADIR` ile kurulmuş bir düğümün bu iki değeri vermeden
 yükseltildiğinde hesabını, `--data-dir`'ini ve kurtarma ayarını koruduğunu denetler. Servis
@@ -1155,7 +1182,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Belirti | Muhtemel sebep | Bakılacak yer |
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
-| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023), servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5) | Düğüm logunda olay 3851 (Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
+| (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5) | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğü (kaynak `Yanki`). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
@@ -1279,7 +1306,10 @@ dediğimiz her değer, aksi yazmadıkça, 2026-11-26'daki son tam koşudandır (
 LDAP formu düz HTTP'yi reddeder (`403 https_required`); tek istisna `Yanki:Server:AllowInsecureHttp=true` olan
 laboratuvar düğümüdür. Sertifika bölüm 3'teki gibi `LocalMachine\My`'den okunur; SAN'lar istemcilerin kullandığı her adı
 (ve IP ile bağlanılacaksa adresi) taşır. Laboratuvar kabulü kendinden imzalı bir sertifikayla yapıldı; sürücü onu
-parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven deposuna sertifika eklenmez.
+parmak iziyle sabitler, probe `--ca-file` ile güvenir; hiçbir makinenin güven deposuna sertifika eklenmez. Dikkat:
+`New-SelfSignedCertificate -CertStoreLocation Cert:\LocalMachine\My` aynı sertifikanın bir kopyasını
+`LocalMachine\CA`'ya (ara sertifika yetkilileri) da koyar (laboratuvarda 2026-12-08'de görüldü); sertifikayı ürettikten
+hemen sonra o kopyayı silin, işiniz bitince `My`'deki asıl sertifikayı da.
 
 ### 11.3 Active Directory kimlik kaynağı
 
@@ -1586,13 +1616,14 @@ için Information düzeyinde bir log satırı yazılır.
 
 ### 12.5 Çıkış kodu
 
-`yanki serve` (ve servis) bir arka plan hizmeti çöktüğünde kendini durdurur (hata Critical düzeyinde loglanır). Durma başladığı
+`yanki serve` (ve servis) bir arka plan hizmeti çöktüğünde kendini durdurur (hata Critical düzeyinde loglanır; JSON logda düzey `Fatal` yazar). Durma başladığı
 anda görevi başarısız biten bir hizmet varsa (hata ya da durma istenmeden gelen iptal) süreç **4** (`ServiceFailed`) koduyla çıkar; servis olarak çalışırken Hizmet Denetim
 Yöneticisi'ne son `SERVICE_STOPPED` durumunda **1067** bildirilir (aşağıda, "Sistem günlüğünde ne görünür"; SCM sürecin dönüş
 değerini değil bu durumu okur). Operatörün ya da
-SCM'nin istediği durdurma 0 ile biter. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
+SCM'nin istediği durdurma, açılışını bitirmiş düğümde, 0 ile biter; açılmakta olan düğümde bugün 4 ile biter ve
+kurtarma eylemi onu yeniden başlatır (laboratuvarda görüldü, `docs/pilot.md` açık A2). Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
 kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarlar, bölüm 4.1 "Hata bayrağı"). Mesh döngüsünün
-kendi korumasındaki bir çöküş (Critical log, host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
+kendi korumasındaki bir çöküş (Critical log, JSON logda `Fatal`; host durur) bir arka plan hizmetinin görevi değildir; koruma durdurmadan önce
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
 (T11); SCM'ye yine 1067 bildirilir. Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.
 
@@ -1601,14 +1632,17 @@ kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServ
 yoktur (yalnız `ExitCode` özelliği var; .NET 10.0.15'te bakıldı), o alana yazmak sınıfın özel alanına yansıma ile dokunmak
 olurdu. Service Control Manager bildirilen kodu bir Win32 hatası sayar ve Sistem günlüğüne o hatanın sistem metniyle yazar
 (olay 7023). Sürecin kodu 4 orada *"The system cannot open the file"* diye okunur ve yöneticiyi olmayan bir dosya sorununa
-gönderirdi; bu yüzden düğüm SCM'ye 4'ü değil, metni doğru olan **1067**'yi (ERROR_PROCESS_ABORTED) bildirir. Satır şuna
-benzer: *"The Yanki service terminated with the following error: The process terminated unexpectedly."* Bu, düğümün kendini
-durdurduğu anlamına gelir (süreç gerçekten çöktüğünde SCM 7023 değil 7031/7034 yazar); `sc.exe query Yanki` durmuş
+gönderirdi; bu yüzden düğüm SCM'ye 4'ü değil, metni doğru olan **1067**'yi (ERROR_PROCESS_ABORTED) bildirir. Laboratuvarda
+görülen satır (2026-12-08, Windows Server 2025): *"The Yanki service terminated with the following error: The process
+terminated unexpectedly."* (7023) ve aynı saniyede, kurtarma eylemi çalıştığı için, **7031**: *"The Yanki service terminated
+unexpectedly. It has done this 1 time(s). The following corrective action will be taken in 5000 milliseconds: Restart the
+service."* Yani düğümün kendini durdurduğu yerde 7023'ün ardından 7031 de gelir. Ayırt eden 7023'tür: 7023 varsa düğüm
+kendini durdurmuştur; 7023 olmadan yalnız 7031/7034 varsa süreç gerçekten çökmüştür (bu laboratuvarda görülmedi). `sc.exe query Yanki` durmuş
 serviste `WIN32_EXIT_CODE` alanında 1067 gösterir. Sürecin kendi kodu 4 kalır (komut satırında `yanki serve` ya da süreci izleyen
-bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (Critical; düşen hizmetin ya da
-mesh döngüsünün adı) ve aynı satır Uygulama günlüğünde (kaynak `Yanki`) yer alır. Kurtarma eylemleri bu durumda çalışır
-(hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar;
-gerçek satır ancak prova CI'da koştuğunda kayda geçer.
+bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (JSON logda `Fatal`, logging düzeyi Critical; düşen hizmetin ya da
+mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`, düzeyi Error) yer alır; oradaki olay numarası 3851
+değildir (laboratuvarda 62525), metinle aranır. Kurtarma eylemleri bu durumda çalışır
+(hata bayrağı açıkken sıfır olmayan her kod yeter). Yeniden başlatma provası bu satırların gerçek metnini çıktısına yazar.
 
 **Arıza tatbikatı.** Çalışan sağlıklı bir düğümü bilerek düşürmenin tek yolu `Yanki:Operations:FaultDrillAfterSeconds`'tır
 (`docs/configuration.md`, M3 seçenekleri): düğüm açıldıktan o kadar saniye sonra bir arka plan hizmeti bilerek hata verir
@@ -2583,7 +2617,8 @@ bunların hiçbiri yapılmaz (K13).
   kurmadan denetimi (Rust standart kütüphanesinin bildirimleri dahil). Önbellek (indirilen kutular ve derleme çıktıları)
   yalnız `main`'e gönderimde yazılır, etikette hiç okunmaz; çekme isteğinin yazabileceği önbellek GitHub'ın kuralıyla
   yalnız o isteğe görünür. Paket yalnız sürüm etiketinde yüklenir: imzasızdır ve içindeki kabuk hiçbir güncelleme
-  anahtarına güvenmez (kendini hiç güncellemez); sürüm, `THIRD-PARTY-NOTICES.md`'deki "Decision pending" kararını bekler.
+  anahtarına güvenmez (kendini hiç güncellemez); `THIRD-PARTY-NOTICES.md`'de "Decision pending" altında paket varken
+  sürüm çıkmaz (§4.1, "Çıkış kodu 2").
 - **`desktop-install`** (Windows; yaklaşık 50–65 dakika; masaüstüne dokunan `main` gönderiminde, her sürüm etiketinde,
   elle başlatmada ve haftada bir (pazartesi 04:23 UTC, varsayılan dalda: barındırılan görüntünün değişmesi gönderim
   olmadan da görünsün); çekme isteğinde hiçbir zaman): çıkış kriterinin 5. satırının kanıtı. Koşucuda yalnız o koşu için

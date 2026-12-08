@@ -962,6 +962,75 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (etki alanı üyesi ikinci bir makine ister), masaüstünün çevrimdışı kurulumu ve güncelleme turunun laboratuvar ayağı
   K2b'nin istemci makinelerine (pilot haftasından sonra) kalır; ADFS (OIDC) laboratuvarda yoktur ve adlı istisna olarak
   durur.
+- **`m4-licence-decision` birleşti** (2026-12-08; yazıldı, bağımsız okundu, düzeltildi; liderin kararlarıyla bir tur
+  daha ve o turun bağımsız okuması). Üreteç sahibin kabulünü tek listede taşır (`ACCEPTED_BY_OWNER`): paket adı ve
+  **kabul edilen lisansın kimliği** (lisans ifadesi; yalnız dosya gösteren iki Microsoft paketinde lisans dosyasının
+  SHA-256'sı ve yerel dosyaların listesi; crate'te ayrıca onu bekleten malzeme). Sürüm kimliğe girmez: aynı lisansla
+  gelen yeni sürüm kabul edilmiş kalır; ifade, metin ya da malzeme değişirse paket yeniden bekler. Bildirim dosyasında
+  "Accepted by the owner's decision" bölümü beş satırdır; `option-ext` için dağıtılan sürümün kaynağının yeri (crates.io
+  sayfası, arşivi ve depo commit'i; crate'in kendi üstverisinden), `webview2-com-sys` için WebView2 SDK'sının lisans
+  metni (Microsoft'un aynı sürümlü paketinden, bayt bayt; crate başka SDK sürümüne geçerse üreteç durur). SDK paketinin
+  `NOTICE.txt`'si yalnız kod üretme aracını kapsar, bağlanan yükleyiciyi değil; çoğaltılmaz. Oturum aracısının
+  yönetilen parçası `yanki.exe`'de kalır (yerel kütüphanesi kurulmaz; çıkarılıp çıkarılamayacağına bakılmadı).
+  **Liderin kararları:** (a) *sürümü bir denetim durdurur, bir kişinin hatırlaması değil*: `--check --release`,
+  dosyada bekleyen paket varken 2 ile biter ve iki iş akışında etiket derlemesinin paket yüklemesinden hemen önce
+  koşar; (b) *bekleyen paket `main`'i kırmızıya çevirmez* (sahibin kararı günler sürebilir; duran yalnız sürümdür):
+  yalın `--check` değişmedi; (c) üretecin karar testleri CI'da ve liderin yerel doğrulamasında koşar. Bekleyen paket
+  yoktur; sürüm etiketini artık lisans kararı tutmaz (imza sertifikası K3 ve M7'nin sürüm adayı ayrı koşullardır).
+- **Gönderimden sonraki ilk CI koşuları (2026-12-08) ve gösterdikleri.** Kod 2026-11-26'dan beri ilk kez GitHub'ın
+  makinelerinde koştu. Geçenler: istemci zinciri, betik denetimi, web'in 45 uçtan uca akışı (ikinci koşuda hepsi),
+  kabuğun Rust denetimleri ve on iki senaryosunun on biri (güncellemenin on altı durumu dahil), masaüstü paketinin
+  imzalanması ve imzalı paketin kurulumsuz denetimi, kullanıcıya kurulum provasının ilk yirmi denetimi (adresle
+  kurulum, kısayolun kimliği, çalışırken güncelleme ve yeniden açılma, eski sürümün reddi, onarım). Gösterdiği
+  kusurların hepsi düzenekte ya da testteydi; üründe kusur görülmedi:
+  (1) masaüstü işlerinin kapsam adımı büyük gönderimi "masaüstüne dokunmuyor" saydı (`grep -q` ile `pipefail`:
+  eşleşme bulununca kapanan boru hata sayılıyordu); düzeltildi. (2) Bildirim dosyası bir parmak izi gerideydi
+  (kabuğun bildiriminde özellik değişmiş, crate kümesi aynı kalmıştı) ve liderin yerel doğrulaması bu denetimi
+  koşmuyordu; dosya yeniden üretildi, denetim yerel doğrulamaya eklendi. (3) Admin dosya akışı "kaydedildi" cümlesini
+  sayfanın tamamında arıyordu; cümle hem ekranda hem ekran okuyucuya duyuran bölgede durur ve yavaş makinede ikisi
+  birden eşleşti; arama ana bölgeye daraltıldı, öteki akışlar tarandı (aynı tehlike yok). (4) Kurulum provasının
+  betiği, hiç süreç yokken dönen boş diziyi sayamıyordu (katı kipte "hiçbir şey"in `Count`'u yoktur); düzeltildi.
+  Açık kalanlar: kabuğun `basics` senaryosu koşucunun boş masaüstünde "odak alındı" der (Windows, önde başka pencere
+  yokken gösterilen ilk pencereye odağı verir; kabuk pencereyi etkinleştirmeden gösterdiğini doğru bildiriyor).
+  **Liderin kararı:** iddia "önde başka bir programın penceresi varken kabuk odağı almaz"dır; koşucuda senaryo önce
+  başka bir programı öne alır ve öyle yargılar, sahibin makinesinde bugünkü gibi koşar. Web'in iki birim testi ikinci
+  koşuda yavaş makinede düştü (eski sekme kuralının "başlamakta olan sekme" testi ve bir dosya taslağı testi);
+  kusurun testte mi üründe mi olduğuna `m4-ci-web-tests` bakıyor. Kurulum provasının kalanı, makineye kurulum ve imzalı
+  güncelleme turu henüz hiç koşmadı; bu bölümler koşmadan önce üç okuyucuya okutuluyor. Ürün notu (sonraki web
+  toparlamasına): ekran okuyucuya "ivedi" duyuran bölge hiç boşalmıyor (son hata metni sayfada kalıyor).
+- **`m4-lab-carryover` birleşti: M3'ten devreden beş denetim laboratuvarın sınama düğümünde koştu** (2026-12-08; kayıt
+  `docs/m4-measurements.md` 9. bölüm; yazıldı, bağımsız okundu, düzeltildi). Çıkış kriterinin 11. satırı bu kayıtla
+  karşılanır; adlı sapmalar kayıttadır (hizmet LocalSystem olarak, şifreli birim yok, SQL Server 2022, kendinden imzalı
+  sertifika, tek düğüm, tek orman). Görülenler: iki kurulum yolu ve yükseltme (M3'ün hiç makinede koşmamış denetimleri
+  dahil); kılavuzun kendi yolu cümle cümle; kendini durduran düğümün yeniden başlatılması ve tam açılmış düğümün istenen
+  durdurmasının 0 ile bitmesi (Sistem ve Uygulama günlüğünün gerçek satırları kılavuza yazıldı); yedek, geri yükleme ve
+  dizinin geri yüklenen veritabanından yeniden kurulması; Kerberos ve LDAP ile oturum (arama tabanının dışındaki kullanıcı
+  iki yoldan da reddedildi); gerçek tarayıcıda form girişi, iki kişi arasında mesaj, çıkış; panelden başlatılan eşitleme
+  (ad değişikliği göründü, dizinde kapatılan kullanıcının oturumu 9,1 sn'de bitti). Gösterilemeyenler adlarıyla durur:
+  tarayıcıdan sessiz Windows oturumu (istemci makineleri, K2b) ve OIDC (laboratuvarda ADFS yok). Laboratuvar temiz
+  bırakıldı; lider salt okunur durum denetimini kendisi de koştu. Bizden kalan iki eski iz bulundu ve bir sonraki
+  laboratuvar paketinde kaldırılacak: M1 koşusunun süresi dolmuş yedi sertifika kopyası (ara sertifika deposunda) ve M0
+  koşusunun üç kurulum günlüğü.
+  **Laboratuvarın gösterdiği ürün kusurları ve liderin kararları** (paket `m4-lab-findings`):
+  (a) *Açılmakta olan düğüme gelen durdurma isteği arıza sayılıyor*: süreç 4 ile bitiyor, bir arka plan hizmeti düşmüş
+  yazılıyor ve Windows hizmeti yeniden başlatıyor (iki kez görüldü). Yükseltme ya da kaldırma, kurtarma eyleminin yeni
+  başlattığı bir düğümü durdurursa hizmet kendiliğinden geri gelir. **Karar:** açılış bitmeden gelen durdurma istenen
+  durdurmadır: süreç 0 ile biter, hiçbir hizmet düşmüş sayılmaz, olay 3851 yazılmaz.
+  (b) *Kurulum "tamamlandı" diyor, düğüm hazır değil*: kılavuzun sırasıyla veritabanını `yanki migrate` kurar, hizmet
+  hesabının veritabanı kullanıcısı henüz yoktur, hizmet başlar ve `/readyz` 503 verir; betik bunu söylemez. **Karar:**
+  kurulum betiği hizmeti başlattıktan sonra düğümün hazır olmasını bekler; hazır değilse hangi denetimin düştüğünü yazar
+  ve "kuruldu, hazır değil"i ayrı bir çıkış koduyla bildirir; kılavuzun sırası yeniden başlatma istemeden hazır bir
+  düğüme varır. Betik veritabanında kimseye yetki vermez (SQL izinleri DBA'nındır).
+  (c) *`/readyz` oturum açamayan hizmet hesabını "2 sn içinde yanıt vermedi" diye anlatıyor.* **Karar:** SQL denetimi
+  oturum açma ve veritabanını açma hatasını adıyla söyler (hesap adı yazmadan).
+  (d) *Uygulama günlüğünde olay numaraları düğümünkiler değil* (3851, 62525 olarak görünür: günlük yazıcısı numarayı
+  ileti kalıbından türetiyor). **Karar:** Uygulama günlüğüne düğümün kendi olay numarası yazılır; belgelerdeki numaralar
+  izleme kurallarında kullanılabilir olmalıdır.
+  (e) *M4 derlemesinde `doctor`, dosya payı hiç yapılandırılmamışken de tarayıcı kanıtı yok diye Error veriyor.*
+  **Karar:** tarayıcı satırı, pay satırından sert olmaz: düğüm dosya kabul edemiyorken (pay yapılandırılmamış) Warning,
+  pay yapılandırılmışken bugünkü gibi Error.
+  Ön koşul betiği düzeltildi (yeni kurulumda henüz kurulmamış veritabanını hata sayıyordu; var olup açılamayan
+  veritabanını artık ayrı söyler). (a) ve (b) düzeltildikten sonra gerçek hizmette yeniden görülür (K2b penceresinde).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

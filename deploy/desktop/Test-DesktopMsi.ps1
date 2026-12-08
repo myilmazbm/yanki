@@ -44,7 +44,12 @@
     ALLUSERS=1: an update from the older package, values in HKLM, the common shortcut, RELAUNCH=1 starts nothing; then
     the unsupported mix the docs warn about: the older package installed per user beside the newer machine copy, and the
     user copy's update (the newer package with RELAUNCH=1) recorded: expected is maintenance of the machine product (the
-    user copy stays at the older version, nothing starts); uninstall. The rehearsal stops every process it started.
+    user copy stays at the older version, nothing starts); uninstall. After the user copy is removed beside the machine
+    copy, and again after the machine copy is removed, `recorded:` lines say what of the user copy is still there (its
+    HKCU values, the yanki:// handler, the shortcut, the program folder, Windows Installer's own record, and the
+    components the uninstall's log says were kept for another client). The rehearsal stops every process it started
+    and, at its very end (also after a failure), removes what the package wrote for a user and is still there, line by
+    line, so that the next step starts without the product.
 
 .PARAMETER MsiPath
     Package to check. Defaults to the newest artifacts\Yanki.Desktop-*.msi.
@@ -151,6 +156,7 @@ $MsiPath = (Resolve-Path -LiteralPath $MsiPath).Path
 if (-not $WorkDir) { $WorkDir = Join-Path $env:TEMP ('yanki-desktop-msi-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
 
 $script:Failures = New-Object System.Collections.Generic.List[string]
+$script:ComponentNames = @{}
 function Assert-True {
     param([Parameter(Mandatory)][bool] $Condition, [Parameter(Mandatory)][string] $Message)
     if ($Condition) { Write-Host "  [ok]   $Message" }
@@ -246,6 +252,8 @@ try {
     Write-Host '--- payload'
     $components = @{}
     foreach ($row in (Get-MsiTable 'SELECT `Component`,`Directory_`,`Attributes`,`Condition`,`KeyPath` FROM `Component`' 5)) { $components[$row[0]] = $row }
+    # The rehearsal names the components Windows Installer's log says it kept (the log writes their ids).
+    foreach ($row in (Get-MsiTable 'SELECT `Component`,`ComponentId` FROM `Component`' 2)) { $script:ComponentNames[$row[1].ToUpperInvariant()] = $row[0] }
     $files = Get-MsiTable 'SELECT `File`,`Component_`,`FileName` FROM `File`' 3
     $fileNames = @($files | ForEach-Object { ($_[2] -split '\|')[-1] } | Sort-Object)
     Assert-True ((($fileNames -join ',') -eq (($ExpectedFiles | Sort-Object) -join ','))) "exactly $($ExpectedFiles -join ', ') are shipped (actual: $($fileNames -join ', '))"
@@ -472,9 +480,17 @@ finally {
 
 # --- Rehearsal (-Rehearse): real installs on a throw-away machine ---------------------------------------------------
 
+function Get-MsiexecLogPath {
+    param([Parameter(Mandatory)][string] $LogName)
+    return Join-Path $env:TEMP "yanki-desktop-rehearsal-$LogName.log"
+}
+
 function Invoke-Msiexec {
     param([Parameter(Mandatory)][string[]] $Arguments, [Parameter(Mandatory)][string] $LogName)
-    $log = Join-Path $env:TEMP "yanki-desktop-rehearsal-$LogName.log"
+    $log = Get-MsiexecLogPath $LogName
+    # The log's name is fixed: a log left by an earlier rehearsal on a reused machine must not pass for this run's (the
+    # remnant record reads it only when this run's msiexec wrote it).
+    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
     $proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList ($Arguments + @('/l*v', "`"$log`"")) -Wait -PassThru
     Write-Host "         msiexec $($Arguments -join ' ') -> $($proc.ExitCode) (log $log)"
     return $proc.ExitCode
@@ -497,7 +513,8 @@ function Get-InstalledVersion {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $products = $installer.GetType().InvokeMember('ProductsEx', 'GetProperty', $null, $installer, @('', '', $context))
     foreach ($p in $products) {
-        $name = $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('ProductName'))
+        # A per-machine product on a shared image may be partly registered; its unreadable name is not ours.
+        try { $name = $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('ProductName')) } catch { continue }
         if ($name -ceq $ProductName) { return $p.GetType().InvokeMember('InstallProperty', 'GetProperty', $null, $p, @('VersionString')) }
     }
     return $null
@@ -510,8 +527,12 @@ function Test-InstalledLayout {
     $dir = if ($values -and $values.PSObject.Properties['InstallDir']) { $values.InstallDir } else { '' }
     Assert-True ($dir -and (Test-Path -LiteralPath (Join-Path $dir $ExeName))) "${Label}: $key\InstallDir names the folder of $ExeName ($dir)"
     Assert-True ($values -and $values.PSObject.Properties['ServerUrl'] -and $values.ServerUrl -eq $Expect) "${Label}: $key\ServerUrl = $Expect"
-    $command = (Get-ItemProperty -LiteralPath "$Classes\yanki\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
-    Assert-True ($command -eq "`"$(Join-Path $dir $ExeName)`" --open-link `"%1`"") "${Label}: $Classes\yanki\shell\open\command = $command"
+    # A product that is not fully there is recorded as a failure, not thrown: under strict mode a property of a missing
+    # key and Join-Path with an empty folder both throw.
+    $cmdKey = Get-ItemProperty -LiteralPath "$Classes\yanki\shell\open\command" -ErrorAction SilentlyContinue
+    $command = if ($cmdKey -and $cmdKey.PSObject.Properties['(default)']) { $cmdKey.'(default)' } else { $null }
+    $exe = if ($dir) { Join-Path $dir $ExeName } else { '<no InstallDir>' }
+    Assert-True ($command -eq "`"$exe`" --open-link `"%1`"") "${Label}: $Classes\yanki\shell\open\command = $command"
     $proto = Get-ItemProperty -LiteralPath "$Classes\yanki" -ErrorAction SilentlyContinue
     Assert-True ($proto -and $proto.PSObject.Properties['URL Protocol'] -and $proto.'URL Protocol' -eq '') "${Label}: $Classes\yanki carries URL Protocol"
     $lnk = Join-Path $StartMenu "$ProductName.lnk"
@@ -523,6 +544,143 @@ function Test-InstalledLayout {
     }
     Assert-True ($shortcutId -eq $Aumid) "${Label}: the shortcut $lnk carries System.AppUserModel.ID $Aumid as Windows reads it (actual: $shortcutId)"
     return $dir
+}
+
+# --- What a per-user copy leaves when it is removed beside a per-machine installation --------------------------------
+# On the first real run the mix part removed the per-user copy (its own package, exit 0) while the machine copy was
+# installed, and the copy's HKCU values were still there afterwards. The rehearsal records what remains (recorded,
+# never asserted: the lead decides what the product and docs/operations.md 17.1 say about it) and, at its very end,
+# removes it, so the next step starts on a runner without the product.
+$UserKey = 'HKCU:\SOFTWARE\Yanki\Desktop'
+$UserHandler = 'HKCU:\Software\Classes\yanki'
+
+function Get-UserCopyRemnant {
+    # Reads only and never throws: what cannot be read is reported as such.
+    $r = [ordered]@{
+        KeyPresent     = $false
+        ValueList      = @()
+        HandlerPresent = $false
+        HandlerCommand = $null
+        Shortcut       = Join-Path ([Environment]::GetFolderPath('Programs')) "$ProductName.lnk"
+        ShortcutTarget = $null
+        HasShortcut    = $false
+        # Where the package installs for a user (Invoke-Rehearsal checks that the per-user copy lands there).
+        Folder         = Join-Path $env:LOCALAPPDATA 'Programs\Yanki\Desktop'
+        Files          = $null
+        Registered     = $null
+        Unreadable     = @()
+    }
+    try {
+        if (Test-Path -LiteralPath $UserKey) {
+            $r.KeyPresent = $true
+            $item = Get-Item -LiteralPath $UserKey
+            $r.ValueList = @($item.GetValueNames() | ForEach-Object { "$(if ($_) { $_ } else { '(default)' })=$($item.GetValue($_))" })
+        }
+    }
+    catch { $r.Unreadable += "$UserKey ($($_.Exception.Message))" }
+    try {
+        if (Test-Path -LiteralPath $UserHandler) {
+            $r.HandlerPresent = $true
+            $command = Get-Item -LiteralPath "$UserHandler\shell\open\command" -ErrorAction SilentlyContinue
+            if ($command) { $r.HandlerCommand = $command.GetValue('') }
+        }
+    }
+    catch { $r.Unreadable += "$UserHandler ($($_.Exception.Message))" }
+    try {
+        if (Test-Path -LiteralPath $r.Shortcut) {
+            $r.HasShortcut = $true
+            $r.ShortcutTarget = (New-Object -ComObject WScript.Shell).CreateShortcut($r.Shortcut).TargetPath
+        }
+    }
+    catch { $r.Unreadable += "$($r.Shortcut) ($($_.Exception.Message))" }
+    try {
+        if (Test-Path -LiteralPath $r.Folder) { $r.Files = @(Get-ChildItem -LiteralPath $r.Folder -Force | ForEach-Object { $_.Name }) }
+    }
+    catch { $r.Unreadable += "$($r.Folder) ($($_.Exception.Message))" }
+    try { $r.Registered = Get-InstalledVersion 'HKCU' }
+    catch { $r.Unreadable += "Windows Installer's per-user products ($($_.Exception.Message))" }
+    return [pscustomobject]$r
+}
+
+function Write-UserCopyRemnant {
+    # `recorded:` lines only; nothing here fails the rehearsal or throws.
+    param([Parameter(Mandatory)][string] $When, [string] $LogName)
+    try {
+        $r = Get-UserCopyRemnant
+        $p = "         recorded: ${When}:"
+        if ($r.KeyPresent) { Write-Host "$p $UserKey is still there, values: $(if ($r.ValueList.Count) { $r.ValueList -join '; ' } else { 'none' })" }
+        else { Write-Host "$p $UserKey is gone" }
+        if ($r.HandlerPresent) { Write-Host "$p $UserHandler (yanki://) is still there, open command: $(if ($r.HandlerCommand) { $r.HandlerCommand } else { 'none' })" }
+        else { Write-Host "$p $UserHandler (yanki://) is gone" }
+        if ($r.HasShortcut) { Write-Host "$p the user's Start-menu shortcut $($r.Shortcut) is still there, target: $($r.ShortcutTarget)" }
+        else { Write-Host "$p the user's Start-menu shortcut $($r.Shortcut) is gone" }
+        if ($null -ne $r.Files) {
+            $exe = if ($r.Files -contains $ExeName) { "$ExeName is in it" } else { "$ExeName is not in it" }
+            Write-Host "$p the per-user program folder $($r.Folder) is still there ($exe; files: $(if ($r.Files.Count) { $r.Files -join ', ' } else { 'none' }))"
+        }
+        else { Write-Host "$p the per-user program folder $($r.Folder) is gone" }
+        Write-Host "$p Windows Installer lists for this user: $(if ($r.Registered) { "version $($r.Registered)" } else { 'nothing' })"
+        foreach ($u in $r.Unreadable) { Write-Host "$p could not read $u" }
+        if ($LogName) {
+            # Windows Installer writes "Disallowing uninstallation of component: {id} since another client exists" for
+            # each component it keeps because another product (in any context) has registered the same component id.
+            $log = Get-MsiexecLogPath $LogName
+            if (Test-Path -LiteralPath $log) {
+                $bytes = [IO.File]::ReadAllBytes($log)
+                $unicode = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or $bytes[1] -eq 0)
+                $text = if ($unicode) { [Text.Encoding]::Unicode.GetString($bytes) } else { [Text.Encoding]::UTF8.GetString($bytes) }
+                $kept = @([regex]::Matches($text, 'Disallowing uninstallation of component: (\{[0-9A-Fa-f-]+\})') |
+                        ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() } | Sort-Object -Unique |
+                        ForEach-Object { if ($script:ComponentNames.ContainsKey($_)) { "$($script:ComponentNames[$_]) $_" } else { $_ } })
+                Write-Host "$p the log of '$LogName' names $($kept.Count) component(s) kept because another client exists$(if ($kept.Count) { ': ' + ($kept -join ', ') })"
+            }
+            else { Write-Host "$p there is no log of '$LogName' (that msiexec did not run)" }
+        }
+    }
+    catch { Write-Host "         recorded: ${When}: the record stopped ($($_.Exception.Message))" }
+}
+
+function Remove-UserCopyRemnant {
+    # The very end of the rehearsal, also after a failure or an exception. Removes only what the package writes for a
+    # user (Yanki.Desktop.wxs): the values InstallDir and ServerUrl (then the key, if empty), the yanki:// key, the
+    # shortcut, the shipped files (then the folder, if empty). The user's profile data (%LocalAppData%\Yanki\Desktop)
+    # stays, as an uninstall leaves it. A removal that fails is a failure of this step; an earlier failure stays.
+    $r = Get-UserCopyRemnant
+    foreach ($u in $r.Unreadable) { Assert-True $false "cleanup: could not read $u" }
+    $items = New-Object System.Collections.Generic.List[object]
+    if ($r.KeyPresent) {
+        foreach ($name in 'InstallDir', 'ServerUrl') {
+            if ($r.ValueList | Where-Object { $_.StartsWith("$name=") }) {
+                $items.Add(@("$UserKey\$name", { param($n) Remove-ItemProperty -LiteralPath $UserKey -Name $n }, $name))
+            }
+        }
+        $items.Add(@("$UserKey (empty)", {
+                    $k = Get-Item -LiteralPath $UserKey
+                    if ($k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) { Remove-Item -LiteralPath $UserKey }
+                    else { throw "it still holds $($k.ValueCount) value(s) and $($k.SubKeyCount) key(s) the package does not write" }
+                }, $null))
+    }
+    if ($r.HandlerPresent) { $items.Add(@("$UserHandler (yanki://)", { Remove-Item -LiteralPath $UserHandler -Recurse }, $null)) }
+    if ($r.HasShortcut) { $items.Add(@($r.Shortcut, { param($s) Remove-Item -LiteralPath $s }, $r.Shortcut)) }
+    if ($null -ne $r.Files) {
+        foreach ($file in $ExpectedFiles) {
+            if ($r.Files -contains $file) { $items.Add(@((Join-Path $r.Folder $file), { param($f) Remove-Item -LiteralPath $f }, (Join-Path $r.Folder $file))) }
+        }
+        $items.Add(@("$($r.Folder) (empty)", {
+                    param($d)
+                    if (@(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) { Remove-Item -LiteralPath $d }
+                    else { throw 'it still holds files the package does not ship' }
+                }, $r.Folder))
+    }
+    if ($items.Count -eq 0 -and -not $r.Registered) {
+        Write-Host '         cleanup: nothing of a per-user copy is left'
+        return
+    }
+    foreach ($item in $items) {
+        try { & $item[1] $item[2]; Write-Host "         cleanup: removed $($item[0])" }
+        catch { Assert-True $false "cleanup: could not remove $($item[0]) ($($_.Exception.Message))" }
+    }
+    if ($r.Registered) { Assert-True $false "cleanup: Windows Installer still lists version $($r.Registered) for this user after the rehearsal's own uninstalls" }
 }
 
 function Invoke-Rehearsal {
@@ -567,6 +725,8 @@ function Invoke-Rehearsal {
         Assert-True ($code -ne 0 -and (Get-InstalledVersion 'HKCU') -eq $newVersion) "per user: the older package is refused (exit $code) and $newVersion stays"
 
         foreach ($procId in $started) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+        # These ids are free now: the finally must not kill whatever reuses them (it still ends any process of ours).
+        $started.Clear()
         $code = Invoke-Msiexec @('/fa', "`"$MsiPath`"", '/qn', '/norestart') 'user-repair'
         Assert-True ($code -eq 0) "per user: repair exits 0 (actual $code)"
         Test-InstalledLayout -Hive 'HKCU' -Classes 'HKCU:\Software\Classes' -StartMenu $userStartMenu -Expect $ServerUrl -Label 'per user, repaired' | Out-Null
@@ -576,7 +736,8 @@ function Invoke-Rehearsal {
         # rewrites nothing; REINSTALL=ALL with m and u rewrites the values (ServerAddress is transitive).
         $changedUrl = 'https://changed.corp.example'
         $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', "SERVER_URL=$changedUrl") 'user-plain-reinstall'
-        $after = (Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop' -ErrorAction SilentlyContinue).ServerUrl
+        $afterKey = Get-ItemProperty -LiteralPath 'HKCU:\SOFTWARE\Yanki\Desktop' -ErrorAction SilentlyContinue
+        $after = if ($afterKey -and $afterKey.PSObject.Properties['ServerUrl']) { $afterKey.ServerUrl } else { '<absent>' }
         Write-Host "         recorded: a plain /i with a new SERVER_URL exits $code and leaves ServerUrl = $after"
         $code = Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'REINSTALL=ALL', 'REINSTALLMODE=omus', "SERVER_URL=$changedUrl") 'user-address-change'
         Assert-True ($code -eq 0) "per user: REINSTALL=ALL REINSTALLMODE=omus SERVER_URL=... exits 0 (actual $code)"
@@ -628,6 +789,7 @@ function Invoke-Rehearsal {
         $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         if (Get-InstalledVersion 'HKCU') { Invoke-Msiexec @('/x', "`"$older`"", '/qn', '/norestart') 'mix-user-uninstall' | Out-Null }
         Assert-True ($null -eq (Get-InstalledVersion 'HKCU') -and (Get-InstalledVersion 'HKLM') -eq $machineVersion) 'mix: removing the user copy (its own package) leaves the machine copy installed'
+        Write-UserCopyRemnant -When 'the user copy removed beside the machine copy' -LogName 'mix-user-uninstall'
         if (-not (Get-InstalledVersion 'HKLM')) {
             Invoke-Msiexec @('/i', "`"$MsiPath`"", '/qn', '/norestart', 'ALLUSERS=1', "SERVER_URL=$ServerUrl") 'machine-again' | Out-Null
         }
@@ -636,6 +798,7 @@ function Invoke-Rehearsal {
         Assert-True ($code -eq 0) "per machine: uninstall exits 0 (actual $code)"
         Assert-True (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Yanki\Desktop') -and -not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Classes\yanki') -and
             -not (Test-Path -LiteralPath (Join-Path $commonStartMenu "$ProductName.lnk")) -and -not (Test-Path -LiteralPath $dir)) 'per machine: values, handler, shortcut and folder removed'
+        Write-UserCopyRemnant -When 'the machine copy removed too' -LogName 'machine-uninstall'
     }
     finally {
         Get-DesktopProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -653,7 +816,14 @@ if ($Rehearse) {
         Write-Host 'Rehearsal skipped: the checks above failed.'
     }
     elseif ($PSCmdlet.ShouldProcess('this machine', 'Install the desktop MSI for real, per user and per machine, and remove it')) {
-        Invoke-Rehearsal
+        try { Invoke-Rehearsal }
+        finally {
+            # After Invoke-Rehearsal's own clean-up (its finally blocks have run): what a per-user copy left goes too.
+            Write-Host ''
+            Write-Host '--- rehearsal, clean-up of a per-user copy'
+            try { Remove-UserCopyRemnant }
+            catch { Assert-True $false "cleanup: stopped ($($_.Exception.Message))" }
+        }
     }
 }
 
