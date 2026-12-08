@@ -244,7 +244,7 @@ declarations (`@types/*`) are compile-time only and not listed. The packages:
 | `use-callback-ref` | 1.3.3 | MIT |
 | `use-sidecar` | 1.1.3 | MIT |
 | `use-sync-external-store` | 1.7.0 | MIT |
-| `vite` | 8.2.2 | MIT |
+| `vite` | 8.2.4 | MIT |
 | `zustand` | 5.1.0 | MIT |
 
 ## The desktop application
@@ -10304,7 +10304,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### Licence: MIT
 
-Applies to: `vite` 8.2.2.
+Applies to: `vite` 8.2.4.
 
 ```text
 # Vite core license
