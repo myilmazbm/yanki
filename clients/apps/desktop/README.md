@@ -95,9 +95,11 @@ kaydetmez; bu yol denenmedi). Kimsenin istemediği ve iki anahtardan birini taş
 
 Kişinin açılışı (`PersonStart`) bu paketten önceki ilk boyama gibidir: tao'nun `show()`'u (`SW_SHOW`) ön planı bir kez
 ister; kaydedilmiş büyütülmüş durum ikinci bir istek olmadan uygulanır. `set_focus()` çağrılmaz: tao'nunki Windows reddedince
-yapay bir Alt tuşu basışıyla yeniden dener (`force_window_active`) ve kabuk ön planı hiçbir zaman zorlamaz. Yankı'yı başlatıp
-başka bir pencereye geçen kişi, Windows'un kendi ön plan kuralıyla klavyesini korur. Kişinin çalışan kabuktaki eylemi
-(`PersonAct`) tao'dan geçer: `show()`, gerekirse küçültmeden geri alma ve büyütme, `set_focus()`.
+yapay bir Alt tuşu basışıyla (`SendInput`) yeniden dener (`force_window_active`); bir başlatma ön planı zorlamaz. Yankı'yı
+başlatıp başka bir pencereye geçen kişi, Windows'un kendi ön plan kuralıyla klavyesini korur. Kişinin çalışan kabuktaki
+eylemi (`PersonAct`: tepsi, bildirim, ikinci başlatma) bu paketten önce olduğu gibi tao'dan geçer: `show()`, gerekirse
+küçültmeden geri alma ve büyütme, `set_focus()`. Ön planı zorlayabilen tek yol budur: Windows reddederse tao'nun
+`set_focus()`'u yukarıdaki yapay Alt basışıyla yeniden dener.
 
 Güncelleyicinin yeniden başlattığı pencere tao'dan değil kabuğun kendi çağrısıyla gösterilir
 (`ShowWindow(SW_SHOWNOACTIVATE)`): tao 0.38, `focused(false)` ile kurulan pencerenin "odak verme" işaretini kurulumun

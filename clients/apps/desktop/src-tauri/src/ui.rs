@@ -212,7 +212,8 @@ pub enum ShowStep {
     Unminimize,
     /// `SW_MAXIMIZE` (activates).
     Maximize,
-    /// tao's `set_focus()`: `SetForegroundWindow`.
+    /// tao's `set_focus()`: `SetForegroundWindow`, retried after a synthetic Alt key press when Windows refuses
+    /// (`force_window_active`).
     Focus,
     /// The shell's own `ShowWindow(SW_SHOWNOACTIVATE)` (`show_without_activation`).
     ShowNoActivate,
@@ -259,10 +260,12 @@ pub fn first_paint_cause(config: &crate::config::Config) -> Option<ShowCause> {
 /// - `PersonStart`: tao's `show()`, which asks Windows for the foreground once (`SW_SHOW`), as the first paint did
 ///   before the quiet show existed; Windows decides (a person who started Yankı and went on to another window keeps
 ///   the keyboard by Windows' own foreground rule). No `set_focus`: tao's (`force_window_active`) retries with a
-///   synthetic Alt key press when Windows refuses, and the shell never forces the foreground. A saved maximized
+///   synthetic Alt key press when Windows refuses, and a start never forces the foreground. A saved maximized
 ///   state is applied without a second activation.
 /// - `UpdaterRelaunch`: shown without asking for the foreground (`show_without_activation`), maximized the same way.
-/// - `PersonAct`: brought up, restored, maximized as saved and focused (tao's `set_focus`).
+/// - `PersonAct`: brought up, restored, maximized as saved and focused (tao's `set_focus`), as before the quiet show
+///   existed. The one path that can force the foreground: tao's `set_focus` retries with the synthetic Alt key
+///   press when Windows refuses.
 ///
 /// The quiet plan never goes through tao: tao 0.38 builds a window with `focused(false)` with its "do not focus"
 /// marker set, but clears the marker at the end of creating it (platform_impl/windows/window.rs, the `!focused` branch
