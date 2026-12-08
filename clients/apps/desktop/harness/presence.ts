@@ -272,8 +272,9 @@ async function presence(ctx: Context): Promise<Record<string, unknown>> {
         try {
           // Shown off the screens, the active window as far as the shell is told: read; the counter's base.
           await showOffScreen(shell);
-          // The session as the flow says it (the owner's may be locked while the flow runs).
+          // The session as the flow says it (the owner's may be locked or disconnected while the flow runs).
           await say(shell, 'unlock');
+          await say(shell, 'connect');
           await say(shell, 'foreground');
           // The counter with this conversation read: its starting value is the rest of the seeded conversations.
           await waitUntil(
@@ -372,8 +373,9 @@ async function trayLong(ctx: Context): Promise<Record<string, unknown>> {
         const observer = await Observer.open(port, rig.front.origin);
         try {
           await showOffScreen(shell);
-          // The session as the flow says it (the owner's may be locked while the flow runs), the window in front.
+          // The session as the flow says it (the owner's may be locked or disconnected), the window in front.
           await say(shell, 'unlock');
+          await say(shell, 'connect');
           await say(shell, 'foreground');
           await waitUntil(
             'read before the tray',
@@ -587,6 +589,7 @@ async function sessionEnd(ctx: Context): Promise<Record<string, unknown>> {
         await ready(observer, selector);
         await showOffScreen(shell);
         await say(shell, 'unlock');
+        await say(shell, 'connect');
         const frontAt = await say(shell, 'foreground');
         await presenceAfter(shell, frontAt, (e) => e.active === true);
         const pageIs = async (visibility: string) => {
