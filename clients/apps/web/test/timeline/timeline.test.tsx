@@ -59,12 +59,17 @@ function messages(from: number, to: number) {
  * each drawing about 143 rows again). What each of their waits waits for comes once that drawing is
  * done; a slow machine needs more than the library's one second for the drawing still left when a
  * wait begins (the read cursor of "opening far behind" moves 150 ms after the last load is drawn).
- * Measured on 2026-12-08, each test alone on one processor of the development machine, slowed by a
- * CPU cap: at most 1.6 s at full speed (100 runs), 2.4 s at a half, 12.7 s at a quarter, 22 s at an
- * eighth. The CI runner took 1.9 to 5.4 s for them, about this processor at a half to a quarter, so
- * the limit holds on a machine two to four times slower than the runner.
+ * Two of them wait for the paging to end on purpose: "opening far behind" checks that the window is
+ * still bounded once its first row is drawn, and "a jump outside the held window" checks the
+ * untouched read cursor only after it (checked while the list still pages, it proves nothing).
+ * Measured on 2026-12-08, each test alone on one processor of the development machine slowed by a
+ * CPU cap, while another package's suite ran: the jump test, the longest, at most 5.5 s at full
+ * speed (100 runs), 7.1 s at a half, 27 s at a quarter, 33 s at an eighth; the other two at most
+ * 13.5 s at a quarter and 28.5 s at an eighth. The CI runner is about this processor at a half to a
+ * quarter (it took 1.9 to 5.4 s for the earlier forms of these tests), so the limit holds, with
+ * room, on a machine twice as slow as the runner at its slowest.
  */
-const LONG_WINDOW = { timeout: 30_000 };
+const LONG_WINDOW = { timeout: 60_000 };
 
 test('opens at the newest message, reports it seen; a new message renders only its own row', async () => {
   const chat = new FakeChat();
@@ -350,6 +355,11 @@ test(
     await waitFor(() => {
       expect(chat.reads.length).toBeGreaterThan(0);
     }, LONG_WINDOW);
+    // Once the paging has reached the conversation's start (its first row drawn), the window is
+    // still bounded: on a slow machine the checks above may run before it has paged far.
+    await screen.findByText('message 1', {}, LONG_WINDOW);
+    expect(chat.stored.filter((m) => m.seq < 2400n).length).toBeLessThan(500);
+    expect(document.querySelectorAll('[data-seq]').length).toBeLessThanOrEqual(260);
   },
   LONG_WINDOW.timeout,
 );
@@ -362,7 +372,10 @@ test(
     chat.serverOnly = all.slice(0, 900);
     chat.frontier = 900n;
     chat.add(...all.slice(900));
-    chat.patch({ lastReadSeq: 1000n });
+    // The reader stopped below the rows the jump draws, so a row seen there would move the read
+    // cursor: with the cursor at the newest message nothing seen could, and the check of the
+    // untouched cursor below would hold whatever the window does during a jump.
+    chat.patch({ lastReadSeq: 100n, unread: 900n });
     const leave = vi.fn();
     const { rerender } = render(
       <ConversationTimeline conversationId={CONVERSATION} targetSeq={300n} onLeaveTarget={leave} />,
@@ -373,7 +386,18 @@ test(
     expect(chat.arounds.at(0)).toEqual([300n, 'around']);
     // Only the surroundings were read; the newest messages are not in the window.
     expect(screen.queryByText('message 1000')).toBeNull();
-    // The read cursor did not move while the jump is shown.
+    // The read cursor did not move while the jump is shown. Checked once the paging to the
+    // conversation's start is over (its first row drawn, the marker read), then after twice the
+    // seen delay: on a slow machine a fixed wait right after the target is found ends while the
+    // list still pages, before a seen report could have been made, and proves nothing.
+    await screen.findByText('message 1', {}, LONG_WINDOW);
+    await waitFor(() => {
+      expect(
+        screen
+          .getByText(/^(Start of the conversation|Konuşmanın başı)$/)
+          .getAttribute('aria-hidden'),
+      ).toBe('false');
+    }, LONG_WINDOW);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(chat.reads).toEqual([]);
 
