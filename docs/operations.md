@@ -1756,15 +1756,29 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
   Sharing (Restrictive)" kuralları ve her profilde açık "File Server Remote Management" (DCOM, WMI, SMB) kuralları; payı
   kaldırmak bunları geri almaz (laboratuvarda görüldü, `docs/m4-measurements.md` §10.1). Pay çoğu kurulumda zaten olan bir
   dosya sunucusundadır; bir sunucuda ilk payı açan yönetici bu değişikliği bilmelidir.
-- **Bilinen kusur (karar bekliyor): gerçek zamanlı virüs koruması zararlı bir dosyayı Yankı'dan önce alırsa.** Laboratuvarda,
-  payın düğümün kendi yerel klasörü olduğu tek bir denemede, düğümün Defender'ı sınama metnini taşıyan parçayı yazıldığı
-  geçici dosyada Yankı'nın kendi taramasından önce aldı. Tamamlama o zaman `503` döndü ("pay ulaşılamıyor"; pay
-  erişilebilirdi), düğüm logunda 4010 ve 4011 göründü, dosya hiçbir mesaja bağlanamadı, ne olay 4301 ne denetim kaydı
-  yazıldı; ek bir saat "taranıyor" kaldı ve süpürücü her 10 dakikada 4073 yazdı, sonra panelde "taranamadı (süre)" oldu.
-  Algılama Defender'ın kendi günlüğündedir (`docs/m4-measurements.md` §10.3 (d)). Bu bir ürün kusurudur, beklenen davranış
-  değildir: protokolün "dosya gitti" için ayrı bir yanıtı yoktur ve düzeltmesi bekleniyor. Gerçek bir UNC payında (dosya
-  sunucusunun koruması) aynı yarışın olup olmadığı gösterilmedi. Böyle bir 4011 görürseniz Defender'ın Operational
-  günlüğünde aynı anda bir 1116 arayın.
+- **Sunucunun gerçek zamanlı koruması ve pay klasörü.** İki düzen de desteklenir; hangisinin seçileceği kurumun güvenlik
+  kararıdır ve Yankı ikisinde de doğru davranır:
+  - *Pay klasörü gerçek zamanlı taramanın kapsamındaysa* (Windows'ta Defender'ın varsayılanı), zararlı bir yüklemeyi çoğu kez
+    dosya sunucusunun koruması Yankı'nın kendi taramasından önce görür: parça yazılıp kapanınca geçici dosyayı algılar, bir
+    süre sonra karantinaya alır (laboratuvarda yerel klasörde 7 ms ve 10 sn, `docs/m4-measurements.md` §10.3 (d)). Yankı bunu
+    iki biçimde görür ve kaydeder: dosya sistemi bir çağrıyı "dosya virüslü" diye reddederse (Windows'un `ERROR_VIRUS_INFECTED`
+    225 ve `ERROR_VIRUS_DELETED` 226 hataları; SMB üzerinden de aynı kodlar gelir) dosya **zararlı** biter: denetim satırı
+    `file.harmful` (`cause` `file-system`, `site` reddin olduğu adım), olay 4301 ve 4320 ve admin panelinin zararlı listesi.
+    Çok parçalı bir yüklemede ret en sık bir sonraki parçanın açılışında gelir (`site` `part`); o anda henüz ek satırı yoktur,
+    Yankı onu o an son hâliyle, zararlı olarak yazar (gönderen, açılışın bildirdiği ad, tür ve boyut; SHA-256 yok, çünkü
+    dosyanın bütünü hiç oluşmadı; içerik yok, hiçbir mesaja bağlanamaz) ve dosya zararlı listesinde öteki zararlı dosyalar
+    gibi görünür (§14.5). İndirmenin yanıtı başladıktan sonra bir okuma reddedilirse dosya (önizlemede küçük resim) aynı
+    yoldan zararlı biter (`site` `download` ya da `preview`) ve bağlantı kesilir: istemci kısalmış gövdeyi bütün dosya sanamaz,
+    sonraki istek zararlı dosyanın yanıtını alır. Küçük resim parçasının reddi listede görünmez (küçük resimler listelenmez): yükleme iptal edilir,
+    denetim satırı yükleme kimliğiyle yazılır. Karantina dosyayı aldıysa ve pay ulaşılabilir durumdaysa yükleme hemen sona erer, ek **taranamadı (içerik kayboldu)** olur,
+    olay 4321 "sunucunun koruma geçmişine bakın" der. Kişi ikisinde de yüklemenin bittiğini görür (`404`, `docs/protocol.md`
+    "Tamamlama sırası"), "pay ulaşılamıyor" diye bir saat bekletilmez. Algılamanın kendisi dosya sunucusunun Defender
+    günlüğündedir (Operational 1116 ve 1117, koruma geçmişinde bir öğe); bir 4320 ya da 4321 gördüğünüzde aynı anda orada
+    arayın.
+  - *Pay klasörü gerçek zamanlı taramanın dışında tutulursa*, dosyaya yalnız Yankı'nın kendi taraması (§14) karar verir;
+    karar her dosyada `worker` düğümünün AMSI çağrısıyla verilir ve aynı kayıtları bırakır (`cause` `scanner`). Klasörün dışında
+    tutulması, payda taranmamış baytların bir süre durması demektir (§13.1 "Kim okuyabilir").
+  Gerçek bir UNC payında dosya sunucusunun korumasının parçayı ne zaman gördüğü laboratuvarda henüz gösterilmedi.
 - **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
   durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
@@ -1800,6 +1814,17 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 - Süren yüklemeler 503 alır ve istemci yeniden dener; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer.
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
+- **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
+  hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
+  son dosya) okumak için açılınca "dosya yok" derken payın kökü yanıt veriyorsa ve düğümün pay durumu (§13.2) iki bakışın da
+  başında ve sonunda "erişilebilir" diyorsa, aralarında iki saniye olan iki bakışta, içerik **kaybolmuştur** (yükleme biter, ek taranamadı:
+  içerik kayboldu); bunun dışındaki her şey (ağ hata kodları, kök yok ya da erişilemez, erişim reddi, meşgul nesne, durum
+  "erişilemez") **kesintidir** ve eskisi gibi `503` ile yeniden denenir. Yavaş ya da gidip gelen bir payda "yok" yanıtı ancak
+  kök yanıt verirken ve durum iki bakış boyunca açıkken sayılır; arada düşen pay yargıyı "bilinmiyor"a çevirir, hiçbir zaman
+  "kayboldu"ya. İki saniyelik ara, başka bir hedefe (DFS, küme düğümü) geçmekte olan bir payın o sırada bir ağ hatası ya da
+  "erişilemez" durumuyla görünmesine ve geri gelen bir nesnenin ikinci bakışta bulunmasına zaman tanır; bu ara yalnız bir
+  nesne bulunamadığında beklenir, başarılı yüklemenin yolunda değildir. Denetimin kuralı (§13.2) değişmedi. Bütün düğümlerin aynı payı görmesi (§13.1) burada da şarttır: kökü yanıt
+  veren ama nesneleri taşımayan bir hedef (yanlış klasör, eşzamanlanmamış bir DFS hedefi) "kayboldu" sayılır.
 - Tarama işleri payı erişilemez bulunca yeniden denenir. Süpürücü bir kesintiyi "dosya yok" ya da "klasör boş" diye okumaz
   (depo kesintiyi ayrı bir hata olarak verir): o turu bırakır, olay **4070**'i yazar ve on dakika sonraki turda kaldığı yerden
   başlar; içeriği silinmemiş hiçbir satırı silmez (§13.6).
@@ -1854,7 +1879,7 @@ süpürebilir.
 | Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur (yarıda kalırsa işaretli satır bir sonraki turda gider) |
 | Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. Bekleme süresi yalnız bir mesaja bağlanmış satırlar içindir: eski bir veritabanı yedeği mesajı geri getirdiğinde dosyası payda olsun diye (§13.4). **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
 | Zararlı bulunan dosyanın ve küçük resminin içeriği (tarama silemediyse) | bir sonraki turda | içerik gider; satır ve denetim satırı kalır, `content_deleted_at` yazılır (K7); küçük resmin satırı da kalır, içeriği gitti diye işaretlenir. Zararlı satırları süpürücü hiç silmez |
-| Yerine alması yarım kalmış ek (`stored_at` boş) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer; ikisi de varsa ya da hiçbiri yoksa dokunulmaz ve olay 4073 sayar (hiçbiri yoksa içerik kayıptır; bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider) |
+| Yerine alması yarım kalmış ek (`stored_at` boş, zararlı değil: zararlı ekin içeriği hangi anahtarda olursa olsun zararlı geçişinindir, yerine alınmaz) | tamamlamadan 15 dk sonra | dosya son anahtardaysa kayda geçer; yalnız geçici dosya varsa yerine alınır ve kayda geçer (dosya sistemi yerine almayı virüs hatasıyla reddederse dosya zararlı biter, §13.1); ikisi de varsa dokunulmaz ve olay 4073 sayar; hiçbiri yoksa ve pay yanıt veriyorsa (§13.3) içerik kayıptır: bekleyen ek taranamadı (içerik kayboldu) olur, içeriği yok diye işaretlenir ve bir daha okunmaz (bağlanamayan dosya 7 gün sonra bağlanmamış dosya olarak gider); pay yanıt veremiyorsa dokunulmaz ve 4073 sayar |
 | Hiçbir oturumun ve satırın adlandırmadığı geçici dosya | kimliğinin zamanı da son yazımı da 25 saatten eskiyse | silinir (açılış her zaman yeni bir kimlik alır: o kadar eski bir kimliğe artık oturum açılamaz) |
 | Hiçbir satırın ve hiçbir oturumun adlandırmadığı son dosya (`files/…`) | **hiç** | günde bir sayılır, olay 4072; nereden geldiği, neden silinmediği ve ne yapılacağı §13.4, 2. madde |
 
@@ -1877,7 +1902,8 @@ hiçbir zaman okunmaz. Bir milyon son dosyalık payda günlük liste yalnız diz
 SMB'nin dizin sorgusu başına birkaç yüz kayıt), 500 anahtarlık 2.000 SQL araması (`UQ (object_key)`'de birer arama; toplam on
 saniyeler) ve aralarında 2.000 × 100 ms bekleme: yaklaşık 5–8 dakika, günde bir, her `worker` düğümünde.
 
-**Görmediği yetimler.** Kaydedilmiş (`stored_at` dolu) ama dosyası paydan kaybolmuş satır aranmaz (indirme başarısız olur).
+**Görmediği yetimler.** Kaydedilmiş (`stored_at` dolu) ama dosyası paydan kaybolmuş satır aranmaz (indirme başarısız olur;
+dosya sistemi indirmede onu virüslü diye reddederse dosya zararlı biter, §13.1).
 Dosyası süpürücüden geçmeden silinmiş (oturumu yükleme yolunca doğrudan silinmiş) ya da dosyası kaldırıldıktan sonra
 tamamlanmış küçük resim satırı kendi başına okunmaz. Geçerli anahtar biçiminde olmayan ya da `tmp/`, `files/`, `probe/`
 dışındaki dosyalar listelenmez. Zararlı satırlar bilerek kalır (K7).
@@ -1901,10 +1927,10 @@ koduna aittir.
 | Aralık | Sahibi | Kullanılan | Ayrıntı |
 |---|---|---|---|
 | 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay geri geldi, 4002 denetim SQL'e yazılamadı | §13.2 |
-| 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu, 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
+| 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
-| 4300–4399 | Tarama işi ve tarayıcı | 4300–4317 | §14.6 |
+| 4300–4399 | Tarama işi, tarayıcı ve dosya sisteminin aldığı içerik | 4300–4323 | §14.6 |
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
 | 4900–4999 | Masaüstü güncellemeleri | 4901 paket SQL'den düğümün önbelleğine okundu, 4902 saklanan paketin özeti tutmuyor (verilmez) | §15.6 |
 
@@ -1944,18 +1970,19 @@ geçerlidir. Üç değer:
   açılışında ve her indirmede politikayı (30 sn'lik önbellekten) yeniden denetler, ama uygulama bildiği sınırdan büyük
   dosyayı sunucuya sormadan reddeder: **sınır yükseltildiyse kullanıcı, uygulaması yeniden bağlanana kadar (değişiklikten
   60 sn sonra sayfayı yenilemek ya da uygulamayı yeniden açmak yeter) büyük dosyayı gönderemez**. Sınır düşürüldüyse sunucu reddeder.
-- **Sınırı yükseltmek kanıtı geçersiz kılabilir**: tarayıcı kanıtı dosya sınırını kapsamalıdır (§14.1). Kanıtın boyutundan
-  büyük bir sınır kaydedilirse o düğümde bundan sonra tamamlanan dosyalar "taranmadı" biter. Sınırı yükselttikten sonra her
-  `worker` düğümünde `yanki doctor --prove-scanner` çalıştırın (§14.2, 3. adım); ekran yükseltmede bunu hatırlatır.
+- **Sınırı değiştirmek kanıtı etkilemez**: kanıt sınama dosyasının kendisidir, boyutla ilgisi yoktur (§14.1). Sınırın en çok
+  128 MiB olması tarayıcının o boyuta kadar okuduğunun süreyle ölçülmesinden gelir, bir algılamadan değil.
 - Taramanın açık olması politikanın parçası değildir: düğüm yapılandırmasıdır (`Yanki:Files:ScanWithAmsi`), panelden
   okunmaz ve değiştirilmez.
 
 **Dosyalar taranıyor mu?** Ekranın en üstü `worker` rolüyle kayıtlı her düğümü (`cluster_nodes`) tarayıcı kanıtıyla
 (`scanner_proofs`) gösterir: şu an çalışıyor mu (yoksa son görülme anı), kanıtın sonucu, hangi tarayıcı ve sürümüyle, hangi
-boyut için yapıldığı, ne zaman yapıldığı ve en büyük yaş kuralına göre (`ScannerProofMaxAgeDays`, yanıt veren düğümün ayarı)
-ne zamana kadar geçerli olduğu. Kanıt ancak tespit etmişse, süresi dolmamışsa ve dosya sınırını kapsıyorsa "geçerli"dir;
-geçerli kanıtı olmayan her düğüm adıyla ve açık sözle söylenir: o düğümde denetlenen dosyalar "taranmadı" biter ve
-"taranmadan indirilebilir" kapalıyken kimse indiremez. Kanıtı düğümde `yanki doctor --prove-scanner` yapar (§14.2). Hiç
+boyutta yapıldığı (bugünkü kuralda sınama metninin 68 baytı), ne zaman yapıldığı ve en büyük yaş kuralına göre
+(`ScannerProofMaxAgeDays`, yanıt veren düğümün ayarı) ne zamana kadar geçerli olduğu. Kanıt algılamışsa ve süresi dolmamışsa
+"geçerli"dir (`coversLimit` her satırda doğrudur: kanıt dosya sınırına bağlı değildir); geçerli kanıtı olmayan her düğüm adıyla ve
+açık sözle söylenir: o düğümde sağlayıcının bir şey algılamadığı dosyalar "taranmadı" biter ve "taranmadan indirilebilir"
+kapalıyken kimse indiremez (algılama yine dosyayı zararlı bitirir). Kanıtı `worker` düğümü kendisi yapar ya da düğümde
+`yanki doctor --prove-scanner` yapar (§14.2). Hiç
 `worker` düğümü yoksa dosyalar denetlenmez ve "taranıyor" durumunda kalır; ekran bunu da söyler. Veritabanının tutmadığı
 şeyler panelde yoktur ve ekran bunu söyler: taramanın düğümün yapılandırmasında açık olup olmadığı (`Yanki:Files:ScanWithAmsi`),
 düğümde şu an kayıtlı tarayıcı (kanıttan sonra değiştiyse kanıt bayattır) ve Microsoft Defender'ın kendi durumu; bunları
@@ -1971,7 +1998,7 @@ Her liste amacının gerektirdiğini gösterir:
 - **Zararlı** bir güvenlik kaydıdır: gönderen, zaman, tür, boyut, SHA-256 (dosyayı başka bir yerdeki kopyasıyla, örneğin
   güvenlik ekibinin elindeki örnekle, içeriği açmadan karşılaştırmaya yarar), tarayıcının sonucu ve içeriğin durumu.
 - **Taranamayan** ve **taranmayan** işletim sinyalidir: zaman, tür, boyut, neden (parça uyuşmazlığı, tarayıcı hatası, süre,
-  ölü kutusu, kanıt yok, tarama kapalı) ve durumu yazan düğüm. Gönderen ve SHA-256 gösterilmez: taramanın olmadığı bir
+  ölü kutusu, içerik paydan kayboldu, kanıt yok, tarama kapalı) ve durumu yazan düğüm. Gönderen ve SHA-256 gösterilmez: taramanın olmadığı bir
   kurulumda taranmayan listesi gönderilen her dosyadır ve kimin ne gönderdiğinin kaydına dönüşmemelidir.
 
 Listelerden işlem yapılmaz: zararlı dosyanın içeriği zaten silinmiştir ve konuşmanın üyeleri durumunu görür; bir mesajı
@@ -1982,12 +2009,13 @@ kaldırmak M3'teki gibi bir katılımcının kopyaladığı bağlantıyla modera
   satırlar güvenlik ekibine bildirilir.
 - **Taranamayan**: kalıcıdır ve dosya hiç indirilemez; kullanıcı dosyayı yeniden yükleyebilir. Çoğalıyorsa satırların
   nedenine ve düğümüne bakın, ayrıntı `yanki doctor` ve olay 4300'dedir: parça uyuşmazlığı (pay ya da ağ), tarayıcı hatası,
-  süre (`ScanDeadlineMinutes`) ya da ölü kutusu (§14.5, §14.6).
+  süre (`ScanDeadlineMinutes`) ya da ölü kutusu (§14.5, §14.6). **İçerik paydan kayboldu** (olay 4321) çoğu kez dosya
+  sunucusunun gerçek zamanlı korumasının içeriği karantinaya aldığını gösterir: o sunucunun koruma geçmişine bakın (§13.1).
 - **Taranmayan**: tarama kapalı ya da kanıt geçersizdi (satırın nedeni ve düğümü hangisi olduğunu söyler; ekranın üstü
   düğümün kanıtını gösterir). Önce nedeni giderin; kanıt yenilendikten sonra tamamlanan dosyalar taranır, önceden
   "taranmadı" bitenler yeniden taranmaz. Bu dosyaların indirilmesine izin vermek ancak riskin bilinerek kabul edildiği
-  durumda "taranmadan indirilebilir"le yapılır: kanıtı geçersiz düğümde Yankı dosyaları hiç taramamıştır, zararlı bir dosya da
-  indirilir (§14.1).
+  durumda "taranmadan indirilebilir"le yapılır: kanıtı geçersiz düğümde de Yankı dosyaları sağlayıcıya verir ve algılanan dosya
+  zararlı biter, ama sağlayıcının gerçekten taradığı kanıtlanmamıştır; algılanmamış zararlı bir dosya da indirilir (§14.1).
 
 **Sayılar**: ekranın sonunda dakikalık dosya serileri son 24 saat için, Metrikler ekranındaki gibi düğüm başına çizilir:
 zararlı ve taranamayan dosyalar (`files.verdicts{outcome=…}`), denetim süresi (`files.check_ms`, p99), yükleme parçası süresi
@@ -2008,24 +2036,27 @@ Bir düğüm aynı anda en çok iki dosya tarar. Tarayıcı dördüncü bir ür�
 
 AMSI, sağlayıcıya özgü bir boyutun üstündeki arabelleği **taramadan** "algılanmadı" diye yanıtlayabilir (ön çalışma: bu
 makinedeki Defender yapısı 128 MiB'a kadar tarıyor, üstünü 3–5 ms'de geçiriyor); sağlayıcı yokken ya da kapalıyken ne
-döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına "temiz" değildir. Düğüm bir dosyaya **yalnız geçerli bir
-kanıtı varken** "temiz" der: standart antivirüs sınama metni, dosya sınırı büyüklüğündeki bir bellek arabelleğinin **sonunda**
-algılanmıştır ve kanıt, şu an kayıtlı sağlayıcının kimliği ve sürümüyle (`scanner_proofs`) saklanmıştır. Kanıt yoksa, başka bir
-sağlayıcı ya da sürümle yapılmışsa, dosya sınırını (ya da dosyayı) kapsamıyorsa ya da tarama sırasında sağlayıcı değiştiyse
-dosya **taranmadı** biter. **Uyarı:** geçerli kanıt yokken düğüm sağlayıcıyı **hiç çağırmaz** (yalnız SHA-256 hesaplanır):
-zararlı bir dosya da "taranmadı" biter ve "taranmadan indirilebilir" açıksa herkese indirilir; o durumda Yankı hiçbir tarama
-yapmaz, tek koruma sunucuların kendi gerçek zamanlı korumasıdır. (Kanıtsız düğümün de sağlayıcıyı çağırıp bir algılamayı
-uygulaması, "temiz" hiç yazmadan, açık bir tasarım sorusudur: `docs/m4-measurements.md` §10.5.)
+döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına "temiz" değildir.
+
+- **Kanıt** standart antivirüs sınama dosyasının tanımındaki hâlidir: arabellek yalnız sınama metnidir (68 bayt), tek çağrıyla
+  taranır. Algılanması, kayıtlı sağlayıcının AMSI üzerinden algılama bildirdiğini kanıtlar; **boyut hakkında bir şey söylemez**
+  ve dosya sınırına bağlı değildir (sınır değişince kanıt bayatlamaz). Kanıt şu an kayıtlı sağlayıcının kimliği ve sürümüyle
+  `scanner_proofs`'a yazılır.
+- **Boyut sınırı bir süre ölçümüdür, algılama değil.** Dosya sınırının en çok 128 MiB olması ön çalışmanın ölçümüne dayanır:
+  sağlayıcı o boyuta kadar arabelleği okumaya zaman harcadı, üstünü okumadan geçirdi. Hiçbir sınama, bir arabelleğin içindeki
+  zararlı bir parçanın her boyutta algılandığını göstermez.
+- **"Temiz"** şunu söyler: dosyanın bütün baytları, sınama dosyasını algıladığı görülmüş (geçerli kanıtı olan) sağlayıcıya tek
+  arabellek olarak verildi ve sağlayıcı algılama bildirmedi. Kanıt yoksa, başka bir sağlayıcı ya da sürümle yapılmışsa,
+  süresi dolmuşsa, Defender kapalı ya da pasifse ya da tarama sırasında sağlayıcı değiştiyse bu dosya **taranmadı** biter.
+- **Kanıt yokken de tarama yapılır.** Bir sağlayıcı kayıtlıysa her dosya ona verilir, kanıt olsun olmasın. **Algılama her
+  zaman geçerlidir**: dosya zararlı biter (içerik silinir, denetim satırı, olay 4301). Kanıtsız düğümde "algılanmadı" ya da
+  sağlayıcı hatası dosyayı **taranmadı** bırakır; "taranmadan indirilebilir" açıksa böyle bir dosya indirilir. Kanıtsız düğüm
+  zararlı bir dosyayı ancak sağlayıcı onu algılamazsa geçirir; kanıt, sağlayıcının gerçekten algıladığını gösteren şeydir.
 
 **Laboratuvarda görülen** (2026-12-08, `docs/m4-measurements.md` §10.3): Windows Server 2025 üzerindeki Defender, platform
-4.18.26100.4 ve motor 1.1.26100.4 sürümleriyle (imzalar güncel), sınama metnini yalnız arabelleğin **başındayken** algıladı;
-69 baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Sınama dosyasının tanımı da
-metnin dosyanın başında durmasını ister; bir arabelleğin sonunda algılayan bir Defender sürümü şimdiye dek gösterilmedi.
-Böyle bir düğümde kanıt yalnız 68 baytlık bir dosya sınırında geçerli olur, varsayılan sınırda `doctor --prove-scanner`
-"did NOT detect" der ve dosyalar "taranmadı" biter. Kanıtın bu kuralı yeniden kararlaştırılacaktır (`docs/m4-plan.md` T13).
-`doctor --prove-scanner` algılamıyorsa önce Defender'ın platform ve motor sürümlerinin güncel olduğunu denetleyin (imzalardan
-ayrı güncellenirler; `Get-MpComputerStatus` `AMProductVersion`, `AMEngineVersion`), güncelleyip kanıtı yeniden deneyin;
-güncellemenin sonucu değiştirdiği gösterilmedi. "Taranmadan indirilebilir"i açmadan önce yukarıdaki uyarıyı okuyun.
+4.18.26100.4 ve motor 1.1.26100.4 sürümleriyle, sınama metnini yalnız arabelleğin tamamı o metinken algıladı (68 bayt); 69
+baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Bu, sınama dosyasının kendi tanımıdır.
+Kanıt bu yüzden yalnız metindir. Bir sonraki laboratuvar penceresi bu kanıtı gerçek tarayıcıda yeniden görecektir.
 
 ### 14.2 Kurulumdan sonra operatörün yapacakları
 
@@ -2040,40 +2071,69 @@ güncellemenin sonucu değiştirdiği gösterilmedi. "Taranmadan indirilebilir"i
    & 'C:\Program Files\Yanki\yanki.exe' doctor --prove-scanner --data-dir C:\ProgramData\Yanki
    ```
 
-   Komut dosya sınırı (varsayılan 100 MiB) büyüklüğünde bir bellek arabelleği ayırır, sonuna standart sınama metnini koyar,
-   tek çağrıyla taratır ve sonucu (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu
-   basar. Diske hiçbir şey yazılmaz. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
+   Komut standart sınama metnini (68 bayt) bellekte kurar, arabelleğin tamamı olarak tek çağrıyla taratır ve sonucu
+   (algılandı ya da algılanmadı) `scanner_proofs`'a yazar; ardından olağan `doctor` raporunu basar. Diske hiçbir şey yazılmaz.
+   Kendiliğinden yenileme açıkken (varsayılan, aşağıda) bu adım isteğe bağlıdır: çalışan `worker` hizmeti kanıtı ilk bakımında
+   (30 sn içinde) kendisi yapar; komut onu hemen yapmak ve sonucu görmek içindir. Sınama metni zararsızdır ama Defender onu gerçek bir **algılama** olarak olay günlüğüne
    yazar ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Laboratuvarda her algılayan kanıt
    Defender'ın Operational günlüğüne bir **1116** (Warning, `Virus:DOS/EICAR_Test_File`, kaynak AMSI, yol
    `amsi:_\Device\…\yanki.exe`, kullanıcı komutu çalıştıran hesap) ve 9–12 sn sonra bir **1117** ("Action: Quarantine",
    başarılı; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazdı ve algılama geçmişine bir öğe ekledi; her yeni
    kanıt aynısını yeniden ekler. Algılamayan deneme Defender'da iz bırakmaz. Algılanmazsa çıkış kodu 0 değildir ve o
-   düğümdeki dosyalar "taranmadı" biter (bir neden §14.1'in sonunda).
+   düğümde sağlayıcının bir şey algılamadığı dosyalar "taranmadı" biter (algılama yine sayılır, §14.1).
 4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
 
-Hizmet sınama metnini **kendiliğinden taramaz** (her açılışta bir algılama olayı üretmesin diye). Kanıtı yalnız operatör
-yeniler; **kendiliğinden yenileme yapılmamıştır**. Yapılıp yapılmayacağına, laboratuvar sınama metninin bir algılamasının olay
-günlüğünde ne bıraktığını gösterdikten sonra karar verilecektir (`docs/m4-plan.md` T13, K8).
+**Kanıtın kendiliğinden yenilenmesi** (`Yanki:Files:ScannerProofAutomatic`, `docs/configuration.md`). `worker` düğümü kanıtı
+kendisi yapar: saklı kanıt sağlayıcının bugünkü kimliğine ve sürümüne uymuyorsa (kanıt yok, başka bir sağlayıcı ya da sürüm,
+son deneme algılamadı) ve kanıt en uzun ömrüne bir gün kala (ömrün onda birinden fazla değil). **Hizmet yalnız açıldı diye
+kanıt yapmaz**: geçerli bir kanıtı olan düğüm açılışta hiçbir şey taramaz. Bakım 30 saniyede bir bakar. Başarısız deneme bir
+dakika sonra, sonra iki, dört… dakika sonra, en çok saatte bir yeniden denenir (yeniden başlatma bu bekleyişi atlatmaz:
+son deneme `scanner_proofs`'tadır); olay **4319** bunu bir kez söyler ve kanıt başarılı olana kadar yinelenmez, düğümün
+sağlığında `files-scanner` **bozulmuş** (Degraded) olur, `doctor` Error verir. Başarılı yenileme olay **4318**'dir. Kanıt hiçbir
+şekilde sayılamayacakken (sağlayıcı yok, sürümü okunamıyor, Defender kapalı ya da pasif) deneme yapılmaz; bunlar operatörün
+düzelteceği şeylerdir ve `doctor` söyler. `Yanki:Node:Id` sabit değilse kendiliğinden yenileme çalışmaz (her açılışta yeni bir
+kimlik, her açılışta yeni bir kanıt demek olurdu): olay **4322** bir kez söyler, düğümün sağlığında `files-scanner` bozulmuş
+olur ve `doctor`'ın `proofRenewal` satırı "CANNOT RUN" der; bu düğüm kendini yenileyen düğüm sayılmaz, §14.3'teki bitiş
+uyarıları (yedi gün önce `doctor` ve olay 4313) açık kalır. Kanıt denemesi bakımın içinde değil yanında çalışır: sağlayıcının
+kanıt çağrısı takılırsa bakım sürer (talepler yenilenir, süresi dolan dosyalar taranamadı biter), yeni bir kanıt denemesi
+başlatılmaz, beş dakika sonra olay **4323** (Error, bir kez) yazılır ve takılı çağrı bir dosyanınki gibi sağlıkta, sayaçta ve
+`doctor`'da görünür. Çıkış yine hizmetin yeniden başlatılmasıdır.
 
-### 14.3 Sağlayıcı değişince ve dosya sınırı büyüyünce
+- **Kapatmak**: `Yanki:Files:ScannerProofAutomatic` = `false`. O zaman kanıtı yalnız operatör yapar (3. adım) ve §14.3'teki
+  uyarılar (yedi gün önce `doctor` ve olay 4313) geçerlidir. Taramayı kapatmaz. Ayar boşken `Development` ortamında kapalıdır
+  (geliştirici makinesi sınama metnini kendiliğinden üretmez); üretimde açıktır.
+- **Güvenlik ekibine söylenecek**: her başarılı kanıt, hizmetin çalıştığı sunucuda Defender'ın Operational günlüğüne bir
+  **1116** (Warning, `Virus:DOS/EICAR_Test_File`, kaynak AMSI, yol `amsi:_\Device\…\yanki.exe`) ve bir **1117** ("Action:
+  Quarantine", başarılı; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazar ve koruma geçmişine bir öğe ekler;
+  kullanıcı olarak hizmet hesabı görünür (operatörün komutunda komutu çalıştıran hesap). Başarısız deneme Defender'da hiçbir şey
+  bırakmaz. Beklenecek sıklık: sağlıklı bir sağlayıcıyla `worker` düğümü başına yaklaşık 29 günde bir ve sağlayıcının sürümü
+  her değiştiğinde bir (Defender platform güncellemeleri, aşağı yukarı ayda bir): düğüm başına ayda bir ile üç arasında, çoğu
+  haftada hiç. Hiç algılamayan bir sağlayıcıyla haftada 170 kadar deneme olur ve hiçbiri Defender'da iz bırakmaz. Bu
+  olayların bir SOC kuralını tetiklememesi için, hizmet hesabının `yanki.exe` üzerinden ürettiği
+  `Virus:DOS/EICAR_Test_File` algılamaları beklenen kayıt olarak tanımlanabilir; bu kurumun kararıdır.
 
-Kanıt şu durumlarda bayatlar ve yenilenene kadar o düğümdeki yeni dosyalar **taranmadı** biter: Defender platform
-güncellemesi (sağlayıcı DLL'inin sürümü değişir), başka bir antivirüs ürününün kurulması ya da kaldırılması, sağlayıcının
-kaydının değişmesi; ayrıca yönetici admin panelinde dosya sınırını kanıtın boyutunun üstüne çıkarırsa. Düğüm bunu ilk
-etkilenen dosyada olay **4303** (Warning) ile yazar, `doctor` Error verir. Yapılacak: §14.2'nin 3. adımı. Defender platform
-güncellemeleri olağan Windows güncellemesiyle gelir; güncelleme penceresinin son adımı olarak her `worker` düğümünde `doctor`
-çalıştırılır, kanıt bayatsa yenilenir.
+### 14.3 Sağlayıcı değişince ve kanıt eskiyince
+
+Kanıt şu durumlarda bayatlar: Defender platform güncellemesi (sağlayıcı DLL'inin sürümü değişir), başka bir antivirüs ürününün
+kurulması ya da kaldırılması, sağlayıcının kaydının değişmesi. Dosya sınırının değişmesi kanıtı etkilemez (§14.1). Kendiliğinden
+yenileme açıkken düğüm bunu bir sonraki bakımında (30 sn içinde) görür ve kanıtı kendisi yeniler (§14.2). Kapalıyken, kanıt
+yenilenene kadar o düğümde sağlayıcının bir şey algılamadığı yeni dosyalar **taranmadı** biter; düğüm bunu olay **4303**
+(Warning) ile yazar, `doctor` Error verir; yapılacak: §14.2'nin 3. adımı, olağan Windows güncellemesinden sonra her `worker`
+düğümünde.
 
 **En uzun ömür.** Kanıt `Yanki:Files:ScannerProofMaxAgeDays` (varsayılan 30, 1–365) günden eskiyse geçerli değildir ve o
-düğümdeki dosyalar, operatör kanıtı yenileyene kadar **taranmadı** biter. Bu bilerek kapalı tarafa düşer: duran bir indirme
+düğümde sağlayıcının bir şey algılamadığı dosyalar, kanıt yenilenene kadar **taranmadı** biter. Kendiliğinden yenileme kanıtı
+ömrünün bitmesinden bir gün önce yeniler, arada "taranmadı" biten dosya olmaz. 30 gün varsayılanı kendiliğinden yenilemeyle
+de korundu: bozulan bir sağlayıcı en geç bir ayda fark edilir ve sağlıklı bir düğüm ayda yalnız bir algılama kaydı bırakır. Bu bilerek kapalı tarafa düşer: duran bir indirme
 görülür, hiç taranmamış bir dosyaya "temiz" denmesi görülmez. Sağlayıcı sessizce taramayı bırakırsa (gerçek zamanlı koruma
 kapatılır, motor güncellenir) kaydı ve sürümü değişmez; kanıtın yaşı bu durumu en geç bu kadar günde sınırlar.
 
-- Bitişten **yedi gün önce** başlayarak `doctor` Warning verir ve bitiş anını yazar (`proofExpiresAt`); her `worker` düğümü
-  günde bir olay **4313** (Warning) yazar. Bittiğinde `doctor` Error verir ve açıkça "EXPIRED" der; düğüm olay **4303**'ü
-  (Warning) dosya beklemeden, kuyruk bakımında (30 sn) yazar.
-- Yapılacak: bitişten önce, olağan bakım penceresinde her `worker` düğümünde §14.2'nin 3. adımı. Bitmişse aynı adım; ondan
-  sonra tamamlanan dosyalar yeniden taranır, arada "taranmadı" biten dosyalar yeniden taranmaz (§14.5).
+- Kendiliğinden yenileme kapalıyken bitişten **yedi gün önce** başlayarak `doctor` Warning verir ve bitiş anını yazar
+  (`proofExpiresAt`); her `worker` düğümü günde bir olay **4313** (Warning) yazar. Bittiğinde `doctor` Error verir ve açıkça
+  "EXPIRED" der; düğüm olay **4303**'ü (Warning) dosya beklemeden, kuyruk bakımında (30 sn) yazar.
+- Yapılacak (kapalıyken): bitişten önce, olağan bakım penceresinde her `worker` düğümünde §14.2'nin 3. adımı. Bitmişse aynı
+  adım; ondan sonra tamamlanan dosyalar yeniden kanıtla değerlendirilir, arada "taranmadı" biten dosyalar yeniden taranmaz
+  (§14.5).
 
 **Defender'ın kendi durumu.** Kayıtlı tek AMSI sağlayıcısı Microsoft Defender ise düğüm Defender'ın durumunu belgelenmiş
 yönetim sınıfından, **yalnız okuyarak** alır: WMI ad alanı `root\Microsoft\Windows\Defender`, sınıf `MSFT_MpComputerStatus`,
@@ -2081,9 +2141,9 @@ alanlar `AMRunningMode`, `AMServiceEnabled`, `AntivirusEnabled`, `RealTimeProtec
 okunur (en çok dakikada bir; `doctor` her çalışmada yeniden okur). Gerçek zamanlı koruma ya da virüs koruması kapalıysa
 (`RealTimeProtectionEnabled` / `AntivirusEnabled` false) ya da kötü amaçlı yazılım hizmeti normal çalışmıyorsa
 (`AMServiceEnabled` false ya da `AMRunningMode` `Normal` dışında: `Passive`, `EDR Block Mode` ve tanınmayan her değer) kanıt
-geçerli sayılmaz, dosyalar **taranmadı** biter, `doctor` Error verir ve nedeni `defenderStatus`'ta yazar; durum her
+geçerli sayılmaz, sağlayıcının bir şey algılamadığı dosyalar **taranmadı** biter (dosyalar yine sağlayıcıya verilir), `doctor` Error verir ve nedeni `defenderStatus`'ta yazar; durum her
 değiştiğinde olay **4314** yazılır. Durum düzelince (koruma açılınca) aynı kanıt yeniden geçerlidir; yeni bir kanıt gerekmez,
-ama yaşı işlemeye devam eder.
+ama yaşı işlemeye devam eder. Kendiliğinden yenileme Defender kapalı ya da pasifken kanıt yapmaz.
 
 Durum **okunamıyorsa** (hizmet hesabının ad alanında okuma hakkı yok, sınıf ya da ad alanı yok, beklenen alanlar eksik)
 düğüm bunu "bilinmiyor" sayar: kanıt bu yüzden geçersiz sayılmaz, tek güvence kanıtın en uzun ömrüdür, `doctor` Warning verir
@@ -2106,39 +2166,52 @@ da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir 
 | `provider`, `providerVersion` | Şu an kayıtlı sağlayıcı(lar): CLSID ve ad; DLL'in dosya sürümü ve adı |
 | `proof`, `provenBytes`, `proofCheckedAt`, `proofAgeDays` | Bu düğümün kanıtı: geçerli mi, değilse neden; hangi boyutta, ne zaman, kaç gün önce |
 | `proofMaxAgeDays`, `proofExpiresAt` | Kanıtın en uzun ömrü (`Yanki:Files:ScannerProofMaxAgeDays`) ve kanıtın biteceği an (§14.3) |
+| `proofRenewal` | Kanıtı kim yapar: `automatic` (çalışan `worker` kendisi) ya da `off` (yalnız `doctor --prove-scanner`), §14.2 |
 | `defenderStatus` | Defender'ın durumu: `active`, `real-time protection off`, `not running normally`, `status unknown (neden)` ya da sağlayıcı tek başına Defender değilse `not applicable` (§14.3) |
 | `fileLimitBytes` | Yürürlükteki dosya sınırı (politika) |
 | `thisNodeScans`, `thisNodePublishes` | Bu düğüm tarar mı; sonucu kendisi mi yayınlar (`api` rolü) yoksa `api` düğümlerinin aldığı `file-verdict-publish` işine mi devreder |
-| `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla, canlı `api` düğümleri |
+| `scanners`, `publishers` | Canlı `worker` düğümleri kanıtlarıyla (algıladı mı, ne zaman), canlı `api` düğümleri |
 | `failedLast24h`, `notScannedLast24h` | Son 24 saatte "taranamadı" ve "taranmadı" biten dosya sayısı |
 | `stuckCalls`, `stuckSince` | Çalışan hizmetin dakikalık serisine (`files.scan_stuck_calls`) göre bu düğümde takılı sağlayıcı çağrısı sayısı ve ne zamandan beri; hizmet son dakikalarda satır yazmadıysa "unknown" (§14.6) |
 
 Önem: `worker` olmayan düğümde Ok; tarama kapalıysa Warning; takılı çağrı varsa, sağlayıcı yoksa, kanıt geçerli değilse, bitmişse ya da
-Defender'ın durumu kapalı/pasif diyorsa Error; kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24
-saatte taranamayan dosya varsa Warning. **Pay yazılmamış düğümde** (`Yanki:Files:ShareUnc` boş: dosyalar o düğümde kapalıdır,
-yükleme ve indirme 503 verir) satır `files-share` satırından sert değildir (M4): Error olacak her durum Warning olur, ileti
-"Files are off on this node (Yanki:Files:ShareUnc is not set), so nothing is scanned here; once a share is configured this is
-an error: …" diye başlar ve asıl sebebi yazar, ayrıntılarda `share: not configured` görünür. Pay yazılır yazılmaz satır yine
-yukarıdaki gibidir. Dosyalarla açılacak bir düğümde §14.2'nin adımları payla birlikte yapılır.
+Defender'ın durumu kapalı/pasif diyorsa Error (iletisi kendiliğinden yenilemenin açık olup olmadığını söyler); kendiliğinden
+yenileme kapalıyken kanıt yedi gün içinde bitecekse, Defender'ın durumu okunamıyorsa ya da son 24 saatte taranamayan dosya varsa
+Warning. Çalışan hizmetin kendiliğinden yenilemesi başarısız oluyorsa bunu düğümün sağlığı (`files-scanner`, Degraded) ve olay
+4319 söyler; `doctor` başka bir süreçtir, saklı başarısız denemeyi "the last proof attempt did not detect" diye gösterir.
+**Pay yazılmamış düğümde** (`Yanki:Files:ShareUnc` boş: dosyalar o düğümde kapalıdır, yükleme ve indirme 503 verir) satır
+`files-share` satırından sert değildir (M4): Error olacak her durum Warning olur, ileti "Files are off on this node
+(Yanki:Files:ShareUnc is not set), so nothing is scanned here; once a share is configured this is an error: …" diye başlar ve
+asıl sebebi yazar, ayrıntılarda `share: not configured` görünür. Pay yazılır yazılmaz satır yine yukarıdaki gibidir. Dosyalarla
+açılacak bir düğümde §14.2'nin adımları payla birlikte yapılır.
 
 ### 14.5 Kullanıcılar için durumlar
 
 - **Taranıyor**: iş henüz bitmedi; dosya indirilemez.
 - **Temiz**: indirilebilir.
-- **Zararlı**: içerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`, hedef ek kimliği,
-  yani admin panelinin zararlı listesindeki satırın kimliği; verisinde gönderen, tamamlanma anı, tür, boyut, SHA-256,
-  tarayıcının sonucu ve düğüm; konuşma, mesaj ve dosya adı yok, `docs/data-model.md`) kalır. Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
+- **Zararlı**: tarayıcı zararlı dedi (geçerli kanıt olsun olmasın) ya da dosya sistemi içeriği virüslü diye reddetti (sunucunun
+  gerçek zamanlı koruması, §13.1). İçerik paydan silinir; ek satırı ve bir denetim satırı (`audit_logs`, eylem `file.harmful`,
+  hedef ek kimliği, yani admin panelinin zararlı listesindeki satırın kimliği; verisinde gönderen, tamamlanma anı, tür, boyut,
+  SHA-256, kaynağı (`cause`: `scanner` ya da `file-system` ve reddin adımı `site`), tarayıcının sonucu ve düğüm; konuşma, mesaj ve
+  dosya adı yok, `docs/data-model.md`) kalır. Dosya sistemi bir dosyanın parçasını henüz ek satırı yokken reddettiyse ek
+  satırı o an zararlı olarak yazılır (SHA-256'sı yoktur, tamamlanma anı reddin anıdır) ve dosya listede öteki zararlı
+  dosyalar gibi görünür; bir küçük resmin parçası reddedildiyse yükleme iptal edilir ve denetim satırı yükleme kimliğiyle
+  yazılır (küçük resimler listelenmez). Dosyanın küçük resmi de silinir; dosya zararlı bulunduktan
   sonra tamamlanan bir küçük resim taranmaz, zararlı biter ve o da silinir. Silme o an başarısız olursa
   (pay erişilemez, dosyada açık bir tutamaç) olay **4302** yazılır ve satır `scan_status = 2`, `content_deleted_at` boş kalır;
   süpürücü (§13.6) bu satırları bulup içeriği sonra siler. Hiç kimse, gönderen dahil, dosyayı hiçbir yoldan alamaz.
-- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı hata verdi (ya da yönetici politikası içeriği engelledi,
-  ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi ya da iş ölü kutusuna
-  düştü. Kalıcıdır (onun yerine yalnız geç dönüp "zararlı" diyen bir tarama geçebilir, §14.6) ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
+- **Taranamadı**: bir parçanın baytları kaydıyla uyuşmadı, tarayıcı denemeler bitene kadar hata verdi (düğümün geçerli kanıtı
+  olsun olmasın: hata her düğümde aynı denemelerle yinelenir; bir yinelemenin algılaması zararlı, kanıtsız düğümde "bir şey
+  bulmadı" yanıtı taranmadı biter) (ya da yönetici politikası içeriği engelledi,
+  ya da sağlayıcı bir risk düzeyi bildirdi), tarama `Yanki:Files:ScanDeadlineMinutes` (60 dk) içinde bitmedi, iş ölü kutusuna
+  düştü ya da içerik pay ulaşılabilirken paydan kayboldu (olay 4321 yazar, 4300 değil; §13.1, §13.3). Kalıcıdır (onun yerine yalnız geç dönüp "zararlı" diyen bir tarama geçebilir, §14.6) ve dosya hiçbir zaman indirilemez. Her biri olay **4300** (Warning) yazar; admin panelinin "taranamayan
   dosyalar" listesi ve `doctor` satırı gösterir. Kullanıcı dosyayı yeniden yükleyebilir.
-- **Taranmadı**: tarama kapalı ya da düğümün geçerli kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif). Dosya her yerde "taranmadı" diye işaretli görünür ve yalnız
-  yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa indirilebilir (K5); varsayılan olarak indirilemez.
-  Kanıt yokken düğüm tarayıcıyı hiç çağırmadığı için ayar açıkken zararlı bir dosya da indirilir (§14.1).
-  Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.
+- **Taranmadı**: tarama kapalı, sağlayıcı yok, dosya sağlayıcının okuduğu gösterilen boyuttan büyük, ya da düğümün geçerli
+  kanıtı yok (yok, bayat, süresi dolmuş ya da Defender kapalı/pasif) ve sağlayıcı bir şey algılamadı (hata verdiyse dosya
+  taranamadı biter, yukarıda). Dosya
+  her yerde "taranmadı" diye işaretli görünür ve yalnız yönetici admin panelinde "taranmadan indirilebilir" ayarını açtıysa
+  indirilebilir (K5); varsayılan olarak indirilemez. Ayar açıkken sağlayıcının algılamadığı zararlı bir dosya da indirilir;
+  algıladığı dosya zararlı biter (§14.1). Kanıt sonradan yapılınca eski dosyalar yeniden taranmaz.
 
 ### 14.6 Kuyruk, olaylar ve metrikler
 
@@ -2173,15 +2246,18 @@ yukarıdaki gibidir. Dosyalarla açılacak bir düğümde §14.2'nin adımları 
   **Çıkış hizmetin yeniden başlatılmasıdır**; sağlayıcının neden takıldığı (güncelleme, bozuk kurulum) Defender'ın ya da
   ürünün kendi günlüğündedir. Yeniden başlatmadan sonra takılı çağrıların dosyaları zaten taranamadı bitmiştir; operatör
   isterse kullanıcı yeniden yükler.
-- Olaylar 4300–4317: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
+- Olaylar 4300–4323: 4300 taranamadı, 4301 zararlı bulundu, 4302 zararlı içerik silinemedi (süpürücüye kaldı), 4303 geçerli
   kanıt yok, 4304 bir deneme başarısız, 4305 doğrudan yayın başarısız (yayın işi yayınlar),
   4306 kuyruk bakımı başarısız, 4307 sonuç yazıcısı kayıtlı değil (Error), 4308 kuyruk bakımı özeti, 4309 talep başka işçiye
   geçti, 4310 kanıt denemesi, 4311 pay o an okunamadı (yeniden denenir), 4312 tarama düğüm kapanırken yarıda kaldı, 4313
   kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
   Warning), 4315 doğrudan yayınlanan sonucun yayın işi tamamlanamadı (iş aynı `rev`'i bir kez daha yayınlar), 4316
-  sağlayıcı çağrısı takıldı (Error), 4317 geç dönen çağrının sonucu atıldı. Hiçbiri
-  dosya adı, kullanıcı ya da konuşma taşımaz.
-- Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`;
+  sağlayıcı çağrısı takıldı (Error), 4317 geç dönen çağrının sonucu atıldı, 4318 kanıt kendiliğinden yenilendi, 4319
+  kendiliğinden kanıt başarısız (başarılı olana kadar bir kez), 4320 dosya sistemi içeriği virüslü diye reddetti (adımıyla),
+  4321 içerik pay ulaşılabilirken paydan kayboldu (adımıyla), 4322 kendiliğinden kanıt çalışamıyor (`Yanki:Node:Id` yok; bir
+  kez), 4323 düğümün kendi kanıtının sağlayıcı çağrısı beş dakikadır dönmüyor (Error, bir kez). Hiçbiri dosya adı, kullanıcı ya da konuşma taşımaz.
+- Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`,
+  `content_missing` dahil;
   `kind`: `file`, `thumbnail`), `yanki.files.check_duration` (`mode`: `hash`, `scan`; ms) ve `yanki.files.scan_duration` (yalnız
   sağlayıcı çağrısı; ms) ve `yanki.files.scan.stuck_calls` (takılı çağrılar). Dakikalık serilere (§12) zararlı ve taranamadı
   sonuçların sayısı (`files.verdicts{outcome=…}`), denetim süresi (`files.check_ms`) ve takılı çağrılar

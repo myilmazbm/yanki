@@ -37,7 +37,7 @@ public sealed class ScannerRuleTests(Xunit.Abstractions.ITestOutputHelper output
         Assert.Equal(expected, AmsiResults.Interpret(hresult, result));
 
     [Fact]
-    public void A_proof_is_valid_only_when_detected_for_the_same_provider_large_enough_young_enough_and_Defender_on()
+    public void A_proof_is_valid_only_when_detected_for_the_same_provider_young_enough_and_Defender_on_whatever_its_size()
     {
         const long Limit = 100L << 20;
         DateTime now = new(2026, 12, 6, 12, 0, 0, DateTimeKind.Utc);
@@ -53,15 +53,17 @@ public sealed class ScannerRuleTests(Xunit.Abstractions.ITestOutputHelper output
         };
         ProofConditions On(DefenderStatus? defender = null) => new(now, maxAge, defender ?? DefenderStatus.Classify(Active));
         ProofStatus Evaluate(ScannerProof? proof, ScannerProvider? provider = null, ProofConditions? conditions = null) =>
-            ScannerProofs.Evaluate(proof, provider ?? Provider, Limit, conditions ?? On());
+            ScannerProofs.Evaluate(proof, provider ?? Provider, conditions ?? On());
 
         Assert.Equal(ProofStatus.Valid, Evaluate(Proof()));
-        Assert.Equal(ProofStatus.NoProvider, ScannerProofs.Evaluate(Proof(), null, Limit, On()));
+        Assert.Equal(ProofStatus.NoProvider, ScannerProofs.Evaluate(Proof(), null, On()));
         Assert.Equal(ProofStatus.NoProof, Evaluate(null));
         Assert.Equal(ProofStatus.NotDetected, Evaluate(Proof(detected: false)));
         Assert.Equal(ProofStatus.ProviderChanged, Evaluate(Proof(version: "4.18.2.0 example.dll")));
         Assert.Equal(ProofStatus.ProviderChanged, Evaluate(Proof(identity: "{00000000-0000-0000-0000-000000000000} Other")));
-        Assert.Equal(ProofStatus.SizeNotCovered, Evaluate(Proof(size: Limit - 1)));
+        // m4-files-av (a): the sample alone (68 bytes) is the proof; the size of a row (the old rule's limit-sized buffer) plays no part.
+        Assert.Equal(ProofStatus.Valid, Evaluate(Proof(size: StandardScannerTestSample.Length)));
+        Assert.Equal(ProofStatus.Valid, Evaluate(Proof(size: Limit - 1)));
         Assert.Equal(
             ProofStatus.ProviderUnreadable,
             Evaluate(Proof(version: ScannerProofs.UnknownVersion), Provider with { Version = ScannerProofs.UnknownVersion }));

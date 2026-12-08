@@ -4,6 +4,7 @@ using Yanki.Core.Files;
 using Yanki.Data;
 using Yanki.Data.FileDownloads;
 using Yanki.Files;
+using Yanki.Files.Scanning;
 using Yanki.Server.Endpoints.Chat;
 
 namespace Yanki.Server.Endpoints.Files;
@@ -21,7 +22,8 @@ public sealed partial class DownloadEndpointServices(
     SqlConnectionSource connections,
     IBlobStore blobs,
     IFileShareStatus share,
-    FilePolicyReader policy)
+    FilePolicyReader policy,
+    FileContentLoss? loss = null)
 {
     /// <summary>The server clock.</summary>
     public TimeProvider Time { get; } = time ?? throw new ArgumentNullException(nameof(time));
@@ -37,6 +39,12 @@ public sealed partial class DownloadEndpointServices(
 
     /// <summary>This node's view of the share: <c>503</c> while it is down or not configured.</summary>
     public IFileShareStatus Share { get; } = share ?? throw new ArgumentNullException(nameof(share));
+
+    /// <summary>
+    /// Ends a file harmful when the file system refuses its stored object as infected at the open (m4-files-av (d) 1); null
+    /// on a host without the scanning module (the open then answers 503 as any other share error).
+    /// </summary>
+    public FileContentLoss? Loss { get; } = loss;
 
     /// <summary>The file policy (K5: unscanned downloads), read on each request that needs it, through the reader's own cache.</summary>
     public FilePolicyReader Policy { get; } = policy ?? throw new ArgumentNullException(nameof(policy));

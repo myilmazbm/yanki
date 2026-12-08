@@ -7,6 +7,7 @@ using Yanki.Core.Data;
 using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Core.Ids;
+using Yanki.Files.Scanning;
 
 namespace Yanki.Files.Sweeping;
 
@@ -38,6 +39,12 @@ public sealed record FileSweepPassReport(FileSweepPass Pass, FileSweepOutcome Ou
 /// reached or listed stops the run</b> (<see cref="BlobStoreUnavailableException"/>); it is never read as "nothing
 /// there". <b>Gentle</b>: bounded pages on the filtered index of each pass, at most <see cref="MaxItemsPerPass"/> objects
 /// per pass and run, a pause between pages, one object at a time.</para>
+/// <para><b>Content the file system took</b> (m4-files-av (d)): an object the share refuses as infected is not an error of
+/// the pass. Where the sweeper moves it (an interrupted complete) the file ends harmful through
+/// <see cref="FileContentLoss"/>; where it only deletes it (content already on its way out) it counts as busy and the next
+/// run tries again, by which time the server's protection has usually removed it. An unstored row whose temporary and
+/// final objects are both gone from a reachable share (<see cref="ContentProbe"/>) ends "could not be scanned" at once
+/// (<see cref="ScanDetail.ContentMissing"/>) instead of being reported every run.</para>
 /// <para>Time is this node's <see cref="TimeProvider"/>; every cutoff that turns a lifetime written by another node into a
 /// deletion carries <see cref="ClockMargin"/>, so a node whose clock runs up to that much ahead deletes nothing early.</para>
 /// </remarks>
@@ -47,7 +54,8 @@ public sealed partial class FileSweeper(
     FileSweepStore sql,
     IOptions<FilesOptions> options,
     TimeProvider time,
-    ILogger<FileSweeper> logger) : BackgroundService
+    ILogger<FileSweeper> logger,
+    FileContentLoss? loss = null) : BackgroundService
 {
     /// <summary>Rows (or listed objects) per page.</summary>
     public const int BatchSize = 100;
@@ -294,9 +302,9 @@ public sealed partial class FileSweeper(
                 await store.DeleteAsync(BlobKeys.Final(session.Id), cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (BlobBusyException)
+        catch (Exception ex) when (ex is BlobBusyException or BlobInfectedException)
         {
-            return FileSweepResult.Busy; // A writer still holds it; the fence stays, the next run finishes.
+            return FileSweepResult.Busy; // A writer still holds it (or the server's protection is removing it); the next run finishes.
         }
 
         if (thumbnails.Count > 0)
@@ -399,7 +407,7 @@ public sealed partial class FileSweeper(
         {
             await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
         }
-        catch (BlobBusyException)
+        catch (Exception ex) when (ex is BlobBusyException or BlobInfectedException)
         {
             return FileSweepResult.Busy;
         }
@@ -410,10 +418,13 @@ public sealed partial class FileSweeper(
     }
 
     /// <summary>
-    /// Rows whose move is not recorded (<c>stored_at</c> null), older than <see cref="UnstoredMinimumAge"/> and not
-    /// condemned. The row was written before the move (T8), so its temporary object and its final key are both the
-    /// database's: a file already at the final key is recorded; a temporary object alone is moved, then recorded; both or
-    /// neither are left and reported (neither: the content is lost, and the file, never bindable, ends with the unbound pass).
+    /// Rows whose move is not recorded (<c>stored_at</c> null), older than <see cref="UnstoredMinimumAge"/>, not condemned,
+    /// not harmful (a harmful row's content is the harmful pass's, at either key; it is never moved) and whose content is
+    /// not known to be gone. The row was written before the move (T8), so its temporary object and its
+    /// final key are both the database's: a file already at the final key is recorded; a temporary object alone is moved,
+    /// then recorded (a move the file system refuses as infected ends the file harmful); both are left and reported;
+    /// neither, on a share that answers, ends the file "could not be scanned" (content missing, marked gone so it is not
+    /// read again; the file, never bindable, ends with the unbound pass), on a share that cannot answer it is reported.
     /// </summary>
     private Task<FileSweepOutcome> SweepUnstoredAsync(Tally tally, CancellationToken cancellationToken)
     {
@@ -441,13 +452,22 @@ public sealed partial class FileSweeper(
         switch (temporary, final)
         {
             case (null, null):
-                return FileSweepResult.Missing;
+                return await SettleLostAsync(file, temporaryKey, finalKey, cancellationToken).ConfigureAwait(false);
             case ({ }, { }):
                 return FileSweepResult.Conflict;
             case ({ }, null):
                 try
                 {
                     await store.MoveAsync(temporaryKey, finalKey, cancellationToken).ConfigureAwait(false);
+                }
+                catch (BlobInfectedException) when (loss is not null)
+                {
+                    await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
+                    return FileSweepResult.Repaired;
+                }
+                catch (BlobInfectedException)
+                {
+                    return FileSweepResult.Busy;
                 }
                 catch (BlobBusyException)
                 {
@@ -468,6 +488,34 @@ public sealed partial class FileSweeper(
         return await sql.MarkStoredAsync(file, now, cancellationToken).ConfigureAwait(false)
             ? FileSweepResult.Repaired
             : FileSweepResult.Changed;
+    }
+
+    /// <summary>
+    /// An unstored row with neither object: looked at again the careful way (<see cref="ContentProbe"/>); gone from a share
+    /// that answers, the file ends "could not be scanned" (content missing) or, already decided, is marked as having no
+    /// content, so the pass does not report it every run; refused as infected, it ends harmful; otherwise it is reported
+    /// as before (missing).
+    /// </summary>
+    private async Task<FileSweepResult> SettleLostAsync(SweepAttachment file, string temporaryKey, string finalKey, CancellationToken cancellationToken)
+    {
+        if (loss is null)
+        {
+            return FileSweepResult.Missing;
+        }
+
+        switch (await ContentProbe.ProbeAsync(store, status, [temporaryKey, finalKey], loss.Pause, cancellationToken).ConfigureAwait(false))
+        {
+            case ContentPresence.Gone:
+                await loss.EndContentMissingAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
+                return FileSweepResult.Repaired;
+            case ContentPresence.Infected:
+                await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
+                return FileSweepResult.Repaired;
+            case ContentPresence.Present:
+                return FileSweepResult.Changed; // Moved or written meanwhile: the next run looks again.
+            default:
+                return FileSweepResult.Missing;
+        }
     }
 
     /// <summary>
@@ -534,7 +582,7 @@ public sealed partial class FileSweeper(
                 await store.DeleteAsync(BlobKeys.Temporary(id), cancellationToken).ConfigureAwait(false);
                 tally.Add(FileSweepResult.Removed);
             }
-            catch (BlobBusyException)
+            catch (Exception ex) when (ex is BlobBusyException or BlobInfectedException)
             {
                 tally.Add(FileSweepResult.Busy);
             }
@@ -617,7 +665,7 @@ public sealed partial class FileSweeper(
 
             await DeleteContentAsync(file, cancellationToken).ConfigureAwait(false);
         }
-        catch (BlobBusyException)
+        catch (Exception ex) when (ex is BlobBusyException or BlobInfectedException)
         {
             return FileSweepResult.Busy;
         }

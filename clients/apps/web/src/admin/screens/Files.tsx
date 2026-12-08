@@ -122,10 +122,7 @@ function ScannerStatus({ files }: { readonly files: FilesApi }) {
         </Banner>
       ) : (
         <Banner tone="info" title={t('scannersHoldTitle', { count: nodes.length })}>
-          {t('scannersHoldBody', {
-            limit: f.bytes(state.data.fileLimitBytes),
-            days: state.data.proofMaxAgeDays,
-          })}
+          {t('scannersHoldBody', { days: state.data.proofMaxAgeDays })}
         </Banner>
       )}
       {nodes.length === 0 ? null : (
@@ -684,6 +681,7 @@ const DETAIL_KEY = {
   'dead-lettered': 'detail_deadLettered',
   'no-proof': 'detail_noProof',
   'scanning-off': 'detail_scanningOff',
+  'content-missing': 'detail_contentMissing',
 } as const;
 
 function detailText(t: AdminTranslate, detail: string | undefined): string {

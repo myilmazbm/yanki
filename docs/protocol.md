@@ -1742,9 +1742,11 @@ sonradan değişebilir. Metin alanlarının üçü de yükleme açılırken doğ
 mesajın türü `MESSAGE_KIND_FILE`'dır; gövdesi isteğe bağlı açıklamadır (boş olabilir).
 
 **Durumların anlamı** (T8, T13, K5). Tamamlamadan sonra çalışan iş eki şu durumlardan birinde bitirir: **temiz** (geçerli
-tarayıcı kanıtı olan düğümde tarandı, tehdit yok); **zararlı** (tarayıcı tehdit buldu; içerik silinir, kayıt ve denetim satırı
-kalır, K7); **taranamadı** (tarayıcı hata verdi ya da belirlenen sürede bitmedi, iş ölü kutusuna düştü, **ya da** bir parçanın
-baytları SQL'deki SHA-256'sıyla uyuşmadı); **taranmadı** (düğümün geçerli tarayıcı kanıtı yok ya da tarama kapalı). İndirme
+tarayıcı kanıtı olan düğümde tarandı, tehdit yok); **zararlı** (tarayıcı tehdit buldu, düğümün geçerli kanıtı olsun olmasın,
+ya da dosya sistemi içeriği virüslü diye reddetti; içerik silinir, kayıt ve denetim satırı kalır, K7); **taranamadı** (tarayıcı
+hata verdi ve denemeler bitti, düğümün geçerli kanıtı olsun olmasın, ya da belirlenen sürede bitmedi, iş ölü kutusuna düştü,
+içerik pay ulaşılabilirken paydan kayboldu, **ya da** bir parçanın baytları SQL'deki SHA-256'sıyla uyuşmadı); **taranmadı**
+(tarama kapalı, kayıtlı sağlayıcı yok, ya da düğümün geçerli tarayıcı kanıtı yokken tarayıcı bir şey bulmadı). İndirme
 yalnız temiz dosyada ve, yönetici "taranmadan indirilebilir" ayarını açtıysa, taranmadı durumundaki dosyada mümkündür (K5); bu
 dosyalar her yerde taranmadı olarak işaretli görünür. Zararlı ve taranamadı durumundaki dosya hiç kimseye, gönderen dahil, hiçbir
 yoldan verilmez.
@@ -1900,7 +1902,10 @@ tamamlama → `200`. **Tamamlama yinelenebilir ve dosyayı okumaz**: parçaları
 almadan önce SQL'e yazar; tamamlanmış oturumda yineleme aynı yanıtı (aynı eki) döndürür; dosyayı yerinde bulan yineleme satırı
 bitirir. İçeriği kanıtlayan tamamlamadan sonra (tarama kapalıyken de) çalışan iştir: dosyayı bir kez okur, her parçanın SHA-256'sını
 SQL'deki kayıtla karşılaştırır, bütünün SHA-256'sını eke yazar ve tarama açıksa aynı baytları tarayıcıya verir; uyuşmayan parça
-eki taranamadı durumunda bitirir.
+eki taranamadı durumunda bitirir. **İçeriği paydan giden yükleme**: pay ulaşılabilirken kaydedilmiş parçaların geçici dosyası
+ya da birleşmiş dosya payda yoksa, ya da dosya sistemi onu virüslü diye reddederse (sunucunun gerçek zamanlı koruması), bu
+"pay ulaşılamıyor" değildir: yükleme o an sona erer ve artık yoktur; tamamlama (ve sonraki her parça, durum ve tamamlama
+isteği) yukarıdaki `404`'ü alır, ek taranamadı (içerik kayboldu) ya da zararlı biter. Pay ulaşılamıyorsa yanıt `503` kalır.
 
 **İptal sırası**: `404`; dosya bir mesaja bağlı, ya da tamamlanmış bir küçük resmin dosyası bir mesaja bağlı → `409 conflict`
 (dosya ve önizlemesi mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve paydaki dosya kaldırılır; süresi geçmiş yüklemenin
@@ -2115,13 +2120,15 @@ karşılaştırma yazımın kendi kilidi altında yapılır, iki yazıcıdan iki
 **Dosya** nesnesi (K11 (a): hiçbir listede ad, içerik, konuşma ya da mesaj yoktur; her liste amacının gerektirdiğini taşır):
 `{"id", "mediaType", "size", "state", "createdAt", "scannedAt"?}`; zararlı listesinde ayrıca `"uploaderId"`, `"sha256"`?,
 `"contentDeleted"`?; taranamadı ve taranmadı listelerinde ayrıca `"detail"`? (`part-mismatch`, `scanner-error`, `timed-out`,
-`dead-lettered`, `no-proof`, `scanning-off`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
-sıralanır.
+`dead-lettered`, `no-proof`, `scanning-off`, `content-missing`) ve `"node"`? (durumu yazan düğüm). `createdAt` tamamlama anıdır, listeler onunla
+sıralanır; parça adımında reddedilen bir dosyada (zararlı listesi) tamamlama hiç olmamıştır ve `createdAt` reddin anıdır.
 
 **Tarayıcı düğümü** (SQL'in tuttuğu kadarıyla, `cluster_nodes` ve `scanner_proofs`; tek sorgu): `{"nodeId", "alive",
 "lastSeenAt", "proofHolds", "proof"?: {"detected", "provider", "providerVersion", "provenBytes", "checkedAt", "expiresAt",
-"expired", "coversLimit"}}`. İşçi rolüyle kayıtlı her düğüm listelenir; `proofHolds` kanıtın tespit ettiğini, en büyük yaştan
-genç olduğunu ve dosya sınırını kapsadığını söyler, `false` ise o düğümde denetlenen dosyalar "taranmadı" biter. Taramanın
+"expired", "coversLimit"}}`. İşçi rolüyle kayıtlı her düğüm listelenir; `proofHolds` kanıtın tespit ettiğini ve en büyük
+yaştan genç olduğunu söyler, `false` ise o düğümde bir algılama dosyayı yine zararlı bitirir, "bir şey bulunmadı" ise
+"taranmadı" bitirir. Kanıt M4'ün düzeltmesinden beri yalnız sınama metnidir ve boyut hakkında bir şey söylemez:
+`provenBytes` o metnin boyutudur, `coversLimit` her zaman `true`'dur ve eski istemciler için adıyla kalır. Taramanın
 düğümün yapılandırmasında açık olup olmadığı, düğümde şu an kayıtlı sağlayıcı ve Defender'ın kendi durumu SQL'de yoktur;
 düğümde `yanki doctor` gösterir.
 

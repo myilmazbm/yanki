@@ -34,7 +34,8 @@ public sealed class UploadStore(SqlConnectionSource connections)
                fa.id, fa.message_id, fa.created_at, fa.deleted_at,
                fs.state, fs.expires_at,
                c.archived,
-               p.sha256
+               p.sha256,
+               a.content_deleted_at
           FROM (SELECT @id AS id) AS k
           LEFT JOIN dbo.upload_sessions AS s ON s.id = k.id
           LEFT JOIN dbo.attachments AS a ON a.id = k.id
@@ -290,6 +291,55 @@ public sealed class UploadStore(SqlConnectionSource connections)
     private const string LockConversationSql =
         "SELECT COUNT(*) FROM dbo.conversations WITH (UPDLOCK, ROWLOCK) WHERE id = @conversation;";
 
+    // A file upload whose temporary object the file system refused as infected while it was still being uploaded (the
+    // lead's decision on m4-files-av, F3): its attachment row is written at once in its final harmful state, so that the
+    // harmful list, the sweeper's harmful pass and every other reader of rows sees it as any harmful file. Under the
+    // conversation's lock, then the session's (the cancel's order, T10): only an open session of the caller that has no
+    // row yet. The row: what the open declared (name, media type, size, sender, conversation), the final key its id makes
+    // (the content never got there; the harmful pass deletes both keys), no stored_at and no message (a send binds only a
+    // stored, not harmful row), no SHA-256 (the whole file never existed), scanned now by this node, no preview. A
+    // thumbnail the file completed earlier is marked harmful with it, as the verdict writer does. The session and its
+    // parts go: the row replaces it. Results: 0 written, 1 no open session of the caller, 2 the row already exists (a
+    // complete began meanwhile: the caller ends that row).
+    private const string RecordRefusedSql = """
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        DECLARE @conversation uniqueidentifier, @state tinyint, @kind tinyint, @uploader uniqueidentifier, @held int;
+        SELECT @conversation = conversation_id FROM dbo.upload_sessions WHERE id = @id;
+        IF @conversation IS NOT NULL
+            SELECT @held = COUNT(*) FROM dbo.conversations WITH (UPDLOCK, ROWLOCK) WHERE id = @conversation;
+        SELECT @state = state, @kind = kind, @uploader = uploader_id
+          FROM dbo.upload_sessions WITH (UPDLOCK, ROWLOCK)
+         WHERE id = @id;
+        IF EXISTS (SELECT 1 FROM dbo.attachments WHERE id = @id)
+        BEGIN
+            ROLLBACK;
+            SELECT CONVERT(tinyint, 2);
+            RETURN;
+        END;
+        IF @state IS NULL OR @state <> 0 OR @kind <> 0 OR @uploader <> @user
+        BEGIN
+            ROLLBACK;
+            SELECT CONVERT(tinyint, 1);
+            RETURN;
+        END;
+        INSERT INTO dbo.attachments
+            (id, kind, thumbnail_of, conversation_id, uploader_id, message_id, position, object_key, stored_at, file_name,
+             media_type, size_bytes, sha256, scan_status, scan_detail, scanned_at, scanned_by, has_preview, placeholder,
+             width, height, created_at, deleted_at, content_deleted_at)
+        SELECT id, kind, NULL, conversation_id, uploader_id, NULL, NULL, @object_key, NULL, file_name,
+               media_type, size_bytes, NULL, 2, NULL, @now, @node, 0, placeholder,
+               width, height, @now, NULL, NULL
+          FROM dbo.upload_sessions
+         WHERE id = @id;
+        UPDATE dbo.attachments
+           SET scan_status = 2, scan_detail = NULL, scanned_at = @now, scanned_by = @node
+         WHERE thumbnail_of = @id AND scan_status <> 2;
+        DELETE FROM dbo.upload_sessions WHERE id = @id;
+        COMMIT;
+        SELECT CONVERT(tinyint, 0);
+        """;
+
     /// <summary>
     /// Reads upload <paramref name="id"/>: its session and attachment rows (either may be gone: the check job deletes a
     /// completed session), a thumbnail's file, the conversation's archive flag, the recorded digest of
@@ -439,6 +489,20 @@ public sealed class UploadStore(SqlConnectionSource connections)
                 return BeginComplete.ThumbnailExists;
             }
         }, cancellationToken);
+
+    /// <summary>
+    /// Writes the attachment row of a file upload refused as infected at a part, in its final harmful state (see
+    /// <c>RecordRefusedSql</c>). The caller then ends it as every harmful file ends (audit line, events, content).
+    /// </summary>
+    public Task<RecordRefused> RecordRefusedAsync(Guid id, Guid userId, string objectKey, string nodeId, DateTime now, CancellationToken cancellationToken) =>
+        RunAsync(RecordRefusedSql, command =>
+        {
+            AddId(command, "@id", id);
+            command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+            command.Parameters.Add("@object_key", SqlDbType.VarChar, BlobKeys.MaxLength).Value = objectKey;
+            command.Parameters.Add("@node", SqlDbType.NVarChar, 128).Value = nodeId;
+            AddTime(command, "@now", now);
+        }, async (command, ct) => (RecordRefused)(byte)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!, cancellationToken);
 
     /// <summary>Records that the move to the final key is done (the second half of a complete). Repeatable.</summary>
     public Task MarkStoredAsync(Guid id, DateTime now, CancellationToken cancellationToken) =>
@@ -592,7 +656,8 @@ public sealed class UploadStore(SqlConnectionSource connections)
                     ScanStatus: (ScanStatus)reader.GetByte(24),
                     HasPreview: reader.GetBoolean(25),
                     CreatedAt: Utc(reader.GetDateTime(29)),
-                    DeletedAt: ReadTime(reader, 30)),
+                    DeletedAt: ReadTime(reader, 30),
+                    ContentDeletedAt: ReadTime(reader, 39)),
             };
         }
 
@@ -696,6 +761,19 @@ public sealed class UploadStore(SqlConnectionSource connections)
 
         return false;
     }
+}
+
+/// <summary>What <see cref="UploadStore.RecordRefusedAsync"/> did.</summary>
+public enum RecordRefused : byte
+{
+    /// <summary>The harmful row was written and the session removed.</summary>
+    Written = 0,
+
+    /// <summary>No open file session of the caller (cancelled, expired and fenced, or not a file).</summary>
+    NoOpenSession = 1,
+
+    /// <summary>The attachment row already exists: a complete began meanwhile.</summary>
+    RowExists = 2,
 }
 
 /// <summary>The outcome of <see cref="UploadStore.BeginCompleteAsync"/>.</summary>
@@ -802,13 +880,16 @@ public sealed record UploadRecord
 }
 
 /// <summary>The parts of an <c>attachments</c> row the upload path reads.</summary>
+/// <remarks><c>ContentDeletedAt</c>: when the row's content left the share (harmful, or gone from a reachable share); always
+/// null for a file's row read beside its thumbnail.</remarks>
 public sealed record AttachmentRecord(
     Guid? MessageId,
     DateTime? StoredAt,
     ScanStatus ScanStatus,
     bool HasPreview,
     DateTime CreatedAt,
-    DateTime? DeletedAt);
+    DateTime? DeletedAt,
+    DateTime? ContentDeletedAt = null);
 
 /// <summary>
 /// What a cancel removes from the share after its transaction: the upload's condemned rows (thumbnails first) and its

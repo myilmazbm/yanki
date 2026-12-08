@@ -10,7 +10,8 @@ namespace Yanki.TestNode;
 /// the product's own <see cref="AmsiScanner"/> (the registered provider, the real call, the whole buffer); its answer is
 /// returned unchanged. The one thing replaced is the proof: the product proves a provider by scanning the standard
 /// antivirus test string, which is never created on a development machine (K8), so the proof's sample is the harmless
-/// marker of <see cref="FakeScanning"/> and a buffer that ENDS with it is called malware after the real scan has run.
+/// marker of <see cref="FakeScanning"/> (the proof's buffer is that marker alone, as the product's proof is the test
+/// string alone since m4-files-av) and a buffer that ENDS with it is called malware after the real scan has run.
 /// No test string exists in this process; no setting of the antimalware product is read or changed beyond what the
 /// product itself reads (its registration, and Defender's status).
 /// </summary>
@@ -28,7 +29,7 @@ internal static class MeasureScanning
         services.AddHostedService<FakeScanning.ProofAtStart>();
     }
 
-    /// <summary>True when the last bytes of <paramref name="buffer"/> are the marker (the proof's buffer).</summary>
+    /// <summary>True when the last bytes of <paramref name="buffer"/> are the marker (the proof's buffer, which is the marker alone, or a file that ends with it).</summary>
     internal static bool EndsWithMarker(ScanBuffer buffer)
     {
         int length = FakeScanning.Marker.Length;

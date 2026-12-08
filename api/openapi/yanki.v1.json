@@ -6698,7 +6698,7 @@
               "null",
               "string"
             ],
-            "description": "The other two lists only: why (`part-mismatch`, `scanner-error`, `timed-out`, `dead-lettered`,\n`no-proof`, `scanning-off`); omitted when not recorded."
+            "description": "The other two lists only: why (`part-mismatch`, `scanner-error`, `timed-out`, `dead-lettered`,\n`no-proof`, `scanning-off`, `content-missing`); omitted when not recorded."
           },
           "node": {
             "type": [
@@ -6734,7 +6734,7 @@
           },
           "proofHolds": {
             "type": "boolean",
-            "description": "The node's proof holds by what SQL records: the test string was detected, the proof is not older than the maximum age\nand it covers the file limit. False: files checked on this node end \"not scanned\"."
+            "description": "The node's proof holds by what SQL records: the test string was detected and the proof is not older than the maximum\nage. False: on this node a detection still ends a file harmful, but \"no detection\" ends it \"not scanned\"."
           },
           "proof": {
             "oneOf": [
@@ -6761,7 +6761,7 @@
           "fileLimitBytes": {
             "pattern": "^-?(?:0|[1-9][0-9]*)$",
             "type": "string",
-            "description": "The stored policy's file limit (an int64 string), the size a proof must cover.",
+            "description": "The stored policy's file limit (an int64 string). Since M4's correction a proof says nothing about size.",
             "format": "int64"
           },
           "proofMaxAgeDays": {
@@ -7277,7 +7277,7 @@
           "provenBytes": {
             "pattern": "^-?(?:0|[1-9][0-9]*)$",
             "type": "string",
-            "description": "The size of the buffer the test string ended (an int64 string).",
+            "description": "The size of the buffer the test string was scanned in (an int64 string): the test string alone since M4's correction.",
             "format": "int64"
           },
           "checkedAt": {
@@ -7296,7 +7296,7 @@
           },
           "coversLimit": {
             "type": "boolean",
-            "description": "ProvenBytes is at least the file limit."
+            "description": "Always true: since M4's correction the proof is the test string alone and says nothing about size, so no limit is left\nfor it to cover. Kept, with its name, for older clients."
           }
         },
         "description": "M4: a node's scanner proof (`scanner_proofs`)."

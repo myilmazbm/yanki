@@ -45,7 +45,7 @@ public sealed class DoctorProveScannerTests
         (bool detected, string provider, long size) = (await ReadProofAsync(nodeId))!.Value;
         Assert.True(detected);
         Assert.Equal(Provider.Identity, provider);
-        Assert.Equal(Core.Files.FileContract.DefaultMaxFileBytes, size);
+        Assert.Equal(Marker.Length, size); // the sample alone, whatever the file limit (m4-files-av (a))
 
         // Other checks of this machine may fail (no share, no certificate); the exit code then says so, as for any doctor.
         Assert.Contains(exit, new[] { ExitCode.Success, ExitCode.Failure });

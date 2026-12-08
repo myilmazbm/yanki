@@ -106,18 +106,23 @@ public enum ScanStatus
     /// <summary>Every part matched its recorded hash and a node holding a valid scanner proof found no threat.</summary>
     Clean = 1,
 
-    /// <summary>Harmful ("zararlı"): the scanner reported malware. The content is deleted; the row and its audit line stay.</summary>
+    /// <summary>
+    /// Harmful ("zararlı"): the scanner reported malware, or the file system refused the content as infected (the
+    /// server's own real-time protection). The content is deleted; the row and its audit line stay.
+    /// </summary>
     Infected = 2,
 
     /// <summary>
     /// Could not be scanned ("taranamadı"): a part did not match its recorded hash, the scan failed, timed out or its
-    /// job was dead-lettered (<see cref="Attachment.ScanDetail"/> says which). Permanent; never downloadable.
+    /// job was dead-lettered, or the content disappeared from a reachable share (<see cref="Attachment.ScanDetail"/>
+    /// says which). Permanent; never downloadable.
     /// </summary>
     Failed = 3,
 
     /// <summary>
     /// Not scanned ("taranmadı", the wire's <c>NOT_SCANNED</c>): scanning is off, or the node had no valid scanner proof
-    /// (T13 (b)). Downloadable, and marked so everywhere, only while the file policy allows unscanned downloads (K5).
+    /// (T13 (b)) and the provider reported nothing. Downloadable, and marked so everywhere, only while the file policy
+    /// allows unscanned downloads (K5).
     /// </summary>
     Skipped = 4,
 }
@@ -142,6 +147,12 @@ public enum ScanDetail
 
     /// <summary>Scanning is off (<c>Yanki:Files:ScanWithAmsi</c>).</summary>
     ScanningOff = 5,
+
+    /// <summary>
+    /// The content disappeared from a share that was reachable: a recorded part, the assembled file or the stored file is
+    /// simply not there (m4-files-av; the server's real-time protection may have removed it). Ends the upload at once.
+    /// </summary>
+    ContentMissing = 6,
 }
 
 /// <summary>What an <see cref="Attachment"/> or <see cref="UploadSession"/> holds. Stored as <c>tinyint</c>.</summary>

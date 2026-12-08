@@ -212,9 +212,11 @@ public static class AdminFileEndpoints
     /// <summary>The scanner's state per worker node.</summary>
     // One round trip (AdminFileStore.ReadScannersAsync): the stored limit and the worker nodes of cluster_nodes with their
     // scanner_proofs rows. The expiry is computed here with this node's Yanki:Files:ScannerProofMaxAgeDays (the answer
-    // names it), on the server clock as the check job judges it. "Holds" is what SQL can say: detected, not expired,
-    // covering the limit. The provider registered on the node now, Defender's status and whether scanning is switched on
-    // are the node's own; yanki doctor on the node shows them.
+    // names it), on the server clock as the check job judges it. "Holds" is what SQL can say: detected, not expired. The
+    // proof no longer depends on the file limit (m4-files-av (a): the sample alone proves the provider answers detections;
+    // the limit is bound by the scannable size, T13 (a)), so coversLimit is true for every row: the frozen field stays,
+    // its meaning "the proof covers the file limit" holds for any proof. The provider registered on the node now,
+    // Defender's status and whether scanning is switched on are the node's own; yanki doctor on the node shows them.
     internal static async Task<Results<Ok<AdminFileScannersResponse>, ProblemHttpResult>> ListScannersAsync(
         [FromServices] AdminFileEndpointServices services,
         CancellationToken cancellationToken)
@@ -238,8 +240,8 @@ public static class AdminFileEndpoints
                 {
                     DateTime expiresAt = p.CheckedAt + maxAge;
                     bool expired = now > expiresAt;
-                    bool covers = p.ProvenBytes >= state.FileLimitBytes;
-                    holds = p.Detected && !expired && covers;
+                    const bool covers = true;
+                    holds = p.Detected && !expired;
                     proof = new AdminScannerProofDto(
                         p.Detected, p.Provider, p.ProviderVersion, p.ProvenBytes, Utc(p.CheckedAt), Utc(expiresAt), expired, covers);
                 }
@@ -280,6 +282,7 @@ public static class AdminFileEndpoints
         Yanki.Core.Domain.ScanDetail.DeadLettered => "dead-lettered",
         Yanki.Core.Domain.ScanDetail.NoProof => "no-proof",
         Yanki.Core.Domain.ScanDetail.ScanningOff => "scanning-off",
+        Yanki.Core.Domain.ScanDetail.ContentMissing => "content-missing",
         _ => null,
     };
 

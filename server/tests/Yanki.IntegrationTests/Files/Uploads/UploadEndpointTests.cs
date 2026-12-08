@@ -4,12 +4,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
+using Yanki.Core.Data;
 using Yanki.Core.Files;
 using Yanki.Data;
 using Yanki.Data.Modeling;
+using Yanki.Files;
 using Yanki.Files.Sweeping;
 using Yanki.Files.Uploads;
 using Yanki.IntegrationTests.Data;
+using Yanki.Server.AdminFiles;
 using static Yanki.IntegrationTests.Files.Uploads.UploadClient;
 
 namespace Yanki.IntegrationTests.Files.Uploads;
@@ -255,6 +258,178 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
     }
 
     [RequiresSqlServerFact]
+    public async Task A_file_the_file_system_refuses_at_complete_ends_harmful_and_the_upload_answers_404()
+    {
+        // m4-files-av (d) 1: the server's real-time protection refuses the assembled file at the move (ERROR_VIRUS_INFECTED
+        // through the store seam; no virus test text anywhere). Not 503 "retry" for ever: the file ends harmful by the
+        // documented path and the upload no longer exists.
+        await using var setup = await Setup.StartAsync(fixture, users: 2, faults: true);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 21);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+
+        setup.Faults!.Fault = (op, key) => op == FaultBlobStore.Ops.Move && key == BlobKeys.Temporary(id) ? new BlobInfectedException("refused") : null;
+        Assert.Equal(404, (await CompleteAsync(alice, id)).Status);
+        setup.Faults.Fault = null;
+
+        Assert.Equal(404, (await CompleteAsync(alice, id)).Status);
+        Assert.Equal(404, (await GetAsync(alice, id)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL AND stored_at IS NULL",
+            CancellationToken.None,
+            IdParameter(id)));
+        Assert.False(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(id))));
+        string? data = await fixture.ScalarAsync<string>(
+            "SELECT data FROM audit_logs WHERE action = N'file.harmful' AND target_type = N'attachment' AND target_id = @t",
+            CancellationToken.None,
+            new SqlParameter("@t", id.ToString("D")));
+        using System.Text.Json.JsonDocument line = System.Text.Json.JsonDocument.Parse(data!);
+        Assert.Equal(("file-system", "complete"), (line.RootElement.GetProperty("cause").GetString(), line.RootElement.GetProperty("site").GetString()));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_repeated_complete_finishes_a_file_the_check_decided_before_its_complete_could_mark_it_stored()
+    {
+        // The move succeeded but the complete stopped before marking the row stored (SQL failed, the client went away); a
+        // minute later the check job's orphan pass judged the file at its final key. The repeat the protocol allows still
+        // finishes the row: only content that is gone or refused makes the upload "no longer exist" (m4-files-av (d)).
+        await using var setup = await Setup.StartAsync(fixture, users: 2);
+        HttpClient alice = setup.Clients[0];
+        byte[] bytes = Content(1000, seed: 24);
+        Guid id = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, id, 1, bytes)).Status);
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        await ExecuteAsync("UPDATE attachments SET stored_at = NULL, scan_status = 1 WHERE id = @id", id);
+
+        Assert.Equal(200, (await CompleteAsync(alice, id)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND stored_at IS NOT NULL AND scan_status = 1",
+            CancellationToken.None,
+            IdParameter(id)));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task Content_gone_from_a_reachable_share_ends_the_upload_at_once_and_a_share_that_cannot_answer_still_gets_503()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2, faults: true);
+        HttpClient alice = setup.Clients[0];
+
+        // m4-files-av (d) 2: the recorded part's temporary object is simply not there (the server's protection took it),
+        // the share answers: complete is 404 (the upload no longer exists) and the attachment "could not be scanned"
+        // with its own reason, at once.
+        byte[] bytes = Content(1000, seed: 22);
+        Guid gone = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, gone, 1, bytes)).Status);
+        File.Delete(PathOf(setup.Share, BlobKeys.Temporary(gone)));
+        Assert.Equal(404, (await CompleteAsync(alice, gone)).Status);
+        Assert.Equal(404, (await GetAsync(alice, gone)).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 3 AND scan_detail = 6 AND content_deleted_at IS NOT NULL",
+            CancellationToken.None,
+            IdParameter(gone)));
+
+        // (d) 3: the move found nothing, but the share then cannot answer the careful look (a flapping share): not judged
+        // gone; 503 as an outage, the attachment still pending, and the repeat finds it once the share answers.
+        Guid flapping = await OpenFileAsync(alice, setup.Conversation, bytes.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, flapping, 1, bytes)).Status);
+        string temporary = PathOf(setup.Share, BlobKeys.Temporary(flapping));
+        File.Move(temporary, temporary + ".aside");
+        setup.Faults!.Fault = (op, key) => op == FaultBlobStore.Ops.Read && key == BlobKeys.Temporary(flapping)
+            ? new BlobStoreUnavailableException("the share does not answer")
+            : null;
+        Assert.Equal((503, "unavailable"), Pair(await CompleteAsync(alice, flapping)));
+        setup.Faults.Fault = null;
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 0", CancellationToken.None, IdParameter(flapping)));
+        File.Move(temporary + ".aside", temporary);
+        Assert.Equal(200, (await CompleteAsync(alice, flapping)).Status);
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_part_whose_temporary_object_is_refused_or_gone_ends_the_upload_with_404()
+    {
+        await using var setup = await Setup.StartAsync(fixture, users: 2, faults: true);
+        HttpClient alice = setup.Clients[0];
+        byte[] file = Content(P + 10, seed: 23);
+
+        // Refused as infected when the next part opens it: the upload ends (404), an audit line says why, and the file is in
+        // the harmful list like any other harmful file (the lead's decision on m4-files-av, F3): its row is written harmful
+        // at once, with what the open declared, no hash, no content, no message, and nothing takes it as work.
+        Guid refused = await OpenFileAsync(alice, setup.Conversation, file.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, refused, 1, Part(file, 1))).Status);
+        setup.Faults!.Fault = (op, key) => op == FaultBlobStore.Ops.Writer && key == BlobKeys.Temporary(refused) ? new BlobInfectedException("refused") : null;
+        Assert.Equal(404, (await PutPartAsync(alice, refused, 2, Part(file, 2))).Status);
+        setup.Faults.Fault = null;
+        Assert.Equal(404, (await GetAsync(alice, refused)).Status);
+        Assert.Equal(404, (await CompleteAsync(alice, refused)).Status);
+        Assert.Equal(404, (await PutPartAsync(alice, refused, 2, Part(file, 2))).Status);
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t AND data LIKE N'%\"cause\":\"file-system\"%' AND data LIKE N'%\"site\":\"part\"%'",
+            CancellationToken.None,
+            new SqlParameter("@t", refused.ToString("D"))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND kind = 0 AND scan_status = 2 AND stored_at IS NULL AND message_id IS NULL"
+            + " AND sha256 IS NULL AND content_deleted_at IS NOT NULL AND deleted_at IS NULL",
+            CancellationToken.None,
+            IdParameter(refused)));
+        Assert.Equal(0, await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM upload_sessions WHERE id = @id", CancellationToken.None, IdParameter(refused)));
+        Assert.Equal(0, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM jobs WHERE dedupe_key = @key", CancellationToken.None, new SqlParameter("@key", FileJobs.CheckDedupeKey(refused))));
+        Assert.False(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(refused))));
+
+        var admin = new AdminFileStore(fixture.Resolve<SqlConnectionSource>(), TimeProvider.System);
+        AdminFileRow? listed = null;
+        AdminFilePosition? after = null;
+        do
+        {
+            AdminFilePage page = await admin.ListAsync(AdminFileListState.Harmful, after, 500, CancellationToken.None);
+            listed = page.Rows.FirstOrDefault(row => row.Id == refused);
+            after = page.Next;
+        }
+        while (listed is null && after is not null);
+
+        Assert.NotNull(listed);
+        Assert.Equal((setup.UserIds[0], (long)file.Length, "application/pdf", (byte[]?)null), (listed.UploaderId, listed.SizeBytes, listed.MediaType, listed.Sha256));
+        Assert.NotNull(listed.ContentDeletedAt);
+
+        // No message can take it.
+        AppendResult bind = await fixture.Resolve<IChatMessageWriter>().AppendAsync(
+            new ChatAppendRequest(setup.Conversation, setup.UserIds[0], Guid.NewGuid(), "x", null, AttachmentIds: [refused]), CancellationToken.None);
+        Assert.Equal(AppendStatus.AttachmentRejected, bind.Status);
+
+        // Refused while its temporary object cannot be deleted (another part's writer still holds it, or the share blinks
+        // for that one call): the row is harmful but its content is not marked deleted, so the sweeper's harmful pass
+        // (which reads exactly such rows) deletes the object later instead of nothing ever touching it again.
+        Guid held = await OpenFileAsync(alice, setup.Conversation, file.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, held, 1, Part(file, 1))).Status);
+        setup.Faults.Fault = (op, key) => key != BlobKeys.Temporary(held) ? null : op switch
+        {
+            FaultBlobStore.Ops.Writer => new BlobInfectedException("refused"),
+            FaultBlobStore.Ops.Delete => new BlobBusyException("another writer holds it"),
+            _ => null,
+        };
+        Assert.Equal(404, (await PutPartAsync(alice, held, 2, Part(file, 2))).Status);
+        setup.Faults.Fault = null;
+        Assert.True(File.Exists(PathOf(setup.Share, BlobKeys.Temporary(held))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NULL AND deleted_at IS NULL"
+            + " AND object_key = @key",
+            CancellationToken.None,
+            IdParameter(held),
+            new SqlParameter("@key", BlobKeys.Final(held))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t", CancellationToken.None, new SqlParameter("@t", held.ToString("D"))));
+
+        // Gone from a share that answers: the same end, no 503 for the client to retry for a day.
+        Guid gone = await OpenFileAsync(alice, setup.Conversation, file.Length);
+        Assert.Equal(204, (await PutPartAsync(alice, gone, 1, Part(file, 1))).Status);
+        File.Delete(PathOf(setup.Share, BlobKeys.Temporary(gone)));
+        Assert.Equal(404, (await PutPartAsync(alice, gone, 2, Part(file, 2))).Status);
+        Assert.Equal(404, (await GetAsync(alice, gone)).Status);
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_complete_whose_check_job_cannot_be_enqueued_answers_503_and_its_repeat_enqueues_one_job()
     {
         // A short command timeout, so an enqueue blocked on the queue's table fails as SQL does when it blips (-2).
@@ -373,22 +548,33 @@ public sealed class UploadEndpointTests(YankiDatabaseFixture fixture) : IClassFi
 
         public List<HttpClient> Clients { get; } = [];
 
+        public List<Guid> UserIds { get; } = [];
+
         public Guid Conversation { get; private set; }
 
         public UploadNode Node => _node;
 
+        /// <summary>The share as the node sees it, when started with <c>faults</c>.</summary>
+        public FaultBlobStore? Faults { get; private set; }
+
         private string Away => Share + "-away";
 
-        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users, params string[] settings)
+        public static Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users, params string[] settings) =>
+            StartAsync(fixture, users, faults: false, settings);
+
+        public static async Task<Setup> StartAsync(YankiDatabaseFixture fixture, int users, bool faults, params string[] settings)
         {
             var setup = new Setup();
             Directory.CreateDirectory(setup.Share);
             try
             {
-                setup._node = await UploadNode.StartAsync(fixture.ConnectionString, setup.Share, "upload-" + Guid.NewGuid().ToString("N")[..8], "api", settings);
+                Action<IServiceCollection>? services = !faults ? null : collection => collection.AddSingleton<IBlobStore>(sp => setup.Faults = new FaultBlobStore(
+                    new ShareBlobStore(sp.GetRequiredService<IOptions<FilesOptions>>(), sp.GetRequiredService<IFileShareStatus>())));
+                setup._node = await UploadNode.StartAsync(fixture.ConnectionString, setup.Share, "upload-" + Guid.NewGuid().ToString("N")[..8], "api", services, settings);
                 Guid[] ids = await fixture.CreateUsersAsync(users, "up-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
                 foreach (Guid user in ids)
                 {
+                    setup.UserIds.Add(user);
                     setup.Clients.Add(setup._node.Http(await setup._node.IssueTokenAsync(user)));
                 }
 

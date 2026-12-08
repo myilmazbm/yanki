@@ -193,14 +193,19 @@ yazılmamışken (dosyalar kapalı) bile görünür: `files-share` Warning ("Sha
 on this node … Run 'yanki doctor --prove-scanner'"); ikisi de dosyasız bir pilotta beklenir. Pilot dosyalarla yapılacaksa
 pay §13.1'deki gibi yazılır: 3.2'deki komuta `-FileShare \<sunucu>\<pay>` eklenir (ya da sonradan `appsettings.json`'da
 `Yanki:Files:ShareUnc`, ardından `Restart-Service Yanki`), sonra `doctor`'ın `files-share` satırı `serviceIdentity` ile OK
-olmalıdır. Pay yazılınca `files-scanner` Error olur: onu kaldıran adım `docs/operations.md` §14.2'dir (her `worker`
-düğümünde, güvenlik ekibine önceden haber verilerek `doctor --prove-scanner`). **Laboratuvarda kanıt alınamadı**
-(2026-12-08): düğümün Defender'ı (platform 4.18.26100.4, motor 1.1.26100.4) sınama metnini dosya sınırı büyüklüğündeki
-arabelleğin sonunda algılamadı, `files-scanner` Error kaldı ve her dosya "taranmadı" bitti (`docs/operations.md` §14.1,
-`docs/m4-measurements.md` §10.3). Kanıtın kuralı bu yüzden değiştiriliyor (`docs/m4-plan.md`, `m4-files-av`); o yapı
-gelene kadar dosyalar ancak yönetici panelde "taranmadan indirilebilir"i açarsa indirilir (K5). **Bunu açmadan önce
-bilin:** bugünkü yapıda geçerli kanıt yokken düğüm tarayıcıyı hiç çağırmaz, Yankı hiçbir dosyayı taramaz; ayar açıkken
-zararlı bir dosya da herkese indirilir ve tek koruma sunucuların kendi gerçek zamanlı korumasıdır.
+olmalıdır. Pay yazılınca, düğümün geçerli kanıtı yoksa `files-scanner` Error olur. Kanıt (`docs/operations.md` §14.2)
+standart sınama metninin kendisidir (68 bayt, tek başına bütün arabellek); dosya sınırıyla ilgisi yoktur, sınır
+yükseltilince düşmez. `worker` düğümü onu kendisi yapar ve yeniler (`Yanki:Files:ScannerProofAutomatic`, varsayılan açık;
+sağlayıcının kimliği ya da sürümü değişince ve kanıt ömrünün sonuna yaklaşınca, hizmet yalnız açıldı diye değil); kurum
+bunu kapatırsa adım her `worker` düğümünde `doctor --prove-scanner`'dır. Her kanıt dosya sunucusunun Defender günlüğünde
+bir algılama bırakır: güvenlik ekibine önceden haber verin. **Laboratuvarda eski kural kanıt alamadı** (2026-12-08):
+düğümün Defender'ı (platform 4.18.26100.4, motor 1.1.26100.4) sınama metnini dosya sınırı büyüklüğündeki arabelleğin
+sonunda algılamadı, yalnız tek başına algıladı (`docs/m4-measurements.md` §10.3); kural bu yüzden değişti
+(`docs/m4-plan.md`, `m4-files-av`). Geçerli kanıt yokken de düğüm her dosyayı kayıtlı sağlayıcıya verir: algılama dosyayı
+zararlı bitirir, sağlayıcının hatası denemeler bitince "taranamadı", "bir şey bulunmadı" ise "taranmadı" bitirir
+(`docs/operations.md` §14.5). Taranmadı durumundaki dosya ancak yönetici panelde "taranmadan indirilebilir"i açarsa
+indirilir (K5). **Bunu açmadan önce bilin:** ayar açıkken kanıtı olmayan sağlayıcının algılamadığı zararlı bir dosya da
+herkese indirilir.
 
 ### 3.6 Servis arızadan sonra geri gelir mi
 

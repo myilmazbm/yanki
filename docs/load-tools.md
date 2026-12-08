@@ -1027,12 +1027,14 @@ koşu geçersizdir. Kayıtlı koşu `--min-free-gb` vermeden (varsayılan tabanl
 (`docs/m4-measurements.md` 3.2).
 Koşu yarıda kalırsa da düğüm durdurulur ve pay silinir. Sürücü kesilirse (`Ctrl+C`) aynı yol işler.
 
-**Tarayıcı.** Ürün "temiz" sonucunu yalnız kanıtlanmış sağlayıcıdan verir. Kanıtı olmayan düğüm dosyayı hiç taramaz, yalnız
-özetini alır. Kanıt standart sınama metnini ister ve bu metin bu makinede oluşturulmaz (K8). Bu yüzden sınama düğümünün
-**ölçüm tarayıcısı** (`--testnode-scanner amsi-measure`, `MeasureScanning`) kullanılır. Her arabellek ürünün `AmsiScanner`'ına
-gider, yani kayıtlı sağlayıcıya, gerçek çağrıyla ve bütün arabellekle; yanıt değiştirilmez. Değiştirilen tek şey kanıttır:
-kanıtın örneği web akışlarının zararsız işaretidir. Arabelleği bu işaretle **biten** tarama, gerçek tarama koştuktan sonra
-zararlı sayılır. Kanıt düğüm başlarken bir kez yapılır (operatörün `doctor --prove-scanner`'ı gibi). Sağlayıcının kimliği ve
+**Tarayıcı.** Ürün "temiz" sonucunu yalnız kanıtlanmış sağlayıcıdan verir. Kanıtı olmayan düğüm de dosyayı kayıtlı
+sağlayıcıya verir, ama "bir şey bulunmadı" yanıtı orada "taranmadı" biter (`m4-files-av`). Kanıt standart sınama metninin
+kendisidir (tek başına bütün arabellek; dosya sınırıyla ilgisi yoktur) ve bu metin bu makinede oluşturulmaz (K8). Bu yüzden
+sınama düğümünün **ölçüm tarayıcısı** (`--testnode-scanner amsi-measure`, `MeasureScanning`) kullanılır. Her arabellek ürünün
+`AmsiScanner`'ına gider, yani kayıtlı sağlayıcıya, gerçek çağrıyla ve bütün arabellekle; yanıt değiştirilmez. Değiştirilen
+tek şey kanıttır: kanıtın örneği web akışlarının zararsız işaretidir ve kanıtın arabelleği yalnız o işarettir. Arabelleği bu
+işaretle **biten** tarama (kanıtın kendisi ya da işaretle biten bir dosya), gerçek tarama koştuktan sonra zararlı sayılır.
+Kanıt düğüm başlarken bir kez yapılır (operatörün `doctor --prove-scanner`'ı gibi). Sağlayıcının kimliği ve
 sürümü `scanner_proofs`'tan rapora yazılır. Sağlayıcı yoksa kanıt yapılamaz ve düğüm başlamaz. O durumda koşu
 `--scanner stand-in` ile yapılır: arabelleğin her baytını okuyan, hiçbir sağlayıcıyı çağırmayan yedektir ve sapma olarak
 yazılır. Makinenin kendi gerçek zamanlı koruması paya yazılan dosyaları da tarar. Bu makinenin durumudur, rapor onu ayırmaz.

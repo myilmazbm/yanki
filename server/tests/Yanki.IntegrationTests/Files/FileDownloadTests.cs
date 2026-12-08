@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
@@ -173,6 +175,114 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
     }
 
     [RequiresSqlServerFact]
+    public async Task A_stored_file_or_thumbnail_the_file_system_refuses_ends_harmful_and_answers_as_harmful()
+    {
+        // m4-files-av (d) 1: the server's real-time protection refuses the stored object at the open (a definition
+        // update after the file was called clean). The file ends harmful by the documented path; the answer is the
+        // harmful file's (409 file_unavailable) and the preview's (404), not 503.
+        using Scenario s = await ScenarioAsync();
+        byte[] bytes = RandomNumberGenerator.GetBytes(200);
+        Guid file = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        Guid other = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        Guid thumbnail = await AddThumbnailAsync(s, other, s.AliceId, RandomNumberGenerator.GetBytes(100), ScanStatus.Clean, "image/png");
+        s.Faults.Fault = (op, key) => op == FaultBlobStore.Ops.Read && (key == BlobKeys.Final(file) || key == BlobKeys.Final(thumbnail))
+            ? new BlobInfectedException("refused")
+            : null;
+
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+        Assert.Equal((404, NotFound), Pair(await GetAsync(s.Bob, Url(s, other) + "/preview")));
+        s.Faults.Fault = null;
+
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(file))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(thumbnail))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 1 AND has_preview = 0",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(other))));
+        Assert.False(File.Exists(Path.Combine(_share, BlobKeys.Final(file))));
+        Assert.Equal(2, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id IN (@a, @b) AND data LIKE N'%\"cause\":\"file-system\"%'",
+            CancellationToken.None,
+            new SqlParameter("@a", file.ToString("D")),
+            new SqlParameter("@b", thumbnail.ToString("D"))));
+
+        // ... and from now on every member gets the harmful file's answer from SQL, before the share is touched.
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_send_the_file_system_refuses_after_it_began_ends_the_file_harmful_and_is_cut()
+    {
+        // The lead's decision 4 on m4-files-av: the object opened, the response started, then a read is refused as infected
+        // (ERROR_VIRUS_INFECTED as the raw stream raises it, through the store seam; no virus test text). The file ends
+        // harmful by the same path as everywhere else and the response is cut: the client never gets a whole-looking file.
+        using Scenario s = await ScenarioAsync(watchAborts: true);
+        byte[] bytes = RandomNumberGenerator.GetBytes(512 * 1024);
+        Guid file = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        s.Faults.ReadFaultAfterBytes = 192 * 1024;
+        s.Faults.ReadFault = key => key == BlobKeys.Final(file) ? new IOException("refused", unchecked((int)0x800700E1)) : null;
+
+        using (HttpResponseMessage response = await s.Bob.GetAsync(new Uri(Url(s, file), UriKind.Relative), HttpCompletionOption.ResponseHeadersRead))
+        {
+            Assert.Equal(200, (int)response.StatusCode);
+            await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                await using Stream body = await response.Content.ReadAsStreamAsync(CancellationToken.None);
+                await body.CopyToAsync(Stream.Null, CancellationToken.None);
+            });
+        }
+
+        // Cut by the server itself (the client's failed read alone does not show it: a rethrow fails it too).
+        Assert.Equal(new[] { true }, await s.SendsAbortedAsync(1));
+        s.Faults.ReadFault = null;
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 2 AND content_deleted_at IS NOT NULL",
+            CancellationToken.None,
+            new SqlParameter("@id", MessageIdStorage.ToBytes(file))));
+        Assert.Equal(1, await fixture.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM audit_logs WHERE action = N'file.harmful' AND target_id = @t AND data LIKE N'%\"cause\":\"file-system\"%' AND data LIKE N'%\"site\":\"download\"%'",
+            CancellationToken.None,
+            new SqlParameter("@t", file.ToString("D"))));
+        Assert.False(File.Exists(Path.Combine(_share, BlobKeys.Final(file))));
+
+        // The next request is refused from SQL.
+        Assert.Equal((409, FileUnavailable), Pair(await GetAsync(s.Bob, Url(s, file))));
+    }
+
+    [RequiresSqlServerFact]
+    public async Task A_refused_send_is_cut_even_when_ending_the_file_fails()
+    {
+        // The same refusal, but ending the file harmful fails on the way (here the content's delete throws what no path
+        // expects; SQL going away would do the same): the response is still cut, so the shortened body never looks whole.
+        using Scenario s = await ScenarioAsync(watchAborts: true);
+        byte[] bytes = RandomNumberGenerator.GetBytes(512 * 1024);
+        Guid file = await AddFileAsync(s, s.AliceId, bytes, ScanStatus.Clean);
+        s.Faults.ReadFaultAfterBytes = 192 * 1024;
+        s.Faults.ReadFault = key => key == BlobKeys.Final(file) ? new IOException("refused", unchecked((int)0x800700E1)) : null;
+        s.Faults.Fault = (op, key) => op == FaultBlobStore.Ops.Delete && key == BlobKeys.Final(file) ? new InvalidOperationException("ending failed") : null;
+
+        using (HttpResponseMessage response = await s.Bob.GetAsync(new Uri(Url(s, file), UriKind.Relative), HttpCompletionOption.ResponseHeadersRead))
+        {
+            Assert.Equal(200, (int)response.StatusCode);
+            await Assert.ThrowsAnyAsync<Exception>(async () =>
+            {
+                await using Stream body = await response.Content.ReadAsStreamAsync(CancellationToken.None);
+                await body.CopyToAsync(Stream.Null, CancellationToken.None);
+            });
+        }
+
+        Assert.Equal(new[] { true }, await s.SendsAbortedAsync(1));
+        s.Faults.ReadFault = null;
+        s.Faults.Fault = null;
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_share_that_is_down_answers_503_only_after_the_404s_and_409s()
     {
         using Scenario s = await ScenarioAsync();
@@ -329,7 +439,11 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         }
     }
 
-    private async Task<Scenario> ScenarioAsync()
+    /// <param name="watchAborts">
+    /// Records, for every request, whether the server had aborted it when its pipeline returned (<see cref="Scenario.SendsAbortedAsync"/>):
+    /// an outermost middleware, so the measured download runs without it.
+    /// </param>
+    private async Task<Scenario> ScenarioAsync(bool watchAborts = false)
     {
         Directory.CreateDirectory(_share);
         Guid[] users = await fixture.CreateUsersAsync(4, "dl-" + Guid.NewGuid().ToString("N")[..6] + "-", CancellationToken.None);
@@ -342,22 +456,29 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
         var status = new FileShareStatus();
         var connections = fixture.Resolve<SqlConnectionSource>();
         var policy = new FilePolicyReader(connections, TimeProvider.System);
+        var blobs = new FaultBlobStore(new ShareBlobStore(_share, status));
         var services = new DownloadEndpointServices(
             TimeProvider.System,
             NullLogger<DownloadEndpointServices>.Instance,
             connections,
-            new ShareBlobStore(_share, status),
+            blobs,
             status,
-            policy);
+            policy,
+            ContentLossKit.Create(connections, blobs));
 
+        var aborted = new System.Collections.Concurrent.ConcurrentQueue<bool>();
         var factory = new YankiApplicationFactory();
         WebApplicationFactory<Yanki.Server.Program> host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(collection =>
         {
             ChatHostFixture.UseHeaderSessions(collection);
             collection.RemoveAll<DownloadEndpointServices>();
             collection.AddSingleton(services);
+            if (watchAborts)
+            {
+                collection.AddSingleton<IStartupFilter>(new AbortWatch(aborted));
+            }
         }));
-        return new Scenario(factory, host, status, policy, conversation, other, users[0], users[1], users[2], users[3]);
+        return new Scenario(factory, host, status, policy, conversation, other, users[0], users[1], users[2], users[3]) { Faults = blobs, Aborts = aborted };
     }
 
     private async Task AddMemberAsync(Guid conversation, Guid user, long visibleFromSeq)
@@ -545,6 +666,27 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
 
         public FileShareStatus Status => status;
 
+        /// <summary>The share as the endpoints see it (m4-files-av: a call can be made to fail as a file system does).</summary>
+        public FaultBlobStore Faults { get; init; } = null!;
+
+        /// <summary>Filled by <see cref="AbortWatch"/> when the scenario watches aborts.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<bool> Aborts { get; init; } = null!;
+
+        /// <summary>
+        /// Whether each download request so far was aborted by the server (requests of other routes left out), once at least
+        /// <paramref name="count"/> have returned: a cut fails the client's read at once, before the server's pipeline returns.
+        /// </summary>
+        public async Task<bool[]> SendsAbortedAsync(int count)
+        {
+            var waited = Stopwatch.StartNew();
+            while (Aborts.Count < count && waited.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                await Task.Delay(20);
+            }
+
+            return [.. Aborts];
+        }
+
         public FilePolicyReader Policy => policy;
 
         public Guid Conversation => conversation;
@@ -589,5 +731,32 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
             host.Dispose();
             factory.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The outermost middleware: after the pipeline returns or throws, records whether the request was aborted by then. On
+    /// the test server only <see cref="Microsoft.AspNetCore.Http.HttpContext.Abort"/> cancels the request at that moment
+    /// (the host aborts a failed request only after its pipeline has returned, and the client is still waiting to read).
+    /// </summary>
+    private sealed class AbortWatch(System.Collections.Concurrent.ConcurrentQueue<bool> aborted) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, inner) =>
+            {
+                try
+                {
+                    await inner(context);
+                }
+                finally
+                {
+                    if (context.Request.Path.Value?.Contains("/attachments/", StringComparison.Ordinal) == true)
+                    {
+                        aborted.Enqueue(context.RequestAborted.IsCancellationRequested);
+                    }
+                }
+            });
+            next(app);
+        };
     }
 }

@@ -8,6 +8,7 @@ using Yanki.Core.Domain;
 using Yanki.Core.Files;
 using Yanki.Data.FileDownloads;
 using Yanki.Files;
+using Yanki.Files.Scanning;
 using Yanki.Identity;
 using Yanki.Server.Endpoints.Chat;
 
@@ -238,6 +239,14 @@ public static partial class FileEndpoints
         {
             return ContentFault("missing");
         }
+        catch (BlobInfectedException) when (services.Loss is { } loss && ObjectOf(row.ObjectKey) is { } objectId)
+        {
+            // The server's real-time protection refused the stored object (m4-files-av (d) 1): the file (or the thumbnail)
+            // ends harmful by the documented path, and the answer is what its new state gives: the file's 409, the
+            // preview's 404.
+            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, cancellationToken);
+            return preview ? ChatProblems.NotFound() : FileUnavailable();
+        }
         catch (BlobBusyException)
         {
             // A sharing or lock violation, or access denied (the object pending deletion, or the account lost its rights).
@@ -266,6 +275,89 @@ public static partial class FileEndpoints
             lastModified: null,
             entityTag: new EntityTagHeaderValue("\"" + Convert.ToHexStringLower(row.Sha256!) + "\""),
             enableRangeProcessing: true);
+    }
+
+    /// <summary>
+    /// Wraps a download endpoint's request delegate (a <c>Finally</c> convention, after the delegate exists; the route, its
+    /// handler and its metadata are unchanged) so that a send the file system refuses as infected after
+    /// <see cref="FileStreamHttpResult"/> began copying (m4-files-av, the lead's decision 4) ends the object harmful. The
+    /// bytes go exactly as before (the same stream, the same result); the wrapper only awaits the delegate and acts when
+    /// it throws.
+    /// </summary>
+    internal static void WatchRefusedSend(EndpointBuilder builder, bool preview)
+    {
+        RequestDelegate send = builder.RequestDelegate
+            ?? throw new InvalidOperationException("The download endpoint has no request delegate to watch.");
+        builder.RequestDelegate = context => SendWatchedAsync(context, send, preview);
+    }
+
+    /// <summary>
+    /// The download's delegate, and what happens when its send fails with the file system's "infected" answer (the object
+    /// opened, then a read refused: the stream is the file system's own, so the code arrives untranslated): the object
+    /// ends harmful by the same path as everywhere else (<see cref="FileContentLoss.EndInfectedAsync"/>: the next request
+    /// is refused), and a response already started is cut (<see cref="HttpContext.Abort"/>), so no client can take the
+    /// shortened body for the whole file. The exception then goes on as before (the server logs it; a response not yet
+    /// started is the framework's 500). Any other failure is untouched.
+    /// </summary>
+    private static async Task SendWatchedAsync(HttpContext context, RequestDelegate send, bool preview)
+    {
+        try
+        {
+            await send(context);
+        }
+        catch (IOException ex) when (BlobInfectedException.IsInfected(ex))
+        {
+            try
+            {
+                await EndRefusedSendAsync(context, preview);
+            }
+            finally
+            {
+                // Cut even when the verdict could not be written (SQL away): the body must never look whole.
+                if (context.Response.HasStarted)
+                {
+                    context.Abort();
+                }
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Finds the object the failed send was reading (the file, or the preview's thumbnail, read again as the request read
+    /// it) and ends it harmful at <c>download</c> or <c>preview</c>. Runs only after a refused send; the request's own token
+    /// is not used (the client may be gone), every statement has its command time-out.
+    /// </summary>
+    private static async Task EndRefusedSendAsync(HttpContext context, bool preview)
+    {
+        DownloadEndpointServices services = context.RequestServices.GetRequiredService<DownloadEndpointServices>();
+        if (services.Loss is not { } loss
+            || context.GetSessionPrincipal() is not { } principal
+            || !ChatHttp.TryParseId(context.Request.RouteValues["id"] as string, out Guid conversationId)
+            || !ChatHttp.TryParseId(context.Request.RouteValues["attachmentId"] as string, out Guid fileId))
+        {
+            return;
+        }
+
+        AttachmentDownloadRow? row = preview
+            ? await services.Reader.ReadPreviewAsync(conversationId, fileId, principal.UserId, CancellationToken.None)
+            : await services.Reader.ReadFileAsync(conversationId, fileId, principal.UserId, CancellationToken.None);
+        if (row is not null && ObjectOf(row.ObjectKey) is { } objectId)
+        {
+            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, CancellationToken.None);
+        }
+    }
+
+    /// <summary>The attachment whose final key <paramref name="key"/> is (the key is made from its id only), or null.</summary>
+    private static Guid? ObjectOf(string key)
+    {
+        int slash = key.LastIndexOf('/');
+        return slash >= 0
+            && Guid.TryParseExact(key.AsSpan(slash + 1), "N", out Guid id)
+            && string.Equals(BlobKeys.Final(id), key, StringComparison.Ordinal)
+                ? id
+                : null;
     }
 
     /// <summary><c>409 file_unavailable</c>: the file's state does not let it out (the client shows the message's state).</summary>

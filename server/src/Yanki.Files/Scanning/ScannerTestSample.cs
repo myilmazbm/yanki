@@ -4,9 +4,9 @@ using System.Text;
 namespace Yanki.Files.Scanning;
 
 /// <summary>
-/// The bytes a scanner proof places at the end of its buffer (M4 plan T13 (b), K8). In the product: the industry-standard
-/// antivirus test file's 68 ASCII characters (<see cref="StandardScannerTestSample"/>); in tests: a harmless marker a fake
-/// scanner recognises.
+/// The bytes a scanner proof scans as its whole buffer (M4 plan T13 (b) as corrected by m4-files-av (a), K8). In the
+/// product: the industry-standard antivirus test file's 68 ASCII characters (<see cref="StandardScannerTestSample"/>); in
+/// tests: a harmless marker a fake scanner recognises.
 /// </summary>
 public interface IScannerTestSample
 {
@@ -15,8 +15,8 @@ public interface IScannerTestSample
 }
 
 /// <summary>
-/// The standard antivirus test string, made only in memory and only when an operator asks for a proof
-/// (<c>yanki doctor --prove-scanner</c>). The source carries it in a form no scanner matches (lower case, cut into pieces
+/// The standard antivirus test string, made only in memory and only for a proof (<c>yanki doctor --prove-scanner</c>, or the
+/// worker's automatic renewal, <see cref="ScannerProofRenewal"/>, which is off by default in the Development environment). The source carries it in a form no scanner matches (lower case, cut into pieces
 /// stored backwards), so the repository, the build output and the binary on disk never hold the string itself; the bytes
 /// exist only for the length of one proof and are checked against the string's published SHA-256 before use.
 /// </summary>

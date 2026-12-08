@@ -339,6 +339,13 @@ public sealed class ShareBlobStore : IBlobStore
     private BlobStoreException Translate(Exception ex, string key)
     {
         int code = Win32Code(ex);
+
+        // The file system's own protection refused the object (m4-files-av): the content is harmful, whatever else holds.
+        if (BlobInfectedException.IsInfectedCode(code))
+        {
+            return new BlobInfectedException($"The file system refused '{key}' as infected (0x{ex.HResult:X8}).", ex);
+        }
+
         if (code is ErrorSharingViolation or ErrorLockViolation)
         {
             return new BlobBusyException($"'{key}' is held open by another handle; retry later.", ex);

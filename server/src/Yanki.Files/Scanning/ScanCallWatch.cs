@@ -5,11 +5,13 @@ using Yanki.Core.Hosting;
 
 namespace Yanki.Files.Scanning;
 
-/// <summary>A provider call still running past its file's scan deadline.</summary>
-/// <param name="AttachmentId">The file being scanned.</param>
+/// <summary>A provider call still running past its deadline.</summary>
+/// <param name="AttachmentId">The file being scanned (<see cref="Guid.Empty"/> for the node's own proof call).</param>
 /// <param name="StartedAt">When the call started.</param>
-/// <param name="Deadline">The file's scan deadline (completion + <c>Yanki:Files:ScanDeadlineMinutes</c>).</param>
-public sealed record StuckScanCall(Guid AttachmentId, DateTimeOffset StartedAt, DateTimeOffset Deadline);
+/// <param name="Deadline">The file's scan deadline (completion + <c>Yanki:Files:ScanDeadlineMinutes</c>), or the proof call's
+/// (<see cref="ScannerProofAction.ProofCallDeadline"/> after its start).</param>
+/// <param name="IsProof">True for the scan of the node's proof (<see cref="ScannerProofAction"/>), not a file's.</param>
+public sealed record StuckScanCall(Guid AttachmentId, DateTimeOffset StartedAt, DateTimeOffset Deadline, bool IsProof = false);
 
 /// <summary>
 /// The antimalware provider calls running on this node (closing audit, line 3: a scan that hangs). A provider call is
@@ -48,12 +50,21 @@ public sealed class ScanCallWatch
     }
 
     /// <summary>Records a call about to start. Pass the returned handle to <see cref="End"/> when it returns.</summary>
-    public long Begin(Guid attachmentId, DateTimeOffset deadline)
+    public long Begin(Guid attachmentId, DateTimeOffset deadline) => Add(attachmentId, deadline, proof: false);
+
+    /// <summary>
+    /// Records the scan of the node's own proof about to start (<see cref="ScannerProofAction"/>): stuck from
+    /// <see cref="ScannerProofAction.ProofCallDeadline"/> after its start, like a file's call (health, gauge, doctor), and
+    /// said by its own event (4323). Pass the returned handle to <see cref="End"/> when it returns.
+    /// </summary>
+    public long BeginProof() => Add(Guid.Empty, _time.GetUtcNow() + ScannerProofAction.ProofCallDeadline, proof: true);
+
+    private long Add(Guid attachmentId, DateTimeOffset deadline, bool proof)
     {
         lock (_gate)
         {
             long handle = ++_next;
-            _calls[handle] = new Call(attachmentId, _time.GetUtcNow(), deadline);
+            _calls[handle] = new Call(attachmentId, _time.GetUtcNow(), deadline, proof);
             return handle;
         }
     }
@@ -77,7 +88,7 @@ public sealed class ScanCallWatch
         {
             foreach (Call call in _calls.Values)
             {
-                if (call.AttachmentId == attachmentId)
+                if (!call.IsProof && call.AttachmentId == attachmentId)
                 {
                     return true;
                 }
@@ -96,7 +107,7 @@ public sealed class ScanCallWatch
             return [.. _calls.Values
                 .Where(c => c.Deadline <= now)
                 .OrderBy(static c => c.Deadline)
-                .Select(static c => new StuckScanCall(c.AttachmentId, c.StartedAt, c.Deadline))];
+                .Select(static c => new StuckScanCall(c.AttachmentId, c.StartedAt, c.Deadline, c.IsProof))];
         }
     }
 
@@ -115,7 +126,7 @@ public sealed class ScanCallWatch
                 if (call.Deadline <= now && !call.Reported)
                 {
                     call.Reported = true;
-                    found.Add(new StuckScanCall(call.AttachmentId, call.StartedAt, call.Deadline));
+                    found.Add(new StuckScanCall(call.AttachmentId, call.StartedAt, call.Deadline, call.IsProof));
                 }
             }
 
@@ -123,8 +134,10 @@ public sealed class ScanCallWatch
         }
     }
 
-    private sealed class Call(Guid attachmentId, DateTimeOffset startedAt, DateTimeOffset deadline)
+    private sealed class Call(Guid attachmentId, DateTimeOffset startedAt, DateTimeOffset deadline, bool isProof)
     {
+        public bool IsProof { get; } = isProof;
+
         public Guid AttachmentId { get; } = attachmentId;
 
         public DateTimeOffset StartedAt { get; } = startedAt;
@@ -137,10 +150,11 @@ public sealed class ScanCallWatch
 
 /// <summary>
 /// The scanner's part of the node's health (<c>/readyz</c>, tag <c>ready</c>): degraded while a provider call is stuck
-/// (<see cref="ScanCallWatch"/>), never unhealthy: chat does not depend on scanning, and files that cannot be scanned end
-/// "could not be scanned" at their deadline. Healthy otherwise and on a node that does not scan.
+/// (<see cref="ScanCallWatch"/>), while the node's automatic scanner proof keeps failing or cannot run (<see cref="ScannerProofRenewal"/>),
+/// never unhealthy: chat does not depend on scanning, files that cannot be scanned end "could not be scanned" at their
+/// deadline, and without a proof a detection still counts. Healthy otherwise and on a node that does not scan.
 /// </summary>
-public sealed class FileScannerHealthCheck(ScanCallWatch watch) : IHealthCheck
+public sealed class FileScannerHealthCheck(ScanCallWatch watch, ScannerProofRenewal? renewal = null) : IHealthCheck
 {
     /// <summary>Name of the check.</summary>
     public const string Name = "files-scanner";
@@ -149,16 +163,41 @@ public sealed class FileScannerHealthCheck(ScanCallWatch watch) : IHealthCheck
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<StuckScanCall> stuck = watch.Stuck();
-        return Task.FromResult(stuck.Count == 0
-            ? HealthCheckResult.Healthy("No antimalware provider call is stuck.")
-            : HealthCheckResult.Degraded(
+        if (stuck.Count > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
                 string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"{stuck.Count} antimalware provider call(s) stuck since {stuck[0].Deadline:u}: new files end 'could not be scanned' at their deadline. Restart the service; chat is not affected."),
+                    $"{stuck.Count} antimalware provider call(s) stuck since {stuck[0].Deadline:u}{(stuck.Any(static c => c.IsProof) ? " (one is the node's own scanner proof)" : string.Empty)}: new files end 'could not be scanned' at their deadline. Restart the service; chat is not affected."),
                 data: new Dictionary<string, object>(StringComparer.Ordinal)
                 {
                     ["stuckCalls"] = stuck.Count,
                     ["stuckSince"] = stuck[0].Deadline.UtcDateTime,
                 }));
+        }
+
+        if (renewal?.FailingSince is { } since)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"The node's automatic scanner proof has been failing since {since:u}: files in which the provider detects nothing end 'not scanned' (detections still count). See 'yanki doctor'."),
+                data: new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["proofFailingSince"] = since,
+                }));
+        }
+
+        if (renewal?.CannotRunReason is { } reason)
+        {
+            return Task.FromResult(HealthCheckResult.Degraded(
+                $"The node cannot renew its scanner proof by itself ({reason}): nothing warns before the proof expires, then files in which the provider detects nothing end 'not scanned'. See 'yanki doctor'.",
+                data: new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["proofCannotRun"] = reason,
+                }));
+        }
+
+        return Task.FromResult(HealthCheckResult.Healthy("No antimalware provider call is stuck."));
     }
 }

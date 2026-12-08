@@ -5,6 +5,7 @@ using Yanki.Core.Files;
 using Yanki.Core.Ids;
 using Yanki.Data;
 using Yanki.Files;
+using Yanki.Files.Scanning;
 using Yanki.Files.Uploads;
 using Yanki.Server.Endpoints.Chat;
 
@@ -15,6 +16,8 @@ namespace Yanki.Server.Endpoints.Files;
 /// changes a frozen handler signature. m4-files-upload owns this file. Singleton, registered by
 /// <see cref="FileEndpoints.AddYankiFileEndpoints"/>; it composes the upload protocol (<see cref="FileUploads"/>) from
 /// services the data layer and the files module already register, so the host needs no registration of its own for it.
+/// <see cref="FileContentLoss"/> (the scanning module's; m4-files-av) ends an upload whose content the file system refused
+/// or lost; without it (a host without the scanning module) those uploads keep the old answer, 503.
 /// </summary>
 public sealed class UploadEndpointServices
 {
@@ -27,12 +30,13 @@ public sealed class UploadEndpointServices
         IJobQueue jobs,
         UuidV7 ids,
         TimeProvider time,
-        ILoggerFactory loggers)
+        ILoggerFactory loggers,
+        FileContentLoss? loss = null)
     {
         ArgumentNullException.ThrowIfNull(loggers);
         Time = time ?? throw new ArgumentNullException(nameof(time));
         Logger = loggers.CreateLogger<UploadEndpointServices>();
-        Uploads = new FileUploads(new UploadStore(connections), blobs, share, policy, jobs, ids, time, loggers.CreateLogger<FileUploads>());
+        Uploads = new FileUploads(new UploadStore(connections), blobs, share, policy, jobs, ids, time, loggers.CreateLogger<FileUploads>(), loss);
         UnavailableGate = new LogRateGate(DataFailureLog.Interval, time);
     }
 

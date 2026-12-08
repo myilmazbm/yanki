@@ -1,5 +1,7 @@
 using System.Globalization;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
@@ -15,8 +17,9 @@ namespace Yanki.Files.Scanning;
 /// antimalware provider registered, does this node hold a valid proof and for what size, which live nodes scan (with their
 /// proofs) and which publish, when the proof expires, Microsoft Defender's own status where the provider is Defender alone,
 /// how many files could not be scanned or were not scanned in the last 24 hours, and whether the running service has
-/// provider calls stuck past their deadline (its minute series <see cref="StuckCallsSeries"/>). It scans
-/// nothing; the proof is made by <c>yanki doctor --prove-scanner</c> (<see cref="ScannerProofAction"/>).
+/// provider calls stuck past their deadline (its minute series <see cref="StuckCallsSeries"/>), and whether the node
+/// renews its proof by itself (<see cref="ScannerProofRenewal"/>, <c>proofRenewal</c>). It scans nothing; the proof is
+/// made by the running worker itself or by <c>yanki doctor --prove-scanner</c> (<see cref="ScannerProofAction"/>).
 /// </summary>
 /// <remarks>
 /// M4 (m4-lab-findings (e)): the line is not stricter than the <c>files-share</c> line. While no file share is configured
@@ -34,7 +37,8 @@ public sealed class FileScannerDoctorCheck(
     FileCheckStore checks,
     IServiceProvider services,
     TimeProvider time,
-    IBlobStore store) : IDoctorCheck
+    IBlobStore store,
+    IHostEnvironment? environment = null) : IDoctorCheck
 {
     /// <summary>The window of the "could not be scanned" signal.</summary>
     public static readonly TimeSpan SignalWindow = TimeSpan.FromHours(24);
@@ -104,7 +108,7 @@ public sealed class FileScannerDoctorCheck(
             policy = await policies.GetAsync(cancellationToken).ConfigureAwait(false);
             own = await proofs.ReadAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
             all = await proofs.ReadAllAsync(cancellationToken).ConfigureAwait(false);
-            await DescribeClusterAsync(details, all, policy, cancellationToken).ConfigureAwait(false);
+            await DescribeClusterAsync(details, all, cancellationToken).ConfigureAwait(false);
             await SignalAsync(details, cancellationToken).ConfigureAwait(false);
             if (worker)
             {
@@ -130,7 +134,19 @@ public sealed class FileScannerDoctorCheck(
             defender.Get(provider, fresh: true));
         details["defenderStatus"] = conditions.Defender.Describe();
         details["proofMaxAgeDays"] = options.Value.ScannerProofMaxAgeDays.ToString(CultureInfo.InvariantCulture);
-        ProofStatus status = ScannerProofs.Evaluate(own, provider, policy.MaxFileBytes, conditions);
+        bool switchedOn = ScannerProofRenewal.IsEnabled(options.Value, environment);
+        bool pinned = services.GetService<IConfiguration>() is { } configuration && ScannerProofRenewal.IsNodeIdPinned(configuration);
+        bool renewsItself = switchedOn && pinned;
+        details["proofRenewal"] = renewsItself
+            ? "automatic: the running worker renews the proof itself when it is missing, stale or near its age (Yanki:Files:ScannerProofAutomatic)"
+            : switchedOn
+                ? "CANNOT RUN: Yanki:Files:ScannerProofAutomatic is on but Yanki:Node:Id is not set, so the worker refuses to make a proof; only 'yanki doctor --prove-scanner' can, and it needs Yanki:Node:Id too"
+                : "off: only 'yanki doctor --prove-scanner' makes the proof (Yanki:Files:ScannerProofAutomatic)";
+        string makeIt = renewsItself
+            ? "The running worker makes the proof by itself (retrying with a growing pause; its health says when it keeps failing); 'yanki doctor --prove-scanner' makes it now."
+            : "Run 'yanki doctor --prove-scanner'.";
+        const string NotScanned = "files in which the provider detects nothing end 'not scanned' (a detection still ends a file harmful)";
+        ProofStatus status = ScannerProofs.Evaluate(own, provider, conditions);
         details["proof"] = ScannerProofs.Describe(status);
         int? daysLeft = null;
         if (own is not null)
@@ -168,31 +184,31 @@ public sealed class FileScannerDoctorCheck(
 
         if (provider is null)
         {
-            return DoctorResult.Error("No antimalware (AMSI) provider is registered: files end 'not scanned'.", details);
+            return DoctorResult.Error("No antimalware (AMSI) provider is registered: files are not scanned and end 'not scanned'.", details);
         }
 
         if (status == ProofStatus.Expired)
         {
             return DoctorResult.Error(
-                $"The scanner proof on this node EXPIRED at {details["proofExpiresAt"]} (older than {details["proofMaxAgeDays"]} days): files end 'not scanned'. Run 'yanki doctor --prove-scanner'.",
+                $"The scanner proof on this node EXPIRED at {details["proofExpiresAt"]} (older than {details["proofMaxAgeDays"]} days): {NotScanned}. {makeIt}",
                 details);
         }
 
         if (status is ProofStatus.DefenderRealTimeProtectionOff or ProofStatus.DefenderNotRunningNormally)
         {
             return DoctorResult.Error(
-                $"Microsoft Defender's status makes the scanner proof invalid ({conditions.Defender.Describe()}): files end 'not scanned'. Turn real-time protection on / bring Defender back to normal (active) mode, then run 'yanki doctor --prove-scanner'.",
+                $"Microsoft Defender's status makes the scanner proof invalid ({conditions.Defender.Describe()}): {NotScanned}. Turn real-time protection on / bring Defender back to normal (active) mode; the proof counts again then.",
                 details);
         }
 
         if (status != ProofStatus.Valid)
         {
             return DoctorResult.Error(
-                $"No valid scanner proof on this node ({ScannerProofs.Describe(status)}): files end 'not scanned'. Run 'yanki doctor --prove-scanner'.",
+                $"No valid scanner proof on this node ({ScannerProofs.Describe(status)}): {NotScanned}. {makeIt}",
                 details);
         }
 
-        if (daysLeft is int left && left <= FileCheckProcessor.ExpiryWarningDays)
+        if (!renewsItself && daysLeft is int left && left <= FileCheckProcessor.ExpiryWarningDays)
         {
             return DoctorResult.Warning(
                 string.Create(
@@ -216,14 +232,15 @@ public sealed class FileScannerDoctorCheck(
         }
 
         return DoctorResult.Ok(
-            string.Create(CultureInfo.InvariantCulture, $"Scanning is on and proven up to {own!.ProvenSizeBytes:N0} bytes on this node."),
+            renewsItself
+                ? "Scanning is on and proven on this node; the worker renews the proof itself before it expires."
+                : "Scanning is on and proven on this node.",
             details);
     }
 
     private async Task DescribeClusterAsync(
         Dictionary<string, string> details,
         IReadOnlyList<ScannerProof> all,
-        EffectiveFilePolicy policy,
         CancellationToken cancellationToken)
     {
         if (services.GetService<IClusterNodeRegistry>() is not { } registry)
@@ -234,14 +251,14 @@ public sealed class FileScannerDoctorCheck(
         IReadOnlyList<ClusterNodeInfo> live = await registry.ListAliveAsync(LiveWindow, cancellationToken).ConfigureAwait(false);
         var byNode = all.ToDictionary(static p => p.NodeId, StringComparer.Ordinal);
 
-        // Another node's provider is not readable from here; its proof is judged by its row (detected, size) only, and
-        // the provider it names is shown so an operator can compare.
+        // Another node's provider is not readable from here; its proof is judged by its row (detected) only, and the
+        // provider it names is shown so an operator can compare.
         details["scanners"] = Join(live
             .Where(static n => (n.Roles & NodeRole.Worker) == NodeRole.Worker)
             .Select(n => byNode.TryGetValue(n.NodeId, out ScannerProof? p)
                 ? string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{n.NodeId} (proof {(p.Detected ? "detected" : "NOT detected")}, {p.ProvenSizeBytes:N0} bytes{(p.ProvenSizeBytes < policy.MaxFileBytes ? ", below the file limit" : string.Empty)})")
+                    $"{n.NodeId} (proof {(p.Detected ? "detected" : "NOT detected")} at {p.CheckedAt:u})")
                 : n.NodeId + " (no proof)"));
         details["publishers"] = Join(live.Where(static n => (n.Roles & NodeRole.Api) == NodeRole.Api).Select(static n => n.NodeId));
     }
