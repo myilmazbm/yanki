@@ -1416,6 +1416,31 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   oturumunda aynı yol (elle). Küçük borç: `machineclose` yeniden başlatma gelmezse hâlâ "gösterilmedi" deyip geçiyor;
   artık görüldüğüne göre adım onu şart koşmalı (masaüstünün bir sonraki paketine eklenir).
   Tur sonunda koşucuda paketin kurulu hiçbir ürünü kalmadı (kendi temizlik satırı).
+- **`m4-ci-server-tests-3` birleşti: koşucunun yavaş işlemcisi gerçek bir açılış kusurunu gösterdi** (yazıldı,
+  bağımsız okundu, düzeltildi; karar turu da bağımsız okundu). *"Düğüm açılmadan çıktı"* testin değil ürünün
+  kusuruydu: açılışta göç denetleyen düğüm, ilk durum okuması beş saniyelik istek sınırını aşınca açılmaktan
+  vazgeçiyordu (göç kilidi 60 sn, göçün kendisi 30 dk bekler; yalnız bu ilk okuma kısa sınırdaydı). Açılışın durum
+  okuması ve büyük tablo sayımı artık kilit kadar bekler; `doctor` ve `yanki migrate` yapılandırılmış sınırı korur.
+  Kanıt: başka bir oturum göç geçmişi tablosunda kilit tutarken düğümün açılışı testte bekler ve açılır (düzeltmesiz
+  CI'daki yığınla düşer). *"Hizmet geçici olarak kullanılamıyor"* yanıtı ise tasarımdır (gönderim sırasında SQL
+  zamanında yanıt vermezse; protokol istemciye aynı kimlikle yeniden denemesini söyler): sınama yardımcısı artık öyle
+  yapar, her yeniden denemeyi sayar ve yazar. Koşucudaki o yanıtın nedeni çıkarımdır (koşucudan düğüm günlüğü yok;
+  aynı yanıt bir satır kilidiyle yeniden üretildi).
+  **Liderin kararı: "hazır", düğümün girişli bir kişiye hizmet verebildiği anlamına gelir.** Yeni açılan düğüm
+  `/readyz`'de hazır görünürken, oturumu SQL'den okunması gereken her isteğe ilk oturum sonu yoklaması başarılı
+  olana dek 503 veriyordu (kimlik kuralı K4); yük dengeleyici kişileri onları geri çeviren düğüme yollayabilirdi.
+  `api` rolü olan düğümde hazırlığa `sessions` denetimi eklendi: ilk yoklama başarılı olana dek hazır değil, sonra
+  düğümün ömrü boyunca hazır (sonraki bir yoklamanın düşmesi düğümü hazırlıktan çıkarmaz: o durumda önbelleğe
+  güvenilmez ve her bakış SQL'e gider; SQL yoksa düğümü hazırlıktan `sql` denetimi çıkarır). Rolü olmayan düğümde
+  denetim yoktur. Maliyeti: bir bayrak okuması; açılıştan hazır olmaya geçen süre bu makinede değişmedi (ortanca 1240
+  ms → 1256 ms: ilk yoklama düğüm dinlemeye başlamadan bitiyor). Aynı türden başka bir "ilk geçişe kadar reddet"
+  durumu arandı, bulunmadı. Kurulum betiği, akış düzenekleri ve küme aracı hazırlığı 120 sn bekler; hiçbiri etkilenmez.
+  Bir tam koşuda bir kez düşen geri basınç testi de kanıtıyla çözüldü: ürünün kuralı tutuyor (kuyruk doluyken geçici
+  çerçeve kalıcıdan önce düşer); testin bellek içi taşıması hiç geri basmadığı için yazıcı, testin denetimi ile sonraki
+  eklemesi arasında kuyruğu boşaltabiliyordu. Test artık yazıcıyı tutar ve eşiğin iki yanını da sınar (tek işlemcide
+  yüzde yüz).
+- **`main` doğrulandı** (2026-12-08 17:03Z, `09a80293`: .NET 1.968 test ve 20 atlanan (sözleşme 150, bütünleştirme
+  840, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
