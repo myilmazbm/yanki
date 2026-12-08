@@ -1283,6 +1283,30 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı** (2026-12-08 12:24Z, `b2d18e77`: masaüstü odak düzeltmesi ve koşucunun iki yeni adımıyla; .NET 1.949 test ve
   20 atlanan (sözleşme 150, bütünleştirme 821, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 63 test iki
   kez, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
+- **Dördüncü CI turu (2026-12-08, `4650efe1`): odak düzeltmesi koşucuda kanıtlandı, kabuğun akışları ilk koşularında
+  geçti.** Masaüstü: `basics` başka bir program gerçekten öndeyken geçti (kabuğun kendi gösterdiği pencere ön planı
+  almadı); on iki senaryonun hepsi, kabuktaki beş ürün akışı (`session`, `message`, `files`, `reconnect`, `leaving`) ve
+  `presence`, `draftquit`, `sessionend`, `updatewait` geçti; imzalı güncelleme turu ikinci kez baştan sona geçti.
+  Tek düşen `focus` akışıdır ve akışın kendi hatasıdır: ürün doğru davrandı (ikinci başlatma pencereyi öne getirdi,
+  Windows isteği verdi, açık sohbet okundu sayıldı), akış ise tepsi sayacını okumadan *önce* aldığı değerle
+  karşılaştırıyordu. Paket `m4-desktop-focus-flow` (çalışıyor) bunu düzeltir ve akışın hiç koşmamış kalanını okur.
+  CI: sunucu, kurulum betikleri ve uçtan uca yeşil; istemci işi çekirdeğin bir dosya testinde düştü (reddedilen bir
+  dosyanın yanındaki sağlam dosyanın yüklemesi bitmeden durumu denetliyor; önceki üç koşuda geçmişti). Bunun testin
+  hatası mı, yoksa sağlam dosyanın takılı kalabildiği gerçek bir kusur mu olduğunu paket `m4-ci-core-files-test`
+  (çalışıyor) kanıtıyla söyler.
+- **`m4-deps-alerts` birleşti: deponun on dokuz bağımlılık uyarısının hepsi kapandı** (yazıldı, bağımsız okundu; karar
+  turu da bağımsız okundu, bulgu yok). **Kişiye giden hiçbir şey etkilenmemişti:** uyarıların hepsi lint, test ve
+  derleme araçlarındaydı (web paketine giren tek parça derleme aracının ön yükleme yardımcısıdır ve hiçbir uyarı onunla
+  ilgili değildir); uyarıların anlattığı saldırıların hiçbiri bu araçları kullandığımız biçimde bize ulaşmıyor. On yedi
+  uyarı yalnız kilit dosyasının değişmesiyle kapandı (hiçbir aralık oynamadı; web paketi bayt bayt aynı). **Liderin
+  kararı (kalan ikisi, bir lint aracının alt bağımlılığı):** uyarı "kapatıldı" diye işaretlenmez ve geçersiz kılmayla
+  zorlanmaz; iki lint aracı düzeltilmiş hattaki ilk sürümlerine alınır ve yeni kurallarının gösterdiği üç yer kaynakta
+  düzeltilir (iki testte gerçek tür denetimi; web derlemesinin uyarı kancası yeni adına taşındı ve eskiden durdurduğu
+  uyarıyı durdurduğu, geçirdiğini geçirdiği denemeyle gösterildi). İzleme listesine: `files-unscanned` web akışı bir
+  tam koşuda düştü, tek başına geçti (dosyanın "taranmadı" durumunu bekleyip önizleme işaretini denetliyor; işaret
+  küçük resmin kendi denetimiyle ayrı gelir); `m4-files-av` birleşince bakılır.
+- **`main` doğrulandı** (2026-12-08 13:11Z, `f22d0f78`: .NET 1.949 test ve 20 atlanan, web 45 akış, kabuk 63 test iki
+  kez, bildirim denetimi, ilk yük 246,85 kB, çekirdek 35,60 kB; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
