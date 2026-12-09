@@ -89,6 +89,16 @@ public sealed class ReadinessLogTests
         Assert.Equal(3, _logger.Lines.Count);
         Assert.Equal(YankiLogEventIds.ReadinessReady, _logger.Lines[^1].Id);
         Assert.Contains("since the last readiness line: 2.", _logger.Lines[^1].Text, StringComparison.Ordinal);
+
+        // Ready for one probe while the node stays not ready otherwise: said once the spacing has passed, not at the reminder.
+        _time.Advance(ReadinessLog.ChangeSpacing);
+        log.Observe(Report(("sql", HealthStatus.Unhealthy, "down")));
+        log.Observe(Healthy());
+        Probe(log, Report(("sql", HealthStatus.Unhealthy, "down")), times: 70);
+        Assert.Equal(
+            [YankiLogEventIds.ReadinessNotReady, YankiLogEventIds.ReadinessNotReady],
+            _logger.Lines.Skip(3).Select(static l => l.Id));
+        Assert.Contains("since the last readiness line: 2.", _logger.Lines[^1].Text, StringComparison.Ordinal);
     }
 
     [Fact]

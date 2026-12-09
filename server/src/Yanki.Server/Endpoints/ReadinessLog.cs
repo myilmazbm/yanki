@@ -16,9 +16,9 @@ namespace Yanki.Server.Endpoints;
 /// by the checks' names; a reason that changes while the same checks fail (a timing in it, say) writes nothing.</para>
 /// <para>A check that flaps (failing at one probe, passing at the next) would change the set at every probe. A change is
 /// therefore written at once only when the last change line is at least <see cref="ChangeSpacing"/> old; a change inside
-/// that spacing is held, and the first probe after it writes the state then (if it still differs from the last line),
-/// with the number of changes seen since the last line. So a flapping check writes at most one change line per minute,
-/// and each line says how often it changed.</para>
+/// that spacing is held, and the first probe after it writes the state it then finds, with the number of changes seen
+/// since the last line (also when that state is the one the last line reported: a dip inside the spacing is still said).
+/// So a flapping check writes at most one change line per minute, and each line says how often it changed.</para>
 /// <para>The reasons are the checks' own descriptions, as the anonymous answer gives them: no account, server or database
 /// name (m4-lab-findings (c)). A check that threw has the exception's message as its description; that message is not
 /// written (it may name a server or an account), only the exception's type.</para>
@@ -78,7 +78,17 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
             {
                 if (current.Length > 0)
                 {
-                    if (now - _lineAt >= ReminderInterval)
+                    if (_changes > 0 && spaced)
+                    {
+                        // Not ready, as the last line said, but ready (or otherwise) in between, held inside the spacing:
+                        // said once, with the number of changes.
+                        string checks = Describe(report);
+                        int changes = Changes();
+                        LogNotReady(logger, checks, changes);
+                        _changeLineAt = now;
+                        _lineAt = now;
+                    }
+                    else if (now - _lineAt >= ReminderInterval)
                     {
                         long minutes = (long)(now - _notReadySince).TotalMinutes;
                         string checks = Describe(report);
