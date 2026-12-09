@@ -97,6 +97,7 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         var status = new FileShareStatus();
         string nodeId = "hang-" + Guid.NewGuid().ToString("N")[..8];
         var records = new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>());
+        var lines = new IdsLogger();
         using var monitor = new FileShareMonitor(
             store,
             status,
@@ -104,7 +105,7 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
             Options.Create(new FilesOptions { ShareUnc = _root }),
             NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = "api" }, TimeProvider.System),
             clock,
-            NullLogger<FileShareMonitor>.Instance);
+            lines);
         TimeSpan timeout = TimeSpan.FromSeconds(5);
 
         await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
@@ -138,6 +139,12 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         }
 
         Assert.Equal(FileShareState.Available, status.State);
+
+        // M4 (m4-lab2-findings, the lead's decision): the first check is 4003 (the JSON log only); 4001, which the
+        // Application log admits by its id, is written only to answer the 4000 before it.
+        Assert.Equal(
+            [YankiLogEventIds.FileShareAvailableAtStart, YankiLogEventIds.FilesStoreFirst, YankiLogEventIds.FileShareAvailableAgain],
+            lines.Ids);
     }
 
     [RequiresSqlServerFact]
@@ -273,6 +280,26 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
             node,
             records);
         return (check, records, nodeId);
+    }
+
+    /// <summary>Keeps the event ids the monitor writes, in order.</summary>
+    private sealed class IdsLogger : Microsoft.Extensions.Logging.ILogger<FileShareMonitor>
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<int> _ids = new();
+
+        public int[] Ids => [.. _ids];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) => _ids.Enqueue(eventId.Id);
     }
 
     private static bool DenyTakesEffect(string root)

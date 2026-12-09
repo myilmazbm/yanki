@@ -122,7 +122,17 @@ public sealed partial class FileShareMonitor(
         {
             if (result.Available)
             {
-                LogAvailable(logger, (long)result.Elapsed.TotalMilliseconds);
+                // 4001 answers a 4000 and reaches the Application log by its id; the node's first check, with no 4000
+                // before it, is the JSON log's 4003 (m4-lab2-findings, the lead's decision).
+                long elapsedMs = (long)result.Elapsed.TotalMilliseconds;
+                if (_lastAvailable is null)
+                {
+                    LogAvailableAtStart(logger, elapsedMs);
+                }
+                else
+                {
+                    LogAvailable(logger, elapsedMs);
+                }
             }
             else
             {
@@ -163,8 +173,11 @@ public sealed partial class FileShareMonitor(
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst, Level = LogLevel.Warning, Message = "The file share became unavailable (step {Step}, 0x{Code:X8}); uploads and downloads answer 503 until a check passes.")]
     private static partial void LogUnavailable(ILogger logger, string step, int code);
 
-    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 1, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms).")]
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain, Level = LogLevel.Information, Message = "The file share is available again (check took {ElapsedMs} ms).")]
     private static partial void LogAvailable(ILogger logger, long elapsedMs);
+
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAtStart, Level = LogLevel.Information, Message = "The file share is available (the node's first check, took {ElapsedMs} ms).")]
+    private static partial void LogAvailableAtStart(ILogger logger, long elapsedMs);
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 2, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
     private static partial void LogRecordFailed(ILogger logger, string error);
