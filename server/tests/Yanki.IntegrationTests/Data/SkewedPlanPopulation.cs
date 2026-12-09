@@ -92,8 +92,8 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     /// <remarks>
     /// An order is a measurement of the claim only when the second call ran the plan the first call compiled (see
     /// <see cref="TakeOrderAsync"/>). An order in which the cache did not keep that plan is taken again, at most
-    /// <see cref="MaxTakes"/> times, and each retake is written to <paramref name="output"/>; an order that never keeps it
-    /// fails with that sentence, not with a number of reads. A measured order is judged against the bound and nothing else.
+    /// <see cref="MaxTakes"/> times, and each retake and its reason are written to <paramref name="output"/>; an order that
+    /// never keeps it fails saying "not measured" and what each take saw, not with a number of reads. A measured order is judged against the bound and nothing else.
     /// </remarks>
     public async Task AssertBothOrdersAsync(
         ITestOutputHelper output, string statement, Func<Task> heavy, Func<Task> ordinary, int heavyRows, int ordinaryRows)
@@ -127,6 +127,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     /// </remarks>
     private async Task<long> TakeOrderAsync(ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second)
     {
+        var reasons = new List<string>(MaxTakes);
         for (int take = 1; take <= MaxTakes; take++)
         {
             await ClearPlanCacheAsync();
@@ -154,14 +155,21 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
                 return served[0].LastReads;
             }
 
+            reasons.Add(lost);
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{order}: retake {take} of {MaxTakes}: the plan cache did not keep the statement's plan between the two calls ({lost})"));
+                $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving both calls ({lost})"));
         }
 
+        // The failure names what the takes saw, not only "the cache lost it": several entries for the statement
+        // (parameter-sensitive plan variants), no entry after the first call every time (a statement that is never
+        // cached, such as OPTION (RECOMPILE)) or a plan compiled after the first call's (a recompile) are changes of the
+        // product's plans, not cache flakiness, and must not read as noise in the CI log.
+        string seen = string.Join("; ", reasons.GroupBy(reason => reason, StringComparer.Ordinal).Select(group => string.Create(
+            CultureInfo.InvariantCulture, $"{group.Key} ({group.Count()} of {MaxTakes})")));
         Assert.Fail(string.Create(
             CultureInfo.InvariantCulture,
-            $"{order}: not measured: the plan cache did not keep the statement's plan between the two calls, {MaxTakes} times"));
+            $"{order}: not measured: one cached plan was not seen serving both calls in {MaxTakes} takes: {seen}"));
         return 0;
     }
 
