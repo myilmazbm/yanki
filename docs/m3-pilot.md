@@ -90,7 +90,7 @@ tarayıcı profilleri, günlük, kanıt. Klasör dışında kalan tek şey Local
 | Durdur | `node <klasör>\pilot.mjs stop` |
 | Sürdür (durdurma, çökme ya da yeniden başlatmadan sonra) | `node <klasör>\pilot.mjs resume` |
 | Yükselt (bu checkout'u yayınla, durdur, göç, yeni derlemeyle başlat) | `node clients/tools/pilot/src/main.ts upgrade --work <klasör>` |
-| Bir günün satırını şimdi oku (biten gün için kesin, bugün için geçici) | `node <klasör>\pilot.mjs report --day 2026-12-02` |
+| Bir günün satırını şimdi oku (biten gün için kesin, bugün için geçici; pilot dururken de) | `node clients/tools/pilot/src/main.ts report --work <klasör> --day 2026-12-02` |
 | Bir koltuğa komut | `node <klasör>\pilot.mjs seat <n> <komut> …` (`AGENT.md`) |
 | Kaldır (durdur, örneği ve klasörü sil) | `node <klasör>\pilot.mjs remove --yes` |
 
@@ -104,7 +104,8 @@ Hafta boş bir çalışma klasörüyle başlar: günlüğün ilk günü pilotun 
 `remove --yes` ile kaldırılır.
 
 `start` ve `upgrade` checkout'tan çalışır (`pnpm install` yapılmış olmalı); ötekiler çalışma klasöründeki derlemeden
-çalışır ve checkout'a ihtiyaç duymaz. `start` seçenekleri: `--clients 20 --seats 10` (varsayılan). `start`, `resume`
+çalışır ve checkout'a ihtiyaç duymaz. `report` checkout'tan verilirse checkout'un okumasını kullanır (klasördeki derleme
+bu okumadan önce yayınlanmış olabilir); başlattığı düğüm yine klasörün güncel derlemesidir. `start` seçenekleri: `--clients 20 --seats 10` (varsayılan). `start`, `resume`
 ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır (bir de yalnız `start`'ın aldığı `--tour`: her betikli
 istemci önce her iş türünü bir kez sırayla yapar, sonra rastgele seçer; kanıt koşuları içindir, hafta onsuz koşar;
 `pilot.json`'a yazılır, her başlatmada yeniden başlar):
@@ -141,6 +142,30 @@ kullanıcılar, aynı tarayıcı profilleri). Kesinti hem `resume`'un günündek
 günlüğe yazılır ("koşu durdurulmadan bitti"), böylece kesilen günün satırı onu gösterir; gözetmeni bir sorun yüzünden
 indiren her `problem` olayı da kesintidir. Hiçbir şey kurulmaz; yönetici yetkisi gerektiren bir adım yoktur.
 
+**Windows'un ayırdığı portlar.** Düğümün adresi (`state\pilot.json`, `port`) pilotun ömrü boyunca aynıdır: tarayıcıların
+yerel verisi kökene bağlıdır. Windows ise iki şekilde port tutar: dinamik aralığını (`netsh int ipv4 show dynamicport
+tcp`; varsayılanı 49152–65535) "boş bir port" isteyen her programa dağıtır, ve dışladığı aralıklara (`netsh int ipv4 show
+excludedportrange protocol=tcp`) kimsenin bağlanmasına izin vermez. Bu dışlamaların bir kısmı her açılışta makinenin
+kendi sanal ağı için yeniden çekilir, çoğu dinamik aralığın içindedir: 2026-12-09'da yeniden başlayan makinede haftanın
+portu böyle bir aralığa düştü ve düğüm bağlanamadı (10013). Bu yüzden `start` düğümün portunu dinamik aralığın altından
+(20000'den dinamik aralığın başına kadar), o an dışlanan aralıkların dışından ve bağlanabildiği bir yerden seçer ve
+neyi neden seçtiğini yazar. `resume`, `upgrade` (yayından önce) ve `switch` (durdurmadan ve göçten önce) bir şey
+başlatmadan düğümün portunu o anki dışlamalara karşı okur; port bir aralığın içindeyse bunu tek cümleyle söyler (hangi
+port, hangi aralık, Windows'un bu açılışta ayırdığı, bir sonraki yeniden başlatmada değişebileceği, `report`'un satırları
+yine okuduğu) ve hiçbir şey başlatmaz. İki komut da yalnız okur, yönetici yetkisi istemez; hiçbir ayar değişmez.
+Gözetmenin denetim ve koltuk portları saklanmaz: her başlangıçta Windows'tan boş bir port istenir (`supervisor.json`
+yalnız o koşununkini yazar) ve Windows dışladığı bir portu vermez; denetlenecek bir şeyleri yoktur.
+
+**Pilot dururken satır okumak.** Gözetmen çalışmıyorsa (durdurma, çökme, yeniden başlatma, alınmış port) `report --day
+<gün>` pilotun kendi düğümünü yalnız okuma için ayağa kaldırır: klasörün güncel derlemesi (`yanki.exe`'si, web klasörü,
+pilotun örneği ve veritabanı, gözetmenin düğümünün klasörü; göç yok, `MigrateOnStartup=false`), 127.0.0.1'de, yukarıdaki
+kurala göre seçilmiş kendi portunda. Hazır olunca raporu her zamanki gibi okur, satırı yazar, düğümü durdurur, örneği
+`stop`'un bıraktığı gibi durmuş bırakır. Tarayıcı ve koltuk açmaz, `pilot.json`'a dokunmaz (pilotun adresi aynı kalır),
+günlüğe hiçbir şey yazmaz (pilot çalışmış gibi "başladı/durdu" kesintisi doğmaz). Örneği başlattığı için `stop` gibi
+dışarıdan (WMI ya da masaüstü kabuğu, sıradan belirteç) koşar; yükseltilmiş bir süreçte düğüm başlatmaz. Gün bitmişse
+satır kesindir ve kanıta yazılır (aşağıda, §3); bugün için geçicidir ve yazılmaz. Gözetmen çalışıyorsa `report` eskisi
+gibi çalışan düğümden okur ve yazmaz. O gün için kanıtta zaten bir satır varsa onu gösterir, yeniden okumaz.
+
 **Sır:** tohumlanmış oturumların türediği sır yalnız `<klasör>\secret\run-secret`'tadır; dosyanın izni yalnız o kullanıcıya
 verilmiştir (miras kapalı). Hiçbir log, günlük ya da komut çıktısı onu ya da bir oturum belirtecini yazmaz. Tarayıcı
 profilleri oturum çerezini taşır (`<klasör>\profiles`). `remove` hepsini siler.
@@ -161,6 +186,17 @@ günü gün bittikten 6 saat sonra (Türkiye saatiyle 09:00) bir kez daha okur, 
 satır "yeniden okundu" der, ilk okumanın nedenleriyle. Rapor okunamazsa sonraki dakikalarda yeniden dener; bir gün sonra
 hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotun hiç çalışmadığı gün de satır alır ("pilot o gün
 çalışmadı").
+
+Gözetmen o saatte çalışmıyorsa satırı `report --day <gün>` okur (§2, "Pilot dururken satır okumak"). Bitmiş bir günün
+okunabilen satırı gözetmeninkiyle aynı yere yazılır: `days.jsonl`'e `"readBy": "report"` alanıyla, `table.md`'nin "Neden"
+sütununa "koşu bittikten sonra `report` ile okundu (<zaman>), gözetmen yazmadı" notuyla, ham yanıtlar `raw\<gün>\`'e.
+Gözetmenin bekleyen başarısız bir ilk okuması varsa satır onu da "yeniden okundu" diye taşır. O gün için bir satır zaten
+varsa (gözetmenin ya da daha önceki bir `report`'un) hiçbir şey yazılmaz; rapor okunamadıysa satır gösterilir ama
+yazılmaz (sonra yeniden okunabilsin diye).
+
+Satırdaki yollar çalışma klasörüne görelidir (`{work}\node\logs`); klasör dışındaki bir yol `{a path}` olarak
+yazılır: satır herkese açık bir belgeye girer. Gözetmen `problem` olayını günlüğe böyle yazar; daha önce tam yolla
+yazılmış olaylar satıra dökülürken aynı kuralla gösterilir.
 
 "Kapsadığı trafik" sütunu satırın yargıladığı günü yazar (bir önceki UTC günü; pilotun ilk gününde "taban"). "Karşılaşılan
 kalıcı hata (çözülenler dahil)" sütunu o gün kişilerin ekranında ilk kez "Gönderilemedi" olarak görünen gönderimleri sayar,
