@@ -11,7 +11,8 @@ namespace Yanki.Server.Logging;
 /// <summary>
 /// Serilog composition. Three sinks, all optional:
 /// a human readable console (development), a rolling compact-JSON file (always, when the directory
-/// is writable) and the Windows event log for warnings and above (services).
+/// is writable) and the Windows event log for warnings and above, with the node's few closing lines (services; see
+/// <see cref="ApplicationLogClosingIds"/>).
 /// </summary>
 internal static class YankiLogging
 {
@@ -92,14 +93,54 @@ internal static class YankiLogging
 
         if ((options.EventLog ?? isWindowsService) && OperatingSystem.IsWindows())
         {
-            configuration.WriteTo.EventLog(
-                source: LoggingOptions.EventLogSourceName,
-                manageEventSource: false,
-                formatProvider: CultureInfo.InvariantCulture,
-                restrictedToMinimumLevel: LogEventLevel.Warning,
-                eventIdProvider: new NodeEventIdProvider());
+            WriteToApplicationLog(configuration.WriteTo, WriteToEventLog);
         }
     }
+
+    /// <summary>The Windows event log sink; what reaches it is decided by <see cref="IsApplicationLogEntry"/>.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void WriteToEventLog(Serilog.Configuration.LoggerSinkConfiguration sink) =>
+        sink.EventLog(
+            source: LoggingOptions.EventLogSourceName,
+            manageEventSource: false,
+            formatProvider: CultureInfo.InvariantCulture,
+            restrictedToMinimumLevel: LogEventLevel.Information,
+            eventIdProvider: new NodeEventIdProvider());
+
+    /// <summary>
+    /// The node's own Information lines the Application log admits by their id: each closes a Warning of the node's that
+    /// went there before it, so a monitoring rule on the Warning can be closed from the same log, and each is written only
+    /// after its Warning (m4-lab2-findings, the lead's decision): 3857 ready again after 3855, 4001 the share available
+    /// again after 4000.
+    /// </summary>
+    internal static readonly int[] ApplicationLogClosingIds =
+    [
+        Core.Diagnostics.YankiLogEventIds.ReadinessReady,
+        Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain,
+    ];
+
+    /// <summary>
+    /// Writes to the Application log's sink what it takes: Warning and above, and the node's closing lines
+    /// (<see cref="ApplicationLogClosingIds"/>) at Information. Tests pass their own sink to see what the log would get.
+    /// </summary>
+    /// <param name="writeTo">The logger configuration's sinks.</param>
+    /// <param name="sink">Adds the sink (the event log on a node).</param>
+    internal static LoggerConfiguration WriteToApplicationLog(
+        Serilog.Configuration.LoggerSinkConfiguration writeTo,
+        Action<Serilog.Configuration.LoggerSinkConfiguration> sink)
+    {
+        ArgumentNullException.ThrowIfNull(writeTo);
+        ArgumentNullException.ThrowIfNull(sink);
+        return writeTo.Logger(applicationLog => sink(applicationLog.Filter.ByIncludingOnly(IsApplicationLogEntry).WriteTo));
+    }
+
+    /// <summary>True for an event the Application log takes (see <see cref="WriteToApplicationLog"/>).</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsApplicationLogEntry(LogEvent logEvent) =>
+        logEvent.Level >= LogEventLevel.Warning ||
+        (logEvent.Level == LogEventLevel.Information &&
+            NodeEventIdProvider.NodeId(logEvent) is int id &&
+            Array.IndexOf(ApplicationLogClosingIds, id) >= 0);
 
     /// <summary>Expands environment variables in a configured directory and makes the path absolute.</summary>
     /// <param name="configured">Raw <c>Yanki:Logging:Directory</c> value.</param>

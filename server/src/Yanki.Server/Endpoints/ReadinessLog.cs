@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Yanki.Core.Diagnostics;
+using Yanki.Server.Hosting;
 
 namespace Yanki.Server.Endpoints;
 
@@ -14,26 +15,38 @@ namespace Yanki.Server.Endpoints;
 /// <para>"Not ready" is the answer 503: at least one check is <see cref="HealthStatus.Unhealthy"/>. A degraded check
 /// (the file share, a search index on an api node) leaves the node ready (200) and has its own lines. The set is compared
 /// by the checks' names; a reason that changes while the same checks fail (a timing in it, say) writes nothing.</para>
+/// <para>A Warning means a node that should be ready is not (the lead's decision after the review). Two not-ready states
+/// are expected and are written at Information instead (<see cref="YankiLogEventIds.ReadinessNotReadyExpected"/>, the JSON
+/// log only): a node that has not been ready once yet, within <see cref="StartGrace"/> of the node's start (not of the first
+/// probe), and a set that is only the drain check (a requested stop). A node still not ready when the grace ends writes the
+/// Warning at the first probe after it, with its reminders. A Warning is answered by "ready again" (3857), which the
+/// Application log admits by its id; a stretch without a Warning ends with
+/// <see cref="YankiLogEventIds.ReadinessReadyUnwarned"/> (the JSON log only), so 3857 never stands without a 3855.</para>
 /// <para>A check that flaps (failing at one probe, passing at the next) would change the set at every probe. A change is
 /// therefore written at once only when the last change line is at least <see cref="ChangeSpacing"/> old; a change inside
 /// that spacing is held, and the first probe after it writes the state it then finds, with the number of changes seen
 /// since the last line (also when that state is the one the last line reported: a dip inside the spacing is still said).
-/// So a flapping check writes at most one change line per minute, and each line says how often it changed.</para>
+/// So a flapping check writes at most one change line per minute, and each line says how often it changed. The one
+/// exception: an expected stretch that stops being expected (the grace ended, a check failed beside the drain) writes its
+/// Warning at once, once per stretch.</para>
 /// <para>The reasons are the checks' own descriptions, as the anonymous answer gives them: no account, server or database
 /// name (m4-lab-findings (c)). A check that threw has the exception's message as its description; that message is not
 /// written in the change line (it may name a server or an account), only the exception's type. The exception itself, with
 /// its message and stack, is written once with the change line at Information (<see cref="YankiLogEventIds.ReadinessCheckThrew"/>:
 /// the node's JSON log, never the Application log), so that an exception nobody expected can still be diagnosed.</para>
 /// <para>A healthy answer while the node is known ready costs one volatile read; the lock is taken only while the node is
-/// not ready or its state is changing.</para>
+/// not ready or its state is changing, and once at the first healthy probe (which records that the node has been ready).</para>
 /// </remarks>
-internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
+internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time, DateTimeOffset startedAt)
 {
     /// <summary>The shortest time between two change lines; changes inside it are held and counted.</summary>
     public static readonly TimeSpan ChangeSpacing = TimeSpan.FromMinutes(1);
 
     /// <summary>How often a node that stays not ready is reported again.</summary>
     public static readonly TimeSpan ReminderInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>From the node's start, how long a node that has not been ready yet is not ready without a Warning.</summary>
+    public static readonly TimeSpan StartGrace = TimeSpan.FromSeconds(60);
 
     private readonly Lock _gate = new();
 
@@ -47,8 +60,15 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
     private DateTimeOffset _notReadySince;
     private DateTimeOffset _stretchSince;
 
-    // True while the last line said "ready" and the last probe was ready too: a healthy answer then has nothing to do.
-    private volatile bool _settledReady = true;
+    // A Warning 3855 was written for the current not-ready stretch: its end is said by 3857, which the Application log takes.
+    private bool _warned;
+
+    // A probe has found the node ready once; until then (and within the grace) not ready is expected.
+    private bool _everReady;
+
+    // True while the last line said "ready" and the last probe was ready too: a healthy answer then has nothing to do. False
+    // at first, so the first healthy probe records that the node has been ready.
+    private volatile bool _settledReady;
 
     /// <summary>Takes one readiness answer.</summary>
     /// <param name="report">The report <c>/readyz</c> answers with.</param>
@@ -64,6 +84,11 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
         DateTimeOffset now = time.GetUtcNow();
         lock (_gate)
         {
+            if (current.Length == 0)
+            {
+                _everReady = true;
+            }
+
             if (!string.Equals(current, _seen, StringComparison.Ordinal))
             {
                 if (_seen.Length == 0)
@@ -80,21 +105,25 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
             {
                 if (current.Length > 0)
                 {
+                    bool expected = IsExpected(current, now);
                     if (_changes > 0 && spaced)
                     {
                         // Not ready, as the last line said, but ready (or otherwise) in between, held inside the spacing:
                         // said once, with the number of changes.
-                        string checks = Describe(report);
-                        int changes = Changes();
-                        LogNotReady(logger, checks, changes);
-                        LogThrown(report);
-                        _changeLineAt = now;
-                        _lineAt = now;
+                        WriteNotReady(report, current, now, Changes());
 
                         // The node was ready in between: the reminder counts from the start of this stretch.
                         _notReadySince = _stretchSince;
                     }
-                    else if (now - _lineAt >= ReminderInterval)
+                    else if (!_warned)
+                    {
+                        if (!expected)
+                        {
+                            // The stretch was expected (a start inside its grace) and is no longer: the Warning now.
+                            WriteNotReady(report, current, now, Changes());
+                        }
+                    }
+                    else if (!expected && now - _lineAt >= ReminderInterval)
                     {
                         long minutes = (long)(now - _notReadySince).TotalMinutes;
                         string checks = Describe(report);
@@ -113,9 +142,7 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
                 else if (spaced)
                 {
                     // Ready, as the last line said, but not ready in between (held inside the spacing): said once.
-                    long seconds = (long)(now - _stretchSince).TotalSeconds;
-                    int changes = Changes();
-                    LogReady(logger, seconds, changes);
+                    WriteReady(now, Changes());
                     _changeLineAt = now;
                     _lineAt = now;
                     _settledReady = true;
@@ -128,7 +155,9 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
                 return;
             }
 
-            if (!spaced)
+            // An expected stretch that stops being expected writes its Warning at once (once per stretch: it sets _warned).
+            bool escalates = current.Length > 0 && _written.Length > 0 && !_warned && !IsExpected(current, now);
+            if (!spaced && !escalates)
             {
                 // Held: the first probe after the spacing writes the state it then finds.
                 _settledReady = false;
@@ -138,8 +167,7 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
             int changed = Changes();
             if (current.Length == 0)
             {
-                long seconds = (long)(now - _stretchSince).TotalSeconds;
-                LogReady(logger, seconds, changed);
+                WriteReady(now, changed);
             }
             else
             {
@@ -148,9 +176,7 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
                     _notReadySince = now;
                 }
 
-                string checks = Describe(report);
-                LogNotReady(logger, checks, changed);
-                LogThrown(report);
+                WriteNotReady(report, current, now, changed);
             }
 
             _written = current;
@@ -158,6 +184,49 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
             _lineAt = now;
             _settledReady = current.Length == 0;
         }
+    }
+
+    /// <summary>
+    /// True for a not-ready state that is not a fault: before the node was first ready, within <see cref="StartGrace"/> of
+    /// its start; or a requested stop's drain alone.
+    /// </summary>
+    private bool IsExpected(string failing, DateTimeOffset now) =>
+        string.Equals(failing, DrainingHealthCheck.Name, StringComparison.Ordinal) ||
+        (!_everReady && now - startedAt < StartGrace);
+
+    /// <summary>The change line of a not-ready state: a Warning, or Information when the state is expected.</summary>
+    private void WriteNotReady(HealthReport report, string failing, DateTimeOffset now, int changes)
+    {
+        string checks = Describe(report);
+        if (IsExpected(failing, now))
+        {
+            LogNotReadyExpected(logger, checks, changes);
+        }
+        else
+        {
+            LogNotReady(logger, checks, changes);
+            _warned = true;
+        }
+
+        LogThrown(report);
+        _changeLineAt = now;
+        _lineAt = now;
+    }
+
+    /// <summary>The ready line: 3857 when a Warning was written for the stretch (it closes it), otherwise the JSON-only line.</summary>
+    private void WriteReady(DateTimeOffset now, int changes)
+    {
+        long seconds = (long)(now - _stretchSince).TotalSeconds;
+        if (_warned)
+        {
+            LogReady(logger, seconds, changes);
+        }
+        else
+        {
+            LogReadyUnwarned(logger, seconds, changes);
+        }
+
+        _warned = false;
     }
 
     /// <summary>The changes seen since the last line (at least one when a change is written), and starts counting again.</summary>
@@ -235,4 +304,12 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
     [LoggerMessage(EventId = YankiLogEventIds.ReadinessReady, Level = LogLevel.Information,
         Message = "The node is ready again (/readyz answers 200), {Seconds} seconds after it last became not ready. Changes of the failing checks since the last readiness line: {Changes}.")]
     private static partial void LogReady(ILogger logger, long seconds, int changes);
+
+    [LoggerMessage(EventId = YankiLogEventIds.ReadinessNotReadyExpected, Level = LogLevel.Information,
+        Message = "The node is not ready yet or is draining (/readyz answers 503), as expected at a start or a requested stop: {Checks}. Changes of the failing checks since the last readiness line: {Changes}.")]
+    private static partial void LogNotReadyExpected(ILogger logger, string checks, int changes);
+
+    [LoggerMessage(EventId = YankiLogEventIds.ReadinessReadyUnwarned, Level = LogLevel.Information,
+        Message = "The node is ready (/readyz answers 200), {Seconds} seconds after it became not ready; no readiness warning was written for that stretch. Changes of the failing checks since the last readiness line: {Changes}.")]
+    private static partial void LogReadyUnwarned(ILogger logger, long seconds, int changes);
 }

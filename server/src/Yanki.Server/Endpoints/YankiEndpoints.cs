@@ -68,7 +68,8 @@ internal static class YankiEndpoints
         // (ReadinessLog), and neither the request line of a probe nor the framework's per-check line reaches Warning.
         var readiness = new ReadinessLog(
             app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ReadinessLog).FullName!),
-            app.Services.GetRequiredService<TimeProvider>());
+            app.Services.GetRequiredService<TimeProvider>(),
+            app.Services.GetRequiredService<INodeInfo>().StartedAt);
         app.MapHealthChecks(ReadinessPath, new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(ReadyTag),
