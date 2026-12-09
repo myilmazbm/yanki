@@ -1052,13 +1052,24 @@ düğümü iş istasyonu çöp toplayıcısıyla, tek yığınla koşuyordu. Sat
   (`RetainVM`), küreselleştirme, iş parçacığı havuzu, uygulama bildirimi, platform, `UseAppHost`, `SelfContained`,
   `Optimize`. İkisinde de hiçbiri yazılmamıştır, SDK'nın varsayılanıdır (Release'te `dotnet msbuild -getProperty` ile
   karşılaştırıldı).
-- Sürücü iki tür düğümü aynı yoldan başlatır (`NodeHost.Prepare`). Ortam aynıdır: sürücününkinden `YANKI*`, `Yanki__*`,
+- Sürücü iki tür düğümü aynı yoldan başlatır (`NodeHost.Prepare`). Ortam aynıdır: sürücününkinden `YANKI_*`, `Yanki__*`,
   `YANKILOAD_*`, `YANKICLUSTER_*`, `ASPNETCORE_ENVIRONMENT` ve `DOTNET_ENVIRONMENT` silinir, bağlantı dizesi ve PFX parolası
   eklenir. Çalışma zamanı yapılandırmasını ezen `DOTNET_*`/`COMPlus_*` değişkenleri (ör. `DOTNET_gcServer`,
-  `DOTNET_GCHeapCount`) ikisine de aynı geçer. Kayıtlı koşunun sürücüsü onların yokluğunu denetler, raporun alanları da
-  etkilerini yazar. Komut satırı (`serve`, `Production`, veri klasörü, `--urls` geri döngüde), günlük düzeyi ve hedefleri
+  `DOTNET_GCHeapCount`, `DOTNET_TieredPGO`, `DOTNET_GCHeapAffinitizeMask`) silinmez, ikisine de aynı geçer. Hiçbir şey onların
+  yokluğunu denetlemez. Rapor yalnız toplayıcıya etkilerini (`server.runtime` alanları) ve sürücünün ortamındaki bu
+  değişkenlerin adlarını (değerlerini değil; `conditions.runtimeOverrideVariables`) yazar. Kayıtlı koşunun koşullar satırı
+  hiçbirinin konmadığını (`runtimeOverrideVariables` boş ya da yalnız bu sınıftan olmayanlar, ör. `DOTNET_ROOT`) söylemelidir.
+  Komut satırı (`serve`, `Production`, veri klasörü, `--urls` geri döngüde), günlük düzeyi ve hedefleri
   (dosya, Information; konsol ve olay günlüğü kapalı) aynıdır. Maske aynıdır: `load`'da düğümlere ayrılan bütün çekirdekler,
-  süreç başladıktan sonra verilir (yukarıdaki yarış ikisi için de geçerlidir). Öncelik ikisine de verilmez.
+  süreç başladıktan sonra verilir (yukarıdaki yarış ikisi için de geçerlidir). Öncelik ikisine de verilmez. Sunucu
+  toplayıcısıyla bu yarış artık sınama düğümünün de yığın sayısını ve toplayıcı iş parçacıklarının yerleşimini belirler
+  (iş istasyonu toplayıcısında yığın yarış ne olursa olsun tekti). Sınama düğümü için `server.runtime.gcHeaps` ve
+  `processorCount` maskenin işlemci sayısına eşit olmalıdır; değilse koşu o çekirdeklerde ürünün yapılandırmasını ölçmemiştir.
+  Bunu kayıtlı koşunun koşullar satırının denetleyip denetlemeyeceği ölçüm dalının ve liderin kararıdır.
+- Sınama düğümünü yük aracından başka kullananlar da aynı çalışma zamanıyla koşar: web uçtan uca akışları
+  (`person(n, { node: 'test' })`) ve masaüstü kabuğunun senaryoları (`clients/apps/desktop/harness/rig.ts`, ürün akışları ve
+  kesinti akışı). Bu değişiklikle (sunucu toplayıcısı, Web SDK) web akışları koşuldu; masaüstü senaryoları koşulmadı,
+  birleştirmenin doğrulaması onları da kapsamalıdır.
 - Sınama düğümünün amacı olan farklar kalır: tarayıcının kanıtı (`--testnode-scanner amsi-measure`: gerçek AMSI çağrısı,
   kanıtın örneği zararsız işaret, işaretle biten arabellek zararlı sayılır; web akışlarında `fake` ve `--scan-hold-file`),
   dosya ölçüleri (`--testnode-files-dump`: `Yanki.Files` ölçerini dinleyen bir `MeterListener`) ve sürücü için pay
