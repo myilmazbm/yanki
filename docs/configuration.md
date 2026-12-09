@@ -459,7 +459,7 @@ istisnaları kodda sabittir: `Microsoft.AspNetCore` ve `Microsoft.EntityFramewor
 | `Yanki:Logging:Directory` | string | `%ProgramData%\Yanki\logs` | `YANKI_Logging__Directory` | Günlük döngülü JSON dosyalarının dizini. Ortam değişkenleri genişletilir; sonuç tam (mutlak) yol olmalıdır, göreli yol veya tanımsız `%DEĞİŞKEN%` reddedilir. Dizin oluşturulamazsa süreç yine başlar, diğer sink'lere yazar ve bir Warning loglar; nedeni `yanki doctor` bildirir. |
 | `Yanki:Logging:RetainedFileCount` | int | `30` | `YANKI_Logging__RetainedFileCount` | Diskte tutulan günlük dosya sayısı. 1–3650. |
 | `Yanki:Logging:MinimumLevel` | string | `Information` | `YANKI_Logging__MinimumLevel` | `Verbose`, `Debug`, `Information`, `Warning`, `Error`, `Fatal`. |
-| `Yanki:Logging:EventLog` | bool? | *(servis ise true)* | `YANKI_Logging__EventLog` | Windows olay günlüğüne `Yanki` kaynağıyla Warning ve üzeri yazar; Information düzeyinde yalnız bir Warning'i kapatan iki satır da gider: 3857 (3855'ten sonra) ve 4001 (4000'den sonra) (`docs/operations.md` §12.5). |
+| `Yanki:Logging:EventLog` | bool? | *(servis ise true)* | `YANKI_Logging__EventLog` | Windows olay günlüğüne `Yanki` kaynağıyla Warning ve üzeri yazar; Information düzeyinde yalnız Warning'leri kapatan iki satır da gider: 3855'i kapatan 3857 (hazır) ve 4000'i kapatan 4001 (pay erişilebilir); ikisi her açılışta birer kez, sonra yalnız Warning'lerinin ardından yazılır (`docs/operations.md` §12.5). |
 | `Yanki:Logging:Console` | bool? | *(Development ise true)* | `YANKI_Logging__Console` | stdout'a okunabilir log yazar. Windows servisinin konsolu yoktur. |
 
 Dosya sink'i `CompactJsonFormatter` kullanır (`yanki<yyyyMMdd>.log`, dosya başına en fazla 256 MiB).
