@@ -530,11 +530,11 @@ bölüm 1'in "Masaüstü (6, 7)" sütunundadır. Komut yukarıdakidir (`DESKTOP_
 (`300cc7b3…`, m02 ve m03'ten önce yeniden okundu), aynı ortamla koştu. Her koşunun kendi beş ılık açılışı ve bir bellek koşusu
 vardır. Liderin 10. kararı "bir kez" demişti; lider bunu düzeltti: kaydın baştaki kuralı bu satıra da uygulanır, karar üç geçerli
 koşunun her bütçe için en kötüsüyle verilir (açılışta üç ortancanın en yükseği, bellekte üç toplamın en büyüğü). m02 ve m03 m01'in
-aynısı olarak yapıldı; m01 liderin kararıyla üçe girer. Kayıt dışı ilk koşu kuralı için bu bölümün okuması, her koşunun kendi
-soğuk ilk açılışının (aracın tasarımı: sayılmaz) kuralı karşıladığıdır; bölüm C liderden bunu onaylamasını istedi, onay yazılı
-değildir (açık; liderin kararı). m01 kabuğun derlemesi bittikten 18 sn sonra (20:38:13 → 20:38:31Z), m02 web'in ikinci yapısından
-5 sn sonra (21:16:00 → 21:16:05Z) başladı. Kural koşunun bütününe uygulanırsa m01 ve m02 kayıt dışı kalır ve geçerli kayıtlı
-koşu yalnız m03'tür: üçe iki koşu daha gerekir. Düğüm ürün düğümüdür (`yanki.exe`, `api,worker,search`). Raporlar: `docs/m4-runs/desktop/m01-budgets.json`,
+aynısı olarak yapıldı; m01 liderin kararıyla üçe girer. Kayıt dışı ilk koşu kuralının bu satırdaki okuması liderindir ve
+onaylıdır (planın "Liderin ölçüm kararları" girdisi): kural süre ölçen koşular içindir (soğuk önbellek sayıyı bozar); bütçelerde
+aracın kendi saymadığı soğuk ilk açılışı kuralı karşılar, bir derlemeden saniyeler sonra başlayan koşu yalnız aleyhe işler. m01
+kabuğun derlemesi bittikten 18 sn sonra (20:38:13 → 20:38:31Z), m02 web'in ikinci yapısından 5 sn sonra (21:16:00 → 21:16:05Z)
+başladı; açılışta en kötü koşu m01'dir. Düğüm ürün düğümüdür (`yanki.exe`, `api,worker,search`). Raporlar: `docs/m4-runs/desktop/m01-budgets.json`,
 `m02-budgets.json`, `m03-budgets.json` (işlemci ve grafik kartı model adları ve örneklerdeki öteki süreçlerin adları çıkarıldı; tam
 kopya karalama klasöründe).
 
@@ -550,14 +550,17 @@ sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabanc
 istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
 gerekmedi.
 
-**Satır 7: sağlandı; iki soru liderde açık** (bellek koşulunun "mesajlaşmada"yı karşılayıp karşılamadığı ve yukarıdaki ilk koşu kuralı). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
+**Satır 7: sağlandı**, belleği aşağıdaki koşulla ölçülmüş olarak (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`,
+2026-12-10). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
 1,0). Açılış süreç başlatmadan ilk satırın boyanmasınadır (sürecin kendi başlangıç zamanından ölçülen ortancalar 706, 676,
 699 ms). Bellek: beş konuşma açıldıktan sonra süreç ağacının özel çalışma kümeleri toplamı 135,4, 137,8, 136,6 MB; en büyüğü
 **137,8 MB** (m02; sınır 300). Koşulu: beş birebir konuşma; her açılışta akışta çizilen mesaj satırı 4, 4, 4, 3, 4 (üç koşuda
 da aynı, raporun `result.memory.opened`'ı; akış sanal listedir, bu sayı sayfadaki satırdır, konuşmanın uzunluğu değildir);
 düzeneğin tohumu 26 kullanıcı, kişi başına 6–8 birebir sohbet, 3000 mesaj, grup ve kanal yok (`rig.ts`). Açılan konuşmaların kaç
-mesaj tuttuğu raporda yoktur. Bunun planın 7. satırındaki "mesajlaşmada" belleği karşılayıp karşılamadığı liderin kararıdır;
-300 MB'a kalan aralık gerçek geçmişi olan konuşmalarda ölçülmedi. Her koşuda 8 süreç (kabuk ve 7 WebView2 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı).
+mesaj tuttuğu raporda yoktur (tohumun ortalaması konuşma başına yaklaşık 33 mesajdır). Liderin kararıyla satırın yazımı ("beş
+konuşma açıldıktan sonra") karşılanmıştır. Adlı sınır: uzun geçmişle ve medyayla 300 MB'a kalan aralık ölçülmedi. Sonraki
+masaüstü paketi ölçüm aracına açtığı konuşmaların mesaj sayısını yazdırır ve uzun geçmişli konuşmaları açtırır; sayı sınırın
+yarısını geçerse satır yeniden açılır. Her koşuda 8 süreç (kabuk ve 7 WebView2 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı).
 Pencere: her koşuda açılışlarda gizli (`--test-hidden`; sayfa ilk satırda `visibilityState=visible` dedi), bellekte ekranların
 dışında odaksız gösterilmiş (kabuğun yoklaması: görünür, önde değil, konum 20000, 20000). Çizim üçünde de donanımla (WebView2'nin
 GPU birleştirmesi `enabled`).
