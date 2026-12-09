@@ -10,7 +10,9 @@ namespace Yanki.IntegrationTests.Data;
 /// runs first for the caller it is cheapest to compile for badly and then twice for the other one, with the database's
 /// plan cache emptied before each order, and the logical reads of the other caller's second run of that plan (the
 /// server's own counter for the statement, on this database; its first run is shown, not judged) stay under a bound a
-/// scan cannot meet. A plan left to the optimizer fails here: a plan
+/// scan cannot meet. A reading over the bound is taken again (SQL Server short of memory reads too much for a while on
+/// any plan); an order fails as a bad plan only when it is over the bound in every measured take, and every take's
+/// readings are in the output. A plan left to the optimizer fails here: a plan
 /// compiled for the heavy member scans <c>conversations</c> (or <c>teams</c>) for the ordinary one, and the replay's rev
 /// stream walks a large conversation along its clustered key.
 /// </summary>

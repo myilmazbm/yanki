@@ -80,8 +80,19 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
 
     public Task DisposeAsync() => Fixture.DisposeAsync();
 
-    /// <summary>How many times one order is taken when the plan cache does not keep the statement's plan between its calls.</summary>
-    public const int MaxTakes = 5;
+    /// <summary>
+    /// How many times one order is taken at most, whatever the reason of each retake (the cache did not keep the plan
+    /// across the take's three calls, or the judged run was over the bound).
+    /// </summary>
+    public const int MaxTakes = 12;
+
+    /// <summary>
+    /// The pause of the test before it takes an order again after a measured take over the bound. With SQL Server short of
+    /// memory every call reads several times its normal amount for a while (an episode); the episodes seen lasted from
+    /// one call to about 150 ms, and every call made a second after one read the normal amount. A plan that is bad for the
+    /// second caller reads too much in every take, however long the pause.
+    /// </summary>
+    public static readonly TimeSpan OverBoundPause = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// Clears this database's plan cache, runs <paramref name="heavy"/> (it compiles the statement) and then
@@ -91,42 +102,40 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     /// </summary>
     /// <remarks>
     /// The claim is about the plan, so it is judged on the plan's steady cost: the second caller's second run of the first
-    /// caller's plan. With SQL Server short of memory the second caller's first run of that plan has been seen to read a
-    /// one-time excess (several times the bound) that the same caller's next run of the same plan does not repeat; a plan
-    /// that is bad for the second caller reads too much on every run, so it still fails here. The first run is not judged,
-    /// but its reads are written to <paramref name="output"/> beside the judged ones on every run, and named in the failure.
-    /// An order is a measurement of the claim only when the second caller's runs used the plan the first call compiled
-    /// (see <see cref="TakeOrderAsync"/>). An order in which the cache did not keep that plan is taken again, at most
-    /// <see cref="MaxTakes"/> times, and each retake and its reason are written to <paramref name="output"/>; an order that
-    /// never keeps it fails saying "not measured" and what each take saw, not with a number of reads. A measured order is
-    /// judged against the bound and nothing else.
+    /// caller's plan. The first run is not judged, but its reads are written to <paramref name="output"/> beside the judged
+    /// ones in every measured take, and named in the failure. An order is a measurement of the claim only when the second
+    /// caller's runs used the plan the first call compiled (see <see cref="TakeOrderAsync"/>).
+    /// With SQL Server short of memory, every call has been seen to read several times its normal amount for a while, on
+    /// the same cached plan (an episode in time, not a property of the plan). So a reading over the bound is taken again:
+    /// a measured take within the bound settles the order, and the order fails as a bad plan only when every measured take
+    /// was over the bound. A plan that is bad for the second caller reads too much on every run, so it fails in every take.
+    /// A take that is not a measurement is taken again too, and an order with no measured take fails saying "not measured"
+    /// and what each take saw, not with a number of reads. All retakes of an order, whatever their reason, count against
+    /// <see cref="MaxTakes"/>; each retake, its reason and the readings of a take over the bound are written to
+    /// <paramref name="output"/>. The bound itself is the same in every take.
     /// </remarks>
     public async Task AssertBothOrdersAsync(
         ITestOutputHelper output, string statement, Func<Task> heavy, Func<Task> ordinary, int heavyRows, int ordinaryRows)
     {
-        long ordinaryBound = Bound(ordinaryRows);
-        long heavyBound = Bound(heavyRows);
+        string? ordinaryAfterHeavy = await TakeOrderAsync(
+            output, "ordinary caller after a heavy compile", statement, heavy, ordinary, Bound(ordinaryRows));
+        string? heavyAfterOrdinary = await TakeOrderAsync(
+            output, "heavy caller after an ordinary compile", statement, ordinary, heavy, Bound(heavyRows));
 
-        Reading ordinaryAfterHeavy = await TakeOrderAsync(output, "ordinary caller after a heavy compile", statement, heavy, ordinary);
-        Reading heavyAfterOrdinary = await TakeOrderAsync(output, "heavy caller after an ordinary compile", statement, ordinary, heavy);
-
-        Assert.True(
-            ordinaryAfterHeavy.Judged <= ordinaryBound,
-            $"ordinary caller after a heavy compile: {ordinaryAfterHeavy.Judged} logical reads on its second run of the heavy caller's plan (its first run {ordinaryAfterHeavy.FirstRun}), bound {ordinaryBound}");
-        Assert.True(
-            heavyAfterOrdinary.Judged <= heavyBound,
-            $"heavy caller after an ordinary compile: {heavyAfterOrdinary.Judged} logical reads on its second run of the ordinary caller's plan (its first run {heavyAfterOrdinary.FirstRun}), bound {heavyBound}");
+        string[] failures = [.. new[] { ordinaryAfterHeavy, heavyAfterOrdinary }.OfType<string>()];
+        if (failures.Length > 0)
+        {
+            Assert.Fail(string.Join(Environment.NewLine, failures));
+        }
 
         static long Bound(int rows) => (6L * rows) + 30;
     }
 
-    /// <summary>The second caller's reads on one cached plan: its first run (shown, not judged) and its second (judged).</summary>
-    private readonly record struct Reading(long FirstRun, long Judged);
-
     /// <summary>
-    /// One order: clears the database's plan cache, runs <paramref name="first"/>, reads the statement's cache entry, runs
+    /// Takes one order until a measured take is within <paramref name="bound"/>, at most <see cref="MaxTakes"/> times.
+    /// Each take clears the database's plan cache, runs <paramref name="first"/>, reads the statement's cache entry, runs
     /// <paramref name="second"/> and reads it again, runs <paramref name="second"/> once more and reads it a third time.
-    /// Returns the second caller's two readings once a take shows that one compiled plan served all three calls.
+    /// Returns null when the order passes, otherwise the failure's message.
     /// </summary>
     /// <remarks>
     /// "One compiled plan served all three" is read from <c>sys.dm_exec_query_stats</c>, whose rows live and die with the
@@ -137,11 +146,16 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     /// with that call (by two over the three calls at least). A plan evicted between the calls and compiled again by the
     /// second caller starts its count afresh (and carries a new compile time or generation), so it cannot pass for the
     /// first caller's plan: the plan handle alone is not enough, since it names a plan only while that plan is in the
-    /// cache. Each reading's <c>last_logical_reads</c> is then the call just made.
+    /// cache. Each reading's <c>last_logical_reads</c> is then the call just made. Every take starts from an emptied cache,
+    /// so each measured take is judged on the plan its own first call compiled; a take within the bound settles the order
+    /// only when that plan has the same <c>query_plan_hash</c> as every earlier take over the bound (otherwise the first
+    /// caller compiled different plans in different takes, and the order fails saying so).
     /// </remarks>
-    private async Task<Reading> TakeOrderAsync(ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second)
+    private async Task<string?> TakeOrderAsync(
+        ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second, long bound)
     {
         var reasons = new List<string>(MaxTakes);
+        var overBound = new List<(string PlanHash, string Readings)>(MaxTakes);
         for (int take = 1; take <= MaxTakes; take++)
         {
             await ClearPlanCacheAsync();
@@ -167,18 +181,40 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
                 _ => null,
             };
 
-            if (lost is null)
+            if (lost is not null)
+            {
+                reasons.Add(lost);
+                output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost})"));
+                continue;
+            }
+
+            string planHash = secondRun[0].PlanHash;
+            string readings = string.Create(
+                CultureInfo.InvariantCulture,
+                $"take {take}: second run {secondRun[0].LastReads} (judged), first run {firstRun[0].LastReads}, compiling call {compiled[0].LastReads}, plan hash {planHash}");
+            if (secondRun[0].LastReads <= bound)
             {
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{order}: {secondRun[0].LastReads} logical reads on the second run (judged; the first run {firstRun[0].LastReads}, not judged; the compiling call {compiled[0].LastReads}), plan hash {secondRun[0].PlanHash}, measured at take {take} ({take - 1} retakes)"));
-                return new Reading(firstRun[0].LastReads, secondRun[0].LastReads);
+                    $"{order}: {secondRun[0].LastReads} logical reads on the second run (judged, bound {bound}; the first run {firstRun[0].LastReads}, not judged; the compiling call {compiled[0].LastReads}), plan hash {planHash}, measured at take {take} ({take - 1} retakes)"));
+                string[] otherPlans = [.. overBound.Where(over => !string.Equals(over.PlanHash, planHash, StringComparison.Ordinal)).Select(over => over.Readings)];
+                return otherPlans.Length == 0
+                    ? null
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{order}: the first caller compiled different plans in different takes: within the bound {bound} at {readings}; over it at {string.Join("; ", otherPlans)}");
             }
 
-            reasons.Add(lost);
+            overBound.Add((planHash, readings));
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost})"));
+                $"{order}: retake {take} of {MaxTakes}: over the bound {bound} ({readings}); taken again after a pause of {OverBoundPause.TotalMilliseconds} ms"));
+            if (take < MaxTakes)
+            {
+                await Task.Delay(OverBoundPause, TimeProvider.System, Ct);
+            }
         }
 
         // The failure names what the takes saw, not only "the cache lost it": several entries for the statement
@@ -187,10 +223,18 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         // product's plans, not cache flakiness, and must not read as noise in the CI log.
         string seen = string.Join("; ", reasons.GroupBy(reason => reason, StringComparer.Ordinal).Select(group => string.Create(
             CultureInfo.InvariantCulture, $"{group.Key} ({group.Count()} of {MaxTakes})")));
-        Assert.Fail(string.Create(
+        if (overBound.Count > 0)
+        {
+            string unmeasured = reasons.Count == 0 ? string.Empty : string.Create(
+                CultureInfo.InvariantCulture, $"; the other takes were not measured: {seen}");
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{order}: a bad plan: over the bound {bound} in every measured take ({overBound.Count} of {MaxTakes}): {string.Join("; ", overBound.Select(over => over.Readings))}{unmeasured}");
+        }
+
+        return string.Create(
             CultureInfo.InvariantCulture,
-            $"{order}: not measured: one cached plan was not seen serving all three calls in {MaxTakes} takes: {seen}"));
-        return default;
+            $"{order}: not measured: one cached plan was not seen serving all three calls in {MaxTakes} takes: {seen}");
     }
 
     private async Task ClearPlanCacheAsync()
