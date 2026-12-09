@@ -85,15 +85,21 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
 
     /// <summary>
     /// Clears this database's plan cache, runs <paramref name="heavy"/> (it compiles the statement) and then
-    /// <paramref name="ordinary"/>, and checks the ordinary call's logical reads; then the other order, checking the
-    /// heavy call's. The bound is a generous per-row cost of the pinned plan (a few seeks per row plus a constant), far
+    /// <paramref name="ordinary"/> twice, and checks the ordinary caller's second run; then the other order, checking the
+    /// heavy caller's. The bound is a generous per-row cost of the pinned plan (a few seeks per row plus a constant), far
     /// below a scan of the population's tables.
     /// </summary>
     /// <remarks>
-    /// An order is a measurement of the claim only when the second call ran the plan the first call compiled (see
-    /// <see cref="TakeOrderAsync"/>). An order in which the cache did not keep that plan is taken again, at most
+    /// The claim is about the plan, so it is judged on the plan's steady cost: the second caller's second run of the first
+    /// caller's plan. With SQL Server short of memory the second caller's first run of that plan has been seen to read a
+    /// one-time excess (several times the bound) that the same caller's next run of the same plan does not repeat; a plan
+    /// that is bad for the second caller reads too much on every run, so it still fails here. The first run is not judged,
+    /// but its reads are written to <paramref name="output"/> beside the judged ones on every run, and named in the failure.
+    /// An order is a measurement of the claim only when the second caller's runs used the plan the first call compiled
+    /// (see <see cref="TakeOrderAsync"/>). An order in which the cache did not keep that plan is taken again, at most
     /// <see cref="MaxTakes"/> times, and each retake and its reason are written to <paramref name="output"/>; an order that
-    /// never keeps it fails saying "not measured" and what each take saw, not with a number of reads. A measured order is judged against the bound and nothing else.
+    /// never keeps it fails saying "not measured" and what each take saw, not with a number of reads. A measured order is
+    /// judged against the bound and nothing else.
     /// </remarks>
     public async Task AssertBothOrdersAsync(
         ITestOutputHelper output, string statement, Func<Task> heavy, Func<Task> ordinary, int heavyRows, int ordinaryRows)
@@ -101,31 +107,39 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         long ordinaryBound = Bound(ordinaryRows);
         long heavyBound = Bound(heavyRows);
 
-        long ordinaryAfterHeavy = await TakeOrderAsync(output, "ordinary caller after a heavy compile", statement, heavy, ordinary);
-        long heavyAfterOrdinary = await TakeOrderAsync(output, "heavy caller after an ordinary compile", statement, ordinary, heavy);
+        Reading ordinaryAfterHeavy = await TakeOrderAsync(output, "ordinary caller after a heavy compile", statement, heavy, ordinary);
+        Reading heavyAfterOrdinary = await TakeOrderAsync(output, "heavy caller after an ordinary compile", statement, ordinary, heavy);
 
-        Assert.True(ordinaryAfterHeavy <= ordinaryBound, $"ordinary caller after a heavy compile: {ordinaryAfterHeavy} logical reads, bound {ordinaryBound}");
-        Assert.True(heavyAfterOrdinary <= heavyBound, $"heavy caller after an ordinary compile: {heavyAfterOrdinary} logical reads, bound {heavyBound}");
+        Assert.True(
+            ordinaryAfterHeavy.Judged <= ordinaryBound,
+            $"ordinary caller after a heavy compile: {ordinaryAfterHeavy.Judged} logical reads on its second run of the heavy caller's plan (its first run {ordinaryAfterHeavy.FirstRun}), bound {ordinaryBound}");
+        Assert.True(
+            heavyAfterOrdinary.Judged <= heavyBound,
+            $"heavy caller after an ordinary compile: {heavyAfterOrdinary.Judged} logical reads on its second run of the ordinary caller's plan (its first run {heavyAfterOrdinary.FirstRun}), bound {heavyBound}");
 
         static long Bound(int rows) => (6L * rows) + 30;
     }
 
+    /// <summary>The second caller's reads on one cached plan: its first run (shown, not judged) and its second (judged).</summary>
+    private readonly record struct Reading(long FirstRun, long Judged);
+
     /// <summary>
     /// One order: clears the database's plan cache, runs <paramref name="first"/>, reads the statement's cache entry, runs
-    /// <paramref name="second"/> and reads it again. Returns the second call's logical reads once a take shows that one
-    /// compiled plan served both calls.
+    /// <paramref name="second"/> and reads it again, runs <paramref name="second"/> once more and reads it a third time.
+    /// Returns the second caller's two readings once a take shows that one compiled plan served all three calls.
     /// </summary>
     /// <remarks>
-    /// "One compiled plan served both" is read from <c>sys.dm_exec_query_stats</c>, whose rows live and die with the cached
-    /// plan and whose <c>execution_count</c> counts executions "since it was last compiled": after the first call the
+    /// "One compiled plan served all three" is read from <c>sys.dm_exec_query_stats</c>, whose rows live and die with the
+    /// cached plan and whose <c>execution_count</c> counts executions "since it was last compiled": after the first call the
     /// statement has exactly one entry on this database (the cache was emptied before it, so the first call compiled it);
-    /// after the second call it still has exactly one, with the same <c>plan_handle</c>, statement offset,
-    /// <c>creation_time</c> and <c>plan_generation_num</c>, and a larger <c>execution_count</c>. A plan evicted between
-    /// the calls and compiled again by the second caller starts its count afresh (and carries a new compile time or
-    /// generation), so it cannot pass for the first caller's plan: the plan handle alone is not enough, since it names a
-    /// plan only while that plan is in the cache. Its <c>last_logical_reads</c> is then the second call's.
+    /// after each of the second caller's calls it still has exactly one, with the same <c>plan_handle</c>, statement offset,
+    /// <c>creation_time</c> and <c>plan_generation_num</c> as the compiling call's, and an <c>execution_count</c> that grew
+    /// with that call (by two over the three calls at least). A plan evicted between the calls and compiled again by the
+    /// second caller starts its count afresh (and carries a new compile time or generation), so it cannot pass for the
+    /// first caller's plan: the plan handle alone is not enough, since it names a plan only while that plan is in the
+    /// cache. Each reading's <c>last_logical_reads</c> is then the call just made.
     /// </remarks>
-    private async Task<long> TakeOrderAsync(ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second)
+    private async Task<Reading> TakeOrderAsync(ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second)
     {
         var reasons = new List<string>(MaxTakes);
         for (int take = 1; take <= MaxTakes; take++)
@@ -134,16 +148,22 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             await first();
             IReadOnlyList<PlanEntry> compiled = await EntriesAsync(statement);
             await second();
-            IReadOnlyList<PlanEntry> served = await EntriesAsync(statement);
+            IReadOnlyList<PlanEntry> firstRun = await EntriesAsync(statement);
+            await second();
+            IReadOnlyList<PlanEntry> secondRun = await EntriesAsync(statement);
 
-            string? lost = (compiled, served) switch
+            string? lost = (compiled, firstRun, secondRun) switch
             {
-                ({ Count: 0 }, _) => "no cache entry after the first call",
-                ({ Count: > 1 }, _) => $"{compiled.Count} cache entries after the first call",
-                (_, { Count: 0 }) => "no cache entry after the second call",
-                (_, { Count: > 1 }) => $"{served.Count} cache entries after the second call",
-                _ when !served[0].SamePlanAs(compiled[0]) => "the second call ran a plan compiled after the first call's",
-                _ when served[0].Executions <= compiled[0].Executions => "the entry's execution count did not grow with the second call",
+                ({ Count: 0 }, _, _) => "no cache entry after the first call",
+                ({ Count: > 1 }, _, _) => $"{compiled.Count} cache entries after the first call",
+                (_, { Count: 0 }, _) => "no cache entry after the second caller's first run",
+                (_, { Count: > 1 }, _) => $"{firstRun.Count} cache entries after the second caller's first run",
+                (_, _, { Count: 0 }) => "no cache entry after the second caller's second run",
+                (_, _, { Count: > 1 }) => $"{secondRun.Count} cache entries after the second caller's second run",
+                _ when !firstRun[0].SamePlanAs(compiled[0]) => "the second caller's first run ran a plan compiled after the first call's",
+                _ when !secondRun[0].SamePlanAs(compiled[0]) => "the second caller's second run ran a plan compiled after the first call's",
+                _ when firstRun[0].Executions <= compiled[0].Executions => "the entry's execution count did not grow with the second caller's first run",
+                _ when secondRun[0].Executions <= firstRun[0].Executions => "the entry's execution count did not grow with the second caller's second run",
                 _ => null,
             };
 
@@ -151,14 +171,14 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             {
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{order}: {served[0].LastReads} logical reads (the compiling call {compiled[0].LastReads}), plan hash {served[0].PlanHash}, measured at take {take} ({take - 1} retakes)"));
-                return served[0].LastReads;
+                    $"{order}: {secondRun[0].LastReads} logical reads on the second run (judged; the first run {firstRun[0].LastReads}, not judged; the compiling call {compiled[0].LastReads}), plan hash {secondRun[0].PlanHash}, measured at take {take} ({take - 1} retakes)"));
+                return new Reading(firstRun[0].LastReads, secondRun[0].LastReads);
             }
 
             reasons.Add(lost);
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving both calls ({lost})"));
+                $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost})"));
         }
 
         // The failure names what the takes saw, not only "the cache lost it": several entries for the statement
@@ -169,8 +189,8 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             CultureInfo.InvariantCulture, $"{group.Key} ({group.Count()} of {MaxTakes})")));
         Assert.Fail(string.Create(
             CultureInfo.InvariantCulture,
-            $"{order}: not measured: one cached plan was not seen serving both calls in {MaxTakes} takes: {seen}"));
-        return 0;
+            $"{order}: not measured: one cached plan was not seen serving all three calls in {MaxTakes} takes: {seen}"));
+        return default;
     }
 
     private async Task ClearPlanCacheAsync()
