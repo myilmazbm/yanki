@@ -347,7 +347,7 @@ yoktur. Böyle bir hatayı kullanıcı söylerse kaydedin (günü kendiliğinden
 | Arama dizini | Hazır mı, besleme gecikmesi. |
 
 Sunucuda: `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Yanki'; StartTime = (Get-Date).AddDays(-1) }`
-(Yankı'nın Warning ve üzeri satırları) ve Sistem günlüğünde Service Control Manager'ın `Yanki` servisiyle ilgili olayları
+(Yankı'nın Warning ve üzeri satırları ile Warning'leri kapatan iki Information satırı: 3855'i 3857, 4000'i 4001 kapatır, 3857 her açılışta da bir kez, 4001 pay ayarlıysa ve düğüm `api` ya da `worker` rolündeyse her açılışta da bir kez yazılır; `docs/operations.md` §12.5) ve Sistem günlüğünde Service Control Manager'ın `Yanki` servisiyle ilgili olayları
 (beklenmeyen yeniden başlatmalar).
 
 ### 6.4 Bir sorun olduğunda toplanacaklar

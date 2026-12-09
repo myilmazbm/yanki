@@ -10,7 +10,9 @@ namespace Yanki.Files;
 /// <summary>
 /// Probes the file share every <c>Yanki:Files:ShareProbeIntervalSeconds</c> on <c>api</c> and <c>worker</c> nodes and keeps
 /// <see cref="FileShareStatus"/> (M4 exit criterion 10). Each result is also written to <c>file_share_checks</c> when it
-/// changes and at least once a minute, so <c>yanki doctor</c> can report access with the service's identity.
+/// changes and at least once a minute, so <c>yanki doctor</c> can report access with the service's identity; a store call
+/// that finds the share unreachable between two probes has its finding written then, once per change of state (M4,
+/// m4-lab2-findings).
 /// </summary>
 /// <remarks>
 /// A probe runs on a thread-pool thread and is awaited at most <c>ShareProbeTimeoutSeconds</c>: a dead SMB share can block
@@ -33,6 +35,7 @@ public sealed partial class FileShareMonitor(
     private bool? _lastAvailable;
     private DateTimeOffset _lastRecorded = DateTimeOffset.MinValue;
     private bool _recordFailing;
+    private bool? _recordedAvailable;
 
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,12 +52,46 @@ public sealed partial class FileShareMonitor(
         }
 
         FilesOptions settings = options.Value;
+        var timeout = TimeSpan.FromSeconds(settings.ShareProbeTimeoutSeconds);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.ShareProbeIntervalSeconds), time);
-        do
+        await ProbeOnceAsync(timeout, stoppingToken).ConfigureAwait(false);
+        Task<bool>? tick = null;
+        while (true)
         {
-            await ProbeOnceAsync(TimeSpan.FromSeconds(settings.ShareProbeTimeoutSeconds), stoppingToken).ConfigureAwait(false);
+            // Between two probes, a store call that changes the known state to unavailable has its finding recorded at
+            // once (M4, m4-lab2-findings); the probe's own rule is unchanged.
+            tick ??= timer.WaitForNextTickAsync(stoppingToken).AsTask();
+            Task outage = status.CallOutageSignal;
+            if (await Task.WhenAny(tick, outage).ConfigureAwait(false) == outage)
+            {
+                await RecordCallOutageAsync(stoppingToken).ConfigureAwait(false);
+                continue;
+            }
+
+            bool more = await tick.ConfigureAwait(false);
+            tick = null;
+            if (!more)
+            {
+                return;
+            }
+
+            await ProbeOnceAsync(timeout, stoppingToken).ConfigureAwait(false);
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Records what a store call found when it changed the node's known state to unavailable (the row of
+    /// <c>file_share_checks</c> that <c>yanki doctor</c> reads), once per change; nothing when a probe recorded a newer
+    /// state meanwhile. The monitor's loop calls it when the status signals; tests call it directly.
+    /// </summary>
+    public async Task RecordCallOutageAsync(CancellationToken cancellationToken)
+    {
+        if (status.TakeCallOutage() is not { } found)
+        {
+            return;
+        }
+
+        await RecordAsync(found, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>One probe, its status and its record (the loop calls it every interval; tests call it directly).</summary>
@@ -63,7 +100,7 @@ public sealed partial class FileShareMonitor(
         if (_running is { IsCompleted: false })
         {
             // The previous probe is still blocked in the file system: the share stays unavailable.
-            status.ReportUnavailable();
+            status.MarkUnavailable();
             return;
         }
 
@@ -85,17 +122,27 @@ public sealed partial class FileShareMonitor(
         {
             if (result.Available)
             {
-                LogAvailable(logger, (long)result.Elapsed.TotalMilliseconds);
+                // 4001 reaches the Application log by its id. It is written at the process's first passing check (once
+                // per start: a process cannot know whether the one before it left a 4000 open) and after that only to
+                // answer a 4000; so a 4000 of a node is closed by that node's next 4001 (m4-lab2-findings, the lead's
+                // decision).
+                long elapsedMs = (long)result.Elapsed.TotalMilliseconds;
+                bool firstCheck = _lastAvailable is null;
+                LogAvailable(logger, elapsedMs, firstCheck);
             }
             else
             {
-                LogUnavailable(logger, result.FailedStep?.ToString() ?? "unknown", result.ErrorCode ?? 0);
+                string step = result.FailedStep?.ToString() ?? "unknown";
+                int code = result.ErrorCode ?? 0;
+                LogUnavailable(logger, step, code);
             }
 
             _lastAvailable = result.Available;
         }
 
-        if (changed || now - _lastRecorded >= RecordInterval)
+        // The row is written when it would say something else than the probe found (a store call may have recorded an
+        // outage since the last probe), and at least once a minute.
+        if (changed || _recordedAvailable != result.Available || now - _lastRecorded >= RecordInterval)
         {
             await RecordAsync(result, now, cancellationToken).ConfigureAwait(false);
         }
@@ -107,6 +154,7 @@ public sealed partial class FileShareMonitor(
         {
             await checks.WriteAsync(node.NodeId, ProcessIdentity.Name(), result, cancellationToken).ConfigureAwait(false);
             _lastRecorded = now;
+            _recordedAvailable = result.Available;
             _recordFailing = false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -114,7 +162,8 @@ public sealed partial class FileShareMonitor(
             // The record is for yanki doctor only; the status above is what the node acts on.
             if (!_recordFailing)
             {
-                LogRecordFailed(logger, ex.GetType().Name);
+                string error = ex.GetType().Name;
+                LogRecordFailed(logger, error);
                 _recordFailing = true;
             }
         }
@@ -123,8 +172,8 @@ public sealed partial class FileShareMonitor(
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst, Level = LogLevel.Warning, Message = "The file share became unavailable (step {Step}, 0x{Code:X8}); uploads and downloads answer 503 until a check passes.")]
     private static partial void LogUnavailable(ILogger logger, string step, int code);
 
-    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 1, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms).")]
-    private static partial void LogAvailable(ILogger logger, long elapsedMs);
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms; the process's first check: {FirstCheck}).")]
+    private static partial void LogAvailable(ILogger logger, long elapsedMs, bool firstCheck);
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 2, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
     private static partial void LogRecordFailed(ILogger logger, string error);

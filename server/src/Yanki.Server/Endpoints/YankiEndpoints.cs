@@ -61,12 +61,23 @@ internal static class YankiEndpoints
             .ExcludeFromDescription();
 
         // Exception messages can carry SQL logins and host names; anonymous callers only get them
-        // on a development machine. The health check service logs every failure server-side.
+        // on a development machine. The node logs a change of its readiness (ReadinessLog), not every failing probe.
         var includeErrors = app.Environment.IsDevelopment();
+
+        // M4 (m4-lab2-findings): a probe's answer is not an event; the node writes a line when its readiness changes
+        // (ReadinessLog), and neither the request line of a probe nor the framework's per-check line reaches Warning.
+        var readiness = new ReadinessLog(
+            app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ReadinessLog).FullName!),
+            app.Services.GetRequiredService<TimeProvider>(),
+            app.Services.GetRequiredService<INodeInfo>().StartedAt);
         app.MapHealthChecks(ReadinessPath, new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(ReadyTag),
-            ResponseWriter = (context, report) => WriteReadinessAsync(context, report, includeErrors),
+            ResponseWriter = (context, report) =>
+            {
+                readiness.Observe(report);
+                return WriteReadinessAsync(context, report, includeErrors);
+            },
             AllowCachingResponses = false,
         });
 

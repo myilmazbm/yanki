@@ -252,7 +252,7 @@ public sealed partial class FileUploads(
                 return done;
             }
 
-            ReceiveResult received = await ReceiveAsync(id, upload.Kind, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
+            (ReceiveResult received, int windowsError) = await ReceiveAsync(id, upload.Kind, (long)(part - 1) * upload.PartSize, length, expected, body, cancellationToken).ConfigureAwait(false);
             if (received == ReceiveResult.ObjectMissing)
             {
                 // The temporary object is gone: a complete moved it after the read above (the part is recorded now),
@@ -263,10 +263,10 @@ public sealed partial class FileUploads(
                     return settled;
                 }
 
-                ContentPresence presence = await ProbeAsync(id, finalKey: null, cancellationToken).ConfigureAwait(false);
-                if (presence is ContentPresence.Gone or ContentPresence.Infected && loss is not null)
+                ContentLook look = await ProbeAsync(id, finalKey: null, cancellationToken).ConfigureAwait(false);
+                if (look.Presence is ContentPresence.Gone or ContentPresence.Infected && loss is not null)
                 {
-                    return await EndPartLossAsync(userId, upload, presence == ContentPresence.Infected, cancellationToken).ConfigureAwait(false);
+                    return await EndPartLossAsync(userId, upload, look.Presence == ContentPresence.Infected, look.WindowsError, cancellationToken).ConfigureAwait(false);
                 }
 
                 ShareFailed("part", nameof(BlobNotFoundException));
@@ -276,7 +276,7 @@ public sealed partial class FileUploads(
             if (received == ReceiveResult.Infected && loss is not null)
             {
                 // The server's real-time protection refused the temporary object (m4-files-av (d) 1).
-                return await EndPartLossAsync(userId, upload, infected: true, cancellationToken).ConfigureAwait(false);
+                return await EndPartLossAsync(userId, upload, infected: true, windowsError, cancellationToken).ConfigureAwait(false);
             }
 
             if (received != ReceiveResult.Stored)
@@ -376,10 +376,10 @@ public sealed partial class FileUploads(
             // Moved now, or AlreadyMoved: a repeat finds the file in place and finishes the row.
             await blobs.MoveAsync(BlobKeys.Temporary(id), finalKey, cancellationToken).ConfigureAwait(false);
         }
-        catch (BlobInfectedException) when (loss is not null)
+        catch (BlobInfectedException ex) when (loss is not null)
         {
             // The server's real-time protection refused the assembled file: it ends harmful, the upload is over (404).
-            await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
+            await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, ex.WindowsError, cancellationToken).ConfigureAwait(false);
             return UploadOutcome.Refused(UploadRefusal.NotFound);
         }
         catch (BlobNotFoundException)
@@ -393,13 +393,14 @@ public sealed partial class FileUploads(
 
             // Gone from a share that answers (twice): not an outage. The upload ends at once and the attachment "could not be
             // scanned"; a share that cannot answer is still 503 (m4-files-av (d) 2, 3).
-            switch (await ProbeAsync(id, finalKey, cancellationToken).ConfigureAwait(false))
+            ContentLook look = await ProbeAsync(id, finalKey, cancellationToken).ConfigureAwait(false);
+            switch (look.Presence)
             {
                 case ContentPresence.Gone when loss is not null:
                     await loss.EndContentMissingAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
                     return UploadOutcome.Refused(UploadRefusal.NotFound);
                 case ContentPresence.Infected when loss is not null:
-                    await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, cancellationToken).ConfigureAwait(false);
+                    await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, look.WindowsError, cancellationToken).ConfigureAwait(false);
                     return UploadOutcome.Refused(UploadRefusal.NotFound);
                 case ContentPresence.Present:
                     // Moved (or written back) meanwhile: the repeat finishes it.
@@ -498,7 +499,7 @@ public sealed partial class FileUploads(
     /// takes its thumbnails with it) and the loss is recorded (the <c>file.harmful</c> audit line when refused; events
     /// 4320 or 4321).
     /// </summary>
-    private async Task<UploadRefusal> EndPartLossAsync(Guid userId, UploadRecord upload, bool infected, CancellationToken cancellationToken)
+    private async Task<UploadRefusal> EndPartLossAsync(Guid userId, UploadRecord upload, bool infected, int windowsError, CancellationToken cancellationToken)
     {
         if (infected && upload.Kind == AttachmentKind.File)
         {
@@ -509,10 +510,10 @@ public sealed partial class FileUploads(
             switch (await store.RecordRefusedAsync(upload.Id, userId, BlobKeys.Final(upload.Id), loss!.NodeId, Now(), cancellationToken).ConfigureAwait(false))
             {
                 case RecordRefused.Written:
-                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part).ConfigureAwait(false);
+                    await loss.FinishRefusedUploadAsync(upload.Id, FileContentLoss.Sites.Part, windowsError).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
                 case RecordRefused.RowExists:
-                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, cancellationToken).ConfigureAwait(false);
+                    await loss.EndInfectedAsync(upload.Id, FileContentLoss.Sites.Part, windowsError, cancellationToken).ConfigureAwait(false);
                     return UploadRefusal.NotFound;
             }
         }
@@ -523,7 +524,8 @@ public sealed partial class FileUploads(
             DateTime opened = upload.SessionExpiresAt is { } expires ? expires - FileContract.UploadSessionLifetime : Now();
             await loss!.RecordUploadInfectedAsync(
                 new LostUpload(upload.Id, upload.Kind, upload.ThumbnailOf, upload.UploaderId, upload.Size, upload.MediaType, opened),
-                FileContentLoss.Sites.Part).ConfigureAwait(false);
+                FileContentLoss.Sites.Part,
+                windowsError).ConfigureAwait(false);
         }
         else
         {
@@ -534,7 +536,7 @@ public sealed partial class FileUploads(
     }
 
     /// <summary>Looks for the upload's objects (temporary first) on this node's share (<see cref="ContentProbe"/>).</summary>
-    private Task<ContentPresence> ProbeAsync(Guid id, string? finalKey, CancellationToken cancellationToken) =>
+    private Task<ContentLook> ProbeAsync(Guid id, string? finalKey, CancellationToken cancellationToken) =>
         ContentProbe.ProbeAsync(
             blobs,
             share,
@@ -717,7 +719,7 @@ public sealed partial class FileUploads(
     /// A stalled body leaves the bytes of its whole blocks written in the part's range of the temporary object, unrecorded:
     /// the next send of the part writes its whole range again (from its offset, the part's full length) before it records.
     /// </summary>
-    private async Task<ReceiveResult> ReceiveAsync(Guid id, AttachmentKind kind, long offset, int length, byte[] expected, Stream body, CancellationToken cancellationToken)
+    private async Task<(ReceiveResult Result, int WindowsError)> ReceiveAsync(Guid id, AttachmentKind kind, long offset, int length, byte[] expected, Stream body, CancellationToken cancellationToken)
     {
         using var watch = new PartBodyWatch(time, FileContract.PartStallTimeout, cancellationToken);
         try
@@ -736,12 +738,14 @@ public sealed partial class FileUploads(
         }
     }
 
-    private async Task<ReceiveResult> ReceiveCoreAsync(Guid id, long offset, int length, byte[] expected, Stream body, PartBodyWatch watch, CancellationToken cancellationToken)
+    /// <returns>What happened, and for <see cref="ReceiveResult.Infected"/> Windows' code (225 or 226) that event 4320 names.</returns>
+    private async Task<(ReceiveResult Result, int WindowsError)> ReceiveCoreAsync(Guid id, long offset, int length, byte[] expected, Stream body, PartBodyWatch watch, CancellationToken cancellationToken)
     {
         IBlobWriter? writer = null;
         bool shareFailed = !share.IsAvailable;
         bool missing = false;
         bool infected = false;
+        int windowsError = 0;
         byte[] block = ArrayPool<byte>.Shared.Rent(ReceiveBlockBytes);
         try
         {
@@ -757,10 +761,11 @@ public sealed partial class FileUploads(
                     shareFailed = true;
                     missing = true;
                 }
-                catch (BlobInfectedException)
+                catch (BlobInfectedException ex)
                 {
                     shareFailed = true;
                     infected = true;
+                    windowsError = ex.WindowsError;
                 }
                 catch (BlobStoreException ex)
                 {
@@ -789,7 +794,7 @@ public sealed partial class FileUploads(
                 if (received + filled > length)
                 {
                     // Longer than the part: nothing past its range is ever written.
-                    return ReceiveResult.WrongLength;
+                    return (ReceiveResult.WrongLength, 0);
                 }
 
                 hash.AppendData(block, 0, filled);
@@ -802,7 +807,12 @@ public sealed partial class FileUploads(
                     catch (BlobStoreException ex)
                     {
                         shareFailed = true;
-                        infected |= ex is BlobInfectedException;
+                        if (ex is BlobInfectedException refused)
+                        {
+                            infected = true;
+                            windowsError = refused.WindowsError;
+                        }
+
                         if (!infected)
                         {
                             ShareFailed("part", ex.GetType().Name);
@@ -823,34 +833,34 @@ public sealed partial class FileUploads(
 
             if (received != length)
             {
-                return ReceiveResult.WrongLength;
+                return (ReceiveResult.WrongLength, 0);
             }
 
             if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), expected))
             {
-                return ReceiveResult.DigestMismatch;
+                return (ReceiveResult.DigestMismatch, 0);
             }
 
             if (shareFailed || writer is null)
             {
-                return infected ? ReceiveResult.Infected : missing ? ReceiveResult.ObjectMissing : ReceiveResult.ShareFailed;
+                return (infected ? ReceiveResult.Infected : missing ? ReceiveResult.ObjectMissing : ReceiveResult.ShareFailed, windowsError);
             }
 
             try
             {
                 await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (BlobInfectedException)
+            catch (BlobInfectedException ex)
             {
-                return ReceiveResult.Infected;
+                return (ReceiveResult.Infected, ex.WindowsError);
             }
             catch (BlobStoreException ex)
             {
                 ShareFailed("part", ex.GetType().Name);
-                return ReceiveResult.ShareFailed;
+                return (ReceiveResult.ShareFailed, 0);
             }
 
-            return ReceiveResult.Stored;
+            return (ReceiveResult.Stored, 0);
         }
         finally
         {

@@ -484,6 +484,54 @@ describe('upload: resume after a network cut (exit line 2)', () => {
     await until(w, () => done, 'the upload completes', 1_000);
     expect(w.server.uploads.filter(isPart).map((r) => r.status)).toEqual([204]);
   });
+
+  it('waits for the share from about 1 s, doubling to the 30 s cap, and from the short wait again after progress', async () => {
+    // docs/protocol.md "Pay beklerken" (the lead's decision of 2026-12-09, m4-lab2-findings): the question costs neither
+    // side a part's bytes, so the wait starts short and doubles to the cap (each with its ±20 % spread), for the open
+    // refused with 503 as for the state reads after a part's 503; progress starts it short again.
+    const w = await world();
+    const opens: number[] = [];
+    const gets: number[] = [];
+    let back = false;
+    let downAgain = false;
+    w.server.reference.shareUnavailable = true;
+    w.server.cutUpload = (request) => {
+      if (request.method === 'POST' && request.path.endsWith('/uploads')) opens.push(w.clock.now());
+      if (isState(request)) gets.push(w.clock.now());
+      if (back && isPart(request) && !downAgain) {
+        // The part meets the share gone again, after the open went through (progress).
+        downAgain = true;
+        w.server.reference.shareUnavailable = true;
+      }
+      return undefined;
+    };
+    const gapsWithin = (times: number[], seconds: number[]): void => {
+      seconds.forEach((s, i) => {
+        const gap = (times[i + 1] ?? Number.NaN) - (times[i] ?? Number.NaN);
+        expect(gap).toBeGreaterThanOrEqual(s * 1_000 * 0.8 - 300);
+        expect(gap).toBeLessThanOrEqual(s * 1_000 * 1.2 + 300);
+      });
+    };
+    let done = false;
+    void transferOf(w)
+      .run({ conversationId: w.conversationId, name: 'a.txt', mediaType: 'text/plain', size: 10 })
+      .then(() => {
+        done = true;
+      });
+
+    await until(w, () => opens.length >= 8, 'eight opens', 250);
+    gapsWithin(opens, [1, 2, 4, 8, 16, 30, 30]);
+
+    back = true;
+    w.server.reference.shareUnavailable = false;
+    await until(w, () => gets.length >= 6, 'six questions after the part', 250);
+    expect(w.server.uploads.filter(isPart).map((r) => r.status)).toEqual([503]);
+    gapsWithin(gets, [2, 4, 8, 16, 30]);
+
+    w.server.reference.shareUnavailable = false;
+    await until(w, () => done, 'the upload completes', 1_000);
+    expect(w.server.uploads.filter(isPart).map((r) => r.status)).toEqual([503, 204]);
+  });
 });
 
 describe('one selection is one message (T12)', () => {

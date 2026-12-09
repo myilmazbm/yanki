@@ -1,3 +1,4 @@
+using Yanki.Core.Domain;
 using Yanki.Core.Files;
 
 namespace Yanki.Files;
@@ -13,6 +14,8 @@ public sealed class FileShareStatus : IFileShareStatus
     private DateTimeOffset? _checkedAt;
     private TimeSpan? _latency;
     private FileShareProbeResult? _last;
+    private FileShareProbeResult? _callOutage;
+    private TaskCompletionSource _callOutageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <inheritdoc />
     public FileShareState State
@@ -63,7 +66,34 @@ public sealed class FileShareStatus : IFileShareStatus
     }
 
     /// <inheritdoc />
-    public void ReportUnavailable()
+    public void ReportUnavailable() => ReportUnavailable(ShareProbeStep.Root, errorCode: null);
+
+    /// <summary>
+    /// A store call found the share unreachable (<see cref="ShareBlobStore"/>): marks it unavailable at once and, when that
+    /// changes the node's known state, keeps what the call found for <see cref="FileShareMonitor"/>, which records it in
+    /// <c>file_share_checks</c> (M4, m4-lab2-findings: <c>yanki doctor</c> no longer shows the last probe's "OK" for a node
+    /// that already answers 503). Only a change of state is kept and signalled, never a call; a call that succeeds never
+    /// comes here.
+    /// </summary>
+    /// <param name="step">Where the call failed, as the probe's steps name it (a missing or unreachable root: <see cref="ShareProbeStep.Root"/>).</param>
+    /// <param name="errorCode">The HRESULT of the failure, when there was one.</param>
+    public void ReportUnavailable(ShareProbeStep step, int? errorCode)
+    {
+        lock (_gate)
+        {
+            if (_state is FileShareState.NotConfigured or FileShareState.Unavailable)
+            {
+                return;
+            }
+
+            _state = FileShareState.Unavailable;
+            _callOutage = new FileShareProbeResult(false, step, errorCode, TimeSpan.Zero, "A file call found the share unreachable.");
+            _callOutageSignal.TrySetResult();
+        }
+    }
+
+    /// <summary>Marks the share unavailable without a record (the monitor's own probe is still blocked; the probe's rule decides).</summary>
+    internal void MarkUnavailable()
     {
         lock (_gate)
         {
@@ -71,6 +101,37 @@ public sealed class FileShareStatus : IFileShareStatus
             {
                 _state = FileShareState.Unavailable;
             }
+        }
+    }
+
+    /// <summary>Completes when a store call has changed the known state to unavailable (<see cref="TakeCallOutage"/>).</summary>
+    internal Task CallOutageSignal
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _callOutageSignal.Task;
+            }
+        }
+    }
+
+    /// <summary>
+    /// What the last store call found when it changed the state to unavailable, once; null when nothing is waiting or a probe
+    /// has recorded the share's state since (the probe's result is then the newer word).
+    /// </summary>
+    internal FileShareProbeResult? TakeCallOutage()
+    {
+        lock (_gate)
+        {
+            FileShareProbeResult? found = _state == FileShareState.Unavailable ? _callOutage : null;
+            _callOutage = null;
+            if (_callOutageSignal.Task.IsCompleted)
+            {
+                _callOutageSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            return found;
         }
     }
 
@@ -92,6 +153,7 @@ public sealed class FileShareStatus : IFileShareStatus
             _last = result;
             _checkedAt = at;
             _state = result.Available ? FileShareState.Available : FileShareState.Unavailable;
+            _callOutage = null;
             _latency = result.Available ? result.Elapsed : _latency;
         }
     }

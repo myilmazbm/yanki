@@ -11,7 +11,8 @@ namespace Yanki.Server.Logging;
 /// <summary>
 /// Serilog composition. Three sinks, all optional:
 /// a human readable console (development), a rolling compact-JSON file (always, when the directory
-/// is writable) and the Windows event log for warnings and above (services).
+/// is writable) and the Windows event log for warnings and above, with the node's few closing lines (services; see
+/// <see cref="ApplicationLogClosingIds"/>).
 /// </summary>
 internal static class YankiLogging
 {
@@ -56,7 +57,11 @@ internal static class YankiLogging
             // A value the binder cannot convert is reported once, as one line without the value, by the command line
             // (stderr, and as a service the event log and yanki-startup.log). The host's own "Hosting failed to start"
             // entry would carry the binder's message, which holds the raw value (it may be a secret under a wrong key).
-            .Filter.ByExcluding(IsConfigurationValueError);
+            .Filter.ByExcluding(IsConfigurationValueError)
+            // M4 (m4-lab2-findings): the health check service's own line per failing check and probe ("Health check sql
+            // with status Unhealthy ...", Error) is not written at Warning or above; the node writes one line when its
+            // readiness changes (event 3855 and the next two). Its lines below Warning stay.
+            .Filter.ByExcluding(IsProbeCheckLine);
 
         if (bindRefusals is not null)
         {
@@ -88,14 +93,62 @@ internal static class YankiLogging
 
         if ((options.EventLog ?? isWindowsService) && OperatingSystem.IsWindows())
         {
-            configuration.WriteTo.EventLog(
-                source: LoggingOptions.EventLogSourceName,
-                manageEventSource: false,
-                formatProvider: CultureInfo.InvariantCulture,
-                restrictedToMinimumLevel: LogEventLevel.Warning,
-                eventIdProvider: new NodeEventIdProvider());
+            WriteToApplicationLog(configuration.WriteTo, WriteToEventLog);
         }
     }
+
+    /// <summary>
+    /// The Windows event log sink; what reaches it is decided by <see cref="IsApplicationLogEntry"/> and the level
+    /// <see cref="WriteToApplicationLog"/> gives it.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void WriteToEventLog(Serilog.Configuration.LoggerSinkConfiguration sink, LogEventLevel minimumLevel) =>
+        sink.EventLog(
+            source: LoggingOptions.EventLogSourceName,
+            manageEventSource: false,
+            formatProvider: CultureInfo.InvariantCulture,
+            restrictedToMinimumLevel: minimumLevel,
+            eventIdProvider: new NodeEventIdProvider());
+
+    /// <summary>
+    /// The node's own Information lines the Application log admits by their id: each closes a Warning of the node's that
+    /// went there before it, so a monitoring rule on the Warning can be closed from the same log (m4-lab2-findings, the lead's
+    /// decisions): a 3855 of a node is closed by that node's next 3857 (ready), a 4000 by its next 4001 (the share available).
+    /// Each is written once per start (the first ready answer, the first passing share check: a process cannot know what
+    /// the one before it left open) and after that only after its Warning.
+    /// </summary>
+    internal static readonly int[] ApplicationLogClosingIds =
+    [
+        Core.Diagnostics.YankiLogEventIds.ReadinessReady,
+        Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain,
+    ];
+
+    /// <summary>
+    /// Writes to the Application log's sink what it takes: Warning and above, and the node's closing lines
+    /// (<see cref="ApplicationLogClosingIds"/>) at Information. Tests pass their own sink to see what the log would get.
+    /// </summary>
+    /// <param name="writeTo">The logger configuration's sinks.</param>
+    /// <param name="sink">
+    /// Adds the sink (the event log on a node) with the lowest level it may take: Information, so that the closing lines
+    /// reach it. A test's sink takes the same level, so a sink restricted to Warning again would show in the test.
+    /// </param>
+    internal static LoggerConfiguration WriteToApplicationLog(
+        Serilog.Configuration.LoggerSinkConfiguration writeTo,
+        Action<Serilog.Configuration.LoggerSinkConfiguration, LogEventLevel> sink)
+    {
+        ArgumentNullException.ThrowIfNull(writeTo);
+        ArgumentNullException.ThrowIfNull(sink);
+        return writeTo.Logger(applicationLog =>
+            sink(applicationLog.Filter.ByIncludingOnly(IsApplicationLogEntry).WriteTo, LogEventLevel.Information));
+    }
+
+    /// <summary>True for an event the Application log takes (see <see cref="WriteToApplicationLog"/>).</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsApplicationLogEntry(LogEvent logEvent) =>
+        logEvent.Level >= LogEventLevel.Warning ||
+        (logEvent.Level == LogEventLevel.Information &&
+            NodeEventIdProvider.NodeId(logEvent) is int id &&
+            Array.IndexOf(ApplicationLogClosingIds, id) >= 0);
 
     /// <summary>Expands environment variables in a configured directory and makes the path absolute.</summary>
     /// <param name="configured">Raw <c>Yanki:Logging:Directory</c> value.</param>
@@ -135,6 +188,17 @@ internal static class YankiLogging
     /// <param name="logEvent">The event to test.</param>
     internal static bool IsConfigurationValueError(LogEvent logEvent) =>
         logEvent.Exception is not null && ConfigurationValueError.TryDescribe(logEvent.Exception, out _);
+
+    /// <summary>The health check service's category (the framework's per-check line of every probe).</summary>
+    internal const string HealthCheckCategory = "Microsoft.Extensions.Diagnostics.HealthChecks";
+
+    /// <summary>True for a line of the health check service at Warning or above (decided per probe, so never an event).</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsProbeCheckLine(LogEvent logEvent) =>
+        logEvent.Level >= LogEventLevel.Warning &&
+        logEvent.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source) &&
+        source is ScalarValue { Value: string category } &&
+        category.StartsWith(HealthCheckCategory, StringComparison.Ordinal);
 
     /// <summary>Parses a Serilog level name, falling back to Information.</summary>
     public static LogEventLevel ParseLevel(string? value) =>

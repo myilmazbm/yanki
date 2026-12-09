@@ -39,6 +39,35 @@ public sealed class BlobInfectedException : BlobStoreException
     {
     }
 
+    /// <summary>Creates the exception for Windows' code <paramref name="windowsError"/> (225 or 226).</summary>
+    public BlobInfectedException(string message, Exception? innerException, int windowsError)
+        : base(message, innerException)
+    {
+        WindowsError = windowsError;
+    }
+
+    /// <summary>
+    /// Windows' code the file system answered with: <see cref="ErrorVirusInfected"/> (225) or <see cref="ErrorVirusDeleted"/>
+    /// (226); 0 when it was not given (event 4320 names it, M4 m4-lab2-findings).
+    /// </summary>
+    public int WindowsError { get; }
+
+    /// <summary>
+    /// Windows' code behind <paramref name="ex"/>: the store's translation (<see cref="WindowsError"/>) or a raw stream's
+    /// error that carries 225 or 226 (<see cref="IsInfected"/>); 0 otherwise.
+    /// </summary>
+    public static int ErrorOf(Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        if (ex is BlobInfectedException infected)
+        {
+            return infected.WindowsError;
+        }
+
+        int code = (ex.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? ex.HResult & 0xFFFF : ex.HResult;
+        return IsInfectedCode(code) ? code : 0;
+    }
+
     /// <summary>True when <paramref name="win32Code"/> is one of the two codes.</summary>
     public static bool IsInfectedCode(int win32Code) => win32Code is ErrorVirusInfected or ErrorVirusDeleted;
 

@@ -16,8 +16,10 @@ import type { AbortSignalLike, OpenFileRequest, UploadApi, UploadState } from '.
  *   The failures in a row are counted until a part or the completion succeeds: a state read in
  *   between does not reset them (the state answers from SQL while the share may be down).
  * - `503 unavailable` is the server saying "wait" (the file share is out of reach, docs/protocol.md
- *   "Dosya hata kodları"): it does not count toward the attempts, so the upload keeps backing off at
- *   the cap for as long as the server says so and goes on by itself when it takes files again. It
+ *   "Dosya hata kodları"): it does not count toward the attempts, so the upload keeps waiting for as
+ *   long as the server says so and goes on by itself when it takes files again; the wait starts at
+ *   about 1 s, doubles to the cap (30 s, each with its spread) and stays there, and starts short
+ *   again after progress ("Pay beklerken"). It
  *   proves the request was answered, not lost, so the lost connections counted before it were not in
  *   a row: it sets their count back to zero. **While the server says it cannot take files, no file
  *   bytes go**: after a `503 unavailable` on a part or the completion the upload waits by reading its
@@ -229,7 +231,8 @@ export class Transfer {
 
   /**
    * Waits the back-off of the failures in a row; ends as `network` once those that count are too
-   * many. `503 unavailable` does not count: the wait goes on at the cap while the server says so.
+   * many. `503 unavailable` does not count: the wait doubles up to the cap and stays there while the
+   * server says so (a part or the completion that goes through starts it short again, {@link moved}).
    * No `error`: a state read said `unavailable`, which stands for that `503`.
    */
   private async backOff(error?: YankiApiError): Promise<void> {

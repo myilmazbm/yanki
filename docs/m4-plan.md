@@ -1713,6 +1713,33 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yanadır, çünkü soru bayt taşımaz: birkaç saniyelik bir kesinti kişi için birkaç saniyede biter, uzun kesinti yine
   yarım dakikada bir küçük istek tutar. İstemcinin davranışı değişmez; protokol ve işletim belgesi düzeltilir.
   Değişmeyen: düğüm 503 demeden önce parçanın gövdesini okumayı sürdürür (yanıt sırası; 2026-12-08 kararı).
+- **`m4-lab2-findings` birleşti: laboratuvarın gerçek serviste gösterdikleri kaynağında düzeltildi** (yazıldı,
+  bağımsız okundu, düzeltildi; iki karar turu da bağımsız okundu). (1) *Reddedilen kapıda tek satır, servis olarak
+  da:* neden bulundu: başlangıç düşünce düğüm durdurulmadan kapatılıyordu ve çerçeve arka plan hizmetlerinin
+  iptalini hata sayıyordu. Kendi nedeniyle düşen her başlangıç artık önce durdurmayı başlatır; hiçbir satır
+  gizlenmedi. Yöneticinin deneme başına gördüğü: 3854 ve hizmet yöneticisinin kendi olayı. (2) Olay 4320 Windows'un
+  kodunu (225 ya da 226) kendi alanında yazar. (3) *Hazırlık yoklamasının yanıtı olay değildir.* Kurallar, liderin
+  kararlarıyla: **Uyarı 3855 her zaman "hazır olması gereken düğüm hazır değil" demektir** ve düğümün bir sonraki
+  3857'si ("yeniden hazır") onu kapatır; 3857 Uygulama günlüğüne bilgi düzeyinde düşer ve her sürecin ilk hazır
+  oluşunda da yazılır (yeniden başlatma, önceki sürecin açık bıraktığı uyarıyı kapatır). Beklenen "hazır değil"
+  uyarı değildir: açılışın ilk 60 saniyesi (süre düğümün başlangıcından sayılır; hâlâ hazır değilse uyarı o zaman
+  yazılır) ve tek başına istenmiş boşaltma yalnız JSON günlüğüne yazılır. Hazır değilken on dakikada bir hatırlatma
+  (3856). Bir dakikanın içinde gidip gelen denetim dakikada en çok bir uyarı yazar (değişiklik sayısıyla); böylece
+  yarı zamanlı 503 veren düğüm görünmez kalmaz. Bir denetim beklenmeyen bir hata fırlatırsa uyarı yalnız türünü
+  söyler, hatanın kendisi bilgi düzeyinde bir kez yazılır (3858). Yoklama isteklerinin satırları hiçbir zaman uyarı
+  düzeyinde yazılmaz. Payın "ulaşılabilir" satırı (4001) uyarısını (4000) aynı kuralla kapatır ve her sürecin ilk
+  geçen denetiminde de yazılır. Sağlıklı yoklamanın maliyeti değişmedi (bir uçucu okuma). (4) Payın bilinen durumu
+  bir dosya çağrısıyla değiştiği anda kayda yazılır; `doctor` kesintiyi artık bir yoklama aralığı geç görmez. Yoklama
+  kuralı değişmedi. (5) Kurulum betiği yalnız adlı parametre alır (laboratuvardaki hatanın asıl nedeni konumla
+  bağlanan bir sözcüktü), kurulum ve veri klasörlerini tam yola çevirir ve hangi yolu aldığını söyler, ağ sürücüsünü
+  reddeder; 2 koduyla biterken "yeniden başlatın" demez. (6) Payı beklerken istemcinin bekleyişi (1, 2, 4, 8, 16, 30
+  sn; yayılımıyla) protokolde ve işletim belgesinde yazılıdır; çekirdeğin testi sırayı sabitler; istemcinin davranışı
+  değişmedi.
+  Kabul edilenler: düğüm durdurulurken açık kalan uyarı bir sonraki açılışın 3857'sine dek açık kalır; bir dakikanın
+  sonunda başka bir denetim düşmüşse uyarı o anki denetimleri adlandırır (sayı tutulan değişiklikleri içerir).
+  Laboratuvarda görülmesi gerekenler (sonraki pencere): yeni satırların gerçek servisteki görünümü ve kurulum betiğinin
+  yeni denetimleri.
+- **`main` doğrulandı** (2026-12-09 12:11Z, `4f08bd3f`: .NET 1.996 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

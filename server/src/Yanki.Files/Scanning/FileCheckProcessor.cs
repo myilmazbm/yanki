@@ -204,9 +204,9 @@ public sealed class FileCheckProcessor(
         {
             info = await blobs.GetInfoAsync(subject.ObjectKey, cancellationToken).ConfigureAwait(false);
         }
-        catch (BlobInfectedException)
+        catch (BlobInfectedException ex)
         {
-            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, ex.WindowsError, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsShareError(ex))
         {
@@ -217,16 +217,16 @@ public sealed class FileCheckProcessor(
         {
             // Not at its final key: complete has not moved it yet (its temporary object is there), or the content is gone
             // from a reachable share (neither object is there, twice; m4-files-av (d) 2), or the file system refuses it.
-            ContentPresence presence = await ContentProbe.ProbeAsync(
+            ContentLook look = await ContentProbe.ProbeAsync(
                 blobs,
                 services.GetService<IFileShareStatus>(),
                 [BlobKeys.Temporary(subject.Id), subject.ObjectKey],
                 services.GetService<ContentProbePause>() ?? new ContentProbePause(time, ContentProbePause.DefaultLength),
                 cancellationToken).ConfigureAwait(false);
-            return presence switch
+            return look.Presence switch
             {
                 ContentPresence.Gone => await EndContentMissingAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false),
-                ContentPresence.Infected => await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false),
+                ContentPresence.Infected => await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, look.WindowsError, cancellationToken).ConfigureAwait(false),
                 _ => new CheckResult(CheckOutcome.NotStoredYet),
             };
         }
@@ -271,15 +271,15 @@ public sealed class FileCheckProcessor(
         {
             (matched, whole) = await ReadAsync(subject, buffer, cancellationToken).ConfigureAwait(false);
         }
-        catch (BlobInfectedException)
+        catch (BlobInfectedException ex)
         {
-            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, ex.WindowsError, cancellationToken).ConfigureAwait(false);
         }
         catch (IOException ex) when (BlobInfectedException.IsInfected(ex))
         {
             // Refused in the middle of the read, after the open: the stream is the file system's own, so the code arrives
             // untranslated. Harmful all the same, never a share outage.
-            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, cancellationToken).ConfigureAwait(false);
+            return await EndInfectedAsync(subject, claim, FileContentLoss.Sites.Check, BlobInfectedException.ErrorOf(ex), cancellationToken).ConfigureAwait(false);
         }
         catch (BlobNotFoundException)
         {
@@ -400,12 +400,12 @@ public sealed class FileCheckProcessor(
     /// <c>file-system</c>, events 4301 and 4320, the admin list). A row gone or condemned is left alone; a row already
     /// harmful is only tidied.
     /// </summary>
-    public async Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, CancellationToken cancellationToken)
+    public async Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, int windowsError, CancellationToken cancellationToken)
     {
         CheckSubject? subject = await store.LoadAsync(attachmentId, cancellationToken).ConfigureAwait(false);
         return subject is null
             ? new CheckResult(CheckOutcome.Gone)
-            : await EndInfectedAsync(subject, claim: null, site, cancellationToken).ConfigureAwait(false);
+            : await EndInfectedAsync(subject, claim: null, site, windowsError, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -432,7 +432,7 @@ public sealed class FileCheckProcessor(
     /// removal at both keys and of a thumbnail's (a failure is the sweeper's harmful pass). All of it follows a committed
     /// final state, so none of it takes a caller's token (<see cref="AfterCommit"/>).
     /// </summary>
-    public async Task<CheckResult> FinishRefusedUploadAsync(Guid attachmentId, string site)
+    public async Task<CheckResult> FinishRefusedUploadAsync(Guid attachmentId, string site, int windowsError)
     {
         CheckSubject? subject = await store.LoadAsync(attachmentId, AfterCommit).ConfigureAwait(false);
         if (subject is not { State: ScanStatus.Infected })
@@ -440,7 +440,7 @@ public sealed class FileCheckProcessor(
             return new CheckResult(CheckOutcome.Gone);
         }
 
-        FileContentLoss.LogInfected(logger, subject.Id, site);
+        FileContentLoss.LogInfected(logger, subject.Id, site, windowsError);
         FileScanMetrics.Verdict(ScanStatus.Infected, null, subject.Kind);
         FileScanLog.Harmful(logger, subject.Id);
         await RemoveHarmfulContentAsync(subject, sha256: null, HarmfulFinding.FromFileSystem(site)).ConfigureAwait(false);
@@ -478,7 +478,7 @@ public sealed class FileCheckProcessor(
         return result;
     }
 
-    private async Task<CheckResult> EndInfectedAsync(CheckSubject subject, ClaimedJob? claim, string site, CancellationToken cancellationToken)
+    private async Task<CheckResult> EndInfectedAsync(CheckSubject subject, ClaimedJob? claim, string site, int windowsError, CancellationToken cancellationToken)
     {
         if (subject.State == ScanStatus.Infected)
         {
@@ -486,7 +486,7 @@ public sealed class FileCheckProcessor(
             return new CheckResult(CheckOutcome.AlreadyDecided, subject.State);
         }
 
-        FileContentLoss.LogInfected(logger, subject.Id, site);
+        FileContentLoss.LogInfected(logger, subject.Id, site, windowsError);
         return await CommitAsync(subject, ScanStatus.Infected, null, subject.Sha256 is { Length: 32 } sha ? sha.ToArray() : null, claim, HarmfulFinding.FromFileSystem(site), cancellationToken)
             .ConfigureAwait(false);
     }

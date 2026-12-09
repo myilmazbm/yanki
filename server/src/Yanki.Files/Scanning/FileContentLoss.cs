@@ -21,6 +21,11 @@ public enum ContentPresence
     Unknown,
 }
 
+/// <summary>What <see cref="ContentProbe"/> found, with Windows' code when the file system refused an object as infected.</summary>
+/// <param name="Presence">What was found.</param>
+/// <param name="WindowsError">225 or 226 for <see cref="ContentPresence.Infected"/> (event 4320 names it); 0 otherwise.</param>
+public readonly record struct ContentLook(ContentPresence Presence, int WindowsError = 0);
+
 /// <summary>
 /// The pause between <see cref="ContentProbe"/>'s two looks, on the caller's clock: long enough for a share that is failing
 /// over (to another DFS target, another cluster node) to be seen as down by the store's calls or the share probe before a
@@ -73,7 +78,7 @@ public static class ContentProbe
     /// <param name="keys">The upload's objects, the temporary one first.</param>
     /// <param name="pause">The pause between the looks.</param>
     /// <param name="cancellationToken">Cancels the look.</param>
-    public static async Task<ContentPresence> ProbeAsync(
+    public static async Task<ContentLook> ProbeAsync(
         IBlobStore blobs,
         IFileShareStatus? share,
         IReadOnlyList<string> keys,
@@ -83,8 +88,8 @@ public static class ContentProbe
         ArgumentNullException.ThrowIfNull(blobs);
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(pause);
-        ContentPresence first = await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
-        if (first != ContentPresence.Gone)
+        ContentLook first = await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
+        if (first.Presence != ContentPresence.Gone)
         {
             return first;
         }
@@ -95,11 +100,11 @@ public static class ContentProbe
         return await LookAsync(blobs, share, keys, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<ContentPresence> LookAsync(IBlobStore blobs, IFileShareStatus? share, IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    private static async Task<ContentLook> LookAsync(IBlobStore blobs, IFileShareStatus? share, IReadOnlyList<string> keys, CancellationToken cancellationToken)
     {
         if (share is { IsAvailable: false })
         {
-            return ContentPresence.Unknown;
+            return new ContentLook(ContentPresence.Unknown);
         }
 
         foreach (string key in keys)
@@ -108,11 +113,11 @@ public static class ContentProbe
             {
                 Stream stream = await blobs.OpenReadAsync(key, cancellationToken).ConfigureAwait(false);
                 await stream.DisposeAsync().ConfigureAwait(false);
-                return ContentPresence.Present;
+                return new ContentLook(ContentPresence.Present);
             }
-            catch (BlobInfectedException)
+            catch (BlobInfectedException ex)
             {
-                return ContentPresence.Infected;
+                return new ContentLook(ContentPresence.Infected, ex.WindowsError);
             }
             catch (BlobNotFoundException)
             {
@@ -120,11 +125,11 @@ public static class ContentProbe
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                return ContentPresence.Unknown;
+                return new ContentLook(ContentPresence.Unknown);
             }
         }
 
-        return share is { IsAvailable: false } ? ContentPresence.Unknown : ContentPresence.Gone;
+        return new ContentLook(share is { IsAvailable: false } ? ContentPresence.Unknown : ContentPresence.Gone);
     }
 }
 
@@ -141,7 +146,7 @@ public sealed record LostUpload(Guid Id, AttachmentKind Kind, Guid? ThumbnailOf,
 /// <summary>
 /// Content that the file system's protection took (m4-files-av (d); docs/operations.md 13.1 and 14): the one place every
 /// caller (complete, a part, the check job, download and preview, the sweeper) ends such a file. An object refused as
-/// infected ends <b>harmful</b> by the documented path (<see cref="FileCheckProcessor.EndInfectedAsync(Guid, string, CancellationToken)"/>:
+/// infected ends <b>harmful</b> by the documented path (<see cref="FileCheckProcessor.EndInfectedAsync(Guid, string, int, CancellationToken)"/>:
 /// the verdict writer's rule, the content's removal, the <c>file.harmful</c> audit line with the finding
 /// <c>file-system</c> and where, events 4301 and 4320, the admin list); a pending file whose content is gone from a
 /// reachable share ends "could not be scanned" (<see cref="ScanDetail.ContentMissing"/>, event 4321) at once. A file
@@ -177,9 +182,12 @@ public sealed class FileContentLoss(
         public const string Sweeper = "sweeper";
     }
 
-    /// <summary>Ends <paramref name="attachmentId"/> harmful: the file system refused it at <paramref name="site"/>.</summary>
-    public Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, CancellationToken cancellationToken) =>
-        processor.EndInfectedAsync(attachmentId, site, cancellationToken);
+    /// <summary>
+    /// Ends <paramref name="attachmentId"/> harmful: the file system refused it at <paramref name="site"/> with Windows' code
+    /// <paramref name="windowsError"/> (225 or 226; <see cref="BlobInfectedException.WindowsError"/>).
+    /// </summary>
+    public Task<CheckResult> EndInfectedAsync(Guid attachmentId, string site, int windowsError, CancellationToken cancellationToken) =>
+        processor.EndInfectedAsync(attachmentId, site, windowsError, cancellationToken);
 
     /// <summary>Ends a pending <paramref name="attachmentId"/> "could not be scanned": its content is gone (confirmed by <see cref="ContentProbe"/>).</summary>
     public Task<CheckResult> EndContentMissingAsync(Guid attachmentId, string site, CancellationToken cancellationToken) =>
@@ -190,8 +198,8 @@ public sealed class FileContentLoss(
     /// (<see cref="Uploads.UploadStore.RecordRefusedAsync"/>): ends it as every harmful file ends, and it is in the harmful list.
     /// It follows the commit, so no caller can cancel it.
     /// </summary>
-    public Task<CheckResult> FinishRefusedUploadAsync(Guid uploadId, string site) =>
-        processor.FinishRefusedUploadAsync(uploadId, site);
+    public Task<CheckResult> FinishRefusedUploadAsync(Guid uploadId, string site, int windowsError) =>
+        processor.FinishRefusedUploadAsync(uploadId, site, windowsError);
 
     /// <summary>The sweeper's harmful pass: a missing audit line of a harmful row (<see cref="FileCheckProcessor.RecordMissedHarmfulAuditAsync"/>).</summary>
     public Task<MissedAudit> RecordMissedHarmfulAuditAsync(Guid attachmentId, DateTime decidedBefore, CancellationToken cancellationToken) =>
@@ -204,10 +212,10 @@ public sealed class FileContentLoss(
     /// The cancel is committed, so no caller can cancel this. A process that ends before the line is written leaves no
     /// row for anyone to find: that line is lost (a thumbnail, or a session another request had already ended).
     /// </summary>
-    public async Task RecordUploadInfectedAsync(LostUpload upload, string site)
+    public async Task RecordUploadInfectedAsync(LostUpload upload, string site, int windowsError)
     {
         ArgumentNullException.ThrowIfNull(upload);
-        LogInfected(logger, upload.Id, site);
+        LogInfected(logger, upload.Id, site, windowsError);
         var subject = new CheckSubject(
             upload.Id,
             upload.Kind,
@@ -233,7 +241,8 @@ public sealed class FileContentLoss(
     /// <summary>An upload whose temporary object disappeared before any attachment row existed (the caller has cancelled it): event 4321.</summary>
     public void RecordUploadContentMissing(Guid uploadId, string site) => LogContentMissing(logger, uploadId, site);
 
-    internal static void LogInfected(ILogger logger, Guid id, string site) => FileScanLog.FileSystemInfected(logger, id, site);
+    internal static void LogInfected(ILogger logger, Guid id, string site, int windowsError) =>
+        FileScanLog.FileSystemInfected(logger, id, site, windowsError);
 
     internal static void LogContentMissing(ILogger logger, Guid id, string site) => FileScanLog.ContentMissing(logger, id, site);
 }
