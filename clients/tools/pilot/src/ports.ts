@@ -97,12 +97,27 @@ export function reservedSentence(what: string, port: number, range: PortRange): 
 }
 
 /**
- * Refuses (throws the sentence) when the pilot's node port is excluded now. The supervisor's
- * control and seat ports are not checked: they are not kept, each supervisor start asks Windows
- * for a free one (`listen(0)`), and Windows never hands out an excluded port.
+ * Refuses (throws the sentence) when the pilot's node port is excluded now. The check is an early
+ * warning only: when the ranges cannot be read (policy, a timeout under load) it says so in one
+ * line and the command goes on. The supervisor's control and seat ports are not checked: they are
+ * not kept, each supervisor start asks Windows for a free one (`listen(0)`), and Windows never
+ * hands out an excluded port.
  */
-export async function refuseReservedNodePort(port: number): Promise<void> {
-  const range = rangeHolding(port, await readExcludedRanges());
+export async function refuseReservedNodePort(
+  port: number,
+  say: (line: string) => void = console.log,
+  read: () => Promise<PortRange[]> = readExcludedRanges,
+): Promise<void> {
+  let ranges: PortRange[];
+  try {
+    ranges = await read();
+  } catch (error) {
+    say(
+      `could not read Windows' excluded port ranges (${error instanceof Error ? error.message : String(error)}); the node port is not checked`,
+    );
+    return;
+  }
+  const range = rangeHolding(port, ranges);
   if (range !== undefined) throw new Error(reservedSentence("pilot's node", port, range));
 }
 
