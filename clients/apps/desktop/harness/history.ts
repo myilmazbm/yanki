@@ -8,7 +8,7 @@
 // (the person's own send moves their read cursor). Each sender keeps to the node's per-user send budget (10 a second,
 // burst 30): a RATE_LIMITED answer is waited out by its retryAfterMs and the same clientMsgId is sent again.
 // The bodies are short to long Turkish sentences from a fixed generator (the same text every run).
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Failure } from './lib.ts';
 import type { Rig } from './rig.ts';
@@ -82,6 +82,53 @@ function bodies(seed: number): () => string {
   };
 }
 
+/**
+ * A UUIDv7 for the frames' `rid`, `clientMsgId` and `deviceId` (docs/protocol.md: every client frame that awaits an
+ * answer carries a unique rid as a UUIDv7): 48 bits of Unix milliseconds, then a 12-bit counter in rand_a that keeps
+ * the ids of one millisecond in order (and moves to the next millisecond when it runs out), then random bits.
+ */
+let lastMs = 0;
+let counter = 0;
+function uuidv7(): string {
+  let ms = Date.now();
+  if (ms > lastMs) counter = 0;
+  else {
+    ms = lastMs;
+    counter++;
+    if (counter > 0xfff) {
+      ms++;
+      counter = 0;
+    }
+  }
+  lastMs = ms;
+  const b = randomBytes(16);
+  b.writeUIntBE(ms, 0, 6);
+  b[6] = 0x70 | (counter >> 8);
+  b[7] = counter & 0xff;
+  b[8] = 0x80 | ((b[8] ?? 0) & 0x3f);
+  const h = b.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/**
+ * One device id per seeded user and rig: the two `addMessages` calls of a run (before and after the pictures) open
+ * their senders again, and a new id each time would leave one more device on the account per Hello.
+ */
+const devices = new WeakMap<Rig, Map<number, string>>();
+function deviceOf(rig: Rig, ordinal: number): string {
+  let map = devices.get(rig);
+  if (map === undefined) {
+    map = new Map();
+    devices.set(rig, map);
+  }
+  let id = map.get(ordinal);
+  if (id === undefined) {
+    id = uuidv7();
+    map.set(ordinal, id);
+  }
+  return id;
+}
+
 interface Pending {
   readonly resolve: (frame: Record<string, unknown>) => void;
 }
@@ -137,11 +184,11 @@ class Sender {
       sender.hello = { resolve };
       ws.send(
         JSON.stringify({
-          rid: randomUUID(),
+          rid: uuidv7(),
           hello: {
             protoVersion: 1,
             token: rig.token(ordinal),
-            deviceId: randomUUID(),
+            deviceId: deviceOf(rig, ordinal),
             client: { platform: 'web', appVersion: 'desktop-harness', os: 'windows', locale: 'tr' },
           },
         }),
@@ -154,7 +201,7 @@ class Sender {
 
   private request(body: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (this.closed) return Promise.resolve({ closed: true });
-    const rid = randomUUID();
+    const rid = uuidv7();
     return new Promise((resolve) => {
       this.pending.set(rid, { resolve });
       this.ws.send(JSON.stringify({ rid, ...body }));
@@ -163,7 +210,7 @@ class Sender {
 
   /** Sends one message; waits out RATE_LIMITED and UNAVAILABLE with the same clientMsgId. Returns its seq. */
   async send(conversationId: string, body: string): Promise<number> {
-    const clientMsgId = randomUUID();
+    const clientMsgId = uuidv7();
     for (let attempt = 0; attempt < 200; attempt++) {
       const answer = await this.request({ sendMessage: { conversationId, clientMsgId, body } });
       const ack = answer.ack as { seq?: string } | undefined;
