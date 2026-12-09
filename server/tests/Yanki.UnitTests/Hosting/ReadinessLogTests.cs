@@ -239,8 +239,10 @@ public sealed class ReadinessLogTests
 
         // The share monitor's lines: 4001 (after a 4000) is admitted by its id, its first check's 4003 is not.
         Microsoft.Extensions.Logging.ILogger share = factory.CreateLogger("Yanki.Files.FileShareMonitor");
-        share.Log(LogLevel.Information, new EventId(YankiLogEventIds.FileShareAvailableAtStart), "The file share is available.");
-        share.Log(LogLevel.Information, new EventId(YankiLogEventIds.FileShareAvailableAgain), "The file share is available again.");
+        EventId atStart = YankiLogEventIds.FileShareAvailableAtStart;
+        EventId again = YankiLogEventIds.FileShareAvailableAgain;
+        share.Log(LogLevel.Information, atStart, "The file share is available.");
+        share.Log(LogLevel.Information, again, "The file share is available again.");
 
         Assert.Equal(
             [

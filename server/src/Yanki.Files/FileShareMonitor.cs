@@ -136,7 +136,9 @@ public sealed partial class FileShareMonitor(
             }
             else
             {
-                LogUnavailable(logger, result.FailedStep?.ToString() ?? "unknown", result.ErrorCode ?? 0);
+                string step = result.FailedStep?.ToString() ?? "unknown";
+                int code = result.ErrorCode ?? 0;
+                LogUnavailable(logger, step, code);
             }
 
             _lastAvailable = result.Available;
@@ -164,7 +166,8 @@ public sealed partial class FileShareMonitor(
             // The record is for yanki doctor only; the status above is what the node acts on.
             if (!_recordFailing)
             {
-                LogRecordFailed(logger, ex.GetType().Name);
+                string error = ex.GetType().Name;
+                LogRecordFailed(logger, error);
                 _recordFailing = true;
             }
         }
