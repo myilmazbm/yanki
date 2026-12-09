@@ -467,23 +467,29 @@ yüzey başına art arda yapıldı ve beşinci art arda geçen koşuda durdu (en
 artı iki parça, 116,78 MB. "Parça baytları" proxy'nin aldığı parça gövdeleridir (kesilen istekler dahil). "Her parça bir kez"
 düğümün 2xx yanıtından sayılır (`acceptedPerPart`). Tarama sınama düğümünün sahte tarayıcısıdır (`clean`).
 
-**Satır 2 (bu makinedeki iki yüzey): kesinti akışlarında sağlandı, satırın tamamı değil.** Masaüstünde d01–d05, web'de w01–w05 ilk koşudan başlayarak art arda beş
+**Satır 2: sağlandı** (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`, 2026-12-10). Satır üç kanıtla
+karşılanır; bu kayıt yalnız birincisini taşır:
+- *Yükleme kesintiden kurtulur (bu kayıt): sağlandı*, masaüstünde ve web'de, aşağıdaki koşularla.
+- *Yüklemeden sonra önizleme görünür:* web akışı F2'de gösterilir (`clients/apps/web/e2e/flows/files-verdicts.flow.ts`,
+  kesintisiz; her doğrulamada ve CI'da koşar). Bu kaydın akışında gösterilmedi: akışın dosyası rastgele baytlardır, önizleme
+  yalnız resimler içindir ve göndericinin istemcisi üretir (K12); akış mesajın oluştuğunu ve taramanın bittiğini (kutunun
+  "temiz" durumu) denetler.
+- *Düğüm değişimi:* sunucu bütünleştirme testinde gösterilir (`UploadTwoNodeTests`: kesilen parça ve parçanın ortasında giden
+  düğüm, tamamlama öteki düğümde; düzgün durdurma). Bu kaydın konusu değildir.
+
+Adlı sınır: küçük resmin kendi yüklemesi kesinti altında gösterilmedi (aynı yükleme modülünün tek parçalı yoludur).
+
+Kesinti akışlarının sonuçları. Masaüstünde d01–d05, web'de w01–w05 ilk koşudan başlayarak art arda beş
 gürültülü koşu geçti; başarısız ya da yinelenen koşu yok. Sessiz koşu (s02) iki yüzeyde de geçti: düğüm durgun parçayı logladı
 (olay 4012), yarıda kesilen ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderilen parça masaüstünde 54,2, web'de 60,8 sn'de
 kabul edildi (akışın sınırı 91 sn; kural yokken, 10 sn'lik kesintilerle, ilk istek ancak 324 sn sonra bitmişti: README). On iki koşunun hepsinde: parça baytları en çok
 104,32 MB (sınır 116,78), on iki parçanın her biri düğüme bir kez kabul ettirildi, paydaki dosyanın SHA-256'sı kaynağınkine eşit,
-dosyayı tek bir mesaj taşır, tarama `clean` bitti ve gönderenin kutusu "temiz" gösterdi. Planın 2. satırı "tarama biter ve
-önizleme görünür" der: akışın dosyası rastgele baytlardır, görüntü önizlemesi yoktur; akış dosya kutusunun "temiz" durumunu
-denetler. Önizleme kısmı bu kayıtta gösterilmedi; nerede gösterileceği (görüntü dosyasıyla bir kesinti koşusu ya da var olan bir
-sınama) liderin kararıdır. Planın "düğüm değişimi" sunucu bütünleştirme testidir, bu kaydın konusu değildir; satır kapanırken o
-sınama ayrıca anılmalıdır.
+dosyayı tek bir mesaj taşır, tarama `clean` bitti ve gönderenin kutusu "temiz" gösterdi.
 
-**İlk koşu kuralı (açık; liderin kararı).** Kaydın baştaki kuralı "durum değişikliğinden sonraki ilk koşu kayda girmez" der. Bu
-akışlara uygulanmadı ve bölüm C bunu yazmamıştı. Sayılan üç koşu, bir yapıdan ya da durum değişikliğinden sonraki ilk koşudur:
-d01 kesinti akışlarının ilk koşusudur (kabuğun ve web'in yapılarından ve m01'den sonra), w01 web yüzeyinin ilk koşusu, s02 sessiz
-kipin ilk ve tek koşusu. Kural bu geçer/kalır akışlarına uygulanırsa her yüzeyin art arda kayıtlı geçen koşusu dörttür (d02–d05,
-w02–w05) ve sessiz koşu kayıt dışı kalır; her yüzeyde bir gürültülü koşu daha, sessiz kip için de bir koşu daha gerekir.
-Uygulanmazsa kayıt istisnayı ve gerekçesini yazar.
+**İlk koşu kuralı bu akışlara uygulanmaz (planın girdisi).** Kaydın baştaki "durum değişikliğinden sonraki ilk koşu kayda
+girmez" kuralı süre ölçen koşular içindir; geçti/kaldı diyen kesinti akışlarında soğuk başlangıç yalnız başarısızlığı
+kolaylaştırır. Bu yüzden bir yapıdan ya da durum değişikliğinden sonraki ilk koşular da sayıldı: d01 (kabuğun ve web'in
+yapılarından ve m01'den sonra), w01 (web yüzeyinin ilk koşusu) ve s02 (sessiz kipin ilk ve tek koşusu).
 
 Hiçbir kabuk sert bitirilmedi (kesinti akışları kabuğu `--quit` ile kapatır); her koşudan sonra çalışan `yanki-desktop.exe`,
 `yanki-testnode.exe` ya da `yanki.exe` yoktu. Kayda girmeyen bir çağrı: 21:04:30Z'de sessiz koşunun ilk çağrısı (s01), benim
