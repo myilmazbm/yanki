@@ -737,7 +737,9 @@ function Read-Shortcut {
     # The child's error text comes back on its standard error. Windows PowerShell 5.1 makes each such line of a native
     # command redirected with 2>&1 an error record, and under the script's 'Stop' the first one ended the whole script
     # instead of this function's failure reaching the caller as Error (PowerShell 7 does not). 'Continue' here, in this
-    # function's scope only, keeps the lines as text in $out under both editions.
+    # function's scope only, keeps the lines as text in $out under both editions. CI exercises only the success path
+    # (the shortcuts an installed product left, read by both callers); this failure path was shown by hand, with the helper alone
+    # and a missing shortcut, under 5.1 and 7 (m4-desktop-budgets-history), and CI will not show it if it breaks again.
     $ErrorActionPreference = 'Continue'
     $out = @(& (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand $encoded 2>&1 | ForEach-Object { "$_" })
     $exit = $LASTEXITCODE
