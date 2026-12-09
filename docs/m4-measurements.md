@@ -21,7 +21,7 @@ Yapılamayan ölçüm "yapılamadı" diye nedeniyle yazılır.
 Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni küme başlar. Bir sütun bir kümedir; "Ne yazılır"
 sütunu kuraldır.
 
-| Kalem | Ne yazılır | Veri adımları (bölüm A: yedek, 4, 5, bölüm 8 adım 7; 2026-12-09 12:55–… UTC) | Satır 8 (3.4) | Masaüstü (6, 7) |
+| Kalem | Ne yazılır | Veri adımları (bölüm A: yedek, 4, 5, bölüm 8 adım 7; 2026-12-09 12:55–15:04 UTC) | Satır 8 (3.4) | Masaüstü (6, 7) |
 |---|---|---|---|---|
 | Yapı | commit, Release, `server/Yanki.slnx` 0 uyarı; "önce" ölçümünün yapısı ayrıca, bölüm 4 | `main` `260c6bad`, Release, `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0 uyarı 0 hata, bir kez derlendi. Daldaki sonraki commit'ler yalnız belge ve rapordur, kodu değiştirmez; sonraki bölümler yeniden derlemez. "Önce" aracı: 4.3 | | |
 | Makine | mantıksal işlemci ve fiziksel çekirdek sayısı, bellek; model adı yazılmaz | 32 mantıksal işlemci, 16 fiziksel çekirdek, 127 GiB bellek (136.592.662.528 bayt) | | |
@@ -32,7 +32,7 @@ sütunu kuraldır.
 | Oturumlar | tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions` | Göçten sonra SQL'den okundu (13:01Z): 15.050 oturum, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek geçerli (90 günlük mutlak ömür; son görülme 2026-12-04, 30 günlük kayan ömür içinde). Yenilenmedi | | |
 | Dosya payı | sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb` | — | | |
 | Tarayıcı | gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar | — | | |
-| Arama süreçleri | iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7 | SEARCHROW | | |
+| Arama süreçleri | iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7 | Bölüm 8, adım 7 (`search up --name m3pair --root <küme klasörü> --count 2 --ready-timeout 8h`, M4'ün yapısı; `--ready-timeout` varsayılan 4 sa yerine verildi, ~115M belge için): 13:02:09'da başladı. İki süreç de açılışta biçim 4 dizini reddetti ("format 4, this version reads 5", olay 3616) ve SQL'den yeniden kurdu (3603, 3604, 3605). İkisi de 15:03:58'de bitti: 115.516.927 belge (veritabanının o anki mesaj sayısı), tarama 7.306 sn, kurma 7.307–7.308 sn; `up` ikisini de 7.322 sn sonra hazır buldu. Yeni dizinler 34.136.897.584 bayt (her biri); eski biçim 4 dizinleri 34.127.016.527 ve 34.574.319.104 bayttı, ürün yeniden kurmadan sonra onları sildi. Sistem diskinde boş alan başta 220,5 GB, sonda 223,0 GB. Yeniden kurma iki süreçte yan yana koştu (16-31), yanında yük yoktu. Süreçler hazır ve canlı beslemeyle çalışır bırakıldı (mesh kapalı, sorgu almaz) | | |
 | Yanında çalışan | pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag` | Pilot durmuş (2026-12-09 02:03Z'den beri, kalıcı). Sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu. Başka paket yoktu; `machine-reserved.flag` liderin, bu paket için | | |
 | Güç planı | okunur, değiştirilmez | "Yüksek performans" (okundu) | | |
 | Günlük düzeyi | `Information` | `Information` (arama süreçleri ve `yanki migrate`) | | |
