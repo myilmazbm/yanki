@@ -1,5 +1,15 @@
 # M4 ölçüm kaydı
 
+Durum (2026-12-10, liderin kararlarından sonra): kayıtlı sıranın bütün adımları yapıldı ve kayıtlıdır: veri adımları (yedek,
+4.3, 5, bölüm 1), satır 8 (3.4), satır 2 (6), satır 7 (7). **Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu
+sınırı)**; yazılı kuralın dar okumasıyla bu makinede belirlenemedi, kayıt bunu da yazar (3.4). **Satır 2: sağlandı**, üç
+kanıtla: kesinti akışları bu kayıttadır, yüklemeden sonra önizleme web akışı F2'de, düğüm değişimi sunucu bütünleştirme
+testindedir; küçük resmin kendi yüklemesi kesinti altında gösterilmedi (6). **Satır 7: sağlandı**, ölçüldüğü koşulla: beş
+birebir konuşma, kısa geçmiş; uzun geçmiş ve medya ölçülmedi (7). Kararlar ve gerekçeleri planın "Liderin ölçüm kararları"
+girdisindedir (`docs/m4-plan.md`, 2026-12-10; başlığı "Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da
+gerekçeleriyle buraya yazıldı …)"); kayıt onları bu girdiyle anar. Bu kayıtta yazılmayan: laboratuvar bölümlerinin açık
+kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir.
+
 Durum (2026-12-09, `m4-measure` bölüm A): kayıtlı sıranın veri adımları yapıldı. Yedek alındı ve doğrulandı, "önce" ve
 "sonra" okumaları (4.3), M4 göçü (5) ve iki arama dizininin biçim 5'e yeniden kurulması (bölüm 1) kayıtlıdır. Satır 8
 (3.4) ile masaüstü satırları (6, 7) henüz kaydedilmedi.
@@ -8,24 +18,16 @@ Durum (2026-12-09, `m4-measure` bölüm B): satır 8'in kayıt dışı ilk koşu
 koşmadığı için durduruldu (3.4). Araç düzeltildikten sonra (`m4-testnode-runtime`) küme baştan koşuldu: yeni bir kayıt dışı
 ilk koşu (M0) ve altı koşu (M1–M6). Yedi koşunun hepsinde aracın bütün denetimleri geçti.
 
-Durum (2026-12-09, `m4-measure` bölüm B'nin devamı): liderin kararıyla geçerliliğin birimi evredir (bölüm 2) ve Defender'ın
-tarama motoru ölçülen yolun parçasıdır. M1–M6 evre evre yeniden yargılandı: yükleme evresi M1, M2, M3, M5, M6'da, kararlı
-pencerenin geri kalanı yalnız M1 ve M2'de geçerli. Eksik üçüncü örnek için örnek yeniden başlatıldı, kayıt dışı N0'dan sonra
-ilk kayıtlı koşu N1 iki evresiyle geçerli ve geçti. **Satır 8: liderin kararını bekliyor** (3.4). Liderin 2026-12-09 akşamki
-kararlarıyla (bölüm 2) sağlandı: yükleme evresi M1, M2, M3; geri kalanı M1, M2, N1. Dalda yazılı kurallarla (planın §6'sı, M3
-kaydının 8.1'i, görevin 8. kararı) yapılamadı: N1 sekiz denemenin ötesinde, ayrı bir kümedendir ve M0–M6'da geri kalanın yalnız
-iki geçerli örneği vardır. Sonucu değiştiren iki karar (ek koşular, kümeler arası birleşme) plana henüz yazılmadı.
+Durum (2026-12-09, `m4-measure` bölüm B'nin devamı): liderin kararıyla geçerliliğin birimi evredir ve Defender'ın tarama
+motoru ölçülen yolun parçasıdır (bölüm 2). M1–M6 evre evre yeniden yargılandı: yükleme evresi M1, M2, M3, M5, M6'da, kararlı
+pencerenin geri kalanı yalnız M1 ve M2'de geçerli. Liderin tanıdığı ek koşularla örnek yeniden başlatıldı, kayıt dışı N0'dan
+sonra ilk kayıtlı koşu N1 iki evresiyle geçerli ve geçti. Satır 8'in hükmü yukarıda ve 3.4'tedir.
 
-Durum (2026-12-09, `m4-measure` bölüm C): masaüstü satırları kayıtlıdır. **Satır 7: sağlandı** (üç geçerli
-`measure.ts --recorded` koşusunun, m01–m03, en kötüsüyle: açılış ortancalarının en yükseği 0,724 sn, özel çalışma kümelerinin en
-büyüğü 137,8 MB, beş birebir konuşmada, açılışlarda akışta 3–4 satırla; bölüm 7; aşağıdaki "en az üç geçerli koşu" kuralı bu
-satıra da uygulandı, liderin 10. kararındaki "bir kez"i lider düzeltti). Açık olan iki soru liderindir (bölüm 7): bu bellek
-koşulunun planın "mesajlaşmada"sını karşılayıp karşılamadığı ve ilk koşu kuralının okunuşu (m01 ve m02 bir yapıdan hemen sonra
-koştu). **Satır 2: kesinti akışlarında sağlandı, satırın tamamı değil** (masaüstünde ve web'de art arda beşer
-gürültülü koşu ve birer sessiz koşu, hepsi geçti; bölüm 6). Satırın "önizleme görünür" kısmı gösterilmedi: akışın dosyası
-rastgele baytlardır, yalnız kutunun "temiz" durumu denetlendi. Düğüm değişimi bu kayıtta değildir (sunucu bütünleştirme
-testidir). Kaydın ilk koşu kuralının bu akışlara uygulanıp uygulanmadığı da açıktır (bölüm 6). Üçü de liderin kararıdır. Bu
-kayıtta yazılmayan öteki: laboratuvar bölümlerinin açık kalanları (9–11). Çıkış tablosu liderindir.
+Durum (2026-12-09, `m4-measure` bölüm C): masaüstü satırları kayıtlıdır. Satır 7: üç geçerli `measure.ts --recorded`
+koşusunun (m01–m03) en kötüsü, açılış ortancalarının en yükseği 0,724 sn, özel çalışma kümelerinin en büyüğü 137,8 MB (beş
+birebir konuşmada, açılışlarda akışta 3–4 satırla; bölüm 7; aşağıdaki "en az üç geçerli koşu" kuralı bu satıra da uygulandı,
+liderin 10. kararındaki "bir kez"i lider düzeltti). Satır 2: masaüstünde ve web'de art arda beşer gürültülü koşu ve birer
+sessiz koşu, hepsi geçti (bölüm 6). İki satırın hükmü yukarıda ve 6, 7'dedir.
 
 İskelet `m4-measure-tools`'tandır (2026-12-06); bölüm 9 ve 10 laboratuvarındır (2026-12-08). Ölçümü alacak komutlar, koşulların
 yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular `m4-measure` paketinde yapılır.
@@ -36,7 +38,8 @@ Araçların ayrıntısı `docs/load-tools.md` "M4 eklemeleri" bölümündedir. K
 girmez.
 
 Ortak kurallar M3 kaydının 8.1'indeki gibidir (`docs/m4-plan.md` §6). Bir satır ancak en az üç **geçerli** koşunun en
-kötüsüyle "sağlandı" olur (satır 8'de geçerliliğin birimi evredir: bölüm 2, liderin 2026-12-09 kararı). Durum değişikliğinden sonraki ilk koşu kayda girmez. Geçersiz koşuda görülen sayı sonuç değildir.
+kötüsüyle "sağlandı" olur (satır 8'de geçerliliğin birimi evredir: bölüm 2, liderin 2026-12-09 kararı). Durum değişikliğinden sonraki ilk koşu kayda girmez (bu kural süre ölçen koşular içindir;
+masaüstü bütçelerinde ve kesinti akışlarında nasıl okunduğu 6 ve 7'dedir, planın girdisiyle). Geçersiz koşuda görülen sayı sonuç değildir.
 Yapılamayan ölçüm "yapılamadı" diye nedeniyle yazılır.
 
 ## 1. Ortak koşullar
