@@ -758,15 +758,17 @@ sohbetinde gördü. Varsayılan politika ("taranmadan indirilebilir" kapalı), g
 |---|---|
 | Parça istekleri | 15 `PUT` (106.398.877 gövde baytı), hepsi 204; protokol `h2` |
 | Seçimden ilk parçaya | 242 ms |
-| İlk parçadan son parçanın yanıtına | 8,10 sn (tarayıcı), **12,5 MiB/sn**; düğümün logunda ilk parçanın başlangıcından son parçanın sonuna 7,80 sn |
-| İlk parçadan bağlamaya | `SendMessage` 7,83 sn'de gitti, yanıtı (**bağlama**) **7,89 sn**'de geldi; okuyanın satırı 7,94 sn'de (dinleyici sayfa soketi açmadan eklendi) |
-| Sonuç | İkisi de **temiz** ("Tarandı"); son parçadan en çok 428 ms sonra (250 ms yoklama); 100 MiB'ın tamamlanmasından temize 703 ms (satırın zamanları) |
+| 100 MiB'ın ilk parçasından tamamlamasına | 100 MiB'ın ilk `PUT`'unun başından tamamlama isteğinin başına **7,28 sn** (tarayıcı), **13,7 MiB/sn**; düğümün logunda aynı ilk parçanın başlangıcından son parçanın sonuna 7,28 sn, tamamlamanın başına 7,29 sn |
+| İlk parçadan bağlamaya | Kümenin ilk parçasından (resmin parçası): `SendMessage` 7,83 sn'de gitti, yanıtı (**bağlama**) **7,89 sn**'de geldi; okuyanın satırı 7,94 sn'de (dinleyici sayfa soketi açmadan eklendi). 100 MiB'ın ilk parçasından bağlamaya 7,37 sn |
+| Sonuç | İkisi de **temiz** ("Tarandı"); 100 MiB'ın tamamlanmasından temize 703 ms (satırın zamanları). Tarayıcının son parça bitiş saatine göre "en çok 428 ms" de okundu, ama o saat güvenilir değil (aşağıda) |
 | Küçük resim, görüntüleyici | Okuyanın satırında küçük resim; görüntüleyici resmi 1600 piksel genişliğinde açtı |
 | SHA-256 | Paydaki dosya = kaynak = indirilen (100 MiB ve resim); indirme 100 MiB'ı 358 ms'de kaydetti |
 
 Koşullar: bu makinenin Edge'i, laboratuvarın iç sanal anahtarı, düğüm 2 sanal işlemci, kendinden imzalı TLS, tarayıcı işlemci
 0-23'te, makinede pilot çalışırken. Sayılar tanı amaçlıdır. Tarayıcının ve düğümün saatleri arasında yaklaşık 0,75 sn fark
-vardır; her süre tek bir saatten okundu.
+vardır; her süre tek bir saatten okundu. Tarayıcının bu koşudaki parça bitiş saatleri de güvenilir değildi: 100 MiB'ın son
+parçası (13) tarayıcıya göre tamamlama isteğinin yanıtından 284 ms sonra bitti (düğüm tamamlamayı ancak parçalar kaydedilince
+kabul eder); süreler bu yüzden isteklerin başlangıçlarından ve bağlamadan okundu, hız 104.857.600 bayt / 7,28 sn'dir.
 
 **Payın kesintisi, iki yoldan, ikisi de yükleme sürerken ve boştayken.** (a) *Erişim alındı*: SQL makinesinde paylaşım
 düzeyinde makine hesabına Deny (`Block-SmbShareAccess`) ve o hesabın açık SMB oturumları kapatıldı; geri vermek Deny'ın
@@ -808,7 +810,7 @@ yanılma görülmedi.
 
 | Ne | Görülen |
 |---|---|
-| On yükleme bir anda (10 × 8 MiB, tek mesaj) | 10 parça aynı anda, tek `h2` bağlantısında; ilk parça isteğinden bağlamaya **3,88 sn** (80 MiB, ~20,6 MiB/sn), okuyanın satırı 3,91 sn; düğümün logunda on parça 08:55:01,36–03,46 arasında yanıtlandı. Tek dosyanın sırayla giden parçalarından (12,5 MiB/sn) hızlı. Tarayıcının bu koşudaki parça bitiş saatleri güvenilir değildi (tamamlamalardan önce görünüyorlardı); süre bağlamadan okundu |
+| On yükleme bir anda (10 × 8 MiB, tek mesaj) | 10 parça aynı anda, tek `h2` bağlantısında; ilk parça isteğinden bağlamaya **3,88 sn** (80 MiB, ~20,6 MiB/sn), okuyanın satırı 3,91 sn; düğümün logunda on parça 08:55:01,36–03,46 arasında yanıtlandı. Tek dosyanın sırayla giden parçalarından (13,7 MiB/sn) hızlı. Tarayıcının bu koşudaki parça bitiş saatleri güvenilir değildi (tamamlamalardan önce görünüyorlardı); süre bağlamadan okundu |
 | Düğüm bir parçanın ortasında sert sonlandırıldı | 2 MiB/sn'lik yüklemede parça 3 yoldayken `Stop-Process -Force`. Tarayıcının isteği yaklaşık 21 sn sonra `ERR_CONNECTION_TIMED_OUT` ile bitti; SCM 30 sn sonra yeniden başlattı (yukarıdaki sayaç), düğüm sonlandırmadan 31,4 sn sonra dinliyordu; istemci durumu okudu ve parça 3'ü yeniden gönderdi: **ilk denemede 204** (dinlemeye başlamasından ~8 sn sonra); bekleme ya da paylaşım ihlali yok. Mesaj sonlandırmadan 54 sn sonra okuyandaydı, dosya temiz |
 | Gösterilmeyen | Bu, sürecin ölümüdür: düğümün işletim sistemi açık dosyayı kendisi kapattı. **Makinenin kendisinin gitmesi** (dosya sunucusunda sahipsiz kalıcı tutamaçlar ve yerine almayı ne kadar beklettikleri) bir sanal makineyi kapatmayı ister; yapılmadı |
 | Geçici dosya seyrek mi | Hayır: `fsutil sparse queryflag` "NOT set as sparse"; uzunluk parçalarla büyüdü (birinci parçadan sonra 8 MiB, ikinciden sonra 16 MiB). Parçalar sırayla geldiği için boşluk oluşmadı; sırasız bir parçanın bedeli ölçülmedi |
