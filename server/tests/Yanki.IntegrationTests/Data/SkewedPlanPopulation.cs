@@ -208,9 +208,12 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             }
 
             overBound.Add((planHash, readings));
+            string next = take < MaxTakes
+                ? string.Create(CultureInfo.InvariantCulture, $"taken again after a pause of {OverBoundPause.TotalMilliseconds} ms")
+                : "no take left";
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{order}: retake {take} of {MaxTakes}: over the bound {bound} ({readings}); taken again after a pause of {OverBoundPause.TotalMilliseconds} ms"));
+                $"{order}: retake {take} of {MaxTakes}: over the bound {bound} ({readings}); {next}"));
             if (take < MaxTakes)
             {
                 await Task.Delay(OverBoundPause, TimeProvider.System, Ct);
