@@ -150,7 +150,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             {
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{order}: {served[0].LastReads} logical reads, measured at take {take} ({take - 1} retakes)"));
+                    $"{order}: {served[0].LastReads} logical reads (the compiling call {compiled[0].LastReads}), plan hash {served[0].PlanHash}, measured at take {take} ({take - 1} retakes)"));
                 return served[0].LastReads;
             }
 
@@ -183,7 +183,7 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         await using SqlCommand command = connection.CreateCommand();
         command.CommandText = """
             SELECT qs.plan_handle, qs.statement_start_offset, qs.creation_time, qs.plan_generation_num, qs.execution_count,
-                   qs.last_logical_reads
+                   qs.last_logical_reads, qs.query_plan_hash
             FROM sys.dm_exec_query_stats AS qs
             CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
             CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
@@ -199,13 +199,13 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         while (await row.ReadAsync(Ct))
         {
             entries.Add(new PlanEntry(
-                (byte[])row[0], row.GetInt32(1), row.GetDateTime(2), row.GetInt64(3), row.GetInt64(4), row.GetInt64(5)));
+                (byte[])row[0], row.GetInt32(1), row.GetDateTime(2), row.GetInt64(3), row.GetInt64(4), row.GetInt64(5), Convert.ToHexString((byte[])row[6])));
         }
 
         return entries;
     }
 
-    private sealed record PlanEntry(byte[] PlanHandle, int StatementStart, DateTime Compiled, long Generation, long Executions, long LastReads)
+    private sealed record PlanEntry(byte[] PlanHandle, int StatementStart, DateTime Compiled, long Generation, long Executions, long LastReads, string PlanHash)
     {
         public bool SamePlanAs(PlanEntry other) =>
             PlanHandle.AsSpan().SequenceEqual(other.PlanHandle)
