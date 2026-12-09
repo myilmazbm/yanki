@@ -1647,6 +1647,28 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   laboratuvar yarısı, satır 3'ün listesi, canlı servisteki bulgular) düğüm makinesinde sürdürülebilir. SQL
   makinesindeki deneme veritabanı ve giriş için sahibine ayrıca soruldu; yanıt gelene dek yalnız düğüm makinesi
   kullanılır.
+- **`m4-pilot-reserved-port` birleşti; pilotun son satırı geçici okumada temiz** (yazıldı, bağımsız okundu,
+  düzeltildi). Pilot aracı artık: (1) pilot kapalıyken bir günün satırını okur: `report`, klasörün kendi derlemesinin
+  düğümünü yalnız okuma için, Windows'un dinamik aralığının ve ayırdığı aralıkların dışında bir kapıda açar (göç
+  yapmaz, istemci ve koltuk başlatmaz, pilotun adresine ve günlüğüne dokunmaz), satırı okur, düğümü ve örneği
+  kapatır; satırın ne zaman kesin sayılacağında gözetmenin kurallarına uyar (gün bittikten 90 dakika sonra; okunamayan
+  ilk okuma altı saat içinde yinelenir), kendi okuduğu satırı "koşu bittikten sonra `report` ile okundu" notuyla
+  kaydeder ve gözetmenin yazdığı satırın üstüne yazmaz; okuma sürerken `resume`/`stop` bekletilir. (2) `resume`,
+  Windows'un ayırdığı bir kapıyı bağlanmayı denemeden adıyla söyler ve hiçbir şey başlatmaz. (3) Yeni bir pilot düğüm
+  kapısını dinamik aralığın dışından seçer (Windows onu yeniden başlatmada alamaz). (4) Satırlara makinenin yolu ya da
+  adı girmez (`{work}`, `{a path}`, `{machine}`).
+  Haftanın klasöründe, depodaki araçla: 07:44Z'deki `resume`'un gözetmeni hâlâ çalışıyor ve düğümü her 90 saniyede
+  yeniden deniyordu (liderin hatası: başarısız `resume`'dan sonra durdurulmamıştı; günlüğe 32 "problem" olayı yazdı,
+  satırın kesintilerinde görünecek); 08:31Z'de `stop` ile durduruldu. Sonra geçici okuma (kayda geçmez):
+  **2026-12-09 satırı, yani 8. gün, 2026-12-08 trafiği için temiz: 30 / 30 oturum açık, 30 kapsandı, 30 denetim, 0
+  uyuşmazlık, 0 çözülmemiş hata.** Oturumların denetimleri yeniden başlatmadan önce çalışmış. Kesin satır
+  2026-12-10 01:30Z'den sonra aynı komutla kaydedilir (`node clients/tools/pilot/src/main.ts report --work <klasör>
+  --day 2026-12-09`); haftanın hükmü ve M3'ün 8. maddesi o zaman yazılır.
+- **CI, `2be8803e`: derleme kırmızı; `0e606ecd` ile düzeltildi.** CI .NET 10 SDK'sının çözümleyicileriyle derler; bu
+  makinede yalnız SDK 11 vardır ve burada temiz olan derleme orada bir kurala (CA1873: günlük çağrısına doğrudan
+  verilen çağrı) takıldı. Tek satırlık düzeltme liderindir; ajanların ortak notuna kural eklendi (günlük çağrısına
+  çağrı değil yerel değer verilir). Yerel temiz derleme CI derlemesini kanıtlamaz: sunucu kodu ekleyen gönderimden
+  sonra CI'ın derleme adımı okunur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
