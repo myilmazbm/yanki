@@ -533,7 +533,7 @@ sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabanc
 istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
 gerekmedi.
 
-**Satır 7: sağlandı.** Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
+**Satır 7: sağlandı; iki soru liderde açık** (bellek koşulunun "mesajlaşmada"yı karşılayıp karşılamadığı ve yukarıdaki ilk koşu kuralı). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
 1,0). Açılış süreç başlatmadan ilk satırın boyanmasınadır (sürecin kendi başlangıç zamanından ölçülen ortancalar 706, 676,
 699 ms). Bellek: beş konuşma açıldıktan sonra süreç ağacının özel çalışma kümeleri toplamı 135,4, 137,8, 136,6 MB; en büyüğü
 **137,8 MB** (m02; sınır 300). Koşulu: beş birebir konuşma; her açılışta akışta çizilen mesaj satırı 4, 4, 4, 3, 4 (üç koşuda
