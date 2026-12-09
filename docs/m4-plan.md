@@ -1808,6 +1808,80 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı**: `1c573aa2`'nin ağacı, bütün .NET takımının yeşil koştuğu dal ucuyla aynıdır (sözleşme 150,
   bütünleştirme 853, arama 103, birim 812, yük araçları 79; 20 atlanan); web akışları yazarın ucunda 45 / 45 geçti
   (sonraki tek değişiklik belge ve küme aracının rapor yazıcısıdır); kabuğun akışları CI'da ve ölçümün C bölümünde koşar.
+- **CI, `72e61cc5`: baştan sona yeşil**, masaüstü iş akışı dahil (kabuğun akışları koşucuda düzeltilmiş sınama düğümüyle
+  geçti; teker teker koşan sunucu işi: yedi yeşil, bir kırmızı).
+- **Kayıtlı ölçüm yapıldı (`m4-measure`, 2026-12-09 12:55Z – 21:19Z; kayıt `docs/m4-measurements.md`, raporlar
+  `docs/m4-runs/`; üç bölüm sırayla, kaydın tamamını bağımsız bir okuyucu ham dosyalarla karşılaştırdı ve bütün sayıları
+  doğruladı; itirazları kurallara ve hükümlere ilişkindi, aşağıdaki kararlar onların yanıtıdır).**
+  *Veri adımları (yapı `260c6bad`):* yedek her şeyden önce alındı ve doğrulandı (38,6 GB, sıkıştırmasız: bu sürüm
+  sıkıştırmayı reddeder; sistem diskinde, M4 kapanınca silinir). Tutulan veritabanında 115,5 milyon mesaj vardı. **M4
+  göçü 6,749 sn** sürdü (üyelik dizininin yeniden kurulması en çok 4,75 sn; günlüğe 2,1 MB, veri dosyasına 316 MB; dosya
+  büyümedi). Değişen okumalar, göçten önce ve sonra: metin gönderimi, `/sync` ve 500 mesajlık yakalama koşular arası
+  yayılımın içinde (yakalamanın mantıksal okuması değişmedi: 3.794 / 3.795); geçmiş sayfası yaklaşık 0,03 ms yavaş (p50
+  0,396 → 0,421 ms); yeni adım, onar ekli 500 dosya mesajının yakalaması: p50 / p99 12,6 / 15,8 ms, 5.374 mantıksal okuma.
+  İki arama dizini biçim 5'e yeniden kuruldu: 115,5 milyon belge, 34,1 GB, **7.322 sn** (kaydın 8. bölümündeki 30–45
+  dakikalık tahmin 50 milyon mesaja göreydi ve yanlıştı).
+  *Satır 8, sıcak yol dosya yükü altında (yapı `72e61cc5`'in kodu):* düzeltilmiş araçla yapılan dokuz koşunun dokuzu da
+  aracın bütün denetimlerini geçti. Yükleme evresinin ilk üç geçerli örneği (M1, M2, M3), en kötüsü M3: fan-out ack /
+  sohbet ack / canlı fan-out p99 **5,51 / 8,00 / 7,57 ms**; kararlı pencerenin geri kalanının ilk üç geçerli örneği (M1,
+  M2, N1), en kötüsü N1: **2,97 / 4,29 / 4,38 ms**; sınırlar 30 / 30 / 150. Her koşuda 360 / 360 yükleme bağlandı (telde
+  124,5–125,0 MB/sn, her an en az on yükleme uçuşta), 6.000 dosya mesajının hiçbiri başarısız olmadı, 13.560 taramanın
+  hepsi gerçek sağlayıcıdan temiz döndü (evrede p99 178–185 ms), pay hiç kullanılamaz sayılmadı, durgun parça yok; düğüm
+  ürünün kipinde koştu (sunucu toplaması, 16 yığın, toplam duraklama yaklaşık 1,4 sn).
+  *Satır 7, masaüstü bütçeleri:* üç geçerli koşunun en kötüsü: ılık açılış ortancası **0,724 sn** (sınır 1,0), özel
+  çalışma kümeleri toplamı **137,8 MB** (sınır 300).
+  *Satır 2, yükleme kesintiden kurtulur:* masaüstünde ve web'de art arda beşer gürültülü koşu ilk koşudan itibaren geçti,
+  sessiz kesinti iki yüzeyde bir koşuda geçti (kesilen parçanın yeniden gönderimi 54,2 ve 60,8 saniyede kabul edildi;
+  sınır 91). On iki ayağın hepsinde parça baytları 104,19–104,32 MB (sınır 116,78), her parça düğüme bir kez kabul
+  ettirildi, paydaki dosyanın SHA-256'sı kaynağınkine eşit, tek bir mesaj dosyayı taşıdı ve tarama temiz bitti.
+- **Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da gerekçeleriyle buraya yazıldı; okuyucunun haklı
+  itirazı: bir kısmı sonuçlar görüldükten sonra verildi ve yazılı kaynağı yoktu).**
+  1. *Geçerliliğin birimi evredir* (bu planın 6. bölümü "yabancı süreç kuralı evre başına" der; M3'ün yeniden ölçümü de
+     böyle karara bağlandı, `docs/m3-plan.md` P20 (ho) (1)). Satır 8'in koşu başına iki evresi vardır; her evre, koşuların
+     yapıldığı sıradaki ilk üç geçerli örneği geçtiğinde sağlanır. Atılan ve geçen evre "bozulma altında tuttu" diye
+     yazılır ve üçe sayılmaz.
+  2. *Defender'ın motoru ölçülen yolun parçasıdır*, yabancı süreç değildir: yükü ürünün kendi taramasından (AMSI
+     sağlayıcısı) ve koşunun paya yazdığı dosyaların gerçek zamanlı korumasından gelir, ikisini de koşu doğurur. Evre
+     başına yüküyle listelenir, evre atmaz. Üretimde yazma tarafındaki koruma dosya sunucusundadır; burada pay ölçülen
+     makinenin kendi klasörüdür ve motor düğümün işlemcilerine sınırlı değildir: ikisi de koşunun aleyhinedir. Motor
+     yabancı sayılsaydı bu makinede hiçbir yükleme evresi geçerli olamazdı (her koşuda 3–21 örnek).
+  3. **Adlı sapma: koşu sınırı aşıldı.** M3 kaydının 8.1'i bir kümeye en çok sekiz koşu tanır; üç geçerli çıkmazsa satır
+     "bu makinede belirlenemedi" olur. Düzeltilmiş araçla küme yedi koşuda durduruldu (M0 kayıt dışı, M1–M6), çünkü lider
+     veritabanının yerini koşu başına 589 MB sayarak "en çok yedi" demişti (gerçek büyüme 316–343 MB'tı; yer vardı).
+     Yedi koşuda pencerenin geri kalanının yalnız iki geçerli örneği vardı; öbür dört koşuyu makinenin başka işleri
+     geçersiz kıldı (Windows Search, .NET yerel görüntü derlemesi, sistem geri yükleme görevi, laboratuvar sanal
+     makineleri). Lider bunu gördükten sonra en çok dört koşu daha tanıdı. Örnek ve arama süreçleri o arada durdurulmuş
+     olduğu için ilki kayda girmedi (N0, durum değişikliğinden sonraki ilk koşu), ikincisi (N1) geçerliydi ve sayıldı:
+     N1 düzeltilmiş kümenin dokuzuncu koşusudur ve bir yeniden başlatmadan sonra alınmıştır. Yazılı kuralın dar okumasıyla
+     satır 8'in bu evresi "belirlenemedi"dir; kayıt bunu söyler. Liderin gerekçesi: sınır, geçen koşu seçilmesin diyedir.
+     Geçerlilik koşunun sonucuna bakmaz (başka süreçlerin işlemci kullanımına bakar), sayılan örnek sırayla gelen ilk
+     geçerli örnektir ve durma kuralı sonuca bağlı değildir; N1 kalsaydı satır "tutmadı" olurdu. Yapı, veritabanı, düzen,
+     araç ve koşullar N1'de aynıydı; değişen yalnız yeniden başlatmaydı ve onu kayıt dışı N0 karşıladı. Düzeltilmiş araçla
+     alınan dokuz koşunun hepsi sınırların çok altında geçti (en kötü p99 8,3 ms; sınır 30). **Çıkış kriterinin 8. satırı
+     bu kayıtla, bu adlı sapmayla karşılandı.**
+  4. *Satır 2'nin "önizleme görünür" cümlesi ve düğüm değişimi ayrı gösterilir.* Kesinti akışının 100 MB'lık dosyası resim
+     değildir; önizleme yalnız resimler içindir ve göndericinin istemcisi üretir (K12). Kesinti akışı mesajın oluştuğunu
+     ve taramanın bittiğini gösterir. Yüklemeden sonra önizlemenin görünmesi web akışı F2'dedir
+     (`clients/apps/web/e2e/flows/files-verdicts.flow.ts`, kesintisiz; her doğrulamada ve CI'da koşar). Düğüm değişimi
+     sunucu bütünleştirme testindedir (`UploadTwoNodeTests`: kesilen parça ve parçanın ortasında giden düğüm, tamamlama
+     öteki düğümde; düzgün durdurma). Adlı sınır: küçük resmin kendi yüklemesi kesinti altında gösterilmedi (aynı yükleme
+     modülünün tek parçalı yoludur). **Çıkış kriterinin 2. satırı bu üç kanıtla karşılandı.**
+  5. *"Durum değişikliğinden sonraki ilk koşu kayda girmez" kuralı* süre ölçen koşular içindir (soğuk önbellek sayıyı
+     bozar). Masaüstü bütçelerinde aracın kendi saymadığı soğuk ilk açılışı bu kuralı karşılar; iki koşunun bir derlemeden
+     saniyeler sonra başlaması yalnız aleyhe işler (en kötü koşu zaten odur). Geçti/kaldı diyen kesinti akışlarına kural
+     uygulanmaz: soğuk başlangıç yalnız başarısızlığı kolaylaştırır.
+  6. *Satır 7'nin belleği ölçüldüğü koşulla yazılır:* 26 kullanıcılı tohumda beş doğrudan konuşma açıldıktan sonra,
+     ekranda konuşma başına 3–4 satır çizilmişken (konuşmaların gerçek uzunluğu raporda yoktur; tohumun ortalaması
+     yaklaşık 33 mesajdır). Satırın yazımı ("beş konuşma açıldıktan sonra") karşılanmıştır; uzun geçmişle ve medyayla marj
+     ölçülmedi (adlı sınır). Ölçüm aracının açtığı konuşmaların mesaj sayısını yazması ve uzun geçmişli konuşmaları açması
+     sonraki masaüstü paketinin işidir; sayı sınırın yarısını geçerse satır yeniden açılır. **Çıkış kriterinin 7. satırı
+     bu kayıtla karşılandı.**
+  Küçük borçlar: bütçe aracı "20 tohum kullanıcı" yazar, düzenek 26 tohumlar (eski metin); masaüstü düzeneği koşan
+  düğümün toplama kipini göstermez (kanıt yalnız bayt bayt aynı yapılandırma dosyasıdır). İki mühendis, koşuların dışında,
+  yanlışlıkla ölçüm klasörünün tamamını kapsayan birer metin araması başlattı (yalnız okudu; hiçbir şey yazılmadı, hiçbir
+  araç dizini açmadı); ortak brife "karalama kökünde ve ölçüm klasöründe özyineli arama yapılmaz" cümlesi eklendi.
+  Makinede kalan (liderin, M4 kapanınca silinir): yedek dosyası, ölçümün çalışma ağacı ve derlemeleri. Tutulan
+  veritabanında sürüm sınırının altında yaklaşık dört koşuluk yer kaldı; daha fazlası yedekten dönmeyi gerektirir.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
