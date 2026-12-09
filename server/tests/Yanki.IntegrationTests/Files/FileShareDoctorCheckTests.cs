@@ -141,6 +141,73 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
     }
 
     [RequiresSqlServerFact]
+    public async Task A_file_call_that_finds_the_share_gone_records_the_row_at_once_and_once()
+    {
+        // M4 (m4-lab2-findings, decision 4): the laboratory's doctor showed the last probe's "OK" for eleven seconds while the
+        // node already answered 503, because only the probe wrote the row. The probes here never tick (a fake clock): the
+        // only writer between them is the change a file call found.
+        Directory.CreateDirectory(_root);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var status = new FileShareStatus();
+        var store = new ShareBlobStore(_root, status);
+        string nodeId = "callrow-" + Guid.NewGuid().ToString("N")[..8];
+        var records = new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>());
+        using var monitor = new FileShareMonitor(
+            store,
+            status,
+            records,
+            Options.Create(new FilesOptions { ShareUnc = _root }),
+            NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = "api" }, TimeProvider.System),
+            clock,
+            NullLogger<FileShareMonitor>.Instance);
+        await monitor.StartAsync(CancellationToken.None);
+        try
+        {
+            FileShareCheck first = await WaitForRowAsync(records, nodeId, static r => r.Available);
+
+            // The share goes; a file call finds it gone (twice): the row says so, written once.
+            Directory.Move(_root, _root + "-gone");
+            await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None));
+            FileShareCheck gone = await WaitForRowAsync(records, nodeId, static r => !r.Available);
+            Assert.Equal(ShareProbeStep.Root, gone.FailedStep);
+            Assert.True(gone.CheckedAt > first.CheckedAt);
+
+            await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None));
+            await Task.Delay(500, CancellationToken.None);
+            Assert.Equal(gone.CheckedAt, (await records.ReadAsync(nodeId, CancellationToken.None))!.Value.Check.CheckedAt);
+
+            // The share comes back: the next probe passes and the row says so (its own rule unchanged: 15 s).
+            Directory.Move(_root + "-gone", _root);
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await WaitForRowAsync(records, nodeId, static r => r.Available);
+            Assert.Equal(FileShareState.Available, status.State);
+        }
+        finally
+        {
+            await monitor.StopAsync(CancellationToken.None);
+            if (Directory.Exists(_root + "-gone"))
+            {
+                Directory.Delete(_root + "-gone", recursive: true);
+            }
+        }
+    }
+
+    private static async Task<FileShareCheck> WaitForRowAsync(FileShareCheckStore records, string nodeId, Func<FileShareCheck, bool> condition)
+    {
+        DateTime giveUp = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            if (await records.ReadAsync(nodeId, CancellationToken.None) is { } found && condition(found.Check))
+            {
+                return found.Check;
+            }
+
+            Assert.True(DateTime.UtcNow < giveUp, "The row did not say so within 30 s.");
+            await Task.Delay(20, CancellationToken.None);
+        }
+    }
+
+    [RequiresSqlServerFact]
     public async Task A_missing_share_is_an_error_at_the_root_step()
     {
         (FileShareDoctorCheck check, _, _) = Create(Path.Combine(_root, "missing"));

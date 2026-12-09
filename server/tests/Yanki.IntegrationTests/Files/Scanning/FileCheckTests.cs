@@ -1092,7 +1092,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
             },
         };
         string key = BlobKeys.Temporary(UuidV7.Shared.Next());
-        Task<ContentPresence> probe = ContentProbe.ProbeAsync(blobs, null, [key], new ContentProbePause(clock, ContentProbePause.DefaultLength), Token);
+        Task<ContentLook> probe = ContentProbe.ProbeAsync(blobs, null, [key], new ContentProbePause(clock, ContentProbePause.DefaultLength), Token);
         await WaitForAsync(() => Task.FromResult(Volatile.Read(ref reads) == 1));
         await Task.Delay(200, Token);
         Assert.False(probe.IsCompleted);
@@ -1102,7 +1102,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllBytesAsync(path, [1, 2, 3], Token);
         clock.Advance(ContentProbePause.DefaultLength);
-        Assert.Equal(ContentPresence.Present, await probe);
+        Assert.Equal(ContentPresence.Present, (await probe).Presence);
     }
 
     [RequiresSqlServerFact]
@@ -1112,7 +1112,9 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
         // m4-files-av (d) 1: the share refuses the stored file as infected when the job opens it.
         Guid refused = await SeedAsync(RandomNumberGenerator.GetBytes(100));
-        h.Blobs.Fault = (op, key) => op == FaultBlobStore.Ops.Read && key == BlobKeys.Final(refused) ? new BlobInfectedException("refused") : null;
+        h.Blobs.Fault = (op, key) => op == FaultBlobStore.Ops.Read && key == BlobKeys.Final(refused)
+            ? new BlobInfectedException("refused", null, BlobInfectedException.ErrorVirusDeleted)
+            : null;
         Assert.Equal(new CheckResult(CheckOutcome.Written, ScanStatus.Infected), await h.Processor.CheckAsync(refused, null, Token));
         h.Blobs.Fault = null;
         Assert.Equal(0, h.Scanner.Calls);
@@ -1133,6 +1135,12 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         h.Blobs.ReadFault = null;
         Assert.False(File.Exists(PathOf(midway)));
         Assert.Equal(2, h.Logged(YankiLogEventIds.FileScanFirst + 20));
+
+        // m4-lab2-findings: event 4320 names Windows' code, the store's (226 here) and the raw stream's (225).
+        Assert.Equal(
+            ["Windows error 226", "Windows error 225"],
+            h.Logs.Lines.Where(static l => l.Contains($"[{YankiLogEventIds.FileScanFirst + 20}]", StringComparison.Ordinal))
+                .Select(static l => l[l.IndexOf("Windows error", StringComparison.Ordinal)..][..17]));
 
         // (d) 2: neither the final nor the temporary object is there, the share answers: "could not be scanned" at once,
         // its own reason and event, and the row says its content is gone (the sweeper's unstored pass skips it).
