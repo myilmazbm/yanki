@@ -47,6 +47,18 @@ public static class YankiLogEventIds
     /// </summary>
     public const int ListenerBindRefused = OperationsFirst + 54;
 
+    /// <summary>
+    /// M4 (m4-lab2-findings): the node is not ready (<c>/readyz</c> answers 503), or the set of its failing readiness checks
+    /// changed; written when the set changes, never per probe.
+    /// </summary>
+    public const int ReadinessNotReady = OperationsFirst + 55;
+
+    /// <summary>M4 (m4-lab2-findings): the node is still not ready; at most one reminder per ten minutes.</summary>
+    public const int ReadinessStillNotReady = OperationsFirst + 56;
+
+    /// <summary>M4 (m4-lab2-findings): the node is ready again.</summary>
+    public const int ReadinessReady = OperationsFirst + 57;
+
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 

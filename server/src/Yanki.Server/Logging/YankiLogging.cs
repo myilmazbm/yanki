@@ -56,7 +56,11 @@ internal static class YankiLogging
             // A value the binder cannot convert is reported once, as one line without the value, by the command line
             // (stderr, and as a service the event log and yanki-startup.log). The host's own "Hosting failed to start"
             // entry would carry the binder's message, which holds the raw value (it may be a secret under a wrong key).
-            .Filter.ByExcluding(IsConfigurationValueError);
+            .Filter.ByExcluding(IsConfigurationValueError)
+            // M4 (m4-lab2-findings): the health check service's own line per failing check and probe ("Health check sql
+            // with status Unhealthy ...", Error) is not written at Warning or above; the node writes one line when its
+            // readiness changes (event 3855 and the next two). Its lines below Warning stay.
+            .Filter.ByExcluding(IsProbeCheckLine);
 
         if (bindRefusals is not null)
         {
@@ -135,6 +139,17 @@ internal static class YankiLogging
     /// <param name="logEvent">The event to test.</param>
     internal static bool IsConfigurationValueError(LogEvent logEvent) =>
         logEvent.Exception is not null && ConfigurationValueError.TryDescribe(logEvent.Exception, out _);
+
+    /// <summary>The health check service's category (the framework's per-check line of every probe).</summary>
+    internal const string HealthCheckCategory = "Microsoft.Extensions.Diagnostics.HealthChecks";
+
+    /// <summary>True for a line of the health check service at Warning or above (decided per probe, so never an event).</summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsProbeCheckLine(LogEvent logEvent) =>
+        logEvent.Level >= LogEventLevel.Warning &&
+        logEvent.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source) &&
+        source is ScalarValue { Value: string category } &&
+        category.StartsWith(HealthCheckCategory, StringComparison.Ordinal);
 
     /// <summary>Parses a Serilog level name, falling back to Information.</summary>
     public static LogEventLevel ParseLevel(string? value) =>
