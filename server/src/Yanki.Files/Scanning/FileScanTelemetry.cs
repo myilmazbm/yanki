@@ -133,8 +133,8 @@ internal static partial class FileScanLog
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 19, Level = LogLevel.Warning, Message = "The node's automatic scanner proof failed ({Reason}); it is tried again after a pause that grows to {MaxMinutes} minutes, and this line is not repeated until a proof succeeds. Files in which the provider detects nothing end 'not scanned'; detections still count. Run 'yanki doctor'.")]
     public static partial void ProofRenewalFailing(ILogger logger, string reason, int maxMinutes);
 
-    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 20, Level = LogLevel.Warning, Message = "The file system refused the content of file {AttachmentId} as infected at the {Site} step: the server's real-time protection detected it. The file ends harmful (audit line file.harmful, cause file-system); its protection history has the detection.")]
-    public static partial void FileSystemInfected(ILogger logger, Guid attachmentId, string site);
+    [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 20, Level = LogLevel.Warning, Message = "The file system refused the content of file {AttachmentId} as infected at the {Site} step with Windows error {WindowsError} (225: the file contains a virus; 226: the virus was removed; 0: not given): the server's real-time protection detected it. The file ends harmful (audit line file.harmful, cause file-system); its protection history has the detection.")]
+    public static partial void FileSystemInfected(ILogger logger, Guid attachmentId, string site, int windowsError);
 
     [LoggerMessage(EventId = YankiLogEventIds.FileScanFirst + 21, Level = LogLevel.Warning, Message = "The content of file {AttachmentId} disappeared from the share at the {Site} step while the share was reachable; the server's protection may have removed it: look at its protection history. The upload ended and the file could not be scanned.")]
     public static partial void ContentMissing(ILogger logger, Guid attachmentId, string site);

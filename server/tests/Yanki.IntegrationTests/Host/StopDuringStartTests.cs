@@ -57,9 +57,12 @@ public sealed class StopDuringStartTests : IDisposable
             exitCode = await ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit);
         }
 
-        // FailedSource is set exactly when 3851 is written; the node's log is read as well, once it was disposed.
+        // FailedSource is set exactly when 3851 is written; the node's log is read as well, once it was disposed. The host
+        // counts the background services' cancellations as the stop's (m4-lab2-findings: no "BackgroundService failed").
         Assert.Equal((ExitCode.Success, (string?)null), (exitCode, monitor.FailedSource));
-        Assert.DoesNotContain(FailedEvent, await ReadLogAsync());
+        string log = await ReadLogAsync();
+        Assert.DoesNotContain(FailedEvent, log);
+        Assert.DoesNotContain("BackgroundService failed", log);
     }
 
     [Fact]

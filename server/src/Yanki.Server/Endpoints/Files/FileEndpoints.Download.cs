@@ -239,12 +239,12 @@ public static partial class FileEndpoints
         {
             return ContentFault("missing");
         }
-        catch (BlobInfectedException) when (services.Loss is { } loss && ObjectOf(row.ObjectKey) is { } objectId)
+        catch (BlobInfectedException ex) when (services.Loss is { } loss && ObjectOf(row.ObjectKey) is { } objectId)
         {
             // The server's real-time protection refused the stored object (m4-files-av (d) 1): the file (or the thumbnail)
             // ends harmful by the documented path, and the answer is what its new state gives: the file's 409, the
             // preview's 404.
-            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, cancellationToken);
+            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, ex.WindowsError, cancellationToken);
             return preview ? ChatProblems.NotFound() : FileUnavailable();
         }
         catch (BlobBusyException)
@@ -309,7 +309,7 @@ public static partial class FileEndpoints
         {
             try
             {
-                await EndRefusedSendAsync(context, preview);
+                await EndRefusedSendAsync(context, preview, BlobInfectedException.ErrorOf(ex));
             }
             finally
             {
@@ -329,7 +329,7 @@ public static partial class FileEndpoints
     /// it) and ends it harmful at <c>download</c> or <c>preview</c>. Runs only after a refused send; the request's own token
     /// is not used (the client may be gone), every statement has its command time-out.
     /// </summary>
-    private static async Task EndRefusedSendAsync(HttpContext context, bool preview)
+    private static async Task EndRefusedSendAsync(HttpContext context, bool preview, int windowsError)
     {
         DownloadEndpointServices services = context.RequestServices.GetRequiredService<DownloadEndpointServices>();
         if (services.Loss is not { } loss
@@ -345,7 +345,7 @@ public static partial class FileEndpoints
             : await services.Reader.ReadFileAsync(conversationId, fileId, principal.UserId, CancellationToken.None);
         if (row is not null && ObjectOf(row.ObjectKey) is { } objectId)
         {
-            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, CancellationToken.None);
+            await loss.EndInfectedAsync(objectId, preview ? FileContentLoss.Sites.Preview : FileContentLoss.Sites.Download, windowsError, CancellationToken.None);
         }
     }
 

@@ -482,9 +482,9 @@ public sealed partial class FileSweeper(
                 {
                     await store.MoveAsync(temporaryKey, finalKey, cancellationToken).ConfigureAwait(false);
                 }
-                catch (BlobInfectedException) when (loss is not null)
+                catch (BlobInfectedException ex) when (loss is not null)
                 {
-                    await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
+                    await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, ex.WindowsError, cancellationToken).ConfigureAwait(false);
                     return FileSweepResult.Repaired;
                 }
                 catch (BlobInfectedException)
@@ -525,13 +525,14 @@ public sealed partial class FileSweeper(
             return FileSweepResult.Missing;
         }
 
-        switch (await ContentProbe.ProbeAsync(store, status, [temporaryKey, finalKey], loss.Pause, cancellationToken).ConfigureAwait(false))
+        ContentLook look = await ContentProbe.ProbeAsync(store, status, [temporaryKey, finalKey], loss.Pause, cancellationToken).ConfigureAwait(false);
+        switch (look.Presence)
         {
             case ContentPresence.Gone:
                 await loss.EndContentMissingAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
                 return FileSweepResult.Repaired;
             case ContentPresence.Infected:
-                await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, cancellationToken).ConfigureAwait(false);
+                await loss.EndInfectedAsync(file.Id, FileContentLoss.Sites.Sweeper, look.WindowsError, cancellationToken).ConfigureAwait(false);
                 return FileSweepResult.Repaired;
             case ContentPresence.Present:
                 return FileSweepResult.Changed; // Moved or written meanwhile: the next run looks again.

@@ -50,7 +50,12 @@
     Every state change honours -WhatIf.
 
 .PARAMETER InstallDir
-    Program directory. Default C:\Program Files\Yanki.
+    Program directory. Default C:\Program Files\Yanki. A relative path is resolved against
+    the current PowerShell location before it is used anywhere (the service is registered
+    with the full path), and the script says the path it took; it must be a folder on a
+    local drive (C:\...), never a share or a drive letter mapped to one. -DataDir is resolved
+    the same way. Every parameter is named: a value without its name is refused (several
+    roles are written -Roles api,worker, not -Roles api worker).
 
 .PARAMETER DataDir
     Data directory holding appsettings.json, logs and the Lucene index.
@@ -203,7 +208,9 @@
     Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ClusterId',
     Justification = 'Read from the script scope by Write-YankiConfig.')]
-[CmdletBinding(SupportsShouldProcess = $true)]
+# Every parameter is named (m4-lab2-findings): a stray argument, such as the laboratory's "-Roles api worker"
+# through powershell.exe -File where 'worker' bound to -InstallDir by position, is refused before anything runs.
+[CmdletBinding(SupportsShouldProcess = $true, PositionalBinding = $false)]
 param(
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'Yanki'),
     [string] $DataDir = (Join-Path $env:ProgramData 'Yanki'),
@@ -236,6 +243,42 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# M4 (m4-lab2-findings): a relative folder is resolved against the current PowerShell location before
+# it is used anywhere, and the script says which path it took. In the laboratory a stray second role
+# ("-Roles api worker" through powershell.exe -File) was bound by position to -InstallDir: the
+# program was copied under the working folder and the service registered as "worker\yanki.exe",
+# which the service manager cannot find (7000). Such a stray argument is now refused at binding
+# (PositionalBinding = $false, above); this resolution is for a relative path that was meant as one.
+function Resolve-YankiFolder {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [Parameter(Mandatory)][AllowEmptyString()][string] $Path,
+        [switch] $LocalDrive
+    )
+    if (-not $Path.Trim()) { throw "-$Name is empty." }
+    $provider = $null
+    $drive = $null
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path, [ref] $provider, [ref] $drive)
+    if ($provider.Name -ne 'FileSystem') {
+        throw "-$Name '$Path' is not a folder path (it resolves on the $($provider.Name) provider). Pass a full path such as C:\Yanki."
+    }
+    $notLocal = "-$Name '$Path' resolves to '$full', which is not on a local drive; the service runs yanki.exe from a local folder such as C:\Program Files\Yanki."
+    if ($LocalDrive -and $full -notmatch '^[A-Za-z]:\\') {
+        throw $notLocal
+    }
+    # A drive letter mapped to a share exists only for the installing session, never for the service account.
+    if ($LocalDrive -and [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($full)).DriveType -eq [System.IO.DriveType]::Network) {
+        throw $notLocal
+    }
+    if ($full -ne $Path) {
+        Write-Host "-$Name '$Path' is not a full path: using $full"
+    }
+    return $full
+}
+
+$InstallDir = Resolve-YankiFolder -Name 'InstallDir' -Path $InstallDir -LocalDrive
+$DataDir = Resolve-YankiFolder -Name 'DataDir' -Path $DataDir
 
 # A trailing backslash (tab completion adds one) would escape the closing quote of
 # --data-dir "<DataDir>" on the service command line.
@@ -1096,8 +1139,8 @@ if ($notReady) {
     Write-Host ''
     Write-Host ("Installed, NOT READY: the service runs but its /readyz does not answer ready. " +
         'The failing check is above, as the node itself reported it; yanki doctor ran as you, not as the service account. ' +
-        'Fix the cause (for SQL: docs/operations.md 4.1, "SQL izinleri"), then Restart-Service ' + $ServiceName +
-        ' and check /readyz again. Exit code 2.')
+        'Fix the cause (for SQL: docs/operations.md 4.1, "SQL izinleri") and check /readyz again: no restart is needed, ' +
+        'the node becomes ready by itself within seconds of the fix (Restart-Service ' + $ServiceName + ' does no harm). Exit code 2.')
     exit 2
 }
 

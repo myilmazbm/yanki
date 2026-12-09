@@ -53,7 +53,7 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
             new ShareBlobStore(_root, new FileShareStatus()),
             writer: inner => new CancelAfterWrite(inner, request));
 
-        CheckResult result = await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, request.Token);
+        CheckResult result = await loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, BlobInfectedException.ErrorVirusInfected, request.Token);
 
         Assert.True(request.IsCancellationRequested);
         Assert.Equal((CheckOutcome.Written, ScanStatus.Infected), (result.Outcome, result.State));
@@ -84,7 +84,7 @@ public sealed class FileEndingAfterCommitTests(YankiDatabaseFixture fixture) : I
         using var request = new CancellationTokenSource();
         await request.CancelAsync();
         FileContentLoss loss = ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store, writer: _ => new NoWrite());
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, request.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loss.EndInfectedAsync(id, FileContentLoss.Sites.Complete, BlobInfectedException.ErrorVirusInfected, request.Token));
         Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND scan_status = 0 AND content_deleted_at IS NULL", ct, Id(id)));
         Assert.Null(await AuditDataAsync(id, ct));
 

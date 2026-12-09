@@ -157,7 +157,8 @@ public sealed class BindRefusedTests : IDisposable
                 "Yanki:Cluster:Certificate:Source=Pfx",
                 $"Yanki:Cluster:Certificate:PfxPath={pfx}",
                 $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={passwordVariable}",
-                $"Yanki:Cluster:AllowedPeerThumbprints:0={peer.Thumbprint}");
+                $"Yanki:Cluster:AllowedPeerThumbprints:0={peer.Thumbprint}",
+                $"Yanki:Files:ShareUnc={ShareRoot()}");
             refused = await Assert.ThrowsAsync<ListenerBindRefusedException>(() => ServeCommand.ServeAsync(app, CancellationToken.None).WaitAsync(Limit));
         }
         finally
@@ -203,6 +204,7 @@ public sealed class BindRefusedTests : IDisposable
                 .. Settings,
                 $"Yanki:Logging:Directory={Path.Combine(_dataDirectory, "logs")}",
                 $"Yanki:Search:IndexDirectory={Path.Combine(_dataDirectory, "search")}",
+                $"Yanki:Files:ShareUnc={ShareRoot()}",
             ],
             HostSettings: ["--environment", "Production"])
         {
@@ -221,6 +223,12 @@ public sealed class BindRefusedTests : IDisposable
         return app;
     }
 
+    /// <summary>
+    /// A share folder that exists, so that the file share monitor runs its timer when the bind is refused (the background
+    /// service whose cancellation the laboratory's service logged as a failure).
+    /// </summary>
+    private string ShareRoot() => Directory.CreateDirectory(Path.Combine(_dataDirectory, "share")).FullName;
+
     /// <summary>The line is in the node's log once, with 3854, and nothing of the socket exception is (read after disposal).</summary>
     private async Task AssertLoggedOnceWithoutStackAsync(string line)
     {
@@ -231,6 +239,14 @@ public sealed class BindRefusedTests : IDisposable
         Assert.DoesNotContain("SocketException", log, StringComparison.Ordinal);
         Assert.DoesNotContain("AddressInUse", log, StringComparison.Ordinal);
         Assert.DoesNotContain("Hosting failed to start", log, StringComparison.Ordinal);
+
+        // M4 (m4-lab2-findings): nothing else at Error or above, also with the background services running when the bind is
+        // refused (the file share monitor's timer); the laboratory's service wrote three more lines with stacks on every
+        // attempt ("BackgroundService failed", "StopHost", "An error occurred stopping the application").
+        string[] severe = [.. log.Split('\n').Where(static entry => entry.Contains("\"@l\":\"Error\"", StringComparison.Ordinal) ||
+            entry.Contains("\"@l\":\"Fatal\"", StringComparison.Ordinal))];
+        Assert.True(severe.Length == 1, "Lines at Error or above: " + string.Join('\n', severe));
+        Assert.DoesNotContain("BackgroundService failed", log, StringComparison.Ordinal);
     }
 
     private async Task<string> ReadLogAsync()

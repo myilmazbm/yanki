@@ -302,13 +302,29 @@ public sealed class ShareBlobStore : IBlobStore
             : throw new ArgumentException($"'{key}' resolves outside the store.", nameof(key));
     }
 
+    /// <summary>
+    /// Tells the share status that a call found the share unreachable: every such call means the share itself (its root or
+    /// the network path to it), so the step is <see cref="Core.Domain.ShareProbeStep.Root"/>, with the call's HRESULT.
+    /// </summary>
+    private void ReportUnavailable(int? errorCode)
+    {
+        if (_status is FileShareStatus status)
+        {
+            status.ReportUnavailable(Core.Domain.ShareProbeStep.Root, errorCode);
+        }
+        else
+        {
+            _status?.ReportUnavailable();
+        }
+    }
+
     /// <summary>Throws <see cref="BlobStoreUnavailableException"/> unless the root folder exists and can be reached.</summary>
     private void RequireRoot()
     {
         string root = RequireConfigured();
         if (!Directory.Exists(root))
         {
-            _status?.ReportUnavailable();
+            ReportUnavailable(errorCode: null);
             throw new BlobStoreUnavailableException("The file share root is missing or cannot be reached.");
         }
     }
@@ -343,7 +359,7 @@ public sealed class ShareBlobStore : IBlobStore
         // The file system's own protection refused the object (m4-files-av): the content is harmful, whatever else holds.
         if (BlobInfectedException.IsInfectedCode(code))
         {
-            return new BlobInfectedException($"The file system refused '{key}' as infected (0x{ex.HResult:X8}).", ex);
+            return new BlobInfectedException($"The file system refused '{key}' as infected (0x{ex.HResult:X8}).", ex, code);
         }
 
         if (code is ErrorSharingViolation or ErrorLockViolation)
@@ -353,7 +369,7 @@ public sealed class ShareBlobStore : IBlobStore
 
         if (OutageCodes.Contains(code))
         {
-            _status?.ReportUnavailable();
+            ReportUnavailable(ex.HResult);
             return new BlobStoreUnavailableException($"The file share cannot be used (0x{ex.HResult:X8}).", ex);
         }
 
@@ -370,7 +386,7 @@ public sealed class ShareBlobStore : IBlobStore
 
         if (!rootReachable)
         {
-            _status?.ReportUnavailable();
+            ReportUnavailable(ex.HResult);
             return new BlobStoreUnavailableException("The file share root is missing or cannot be reached.", ex);
         }
 

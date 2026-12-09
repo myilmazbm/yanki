@@ -907,14 +907,19 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
    `backOff` her beklemede adımı bir artırır (`this.waits`, 1 sn'den 30 sn'ye), oysa aynı yerin yorumu "the wait goes on at the
    cap" der. Dosya baytı gitmez; fark yalnız kesintinin ilk yarım dakikasındaki birkaç gövdesiz istektir. **Liderin kararı**:
    istemci protokole uyar (503 `unavailable`'da adım doğrudan azami aralığa) ya da protokolün cümlesi istemcinin katlanmasına
-   göre değişir. `docs/operations.md` 13.3 protokolü yazar, sapmayı bilinen sapma olarak ekler.
+   göre değişir. `docs/operations.md` 13.3 protokolü yazar, sapmayı bilinen sapma olarak ekler. **Karar (2026-12-09,
+   m4-lab2-findings):** istemcinin katlanması kuraldır (yaklaşık 1 sn'den 30 sn'ye, ilerlemeden sonra yeniden kısadan);
+   `docs/protocol.md` "Pay beklerken" ve 503 satırı ile `docs/operations.md` 13.3 buna göre düzeltildi, istemcinin davranışı
+   değişmedi ve çekirdeğin testi sırayı sabitler.
 7. **`doctor` kesintiyi bir denetim aralığı geç görebilir** (11.3 (1), "Erişim, sürerken" sütunu): düğüm payın gittiğini bir
    dosya çağrısında öğrenir (4010/4040, `/readyz` hemen `Degraded`), ama `file_share_checks` satırını yalnız bir sonraki
    denetimde yazar (`server/src/Yanki.Files/FileShareMonitor.cs`: kaydı yalnız `ProbeOnceAsync` yazar). O arada `doctor`'ın hizmet
    kısmı eski "OK"u gösterir; erişimin alındığı durumda yöneticinin kendi denetimi de geçtiği için `doctor` 11. saniyede her
    şeyi OK dedi. Kriter 10'un "`doctor` payı hizmetin kimliğiyle denetler" sözünde küçük bir açık. **Liderin kararı**: belgelenen
    davranış kabul edilir (`docs/operations.md` 13.2 bilinen kusur olarak yazar) ya da düğüm, bir dosya çağrısı payı erişilemez
-   bulunca satırını da yazar (küçük bir sunucu değişikliği).
+   bulunca satırını da yazar (küçük bir sunucu değişikliği). **Karar (2026-12-09, m4-lab2-findings):** düğüm, bir dosya
+   çağrısı bildiği durumu "erişilemez"e çevirdiğinde `file_share_checks` satırını o an, değişimde bir kez yazar
+   (`FileShareMonitor`, `FileShareStatus`); denetimin kuralı değişmedi, `docs/operations.md` 13.2 buna göre düzeltildi.
 8. Belgede düzeltilenler (11.7): yetki sonradan gelince yeniden
    başlatmanın gerekmemesi (`docs/pilot.md` 3.2 ve `docs/operations.md` 10'un 4060/18456 satırı). `Install-Yanki.ps1`'in 2
    koduyla biterken yazdığı yol ("… then Restart-Service …") hâlâ yeniden başlatmayı söyler; zararsızdır, betik bu paketin

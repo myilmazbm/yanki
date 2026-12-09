@@ -65,6 +65,7 @@ internal static class ServeCommand
         }
         catch (OperationCanceledException ex) when (!StopBegan())
         {
+            EndFailedStart(exitMonitor, lifetime);
             throw new InvalidOperationException(
                 "The node's start was cancelled although no stop was requested; see the exception for what cancelled it.", ex);
         }
@@ -79,7 +80,9 @@ internal static class ServeCommand
         {
             // M4 (m4-bind-refused): a listener whose port Windows refused ends the start with one line (event 3854); any
             // other failure propagates unchanged, with its stack trace.
-            if (await ListenerBindReporting.TryReportAsync(app.Services, ex) is { } refused)
+            ListenerBindRefusedException? refused = await ListenerBindReporting.TryReportAsync(app.Services, ex);
+            EndFailedStart(exitMonitor, lifetime);
+            if (refused is not null)
             {
                 throw refused;
             }
@@ -97,5 +100,23 @@ internal static class ServeCommand
         }
 
         return exitMonitor?.ExitCode ?? ExitCode.Success;
+    }
+
+    /// <summary>
+    /// A start that failed for its own reason (a refused bind, a certificate, a hosted service that threw): the host's stop
+    /// begins now, while its services still exist (M4, m4-lab2-findings). The host does not stop itself after a failed start,
+    /// so without this the disposal of the container cancelled the background services that were already running (the file
+    /// share monitor's timer, say) while no stop had begun: the host logged each cancellation as "BackgroundService failed",
+    /// stopped the application because of it, and the exit monitor's stop callback then ran against the disposed container
+    /// ("An error occurred stopping the application"): three lines with stacks after every refused bind, which the service
+    /// manager retries every thirty seconds. With the stop begun, the host counts those cancellations as the stop's and logs
+    /// nothing. The exit code stays the failure's (the exception the command line reports): the monitor takes no decision
+    /// for this stop, so it never names a service the start's failure cancelled. A background service that had really
+    /// failed before is still logged by the host when it failed. No drain: the node never served.
+    /// </summary>
+    private static void EndFailedStart(HostExitMonitor? exitMonitor, IHostApplicationLifetime lifetime)
+    {
+        exitMonitor?.StartFailed();
+        lifetime.StopApplication();
     }
 }

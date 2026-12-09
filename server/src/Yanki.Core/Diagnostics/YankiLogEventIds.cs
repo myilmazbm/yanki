@@ -47,6 +47,43 @@ public static class YankiLogEventIds
     /// </summary>
     public const int ListenerBindRefused = OperationsFirst + 54;
 
+    /// <summary>
+    /// M4 (m4-lab2-findings): the node is not ready (<c>/readyz</c> answers 503), or the set of its failing readiness checks
+    /// changed; written when the set changes, never per probe. Always a Warning: a node that should be ready is not (an
+    /// expected not-ready state, a start inside its grace or a drain alone, is <see cref="ReadinessNotReadyExpected"/>).
+    /// </summary>
+    public const int ReadinessNotReady = OperationsFirst + 55;
+
+    /// <summary>M4 (m4-lab2-findings): the node is still not ready; at most one reminder per ten minutes.</summary>
+    public const int ReadinessStillNotReady = OperationsFirst + 56;
+
+    /// <summary>
+    /// M4 (m4-lab2-findings): the node is ready: at the process's first ready answer (once per start) and again after a
+    /// <see cref="ReadinessNotReady"/> Warning. Information, and the one Information line of readiness the Application log
+    /// admits (by this id): a 3855 of a node is closed by that node's next 3857, also across a restart.
+    /// </summary>
+    public const int ReadinessReady = OperationsFirst + 57;
+
+    /// <summary>
+    /// M4 (m4-lab2-findings, fix round): a failing readiness check threw; its exception, written once with the change line
+    /// (<see cref="ReadinessNotReady"/>) at Information, so the JSON log keeps the message and the stack.
+    /// </summary>
+    public const int ReadinessCheckThrew = OperationsFirst + 58;
+
+    /// <summary>
+    /// M4 (m4-lab2-findings, the lead's decision): the node is not ready in a state that is expected (before it was first
+    /// ready, inside the start's grace; or a requested stop's drain alone). Information: the JSON log only.
+    /// </summary>
+    public const int ReadinessNotReadyExpected = OperationsFirst + 59;
+
+    /// <summary>
+    /// M4 (m4-lab2-findings, the lead's decision): the node is ready after a not-ready stretch for which no
+    /// <see cref="ReadinessNotReady"/> Warning was written, after the process's first ready answer (a drain that ended
+    /// without a stop, a held minute of expected sets only). Information: the JSON log only; it closes nothing in the
+    /// Application log.
+    /// </summary>
+    public const int ReadinessReadyUnwarned = OperationsFirst + 60;
+
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 
@@ -58,6 +95,13 @@ public static class YankiLogEventIds
     /// and stay where they are.
     /// </summary>
     public const int FilesStoreFirst = 4000;
+
+    /// <summary>
+    /// M4 (m4-lab2-findings, the lead's decision): the file share is available: at the process's first passing check (once
+    /// per start) and again after the share monitor's Warning 4000. Information, and admitted into the Application log by
+    /// this id: a 4000 of a node is closed by that node's next 4001, also across a restart.
+    /// </summary>
+    public const int FileShareAvailableAgain = FilesStoreFirst + 1;
 
     /// <summary>
     /// M4, m4-files-upload: the upload endpoints and protocol (4010–4039, <see cref="FilesSubRangeSize"/> ids): 4010 a share

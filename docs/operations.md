@@ -1267,7 +1267,8 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
 | (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5). İstenen bir durdurma (açılış sırasında gelen dahil) bu satırları üretmez | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğünde (kaynak `Yanki`) aynı olay 3851 numarasıyla (M4'ten önceki sürümlerde başka bir numarayla, §12.5). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
-| (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `/readyz`'e bakılır: yeniden başlatma gerekmez, düğüm birkaç saniye içinde kendiliğinden hazır olur (laboratuvarda yetkiden 6,8 sn sonra, aynı süreç; `docs/m4-measurements.md` §11.2); betiğin önerdiği `Restart-Service Yanki` zarar vermez. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
+| (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez) ve yanında, düğümün açılışından 60 sn sonra hâlâ hazır değilse, **3855** (Warning, düğüm hazır değil: düşen denetimler ve kısa sebepleri; ilk 60 sn içinde aynı satır 3859, Information; aşağıdaki satır). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `/readyz`'e bakılır: yeniden başlatma gerekmez, düğüm birkaç saniye içinde kendiliğinden hazır olur (laboratuvarda yetkiden 6,8 sn sonra, aynı süreç; `docs/m4-measurements.md` §11.2) ve **3857**'yi yazar (Uygulama günlüğüne de; 3855'i kapatır); betik de 2 koduyla biterken bunu söyler. `Restart-Service Yanki` zarar vermez: yeni sürecin ilk hazır yanıtı da 3857'dir ve önceki sürecin açık bıraktığı 3855'i kapatır. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
+| (M4) Düğüm hazır değil (`/readyz` 503) ya da bir süre hazır değildi; Uygulama günlüğünde (kaynak `Yanki`) olay **3855**, ardından belki **3857** | Bir hazır olma denetimi (`sql`, `sessions`, `drain`, yalnız `search` rolündeki düğümde `search`) `Unhealthy`. Yoklamanın yanıtı bir olay değildir: düğüm yük dengeleyici saniyede bir sorsa da her yoklamada satır yazmaz (M4'e dek her 503 yoklama iki Error satırı yazıyordu, `docs/m4-measurements.md` §11.6) | **3855** (Warning): hazır olması gereken bir düğüm hazır değil. Düşen denetimlerin kümesi değişince bir satır, denetimlerin adları ve kısa sebepleriyle (yanıtın gövdesindeki gibi; hesap, sunucu ya da veritabanı adı yok; denetim hata fırlattıysa yalnız hatanın türü; hatanın kendisi, iletisi ve yığın iziyle, aynı anda bir kez **3858** (Information, yalnız JSON logda) satırındadır). **3856** (Warning): hâlâ hazır değil, en çok on dakikada bir (yalnız bir 3855'ten sonra). **3857** (Information, Uygulama günlüğüne de gider, §12.5): hazır; sürecin ilk hazır yanıtında (her açılışta bir kez, bekletilmeden: bir süreç kendinden önceki sürecin ne yazdığını bilemez) ve ondan sonra yalnız bir 3855 yazılmış bir dönemin sonunda yazılır. Beklenen iki hazır olmama Warning değildir, **3859** (Information, yalnız JSON logda) yazılır: açılışta, düğüm bir kez hazır olana dek, düğümün açılışından (ilk yoklamadan değil) 60 sn boyunca (ör. ilk oturum yoklamasından önce `sessions`); ve istenen bir durdurmada yalnız `drain`. Düğüm 60 sn dolunca hâlâ hazır değilse ondan sonraki ilk yoklamada 3855'i yazar, sonra hatırlatmaları; `drain`'in yanında başka bir denetim de düşerse satır 3855'tir. Bir kez hazır olmuş düğüm başka bir sebeple hazırlığını kaybederse 3855 hemen yazılır (aşağıdaki bir dakikalık bekletmeyle). Sürecin ilk hazır yanıtından sonra 3855 yazılmamış bir dönemin sonu **3860**'tır (Information, yalnız JSON logda): ör. durdurmaya varmadan biten bir boşaltma. Olağan bir açılış böylece Information düzeyinde 3857'yi (pay ayarlıysa ve düğüm `api` ya da `worker` rolündeyse bir de 4001'i, §13.2) yazar, Warning yazmaz. Düğüm hazırlığını yalnız sorulduğunda değerlendirir: satırları yoklamalar yazar. Bir dakika içindeki değişiklikler bekletilir ve sayılır: gidip gelen bir denetim dakikada en çok bir satır yazar, satır son satırdan beri kaç değişiklik görüldüğünü söyler. Bekletilen dakikada beklenmeyen bir hazır olmama kümesi görüldüyse ve açık bir 3855 yoksa, dakikayı bitiren yoklama düğümü hazır bulsa da o dakika için bir 3855 yazılır (o dakikada düşen denetimler ve değişiklik sayısıyla), hemen ardından onu kapatan 3857: dakikayı bitiren yoklama düğümü hazır bulmazsa o dakika yalnız 3855 yazılır ve onu düğümün bir sonraki 3857'si kapatır: bir saat gidip gelen düğüm dakikada en çok bir Warning ve bir kapanış satırı yazar. Yalnız beklenen kümelerin (ör. `drain`) bekletildiği dakika JSON logda kalır. SQL'in sebebi ayrıca 1093'tedir (sebep değişince bir kez); `sessions` için 2103/2104. `/healthz` ve `/readyz`'in istek satırları ne yanıtlarsa yanıtlasınlar Warning ve üstünde yazılmaz; çerçevenin denetim başına satırı da. Bir izleme kuralı şuna dayanabilir: Uygulama günlüğünde bir 3855 her zaman hazır olması gereken bir düğümün hazır olmadığını söyler (olağan bir açılış ya da durdurma onu yazmaz), aynı düğümün ondan sonraki 3857'si onu kapatır (yeniden başlatmadan sonra da: yeni sürecin ilk hazır yanıtı); açık bir 3855 varken durdurulan düğümde uyarı bir sonraki açılışın 3857'sine dek açık kalır |
 | (M4) Sunucunun yeniden başlatılmasından (ör. bir yama gecesinden) sonra servis açılmıyor ya da her 30 saniyede bir yeniden başlıyor; düğüm logunda ve Uygulama günlüğünde (kaynak `Yanki`) olay **3854**: "Yanki cannot listen on … and does not start: Windows refused the port (socket error 10013, access denied). Windows has reserved TCP port … it lies in the excluded range …" | Dinleme portu Windows'un dinamik aralığında ve Windows açılışta onu içeren bir bloğu kendi ağ işleri (Hyper-V, kapsayıcılar) için ayırdı; bloklar her yeniden başlatmada yeniden seçilebilir (§4.3). Satır "is not in a range Windows reserves at this moment" diyorsa portu başka bir program özel kullanımla tutuyor olabilir. 10048 ("another program already listens") ise başka bir program o portta dinliyordur | Satır adresi ve ayarı (`Yanki:Server:Urls` girdisi, `--urls` girdisi ya da `Yanki:Cluster:MeshPort`) yazar. `netsh int ipv4 show excludedportrange protocol=tcp` (ve `ipv6`) ayrılan aralıkları, `Get-NetTCPConnection -LocalPort <port>` portu tutan süreci gösterir. Kalıcı çare: dinamik aralığın dışında bir port (`yanki doctor`, `listen-ports`), ya da bir yöneticinin portu Yankı için ayırması (§4.3). Süreç 1 ile biter; kurtarma eylemleri servisi 5, 10, 30 sn sonra ve ardından her 30 sn'de bir yeniden dener (§12.5), Windows aralığı bıraktığında servis kendiliğinden açılır |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
@@ -1714,7 +1715,9 @@ bitti, 3851 yazılmadı, Sistem günlüğünde yalnız iki 7036 vardı, servis d
 durdurma başladığı anda başarısız biten bir hizmet yoksa durdurma istenmiştir; sonradan gelen iptaller, durdurmanın süresi
 (`ShutdownTimeout`) dolsa bile, durdurmanındır. Açılış sırasında istenen durdurmada host açılışın kalanını bırakır; düğüm
 logunda (ve Uygulama günlüğünde) çerçevenin kendi "Hosting failed to start" Error satırı `TaskCanceledException` ile
-görünebilir: bu bir arıza değildir, 3851 yazılmaz, süreç 0 ile biter. Açılışın kendisi başka bir sebeple başarısızsa (port
+görünebilir: bu bir arıza değildir, 3851 yazılmaz, süreç 0 ile biter. O an çalışan arka plan hizmetlerinin iptali bu yolda
+satır yazmaz (durdurma başlamıştır; çerçeve iptali durdurmanın sayar); bu tek satır çerçevenindir ve bilerek bırakıldı
+(yalnız reddedilen kapının satırı gizlenir, m4-lab2-findings). Açılışın kendisi başka bir sebeple başarısızsa (port
 kullanımda, sertifika kullanılamıyor, bir hizmet açılırken hata veriyor) süreç bugünkü gibi 1 ile biter; durdurma
 istenmeden iptal edilen bir açılış da 1'dir. Kurtarma eylemlerinin bu durumda da çalışması için servisin "hata dışı durmalarda da
 kurtarma" bayrağı açık olmalıdır (`sc.exe failureflag Yanki 1`; kurulum betiği ve MSI ayarlar, bölüm 4.1 "Hata bayrağı"). Mesh döngüsünün
@@ -1735,10 +1738,17 @@ Windows aralığı bırakana ya da port değiştirilene dek her denemede bir 385
 kendiliğinden açılır. Laboratuvarda gerçek serviste görüldü (2026-12-09, `docs/m4-measurements.md` §11.2): her denemede
 7031 *"The Yanki service terminated unexpectedly. It has done this 1 time(s). The following corrective action will be taken in
 5000 milliseconds: Restart the service."* (sonra 10000, 30000, 30000 …), 7023 yok, servisin çıkış kodu
-(`Win32_Service.ExitCode`) 1067; kapı bırakıldıktan sonraki ilk denemede servis kendiliğinden açıldı (13 sn). **Bilinen kusur (lidere
-bildirildi):** servis olarak 3854'ün ardından her denemede yığın izli üç satır daha gelir ("BackgroundService failed",
-"BackgroundServiceExceptionBehavior … StopHost", "An error occurred stopping the application"; Uygulama günlüğünde
-50.000–65.535 aralığındaki numaralarla); sebep 3854'tedir, ötekiler kapanışın gürültüsüdür.
+(`Win32_Service.ExitCode`) 1067; kapı bırakıldıktan sonraki ilk denemede servis kendiliğinden açıldı (13 sn). **Yöneticinin
+her denemede gördüğü**: Uygulama günlüğünde 3854 (Error düzeyinde tek satır) ve Sistem günlüğünde SCM'nin 7031'i; düğüm
+logunda Error ya da üstünde yalnız 3854 (yanında "Application is shutting down..." Information). O sürümün laboratuvarda
+3854'ün ardından yazdığı yığın izli üç satır ("BackgroundService failed", "BackgroundServiceExceptionBehavior … StopHost",
+"An error occurred stopping the application") kalktı (m4-lab2-findings): başarısız bir açılıştan sonra host durdurulmadan
+kapsayıcısı atılıyordu; bu, o an çalışan arka plan hizmetlerini (pay denetiminin zamanlayıcısı) durdurma başlamadan iptal
+ediyor, çerçeve bu iptali hata sayıp uygulamayı durduruyor ve çıkış gözlemcisi atılmış kapsayıcıya soruyordu. Şimdi kendi
+sebebiyle başarısız olan her açılış (reddedilen kapı, kullanılamayan sertifika, açılırken hata veren hizmet) kapsayıcı
+atılmadan önce durdurmayı başlatır; çerçeve iptalleri durdurmanın sayar ve yazmaz, süreç kodu yine açılışın hatasınındır
+(3851 yazılmaz; boşaltma yapılmaz, düğüm hiç hizmet vermedi). Açılışın başka hataları eskisi gibi tam yığın iziyle
+bildirilir.
 
 **Sistem günlüğünde ne görünür.** .NET'in Windows servis yaşam döngüsü (`ServiceBase`) son `SERVICE_STOPPED` durumunda
 kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServiceSpecificExitCode`) ayarlamanın açık bir yolu
@@ -1770,10 +1780,22 @@ değişkeni yalnız durmuş servisin ortamına koyar, servisin 1067 ile bitip ye
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
 -RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
 
-**Uygulama günlüğünün olay numaraları (M4).** Düğüm Warning ve üstü satırlarını Uygulama günlüğüne (kaynak `Yanki`) de
+**Uygulama günlüğünün olay numaraları (M4).** Düğüm Warning ve üstü satırlarını, bir de bir Warning'ini kapatan iki Information satırını Uygulama günlüğüne (kaynak `Yanki`)
 yazar. Düğümün kendi kodunun bir olay numarası taşıyan satırı orada **aynı numarayla** görünür (3851, 1091, 4000, 4316 …):
 bu kılavuzdaki numaralar bir izleme kuralında (System Center, Event Forwarding, `Get-WinEvent -FilterHashtable
-@{LogName='Application'; ProviderName='Yanki'; Id=3851}`) kullanılabilir. Düğümün numaraları 1–49.999 aralığındadır
+@{LogName='Application'; ProviderName='Yanki'; Id=3851}`) kullanılabilir. Hazır olmama için kural 3855'e (hazır değil ya da
+düşen denetimler değişti) ve 3856'ya (hâlâ hazır değil, on dakikada bir) yazılır; bir 3855 her zaman hazır olması gereken bir
+düğümün hazır olmadığını söyler: açılışın ilk 60 sn'si ve istenen bir durdurmanın boşaltması 3855 yazmaz (3859, yalnız JSON
+logda; §10). Kapanış kuralı tek cümledir: bir düğümün Warning 3855'ini o düğümün bir sonraki **3857**'si (hazır,
+Information), Warning 4000'ini bir sonraki **4001**'i (pay erişilebilir, Information; §13.2) kapatır. Uygulama günlüğü
+Information düzeyinde yalnız bu iki kapanış satırını alır, numarasıyla. Bir süreç kendinden önceki sürecin ne yazdığını
+bilemediği için düğüm ikisini her açılışta birer kez yazar (3857 ilk hazır yanıtta; 4001 payın ilk geçen denetiminde,
+yalnız pay ayarlıysa ve düğüm `api` ya da `worker` rolündeyse, §13.2), ondan sonra yalnız Warning'lerinin ardından: olağan
+bir açılış 3857'yi (pay denetleyen düğümde bir de 4001'i) yazar, Warning yazmaz. Açık bir Warning
+varken durdurulan düğümde uyarı bir sonraki açılışın 3857'sine (4000 için 4001'ine) dek açık kalır. Bir dakikalık bekletme
+içinde gidip gelen düğüm dakikada en çok bir 3855 yazar; onu düğümün bir sonraki 3857'si kapatır (dakikayı bitiren yoklama
+düğümü hazır bulduysa hemen ardından, bulmadıysa düğüm yeniden hazır olunca; §10). Logging düzeyi (`Yanki:Logging:MinimumLevel`)
+Information'ın üstüne çekilirse bu iki satır hiçbir yere yazılmaz. Yoklamaların kendisi Uygulama günlüğüne satır yazmaz. Düğümün numaraları 1–49.999 aralığındadır
 (bugün hepsi 5.000'in altında). Numarası olmayan satırlar ve çerçevenin, kütüphanelerin satırları (onların küçük
 numaraları kütüphaneden kütüphaneye çakışır) 50.000–65.535 aralığında, ileti kalıbından türetilen bir numara alır: aynı
 metin her süreçte aynı numarayı alır, hiçbir zaman düğümün bir numarasına denk gelmez. M4'ten önceki sürümler numarayı
@@ -1836,7 +1858,8 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
   Gerçek bir UNC payında (laboratuvar, 2026-12-09, `docs/m4-measurements.md` §11.3, §11.4): dosya sunucusunun koruması SMB
   üzerinden yazılan parçayı dosya kapanınca algıladı; parçanın yazması başarılı oldu (204), algılama tamamlamadan birkaç ms
   önceydi ve tamamlama 404 aldı, ek `site` `complete` ile zararlı bitti; karantina 5 sn sonra geldi ve karantinaya öğe girmedi
-  (Yankı içeriği önce sildi). Hangi Windows kodunun geldiği (225 ya da 226) olay 4320'de yazılmaz.
+  (Yankı içeriği önce sildi). Hangi Windows kodunun geldiği o sürümde görünmedi; olay 4320 artık onu kendi alanında
+  (`WindowsError`: 225 `ERROR_VIRUS_INFECTED`, 226 `ERROR_VIRUS_DELETED`) adımla birlikte yazar.
 - **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
   durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
@@ -1857,16 +1880,20 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
   denetimi `Yanki:Files:ShareProbeIntervalSeconds`'ta bir (15 sn) kendi kimliğiyle yapar ve sonucu `file_share_checks`'e yazar
   (sonuç değişince ve en az dakikada bir); `doctor` o satırı okur. Hizmetin son denetimi başarısızsa Error, satır yoksa (hizmet
   M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning. Düğüm payın
-  gittiğini çoğu kez bir dosya çağrısında öğrenir (olay 4010 ya da 4040; `/readyz` hemen `Degraded` olur), kaydı ise bir
-  sonraki denetimde yazar: bu arada (en çok bir denetim aralığı) `doctor`'ın hizmet kısmı eski "OK" kaydını gösterebilir
-  (laboratuvarda kesintinin 11. saniyesinde görüldü, `docs/m4-measurements.md` §11.3). **Bilinen kusur (lidere bildirildi,
-  §11.6):** düğüm kaydı yalnız denetimde yazar, dosya çağrısının bulduğu kesintide yazmaz. Düzeltilene dek kesintinin ilk
-  saniyelerinde `/readyz`'e bakın.
+  gittiğini çoğu kez bir dosya çağrısında öğrenir (olay 4010 ya da 4040; `/readyz` hemen `Degraded` olur). Böyle bir çağrı
+  düğümün bildiği durumu "erişilemez"e çevirdiğinde düğüm satırını **o an** yazar (adım `Root`, varsa çağrının hata kodu),
+  durum değişiminde bir kez, çağrı başına değil; başarılı bir parçanın yolunda hiçbir şey yapılmaz. Böylece `doctor`, `/readyz`
+  503 verirken artık son denetimin eski "OK"unu göstermez (M4'ün laboratuvar kaydında kesintinin 11. saniyesinde göstermişti,
+  `docs/m4-measurements.md` §11.3, §11.6). Payın geri geldiğini yine yalnız denetim söyler: bir sonraki geçen denetim satırı
+  "erişilebilir"e çevirir (denetim, satırın söylediğinden farklı bir sonuç bulduğunda satırı her zaman yazar).
 
-**Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca (ya da bir dosya çağrısı payı
-erişilemez bulunca) düğüm logu olay **4000**'i (Warning) yazar; `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
+**Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca düğüm logu olay **4000**'i
+(Warning) yazar (bir dosya çağrısı payı erişilemez bulunca çağrının satırı 4010 ya da 4040'tır; 4000 sonraki denetimde
+gelir); `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
 (yük dengeleyici düğümü havuzda tutar), yükleme ve indirme uçları 503 verir. Mesajlaşma, `/sync`, arama ve geri kalan her şey
-paya bakmaz. Bir denetim geçince olay **4001** (Information) yazılır ve dosya uçları yeniden çalışır. Bir denetim
+paya bakmaz. Pay erişilemezken bir denetim geçince olay **4001** (Information; 4000'i kapattığı için Uygulama günlüğüne de
+yazılır, §12.5) yazılır ve dosya uçları yeniden çalışır; 4001 sürecin ilk geçen denetiminde de bir kez yazılır (önceki bir
+sürecin açık bıraktığı 4000'i kapatır; bir 4000'i o düğümün bir sonraki 4001'i kapatır). Bir denetim
 `ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır (ölü bir SMB payında bir dosya çağrısı çok daha
 uzun bloklanabilir; o bekleyişi istekler değil denetim öder). Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
 davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir; o
@@ -1876,13 +1903,16 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 
 - Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
   dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
-  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Kesinti dosya
-  seçilmeden önce başladıysa istemci yalnız yükleme açma isteğini (küçük JSON, dosya baytı yok) 503 aldıkça azami aralıkla
-  yineler (`docs/protocol.md`, hata tablosunun 503 satırı). **Bilinen sapma (lidere bildirildi, `docs/m4-measurements.md`
-  §11.3, §11.6):** bugünkü web istemcisi bu aralığa doğrudan değil katlanarak çıkar (laboratuvarda durum okumaları ve açma
-  istekleri arasında 1,6, 3,8, 8, 18 sn, sonra 30 sn ±%20); bu istekler de gövdesizdir, dosya baytı gitmez. Bu soru düğümde her
+  bekleyen her yükleme geri çekilmenin aralığında yüklemenin durumunu sorar: aralık yaklaşık 1 sn'den başlar, her soruda iki
+  katına çıkar, azami aralığa (30 sn ±%20) varır ve orada kalır; bir parça ya da tamamlama geçince yeniden kısadan başlar.
+  Kesinti dosya seçilmeden önce başladıysa istemci yalnız yükleme açma isteğini (küçük JSON, dosya baytı yok) 503 aldıkça aynı
+  katlanan aralıkla yineler (`docs/protocol.md`, "Pay beklerken" ve hata tablosunun 503 satırı). Kural budur (liderin kararı,
+  2026-12-09; laboratuvarda durum okumaları ve açma istekleri arasında 1,6, 3,8, 8, 18 sn, sonra 30 sn ±%20 görüldü,
+  `docs/m4-measurements.md` §11.3): soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede
+  döner, uzun bir kesinti yarım dakikada bir küçük istektir. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
-  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (pay yeni gidip geldiyse en çok 16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
+  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
@@ -2001,7 +2031,7 @@ koduna aittir.
 
 | Aralık | Sahibi | Kullanılan | Ayrıntı |
 |---|---|---|---|
-| 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay geri geldi, 4002 denetim SQL'e yazılamadı | §13.2 |
+| 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil) | §13.2 |
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
@@ -2333,7 +2363,8 @@ açılacak bir düğümde §14.2'nin adımları payla birlikte yapılır.
   kanıt yakında bitiyor (günde bir, yedi gün önceden), 4314 Defender'ın durumu değişti (etkin değilse ya da okunamıyorsa
   Warning), 4315 doğrudan yayınlanan sonucun yayın işi tamamlanamadı (iş aynı `rev`'i bir kez daha yayınlar), 4316
   sağlayıcı çağrısı takıldı (Error), 4317 geç dönen çağrının sonucu atıldı, 4318 kanıt kendiliğinden yenilendi, 4319
-  kendiliğinden kanıt başarısız (başarılı olana kadar bir kez), 4320 dosya sistemi içeriği virüslü diye reddetti (adımıyla),
+  kendiliğinden kanıt başarısız (başarılı olana kadar bir kez), 4320 dosya sistemi içeriği virüslü diye reddetti (adımıyla ve
+  Windows'un koduyla: `WindowsError` 225 ya da 226),
   4321 içerik pay ulaşılabilirken paydan kayboldu (adımıyla), 4322 kendiliğinden kanıt çalışamıyor (`Yanki:Node:Id` yok; bir
   kez), 4323 düğümün kendi kanıtının sağlayıcı çağrısı beş dakikadır dönmüyor (Error, bir kez). Hiçbiri dosya adı, kullanıcı ya da konuşma taşımaz.
 - Metrikler (`Yanki.Files` ölçeri): `yanki.files.verdicts` (`outcome`: `clean`, `harmful`, `failed`, `not_scanned`; `detail`,
