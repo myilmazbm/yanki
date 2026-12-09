@@ -18,12 +18,17 @@ import * as runState from '../../web/e2e/rig/run-state.ts';
 import * as server from '../../web/e2e/rig/server.ts';
 import * as webBuild from '../../web/e2e/rig/web-build.ts';
 import { workRoot } from '../../web/e2e/rig/paths.ts';
+import { readNodeRuntime } from './noderuntime.ts';
+import type { NodeRuntime } from './noderuntime.ts';
 import { startFront } from './servers.ts';
 import type { Front } from './servers.ts';
 
 export const SESSION_COOKIE = rigInfo.SESSION_COOKIE;
 // 0-5 the shell's scenarios, 1 and 6-19 the product flows and the cut flow (flows.ts, cut.ts), 18-25 presence.ts.
 export const USERS = 26;
+/** What `startRig` seeds, as a run's conditions name it (the `yanki-seed run` arguments below). */
+export const SEED_TEXT =
+  '26 seeded users, 6-8 direct conversations each, 3000 messages in all, no groups or channels (yanki-seed, seed 1)';
 export const SESSION_HOURS = 12;
 
 export interface RigOptions {
@@ -34,6 +39,8 @@ export interface RigOptions {
 export interface Rig {
   readonly runDir: string;
   readonly node: 'product' | 'test';
+  /** The node program this rig started and how it runs (read once it was ready; noderuntime.ts). */
+  readonly nodeRuntime: NodeRuntime;
   /** The node's file share (a folder of the run; files work on the test node only). */
   readonly share: string;
   readonly nodeUrl: string;
@@ -141,8 +148,9 @@ export async function startRig(
     for (const s of settings) args.push('--set', s);
     mkdirSync(join(runDir, 'logs'), { recursive: true });
     const out = openSync(join(runDir, 'logs', 'node-console.txt'), 'a');
+    const nodeEnv = server.nodeEnvironment(instance);
     const child = spawn(program, args, {
-      env: server.nodeEnvironment(instance),
+      env: nodeEnv,
       cwd: runDir,
       windowsHide: true,
       stdio: ['ignore', out, out],
@@ -167,6 +175,11 @@ export async function startRig(
       if (Date.now() > deadline) throw new Error('node not ready in 120 s');
       await sleep(250);
     }
+    const nodeRuntime = await readNodeRuntime(program, child.pid, nodeEnv, join(runDir, 'ps-temp'));
+    const running = nodeRuntime.running;
+    log(
+      `[rig] node program ${nodeRuntime.program}: ${running === null ? `collector not read (${String(nodeRuntime.error)})` : `${running.mode} collector, ${String(running.heaps)} heaps (running process)`}; configured System.GC.Server=${String(nodeRuntime.configured.serverGc)}`,
+    );
     const token = (ordinal: number) => rigInfo.sessionToken(ordinal);
     const api = async (ordinal: number, path: string) => {
       const r = await fetch(`${nodeUrl}${path}`, {
@@ -188,7 +201,7 @@ export async function startRig(
       });
     };
     log(`[rig] ${node} node at ${nodeUrl}, front (PublicUrl) at ${front.origin}`);
-    return { runDir, node, share, nodeUrl, front, token, api, cli, stop };
+    return { runDir, node, nodeRuntime, share, nodeUrl, front, token, api, cli, stop };
   } catch (error) {
     await stop();
     throw error;

@@ -1,12 +1,16 @@
 // The desktop measurement tool (docs/m4-plan.md §1.3 exit line 7, §6): the two desktop budgets, with the conditions
 // a later run needs to be compared with this one written next to the numbers by the tool itself.
-//   DESKTOP_OUT=<scratch folder> node harness/measure.ts [--runs 5] [--recorded]
-// on processors 0-23 like every harness run. It starts its own node (rig.ts: the product node, a seeded LocalDB
-// database, loopback only), signs a seeded user into a fresh profile of the shell's test build, warms it with one
-// uncounted start, then takes five warm starts (process spawn to the first painted message row, window hidden; the
-// median is the number) and one run that shows the window off-screen without focus after its first paint, opens five
-// conversations and reads the memory of the shell's process tree (the sum of private working sets is the number; the
-// working-set sum and private bytes are written beside it). The output says which window state each number was
+//   DESKTOP_OUT=<scratch folder> node harness/measure.ts [--runs 5] [--recorded] [--short | --no-pictures]
+// on processors 0-23 like every harness run. It starts its own node (rig.ts: a seeded LocalDB database, loopback only;
+// the web flows' test node, the product's entry point with a fake scanner, because the pictures need a file share; the
+// product node with --no-pictures or --short), gives the person's five conversations long histories (budgets.ts,
+// history.ts: 2,000 more messages each, twenty picture messages in the last; --short leaves the seed as it is, the
+// condition of the first recorded set), signs the seeded user into a fresh profile of the shell's test build, warms it
+// with one uncounted start, then takes five warm starts (process spawn to the first painted message row, window hidden;
+// the median is the number) and one run that shows the window off-screen without focus after its first paint, opens the
+// five conversations, goes back at least ten pages of history in each and returns to the newest message, and reads the
+// memory of the shell's process tree (the sum of private working sets is the number; the working-set sum and private
+// bytes are written beside it). The output says which window state each number was
 // taken in. The recorded measurement uses this test build (the lead's decision on exit line 7). Before and after
 // every start it samples the machine (processor busy, available memory, the busiest other processes by name), so a
 // run made while something else ran says so. Output: <DESKTOP_OUT>/measure/desktop-budgets-<time>.json and a summary.
@@ -26,9 +30,13 @@ const LIMIT_MEMORY_MB = 300;
 const argv = process.argv.slice(2);
 const runs = Number(argv[argv.indexOf('--runs') + 1] ?? '5') || 5;
 const recorded = argv.includes('--recorded');
+const history = !argv.includes('--short');
+const pictures = history && !argv.includes('--no-pictures') ? 20 : 0;
 const out = outRoot();
 process.env.YANKIE2E_WORK ??= join(out, 'e2e-work');
-const { startRig } = await import('./rig.ts');
+const { startRig, SEED_TEXT } = await import('./rig.ts');
+const { ADDED, ADDED_LATE } = await import('./history.ts');
+const { PAGES_BACK } = await import('./budgets.ts');
 const { measureBudgets, powershell } = await import('./budgets.ts');
 
 interface Sample {
@@ -114,11 +122,12 @@ const conditions: Record<string, unknown> = {
     harnessAffinity: await affinity(),
     node: process.version,
   },
-  server:
-    'the product node (yanki.exe, roles api,worker,search) on loopback, its own LocalDB instance, 20 seeded users, 3000 messages',
+  server: `${pictures > 0 ? "the web flows' test node (the product's entry point and composition with a fake scanner; its file share a folder of the run)" : 'the product node'} on loopback (roles api,worker,search), its own LocalDB instance; seed: ${SEED_TEXT}${history ? `; long histories: the person's first five conversations (the /sync order the start and the memory run use) get ${String(ADDED)} more messages each through the realtime send path (nine of ten from the other member, one from the person, the person's last; ${String(ADDED_LATE)} of them after the pictures)${pictures > 0 ? `, the last of them ${String(pictures)} picture messages from the person's shell through the product's upload path` : ''}` : ''}; the node program and its collector: see nodeRuntime`,
   definitions: {
     start: `process spawn to the first message row painted (two animation frames after it entered the document), warm profile, median of ${String(runs)} (limit ${String(LIMIT_START_MS)} ms)`,
-    memory: `sum of private working sets of the shell's process tree (WebView2's processes are its children) after five conversations were opened (limit ${String(LIMIT_MEMORY_MB)} MB); working-set sum and private bytes beside it`,
+    memory: history
+      ? `sum of private working sets of the shell's process tree (WebView2's processes are its children) after five conversations were opened, in each of which the person went back at least ${String(PAGES_BACK)} pages of history with the mouse wheel and returned to the newest message (limit ${String(LIMIT_MEMORY_MB)} MB); working-set sum and private bytes beside it; per conversation see result.memory.history`
+      : `sum of private working sets of the shell's process tree (WebView2's processes are its children) after five conversations were opened (limit ${String(LIMIT_MEMORY_MB)} MB); working-set sum and private bytes beside it`,
   },
 };
 
@@ -126,13 +135,16 @@ const samples: Sample[] = [await sample('before the run')];
 const log = (line: string) => {
   console.info(line);
 };
-const rig = await startRig(log);
+const rig = await startRig(log, { node: pictures > 0 ? 'test' : 'product' });
+conditions.nodeRuntime = rig.nodeRuntime;
 let result: Record<string, unknown>;
 try {
   result = await measureBudgets(
     { rig, out: dir('measure'), log },
     {
       runs,
+      history,
+      pictures,
       around: async (phase) => {
         samples.push(await sample(phase));
         // The sample's own PowerShell is gone before a start is timed.
@@ -200,6 +212,23 @@ console.info(
     `  start, median of ${String(runs)} warm, window hidden: ${String(verdict.startMedianMs)} ms (limit ${String(LIMIT_START_MS)}); runs ${JSON.stringify((result.warm as { spawnToPaintMs: number }[]).map((w) => w.spawnToPaintMs))}`,
     `  memory window: ${memoryWindow.state}${memoryWindow.reason === undefined ? '' : ` (${memoryWindow.reason})`}, page visibilityState=${String(memoryWindow.visibilityState)}`,
     `  memory after five conversations: private working sets ${String(verdict.memoryPrivateWorkingSetMB)} MB (limit ${String(LIMIT_MEMORY_MB)}), working sets ${String(verdict.workingSetMB)} MB, private bytes ${String(verdict.privateBytesMB)} MB, ${String(memory.processes)} processes`,
+    ...(
+      (memory.history as
+        | {
+            messagesOnServer: number;
+            heldLocally: number | null;
+            pagesBack: number;
+            olderPagesRead: number;
+            rowsDrawn: number;
+            picturesOnServer: number;
+            picturesDrawn: number;
+          }[]
+        | undefined) ?? []
+    ).map(
+      (v, i) =>
+        `  conversation ${String(i + 1)}: ${String(v.messagesOnServer)} on the node, ${String(v.heldLocally)} held by the client, ${String(v.pagesBack)} pages back (${String(v.olderPagesRead)} read from the node), ${String(v.rowsDrawn)} rows drawn at the newest${v.picturesOnServer > 0 ? `, pictures ${String(v.picturesDrawn)} of ${String(v.picturesOnServer)} drawn` : ''}`,
+    ),
+    `  node: ${rig.nodeRuntime.program}, ${rig.nodeRuntime.running === null ? `collector not read (${String(rig.nodeRuntime.error)})` : `${rig.nodeRuntime.running.mode} collector, ${String(rig.nodeRuntime.running.heaps)} heaps`}`,
     `  rendering: ${String((conditions.rendering as Record<string, unknown>).meaning)}; WebView2 ${String(memory.webview2)}`,
     `  machine: ${String(cpus().length)} logical processors, harness affinity ${String((conditions.machine as Record<string, unknown>).harnessAffinity)}; processor busy ${samples.map((s) => s.cpuBusyPercent).join('/')} %; busiest other process ${busiest === undefined ? '-' : `${busiest.name} ${String(busiest.cpuPercent)} %`}`,
     `  written: ${file}`,

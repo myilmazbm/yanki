@@ -389,6 +389,39 @@ etkinleştirmeden gösterir, yani gösterilen pencereye çizim ölçülen sürey
 bunları çıktısına yazar, ama hiçbirinin etkisini ölçmez. Liderin kararı (çıkış kriterinin 7. satırı): kayıtlı ölçüm de bu
 sınama derlemesiyle yapılır; ürün derlemesi bu makinede başlatılmaz ve onu sürecek bir kapısı yoktur.
 
+**Uzun geçmişle bellek** (`m4-desktop-budgets-history`; liderin "mesajlaşmada" tanımı, `docs/m4-plan.md` "Liderin ölçüm
+kararları" 6). `measure.ts` varsayılan olarak kişinin beş konuşmasına (`/sync`'in sırasıyla ilk beşi: açılış ilkini, bellek
+koşusu beşini açar, ilk kayıttaki gibi) ürünün gönderim yolundan 2.000'er mesaj daha yazar: gerçek zamanlı protokolün
+`SendMessage`'ı, her gönderenin kendi WebSocket'i (`harness/history.ts`). Mesajların onda dokuzunu karşı taraf, onda birini
+kişi yazar; her konuşmanın son mesajı kişinindir, konuşma açılışta okunmamışsız açılır. Gönderenler düğümün kişi başına gönderim
+bütçesine uyar (saniyede 10; `RATE_LIMITED` beklenir, aynı `clientMsgId` yeniden gönderilir). Bu yazma yaklaşık üç dakika
+sürer, ölçülen aralıkların dışındadır. Beşinci konuşmaya kişinin kendi kabuğundan yirmi resim mesajı gider. Her resim
+sayfanın çizdiği bir resimdir (web akışlarının `picture`'ı), kısa bir yazıyla yazma alanına yapıştırılır ve Enter'la
+gönderilir; yükleme ürünün yoludur, önizlemeyi gönderenin istemcisi üretir. Dosyaya pay ve tarayıcı gerektiği için düğüm web
+akışlarının sınama düğümüdür. Eklenen mesajların son 200'ü resimlerden sonra yazılır, resimler böylece geri gidilen kısımdadır.
+Bellek koşusu her konuşmada farenin tekerleğini zaman çizelgesinin üstünde yukarı çevirir. Durduğu yer iki koşulun ikisinin de
+tuttuğu yerdir: düğümden en az on eski sayfa okunmuştur ve çizilen en eski mesaj en yeninin on sayfa (500 mesaj) altındadır.
+Sonra tekerleği, en yeni mesaj altta yeniden çizilene dek aşağı çevirir. Tekerlek 100 ms'de bir 250 px döner (saniyede
+yaklaşık 2.000 px). Bu, zaman çizelgesinin görünen yüksekliğinden azdır: iki bakış arasında hiçbir satır görünmeden geçmez.
+Geri giderken görünür olan her resim mesajında kişi, resmi çizilene dek durur (en çok beş saniye). Resim, pikselleri çözülünce
+(`img.complete` ve `naturalWidth > 0`) çizilmiş sayılır; öğenin varlığı yetmez. Ürüne kanca eklenmez: eski sayfaları zaman çizelgesi,
+kişide olduğu gibi, üstüne yaklaşıldıkça kendisi ister. Rapor konuşma başına şunları yazar (`result.memory.history`):
+düğümdeki mesaj, bellek okunurken istemcinin yerel deposunun (IndexedDB) tuttuğu mesaj, geri gidilen sayfa, düğümden okunan
+eski sayfa ve mesaj, en yenide çizilen satır, resimlerin kaçının resmiyle çizildiği ve kaçında beş saniye beklenip
+geçildiği. Zaman çizelgesinin kendi penceresi
+konuşma başına en çok yaklaşık 200 satır tutar (`packages/hooks/src/timeline.ts`, `DEFAULT_MAX_ENTRIES`); yerel depo okunan her
+sayfayı tutar. `--no-pictures` resimsiz koşar (ürün düğümüyle). `--short` ilk kaydın koşuludur: tohum olduğu gibi kalır,
+geçmişe gidilmez. `startup` senaryosu kısa koşuldadır.
+
+**Düğüm programı ve toplayıcısı.** Ölçüm raporu (`conditions.nodeRuntime`) ve senaryoların sonuçları (`results/<senaryo>.json`,
+`nodeRuntime`) düzeneğin başlattığı düğümü yazar (`harness/noderuntime.ts`). Yazılanlar programın adı, çalışma zamanı
+yapılandırmasının istedikleri (`System.GC.Server`, `System.GC.DynamicAdaptationMode`) ve düğümün ortamında toplayıcıyı ezen
+değişkenlerin adlarıdır (değerleri yazılmaz). Koşan sürecin toplayıcısı da yazılır. Düğüm kipini koşarken okunabilecek bir yere
+yazmaz: aygıt dökümü (`docs/load-tools.md`) yalnız istenen bir durdurmada yazılır, düzenek ise düğümü öldürür. Bu yüzden kip
+sürecin iş parçacığı adlarından, dışarıdan, düğüm `/readyz`'e yanıt verdikten hemen sonra okunur. .NET sunucu toplayıcısının iş
+parçacıklarına ".NET Server GC" (yığın başına bir tane) adını verir, iş istasyonu toplayıcısında bu ad yoktur. Hiçbir iş
+parçacığında çalışma zamanının adı okunamazsa kip "okunamadı" yazılır.
+
 ## Proxy çözümleyicisi
 
 Kabuk varsayılan olarak WebView2'ye `--use-system-proxy-resolver` verir (`policy.rs`): proxy WinHTTP'nin çözümleyicisiyle

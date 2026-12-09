@@ -39,6 +39,7 @@ try {
       scenario: name,
       started: new Date(started).toISOString(),
       node: rig.node,
+      nodeRuntime: rig.nodeRuntime,
     };
     try {
       Object.assign(

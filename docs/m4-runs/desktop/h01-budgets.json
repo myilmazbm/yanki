@@ -1,0 +1,426 @@
+{
+  "verdict": {
+    "startWindow": "hidden",
+    "memoryWindow": "shown off-screen without focus",
+    "startMedianMs": 759,
+    "startWithinLimit": true,
+    "memoryPrivateWorkingSetMB": 185.4,
+    "memoryWithinLimit": true,
+    "workingSetMB": 542,
+    "privateBytesMB": 380.9
+  },
+  "conditions": {
+    "recorded": true,
+    "note": "recorded run",
+    "startedAt": "2026-12-09T22:52:28.862Z",
+    "commit": "f0ea548afd95b712f5b7cc64ee2d7bcb84bcb027",
+    "uncommittedChanges": false,
+    "build": {
+      "kind": "test build (cargo feature test-run, release profile; target/test-run)",
+      "version": "0.1.0",
+      "sha256": "8e059d5567545dd2ab5a3966728bcff8b1e9c1a2f34ee58f3062b802d36b8295",
+      "builtAt": "2026-12-09T21:55:02.370Z",
+      "differsFromProduct": "test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every start (--test-debug-port; the harness attaches through it after the first paint to read the time and to open the conversations), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is started with --test-hidden, so the shell does not show it at the first paint as the product does (for memory the harness shows it afterwards, off-screen, see window). None of these differences is quantified by this tool. The product build is not used: it is never started on this machine and has no port to drive it."
+    },
+    "window": {
+      "start": "hidden (--test-hidden): the product state until the first paint; WebView2 paints, the host window is not shown, so presenting to a shown window is not part of the measured time; the page said visibilityState=visible at the first row",
+      "memory": {
+        "state": "shown off-screen without focus",
+        "how": "after the first paint, outside the timed interval, through a second instance: --test-bounds off every screen, then --test-show (shown without activation); the shell probe says shown and foreground",
+        "visibilityState": "visible",
+        "probe": {
+          "visible": true,
+          "foreground": false,
+          "position": [
+            20000,
+            20000
+          ],
+          "size": [
+            1200,
+            800
+          ]
+        }
+      }
+    },
+    "machine": {
+      "logicalProcessors": 32,
+      "memoryGB": 127,
+      "os": "Windows 11 Pro 10.0.26300",
+      "harnessAffinity": "0xffffff",
+      "node": "v24.16.0"
+    },
+    "server": "the web flows' test node (the product's entry point and composition with a fake scanner; its file share a folder of the run) on loopback (roles api,worker,search), its own LocalDB instance; seed: 26 seeded users, 6-8 direct conversations each, 3000 messages in all, no groups or channels (yanki-seed, seed 1); long histories: the person's first five conversations (the /sync order the start and the memory run use) get 2000 more messages each through the realtime send path (nine of ten from the other member, one from the person, the person's last; 200 of them after the pictures), the last of them 20 picture messages from the person's shell through the product's upload path; the node program and its collector: see nodeRuntime",
+    "definitions": {
+      "start": "process spawn to the first message row painted (two animation frames after it entered the document), warm profile, median of 5 (limit 1000 ms)",
+      "memory": "sum of private working sets of the shell's process tree (WebView2's processes are its children) after five conversations were opened, in each of which the person went back at least 10 pages of history with the mouse wheel and returned to the newest message (limit 300 MB); working-set sum and private bytes beside it; per conversation see result.memory.history"
+    },
+    "nodeRuntime": {
+      "program": "yanki-testnode.exe",
+      "configured": {
+        "serverGc": true,
+        "dynamicAdaptationMode": 0
+      },
+      "overrideVariables": [],
+      "running": {
+        "mode": "server",
+        "heaps": 24,
+        "backgroundThreads": 0,
+        "threads": 48,
+        "runtimeNamedThreads": 42,
+        "source": "the running process's thread descriptions: \".NET Server GC\" threads (one per heap; none under the workstation collector) and \".NET BGC\" threads"
+      }
+    },
+    "rendering": {
+      "gpuCompositing": "enabled",
+      "meaning": "hardware"
+    },
+    "webview2": "Edg/158.0.4370.61"
+  },
+  "samples": [
+    {
+      "phase": "before the run",
+      "at": "2026-12-09T22:52:31.010Z",
+      "cpuBusyPercent": 8,
+      "availableMB": 42967
+    },
+    {
+      "phase": "startup-first:before",
+      "at": "2026-12-09T22:58:21.978Z",
+      "cpuBusyPercent": 8,
+      "availableMB": 40114
+    },
+    {
+      "phase": "startup-first:after",
+      "at": "2026-12-09T22:58:27.030Z",
+      "cpuBusyPercent": 10,
+      "availableMB": 40091
+    },
+    {
+      "phase": "startup-warm-0:before",
+      "at": "2026-12-09T22:58:28.228Z",
+      "cpuBusyPercent": 10,
+      "availableMB": 40095
+    },
+    {
+      "phase": "startup-warm-0:after",
+      "at": "2026-12-09T22:58:33.219Z",
+      "cpuBusyPercent": 9,
+      "availableMB": 40085
+    },
+    {
+      "phase": "startup-warm-1:before",
+      "at": "2026-12-09T22:58:34.419Z",
+      "cpuBusyPercent": 31,
+      "availableMB": 40078
+    },
+    {
+      "phase": "startup-warm-1:after",
+      "at": "2026-12-09T22:58:39.365Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 40074
+    },
+    {
+      "phase": "startup-warm-2:before",
+      "at": "2026-12-09T22:58:40.575Z",
+      "cpuBusyPercent": 3,
+      "availableMB": 40081
+    },
+    {
+      "phase": "startup-warm-2:after",
+      "at": "2026-12-09T22:58:45.636Z",
+      "cpuBusyPercent": 15,
+      "availableMB": 40077
+    },
+    {
+      "phase": "startup-warm-3:before",
+      "at": "2026-12-09T22:58:46.846Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 40075
+    },
+    {
+      "phase": "startup-warm-3:after",
+      "at": "2026-12-09T22:58:51.823Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 40089
+    },
+    {
+      "phase": "startup-warm-4:before",
+      "at": "2026-12-09T22:58:53.030Z",
+      "cpuBusyPercent": 13,
+      "availableMB": 40080
+    },
+    {
+      "phase": "startup-warm-4:after",
+      "at": "2026-12-09T22:58:57.976Z",
+      "cpuBusyPercent": 15,
+      "availableMB": 40069
+    },
+    {
+      "phase": "after the run",
+      "at": "2026-12-09T23:01:25.371Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 42946
+    }
+  ],
+  "result": {
+    "longHistories": {
+      "conversations": [
+        {
+          "id": "09336169-ede1-bc7e-f29c-00000000000c",
+          "peer": 15
+        },
+        {
+          "id": "09336169-ede1-bc7e-f29c-00000000000d",
+          "peer": 5
+        },
+        {
+          "id": "09336169-ede1-bc7e-f29c-00000000000e",
+          "peer": 3
+        },
+        {
+          "id": "09336169-ede1-bc7e-f29c-00000000000f",
+          "peer": 2
+        },
+        {
+          "id": "09336169-ede1-bc7e-f29c-000000000014",
+          "peer": 6
+        }
+      ],
+      "pictures": {
+        "conversationId": "09336169-ede1-bc7e-f29c-000000000014",
+        "seqs": [
+          1878,
+          1879,
+          1880,
+          1881,
+          1882,
+          1883,
+          1884,
+          1885,
+          1886,
+          1887,
+          1888,
+          1889,
+          1890,
+          1891,
+          1892,
+          1893,
+          1894,
+          1895,
+          1896,
+          1897
+        ]
+      },
+      "addedPerConversation": 2000,
+      "seconds": 343
+    },
+    "warm": [
+      {
+        "spawnToPaintMs": 764,
+        "processStartToPaintMs": 743,
+        "spawnToDomMs": 733,
+        "navToContentMs": 72,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 759,
+        "processStartToPaintMs": 740,
+        "spawnToDomMs": 728,
+        "navToContentMs": 69,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 764,
+        "processStartToPaintMs": 745,
+        "spawnToDomMs": 731,
+        "navToContentMs": 73,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 740,
+        "processStartToPaintMs": 721,
+        "spawnToDomMs": 710,
+        "navToContentMs": 74,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 710,
+        "processStartToPaintMs": 690,
+        "spawnToDomMs": 706,
+        "navToContentMs": 72,
+        "visibility": "visible"
+      }
+    ],
+    "median": {
+      "warmSpawnToPaint": 759,
+      "warmProcessStartToPaint": 740
+    },
+    "memory": {
+      "window": {
+        "state": "shown off-screen without focus",
+        "probe": {
+          "visible": true,
+          "foreground": false,
+          "position": [
+            20000,
+            20000
+          ],
+          "size": [
+            1200,
+            800
+          ]
+        },
+        "visibilityState": "visible"
+      },
+      "processes": 8,
+      "opened": [
+        {
+          "history": false,
+          "rows": 5
+        },
+        {
+          "history": true,
+          "rows": 7
+        },
+        {
+          "history": true,
+          "rows": 5
+        },
+        {
+          "history": true,
+          "rows": 6
+        },
+        {
+          "history": true,
+          "rows": 5
+        }
+      ],
+      "history": [
+        {
+          "conversationId": "09336169-ede1-bc7e-f29c-00000000000c",
+          "messagesOnServer": 2017,
+          "picturesOnServer": 0,
+          "olderPagesRead": 10,
+          "olderMessagesRead": 500,
+          "oldestSeqDrawn": 1513,
+          "pagesBack": 10,
+          "picturesDrawn": 0,
+          "picturesWaitedOut": 0,
+          "rowsDrawn": 5,
+          "seconds": 21.8,
+          "heldLocally": 550
+        },
+        {
+          "conversationId": "09336169-ede1-bc7e-f29c-00000000000d",
+          "messagesOnServer": 2025,
+          "picturesOnServer": 0,
+          "olderPagesRead": 10,
+          "olderMessagesRead": 500,
+          "oldestSeqDrawn": 1521,
+          "pagesBack": 10,
+          "picturesDrawn": 0,
+          "picturesWaitedOut": 0,
+          "rowsDrawn": 7,
+          "seconds": 21.9,
+          "heldLocally": 550
+        },
+        {
+          "conversationId": "09336169-ede1-bc7e-f29c-00000000000e",
+          "messagesOnServer": 2017,
+          "picturesOnServer": 0,
+          "olderPagesRead": 10,
+          "olderMessagesRead": 500,
+          "oldestSeqDrawn": 1513,
+          "pagesBack": 10,
+          "picturesDrawn": 0,
+          "picturesWaitedOut": 0,
+          "rowsDrawn": 5,
+          "seconds": 21.9,
+          "heldLocally": 550
+        },
+        {
+          "conversationId": "09336169-ede1-bc7e-f29c-00000000000f",
+          "messagesOnServer": 2013,
+          "picturesOnServer": 0,
+          "olderPagesRead": 10,
+          "olderMessagesRead": 500,
+          "oldestSeqDrawn": 1509,
+          "pagesBack": 10,
+          "picturesDrawn": 0,
+          "picturesWaitedOut": 0,
+          "rowsDrawn": 6,
+          "seconds": 22.2,
+          "heldLocally": 550
+        },
+        {
+          "conversationId": "09336169-ede1-bc7e-f29c-000000000014",
+          "messagesOnServer": 2097,
+          "picturesOnServer": 20,
+          "olderPagesRead": 10,
+          "olderMessagesRead": 500,
+          "oldestSeqDrawn": 1596,
+          "pagesBack": 10,
+          "picturesDrawn": 20,
+          "picturesWaitedOut": 2,
+          "rowsDrawn": 5,
+          "seconds": 36.6,
+          "heldLocally": 550
+        }
+      ],
+      "webview2InTree": 7,
+      "webview2OfProfile": 7,
+      "privateWorkingSetMB": 185.4,
+      "workingSetMB": 542,
+      "privateBytesMB": 380.9,
+      "byProcess": [
+        {
+          "name": "yanki-desktop.exe",
+          "privateWorkingSetMB": 4.8,
+          "workingSetMB": 29
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 34,
+          "workingSetMB": 142.8
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 1.8,
+          "workingSetMB": 15.9
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 34.9,
+          "workingSetMB": 92.8
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 7.4,
+          "workingSetMB": 45.5
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 2.8,
+          "workingSetMB": 23
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 2.9,
+          "workingSetMB": 23.9
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 96.8,
+          "workingSetMB": 169.1
+        }
+      ],
+      "gpuCompositing": "enabled",
+      "webview2": "Edg/158.0.4370.61"
+    },
+    "machine": {
+      "cpus": 32,
+      "totalGB": 127
+    }
+  },
+  "published": "m4-desktop-budgets-history: processor and graphics model names and the names of other processes in the samples removed (they stay in the scratch copy)"
+}
