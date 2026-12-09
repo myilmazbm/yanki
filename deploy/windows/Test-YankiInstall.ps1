@@ -15,7 +15,8 @@
     log source, so run it only on a throw-away VM, elevated, with -AcknowledgeServiceInstall.
     The machine must not already have a "Yanki" service or an HKLM\SOFTWARE\Yanki key.
 
-    Script leg: Install-Yanki.ps1 (publish output, http-only lab URL on -Port, NodeId
+    Script leg: Install-Yanki.ps1 -WhatIf with a relative -InstallDir names the full path it
+    resolved (M4) -> Install-Yanki.ps1 (publish output, http-only lab URL on -Port, NodeId
     smoke-script) exits 0, i.e. its own readiness wait saw /readyz answer ready (exit code 2
     is "installed, not ready", M4) -> GET /readyz answers 200 -> sc.exe qc / qfailure / qfailureflag show delayed auto start, three
     restarts and the failure flag -> GET /api/v1/ping returns the node id -> the index
@@ -258,6 +259,21 @@ try {
         SourceDir = $PublishDir; DataDir = $ScriptDataDir; Urls = $Url; NodeId = 'smoke-script'
         SqlConnectionString = $SqlConnectionString; Confirm = $false
     }
+    # A relative -InstallDir is resolved against the current location before anything uses it (m4-lab2-findings; the
+    # laboratory once had a stray role bound to -InstallDir by position). -WhatIf: nothing is installed by this run.
+    Push-Location $env:TEMP
+    try {
+        $relative = (& $Install @installArgs -InstallDir 'YankiRelative' -WhatIf 6>&1 | Out-String)
+    }
+    finally {
+        Pop-Location
+    }
+    $expectedDir = Join-Path $env:TEMP 'YankiRelative'
+    Write-Check ($relative.Contains("using $expectedDir") -and $relative.Contains("InstallDir      $expectedDir")) `
+        "Install-Yanki.ps1 -InstallDir YankiRelative -WhatIf takes and names the full path $expectedDir"
+    Write-Check (-not (Test-Path -LiteralPath $expectedDir)) 'the -WhatIf run created no folder'
+    Assert-Step 'script'
+
     & $Install @installArgs
     Write-Check ($LASTEXITCODE -eq 0) "Install-Yanki.ps1 exits 0: installed and ready (got $LASTEXITCODE; 2 = installed, not ready)"
     Test-Running 'after the first install'
