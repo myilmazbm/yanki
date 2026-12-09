@@ -797,9 +797,12 @@ sonra 503 verdi: kesinti başlarken yolda olan ya da hemen ardından giden parç
 (3) İstemcinin bekleyişi, protokolün söylediği gibi (`docs/protocol.md` "Pay beklerken" ve hata tablosunun 503 satırı:
 azami aralık) doğrudan azami aralıkta değil, katlanarak (1–2 sn'den 30 sn ±%20'ye) büyüdü; durum okumalarında da yükleme
 açmalarında da. Bu istemcinin protokolden sapmasıdır, belge değil (11.6); istekler gövdesizdir, dosya baytı gitmedi
-(`docs/operations.md` 13.3 protokolün sözünü korur ve sapmayı bilinen sapma olarak yazar). (4) Payın gidişinden sonra en uzun toparlanma,
-denetim aralığı ile istemcinin bekleme aralığının toplamıdır (en çok ~45 sn); kesinti ne kadar uzun sürerse sürsün sayılar
-değişmez.
+(`docs/operations.md` 13.3 protokolün sözünü korur ve sapmayı bilinen sapma olarak yazar). (4) Pay bir kez dönünce (bu koşulardaki gibi) payın dönüşünden sonraki
+toparlanma, denetim aralığı ile istemcinin bekleme aralığının toplamıdır (yaklaşık 45 sn'ye dek); kesinti ne kadar uzun
+sürerse sürsün bu sayı değişmez. Bu bir üst sınır değildir: durumun "alabilirim" dediği bir parça yine 503 alırsa (bir yanılma:
+gidip gelen pay, bir an anlaşamayan iki düğüm) istemci parçayı yeniden göndermeden önce en az 2, 4, 8, en çok 16 kez durumu
+sorar (`docs/protocol.md` "Pay beklerken"), yani toparlanma en çok 16 aralığa (yaklaşık 8 dk) uzayabilir. Bu koşularda
+yanılma görülmedi.
 
 **Dosyaların çalışma çizgisi: on yükleme, düğümün sert sonu, seyrek dosya** (tanı).
 
