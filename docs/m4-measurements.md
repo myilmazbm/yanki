@@ -794,8 +794,10 @@ Okunan: (1) düğüm payın gittiğini çoğu kez bir dosya çağrısında (yold
 (15 sn) ise sonra; `doctor` hizmetin denetim kaydını okuduğu için o arada "OK" diyebilir (ilk koşuda 11. saniyede).
 (2) Düğüm payın gittiğini parçanın başında bildiği hâlde (4010 isteğin başında) parçanın gövdesini sonuna kadar okuyup
 sonra 503 verdi: kesinti başlarken yolda olan ya da hemen ardından giden parça baytları bir kez gider (belgede yazdığı gibi).
-(3) İstemcinin bekleyişi, belgenin söylediği gibi doğrudan azami aralıkta değil, katlanarak (1–2 sn'den 30 sn ±%20'ye)
-büyüdü; bu istekler gövdesizdir (`docs/operations.md` 13.3 düzeltildi). (4) Payın gidişinden sonra en uzun toparlanma,
+(3) İstemcinin bekleyişi, protokolün söylediği gibi (`docs/protocol.md` "Pay beklerken" ve hata tablosunun 503 satırı:
+azami aralık) doğrudan azami aralıkta değil, katlanarak (1–2 sn'den 30 sn ±%20'ye) büyüdü; durum okumalarında da yükleme
+açmalarında da. Bu istemcinin protokolden sapmasıdır, belge değil (11.6); istekler gövdesizdir, dosya baytı gitmedi
+(`docs/operations.md` 13.3 protokolün sözünü korur ve sapmayı bilinen sapma olarak yazar). (4) Payın gidişinden sonra en uzun toparlanma,
 denetim aralığı ile istemcinin bekleme aralığının toplamıdır (en çok ~45 sn); kesinti ne kadar uzun sürerse sürsün sayılar
 değişmez.
 
@@ -893,14 +895,22 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
    (benim hatam) konumuyla `-InstallDir`'e bağlandı; betik programı çalışma klasörünün altına kopyaladı, servisi göreli yolla
    (`"chat\yanki.exe"`) kaydetti, SCM 7000 ("cannot find the file") ve betik 1 ile bitti. Betik göreli yolu reddetmeli ya da
    tam yola çevirmeli (öneri; burada düzeltilmedi). Kurulum kaldırma betiğiyle geri alındı.
-6. Belgede düzeltilenler (11.7): istemcinin bekleyişinin katlanması; `doctor`'ın kesintiyi bir denetim aralığı geç görmesi;
-   yetki sonradan gelince yeniden başlatmanın gerekmemesi.
+6. **Web istemcisi payı beklerken protokolden sapıyor** (11.3 (3)): `503 unavailable`'dan sonra durum okumaları ve
+   dosya seçilmeden önce başlayan kesintide yükleme açma istekleri azami aralıkta değil, katlanarak (laboratuvarda 1,6, 3,8, 8,1,
+   18,3 sn, sonra 30 sn ±%20) gelir; `docs/protocol.md` "Pay beklerken" ("azami aralık, yayılımıyla") ve hata tablosunun 503
+   satırı ("azami aralıkla denemeyi sürdürür") azami aralığı söyler. Kod: `clients/packages/core/src/uploads/transfer.ts`,
+   `backOff` her beklemede adımı bir artırır (`this.waits`, 1 sn'den 30 sn'ye), oysa aynı yerin yorumu "the wait goes on at the
+   cap" der. Dosya baytı gitmez; fark yalnız kesintinin ilk yarım dakikasındaki birkaç gövdesiz istektir. **Liderin kararı**:
+   istemci protokole uyar (503 `unavailable`'da adım doğrudan azami aralığa) ya da protokolün cümlesi istemcinin katlanmasına
+   göre değişir. `docs/operations.md` 13.3 protokolü yazar, sapmayı bilinen sapma olarak ekler.
+7. Belgede düzeltilenler (11.7): `doctor`'ın kesintiyi bir denetim aralığı geç görmesi; yetki sonradan gelince yeniden
+   başlatmanın gerekmemesi.
 
 ### 11.7 Laboratuvarın düzelttiği belgeler ve laboratuvarda kalanlar
 
 Belgeler: `docs/operations.md` 12.5 (açılırken durdurma ve reddedilen kapı gerçek serviste; SCM'nin gerçek satırları),
 13.1 (ikinci makinedeki rol ve kurallar; gerçek UNC payında gerçek zamanlı koruma; düzen (ii) için iki dışlama), 13.2
-(`doctor`'ın gecikmesi), 13.3 (istemcinin bekleyişi), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri); `docs/pilot.md`
+(`doctor`'ın gecikmesi), 13.3 (istemcinin bekleyişi: protokolün sözü durur, sapması bilinen sapma olarak), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri); `docs/pilot.md`
 0 (A2), 3.2, 3.5, 3.6.
 
 Temizlikten sonra (09:16Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi ürünün hiçbir izini bulmadı (servis,

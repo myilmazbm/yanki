@@ -1874,9 +1874,11 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 
 - Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
   dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
-  bekleyen her yükleme yüklemenin durumunu geri çekilmeyle sorar: aralık katlanarak (laboratuvarda 1,6, 3,8, 8, 18 sn) azami
-  aralığa (30 sn ±%20) çıkar ve orada kalır. Kesinti dosya seçilmeden önce başladıysa istemci yalnız yükleme açma isteğini
-  (küçük JSON, dosya baytı yok) aynı aralıklarla yineler (`docs/m4-measurements.md` §11.3). Bu soru düğümde her
+  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Kesinti dosya
+  seçilmeden önce başladıysa istemci yalnız yükleme açma isteğini (küçük JSON, dosya baytı yok) 503 aldıkça azami aralıkla
+  yineler (`docs/protocol.md`, hata tablosunun 503 satırı). **Bilinen sapma (lidere bildirildi, `docs/m4-measurements.md`
+  §11.3, §11.6):** bugünkü web istemcisi bu aralığa doğrudan değil katlanarak çıkar (laboratuvarda durum okumaları ve açma
+  istekleri arasında 1,6, 3,8, 8, 18 sn, sonra 30 sn ±%20); bu istekler de gövdesizdir, dosya baytı gitmez. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
   aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (pay yeni gidip geldiyse en çok 16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
