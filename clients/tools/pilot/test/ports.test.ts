@@ -154,10 +154,13 @@ describe('a row without a machine path', () => {
 
 describe('a path or a name of the machine in a row', () => {
   it('leaves out a path under the user folder whole, also where a folder name holds a space', () => {
-    const homes = [String.raw`C:\Users\Ayse Kaya\AppData\Local`, String.raw`C:\Users\Ayse Kaya`];
+    const homes = [
+      String.raw`C:\Users\Example Person\AppData\Local`,
+      String.raw`C:\Users\Example Person`,
+    ];
     expect(
       withoutMachinePaths(
-        String.raw`could not open c:\users\ayse kaya\Documents\Old Files\x.txt: denied`,
+        String.raw`could not open c:\users\example person\Documents\Old Files\x.txt: denied`,
         undefined,
         [],
         homes,
