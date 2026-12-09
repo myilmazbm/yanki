@@ -112,7 +112,11 @@ Ayrım şudur:
   Üretecin geçersizlik nedenleri (yukarıda) koşunun bütününe bakar; bu kümenin hiçbir koşusunda olmadı.
 - **Defender'ın tarama motoru ölçülen yolun parçasıdır (liderin kararı, 2026-12-09).** Motorun (`MsMpEng`) yükü ürünün kendi
   taraması (AMSI sağlayıcısı, 3.1) ile makinenin gerçek zamanlı korumasının koşunun paya yazdığı dosyaları okumasıdır; ikisi
-  de koşunun neden olduğu ve bir üretim düğümünde de bulunan yüklerdir. Her evrede yüküyle listelenir, hiçbir evreyi atmaz.
+  de koşunun neden olduğu yüklerdir. Birincisi bir üretim düğümünde de bulunur. İkincisi üretimde çoğunlukla dosya
+  sunucusundadır: pay orada durur ve yazma tarafındaki gerçek zamanlı tarama orada koşar (`docs/operations.md` "Sunucunun
+  gerçek zamanlı koruması ve pay klasörü"; düğüm payı ancak dışlanmamışsa, dosyayı açtığında ağ dosyası olarak tarar). Burada
+  pay ölçülen makinedeki yerel bir klasördür, o yük de bu makinededir: koşunun lehine değil, aleyhine işler. Her evrede yüküyle
+  listelenir, hiçbir evreyi atmaz.
   Motor düğümün işlemcileriyle (16-31) sınırlı değildir, üretecin ve SQL'in işlemcilerinde de koşabilir: bu koşunun lehine
   değil, aleyhine işler.
 - **Bölüm B'nin devamına verilen kararlar (liderin, 2026-12-09 akşamı, M0–M6 görüldükten sonra).** Yukarıdaki iki madde ve
@@ -273,7 +277,10 @@ sayılmaz): yükleme evresi M4 5,56 / 8,29 / 7,95; geri kalanı M3 2,94 / 4,37 /
 
 **Daha katı okuma (koşu bütün olarak geçerli olmalı).** Bu bölümün ilk yazımının okumasıdır, kuralın metni değildir. Onunla
 kayıtlı koşulardan üçü iki evresiyle geçerlidir (M1, M2, N1) ve üçü de geçti; ama üçüncüsü yine N1'dir, yani bu okuma da ek
-koşular kararına ve kümeler arası birleşmeye dayanır. M0–M6'nın içinde iki geçerli koşu vardır (M1, M2).
+koşular kararına ve kümeler arası birleşmeye dayanır. M0–M6'nın içinde iki geçerli koşu vardır (M1, M2). İki okuma da Defender
+motorunu dışarıda tutar (liderin motor kararı, bölüm 2). Motor yabancı süreç sayılsaydı katı kural (tek örnekte ≥ 1) hiçbir
+koşunun yükleme evresini geçerli bırakmazdı (her koşuda evrede ≥ 1 olan 3–21 örnek, aşağıda): yükleme evresinin kararı bütünüyle
+o karara dayanır.
 
 **Yabancı süreç kuralı nasıl uygulandı.** M3 kaydının 4.2'si evre başına, M3'ün yeniden alınmasındaki yargı betiğinden
 uyarlanan bir betikle (bu bölümün; depoda değildir, ham örnekler gibi) her koşunun `cpu.jsonl`'ine uygulandı (`sample-cpu.ps1`,
