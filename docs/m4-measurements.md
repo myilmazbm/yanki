@@ -519,8 +519,11 @@ kopya karalama klasöründe).
 **Geçerlilik.** Bir bütçe koşusu, aracın ölçtüğünü uygulayamadığında geçersizdir: araç kayıtlı kipte bitmedi ya da beş ılık açılışı
 ve beş konuşmalı bellek koşusunu yazmadı, pencere bölümün yazdığı durumda değildi (açılışlarda gizli, bellekte ekran dışında
 odaksız), ya da M3'ün yabancı süreç kuralı düştü: beş ılık açılış boyunca örnekleyicinin 5 sn'lik bir örneğinde koşuya ait olmayan
-bir süreç bir mantıksal işlemci ya da daha fazlasını kullandı (`vmmem` ve Windows Search, M3'teki gibi, istisnadır: yükleriyle
-yazılır, koşuyu atmaz). Üç koşu da geçerlidir: üçü de bitti ve bütün alanlarını yazdı, pencereler yukarıdaki durumdaydı, açılışlar
+bir süreç bir mantıksal işlemci ya da daha fazlasını kullandı. `vmmem` ve Windows Search için M3 kaydının 4.2'sindeki kural
+geçer: ardışık iki örnekte ≥ 1 ya da tek örnekte ≥ 2 mantıksal işlemci koşuyu atar, 1–2 arasındaki tek örnek tutar ve yazılır.
+Bu geçerlilik tanımı m01–m03 görüldükten sonra yazıldı (bölüm C'nin devamı; önceki metin ne geçersiz kıldığını söylemiyordu);
+ilk yazımı `vmmem` ve Windows Search'ü yükleri ne olursa olsun istisna sayıyordu, bu M3'ün kuralı değildir ve düzeltildi. Hiçbir
+koşunun kararı değişmez: açılışlarda örnekleyicide `vmmem` en çok 0,47'dir. Üç koşu da geçerlidir: üçü de bitti ve bütün alanlarını yazdı, pencereler yukarıdaki durumdaydı, açılışlar
 sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabancı süreç yoktu (aracın kendi anlık örneklerinde
 istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
 gerekmedi.
