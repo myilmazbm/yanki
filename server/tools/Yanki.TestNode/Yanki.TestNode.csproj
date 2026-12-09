@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -7,11 +7,13 @@
     <!-- Never shipped: nothing publishes or packs it (the server MSI publishes server/src/Yanki.Server alone). -->
     <IsPublishable>false</IsPublishable>
     <IsPackable>false</IsPackable>
+    <!-- The runtime configuration is the product's (m4-testnode-runtime): the same SDK as server/src/Yanki.Server gives
+         server GC and whatever else that SDK writes into the runtime configuration, and the one property the product's
+         project states itself is stated here as well. The first line-8 run measured this node on workstation GC with one
+         heap. TestNodeRuntimeConfigurationTests (Yanki.LoadTools.Tests) compares the two built files property by
+         property; docs/load-tools.md names what else differs between this node and yanki.exe, and why. -->
+    <GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>
   </PropertyGroup>
-
-  <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
-  </ItemGroup>
 
   <!-- The product itself: its entry point runs every command, its modules compose the host. -->
   <ItemGroup>

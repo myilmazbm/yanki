@@ -23,6 +23,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Yanki.Seed\Yanki.Seed.csproj" />
     <ProjectReference Include="..\Yanki.WsLoad\Yanki.WsLoad.csproj" />
+    <!-- Only for its built runtime configuration and the product's, which it brings along (TestNodeRuntimeConfigurationTests). -->
+    <ProjectReference Include="..\Yanki.TestNode\Yanki.TestNode.csproj" />
   </ItemGroup>
 
   <ItemGroup>

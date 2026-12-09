@@ -307,7 +307,10 @@ internal static class RunSupport
     /// <summary>
     /// The short form of a process's runtime monitor (node dump or wsload report): collections, the longest pauses, the
     /// pause detector's largest lateness of each sleeper, memory and thread-pool peaks. <c>runtime: null</c> when the
-    /// file was written before the monitor existed.
+    /// file was written before the monitor existed. The collector's mode, heap count and adaptive mode
+    /// (<c>gcDynamicAdaptationMode</c>: the runtime's own <c>GCDynamicAdaptationMode</c>, 0 = DATAS off; null when the
+    /// runtime did not report it) and the processors the process counted are what it ran with, so a record's conditions
+    /// can quote them for every run (m4-testnode-runtime).
     /// </summary>
     public static void WriteRuntimeSummary(Utf8JsonWriter json, JsonElement? runtime)
     {
@@ -322,6 +325,27 @@ internal static class RunSupport
         json.WriteString("gcMode", gc.GetProperty("mode").GetString());
         json.WritePropertyName("gcHeaps");
         gc.GetProperty("heaps").WriteTo(json);
+        if (gc.TryGetProperty("configuration", out JsonElement configuration)
+            && configuration.TryGetProperty("GCDynamicAdaptationMode", out JsonElement adaptation)
+            && long.TryParse(adaptation.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long mode))
+        {
+            json.WriteNumber("gcDynamicAdaptationMode", mode);
+        }
+        else
+        {
+            json.WriteNull("gcDynamicAdaptationMode");
+        }
+
+        if (r.TryGetProperty("processorCount", out JsonElement processors))
+        {
+            json.WritePropertyName("processorCount");
+            processors.WriteTo(json);
+        }
+        else
+        {
+            json.WriteNull("processorCount");
+        }
+
         json.WritePropertyName("collections");
         gc.GetProperty("collections").WriteTo(json);
         json.WriteNumber("gcTotalPauseMs", gc.GetProperty("totalPauseMs").GetDouble());
@@ -370,6 +394,7 @@ internal static class RunSupport
         json.WriteString("note", "masks do not reserve cores; other work on the machine may run on them");
         json.WriteEndObject();
         json.WriteString("sqlInstance", cluster.Database.LocalDbInstance is null ? "from YANKILOAD_CONNECTION" : "LocalDB (own instance)");
+        WriteStrings(json, "runtimeOverrideVariables", RuntimeOverrideVariables());
         CopyFrom(json, seedReport ?? cluster.PathOf("seed-report.json"), "seed", ["generatedUtc", "sql", "parameters", "plan", "tables", "indexes"]);
         json.WriteEndObject();
     }
@@ -430,6 +455,19 @@ internal static class RunSupport
 
         return reasons;
     }
+
+    /// <summary>
+    /// The names (never the values) of the DOTNET_* and COMPlus_* variables in the driver's environment. NodeHost.Prepare
+    /// removes only DOTNET_ENVIRONMENT of them, so every other one reaches both kinds of node and may override their
+    /// runtime configuration (collector, tiered compilation, PGO, affinity). A field for the record's conditions, not a
+    /// validity rule (m4-testnode-runtime).
+    /// </summary>
+    public static IEnumerable<string> RuntimeOverrideVariables() =>
+        Environment.GetEnvironmentVariables().Keys.Cast<string>()
+            .Where(static k => (k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)
+                    || k.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase))
+                && !k.Equals("DOTNET_ENVIRONMENT", StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.OrdinalIgnoreCase);
 
     public static void WriteStrings(Utf8JsonWriter json, string name, IEnumerable<string> values)
     {

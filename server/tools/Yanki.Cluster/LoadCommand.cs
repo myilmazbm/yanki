@@ -215,6 +215,9 @@ internal static class LoadCommand
                 json.WriteEndObject();
             }
 
+            // Which program node 0 ran (yanki, or yanki-testnode for the file load): the runtime summary under "server"
+            // says how it ran.
+            json.WriteString("serverProgram", node.ProgramName);
             RunSupport.WriteDump(json, "server", dump);
             if (files is not null)
             {
