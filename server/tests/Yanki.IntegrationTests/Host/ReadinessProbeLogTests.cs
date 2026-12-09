@@ -8,7 +8,7 @@ namespace Yanki.IntegrationTests.Host;
 /// <summary>
 /// M4 (m4-lab2-findings, decision 3): a not ready node does not fill the Application log. Through the node's real pipeline
 /// (request logging, the health check service, the readiness answer, the node's log filters): sixty healthy probes write
-/// nothing, sixty failing probes write the one readiness line (3855) and nothing else (no request line, no line of the
+/// the start's one ready line (3857), sixty failing probes write the one readiness line (3855) and nothing else (no request line, no line of the
 /// health check service, at any level the node writes). The readiness
 /// checks are replaced by one the test switches; the laboratory's node wrote two Error lines per failing probe.
 /// </summary>
@@ -20,7 +20,7 @@ public sealed class ReadinessProbeLogTests : IDisposable
     public void Dispose() => RoleHost.DeleteDataDirectory(_dataDirectory);
 
     [Fact]
-    public async Task Sixty_failing_probes_write_one_readiness_line_and_healthy_probes_write_nothing()
+    public async Task Sixty_failing_probes_write_one_readiness_line_and_healthy_probes_write_only_the_starts_ready_line()
     {
         var check = new SwitchedCheck();
         string marker = "probe-phase-" + Guid.NewGuid().ToString("N");
@@ -67,8 +67,13 @@ public sealed class ReadinessProbeLogTests : IDisposable
             l.Contains("Microsoft.Extensions.Diagnostics.HealthChecks", StringComparison.Ordinal) ||
             l.Contains("Yanki.Server.Endpoints.ReadinessLog", StringComparison.Ordinal))];
 
-        // One line from 120 probes: the change to not ready, with the check and its reason. The healthy ones wrote nothing.
-        string line = Assert.Single(probeLines);
+        // Two lines from 120 probes: the first ready answer of the process (3857, Information: it closes a 3855 an earlier
+        // process may have left open), then the change to not ready, with the check and its reason. The other healthy
+        // probes wrote nothing.
+        Assert.Equal(2, probeLines.Length);
+        Assert.Contains("\"EventId\":{\"Id\":3857,", probeLines[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("\"@l\":", probeLines[0], StringComparison.Ordinal);
+        string line = probeLines[1];
         Assert.Contains("\"EventId\":{\"Id\":3855,", line, StringComparison.Ordinal);
         Assert.Contains("fake: The database refuses this node, on purpose", line, StringComparison.Ordinal);
         Assert.Contains("\"@l\":\"Warning\"", line, StringComparison.Ordinal);

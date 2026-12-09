@@ -122,17 +122,13 @@ public sealed partial class FileShareMonitor(
         {
             if (result.Available)
             {
-                // 4001 answers a 4000 and reaches the Application log by its id; the node's first check, with no 4000
-                // before it, is the JSON log's 4003 (m4-lab2-findings, the lead's decision).
+                // 4001 reaches the Application log by its id. It is written at the process's first passing check (once
+                // per start: a process cannot know whether the one before it left a 4000 open) and after that only to
+                // answer a 4000; so a 4000 of a node is closed by that node's next 4001 (m4-lab2-findings, the lead's
+                // decision).
                 long elapsedMs = (long)result.Elapsed.TotalMilliseconds;
-                if (_lastAvailable is null)
-                {
-                    LogAvailableAtStart(logger, elapsedMs);
-                }
-                else
-                {
-                    LogAvailable(logger, elapsedMs);
-                }
+                bool firstCheck = _lastAvailable is null;
+                LogAvailable(logger, elapsedMs, firstCheck);
             }
             else
             {
@@ -176,11 +172,8 @@ public sealed partial class FileShareMonitor(
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst, Level = LogLevel.Warning, Message = "The file share became unavailable (step {Step}, 0x{Code:X8}); uploads and downloads answer 503 until a check passes.")]
     private static partial void LogUnavailable(ILogger logger, string step, int code);
 
-    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain, Level = LogLevel.Information, Message = "The file share is available again (check took {ElapsedMs} ms).")]
-    private static partial void LogAvailable(ILogger logger, long elapsedMs);
-
-    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAtStart, Level = LogLevel.Information, Message = "The file share is available (the node's first check, took {ElapsedMs} ms).")]
-    private static partial void LogAvailableAtStart(ILogger logger, long elapsedMs);
+    [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileShareAvailableAgain, Level = LogLevel.Information, Message = "The file share is available (check took {ElapsedMs} ms; the process's first check: {FirstCheck}).")]
+    private static partial void LogAvailable(ILogger logger, long elapsedMs, bool firstCheck);
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 2, Level = LogLevel.Warning, Message = "The file share check could not be recorded in SQL ({Error}); yanki doctor will see an old row.")]
     private static partial void LogRecordFailed(ILogger logger, string error);

@@ -58,8 +58,9 @@ public static class YankiLogEventIds
     public const int ReadinessStillNotReady = OperationsFirst + 56;
 
     /// <summary>
-    /// M4 (m4-lab2-findings): the node is ready again after a <see cref="ReadinessNotReady"/> Warning. Information, and the
-    /// one Information line of readiness the Application log admits (by this id), so a rule on 3855 can be closed there.
+    /// M4 (m4-lab2-findings): the node is ready: at the process's first ready answer (once per start) and again after a
+    /// <see cref="ReadinessNotReady"/> Warning. Information, and the one Information line of readiness the Application log
+    /// admits (by this id): a 3855 of a node is closed by that node's next 3857, also across a restart.
     /// </summary>
     public const int ReadinessReady = OperationsFirst + 57;
 
@@ -77,8 +78,9 @@ public static class YankiLogEventIds
 
     /// <summary>
     /// M4 (m4-lab2-findings, the lead's decision): the node is ready after a not-ready stretch for which no
-    /// <see cref="ReadinessNotReady"/> Warning was written (a start that became ready inside its grace, a short dip held
-    /// inside the change spacing). Information: the JSON log only; it closes nothing in the Application log.
+    /// <see cref="ReadinessNotReady"/> Warning was written, after the process's first ready answer (a drain that ended
+    /// without a stop, a held minute of expected sets only). Information: the JSON log only; it closes nothing in the
+    /// Application log.
     /// </summary>
     public const int ReadinessReadyUnwarned = OperationsFirst + 60;
 
@@ -95,16 +97,11 @@ public static class YankiLogEventIds
     public const int FilesStoreFirst = 4000;
 
     /// <summary>
-    /// M4 (m4-lab2-findings, the lead's decision): the file share is available again after the share monitor's Warning
-    /// 4000. Information, and admitted into the Application log by this id, so a rule on 4000 can be closed there.
+    /// M4 (m4-lab2-findings, the lead's decision): the file share is available: at the process's first passing check (once
+    /// per start) and again after the share monitor's Warning 4000. Information, and admitted into the Application log by
+    /// this id: a 4000 of a node is closed by that node's next 4001, also across a restart.
     /// </summary>
     public const int FileShareAvailableAgain = FilesStoreFirst + 1;
-
-    /// <summary>
-    /// M4 (m4-lab2-findings, the lead's decision): the node's first share check passed (no 4000 before it). Information: the
-    /// JSON log only.
-    /// </summary>
-    public const int FileShareAvailableAtStart = FilesStoreFirst + 3;
 
     /// <summary>
     /// M4, m4-files-upload: the upload endpoints and protocol (4010–4039, <see cref="FilesSubRangeSize"/> ids): 4010 a share

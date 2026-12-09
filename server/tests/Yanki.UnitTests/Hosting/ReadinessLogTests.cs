@@ -24,7 +24,8 @@ public sealed class ReadinessLogTests
     {
         var log = AfterGrace();
         Probe(log, Healthy(), times: 60);
-        Assert.Empty(_logger.Lines);
+        Assert.Equal([YankiLogEventIds.ReadinessReady], _logger.Lines.Select(static l => l.Id));
+        _logger.Lines.Clear();
 
         // An hour of probes once a second, the reason's wording changing on the way: one line, then a reminder per 10 min.
         for (int second = 0; second < 3600; second++)
@@ -46,7 +47,7 @@ public sealed class ReadinessLogTests
     }
 
     [Fact]
-    public void Another_failing_check_is_a_change_and_a_flapping_check_writes_at_most_one_line_a_minute()
+    public void Another_failing_check_is_a_change_and_a_node_that_flaps_writes_one_warning_and_its_closing_line_a_minute()
     {
         var log = AfterGrace();
         log.Observe(Report(("sql", HealthStatus.Unhealthy, "down")));
@@ -56,7 +57,9 @@ public sealed class ReadinessLogTests
         Assert.Contains("sessions: not yet; sql: down", _logger.Lines[1].Text, StringComparison.Ordinal);
         _logger.Lines.Clear();
 
-        // Ten minutes of a check that fails at one probe and passes at the next, probed every second.
+        // Ten minutes of a check that fails at one probe and passes at the next, probed every second. The first ready probe
+        // closes the Warning (3857); after it every minute held a set that was not expected, and each minute's probe finds
+        // the node ready: the node is still seen, one Warning for the minute with its count, closed at once (R4).
         _time.Advance(TimeSpan.FromMinutes(2));
         for (int second = 0; second < 600; second++)
         {
@@ -64,16 +67,42 @@ public sealed class ReadinessLogTests
             _time.Advance(TimeSpan.FromSeconds(1));
         }
 
-        Assert.InRange(_logger.Lines.Count, 1, 11);
-        Assert.All(_logger.Lines.Skip(1), static l => Assert.Contains("since the last readiness line: 60.", l.Text, StringComparison.Ordinal));
-
-        // It settles ready: the held state is written once the spacing has passed, and then nothing more. Every minute's line
-        // found the node ready again, so no Warning stands open: the ready line is the JSON log's, not 3857.
+        // It settles ready: the held minute is written once the spacing has passed, and then nothing more.
         Probe(log, Healthy(), times: 120);
-        Assert.Equal(YankiLogEventIds.ReadinessReadyUnwarned, _logger.Lines[^1].Id);
         int count = _logger.Lines.Count;
         Probe(log, Healthy(), times: 600);
         Assert.Equal(count, _logger.Lines.Count);
+
+        Assert.Equal(
+            [YankiLogEventIds.ReadinessReady, .. Enumerable.Range(0, 10).SelectMany(static _ => new[] { YankiLogEventIds.ReadinessNotReady, YankiLogEventIds.ReadinessReady })],
+            _logger.Lines.Select(static l => l.Id));
+        for (int i = 1; i < _logger.Lines.Count; i += 2)
+        {
+            Assert.Equal(LogLevel.Warning, _logger.Lines[i].Level);
+            Assert.Contains("sql: down. Changes of the failing checks since the last readiness line: 60.", _logger.Lines[i].Text, StringComparison.Ordinal);
+            Assert.Contains("since the last readiness line: 0.", _logger.Lines[i + 1].Text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_node_whose_drain_flaps_writes_no_warning()
+    {
+        var log = AfterGrace();
+        Probe(log, Healthy(), times: 5);
+        _logger.Lines.Clear();
+
+        // Ten minutes of a drain that comes and goes at every probe, then ready: expected sets only, the JSON log only.
+        for (int second = 0; second < 600; second++)
+        {
+            log.Observe(second % 2 == 0 ? Report(("drain", HealthStatus.Unhealthy, "draining")) : Healthy());
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Probe(log, Healthy(), times: 120);
+        Assert.InRange(_logger.Lines.Count, 2, 12);
+        Assert.All(_logger.Lines, static l => Assert.Equal(LogLevel.Information, l.Level));
+        Assert.DoesNotContain(_logger.Lines, static l => l.Id == YankiLogEventIds.ReadinessReady);
+        Assert.Equal(YankiLogEventIds.ReadinessReadyUnwarned, _logger.Lines[^1].Id);
     }
 
     [Fact]
@@ -169,16 +198,25 @@ public sealed class ReadinessLogTests
     }
 
     [Fact]
-    public void A_start_that_becomes_ready_inside_its_grace_writes_no_warning_and_no_3857()
+    public void A_start_writes_no_warning_and_its_first_ready_answer_writes_3857_once_at_once()
     {
+        // Not ready inside the grace, then ready: 3857 at the first ready probe (not held by the spacing), never again.
         var log = new ReadinessLog(_logger, _time, _time.GetUtcNow());
         Probe(log, Report(("sessions", HealthStatus.Unhealthy, "not yet")), times: 20);
-        Probe(log, Healthy(), times: 120);
-
+        Probe(log, Healthy(), times: 1);
         Assert.Equal(
-            [YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessReadyUnwarned],
+            [YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessReady],
             _logger.Lines.Select(static l => l.Id));
+        Assert.Contains("20 seconds after the process started", _logger.Lines[^1].Text, StringComparison.Ordinal);
+        Probe(log, Healthy(), times: 600);
+        Assert.Equal(2, _logger.Lines.Count);
         Assert.All(_logger.Lines, static l => Assert.Equal(LogLevel.Information, l.Level));
+
+        // A start that is ready at its first probe: the one 3857.
+        _logger.Lines.Clear();
+        var ready = new ReadinessLog(_logger, _time, _time.GetUtcNow());
+        Probe(ready, Healthy(), times: 600);
+        Assert.Equal([(YankiLogEventIds.ReadinessReady, LogLevel.Information)], _logger.Lines.Select(static l => (l.Id, l.Level)));
     }
 
     [Fact]
@@ -186,6 +224,7 @@ public sealed class ReadinessLogTests
     {
         var log = AfterGrace();
         Probe(log, Healthy(), times: 5);
+        _logger.Lines.Clear();
 
         // A requested stop that drains for half an hour: one line at Information, no reminder.
         HealthReport draining = Report(("drain", HealthStatus.Unhealthy, "The node is draining and no longer accepts new traffic."), ("sql", HealthStatus.Healthy, "ok"));
@@ -205,11 +244,13 @@ public sealed class ReadinessLogTests
         Probe(log, Healthy(), times: 5);
         log.Observe(Report(("sql", HealthStatus.Unhealthy, "down")));
 
-        Assert.Equal([(YankiLogEventIds.ReadinessNotReady, LogLevel.Warning)], _logger.Lines.Select(static l => (l.Id, l.Level)));
+        Assert.Equal(
+            [(YankiLogEventIds.ReadinessReady, LogLevel.Information), (YankiLogEventIds.ReadinessNotReady, LogLevel.Warning)],
+            _logger.Lines.Select(static l => (l.Id, l.Level)));
     }
 
     [Fact]
-    public void The_application_log_gets_3857_exactly_when_a_3855_went_there_before_it()
+    public void The_application_log_gets_3857_at_each_start_and_after_each_3855_so_every_warning_is_closed()
     {
         // The node's own composition of the Application log's sink (YankiLogging.WriteToApplicationLog), with a sink that
         // keeps what the event log would get (at the lowest level the composition gives the event log); the node's other
@@ -220,12 +261,12 @@ public sealed class ReadinessLogTests
         YankiLogging.WriteToApplicationLog(configuration.WriteTo, (sink, level) => sink.Sink(applicationLog, level));
         using Logger serilog = configuration.CreateLogger();
         using var factory = new SerilogLoggerFactory(serilog);
-        var log = new ReadinessLog(factory.CreateLogger(typeof(ReadinessLog).FullName!), _time, _time.GetUtcNow());
+        string category = typeof(ReadinessLog).FullName!;
+        var log = new ReadinessLog(factory.CreateLogger(category), _time, _time.GetUtcNow());
 
-        // A start that becomes ready inside its grace: nothing there.
+        // A start that becomes ready inside its grace: its first ready answer (3857), nothing at Warning.
         Probe(log, Report(("sessions", HealthStatus.Unhealthy, "not yet")), times: 20);
         Probe(log, Healthy(), times: 60);
-        Assert.Empty(applicationLog.Events);
 
         // A lost check, with an exception (3858 stays in the JSON log), and its end: 3855, then 3857.
         _time.Advance(TimeSpan.FromMinutes(1));
@@ -235,18 +276,26 @@ public sealed class ReadinessLogTests
             TimeSpan.Zero));
         Probe(log, Healthy(), times: 61);
 
-        // A requested stop's drain: nothing there.
+        // A requested stop's drain: nothing there. During it SQL is lost (3855), and the process ends with it open.
         Probe(log, Report(("drain", HealthStatus.Unhealthy, "draining")), times: 600);
+        log.Observe(Report(("sql", HealthStatus.Unhealthy, "down")));
 
-        // The share monitor's lines: 4001 (after a 4000) is admitted by its id, its first check's 4003 is not.
+        // The next process of the node (a new log object, the same sink): its first ready answer closes that 3855 (R1).
+        _time.Advance(TimeSpan.FromSeconds(30));
+        var next = new ReadinessLog(factory.CreateLogger(category), _time, _time.GetUtcNow());
+        Probe(next, Report(("sessions", HealthStatus.Unhealthy, "not yet")), times: 5);
+        Probe(next, Healthy(), times: 60);
+
+        // The share monitor's 4001 is admitted by its id.
         Microsoft.Extensions.Logging.ILogger share = factory.CreateLogger("Yanki.Files.FileShareMonitor");
-        EventId atStart = YankiLogEventIds.FileShareAvailableAtStart;
-        EventId again = YankiLogEventIds.FileShareAvailableAgain;
-        share.Log(LogLevel.Information, atStart, "The file share is available.");
-        share.Log(LogLevel.Information, again, "The file share is available again.");
+        EventId available = YankiLogEventIds.FileShareAvailableAgain;
+        share.Log(LogLevel.Information, available, "The file share is available.");
 
         Assert.Equal(
             [
+                (YankiLogEventIds.ReadinessReady, LogEventLevel.Information),
+                (YankiLogEventIds.ReadinessNotReady, LogEventLevel.Warning),
+                (YankiLogEventIds.ReadinessReady, LogEventLevel.Information),
                 (YankiLogEventIds.ReadinessNotReady, LogEventLevel.Warning),
                 (YankiLogEventIds.ReadinessReady, LogEventLevel.Information),
                 (YankiLogEventIds.FileShareAvailableAgain, LogEventLevel.Information),
@@ -254,9 +303,11 @@ public sealed class ReadinessLogTests
             applicationLog.Events.Select(static e => (NodeEventIdProvider.NodeId(e) ?? 0, e.Level)));
         Assert.Equal(
             [
-                YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessReadyUnwarned,
+                YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessReady,
                 YankiLogEventIds.ReadinessNotReady, YankiLogEventIds.ReadinessCheckThrew, YankiLogEventIds.ReadinessReady,
-                YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.FileShareAvailableAtStart, YankiLogEventIds.FileShareAvailableAgain,
+                YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessNotReady,
+                YankiLogEventIds.ReadinessNotReadyExpected, YankiLogEventIds.ReadinessReady,
+                YankiLogEventIds.FileShareAvailableAgain,
             ],
             everything.Events.Select(static e => NodeEventIdProvider.NodeId(e) ?? 0));
     }

@@ -112,9 +112,10 @@ internal static class YankiLogging
 
     /// <summary>
     /// The node's own Information lines the Application log admits by their id: each closes a Warning of the node's that
-    /// went there before it, so a monitoring rule on the Warning can be closed from the same log, and each is written only
-    /// after its Warning (m4-lab2-findings, the lead's decision): 3857 ready again after 3855, 4001 the share available
-    /// again after 4000.
+    /// went there before it, so a monitoring rule on the Warning can be closed from the same log (m4-lab2-findings, the lead's
+    /// decisions): a 3855 of a node is closed by that node's next 3857 (ready), a 4000 by its next 4001 (the share available).
+    /// Each is written once per start (the first ready answer, the first passing share check: a process cannot know what
+    /// the one before it left open) and after that only after its Warning.
     /// </summary>
     internal static readonly int[] ApplicationLogClosingIds =
     [

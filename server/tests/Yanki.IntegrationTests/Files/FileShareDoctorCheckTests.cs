@@ -111,6 +111,10 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
         Assert.Equal(FileShareState.Available, status.State);
 
+        // The process's first passing check writes 4001 (it closes a 4000 an earlier process may have left open), once.
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal([YankiLogEventIds.FileShareAvailableAgain], lines.Ids);
+
         store.Hang();
         Task first = monitor.ProbeOnceAsync(timeout, CancellationToken.None);
         await WaitForAsync(() => store.HungProbeCalls == 1);
@@ -140,10 +144,10 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
 
         Assert.Equal(FileShareState.Available, status.State);
 
-        // M4 (m4-lab2-findings, the lead's decision): the first check is 4003 (the JSON log only); 4001, which the
-        // Application log admits by its id, is written only to answer the 4000 before it.
+        // M4 (m4-lab2-findings, the lead's decisions): 4001, which the Application log admits by its id, is written at the
+        // process's first passing check and after that only to answer the 4000 before it.
         Assert.Equal(
-            [YankiLogEventIds.FileShareAvailableAtStart, YankiLogEventIds.FilesStoreFirst, YankiLogEventIds.FileShareAvailableAgain],
+            [YankiLogEventIds.FileShareAvailableAgain, YankiLogEventIds.FilesStoreFirst, YankiLogEventIds.FileShareAvailableAgain],
             lines.Ids);
     }
 
