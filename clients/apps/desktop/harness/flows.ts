@@ -40,7 +40,7 @@ const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 const kinds = (shell: Shell, kind: string, since = 0) =>
   shell.entries().filter((e) => e.kind === kind && e.t >= since);
 
-/** Seeded users of the flows (rig.ts seeds 20; 0-5 belong to the shell's scenarios). */
+/** Seeded users of the flows (rig.ts seeds 26; 0-5 belong to the shell's scenarios). */
 const PEOPLE = {
   session: 6,
   message: [7, 8],
