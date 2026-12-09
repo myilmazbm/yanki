@@ -347,9 +347,17 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
 
             (long readsAfter, long executionsAfter) = await StatementStatsAsync();
             Array.Sort(micros);
+
+            // The sums count only while the statements' plans stay cached (the rows of sys.dm_exec_query_stats go with
+            // them): executions counted other than the calls made mean the cache dropped a plan during the run, and the
+            // difference of the sums is then not a measurement.
+            long executions = executionsAfter - executionsBefore;
+            string reads = executions == micros.Length
+                ? string.Create(CultureInfo.InvariantCulture, $"{(readsAfter - readsBefore) / (double)executions:F1} logical reads per call")
+                : string.Create(CultureInfo.InvariantCulture, $"logical reads not measured: the plan cache did not keep the statement's plan for the run ({executions} executions counted, {micros.Length} calls)");
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"read {what}: p50 {micros[1_000]:F0} us, p99 {micros[1_980]:F0} us, max {micros[^1]:F0} us, {(readsAfter - readsBefore) / (double)Math.Max(1, executionsAfter - executionsBefore):F1} logical reads per call (2000 sequential calls, LocalDB, one connection pool)"));
+                $"read {what}: p50 {micros[1_000]:F0} us, p99 {micros[1_980]:F0} us, max {micros[^1]:F0} us, {reads} (2000 sequential calls, LocalDB, one connection pool)"));
         }
 
         const int size = 100 * 1024 * 1024;
@@ -382,13 +390,16 @@ public sealed class FileDownloadTests(YankiDatabaseFixture fixture, ITestOutputH
 
     private async Task<(long Reads, long Executions)> StatementStatsAsync()
     {
-        // Both statements of the reader (they alone name IX_messages_id in a hint), summed: one runs per case.
+        // Both statements of the reader (they alone name IX_messages_id in a hint), summed: one runs per case. The plan's
+        // own database attribute keeps other databases' runs of the same statements on the shared instance out.
         await using SqlConnection connection = await fixture.OpenAsync(CancellationToken.None);
         await using var stats = new SqlCommand(
             """
             SELECT ISNULL(SUM(qs.total_logical_reads), 0), ISNULL(SUM(qs.execution_count), 0)
             FROM sys.dm_exec_query_stats AS qs CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
-            WHERE st.text LIKE '%FORCESEEK (IX_messages_id (id))%' AND st.text NOT LIKE '%dm_exec_query_stats%';
+            CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
+            WHERE pa.attribute = N'dbid' AND CONVERT(int, pa.value) = DB_ID()
+              AND st.text LIKE '%FORCESEEK (IX_messages_id (id))%' AND st.text NOT LIKE '%dm_exec_query_stats%';
             """,
             connection);
         await using SqlDataReader rows = await stats.ExecuteReaderAsync(CancellationToken.None);

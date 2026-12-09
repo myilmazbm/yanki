@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.SqlTypes;
 using System.Globalization;
 using Microsoft.Data.SqlClient;
+using Xunit.Abstractions;
 
 namespace Yanki.IntegrationTests.Data;
 
@@ -80,30 +81,164 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
     public Task DisposeAsync() => Fixture.DisposeAsync();
 
     /// <summary>
+    /// How many times one order is taken at most, whatever the reason of each retake (the cache did not keep the plan
+    /// across the take's three calls, or the judged run was over the bound).
+    /// </summary>
+    public const int MaxTakes = 12;
+
+    /// <summary>
+    /// The pause of the test before it takes an order again after a measured take over the bound. With SQL Server short of
+    /// memory every call reads several times its normal amount for a while (an episode); the episodes seen lasted from
+    /// one call to about 150 ms, and every call made a second after one read the normal amount. A plan that is bad for the
+    /// second caller reads too much in every take, however long the pause.
+    /// </summary>
+    public static readonly TimeSpan OverBoundPause = TimeSpan.FromSeconds(1);
+
+    /// <summary>
     /// Clears this database's plan cache, runs <paramref name="heavy"/> (it compiles the statement) and then
-    /// <paramref name="ordinary"/>, and checks the ordinary call's logical reads; then the other order, checking the
-    /// heavy call's. The bound is a generous per-row cost of the pinned plan (a few seeks per row plus a constant), far
+    /// <paramref name="ordinary"/> twice, and checks the ordinary caller's second run; then the other order, checking the
+    /// heavy caller's. The bound is a generous per-row cost of the pinned plan (a few seeks per row plus a constant), far
     /// below a scan of the population's tables.
     /// </summary>
-    public async Task AssertBothOrdersAsync(string statement, Func<Task> heavy, Func<Task> ordinary, int heavyRows, int ordinaryRows)
+    /// <remarks>
+    /// The claim is about the plan, so it is judged on the plan's steady cost: the second caller's second run of the first
+    /// caller's plan. The first run is not judged, but its reads are written to <paramref name="output"/> beside the judged
+    /// ones in every measured take, and named in the failure. An order is a measurement of the claim only when the second
+    /// caller's runs used the plan the first call compiled (see <see cref="TakeOrderAsync"/>).
+    /// With SQL Server short of memory, every call has been seen to read several times its normal amount for a while, on
+    /// the same cached plan (an episode in time, not a property of the plan). So a reading over the bound is taken again:
+    /// a measured take within the bound settles the order, and the order fails as a bad plan only when every measured take
+    /// was over the bound. A plan that is bad for the second caller reads too much on every run, so it fails in every take.
+    /// A take that is not a measurement is taken again too, and an order with no measured take fails saying "not measured"
+    /// and what each take saw, not with a number of reads. All retakes of an order, whatever their reason, count against
+    /// <see cref="MaxTakes"/>; each retake, its reason and the readings of a take over the bound are written to
+    /// <paramref name="output"/>. The bound itself is the same in every take.
+    /// </remarks>
+    public async Task AssertBothOrdersAsync(
+        ITestOutputHelper output, string statement, Func<Task> heavy, Func<Task> ordinary, int heavyRows, int ordinaryRows)
     {
-        long ordinaryBound = Bound(ordinaryRows);
-        long heavyBound = Bound(heavyRows);
+        string? ordinaryAfterHeavy = await TakeOrderAsync(
+            output, "ordinary caller after a heavy compile", statement, heavy, ordinary, Bound(ordinaryRows));
+        string? heavyAfterOrdinary = await TakeOrderAsync(
+            output, "heavy caller after an ordinary compile", statement, ordinary, heavy, Bound(heavyRows));
 
-        await ClearPlanCacheAsync();
-        await heavy();
-        await ordinary();
-        long ordinaryAfterHeavy = await LastReadsAsync(statement);
-
-        await ClearPlanCacheAsync();
-        await ordinary();
-        await heavy();
-        long heavyAfterOrdinary = await LastReadsAsync(statement);
-
-        Assert.True(ordinaryAfterHeavy <= ordinaryBound, $"ordinary caller after a heavy compile: {ordinaryAfterHeavy} logical reads, bound {ordinaryBound}");
-        Assert.True(heavyAfterOrdinary <= heavyBound, $"heavy caller after an ordinary compile: {heavyAfterOrdinary} logical reads, bound {heavyBound}");
+        string[] failures = [.. new[] { ordinaryAfterHeavy, heavyAfterOrdinary }.OfType<string>()];
+        if (failures.Length > 0)
+        {
+            Assert.Fail(string.Join(Environment.NewLine, failures));
+        }
 
         static long Bound(int rows) => (6L * rows) + 30;
+    }
+
+    /// <summary>
+    /// Takes one order until a measured take is within <paramref name="bound"/>, at most <see cref="MaxTakes"/> times.
+    /// Each take clears the database's plan cache, runs <paramref name="first"/>, reads the statement's cache entry, runs
+    /// <paramref name="second"/> and reads it again, runs <paramref name="second"/> once more and reads it a third time.
+    /// Returns null when the order passes, otherwise the failure's message.
+    /// </summary>
+    /// <remarks>
+    /// "One compiled plan served all three" is read from <c>sys.dm_exec_query_stats</c>, whose rows live and die with the
+    /// cached plan and whose <c>execution_count</c> counts executions "since it was last compiled": after the first call the
+    /// statement has exactly one entry on this database (the cache was emptied before it, so the first call compiled it);
+    /// after each of the second caller's calls it still has exactly one, with the same <c>plan_handle</c>, statement offset,
+    /// <c>creation_time</c> and <c>plan_generation_num</c> as the compiling call's, and an <c>execution_count</c> that grew
+    /// with that call (by two over the three calls at least). A plan evicted between the calls and compiled again by the
+    /// second caller starts its count afresh (and carries a new compile time or generation), so it cannot pass for the
+    /// first caller's plan: the plan handle alone is not enough, since it names a plan only while that plan is in the
+    /// cache. Each reading's <c>last_logical_reads</c> is then the call just made. Every take starts from an emptied cache,
+    /// so each measured take is judged on the plan its own first call compiled; a take within the bound settles the order
+    /// only when that plan has the same <c>query_plan_hash</c> as every earlier take over the bound (otherwise the first
+    /// caller compiled different plans in different takes, and the order fails saying so).
+    /// </remarks>
+    private async Task<string?> TakeOrderAsync(
+        ITestOutputHelper output, string order, string statement, Func<Task> first, Func<Task> second, long bound)
+    {
+        var reasons = new List<string>(MaxTakes);
+        var overBound = new List<(string PlanHash, string Readings)>(MaxTakes);
+        for (int take = 1; take <= MaxTakes; take++)
+        {
+            await ClearPlanCacheAsync();
+            await first();
+            IReadOnlyList<PlanEntry> compiled = await EntriesAsync(statement);
+            await second();
+            IReadOnlyList<PlanEntry> firstRun = await EntriesAsync(statement);
+            await second();
+            IReadOnlyList<PlanEntry> secondRun = await EntriesAsync(statement);
+
+            string? lost = (compiled, firstRun, secondRun) switch
+            {
+                ({ Count: 0 }, _, _) => "no cache entry after the first call",
+                ({ Count: > 1 }, _, _) => $"{compiled.Count} cache entries after the first call",
+                (_, { Count: 0 }, _) => "no cache entry after the second caller's first run",
+                (_, { Count: > 1 }, _) => $"{firstRun.Count} cache entries after the second caller's first run",
+                (_, _, { Count: 0 }) => "no cache entry after the second caller's second run",
+                (_, _, { Count: > 1 }) => $"{secondRun.Count} cache entries after the second caller's second run",
+                _ when !firstRun[0].SamePlanAs(compiled[0]) => "the second caller's first run ran a plan compiled after the first call's",
+                _ when !secondRun[0].SamePlanAs(compiled[0]) => "the second caller's second run ran a plan compiled after the first call's",
+                _ when firstRun[0].Executions <= compiled[0].Executions => "the entry's execution count did not grow with the second caller's first run",
+                _ when secondRun[0].Executions <= firstRun[0].Executions => "the entry's execution count did not grow with the second caller's second run",
+                _ => null,
+            };
+
+            if (lost is not null)
+            {
+                reasons.Add(lost);
+                string again = take < MaxTakes ? "taken again" : "no take left";
+                output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost}); {again}"));
+                continue;
+            }
+
+            string planHash = secondRun[0].PlanHash;
+            string readings = string.Create(
+                CultureInfo.InvariantCulture,
+                $"take {take}: second run {secondRun[0].LastReads} (judged), first run {firstRun[0].LastReads}, compiling call {compiled[0].LastReads}, plan hash {planHash}");
+            if (secondRun[0].LastReads <= bound)
+            {
+                output.WriteLine(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{order}: {secondRun[0].LastReads} logical reads on the second run (judged, bound {bound}; the first run {firstRun[0].LastReads}, not judged; the compiling call {compiled[0].LastReads}), plan hash {planHash}, measured at take {take} ({take - 1} retakes)"));
+                string[] otherPlans = [.. overBound.Where(over => !string.Equals(over.PlanHash, planHash, StringComparison.Ordinal)).Select(over => over.Readings)];
+                return otherPlans.Length == 0
+                    ? null
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{order}: the first caller compiled different plans in different takes: within the bound {bound} at {readings}; over it at {string.Join("; ", otherPlans)}");
+            }
+
+            overBound.Add((planHash, readings));
+            string next = take < MaxTakes
+                ? string.Create(CultureInfo.InvariantCulture, $"taken again after a pause of {OverBoundPause.TotalMilliseconds} ms")
+                : "no take left";
+            output.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{order}: retake {take} of {MaxTakes}: over the bound {bound} ({readings}); {next}"));
+            if (take < MaxTakes)
+            {
+                await Task.Delay(OverBoundPause, TimeProvider.System, Ct);
+            }
+        }
+
+        // The failure names what the takes saw, not only "the cache lost it": several entries for the statement
+        // (parameter-sensitive plan variants), no entry after the first call every time (a statement that is never
+        // cached, such as OPTION (RECOMPILE)) or a plan compiled after the first call's (a recompile) are changes of the
+        // product's plans, not cache flakiness, and must not read as noise in the CI log.
+        string seen = string.Join("; ", reasons.GroupBy(reason => reason, StringComparer.Ordinal).Select(group => string.Create(
+            CultureInfo.InvariantCulture, $"{group.Key} ({group.Count()} of {MaxTakes})")));
+        if (overBound.Count > 0)
+        {
+            string unmeasured = reasons.Count == 0 ? string.Empty : string.Create(
+                CultureInfo.InvariantCulture, $"; the other takes were not measured: {seen}");
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{order}: a bad plan: over the bound {bound} in every measured take ({overBound.Count} of {MaxTakes}): {string.Join("; ", overBound.Select(over => over.Readings))}{unmeasured}");
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{order}: not measured: one cached plan was not seen serving all three calls in {MaxTakes} takes: {seen}");
     }
 
     private async Task ClearPlanCacheAsync()
@@ -115,16 +250,16 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         await command.ExecuteNonQueryAsync(Ct);
     }
 
-    // The statement's most recent execution on this database (with parameter-sensitive plans a statement can have
-    // several cache entries; the last one to run is the call just made). The pattern is matched against the statement's
-    // own text, not its batch's: the statements of one batch share the batch text and can share a last_execution_time.
-    private async Task<long> LastReadsAsync(string statement)
+    // The statement's cache entries on this database. The pattern is matched against the statement's own text, not its
+    // batch's: the statements of one batch share the batch text.
+    private async Task<IReadOnlyList<PlanEntry>> EntriesAsync(string statement)
     {
         await using var connection = new SqlConnection(Fixture.ConnectionString);
         await connection.OpenAsync(Ct);
         await using SqlCommand command = connection.CreateCommand();
         command.CommandText = """
-            SELECT TOP (1) qs.last_logical_reads
+            SELECT qs.plan_handle, qs.statement_start_offset, qs.creation_time, qs.plan_generation_num, qs.execution_count,
+                   qs.last_logical_reads, qs.query_plan_hash
             FROM sys.dm_exec_query_stats AS qs
             CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
             CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
@@ -132,13 +267,27 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
               AND SUBSTRING(st.text, (qs.statement_start_offset / 2) + 1,
                             ((CASE qs.statement_end_offset WHEN -1 THEN DATALENGTH(st.text) ELSE qs.statement_end_offset END
                               - qs.statement_start_offset) / 2) + 1) LIKE @statement
-              AND st.text NOT LIKE N'%dm_exec_query_stats%'
-            ORDER BY qs.last_execution_time DESC;
+              AND st.text NOT LIKE N'%dm_exec_query_stats%';
             """;
         command.Parameters.Add("@statement", SqlDbType.NVarChar, 400).Value = statement;
-        object? reads = await command.ExecuteScalarAsync(Ct);
-        Assert.NotNull(reads);
-        return Convert.ToInt64(reads, CultureInfo.InvariantCulture);
+        var entries = new List<PlanEntry>();
+        await using SqlDataReader row = await command.ExecuteReaderAsync(Ct);
+        while (await row.ReadAsync(Ct))
+        {
+            entries.Add(new PlanEntry(
+                (byte[])row[0], row.GetInt32(1), row.GetDateTime(2), row.GetInt64(3), row.GetInt64(4), row.GetInt64(5), Convert.ToHexString((byte[])row[6])));
+        }
+
+        return entries;
+    }
+
+    private sealed record PlanEntry(byte[] PlanHandle, int StatementStart, DateTime Compiled, long Generation, long Executions, long LastReads, string PlanHash)
+    {
+        public bool SamePlanAs(PlanEntry other) =>
+            PlanHandle.AsSpan().SequenceEqual(other.PlanHandle)
+            && StatementStart == other.StatementStart
+            && Compiled == other.Compiled
+            && Generation == other.Generation;
     }
 
     private async Task SeedAsync()
@@ -340,6 +489,13 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
         stats.CommandText = "EXEC sp_updatestats;";
         stats.CommandTimeout = 600;
         await stats.ExecuteNonQueryAsync(Ct);
+
+        // LocalDB (Express) creates a database with AUTO_CLOSE ON: when its last connection goes (another class's fixture
+        // empties every SqlClient pool of the process when it ends), the database shuts down and its cached plans go
+        // with it. Production databases do not close; this one stays open too, which spares the readings retakes.
+        await using SqlCommand open = connection.CreateCommand();
+        open.CommandText = "ALTER DATABASE CURRENT SET AUTO_CLOSE OFF;";
+        await open.ExecuteNonQueryAsync(Ct);
     }
 
     private static DataTable Table(params (string Name, Type Type)[] columns)

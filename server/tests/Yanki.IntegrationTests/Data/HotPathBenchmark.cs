@@ -129,9 +129,20 @@ public sealed class HotPathBenchmark(ITestOutputHelper output)
         return (row.GetInt64(0), row.GetInt64(1));
     }
 
+    // The sums count only while the statement's plan stays cached (the rows of sys.dm_exec_query_stats go with it): fewer
+    // executions than the measurement's calls mean the cache dropped the plan during the run, and the difference is
+    // not a measurement.
     private void WriteReads(string name, (long Reads, long Executions) before, (long Reads, long Executions) after)
     {
-        long executions = Math.Max(1, after.Executions - before.Executions);
+        if (after.Executions - before.Executions < Warmup + Measured)
+        {
+            output.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{name}: logical reads not measured: the plan cache did not keep the statement's plan for the run ({after.Executions - before.Executions} executions counted, {Warmup + Measured} calls)"));
+            return;
+        }
+
+        long executions = after.Executions - before.Executions;
         output.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
             $"{name}: logical reads per read {(after.Reads - before.Reads) / (double)executions:F0} ({after.Executions - before.Executions} reads)"));

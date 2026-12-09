@@ -797,7 +797,10 @@ erişimi, takım satırı) birincil anahtar ya da benzersiz indeks aramasıdır.
 üye satırındadır ve `/sync` ile gelir. `OPTION (RECOMPILE)` yalnız işletim okumalarındadır (`SqlOperationsReader`: ölçümler,
 istemci hataları, denetim kaydı, işler; ölçüm adları ad başına bir arama, kayıp denetimi sayfası gün anahtarında aramadır); takım yönetimi okumaları
 yukarıdaki gibi sabitlenmiş ya da biçimce güvenlidir. Çarpık nüfuslu test: `PlanStabilityTests` (önce ağır, sonra sıradan
-çağıran ve tersi; ikinci çağrının mantıksal okuması bir taramanın tutturamayacağı sınırın altında kalır).
+çağıran ve tersi; her sırada üç çağrı vardır: ilk çağıran planı derler, ikinci çağıran önbellekteki o planı iki kez çalıştırır;
+ikinci çağıranın ikinci çalışmasının mantıksal okuması bir taramanın tutturamayacağı sınırın altında kalır, ilk çalışmasınınki
+yalnız gösterilir; sınırı aşan bir okuma yeniden alınır ve sıra ancak ölçülen her alımda sınırın üstündeyse kötü plan sayılır;
+ilk çalışma ve her yeniden alım test çıktısında görünür).
 
 ### Dosya mesajı (M4, `m4-files-message`)
 
