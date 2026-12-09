@@ -1876,7 +1876,10 @@ baytlarını değiştirmez.
 `docs/operations.md` §13.2) payı erişilemez sayıyorsa durum ucu tamamlanmamış yüklemenin nesnesine `"unavailable": true` yazar:
 o düğümde parça ve tamamlama şu an `503 unavailable` alır. Bu yanıt paya bakmaz ve her zamanki tek SQL okumasından başka bir şey
 okumaz. **Sunucu dosya alamadığını söylerken istemci dosya baytı göndermez**: bir parçaya ya da tamamlamaya `503 unavailable`
-alan istemci aynı isteği yinelemez; geri çekilmenin aralığıyla (azami aralık, yayılımıyla) durumu okur ve parçayı ya da
+alan istemci aynı isteği yinelemez; geri çekilmenin aralığıyla durumu okur (yaklaşık 1 sn'den başlar, her soruda iki katına
+çıkar, azami aralıkta, 30 sn'de kalır; her biri yayılımıyla; bir parça ya da tamamlama geçince yeniden kısa aralıktan başlar:
+soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede döner, uzun bir kesinti yarım
+dakikada bir küçük istektir) ve parçayı ya da
 tamamlamayı ancak durum `unavailable` taşımadığında bir kez yeniden gönderir (yanıt parçanın bu arada kaydedilip
 kaydedilmediğini de söyler). Bir sürdürmenin (sayfa yenilenmesi, kullanıcının yeniden denemesi, kopan bağlantıdan sonraki durum
 okuması) okuduğu durum `unavailable` taşıyorsa istemci hiçbir parça göndermeden aynı biçimde bekler. Durumun "alabilirim"
@@ -2035,7 +2038,7 @@ yeni `code`'lar yalnız M4 uçlarındadır ve WS karşılıkları yoktur:
 | 422 | `limit_exceeded` | dosya sınırı (küçük resimde 262.144 bayt); bağlanmamış yükleme sınırı (100 yükleme ya da 4 GiB) | kalıcı (`size` > duyurulan `maxFileBytes` ise "dosya büyük"; değilse "gönderilmemiş yüklemeler çok": bekleyen gönderimler ya da iptal yer açar. Duyuru eski olabileceğinden ("Düzey 4 (T14)") ikinci metin iki olası nedeni de söyler: gönderilmemiş yüklemeler sınırda ya da dosya sunucunun bugünkü sınırından büyük; yeniden bağlanmak güncel sınırı gösterir) |
 | 422 | `file_type_blocked` | yasaklı uzantı | kalıcı |
 | 422 | `part_digest_mismatch` | parçanın baytları `Content-Digest`'e uymuyor | parçayı yeniden gönder |
-| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden; sunucu böyle yanıtladıkça istemci azami aralıkla denemeyi sürdürür (deneme sayısına katmaz); yükleme uçlarında parça ve tamamlama yinelenmez, durum `unavailable` taşımayana dek durum okunur ("Yükleme (T8)", **Pay beklerken**) |
+| 503 | `unavailable` | dosya payı ulaşılamıyor (sohbet sürer, `api` düğümü hazır kalır) | geri çekilmeyle yeniden; sunucu böyle yanıtladıkça istemci denemeyi sürdürür (deneme sayısına katmaz): aralık yaklaşık 1 sn'den iki katına çıkarak azami aralığa (30 sn, yayılımıyla) varır ve orada kalır, ilerlemeden (yükleme açıldı, bir parça ya da tamamlama geçti) sonra yeniden kısadan başlar; yükleme açma isteği de böyle yinelenir; yükleme uçlarında parça ve tamamlama yinelenmez, durum `unavailable` taşımayana dek durum okunur ("Yükleme (T8)", **Pay beklerken**) |
 
 Ayırt edilenler, istemcinin farklı davrandığı yerlerdir; birleştirilenler (`404`: yok, başkasının, iptal edilmiş, silinmiş mesajın,
 görünürlük dışında; `ATTACHMENT_REJECTED`) ayırt edilince bir şeyin varlığını sızdıracak yerlerdir.
