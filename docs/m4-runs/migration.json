@@ -1,0 +1,63 @@
+{
+  "tool": "yanki-cluster migration",
+  "format": "yanki-e2e-migration/1",
+  "runId": "migration20261209125850",
+  "generatedUtc": "2026-12-09T12:58:58.0121413Z",
+  "applied": true,
+  "yankiMigrateExit": 0,
+  "migrations": [
+    "20261205190737_M4Files"
+  ],
+  "seconds": 6.749,
+  "pollMs": 250,
+  "sqlInstance": "LocalDB (own instance)",
+  "before": {
+    "readUtc": "2026-12-09T12:58:51.2124289Z",
+    "recoveryModel": "SIMPLE",
+    "logFileBytes": 3288334336,
+    "logUsedBytes": 43085824,
+    "dataFileBytes": 46137344000,
+    "rows": {
+      "attachments": 0,
+      "conversation_members": 4492963,
+      "conversations": 2194962,
+      "messages": 115509327
+    }
+  },
+  "after": {
+    "readUtc": "2026-12-09T12:58:58.0099689Z",
+    "recoveryModel": "SIMPLE",
+    "logFileBytes": 3288334336,
+    "logUsedBytes": 45240320,
+    "dataFileBytes": 46137344000,
+    "rows": {
+      "attachments": 0,
+      "conversation_members": 4492963,
+      "conversations": 2194962,
+      "messages": 115509327
+    }
+  },
+  "written": {
+    "logBytes": 2146304,
+    "dataBytes": 316194816,
+    "logGrowthBytes": 0,
+    "dataGrowthBytes": 0
+  },
+  "steps": [
+    {
+      "statement": "CREATE INDEX [IX_conversation_members_user_id] ON [conversation_members] ([user_id]) INCLUDE ([last_read_seq], [mention_count], [muted], [notify_level], [role], [visible_from_seq], [joined_at]) WITH (",
+      "firstSeenSeconds": 2.009,
+      "seconds": 4.752,
+      "polls": 19,
+      "cpuMs": 4463,
+      "physicalReads": 51910,
+      "writes": 32007,
+      "logicalReads": 128164,
+      "logUsedBytes": 1258232,
+      "waits": [
+        "PAGEIOLATCH_SH"
+      ]
+    }
+  ],
+  "note": "a step is a statement the migrating session was seen running; seconds = last seen - first seen \u002B one poll (an upper bound by the poll); a statement shorter than the poll may be missing; logUsedBytes = the most the session\u0027s transaction had used in the database while the step ran"
+}

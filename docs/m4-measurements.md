@@ -1,8 +1,14 @@
 # M4 ölçüm kaydı
 
-Durum: **iskelet** (`m4-measure-tools`, 2026-12-06); sonuçlar yalnız bölüm 9 ve 10'dadır (laboratuvar, 2026-12-08). Bölüm 3–7'de henüz hiçbir sonuç yoktur. Ölçümü alacak komutlar, koşulların
-yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular pilot haftası bittikten sonra
-`m4-measure` paketinde yapılır (pilot 2026-12-10'a kadar sürer). Her bölüm, sonucu yazılana kadar "henüz kaydedilmedi" der.
+Durum (2026-12-09, `m4-measure` bölüm A): kayıtlı sıranın veri adımları yapıldı. Yedek alındı ve doğrulandı, "önce" ve
+"sonra" okumaları (4.3), M4 göçü (5) ve iki arama dizininin biçim 5'e yeniden kurulması (bölüm 1) kayıtlıdır. Satır 8
+(3.4) ile masaüstü satırları (6, 7) henüz kaydedilmedi.
+
+İskelet `m4-measure-tools`'tandır (2026-12-06); bölüm 9 ve 10 laboratuvarındır (2026-12-08). Ölçümü alacak komutlar, koşulların
+yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular `m4-measure` paketinde yapılır.
+Plan onları pilot haftasından sonraya koymuştu, yalnız pilot yüzünden. Pilot 2026-12-09 02:03Z'de kalıcı olarak durdu ve
+liderin kararıyla ölçüm aynı gün yapıldı; koşullar "pilot durmuş" yazar. Her bölüm, sonucu yazılana kadar "henüz
+kaydedilmedi" der.
 Araçların ayrıntısı `docs/load-tools.md` "M4 eklemeleri" bölümündedir. Küçük ölçekteki tanı koşuları da oradadır, kayda
 girmez.
 
@@ -12,22 +18,24 @@ Yapılamayan ölçüm "yapılamadı" diye nedeniyle yazılır.
 
 ## 1. Ortak koşullar
 
-Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni küme başlar.
+Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni küme başlar. Bir sütun bir kümedir; "Ne yazılır"
+sütunu kuraldır.
 
-| Kalem | Değer |
-|---|---|
-| Yapı | (commit, Release, `server/Yanki.slnx` 0 uyarı; "önce" ölçümünün yapısı ayrıca, bölüm 4) |
-| Makine | (mantıksal işlemci ve fiziksel çekirdek sayısı, bellek; model adı yazılmaz) |
-| İşlemci düzeni | (M3 kaydının 5.1'indeki gibi: üreteç 0-7, SQL 8-15 iş nesnesiyle, düğüm ve arama süreçleri 16-31; koşu başında ve sonunda geri okunur) |
-| Yazılım | (Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6)) |
-| Veritabanı | (K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli) |
-| Oturumlar | (tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions`) |
-| Dosya payı | (sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb`) |
-| Tarayıcı | (gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar) |
-| Arama süreçleri | (iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7) |
-| Yanında çalışan | (pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag`) |
-| Güç planı | (okunur, değiştirilmez) |
-| Günlük düzeyi | (`Information`) |
+| Kalem | Ne yazılır | Veri adımları (bölüm A: yedek, 4, 5, bölüm 8 adım 7; 2026-12-09 12:55–… UTC) | Satır 8 (3.4) | Masaüstü (6, 7) |
+|---|---|---|---|---|
+| Yapı | commit, Release, `server/Yanki.slnx` 0 uyarı; "önce" ölçümünün yapısı ayrıca, bölüm 4 | `main` `260c6bad`, Release, `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0 uyarı 0 hata, bir kez derlendi. Daldaki sonraki commit'ler yalnız belge ve rapordur, kodu değiştirmez; sonraki bölümler yeniden derlemez. "Önce" aracı: 4.3 | | |
+| Makine | mantıksal işlemci ve fiziksel çekirdek sayısı, bellek; model adı yazılmaz | 32 mantıksal işlemci, 16 fiziksel çekirdek, 127 GiB bellek (136.592.662.528 bayt) | | |
+| İşlemci düzeni | M3 kaydının 5.1'indeki gibi: üreteç 0-7, SQL 8-15 iş nesnesiyle, düğüm ve arama süreçleri 16-31; koşu başında ve sonunda geri okunur | Yük yok. Okumalar (4.3): araç 0-7, SQL sınırsız (örnek bu bölümde yeni başlatıldı, iş nesnesi yok). Göç: sınır yok. Yeniden kurma: iki arama süreci 16-31 (`cluster.json`, `0xFFFF0000`), SQL sınırsız | | |
+| Yazılım | Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6) | Windows 11 26H2, yapı 26300.10248; .NET SDK 11.0.101, çalışma zamanı 10.0.16 (hedef `net10.0`); SQL Server LocalDB 17.0.4025.3, "Express Edition (64-bit)" (örnekten okundu) | | |
+| Veritabanı | K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli | `m3pair`, 15.050 kullanıcı; başta 115.502.727 mesaj, bölüm A'nın sonunda 115.516.927 mesaj ve 10.000 ek (okumaların yazdığı); veri dosyası 44.000 MB ayrılmış (başta 36.770, sonda 36.750 MB dolu), günlük 3.136 MB, ikisi de ikinci diskte; `AUTO_CLOSE OFF`, `SIMPLE`. 7 göç (bölüm 5) | | |
+| Yedek | (liderin kararı 3) | Göçten ve "önce" okumalarından önce, sistem diskinde, küme klasörünün dışında: kopya-yalnız tam yedek, `CHECKSUM`. Sıkıştırma baskıca reddedildi (Msg 1844, Express), sıkıştırmasız alındı: 12:56:25–12:57:04, 38,2 sn; 38.564.691.968 bayt. `RESTORE VERIFYONLY … WITH CHECKSUM` geçti (8,3 sn). Geri yükleme yapılmadı | | |
+| Oturumlar | tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions` | Göçten sonra SQL'den okundu (13:01Z): 15.050 oturum, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek geçerli (90 günlük mutlak ömür; son görülme 2026-12-04, 30 günlük kayan ömür içinde). Yenilenmedi | | |
+| Dosya payı | sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb` | — | | |
+| Tarayıcı | gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar | — | | |
+| Arama süreçleri | iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7 | SEARCHROW | | |
+| Yanında çalışan | pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag` | Pilot durmuş (2026-12-09 02:03Z'den beri, kalıcı). Sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu. Başka paket yoktu; `machine-reserved.flag` liderin, bu paket için | | |
+| Güç planı | okunur, değiştirilmez | "Yüksek performans" (okundu) | | |
+| Günlük düzeyi | `Information` | `Information` (arama süreçleri ve `yanki migrate`) | | |
 
 ## 2. Geçerlilik ve başarısızlık
 
@@ -179,15 +187,32 @@ server\tools\Yanki.Seed\bin\Release\net10.0\yanki-seed.exe reads --report reads-
 
 ### 4.3 Sonuçlar
 
-Henüz kaydedilmedi.
+2026-12-09, `m4-measure` bölüm A. Ham dosyalar `docs/m4-runs/reads-before.json` ve `docs/m4-runs/reads-after.json`
+(aracın kendi raporları, değiştirilmeden).
 
-| Okuma | Önce p50 / p99 (ms) | Sonra p50 / p99 (ms) | Mantıksal okuma önce / sonra | Not |
+**Koşullar.**
+
+| Kalem | Önce | Sonra |
+|---|---|---|
+| Zaman (UTC) | 12:57:50–12:58:42 | 12:59:11–13:01:28 |
+| Yapı | M3'ün `6dae480`'ı, bölüm 4.2'deki gibi: `git archive` ile ayrı bir klasöre açıldı, `ReadsBench.cs` bu dalın tabanından (`260c6bad`) alındı, dağıtım satırı `85bb01b`'nin farkından uygulandı (yalnız `reads` satırı); `Yanki.Seed.csproj` Release, 0 uyarı | `main` `260c6bad`, Release, `server/Yanki.slnx` 0 uyarı (bölüm 1) |
+| Veritabanının durumu | Göç edilmemiş (6 göç, son `20261201002435_M3TextLengths`); 115.502.727 mesaj (okumadan önce sayıldı), 0 ek; yedekten hemen sonra | M4 göçünden 13 sn sonra (7 göç, bölüm 5); 115.509.327 mesaj ("önce"nin 6.600 gönderimi dahil), 0 ek |
+| Komutun yazdığı | 6.600 metin mesajı | 6.600 metin mesajı, 1.000 dosya mesajı, 10.000 ek satırı (raporun `written`'ı) |
+| Ortak | `m3pair`, 15.050 kullanıcı; veri ve günlük dosyaları ikinci diskte, `AUTO_CLOSE OFF`, kurtarma modeli `SIMPLE`. Varsayılanlar: ısınma 300, ölçülen 3.000 çağrı, 2 tur. Aynı nüfus: 122 üyeli grup ("önce" 38.235, "sonra" 44.835 mesaj), 1.138 üyelikli `/sync` kullanıcısı. SQL örneği makinenin yeniden başlamasından sonra bu bölümde ilk kez başlatıldı (12:55Z) ve iki okumada da işlemci sınırı yoktu (iş nesnesi yok, 32 mantıksal işlemci); araç işlemci 0-7'de (`start /affinity FF`). Düğüm ve arama süreci çalışmıyordu. Yanında: sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu, pilot durmuştu, başka paket yoktu (`machine-reserved.flag` bu paketindi). Okumalardan hemen önce makinenin en meşgul süreci 0,22 işlemciydi | aynı |
+
+**Sonuçlar** (ms; her hücrede 1. tur ve 2. tur).
+
+| Okuma | Önce p50 / p99 | Sonra p50 / p99 | Mantıksal okuma önce / sonra (okuma başına) | Not |
 |---|---|---|---|---|
-| Metin gönderimi | | | — | |
-| `/sync` satırları | | | — | |
-| Geçmiş sayfası (son 50) | | | — | |
-| Yakalama, 500 mesaj | | | | |
-| Yakalama, 500 dosya mesajı × 10 ek | — | | — / | yalnız sonra |
+| Metin gönderimi | 0,542 / 0,794; 0,320 / 0,609 | 0,406 / 0,660; 0,307 / 0,550 | — | |
+| `/sync` satırları (1.138 satır) | 3,474 / 4,294; 3,506 / 5,444 | 3,665 / 5,089; 3,499 / 4,370 | — | |
+| Geçmiş sayfası (son 50) | 0,396 / 0,564; 0,395 / 0,546 | 0,421 / 0,592; 0,423 / 0,571 | — | |
+| Yakalama, 500 mesaj | 3,275 / 4,118; 3,147 / 5,078 | 3,213 / 3,968; 3,294 / 4,747 | 3.794; 3.795 / 3.795; 3.794 (her turda 3.300 okumanın hepsi sayıldı) | |
+| Yakalama, 500 dosya mesajı × 10 ek | — | 12,567 / 15,777; 12,378 / 15,380 | — / 5.374; 5.374 (sayılan 2.538 ve 2.747 / 3.300) | yalnız sonra |
+
+Okuma: metin gönderimi, `/sync` ve 500 mesajlık yakalama göçten sonra iki turun kendi yayılımı içindedir; yakalamanın
+mantıksal okuması aynıdır. Geçmiş sayfası iki turda da ~0,03 ms (p50 ve p99) yavaştır; turlar arasındaki fark bundan
+küçüktür (0,001–0,02 ms). Bu sayılar paylaşılan makinede tanı niteliğindedir: bir gerilemeyi ya da yokluğunu gösterirler.
 
 ## 5. M4 göçünün süresi
 
@@ -205,16 +230,27 @@ Komut düğümleri durdurur, bu yapının bekleyen göçünün tam olarak M4'ün
 sonra günlük ve veri dosyalarına yazılan bayt (`sys.dm_io_virtual_file_stats`), günlüğün boyutu ve kullanımı, dosya boyutları,
 yeniden yazılan tabloların satırları.
 
-Henüz kaydedilmedi.
+2026-12-09 12:58:50–12:58:58 UTC, `m4-measure` bölüm A, bu görevin sırasıyla (yedek ve "önce" okumalarından sonra; liderin
+"göç liderce" kuralı görevin bu sırayı vermesiyle karşılandı). Yapı `main` `260c6bad`, Release. Ham dosya
+`docs/m4-runs/migration.json` (aracın raporu, değiştirilmeden). Araç bekleyen kümeyi tam olarak `20261205190737_M4Files`
+buldu ve uyguladı (`yanki migrate` çıkış 0; sonra 7 göç, 0 bekleyen).
+
+Veritabanının durumu: `m3pair`, 15.050 kullanıcı, 115.509.327 mesaj, 2.194.962 konuşma, 4.492.963 üyelik satırı, 0 ek;
+veri dosyası 44.000 MB ayrılmış (göçten önce ~36,8 GB dolu), günlük 3.136 MB; ikisi de ikinci diskte; `AUTO_CLOSE OFF`. Düğüm
+ve arama süreci çalışmıyordu; SQL örneğinde işlemci sınırı yoktu (4.3 ile aynı). Örnek başlatıldıktan sonra göçten önce
+yalnız yedek, doğrulaması ve "önce" okumaları çalışmıştı.
 
 | Kalem | Değer |
 |---|---|
-| Toplam süre | |
-| Üyelik dizininin yeniden kurulması | |
-| Günlüğe yazılan | |
-| Veri dosyalarına yazılan | |
-| Günlüğün büyümesi | |
-| Kurtarma modeli | |
+| Toplam süre | 6,749 sn (`yanki migrate` sürecinin başından sonuna; yoklama 250 ms) |
+| Üyelik dizininin yeniden kurulması | Tek görülen adım `CREATE INDEX [IX_conversation_members_user_id] … INCLUDE (…, [joined_at]) WITH (…`: başlangıçtan 2,0 sn sonra ilk görüldü, en çok 4,75 sn (yoklamanın üst sınırı, 19 yoklama); işlemci 4.463 ms, fiziksel okuma 51.910, mantıksal okuma 128.164, yazma 32.007 sayfa, işleminin günlüğü en çok 1,26 MB; bekleme `PAGEIOLATCH_SH`. Raporda başka adım yok: yoklamadan kısa deyimler görünmez |
+| Günlüğe yazılan | 2.146.304 bayt (2,1 MB) |
+| Veri dosyalarına yazılan | 316.194.816 bayt (316 MB) |
+| Günlüğün büyümesi | 0 (dosya 3.136 MB kaldı; kullanılan 43,1 → 45,2 MB); veri dosyası da büyümedi |
+| Kurtarma modeli | `SIMPLE` (önce ve sonra) |
+
+Göçten sonra dizinin tanımı okundu: anahtar `user_id`, içerilen sütunlar `joined_at`, `last_read_seq`, `mention_count`,
+`muted`, `notify_level`, `role`, `visible_from_seq`. Göçten önce veritabanının kopya-yalnız tam yedeği alındı (bölüm 1).
 
 ## 6. Satır 2: yükleme kesintiden kurtulur (web ve masaüstü)
 
