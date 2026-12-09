@@ -110,14 +110,15 @@ Ayrım şudur:
   aldığı 503'ler. Kaynak düğümün kendi pay durumudur (uç noktaların 503 vermeden önce sorduğu nesne), sınama düğümünün içinden
   10 ms'de bir okunur; pencere üretecin trafiğinin başından sonuna kadardır, kararlı pencere ve yükleme evresi ayrıca yazılır
   (`files.share`). Yüklemede hangi adımda gelirse gelsin 503 başarısız yüklemedir.
-- **Geçerliliğin birimi evredir (liderin kararı, 2026-12-09).** Planın §6'sı "yabancı süreç kuralı evre başına" der; M3'ün
+- **Geçerliliğin birimi evredir (liderin kararı, 2026-12-09; planın "Liderin ölçüm kararları" girdisi, 2026-12-10).** Planın §6'sı "yabancı süreç kuralı evre başına" der; M3'ün
   yeniden ölçümü de böyle karar verdi (`docs/m3-plan.md` P20 (ho) (1); M3 kaydının 8.3'ü ve karar tablosu). Satır 8'in koşu
   başına iki evresi vardır: **yükleme evresi** ve **kararlı pencerenin geri kalanı**. Bir evrenin denetimleri, o evrenin
   koşuların yapıldığı sıradaki ilk üç geçerli örneğinin üçü de geçtiğinde sağlanır; satır iki evresi de sağlandığında
   "sağlandı" olur. Yabancı süreç kuralıyla atılan ve geçen bir evre "bozulma altında tuttu" diye yazılır (M3 kaydının 4.2'si):
   bir mutlak sınırın tuttuğuna kanıttır, üçe hiç sayılmaz. Tablo her koşuda her evrenin geçerliliğini nedeniyle yazar.
   Üretecin geçersizlik nedenleri (yukarıda) koşunun bütününe bakar; bu kümenin hiçbir koşusunda olmadı.
-- **Defender'ın tarama motoru ölçülen yolun parçasıdır (liderin kararı, 2026-12-09).** Motorun (`MsMpEng`) yükü ürünün kendi
+- **Defender'ın tarama motoru ölçülen yolun parçasıdır (liderin kararı, 2026-12-09; planın "Liderin ölçüm kararları" girdisi,
+  2026-12-10).** Motorun (`MsMpEng`) yükü ürünün kendi
   taraması (AMSI sağlayıcısı, 3.1) ile makinenin gerçek zamanlı korumasının koşunun paya yazdığı dosyaları okumasıdır; ikisi
   de koşunun neden olduğu yüklerdir. Birincisi bir üretim düğümünde de bulunur. İkincisi üretimde çoğunlukla dosya
   sunucusundadır: pay orada durur ve yazma tarafındaki gerçek zamanlı tarama orada koşar (`docs/operations.md` "Sunucunun
@@ -127,17 +128,18 @@ Ayrım şudur:
   Motor düğümün işlemcileriyle (16-31) sınırlı değildir, üretecin ve SQL'in işlemcilerinde de koşabilir: bu koşunun lehine
   değil, aleyhine işler.
 - **Bölüm B'nin devamına verilen kararlar (liderin, 2026-12-09 akşamı, M0–M6 görüldükten sonra).** Yukarıdaki iki madde ve
-  aşağıdaki üçü, bölüm B'nin mühendisine iletide verildi; bu dalda yazılı tek kaynakları bu kayıttır (dalın
-  `docs/m4-plan.md` girdisi yalnız çalışma zamanı kuralını yazar). Plana tarihleri ve gerekçeleriyle yazılmaları liderdedir; kayıt
-  onları adlarıyla anar, iletinin numaralarıyla anmaz (o numaralar görevin numaralarıyla çakışır: görevin 3. kararı yedektir).
-  - *Ek koşular:* M0–M6'dan sonra (görevin 8. kararındaki sekiz deneme L0 ve M0–M6 ile dolmuştu) en çok dört ek koşu: örnek
-    yeniden başlatılır, ilki kayıt dışıdır, eksik örneği veren ilk kayıtlı koşuda durulur. Bu, M3 kaydının 8.1'indeki kümeye
-    göre kuralın (küme en çok sekiz koşu; sekizde üç geçerli yoksa "bu makinede belirlenemedi") ötesindedir.
-  - *Örneklerin kümeler arasında birleşmesi:* ek kümenin (N0–N1) geçerli bir evresi, M0–M6'nın aynı evresinin ilk iki geçerli
-    örneğiyle birlikte "ilk üç"e sayılır. M3'ün kuralı üçü bir kümenin içinde arar; bu kayıtta kümeler arasında birleştirmenin
-    yazılı başka kaynağı yoktur.
-  - *Gözlemler:* evre dışındaki ack p99'unun M3'ün kümeleriyle karşılaştırması tanı değil gözlem olarak yazılır (3.4).
-  Kayıt hangi kararın sonucu değiştirdiğini 3.4'te yazar; ikisi (ek koşular ve birleşme) satır 8'in kararını değiştirir.
+  aşağıdakiler bölüm B'nin mühendisine iletide verildi; lider onları tarihleri ve gerekçeleriyle planın "Liderin ölçüm
+  kararları" girdisine yazdı (`docs/m4-plan.md`, 2026-12-10). Girdi, bir kısmının sonuçlar görüldükten sonra verildiğini
+  kendisi söyler. Kayıt onları o girdiyle ve adlarıyla anar, iletinin numaralarıyla anmaz.
+  - *Ek koşular ve koşu sınırı (adlı sapma).* M3 kaydının 8.1'i bir kümeye en çok sekiz koşu tanır; üç geçerli çıkmazsa satır
+    "bu makinede belirlenemedi" olur. Düzeltilmiş küme yedi koşuda durduruldu (M0 kayıt dışı, M1–M6; L0 ile görevin 8.
+    kararındaki sekiz deneme doldu), çünkü lider veritabanının yerini koşu başına 589 MB sayarak hesaplamıştı (gerçek büyüme
+    316–343 MB'tı; bölüm 1). Lider M0–M6'yı gördükten sonra en çok dört koşu daha tanıdı: örnek yeniden başlatılır, ilki kayıt
+    dışıdır, eksik örneği veren ilk kayıtlı koşuda durulur. N1 düzeltilmiş kümenin dokuzuncu koşusudur ve kararlı pencerenin
+    geri kalanında M1 ve M2 ile birlikte ilk üçe sayılır. Planın girdisi bunu adlı sapma olarak yazar ve satır 8'i bu sapmayla
+    karşılanmış sayar; dar okuma ve liderin gerekçesi 3.4'tedir.
+  - *Gözlemler:* evre dışındaki ack p99'unun M3'ün kümeleriyle karşılaştırması tanı değil gözlem olarak yazılır (3.4). Bu bir
+    hüküm değildir; planın girdisinde ayrıca yazılı değildir.
 - **Değişmeyen (yeniden açılmasın diye).** Ürünün pay yoklaması değişmez: beş saniyelik tek bir zaman aşımı payı, bir
   yoklama geçene kadar kullanılamaz sayar. Sohbeti korur: en küçük işlemi beş saniyeyi aşan bir pay dosya sisteminde iş
   parçacıklarını bloklar, 503 alan dosya trafiği yeniden gönderilir. Tam ölçekte olup olmadığını kayıtlı koşular gösterir ve
@@ -209,22 +211,28 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
 
 ### 3.4 Sonuçlar
 
-**Satır 8: liderin kararını bekliyor.** Kayıt iki okumayı yazar; hangisinin geçerli olduğuna lider karar verir.
-- *Liderin 2026-12-09 akşamki kararlarıyla (bölüm 2: evre birimdir, Defender motoru ölçülen yoldur, ek koşular, kümeler arası
-  birleşme): sağlandı.* Yükleme evresinin ilk üç geçerli örneği M1, M2, M3; kararlı pencerenin geri kalanının ilk üç geçerli
-  örneği M1, M2, N1. Altısı da her denetimi geçti.
-- *Dalda yazılı kurallarla: yapılamadı.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç geçerli
-  yoksa "bu makinede belirlenemedi". Görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi düzeltmeden sonraki
-  kümeye en çok yedi koşu verir. L0 ile M0–M6 sekiz denemedir. Evre evre okumayla bile kararlı pencerenin geri kalanının bu
-  kümede yalnız iki geçerli örneği vardır (M1, M2). N1 sekiz denemenin ötesinde ve ayrı bir kümedendir: örnek M6'dan sonra
-  durdurulup 19:38:53Z'de yeniden başlatıldı, arama süreçleri yeniden başlatıldı, N0 kayıt dışı ısınmaydı (bölüm 1, küme 3).
-  Bir kümenin üçünü başka bir kümenin örneğiyle tamamlamak M3'ün kümeye göre kuralında yoktur.
+**Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu sınırı).** Yükleme evresinin ilk üç geçerli örneği M1, M2, M3;
+kararlı pencerenin geri kalanının ilk üç geçerli örneği M1, M2, N1. Altısı da her denetimi geçti. Hükmün kaynağı planın
+"Liderin ölçüm kararları" girdisidir (`docs/m4-plan.md`, 2026-12-10): geçerliliğin birimi evredir, Defender'ın motoru ölçülen
+yolun parçasıdır ve koşu sınırının aşılması adlı bir sapmadır (bölüm 2).
+
+*Yazılı kuralın dar okuması ve liderin gerekçesi.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç
+geçerli yoksa satır "bu makinede belirlenemedi" olur; görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi
+düzeltilmiş kümeye en çok yedi koşu verir. L0 ile M0–M6 sekiz denemedir ve evre evre okumayla bile kararlı pencerenin geri
+kalanının bu kümede yalnız iki geçerli örneği vardır (M1, M2). N1 düzeltilmiş kümenin dokuzuncu koşusudur ve bir yeniden
+başlatmadan sonra alınmıştır (örnek M6'dan sonra durdurulup 19:38:53Z'de yeniden başlatıldı, arama süreçleri yeniden
+başlatıldı, N0 kayıt dışı ısınmaydı; bölüm 1, küme 3). Yazılı kuralın dar okumasıyla satır 8'in bu evresi bu makinede
+belirlenemedi. Lider başka karar verdi; gerekçesi, planın girdisinden kısaltılarak: sınır, geçen koşu seçilmesin diyedir;
+geçerlilik koşunun sonucuna değil başka süreçlerin işlemci kullanımına bakar, sayılan örnek sırayla gelen ilk geçerli örnektir,
+durma kuralı sonuca bağlı değildir ve N1 kalsaydı satır "tutmadı" olurdu; yapı, veritabanı, düzen, araç ve koşullar N1'de
+aynıydı, değişen yalnız yeniden başlatmaydı ve onu kayıt dışı N0 karşıladı; düzeltilmiş araçla alınan dokuz koşunun hepsi
+sınırların çok altında geçti (en kötü p99 8,29 ms, sınır 30).
 
 Bu bölümün ilk yazımı (aynı gün, M6'dan sonra) bir evresi atılan koşuyu bütün olarak geçersiz saymış ve satırı "yapılamadı" diye
 yazmıştı. Lider evreyi birim yaptı; dayanağı M3'ün yeniden ölçümündeki karardır (`docs/m3-plan.md` P20 (ho) (1), M3 kaydının
 8.3'ü) ve planın §6'sındaki "yabancı süreç kuralı evre başına". M1–M6 aynı yargı betiğiyle, kural değiştirilmeden evre evre
 yeniden yargılandı. Ama evre okuması tek başına sonucu değiştirmez: M0–M6'da geri kalanın geçerli örneği yine ikidir. Sonucu
-değiştiren ek koşular kararı ile kümeler arası birleşmedir. Bu kararla geri kalanın üçüncü örneği için örnek yeniden
+değiştiren, liderin tanıdığı ek koşulardır (adlı sapma, bölüm 2). Bu kararla geri kalanın üçüncü örneği için örnek yeniden
 başlatıldı; kayıt dışı N0'dan sonraki ilk kayıtlı koşu (N1) iki evresiyle geçerliydi ve geçti. Koşular orada durdu: ek koşular
 kararı en çok dört koşuya izin veriyordu ve eksik örneği veren ilk kayıtlı koşuda durulmasını istiyordu. Ham dosyalar `docs/m4-runs/line8/<koşu>-load.json` (aracın raporları,
 değiştirilmeden). Koşullar bölüm 1'in "Satır 8" sütunlarındadır (küme başına bir sütun: L0; M0–M6; N0–N1). Komut her koşuda 3.2'deki gibidir (`load --name m3pair
@@ -274,7 +282,7 @@ başlangıcının (18:52:25) iki yanındadır; 5 sn'lik bir örnek örtüştüğ
 yalnız geri kalanındadır. Betik ardışıklığı evrenin kendi örneklerinde aradığı için yükleme evresi bunu tek örnek olarak tutar,
 geri kalanı atar. M5'in yükleme evresi ilk üçün içinde değildir; karar değişmez.
 
-**Liderin kararlarıyla okumanın sayıları.** Her evrenin ilk üç geçerli örneği (geri kalanında üçüncüsü ek kümeden, N1; fan-out ack / sohbet ack / canlı fan-out p99, ms; sınırlar 30 / 30 / 150):
+**Hükmün sayıları.** Her evrenin ilk üç geçerli örneği (geri kalanında üçüncüsü ek kümeden, N1; fan-out ack / sohbet ack / canlı fan-out p99, ms; sınırlar 30 / 30 / 150):
 yükleme evresi M1 4,80 / 7,64 / 7,04, M2 4,00 / 6,63 / 6,01, M3 5,51 / 8,00 / 7,57 (en kötüsü M3); kararlı pencerenin geri
 kalanı M1 2,71 / 3,98 / 4,16, M2 2,84 / 4,18 / 4,32, N1 2,97 / 4,29 / 4,38 (en kötüsü N1). Satırın öteki denetimleri (uçuştaki
 yükleme, hız, pencerede bağlanma, başarısız ya da bitmemiş yükleme ve dosya mesajı, tarama, durgun parça, bağlanmamış dosya,
@@ -284,7 +292,7 @@ sayılmaz): yükleme evresi M4 5,56 / 8,29 / 7,95; geri kalanı M3 2,94 / 4,37 /
 
 **Daha katı okuma (koşu bütün olarak geçerli olmalı).** Bu bölümün ilk yazımının okumasıdır, kuralın metni değildir. Onunla
 kayıtlı koşulardan üçü iki evresiyle geçerlidir (M1, M2, N1) ve üçü de geçti; ama üçüncüsü yine N1'dir, yani bu okuma da ek
-koşular kararına ve kümeler arası birleşmeye dayanır. M0–M6'nın içinde iki geçerli koşu vardır (M1, M2). İki okuma da Defender
+koşulara (adlı sapma, bölüm 2) dayanır. M0–M6'nın içinde iki geçerli koşu vardır (M1, M2). İki okuma da Defender
 motorunu dışarıda tutar (liderin motor kararı, bölüm 2). Motor yabancı süreç sayılsaydı katı kural (tek örnekte ≥ 1) hiçbir
 koşunun yükleme evresini geçerli bırakmazdı (her koşuda evrede ≥ 1 olan 3–21 örnek, aşağıda): yükleme evresinin kararı bütünüyle
 o karara dayanır.
@@ -297,7 +305,7 @@ kalanı (trafiğin başı + 2 dk ısınmadan 20 dk; iki parça). Bir örnek kaps
 `vmmem` ve `SearchIndexer`: ardışık iki örnekte ≥ 1 ya da tek örnekte ≥ 2 mantıksal işlemci evreyi atar, 1–2 arasındaki tek örnek
 tutar ve yazılır; `System` listelenir, atmaz; öteki her yabancı süreç tek örnekte ≥ 1 ile evreyi atar. Defender'ın tarama motoru
 (`MsMpEng`) liderin kararıyla (bölüm 2) ölçülen yolun parçasıdır: bu bölüm onu M6'dan önce kendi kararıyla böyle saymıştı, lider
-2026-12-09'da onayladı. Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,06–0,10 mantıksal işlemci (M0–M6),
+2026-12-09'da onayladı (planın "Liderin ölçüm kararları" girdisi). Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,06–0,10 mantıksal işlemci (M0–M6),
 kararlı pencerenin geri kalanında 0,49–0,62 (saniyede beş dosya mesajı), yükleme evresinde 0,79–0,87 (saniyede bir gigabit), en
 çok 1,25 (M4). Katı kuralla okunsaydı dokuz koşunun her yükleme evresi atılırdı (evrede ≥ 1 olan 3–21 örnek). Motor düğümün
 işlemcileriyle sınırlı değildir; bu koşunun aleyhine işler. Diskin tek yönlü kuralı geçen evreyi atmaz; bütün evreler geçtiği
