@@ -1740,6 +1740,37 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Laboratuvarda görülmesi gerekenler (sonraki pencere): yeni satırların gerçek servisteki görünümü ve kurulum betiğinin
   yeni denetimleri.
 - **`main` doğrulandı** (2026-12-09 12:11Z, `4f08bd3f`: .NET 1.996 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
+- **CI, `25b86102`: baştan sona yeşil** (teker teker koşan sunucu işi: beş yeşil, bir kırmızı; kırmızı aşağıdaki
+  sınıftır).
+- **`m4-ci-plan-stability` birleşti: plan kararlılığı testleri ölçtüklerinin iddia ettikleri şey olup olmadığını
+  biliyor** (yazıldı, bağımsız okundu, düzeltildi; iki karar turu da bağımsız okundu). `a52878d4` koşusunda bir sınıfın
+  dört testi aynı saniyede düşmüştü. İki ayrı neden çıktı. (1) *Üç hata:* plan önbelleği girdiyi iki çağrı arasında
+  kaybetmişti (LocalDB'de yeni veritabanı son bağlantı kapanınca kapanır ve planları gider; her test sınıfının
+  kapanışı bütün bağlantı havuzlarını boşaltır; bellek darlığı da girdileri atar). Test bunu hiç denetlemiyordu.
+  (2) *Dördüncü hata:* SQL Server belleği darken aynı önbellekli plan, aynı girdilerle, **dönem dönem** normalin
+  katlarını okur (11, 11, 11, sonra 297, 297, 297; o sırada çağrılar 1–2 ms yerine 8–15 ms sürer ve önbellek girdileri
+  kaybolur). Liderin ilk kararı (ikinci çağıranın ikinci çalıştırmasını yargıla) yetmedi: dönem birden çok çağrı
+  sürebiliyor. Liderin okumasını mühendisin tek sondası destekledi: dönem sırasında ifadenin toplamı 711 okuma iken
+  tablolarına düşen okuma normal 11'di (5 + 3 + 3), fiziksel okuma yok; fazlalık kullanıcı tablolarında değil, SQL
+  Server'ın kendi iç yapılarını yeniden okumasındadır. Hangisi olduğu aranmadı.
+  **Kararlar:** her sıra üç çağrıdır (ilk çağıran derler, ikinci çağıran iki kez çalışır); tek bir önbellekli planın
+  üçüne de hizmet ettiği görülmelidir (tanıtıcı, derleme zamanı ve üretim sayısı aynı, çalıştırma sayısı her çağrıda
+  büyür), yoksa sıra ölçüm değildir ve yeniden alınır. Ölçüm olan ve sınırı aşan okuma bir saniyelik aradan sonra
+  yeniden alınır; **plan ancak ölçülen her alımda sınırı aştıysa kötüdür** (kötü plan her çalıştırmada fazla okur; dönem
+  geçer). Hiçbir alım ölçüm olmadıysa test "ölçülmedi" der (ayrı bir cümle). Bir sıra en çok 12 kez alınır (hepsi için
+  tek sınır). İddianın sınırı değişmedi. Alımlar arasında plan değişirse test bunu söyleyerek düşer. Her alımın
+  okumaları çıktıdadır. Kanıt: rastgele anlarda plan önbelleğini boşaltan bir bağlantıyla 100 koşunun 100'ü geçti;
+  bilerek kötü yapılmış iki plan (zorlanan tarama: 72 / sınır 42; sabitlenmemiş `/sync`: yaklaşık 2.900 / sınır 132)
+  her alımda düştü; 640 MB'a kısılmış SQL Server'da 20 koşunun 16'sı geçti (kalan dördü "ölçülmedi": önbellek girdiyi
+  on iki alımın hepsinde kaybetti; kötü plan hükmü yok). İki ölçüm yardımcısı (`HotPathBenchmark`, dosya indirme
+  ölçümü) ölçmedikleri bir sayıyı yazmak yerine "ölçülmedi" der.
+  **İzleme listesine (M7):** belleği yetersiz bir SQL Server'da herhangi bir çağrı bir süre normalin katlarını
+  okuyabilir ve yavaşlar; plan aynıdır. Üretimde SQL Server'a yeterli bellek verilmesi kurulum belgesinin
+  önkoşuludur; ölçüm koşuları (m4-measure) SQL belleğini kayda yazar. Koşucuda bu sınıf "ölçülmedi" ile yine düşebilir
+  (bellek çok darsa); o zaman çıktı nedenini söyler.
+- **`main` doğrulandı**: `03b10117`'nin ağacı, bütün .NET takımının yeşil koştuğu dal ucuyla aynıdır (sözleşme 150,
+  bütünleştirme 853, arama 103, birim 812, yük araçları 78; 20 atlanan); istemciler ve kabuk `4f08bd3f`'ten beri
+  değişmedi.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
