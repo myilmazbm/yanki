@@ -1608,6 +1608,45 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   okundu): çatının kendi koşucusunda beklenmeyen hata (süreç hemen düşer, askıda kalmaz) ve yeniden denemeyle geçen
   bağlantı kümesi testi.
 - **`main` doğrulandı** (2026-12-08 21:29Z, `b3838df2`: .NET 1.974 test ve 20 atlanan (sözleşme 150, bütünleştirme 846, arama 103, birim 797, yük araçları 78), web 45 akış, kabuk 68 test iki kez, bildirim denetimi; kalan yok).
+- **2026-12-09: makine kendiliğinden yeniden başladı; pilot durdu ve adresine dönemedi.** Makine 02:03Z'de Windows
+  güncellemeleri için yeniden başladı (sahibi 07:43Z'de haber verdi). O anda liderin çalışan işi yoktu (son iş
+  2026-12-08 21:57Z'de bitmiş ve gönderilmişti). Pilot makineyle durdu (son yaşam belirtisi 01:59:52Z). 2026-12-08'in
+  satırı 01:30Z'de yazılmıştı, temiz; kayda işlendi (`docs/m3-pilot.md` §4). Lider 07:44Z'de `resume` verdi; düğüm
+  açılmadı: pilotun ilk açılışta seçtiği ve tarayıcı profillerinin bağlı olduğu kapı, Windows'un bu açılışta kendi ağ
+  işleri için ayırdığı bir aralığın içine düşmüştü (bağlanma isteği "erişim engellendi" diye reddedilir; aralıklar her
+  yeniden başlatmada yeniden çekilir). Sistem ayarına dokunulmadı, sahibinden yeniden başlatma istenmedi. Haftanın
+  yedi günlük trafiği (2026-12-02 ila 2026-12-08) yeniden başlatmadan önce tamamdı; okunmamış tek satır 8. günün
+  satırıdır (2026-12-09: günün ilk denetimlerinin 2026-12-08 trafiğinden gördüğü). O denetimler çalıştıysa sonuçları
+  pilotun veritabanındadır; `report` onları düğüm üzerinden okur. `m4-pilot-reserved-port` (çalışıyor) pilot aracına
+  bunu kazandırır: pilot kapalıyken `report` klasörün kendi derlemesinin düğümünü ayrılmamış bir kapıda yalnız okuma
+  için açar ve kapatır; `resume` ayrılmış kapıyı adıyla söyler; yeni bir pilot adresini Windows'un alamayacağı yerden
+  seçer. Satır kesin hâliyle 2026-12-10 00:00Z'den sonra okunur; haftanın hükmü o zaman yazılır.
+- **`m4-bind-refused` birleşti: kapısını alamayan düğüm nedenini tek satırda söyler, `yanki doctor` önceden uyarır**
+  (yazıldı, bağımsız okundu, düzeltildi). Aynı şey bir kurumun sunucusunda da olabilir: Hyper-V, kapsayıcı ya da
+  benzeri bir özelliği olan bir Windows Server'da, ürünün dinlediği kapı dinamik aralıktaysa bir yama gecesinden sonra
+  servis açılmaz ve olay günlüğünde yalnız bir yığın izi kalırdı. Düğümün dinleyicileri: istemci adresleri
+  (`Yanki:Server:Urls`, varsayılan 8443; her rolde) ve mesh kapısı (`Yanki:Cluster:MeshPort`, varsayılan 9443; `api` ve
+  `search`); ölçümler SQL'e gider, kapı açmaz. Artık bir dinleyicinin bağlanması reddedilirse başlangıç tek satırla
+  biter (olay 3854; konsolda, günlükte ve Windows olay günlüğünde aynı metin; yığın izi yok): hangi adres, hangi
+  ayardan geldiği; kapıyı başka bir program tutuyorsa nasıl bulunacağı; Windows ayırdıysa aralığın adı, aralıkların
+  nasıl listeleneceği, her yeniden başlatmada değişebildikleri ve çare (dinamik aralığın dışında bir kapı ya da
+  yöneticinin kapıyı ürün için kendisinin ayırması). Çıkış kodu hata olarak kalır; başlangıcın başka her hatası eskisi
+  gibi tam yazılır. `yanki doctor`'ın yeni denetimi `listen-ports`: şu an ayrılmış bir aralıktaki kapı hatadır (aralığı
+  adıyla), dinamik aralıktaki kapı uyarıdır, yöneticinin kendi ayırdığı kapı sorun değildir; aralıklar okunamazsa
+  "değerlendirilemedi" der, geçti demez (yalnız sayılar okunur, sistem dili fark etmez; hiçbir şey değiştirilmez).
+  Okuyucunun bulguları: aralıkların okunması süre sınırını aşarsa başlangıç iz bırakmadan 0 ile bitiyordu
+  (düzeltildi, testi var); test verisinde yazıldığı makinenin gerçek aralıkları vardı (uydurma sayılarla değiştirildi
+  ve dal tek commit olarak alındı: o sayılar depoya girmedi); işletim belgesi Microsoft'un sayfasının yazmadığı bir
+  kuralı ona mal ediyordu (düzeltildi). Servis olarak: reddedilen bağlanma beklenmeyen bitiş gibi görünür, kurulumun
+  kurtarma ayarı servisi 5, 10, 30 saniye sonra ve ardından her 30 saniyede yeniden dener, her deneme 3854 yazar;
+  Windows aralığı bırakınca servis kendiliğinden açılır. Kurtarma ayarı değiştirilmedi. Doğrulama: dalın ucunda
+  bütün .NET takımı (sözleşme 150, bütünleştirme 851, arama 103, birim 802, yük araçları 78; 20 atlanan; kalan yok);
+  `main`'in ağacı o uçla aynıdır.
+- **Sahibinin yanıtı (2026-12-09):** "WEB sunucusunu istediğin gibi kullanabilirsin lab ortamında zaten test için
+  oluşturuldu". Düğüm makinesindeki 2026-12-08 değişikliği kalır; gerçek paylaşım testleri (çıkış satırı 10'un
+  laboratuvar yarısı, satır 3'ün listesi, canlı servisteki bulgular) düğüm makinesinde sürdürülebilir. SQL
+  makinesindeki deneme veritabanı ve giriş için sahibine ayrıca soruldu; yanıt gelene dek yalnız düğüm makinesi
+  kullanılır.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
