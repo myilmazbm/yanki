@@ -542,7 +542,7 @@ gerekmedi.
 da aynı, raporun `result.memory.opened`'ı; akış sanal listedir, bu sayı sayfadaki satırdır, konuşmanın uzunluğu değildir);
 düzeneğin tohumu 26 kullanıcı, kişi başına 6–8 birebir sohbet, 3000 mesaj, grup ve kanal yok (`rig.ts`). Açılan konuşmaların kaç
 mesaj tuttuğu raporda yoktur. Bunun planın 7. satırındaki "mesajlaşmada" belleği karşılayıp karşılamadığı liderin kararıdır;
-gerçek geçmişi olan konuşmalarda pay ölçülmedi; her koşuda 8 süreç (kabuk ve 7 WebView2 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı).
+300 MB'a kalan aralık gerçek geçmişi olan konuşmalarda ölçülmedi. Her koşuda 8 süreç (kabuk ve 7 WebView2 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı).
 Pencere: her koşuda açılışlarda gizli (`--test-hidden`; sayfa ilk satırda `visibilityState=visible` dedi), bellekte ekranların
 dışında odaksız gösterilmiş (kabuğun yoklaması: görünür, önde değil, konum 20000, 20000). Çizim üçünde de donanımla (WebView2'nin
 GPU birleştirmesi `enabled`).
