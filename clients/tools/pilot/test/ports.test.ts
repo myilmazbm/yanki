@@ -123,6 +123,10 @@ describe('a row without a machine path', () => {
     expect(withoutMachinePaths(`see ${work.toLowerCase()}/node/logs`, work)).toBe(
       'see {work}/node/logs',
     );
+    // A LocalDB error names the server after the machine.
+    expect(
+      withoutMachinePaths('Msg 5833, Server hostx\\LOCALDB#C701E301, Line 1', undefined, ['HOSTX']),
+    ).toBe('Msg 5833, Server {machine}\\LOCALDB#C701E301, Line 1');
     const row = judgeDay({
       day: '2026-12-09',
       readAt: '2026-12-10T08:00:00Z',

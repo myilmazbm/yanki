@@ -151,6 +151,8 @@ async function report(rest: readonly string[]): Promise<number> {
       day: { type: 'string' },
       'outside-log': { type: 'string' },
       'allow-elevated': { type: 'boolean', default: false },
+      // Added by the desktop shell's start (machine.ts, startDetached) to find the process.
+      'launch-id': { type: 'string' },
     },
   });
   const p = paths(workFolder(values.work));

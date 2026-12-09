@@ -66,16 +66,18 @@ export async function reportDay(
   }
 
   const row = await readWithOwnNode(p, pilot, journal, day, final, say, allowElevated);
-  show(row, say);
   if (!final) {
+    show(row, say);
     say('the day is not over: the row is provisional and not recorded');
     return;
   }
   if (row.reasons.some((reason) => reason.startsWith(UNREAD))) {
+    show(row, say);
     say('the report could not be read: nothing recorded (run report again)');
     return;
   }
   if ((await runningSupervisor(p)) !== null || readDays(p).some((each) => each.day === day)) {
+    show(row, say);
     say('a supervisor started meanwhile: not recorded (its own row stands)');
     return;
   }
@@ -90,6 +92,7 @@ export async function reportDay(
   };
   recordDay(p, null, kept);
   rmSync(pending, { force: true });
+  show(kept, say);
   say(
     `recorded in evidence/days.jsonl and evidence/table.md, marked as read by report after the run had ended; the raw answers are in evidence/raw/${day}`,
   );

@@ -25,12 +25,18 @@ export async function runOutside(
   );
   writeFileSync(log, '');
   // Not in the work folder either: a process's current folder cannot be deleted.
-  const { pid } = await startDetached(
-    process.execPath,
-    [script, ...argv, '--work', work, '--outside-log', log],
-    tmpdir(),
-    allowElevated,
-  );
+  let pid: number;
+  try {
+    ({ pid } = await startDetached(
+      process.execPath,
+      [script, ...argv, '--work', work, '--outside-log', log],
+      tmpdir(),
+      allowElevated,
+    ));
+  } catch (error) {
+    rmSync(log, { force: true });
+    throw error;
+  }
   let shown = 0;
   const show = () => {
     const text = readFileSync(log, 'utf8');

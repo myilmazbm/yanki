@@ -4,6 +4,7 @@
 // that was open and has no row, a row without a completed audit, a mismatch, a send the user left
 // failed, a report that could not be read or that says the audit was off: each fails the day, in
 // words. Nothing here retries, smooths or drops a row.
+import { hostname } from 'node:os';
 import type { JournalEvent } from './journal.ts';
 import type { PilotPerson } from './layout.ts';
 
@@ -113,21 +114,39 @@ function text(value: unknown): string {
     : JSON.stringify(value);
 }
 
+/** The names of this machine and its user (a LocalDB error names the server `<machine>\LOCALDB#…`). */
+export function machineNames(): string[] {
+  return [
+    hostname(),
+    process.env.COMPUTERNAME,
+    process.env.USERDOMAIN,
+    process.env.USERNAME,
+  ].filter((name): name is string => name !== undefined && name.length >= 3);
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * Text for a row that goes into a public document: a path under the work folder is written
- * relative to it (`{work}\node\logs`), any other absolute path of this machine is left out.
+ * relative to it (`{work}\node\logs`), any other absolute path of this machine is left out, and
+ * so is the machine's or its user's name (`{machine}`).
  */
-export function withoutMachinePaths(text: string, work?: string): string {
+export function withoutMachinePaths(
+  text: string,
+  work?: string,
+  names: readonly string[] = machineNames(),
+): string {
   let out = text;
   const parts = (work ?? '').split(/[\\/]+/).filter((part) => part !== '');
   if (parts.length > 0) {
-    const pattern = parts
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('[\\\\/]+');
+    const pattern = parts.map(escapeRegExp).join('[\\\\/]+');
     out = out.replace(new RegExp(pattern, 'gi'), '{work}');
   }
   // Drive paths (C:\..., C:/...) and UNC paths (\\server\share...).
-  return out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\)[^\s;,'"()|]*/g, '{a path}');
+  out = out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\)[^\s;,'"()|]*/g, '{a path}');
+  for (const name of names)
+    out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`, 'gi'), '{machine}');
+  return out;
 }
 
 /** What the journal says about interruptions that day, one line each (no machine path). */
