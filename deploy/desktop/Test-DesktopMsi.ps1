@@ -734,6 +734,11 @@ function Read-Shortcut {
 "@
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
     $result = [pscustomobject]@{ Aumid = $null; Target = $null; Error = $null }
+    # The child's error text comes back on its standard error. Windows PowerShell 5.1 makes each such line of a native
+    # command redirected with 2>&1 an error record, and under the script's 'Stop' the first one ended the whole script
+    # instead of this function's failure reaching the caller as Error (PowerShell 7 does not). 'Continue' here, in this
+    # function's scope only, keeps the lines as text in $out under both editions.
+    $ErrorActionPreference = 'Continue'
     $out = @(& (Get-Process -Id $PID).Path -NoLogo -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand $encoded 2>&1 | ForEach-Object { "$_" })
     $exit = $LASTEXITCODE
     $line = @($out | Where-Object { $_ -match '^shortcut:([A-Za-z0-9+/=]*)\|([A-Za-z0-9+/=]*)$' } | Select-Object -First 1)
@@ -742,7 +747,7 @@ function Read-Shortcut {
         $result.Target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[2]))
     }
     else {
-        $said = (@($out | Select-Object -First 3) -join ' ')
+        $said = (@($out | Select-Object -First 3) -join ' ') -replace '\s+', ' '
         if ($said.Length -gt 300) { $said = $said.Substring(0, 300) + '...' }
         $result.Error = "the reading process ended with $exit ($said)"
     }
