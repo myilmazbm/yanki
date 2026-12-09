@@ -694,6 +694,23 @@ katılımcı bağlar, ardından `--duration` kadar bekler).
 | 5349 | TCP | LiveKit | İstemciler (TURN/TLS) |
 | 30000–40000 | UDP | LiveKit | İstemciler (TURN aktarım tahsisleri) |
 
+**Dinleme portlarını seçerken (M4).** Yankı düğümünün dinlediği portlar istemci adresleri (`Yanki:Server:Urls`, komut
+satırında `--urls`; her rolde açılır, `/healthz` ve `/readyz` de oradadır) ve `api`/`search` düğümünde mesh portudur
+(`Yanki:Cluster:MeshPort`); başka bir dinleyici yoktur (metrikler SQL'e yazılır). Bu portlar Windows'un dinamik port
+aralığının **dışından** seçilir (varsayılanı 49152–65535; `netsh int ipv4 show dynamicportrange protocol=tcp`). Hyper-V
+rolü, kapsayıcılar ve benzeri özellikler açık bir sunucuda Windows bu aralıktan port blokları ayırır
+(`netsh int ipv4 show excludedportrange protocol=tcp`); ayrılan bir porta hiçbir program bağlanamaz ve bloklar her
+yeniden başlatmada yeniden seçilebilir. Dinamik aralıkta bir port bugün çalışsa da bir yama gecesinden sonra servisi
+açılmaz bırakabilir. 8443 ve 9443 aralığın dışındadır. Dinamik aralıkta bir port zorunluysa bir yönetici onu Yankı için
+ayırır: `netsh int ipv4 add excludedportrange protocol=tcp startport=<port> numberofports=1` (ve aynısı `ipv6` ile);
+Microsoft'un `netsh interface` başvurusuna göre bu ayırma varsayılan olarak kalıcıdır (`store=persistent`; `store=active`
+yalnız bir sonraki yeniden başlatmaya dek sürer). Ayırmayı port Windows'un ayırdığı bir aralıkta değilken
+ve başka bir program onu tutmazken yapın (önce `show excludedportrange` ile bakın): bu bir önlemdir, başvurunun yazdığı
+bir kural değildir; başvuru yalnız kalıcılığı belgeler.
+Yöneticinin ayırdığı porta (listede `*` ile işaretli) programlar açıkça bağlanabilir; Windows onu yalnızca kendisi
+kullanmaz. Yankı bu komutu hiçbir zaman kendisi çalıştırmaz. `yanki doctor`'ın `listen-ports` satırı bu kuralı denetler
+(bölüm 9).
+
 ### 4.4 Web uygulaması (M3)
 
 **Yerleşim.** Web uygulamasının derleme çıktısı (`clients/apps/web/dist`) yayında yanki.exe'nin yanındaki `web`
@@ -1225,6 +1242,7 @@ Bugün var olan denetimler (tam liste):
 | `config` | Bütün `Yanki` seçenek bölümleri bağlanıp doğrulanabiliyor mu; arıza tatbikatı (`Yanki:Operations:FaultDrillAfterSeconds`) ayarlıysa Error (§12.5) |
 | `certificate` | Yapılandırılan TLS sertifikası bulunuyor mu, süresi geçmemiş mi, gerçek düğümde geliştirme sertifikası mı |
 | `identity` | `doctor`'ın hangi hesapla çalıştırıldığını bildirir (bilgi amaçlı); servis hesabının kendisini sınamaz |
+| `listen-ports` | (M4) Düğümün rollerinin dinlediği her TCP portu (istemci adresleri; mesh açıksa `api`/`search` düğümünde mesh portu) Windows'un şu anki port aralıklarına göre: Windows'un kendi ağ işleri için ayırdığı bir aralıktaysa Error (aralığı adıyla; düğüm orada dinleyemez, 10013), dinamik aralıktaysa Warning (ayrılan aralıklar her yeniden başlatmada oradan yeniden seçilir), yöneticinin kendi ayırmasındaysa OK. Aralıkları salt okunur `netsh int ipv4|ipv6 show excludedportrange` ve `show dynamicportrange` ile okur (yalnız sayılara bakar, sistemin dilindeki sözcüklere bakmaz; yönetici yetkisi gerekmez); okuyamazsa Warning ("not judged"), geçmez. Sistemde hiçbir şeyi değiştirmez (§4.3) |
 | `log-directory` | Log klasörü var mı / oluşturulabiliyor mu, bu hesap yazabiliyor mu |
 | `os` | İşletim sistemi ve sürümü; istemci Windows sürümü (Windows 10/11) Development dışında uyarıdır ("yalnızca laboratuvar") |
 | `runtime` | .NET çalışma zamanı ve sunucu GC açık mı |
@@ -1250,6 +1268,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
 | (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5). İstenen bir durdurma (açılış sırasında gelen dahil) bu satırları üretmez | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğünde (kaynak `Yanki`) aynı olay 3851 numarasıyla (M4'ten önceki sürümlerde başka bir numarayla, §12.5). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
 | (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `Restart-Service Yanki` ve `/readyz`. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
+| (M4) Sunucunun yeniden başlatılmasından (ör. bir yama gecesinden) sonra servis açılmıyor ya da her 30 saniyede bir yeniden başlıyor; düğüm logunda ve Uygulama günlüğünde (kaynak `Yanki`) olay **3854**: "Yanki cannot listen on … and does not start: Windows refused the port (socket error 10013, access denied). Windows has reserved TCP port … it lies in the excluded range …" | Dinleme portu Windows'un dinamik aralığında ve Windows açılışta onu içeren bir bloğu kendi ağ işleri (Hyper-V, kapsayıcılar) için ayırdı; bloklar her yeniden başlatmada yeniden seçilebilir (§4.3). Satır "is not in a range Windows reserves at this moment" diyorsa portu başka bir program özel kullanımla tutuyor olabilir. 10048 ("another program already listens") ise başka bir program o portta dinliyordur | Satır adresi ve ayarı (`Yanki:Server:Urls` girdisi, `--urls` girdisi ya da `Yanki:Cluster:MeshPort`) yazar. `netsh int ipv4 show excludedportrange protocol=tcp` (ve `ipv6`) ayrılan aralıkları, `Get-NetTCPConnection -LocalPort <port>` portu tutan süreci gösterir. Kalıcı çare: dinamik aralığın dışında bir port (`yanki doctor`, `listen-ports`), ya da bir yöneticinin portu Yankı için ayırması (§4.3). Süreç 1 ile biter; kurtarma eylemleri servisi 5, 10, 30 sn sonra ve ardından her 30 sn'de bir yeniden dener (§12.5), Windows aralığı bıraktığında servis kendiliğinden açılır |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
 | MSI yükseltmesi 1603 ile duruyor, logda `Error 1327. Invalid Drive` | Hatırlanan veri klasörünün sürücüsü artık yok | Komuta `DATADIR=<klasör>` ekleyin (bölüm 4.1) |
@@ -1702,6 +1721,19 @@ kendi korumasındaki bir çöküş (Critical log, JSON logda `Fatal`; host durur
 süreç içi bir arıza işaretini (`HostFault`) kaldırır ve çıkış kodunu belirleyen gözlemci onu da okur: süreç yine **4** ile biter
 (T11); SCM'ye yine 1067 bildirilir. Diğer kodlar: 1 genel hata (başlatma dahil), 3 geçersiz yapılandırma.
 
+**Dinleyici portu alınamadığında (M4).** Windows bir dinleyicinin bağlanmasını 10013 (port Windows'un ayırdığı bir
+aralıkta ya da başka bir program onu özel kullanımla tutuyor) ya da 10048 (başka bir program o portta dinliyor) ile
+reddederse düğüm açılmaz ve tek bir İngilizce satır yazar: adres, ayar, sebep ve çare; yığın izi yazılmaz. Satır düğüm
+logunda olay **3854** (Critical; JSON logda `Fatal`) ve servis olarak çalışırken Uygulama günlüğünde (kaynak `Yanki`,
+olay 3854) yer alır; konsolda (stderr) ve servis olarak `yanki-startup.log`'da aynı satır görünür. Çerçevenin bu hata için
+yazdığı "Hosting failed to start" satırı yazılmaz; açılışın başka her hatası eskisi gibi tam yığın iziyle bildirilir.
+Süreç **1** ile biter. Servis açılışını Kestrel bağlanmadan önce tamamlanmış bildirdiği için SCM bunu beklenmeyen bir
+bitiş sayar (Sistem günlüğünde 7031, kurtarma eylemini söyler; 7023 yazılmaz) ve kurtarma eylemleri 5, 10, 30 sn sonra,
+ardından her 30 sn'de bir yeniden başlatır; sayaç 24 saat düşüş olmazsa sıfırlanır. Yani servis kendiliğinden durmaz:
+Windows aralığı bırakana ya da port değiştirilene dek her denemede bir 3854 ve bir 7031 yazar ve aralık bırakıldığında
+kendiliğinden açılır. (Bu SCM satırları kodun ve 12.5'teki laboratuvar gözleminin sonucudur; bu senaryoda gerçek bir
+serviste henüz görülmedi.)
+
 **Sistem günlüğünde ne görünür.** .NET'in Windows servis yaşam döngüsü (`ServiceBase`) son `SERVICE_STOPPED` durumunda
 kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServiceSpecificExitCode`) ayarlamanın açık bir yolu
 yoktur (yalnız `ExitCode` özelliği var; .NET 10.0.15'te bakıldı), o alana yazmak sınıfın özel alanına yansıma ile dokunmak
@@ -1712,7 +1744,8 @@ görülen satır (2026-12-08, Windows Server 2025): *"The Yanki service terminat
 terminated unexpectedly."* (7023) ve aynı saniyede, kurtarma eylemi çalıştığı için, **7031**: *"The Yanki service terminated
 unexpectedly. It has done this 1 time(s). The following corrective action will be taken in 5000 milliseconds: Restart the
 service."* Yani düğümün kendini durdurduğu yerde 7023'ün ardından 7031 de gelir. Ayırt eden 7023'tür: 7023 varsa düğüm
-kendini durdurmuştur; 7023 olmadan yalnız 7031/7034 varsa süreç gerçekten çökmüştür (bu laboratuvarda görülmedi). `sc.exe query Yanki` durmuş
+kendini durdurmuştur; 7023 olmadan yalnız 7031/7034 varsa süreç gerçekten çökmüştür (bu laboratuvarda görülmedi) ya da
+açılışı başarısız olup 1 ile bitmiştir (Uygulama günlüğünde ör. 3854, aşağıda "Dinleyici portu alınamadığında"). `sc.exe query Yanki` durmuş
 serviste `WIN32_EXIT_CODE` alanında 1067 gösterir. Sürecin kendi kodu 4 kalır (komut satırında `yanki serve` ya da süreci izleyen
 bir araç onu görür). Satır sebebi söylemez: asıl sebep düğüm logunda olay **3851**'dedir (JSON logda `Fatal`, logging düzeyi Critical; düşen hizmetin ya da
 mesh döngüsünün adı) ve aynı metin Uygulama günlüğünde (kaynak `Yanki`, düzeyi Error, olay numarası **3851**) yer alır

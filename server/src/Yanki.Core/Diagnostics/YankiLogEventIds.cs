@@ -40,6 +40,13 @@ public static class YankiLogEventIds
     /// <summary>m3-ops: metrics writer, client error intake, retention, loss audit (3800–3899).</summary>
     public const int OperationsFirst = 3800;
 
+    /// <summary>
+    /// M4 (m4-bind-refused): a listener's bind was refused (10013, 10048) and the node does not start; one line naming the
+    /// address, the setting and the cure. Next to the node's other ends of the process (3851 a failed service, 3852 and 3853
+    /// the fault drill) in the operations range.
+    /// </summary>
+    public const int ListenerBindRefused = OperationsFirst + 54;
+
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 

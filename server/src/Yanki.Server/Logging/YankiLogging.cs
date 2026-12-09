@@ -27,12 +27,18 @@ internal static class YankiLogging
     /// <param name="node">Node identity used for enrichment.</param>
     /// <param name="isDevelopment">True in the Development environment.</param>
     /// <param name="isWindowsService">True when the process runs as a Windows service.</param>
+    /// <param name="bindRefusals">
+    /// The node's refused binds (M4, m4-bind-refused): an event whose exception is one of them (the host's own "Hosting failed
+    /// to start", with the socket exception's stack and its text in the system's language) is dropped, because the start
+    /// reports the refusal itself as one line with event 3854. Any other failed start is still logged in full.
+    /// </param>
     public static void Configure(
         LoggerConfiguration configuration,
         LoggingOptions options,
         INodeInfo node,
         bool isDevelopment,
-        bool isWindowsService)
+        bool isWindowsService,
+        ListenerBindRecorder? bindRefusals = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(options);
@@ -51,6 +57,14 @@ internal static class YankiLogging
             // (stderr, and as a service the event log and yanki-startup.log). The host's own "Hosting failed to start"
             // entry would carry the binder's message, which holds the raw value (it may be a secret under a wrong key).
             .Filter.ByExcluding(IsConfigurationValueError);
+
+        if (bindRefusals is not null)
+        {
+            // Error and above only: Kestrel's Warning that one loopback family of a localhost url could not be bound (the
+            // node still serves on the other) stays in the log.
+            configuration.Filter.ByExcluding(logEvent =>
+                logEvent.Level >= LogEventLevel.Error && bindRefusals.IsRefusal(logEvent.Exception));
+        }
 
         if (options.Console ?? isDevelopment)
         {

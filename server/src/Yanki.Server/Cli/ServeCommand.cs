@@ -44,9 +44,10 @@ internal static class ServeCommand
     /// One rule for every stop (M4, m4-lab-findings (a), with m4-audit-fixes-server's stop that runs out of time): once a
     /// stop has begun, a cancellation that surfaces from the host is that stop's, and the exit code is the monitor's
     /// decision, taken at the moment the stop began. A start that is cancelled although no stop has begun (a hosted
-    /// service's own timeout, say) is not a stop: it is reported as a failure. Any other exception from the start (a port
-    /// in use, a certificate that cannot be used, a hosted service that throws) propagates unchanged to the command line,
-    /// which reports it with its own exit code.
+    /// service's own timeout, say) is not a stop: it is reported as a failure. A listener's bind that Windows refused
+    /// (10013, 10048) ends the start as a <see cref="ListenerBindRefusedException"/> whose message is the one line of event
+    /// 3854 (M4, m4-bind-refused). Any other exception from the start (a certificate that cannot be used, a hosted service
+    /// that throws) propagates unchanged to the command line, which reports it with its own exit code.
     /// </remarks>
     internal static async Task<int> ServeAsync(WebApplication app, CancellationToken cancellationToken)
     {
@@ -73,6 +74,17 @@ internal static class ServeCommand
             // decided at the moment the stop began; if it had not started yet, nothing but a host fault can fail the stop.
             exitMonitor?.DecideStopBeforeMonitorStarted();
             return exitMonitor?.ExitCode ?? ExitCode.Success;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // M4 (m4-bind-refused): a listener whose port Windows refused ends the start with one line (event 3854); any
+            // other failure propagates unchanged, with its stack trace.
+            if (await ListenerBindReporting.TryReportAsync(app.Services, ex) is { } refused)
+            {
+                throw refused;
+            }
+
+            throw;
         }
 
         try

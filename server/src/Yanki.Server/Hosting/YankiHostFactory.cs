@@ -101,6 +101,9 @@ internal static class YankiHostFactory
         AddCoreServices(builder);
         ConfigureKestrel(builder);
 
+        // M4 (m4-bind-refused): a refused bind ends the start with one line; the doctor's listen-ports check.
+        ListenerBindReporting.AddServices(builder.Services, arguments);
+
         return builder;
     }
 
@@ -184,7 +187,8 @@ internal static class YankiHostFactory
                 services.GetRequiredService<IOptions<LoggingOptions>>().Value,
                 services.GetRequiredService<INodeInfo>(),
                 isDevelopment,
-                isWindowsService),
+                isWindowsService,
+                services.GetService<ListenerBindRecorder>()),
             preserveStaticLogger: true);
     }
 

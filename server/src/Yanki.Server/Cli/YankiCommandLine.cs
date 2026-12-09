@@ -90,6 +90,13 @@ internal static class YankiCommandLine
             await ReportFailureAsync(DescribeInvalidConfiguration(failures), parseResult);
             return ExitCode.InvalidConfiguration;
         }
+        catch (ListenerBindRefusedException ex)
+        {
+            // The node's logger already wrote the line with event 3854 (the JSON log, and as a service the Application log);
+            // stderr and, as a service, yanki-startup.log get the same line, without the socket exception's stack trace.
+            await ReportFailureAsync([ex.Message], parseResult, writeToEventLog: false);
+            return ExitCode.Failure;
+        }
         catch (OperationCanceledException)
         {
             return ExitCode.Success;
@@ -150,6 +157,7 @@ internal static class YankiCommandLine
     /// <param name="lines">The failure text, one entry per line.</param>
     /// <param name="parseResult">The parsed command line, for <c>--data-dir</c>; null if parsing failed.</param>
     /// <param name="writeToStandardError">False when the text reaches stderr another way.</param>
+    /// <param name="writeToEventLog">False when the node's logger already wrote the text to the event log with its event id.</param>
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
@@ -157,7 +165,8 @@ internal static class YankiCommandLine
     private static async Task ReportFailureAsync(
         IReadOnlyList<string> lines,
         ParseResult? parseResult,
-        bool writeToStandardError = true)
+        bool writeToStandardError = true,
+        bool writeToEventLog = true)
     {
         if (writeToStandardError)
         {
@@ -174,7 +183,7 @@ internal static class YankiCommandLine
 
         var text = string.Join(Environment.NewLine, lines);
 
-        if (OperatingSystem.IsWindows())
+        if (writeToEventLog && OperatingSystem.IsWindows())
         {
             try
             {
