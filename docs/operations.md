@@ -1267,7 +1267,7 @@ demektir (yalnızca Error satırları çıkış kodunu değiştirir). Bir düğ�
 |---|---|---|
 | Servis başlıyor, hemen duruyor | `appsettings.json` bozuk ya da zorunlu bir alan (ör. bağlantı dizesi) eksik/geçersiz | `<DataDir>\logs\yanki-startup.log`, Olay Günlüğü (kaynak `Yanki`), `yanki config validate --data-dir <DataDir>` (bozuk JSON'da dosya adı ve hata ile çıkış kodu 3), ardından `yanki doctor` |
 | (M3) Sistem günlüğünde "The Yanki service terminated with the following error: The process terminated unexpectedly" (7023) ve hemen ardından kurtarma eylemini söyleyen 7031, servis birkaç saniye sonra yeniden çalışıyor | Düğüm bir arka plan hizmeti ya da mesh döngüsü çöktüğü için kendini durdurdu: süreç **4** ile bitti, SCM'ye **1067** (ERROR_PROCESS_ABORTED) bildirildi; satır sebebi söylemez (§12.5). İstenen bir durdurma (açılış sırasında gelen dahil) bu satırları üretmez | Düğüm logunda olay 3851 (JSON logda düzey `Fatal`, logging düzeyi adıyla Critical; düşen hizmetin adı) ve hemen önceki Error satırı; Uygulama günlüğünde (kaynak `Yanki`) aynı olay 3851 numarasıyla (M4'ten önceki sürümlerde başka bir numarayla, §12.5). Ad `FaultDrillService` ise arıza tatbikatı ayarlı kalmıştır: `Yanki:Operations:FaultDrillAfterSeconds`'ı kaldırın (`yanki doctor` `config` satırı da söyler) |
-| (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `Restart-Service Yanki` ve `/readyz`. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
+| (M4) Servis çalışıyor, `/readyz` 503, `sql` girdisi "SQL Server accepted this node's login but would not open the database for it (SQL error 4060)" ya da "refused this node's login (SQL error 18456)"; `Install-Yanki.ps1` 2 koduyla "Installed, NOT READY" dedi | Servis hesabının SQL Server'da girişi (18456) ya da veritabanında kullanıcısı (4060, 4064, 916) yok; 229/230 ise okuma hakkı yok. `doctor`'ın `sql` satırı OK olabilir: `doctor` sizin kimliğinizle bağlanır (`checkedAs`) | Düğüm logunda olay **1093** (Warning, SQL hata numarasıyla; sebep değişince bir kez). DBA §4.1 "SQL izinleri"ndeki komutları servis hesabı için çalıştırır, sonra `/readyz`'e bakılır: yeniden başlatma gerekmez, düğüm birkaç saniye içinde kendiliğinden hazır olur (laboratuvarda yetkiden 6,8 sn sonra, aynı süreç; `docs/m4-measurements.md` §11.2); betiğin önerdiği `Restart-Service Yanki` zarar vermez. Yanıtta hesap, sunucu ya da veritabanı adı yazmaz (`/readyz` kimlik sormaz) |
 | (M4) Sunucunun yeniden başlatılmasından (ör. bir yama gecesinden) sonra servis açılmıyor ya da her 30 saniyede bir yeniden başlıyor; düğüm logunda ve Uygulama günlüğünde (kaynak `Yanki`) olay **3854**: "Yanki cannot listen on … and does not start: Windows refused the port (socket error 10013, access denied). Windows has reserved TCP port … it lies in the excluded range …" | Dinleme portu Windows'un dinamik aralığında ve Windows açılışta onu içeren bir bloğu kendi ağ işleri (Hyper-V, kapsayıcılar) için ayırdı; bloklar her yeniden başlatmada yeniden seçilebilir (§4.3). Satır "is not in a range Windows reserves at this moment" diyorsa portu başka bir program özel kullanımla tutuyor olabilir. 10048 ("another program already listens") ise başka bir program o portta dinliyordur | Satır adresi ve ayarı (`Yanki:Server:Urls` girdisi, `--urls` girdisi ya da `Yanki:Cluster:MeshPort`) yazar. `netsh int ipv4 show excludedportrange protocol=tcp` (ve `ipv6`) ayrılan aralıkları, `Get-NetTCPConnection -LocalPort <port>` portu tutan süreci gösterir. Kalıcı çare: dinamik aralığın dışında bir port (`yanki doctor`, `listen-ports`), ya da bir yöneticinin portu Yankı için ayırması (§4.3). Süreç 1 ile biter; kurtarma eylemleri servisi 5, 10, 30 sn sonra ve ardından her 30 sn'de bir yeniden dener (§12.5), Windows aralığı bıraktığında servis kendiliğinden açılır |
 | `yanki config validate` ya da servis açılışı "…: the value is not valid; expected …" (çıkış kodu 3) | Bir değer ayarının türüne çevrilemiyor (bool, sayı, süre, enum) | Satırdaki anahtar ve beklenen biçim; değerin kendisi güvenlik için yazılmaz |
 | Servis başlamıyor, Olay Günlüğü "logon failure" | gMSA host'a kurulmamış ya da "Log on as a service" yok; parolalı hesapta MSI yükseltmesi `SERVICE_PASSWORD=` verilmeden yapılmış | `Test-ADServiceAccount -Identity yanki`, GPO kullanıcı hakları; bölüm 4.1 "MSI … hatırlar" |
@@ -1709,7 +1709,8 @@ Yöneticisi'ne son `SERVICE_STOPPED` durumunda **1067** bildirilir (aşağıda, 
 değerini değil bu durumu okur). Operatörün ya da
 SCM'nin istediği durdurma 0 ile biter ve yeniden başlatılmaz: düğüm açılışını bitirmişken de, **henüz açılırken** de
 (M4; laboratuvarda 2026-12-08'de açılmakta olan düğüme gelen `Stop-Service` düğümü 4 ile bitirmiş ve SCM onu yeniden
-başlatmıştı, bu sürümde düzeltildi; gerçek serviste bir sonraki laboratuvar penceresinde yeniden görülür). Kural tektir:
+başlatmıştı; düzeltmeden sonra 2026-12-09'da gerçek serviste görüldü: `Start-Service`'ten 771 ms sonra verilen durdurma 0 ile
+bitti, 3851 yazılmadı, Sistem günlüğünde yalnız iki 7036 vardı, servis durmuş kaldı; `docs/m4-measurements.md` §11.2). Kural tektir:
 durdurma başladığı anda başarısız biten bir hizmet yoksa durdurma istenmiştir; sonradan gelen iptaller, durdurmanın süresi
 (`ShutdownTimeout`) dolsa bile, durdurmanındır. Açılış sırasında istenen durdurmada host açılışın kalanını bırakır; düğüm
 logunda (ve Uygulama günlüğünde) çerçevenin kendi "Hosting failed to start" Error satırı `TaskCanceledException` ile
@@ -1731,8 +1732,13 @@ Süreç **1** ile biter. Servis açılışını Kestrel bağlanmadan önce tamam
 bitiş sayar (Sistem günlüğünde 7031, kurtarma eylemini söyler; 7023 yazılmaz) ve kurtarma eylemleri 5, 10, 30 sn sonra,
 ardından her 30 sn'de bir yeniden başlatır; sayaç 24 saat düşüş olmazsa sıfırlanır. Yani servis kendiliğinden durmaz:
 Windows aralığı bırakana ya da port değiştirilene dek her denemede bir 3854 ve bir 7031 yazar ve aralık bırakıldığında
-kendiliğinden açılır. (Bu SCM satırları kodun ve 12.5'teki laboratuvar gözleminin sonucudur; bu senaryoda gerçek bir
-serviste henüz görülmedi.)
+kendiliğinden açılır. Laboratuvarda gerçek serviste görüldü (2026-12-09, `docs/m4-measurements.md` §11.2): her denemede
+7031 *"The Yanki service terminated unexpectedly. It has done this 1 time(s). The following corrective action will be taken in
+5000 milliseconds: Restart the service."* (sonra 10000, 30000, 30000 …), 7023 yok, servisin çıkış kodu
+(`Win32_Service.ExitCode`) 1067; kapı bırakıldıktan sonraki ilk denemede servis kendiliğinden açıldı (13 sn). **Bilinen kusur (lidere
+bildirildi):** servis olarak 3854'ün ardından her denemede yığın izli üç satır daha gelir ("BackgroundService failed",
+"BackgroundServiceExceptionBehavior … StopHost", "An error occurred stopping the application"; Uygulama günlüğünde
+50.000–65.535 aralığındaki numaralarla); sebep 3854'tedir, ötekiler kapanışın gürültüsüdür.
 
 **Sistem günlüğünde ne görünür.** .NET'in Windows servis yaşam döngüsü (`ServiceBase`) son `SERVICE_STOPPED` durumunda
 kodu `dwWin32ExitCode` alanında bildirir; servise özgü kod alanını (`dwServiceSpecificExitCode`) ayarlamanın açık bir yolu
@@ -1796,7 +1802,9 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Payı açan sunucu**: Windows Server 2025'te ilk SMB payı (gizli `$` payı da) açılınca Windows dosya sunucusu rol
   hizmetini kurulu işaretler (`FS-FileServer`) ve güvenlik duvarına kurallar ekler: Domain profilinde açık "File and Printer
   Sharing (Restrictive)" kuralları ve her profilde açık "File Server Remote Management" (DCOM, WMI, SMB) kuralları; payı
-  kaldırmak bunları geri almaz (laboratuvarda görüldü, `docs/m4-measurements.md` §10.1). Pay çoğu kurulumda zaten olan bir
+  kaldırmak bunları geri almaz (laboratuvarda görüldü, `docs/m4-measurements.md` §10.1). Yeni kuralların açıldığı profil
+  sunucudan sunucuya değişti (ikinci bir sunucuda Domain yerine Public, `docs/m4-measurements.md` §11.3). Rol hizmetini kaldırmak için Windows önce
+  bütün payların kaldırılmasını ister ve "the target server may need to be restarted" der. Pay çoğu kurulumda zaten olan bir
   dosya sunucusundadır; bir sunucuda ilk payı açan yönetici bu değişikliği bilmelidir.
 - **Sunucunun gerçek zamanlı koruması ve pay klasörü.** İki düzen de desteklenir; hangisinin seçileceği kurumun güvenlik
   kararıdır ve Yankı ikisinde de doğru davranır:
@@ -1819,8 +1827,16 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
     arayın.
   - *Pay klasörü gerçek zamanlı taramanın dışında tutulursa*, dosyaya yalnız Yankı'nın kendi taraması (§14) karar verir;
     karar her dosyada `worker` düğümünün AMSI çağrısıyla verilir ve aynı kayıtları bırakır (`cause` `scanner`). Klasörün dışında
-    tutulması, payda taranmamış baytların bir süre durması demektir (§13.1 "Kim okuyabilir").
-  Gerçek bir UNC payında dosya sunucusunun korumasının parçayı ne zaman gördüğü laboratuvarda henüz gösterilmedi.
+    tutulması, payda taranmamış baytların bir süre durması demektir (§13.1 "Kim okuyabilir"). **Dışlama iki yerde gerekir**:
+    dosya sunucusunda klasörün yerel yolu ve payı okuyan her `api` ve `worker` düğümünde payın UNC yolu
+    (`\\sunucu\pay$`). Yalnız dosya sunucusunda dışlanırsa düğümün kendi gerçek zamanlı koruması, `yanki.exe` dosyayı
+    denetim için açınca onu ağ dosyası olarak tarar ve karar yine onundur (`site` `check`, `cause` `file-system`;
+    Defender'da "Detection Origin: Network share", süreç `yanki.exe`). Laboratuvarda görüldü (`docs/m4-measurements.md`
+    §11.4).
+  Gerçek bir UNC payında (laboratuvar, 2026-12-09, `docs/m4-measurements.md` §11.3, §11.4): dosya sunucusunun koruması SMB
+  üzerinden yazılan parçayı dosya kapanınca algıladı; parçanın yazması başarılı oldu (204), algılama tamamlamadan birkaç ms
+  önceydi ve tamamlama 404 aldı, ek `site` `complete` ile zararlı bitti; karantina 5 sn sonra geldi ve karantinaya öğe girmedi
+  (Yankı içeriği önce sildi). Hangi Windows kodunun geldiği (225 ya da 226) olay 4320'de yazılmaz.
 - **Kim okuyabilir**: yalnız hizmet hesabı(ları), SYSTEM ve yöneticiler. Payda taranmamış ya da zararlı bulunmuş dosyalar
   durabilir; yetki denetimi uygulamadadır, payda değil. Kullanıcı grupları paya erişmemelidir.
 - **Yerleşim** (elle değiştirilmez): `tmp/` süren yüklemelerin geçici dosyaları, `files/{yıl}/{ay}/` tamamlanmış dosyalar,
@@ -1840,7 +1856,12 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 - **Hizmetin kimliği** (`serviceIdentity`): `doctor` hizmet hesabıyla çalışamaz (gMSA'yla oturum açılmaz). Çalışan düğüm aynı
   denetimi `Yanki:Files:ShareProbeIntervalSeconds`'ta bir (15 sn) kendi kimliğiyle yapar ve sonucu `file_share_checks`'e yazar
   (sonuç değişince ve en az dakikada bir); `doctor` o satırı okur. Hizmetin son denetimi başarısızsa Error, satır yoksa (hizmet
-  M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning.
+  M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning. Düğüm payın
+  gittiğini çoğu kez bir dosya çağrısında öğrenir (olay 4010 ya da 4040; `/readyz` hemen `Degraded` olur), kaydı ise bir
+  sonraki denetimde yazar: bu arada (en çok bir denetim aralığı) `doctor`'ın hizmet kısmı eski "OK" kaydını gösterebilir
+  (laboratuvarda kesintinin 11. saniyesinde görüldü, `docs/m4-measurements.md` §11.3). **Bilinen kusur (lidere bildirildi,
+  §11.6):** düğüm kaydı yalnız denetimde yazar, dosya çağrısının bulduğu kesintide yazmaz. Düzeltilene dek kesintinin ilk
+  saniyelerinde `/readyz`'e bakın.
 
 **Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca (ya da bir dosya çağrısı payı
 erişilemez bulunca) düğüm logu olay **4000**'i (Warning) yazar; `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
@@ -1855,7 +1876,11 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
 
 - Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
   dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
-  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Bu soru düğümde her
+  bekleyen her yükleme geri çekilmenin azami aralığında (30 sn ±%20) bir kez yüklemenin durumunu sorar. Kesinti dosya
+  seçilmeden önce başladıysa istemci yalnız yükleme açma isteğini (küçük JSON, dosya baytı yok) 503 aldıkça azami aralıkla
+  yineler (`docs/protocol.md`, hata tablosunun 503 satırı). **Bilinen sapma (lidere bildirildi, `docs/m4-measurements.md`
+  §11.3, §11.6):** bugünkü web istemcisi bu aralığa doğrudan değil katlanarak çıkar (laboratuvarda durum okumaları ve açma
+  istekleri arasında 1,6, 3,8, 8, 18 sn, sonra 30 sn ±%20); bu istekler de gövdesizdir, dosya baytı gitmez. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
   aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (pay yeni gidip geldiyse en çok 16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
@@ -2106,7 +2131,9 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
 **Laboratuvarda görülen** (2026-12-08, `docs/m4-measurements.md` §10.3): Windows Server 2025 üzerindeki Defender, platform
 4.18.26100.4 ve motor 1.1.26100.4 sürümleriyle, sınama metnini yalnız arabelleğin tamamı o metinken algıladı (68 bayt); 69
 baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Bu, sınama dosyasının kendi tanımıdır.
-Kanıt bu yüzden yalnız metindir. Bir sonraki laboratuvar penceresi bu kanıtı gerçek tarayıcıda yeniden görecektir.
+Kanıt bu yüzden yalnız metindir. 2026-12-09'da (platform aynı, motor 1.1.26110.6) bu kanıt gerçek tarayıcıda geçerli oldu:
+hizmet onu ilk açılışında kendisi yaptı, 1 MiB ve 100 MiB'lık zararsız dosyalar "temiz", sınama metni "zararlı" bitti
+(`docs/m4-measurements.md` §11.4).
 
 ### 14.2 Kurulumdan sonra operatörün yapacakları
 
@@ -2128,7 +2155,7 @@ Kanıt bu yüzden yalnız metindir. Bir sonraki laboratuvar penceresi bu kanıt�
    yazar ve merkezi izlemeye (SOC) bildirebilir: güvenlik ekibine önceden haber verin. Laboratuvarda her algılayan kanıt
    Defender'ın Operational günlüğüne bir **1116** (Warning, `Virus:DOS/EICAR_Test_File`, kaynak AMSI, yol
    `amsi:_\Device\…\yanki.exe`, kullanıcı komutu çalıştıran hesap) ve 9–12 sn sonra bir **1117** ("Action: Quarantine",
-   başarılı; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazdı ve algılama geçmişine bir öğe ekledi; her yeni
+   başarılı; kullanıcısı `NT AUTHORITY\SYSTEM`; karantinaya öğe girmez, `yanki.exe` ve hizmet etkilenmez) yazdı ve algılama geçmişine bir öğe ekledi; her yeni
    kanıt aynısını yeniden ekler. Algılamayan deneme Defender'da iz bırakmaz. Algılanmazsa çıkış kodu 0 değildir ve o
    düğümde sağlayıcının bir şey algılamadığı dosyalar "taranmadı" biter (algılama yine sayılır, §14.1).
 4. `yanki doctor`'ın `files-scanner` satırı Ok olmalıdır (§14.4).
@@ -2160,7 +2187,10 @@ başlatılmaz, beş dakika sonra olay **4323** (Error, bir kez) yazılır ve tak
   her değiştiğinde bir (Defender platform güncellemeleri, aşağı yukarı ayda bir): düğüm başına ayda bir ile üç arasında, çoğu
   haftada hiç. Hiç algılamayan bir sağlayıcıyla haftada 170 kadar deneme olur ve hiçbiri Defender'da iz bırakmaz. Bu
   olayların bir SOC kuralını tetiklememesi için, hizmet hesabının `yanki.exe` üzerinden ürettiği
-  `Virus:DOS/EICAR_Test_File` algılamaları beklenen kayıt olarak tanımlanabilir; bu kurumun kararıdır.
+  `Virus:DOS/EICAR_Test_File` algılamaları beklenen kayıt olarak tanımlanabilir; bu kurumun kararıdır. Yüklenen bir
+  dosyanın algılanması da (laboratuvarda sınama metni) aynı çifti bırakır: Yankı'nın kendi taraması kaynak AMSI ile, gerçek zamanlı korumanın kararı kaynak
+  Real-Time Protection ile (dosya sunucusunda süreç `System`, payı UNC'den okuyan düğümde süreç `yanki.exe`); Yankı içeriği
+  karantinadan önce sildiği için karantinaya öğe girmez (laboratuvar, `docs/m4-measurements.md` §11.4).
 
 ### 14.3 Sağlayıcı değişince ve kanıt eskiyince
 

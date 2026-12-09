@@ -18,7 +18,7 @@ Kılavuz ürünü bugünkü hâliyle anlatır. Aşağıdakiler ürünün eksikle
 | # | Açık | Sonucu | Ne zamana kadar |
 |---|---|---|---|
 | A1 | Kapandı: web uygulaması kayıp denetimini kendisi başlatır (ne zaman: §6.1). | — | — |
-| A2 | Düzeltildi, gerçek serviste yeniden görülmeyi bekliyor. Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Aynı gün görülen kusur (**açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi, olay 3851 yazıldı, SCM onu yeniden başlattı) bu sürümde düzeltildi: açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, 3851 yazılmaz (`docs/operations.md` §12.5). Bir sonraki laboratuvar penceresinde kurulu serviste yeniden görülür. | Düzeltmeden önceki bir sürümde: servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
+| A2 | Düzeltmeyi taşıyan sürümlerde (2026-12-08'den sonraki `main`) kapandı; **daha eski sürümlerde, hâlâ çalışan pilotun 2026-12-06 sürümü dahil, kusur durur: yandaki sütundaki yolu izleyin** (2026-12-09, gerçek serviste görüldü: `Start-Service`'ten 771 ms sonra verilen durdurma 0 ile bitti, 3851 yazılmadı, servis yeniden başlatılmadı; `docs/m4-measurements.md` §11.2). Görüldü (2026-12-08, laboratuvarın sınama düğümü): kendini durduran (süreç kodu 4, SCM'ye 1067) düğüm iki kurulum yolunda da yeniden başlatıldı, tam açılmış düğümün istenen durdurması 0 ile bitti ve yeniden başlatılmadı (§3.6, `docs/m4-measurements.md` §9.3). Aynı gün görülen kusur (**açılmakta olan** düğüme istenen durdurma düğümü 4 ile bitirdi, olay 3851 yazıldı, SCM onu yeniden başlattı) bu sürümde düzeltildi: açılış sırasında gelen durdurma istenen durdurmadır, 0 ile biter, 3851 yazılmaz (`docs/operations.md` §12.5). | Düzeltmeden önceki bir sürümde: servis yeni başladıysa ya da kurtarma eylemiyle yeniden başlatıldıysa, durdurma (`Stop-Service`, MSI yükseltmesi ya da kaldırma) hizmeti durdurmayabilir ve 3851 yanlış bir "host failed" satırı olur: durdurmadan önce düğümün açılmasını bekleyin (`/readyz` cevap veriyor), durdurduktan birkaç saniye sonra `Get-Service Yanki` ile bakın. | Pilotu durdurmaz. Pilot düğümünde tatbikat **ayarlanmaz**. |
 | A3 | Kapandı: karar bekleyen beş bağımlılığı sahip 2026-12-08'de koşullarıyla kabul etti; `THIRD-PARTY-NOTICES.md` onları "Accepted by the owner's decision" bölümünde koşullarıyla listeler ve karar bekleyen paket yoktur. Lisansı ya da getirdiği malzeme değişen ya da yeni gelen bir paket yine karar bekler (kural: `docs/operations.md` §4.1, "Çıkış kodu 2" ve "Sahibin kararıyla kabul edilenler"). | – | – |
 | A4 | Kapandı: `yanki config validate` düğümün bağladığı her bölümü (kayıp denetimi dahil) yazdırır; türüne çevrilemeyen bir değer (bool, sayı, süre, enum) anahtarı ve beklenen biçimi söyleyen tek satır ve çıkış kodu 3'tür. | – | – |
 
@@ -110,7 +110,7 @@ tek komut her şeyi yapar ve sonunda `yanki doctor`'ı çalıştırır.
   ready." der ve 0 ile biter. Servis ilk açılışında veritabanına giremezse komut "Installed, NOT READY" der, düşen
   denetimi düğümün yazdığı gibi basar (ör. `sql: … (SQL error 4060)`: gMSA'nın veritabanında kullanıcısı yok) ve **2** ile
   biter; `doctor`'ın `sql` satırı yine OK olabilir, çünkü `doctor` sizin kimliğinizle bağlanır (`checkedAs`). O zaman DBA
-  kullanıcıyı ekler, sonra `Restart-Service Yanki` ve `/readyz` 200 olmalıdır.
+  kullanıcıyı ekler; düğüm yeniden başlatılmadan birkaç saniye içinde hazır olur (`/readyz` 200; laboratuvarda yetkiden 6,8 sn sonra, `docs/m4-measurements.md` §11.2).
 
 - `-PublicUrl` kullanıcıların tarayıcıda açacağı adrestir, **portuyla birlikte** (yük dengeleyici yoksa 8443). Oturum çerezi
   yalnız bu kökenden kabul edilir; yanlışsa sayfa açılır ama kimse giriş yapamaz (§4.4).
@@ -201,7 +201,7 @@ bunu kapatırsa adım her `worker` düğümünde `doctor --prove-scanner`'dır. 
 bir algılama bırakır: güvenlik ekibine önceden haber verin. **Laboratuvarda eski kural kanıt alamadı** (2026-12-08):
 düğümün Defender'ı (platform 4.18.26100.4, motor 1.1.26100.4) sınama metnini dosya sınırı büyüklüğündeki arabelleğin
 sonunda algılamadı, yalnız tek başına algıladı (`docs/m4-measurements.md` §10.3); kural bu yüzden değişti
-(`docs/m4-plan.md`, `m4-files-av`). Geçerli kanıt yokken de düğüm her dosyayı kayıtlı sağlayıcıya verir: algılama dosyayı
+(`docs/m4-plan.md`, `m4-files-av`). Yeni kuralla 2026-12-09'da kanıt geçerli oldu ve dosyalar "temiz" bitti (`docs/m4-measurements.md` §11.4). Geçerli kanıt yokken de düğüm her dosyayı kayıtlı sağlayıcıya verir: algılama dosyayı
 zararlı bitirir, sağlayıcının hatası denemeler bitince "taranamadı", "bir şey bulunmadı" ise "taranmadı" bitirir
 (`docs/operations.md` §14.5). Taranmadı durumundaki dosya ancak yönetici panelde "taranmadan indirilebilir"i açarsa
 indirilir (K5). **Bunu açmadan önce bilin:** ayar açıkken kanıtı olmayan sağlayıcının algılamadığı zararlı bir dosya da
@@ -213,7 +213,7 @@ Düğüm, bir arka plan hizmeti ya da mesh döngüsü çöktüğünde kendini du
 §12.5). Windows kurtarma eylemlerini varsayılan olarak yalnız süreç çöktüğünde çalıştırır; bu bir çökme değildir. Bu
 yüzden kurulum (betik de MSI de) servisin hata bayrağını açar: böyle biten servis (SCM'ye 1067 bildirir) 5 sn sonra yeniden başlar (sonra 10 sn,
 30 sn; sayaç günde bir sıfırlanır). `Stop-Service` ile istenen durdurma 0 ile biter ve yeniden başlatılmaz; bu sürümden
-beri açılmakta olan düğümde de (açık A2, gerçek serviste yeniden görülmeyi bekliyor).
+beri açılmakta olan düğümde de (A2; laboratuvarda gerçek serviste görüldü, 2026-12-09).
 
 Neyin kanıtlandığı:
 
@@ -221,7 +221,7 @@ Neyin kanıtlandığı:
 |---|---|
 | Betik bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
 | MSI bayrağı ayarlar | Görüldü (2026-12-08, laboratuvar): `sc.exe qfailureflag Yanki` TRUE (`docs/m4-measurements.md` §9.2). |
-| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma ise düğümü 4 ile bitirdi ve SCM onu yeniden başlattı; bu sürümde düzeltildi, bir bütünleştirme testi açılışın üç anında sınar, kurulu serviste yeniden görülmeyi bekliyor (açık A2). |
+| Kurulu serviste bayrak açık, temiz durdurma yeniden başlatılmaz | Görüldü (2026-12-08, laboratuvarın sınama düğümü, Windows Server 2025): `Test-YankiInstall.ps1` (betik ve MSI yolu, yükseltme alt adımı dahil) ve `Test-Msi.ps1 -RehearseService`'in bütün denetimleri geçti; kılavuzun yoluyla kurulmuş tam açılmış düğümde `Stop-Service` 0 ile bitti, 20 sn sonra hâlâ durmuştu. **Açılmakta olan** düğüme verilen durdurma o gün düğümü 4 ile bitirdi ve SCM onu yeniden başlattı; düzeltildi, bir bütünleştirme testi açılışın üç anında sınar ve 2026-12-09'da kurulu serviste görüldü: 0, 3851 yok, yeniden başlatma yok (`docs/m4-measurements.md` §11.2). |
 | Düğüm bilerek 4 koduyla düşer | Bu geliştirme makinesinde, düğüm sıradan bir süreç olarak `--set Yanki:Operations:FaultDrillAfterSeconds=3` ile çalıştırıldı: 3 sn sonra olay 3853 ve 3851 (`FaultDrillService`), çıkış kodu 4. Bir entegrasyon testi aynı yolu sınar. Laboratuvarda kurulu serviste de görüldü. |
 | Kendini durduran servis yeniden başlatılır | Görüldü (2026-12-08, laboratuvar): üç tatbikatta (betik yolu, MSI yolu, kılavuzun yoluyla kurulmuş düğüm) SCM 1067'yi kaydetti, servis 5 sn sonra yeni bir süreçte yeniden çalıştı, log tatbikatı adlandırdı (`docs/m4-measurements.md` §9.2, §9.3). |
 
