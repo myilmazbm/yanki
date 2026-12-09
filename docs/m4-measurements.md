@@ -263,7 +263,7 @@ başlangıcının (18:52:25) iki yanındadır; 5 sn'lik bir örnek örtüştüğ
 yalnız geri kalanındadır. Betik ardışıklığı evrenin kendi örneklerinde aradığı için yükleme evresi bunu tek örnek olarak tutar,
 geri kalanı atar. M5'in yükleme evresi ilk üçün içinde değildir; karar değişmez.
 
-**Karar.** Her evrenin ilk üç geçerli örneği (fan-out ack / sohbet ack / canlı fan-out p99, ms; sınırlar 30 / 30 / 150):
+**Liderin kararlarıyla okumanın sayıları.** Her evrenin ilk üç geçerli örneği (geri kalanında üçüncüsü ek kümeden, N1; fan-out ack / sohbet ack / canlı fan-out p99, ms; sınırlar 30 / 30 / 150):
 yükleme evresi M1 4,80 / 7,64 / 7,04, M2 4,00 / 6,63 / 6,01, M3 5,51 / 8,00 / 7,57 (en kötüsü M3); kararlı pencerenin geri
 kalanı M1 2,71 / 3,98 / 4,16, M2 2,84 / 4,18 / 4,32, N1 2,97 / 4,29 / 4,38 (en kötüsü N1). Satırın öteki denetimleri (uçuştaki
 yükleme, hız, pencerede bağlanma, başarısız ya da bitmemiş yükleme ve dosya mesajı, tarama, durgun parça, bağlanmamış dosya,
