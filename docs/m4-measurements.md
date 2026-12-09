@@ -128,8 +128,9 @@ Ayrım şudur:
   Motor düğümün işlemcileriyle (16-31) sınırlı değildir, üretecin ve SQL'in işlemcilerinde de koşabilir: bu koşunun lehine
   değil, aleyhine işler.
 - **Bölüm B'nin devamına verilen kararlar (liderin, 2026-12-09 akşamı, M0–M6 görüldükten sonra).** Yukarıdaki iki madde ve
-  aşağıdakiler bölüm B'nin mühendisine iletide verildi; lider onları tarihleri ve gerekçeleriyle planın "Liderin ölçüm
-  kararları" girdisine yazdı (`docs/m4-plan.md`, 2026-12-10). Girdi, bir kısmının sonuçlar görüldükten sonra verildiğini
+  aşağıdakiler bölüm B'nin mühendisine iletide verildi; lider yukarıdaki iki maddeyi ve ek koşuları tarihleri ve
+  gerekçeleriyle planın "Liderin ölçüm kararları" girdisine yazdı (`docs/m4-plan.md`, 2026-12-10); gözlemler maddesi
+  yalnız bu kayıttadır. Girdi, bir kısmının sonuçlar görüldükten sonra verildiğini
   kendisi söyler. Kayıt onları o girdiyle ve adlarıyla anar, iletinin numaralarıyla anmaz.
   - *Ek koşular ve koşu sınırı (adlı sapma).* M3 kaydının 8.1'i bir kümeye en çok sekiz koşu tanır; üç geçerli çıkmazsa satır
     "bu makinede belirlenemedi" olur. Düzeltilmiş küme yedi koşuda durduruldu (M0 kayıt dışı, M1–M6; L0 ile görevin 8.
