@@ -1669,6 +1669,50 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   verilen çağrı) takıldı. Tek satırlık düzeltme liderindir; ajanların ortak notuna kural eklendi (günlük çağrısına
   çağrı değil yerel değer verilir). Yerel temiz derleme CI derlemesini kanıtlamaz: sunucu kodu ekleyen gönderimden
   sonra CI'ın derleme adımı okunur.
+- **`m4-lab-real-share` birleşti: gerçek pay, kesintisi ve gerçek tarayıcı laboratuvarda görüldü** (2026-12-09;
+  kayıt `docs/m4-measurements.md` 11. bölüm; yazıldı, bağımsız okundu, düzeltildi). Sahibi bugün düğüm makinesini ve
+  SQL makinesini testler için serbest bıraktı ("istediğin gibi kullanabilirsin"; laboratuvar zaten uygulama denemek
+  için kurulmuş). **Çıkış kriterinin 10. satırının laboratuvar yarısı ve 3. satırı bu koşuyla karşılandı; adlı
+  eksikler aşağıda.**
+  *Pay (10):* SQL makinesinde gerçek bir SMB payı, düğümün makine hesabıyla. Gerçek tarayıcıdan 100 MiB (ilk parçadan
+  tamamlamaya 7,28 sn, 13,7 MiB/sn; kaynağın, paydaki dosyanın ve indirilenin SHA-256'sı eşit; küçük resim ve
+  görüntüleyici çalışıyor). Dört kesinti (erişim alındı ya da pay kaldırıldı; her biri yükleme sürerken ve boştayken):
+  düğüm hazır kaldı (bozulmuş, 200), yükleme ve indirme 503 verdi, sohbet sürdü (54 ila 60 ms), **ilk 503'ten sonra
+  hiçbir parçanın baytı gönderilmedi ve yüklemeler pay dönünce kendiliğinden sürdü** (dünkü kararın gerçek
+  tarayıcıdaki kanıtı). Aynı anda on yükleme tek bağlantıda yaklaşık 20,6 MiB/sn. Düğüm parçanın ortasında zorla
+  bitirildi; yeniden başlayan düğüm ilk denemede yazdı. Geçici dosya seyrek değil.
+  *Tarayıcı (3, K8):* kanıt geçerli; eskidiğinde kendiliğinden yenilendi (her açılışta değil), kapatma anahtarı
+  çalışıyor. Temiz sonucuna kadar: 1 MiB 147 ms, 100 MiB 1,32 sn. Sınama metni: (i) klasör gerçek zamanlı korumanın
+  altındayken dosya sunucusunun koruması tamamlama adımında yakaladı ve ürün bunu belgelenen zararlı yolundan
+  kaydetti (4320, 4301, nedeni "dosya sistemi" olan denetim satırı, her okuyana 404; bir saatlik "taranıyor" yok);
+  (ii) klasör dışlanınca kararı ürünün kendi taraması verdi (geçerli kanıt olsun olmasın). Denetimler sırasında pay
+  kesintisi "kullanılamıyor" kaldı, içerik kaybı sanılmadı; dosyalar sonra temiz bitti. **İşletmeci için bulgu:**
+  "pay gerçek zamanlı taramanın dışında" düzeni ancak klasör hem dosya sunucusunda hem payı okuyan her düğümde (UNC
+  adıyla) dışlanırsa olur; yoksa düğümün kendi koruması okurken karar verir (ürün iki durumda da doğru davranır; belge
+  bunu yazar). Mühendisin tek klasör için iki dışlama girdisi (yerel yol ve UNC adı) kabul edildi; ikisi de kaldırıldı.
+  *Kurulumun değişen iddiaları:* kurulum betiği hazır olmayı bekliyor ve nedenini adıyla söylüyor (çıkış 2); eksik yetki
+  verilince düğüm 6,8 sn'de yeniden başlatmadan hazır oldu; açılırken gelen durdurma 0 ile bitti; reddedilen kapıda
+  servis 5, 10, 30, 30 sn'de yeniden denedi ve kapı bırakılınca 13 sn'de kendiliğinden açıldı.
+  *Gösterilmeyenler (adlı):* takılan kanıt çağrısının olayı 4323 (Defender değiştirilmeden sahnelenemiyor),
+  Windows'un 225/226 kodunun kendisi (olay satırı kodu yazmıyordu: düzeltiliyor), DFS ad alanı, gMSA, düğüm
+  makinesinin çökmesi (kalıcı tutamaçlar).
+  *Laboratuvarda kalanlar (sahibine söylendi):* SQL makinesinde dosya sunucusu rol hizmeti ve paylaşımın açtığı
+  güvenlik duvarı kuralları (kaldırılması yeniden başlatma isteyebilir; SQL makinesi yeniden başlatılmaz), düğüm
+  makinesinde dünkü rol ve kurallar, iki makinede Defender'ın kendi geçmiş kayıtları. Bizden başka hiçbir şey kalmadı
+  (durum denetimi ve laboratuvarın kendi denetimi temiz).
+  **Gösterdiği kusurlar ve liderin kararları** (paket `m4-lab2-findings`, çalışıyor): (1) reddedilen kapıda "tek
+  satır" servis olarak tutmuyor: düğüm dururken her denemede yığın izli üç satır daha yazıyor; kaynağında düzeltilir.
+  (2) Olay 4320 Windows'un kodunu yazar. (3) Hazır olmayan düğüm her hazırlık yoklamasında iki hata satırı yazıp
+  Uygulama günlüğünü dolduruyor: **yoklamanın yanıtı olay değildir**; düğüm, düşen denetimlerin kümesi değişince bir
+  satır, yeniden hazır olunca bir satır, hazır değilken on dakikada en çok bir hatırlatma yazar. (4) Payın bilinen
+  durumu yoklamayı beklemeden, bir dosya çağrısı durumu değiştirdiği anda da kayda yazılır (`doctor` kesintiyi bir
+  yoklama aralığı geç görüyordu); yoklama kuralı değişmez. (5) Kurulum betiği göreli kurulum klasörünü tam yola çevirir;
+  2 koduyla biterken "yeniden başlatın" demez. (6) **Payı beklerken istemcinin bekleyişi tavana kadar büyür ve protokol
+  bunu söyler:** istemci 503 `unavailable`'dan sonra durumu yaklaşık bir saniyede sormaya başlar, aralık 30 saniyelik
+  tavana kadar katlanır ve orada kalır. Protokolün cümlesi "azami aralıkta" diyordu; karar istemcinin yaptığından
+  yanadır, çünkü soru bayt taşımaz: birkaç saniyelik bir kesinti kişi için birkaç saniyede biter, uzun kesinti yine
+  yarım dakikada bir küçük istek tutar. İstemcinin davranışı değişmez; protokol ve işletim belgesi düzeltilir.
+  Değişmeyen: düğüm 503 demeden önce parçanın gövdesini okumayı sürdürür (yanıt sırası; 2026-12-08 kararı).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
