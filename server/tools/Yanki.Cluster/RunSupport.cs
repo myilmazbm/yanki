@@ -307,7 +307,10 @@ internal static class RunSupport
     /// <summary>
     /// The short form of a process's runtime monitor (node dump or wsload report): collections, the longest pauses, the
     /// pause detector's largest lateness of each sleeper, memory and thread-pool peaks. <c>runtime: null</c> when the
-    /// file was written before the monitor existed.
+    /// file was written before the monitor existed. The collector's mode, heap count and adaptive mode
+    /// (<c>gcDynamicAdaptationMode</c>: the runtime's own <c>GCDynamicAdaptationMode</c>, 0 = DATAS off; null when the
+    /// runtime did not report it) and the processors the process counted are what it ran with, so a record's conditions
+    /// can quote them for every run (m4-testnode-runtime).
     /// </summary>
     public static void WriteRuntimeSummary(Utf8JsonWriter json, JsonElement? runtime)
     {
@@ -322,6 +325,27 @@ internal static class RunSupport
         json.WriteString("gcMode", gc.GetProperty("mode").GetString());
         json.WritePropertyName("gcHeaps");
         gc.GetProperty("heaps").WriteTo(json);
+        if (gc.TryGetProperty("configuration", out JsonElement configuration)
+            && configuration.TryGetProperty("GCDynamicAdaptationMode", out JsonElement adaptation)
+            && long.TryParse(adaptation.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long mode))
+        {
+            json.WriteNumber("gcDynamicAdaptationMode", mode);
+        }
+        else
+        {
+            json.WriteNull("gcDynamicAdaptationMode");
+        }
+
+        if (r.TryGetProperty("processorCount", out JsonElement processors))
+        {
+            json.WritePropertyName("processorCount");
+            processors.WriteTo(json);
+        }
+        else
+        {
+            json.WriteNull("processorCount");
+        }
+
         json.WritePropertyName("collections");
         gc.GetProperty("collections").WriteTo(json);
         json.WriteNumber("gcTotalPauseMs", gc.GetProperty("totalPauseMs").GetDouble());
