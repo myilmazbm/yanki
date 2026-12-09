@@ -184,9 +184,10 @@ public sealed class SkewedPlanPopulation : IAsyncLifetime
             if (lost is not null)
             {
                 reasons.Add(lost);
+                string again = take < MaxTakes ? "taken again" : "no take left";
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost})"));
+                    $"{order}: retake {take} of {MaxTakes}: one cached plan was not seen serving all three calls ({lost}); {again}"));
                 continue;
             }
 
