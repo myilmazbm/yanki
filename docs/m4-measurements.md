@@ -909,13 +909,15 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
    istemci protokole uyar (503 `unavailable`'da adım doğrudan azami aralığa) ya da protokolün cümlesi istemcinin katlanmasına
    göre değişir. `docs/operations.md` 13.3 protokolü yazar, sapmayı bilinen sapma olarak ekler.
 7. Belgede düzeltilenler (11.7): `doctor`'ın kesintiyi bir denetim aralığı geç görmesi; yetki sonradan gelince yeniden
-   başlatmanın gerekmemesi.
+   başlatmanın gerekmemesi (`docs/pilot.md` 3.2 ve `docs/operations.md` 10'un 4060/18456 satırı). `Install-Yanki.ps1`'in 2
+   koduyla biterken yazdığı yol ("… then Restart-Service …") hâlâ yeniden başlatmayı söyler; zararsızdır, betik bu paketin
+   değildir: `deploy/**`'un sahibi olan bir paket metni belgelere uydurur.
 
 ### 11.7 Laboratuvarın düzelttiği belgeler ve laboratuvarda kalanlar
 
 Belgeler: `docs/operations.md` 12.5 (açılırken durdurma ve reddedilen kapı gerçek serviste; SCM'nin gerçek satırları),
 13.1 (ikinci makinedeki rol ve kurallar; gerçek UNC payında gerçek zamanlı koruma; düzen (ii) için iki dışlama), 13.2
-(`doctor`'ın gecikmesi), 13.3 (istemcinin bekleyişi: protokolün sözü durur, sapması bilinen sapma olarak), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri); `docs/pilot.md`
+(`doctor`'ın gecikmesi), 13.3 (istemcinin bekleyişi: protokolün sözü durur, sapması bilinen sapma olarak), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri), 10 (4060/18456 satırı: yeniden başlatma gerekmez); `docs/pilot.md`
 0 (A2), 3.2, 3.5, 3.6.
 
 Temizlikten sonra (09:16Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi ürünün hiçbir izini bulmadı (servis,
