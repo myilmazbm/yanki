@@ -1,0 +1,287 @@
+{
+  "verdict": {
+    "startWindow": "hidden",
+    "memoryWindow": "shown off-screen without focus",
+    "startMedianMs": 695,
+    "startWithinLimit": true,
+    "memoryPrivateWorkingSetMB": 137.8,
+    "memoryWithinLimit": true,
+    "workingSetMB": 470.3,
+    "privateBytesMB": 290
+  },
+  "conditions": {
+    "recorded": true,
+    "note": "recorded run",
+    "startedAt": "2026-12-09T21:16:06.338Z",
+    "commit": "d57e97833a1ff3ed07e6e72a8f971fb21f9d1465",
+    "uncommittedChanges": false,
+    "build": {
+      "kind": "test build (cargo feature test-run, release profile; target/test-run)",
+      "version": "0.1.0",
+      "sha256": "300cc7b321a95755738b887e1a2051530368a95776abd2f3fcd9b9928a8f38de",
+      "builtAt": "2026-12-09T20:38:12.738Z",
+      "differsFromProduct": "test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every start (--test-debug-port; the harness attaches through it after the first paint to read the time and to open the conversations), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is started with --test-hidden, so the shell does not show it at the first paint as the product does (for memory the harness shows it afterwards, off-screen, see window). None of these differences is quantified by this tool. The product build is not used: it is never started on this machine and has no port to drive it."
+    },
+    "window": {
+      "start": "hidden (--test-hidden): the product state until the first paint; WebView2 paints, the host window is not shown, so presenting to a shown window is not part of the measured time; the page said visibilityState=visible at the first row",
+      "memory": {
+        "state": "shown off-screen without focus",
+        "how": "after the first paint, outside the timed interval, through a second instance: --test-bounds off every screen, then --test-show (shown without activation); the shell probe says shown and foreground",
+        "visibilityState": "visible",
+        "probe": {
+          "visible": true,
+          "foreground": false,
+          "position": [
+            20000,
+            20000
+          ],
+          "size": [
+            1200,
+            800
+          ]
+        }
+      }
+    },
+    "machine": {
+      "logicalProcessors": 32,
+      "memoryGB": 127,
+      "os": "Windows 11 Pro 10.0.26300",
+      "harnessAffinity": "0xffffff",
+      "node": "v24.16.0"
+    },
+    "server": "the product node (yanki.exe, roles api,worker,search) on loopback, its own LocalDB instance, 20 seeded users, 3000 messages",
+    "definitions": {
+      "start": "process spawn to the first message row painted (two animation frames after it entered the document), warm profile, median of 5 (limit 1000 ms)",
+      "memory": "sum of private working sets of the shell's process tree (WebView2's processes are its children) after five conversations were opened (limit 300 MB); working-set sum and private bytes beside it"
+    },
+    "rendering": {
+      "gpuCompositing": "enabled",
+      "meaning": "hardware"
+    },
+    "webview2": "Edg/158.0.4370.61"
+  },
+  "samples": [
+    {
+      "phase": "before the run",
+      "at": "2026-12-09T21:16:08.336Z",
+      "cpuBusyPercent": 10,
+      "availableMB": 44378
+    },
+    {
+      "phase": "startup-first:before",
+      "at": "2026-12-09T21:16:18.003Z",
+      "cpuBusyPercent": 3,
+      "availableMB": 43418
+    },
+    {
+      "phase": "startup-first:after",
+      "at": "2026-12-09T21:16:23.067Z",
+      "cpuBusyPercent": 7,
+      "availableMB": 43385
+    },
+    {
+      "phase": "startup-warm-0:before",
+      "at": "2026-12-09T21:16:24.266Z",
+      "cpuBusyPercent": 24,
+      "availableMB": 43384
+    },
+    {
+      "phase": "startup-warm-0:after",
+      "at": "2026-12-09T21:16:29.311Z",
+      "cpuBusyPercent": 6,
+      "availableMB": 43373
+    },
+    {
+      "phase": "startup-warm-1:before",
+      "at": "2026-12-09T21:16:30.507Z",
+      "cpuBusyPercent": 6,
+      "availableMB": 43378
+    },
+    {
+      "phase": "startup-warm-1:after",
+      "at": "2026-12-09T21:16:35.494Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 43368
+    },
+    {
+      "phase": "startup-warm-2:before",
+      "at": "2026-12-09T21:16:36.694Z",
+      "cpuBusyPercent": 11,
+      "availableMB": 43368
+    },
+    {
+      "phase": "startup-warm-2:after",
+      "at": "2026-12-09T21:16:41.638Z",
+      "cpuBusyPercent": 15,
+      "availableMB": 43357
+    },
+    {
+      "phase": "startup-warm-3:before",
+      "at": "2026-12-09T21:16:42.831Z",
+      "cpuBusyPercent": 1,
+      "availableMB": 43351
+    },
+    {
+      "phase": "startup-warm-3:after",
+      "at": "2026-12-09T21:16:47.716Z",
+      "cpuBusyPercent": 15,
+      "availableMB": 43370
+    },
+    {
+      "phase": "startup-warm-4:before",
+      "at": "2026-12-09T21:16:48.904Z",
+      "cpuBusyPercent": 14,
+      "availableMB": 43361
+    },
+    {
+      "phase": "startup-warm-4:after",
+      "at": "2026-12-09T21:16:53.793Z",
+      "cpuBusyPercent": 19,
+      "availableMB": 43350
+    },
+    {
+      "phase": "after the run",
+      "at": "2026-12-09T21:17:16.171Z",
+      "cpuBusyPercent": 8,
+      "availableMB": 44309
+    }
+  ],
+  "result": {
+    "warm": [
+      {
+        "spawnToPaintMs": 751,
+        "processStartToPaintMs": 732,
+        "spawnToDomMs": 720,
+        "navToContentMs": 45,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 775,
+        "processStartToPaintMs": 756,
+        "spawnToDomMs": 745,
+        "navToContentMs": 44,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 695,
+        "processStartToPaintMs": 676,
+        "spawnToDomMs": 516,
+        "navToContentMs": 45,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 652,
+        "processStartToPaintMs": 634,
+        "spawnToDomMs": 504,
+        "navToContentMs": 46,
+        "visibility": "visible"
+      },
+      {
+        "spawnToPaintMs": 673,
+        "processStartToPaintMs": 655,
+        "spawnToDomMs": 496,
+        "navToContentMs": 43,
+        "visibility": "visible"
+      }
+    ],
+    "median": {
+      "warmSpawnToPaint": 695,
+      "warmProcessStartToPaint": 676
+    },
+    "memory": {
+      "window": {
+        "state": "shown off-screen without focus",
+        "probe": {
+          "visible": true,
+          "foreground": false,
+          "position": [
+            20000,
+            20000
+          ],
+          "size": [
+            1200,
+            800
+          ]
+        },
+        "visibilityState": "visible"
+      },
+      "processes": 8,
+      "opened": [
+        {
+          "history": false,
+          "rows": 4
+        },
+        {
+          "history": true,
+          "rows": 4
+        },
+        {
+          "history": true,
+          "rows": 4
+        },
+        {
+          "history": true,
+          "rows": 3
+        },
+        {
+          "history": true,
+          "rows": 4
+        }
+      ],
+      "webview2InTree": 7,
+      "webview2OfProfile": 7,
+      "privateWorkingSetMB": 137.8,
+      "workingSetMB": 470.3,
+      "privateBytesMB": 290,
+      "byProcess": [
+        {
+          "name": "yanki-desktop.exe",
+          "privateWorkingSetMB": 4.7,
+          "workingSetMB": 28.9
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 28.7,
+          "workingSetMB": 128.2
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 1.6,
+          "workingSetMB": 13.1
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 25.6,
+          "workingSetMB": 78.8
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 7.6,
+          "workingSetMB": 45.2
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 2.8,
+          "workingSetMB": 22.9
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 3,
+          "workingSetMB": 23.9
+        },
+        {
+          "name": "msedgewebview2.exe",
+          "privateWorkingSetMB": 63.7,
+          "workingSetMB": 129.1
+        }
+      ],
+      "gpuCompositing": "enabled",
+      "webview2": "Edg/158.0.4370.61"
+    },
+    "machine": {
+      "cpus": 32,
+      "totalGB": 127
+    }
+  },
+  "published": "m4-measure part C: processor and graphics model names and the names of other processes in the samples removed (they stay in the scratch copy)"
+}
