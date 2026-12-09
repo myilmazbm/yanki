@@ -191,6 +191,7 @@ derlemeleri (yayın zamanı ve commit) yazar.
 | 2026-12-05 | 2026-12-04 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261204T110400Z-32afef46eb | - |
 | 2026-12-06 | 2026-12-05 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 03:00 stopped (stop command); 03:00 upgraded 20261204T110400Z-32afef46eb -> 20261206T030009Z-52590d809d; 03:00 started (build 20261206T030009Z-52590d809d); 08:04 paused: the machine is reserved (lead: m4-desktop-e2e owed runs (scenarios, flows, cut flows, measure, facts, client tests, size) waits for the load flag, from 08:04:16Z); 08:06 resumed after the pause | 20261204T110400Z-32afef46eb, 20261206T030009Z-52590d809d | - |
 | 2026-12-07 | 2026-12-06 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261206T030009Z-52590d809d | - |
+| 2026-12-08 | 2026-12-07 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261206T030009Z-52590d809d | - |
 
 Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır. Hafta gün 2–8'in
 satırları temizse kapanır; gün 8'in satırı yazılmadan pilot son kez durdurulduysa kayıt "gün 7'nin trafiği kanıtsız" der.
