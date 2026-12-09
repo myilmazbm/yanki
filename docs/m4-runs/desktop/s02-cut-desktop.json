@@ -1,0 +1,113 @@
+{
+  "scenario": "cut-desktop",
+  "started": "2026-12-09T21:05:07.159Z",
+  "node": "test",
+  "surface": "desktop",
+  "cutMode": "silent",
+  "silent": {
+    "part": 3,
+    "firstEndedMs": 31016,
+    "firstEnd": "ECONNRESET",
+    "resendAttempts": 1,
+    "resendAcceptedMs": 54216,
+    "stalledParts": 1
+  },
+  "fileBytes": 100000000,
+  "partBytes": 8388608,
+  "parts": 12,
+  "limitBytes": 116777216,
+  "partBodyBytesAtProxy": 104194304,
+  "clientBytesAtProxy": 104245475,
+  "partAttempts": 14,
+  "cutAttempts": [
+    {
+      "part": 3,
+      "cut": "mid-part",
+      "bodyBytes": 4194304
+    },
+    {
+      "part": 8,
+      "cut": "between-parts",
+      "bodyBytes": 0
+    }
+  ],
+  "acceptedPerPart": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "6": 1,
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 1,
+    "12": 1
+  },
+  "deliveredPerPart": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "6": 1,
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 1,
+    "12": 1
+  },
+  "completes": [
+    {
+      "nodeStatus": 200,
+      "delivered": false
+    },
+    {
+      "nodeStatus": 200,
+      "delivered": true
+    }
+  ],
+  "cuts": [
+    {
+      "place": "mid-part",
+      "silent": true,
+      "nodeSocketsKept": 7,
+      "seconds": 30.007,
+      "socketsDestroyed": 8,
+      "refusedWhileDown": 13,
+      "part": 3,
+      "partBytesReceived": 4194304
+    },
+    {
+      "place": "between-parts",
+      "silent": true,
+      "nodeSocketsKept": 3,
+      "seconds": 30.009,
+      "socketsDestroyed": 2,
+      "refusedWhileDown": 11,
+      "part": 8,
+      "partBytesReceived": 0
+    },
+    {
+      "place": "complete",
+      "silent": true,
+      "nodeSocketsKept": 4,
+      "seconds": 30.009,
+      "socketsDestroyed": 2,
+      "refusedWhileDown": 17,
+      "nodeStatus": 200
+    }
+  ],
+  "sourceSha256": "c12cb77c43581484c13f953f27f1f96935ed29167f24a8c8c5434e00ad489b70",
+  "shareSha256": "c12cb77c43581484c13f953f27f1f96935ed29167f24a8c8c5434e00ad489b70",
+  "filesOfThatSizeOnShare": 1,
+  "messagesCarryingTheFile": 1,
+  "newMessage": true,
+  "attachmentState": "ATTACHMENT_STATE_CLEAN",
+  "attachmentSize": "100000000",
+  "secondsChosenToClean": 154.885,
+  "ok": true,
+  "seconds": 159.582
+}

@@ -1,0 +1,132 @@
+{
+  "tool": "yanki-seed reads",
+  "format": "yanki-seed-reads/1",
+  "generatedUtc": "2026-12-09T13:01:28.3662845Z",
+  "build": "0.1.0.0",
+  "fileSteps": true,
+  "method": "in process, the product\u0027s data layer (IChatMessageWriter, IConversationReader, IDeliveryReader), one call at a time; per step a warm-up then the measured calls (m4-files-message\u0027s HotPathBenchmark)",
+  "warmup": 300,
+  "measured": 3000,
+  "rounds": 2,
+  "population": {
+    "groupMessages": 44835,
+    "groupMembers": 122,
+    "syncUserMemberships": 1138
+  },
+  "written": {
+    "textMessages": 6600,
+    "fileMessages": 1000,
+    "attachmentRows": 10000
+  },
+  "seconds": 136.4,
+  "steps": [
+    {
+      "round": 1,
+      "name": "send, text",
+      "rows": 1,
+      "calls": 3000,
+      "p50Ms": 0.406,
+      "p90Ms": 0.536,
+      "p99Ms": 0.66,
+      "meanMs": 0.434
+    },
+    {
+      "round": 1,
+      "name": "sync rows",
+      "rows": 1138,
+      "calls": 3000,
+      "p50Ms": 3.665,
+      "p90Ms": 4.039,
+      "p99Ms": 5.089,
+      "meanMs": 3.715
+    },
+    {
+      "round": 1,
+      "name": "history page, latest 50",
+      "rows": 50,
+      "calls": 3000,
+      "p50Ms": 0.421,
+      "p90Ms": 0.48,
+      "p99Ms": 0.592,
+      "meanMs": 0.434
+    },
+    {
+      "round": 1,
+      "name": "catch-up read, 500 recent",
+      "rows": 500,
+      "calls": 3000,
+      "p50Ms": 3.213,
+      "p90Ms": 3.616,
+      "p99Ms": 3.968,
+      "meanMs": 3.287,
+      "logicalReadsPerRead": 3795,
+      "readsCounted": 3300
+    },
+    {
+      "round": 1,
+      "name": "catch-up read, 500 recent file messages x 10 attachments",
+      "rows": 500,
+      "calls": 3000,
+      "p50Ms": 12.567,
+      "p90Ms": 14.046,
+      "p99Ms": 15.776,
+      "meanMs": 12.744,
+      "logicalReadsPerRead": 5374,
+      "readsCounted": 2538
+    },
+    {
+      "round": 2,
+      "name": "send, text",
+      "rows": 1,
+      "calls": 3000,
+      "p50Ms": 0.308,
+      "p90Ms": 0.408,
+      "p99Ms": 0.55,
+      "meanMs": 0.33
+    },
+    {
+      "round": 2,
+      "name": "sync rows",
+      "rows": 1138,
+      "calls": 3000,
+      "p50Ms": 3.499,
+      "p90Ms": 3.841,
+      "p99Ms": 4.37,
+      "meanMs": 3.56
+    },
+    {
+      "round": 2,
+      "name": "history page, latest 50",
+      "rows": 50,
+      "calls": 3000,
+      "p50Ms": 0.423,
+      "p90Ms": 0.438,
+      "p99Ms": 0.571,
+      "meanMs": 0.428
+    },
+    {
+      "round": 2,
+      "name": "catch-up read, 500 recent",
+      "rows": 500,
+      "calls": 3000,
+      "p50Ms": 3.294,
+      "p90Ms": 3.631,
+      "p99Ms": 4.747,
+      "meanMs": 3.361,
+      "logicalReadsPerRead": 3794,
+      "readsCounted": 3300
+    },
+    {
+      "round": 2,
+      "name": "catch-up read, 500 recent file messages x 10 attachments",
+      "rows": 500,
+      "calls": 3000,
+      "p50Ms": 12.378,
+      "p90Ms": 13.864,
+      "p99Ms": 15.38,
+      "meanMs": 12.561,
+      "logicalReadsPerRead": 5374,
+      "readsCounted": 2747
+    }
+  ]
+}

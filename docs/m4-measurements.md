@@ -1,33 +1,67 @@
 # M4 ölçüm kaydı
 
-Durum: **iskelet** (`m4-measure-tools`, 2026-12-06); sonuçlar yalnız bölüm 9 ve 10'dadır (laboratuvar, 2026-12-08). Bölüm 3–7'de henüz hiçbir sonuç yoktur. Ölçümü alacak komutlar, koşulların
-yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular pilot haftası bittikten sonra
-`m4-measure` paketinde yapılır (pilot 2026-12-10'a kadar sürer). Her bölüm, sonucu yazılana kadar "henüz kaydedilmedi" der.
+Durum (2026-12-10, liderin kararlarından sonra): kayıtlı sıranın bütün adımları yapıldı ve kayıtlıdır: veri adımları (yedek,
+4.3, 5, bölüm 1), satır 8 (3.4), satır 2 (6), satır 7 (7). **Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu
+sınırı)**; yazılı kuralın dar okumasıyla bu makinede belirlenemedi, kayıt bunu da yazar (3.4). **Satır 2: sağlandı**, üç
+kanıtla: kesinti akışları bu kayıttadır, yüklemeden sonra önizleme web akışı F2'de, düğüm değişimi sunucu bütünleştirme
+testindedir; küçük resmin kendi yüklemesi kesinti altında gösterilmedi (6). **Satır 7: sağlandı**, ölçüldüğü koşulla: beş
+birebir konuşma, kısa geçmiş; uzun geçmiş ve medya ölçülmedi (7). Kararlar ve gerekçeleri planın "Liderin ölçüm kararları"
+girdisindedir (`docs/m4-plan.md`, 2026-12-10; başlığı "Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da
+gerekçeleriyle buraya yazıldı …)"); kayıt onları bu girdiyle anar. Bu kayıtta yazılmayan: laboratuvar bölümlerinin açık
+kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir.
+
+Durum (2026-12-09, `m4-measure` bölüm A): kayıtlı sıranın veri adımları yapıldı. Yedek alındı ve doğrulandı, "önce" ve
+"sonra" okumaları (4.3), M4 göçü (5) ve iki arama dizininin biçim 5'e yeniden kurulması (bölüm 1) kayıtlıdır. Satır 8
+(3.4) ile masaüstü satırları (6, 7) henüz kaydedilmedi.
+
+Durum (2026-12-09, `m4-measure` bölüm B): satır 8'in kayıt dışı ilk koşusu (L0) sınama düğümü ürünün çöp toplayıcı ayarıyla
+koşmadığı için durduruldu (3.4). Araç düzeltildikten sonra (`m4-testnode-runtime`) küme baştan koşuldu: yeni bir kayıt dışı
+ilk koşu (M0) ve altı koşu (M1–M6). Yedi koşunun hepsinde aracın bütün denetimleri geçti.
+
+Durum (2026-12-09, `m4-measure` bölüm B'nin devamı): liderin kararıyla geçerliliğin birimi evredir ve Defender'ın tarama
+motoru ölçülen yolun parçasıdır (bölüm 2). M1–M6 evre evre yeniden yargılandı: yükleme evresi M1, M2, M3, M5, M6'da, kararlı
+pencerenin geri kalanı yalnız M1 ve M2'de geçerli. Liderin tanıdığı ek koşularla örnek yeniden başlatıldı, kayıt dışı N0'dan
+sonra ilk kayıtlı koşu N1 iki evresiyle geçerli ve geçti. Satır 8'in hükmü yukarıda ve 3.4'tedir.
+
+Durum (2026-12-09, `m4-measure` bölüm C): masaüstü satırları kayıtlıdır. Satır 7: üç geçerli `measure.ts --recorded`
+koşusunun (m01–m03) en kötüsü, açılış ortancalarının en yükseği 0,724 sn, özel çalışma kümelerinin en büyüğü 137,8 MB (beş
+birebir konuşmada, açılışlarda akışta 3–4 satırla; bölüm 7; aşağıdaki "en az üç geçerli koşu" kuralı bu satıra da uygulandı,
+liderin 10. kararındaki "bir kez"i lider düzeltti). Satır 2: masaüstünde ve web'de art arda beşer gürültülü koşu ve birer
+sessiz koşu, hepsi geçti (bölüm 6). İki satırın hükmü yukarıda ve 6, 7'dedir.
+
+İskelet `m4-measure-tools`'tandır (2026-12-06); bölüm 9 ve 10 laboratuvarındır (2026-12-08). Ölçümü alacak komutlar, koşulların
+yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular `m4-measure` paketinde yapılır.
+Plan onları pilot haftasından sonraya koymuştu, yalnız pilot yüzünden. Pilot 2026-12-09 02:03Z'de kalıcı olarak durdu ve
+liderin kararıyla ölçüm aynı gün yapıldı; koşullar "pilot durmuş" yazar. Her bölüm, sonucu yazılana kadar "henüz
+kaydedilmedi" der.
 Araçların ayrıntısı `docs/load-tools.md` "M4 eklemeleri" bölümündedir. Küçük ölçekteki tanı koşuları da oradadır, kayda
 girmez.
 
 Ortak kurallar M3 kaydının 8.1'indeki gibidir (`docs/m4-plan.md` §6). Bir satır ancak en az üç **geçerli** koşunun en
-kötüsüyle "sağlandı" olur. Durum değişikliğinden sonraki ilk koşu kayda girmez. Geçersiz koşuda görülen sayı sonuç değildir.
+kötüsüyle "sağlandı" olur (satır 8'de geçerliliğin birimi evredir: bölüm 2, liderin 2026-12-09 kararı). Durum değişikliğinden sonraki ilk koşu kayda girmez (bu kural süre ölçen koşular içindir;
+masaüstü bütçelerinde ve kesinti akışlarında nasıl okunduğu 6 ve 7'dedir, planın girdisiyle). Geçersiz koşuda görülen sayı sonuç değildir.
 Yapılamayan ölçüm "yapılamadı" diye nedeniyle yazılır.
 
 ## 1. Ortak koşullar
 
-Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni küme başlar.
+Her kayıtlı kümeden önce doldurulur. Küme boyunca değişen olursa yeni küme başlar. Bir sütun bir kümedir; "Ne yazılır"
+sütunu kuraldır.
 
-| Kalem | Değer |
-|---|---|
-| Yapı | (commit, Release, `server/Yanki.slnx` 0 uyarı; "önce" ölçümünün yapısı ayrıca, bölüm 4) |
-| Makine | (mantıksal işlemci ve fiziksel çekirdek sayısı, bellek; model adı yazılmaz) |
-| İşlemci düzeni | (M3 kaydının 5.1'indeki gibi: üreteç 0-7, SQL 8-15 iş nesnesiyle, düğüm ve arama süreçleri 16-31; koşu başında ve sonunda geri okunur) |
-| Yazılım | (Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6)) |
-| Veritabanı | (K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli) |
-| Oturumlar | (tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions`) |
-| Dosya payı | (sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb`) |
-| Tarayıcı | (gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar) |
-| Arama süreçleri | (iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7) |
-| Yanında çalışan | (pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag`) |
-| Güç planı | (okunur, değiştirilmez) |
-| Günlük düzeyi | (`Information`) |
+| Kalem | Ne yazılır | Veri adımları (bölüm A: yedek, 4, 5, bölüm 8 adım 7; 2026-12-09 12:55–15:04 UTC) | Satır 8, küme 1: L0 (düzeltmeden önce, kayıt dışı; 3.4) | Satır 8, küme 2: M0–M6 (düzeltilmiş araç; 3.4) | Satır 8, küme 3: N0–N1 (ek koşular, liderin 2026-12-09 akşamki kararı, bölüm 2; 3.4) | Masaüstü (6, 7) |
+|---|---|---|---|---|---|---|
+| Yapı | commit, Release, `server/Yanki.slnx` 0 uyarı; "önce" ölçümünün yapısı ayrıca, bölüm 4 | `main` `260c6bad`, Release, `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0 uyarı 0 hata, bir kez derlendi. Daldaki sonraki commit'ler yalnız belge ve rapordur, kodu değiştirmez; sonraki bölümler yeniden derlemez. "Önce" aracı: 4.3 | Bölüm A'nın yapısı (`260c6bad`) | `main` dala birleştirildi (`eb4f86b5`; kodu `main` `72e61cc5` ile aynı, `260c6bad`'den yalnız sınama düğümünün projesi, yük araçlarının rapor alanları ve bir sınama ile ayrılır, `m4-testnode-runtime`), aynı komutla bir kez yeniden derlendi (Release, 0 uyarı 0 hata, 16:25Z). Bölüm A'nın sayıları (okumalar, göç, dizin yeniden kurma) `260c6bad`'de alındı ve geçerlidir: sınama düğümünü kullanmazlar. Derlenmiş `yanki-testnode.runtimeconfig.json` `yanki.runtimeconfig.json` ile bayt bayt aynıdır (`System.GC.Server` `true`, `System.GC.DynamicAdaptationMode` 0). Düğüm sınama düğümü `yanki-testnode`'dur (3.1, `docs/load-tools.md` "Sınama düğümü ürün gibi koşar"). | Küme 2'nin yapısı (`eb4f86b5`), yeniden derlenmeden | Sunucu: bölüm B'nin Release yapısı (`eb4f86b5`, kodu `main` `72e61cc5`), yeniden derlenmedi; düzenek onu `YANKIE2E_CONFIGURATION=Release` ile kullandı (varsayılanı Debug'dır; Debug yapısı yapılmadı). Kabuğun sınama derlemesi dalın ucunda (`5d4d914d`; `eb4f86b5`'ten sonraki commit'ler yalnız belge ve rapor) bir kez: `cargo build --release --locked --features test-run --target-dir target/test-run` (`CARGO_BUILD_JOBS=12`, 0-23), 20:36:44–20:38:13Z, hiçbir şey indirilmedi; sürüm 0.1.0, SHA-256 `300cc7b3…` (raporda tam). İstemci: `pnpm install --frozen-lockfile` (20:36Z), web'in üretim yapısı (`vite build`, düzeneğin kendi yardımcısıyla) bir kez düzeneğin ortak iş klasörüne (20:37Z), m01'den s02'ye bütün koşular onu kopyaladı; kısa klasör 21:10Z'de silindiğinden m02 ve m03'ten önce aynı kaynaktan aynı yardımcıyla bir kez daha yapıldı (21:15:51–21:16:00Z; dalın ucu `d57e9783`, `5d4d914d`'den sonraki commit'ler yalnız belge ve rapor). Sunucu ve kabuk m02 ve m03 için yeniden derlenmedi. Düğüm: bütçelerde ürün düğümü `yanki.exe`, kesinti akışlarında sınama düğümü `yanki-testnode.exe` (düzeneğin çıktısı: "test node at …"). Derlenmiş `yanki-testnode.runtimeconfig.json` `yanki.runtimeconfig.json` ile bayt bayt aynıdır (`System.GC.Server` `true`, `System.GC.DynamicAdaptationMode` 0); çalışan düğümün toplama kipi okunmadı: düzenek onu yazmaz, düğümün logu koşunun klasörüyle silinir |
+| Makine | mantıksal işlemci ve fiziksel çekirdek sayısı, bellek; model adı yazılmaz | 32 mantıksal işlemci, 16 fiziksel çekirdek, 127 GiB bellek (136.592.662.528 bayt) | aynı | aynı | aynı | aynı |
+| İşlemci düzeni | M3 kaydının 5.1'indeki gibi: üreteç 0-7, SQL 8-15 iş nesnesiyle, düğüm ve arama süreçleri 16-31; koşu başında ve sonunda geri okunur | Yük yok. Okumalar (4.3): araç 0-7, SQL sınırsız (örnek bu bölümde yeni başlatıldı, iş nesnesi yok). Göç: sınır yok. Yeniden kurma: iki arama süreci 16-31 (`cluster.json`, `0xFFFF0000`), SQL sınırsız | Üreteç 0-7 (`0xFF`), SQL 8-15 (`0xFF00`, `load`'un iş nesnesi; örnek 12:55Z'de sınırsız başlatılmıştı, iş nesnesine L0 koydu; L0'ın sonunda süreç maskesi `0xFF00`, `sqlAffinityAtEnd` `0xFF00`, 8 zamanlayıcı çevrimiçi), sınama düğümü ve iki arama süreci 16-31 (`0xFFFF0000`). `cluster.json` ve süreç maskeleri koşudan önce ve sonra geri okundu. | Küme 1'in düzeni. Örnek 16:26:00Z'de yeniden başlatıldı (sınırsız); M0 onu iş nesnesine koydu, her koşunun başında ve sonunda SQL süreç maskesi `0xFF00` (M0'ın başında `0xFFFFFFFF`), `sqlAffinityAtEnd` `0xFF00`, 8 zamanlayıcı çevrimiçi; üreteç `0xFF`, sınama düğümü ve iki arama süreci `0xFFFF0000` (sürücü düğümün maskesini her koşuda süreç başladıktan ~10 sn sonra okudu). | Küme 1'in düzeni. Örnek M6'dan sonra durdurulmuştu (19:30:47Z), 19:38:53Z'de yeniden başlatıldı (sınırsız, `0xFFFFFFFF`); N0 onu iş nesnesine koydu; N0'ın sonunda ve N1'in başında ve sonunda SQL süreç maskesi `0xFF00`, `sqlAffinityAtEnd` `0xFF00`, 8 zamanlayıcı çevrimiçi; üreteç `0xFF`, sınama düğümü ve iki arama süreci `0xFFFF0000`; `cluster.json` ve süreç maskeleri arama süreçleri hazır olduktan sonra (19:40Z) ve her koşudan önce ve sonra geri okundu | Düzenek ve başlattıkları 0-23'te (`cmd /c start /b /wait /affinity FFFFFF`; bütçe raporu `harnessAffinity` `0xffffff`); örnekleyicinin okuduğu maskeler: düğüm, kabuk, kabuğun WebView2 süreçleri ve `cut-web`'in Edge'i `0xFFFFFF`. Düzeneğin LocalDB örneğinin `sqlservr`'ı sınırsızdı (`0xFFFFFFFF`): LocalDB onu düzenekten devralmadan başlatır |
+| Yazılım | Windows yapısı, .NET SDK ve çalışma zamanı, SQL Server LocalDB sürümü ve baskısı, WebView2 sürümü (bölüm 7), Edge sürümü (bölüm 6) | Windows 11 26H2, yapı 26300.10248; .NET SDK 11.0.101, çalışma zamanı 10.0.16 (hedef `net10.0`); SQL Server LocalDB 17.0.4025.3, "Express Edition (64-bit)" (örnekten okundu) | bölüm A ile aynı | bölüm A ile aynı | bölüm A ile aynı | bölüm A ile aynı; WebView2 158.0.4370.61 (bütçe raporu, `Edg/158.0.4370.61`), Edge 158.0.4370.61 (kurulu `msedge.exe`'nin sürümü); Node 24.16.0, Rust 1.99.1 |
+| Veritabanı | K9: `m3pair`, 15.050 kullanıcı; koşu başındaki mesaj sayısı; veri ve günlük dosyalarının diski ve boyutları; `AUTO_CLOSE`, kurtarma modeli | `m3pair`, 15.050 kullanıcı; başta 115.502.727 mesaj, bölüm A'nın sonunda 115.516.927 mesaj ve 10.000 ek (okumaların yazdığı); veri dosyası 44.000 MB ayrılmış (başta 36.770, sonda 36.750 MB dolu), günlük 3.136 MB, ikisi de ikinci diskte; `AUTO_CLOSE OFF`, `SIMPLE`. 7 göç (bölüm 5) | L0'ın başında 115.516.927 mesaj, 10.000 ek; veri dosyası 44.000 MB ayrılmış, 36.751 MB dolu; günlük 3.136 MB. L0'ın sonunda 116.447.887 mesaj (+930.960), 23.560 ek, 37.340 MB dolu (+589 MB). Baskının veritabanı tavanı örnekten okundu: 51.200 MB (bu örnekte tavanın üstünde bir `CREATE DATABASE` denendi, Msg 1827 "licensed limit of 51200 MB per database" ile reddedildi; veritabanı ya da dosya oluşmadı). Veri dosyasının büyüme adımı 8.192 MB'tır: 44.000 + 8.192 > 51.200 olduğundan dosya büyüyemez, kullanılabilir alan ayrılmış 44.000 MB'tır. Karar 7'nin hesabı: (44.000 − 36.751 − 2.048) / koşu başına ~600 MB ≈ 8 koşu sığar; L0'dan sonra ölçülen 589 MB ile (44.000 − 37.340 − 2.048) / 589 ≈ 7,8, yani L0'dan sonra en çok yedi koşu (görevin 8. kararındaki sekiz denemenin kalanı) sığar. `tempdb` L0'dan önce M3 kaydının 8.1'indeki gibi 256 / 128 MB'a getirildi (15:09:43Z; örneğin başlatılmasından sonra 9 MB'tı); L0'ın sonunda aynıydı. `AUTO_CLOSE OFF`, `SIMPLE` | M0'ın başında 116.447.887 mesaj, 23.560 ek, 37.340 MB dolu; M6'nın sonunda 122.964.607 mesaj, 118.480 ek, 39.621 MB dolu. Bir koşu 930.960 mesaj ve 13.560 ek ekledi; veri dosyasında 316–343 MB (karar 7'nin hesabındaki 589 MB'tan az). Karar 7'nin hesabı her koşudan önce yeniden yapıldı (koşudan önceki dolu alan, sığan koşu): M0 37.340 MB, 7,8; M1 37.683, 7,3; M2 38.011, 6,7; M3 38.327, 6,2; M4 38.651, 5,6; M5 38.978, 5,1; M6 39.303, 4,5; M6'dan sonra 39.621 MB, 3,96. Liderin düzeltmeden sonraki kararı (planın 2026-12-09 girdisi: veritabanının yeri en çok yedi koşuya yeter) bu kümeye en çok yedi koşu verdi: M0–M6; L0 ile birlikte görevin 8. kararındaki sekiz deneme dolar. `tempdb` örneğin yeniden başlatılmasından sonra (16:26:00Z, 8 MB) aynı komutla yeniden 256 / 128 MB'a getirildi (16:26:01Z); her koşunun başında ve sonunda 256 / 128 MB okundu. `AUTO_CLOSE OFF`, `SIMPLE` | Sekiz denemenin ötesinde, liderin 2026-12-09 akşamki ek koşular kararıyla (bölüm 2). N0'ın başında 122.964.607 mesaj, 118.480 ek, 39.621 MB dolu; N0'dan sonra 123.895.567 mesaj, 132.040 ek, 39.943 MB (+322); N1'den sonra 124.826.527 mesaj, 145.600 ek, 40.269 MB (+326). Karar 7'nin hesabı her koşudan önce, M0'dan beri görülen en büyük büyümeyle (343 MB, M0; L0'ın 589 MB'ı değil): N0 (44.000 − 39.621 − 2.048) / 343 ≈ 6,80; N1 (44.000 − 39.943 − 2.048) / 343 ≈ 5,86; N1'den sonra (44.000 − 40.269 − 2.048) / 343 ≈ 4,91. `tempdb` örneğin yeniden başlatılmasından sonra (8 MB) aynı boyutlara getirildi (19:38:54Z); N0 ve N1'in başında ve sonunda 256 / 128 MB. `AUTO_CLOSE OFF`, `SIMPLE` | `m3pair` kullanılmadı. Her koşu düzeneğin kendi LocalDB örneğini ve veritabanını koşunun klasöründe kurar, tohumlar (`rig.ts`: 26 kullanıcı, kişi başına 6–8 birebir sohbet, 3000 mesaj, grup ve kanal yok) ve sonunda siler. Bütçenin bellek adımı beş birebir konuşma açar; her açılışta akışta 4, 4, 4, 3, 4 mesaj satırı çizildi (üç koşuda da, raporun `result.memory.opened`'ı; sanal listede sayfadaki satır, konuşmanın uzunluğu değil). Bütçe raporunun koşul metni "20 seeded users" yazar, düzeneğin tohum komutu 26 verir (aracın metni eskimiş; sayıyı etkilemez) |
+| Yedek | (liderin kararı 3) | Göçten ve "önce" okumalarından önce, sistem diskinde, küme klasörünün dışında: kopya-yalnız tam yedek, `CHECKSUM`. Sıkıştırma baskıca reddedildi (Msg 1844, Express), sıkıştırmasız alındı: 12:56:25–12:57:04, 38,2 sn; 38.564.691.968 bayt. `RESTORE VERIFYONLY … WITH CHECKSUM` geçti (8,3 sn). Geri yükleme yapılmadı |  |  |  | — |
+| Oturumlar | tohum oturumlarının geçerlilik sonu; gerekirse koşulardan önce `yanki-seed sessions` | Göçten sonra SQL'den okundu (13:01Z): 15.050 oturum, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek geçerli (90 günlük mutlak ömür; son görülme 2026-12-04, 30 günlük kayan ömür içinde). Yenilenmedi | Her koşudan önce ve sonra SQL'den okundu: 15.050, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek; yenilenmedi | Her koşudan önce ve sonra SQL'den okundu: 15.050, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek; yenilenmedi | Her koşudan önce ve sonra SQL'den okundu: 15.050, hiçbiri iptal edilmemiş, hepsi 2026-12-10 07:15:34Z'ye dek; yenilenmedi | Düzeneğin tohumu her koşuda 12 saatlik oturumlar yazar (`--session-hours 12`) |
+| Dosya payı | sistem diskinde kümenin klasöründe aracın kendi klasörü, her koşudan sonra silinir; kayıtlı koşu varsayılan tabanla başlar, `--min-free-gb` verilmez: koşu başında boş alan en az 80 GB ve planlanan yazmanın iki katı, varsayılanlarla ~81 GB; rapor planlanan yazmayı ve tabanı yazar: `files.config.plannedWriteGb`, `requiredFreeGb` | — | Kümenin klasöründe `files\<koşu>` (sistem diski). L0: başta 222,6 GB boş, planlanan yazma 40,3 GB, gerekli boş alan 80,7 GB (`--min-free-gb` verilmedi); sonda pay 39,5 GB tutuyordu ve silindi (`shareFolder.removed`). | Küme 1 ile aynı: başta 214,6–234,7 GB boş (M3'ün sonu, 213,8 GB, ile M4'ün başı, 234,6 GB, arasında sistem diskinde ~21 GB boşaldı; o arada bu bölümün sürücünün okumalarından başka komutu yoktu), planlanan yazma 40,3, gerekli 80,7 GB; her koşunun sonunda pay 39,5 GB tutuyordu ve silindi; sürücü her koşudan önce ve sonra payın klasörünü yok okudu. | Küme 1 ile aynı yer ve kural. Başta 225,4 ve 226,4 GB boş, planlanan ve gerekli aynı; sonda pay 39,5 GB tutuyordu ve silindi | Sınama düğümünün payı koşunun klasöründedir (sistem diski), düzenek koşunun sonunda siler; bütçeler pay kullanmaz |
+| Tarayıcı | gerçek sağlayıcı mı yedek mi; sağlayıcının kimliği ve sürümü `scanner_proofs`'tan; Defender'ın durumu yalnız ürünün okuduğu kadar | — | Gerçek sağlayıcı, aracın ölçüm tarayıcısıyla (`--scanner amsi`): `scanner_proofs`'tan "Windows Defender IOfficeAntiVirus implementation", `4.18.26100.4 MpOav.dll`. Defender'ın ayarı okunmadı ve değişmedi. | Küme 1 ile aynı sağlayıcı ve sürüm (her raporun `files.config`'i); Defender'ın ayarı okunmadı ve değişmedi | Küme 1 ile aynı sağlayıcı ve sürüm (her raporun `files.config`'i); Defender'ın ayarı okunmadı ve değişmedi | Kesinti akışlarında sınama düğümünün sahte tarayıcısı (düzeneğin tasarımı, `rig.ts`); gerçek AMSI kullanılmadı. Bütçeler dosya taramaz |
+| Arama süreçleri | iki `search` süreci çalışıyor, dizinleri biçim 5'e yeniden kuruldu ve hazır; bölüm 3.1 ve 8, adım 7 | Bölüm 8, adım 7 (`search up --name m3pair --root <küme klasörü> --count 2 --ready-timeout 8h`, M4'ün yapısı; `--ready-timeout` varsayılan 4 sa yerine verildi, ~115M belge için): 13:02:09'da başladı. İki süreç de açılışta biçim 4 dizini reddetti ("format 4, this version reads 5", olay 3616) ve SQL'den yeniden kurdu (3603, 3604, 3605). İkisi de 15:03:58'de bitti: 115.516.927 belge (veritabanının o anki mesaj sayısı), tarama 7.306 sn, kurma 7.307–7.308 sn; `up` ikisini de 7.322 sn sonra hazır buldu. Yeni dizinler 34.136.897.584 bayt (her biri); eski biçim 4 dizinleri 34.127.016.527 ve 34.574.319.104 bayttı, ürün yeniden kurmadan sonra onları sildi. Olay numaraları, tarama ve kurma süreleri ve eski boyutlar arama süreçlerinin küme klasöründeki loglarından okundu (bölüm A'nın notlarına alındı; depoda yoktur); `search up`'ın kendi çıktısı ve durum okuması yalnız 7.322 sn'yi, belge sayılarını ve yeni boyutları taşır. Sistem diskinde boş alan başta 220,5 GB, sonda 223,0 GB. Yeniden kurma iki süreçte yan yana koştu (16-31), yanında yük yoktu. Süreçler hazır ve canlı beslemeyle çalışır bırakıldı (mesh kapalı, sorgu almaz) | Bölüm A'nın bıraktığı iki süreç (biçim 5, hazır, mesh kapalı; `load` yalnız api düğümünü durdurur). L0: başta 115.516.927, sonda 116.447.887 belge, besleme gecikmesi sonda 160 / 207 ms, ikisi de sonda çalışıyordu. L0'dan sonra yeniden derleme için durduruldular (15:43Z) | M0'dan önce aynı yapıyla `search up --name m3pair --root <küme klasörü> --count 2` ile başlatıldılar (16:26:22Z): ikisi de biçim 5 dizinini (bölüm A'nın 13:02'deki kuşağı) yeniden kurmadan açtı (olay 3601, 116.447.887 belge) ve 72 sn sonra hazırdı; koşular arasında yeniden başlatılmadılar. Her koşunun sonunda ikisi de çalışıyor ve hazırdı, belge sayısı veritabanının mesaj sayısına eşitti (M6'nın sonunda 122.964.607), besleme gecikmesi sonda 14–286 ms. Kümenin sonunda durduruldular (19:30:46Z). | N0'dan önce aynı komutla yeniden başlatıldılar (19:38:58Z): ikisi de aynı biçim 5 kuşağını yeniden kurmadan açtı (olay 3601, 122.964.607 belge) ve 73 sn sonra hazırdı; N0 ile N1 arasında yeniden başlatılmadılar; N1'in sonunda ikisi de çalışıyor ve hazırdı, 124.826.527 belge, besleme gecikmesi 29 / 13 ms. 20:31:28Z'de durduruldular, örnek 20:31Z'de | Yok: `m3pair`'in iki arama süreci ve örneği bölüm B'den beri durmuş, bu bölümde başlatılmadı. Düzeneğin düğümü `api,worker,search` rolleriyle kendi küçük dizinini koşunun klasöründe kurar |
+| Yanında çalışan | pilotun durumu; laboratuvar sanal makineleri; başka paket; `machine-reserved.flag` | Pilot durmuş (2026-12-09 02:03Z'den beri, kalıcı). Sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu. Başka paket yoktu; `machine-reserved.flag` liderin, bu paket için | Pilot durmuş; sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu; başka paket yoktu; `machine-reserved.flag` liderin, bu paket için; `load-running.flag` bu bölümce her koşu için alındı. Koşunun yanında yalnız iki örnekleyici (işlemci, `sample-cpu.ps1`, 5 sn; disk sayaçları, 1 sn) ve sürücü; yükten önce bir sessiz dakika. | Küme 1 ile aynı; koşular arka arkaya, aralarında yalnız sürücünün okumaları ve bu kaydın yazılması. Makinenin kendi işleri koşuların içinde görüldü (3.4): Windows Search (`SearchIndexer`, M3), .NET'in yerel görüntü derlemesi (`ngen`/`mscorsvw`, 18:03Z'den ~18:39Z'ye, M4; M5 o bittikten sonra başlatıldı), Sistem Geri Yükleme görevi (`SrTasks`, M5). Hiçbiri durdurulmadı, sınırlanmadı. | Küme 1 ile aynı. N0 ve N1'den önce (liderin ek koşular kararı, bölüm 2) sürücüden ayrı bir dakika aynı örnekleyiciyle bakıldı (19:40:48–19:41:48, 20:05:57–20:06:57Z): ikisinde de 0,5 mantıksal işlemcinin üstünde yabancı süreç yoktu, beklenmedi; N0 ve N1 arka arkaya koştu | Pilot durmuş; sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu; başka paket yoktu; `machine-reserved.flag` liderin, bu paket için; `load-running.flag` bu bölümce alındı (20:38:26Z) ve bırakıldı (21:10Z); m02 ve m03 için yeniden alındı (21:15:51Z) ve bırakıldı (21:18:59Z). Her koşunun yanında yalnız işlemci örnekleyicisi (`sample-cpu.ps1`, 5 sn, `-Watch 0xFFFFFF`). Sahibin oturumunda açık bir Edge (7 süreç) ve başka bir uygulamanın WebView2 süreçleri (6) vardı, ikisi de 0,3 mantıksal işlemcinin altında. Tüm makineye yayılan (`0xFFFFFFFF`) yabancı süreçlerin 5 sn'lik örneklerdeki en yüksek yükü: `vmmem` (laboratuvar sanal makineleri) koşu başına 0,20–2,38 mantıksal işlemci, `svchost` w02, w03, w05 ve s02'de 0,65–1,08; ayrıntı 6 ve 7'de |
+| Güç planı | okunur, değiştirilmez | "Yüksek performans" (okundu) | "Yüksek performans" (okundu) | "Yüksek performans" (okundu) | "Yüksek performans" (okundu) | "Yüksek performans" (okundu) |
+| Günlük düzeyi | `Information` | `Information` (arama süreçleri ve `yanki migrate`) | `Information` | `Information` | `Information` | Ürünün varsayılanı (düzenek düzey vermez) |
 
 ## 2. Geçerlilik ve başarısızlık
 
@@ -45,7 +79,11 @@ Ayrım şudur:
   kararları, 2026-12-06; üçüncü toplam liderin aynı günkü kararıdır: yükleme yuvaları üretecin iş parçacığı havuzunda
   koşar, havuzun kuyruğu tıkandığında diğer iki toplam bunu görmez); iş parçacığı havuzu yoklaması evrede hiç örnek almadı (`threadPoolStallMs` `null`: üretecin duraklayıp duraklamadığı bilinmiyor); dosya mesajlarının hızı ±%1'in dışında (başarısız mesaj sunulmuş sayılır, bu kural onunla düşmez); bir ek "taranmadı"
   bitti (tarama koşmadı: kanıt yok ya da tarama kapalı); temiz sonuç sayısından az tarama ölçüldü; sınama düğümü dosya
-  ölçülerini ya da payın durumunu yazmadı. M3'ün geçersizlik nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
+  ölçülerini ya da payın durumunu yazmadı; kayıtlı koşuda düğümün raporladığı çöp toplayıcı `server` değil, uyarlamalı kipi
+  (`gcDynamicAdaptationMode`) 0 değil, ya da yığın sayısı (`gcHeaps`) ya da işlemci sayısı (`processorCount`) düğümün
+  maskesindeki işlemci sayısına eşit değil (2026-12-09, liderin kararı: o çekirdeklerde ürünün yapılandırması ölçülmemiştir;
+  maske süreç başladıktan sonra verildiğinden bu bir yarıştır ve rapor kimin kazandığını gösterir). M3'ün geçersizlik
+  nedenleri de geçerlidir. Üreteç geç kaldıysa yükleme evresinin
   belirtileri (aşağıdaki ilk madde) de geçersizlik nedeni olarak yazılır, denetim olarak yazılmaz: geç kalmış üreteç ne geçen
   ne kalan bir karar verir.
 - **Başarısız** (ürün tutmadı):
@@ -72,6 +110,37 @@ Ayrım şudur:
   aldığı 503'ler. Kaynak düğümün kendi pay durumudur (uç noktaların 503 vermeden önce sorduğu nesne), sınama düğümünün içinden
   10 ms'de bir okunur; pencere üretecin trafiğinin başından sonuna kadardır, kararlı pencere ve yükleme evresi ayrıca yazılır
   (`files.share`). Yüklemede hangi adımda gelirse gelsin 503 başarısız yüklemedir.
+- **Geçerliliğin birimi evredir (liderin kararı, 2026-12-09; planın "Liderin ölçüm kararları" girdisi, 2026-12-10).** Planın §6'sı "yabancı süreç kuralı evre başına" der; M3'ün
+  yeniden ölçümü de böyle karar verdi (`docs/m3-plan.md` P20 (ho) (1); M3 kaydının 8.3'ü ve karar tablosu). Satır 8'in koşu
+  başına iki evresi vardır: **yükleme evresi** ve **kararlı pencerenin geri kalanı**. Bir evrenin denetimleri, o evrenin
+  koşuların yapıldığı sıradaki ilk üç geçerli örneğinin üçü de geçtiğinde sağlanır; satır iki evresi de sağlandığında
+  "sağlandı" olur. Yabancı süreç kuralıyla atılan ve geçen bir evre "bozulma altında tuttu" diye yazılır (M3 kaydının 4.2'si):
+  bir mutlak sınırın tuttuğuna kanıttır, üçe hiç sayılmaz. Tablo her koşuda her evrenin geçerliliğini nedeniyle yazar.
+  Üretecin geçersizlik nedenleri (yukarıda) koşunun bütününe bakar; bu kümenin hiçbir koşusunda olmadı.
+- **Defender'ın tarama motoru ölçülen yolun parçasıdır (liderin kararı, 2026-12-09; planın "Liderin ölçüm kararları" girdisi,
+  2026-12-10).** Motorun (`MsMpEng`) yükü ürünün kendi
+  taraması (AMSI sağlayıcısı, 3.1) ile makinenin gerçek zamanlı korumasının koşunun paya yazdığı dosyaları okumasıdır; ikisi
+  de koşunun neden olduğu yüklerdir. Birincisi bir üretim düğümünde de bulunur. İkincisi üretimde çoğunlukla dosya
+  sunucusundadır: pay orada durur ve yazma tarafındaki gerçek zamanlı tarama orada koşar (`docs/operations.md` "Sunucunun
+  gerçek zamanlı koruması ve pay klasörü"; düğüm payı ancak dışlanmamışsa, dosyayı açtığında ağ dosyası olarak tarar). Burada
+  pay ölçülen makinedeki yerel bir klasördür, o yük de bu makinededir: koşunun lehine değil, aleyhine işler. Her evrede yüküyle
+  listelenir, hiçbir evreyi atmaz.
+  Motor düğümün işlemcileriyle (16-31) sınırlı değildir, üretecin ve SQL'in işlemcilerinde de koşabilir: bu koşunun lehine
+  değil, aleyhine işler.
+- **Bölüm B'nin devamına verilen kararlar (liderin, 2026-12-09 akşamı, M0–M6 görüldükten sonra).** Yukarıdaki iki madde ve
+  aşağıdakiler bölüm B'nin mühendisine iletide verildi; lider yukarıdaki iki maddeyi ve ek koşuları tarihleri ve
+  gerekçeleriyle planın "Liderin ölçüm kararları" girdisine yazdı (`docs/m4-plan.md`, 2026-12-10); gözlemler maddesi
+  yalnız bu kayıttadır. Girdi, bir kısmının sonuçlar görüldükten sonra verildiğini
+  kendisi söyler. Kayıt onları o girdiyle ve adlarıyla anar, iletinin numaralarıyla anmaz.
+  - *Ek koşular ve koşu sınırı (adlı sapma).* M3 kaydının 8.1'i bir kümeye en çok sekiz koşu tanır; üç geçerli çıkmazsa satır
+    "bu makinede belirlenemedi" olur. Düzeltilmiş küme yedi koşuda durduruldu (M0 kayıt dışı, M1–M6; L0 ile görevin 8.
+    kararındaki sekiz deneme doldu), çünkü lider veritabanının yerini koşu başına 589 MB sayarak hesaplamıştı (gerçek büyüme
+    316–343 MB'tı; bölüm 1). Lider M0–M6'yı gördükten sonra en çok dört koşu daha tanıdı: örnek yeniden başlatılır, ilki kayıt
+    dışıdır, eksik örneği veren ilk kayıtlı koşuda durulur. N1 düzeltilmiş kümenin dokuzuncu koşusudur ve kararlı pencerenin
+    geri kalanında M1 ve M2 ile birlikte ilk üçe sayılır. Planın girdisi bunu adlı sapma olarak yazar ve satır 8'i bu sapmayla
+    karşılanmış sayar; dar okuma ve liderin gerekçesi 3.4'tedir.
+  - *Gözlemler:* evre dışındaki ack p99'unun M3'ün kümeleriyle karşılaştırması tanı değil gözlem olarak yazılır (3.4). Bu bir
+    hüküm değildir; planın girdisinde ayrıca yazılı değildir.
 - **Değişmeyen (yeniden açılmasın diye).** Ürünün pay yoklaması değişmez: beş saniyelik tek bir zaman aşımı payı, bir
   yoklama geçene kadar kullanılamaz sayar. Sohbeti korur: en küçük işlemi beş saniyeyi aşan bir pay dosya sisteminde iş
   parçacıklarını bloklar, 503 alan dosya trafiği yeniden gönderilir. Tam ölçekte olup olmadığını kayıtlı koşular gösterir ve
@@ -143,11 +212,145 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
 
 ### 3.4 Sonuçlar
 
-Henüz kaydedilmedi.
+**Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu sınırı).** Yükleme evresinin ilk üç geçerli örneği M1, M2, M3;
+kararlı pencerenin geri kalanının ilk üç geçerli örneği M1, M2, N1. Altısı da her denetimi geçti. Hükmün kaynağı planın
+"Liderin ölçüm kararları" girdisidir (`docs/m4-plan.md`, 2026-12-10): geçerliliğin birimi evredir, Defender'ın motoru ölçülen
+yolun parçasıdır ve koşu sınırının aşılması adlı bir sapmadır (bölüm 2).
+
+*Yazılı kuralın dar okuması ve liderin gerekçesi.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç
+geçerli yoksa satır "bu makinede belirlenemedi" olur; görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi
+düzeltilmiş kümeye en çok yedi koşu verir. L0 ile M0–M6 sekiz denemedir ve evre evre okumayla bile kararlı pencerenin geri
+kalanının bu kümede yalnız iki geçerli örneği vardır (M1, M2). N1 düzeltilmiş kümenin dokuzuncu koşusudur ve bir yeniden
+başlatmadan sonra alınmıştır (örnek M6'dan sonra durdurulup 19:38:53Z'de yeniden başlatıldı, arama süreçleri yeniden
+başlatıldı, N0 kayıt dışı ısınmaydı; bölüm 1, küme 3). Yazılı kuralın dar okumasıyla satır 8'in bu evresi bu makinede
+belirlenemedi. Lider başka karar verdi; gerekçesi, planın girdisinden kısaltılarak: sınır, geçen koşu seçilmesin diyedir;
+geçerlilik koşunun sonucuna değil başka süreçlerin işlemci kullanımına bakar, sayılan örnek sırayla gelen ilk geçerli örnektir,
+durma kuralı sonuca bağlı değildir ve N1 kalsaydı satır "tutmadı" olurdu; yapı, veritabanı, düzen, araç ve koşullar N1'de
+aynıydı, değişen yalnız yeniden başlatmaydı ve onu kayıt dışı N0 karşıladı; düzeltilmiş araçla alınan dokuz koşunun hepsi
+sınırların çok altında geçti (en kötü p99 8,29 ms, sınır 30).
+
+Bu bölümün ilk yazımı (aynı gün, M6'dan sonra) bir evresi atılan koşuyu bütün olarak geçersiz saymış ve satırı "yapılamadı" diye
+yazmıştı. Lider evreyi birim yaptı; dayanağı M3'ün yeniden ölçümündeki karardır (`docs/m3-plan.md` P20 (ho) (1), M3 kaydının
+8.3'ü) ve planın §6'sındaki "yabancı süreç kuralı evre başına". M1–M6 aynı yargı betiğiyle, kural değiştirilmeden evre evre
+yeniden yargılandı. Ama evre okuması tek başına sonucu değiştirmez: M0–M6'da geri kalanın geçerli örneği yine ikidir. Sonucu
+değiştiren, liderin tanıdığı ek koşulardır (adlı sapma, bölüm 2). Bu kararla geri kalanın üçüncü örneği için örnek yeniden
+başlatıldı; kayıt dışı N0'dan sonraki ilk kayıtlı koşu (N1) iki evresiyle geçerliydi ve geçti. Koşular orada durdu: ek koşular
+kararı en çok dört koşuya izin veriyordu ve eksik örneği veren ilk kayıtlı koşuda durulmasını istiyordu. Ham dosyalar `docs/m4-runs/line8/<koşu>-load.json` (aracın raporları,
+değiştirilmeden). Koşullar bölüm 1'in "Satır 8" sütunlarındadır (küme başına bir sütun: L0; M0–M6; N0–N1). Komut her koşuda 3.2'deki gibidir (`load --name m3pair
+--root <küme klasörü> --files --search`, başka seçenek yok).
 
 | Koşu | Başlangıç (UTC) | Karar | Yükün kuralı | Fan-out ack p99 içinde / dışında (ms) | Sohbet ack p99 içinde / dışında (ms) | Canlı fan-out p99 içinde / dışında (ms) | Yükleme bağlanan / başarısız | Telde hız (MB/sn) | En az uçuşta | Saat gecikmesi p99 (ms) | Pay kullanılamaz (kez / sn), 503 | Tarama p50 / p99 (ms) | Durgun parça | Not |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | | | | |
+| L0 | 15:10:47 | düzeltmeden önce, kayıt dışı (durum değişikliğinden sonraki ilk koşu); aracın kararı "başarısız" | `held` (üreteç zamanında) | 34,05 / 34,02 | 33,73 / 33,86 | 36,86 / 36,64 | 360 / 0 | 124,71 (hedef 125,00) | 10 | 0,70 | 0 / 0, 0 | 4,87 / 173,47 (evrede 4,97 / 180,18, dışında 4,84 / 16,18) | 0 | Kalan denetimler: bütün pencerenin fan-out ve sohbet ack p99'u (34,05 / 33,79) ve iki evrede ikisi. Düğüm: `serverProgram` alanı yok (araç düzeltmeden önce), `gcMode` `workstation`, `gcHeaps` 1 (aşağıda). Üreteç: zamanlayıcı gecikmesi p99 0,80 ms, 8 işlemcinin %43,3'ü, port tükenmesi 0, geçersizlik nedeni yok; 6.000 dosya mesajı, 0 başarısız; 13.560 tarama hepsi temiz; kuyruk boşaldı (0 sn); taşma, düşen çerçeve, `RATE_LIMITED` 0. Yabancı süreç kuralı uygulanmadı (kayıt dışı koşu) |
+| M0 | 16:28:59 | kayıt dışı (araç düzeldikten sonraki ilk koşu); aracın kararı "geçti" | `held` | 3,76 / 2,71 | 6,21 / 4,08 | 5,74 / 4,19 | 360 / 0 | 124,46 | 10 | 0,73 | 0 / 0, 0 | 4,87 / 173,86 (evrede 5,02 / 179,85, dışında 4,83 / 12,27) | 0 | Düğüm: `yanki-testnode`, `server`, 16 yığın, uyarlamalı kip 0, 16 işlemci (maske 16); 33 gen0 / 4 gen1 / 2 gen2, duraklama 1.468 ms, en uzunu 252 ms. Yabancı süreç kuralı uygulanmadı (kayıt dışı); uygulansaydı iki evre de `vmmem` ile atılırdı |
+| M1 | 16:53:16 | iki evre geçerli; geçti | `held` | 4,80 / 2,71 | 7,64 / 3,98 | 7,04 / 4,16 | 360 / 0 | 124,93 | 10 | 0,72 | 0 / 0, 0 | 4,82 / 172,56 (evrede 4,96 / 181,53, dışında 4,78 / 13,64) | 0 | Düğüm: `yanki-testnode`, `server`, 16 yığın, uyarlamalı kip 0, 16 işlemci (maske 16); 32 / 4 / 2 toplama, 1.471 ms, en uzunu 288 ms. Bütün pencere: fan-out ack 3,15, sohbet ack 4,88, canlı fan-out 4,86 ms. Yabancı süreç: tutulan tek örnekler `vmmem` 1,17, 1,18, 1,18 (evrede), 1,19, 1,30 (dışında); Defender motoru (`MsMpEng`) evrede ortalama 0,81, en çok 1,07, dışında 0,50 / 0,67 |
+| M2 | 17:17:49 | iki evre geçerli; geçti | `held` | 4,00 / 2,84 | 6,63 / 4,18 | 6,01 / 4,32 | 360 / 0 | 124,98 | 10 | 0,70 | 0 / 0, 0 | 4,87 / 171,55 (evrede 4,99 / 177,56, dışında 4,83 / 13,94) | 0 | Düğüm: `yanki-testnode`, `server`, 16 yığın, uyarlamalı kip 0, 16 işlemci (maske 16); 31 / 3 / 1, 1.411 ms, en uzunu 277 ms. Bütün pencere: 3,12, 4,84, 4,78 ms. Yabancı süreç: tutulan tek örnekler `vmmem` 1,17–1,29 (dışında, beş); Defender motoru (`MsMpEng`) evrede 0,79 / 1,09, dışında 0,50 / 0,68 |
+| M3 | 17:42:14 | yükleme evresi geçerli, geri kalanı atıldı (`SearchIndexer`); geçti | `held` | 5,51 / 2,94 | 8,00 / 4,37 | 7,57 / 4,54 | 360 / 0 | 124,74 | 10 | 0,75 | 0 / 0, 0 | 4,86 / 175,11 (evrede 4,97 / 181,59, dışında 4,83 / 13,84) | 0 | Evrenin dışı atıldı: `SearchIndexer` ardışık iki örnekte 1,62 ve 1,21 (18:03:24, 18:03:29). Evre tutuldu (`vmmem` 1,05 tek). Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 4 / 2, 1.440 ms, en uzunu 283 ms |
+| M4 | 18:06:34 | iki evre atıldı (`mscorsvw`); geçti | `held` | 5,56 / 3,03 | 8,29 / 4,50 | 7,95 / 4,57 | 360 / 0 | 124,54 | 10 | 0,71 | 0 / 0, 0 | 4,99 / 178,36 (evrede 5,10 / 185,24, dışında 4,96 / 14,15) | 0 | İki evre de atıldı: .NET'in yerel görüntü derleyicisi (`mscorsvw`, `ngen`'in alt süreçleri) evrede 11, dışında 21 örnekte 1,00 (katı kural). Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 4 / 2, 1.464 ms, en uzunu 276 ms |
+| M5 | 18:42:22 | yükleme evresi geçerli, geri kalanı atıldı (`vmmem`, `SrTasks`); geçti | `held` | 5,48 / 2,94 | 8,21 / 4,30 | 7,79 / 4,39 | 360 / 0 | 124,78 | 10 | 0,75 | 0 / 0, 0 | 4,85 / 173,20 (evrede 4,97 / 178,83, dışında 4,82 / 12,89) | 0 | Evrenin dışı atıldı: bir `vmmem` ardışık 1,48 ve 1,68 (18:52:23–28), başka bir `vmmem` ardışık dört örnekte 1,01–1,16 (19:00:23–38), `SrTasks` 1,07 (19:04:43, katı kural); `System` 1,40 (listelenir). Evre tutuldu (`vmmem` 1,68 ve 1,17 tek). Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 3 / 1, 1.456 ms, en uzunu 302 ms |
+| M6 | 19:07:11 | yükleme evresi geçerli, geri kalanı atıldı (`vmmem`); geçti | `held` | 4,12 / 2,88 | 6,73 / 4,21 | 6,21 / 4,38 | 360 / 0 | 124,99 | 10 | 0,85 | 0 / 0, 0 | 4,89 / 173,64 (evrede 5,01 / 179,89, dışında 4,87 / 12,11) | 0 | Evrenin dışı atıldı: iki `vmmem` ardışık örneklerde 1,01–1,58 (19:10:02–12) ve 1,01–2,65 (19:10:37–52). Evre tutuldu (`vmmem` 1,19 tek). Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 4 / 2, 1.417 ms, en uzunu 277 ms |
+| N0 | 19:42:55 | kayıt dışı (örneğin yeniden başlatılmasından sonraki ilk koşu: soğuk örnek; liderin ek koşular kararı, bölüm 2); aracın kararı "geçti" | `held` | 3,34 / 2,83 | 5,41 / 4,21 | 5,24 / 4,31 | 360 / 0 | 124,90 | 10 | 0,73 | 0 / 0, 0 | 4,91 / 173,19 (evrede 5,02 / 179,29, dışında 4,87 / 12,70) | 0 | Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 4 / 2, 1.433 ms, en uzunu 238 ms. Yabancı süreç kuralı uygulanmadı (kayıt dışı); uygulansaydı iki evre de tutulurdu (`vmmem` tek örnekler 1,00–1,74, dışında) |
+| N1 | 20:08:01 | iki evre geçerli; geçti | `held` | 3,75 / 2,97 | 5,97 / 4,29 | 5,57 / 4,38 | 360 / 0 | 124,89 | 10 | 0,74 | 0 / 0, 0 | 4,86 / 172,65 (evrede 5,00 / 179,16, dışında 4,83 / 12,82) | 0 | Düğüm: `yanki-testnode`, `server`, 16 / 0 / 16 (maske 16); 32 / 3 / 1, 1.418 ms, en uzunu 282 ms. Bütün pencere: 3,15, 4,71, 4,68 ms. Yabancı süreç: tutulan tek örnekler `vmmem` 1,16 (evrede), 1,04, 1,21 (dışında); Defender motoru evrede 0,79 / 1,12, dışında 0,49 / 0,73 |
+
+M0–M6 ve N0–N1'in hepsinde: üretecin geçersizlik nedeni yok (zamanlayıcı gecikmesi p99 0,78–0,83 ms, 8 işlemcinin %40,7–44,8'i, port
+tükenmesi 0; yükleme saatinin ve iş parçacığı havuzunun duraklama toplamları 0); 15.000 bağlantı; 6.000 dosya mesajı, 0 başarısız,
+0 bitmemiş; 360 yükleme başladı ve evrenin penceresinde bağlandı; 13.560 tarama, hepsi temiz; kuyruk boşaldı (0 sn); taşma,
+`ResyncRequired` ve `RATE_LIMITED` 0; SQL maskesi sonda `0xFF00`; iki arama süreci sonda çalışıyor ve hazır. Liderin çalışma zamanı kuralı
+(bölüm 2; planın 2026-12-09 girdisi) dokuz koşunun hepsinde sağlandı: `serverProgram` `yanki-testnode`, `gcMode` `server`, `gcHeaps` 16,
+`gcDynamicAdaptationMode` 0, `processorCount` 16, düğümün maskesi `0xFFFF0000` (16 işlemci). `conditions.runtimeOverrideVariables`
+dokuz raporun hepsinde boştur: sürücünün ortamında hiçbir `DOTNET_*` ya da `COMPlus_*` değişkeni yoktu, çalışma zamanını
+değiştiren de yoktu.
+
+**Evre evre geçerlilik** (`line8judge.py`, bu bölümün yargı betiği; kural değiştirilmeden; liderin kararı 2026-12-09). Defender
+motoru her evrede listelenir, hiçbir evreyi atmaz (bölüm 2): sütun evredeki ortalamasını, en çok değerini ve ≥ 1 mantıksal
+işlemcilik örnek sayısını verir.
+
+| Koşu | Yükleme evresi | Kararlı pencerenin geri kalanı | Defender motoru: evrede / geri kalanında (ortalama, en çok, ≥ 1 örnek) |
+|---|---|---|---|
+| M0 | kayıt dışı (kural uygulansaydı atılırdı: `vmmem` 1,36 ve 3,00, 16:39:04–09; başka bir `vmmem` ardışık 1,07–1,19) | kayıt dışı (atılırdı: `vmmem` ardışık 1,85 ve 1,36, 16:38:59–16:39:04) | 0,79, 1,01, 3 / 0,49, 0,69, 0 |
+| M1 | **geçerli** (`vmmem` tek örnekler 1,17, 1,18, 1,18) | **geçerli** (`vmmem` tek örnekler 1,19, 1,30) | 0,81, 1,07, 7 / 0,50, 0,67, 0 |
+| M2 | **geçerli** (≥ 1 yabancı süreç yok) | **geçerli** (`vmmem` tek örnekler 1,17–1,29, beş) | 0,79, 1,09, 9 / 0,50, 0,68, 0 |
+| M3 | **geçerli** (`vmmem` tek örnek 1,05) | atıldı: `SearchIndexer` ardışık 1,62 ve 1,21 (18:03:24–29) | 0,81, 1,18, 8 / 0,51, 1,01, 1 |
+| M4 | atıldı: `mscorsvw` 11 örnekte 1,00 (katı kural) | atıldı: `mscorsvw` 21 örnekte 1,00 (katı kural) | 0,87, 1,16, 21 / 0,62, 1,25, 6 |
+| M5 | geçerli (`vmmem` tek örnekler 1,68 ve 1,17; aşağıdaki not) | atıldı: `vmmem` ardışık 1,48 ve 1,68 (18:52:23–28), başka bir `vmmem` ardışık 1,01–1,16 (19:00:23–38), `SrTasks` 1,07 (19:04:43, katı kural); `System` 1,40 listelenir | 0,81, 1,16, 14 / 0,51, 0,98, 0 |
+| M6 | geçerli (`vmmem` tek örnek 1,19) | atıldı: `vmmem` ardışık 1,01–1,58 (19:10:02–12) ve 1,01–2,65 (19:10:37–52) | 0,80, 1,08, 9 / 0,51, 0,73, 0 |
+| N0 | kayıt dışı (≥ 1 yabancı süreç yok) | kayıt dışı (`vmmem` tek örnekler 1,00–1,74) | 0,79, 1,19, 4 / 0,50, 0,70, 0 |
+| N1 | geçerli (`vmmem` tek örnek 1,16) | **geçerli** (`vmmem` tek örnekler 1,04, 1,21) | 0,79, 1,12, 4 / 0,49, 0,73, 0 |
+
+Kalın olanlar her evrenin koşuların yapıldığı sıradaki ilk üç geçerli örneğidir. Yükleme evresinin sonraki geçerli örnekleri
+(M5, M6, N1) de geçti; üçe sayılmazlar. M5'in yükleme evresi: `vmmem`'in 18:52:23–28'deki ardışık iki örneği evrenin
+başlangıcının (18:52:25) iki yanındadır; 5 sn'lik bir örnek örtüştüğü her evreye girdiğinden 18:52:28 iki evrededir, 18:52:23
+yalnız geri kalanındadır. Betik ardışıklığı evrenin kendi örneklerinde aradığı için yükleme evresi bunu tek örnek olarak tutar,
+geri kalanı atar. M5'in yükleme evresi ilk üçün içinde değildir; karar değişmez.
+
+**Hükmün sayıları.** Her evrenin ilk üç geçerli örneği (geri kalanında üçüncüsü ek kümeden, N1; fan-out ack / sohbet ack / canlı fan-out p99, ms; sınırlar 30 / 30 / 150):
+yükleme evresi M1 4,80 / 7,64 / 7,04, M2 4,00 / 6,63 / 6,01, M3 5,51 / 8,00 / 7,57 (en kötüsü M3); kararlı pencerenin geri
+kalanı M1 2,71 / 3,98 / 4,16, M2 2,84 / 4,18 / 4,32, N1 2,97 / 4,29 / 4,38 (en kötüsü N1). Satırın öteki denetimleri (uçuştaki
+yükleme, hız, pencerede bağlanma, başarısız ya da bitmemiş yükleme ve dosya mesajı, tarama, durgun parça, bağlanmamış dosya,
+pay) koşunun bütününe bakar ve dokuz koşunun hepsinde geçti. **Bozulma altında tuttu** (atılan evreler; karar vermez, üçe
+sayılmaz): yükleme evresi M4 5,56 / 8,29 / 7,95; geri kalanı M3 2,94 / 4,37 / 4,54, M4 3,03 / 4,50 / 4,57, M5 2,94 / 4,30 /
+4,39, M6 2,88 / 4,21 / 4,38. Bütün koşuların en kötüsü evrede sohbet ack p99 8,29 ms'dir (M4, atılmış evre).
+
+**Daha katı okuma (koşu bütün olarak geçerli olmalı).** Bu bölümün ilk yazımının okumasıdır, kuralın metni değildir. Onunla
+kayıtlı koşulardan üçü iki evresiyle geçerlidir (M1, M2, N1) ve üçü de geçti; ama üçüncüsü yine N1'dir, yani bu okuma da ek
+koşulara (adlı sapma, bölüm 2) dayanır. M0–M6'nın içinde iki geçerli koşu vardır (M1, M2). İki okuma da Defender
+motorunu dışarıda tutar (liderin motor kararı, bölüm 2). Motor yabancı süreç sayılsaydı katı kural (tek örnekte ≥ 1) hiçbir
+koşunun yükleme evresini geçerli bırakmazdı (her koşuda evrede ≥ 1 olan 3–21 örnek, aşağıda): yükleme evresinin kararı bütünüyle
+o karara dayanır.
+
+**Yabancı süreç kuralı nasıl uygulandı.** M3 kaydının 4.2'si evre başına, M3'ün yeniden alınmasındaki yargı betiğinden
+uyarlanan bir betikle (bu bölümün; depoda değildir, ham örnekler gibi) her koşunun `cpu.jsonl`'ine uygulandı (`sample-cpu.ps1`,
+5 sn'lik örnekler; bizim süreçler kimlikle ayrılır: SQL, iki arama süreci, sürücü, `load` ve bütün alt süreçleri, örnekleyiciler).
+Evreler: yükleme evresi `[nominalFromUtc, phaseToUtc)` (`generator.files.uploadPhase`), geri kalanı kararlı pencerenin geri
+kalanı (trafiğin başı + 2 dk ısınmadan 20 dk; iki parça). Bir örnek kapsadığı 5 sn bir evrenin aralığıyla örtüşürse o evrenindir.
+`vmmem` ve `SearchIndexer`: ardışık iki örnekte ≥ 1 ya da tek örnekte ≥ 2 mantıksal işlemci evreyi atar, 1–2 arasındaki tek örnek
+tutar ve yazılır; `System` listelenir, atmaz; öteki her yabancı süreç tek örnekte ≥ 1 ile evreyi atar. Defender'ın tarama motoru
+(`MsMpEng`) liderin kararıyla (bölüm 2) ölçülen yolun parçasıdır: bu bölüm onu M6'dan önce kendi kararıyla böyle saymıştı, lider
+2026-12-09'da onayladı (planın "Liderin ölçüm kararları" girdisi). Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,06–0,10 mantıksal işlemci (M0–M6),
+kararlı pencerenin geri kalanında 0,49–0,62 (saniyede beş dosya mesajı), yükleme evresinde 0,79–0,87 (saniyede bir gigabit), en
+çok 1,25 (M4). Katı kuralla okunsaydı dokuz koşunun her yükleme evresi atılırdı (evrede ≥ 1 olan 3–21 örnek). Motor düğümün
+işlemcileriyle sınırlı değildir; bu koşunun aleyhine işler. Diskin tek yönlü kuralı geçen evreyi atmaz; bütün evreler geçtiği
+için uygulanacak yer olmadı. N0 ve N1'den önce birer dakika aynı örnekleyiciyle bakıldı (bölüm 1, "Yanında çalışan"): ikisinde de
+yabancı yük yoktu, beklenmedi.
+
+**Ne görüldü.** Yükleme evresinde ack ve canlı teslim p99'ları her koşuda dışarıdakinden yüksektir (fan-out ack 3,34–5,56'ya
+karşı 2,71–3,03 ms, sohbet ack 5,41–8,29'a karşı 3,98–4,50 ms); tarama p99'u evrede 177,56–185,24, dışında 12,11–14,15 ms'dir.
+Düğümün çöp toplama duraklamasının evredeki payı 223–282 ms, dışındaki 814–924 ms'dir (`files.node`).
+
+**Gözlemler (tanı değil; liderin gözlemler kararı, bölüm 2).**
+- *Evrenin dışındaki ack p99'u ve M3'ün aynı taban yükü.* Bu kümenin geçerli geri kalan evreleri (M1, M2, N1): fan-out ack
+  2,71–2,97, sohbet ack 3,98–4,29, canlı fan-out 4,16–4,38 ms. M3'ün madde 3 yükünün (aynı 15.000 istemci, 200 + 500 msg/s,
+  dosyasız) kayıtlı sayıları: `m3pair`'de 5.3'ün temel kümesi (2026-12-01, `a5bc29d`, 50M mesaj, veritabanı dosyaları sistem
+  diskinde) 2,18–8,82 / 5,22–11,21 / 5,37–11,45 ms; `m3pair`'de 8.3'ün `rev` kümesinin sürekli evresi (2026-12-03/04, `83a50d7`,
+  96–103M mesaj, dosyalar ikinci diskte; yükün üstünde saniyede 20 tepki ve 5 düzenleme) 3,28–3,68 / 3,80–4,60 / 4,71–5,15 ms;
+  8.2'nin arama satırının beslemesi (aynı yük, ama `m3search` kümesinde: 500M'lik indeks, 50.021 kullanıcı, `83a50d7`) 1,37–1,43 /
+  1,65–1,69 / 1,84–1,89 ms. Bu kümenin evre dışı p99'ları 8.2'nin beslemesinden yüksektir, `m3pair`'in kendi M3 kümelerinden
+  değil. Bu bölümün önceki metni karşılaştırmayı yalnız 8.2'nin beslemesiyle (`docs/m3-runs/retake/M1-load.json`) yapmış ve onu
+  "aynı taban yükteki düğüm" diye anmıştı; o koşu `m3search` kümesindedir. Bu kümeyle M3'ün kümeleri arasında farklı olanlar:
+  saniyede beş dosya mesajı ve taramaları (ve Defender motorunun yükü), veritabanının boyutu (bu kümede 122,96–124,83M mesaj),
+  yapı (`eb4f86b5`), 8.2 için ayrıca küme ve veri. Nedeni bu raporlarda ayrılmadı.
+- *Sistem diskinde boşalan yer.* M3'ün sonu (213,8 GB boş) ile M4'ün başı (234,6 GB) arasında sistem diskinde ~21 GB boşaldı; o
+  arada bu bölümün sürücünün okumalarından başka komutu yoktu. Bizim olmayan bir şey boşalttı; ne olduğu bakılmadı.
+
+**L0.** Düzeltmeden önceki kayıt dışı koşu bu tabloda "düzeltmeden önce, kayıt dışı" olarak kalır (aşağıda).
+
+**Koşular neden durdu.** L0'da düğüm (`yanki-testnode`) iş istasyonu çöp toplayıcısıyla, tek yığınla koştu: raporun
+`server.runtime` alanı `gcMode` `workstation`, `gcHeaps` 1; 801 gen0, 265 gen1, 12 gen2 toplaması, toplam duraklama
+33.344 ms (düğümün ~1.362 sn'lik ömründe), en uzunu 124 ms. Ürünün `yanki.exe`'si sunucu çöp toplayıcısıyla ve DATAS
+kapalı koşar: derlemenin `yanki.runtimeconfig.json`'ı `System.GC.Server: true` ve `System.GC.DynamicAdaptationMode: 0`
+taşır (`Yanki.Server.csproj`: Web SDK'nın varsayılanı ve `GarbageCollectionAdaptationMode` 0; `docs/operations.md` "Çöp
+toplayıcı"). `yanki-testnode.runtimeconfig.json` ikisini de taşımaz (`Yanki.TestNode.csproj` `Microsoft.NET.Sdk`'dır ve
+ayarı vermez). M3'ün aynı yükteki düğümü 16 yığınla koştu (`docs/m3-runs/retake/M1-load.json`: `gcMode` `server`, 34 gen0,
+toplam duraklama 1.965 ms; fan-out ack p99'ları 8.2'nin besleme satırında 1,37–1,43 ms). L0'da ack p99 yükleme evresinin
+içinde ve dışında aynıdır (34,05 / 34,02 ms), yani aşım yükleme evresinden gelmiyor; çöp toplayıcının duraklamaları en olası
+nedendir, ama bu koşuda ayrıca ayrılmadı. 3.1 düğümü satır 8'in düğümü olarak tanımlar ve `docs/load-tools.md` sınama
+düğümünü "ürünün komut satırı ve bileşim kökü" diye anlatır; çalışma zamanı ayarı ürününkinden farklıdır. Görevin kuralıyla
+(kaydın aracı kaydın metninin dediğini yapmıyorsa durulur) kayıtlı koşu başlatılmadı. Önerilen en küçük değişiklik:
+`Yanki.TestNode.csproj`'a `<ServerGarbageCollection>true</ServerGarbageCollection>` ve
+`<GarbageCollectionAdaptationMode>0</GarbageCollectionAdaptationMode>`, sonra yeniden derleme (liderin 2. kararındaki tek
+yapı değişir) ve yeni bir kayıt dışı ilk koşu. Lider aracı `m4-testnode-runtime` ile düzeltti (proje ürünün Web SDK'sıyla
+derlenir, `GarbageCollectionAdaptationMode` 0; rapor düğümün çalışma zamanını yazar); küme M0'dan baştan başladı (yukarıda). L0
+bu tabloda "düzeltmeden önce, kayıt dışı" olarak kalır.
 
 ## 4. Eklerin mesaja girmesiyle değişen okumalar, önce ve sonra
 
@@ -179,15 +382,32 @@ server\tools\Yanki.Seed\bin\Release\net10.0\yanki-seed.exe reads --report reads-
 
 ### 4.3 Sonuçlar
 
-Henüz kaydedilmedi.
+2026-12-09, `m4-measure` bölüm A. Ham dosyalar `docs/m4-runs/reads-before.json` ve `docs/m4-runs/reads-after.json`
+(aracın kendi raporları, değiştirilmeden).
 
-| Okuma | Önce p50 / p99 (ms) | Sonra p50 / p99 (ms) | Mantıksal okuma önce / sonra | Not |
+**Koşullar.**
+
+| Kalem | Önce | Sonra |
+|---|---|---|
+| Zaman (UTC) | 12:57:50–12:58:42 | 12:59:11–13:01:28 |
+| Yapı | M3'ün `6dae480`'ı, bölüm 4.2'deki gibi: `git archive` ile ayrı bir klasöre açıldı, `ReadsBench.cs` bu dalın tabanından (`260c6bad`) alındı, dağıtım satırı `85bb01b`'nin farkından uygulandı (yalnız `reads` satırı); `Yanki.Seed.csproj` Release, 0 uyarı | `main` `260c6bad`, Release, `server/Yanki.slnx` 0 uyarı (bölüm 1) |
+| Veritabanının durumu | Göç edilmemiş (6 göç, son `20261201002435_M3TextLengths`); 115.502.727 mesaj (okumadan önce sayıldı), 0 ek; yedekten hemen sonra | M4 göçünden 13 sn sonra (7 göç, bölüm 5); 115.509.327 mesaj ("önce"nin 6.600 gönderimi dahil), 0 ek |
+| Komutun yazdığı | 6.600 metin mesajı | 6.600 metin mesajı, 1.000 dosya mesajı, 10.000 ek satırı (raporun `written`'ı) |
+| Ortak | `m3pair`, 15.050 kullanıcı; veri ve günlük dosyaları ikinci diskte, `AUTO_CLOSE OFF`, kurtarma modeli `SIMPLE`. Varsayılanlar: ısınma 300, ölçülen 3.000 çağrı, 2 tur. Aynı nüfus: 122 üyeli grup ("önce" 38.235, "sonra" 44.835 mesaj), 1.138 üyelikli `/sync` kullanıcısı. SQL örneği makinenin yeniden başlamasından sonra bu bölümde ilk kez başlatıldı (12:55Z) ve iki okumada da işlemci sınırı yoktu (iş nesnesi yok, 32 mantıksal işlemci); araç işlemci 0-7'de (`start /affinity FF`). Düğüm ve arama süreci çalışmıyordu. Yanında: sahibin laboratuvar sanal makineleri aynı ana makinede çalışıyordu, pilot durmuştu, başka paket yoktu (`machine-reserved.flag` bu paketindi). | aynı |
+
+**Sonuçlar** (ms; her hücrede 1. tur ve 2. tur).
+
+| Okuma | Önce p50 / p99 | Sonra p50 / p99 | Mantıksal okuma önce / sonra (okuma başına) | Not |
 |---|---|---|---|---|
-| Metin gönderimi | | | — | |
-| `/sync` satırları | | | — | |
-| Geçmiş sayfası (son 50) | | | — | |
-| Yakalama, 500 mesaj | | | | |
-| Yakalama, 500 dosya mesajı × 10 ek | — | | — / | yalnız sonra |
+| Metin gönderimi | 0,542 / 0,794; 0,320 / 0,609 | 0,406 / 0,660; 0,307 / 0,550 | — | |
+| `/sync` satırları (1.138 satır) | 3,474 / 4,294; 3,506 / 5,444 | 3,665 / 5,089; 3,499 / 4,370 | — | |
+| Geçmiş sayfası (son 50) | 0,396 / 0,564; 0,395 / 0,546 | 0,421 / 0,592; 0,423 / 0,571 | — | |
+| Yakalama, 500 mesaj | 3,275 / 4,118; 3,147 / 5,078 | 3,213 / 3,968; 3,294 / 4,747 | 3.794; 3.795 / 3.795; 3.794 (her turda 3.300 okumanın hepsi sayıldı) | |
+| Yakalama, 500 dosya mesajı × 10 ek | — | 12,567 / 15,777; 12,378 / 15,380 | — / 5.374; 5.374 (sayılan 2.538 ve 2.747 / 3.300) | yalnız sonra |
+
+Okuma: metin gönderimi, `/sync` ve 500 mesajlık yakalama göçten sonra iki turun kendi yayılımı içindedir; yakalamanın
+mantıksal okuması aynıdır. Geçmiş sayfası iki turda da ~0,03 ms (p50 ve p99) yavaştır; turlar arasındaki fark bundan
+küçüktür (0,001–0,02 ms). Bu sayılar paylaşılan makinede tanı niteliğindedir: bir gerilemeyi ya da yokluğunu gösterirler.
 
 ## 5. M4 göçünün süresi
 
@@ -205,16 +425,27 @@ Komut düğümleri durdurur, bu yapının bekleyen göçünün tam olarak M4'ün
 sonra günlük ve veri dosyalarına yazılan bayt (`sys.dm_io_virtual_file_stats`), günlüğün boyutu ve kullanımı, dosya boyutları,
 yeniden yazılan tabloların satırları.
 
-Henüz kaydedilmedi.
+2026-12-09 12:58:50–12:58:58 UTC, `m4-measure` bölüm A, bu görevin sırasıyla (yedek ve "önce" okumalarından sonra; liderin
+"göç liderce" kuralı görevin bu sırayı vermesiyle karşılandı). Yapı `main` `260c6bad`, Release. Ham dosya
+`docs/m4-runs/migration.json` (aracın raporu, değiştirilmeden). Araç bekleyen kümeyi tam olarak `20261205190737_M4Files`
+buldu ve uyguladı (`yanki migrate` çıkış 0; sonra 7 göç, 0 bekleyen).
+
+Veritabanının durumu: `m3pair`, 15.050 kullanıcı, 115.509.327 mesaj, 2.194.962 konuşma, 4.492.963 üyelik satırı, 0 ek;
+veri dosyası 44.000 MB ayrılmış (göçten önce ~36,8 GB dolu), günlük 3.136 MB; ikisi de ikinci diskte; `AUTO_CLOSE OFF`. Düğüm
+ve arama süreci çalışmıyordu; SQL örneğinde işlemci sınırı yoktu (4.3 ile aynı). Örnek başlatıldıktan sonra göçten önce
+yalnız yedek, doğrulaması ve "önce" okumaları çalışmıştı.
 
 | Kalem | Değer |
 |---|---|
-| Toplam süre | |
-| Üyelik dizininin yeniden kurulması | |
-| Günlüğe yazılan | |
-| Veri dosyalarına yazılan | |
-| Günlüğün büyümesi | |
-| Kurtarma modeli | |
+| Toplam süre | 6,749 sn (`yanki migrate` sürecinin başından sonuna; yoklama 250 ms) |
+| Üyelik dizininin yeniden kurulması | Tek görülen adım `CREATE INDEX [IX_conversation_members_user_id] … INCLUDE (…, [joined_at]) WITH (…`: başlangıçtan 2,0 sn sonra ilk görüldü, en çok 4,75 sn (yoklamanın üst sınırı, 19 yoklama); işlemci 4.463 ms, fiziksel okuma 51.910, mantıksal okuma 128.164, yazma 32.007 sayfa, işleminin günlüğü en çok 1,26 MB; bekleme `PAGEIOLATCH_SH`. Raporda başka adım yok: yoklamadan kısa deyimler görünmez |
+| Günlüğe yazılan | 2.146.304 bayt (2,1 MB) |
+| Veri dosyalarına yazılan | 316.194.816 bayt (316 MB) |
+| Günlüğün büyümesi | 0 (dosya 3.136 MB kaldı; kullanılan 43,1 → 45,2 MB); veri dosyası da büyümedi |
+| Kurtarma modeli | `SIMPLE` (önce ve sonra) |
+
+Göçten sonra dizinin tanımı okundu: anahtar `user_id`, içerilen sütunlar `joined_at`, `last_read_seq`, `mention_count`,
+`muted`, `notify_level`, `role`, `visible_from_seq`. Göçten önce veritabanının kopya-yalnız tam yedeği alındı (bölüm 1).
 
 ## 6. Satır 2: yükleme kesintiden kurtulur (web ve masaüstü)
 
@@ -229,11 +460,59 @@ DESKTOP_OUT=<kısa geçici klasör> node harness/main.ts cut-web            # be
 CUT_MODE=silent DESKTOP_OUT=<kısa geçici klasör> node harness/main.ts cut-desktop cut-web
 ```
 
-Henüz kaydedilmedi.
+Kaydedildi (2026-12-09, `m4-measure` bölüm C, 20:40–21:11Z). Koşullar bölüm 1'in "Masaüstü (6, 7)" sütunundadır. Komutlar
+yukarıdakilerdir; her koşu kendi kısa `DESKTOP_OUT` klasörüyle (kısa geçici klasörün altında koşunun etiketi), ortak web yapısıyla
+(`YANKIE2E_WORK`) ve `YANKIE2E_CONFIGURATION=Release` ile, 0-23'te ve yanında işlemci örnekleyicisiyle koştu. Gürültülü koşular
+yüzey başına art arda yapıldı ve beşinci art arda geçen koşuda durdu (en çok on); sessiz koşu iki yüzeyi bir koşuda alır
+(yukarıdaki üçüncü komut). Kesinti 30 sn'dir (`CUT_SECONDS` verilmedi), dosya 100.000.000 bayt, 12 parça (8 MiB); sınır dosya
+artı iki parça, 116,78 MB. "Parça baytları" proxy'nin aldığı parça gövdeleridir (kesilen istekler dahil). "Her parça bir kez"
+düğümün 2xx yanıtından sayılır (`acceptedPerPart`). Tarama sınama düğümünün sahte tarayıcısıdır (`clean`).
+
+**Satır 2: sağlandı** (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`, 2026-12-10). Satır üç kanıtla
+karşılanır; bu kayıt yalnız birincisini taşır:
+- *Yükleme kesintiden kurtulur (bu kayıt): sağlandı*, masaüstünde ve web'de, aşağıdaki koşularla.
+- *Yüklemeden sonra önizleme görünür:* web akışı F2'de gösterilir (`clients/apps/web/e2e/flows/files-verdicts.flow.ts`,
+  kesintisiz; her doğrulamada ve CI'da koşar). Bu kaydın akışında gösterilmedi: akışın dosyası rastgele baytlardır, önizleme
+  yalnız resimler içindir ve göndericinin istemcisi üretir (K12); akış mesajın oluştuğunu ve taramanın bittiğini (kutunun
+  "temiz" durumu) denetler.
+- *Düğüm değişimi:* sunucu bütünleştirme testinde gösterilir (`UploadTwoNodeTests`: kesilen parça ve parçanın ortasında giden
+  düğüm, tamamlama öteki düğümde; düzgün durdurma). Bu kaydın konusu değildir.
+
+Adlı sınır: küçük resmin kendi yüklemesi kesinti altında gösterilmedi (aynı yükleme modülünün tek parçalı yoludur).
+
+Kesinti akışlarının sonuçları. Masaüstünde d01–d05, web'de w01–w05 ilk koşudan başlayarak art arda beş
+gürültülü koşu geçti; başarısız ya da yinelenen koşu yok. Sessiz koşu (s02) iki yüzeyde de geçti: düğüm durgun parçayı logladı
+(olay 4012), yarıda kesilen ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderilen parça masaüstünde 54,2, web'de 60,8 sn'de
+kabul edildi (akışın sınırı 91 sn; kural yokken, 10 sn'lik kesintilerle, ilk istek ancak 324 sn sonra bitmişti: README). On iki koşunun hepsinde: parça baytları en çok
+104,32 MB (sınır 116,78), on iki parçanın her biri düğüme bir kez kabul ettirildi, paydaki dosyanın SHA-256'sı kaynağınkine eşit,
+dosyayı tek bir mesaj taşır, tarama `clean` bitti ve gönderenin kutusu "temiz" gösterdi.
+
+**İlk koşu kuralı bu akışlara uygulanmaz (planın girdisi).** Kaydın baştaki "durum değişikliğinden sonraki ilk koşu kayda
+girmez" kuralı süre ölçen koşular içindir; geçti/kaldı diyen kesinti akışlarında soğuk başlangıç yalnız başarısızlığı
+kolaylaştırır. Bu yüzden bir yapıdan ya da durum değişikliğinden sonraki ilk koşular da sayıldı: d01 (kabuğun ve web'in
+yapılarından ve m01'den sonra), w01 (web yüzeyinin ilk koşusu) ve s02 (sessiz kipin ilk ve tek koşusu).
+
+Hiçbir kabuk sert bitirilmedi (kesinti akışları kabuğu `--quit` ile kapatır); her koşudan sonra çalışan `yanki-desktop.exe`,
+`yanki-testnode.exe` ya da `yanki.exe` yoktu. Kayda girmeyen bir çağrı: 21:04:30Z'de sessiz koşunun ilk çağrısı (s01), benim
+betiğimin akış adlarını tek bir argüman olarak vermesi yüzünden düzeneğin argüman denetiminde durdu (akış listesini yazdı; düzenek
+bu durumda 2 ile çıkar, betiğin okuduğu kod 0'dı: geçme kararı kodla değil `results/*.json`'un `ok`'uyla verildi); düğüm, kabuk ya da tarayıcı başlamadı. Betik düzeltildi ve sessiz koşu s02 olarak yapıldı.
+Raporlar: `docs/m4-runs/desktop/<koşu>-cut-desktop.json`, `<koşu>-cut-web.json` (yerel yollar ve süreç kimlikleri taşımazlar);
+işlemci örnekleri karalama klasöründe kalır.
 
 | Yüzey | Koşu | Tür | Sonuç | Parça baytları (MB) | Her parça bir kez | SHA-256 aynı | Tarama | Not |
 |---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| masaüstü | d01 (20:40Z) | gürültülü | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,25 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 158,6 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,58 |
+| masaüstü | d02 (20:43Z) | gürültülü | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,24 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 129,6 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,58 |
+| masaüstü | d03 (20:45Z) | gürültülü | geçti | 104,21 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,26 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 148,4 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,51 |
+| masaüstü | d04 (20:48Z) | gürültülü | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,24 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 100,1 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,98 |
+| masaüstü | d05 (20:50Z) | gürültülü | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,24 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 118,0 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,98 |
+| web | w01 (20:52Z) | gürültülü | geçti | 104,32 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,37 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 121,7 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,53 |
+| web | w02 (20:55Z) | gürültülü | geçti | 104,32 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,37 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 133,8 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 1,78, `svchost` 1,08 |
+| web | w03 (20:57Z) | gürültülü | geçti | 104,32 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,37 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 130,7 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `svchost` 1,07, `vmmem` 0,69 |
+| web | w04 (21:00Z) | gürültülü | geçti | 104,26 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,30 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 113,4 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 0,60 |
+| web | w05 (21:02Z) | gürültülü | geçti | 104,26 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,31 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 126,3 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `svchost` 0,65, `vmmem` 0,47 |
+| masaüstü | s02 (21:05Z) | sessiz | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,25 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 154,9 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; sessiz: parça 3, ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderim 54,2 sn'de kabul edildi (sınır 91 sn), düğüm 1 durgun parça logladı (4012); yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 2,38, `svchost` 1,02 |
+| web | s02 (21:05Z) | sessiz | geçti | 104,26 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,31 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 170,0 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; sessiz: parça 3, ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderim 60,8 sn'de kabul edildi (sınır 91 sn), düğüm 1 durgun parça logladı (4012); yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 2,38, `svchost` 1,02 |
 
 ## 7. Satır 7: masaüstü bütçeleri
 
@@ -246,11 +525,69 @@ cd clients/apps/desktop
 DESKTOP_OUT=<kısa geçici klasör> node harness/measure.ts --recorded
 ```
 
-Henüz kaydedilmedi.
+Kaydedildi (2026-12-09, `m4-measure` bölüm C: m01 20:38:31–20:39:43Z; m02 21:16:05–21:17:16Z, m03 21:17:24–21:18:34Z). Koşullar
+bölüm 1'in "Masaüstü (6, 7)" sütunundadır. Komut yukarıdakidir (`DESKTOP_OUT` kısa geçici klasörün altında koşunun etiketi,
+`YANKIE2E_CONFIGURATION=Release`, 0-23'te, yanında işlemci örnekleyicisi); üç koşu aynı sunucu yapısı ve aynı kabuk derlemesiyle
+(`300cc7b3…`, m02 ve m03'ten önce yeniden okundu), aynı ortamla koştu. Her koşunun kendi beş ılık açılışı ve bir bellek koşusu
+vardır. Liderin 10. kararı "bir kez" demişti; lider bunu düzeltti: kaydın baştaki kuralı bu satıra da uygulanır, karar üç geçerli
+koşunun her bütçe için en kötüsüyle verilir (açılışta üç ortancanın en yükseği, bellekte üç toplamın en büyüğü). m02 ve m03 m01'in
+aynısı olarak yapıldı; m01 liderin kararıyla üçe girer. Kayıt dışı ilk koşu kuralının bu satırdaki okuması liderindir ve
+onaylıdır (planın "Liderin ölçüm kararları" girdisi): kural süre ölçen koşular içindir (soğuk önbellek sayıyı bozar); bütçelerde
+aracın kendi saymadığı soğuk ilk açılışı kuralı karşılar, bir derlemeden saniyeler sonra başlayan koşu yalnız aleyhe işler. m01
+kabuğun derlemesi bittikten 18 sn sonra (20:38:13 → 20:38:31Z), m02 web'in ikinci yapısından 5 sn sonra (21:16:00 → 21:16:05Z)
+başladı; açılışta en kötü koşu m01'dir. Düğüm ürün düğümüdür (`yanki.exe`, `api,worker,search`). Raporlar: `docs/m4-runs/desktop/m01-budgets.json`,
+`m02-budgets.json`, `m03-budgets.json` (işlemci ve grafik kartı model adları ve örneklerdeki öteki süreçlerin adları çıkarıldı; tam
+kopya karalama klasöründe).
+
+**Geçerlilik.** Bir bütçe koşusu, aracın ölçtüğünü uygulayamadığında geçersizdir: araç kayıtlı kipte bitmedi ya da beş ılık açılışı
+ve beş konuşmalı bellek koşusunu yazmadı, pencere bölümün yazdığı durumda değildi (açılışlarda gizli, bellekte ekran dışında
+odaksız), ya da M3'ün yabancı süreç kuralı düştü: beş ılık açılış boyunca örnekleyicinin 5 sn'lik bir örneğinde koşuya ait olmayan
+bir süreç bir mantıksal işlemci ya da daha fazlasını kullandı. `vmmem` ve Windows Search için M3 kaydının 4.2'sindeki kural
+geçer: ardışık iki örnekte ≥ 1 ya da tek örnekte ≥ 2 mantıksal işlemci koşuyu atar, 1–2 arasındaki tek örnek tutar ve yazılır.
+Bu geçerlilik tanımı m01–m03 görüldükten sonra yazıldı (bölüm C'nin devamı; önceki metin ne geçersiz kıldığını söylemiyordu);
+ilk yazımı `vmmem` ve Windows Search'ü yükleri ne olursa olsun istisna sayıyordu, bu M3'ün kuralı değildir ve düzeltildi. Hiçbir
+koşunun kararı değişmez: açılışlarda örnekleyicide `vmmem` en çok 0,47'dir. Üç koşu da geçerlidir: üçü de bitti ve bütün alanlarını yazdı, pencereler yukarıdaki durumdaydı, açılışlar
+sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabancı süreç yoktu (aracın kendi anlık örneklerinde
+istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
+gerekmedi.
+
+**Satır 7: sağlandı**, belleği aşağıdaki koşulla ölçülmüş olarak (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`,
+2026-12-10). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
+1,0). Açılış süreç başlatmadan ilk satırın boyanmasınadır (sürecin kendi başlangıç zamanından ölçülen ortancalar 706, 676,
+699 ms). Bellek: beş konuşma açıldıktan sonra süreç ağacının özel çalışma kümeleri toplamı 135,4, 137,8, 136,6 MB; en büyüğü
+**137,8 MB** (m02; sınır 300). Koşulu: beş birebir konuşma; her açılışta akışta çizilen mesaj satırı 4, 4, 4, 3, 4 (üç koşuda
+da aynı, raporun `result.memory.opened`'ı; akış sanal listedir, bu sayı sayfadaki satırdır, konuşmanın uzunluğu değildir);
+düzeneğin tohumu 26 kullanıcı, kişi başına 6–8 birebir sohbet, 3000 mesaj, grup ve kanal yok (`rig.ts`). Açılan konuşmaların kaç
+mesaj tuttuğu raporda yoktur (tohumun ortalaması konuşma başına yaklaşık 33 mesajdır). Liderin kararıyla satırın yazımı ("beş
+konuşma açıldıktan sonra") karşılanmıştır. Adlı sınır: uzun geçmişle ve medyayla 300 MB'a kalan aralık ölçülmedi. Sonraki
+masaüstü paketi ölçüm aracına açtığı konuşmaların mesaj sayısını yazdırır ve uzun geçmişli konuşmaları açtırır; sayı sınırın
+yarısını geçerse satır yeniden açılır. Her koşuda 8 süreç (kabuk ve 7 WebView2 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı).
+Pencere: her koşuda açılışlarda gizli (`--test-hidden`; sayfa ilk satırda `visibilityState=visible` dedi), bellekte ekranların
+dışında odaksız gösterilmiş (kabuğun yoklaması: görünür, önde değil, konum 20000, 20000). Çizim üçünde de donanımla (WebView2'nin
+GPU birleştirmesi `enabled`).
+
+Açılışlar sırasında makine. m01 (20:38:51–20:39:20Z): örnekleyicinin 5 sn'lik örneklerinde 0-23. işlemcilerin toplam yükü 0,5–2,8
+mantıksal işlemciydi (koşunun kendi süreçleri dahil); 0,5 mantıksal işlemciye varan süreç yoktu; yabancı süreçlerin en yükseği
+`vmmem` (laboratuvar sanal makineleri) 0,47, Defender'ın motoru (`MsMpEng`) 0,29, bir donanım yardımcı hizmeti 0,22. Aracın kendi
+anlık örnekleri her açılıştan önce ve sonra makinenin %8–19'unu meşgul okudu; en meşgul öteki süreç `vmmem`, en çok makinenin
+%3,9'u (~1,25 mantıksal işlemci, 20:39:08Z, üçüncü ılık açılıştan sonra), `SearchIndexer` en çok %1,9 (20:39:14Z, dördüncüden
+sonra). Beşinci açılışın (507 ms) ötekilerden kısa olmasının nedeni bu kayıtta bilinmiyor; ortancayı değiştirmez. m02
+(21:16:24–21:16:53Z): 0-23'ün toplam yükü 1,0–2,2 mantıksal işlemci; yabancıların en yükseği `MsMpEng` 0,30, donanım yardımcı
+hizmeti 0,24, `vmmem` 0,20; aracın anlık örnekleri makineyi %1–24 meşgul okudu, en meşgul öteki süreç en çok %1,6 (~0,51 mantıksal
+işlemci, donanım yardımcı hizmeti). m03 (21:17:42–21:18:11Z): 0-23'ün toplam yükü 0,4–1,7 mantıksal işlemci; yabancıların en
+yükseği `MsMpEng` 0,32, donanım yardımcı hizmeti 0,23; aracın anlık örnekleri makineyi %0–13 meşgul okudu, en meşgul öteki süreç en
+çok %1,4 (~0,45 mantıksal işlemci, aynı hizmet).
+
+Sınama derlemesinin ürün derlemesinden farkı, aracın yazdığı gibi:
+
+> test switches (data folder under the run, in-memory registry in place of the policy key reads, recorded notifications and links), a DevTools debugging port opened on every start (--test-debug-port; the harness attaches through it after the first paint to read the time and to open the conversations), one more page script that times the first row (main.rs TEST_MEASURE_SCRIPT), log lines with addresses; the window is started with --test-hidden, so the shell does not show it at the first paint as the product does (for memory the harness shows it afterwards, off-screen, see window). None of these differences is quantified by this tool. The product build is not used: it is never started on this machine and has no port to drive it.
 
 | Koşu | Açılış ortancası (sn) | Özel çalışma kümeleri (MB) | Çalışma kümesi toplamı (MB) | Özel bayt (MB) | Çizim | Not |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| m01 (20:38Z) | 0,724 (746, 724, 735, 721, 507 ms) | 135,4 | 471,6 | 289,5 | donanım | `--recorded`; açılışta pencere gizli, bellekte ekran dışında odaksız gösterilmiş; WebView2 158.0.4370.61; açılışlar sırasında 0,5 mantıksal işlemciye varan süreç yok (yabancıların en yükseği `vmmem` 0,47); sınama derlemesi `300cc7b3…`; geçerli |
+| m02 (21:16Z) | 0,695 (751, 775, 695, 652, 673 ms) | 137,8 | 470,3 | 290,0 | donanım | `--recorded`; m01 gibi; açılışlar sırasında 0,5 mantıksal işlemciye varan süreç yok (yabancıların en yükseği `MsMpEng` 0,30); geçerli |
+| m03 (21:17Z) | 0,717 (780, 717, 689, 712, 760 ms) | 136,6 | 469,1 | 290,8 | donanım | `--recorded`; m01 gibi; açılışlar sırasında 0,5 mantıksal işlemciye varan süreç yok (yabancıların en yükseği `MsMpEng` 0,32); geçerli |
+| **en kötüsü** | **0,724** (m01) | **137,8** (m02) | | | | karar bunlarla verilir |
 
 ## 8. Kayıtlı koşuların sırası
 
