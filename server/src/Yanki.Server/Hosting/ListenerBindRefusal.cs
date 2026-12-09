@@ -210,7 +210,8 @@ internal static partial class ListenerBindReporting
         }
 
         string line = Describe(refusal, PointsOf(services), reading);
-        LogBindRefused(services.GetRequiredService<ILogger<ListenerBindRecorder>>(), line);
+        ILogger<ListenerBindRecorder> logger = services.GetRequiredService<ILogger<ListenerBindRecorder>>();
+        LogBindRefused(logger, line);
         return new ListenerBindRefusedException(line, exception);
     }
 
