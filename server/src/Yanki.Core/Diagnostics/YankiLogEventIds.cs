@@ -59,6 +59,12 @@ public static class YankiLogEventIds
     /// <summary>M4 (m4-lab2-findings): the node is ready again.</summary>
     public const int ReadinessReady = OperationsFirst + 57;
 
+    /// <summary>
+    /// M4 (m4-lab2-findings, fix round): a failing readiness check threw; its exception, written once with the change line
+    /// (<see cref="ReadinessNotReady"/>) at Information, so the JSON log keeps the message and the stack.
+    /// </summary>
+    public const int ReadinessCheckThrew = OperationsFirst + 58;
+
     /// <summary>m3-admin-api: the admin endpoints (3900–3999).</summary>
     public const int AdminFirst = 3900;
 

@@ -21,7 +21,9 @@ namespace Yanki.Server.Endpoints;
 /// So a flapping check writes at most one change line per minute, and each line says how often it changed.</para>
 /// <para>The reasons are the checks' own descriptions, as the anonymous answer gives them: no account, server or database
 /// name (m4-lab-findings (c)). A check that threw has the exception's message as its description; that message is not
-/// written (it may name a server or an account), only the exception's type.</para>
+/// written in the change line (it may name a server or an account), only the exception's type. The exception itself, with
+/// its message and stack, is written once with the change line at Information (<see cref="YankiLogEventIds.ReadinessCheckThrew"/>:
+/// the node's JSON log, never the Application log), so that an exception nobody expected can still be diagnosed.</para>
 /// <para>A healthy answer while the node is known ready costs one volatile read; the lock is taken only while the node is
 /// not ready or its state is changing.</para>
 /// </remarks>
@@ -85,8 +87,12 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
                         string checks = Describe(report);
                         int changes = Changes();
                         LogNotReady(logger, checks, changes);
+                        LogThrown(report);
                         _changeLineAt = now;
                         _lineAt = now;
+
+                        // The node was ready in between: the reminder counts from the start of this stretch.
+                        _notReadySince = _stretchSince;
                     }
                     else if (now - _lineAt >= ReminderInterval)
                     {
@@ -144,6 +150,7 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
 
                 string checks = Describe(report);
                 LogNotReady(logger, checks, changed);
+                LogThrown(report);
             }
 
             _written = current;
@@ -159,6 +166,23 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
         int changes = _changes;
         _changes = 0;
         return changes;
+    }
+
+    /// <summary>
+    /// Writes, with a change line, each failing check that threw, with its exception (at Information: the JSON log, not the
+    /// Application log). The change line names only the exception's type and the framework's own per-check line is kept out
+    /// of the log (<see cref="Logging.YankiLogging.IsProbeCheckLine"/>), so this is where the message and the stack of an
+    /// exception nobody expected can be found; once per change, never per probe.
+    /// </summary>
+    private void LogThrown(HealthReport report)
+    {
+        foreach ((string name, HealthReportEntry entry) in report.Entries)
+        {
+            if (entry.Status == HealthStatus.Unhealthy && entry.Exception is { } thrown)
+            {
+                LogCheckThrew(logger, name, thrown);
+            }
+        }
     }
 
     private static string FailingNames(HealthReport report)
@@ -203,6 +227,10 @@ internal sealed partial class ReadinessLog(ILogger logger, TimeProvider time)
     [LoggerMessage(EventId = YankiLogEventIds.ReadinessStillNotReady, Level = LogLevel.Warning,
         Message = "The node is still not ready after {Minutes} minutes (/readyz answers 503): {Checks}. Changes since the last readiness line: {Changes}.")]
     private static partial void LogStillNotReady(ILogger logger, long minutes, string checks, int changes);
+
+    [LoggerMessage(EventId = YankiLogEventIds.ReadinessCheckThrew, Level = LogLevel.Information,
+        Message = "The readiness check {Check} failed with an exception (the readiness line names only its type).")]
+    private static partial void LogCheckThrew(ILogger logger, string check, Exception exception);
 
     [LoggerMessage(EventId = YankiLogEventIds.ReadinessReady, Level = LogLevel.Information,
         Message = "The node is ready again (/readyz answers 200), {Seconds} seconds after it last became not ready. Changes of the failing checks since the last readiness line: {Changes}.")]

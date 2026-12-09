@@ -93,12 +93,18 @@ public sealed class ReadinessLogTests
         // Ready for one probe while the node stays not ready otherwise: said once the spacing has passed, not at the reminder.
         _time.Advance(ReadinessLog.ChangeSpacing);
         log.Observe(Report(("sql", HealthStatus.Unhealthy, "down")));
+        _time.Advance(TimeSpan.FromSeconds(30));
         log.Observe(Healthy());
         Probe(log, Report(("sql", HealthStatus.Unhealthy, "down")), times: 70);
         Assert.Equal(
             [YankiLogEventIds.ReadinessNotReady, YankiLogEventIds.ReadinessNotReady],
             _logger.Lines.Skip(3).Select(static l => l.Id));
         Assert.Contains("since the last readiness line: 2.", _logger.Lines[^1].Text, StringComparison.Ordinal);
+
+        // The reminder counts from the end of the dip (30 s after the first not-ready line), not from before it.
+        Probe(log, Report(("sql", HealthStatus.Unhealthy, "down")), times: 600);
+        Assert.Equal(YankiLogEventIds.ReadinessStillNotReady, _logger.Lines[^1].Id);
+        Assert.Contains("still not ready after 10 minutes", _logger.Lines[^1].Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -113,9 +119,21 @@ public sealed class ReadinessLogTests
             },
             TimeSpan.Zero));
 
-        string text = Assert.Single(_logger.Lines).Text;
+        Assert.Equal([YankiLogEventIds.ReadinessNotReady, YankiLogEventIds.ReadinessCheckThrew], _logger.Lines.Select(static l => l.Id));
+        string text = _logger.Lines[0].Text;
         Assert.Contains("sql: the check failed with InvalidOperationException", text, StringComparison.Ordinal);
         Assert.DoesNotContain("corp", text, StringComparison.OrdinalIgnoreCase);
+
+        // The exception itself is kept once, below Warning (the JSON log, not the Application log), so its cause can be found.
+        Assert.Equal(LogLevel.Information, _logger.Lines[1].Level);
+        Assert.Same(thrown, _logger.Lines[1].Exception);
+        log.Observe(new HealthReport(
+            new Dictionary<string, HealthReportEntry>
+            {
+                ["sql"] = new(HealthStatus.Unhealthy, thrown.Message, TimeSpan.Zero, thrown, null),
+            },
+            TimeSpan.Zero));
+        Assert.Equal(2, _logger.Lines.Count);
     }
 
     private void Probe(ReadinessLog log, HealthReport report, int times)
@@ -134,7 +152,7 @@ public sealed class ReadinessLogTests
 
     private sealed class KeepLogger : ILogger
     {
-        public List<(int Id, LogLevel Level, string Text)> Lines { get; } = [];
+        public List<(int Id, LogLevel Level, string Text, Exception? Exception)> Lines { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -142,6 +160,6 @@ public sealed class ReadinessLogTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Lines.Add((eventId.Id, logLevel, formatter(state, exception)));
+            Lines.Add((eventId.Id, logLevel, formatter(state, exception), exception));
     }
 }
