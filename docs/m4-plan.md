@@ -1771,6 +1771,43 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - **`main` doğrulandı**: `03b10117`'nin ağacı, bütün .NET takımının yeşil koştuğu dal ucuyla aynıdır (sözleşme 150,
   bütünleştirme 853, arama 103, birim 812, yük araçları 78; 20 atlanan); istemciler ve kabuk `4f08bd3f`'ten beri
   değişmedi.
+- **CI, `260c6bad`: baştan sona yeşil** (masaüstü iş akışı dahil; teker teker koşan sunucu işi: altı yeşil, bir
+  kırmızı; yeniden yazılan plan kararlılığı testleri koşucuda da geçti).
+- **Kayıtlı ölçüm 2026-12-09'da başladı (liderin kararı).** Plan "2026-12-10'dan sonra" diyordu; nedeni yalnız pilot
+  haftasıydı. Pilot 2026-12-09 02:03Z'de makinenin yeniden başlamasıyla kesin olarak durdu (kapısı ayrılmış aralıkta) ve
+  makinede bizden başka iş koşmuyor. Ölçüm `m4-measure` dalında, tek çalışma ağacında ve sırayla üç bölümdür (A veri
+  adımları, B satır 8, C masaüstü); kaydı sonunda bağımsız bir okuyucu ham dosyalarla karşılaştırır. Liderin bu ölçüm
+  için kararları: yedek, ölçümün veritabanına yazdığı her şeyden önce alınır (yalnız kopya, sistem diskine; M4
+  kapanınca silinir); göç ve dizinlerin biçim 5'e yeniden kurulması paketin görevinde sırayla emredildi; satır 8'de ilk
+  koşu kayda girmez, kayda girenler yapılış sırasıyla ilk üç geçerli koşudur, hiçbir koşu daha iyisiyle değiştirilmez.
+  Bölüm A bitti (kayıt dalda; birleşince buraya özetiyle yazılır): göç 6,7 sn, yedek doğrulandı, iki dizin yeniden
+  kuruldu (2 saat; 8. bölümdeki 30–45 dakikalık tahmin yanlıştı, tutulan veritabanında 50 değil 115,5 milyon mesaj var).
+- **`m4-testnode-runtime` birleşti: ölçen düğüm ürün gibi koşar** (yazıldı, bağımsız okundu, düzeltildi). Bölüm B'nin
+  kayıt dışı ilk koşusunda yükleme yükü tuttu (360 / 360 yükleme, telde 124,71 MB/sn) ama onay p99'u sınırı aştı
+  (fan-out 34,05, sohbet 33,79 ms; sınır 30), evrenin içinde ve dışında aynı. Mühendis kayda hiçbir koşu almadan durdu ve
+  nedenini buldu: satır 8'i ölçen sınama düğümü **iş istasyonu çöp toplamasıyla ve tek yığınla** koşuyordu (yaklaşık
+  1.362 saniyede 801 toplama, 33,3 sn duraklama, en uzunu 124 ms); ürün sunucu çöp toplamasıyla ve uyarlanır kip kapalı
+  koşar (M3'ün düğümü aynı taban yükte: 16 yığın, 34 toplama, 1,97 sn). Sınama düğümünün projesi ürününkinden başka bir
+  SDK kullanıyordu. Başka çalışma zamanı ayarıyla alınan ölçüm ürünün ölçümü değildir: araç düzeltildi, ölçüm ondan
+  sonra sürer. Yapılan: sınama düğümü ürünün SDK'sıyla derlenir, derlenmiş iki çalışma zamanı yapılandırması bayt bayt
+  aynıdır ve bir test ikisini karşılaştırıp ayrışan özelliği adıyla söyler (düzeltmeden önce düştü); ürünün proje
+  dosyası ve derlenmiş yapılandırması değişmedi; çalışma zamanına ya da ana makineye ulaşan 41 proje özelliğinde fark
+  yok; yük raporu sunucu programını, düğümün toplama kipini, yığın sayısını, uyarlanır kipi, işlemci sayısını ve
+  sürücünün ortamındaki çalışma zamanı değişkenlerinin adlarını yazar; `docs/load-tools.md` kalan farkların hepsini tek
+  yerde adlandırır. Küçük tanı koşusunda (kayıt değildir) sınama düğümü 12 işlemcide 12 yığınla, ürünün programıyla aynı
+  kipte koştu.
+  **Liderin kararları (satır 8'in kaydı için):** kayıtlı bir koşuda düğümün toplama kipi sunucu, uyarlanır kipi kapalı,
+  yığın ve işlemci sayısı maskesindeki işlemci sayısına eşit olmalıdır; değilse koşu **geçersizdir** (ürünün o
+  işlemcilerdeki yapılandırması ölçülmemiştir; maske süreç başladıktan sonra kurulduğu için bu bir yarıştır ve rapor
+  kimin kazandığını gösterir). Koşulların satırı sürücünün ortamındaki çalışma zamanı değişkenlerinin adlarını yazar ve
+  hangisinin çalışma zamanını değiştirdiğini söyler. Düzeltmeden önceki ilk koşu tabloda "düzeltmeden önce, kayıt dışı"
+  olarak kalır; küme düzeltilmiş araçla yeniden başlar (yeni bir kayıt dışı ilk koşu, sonra ilk üç geçerli koşu;
+  veritabanının sürüm sınırı altında kalan yeri en çok yedi koşuya yeter). Bölüm A'nın sayıları `260c6bad` yapısında
+  kalır (okumalar ve göç sınama düğümünü kullanmaz); B ve C yeni yapıda koşar ve kayıt bunu yazar.
+  Masaüstü iş akışının kapsamına sınama düğümü eklendi (kabuğun akışları onu başlatır; kapsamda yoktu).
+- **`main` doğrulandı**: `1c573aa2`'nin ağacı, bütün .NET takımının yeşil koştuğu dal ucuyla aynıdır (sözleşme 150,
+  bütünleştirme 853, arama 103, birim 812, yük araçları 79; 20 atlanan); web akışları yazarın ucunda 45 / 45 geçti
+  (sonraki tek değişiklik belge ve küme aracının rapor yazıcısıdır); kabuğun akışları CI'da ve ölçümün C bölümünde koşar.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
