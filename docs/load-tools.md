@@ -1039,6 +1039,46 @@ sürümü `scanner_proofs`'tan rapora yazılır. Sağlayıcı yoksa kanıt yapı
 `--scanner stand-in` ile yapılır: arabelleğin her baytını okuyan, hiçbir sağlayıcıyı çağırmayan yedektir ve sapma olarak
 yazılır. Makinenin kendi gerçek zamanlı koruması paya yazılan dosyaları da tarar. Bu makinenin durumudur, rapor onu ayırmaz.
 
+**Sınama düğümü ürün gibi koşar** (`m4-testnode-runtime`, 2026-12-09). Sınama düğümünün çalışma zamanı yapılandırması
+ürününkidir. Proje ürünün SDK'sıyla (`Microsoft.NET.Sdk.Web`; sunucu çöp toplayıcısı oradan gelir) derlenir ve ürünün
+projesinin kendi yazdığı tek çalışma zamanı özelliğini (`GarbageCollectionAdaptationMode` 0, DATAS kapalı) o da yazar. Derlenmiş
+`yanki-testnode.runtimeconfig.json` `yanki.runtimeconfig.json` ile bayt bayt aynıdır (Debug ve Release). Bunu
+`TestNodeRuntimeConfigurationTests` (`Yanki.LoadTools.Tests`) denetler: iki derlenmiş dosyayı (`configProperties` ve
+çerçeveler dahil bütün `runtimeOptions`) özellik özellik karşılaştırır ve farklı olanı adıyla söyler. Bundan önce sınama
+düğümü iş istasyonu çöp toplayıcısıyla, tek yığınla koşuyordu. Satır 8'in kayda geçmemiş ilk koşusu ürünü değil bunu ölçtü
+(801 gen0 toplama, 33.344 ms duraklama; M3'ün düğümü aynı taban yükte 16 yığınla 34 gen0, 1.965 ms).
+Ürünle karşılaştırılan başka her şey ve sonucu:
+- Çalışma zamanına ya da konağa ulaşan proje özellikleri aynıdır: katmanlı derleme ve PGO, eşzamanlı toplama, bellek tutma
+  (`RetainVM`), küreselleştirme, iş parçacığı havuzu, uygulama bildirimi, platform, `UseAppHost`, `SelfContained`,
+  `Optimize`. İkisinde de hiçbiri yazılmamıştır, SDK'nın varsayılanıdır (Release'te `dotnet msbuild -getProperty` ile
+  karşılaştırıldı).
+- Sürücü iki tür düğümü aynı yoldan başlatır (`NodeHost.Prepare`). Ortam aynıdır: sürücününkinden `YANKI*`, `Yanki__*`,
+  `YANKILOAD_*`, `YANKICLUSTER_*`, `ASPNETCORE_ENVIRONMENT` ve `DOTNET_ENVIRONMENT` silinir, bağlantı dizesi ve PFX parolası
+  eklenir. Çalışma zamanı yapılandırmasını ezen `DOTNET_*`/`COMPlus_*` değişkenleri (ör. `DOTNET_gcServer`,
+  `DOTNET_GCHeapCount`) ikisine de aynı geçer. Kayıtlı koşunun sürücüsü onların yokluğunu denetler, raporun alanları da
+  etkilerini yazar. Komut satırı (`serve`, `Production`, veri klasörü, `--urls` geri döngüde), günlük düzeyi ve hedefleri
+  (dosya, Information; konsol ve olay günlüğü kapalı) aynıdır. Maske aynıdır: `load`'da düğümlere ayrılan bütün çekirdekler,
+  süreç başladıktan sonra verilir (yukarıdaki yarış ikisi için de geçerlidir). Öncelik ikisine de verilmez.
+- Sınama düğümünün amacı olan farklar kalır: tarayıcının kanıtı (`--testnode-scanner amsi-measure`: gerçek AMSI çağrısı,
+  kanıtın örneği zararsız işaret, işaretle biten arabellek zararlı sayılır; web akışlarında `fake` ve `--scan-hold-file`),
+  dosya ölçüleri (`--testnode-files-dump`: `Yanki.Files` ölçerini dinleyen bir `MeterListener`) ve sürücü için pay
+  durumunun okunması (`IFileShareStatus` 10 ms'de bir).
+- Açılışta sınama düğümü kendi seçeneklerini ayırır. Barındırmanın `HostBuilding` tanı olayına abone olur (yalnız
+  `Microsoft.Extensions.Hosting` dinleyicisine, istek başına olaylara değil) ve konağa geri döngü korumasını
+  (`LoopbackGuardService`) ekler. Sonra ürünün `Program.Main`'ini kalan bağımsız değişkenlerle çağırır. Bileşim kökü, modüller,
+  Kestrel ve yapılandırma ürününkidir.
+- Süreç ve giriş derlemesinin adı `yanki-testnode`'dur. Sürücü süreci bu adla bulur. Konağın uygulama adı da budur. Veri
+  korumanın adı sabittir, düğümün sürüm dizesi ortak sürüm önekinden gelir.
+- Sınama düğümünün değil, dosya yükünün kendisinin olanlar da vardır: roller `api,worker` (tarama işçi rolündedir),
+  `Yanki:Files:ShareUnc` ve `ScanWithAmsi=true`. Aynı yükü `yanki.exe` taşısaydı bunları o da alırdı.
+
+Rapor her koşu için düğümün nasıl koştuğunu yazar: `serverProgram` (düğüm 0'ın programı) ve `server.runtime` altında
+`gcMode`, `gcHeaps`, `gcDynamicAdaptationMode` (çalışma zamanının kendi bildirdiği `GCDynamicAdaptationMode`, 0 = DATAS kapalı;
+bildirmediyse `null`) ve `processorCount`. Kaos raporundaki her düğümün özeti de aynı alanları taşır. Kayıtlı koşunun koşullar satırı bunları
+alıntılar. Bunlar yeni bir geçerlilik kuralı değildir. Değişiklikten sonraki küçük ölçekli tanıda (aşağıdaki ölçek, 10 yuva,
+düğüm 12 mantıksal işlemcide; kayda geçmez) dosya yükündeki sınama düğümü de, aynı çekirdeklerdeki dosyasız yükte `yanki.exe`
+de `server`, 12 yığın, `gcDynamicAdaptationMode` 0 ve `processorCount` 12 raporladı.
+
 **Göç süresi: `yanki-cluster migration [--expect <göç>]... [--poll-ms 250] [--report <dosya>]`.** Kümenin düğümlerini
 durdurur. Bu yapının bekleyen göçlerinin tam olarak `--expect`'in adladıkları olduğunu denetler (varsayılan M4'ünkü; değilse
 hiçbir şey uygulamaz). Ürünün `yanki migrate`'ini çalıştırır (bağlantı dizesi ortamdan). Okumaları `master`'a açılan tek
