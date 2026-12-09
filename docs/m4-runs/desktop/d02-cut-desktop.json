@@ -1,0 +1,105 @@
+{
+  "scenario": "cut-desktop",
+  "started": "2026-12-09T20:43:40.716Z",
+  "node": "test",
+  "surface": "desktop",
+  "cutMode": "loud",
+  "fileBytes": 100000000,
+  "partBytes": 8388608,
+  "parts": 12,
+  "limitBytes": 116777216,
+  "partBodyBytesAtProxy": 104194304,
+  "clientBytesAtProxy": 104241990,
+  "partAttempts": 14,
+  "cutAttempts": [
+    {
+      "part": 3,
+      "cut": "mid-part",
+      "bodyBytes": 4194304
+    },
+    {
+      "part": 8,
+      "cut": "between-parts",
+      "bodyBytes": 0
+    }
+  ],
+  "acceptedPerPart": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "6": 1,
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 1,
+    "12": 1
+  },
+  "deliveredPerPart": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "6": 1,
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 1,
+    "12": 1
+  },
+  "completes": [
+    {
+      "nodeStatus": 200,
+      "delivered": false
+    },
+    {
+      "nodeStatus": 200,
+      "delivered": true
+    }
+  ],
+  "cuts": [
+    {
+      "place": "mid-part",
+      "silent": false,
+      "nodeSocketsKept": 0,
+      "seconds": 30.011,
+      "socketsDestroyed": 15,
+      "refusedWhileDown": 13,
+      "part": 3,
+      "partBytesReceived": 4194304
+    },
+    {
+      "place": "between-parts",
+      "silent": false,
+      "nodeSocketsKept": 0,
+      "seconds": 30.008,
+      "socketsDestroyed": 2,
+      "refusedWhileDown": 8,
+      "part": 8,
+      "partBytesReceived": 0
+    },
+    {
+      "place": "complete",
+      "silent": false,
+      "nodeSocketsKept": 0,
+      "seconds": 30.008,
+      "socketsDestroyed": 8,
+      "refusedWhileDown": 19,
+      "nodeStatus": 200
+    }
+  ],
+  "sourceSha256": "f6411e0fc5b62243aef236b301057f355adf5f09881ee4781bd95a1bb2d82701",
+  "shareSha256": "f6411e0fc5b62243aef236b301057f355adf5f09881ee4781bd95a1bb2d82701",
+  "filesOfThatSizeOnShare": 1,
+  "messagesCarryingTheFile": 1,
+  "newMessage": true,
+  "attachmentState": "ATTACHMENT_STATE_CLEAN",
+  "attachmentSize": "100000000",
+  "secondsChosenToClean": 129.643,
+  "ok": true,
+  "seconds": 134.341
+}
