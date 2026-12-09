@@ -4,6 +4,7 @@
 // that was open and has no row, a row without a completed audit, a mismatch, a send the user left
 // failed, a report that could not be read or that says the audit was off: each fails the day, in
 // words. Nothing here retries, smooths or drops a row.
+import { homedir, hostname } from 'node:os';
 import type { JournalEvent } from './journal.ts';
 import type { PilotPerson } from './layout.ts';
 
@@ -44,6 +45,8 @@ export interface DayInput {
   readonly report: DayReport | { readonly error: string };
   /** The pilot's first UTC day: its row is the baseline (no traffic of the pilot before it). */
   readonly firstDay?: string;
+  /** The work folder: a path under it is written relative to it, any other path is left out. */
+  readonly work?: string;
 }
 
 export interface PersonDay {
@@ -73,6 +76,11 @@ export interface DayRow {
    * never failing the day by itself.
    */
   readonly failuresMet: number;
+  /**
+   * Set when the row was read by the `report` command after the run had ended (the supervisor was
+   * not running; `report` brought the pilot's node up on a port of its own for the reading).
+   */
+  readonly readBy?: 'report';
   /** Set when a failed first reading was read again before the row stood (its first reasons). */
   readonly reread?: { readonly firstReadAt: string; readonly firstReasons: readonly string[] };
   readonly readAt: string;
@@ -106,8 +114,97 @@ function text(value: unknown): string {
     : JSON.stringify(value);
 }
 
-/** What the journal says about interruptions that day, one line each. */
-export function interruptionsOf(events: readonly JournalEvent[]): string[] {
+/** The names of this machine and its user (a LocalDB error names the server `<machine>\LOCALDB#…`). */
+export function machineNames(): string[] {
+  const names = [
+    hostname(),
+    process.env.COMPUTERNAME,
+    process.env.USERDOMAIN,
+    process.env.USERNAME,
+  ].filter(
+    (name): name is string =>
+      name !== undefined && name.length >= 3 && !OWN_WORDS.has(name.toLowerCase()),
+  );
+  return [...new Set(names.map((name) => name.toLowerCase()))];
+}
+
+/**
+ * Words of the tool's own texts (roles, reasons, LocalDB's names): a machine or an account with
+ * such a generic name is not replaced, or it would garble a row's reasons.
+ */
+const OWN_WORDS = new Set([
+  'admin',
+  'administrator',
+  'client',
+  'clients',
+  'seat',
+  'seats',
+  'node',
+  'pilot',
+  'person',
+  'people',
+  'server',
+  'session',
+  'user',
+  'users',
+  'yanki',
+  'local',
+  'localdb',
+  'system',
+]);
+
+/** This user's own folders, longest first (LocalDB's instances live under the local one). */
+export function homeFolders(): string[] {
+  const folders = [
+    process.env.LOCALAPPDATA,
+    process.env.APPDATA,
+    process.env.USERPROFILE,
+    homedir(),
+  ].filter((folder): folder is string => folder !== undefined && folder.length > 3);
+  return [...new Set(folders)].sort((a, b) => b.length - a.length);
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** `folder` as a pattern source matching it with either slash, or null for an empty folder. */
+function folderSource(folder: string): string | null {
+  const parts = folder.split(/[\\/]+/).filter((part) => part !== '');
+  return parts.length === 0 ? null : parts.map(escapeRegExp).join('[\\\\/]+');
+}
+
+/**
+ * Text for a row that goes into a public document: a path under the work folder is written
+ * relative to it (`{work}\node\logs`), any other absolute path of this machine is left out (a path
+ * under the user's own folders whole, also where a folder name holds a space), and so is the
+ * machine's or its user's name (`{machine}`).
+ */
+export function withoutMachinePaths(
+  text: string,
+  work?: string,
+  names: readonly string[] = machineNames(),
+  homes: readonly string[] = homeFolders(),
+): string {
+  let out = text;
+  const workSource = folderSource(work ?? '');
+  if (workSource !== null) out = out.replace(new RegExp(workSource, 'gi'), '{work}');
+  // The rest of a path: a space continues it when the next word still holds a slash
+  // (`C:\Program Files\x`); a colon ends it (`C:\x.txt: denied`).
+  const rest = String.raw`(?:[^\s;,'"()|:]|\s+(?=[^\s;,'"()|:]*[\\/]))*`;
+  // The user's own folders are matched whole first: a profile named after a person may hold a
+  // space before any slash.
+  for (const home of homes) {
+    const source = folderSource(home);
+    if (source !== null) out = out.replace(new RegExp(source + rest, 'gi'), '{a path}');
+  }
+  // Drive paths (C:\..., C:/...) and UNC paths (\\server\share...).
+  out = out.replace(new RegExp(String.raw`(?:\b[A-Za-z]:[\\/]|\\\\)` + rest, 'g'), '{a path}');
+  for (const name of names)
+    out = out.replace(new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`, 'gi'), '{machine}');
+  return out;
+}
+
+/** What the journal says about interruptions that day, one line each (no machine path). */
+export function interruptionsOf(events: readonly JournalEvent[], work?: string): string[] {
   const lines: string[] = [];
   for (const event of events) {
     const time = event.at.slice(11, 16);
@@ -134,7 +231,7 @@ export function interruptionsOf(events: readonly JournalEvent[]): string[] {
     else if (event.kind === 'upgrade')
       lines.push(`${time} upgraded ${text(event.from)} -> ${text(event.to)}`);
   }
-  return lines;
+  return lines.map((line) => withoutMachinePaths(line, work));
 }
 
 /** The builds that ran that day (each node start, and the one running when the day began). */
@@ -249,7 +346,7 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
     readAt: input.readAt,
     final: input.final,
     verdict: reasons.length === 0 ? 'clean' : 'failed',
-    reasons,
+    reasons: reasons.map((reason) => withoutMachinePaths(reason, input.work)),
     enabled,
     expected: watched.length,
     signedIn: people.filter((person) => person.signedIn).length,
@@ -258,7 +355,7 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
     mismatches: sum((row) => row.mismatches),
     failedOperations: sum((row) => row.failedOperations),
     otherRows: others.length,
-    interruptions: interruptionsOf(input.events),
+    interruptions: interruptionsOf(input.events, input.work),
     builds: buildsOf(input.events, runningAtStart),
     people,
   };
@@ -271,7 +368,11 @@ function reasonsOf(row: DayRow): string {
       : [
           `yeniden okundu; ilk okuma ${row.reread.firstReadAt}: ${row.reread.firstReasons.join('; ') || '-'}`,
         ];
-  return [...row.reasons, ...reread].join('; ');
+  const byHand =
+    row.readBy === 'report'
+      ? [`koşu bittikten sonra \`report\` ile okundu (${row.readAt}), gözetmen yazmadı`]
+      : [];
+  return [...row.reasons, ...reread, ...byHand].join('; ');
 }
 
 /** The record's table (docs/m3-pilot.md), one line per day. */

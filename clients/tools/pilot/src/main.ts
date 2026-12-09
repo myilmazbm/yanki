@@ -3,7 +3,8 @@
 //   node clients/tools/pilot/src/main.ts start   --work <folder> [--clients 20] [--seats 10] [--confine 24-31] [--pause-file <file>] [--tour]
 //   node clients/tools/pilot/src/main.ts upgrade --work <folder> [--confine 24-31] [--pause-file <file>]
 //   node clients/tools/pilot/src/main.ts publish --work <folder>
-//   node clients/tools/pilot/src/main.ts <resume|stop|status|report|seat|remove> ...   (the same as node <folder>\pilot.mjs ...)
+//   node clients/tools/pilot/src/main.ts report  --work <folder> [--day YYYY-MM-DD]   (this checkout's reading; reading.ts)
+//   node clients/tools/pilot/src/main.ts <resume|stop|status|seat|remove> ...   (the same as node <folder>\pilot.mjs ...)
 //
 // `start` and `upgrade` publish this checkout into the work folder (the web application's
 // production build, yanki.exe published as the pilot guide publishes it, the seed tool, and this
@@ -18,8 +19,12 @@ import { build } from 'esbuild';
 import { repoRoot } from '../../../apps/web/e2e/rig/paths.ts';
 import { run } from '../../../apps/web/e2e/rig/run-state.ts';
 import { buildWeb } from '../../../apps/web/e2e/rig/web-build.ts';
-import { paths, workFolder } from './layout.ts';
+import { paths, readPilot, utcDay, workFolder } from './layout.ts';
 import type { Paths } from './layout.ts';
+import { endOutsideLog, runOutside, writeToOutsideLog } from './outside.ts';
+import { refuseReservedNodePort } from './ports.ts';
+import { reportDay, reportNeedsNode } from './reading.ts';
+import { refuseWhileReading } from './record.ts';
 
 function say(line: string): void {
   console.log(line);
@@ -134,13 +139,51 @@ function node(script: string, args: readonly string[], work: string): Promise<nu
   });
 }
 
+/**
+ * `report` runs from the checkout, not from the folder's published rig: a row must be readable
+ * while the pilot is down, and a folder published before that could be done (the week of
+ * 2026-12-02) has a rig that cannot. The node it starts is still the folder's current build.
+ */
+async function report(rest: readonly string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: rest,
+    options: {
+      work: { type: 'string' },
+      day: { type: 'string' },
+      'outside-log': { type: 'string' },
+      'allow-elevated': { type: 'boolean', default: false },
+      // Added by the desktop shell's start (machine.ts, startDetached) to find the process.
+      'launch-id': { type: 'string' },
+    },
+  });
+  const p = paths(workFolder(values.work));
+  if (!existsSync(p.pilotFile)) throw new Error(`${p.work} holds no pilot.`);
+  const day = values.day ?? utcDay(new Date());
+  const allowElevated = values['allow-elevated'];
+  const log = values['outside-log'];
+  if (log === undefined && (await reportNeedsNode(p, day))) {
+    // It starts the pilot's instance: from where the supervisor would (outside.ts).
+    const script = process.argv[1];
+    if (script === undefined) throw new Error('no script path');
+    return runOutside(script, ['report', ...rest], p.work, allowElevated);
+  }
+  if (log !== undefined) writeToOutsideLog(log);
+  await reportDay(p, day, say, allowElevated);
+  return 0;
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === 'report') return report(rest);
   if (command !== 'start' && command !== 'upgrade' && command !== 'publish') {
     // Everything else is the work folder's own command.
     const work = workFolder(rest.includes('--work') ? rest[rest.indexOf('--work') + 1] : undefined);
     const p = paths(work);
     if (!existsSync(p.launcher)) throw new Error(`${work} holds no pilot: start one first.`);
+    // A folder's rig published before the check existed would try the node and fail on it.
+    if (command === 'resume' || command === 'stop' || command === 'remove')
+      await refuseWhileReading(p, command);
+    if (command === 'resume') await refuseReservedNodePort(readPilot(p).port);
     return node(p.launcher, argv, work);
   }
   const { values } = parseArgs({
@@ -165,6 +208,11 @@ async function main(argv: readonly string[]): Promise<number> {
     throw new Error(`${p.work} already holds a pilot: use resume (or upgrade).`);
   if (command === 'upgrade' && !existsSync(p.pilotFile))
     throw new Error(`${p.work} holds no pilot: start one first.`);
+  // Before the publishing: the upgraded node could not come up on a port Windows reserved.
+  if (command === 'upgrade') {
+    await refuseWhileReading(p, command);
+    await refuseReservedNodePort(readPilot(p).port);
+  }
   const id = await publish(p);
   if (command === 'publish') return 0;
   const bundle = join(p.build(id), 'pilot', 'pilot.mjs');
@@ -195,4 +243,8 @@ main(process.argv.slice(2))
   .catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
+  })
+  .finally(() => {
+    // `report` run outside tells its caller how it ended.
+    endOutsideLog(process.argv);
   });
