@@ -53,7 +53,9 @@
     Program directory. Default C:\Program Files\Yanki. A relative path is resolved against
     the current PowerShell location before it is used anywhere (the service is registered
     with the full path), and the script says the path it took; it must be a folder on a
-    local drive (C:\...), never a share. -DataDir is resolved the same way.
+    local drive (C:\...), never a share or a drive letter mapped to one. -DataDir is resolved
+    the same way. Every parameter is named: a value without its name is refused (several
+    roles are written -Roles api,worker, not -Roles api worker).
 
 .PARAMETER DataDir
     Data directory holding appsettings.json, logs and the Lucene index.
@@ -206,7 +208,9 @@
     Justification = 'Read from the script scope by Write-YankiConfig.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ClusterId',
     Justification = 'Read from the script scope by Write-YankiConfig.')]
-[CmdletBinding(SupportsShouldProcess = $true)]
+# Every parameter is named (m4-lab2-findings): a stray argument, such as the laboratory's "-Roles api worker"
+# through powershell.exe -File where 'worker' bound to -InstallDir by position, is refused before anything runs.
+[CmdletBinding(SupportsShouldProcess = $true, PositionalBinding = $false)]
 param(
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'Yanki'),
     [string] $DataDir = (Join-Path $env:ProgramData 'Yanki'),
@@ -244,7 +248,8 @@ $ErrorActionPreference = 'Stop'
 # it is used anywhere, and the script says which path it took. In the laboratory a stray second role
 # ("-Roles api worker" through powershell.exe -File) was bound by position to -InstallDir: the
 # program was copied under the working folder and the service registered as "worker\yanki.exe",
-# which the service manager cannot find (7000).
+# which the service manager cannot find (7000). Such a stray argument is now refused at binding
+# (PositionalBinding = $false, above); this resolution is for a relative path that was meant as one.
 function Resolve-YankiFolder {
     param(
         [Parameter(Mandatory)][string] $Name,
@@ -258,8 +263,13 @@ function Resolve-YankiFolder {
     if ($provider.Name -ne 'FileSystem') {
         throw "-$Name '$Path' is not a folder path (it resolves on the $($provider.Name) provider). Pass a full path such as C:\Yanki."
     }
+    $notLocal = "-$Name '$Path' resolves to '$full', which is not on a local drive; the service runs yanki.exe from a local folder such as C:\Program Files\Yanki."
     if ($LocalDrive -and $full -notmatch '^[A-Za-z]:\\') {
-        throw "-$Name '$Path' resolves to '$full', which is not on a local drive; the service runs yanki.exe from a local folder such as C:\Program Files\Yanki."
+        throw $notLocal
+    }
+    # A drive letter mapped to a share exists only for the installing session, never for the service account.
+    if ($LocalDrive -and [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($full)).DriveType -eq [System.IO.DriveType]::Network) {
+        throw $notLocal
     }
     if ($full -ne $Path) {
         Write-Host "-$Name '$Path' is not a full path: using $full"
