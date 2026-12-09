@@ -49,6 +49,7 @@ public sealed partial class HostExitMonitor(
     private int _exitCode = Cli.ExitCode.Success;
     private string? _failed;
     private int _decided;
+    private int _startFailed;
 
     /// <summary>The code the process should end with: <see cref="ExitCode.Success"/> unless a background service failed.</summary>
     public int ExitCode => Volatile.Read(ref _exitCode);
@@ -90,11 +91,27 @@ public sealed partial class HostExitMonitor(
     }
 
     /// <summary>
+    /// The host's start failed for its own reason (M4, m4-lab2-findings): the stop that follows is that failure's, whose
+    /// exception gives the process its exit code; the monitor takes no decision for it and writes no 3851.
+    /// </summary>
+    internal void StartFailed()
+    {
+        Volatile.Write(ref _startFailed, 1);
+        Volatile.Write(ref _decided, 1);
+    }
+
+    /// <summary>
     /// Looks for a host fault or a failed background service and records the exit code; as a Windows service it also
     /// sets <see cref="ServiceFailedWin32ExitCode"/> on the service status.
     /// </summary>
     internal void Decide()
     {
+        if (Volatile.Read(ref _startFailed) != 0)
+        {
+            // The start failed for its own reason and its exception ends the process (ServeCommand.EndFailedStart).
+            return;
+        }
+
         Volatile.Write(ref _decided, 1);
         if ((fault?.Source ?? FindFailedService()) is not { } failed)
         {
