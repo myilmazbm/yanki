@@ -793,7 +793,7 @@ sonra 5 MiB'lık bir dosya seçip Enter'a bastı. Her biri yaklaşık 80 sn sür
 | Sonra | Dört dosya da **temiz**; daha önceki 100 MiB yeniden indi (200, SHA-256 aynı); yeniden başlatma yok | | | |
 
 Okunan: (1) düğüm payın gittiğini çoğu kez bir dosya çağrısında (yoldaki parçanın paya dokunduğu anda) öğrenir, denetimi
-(15 sn) ise sonra; `doctor` hizmetin denetim kaydını okuduğu için o arada "OK" diyebilir (ilk koşuda 11. saniyede).
+(15 sn) ise sonra; `doctor` hizmetin denetim kaydını okuduğu için o arada "OK" diyebilir (ilk koşuda 11. saniyede; ürün kusuru, 11.6).
 (2) Düğüm payın gittiğini parçanın başında bildiği hâlde (4010 isteğin başında) parçanın gövdesini sonuna kadar okuyup
 sonra 503 verdi: kesinti başlarken yolda olan ya da hemen ardından giden parça baytları bir kez gider (belgede yazdığı gibi).
 (3) İstemcinin bekleyişi, protokolün söylediği gibi (`docs/protocol.md` "Pay beklerken" ve hata tablosunun 503 satırı:
@@ -908,7 +908,14 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
    cap" der. Dosya baytı gitmez; fark yalnız kesintinin ilk yarım dakikasındaki birkaç gövdesiz istektir. **Liderin kararı**:
    istemci protokole uyar (503 `unavailable`'da adım doğrudan azami aralığa) ya da protokolün cümlesi istemcinin katlanmasına
    göre değişir. `docs/operations.md` 13.3 protokolü yazar, sapmayı bilinen sapma olarak ekler.
-7. Belgede düzeltilenler (11.7): `doctor`'ın kesintiyi bir denetim aralığı geç görmesi; yetki sonradan gelince yeniden
+7. **`doctor` kesintiyi bir denetim aralığı geç görebilir** (11.3 (1), "Erişim, sürerken" sütunu): düğüm payın gittiğini bir
+   dosya çağrısında öğrenir (4010/4040, `/readyz` hemen `Degraded`), ama `file_share_checks` satırını yalnız bir sonraki
+   denetimde yazar (`server/src/Yanki.Files/FileShareMonitor.cs`: kaydı yalnız `ProbeOnceAsync` yazar). O arada `doctor`'ın hizmet
+   kısmı eski "OK"u gösterir; erişimin alındığı durumda yöneticinin kendi denetimi de geçtiği için `doctor` 11. saniyede her
+   şeyi OK dedi. Kriter 10'un "`doctor` payı hizmetin kimliğiyle denetler" sözünde küçük bir açık. **Liderin kararı**: belgelenen
+   davranış kabul edilir (`docs/operations.md` 13.2 bilinen kusur olarak yazar) ya da düğüm, bir dosya çağrısı payı erişilemez
+   bulunca satırını da yazar (küçük bir sunucu değişikliği).
+8. Belgede düzeltilenler (11.7): yetki sonradan gelince yeniden
    başlatmanın gerekmemesi (`docs/pilot.md` 3.2 ve `docs/operations.md` 10'un 4060/18456 satırı). `Install-Yanki.ps1`'in 2
    koduyla biterken yazdığı yol ("… then Restart-Service …") hâlâ yeniden başlatmayı söyler; zararsızdır, betik bu paketin
    değildir: `deploy/**`'un sahibi olan bir paket metni belgelere uydurur.
@@ -917,7 +924,7 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
 
 Belgeler: `docs/operations.md` 12.5 (açılırken durdurma ve reddedilen kapı gerçek serviste; SCM'nin gerçek satırları),
 13.1 (ikinci makinedeki rol ve kurallar; gerçek UNC payında gerçek zamanlı koruma; düzen (ii) için iki dışlama), 13.2
-(`doctor`'ın gecikmesi), 13.3 (istemcinin bekleyişi: protokolün sözü durur, sapması bilinen sapma olarak), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri), 10 (4060/18456 satırı: yeniden başlatma gerekmez); `docs/pilot.md`
+(`doctor`'ın gecikmesi, bilinen kusur olarak), 13.3 (istemcinin bekleyişi: protokolün sözü durur, sapması bilinen sapma olarak), 14.1 ve 14.2 (bugünkü kanıt ve Defender'daki izleri), 10 (4060/18456 satırı: yeniden başlatma gerekmez); `docs/pilot.md`
 0 (A2), 3.2, 3.5, 3.6.
 
 Temizlikten sonra (09:16Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi ürünün hiçbir izini bulmadı (servis,

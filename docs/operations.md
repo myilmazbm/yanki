@@ -1859,7 +1859,9 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
   M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning. Düğüm payın
   gittiğini çoğu kez bir dosya çağrısında öğrenir (olay 4010 ya da 4040; `/readyz` hemen `Degraded` olur), kaydı ise bir
   sonraki denetimde yazar: bu arada (en çok bir denetim aralığı) `doctor`'ın hizmet kısmı eski "OK" kaydını gösterebilir
-  (laboratuvarda kesintinin 11. saniyesinde görüldü, `docs/m4-measurements.md` §11.3). Kesinti için `/readyz`'e bakın.
+  (laboratuvarda kesintinin 11. saniyesinde görüldü, `docs/m4-measurements.md` §11.3). **Bilinen kusur (lidere bildirildi,
+  §11.6):** düğüm kaydı yalnız denetimde yazar, dosya çağrısının bulduğu kesintide yazmaz. Düzeltilene dek kesintinin ilk
+  saniyelerinde `/readyz`'e bakın.
 
 **Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca (ya da bir dosya çağrısı payı
 erişilemez bulunca) düğüm logu olay **4000**'i (Warning) yazar; `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
