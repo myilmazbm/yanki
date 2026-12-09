@@ -97,14 +97,17 @@ internal static class YankiLogging
         }
     }
 
-    /// <summary>The Windows event log sink; what reaches it is decided by <see cref="IsApplicationLogEntry"/>.</summary>
+    /// <summary>
+    /// The Windows event log sink; what reaches it is decided by <see cref="IsApplicationLogEntry"/> and the level
+    /// <see cref="WriteToApplicationLog"/> gives it.
+    /// </summary>
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void WriteToEventLog(Serilog.Configuration.LoggerSinkConfiguration sink) =>
+    private static void WriteToEventLog(Serilog.Configuration.LoggerSinkConfiguration sink, LogEventLevel minimumLevel) =>
         sink.EventLog(
             source: LoggingOptions.EventLogSourceName,
             manageEventSource: false,
             formatProvider: CultureInfo.InvariantCulture,
-            restrictedToMinimumLevel: LogEventLevel.Information,
+            restrictedToMinimumLevel: minimumLevel,
             eventIdProvider: new NodeEventIdProvider());
 
     /// <summary>
@@ -124,14 +127,18 @@ internal static class YankiLogging
     /// (<see cref="ApplicationLogClosingIds"/>) at Information. Tests pass their own sink to see what the log would get.
     /// </summary>
     /// <param name="writeTo">The logger configuration's sinks.</param>
-    /// <param name="sink">Adds the sink (the event log on a node).</param>
+    /// <param name="sink">
+    /// Adds the sink (the event log on a node) with the lowest level it may take: Information, so that the closing lines
+    /// reach it. A test's sink takes the same level, so a sink restricted to Warning again would show in the test.
+    /// </param>
     internal static LoggerConfiguration WriteToApplicationLog(
         Serilog.Configuration.LoggerSinkConfiguration writeTo,
-        Action<Serilog.Configuration.LoggerSinkConfiguration> sink)
+        Action<Serilog.Configuration.LoggerSinkConfiguration, LogEventLevel> sink)
     {
         ArgumentNullException.ThrowIfNull(writeTo);
         ArgumentNullException.ThrowIfNull(sink);
-        return writeTo.Logger(applicationLog => sink(applicationLog.Filter.ByIncludingOnly(IsApplicationLogEntry).WriteTo));
+        return writeTo.Logger(applicationLog =>
+            sink(applicationLog.Filter.ByIncludingOnly(IsApplicationLogEntry).WriteTo, LogEventLevel.Information));
     }
 
     /// <summary>True for an event the Application log takes (see <see cref="WriteToApplicationLog"/>).</summary>

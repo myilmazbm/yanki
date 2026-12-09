@@ -212,11 +212,12 @@ public sealed class ReadinessLogTests
     public void The_application_log_gets_3857_exactly_when_a_3855_went_there_before_it()
     {
         // The node's own composition of the Application log's sink (YankiLogging.WriteToApplicationLog), with a sink that
-        // keeps what the event log would get; the node's other sinks get everything.
+        // keeps what the event log would get (at the lowest level the composition gives the event log); the node's other
+        // sinks get everything.
         var applicationLog = new KeepSink();
         var everything = new KeepSink();
         Serilog.LoggerConfiguration configuration = new Serilog.LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(everything);
-        YankiLogging.WriteToApplicationLog(configuration.WriteTo, sink => sink.Sink(applicationLog));
+        YankiLogging.WriteToApplicationLog(configuration.WriteTo, (sink, level) => sink.Sink(applicationLog, level));
         using Logger serilog = configuration.CreateLogger();
         using var factory = new SerilogLoggerFactory(serilog);
         var log = new ReadinessLog(factory.CreateLogger(typeof(ReadinessLog).FullName!), _time, _time.GetUtcNow());
