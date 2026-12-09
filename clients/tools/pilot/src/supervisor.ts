@@ -16,25 +16,25 @@ import { killNode, readState } from '../../../apps/web/e2e/rig/run-state.ts';
 import { sessionToken } from '../../../apps/web/e2e/rig/rig-info.ts';
 import { startNode } from '../../../apps/web/e2e/rig/server.ts';
 import { ScriptedClient } from './client.ts';
-import { judgeDay, tableOf } from './evidence.ts';
 import type { DayRow } from './evidence.ts';
+import { withoutMachinePaths } from './evidence.ts';
 import { Journal } from './journal.ts';
-import type { JournalEvent } from './journal.ts';
 import { paths, readJson, readPilot, readSecret, utcDay, writeJson } from './layout.ts';
 import type { Paths, PilotPerson, PilotState, SupervisorState } from './layout.ts';
 import {
   affinityOf,
   bindInstance,
   confineProcess,
-  imageOf,
   isElevated,
   killTree,
   processesUnder,
   startInstance,
   stopInstance,
 } from './machine.ts';
-import { readDayReport } from './report.ts';
+import { daysBetween, evidenceFor, readDays, recordDay } from './record.ts';
 import { Seat } from './seat.ts';
+
+export { readDays, runningSupervisor } from './record.ts';
 
 /** A day's row is read this long after the UTC day ended (its open tabs' last audits are in). */
 const DAY_SETTLE_MS = 90 * 60_000;
@@ -54,79 +54,6 @@ export interface SuperviseOptions {
   readonly pauseFile?: string;
   /** Run even when the token is elevated (refused otherwise). */
   readonly allowElevated?: boolean;
-}
-
-export function readDays(p: Paths): DayRow[] {
-  if (!existsSync(p.days)) return [];
-  return readFileSync(p.days, 'utf8')
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as DayRow);
-}
-
-/** The build that was running when `day` began: the last node start of an earlier day. */
-export function buildAtStartOf(journal: Journal, day: string): string | undefined {
-  const earlier = journal.days().filter((each) => each < day);
-  for (const each of earlier.reverse()) {
-    const starts = journal.read(each).filter((event) => event.kind === 'node-start');
-    const last = starts.at(-1);
-    if (last !== undefined) {
-      const ended = journal
-        .read(each)
-        .some((event) => event.kind === 'supervisor-stop' && event.at > last.at);
-      return ended ? undefined : String(last.build);
-    }
-  }
-  return undefined;
-}
-
-/** Every calendar day from `first` to the day before `today` (UTC), in order. */
-export function daysBetween(first: string, today: string): string[] {
-  const days: string[] = [];
-  for (let at = Date.parse(`${first}T00:00:00Z`); ; at += 24 * 3600_000) {
-    const day = new Date(at).toISOString().slice(0, 10);
-    if (day >= today) return days;
-    days.push(day);
-  }
-}
-
-/** Reads and judges one day (`final` keeps the raw answers); recording is the caller's. */
-export async function evidenceFor(
-  p: Paths,
-  pilot: PilotState,
-  journal: Journal,
-  secret: string,
-  day: string,
-  final: boolean,
-): Promise<DayRow> {
-  const baseUrl = `http://127.0.0.1:${String(pilot.port)}`;
-  let report: Awaited<ReturnType<typeof readDayReport>> | { error: string };
-  try {
-    report = await readDayReport(baseUrl, secret, day, final ? p.raw : undefined);
-  } catch (error) {
-    report = { error: error instanceof Error ? error.message : String(error) };
-  }
-  const events: JournalEvent[] = journal.read(day);
-  const firstDay = journal.days()[0];
-  const row = judgeDay(
-    {
-      day,
-      readAt: new Date().toISOString(),
-      final,
-      people: pilot.people,
-      events,
-      report,
-      ...(firstDay === undefined ? {} : { firstDay }),
-    },
-    buildAtStartOf(journal, day),
-  );
-  return row;
-}
-
-export function recordDay(p: Paths, journal: Journal, row: DayRow): void {
-  appendFileSync(p.days, `${JSON.stringify(row)}\n`);
-  writeFileSync(p.table, tableOf(readDays(p)));
-  journal.write('evidence', { day: row.day, verdict: row.verdict, reasons: row.reasons.length });
 }
 
 class Supervisor {
@@ -231,7 +158,10 @@ class Supervisor {
       } catch (error) {
         const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
         this.log(`problem: ${text}`);
-        this.#journal.write('problem', { message: String(error).slice(0, 400) });
+        // The journal feeds the day's row, which goes into a public document: no machine path.
+        this.#journal.write('problem', {
+          message: withoutMachinePaths(String(error), this.#p.work).slice(0, 400),
+        });
         this.#save({ problem: String(error).slice(0, 400) });
         if (this.#up) await this.#bringDown('a problem in the supervisor').catch(() => undefined);
         await this.#sleep(60_000);
@@ -591,12 +521,4 @@ export async function supervise(options: SuperviseOptions): Promise<void> {
     void supervisor.stop('interrupted');
   });
   await supervisor.main();
-}
-
-/** The supervisor of the work folder, if one is running (its pid is alive and still node.exe). */
-export async function runningSupervisor(p: Paths): Promise<SupervisorState | null> {
-  const state = readJson<SupervisorState>(p.supervisorFile);
-  if (state === null || state.stoppedAt !== undefined) return null;
-  const image = await imageOf(state.pid);
-  return image !== null && image.toLowerCase() === 'node.exe' ? state : null;
 }

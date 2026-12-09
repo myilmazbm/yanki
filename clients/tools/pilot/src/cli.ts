@@ -12,28 +12,13 @@
 //   remove    stops the pilot and deletes its instance and its work folder
 //   supervise (internal) the supervisor itself
 import { randomBytes } from 'node:crypto';
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import {
-  deleteInstance,
-  isAlive,
-  killNode,
-  readState,
-  run,
-} from '../../../apps/web/e2e/rig/run-state.ts';
+import { deleteInstance, killNode, readState, run } from '../../../apps/web/e2e/rig/run-state.ts';
 import {
   createDatabase,
-  freePort,
   nodeArguments,
   nodeEnvironment,
   seed,
@@ -44,7 +29,11 @@ import { Journal } from './journal.ts';
 import { paths, readJson, readPilot, readSecret, utcDay, workFolder, writeJson } from './layout.ts';
 import type { BrowserName, Paths, PilotPerson, PilotState, SupervisorState } from './layout.ts';
 import { killTree, processesUnder, startDetached, stopInstance } from './machine.ts';
-import { evidenceFor, readDays, runningSupervisor, supervise } from './supervisor.ts';
+import { endOutsideLog, runOutside, writeToOutsideLog } from './outside.ts';
+import { choosePort, refuseReservedNodePort } from './ports.ts';
+import { reportDay, reportNeedsNode } from './reading.ts';
+import { evidenceFor, readDays, runningSupervisor } from './record.ts';
+import { supervise } from './supervisor.ts';
 
 const DATABASE = 'yanki_pilot';
 /** Seeded sessions stay usable 60 days (the server's absolute lifetime is 90). */
@@ -174,10 +163,14 @@ async function init(
   await sql(instance, DATABASE, `SET NOCOUNT ON; ${updates}`);
   await stopInstance(instance);
 
+  // Kept for the pilot's life (the browsers' local stores are per origin): outside the ports
+  // Windows hands out or may reserve at its next boot.
+  const chosen = await choosePort();
+  say(`node port ${String(chosen.port)}: ${chosen.why}`);
   const now = new Date().toISOString();
   const state: PilotState = {
     createdAt: now,
-    port: await freePort(),
+    port: chosen.port,
     instance,
     database: DATABASE,
     people,
@@ -199,6 +192,8 @@ async function resume(p: Paths, confine: string | undefined, pauseFile: string |
     say(`already running (supervisor ${String(running.pid)}, ${running.phase})`);
     return;
   }
+  // Before anything is written or started: a port Windows excluded at this boot cannot be bound.
+  await refuseReservedNodePort(pilot.port);
   const journal = new Journal(p.journal);
   const previous = readJson<SupervisorState>(p.supervisorFile);
   if (previous !== null && previous.stoppedAt === undefined) {
@@ -384,17 +379,6 @@ async function status(p: Paths): Promise<void> {
   }
 }
 
-async function report(p: Paths, day: string): Promise<void> {
-  const pilot = readPilot(p);
-  const final = day < utcDay(new Date());
-  const row = await evidenceFor(p, pilot, new Journal(p.journal), readSecret(p), day, false);
-  say(tableOf([{ ...row, final }]));
-  for (const person of row.people)
-    say(
-      `  ${person.role.padEnd(6)} ${String(person.ordinal).padStart(2)} ${person.name.padEnd(22)} ${person.signedIn ? 'open' : 'not open'}  rows ${String(person.rows)}  audits ${String(person.auditsCompleted)}  mismatches ${String(person.mismatches)}  failed ${String(person.failedOperations)}  ${person.covered ? 'covered' : 'NOT COVERED'}`,
-    );
-}
-
 async function seatCommand(p: Paths, args: readonly string[]): Promise<void> {
   const [seat, command, ...rest] = args;
   if (seat === undefined || !/^\d+$/.test(seat))
@@ -436,6 +420,8 @@ async function switchBuild(
   const pilot = readPilot(p);
   if (!existsSync(join(p.build(build), 'server', 'yanki.exe')))
     throw new Error(`build ${build} is not in ${p.builds}`);
+  // Before the stop and the migration: the new build could not come up on a reserved port.
+  await refuseReservedNodePort(pilot.port);
   const running = await runningSupervisor(p);
   const keep = running ?? readJson<SupervisorState>(p.supervisorFile);
   await stop(p);
@@ -471,62 +457,11 @@ async function remove(p: Paths): Promise<void> {
   say(existsSync(p.work) ? `could not remove all of ${p.work}` : `${p.work} removed`);
 }
 
-/**
- * The commands that create, start, stop or delete the LocalDB instance run where the supervisor
- * runs: in a process WMI starts. A shell inside a packaged application (the Claude app) sees a
- * private copy of the user's registry, in which `sqllocaldb` keeps its instances; an instance made
- * there does not exist for the supervisor (seen on 2026-12-01). Started through WMI, every command
- * sees the user's own registry, whoever runs it.
- */
 /** `--allow-elevated`: an elevated caller starts the pilot elevated (refused otherwise). */
 let allowElevated = false;
 
+/** The commands that create, start, stop or delete the LocalDB instance run outside (outside.ts). */
 const OUTSIDE = new Set(['init', 'stop', 'switch', 'remove']);
-
-async function runOutside(p: Paths, argv: readonly string[]): Promise<number> {
-  // Outside the work folder: `remove` deletes that folder.
-  const log = join(
-    tmpdir(),
-    `yanki-pilot-command-${String(Date.now())}-${String(process.pid)}.log`,
-  );
-  writeFileSync(log, '');
-  const script = process.argv[1];
-  if (script === undefined) throw new Error('no script path');
-  // Not in the work folder either: a process's current folder cannot be deleted.
-  const { pid } = await startDetached(
-    process.execPath,
-    [script, ...argv, '--work', p.work, '--outside-log', log],
-    tmpdir(),
-    allowElevated,
-  );
-  let shown = 0;
-  const show = () => {
-    const text = readFileSync(log, 'utf8');
-    const fresh = text.slice(shown);
-    shown = text.length;
-    const lines = fresh.split('\n').filter((line) => !line.startsWith('#exit '));
-    if (lines.join('').trim() !== '') process.stdout.write(lines.join('\n'));
-    return /#exit (-?\d+)\s*$/.exec(text);
-  };
-  for (;;) {
-    await sleep(500);
-    const ended = show();
-    if (ended?.[1] !== undefined) {
-      rmSync(log, { force: true });
-      return Number(ended[1]);
-    }
-    if (!isAlive(pid)) {
-      await sleep(500);
-      const late = show();
-      if (late?.[1] !== undefined) {
-        rmSync(log, { force: true });
-        return Number(late[1]);
-      }
-      console.error(`the command ended without an exit code; its output is in ${log}`);
-      return 1;
-    }
-  }
-}
 
 export async function main(argv: readonly string[]): Promise<void> {
   const [command, ...rest] = argv;
@@ -554,18 +489,19 @@ export async function main(argv: readonly string[]): Promise<void> {
   });
   const p = paths(workFolder(values.work));
   allowElevated = values['allow-elevated'];
-  if (command !== undefined && OUTSIDE.has(command) && values['outside-log'] === undefined) {
-    process.exitCode = await runOutside(p, argv);
+  const day = values.day ?? utcDay(new Date());
+  // `report` starts the instance (and the node) only when no supervisor runs and the day has no row.
+  const outside =
+    command !== undefined &&
+    (OUTSIDE.has(command) || (command === 'report' && (await reportNeedsNode(p, day))));
+  if (outside && values['outside-log'] === undefined) {
+    const script = process.argv[1];
+    if (script === undefined) throw new Error('no script path');
+    process.exitCode = await runOutside(script, argv, p.work, allowElevated);
     return;
   }
   const outsideLog = values['outside-log'];
-  if (outsideLog !== undefined) {
-    const write = (...parts: unknown[]) => {
-      appendFileSync(outsideLog, `${parts.map(String).join(' ')}\n`);
-    };
-    console.log = write;
-    console.error = write;
-  }
+  if (outsideLog !== undefined) writeToOutsideLog(outsideLog);
   const confine = values.confine;
   const pauseFile = values['pause-file'];
   switch (command) {
@@ -583,7 +519,7 @@ export async function main(argv: readonly string[]): Promise<void> {
       await status(p);
       return;
     case 'report':
-      await report(p, values.day ?? utcDay(new Date()));
+      await reportDay(p, day, say, allowElevated);
       return;
     case 'switch':
       if (values.build === undefined) throw new Error('switch --build <id>');
@@ -617,8 +553,5 @@ main(process.argv.slice(2))
   })
   .finally(() => {
     // A command run through WMI tells its caller how it ended (runOutside).
-    const at = process.argv.indexOf('--outside-log');
-    const log = at > 0 ? process.argv[at + 1] : undefined;
-    if (log !== undefined)
-      appendFileSync(log, `#exit ${String(Number(process.exitCode ?? 0) || 0)}\n`);
+    endOutsideLog(process.argv);
   });

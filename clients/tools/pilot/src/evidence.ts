@@ -44,6 +44,8 @@ export interface DayInput {
   readonly report: DayReport | { readonly error: string };
   /** The pilot's first UTC day: its row is the baseline (no traffic of the pilot before it). */
   readonly firstDay?: string;
+  /** The work folder: a path under it is written relative to it, any other path is left out. */
+  readonly work?: string;
 }
 
 export interface PersonDay {
@@ -73,6 +75,11 @@ export interface DayRow {
    * never failing the day by itself.
    */
   readonly failuresMet: number;
+  /**
+   * Set when the row was read by the `report` command after the run had ended (the supervisor was
+   * not running; `report` brought the pilot's node up on a port of its own for the reading).
+   */
+  readonly readBy?: 'report';
   /** Set when a failed first reading was read again before the row stood (its first reasons). */
   readonly reread?: { readonly firstReadAt: string; readonly firstReasons: readonly string[] };
   readonly readAt: string;
@@ -106,8 +113,25 @@ function text(value: unknown): string {
     : JSON.stringify(value);
 }
 
-/** What the journal says about interruptions that day, one line each. */
-export function interruptionsOf(events: readonly JournalEvent[]): string[] {
+/**
+ * Text for a row that goes into a public document: a path under the work folder is written
+ * relative to it (`{work}\node\logs`), any other absolute path of this machine is left out.
+ */
+export function withoutMachinePaths(text: string, work?: string): string {
+  let out = text;
+  const parts = (work ?? '').split(/[\\/]+/).filter((part) => part !== '');
+  if (parts.length > 0) {
+    const pattern = parts
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('[\\\\/]+');
+    out = out.replace(new RegExp(pattern, 'gi'), '{work}');
+  }
+  // Drive paths (C:\..., C:/...) and UNC paths (\\server\share...).
+  return out.replace(/(?:\b[A-Za-z]:[\\/]|\\\\)[^\s;,'"()|]*/g, '{a path}');
+}
+
+/** What the journal says about interruptions that day, one line each (no machine path). */
+export function interruptionsOf(events: readonly JournalEvent[], work?: string): string[] {
   const lines: string[] = [];
   for (const event of events) {
     const time = event.at.slice(11, 16);
@@ -134,7 +158,7 @@ export function interruptionsOf(events: readonly JournalEvent[]): string[] {
     else if (event.kind === 'upgrade')
       lines.push(`${time} upgraded ${text(event.from)} -> ${text(event.to)}`);
   }
-  return lines;
+  return lines.map((line) => withoutMachinePaths(line, work));
 }
 
 /** The builds that ran that day (each node start, and the one running when the day began). */
@@ -249,7 +273,7 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
     readAt: input.readAt,
     final: input.final,
     verdict: reasons.length === 0 ? 'clean' : 'failed',
-    reasons,
+    reasons: reasons.map((reason) => withoutMachinePaths(reason, input.work)),
     enabled,
     expected: watched.length,
     signedIn: people.filter((person) => person.signedIn).length,
@@ -258,7 +282,7 @@ export function judgeDay(input: DayInput, runningAtStart?: string): DayRow {
     mismatches: sum((row) => row.mismatches),
     failedOperations: sum((row) => row.failedOperations),
     otherRows: others.length,
-    interruptions: interruptionsOf(input.events),
+    interruptions: interruptionsOf(input.events, input.work),
     builds: buildsOf(input.events, runningAtStart),
     people,
   };
@@ -271,7 +295,11 @@ function reasonsOf(row: DayRow): string {
       : [
           `yeniden okundu; ilk okuma ${row.reread.firstReadAt}: ${row.reread.firstReasons.join('; ') || '-'}`,
         ];
-  return [...row.reasons, ...reread].join('; ');
+  const byHand =
+    row.readBy === 'report'
+      ? [`koşu bittikten sonra \`report\` ile okundu (${row.readAt}), gözetmen yazmadı`]
+      : [];
+  return [...row.reasons, ...reread, ...byHand].join('; ');
 }
 
 /** The record's table (docs/m3-pilot.md), one line per day. */
