@@ -187,7 +187,7 @@ export interface LongHistories {
   readonly seconds: number;
 }
 
-/** The rows of the open conversation's timeline as drawn: lowest and highest seq, count, rows holding a picture. */
+/** The rows of the open conversation's timeline as drawn: lowest and highest seq, count, rows with a decoded picture. */
 interface Drawn {
   readonly min: number;
   readonly max: number;
@@ -218,8 +218,12 @@ function drawn(page: Page): Promise<Drawn> {
       min: seqs.length > 0 ? Math.min(...seqs) : Number.NaN,
       max: seqs.length > 0 ? Math.max(...seqs) : Number.NaN,
       rows: rows.length,
+      // A picture counts as drawn once its pixels are decoded, not when its element exists (the element is there as
+      // soon as the preview has a source).
       pictures: rows
-        .filter((r) => r.querySelector('img') !== null)
+        .filter((r) =>
+          [...r.querySelectorAll('img')].some((img) => img.complete && img.naturalWidth > 0),
+        )
         .map((r) => Number(r.getAttribute('data-seq'))),
       atBottom:
         scroller instanceof HTMLElement &&

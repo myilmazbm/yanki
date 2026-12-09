@@ -403,7 +403,8 @@ Bellek koşusu her konuşmada farenin tekerleğini zaman çizelgesinin üstünde
 tuttuğu yerdir: düğümden en az on eski sayfa okunmuştur ve çizilen en eski mesaj en yeninin on sayfa (500 mesaj) altındadır.
 Sonra tekerleği, en yeni mesaj altta yeniden çizilene dek aşağı çevirir. Tekerlek 100 ms'de bir 250 px döner (saniyede
 yaklaşık 2.000 px). Bu, zaman çizelgesinin görünen yüksekliğinden azdır: iki bakış arasında hiçbir satır görünmeden geçmez.
-Geri giderken görünür olan her resim mesajında kişi, resmi çizilene dek durur (en çok beş saniye). Ürüne kanca eklenmez: eski sayfaları zaman çizelgesi,
+Geri giderken görünür olan her resim mesajında kişi, resmi çizilene dek durur (en çok beş saniye). Resim, pikselleri çözülünce
+(`img.complete` ve `naturalWidth > 0`) çizilmiş sayılır; öğenin varlığı yetmez. Ürüne kanca eklenmez: eski sayfaları zaman çizelgesi,
 kişide olduğu gibi, üstüne yaklaşıldıkça kendisi ister. Rapor konuşma başına şunları yazar (`result.memory.history`):
 düğümdeki mesaj, bellek okunurken istemcinin yerel deposunun (IndexedDB) tuttuğu mesaj, geri gidilen sayfa, düğümden okunan
 eski sayfa ve mesaj, en yenide çizilen satır, resimlerin kaçının resmiyle çizildiği ve kaçında beş saniye beklenip
