@@ -24,6 +24,7 @@ import type { Paths } from './layout.ts';
 import { endOutsideLog, runOutside, writeToOutsideLog } from './outside.ts';
 import { refuseReservedNodePort } from './ports.ts';
 import { reportDay, reportNeedsNode } from './reading.ts';
+import { refuseWhileReading } from './record.ts';
 
 function say(line: string): void {
   console.log(line);
@@ -180,6 +181,8 @@ async function main(argv: readonly string[]): Promise<number> {
     const p = paths(work);
     if (!existsSync(p.launcher)) throw new Error(`${work} holds no pilot: start one first.`);
     // A folder's rig published before the check existed would try the node and fail on it.
+    if (command === 'resume' || command === 'stop' || command === 'remove')
+      await refuseWhileReading(p, command);
     if (command === 'resume') await refuseReservedNodePort(readPilot(p).port);
     return node(p.launcher, argv, work);
   }
@@ -206,7 +209,10 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'upgrade' && !existsSync(p.pilotFile))
     throw new Error(`${p.work} holds no pilot: start one first.`);
   // Before the publishing: the upgraded node could not come up on a port Windows reserved.
-  if (command === 'upgrade') await refuseReservedNodePort(readPilot(p).port);
+  if (command === 'upgrade') {
+    await refuseWhileReading(p, command);
+    await refuseReservedNodePort(readPilot(p).port);
+  }
   const id = await publish(p);
   if (command === 'publish') return 0;
   const bundle = join(p.build(id), 'pilot', 'pilot.mjs');

@@ -31,19 +31,20 @@ import {
   startInstance,
   stopInstance,
 } from './machine.ts';
-import { daysBetween, evidenceFor, readDays, recordDay } from './record.ts';
+import {
+  DAY_REREAD_MS,
+  DAY_SETTLE_MS,
+  dayEnd,
+  daysBetween,
+  evidenceFor,
+  pendingReading,
+  readDays,
+  recordDay,
+} from './record.ts';
 import { Seat } from './seat.ts';
 
 export { readDays, runningSupervisor } from './record.ts';
 
-/** A day's row is read this long after the UTC day ended (its open tabs' last audits are in). */
-const DAY_SETTLE_MS = 90 * 60_000;
-/**
- * A first reading that fails is read once more this long after the day ended before it stands: an
- * open tab's audit starts by 01:05 UTC and a report that did not reach the server is retried for
- * up to 30 min at a time, so a late completion can come after the first reading.
- */
-const DAY_REREAD_MS = 6 * 3600_000;
 /** A seat an agent left offline longer than this gets its network back (its next audit). */
 const SEAT_OFFLINE_MS = 15 * 60_000;
 const TICK_MS = 30_000;
@@ -372,9 +373,9 @@ class Supervisor {
     const recorded = new Set(readDays(this.#p).map((row) => row.day));
     for (const day of daysBetween(first, utcDay(new Date()))) {
       if (recorded.has(day)) continue;
-      const end = Date.parse(`${day}T00:00:00Z`) + 24 * 3600_000;
+      const end = dayEnd(day);
       if (Date.now() < end + DAY_SETTLE_MS) continue;
-      const pending = join(this.#p.evidence, `first-reading-${day}.json`);
+      const pending = pendingReading(this.#p, day);
       const first = readJson<DayRow>(pending);
       if (first !== null && Date.now() < end + DAY_REREAD_MS) continue;
       const read = await evidenceFor(this.#p, this.#pilot, this.#journal, this.#secret, day, true);

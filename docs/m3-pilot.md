@@ -153,6 +153,9 @@ neyi neden seçtiğini yazar. `resume`, `upgrade` (yayından önce) ve `switch` 
 başlatmadan düğümün portunu o anki dışlamalara karşı okur; port bir aralığın içindeyse bunu tek cümleyle söyler (hangi
 port, hangi aralık, Windows'un bu açılışta ayırdığı, bir sonraki yeniden başlatmada değişebileceği, `report`'un satırları
 yine okuduğu) ve hiçbir şey başlatmaz. İki komut da yalnız okur, yönetici yetkisi istemez; hiçbir ayar değişmez.
+Denetim yalnız erken bir uyarıdır: aralıklar okunamazsa (bir ilke, yük altında zaman aşımı) komut bunu tek satırla söyler
+("could not read Windows' excluded port ranges …; the node port is not checked") ve sürer; yalnız okunmuş ve portu
+içeren bir aralık reddeder.
 Gözetmenin denetim ve koltuk portları saklanmaz: her başlangıçta Windows'tan boş bir port istenir (`supervisor.json`
 yalnız o koşununkini yazar) ve Windows dışladığı bir portu vermez; denetlenecek bir şeyleri yoktur.
 
@@ -162,9 +165,12 @@ pilotun örneği ve veritabanı, gözetmenin düğümünün klasörü; göç yok
 kurala göre seçilmiş kendi portunda. Hazır olunca raporu her zamanki gibi okur, satırı yazar, düğümü durdurur, örneği
 `stop`'un bıraktığı gibi durmuş bırakır. Tarayıcı ve koltuk açmaz, `pilot.json`'a dokunmaz (pilotun adresi aynı kalır),
 günlüğe hiçbir şey yazmaz (pilot çalışmış gibi "başladı/durdu" kesintisi doğmaz). Örneği başlattığı için `stop` gibi
-dışarıdan (WMI ya da masaüstü kabuğu, sıradan belirteç) koşar; yükseltilmiş bir süreçte düğüm başlatmaz. Gün bitmişse
-satır kesindir ve kanıta yazılır (aşağıda, §3); bugün için geçicidir ve yazılmaz. Gözetmen çalışıyorsa `report` eskisi
-gibi çalışan düğümden okur ve yazmaz. O gün için kanıtta zaten bir satır varsa onu gösterir, yeniden okumaz.
+dışarıdan (WMI ya da masaüstü kabuğu, sıradan belirteç) koşar; yükseltilmiş bir süreçte düğüm başlatmaz. Satırı kanıta
+gözetmenin kurallarıyla yazar ya da yazmaz (§3): gün bittikten 90 dk sonrasına kadar geçicidir. Gözetmen çalışıyorsa
+`report` eskisi gibi çalışan düğümden okur ve yazmaz. O gün için kanıtta zaten bir satır varsa onu gösterir, yeniden
+okumaz. Okuma sürerken (en çok iki dakika kadar) `state\reading.json` okuyan süreci adlandırır; o süreç yaşadıkça
+`resume`, `stop`, `switch`, `remove` ve `upgrade` reddeder (biri ötekinin düğümünü ve örneğini kapatırdı). `report`
+yalnız kendi başlattığı düğümü kapatır; bu arada bir gözetmen başlamışsa düğüm klasörünün durumunu ve örneği ona bırakır.
 
 **Sır:** tohumlanmış oturumların türediği sır yalnız `<klasör>\secret\run-secret`'tadır; dosyanın izni yalnız o kullanıcıya
 verilmiştir (miras kapalı). Hiçbir log, günlük ya da komut çıktısı onu ya da bir oturum belirtecini yazmaz. Tarayıcı
@@ -187,12 +193,27 @@ satır "yeniden okundu" der, ilk okumanın nedenleriyle. Rapor okunamazsa sonrak
 hâlâ okunamıyorsa gün "rapor okunamadı" diye başarısız yazılır. Pilotun hiç çalışmadığı gün de satır alır ("pilot o gün
 çalışmadı").
 
-Gözetmen o saatte çalışmıyorsa satırı `report --day <gün>` okur (§2, "Pilot dururken satır okumak"). Bitmiş bir günün
-okunabilen satırı gözetmeninkiyle aynı yere yazılır: `days.jsonl`'e `"readBy": "report"` alanıyla, `table.md`'nin "Neden"
-sütununa "koşu bittikten sonra `report` ile okundu (<zaman>), gözetmen yazmadı" notuyla, ham yanıtlar `raw\<gün>\`'e.
-Gözetmenin bekleyen başarısız bir ilk okuması varsa satır onu da "yeniden okundu" diye taşır. O gün için bir satır zaten
-varsa (gözetmenin ya da daha önceki bir `report`'un) hiçbir şey yazılmaz; rapor okunamadıysa satır gösterilir ama
-yazılmaz (sonra yeniden okunabilsin diye).
+Gözetmen o saatte çalışmıyorsa satırı `report --day <gün>` okur (§2, "Pilot dururken satır okumak"), gözetmenin aynı
+kurallarıyla (süreler ikisinde de `record.ts`'teki aynı sabitlerdir): gün bittikten 90 dk sonrasına kadar satır yalnız
+gösterilir, yazılmaz ("provisional and not recorded"). Sonra okunan başarısız bir ilk okuma gün bittikten 6 saat sonrasına
+kadar yazılmaz: `evidence\first-reading-<gün>.json` olarak (ham yanıtlarıyla) bekler ve komut ikinci okumanın hangi saatten
+sayılacağını söyler; o saatten önceki okumalar da yalnız gösterilir. Kalan her okuma gözetmeninkiyle aynı yere yazılır:
+`days.jsonl`'e `"readBy": "report"` alanıyla, `table.md`'nin "Neden" sütununa "koşu bittikten sonra `report` ile okundu
+(<zaman>), gözetmen yazmadı" notuyla, ham yanıtlar `raw\<gün>\`'e; bekleyen bir ilk okuma (gözetmenin ya da `report`'un)
+varsa satır onu "yeniden okundu" diye taşır. Ham yanıtlar önce okumaya ait ayrı bir klasöre okunur ve `raw\<gün>\`'e yalnız
+tutulan bir okumayla taşınır: `raw\<gün>\`'deki her dosya yazılan satırın ya da bekleyen ilk okumanın okumasındandır. O gün
+için bir satır zaten varsa (gözetmenin ya da daha önceki bir `report`'un) hiçbir şey yazılmaz; rapor okunamadıysa satır
+gösterilir ama yazılmaz (sonra yeniden okunabilsin diye).
+
+Örnek, bir haftanın son satırı (gün 8, `2026-12-09`; pilot o gün dururken), checkout'tan:
+`node clients/tools/pilot/src/main.ts report --work <klasör> --day 2026-12-09`. (1) `2026-12-09` içinde verilirse satır
+geçicidir, yazılmaz: son satır bu değildir, kayda kopyalanmaz. (2) `2026-12-10 01:30Z`'den sonra aynı komut satırı okur.
+Oturumların o günün ilk denetimleri (00:05–01:05Z) koştuysa kişiler "open", denetimleri ve "covered" ile görünür; satır
+temizse yazılır ("recorded in evidence/days.jsonl …", tabloda "`report` ile okundu"). Koşmadıysa o gün açık görünen her
+istemci için "had the app open but the report has no row for it" (ya da "completed no audit") yazar ve satır başarısızdır:
+ilk okuma olarak bekler, komut `2026-12-10 06:00Z`'yi söyler. (3) O saatten sonra aynı komut yeniden okur ve satırı
+"yeniden okundu" diye yazar. (4) Yazılmış bir günde aynı komut satırı gösterir, hiçbir şey okumaz ("the row recorded by
+report after the run had ended … nothing was read again"). Kayda (§4) kopyalanan, yazılmış satırdır (`table.md`).
 
 Satırdaki yollar çalışma klasörüne görelidir (`{work}\node\logs`); klasör dışındaki bir yol `{a path}` olarak
 yazılır: satır herkese açık bir belgeye girer. Gözetmen `problem` olayını günlüğe böyle yazar; daha önce tam yolla

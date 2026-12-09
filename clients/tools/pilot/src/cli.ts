@@ -32,7 +32,7 @@ import { killTree, processesUnder, startDetached, stopInstance } from './machine
 import { endOutsideLog, runOutside, writeToOutsideLog } from './outside.ts';
 import { choosePort, refuseReservedNodePort } from './ports.ts';
 import { reportDay, reportNeedsNode } from './reading.ts';
-import { evidenceFor, readDays, runningSupervisor } from './record.ts';
+import { evidenceFor, readDays, refuseWhileReading, runningSupervisor } from './record.ts';
 import { supervise } from './supervisor.ts';
 
 const DATABASE = 'yanki_pilot';
@@ -462,6 +462,8 @@ let allowElevated = false;
 
 /** The commands that create, start, stop or delete the LocalDB instance run outside (outside.ts). */
 const OUTSIDE = new Set(['init', 'stop', 'switch', 'remove']);
+/** The commands that start, stop or remove the pilot: refused while a report reads (record.ts). */
+const WHILE_READING_REFUSED = new Set(['resume', 'stop', 'switch', 'remove']);
 
 export async function main(argv: readonly string[]): Promise<void> {
   const [command, ...rest] = argv;
@@ -502,6 +504,9 @@ export async function main(argv: readonly string[]): Promise<void> {
   }
   const outsideLog = values['outside-log'];
   if (outsideLog !== undefined) writeToOutsideLog(outsideLog);
+  // A report reading with the pilot's node (reading.ts) and these would end each other's node.
+  if (command !== undefined && WHILE_READING_REFUSED.has(command))
+    await refuseWhileReading(p, command);
   const confine = values.confine;
   const pauseFile = values['pause-file'];
   switch (command) {
