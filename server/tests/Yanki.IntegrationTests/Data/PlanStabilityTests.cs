@@ -1,3 +1,4 @@
+using Xunit.Abstractions;
 using Yanki.Core.Configuration;
 using Yanki.Core.Data;
 using Yanki.Core.Search;
@@ -12,7 +13,7 @@ namespace Yanki.IntegrationTests.Data;
 /// compiled for the heavy member scans <c>conversations</c> (or <c>teams</c>) for the ordinary one, and the replay's rev
 /// stream walks a large conversation along its clustered key.
 /// </summary>
-public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClassFixture<SkewedPlanPopulation>
+public sealed class PlanStabilityTests(SkewedPlanPopulation population, ITestOutputHelper output) : IClassFixture<SkewedPlanPopulation>
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
 
@@ -23,6 +24,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
         const string Statement = "%SELECT TOP (@take) cm.conversation_id, cm.visible_from_seq, c.last_seq%";
 
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => reader.ReadScopesAsync(population.Heavy, null, SearchOptions.MaxScopes, Ct),
             () => reader.ReadScopesAsync(population.Ordinary, null, SearchOptions.MaxScopes, Ct),
@@ -37,6 +39,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
         const string Statement = "%cm.notify_level%WHERE cm.user_id = @user_id%";
 
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => reader.ReadSyncAsync(population.Heavy, Ct),
             () => reader.ReadSyncAsync(population.Ordinary, Ct),
@@ -51,6 +54,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
         const string Statement = "%FROM dbo.team_members AS m%WHERE m.user_id = @user_id%";
 
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => store.ListTeamsAsync(population.Heavy, Ct),
             () => store.ListTeamsAsync(population.Ordinary, Ct),
@@ -69,6 +73,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
             reader.ReadReplayAsync(population.Ordinary, [new ReplayRead(conversation, lastSeq, null, 1, null, 500)], Ct);
 
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => Read(population.Big, SkewedPlanPopulation.BigMessages),
             () => Read(population.Small, SkewedPlanPopulation.SmallMessages),
@@ -90,6 +95,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
         Task Read(Guid conversation) => reader.ReadChangesAsync(conversation, population.Ordinary, 1, 50, Ct);
 
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => Read(population.Big),
             () => Read(population.Small),
@@ -109,6 +115,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
 
         // Compiled for the small conversation, an unpinned plan finds the message by walking the large one's messages.
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => reader.ReadReactionUsersAsync(population.Big, population.Ordinary, population.BigTopMessage, "x", null, 10, Ct),
             () => reader.ReadReactionUsersAsync(population.Small, population.Ordinary, population.SmallTopMessage, "x", null, 10, Ct),
@@ -128,6 +135,7 @@ public sealed class PlanStabilityTests(SkewedPlanPopulation population) : IClass
 
         // Compiled for a team with many channels, an unpinned plan scans conversations for every team.
         await population.AssertBothOrdersAsync(
+            output,
             Statement,
             () => store.ListChannelsAsync(population.BigTeam, population.Heavy, null, 50, Ct),
             () => store.ListChannelsAsync(population.SmallTeam, population.Heavy, null, 50, Ct),
