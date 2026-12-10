@@ -1436,7 +1436,8 @@ function sameAttachments(
   b: readonly StoredAttachment[] | undefined,
 ): boolean {
   if (a === b) return true;
-  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  if (a === undefined || b === undefined) return false;
+  if (a.length !== b.length) return false;
   for (const [index, file] of a.entries()) {
     const other = b[index];
     if (other === undefined || !sameFields(ATTACHMENT_FIELDS, ATTACHMENT_KEYS, file, other))
@@ -1456,7 +1457,8 @@ function sameReactions(
   b: readonly ReactionGroup[] | undefined,
 ): boolean {
   if (a === b) return true;
-  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  if (a === undefined || b === undefined) return false;
+  if (a.length !== b.length) return false;
   for (const [index, group] of a.entries()) {
     const other = b[index];
     if (other?.emoji !== group.emoji || other.count !== group.count) return false;

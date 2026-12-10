@@ -83,9 +83,8 @@ describe('a row shows the stored state of its message, at the same rev too', () 
       },
     );
     const before = result.current.entries;
-    expect(before.at(-1)?.kind === 'message' && before.at(-1)?.view.attachments?.[0]?.state).toBe(
-      undefined,
-    );
+    const ack = before.at(-1);
+    expect(ack?.kind === 'message' ? ack.view.attachments?.[0] : undefined).toEqual(PICTURE);
 
     // The own event, read under the send's lock: clean, with its preview, still rev 0.
     applyEvent(chat, { ...own, attachments: [{ ...PICTURE, state: 1, hasPreview: true }] });
