@@ -22,9 +22,24 @@ export type EventKind =
   | 'open'
   | 'alive'
   | 'closed'
-  /** A scripted action finished; `ok` false is a failure the person met. */
+  /**
+   * A scripted action finished; `ok` false is a failure the person met. A failure carries what is
+   * needed to judge it (docs/m3-pilot.md §5, findings 15 to 18), read before the person does
+   * anything about it: `error` (Playwright's first line, the step a multi-step action names in
+   * front of it, the locator waited for, the call log's last telling line), `callLog` (the call
+   * log's tail: the checks that did not pass, an element that took the pointer reduced to its tag,
+   * role, row key and class), `where` (the route, ids replaced), `conversation` (`direct`,
+   * `group`, `channel`, `none`), `rows` (rows drawn in the timeline; `threadRows` in the open
+   * thread), `open` (`dialog`, `menu`, `thread`, `tooltip`, `picker`, `new-messages` when shown)
+   * and `target` (the chosen row: its key and `own`, `mention`, `threadRoot`, `newest`). No
+   * message text, no person's name, nothing of the machine.
+   */
   | 'action'
-  /** What the person did about a failure (send again, dismiss and redo, reload, relaunch). */
+  /**
+   * What the person did about a failure (send again, dismiss and redo, reload, relaunch). A redo
+   * of a failed action (`did it again`, or `failed` with the same fields as a failed action) says
+   * with `againTarget` whether it went to the `same` row, `another` (then its `target`) or `none`.
+   */
   | 'recovery'
   /** A send the person tried again three times and then left failed (the rig never deletes it). */
   | 'failed-send-left'
