@@ -58,6 +58,8 @@ const MARGIN_MS = 10_000;
 const SETTLE_MS = 45_000;
 /** A write the app holds for the connection is looked at again for this long, then given up. */
 const UNSETTLED_MS = 30 * 60_000;
+/** The name of a row action no row offers, for the tour's failure on purpose (`absentRow`). */
+const ABSENT_ACTION = 'absent action (tour)';
 
 /**
  * How an action ended. A write (send, reply, mention, edit, delete) is `done` only when its row
@@ -1290,15 +1292,41 @@ export class ScriptedClient extends Person {
   }
 
   /**
-   * The tour's last step, never chosen at random: the actions of a row that is not there are
-   * asked for in the open conversation, the way an edit asks for its row's. It fails (the row is
-   * never found) and the journal shows what a failed action keeps; not a write, so not done again.
+   * The tour's last step, never chosen at random: a failure on purpose, on a real row, so an
+   * evidence run's journal shows every field a failed action keeps, the pointer's among them. The
+   * newest row drawn in a conversation (the open one, else up to two from the list) is taken as
+   * the target and hovered, its actions are waited for as an edit waits for them, and then an
+   * action no row offers is waited for: the action fails there, with the pointer on its row (the
+   * journal's `pointerOnTarget: true`) and the row's kinds read. Not a write, so not done again.
    */
   async #absentRow(): Promise<Outcome> {
-    if (!(await this.#inConversation()) && !(await this.#openSome(false))) return 'skipped';
-    const row = this.#stub('absent-row', false);
-    await this.#aim(row);
-    await rowActions(row, this.t);
+    const drawn = () => timeline(this.page, this.t).locator('[data-row] > article');
+    let rows = 0;
+    for (let attempt = 0; attempt < 3 && rows === 0; attempt += 1) {
+      if ((attempt > 0 || !(await this.#inConversation())) && !(await this.#openSome(false))) break;
+      await drawn()
+        .first()
+        .waitFor({ state: 'visible', timeout: 5_000 })
+        .catch(() => undefined);
+      rows = await drawn()
+        .count()
+        .catch(() => 0);
+    }
+    if (rows === 0) {
+      this.#skipWhy = 'no conversation tried had a row drawn';
+      return 'skipped';
+    }
+    const key = await this.#aim(drawn().last());
+    if (key === '') {
+      this.#skipWhy = 'the newest row had no key to hold it by';
+      return 'skipped';
+    }
+    const actions = await rowActions(this.#stub(key, false), this.t);
+    await visible(actions.getByRole('button', { name: ABSENT_ACTION, exact: true }), 2_000).catch(
+      (error: unknown) => {
+        throw namedStep('the tour asked on purpose for an action no row offers', error);
+      },
+    );
     return 'done';
   }
 
