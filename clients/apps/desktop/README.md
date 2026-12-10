@@ -320,6 +320,17 @@ yakalanmamış sayfa hatası akışı düşürür). Seçim akış sayısına gö
 | `reconnect` | Ağ gidince (sınama proxy'si bağlantıları gerçekten keser; kabuk kendi proxy anahtarıyla bütün trafiğini oradan geçirir) WebView2'nin bağlantıları ölür ve uygulama kendiliğinden döner: kesikken öteki kişinin yazdığı gelir, kabukta yazılan gider, her biri bir kez                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `leaving`   | Yükleme sürerken ikinci başlatma ve pencerenin kapatılması (ekran dışında gösterilip `WM_CLOSE`) yüklemeyi durdurmaz, soru sorulmaz; tepsiden çıkış yüklemeyi bitirir ve sonraki açılış dosyayı nedensiz sözle ("Yükleme yarıda kaldı…") yeniden eklemeyi ister; `results/leaving.json`                                                                                                                                                                                                                                                                                                                                                                                                  |
 
+`files` görüntüleyiciden önce bırakılan resmin kendi açma düğmesini, içinde kendi önizlemesiyle bekler (sayfanın herhangi bir
+önizlemesini değil), indirmeden önce de indirme bağlantısını. Bekleme düşer ve düğüm dosyayı temiz tutarken satırı hâlâ
+"taranıyor" derse akış bunu bilinen ürün kusuru olarak adlandırır: gönderimin `Ack`'i yüklemenin tahminini (taranıyor) taşır,
+kendi `MessageAppended`'ı aynı rev 0'da kesin durumu; istemcinin deposu kesini alır, ama zaman çizelgesi `Ack`'ten çizdiği
+satırı tutar, çünkü `sameView` (`packages/hooks/src/timeline.ts`) ekleri karşılaştırmaz (`m4-shell-files-flow`). Bu ad yalnız
+düğümdeki ileti hâlâ rev 0'dayken verilir; daha ileri bir rev'de "taranıyor" kalan satır adsız, rev'iyle bildirilir (başka bir
+bayat satır). Kusurun düzeltmesi ayrı bir paketindir ve henüz yapılmadı: o güne dek akış ara sıra bu adla düşer. Akışın düşen
+adımı zaman çizelgesinin o anki hâlini (çizilmiş satırlar, listedeki ve ekrandaki yerleri, her dosyanın durum sözü, düğmeleri ve
+önizlemesi, kaydırma konumu) koşu klasörüne `files/files-dump.json` olarak yazar ve kısa biçimini hata iletisine ekler; CI'nin
+zaten yüklediği sonuç dosyası onu taşır, yeni bir yükleme yoktur. Yalnız kendi penceremizin sayfası okunur, ekran görüntüsü alınmaz.
+
 **Pencere ve çıkış** (`harness/presence.ts`; `docs/m4-plan.md`, `m4-desktop-leave`). Sayfanın neye inandığı kendi DevTools
 bağlantımızla okunur (`harness/observer.ts`; Playwright bağlandığı sayfanın odağını taklit eder); mesajın okunup okunmadığını
 sunucunun okuma konumu söyler (`/api/v1/sync`). Her akış değişiklik olmadan düşer: `DESKTOP_SHELL_EXE` önceki bir sınama
