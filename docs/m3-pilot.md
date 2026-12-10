@@ -107,7 +107,10 @@ Hafta boş bir çalışma klasörüyle başlar: günlüğün ilk günü pilotun 
 çalışır ve checkout'a ihtiyaç duymaz. `report` checkout'tan verilirse checkout'un okumasını kullanır (klasördeki derleme
 bu okumadan önce yayınlanmış olabilir); başlattığı düğüm yine klasörün güncel derlemesidir. `start` seçenekleri: `--clients 20 --seats 10` (varsayılan). `start`, `resume`
 ve `upgrade` iki seçenek daha alır, ikisi de varsayılanda kapalıdır (bir de yalnız `start`'ın aldığı `--tour`: her betikli
-istemci önce her iş türünü bir kez sırayla yapar, sonra rastgele seçer; kanıt koşuları içindir, hafta onsuz koşar;
+istemci önce her iş türünü bir kez sırayla yapar, sonra rastgele seçer; turun son adımı `absentRow` bilerek bir
+başarısızlıktır (en yeni satırın üzerine gelinir, hiçbir satırın sunmadığı bir işlem beklenir): her tur istemcisi durumda
+"1 failed" ve günlükte `ok:false` bir `action` satırı gösterir, hatası "the tour asked on purpose…" ile başlar; kusur
+değildir ve başarısızlık sayımına girmez; kanıt koşuları içindir, hafta onsuz koşar;
 `pilot.json`'a yazılır, her başlatmada yeniden başlar):
 
 - `--confine 24-31`: süreçler (gözetmen, düğüm, tarayıcılar) bu mantıksal işlemcilere bağlanır ve LocalDB örneğinin
