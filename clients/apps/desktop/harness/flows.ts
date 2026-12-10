@@ -275,7 +275,9 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
  * store takes that exact state, but the timeline keeps the row it drew from the send's `Ack` (the upload's estimate,
  * "scanning", the same rev 0), because `sameView` (packages/hooks/src/timeline.ts) does not compare the files. No later
  * change of the message comes, so the row says "scanning", with no opener and no download link, until the window is
- * built again. Returns the failure that names it when that is what the node and the page show now, else nothing.
+ * built again. Returns the failure that names it when that is what the node and the page show now (the node's message
+ * still at rev 0), a neutral failure when a row says "scanning" while the node holds the file clean at a later rev (some
+ * other stale row: that is not this defect), else nothing.
  */
 async function keptEstimate(
   page: Page,
@@ -284,17 +286,24 @@ async function keptEstimate(
   conversationId: string,
   name: string,
 ): Promise<Failure | undefined> {
-  const held = await view.get<{ messages: { attachments?: ServerAttachment[] }[] }>(
+  const held = await view.get<{ messages: { rev?: string; attachments?: ServerAttachment[] }[] }>(
     `/api/v1/conversations/${conversationId}/messages?limit=10`,
   );
-  const file = held.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name);
-  if (file?.state !== 'ATTACHMENT_STATE_CLEAN') return undefined;
+  const message = held.messages.find((m) => m.attachments?.some((a) => a.name === name));
+  const file = message?.attachments?.find((a) => a.name === name);
+  if (message === undefined || file?.state !== 'ATTACHMENT_STATE_CLEAN') return undefined;
   const labels = await page
     .locator('[role="group"][aria-label]')
     .evaluateAll((groups) => groups.map((g) => g.getAttribute('aria-label') ?? ''));
   const scanning = t.fileView('scanning');
   if (!labels.some((label) => label.startsWith(`${name}, `) && label.endsWith(scanning)))
     return undefined;
+  // The node's rev of the message (omitted on the wire when 0); only at rev 0 is it the Ack's estimate kept.
+  const rev = message.rev ?? '0';
+  if (rev !== '0')
+    return new Failure(
+      `${name}: a row says "${scanning}" while the node holds the file clean at rev ${rev}`,
+    );
   return new Failure(
     `known product defect (the timeline keeps the Ack's file estimate at rev 0: sameView ignores attachments): ` +
       `${name} is clean on the node, its row still says "${scanning}"`,
@@ -378,7 +387,11 @@ async function files(ctx: Context): Promise<Record<string, unknown>> {
           // known defect (keptEstimate).
           const drawn = (what: string, name: string, check: () => Promise<boolean>) =>
             waitUntil(what, check).catch(async (error: unknown) => {
-              throw (await keptEstimate(page, t, api.view, conversationId, name)) ?? error;
+              // A failing check (the node's answer, a closed page) must not hide the wait that failed.
+              const named = await keptEstimate(page, t, api.view, conversationId, name).catch(
+                () => undefined,
+              );
+              throw named ?? error;
             });
 
           // The viewer: the dropped picture's whole file. The wait is for its own opener with its own preview inside,

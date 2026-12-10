@@ -324,7 +324,9 @@ yakalanmamış sayfa hatası akışı düşürür). Seçim akış sayısına gö
 önizlemesini değil), indirmeden önce de indirme bağlantısını. Bekleme düşer ve düğüm dosyayı temiz tutarken satırı hâlâ
 "taranıyor" derse akış bunu bilinen ürün kusuru olarak adlandırır: gönderimin `Ack`'i yüklemenin tahminini (taranıyor) taşır,
 kendi `MessageAppended`'ı aynı rev 0'da kesin durumu; istemcinin deposu kesini alır, ama zaman çizelgesi `Ack`'ten çizdiği
-satırı tutar, çünkü `sameView` (`packages/hooks/src/timeline.ts`) ekleri karşılaştırmaz (`m4-shell-files-flow`). Akışın düşen
+satırı tutar, çünkü `sameView` (`packages/hooks/src/timeline.ts`) ekleri karşılaştırmaz (`m4-shell-files-flow`). Bu ad yalnız
+düğümdeki ileti hâlâ rev 0'dayken verilir; daha ileri bir rev'de "taranıyor" kalan satır adsız, rev'iyle bildirilir (başka bir
+bayat satır). Kusurun düzeltmesi ayrı bir paketindir ve henüz yapılmadı: o güne dek akış ara sıra bu adla düşer. Akışın düşen
 adımı zaman çizelgesinin o anki hâlini (çizilmiş satırlar, listedeki ve ekrandaki yerleri, her dosyanın durum sözü, düğmeleri ve
 önizlemesi, kaydırma konumu) koşu klasörüne `files/files-dump.json` olarak yazar ve kısa biçimini hata iletisine ekler; CI'nin
 zaten yüklediği sonuç dosyası onu taşır, yeni bir yükleme yoktur. Yalnız kendi penceremizin sayfası okunur, ekran görüntüsü alınmaz.
