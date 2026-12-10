@@ -113,7 +113,8 @@ istemci önce her iş türünü bir kez sırayla yapar, sonra rastgele seçer; k
 - `--confine 24-31`: süreçler (gözetmen, düğüm, tarayıcılar) bu mantıksal işlemcilere bağlanır ve LocalDB örneğinin
   zamanlayıcıları SQL Server'ın içinden aynı işlemcilere bağlanır (`ALTER SERVER CONFIGURATION SET PROCESS AFFINITY`,
   örnek yeniden başlatılarak; dışarıdan verilen işlemci ayarını SQL Server bir dakika içinde geri alır). Seçeneksiz bir
-  başlatma bağı geri alır (`AUTO`). Yalnız makine başka bir ölçümle paylaşılırken kullanılır; hafta onsuz koşar.
+  başlatma bağı geri alır (`AUTO`). Yalnız makine başka bir ölçümle paylaşılırken kullanılır. (2026-12-10 düzeltmesi: bu cümle "hafta onsuz koşar"
+  diyordu; hafta baştan sona bununla koştu, §4'ün hükmü.)
 - `--pause-file <dosya>`: dosya varken pilot durur (istemciler, koltuklar, düğüm, örnek; gözetmen bekler), dosya
   kalkınca kendiliğinden sürer; iki olay da günlüğe ve kayda kesinti olarak yazılır. Makine bir ölçüme ayrıldığında
   kullanılır.
@@ -253,6 +254,9 @@ derlemeleri (yayın zamanı ve commit) yazar.
 
 Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır. Hafta gün 2–8'in
 satırları temizse kapanır; gün 8'in satırı yazılmadan pilot son kez durdurulduysa kayıt "gün 7'nin trafiği kanıtsız" der.
+(2026-12-10 düzeltmesi, aşağıdaki hükümle: kuralın amacı gün 8'in denetimlerinin tamamlanmasıdır. Denetimler durmadan önce
+tamamlandıysa satır koşu bittikten sonra da `report` ile yazılabilir ve gün 7'nin trafiği kanıtlıdır; tamamlanmadıysa
+kanıtsızdır. §2'deki aynı cümle de böyle okunur.)
 
 2026-12-06 satırının iki kesintisi: 03:00'teki yükseltme pilotu M4 derlemesine geçirir (bilerek, ajan oturumları
 arasında). 08:04–08:06 duraklaması bir ölçüm değildir ve liderin hatasıdır: lider bir paketin bekleyen koşularını sıraya
@@ -261,8 +265,11 @@ kadar (1 dk 49 sn) durakladı, dosya fark edilince kaldırıldı; o sırada kay�
 yalnız kayıtlı ölçüm için oluşturulur. Günün denetimi tamdır (30 / 30, uyuşmazlık yok).
 
 2026-12-09 satırının kesintileri: makine 2026-12-09 02:03Z'de yeniden başladı (Windows güncellemeleri); pilotun son yaşam
-belirtisi 01:59:52Z'dir. Gün 8'in denetimleri (açık sekmelerde 00:05–01:05Z) ondan önce tamamlanmıştı: satırın 30 tamamlanan
-denetimi onlardır ve gün 7'nin trafiğini gösterir. Pilot geri gelmedi: `resume` düğümü başlatamadı, çünkü pilotun sabit
+belirtisi 01:59:52Z'dir (gözetmenin son kaydı; günlükteki son istemci eylemi 01:59:59Z, son satırı 02:00:03Z'dir. Yeniden
+başlamanın saati ve 10013 hatası kanıt klasöründen değil, sistemin açılış kaydından ve düğümün günlüğündendir). Gün 8'in
+denetimleri ondan önce tamamlanmıştı: `report`'un okuduğu ham yanıta göre otuz oturumun otuzu da denetimini 2026-12-09
+00:00:13–00:58:19Z arasında bitirdi; her biri, oturumun bir önceki günkü denetiminden (2026-12-08 00:06–00:58Z) beri
+değişenleri kapsar. Satırın 30 tamamlanan denetimi onlardır ve gün 7'nin trafiğinin tamamını gösterir. Pilot geri gelmedi: `resume` düğümü başlatamadı, çünkü pilotun sabit
 kapısı Windows'un o açılışta ayırdığı aralıklardan birindeydi (hata 10013; makinenin ayarı değiştirilmedi). 07:44–08:31Z
 arasındaki 32 "a problem took the pilot down" olayı gözetmenin yaklaşık 90 saniyede bir yinelenen denemeleridir ve liderin
 hatasıdır: başarısız `resume`'dan sonra gözetmeni durdurmadı; 08:31Z'de durduruldu. O sırada trafik yoktu. Satır koşu bittikten
@@ -272,11 +279,29 @@ haftanın dışındadır.
 
 **Haftanın hükmü (2026-12-10, lider): hafta temiz kapandı.** Gün 2–8'in yedi satırı (2026-12-03 – 2026-12-09) temizdir:
 her gün 30 / 30 oturum açık, 30 kapsanan, 30 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0, karşılaşılan kalıcı
-hata 0. Kapsanan trafik yedi UTC günüdür (2026-12-02 – 2026-12-08): 20 betikli istemci ve 10 koltuk, on iki derleme
-yükseltmesinin üzerinden (sekizi ilk gün, ikisi 2026-12-03'te, biri 2026-12-04'te; sonuncusu 2026-12-06'da M4'ün derlemesine). Çıkış kriterinin 8. satırı (**20 istemci, bir
-hafta, kayıp 0**) karşılanmıştır. Kaydın söylemediği: gerçek kişiler (koltuklarda ajanlar oturdu; gerçek kişilerle pilot
-sahibin yer kararını bekler), birden çok düğüm ve gerçek ağ (pilot tek düğümde ve loopback'te koştu). Pilotun klasörü ve
-LocalDB örneği bu kayıt yazıldıktan sonra aracın `remove --yes` komutuyla silinir.
+hata 0. Kapsanan trafik yedi UTC günüdür (2026-12-02 – 2026-12-08), on iki derleme yükseltmesinin üzerinden (sekizi ilk
+gün, ikisi 2026-12-03'te, biri 2026-12-04'te; sonuncusu 2026-12-06'da M4'ün derlemesine). Çıkış kriterinin 8. satırı (**20
+istemci, bir hafta, kayıp 0**) karşılanmıştır.
+
+Bu hükmü bağımsız bir okuyucu kanıt klasörüne (satırlar, ham yanıtlar, günlük) karşı okudu (2026-12-10); tablo kanıtla bayt
+bayt aynıdır. Okumanın gösterdikleri hükmün parçasıdır:
+- **Kuralın dar okuması başka söyler.** §2'nin cümlesi "gün 8'in satırı yazılmadan pilot son kez durdurulduysa gün 7'nin
+  trafiği kanıtsızdır" der; pilot 2026-12-09 02:00Z'de durdu, satır 2026-12-10 01:32Z'de yazıldı. Harfiyle okunursa hafta altı
+  kanıtlı gündür. Lider kuralı amacıyla okudu: cümle, gün 8'in denetimleri yapılmadan durdurulan pilot içindir; burada otuz
+  denetimin otuzu da durmadan yaklaşık bir saat önce tamamlanmıştı (ham yanıttaki bitiş saatleri, yukarıda) ve satırı sonradan
+  yazan `report` yalnız ürünün sakladığını okur. Gün 7'nin trafiği kanıtlıdır. §2'deki cümleler bugünkü tarihle düzeltildi.
+- **Trafiği her gün yazan 20 betikli istemcidir.** On koltuğu ajanlar yalnız 2026-12-02 ve 2026-12-03'te sürdü (altı
+  oturum). 2026-12-04'ten 2026-12-08'e koltuklar açıktı, trafiği aldı ve her gün denetlendi (koltuk başına günde 26–38
+  konuşma), ama kendileri bir şey yazmadı. Kayıp 0 otuz oturumun otuzu için de geçerlidir; "otuz etkin kullanıcı" her gün
+  için söylenemez.
+- **Hafta işlemci sınırıyla koştu.** Makine hafta boyunca ölçümlerle ve paketlerle paylaşıldığı için pilot baştan sona
+  `--confine 24-31` ve duraklatma dosyasıyla, sekiz mantıksal işlemcide çalıştı (günlükteki her gözetmen başlangıcı bunu
+  yazar). Pilottaki süreleri ve arayüz adımlarının zaman aşımlarını okuyan bunu bilmelidir.
+- 2026-12-04'ün denetimleri duraklamadan sonra, 04:58–04:59Z'de tamamlandı (o günkü ölçüm için pilot duraklatılmıştı).
+
+Kaydın söylemediği: gerçek kişiler (gerçek kişilerle pilot sahibin yer kararını bekler), birden çok düğüm ve gerçek ağ
+(pilot tek düğümde ve loopback'te koştu). Betikli istemcilerin günlükte kalan arayüz zaman aşımları §5'e yazılır. Pilotun
+klasörü ve LocalDB örneği, kanıtın ve günlüğün bir kopyası ayrıldıktan sonra aracın `remove --yes` komutuyla silinir.
 
 ## 5. Bulgular
 

@@ -2133,7 +2133,11 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   30 / 30 oturum, 30 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0), yedi UTC gününün trafiği (2026-12-02 –
   2026-12-08), on iki derleme yükseltmesinin üzerinden (sonuncusu M4'ün derlemesine). Pilot planlanan andan bir gün önce, 2026-12-09 01:59Z'de makinenin
   yeniden başlamasıyla durdu ve geri gelmedi (kapısı Windows'un o açılışta ayırdığı aralıktaydı); gün 8'in denetimleri ondan
-  önce tamamlanmıştı, satır koşu bittikten sonra `report` ile okundu. **§1.3'ün bütün maddeleri kapandı: M3 2026-12-10'da
+  önce tamamlanmıştı (ham yanıta göre 2026-12-09 00:00:13–00:58:19Z), satır koşu bittikten sonra `report` ile okundu. Pilot
+  kaydının kuralı harfiyle okunursa "satır yazılmadan duran pilot" gün 7'yi kanıtsız bırakır; lider kuralı amacıyla okudu
+  (denetimler tamamlanmıştı) ve kural bugünkü tarihle düzeltildi. Hükmü bağımsız bir okuyucu kanıta karşı okudu: tablo
+  kanıtla aynıdır; trafiği her gün yazan 20 betikli istemcidir, on koltuğu ajanlar yalnız ilk iki gün sürdü (sonraki beş gün
+  koltuklar açıktı ve denetlendi ama yazmadı); hafta sekiz mantıksal işlemciyle sınırlı koştu. **§1.3'ün bütün maddeleri kapandı: M3 2026-12-10'da
   kapanmıştır.** Kapanışın adlı istisnaları: sahibin 2026-12-04 kararıyla kapanış yerel doğrulamaya dayanır (CI 2026-12-08'den
   beri de koşuyor, (F)); gerçek dizinle oturum açma ve eşitleme laboratuvarda M4'ün K2a penceresinde gösterildi
   (`docs/m4-measurements.md` bölüm 9); gerçek kişilerle pilot sahibin yer kararını bekler. Ölçüm düzeneğinin temizliği (K9):
