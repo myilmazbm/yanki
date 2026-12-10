@@ -443,7 +443,20 @@ export class ScriptedClient extends Person {
       const threadRows = open.includes('thread')
         ? { threadRows: await threadPane(page, t).getByRole('article').count() }
         : {};
-      return { conversation, rows, ...threadRows, open };
+      // Whether the browser has the pointer over the chosen row (its `:hover`): over it with no
+      // actions shown is the page's doing; not over it, the pointer's (m3-pilot §5, #14).
+      const key = this.#target?.key ?? '';
+      const pointerOnTarget =
+        key === ''
+          ? {}
+          : {
+              pointerOnTarget: await page
+                .locator(`[data-row="${key.replace(/["\\]/g, '\\$&')}"] > article`)
+                .first()
+                .evaluate((element) => element.matches(':hover'), undefined, { timeout: 1_000 })
+                .catch(() => null),
+            };
+      return { conversation, rows, ...threadRows, open, ...pointerOnTarget };
     };
     const scene = await withTimeout(read(), 5_000, 'reading the screen').catch(
       (error: unknown) => ({ scene: short(error) }),
