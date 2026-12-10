@@ -214,9 +214,10 @@ export class FakeChat {
   }
 }
 
-/** A stored message as its view shows it (no pending layer). */
+/** A stored message as its view shows it (no pending layer; its files as the core gives them). */
 export function viewOf(message: StoredMessage): MessageView {
   return {
+    ...(message.attachments === undefined ? {} : { attachments: message.attachments }),
     conversationId: message.conversationId,
     clientMsgId: message.clientMsgId,
     id: message.id,

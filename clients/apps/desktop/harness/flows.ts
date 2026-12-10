@@ -270,14 +270,14 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
 }
 
 /**
- * The product defect this flow found (m4-shell-files-flow): a file whose verdicts were all written before the person
- * sent it (for a picture, its thumbnail's too) arrives in its own `MessageAppended` at rev 0 already clean; the client's
- * store takes that exact state, but the timeline keeps the row it drew from the send's `Ack` (the upload's estimate,
- * "scanning", the same rev 0), because `sameView` (packages/hooks/src/timeline.ts) does not compare the files. No later
- * change of the message comes, so the row says "scanning", with no opener and no download link, until the window is
- * built again. Returns the failure that names it when that is what the node and the page show now (the node's message
- * still at rev 0), a neutral failure when a row says "scanning" while the node holds the file clean at a later rev (some
- * other stale row: that is not this defect), else nothing.
+ * The product defect this flow found (m4-shell-files-flow), fixed by m4-timeline-file-state: a file whose verdicts were
+ * all written before the person sent it (for a picture, its thumbnail's too) arrives in its own `MessageAppended` at
+ * rev 0 already clean; the client's store takes that exact state, and the timeline kept the row it drew from the send's
+ * `Ack` (the upload's estimate, "scanning", the same rev 0), because `sameView` (packages/hooks/src/timeline.ts) did not
+ * compare the files. It compares every field of the view, of its stored state and of each file now; this check stays as
+ * the guard against the defect's return. Returns the failure that names it when that is what the node and the page show
+ * now (the node's message still at rev 0), a neutral failure when a row says "scanning" while the node holds the file
+ * clean at a later rev (some other stale row: that is not this defect), else nothing.
  */
 async function keptEstimate(
   page: Page,
@@ -305,7 +305,8 @@ async function keptEstimate(
       `${name}: a row says "${scanning}" while the node holds the file clean at rev ${rev}`,
     );
   return new Failure(
-    `known product defect (the timeline keeps the Ack's file estimate at rev 0: sameView ignores attachments): ` +
+    `product defect back (fixed by m4-timeline-file-state: the timeline keeps the Ack's file estimate at rev 0, sameView ` +
+      `no longer tells the files' states apart): ` +
       `${name} is clean on the node, its row still says "${scanning}"`,
   );
 }

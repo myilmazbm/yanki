@@ -1,9 +1,12 @@
 import type {
   ChatClient,
   ConversationView,
+  MessageMentions,
   MessageQuery,
   MessageView,
   OutboxEntry,
+  ReactionGroup,
+  StoredAttachment,
   StoredMessage,
   ValueSpan,
 } from '@yanki/core';
@@ -1379,39 +1382,143 @@ function inRange(view: MessageView, range: Held): boolean {
   return seq !== undefined && seq >= range.from && (range.to === null || seq <= range.to);
 }
 
-/** Two views of one message show the same thing (a re-read keeps the older object then). */
+/**
+ * Two views of one message show the same thing (a re-read keeps the older object then, and the
+ * memoized row does not render again). Every field of the view and of its stored state is
+ * compared, not the `rev` alone: two states of one `rev` can differ. The `Ack` of a file message
+ * stores the upload's states as an estimate at rev 0 and the own `MessageAppended` replaces them
+ * with the exact ones at the same rev ("Gönderim (M4)" step 10, `applySendAck`); an `Ack` without
+ * `createdAt` stores the local time until the event brings the server's. A row draws its stored
+ * state and its view (the time, the files' states and previews, the deleted and edited marks, the
+ * actions it offers), so a field left out here is a row that can stay stale. The tables below
+ * name every field of `MessageView`, `StoredMessage` and `StoredAttachment`: a field added to one
+ * of them does not compile until it says how it is compared.
+ */
 export function sameView(a: MessageView, b: MessageView): boolean {
   if (a === b) return true;
-  const sa = a.stored;
-  const sb = b.stored;
-  if (sa === undefined || sb === undefined) return false;
-  if (sa.id !== sb.id || sa.rev !== sb.rev || sa.seq !== sb.seq) return false;
-  if (a.displayBody !== b.displayBody || a.failed !== b.failed) return false;
-  if (a.threadStale !== b.threadStale) return false;
-  if (!sameItems(a.pending, b.pending)) return false;
-  if (!sameMentions(a.displayMentions, b.displayMentions)) return false;
-  if (a.thread?.replyCount !== b.thread?.replyCount) return false;
-  if (a.thread?.lastReplySeq !== b.thread?.lastReplySeq) return false;
-  if (a.thread?.lastReplyAt !== b.thread?.lastReplyAt) return false;
-  if (a.displayReactions.length !== b.displayReactions.length) return false;
-  for (const [index, group] of a.displayReactions.entries()) {
-    const other = b.displayReactions[index];
-    if (other?.emoji !== group.emoji || other.count !== group.count) return false;
-    if (!sameItems(group.userIds, other.userIds)) return false;
+  // A view without its stored state is a send not acknowledged yet: never kept.
+  if (a.stored === undefined || b.stored === undefined) return false;
+  return sameFields(VIEW_FIELDS, VIEW_KEYS, a, b);
+}
+
+type Same<T> = (a: T, b: T) => boolean;
+type Fields<T> = { readonly [K in keyof Required<T>]: Same<T[K]> };
+
+const is: Same<unknown> = Object.is;
+
+function sameFields<T>(fields: Fields<T>, keys: readonly (keyof T)[], a: T, b: T): boolean {
+  for (const key of keys) {
+    if (!(fields[key] as Same<T[keyof T]>)(a[key], b[key])) return false;
   }
-  if (a.myReactions.size !== b.myReactions.size) return false;
-  for (const [emoji, state] of a.myReactions) if (b.myReactions.get(emoji) !== state) return false;
   return true;
 }
 
-function sameMentions(
-  a: MessageView['displayMentions'],
-  b: MessageView['displayMentions'],
+function keysOf<T>(fields: Fields<T>): readonly (keyof T)[] {
+  return Object.keys(fields) as (keyof T)[];
+}
+
+/** A file as its tile draws it: every field (name, size, kind, box, placeholder, state, preview). */
+const ATTACHMENT_FIELDS: Fields<StoredAttachment> = {
+  id: is,
+  name: is,
+  mediaType: is,
+  size: is,
+  width: is,
+  height: is,
+  placeholder: is,
+  state: is,
+  hasPreview: is,
+};
+const ATTACHMENT_KEYS = keysOf(ATTACHMENT_FIELDS);
+
+function sameAttachments(
+  a: readonly StoredAttachment[] | undefined,
+  b: readonly StoredAttachment[] | undefined,
 ): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  for (const [index, file] of a.entries()) {
+    const other = b[index];
+    if (other === undefined || !sameFields(ATTACHMENT_FIELDS, ATTACHMENT_KEYS, file, other))
+      return false;
+  }
+  return true;
+}
+
+function sameMentions(a: MessageMentions | undefined, b: MessageMentions | undefined): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
   return a.everyone === b.everyone && sameItems(a.userIds, b.userIds);
 }
+
+function sameReactions(
+  a: readonly ReactionGroup[] | undefined,
+  b: readonly ReactionGroup[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  for (const [index, group] of a.entries()) {
+    const other = b[index];
+    if (other?.emoji !== group.emoji || other.count !== group.count) return false;
+    if (!sameItems(group.userIds, other.userIds)) return false;
+  }
+  return true;
+}
+
+/** The stored state, field by field (the identity and rev first: they differ most often). */
+const STORED_FIELDS: Fields<StoredMessage> = {
+  id: is,
+  rev: is,
+  seq: is,
+  conversationId: is,
+  senderId: is,
+  clientMsgId: is,
+  body: is,
+  metadata: is,
+  createdAt: is,
+  deletedAt: is,
+  parentId: is,
+  kind: is,
+  editedAt: is,
+  mentions: sameMentions,
+  reactions: sameReactions,
+  deletedByModerator: is,
+  attachments: sameAttachments,
+};
+const STORED_KEYS = keysOf(STORED_FIELDS);
+
+function sameStored(a: StoredMessage | undefined, b: StoredMessage | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return sameFields(STORED_FIELDS, STORED_KEYS, a, b);
+}
+
+const VIEW_FIELDS: Fields<MessageView> = {
+  stored: sameStored,
+  id: is,
+  seq: is,
+  conversationId: is,
+  clientMsgId: is,
+  displayBody: is,
+  displayMentions: sameMentions,
+  displayReactions: sameReactions,
+  myReactions: (a, b) => {
+    if (a === b) return true;
+    if (a.size !== b.size) return false;
+    for (const [emoji, state] of a) if (b.get(emoji) !== state) return false;
+    return true;
+  },
+  thread: (a, b) =>
+    a === b ||
+    (a?.replyCount === b?.replyCount &&
+      a?.lastReplySeq === b?.lastReplySeq &&
+      a?.lastReplyAt === b?.lastReplyAt),
+  threadStale: is,
+  attachments: sameAttachments,
+  pending: sameItems,
+  failed: is,
+};
+const VIEW_KEYS = keysOf(VIEW_FIELDS);
 
 /**
  * The timeline window of one conversation (see {@link TimelineSnapshot} for the contract a
