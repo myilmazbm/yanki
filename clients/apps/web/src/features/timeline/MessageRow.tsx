@@ -157,6 +157,15 @@ export const MessageRow = memo(function MessageRow({
         onPointerEnter={() => {
           setHover(true);
         }}
+        // A pointer that moves over the row shows its actions even when its entering was never
+        // told. When the element under a resting pointer goes (the mention picker's option),
+        // Chromium (Edge, Chrome) tells the row drawn there `pointerover` from a container it
+        // never said the pointer left; React takes such a move as already handled and sends no
+        // enter, and a move inside the row is no entry of its own: the actions stayed hidden
+        // until the pointer left the row (docs/m3-pilot.md §5, #14).
+        onPointerMove={() => {
+          if (!hover) setHover(true);
+        }}
         onPointerLeave={() => {
           setHover(false);
         }}
