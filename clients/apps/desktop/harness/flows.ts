@@ -23,11 +23,14 @@ import {
   startDirectChat,
 } from '../../web/e2e/flows/chat.ts';
 import { filesSettled, newestMessage, pastePicture, picture } from '../../web/e2e/flows/files.ts';
+import type { ServerAttachment } from '../../web/e2e/flows/files.ts';
+import type { ServerView } from '../../web/e2e/flows/fixtures.ts';
 import type { Texts } from '../../web/e2e/flows/text.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { attach, expect, invoke, waitUntil, withShell } from './lib.ts';
+import { attach, expect, Failure, invoke, waitUntil, withShell } from './lib.ts';
 import type { Entry, Shell } from './lib.ts';
 import { chooseFromDisk } from './cut.ts';
+import { withTimelineDump } from './dump.ts';
 import { startCutProxy } from './cutproxy.ts';
 import { edgePerson, inShell, proxyArgs, serverAs, shellArgs, textsOf, who } from './people.ts';
 import { conversationsOf } from './rig.ts';
@@ -267,6 +270,38 @@ async function message(ctx: Context): Promise<Record<string, unknown>> {
 }
 
 /**
+ * The product defect this flow found (m4-shell-files-flow): a file whose verdicts were all written before the person
+ * sent it (for a picture, its thumbnail's too) arrives in its own `MessageAppended` at rev 0 already clean; the client's
+ * store takes that exact state, but the timeline keeps the row it drew from the send's `Ack` (the upload's estimate,
+ * "scanning", the same rev 0), because `sameView` (packages/hooks/src/timeline.ts) does not compare the files. No later
+ * change of the message comes, so the row says "scanning", with no opener and no download link, until the window is
+ * built again. Returns the failure that names it when that is what the node and the page show now, else nothing.
+ */
+async function keptEstimate(
+  page: Page,
+  t: Texts,
+  view: ServerView,
+  conversationId: string,
+  name: string,
+): Promise<Failure | undefined> {
+  const held = await view.get<{ messages: { attachments?: ServerAttachment[] }[] }>(
+    `/api/v1/conversations/${conversationId}/messages?limit=10`,
+  );
+  const file = held.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name);
+  if (file?.state !== 'ATTACHMENT_STATE_CLEAN') return undefined;
+  const labels = await page
+    .locator('[role="group"][aria-label]')
+    .evaluateAll((groups) => groups.map((g) => g.getAttribute('aria-label') ?? ''));
+  const scanning = t.fileView('scanning');
+  if (!labels.some((label) => label.startsWith(`${name}, `) && label.endsWith(scanning)))
+    return undefined;
+  return new Failure(
+    `known product defect (the timeline keeps the Ack's file estimate at rev 0: sameView ignores attachments): ` +
+      `${name} is clean on the node, its row still says "${scanning}"`,
+  );
+}
+
+/**
  * Attaching by button, by drop and by paste; the viewer; the download. Guards: the shell turned its own drop handler
  * off (WebView2 takes outside drops: the probe, which is the only guard of the shell's part here) and files from disk
  * dropped into the page reach it (a DevTools drag event: it does not go through the OS drop target, so a drop the shell
@@ -294,123 +329,134 @@ async function files(ctx: Context): Promise<Record<string, unknown>> {
         const person = await inShell(rig, shell, port, inDesktop);
         const { page } = person;
         const t = await textsOf(page);
-        const conversationId = await startDirectChat(page, t, edge.who.displayName);
-        const tray = page.getByRole('region', { name: t.files('trayLabel') });
+        return withTimelineDump(page, ctx.out, 'files', async () => {
+          const conversationId = await startDirectChat(page, t, edge.who.displayName);
+          const tray = page.getByRole('region', { name: t.files('trayLabel') });
 
-        // 1. The attach button: the picker (intercepted), a file from disk, a caption, Enter.
-        const note = Buffer.from(randomBytes(300_000));
-        const notePath = join(disk, 'not.txt');
-        writeFileSync(notePath, note);
-        await chooseFromDisk(page, t, notePath);
-        await tray.getByText('not.txt').waitFor();
-        await composer(page, t).fill('düğmeyle');
-        await composer(page, t).press('Enter');
-        const [byButton] = await filesSettled(api.view, conversationId, 'ATTACHMENT_STATE_CLEAN');
+          // 1. The attach button: the picker (intercepted), a file from disk, a caption, Enter.
+          const note = Buffer.from(randomBytes(300_000));
+          const notePath = join(disk, 'not.txt');
+          writeFileSync(notePath, note);
+          await chooseFromDisk(page, t, notePath);
+          await tray.getByText('not.txt').waitFor();
+          await composer(page, t).fill('düğmeyle');
+          await composer(page, t).press('Enter');
+          const [byButton] = await filesSettled(api.view, conversationId, 'ATTACHMENT_STATE_CLEAN');
 
-        // 2. A drop: the probe shows the shell leaves outside drops to WebView2 (the shell's guard); the DevTools drop
-        // then shows files from disk reach the page (the page's path; it does not pass the OS drop target).
-        const before = await probe(shell);
-        expect(
-          before.allowExternalDrop === 1,
-          `WebView2 refuses outside drops: ${JSON.stringify(before)}`,
-        );
-        const photo = await picture(page, 'manzara.png', 640, 360);
-        const photoPath = join(disk, 'manzara.png');
-        writeFileSync(photoPath, photo.buffer);
-        await dropFromDisk(page, '[role="feed"]', [photoPath]);
-        await tray.getByText('manzara.png').waitFor({ timeout: 15_000 });
-        await page.getByRole('button', { name: t.composer('send') }).click();
-        await waitUntil(
-          'the dropped file is a message',
-          async () =>
-            (await newestMessage(api.view, conversationId))?.attachments?.[0]?.name ===
+          // 2. A drop: the probe shows the shell leaves outside drops to WebView2 (the shell's guard); the DevTools drop
+          // then shows files from disk reach the page (the page's path; it does not pass the OS drop target).
+          const before = await probe(shell);
+          expect(
+            before.allowExternalDrop === 1,
+            `WebView2 refuses outside drops: ${JSON.stringify(before)}`,
+          );
+          const photo = await picture(page, 'manzara.png', 640, 360);
+          const photoPath = join(disk, 'manzara.png');
+          writeFileSync(photoPath, photo.buffer);
+          await dropFromDisk(page, '[role="feed"]', [photoPath]);
+          await tray.getByText('manzara.png').waitFor({ timeout: 15_000 });
+          await page.getByRole('button', { name: t.composer('send') }).click();
+          await waitUntil(
+            'the dropped file is a message',
+            async () =>
+              (await newestMessage(api.view, conversationId))?.attachments?.[0]?.name ===
+              'manzara.png',
+          );
+          const [dropped] = await filesSettled(api.view, conversationId, 'ATTACHMENT_STATE_CLEAN');
+          expect(dropped?.name === 'manzara.png', `dropped: ${JSON.stringify(dropped)}`);
+
+          // 3. A paste (the page's path).
+          await composer(page, t).fill('yapıştırılan');
+          await pastePicture(composer(page, t), await picture(page, 'x.png', 64, 48));
+          await composer(page, t).press('Enter');
+          await waitUntil('the pasted picture is a message', async () => {
+            const newest = await newestMessage(api.view, conversationId);
+            return newest?.body === 'yapıştırılan' && newest.attachments?.length === 1;
+          });
+
+          // A file's own control, drawn once the page holds the file clean; a wait that fails says whether it is the
+          // known defect (keptEstimate).
+          const drawn = (what: string, name: string, check: () => Promise<boolean>) =>
+            waitUntil(what, check).catch(async (error: unknown) => {
+              throw (await keptEstimate(page, t, api.view, conversationId, name)) ?? error;
+            });
+
+          // The viewer: the dropped picture's whole file. The wait is for its own opener with its own preview inside,
+          // not for any preview of the page: in the failures reproduced for m4-shell-files-flow the pasted picture's
+          // preview was there while this picture's row still said "scanning".
+          const opener = page.getByRole('button', {
+            name: t.fileView('openPicture', { name: 'manzara.png' }),
+          });
+          await drawn(
+            "the dropped picture's opener with its preview",
             'manzara.png',
-        );
-        const [dropped] = await filesSettled(api.view, conversationId, 'ATTACHMENT_STATE_CLEAN');
-        expect(dropped?.name === 'manzara.png', `dropped: ${JSON.stringify(dropped)}`);
+            async () => (await opener.locator('img[src^="blob:"]').count()) === 1,
+          );
+          await opener.click();
+          const viewer = page.getByRole('dialog', { name: 'manzara.png' });
+          await viewer.waitFor();
+          await waitUntil(
+            'the whole picture',
+            async () =>
+              (await viewer
+                .locator('img')
+                .evaluate((image: HTMLImageElement) => image.naturalWidth)) === 640,
+          );
+          await page.keyboard.press('Escape');
+          await waitUntil(
+            'the viewer closed',
+            async () => (await page.getByRole('dialog').count()) === 0,
+          );
 
-        // 3. A paste (the page's path).
-        await composer(page, t).fill('yapıştırılan');
-        await pastePicture(composer(page, t), await picture(page, 'x.png', 64, 48));
-        await composer(page, t).press('Enter');
-        await waitUntil('the pasted picture is a message', async () => {
-          const newest = await newestMessage(api.view, conversationId);
-          return newest?.body === 'yapıştırılan' && newest.attachments?.length === 1;
-        });
+          // The download, twice: the shell's folder, the same bytes, a free name for the second.
+          const link = messageRows(page, t, 'düğmeyle').getByRole('link', {
+            name: t.fileView('downloadFile', { name: 'not.txt' }),
+          });
+          await drawn('the download link', 'not.txt', async () => (await link.count()) === 1);
+          const mark = Date.now();
+          await link.click();
+          const one = await shell.waitFor('download.finished', (e) => e.t >= mark, 30_000);
+          await link.click();
+          const two = await shell.waitFor(
+            'download.finished',
+            (e) => e.t >= mark && e.id !== one.id,
+            30_000,
+          );
+          const after = await probe(shell);
+          const got = saved(downloads);
+          expect(
+            one.completed === true && two.completed === true,
+            `downloads: ${JSON.stringify([one, two])}`,
+          );
+          expect(
+            got
+              .map((f) => f.name)
+              .sort()
+              .join('|') === 'not (1).txt|not.txt' && got.every((f) => f.sha256 === sha256(note)),
+            `saved: ${JSON.stringify(got)}`,
+          );
+          expect(after.defaultDownloadDialogOpen === 0, "WebView2's own download window opened");
+          expect(
+            kinds(shell, 'download.start', mark).length === 2,
+            'not two downloads through the shell',
+          );
 
-        // The viewer: the dropped picture's whole file.
-        await waitUntil(
-          'the preview',
-          async () =>
-            (await newestMessage(api.view, conversationId)) !== undefined &&
-            (await page.locator('img[src^="blob:"]').count()) > 0,
-        );
-        const opener = page.getByRole('button', {
-          name: t.fileView('openPicture', { name: 'manzara.png' }),
+          // The other end got them.
+          await openChat(edge.page, rig, await textsOf(edge.page), conversationId);
+          await messageRows(edge.page, await textsOf(edge.page), 'düğmeyle').waitFor({
+            timeout: 30_000,
+          });
+          person.guard.check();
+          edge.guard.check();
+          await person.browser.close();
+          return {
+            byButton: byButton?.name,
+            dropped: dropped.name,
+            allowExternalDrop: before.allowExternalDrop,
+            downloads: got.map((f) => f.name),
+            defaultDownloadDialogOpen: after.defaultDownloadDialogOpen,
+          };
         });
-        await opener.click();
-        const viewer = page.getByRole('dialog', { name: 'manzara.png' });
-        await viewer.waitFor();
-        await waitUntil(
-          'the whole picture',
-          async () =>
-            (await viewer
-              .locator('img')
-              .evaluate((image: HTMLImageElement) => image.naturalWidth)) === 640,
-        );
-        await page.keyboard.press('Escape');
-        await waitUntil(
-          'the viewer closed',
-          async () => (await page.getByRole('dialog').count()) === 0,
-        );
-
-        // The download, twice: the shell's folder, the same bytes, a free name for the second.
-        const link = messageRows(page, t, 'düğmeyle').getByRole('link', {
-          name: t.fileView('downloadFile', { name: 'not.txt' }),
-        });
-        const mark = Date.now();
-        await link.click();
-        const one = await shell.waitFor('download.finished', (e) => e.t >= mark, 30_000);
-        await link.click();
-        const two = await shell.waitFor(
-          'download.finished',
-          (e) => e.t >= mark && e.id !== one.id,
-          30_000,
-        );
-        const after = await probe(shell);
-        const got = saved(downloads);
-        expect(
-          one.completed === true && two.completed === true,
-          `downloads: ${JSON.stringify([one, two])}`,
-        );
-        expect(
-          got
-            .map((f) => f.name)
-            .sort()
-            .join('|') === 'not (1).txt|not.txt' && got.every((f) => f.sha256 === sha256(note)),
-          `saved: ${JSON.stringify(got)}`,
-        );
-        expect(after.defaultDownloadDialogOpen === 0, "WebView2's own download window opened");
-        expect(
-          kinds(shell, 'download.start', mark).length === 2,
-          'not two downloads through the shell',
-        );
-
-        // The other end got them.
-        await openChat(edge.page, rig, await textsOf(edge.page), conversationId);
-        await messageRows(edge.page, await textsOf(edge.page), 'düğmeyle').waitFor({
-          timeout: 30_000,
-        });
-        person.guard.check();
-        edge.guard.check();
-        await person.browser.close();
-        return {
-          byButton: byButton?.name,
-          dropped: dropped.name,
-          allowExternalDrop: before.allowExternalDrop,
-          downloads: got.map((f) => f.name),
-          defaultDownloadDialogOpen: after.defaultDownloadDialogOpen,
-        };
       },
     );
   } finally {
