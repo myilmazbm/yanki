@@ -4,11 +4,25 @@
 // the estimate's view and the row stayed "scanning" without its opener (m4-shell-files-flow).
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import type { StoredAttachment, StoredMessage } from '@yanki/core';
+import type {
+  MessageMentions,
+  ReactionGroup,
+  StoredAttachment,
+  StoredMessage,
+  ThreadSummary,
+} from '@yanki/core';
 import { describe, expect, test } from 'vitest';
-import { ChatClientProvider, useTimeline } from '../src/index.js';
+import { ActivityFeed, ChatClientProvider, ThreadWindow, useTimeline } from '../src/index.js';
 import { sameView } from '../src/timeline.js';
-import { conversationView, FakeChat, message, outboxEntry, SELF, viewOf } from './fake-client.js';
+import {
+  conversationView,
+  FakeChat,
+  message,
+  OTHER,
+  outboxEntry,
+  SELF,
+  viewOf,
+} from './fake-client.js';
 
 const C = 'conv';
 
@@ -134,6 +148,84 @@ describe('a row shows the stored state of its message, at the same rev too', () 
   });
 });
 
+describe('the thread pane and the Activity list keep a view by the same comparison', () => {
+  const EXACT: StoredAttachment = { ...PICTURE, state: 1, hasPreview: true };
+
+  test("a thread reply's exact state replaces the Ack's estimate at rev 0", async () => {
+    const chat = new FakeChat();
+    chat.put(conversationView(C, { lastSeq: 2n }));
+    const root = message(C, 1);
+    // What the reply's Ack stored: the upload's states (scanning, no preview yet), rev 0.
+    const reply: StoredMessage = {
+      ...message(C, 2, SELF),
+      clientMsgId: 'mine',
+      body: '',
+      kind: 2,
+      parentId: root.id,
+      attachments: [{ ...PICTURE }],
+    };
+    chat.stored.set(C, [root, reply]);
+    const thread = new ThreadWindow(chat.client, C, root.id);
+    thread.start();
+    try {
+      await waitFor(() => {
+        expect(thread.getSnapshot().entries).toHaveLength(1);
+      });
+      const first = thread.getSnapshot().entries[0];
+      expect(first?.kind === 'message' ? first.view.attachments?.[0] : undefined).toEqual(PICTURE);
+
+      // The own MessageAppended: the exact state at the same rev; the conversation's messages grow.
+      chat.stored.set(C, [root, { ...reply, attachments: [{ ...EXACT }] }]);
+      chat.patch(C, { messagesVersion: 1 });
+      await waitFor(() => {
+        const last = thread.getSnapshot().entries[0];
+        expect(last?.kind === 'message' ? last.view.attachments?.[0] : undefined).toEqual(EXACT);
+      });
+      expect(thread.getSnapshot().entries[0]?.key).toBe('c:mine');
+    } finally {
+      thread.stop();
+    }
+  });
+
+  test("an Activity item shows its message's stored state when it changes at the same rev", async () => {
+    const chat = new FakeChat();
+    chat.put(conversationView(C, { lastSeq: 1n }));
+    const mention: StoredMessage = {
+      ...message(C, 1),
+      body: '',
+      kind: 2,
+      mentions: { userIds: [SELF], everyone: false },
+      attachments: [{ ...PICTURE }],
+    };
+    chat.stored.set(C, [mention]);
+    chat.activity.push({
+      messageId: mention.id,
+      conversationId: C,
+      seq: 1n,
+      kind: 'mention',
+      senderId: OTHER,
+      createdAt: 1,
+      order: 1,
+    });
+    const feed = new ActivityFeed(chat.client);
+    feed.start();
+    try {
+      await waitFor(() => {
+        expect(feed.getSnapshot().items).toHaveLength(1);
+      });
+      expect(feed.getSnapshot().items[0]?.message?.attachments?.[0]).toEqual(PICTURE);
+
+      chat.stored.set(C, [{ ...mention, attachments: [{ ...EXACT }] }]);
+      chat.patch(C, { messagesVersion: 1 });
+      await waitFor(() => {
+        expect(feed.getSnapshot().items[0]?.message?.attachments?.[0]).toEqual(EXACT);
+      });
+    } finally {
+      feed.stop();
+    }
+  });
+});
+
 describe('sameView', () => {
   const base: Required<StoredMessage> = {
     id: 'm-1',
@@ -204,6 +296,47 @@ describe('sameView', () => {
     for (const key of Object.keys(other) as (keyof StoredAttachment)[]) {
       const changed = { ...copy(base), attachments: [{ ...file, [key]: other[key] }] };
       expect([key, sameView(viewOf(base), viewOf(changed))]).toEqual([key, false]);
+    }
+  });
+
+  test('every field of a mention list, a reaction and a thread summary that differs makes another view', () => {
+    // The guard of the hand-written comparisons in sameView: typed over every field, so a field
+    // added to one of the three types does not compile here, and fails here until it is compared.
+    const mentions: { [K in keyof Required<MessageMentions>]: MessageMentions[K] } = {
+      userIds: ['v'],
+      everyone: true,
+    };
+    const reaction: { [K in keyof Required<ReactionGroup>]: ReactionGroup[K] } = {
+      emoji: '🎉',
+      count: 2,
+      userIds: ['v'],
+    };
+    const thread: { [K in keyof Required<ThreadSummary>]: ThreadSummary[K] } = {
+      replyCount: 3,
+      lastReplySeq: 9n,
+      lastReplyAt: 99,
+    };
+    const shown = { replyCount: 1, lastReplySeq: 2n, lastReplyAt: 5 };
+    const view = {
+      ...viewOf(base),
+      displayMentions: base.mentions,
+      displayReactions: base.reactions,
+      thread: shown,
+    };
+    const group = base.reactions[0];
+    if (group === undefined) throw new Error('no reaction');
+    expect(sameView(view, { ...view, thread: { ...shown } })).toBe(true);
+    for (const key of Object.keys(mentions) as (keyof MessageMentions)[]) {
+      const changed = { ...view, displayMentions: { ...base.mentions, [key]: mentions[key] } };
+      expect(['mentions', key, sameView(view, changed)]).toEqual(['mentions', key, false]);
+    }
+    for (const key of Object.keys(reaction) as (keyof ReactionGroup)[]) {
+      const changed = { ...view, displayReactions: [{ ...group, [key]: reaction[key] }] };
+      expect(['reactions', key, sameView(view, changed)]).toEqual(['reactions', key, false]);
+    }
+    for (const key of Object.keys(thread) as (keyof ThreadSummary)[]) {
+      const changed = { ...view, thread: { ...shown, [key]: thread[key] } };
+      expect(['thread', key, sameView(view, changed)]).toEqual(['thread', key, false]);
     }
   });
 });

@@ -1392,7 +1392,11 @@ function inRange(view: MessageView, range: Held): boolean {
  * state and its view (the time, the files' states and previews, the deleted and edited marks, the
  * actions it offers), so a field left out here is a row that can stay stale. The tables below
  * name every field of `MessageView`, `StoredMessage` and `StoredAttachment`: a field added to one
- * of them does not compile until it says how it is compared.
+ * of them does not compile until it says how it is compared. The three nested types are compared
+ * by hand (`sameMentions`, `sameReactions`, the `thread` line; tables for them measured about a
+ * fifth slower in a micro-benchmark of the comparison); their guard is the test typed over every field of `MessageMentions`, `ReactionGroup`
+ * and `ThreadSummary` (`test/same-view.test.tsx`): a field added to one of them does not compile
+ * there, and fails there until it is compared here.
  */
 export function sameView(a: MessageView, b: MessageView): boolean {
   if (a === b) return true;
