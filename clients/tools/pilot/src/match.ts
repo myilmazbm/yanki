@@ -493,21 +493,129 @@ export function holdsText(value: string, expected: string): boolean {
  * own text are cut out.
  */
 export function shortError(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
-  const lines = text.split('\n').map((line) => line.trim());
+  const lines = messageLines(error);
   const waited = lines.find((line) => line.startsWith('- waiting for'));
-  const last = lines.length > 2 ? lines.at(-1) : undefined;
-  const redact = (line: string) =>
-    line
-      .replace(
-        /(getByText\(|has(?:Not)?Text:\s*|description:\s*)(['"/])(?:\.|(?!\2).)*\2[a-z]*/g,
-        '$1…',
-      )
-      .replace(/(internal:(?:has-)?text=|description=)"(?:\.|[^"])*"[is]?/g, '$1…')
-      .replace(/>[^<]+</g, '>…<');
+  // The call log's last line that is not the library's retry rhythm, its elements reduced.
+  const last = callLogTail(error, 1)[0] ?? (lines.length > 2 ? lines.at(-1) : undefined);
   return [lines[0] ?? '', waited, last]
     .filter((line): line is string => line !== undefined && line !== '')
     .map(redact)
     .join(' | ')
     .slice(0, 600);
+}
+
+/**
+ * The escapes Playwright dims its call log with: left in, they hid every call-log line from
+ * {@link shortError} for the whole M3 pilot week (a line read `\x1b[2m  - waiting for …`).
+ */
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+/** The error's message as trimmed lines, the terminal's escapes and the empty lines taken out. */
+function messageLines(error: unknown): string[] {
+  const text = error instanceof Error ? error.message : String(error);
+  return text
+    .replace(ANSI, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+/**
+ * No message body and no name a person gave in what the journal keeps of a locator or an element
+ * (see shortError): besides text and descriptions, the name of a link, an option or a heading is
+ * cut out (a conversation's or a team's title, a person's name in a picker); the rig's other
+ * names (buttons, groups, fields) are the app's own words.
+ */
+function redact(line: string): string {
+  return line
+    .replace(
+      /(getByText\(|has(?:Not)?Text:\s*|description:\s*)(['"/])(?:\.|(?!\2).)*\2[a-z]*/g,
+      '$1…',
+    )
+    .replace(/(internal:(?:has-)?text=|description=)"(?:\.|[^"])*"[is]?/g, '$1…')
+    .replace(
+      /(getByRole\((['"])(?:link|option|heading)\2,\s*\{\s*name:\s*)(['"/])(?:\.|(?!\3).)*\3[a-z]*/g,
+      '$1…',
+    )
+    .replace(/(internal:role=(?:link|option|heading)\[name=)"(?:\.|[^"])*"[is]?/g, '$1…')
+    .replace(/>[^<]+</g, '>…<');
+}
+
+/** Attributes of an element in the call log that say what it is and carry nobody's words. */
+const KEPT_ATTRIBUTES = new Set(['role', 'data-row', 'data-row-actions', 'class']);
+
+/**
+ * An element as the call log prints it (`<button aria-label="…" class="…">text</button>`), reduced
+ * to its tag and the attributes that say what it is: its role, its row key, the first words of
+ * its class (a covering layer shows itself by them). A label, a title, an address or an element's
+ * own text can name a person or quote a message: they are left out.
+ */
+function elementShape(line: string): string {
+  return line.replace(
+    /<([a-zA-Z][\w-]*)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*(\/?)>/g,
+    (_, tag, attributes, slash) => {
+      const kept: string[] = [];
+      for (const match of (attributes as string).matchAll(/([\w:-]+)(?:="([^"]*)")?/g)) {
+        const name = match[1] ?? '';
+        if (!KEPT_ATTRIBUTES.has(name)) continue;
+        const value = match[2];
+        if (value === undefined) kept.push(name);
+        else
+          kept.push(
+            `${name}="${name === 'class' ? value.split(/\s+/).slice(0, 6).join(' ') : value}"`,
+          );
+      }
+      return `<${tag as string}${kept.map((each) => ` ${each}`).join('')}${slash as string}>`;
+    },
+  );
+}
+
+/** Lines of a call log that only repeat the library's own rhythm. */
+const CALL_LOG_NOISE = [
+  /^- retrying \w+ action$/,
+  /^- waiting \d+ms$/,
+  /^- scrolling into view if needed$/,
+  /^- done scrolling$/,
+];
+
+/**
+ * The tail of Playwright's call log of a failed step (the error's `log`, else the lines after
+ * "Call log:" in its message), for the journal: the checks the step waited for and what stood in
+ * the way (`- element is not stable`, `- element is not visible`, `- <div class="…"> intercepts
+ * pointer events`). The library's retry rhythm is left out and a line it repeats is kept once,
+ * where it last came; at most `count` lines, each at most 200 characters, with no message body,
+ * no person's label and no element's text (elements are reduced to {@link elementShape}). Empty
+ * when the error carries no call log.
+ */
+export function callLogTail(error: unknown, count = 6): string[] {
+  const own = (error as { log?: unknown } | null)?.log;
+  const source = Array.isArray(own)
+    ? own.map((line) => String(line).replace(ANSI, '').trim())
+    : (() => {
+        const lines = messageLines(error);
+        const start = lines.indexOf('Call log:');
+        return start < 0 ? [] : lines.slice(start + 1);
+      })();
+  const lines = source.filter(
+    (line) => line !== '' && !CALL_LOG_NOISE.some((noise) => noise.test(line)),
+  );
+  const kept: string[] = [];
+  for (const line of lines) {
+    const at = kept.indexOf(line);
+    if (at >= 0) kept.splice(at, 1);
+    kept.push(line);
+  }
+  return kept.slice(-count).map((line) => redact(elementShape(line)).slice(0, 200));
+}
+
+/**
+ * A step's error with the step's name in front, the call log kept: a person's action with several
+ * waits that would otherwise fail with the same words ("locator.waitFor: Timeout 20000ms
+ * exceeded.") says which one it was.
+ */
+export function namedStep(step: string, error: unknown): Error {
+  const named = new Error(`${step}: ${error instanceof Error ? error.message : String(error)}`);
+  const log = (error as { log?: unknown } | null)?.log;
+  if (Array.isArray(log)) Object.assign(named, { log });
+  return named;
 }

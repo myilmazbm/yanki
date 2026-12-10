@@ -6,7 +6,7 @@
 import type { Locator, Page } from 'playwright-core';
 import { product } from '../../../apps/web/e2e/flows/text.ts';
 import type { PilotPerson } from './layout.ts';
-import { shortError as short, writeState } from './match.ts';
+import { callLogTail, namedStep, shortError as short, writeState } from './match.ts';
 import type { StateWords, WriteState } from './match.ts';
 import { Person, failedKey } from './person.ts';
 import type { PersonEnvironment } from './person.ts';
@@ -58,6 +58,8 @@ const MARGIN_MS = 10_000;
 const SETTLE_MS = 45_000;
 /** A write the app holds for the connection is looked at again for this long, then given up. */
 const UNSETTLED_MS = 30 * 60_000;
+/** The name of a row action no row offers, for the tour's failure on purpose (`absentRow`). */
+const ABSENT_ACTION = 'absent action (tour)';
 
 /**
  * How an action ended. A write (send, reply, mention, edit, delete) is `done` only when its row
@@ -73,7 +75,11 @@ const UNSETTLED_MS = 30 * 60_000;
  */
 type Outcome = 'done' | 'skipped' | 'queued' | 'refused' | 'unseen' | 'unjudged';
 
-/** The order of a tour (`--tour`): every action kind once, the ones that need others after them. */
+/**
+ * The order of a tour (`--tour`): every action kind once, the ones that need others after them;
+ * last a failure on purpose (`absentRow`), so an evidence run's journal shows what a failed
+ * action keeps.
+ */
 export const TOUR: readonly string[] = [
   'newDirect',
   'send',
@@ -94,6 +100,7 @@ export const TOUR: readonly string[] = [
   'secondTab',
   'reload',
   'checkList',
+  'absentRow',
 ];
 
 /** A write the app still held for the connection when its action ended. */
@@ -110,6 +117,28 @@ interface Unsettled {
 interface Sent {
   readonly body: string;
   readonly at: number;
+}
+
+/**
+ * The message row an action chose, as the journal names it when the action fails: its row key
+ * (`data-row`: an id, never text) and what kind of row it is. Whose it is and whom it mentions are
+ * kinds, never names: `own` (the person's own), `mention` (`person` or `everyone`, from the row's
+ * mention mark), `threadRoot` (it has replies), `newest` (the last row drawn in its list).
+ */
+interface Target {
+  readonly key: string;
+  readonly own: boolean;
+  readonly mention: 'person' | 'everyone' | null;
+  readonly threadRoot: boolean;
+  readonly newest: boolean;
+}
+
+/** A pattern for a catalog text with a count in it, whatever the count (`7 yanıt`, `3 yeni mesaj`). */
+function countPattern(samples: readonly string[]): RegExp {
+  const alternatives = [...new Set(samples)].map((sample) =>
+    sample.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+/g, '\\d+'),
+  );
+  return new RegExp(`^(?:${alternatives.join('|')})$`);
 }
 
 export interface ClientStatus {
@@ -174,6 +203,8 @@ export class ScriptedClient extends Person {
   readonly #unsettled: Unsettled[] = [];
   /** When the current action's time is up (ms). */
   #deadline = 0;
+  /** The row the current action chose (journaled when it fails). */
+  #target: Target | null = null;
 
   constructor(person: PilotPerson, env: PersonEnvironment, peers: readonly string[], tour = false) {
     super(person, env);
@@ -311,6 +342,7 @@ export class ScriptedClient extends Person {
     this.#action = action;
     const started = Date.now();
     this.#skipWhy = null;
+    this.#target = null;
     const budget = action === 'drop' ? DROP_TIMEOUT_MS : ACTION_TIMEOUT_MS;
     this.#deadline = started + budget;
     try {
@@ -341,12 +373,17 @@ export class ScriptedClient extends Person {
       }
       this.#failures += 1;
       this.#inARow += 1;
+      const ms = Date.now() - started;
+      // What was on the screen is read before the person does anything about it (Escape).
+      const scene = await this.#scene();
       this.note('action', {
         action,
         ok: false,
-        ms: Date.now() - started,
+        ms,
         error: short(error),
+        callLog: callLogTail(error),
         where: this.#where(),
+        ...scene,
       });
       await this.#recover(action);
     } finally {
@@ -365,6 +402,113 @@ export class ScriptedClient extends Person {
     return url.pathname.replace(/[0-9a-f-]{36}/g, ':id');
   }
 
+  /**
+   * What the screen showed when an action failed, for the journal: the open conversation's kind
+   * (`direct`, `group`, `channel`; `none` without a writing field), the rows drawn in the timeline
+   * (and in the thread pane when it is open), what was open over the timeline (`dialog`, `menu`,
+   * `thread`, `tooltip`, `picker`, `new-messages`: the floating "N yeni mesaj" / "En yeni
+   * mesajlara git" button) and the action's chosen row ({@link Target}). Kinds and counts only:
+   * no text, no name. At most five seconds; a page that cannot be read says so.
+   */
+  async #scene(): Promise<Record<string, unknown>> {
+    const target = this.#target === null ? {} : { target: this.#target };
+    if (!this.hasPage) return { conversation: 'no tab', ...target };
+    const page = this.page;
+    const t = this.t;
+    const read = async () => {
+      const button = (name: string | RegExp) =>
+        page.getByRole('button', { name, exact: typeof name === 'string' });
+      const conversation = !(await isShown(composer(page, t)))
+        ? 'none'
+        : (await isShown(button(t.timeline('groupDetails'))))
+          ? 'group'
+          : (await isShown(button(t.timeline('channelDetails'))))
+            ? 'channel'
+            : 'direct';
+      const rows = await timeline(page, t).getByRole('article').count();
+      const open: string[] = [];
+      const newMessages = countPattern([
+        t.timeline('newMessagesButton', { count: 0 }),
+        t.timeline('newMessagesButton', { count: 1 }),
+        t.timeline('newMessagesButton', { count: 7 }),
+        t.timeline('newMessagesUnknown'),
+      ]);
+      const layers: [string, Locator][] = [
+        ['dialog', page.getByRole('dialog')],
+        ['menu', page.getByRole('menu')],
+        ['thread', threadPane(page, t)],
+        ['tooltip', page.getByRole('tooltip')],
+        ['picker', page.getByRole('listbox')],
+        ['new-messages', button(newMessages)],
+      ];
+      for (const [name, layer] of layers) if (await isShown(layer)) open.push(name);
+      const threadRows = open.includes('thread')
+        ? { threadRows: await threadPane(page, t).getByRole('article').count() }
+        : {};
+      // Whether the browser has the pointer over the chosen row (its `:hover`): over it with no
+      // actions shown is the page's doing; not over it, the pointer's (m3-pilot §5, #14).
+      const key = this.#target?.key ?? '';
+      const pointerOnTarget =
+        key === ''
+          ? {}
+          : {
+              pointerOnTarget: await page
+                .locator(`[data-row="${key.replace(/["\\]/g, '\\$&')}"] > article`)
+                .first()
+                .evaluate((element) => element.matches(':hover'), undefined, { timeout: 1_000 })
+                .catch(() => null),
+            };
+      return { conversation, rows, ...threadRows, open, ...pointerOnTarget };
+    };
+    const scene = await withTimeout(read(), 5_000, 'reading the screen').catch(
+      (error: unknown) => ({ scene: short(error) }),
+    );
+    return { ...scene, ...target };
+  }
+
+  /**
+   * Takes `row` as the action's target (journaled if the action fails) and gives its row key, ''
+   * when the row has none to read. Reads the row only: nothing moves, nothing is pressed.
+   */
+  async #aim(row: Locator): Promise<string> {
+    const key = await this.#rowKey(row);
+    const t = this.t;
+    const text = await row
+      .first()
+      .innerText({ timeout: 2_000 })
+      .catch(() => '');
+    const replies = countPattern([
+      t.threads('replies', { count: 1 }),
+      t.threads('replies', { count: 7 }),
+    ]);
+    const threadRoot =
+      (await row
+        .first()
+        .getByRole('button', { name: replies })
+        .count()
+        .catch(() => 0)) > 0;
+    // The last row drawn in the feed the row is in (the timeline's or the thread's replies).
+    const last = await row
+      .first()
+      .locator('xpath=ancestor::*[@role="feed"][1]')
+      .locator('[data-row]')
+      .last()
+      .getAttribute('data-row', { timeout: 2_000 })
+      .catch(() => null);
+    this.#target = {
+      key,
+      own: text.includes(t.timeline('sent')),
+      mention: text.includes(t.text('everyone'))
+        ? 'everyone'
+        : text.includes(t.timeline('mentionLabel'))
+          ? 'person'
+          : null,
+      threadRoot,
+      newest: key !== '' && last === key,
+    };
+    return key;
+  }
+
   #recovered(how: string, fields: Record<string, unknown> = {}): void {
     this.#recoveries += 1;
     this.note('recovery', { how, ...fields });
@@ -373,6 +517,9 @@ export class ScriptedClient extends Person {
   /** What a person does after something did not work. */
   async #recover(action: string): Promise<void> {
     if (this.#halted()) return;
+    // The failed attempt's row; the retry chooses its own (and says whether it is the same).
+    const first = this.#target;
+    this.#target = null;
     try {
       if (this.isCut) {
         await this.restore();
@@ -414,12 +561,37 @@ export class ScriptedClient extends Person {
       ) {
         this.#deadline = Date.now() + ACTION_TIMEOUT_MS;
         const outcome = await withTimeout(this.#do(action), ACTION_TIMEOUT_MS, action);
-        this.#recovered('did it again', { action, outcome });
+        this.#recovered('did it again', { action, outcome, ...this.#again(first) });
         this.#inARow = 0;
       }
     } catch (error) {
-      this.note('recovery', { how: 'failed', action, ok: false, error: short(error) });
+      const scene = await this.#scene();
+      this.note('recovery', {
+        how: 'failed',
+        action,
+        ok: false,
+        error: short(error),
+        callLog: callLogTail(error),
+        ...scene,
+        ...this.#again(first),
+      });
     }
+  }
+
+  /**
+   * Which row the retry went to, against the failed attempt's (`first`): `same` or `another`
+   * row key, `none` when the retry chose none (it failed before choosing, or found nothing). An
+   * edit or a delete goes again to the same message: the person still means that message, and a
+   * failure that belongs to the message shows only if the retry meets it again. A reply or a
+   * reaction picks a row afresh, as the first attempt did, and says which.
+   */
+  #again(first: Target | null): Record<string, unknown> {
+    if (first === null) return {};
+    const now = this.#target;
+    return {
+      againTarget: now === null ? 'none' : now.key === first.key ? 'same' : 'another',
+      ...(now === null || now.key === first.key ? {} : { target: now }),
+    };
   }
 
   /**
@@ -452,7 +624,10 @@ export class ScriptedClient extends Person {
     // product's count of unresolved failures by the rig's hand, and the day must show it. The
     // count is kept per message (its body) across stops and resumes.
     await this.noteFailedSends();
-    const rows = timeline(page, t).getByRole('article');
+    // The open thread's replies are rows like the timeline's: a reply that failed shows there.
+    const rows = timeline(page, t)
+      .getByRole('article')
+      .or(threadPane(page, t).getByRole('article'));
     const again = rows.getByRole('button', { name: t.timeline('retry'), exact: true });
     const failedRows = rows.filter({ has: again });
     const shown = await failedRows.count().catch(() => 0);
@@ -463,12 +638,18 @@ export class ScriptedClient extends Person {
       const tries = (memory.retried[key] ?? 0) + 1;
       memory.retried[key] = tries;
       this.remember();
+      // The thread pane is the page's one complementary region (an `aside`).
+      const inThread =
+        (await row
+          .locator('xpath=ancestor::*[local-name()="aside" or @role="complementary"]')
+          .count()
+          .catch(() => 0)) > 0;
       if (tries > 3) {
-        if (tries === 4) this.note('failed-send-left', { tries: 3 });
+        if (tries === 4) this.note('failed-send-left', { tries: 3, thread: inThread });
         continue;
       }
       await row.getByRole('button', { name: t.timeline('retry'), exact: true }).click();
-      this.#recovered('send again', { tries });
+      this.#recovered('send again', { tries, thread: inThread });
       break;
     }
     const dismiss = rows.getByRole('button', { name: t.actions('dismiss'), exact: true });
@@ -497,9 +678,9 @@ export class ScriptedClient extends Person {
   }
 
   /**
-   * The stub of a delete, by the row's key (`data-row`: an own message keeps the key of its send
+   * A row by its key (`data-row`): the stub of a delete (an own message keeps the key of its send
    * for the row's whole life, across remounts and reopening the conversation; the body is gone
-   * from the stub).
+   * from the stub), and the row a reply or a reaction chose.
    */
   #stub(key: string, thread: boolean): Locator {
     const area = thread ? threadPane(this.page, this.t) : timeline(this.page, this.t);
@@ -646,6 +827,8 @@ export class ScriptedClient extends Person {
         return 'done';
       case 'checkList':
         return this.#checkList();
+      case 'absentRow':
+        return this.#absentRow();
       default:
         throw new Error(`unknown action ${action}`);
     }
@@ -729,9 +912,16 @@ export class ScriptedClient extends Person {
     return 'done';
   }
 
-  /** A row of the open conversation a person could act on: sent, not deleted, actions show. */
-  async #someRow(): Promise<Locator | null> {
-    const rows = timeline(this.page, this.t).getByRole('article');
+  /**
+   * A row of the open conversation a person could act on (sent, not deleted, its actions show),
+   * held by its row key from then on (`data-row`), not by its place in the list: a row that
+   * arrives or is drawn again meanwhile does not move the person's choice to its neighbour. The
+   * row's actions are shown once, by the pointer over it, and given back with it: the action goes
+   * on from them without a second hover.
+   */
+  async #someRow(): Promise<{ row: Locator; actions: Locator } | null> {
+    const area = timeline(this.page, this.t);
+    const rows = area.getByRole('article');
     // A conversation just opened shows its composer before its rows: a person waits a moment.
     await rows
       .first()
@@ -745,7 +935,13 @@ export class ScriptedClient extends Person {
     const candidates = Array.from({ length: Math.min(8, total) }, (_, index) => total - 1 - index);
     for (let attempt = 0; attempt < 3 && candidates.length > 0; attempt += 1) {
       const at = candidates.splice(Math.floor(Math.random() * candidates.length), 1)[0] ?? 0;
-      const row = rows.nth(at);
+      const key = await this.#rowKey(rows.nth(at));
+      if (key === '') {
+        this.#skipWhy = 'rows tried had no key to hold them by';
+        continue;
+      }
+      // The same handle a delete's stub is found by (an own row keeps its key for its life).
+      const row = this.#stub(key, false);
       const text = await row.innerText().catch(() => '');
       if (
         text.includes(this.t.timeline('deleted')) ||
@@ -755,11 +951,12 @@ export class ScriptedClient extends Person {
         this.#skipWhy = 'rows tried were deleted, waiting (sending, saving, queued) or failed';
         continue;
       }
+      await this.#aim(row);
       try {
-        await rowActions(row, this.t);
-        return row;
+        return { row, actions: await rowActions(row, this.t) };
       } catch {
         // No actions on this one (a pending row, a system line): try another.
+        this.#target = null;
         this.#skipWhy = 'no actions showed on hover';
       }
     }
@@ -768,14 +965,18 @@ export class ScriptedClient extends Person {
 
   async #reply(): Promise<Outcome> {
     if (!(await this.#ensureConversation())) return 'skipped';
-    const row = await this.#someRow();
-    if (row === null) return 'skipped';
-    const actions = await rowActions(row, this.t);
-    await actions.getByRole('button', { name: this.t.actions('replyInThread') }).click();
+    const chosen = await this.#someRow();
+    if (chosen === null) return 'skipped';
+    await chosen.actions.getByRole('button', { name: this.t.actions('replyInThread') }).click();
+    // Three waits, each named in its error: which one stopped is the finding (m3-pilot §5, #16).
     const pane = threadPane(this.page, this.t);
-    await visible(pane);
+    await visible(pane).catch((error: unknown) => {
+      throw namedStep('the thread pane did not open', error);
+    });
     const field = pane.getByRole('textbox', { name: this.t.composer('replyLabel') });
-    await visible(field);
+    await visible(field).catch((error: unknown) => {
+      throw namedStep("the thread's reply field did not show", error);
+    });
     const body = this.#body();
     await field.click();
     await typeInto(field, body);
@@ -784,7 +985,10 @@ export class ScriptedClient extends Person {
       .getByRole('feed', { name: this.t.threadPanel('repliesLabel') })
       .getByRole('article', { description: body })
       .first()
-      .waitFor({ state: 'attached', timeout: STEP_MS });
+      .waitFor({ state: 'attached', timeout: STEP_MS })
+      .catch((error: unknown) => {
+        throw namedStep('the reply, sent with Enter, did not show in the thread', error);
+      });
     const outcome = await this.#settle('reply', { body, thread: true });
     await this.#pause(between(1, 6) * 1000);
     await pane.getByRole('button', { name: this.t.threadPanel('close') }).click();
@@ -794,17 +998,18 @@ export class ScriptedClient extends Person {
 
   async #react(): Promise<Outcome> {
     if (!(await this.#ensureConversation())) return 'skipped';
-    const row = await this.#someRow();
-    if (row === null) return 'skipped';
-    const chips = row
+    const chosen = await this.#someRow();
+    if (chosen === null) return 'skipped';
+    const chips = chosen.row
       .getByRole('group', { name: this.t.reactions('summaryLabel') })
       .getByRole('button');
     if ((await chips.count()) > 0 && Math.random() < 0.4) {
       await chips.nth(Math.floor(Math.random() * (await chips.count()))).click();
       return 'done';
     }
-    const actions = await rowActions(row, this.t);
-    await actions.getByRole('button', { name: this.t.reactionPicker('addReaction') }).click();
+    await chosen.actions
+      .getByRole('button', { name: this.t.reactionPicker('addReaction') })
+      .click();
     const options = this.page
       .getByRole('listbox', { name: this.t.reactionPicker('pickerLabel') })
       .getByRole('option');
@@ -825,6 +1030,7 @@ export class ScriptedClient extends Person {
 
   async #editBody(body: string): Promise<Outcome> {
     const row = messageRows(this.page, this.t, body);
+    await this.#aim(row);
     await rowMenu(this.page, row, this.t, this.t.actions('edit'));
     const editor = this.page.getByRole('textbox', { name: this.t.composerParts('editLabel') });
     await visible(editor);
@@ -862,7 +1068,7 @@ export class ScriptedClient extends Person {
    */
   async #deleteOwn(body: string): Promise<Outcome> {
     const row = messageRows(this.page, this.t, body);
-    const key = await this.#rowKey(row);
+    const key = await this.#aim(row);
     await rowMenu(this.page, row, this.t, this.t.actions('delete'));
     const dialog = this.page.getByRole('dialog', { name: this.t.actions('deleteTitle') });
     await dialog.getByRole('button', { name: this.t.actions('confirmDelete') }).click();
@@ -1082,6 +1288,45 @@ export class ScriptedClient extends Person {
     } else {
       await second.close({ runBeforeUnload: true });
     }
+    return 'done';
+  }
+
+  /**
+   * The tour's last step, never chosen at random: a failure on purpose, on a real row, so an
+   * evidence run's journal shows every field a failed action keeps, the pointer's among them. The
+   * newest row drawn in a conversation (the open one, else up to two from the list) is taken as
+   * the target and hovered, its actions are waited for as an edit waits for them, and then an
+   * action no row offers is waited for: the action fails there, with the pointer on its row (the
+   * journal's `pointerOnTarget: true`) and the row's kinds read. Not a write, so not done again.
+   */
+  async #absentRow(): Promise<Outcome> {
+    const drawn = () => timeline(this.page, this.t).locator('[data-row] > article');
+    let rows = 0;
+    for (let attempt = 0; attempt < 3 && rows === 0; attempt += 1) {
+      if ((attempt > 0 || !(await this.#inConversation())) && !(await this.#openSome(false))) break;
+      await drawn()
+        .first()
+        .waitFor({ state: 'visible', timeout: 5_000 })
+        .catch(() => undefined);
+      rows = await drawn()
+        .count()
+        .catch(() => 0);
+    }
+    if (rows === 0) {
+      this.#skipWhy = 'no conversation tried had a row drawn';
+      return 'skipped';
+    }
+    const key = await this.#aim(drawn().last());
+    if (key === '') {
+      this.#skipWhy = 'the newest row had no key to hold it by';
+      return 'skipped';
+    }
+    const actions = await rowActions(this.#stub(key, false), this.t);
+    await visible(actions.getByRole('button', { name: ABSENT_ACTION, exact: true }), 2_000).catch(
+      (error: unknown) => {
+        throw namedStep('the tour asked on purpose for an action no row offers', error);
+      },
+    );
     return 'done';
   }
 
