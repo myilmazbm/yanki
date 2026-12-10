@@ -1915,6 +1915,47 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kurulum sınama betiği, kayıt ve raporlardır; paketin ucunda biçim, tip ve lint denetimleri temizdi, düzeneğin son hâli
   kayıt dışı bir koşuyla çalıştırıldı (0,760 sn; 183,4 MB; yirmi resmin yirmisi çözüldü). Sunucu, ürünün web ve kabuk
   kodu değişmedi; kabuğun akışları CI'da koşar.
+- **M3 kapandı (2026-12-10).** Pilotun son satırı kesinleşti ve temiz; haftanın hükmü, bağımsız okuyucunun kanıta karşı
+  okuması ve M3'ün kapanış kaydı `docs/m3-pilot.md` §4–§5 ile `docs/m3-plan.md` P22 (E)'dedir. M4'e geçenler: pilotun
+  haftalık arayüz başarısızlıklarından biri yeniden üretiliyor (`m4-pilot-findings`, aşağıda); gerçek kişilerle pilot
+  sahibin yer kararını bekler. Pilotun klasörü ve LocalDB örneği silindi; M3'ün ölçüm klasörlerinin temizliği süren
+  paketler bitince yapılır (tutulan çift ve yedeği M4 kapanana kadar kalır).
+- **CI: `fd440da4` ve `96a7292f` baştan sona yeşil. `271fe0c6`'da CI yeşil, masaüstü iş akışı bir kez kırmızı**
+  (kabuğun dosya akışı, bırakılan resmin açma düğmesini beklerken zaman aşımına uğradı), aynı commit'te ikinci denemede
+  yeşil. Liderin ilk tahmini (satır küçük zaman çizelgesinde ekrandan kayıyor) yanlıştı; neden aşağıdaki ürün kusurudur.
+  O gönderim yerel tam doğrulama koşulmadan yapılmıştı (ağaç paketin doğruladığı uçla aynıydı; değişen yalnız masaüstü
+  düzeneği ve belgelerdi) ve kusuru o gönderim getirmedi: yarış M4'ün dosyalarından beri üründedir.
+- **`m4-shell-files-flow` ve `m4-timeline-file-state` birleşti: temiz bir dosya artık "Taranıyor"da takılı kalmaz**
+  (ikisi de yazıldı, bağımsız okundu, düzeltildi; ikincisi birincisini içererek birlikte alındı). *Kusur:* dosyanın ve
+  küçük resminin tarama sonuçları kişi mesajı göndermeden önce yazılmışsa düğümün ilk olayı (rev 0) kesin durumu zaten
+  taşır ve ardından değişiklik olayı gelmez. İstemcinin deposu kesin durumu tutar; ama zaman çizelgesi bir satırın
+  görünümünü kimlik, rev ve seq aynıysa aynı sayıyor ve eklere bakmıyordu (`packages/hooks/src/timeline.ts`, `sameView`).
+  Onayın tahminiyle ("Taranıyor", o da rev 0) çizilen satır öyle kalıyordu: kişi kendi temiz dosyasını pencere yeniden
+  kurulana kadar açamıyor ve indiremiyordu; web'de ve masaüstünde. *Nasıl bulundu:* ilk paket akışı dört işlemcide
+  yeniden üretti (42 koşuda 6; belirleyici senaryoyla 5'te 5), başarısızlık anındaki zaman çizelgesini, soket karelerini
+  ve deponun satırını okudu; öbür adaylar (kayan satır, hâlâ taranan önizleme, adı uymayan düğme) kanıtla elendi. Akış
+  artık bırakılan resmin kendi açma düğmesini bekler, kusur dönerse adıyla düşer ve başarısız adımda zaman çizelgesini
+  sonuç dosyasına yazar (yeni CI çıktısı yok); zaman aşımı uzatılmadı, yineleme eklenmedi. *Düzeltme:* görünüm, satırın
+  çizdiği herhangi bir şey aynı rev'de değiştiğinde de yenilenir: görünümün, saklanan durumunun ve her dosyanın bütün
+  alanları karşılaştırılır (tipli tablolar: yeni bir alan nasıl karşılaştırılacağını söylemeden derlenmez; iç içe üç tip
+  elle karşılaştırılır ve tipli bir testle korunur). Aynı karşılaştırmayı kullanan yanıt bölmesi ve Etkinlik listesi de
+  düzeldi ve kendi testlerini aldı; saklanan durumun öbür alanları (örneğin onayın yerel saatinin yerine sunucunun
+  saatinin gelmesi) aynı düzeltmeyle kapandı. Bakılıp bulunmayan yerler: sohbet listesinin son satırı, arama sonuçları,
+  tutulan listeler, kabuk. *Kanıt:* düzeltmesiz düşen testler; kabuğun akışı dört işlemcide art arda 30 / 30 (önce 20'de 4
+  ve 20'de 2 düşüyordu); belirleyici senaryo 5 / 5 temiz; web akışları 45 / 45.
+  *Ölçüm ve liderin kararı:* web hız aracıyla iki önce/sonra çifti alındı (üçer koşu). "50 satırlık pencerede gönderim"
+  satırı birinci çiftte yayılımını aştı (11,8 → 14,6 ms; önceki aralık 10,7–13,9), ikinci çiftte aşmadı (12,2 → 11,8);
+  öbür satırlar iki çiftte de yayılımın içinde kaldı (kaydırma, konuşma değiştirme, 100 bin mesajlı açılış, büyümüş
+  pencerede gönderim). Görev "yayılımı aşan satırda dur" diyordu; yazar ikinci çifti aldı ve "aşan satır yok" yazdı,
+  okuyucu bunu düzeltti. Lider kabul etti, gerekçesiyle: yeni karşılaştırmanın ölçülen maliyeti 50 eşit satırda 31
+  mikrosaniyedir (önce 0,7), yani o 2,8 ms'lik farkın yaklaşık yüzde biri; fark karşılaştırmadan gelemez. Satır bir
+  sonraki kayıtlı web bütçesi ölçümüne kadar **izleme listesindedir**. İlk yük 247,05 / 250 kB oldu (önce 246,84; kalan
+  2,95 kB: izleme listesi).
+  Pilotun 14. bulgusu (bahsetmeden sonra kendi mesajında satır işlemlerinin görünmemesi) bu kusur değildir (okuma ve bir
+  birim testi): `m4-pilot-findings` gerçek tarayıcılarda yeniden üretiyor.
+  *Ders (liderin):* koşucuda bir kez düşen akış, nedeni adlandırılana kadar "arada bir düşen akış" sayılmaz; bu kez
+  arkasından bir ürün kusuru çıktı.
+- **`main` doğrulandı** (2026-12-10 03:52Z, `549a5ae8`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 68 test iki kez, ilk yük 247,05 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
