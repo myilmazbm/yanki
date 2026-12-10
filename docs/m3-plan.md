@@ -1,6 +1,6 @@
 # M3 Mesajlaşma tamamlama + Web — iş paketi planı
 
-Durum: taslak, bağımsız inceleme işlendi (2026-11-30: beş okuyucu, 59 bulgu; her bulgu ikinci bir okuyucu tarafından koda karşı
+Durum: **M3 2026-12-10'da kapandı (P22).** Bu belge o güne kadarki plan ve kararların kaydıdır. Plan taslakken bağımsız inceleme işlendi (2026-11-30: beş okuyucu, 59 bulgu; her bulgu ikinci bir okuyucu tarafından koda karşı
 denetlendi, 58'i tümüyle ya da kısmen doğrulandı ve bu metne işlendi). Lider yazdı; sekiz okuyucunun bugünkü kod üzerine çıkardığı
 haritaya dayanır (veri modeli, tel sözleşmesi, hub, sohbet alanı ve yetki, istemci çekirdeği, web, arama, işletim). **Sahip
 2026-11-30'da K1–K12'yi önerildiği gibi kabul etti** (§2); liderin tasarım kararları §3'tedir (T1–T16). M2
@@ -2129,6 +2129,16 @@ Düzeltme niteliğindeki bulgular metne işlenir; karar isteyenler aşağıdadı
   dört işi de yeşil (sunucu: derleme ve bütün .NET testleri; kurulum betikleri; gerçek düğüme karşı akışlar; istemci
   zinciri). Madde 1, 6 ve 7'nin "CI reddeder" ve "CI'da kapı" satırları artık bugünkü `main` üzerinde koşmuş işlere
   dayanır. Masaüstü işleri M4'ündür ve orada izlenir. **Kalan yalnız (E): pilotun günlük satırları.**
+  *(E) kapandı (2026-12-10).* Pilot haftası temiz kapandı (`docs/m3-pilot.md` §4): gün 2–8'in yedi satırı temiz (her gün
+  30 / 30 oturum, 30 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0), yedi UTC gününün trafiği (2026-12-02 –
+  2026-12-08), on iki derleme yükseltmesinin üzerinden (sonuncusu M4'ün derlemesine). Pilot planlanan andan bir gün önce, 2026-12-09 01:59Z'de makinenin
+  yeniden başlamasıyla durdu ve geri gelmedi (kapısı Windows'un o açılışta ayırdığı aralıktaydı); gün 8'in denetimleri ondan
+  önce tamamlanmıştı, satır koşu bittikten sonra `report` ile okundu. **§1.3'ün bütün maddeleri kapandı: M3 2026-12-10'da
+  kapanmıştır.** Kapanışın adlı istisnaları: sahibin 2026-12-04 kararıyla kapanış yerel doğrulamaya dayanır (CI 2026-12-08'den
+  beri de koşuyor, (F)); gerçek dizinle oturum açma ve eşitleme laboratuvarda M4'ün K2a penceresinde gösterildi
+  (`docs/m4-measurements.md` bölüm 9); gerçek kişilerle pilot sahibin yer kararını bekler. Ölçüm düzeneğinin temizliği (K9):
+  arama kümesinin veritabanı dosyaları, iki 500 milyonluk dizin, uç biçimli çiftin kümesi, onların LocalDB örnekleri, ölçüm
+  çalışma ağaçları ve pilotun klasörü silinir; tutulan çift (`m3pair`) ve yedeği M4 kapanana kadar kalır.
 
 ## 4. İş paketleri
 

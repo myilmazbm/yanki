@@ -1,7 +1,7 @@
 # Yankı M3 pilotu: düzenek ve kayıt
 
 Durum: düzenek kısa duman koşularından geçti (§6); hafta 2026-12-02'de başladı (o günün satırı taban), satırlar §4'tedir,
-son satır (gün 8'in) 2026-12-10'da yazılır. Ayrı bir gün dönümü
+son satır (gün 8'in) 2026-12-10'da yazıldı: **hafta temiz kapandı** (§4'ün sonundaki hüküm). Ayrı bir gün dönümü
 denemesi yoktur: haftanın ilk gece yarısı düzeneğin de ilk gün dönümüdür; orada düzenekten kaynaklanan bir kusur çıkarsa
 düzeltilir ve hafta yeniden başlar.
 
@@ -249,6 +249,7 @@ derlemeleri (yayın zamanı ve commit) yazar.
 | 2026-12-06 | 2026-12-05 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 03:00 stopped (stop command); 03:00 upgraded 20261204T110400Z-32afef46eb -> 20261206T030009Z-52590d809d; 03:00 started (build 20261206T030009Z-52590d809d); 08:04 paused: the machine is reserved (lead: m4-desktop-e2e owed runs (scenarios, flows, cut flows, measure, facts, client tests, size) waits for the load flag, from 08:04:16Z); 08:06 resumed after the pause | 20261204T110400Z-32afef46eb, 20261206T030009Z-52590d809d | - |
 | 2026-12-07 | 2026-12-06 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261206T030009Z-52590d809d | - |
 | 2026-12-08 | 2026-12-07 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | - | 20261206T030009Z-52590d809d | - |
+| 2026-12-09 | 2026-12-08 | temiz | 30 / 30 | 30 | 30 | 0 | 0 | 0 | 07:44 found the previous run gone without a stop (last sign of life 2026-12-09T01:59:52.160Z); 07:44 started (build 20261206T030009Z-52590d809d); 07:44 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:45 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:47 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:48 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:50 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:51 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:53 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:54 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:56 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:57 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 07:59 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:01 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:02 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:04 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:05 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:07 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:08 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:10 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:11 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:13 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:14 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:16 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:17 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:19 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:20 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:22 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:24 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:25 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:27 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:28 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:30 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:31 a problem took the pilot down: Error: yanki.exe exited with 1; see {work}\node\logs; 08:31 stopped (stop command) | 20261206T030009Z-52590d809d | koşu bittikten sonra `report` ile okundu (2026-12-10T01:32:13.561Z), gözetmen yazmadı |
 
 Satırlar `<klasör>\evidence\table.md`'den buraya taşınır; "Neden" sütunu boş değilse gün başarısızdır. Hafta gün 2–8'in
 satırları temizse kapanır; gün 8'in satırı yazılmadan pilot son kez durdurulduysa kayıt "gün 7'nin trafiği kanıtsız" der.
@@ -258,6 +259,24 @@ arasında). 08:04–08:06 duraklaması bir ölçüm değildir ve liderin hatası
 koymak için makine ayırma dosyasını oluşturdu; o dosya pilotun duraklatma dosyasıdır. Pilot 08:04:31Z'den 08:06:20Z'ye
 kadar (1 dk 49 sn) durakladı, dosya fark edilince kaldırıldı; o sırada kayıtlı bir ölçüm koşmuyordu. Dosya bundan sonra
 yalnız kayıtlı ölçüm için oluşturulur. Günün denetimi tamdır (30 / 30, uyuşmazlık yok).
+
+2026-12-09 satırının kesintileri: makine 2026-12-09 02:03Z'de yeniden başladı (Windows güncellemeleri); pilotun son yaşam
+belirtisi 01:59:52Z'dir. Gün 8'in denetimleri (açık sekmelerde 00:05–01:05Z) ondan önce tamamlanmıştı: satırın 30 tamamlanan
+denetimi onlardır ve gün 7'nin trafiğini gösterir. Pilot geri gelmedi: `resume` düğümü başlatamadı, çünkü pilotun sabit
+kapısı Windows'un o açılışta ayırdığı aralıklardan birindeydi (hata 10013; makinenin ayarı değiştirilmedi). 07:44–08:31Z
+arasındaki 32 "a problem took the pilot down" olayı gözetmenin yaklaşık 90 saniyede bir yinelenen denemeleridir ve liderin
+hatasıdır: başarısız `resume`'dan sonra gözetmeni durdurmadı; 08:31Z'de durduruldu. O sırada trafik yoktu. Satır koşu bittikten
+sonra, kesinleştiği andan (2026-12-10 01:30Z) sonra `report` ile okundu: komut klasörün kendi derlemesinin düğümünü boş bir
+kapıda kaldırır, ürünün sakladığı denetim özetlerini okur ve düğümü durdurur (§3). 2026-12-09'un kendi trafiği (00:00–01:59Z)
+haftanın dışındadır.
+
+**Haftanın hükmü (2026-12-10, lider): hafta temiz kapandı.** Gün 2–8'in yedi satırı (2026-12-03 – 2026-12-09) temizdir:
+her gün 30 / 30 oturum açık, 30 kapsanan, 30 tamamlanan denetim, uyuşmazlık 0, çözülmemiş işlem hatası 0, karşılaşılan kalıcı
+hata 0. Kapsanan trafik yedi UTC günüdür (2026-12-02 – 2026-12-08): 20 betikli istemci ve 10 koltuk, on iki derleme
+yükseltmesinin üzerinden (sekizi ilk gün, ikisi 2026-12-03'te, biri 2026-12-04'te; sonuncusu 2026-12-06'da M4'ün derlemesine). Çıkış kriterinin 8. satırı (**20 istemci, bir
+hafta, kayıp 0**) karşılanmıştır. Kaydın söylemediği: gerçek kişiler (koltuklarda ajanlar oturdu; gerçek kişilerle pilot
+sahibin yer kararını bekler), birden çok düğüm ve gerçek ağ (pilot tek düğümde ve loopback'te koştu). Pilotun klasörü ve
+LocalDB örneği bu kayıt yazıldıktan sonra aracın `remove --yes` komutuyla silinir.
 
 ## 5. Bulgular
 
