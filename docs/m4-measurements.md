@@ -3,9 +3,9 @@
 Durum (2026-12-10, `m4-desktop-budgets-history`): satır 7'nin iki kümesi vardır (7). Birincisi "boş konuşmalarla"dır ve
 değişmedi. İkincisi "uzun geçmişle"dir. Onda kişinin beş konuşmasının her biri 2.000'i aşkın mesaj tutar, birinde 20 resim
 vardır. Kişi her konuşmada en az on sayfa geri gidip en yeniye döner. Geçerli üç koşunun (h01, h02, h04) en kötüsüyle açılış
-0,769 sn'dir, bellek 185,4 MB'tır: ikisi de sınırın (1,0 sn; 300 MB) içinde, **bu kümeyle de sınırlara karşı tuttu**. Ama
-bellek sınırın yarısını (150 MB) geçti ve planın karar 6'sı "sayı sınırın yarısını geçerse satır yeniden açılır" der: **satır 7
-bu sayıyla yeniden açıktır**; nasıl ele alınacağı ve satırın sonraki yazımı liderindir. Dördüncü koşu gerekti, çünkü h03
+0,769 sn'dir, bellek 185,4 MB'tır: ikisi de sınırın (1,0 sn; 300 MB) içinde, **bu kümeyle de sınırlara karşı tuttu**. Bellek sınırın yarısını (150 MB) geçtiği için planın karar 6'sı satıra yeniden
+bakılmasını istiyordu; lider baktı ve karara bağladı (2026-12-10, planın "`m4-desktop-budgets-history` birleşti" girdisi):
+**satır 7 iki kümeyle sağlandı**, ayar yapılmadı. Dördüncü koşu gerekti, çünkü h03
 `vmmem` yüzünden geçersizdi.
 
 Durum (2026-12-10, liderin kararlarından sonra): kayıtlı sıranın bütün adımları yapıldı ve kayıtlıdır: veri adımları (yedek,
@@ -646,8 +646,7 @@ IndexedDB deposunda o konuşmanın tuttuğu mesajdır. Bellek okunmadan hemen ö
 doldurduğu ilk sayfa 50 ile on eski sayfa 500). Zaman çizelgesinin kendi penceresi konuşma başına en çok yaklaşık 200 satır
 tutar (`packages/hooks/src/timeline.ts`, `DEFAULT_MAX_ENTRIES`). Bellekteki satır sayısını ürün dışarıya söylemez, araç da
 okumaz. Liderin tanımındaki "istemci o konuşmanın birkaç yüz mesajını tutar" koşulu bu kayıtta yerel depoyla (550) okunmuştur;
-belleğin (zaman çizelgesinin penceresinin) bellek okunurken kaç mesaj tuttuğu ölçülmedi. Bu okumanın tanımı karşıladığı liderin
-onayını bekler; onaylanmazsa pencerenin sayısı ürünün bir sinyalini ve sonraki bir paketi ister. "En yenide çizilen satır" sanal listenin belgede tuttuğu satırdır (zaman çizelgesinin görünen yüksekliği 324 CSS px,
+belleğin (zaman çizelgesinin penceresinin) bellek okunurken kaç mesaj tuttuğu ölçülmedi. Lider bu okumayı onayladı (2026-12-10, planın "`m4-desktop-budgets-history` birleşti" girdisi): tanımın koşulu kişinin yaptığıdır (on sayfa geri gidip en yeniye dönmek) ve yerel depodaki sayı bunun yapıldığını gösterir; bellekte kalan, ürünün kendi penceresinin tuttuğudur ve ölçülen de odur. "En yenide çizilen satır" sanal listenin belgede tuttuğu satırdır (zaman çizelgesinin görünen yüksekliği 324 CSS px,
 sayfa 1,5 ölçekte 800×534 CSS px). Kayıtlı koşularda araç, satırında bir `img` öğesi olan resmi "çizildi" saydı; öğe önizlemenin kaynağı olunca
 konur, pikselleri o an çözülmüş olmayabilir. Bu yüzden "20'nin 20'si" WebView2'nin çözüp tuttuğu resmi fazla gösterebilir.
 Araç bu kayıttan sonra resmi yalnız pikselleri çözülünce (`complete` ve `naturalWidth > 0`) sayar; kayıtlı koşular yeniden
@@ -694,9 +693,10 @@ sayısıdır.
 Sürecin kendi başlangıç zamanından ölçülen ortancalar 740, 750 ve 734 ms'dir. Her koşuda 8 süreç vardı: kabuk ve 7 WebView2
 süreci; profilin WebView2 süreçlerinin hepsi ağaçtaydı.
 
-**Satır 7, ikinci küme: sınırlara karşı tuttu; satır yeniden açıktır.** Geçerli üç koşunun en kötüsüyle açılış 0,769 sn'dir
-(sınır 1,0), bellek 185,4 MB'tır (sınır 300). **Bellek sınırın yarısını (150 MB) geçti.** Planın karar 6'sına göre ("sayı
-sınırın yarısını geçerse satır yeniden açılır") satır bu sayıyla yeniden açılır; nasıl ele alınacağı liderindir. Bu kayıt yalnız sayıyı ve
+**Satır 7, ikinci küme: sağlandı (liderin kararı, 2026-12-10).** Geçerli üç koşunun en kötüsüyle açılış 0,769 sn'dir
+(sınır 1,0), bellek 185,4 MB'tır (sınır 300). **Bellek sınırın yarısını (150 MB) geçti.** Planın karar 6'sı bu durumda satıra yeniden
+bakılmasını ister. Lider baktı: sayı liderin "mesajlaşmada" tanımıyla alınmıştır, sınırın 115 MB altındadır ve kayıtlı ya da
+kayıt dışı hiçbir okuma 220,4 MB'ı geçmemiştir; ayar yapılmadı, satır sağlanmıştır (planın "`m4-desktop-budgets-history` birleşti" girdisi). Bu kayıt sayıyı ve
 raporun belleğin nerede durduğu hakkında gösterdiğini yazar. Araç süreçleri adlarıyla listeler. Ağaçtaki her WebView2 süreci
 `msedgewebview2.exe`'dir; araç türlerini (tarayıcı, işleyici, GPU ve ötekiler) ayırmaz. Özel çalışma kümeleri, aracın
 listesindeki sırayla (h01 / h02 / h04):

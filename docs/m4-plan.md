@@ -1882,6 +1882,39 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   araç dizini açmadı); ortak brife "karalama kökünde ve ölçüm klasöründe özyineli arama yapılmaz" cümlesi eklendi.
   Makinede kalan (liderin, M4 kapanınca silinir): yedek dosyası, ölçümün çalışma ağacı ve derlemeleri. Tutulan
   veritabanında sürüm sınırının altında yaklaşık dört koşuluk yer kaldı; daha fazlası yedekten dönmeyi gerektirir.
+- **CI, `1cf4d18c`: baştan sona yeşil** (teker teker koşan sunucu işi: sekiz yeşil, bir kırmızı).
+- **`m4-desktop-budgets-history` birleşti: masaüstünün belleği kişi gerçekten yazışırken ölçüldü** (yazıldı, bağımsız
+  okundu, düzeltildi). Karar 6'nın adlı sınırını (uzun geçmiş ve medya ölçülmedi) kapatır. Bütçe aracı artık ölçülen
+  kişinin beş konuşmasının her birine gerçek gönderim yolundan 2.000 mesaj daha yazar, birine ürünün kendi yükleme yolundan
+  yirmi resimli mesaj gönderir, her konuşmada fare tekerleğiyle en az on sayfa geçmişe gidip en yeniye döner ve belleği
+  ilk kümedeki gibi okur; ürüne hiçbir kanca eklenmedi. Rapor konuşma başına düğümdeki mesajı, istemcinin yerel
+  deposundaki mesajı, gidilen sayfayı ve çözülmüş resmi yazar. **İkinci kayıtlı küme (2026-12-09 gecesi, üç geçerli
+  koşunun en kötüsü): ılık açılış ortancası 0,769 sn (sınır 1,0), özel çalışma kümeleri toplamı 185,4 MB (sınır 300).**
+  Dördüncü koşu gerekti (biri sanal makinelerin yüküyle geçersizdi). Konuşma başına düğümde 2.013–2.097 mesaj, istemcinin
+  deposunda 550; yirmi resmin yirmisi çizildi. Artışın çoğu en büyük WebView2 sürecindedir (89–97 MB; ilk kümede 61–64).
+  **Liderin kararları (2026-12-10):**
+  1. *Karar 6'nın "sayı sınırın yarısını geçerse satır yeniden açılır" cümlesi yerine getirildi:* sayı 150 MB'ı geçti,
+     lider satıra yeniden baktı. Sayı liderin "mesajlaşmada" tanımıyla alınmıştır ve sınırın 115 MB altındadır; kayıtlı
+     ya da kayıt dışı hiçbir okuma 220,4 MB'ı geçmedi (en yüksek iki okuma aracın daha kaba kaydıran, commit'lenmemiş bir
+     sürümündendir; bugünkü araçla en yüksek okuma resimsiz bir tanı koşusunun 195,5 MB'ıdır). Ayar yapılmadı. **Çıkış
+     kriterinin 7. satırı iki kümeyle karşılandı**; kayda geçen sayı ikinci kümeninkidir.
+  2. *Tanımdaki "istemci birkaç yüz mesaj tutar" koşulu kişinin yaptığıdır* (on sayfa geri gidip en yeniye dönmek);
+     yerel depodaki 550 mesaj bunun yapıldığını gösterir. Bellekte kalan, ürünün zaman çizelgesi penceresinin tuttuğudur
+     (konuşma başına en çok yaklaşık 200 satır, ürünün tasarımı) ve ölçülen de odur; ayrı bir sinyal istenmez.
+  Gözlemler (hüküm değildir): bellek, geçmişin nasıl kaydırıldığına göre yaklaşık 35 MB oynadı (bütün okumalar 176–220 MB
+  arasında); resimlerin payı ayrılamadı; ikinci kümenin açılışı ilkinden 0,03–0,045 sn yavaş ve farkın çoğu tohumdan
+  değildir (aynı yapılarda ilk kümenin koşuluyla tanı koşusu 0,742 sn okudu). **İzleme listesine (M7 ve pilot):** bu
+  bütçe bir iş günü boyunca açık kalan uygulamanın belleğini ölçmez (uzun oturum, onlarca konuşma, sızıntı); gerçek
+  kişilerle pilot bunu gösterir.
+  Ayrıca: her düzenek başlattığı düğüm programını ve onun çöp toplama kipini sonuç dosyalarına yazar (koşan sürecin iş
+  parçacığı adlarından okunur; kaynağı çıktıda yazılıdır); `Read-Shortcut`'ın hatası Windows PowerShell 5.1'de de çağırana
+  döner (CI yalnız başarılı yolu çalıştırır; hata yolu iki sürümde elle gösterildi); "20 tohum kullanıcı" metni düzeltildi;
+  `measure.ts`'in varsayılanı ikinci kümenin koşuludur, ilk kümeninki `--short` ile alınır. Düzeneğin kendi protokol
+  istemcisi kimlikleri UUIDv7 olarak üretir.
+- **`main` doğrulandı**: `46d09bc5`'in ağacı dal ucuyla aynıdır; değişen yalnız masaüstü düzeneği (TypeScript), bir
+  kurulum sınama betiği, kayıt ve raporlardır; paketin ucunda biçim, tip ve lint denetimleri temizdi, düzeneğin son hâli
+  kayıt dışı bir koşuyla çalıştırıldı (0,760 sn; 183,4 MB; yirmi resmin yirmisi çözüldü). Sunucu, ürünün web ve kabuk
+  kodu değişmedi; kabuğun akışları CI'da koşar.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
