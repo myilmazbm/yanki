@@ -138,8 +138,11 @@ export async function withTimelineDump<T>(
       const added = `
   ${shortDump(dump)}`;
       if (error instanceof Error) {
+        // V8 formats the stack text lazily from the message as it is at the first read: read it before the message
+        // changes, so the short form ends up once in each (not twice in the stack).
+        const stack = error.stack;
         error.message += added;
-        if (error.stack !== undefined) error.stack += added;
+        if (stack !== undefined) error.stack = stack + added;
       }
     }
     throw error;
