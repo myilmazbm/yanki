@@ -1956,6 +1956,33 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   *Ders (liderin):* koşucuda bir kez düşen akış, nedeni adlandırılana kadar "arada bir düşen akış" sayılmaz; bu kez
   arkasından bir ürün kusuru çıktı.
 - **`main` doğrulandı** (2026-12-10 03:52Z, `549a5ae8`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 68 test iki kez, ilk yük 247,05 / 250 kB, bildirim denetimi; kalan yok).
+- **`m4-pilot-findings` birleşti: duran imlecin altında çizilen kendi mesajı artık işlemlerini gösterir** (yazıldı,
+  bağımsız okundu, düzeltildi). Pilot haftasının 14. bulgusu gerçek tarayıcılarda (kurulu Edge ve Chrome) yeniden üretildi
+  ve **ürün kusuru** çıktı; iki adayın ikisi de tam doğru değildi. *Koşul:* konuşma eski bir mesajda açılmışken (Etkinlik'ten
+  ya da aramadan) zaman çizelgesinin altında yüzen "En yeni mesajlara git" düğmesi durur; imleçle seçilen bahsetme
+  seçeneği o düğmenin üstüne denk gelir; gönderince liste en yeniye gider, düğme kalkar ve yeni satır duran imlecin altında
+  çizilir. Tarayıcı satıra, imlecin hiç ayrılmadığını söylediği bir kaptan "üzerine geldi" olayı yollar; arayüz kitaplığı
+  bunu işlenmiş sayar ve satırın üzerine gelme durumu kurulmaz. **İmleci satırın içinde oynatmak yetmiyordu**; ancak
+  satırdan çıkıp geri gelmek ya da klavye odağı işlemleri gösteriyordu. Düzeltmesiz oranlar: Etkinlik'ten açılınca Edge'de
+  5'te 3, Chrome'da 3'te 2; aramadan Edge'de 5'te 2; konuşma en yenideyken 100'de 0. `@herkes` adayı çürütüldü (yalnız
+  seçeneği düğmenin üstüne geldiğinde düşer). *Düzeltme:* satır, içindeki imleç hareketini de üzerine gelme sayar (hiç
+  kımıldamayan imleç yine bir şey göstermez; klavye yolu, düzenleme penceresi, arşiv ve silinmiş kuralları değişmedi).
+  Düzeltmesiz düşen bir bileşen testi ve bahsetme akışına (B6) eklenen bir adım vardır; adım, seçeneğin ortasının düğmenin
+  kutusunda olduğunu doğrular, yoksa sessizce geçmek yerine düşer. İlk yük 246,84 → 246,87 kB (bu paketin payı).
+  *Düzenek:* pilotun düzeneği başarısız eylemde yargı için gerekeni yazar: Playwright'ın çağrı günlüğü (hafta boyunca
+  renk kodları yüzünden kayboluyormuş), konuşmanın türü, çizilen satır sayısı, açık pencere ve menüler, hedef satırın
+  anahtarı ve türü, imlecin gerçekten hedefin üstünde olup olmadığı; mesaj metni ve kişi adı taşımaz. Yanıt eyleminin üç
+  beklemesi adını söyler; gönderilemeyen satırlara yanıt bölmesinde de bakılır; satırlar anahtarıyla tutulur; başarısız
+  düzenleme ve silme bilerek aynı mesajda yinelenir ve bunu yazar. Tur bilerek yapılan bir başarısızlıkla biter (alanları
+  göstermek için; sayıma girmez). 5. bölümün 14–18. bulgularının karar hücreleri yazıldı. Açık: gerçek bir tarayıcıda
+  hedefi bahsetme ya da yanıt dizisi kökü olan bir başarısızlık henüz görülmedi (alanların o okumaları kanıtsız); 18.
+  bulgunun bir kısmı 14'le aynı nedenden olabilir, sonraki koşu gösterir; düzeneğin işlemci sınırı LocalDB'nin kabul
+  ettiği bir aralık ister (`0-23` reddedildi, `16-23` çalıştı).
+  Böylece pilot haftasının arayüz başarısızlıkları iki ürün kusuru çıkardı (bu ve yukarıdaki "Taranıyor"); ikisi de mesaj
+  kaybı değildi ve ikisini de denetim değil, düzeneğin ve akışların kendi başarısızlıkları gösterdi. **İzleme listesine
+  (M7 ve gerçek kişilerle pilot):** betikli istemcilerin başarısız eylemleri artık her gün ayıklanır (5. bölümün sözü);
+  hafta sonuna bırakılmaz.
+- **CI ve masaüstü iş akışı, `324a463d`: baştan sona yeşil** (kabuğun dosya akışı, kusurun ilk göründüğü dört işlemcili koşucuda düzeltmeyle geçti). **`main` doğrulandı** (2026-12-10 04:28Z, `40a53cb5`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 68 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
