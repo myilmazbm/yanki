@@ -582,7 +582,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
 - `m4-ci-desktop` birleşti: masaüstü işleri kendi iş dosyasındadır (`desktop.yml`, kendi eşzamanlılık grubu; `ci.yml`
   değişmedi). Denetim işi masaüstüne dokunan çekme isteklerinde ve gönderimlerde; kurulum işi masaüstüne dokunan
   gönderimlerde, sürüm etiketlerinde, elle ve haftada bir koşar. Kararlar: (a) **çıkış kriterinin 5. satırı koşucuda
-  bütünüyle gösterilir**: A sürümü koşucunun kullanıcısına kurulur, B sürümünün bildirimini ürünün kendi komutu
+  bütünüyle gösterilir** (*düzeltme, 2026-12-10, kapanış denetimi:* "bütünüyle" fazlaydı. Tur koşucuda yükseltilmiş bir
+  süreçte koşar; standart hesabın yükseltme istemi olmadan güncellemesi, donanımda duran gerçek imza anahtarı ve
+  `docs/operations.md` 15. bölümün "Gösterilmeyenler" listesindeki öbürleri koşucuda gösterilmez): A sürümü koşucunun kullanıcısına kurulur, B sürümünün bildirimini ürünün kendi komutu
   Windows'un tuttuğu dışa aktarılamayan anahtarla imzalar, kabuk bulur, doğrular, kurar ve açar; **oturum ve yerel veri
   durur** (güncellemeden önce oturum açan sınama kullanıcısı sonra da açıktır, kökenin deposu yerindedir); değiştirilmiş
   paket, bilinmeyen anahtar, başka imzalayan ve eski sürüm reddedilir; laboratuvara yalnız alan gerektiren kalır
@@ -1005,7 +1007,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   dahil); kılavuzun kendi yolu cümle cümle; kendini durduran düğümün yeniden başlatılması ve tam açılmış düğümün istenen
   durdurmasının 0 ile bitmesi (Sistem ve Uygulama günlüğünün gerçek satırları kılavuza yazıldı); yedek, geri yükleme ve
   dizinin geri yüklenen veritabanından yeniden kurulması; Kerberos ve LDAP ile oturum (arama tabanının dışındaki kullanıcı
-  iki yoldan da reddedildi); gerçek tarayıcıda form girişi, iki kişi arasında mesaj, çıkış; panelden başlatılan eşitleme
+  iki yoldan da reddedildi; *düzeltme, 2026-12-10, kapanış denetimi:* bu cümle kaydın söylediğinden fazlasını söylüyordu.
+  Arama tabanının dışında hesap açılmadı; reddedilen kullanıcı tabanın içindedir ve kaynağın kullanıcı süzgeciyle
+  kapsam dışında kalır; kayıt 9.5 bunu adlı sapma olarak yazar); gerçek tarayıcıda form girişi, iki kişi arasında mesaj, çıkış; panelden başlatılan eşitleme
   (ad değişikliği göründü, dizinde kapatılan kullanıcının oturumu 9,1 sn'de bitti). Gösterilemeyenler adlarıyla durur:
   tarayıcıdan sessiz Windows oturumu (istemci makineleri, K2b) ve OIDC (laboratuvarda ADFS yok). Laboratuvar temiz
   bırakıldı; lider salt okunur durum denetimini kendisi de koştu. Bizden kalan iki eski iz bulundu ve bir sonraki
@@ -1993,6 +1997,62 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   çiftin kümesi (`m3pair`: örneği, ikinci diskteki iki dosyası, iki arama dizini), göçten önce alınan 38,6 GB'lık yedek,
   koşu sırrı, ölçümün ve masaüstü paketlerinin çalışma ağaçları. Bakılmayan: LocalDB'nin kullanıcı profilinin kökünde
   bırakmış olabileceği sahipsiz veritabanı dosyaları (neyin bizim olduğu ayrıca denetlenmeden silinmez).
+- **Kapanış denetimi, ikinci bölüm** (2026-12-10; ölçüm ya da laboratuvar isteyen satırlar: 2, 3 ve 10'un laboratuvar
+  yarıları, 5, 7, 8, 11, 12; her satıra bir bağımsız okuyucu, her eksiğe onu çürütmeye çalışan ikinci bir okuyucu; yalnız
+  okudular, `07b07a15` üzerinde). **Yedi satırın hepsi "karşılanıyor, eksikleri var"**: 36 eksikten 19'u ikinci okumada
+  durdu, ikinci okuyucular 9 tane ekledi. Hiçbiri bir satırın sayısını ya da hükmünü değiştirmiyor; hepsi kanıtın
+  söylediğinden fazlasını söyleyen ya da kanıtı depoda olmayan cümlelerdir. Satır 6 ve satır 5'in laboratuvar ayağı
+  denetimin dışındadır: istemci makinesi ister (K2b, sahibin yanıtını bekliyor).
+  *Önemlisi (yüksek; 8, 7 ve 12'de üç kez):* hangi koşunun ve evrenin sayıldığı, depoda olmayan işlemci örneklerine ve
+  bir yargı betiğine dayanıyor; kayıt bunu kendisi de söylüyordu. M2'nin kaydı pencere özetlerini depoya koymuştu.
+  *Öbürleri, kısaca:* satır 8'in kalan-pencere örnekleri iki kümeden geliyor ve adlı sapma bunu söylemiyor; "değişen her
+  okuma önce/sonra" ölçümünün okuduğu sayfalarda dosya mesajı yok; satır 7'nin "mesajlaşmada" tanımı depoda yazılı
+  değildi; satır 5'in reddedilen paketi yalnız kabuğun günlüğüne düşüyor, eski sürüm "güncel" satırıyla aynı görünüyor,
+  tur koşucuda yükseltilmiş süreçte koşuyor ve kanıtı süresi dolan bir CI günlüğü; satır 2'nin düğüm değişimi testinin
+  bayt sınırı hiçbir zaman düşemez; laboratuvarın sahnelediği her pay kesintisi hemen hata veren türdendi, sağlayıcının
+  100 MiB'lik arabelleği gerçekten okuduğu gösterilmedi; kaydın durum paragrafı, bir koşu adı, bir tablo hücresi.
+  **Liderin kararları:**
+  1. *Geçerlilik kanıtı depoya girer* (`m4-audit2-validity`): kaydın saydığı her deneme için evre pencerelerinin özeti
+     (eşiği geçen yabancı süreçler yalnız Windows bileşeni ya da kendi programımızsa adıyla, değilse sınıfıyla; süreç
+     kimliği, yol, makine adı yok) ve yargı betiği. Yargı ham örneklerden yeniden koşulur; kayıtla her fark lidere
+     bildirilir, kayıt sessizce düzeltilmez.
+  2. *Satır 8, iki küme:* kalan-pencerenin üç geçerli örneği M1 ve M2 (küme 2) ile N1'dir (küme 3; SQL örneği ve iki arama
+     süreci yeniden başlatıldıktan sonra). Küme sınırı bu evre için aşılmıştır ve **aynı adlı sapmanın parçasıdır**
+     (koşu üst sınırıyla birlikte). Gerekçe: yeniden başlatmanın iki yanında aynı ikili ve aynı veritabanı vardı, durum
+     değişikliğinden sonraki ilk koşu (N0) kuralın istediği gibi kayıt dışı kaldı, üç değer birbirini tutuyor (2,97;
+     4,29; 4,38 ms, sınır 30), yükleme evresinin üç örneği tek kümedendir. Yeni koşu yapılmaz (veritabanında beş koşuluk
+     yer kaldı; yeni bir küme için ilk koşu yine kayıt dışı olurdu ve kazanılacak şey sınırın yedide biri kadar olan bir sayının
+     dördüncü örneğidir). Yazılı kuralın dar okuması değişmedi ve kayıtta durur: "bu makinede belirlenemedi".
+  3. *Satır 8, önce/sonra okumalar:* karşılaştırma tanı amaçlıdır (derleme başına tek koşu, yabancı süreç örneklemesi
+     yok) ve kayıt bunu söyleyecek. Biçimi değişen okumanın, elli dosya mesajı taşıyan geçmiş sayfasının, önce/sonra
+     ölçümü değişiklik yapılırken alınmıştır (`docs/data-model.md`); kayıt onu koşullarıyla anar. 115 milyon mesajda
+     bu biçim ölçülmedi: **izleme listesi (M7'nin performans turu)**.
+  4. *Satır 5, "bildirilir":* M4'te bu, kabuğun kendi günlük satırıdır (`update.refused`, adım ve neden), BT okur;
+     kişi bir şey görmez (yapabileceği bir şey yoktur), sunucuya haber gitmez (masaüstü M4'te sunucuya bir şey
+     bildirmez). Geçerli imzalı ama çalışandan **eski** sürüm sunan bildirim artık "güncel" değil, kendi nedeniyle
+     "reddedildi" yazar (`m4-audit2-code`); BT'nin bir sürümü eskisini yeniden yayınlayarak geri alması da böyle
+     görünür: masaüstü geri gitmez ve bunu söyler. **İzleme listesi (M7):** reddedilen güncellemenin makineye gitmeden
+     görülmesi.
+  5. *Satır 5, koşucunun gösterdiği:* 2026-12-06 kararındaki "koşucuda bütünüyle gösterilir" fazlaydı (aşağıda
+     düzeltildi). Turun her adımı koşucuda yükseltilmiş bir süreçte koşar; standart hesabın yükseltme istemi olmadan
+     kullanıcı kapsamlı güncellemesi gösterilmemiştir ve **K2b'nin listesine girer**. Turun kanıtı kayda bir bölüm ve
+     günlükten bir alıntı olarak girer (`m4-audit2-record`); CI günlüğünün süresi dolar.
+  6. *Satır 7, "mesajlaşmada":* tanım ikinci kümeden önce paketin görev yazısında verilmişti (2026-12-09) ve depoya bu
+     girdiyle giriyor: beş konuşma, her birinde en az 2.000 mesajlık geçmiş, sırayla açılır, her birinde on sayfa geri
+     gidilir, yirmi resim çizilir; istemci bir konuşmanın birkaç yüz mesajını yerel deposunda tutar. İlk küme (boş
+     konuşmalar) tanı olarak kalır.
+  7. *Satır 2:* düğüm değişimi testi yalnız gösterdiğini iddia eder (düğümler arası sunucu durumu; istemcinin
+     "bitmiş parça yeniden gönderilmez"i tek düğümde kesinti koşularıyla gösterilmiştir); önizlemenin masaüstü kanıtı
+     kabuğun dosya akışıdır, kayıt onu anar ya da gösterilmediğini söyler; kesinti raporları bundan sonra derleme
+     kimliğini kendisi yazar (kayıtlı on rapor yeniden koşulmaz).
+  8. *Laboratuvar, üçüncü tur* (`m4-lab3`; sahibin 2026-12-09 izniyle iki makinede): hiç yanıt vermeyen dosya sunucusu
+     (düğüm makinesinde, dosya sunucusunun adresine ve tek bağlantı noktasına bizim eklediğimiz ve kaldırdığımız bir
+     giden engel kuralıyla), o sırada sohbetin süreleri; sağlayıcı çağrısının 1 ve 100 MiB'deki süresi ve tek çağrının
+     tavanında sınama metninin bulunması; geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu; gerçek payda
+     yedek sırası. **Sahnelenmeyen:** gerçek zamanlı koruma kapalı ya da edilgen kipteyken sağlayıcının yanıtı (bir
+     Defender anahtarı ister; kimse izin vermedi): adıyla gösterilmeyenler listesine girer, kılavuzun sözü düzeltilir.
+  **Bu planda düzeltilen cümleler** (yerlerinde, tarihleriyle): `m4-lab-carryover` girdisindeki "arama tabanının
+  dışındaki kullanıcı"; masaüstü CI kararındaki "bütünüyle".
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
