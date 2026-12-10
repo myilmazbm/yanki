@@ -1983,6 +1983,16 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   (M7 ve gerçek kişilerle pilot):** betikli istemcilerin başarısız eylemleri artık her gün ayıklanır (5. bölümün sözü);
   hafta sonuna bırakılmaz.
 - **CI ve masaüstü iş akışı, `324a463d`: baştan sona yeşil** (kabuğun dosya akışı, kusurun ilk göründüğü dört işlemcili koşucuda düzeltmeyle geçti). **`main` doğrulandı** (2026-12-10 04:28Z, `40a53cb5`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 68 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **CI, `348a7c55`: baştan sona yeşil** (masaüstü işleri bu gönderimde kapsam dışıydı: değişen web kaynağı ve pilot
+  düzeneğiydi; kabuğun akışları web kaynağındaki her değişiklikte koşmaz, tarayıcıdaki akışlar koşar. Teker teker koşan
+  sunucu işi 2026-12-08'den beri: on üç yeşil, bir kırmızı).
+- **M3'ün ölçüm temizliği yapıldı (2026-12-10, lider; K9).** Silinenler, her biri silinmeden önce bakılarak ve tam adıyla:
+  arama kümesi (LocalDB örneği, ikinci diskteki iki veritabanı dosyası, 500 milyonluk dizini taşıyan küme klasörü), uç
+  biçimli çiftin kümesi ve örneği, öbür mühendislerin eski sınama örneği, iki ölçüm çalışma ağacı ve birleşmiş dalı,
+  pilotun klasörü ve örneği. Sistem diskinde 244 GB, ikinci diskte 17 GB boşaldı. **M4 kapanana kadar kalanlar:** tutulan
+  çiftin kümesi (`m3pair`: örneği, ikinci diskteki iki dosyası, iki arama dizini), göçten önce alınan 38,6 GB'lık yedek,
+  koşu sırrı, ölçümün ve masaüstü paketlerinin çalışma ağaçları. Bakılmayan: LocalDB'nin kullanıcı profilinin kökünde
+  bırakmış olabileceği sahipsiz veritabanı dosyaları (neyin bizim olduğu ayrıca denetlenmeden silinmez).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
