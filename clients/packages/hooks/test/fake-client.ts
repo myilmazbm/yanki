@@ -2,6 +2,7 @@
 // messages of a conversation and the read cursor. Tests change it and watch what re-renders.
 import { DEFAULT_MESSAGE_LIMITS } from '@yanki/core';
 import type {
+  ActivityQuery,
   ChatClient,
   ChatState,
   ConversationView,
@@ -9,6 +10,7 @@ import type {
   MessageRef,
   MessageView,
   OutboxEntry,
+  StoredActivity,
   StoredMessage,
 } from '@yanki/core';
 
@@ -91,6 +93,8 @@ export class FakeChat {
    */
   readonly frontier = new Map<string, bigint>();
   readonly reads: [string, bigint][] = [];
+  /** The Activity log, newest first; each item shows its stored message when one is held. */
+  readonly activity: StoredActivity[] = [];
   /** Every `focus` request, in order. */
   readonly focused: (readonly string[])[] = [];
   /** While set, `focus` is refused (`NOT_FOUND`, not connected). */
@@ -126,6 +130,20 @@ export class FakeChat {
       listMessages: (id: string, query: MessageQuery) => Promise.resolve(this.window(id, query)),
       messageViews: (id: string, query: MessageQuery) =>
         Promise.resolve(this.window(id, query).map(viewOf)),
+      // The newest replies of a root held on the device, `seq` ascending (read fresh each time).
+      threadViews: (id: string, rootId: string, query: MessageQuery) => {
+        const replies = (this.stored.get(id) ?? []).filter((m) => m.parentId === rootId);
+        return Promise.resolve(
+          replies.slice(Math.max(0, replies.length - query.limit)).map((m) => viewOf({ ...m })),
+        );
+      },
+      activityViews: (query: ActivityQuery) =>
+        Promise.resolve(
+          this.activity.slice(0, query.limit).map((item) => {
+            const held = this.stored.get(item.conversationId)?.find((m) => m.id === item.messageId);
+            return held === undefined ? { item } : { item, message: viewOf({ ...held }) };
+          }),
+        ),
       messageView: (id: string, ref: MessageRef) => {
         const found = (this.stored.get(id) ?? []).find((m) =>
           'messageId' in ref ? m.id === ref.messageId : m.clientMsgId === ref.clientMsgId,
@@ -214,9 +232,10 @@ export class FakeChat {
   }
 }
 
-/** A stored message as its view shows it (no pending layer). */
+/** A stored message as its view shows it (no pending layer; its files as the core gives them). */
 export function viewOf(message: StoredMessage): MessageView {
   return {
+    ...(message.attachments === undefined ? {} : { attachments: message.attachments }),
     conversationId: message.conversationId,
     clientMsgId: message.clientMsgId,
     id: message.id,
