@@ -85,14 +85,33 @@ test('mention: the @ picker, the mark, Activity, cleared on reading', async ({ p
   await can.page.getByRole('link', { name: t.shell('navActivity'), exact: true }).click();
   await item.click();
   await expect(messageRows(can.page, t, 'notlara bakar mısın?')).toBeVisible();
-  await expect(
-    can.page.getByRole('button', { name: t.timeline('newMessagesButton', { count: 0 }) }),
-  ).toBeVisible();
+  const jump = can.page.getByRole('button', {
+    name: t.timeline('newMessagesButton', { count: 0 }),
+  });
+  await expect(jump).toBeVisible();
   const canField = composer(can.page, t);
   await canField.click();
   await canField.pressSequentially('@');
   const canPicker = can.page.getByRole('listbox', { name: t.composerParts('mentionListLabel') });
-  await canPicker.getByRole('option', { name: t.composerParts('everyoneDetail') }).click();
+  const everyone = canPicker.getByRole('option', { name: t.composerParts('everyoneDetail') });
+  // The step's precondition, checked so that it cannot be lost unnoticed (picker, button or
+  // viewport moved): the point the click rests on, the option's centre, lies over the button.
+  await expect(everyone).toBeVisible();
+  await expect(jump).toBeVisible();
+  const option = await everyone.boundingBox();
+  const button = await jump.boundingBox();
+  const rest =
+    option === null ? null : { x: option.x + option.width / 2, y: option.y + option.height / 2 };
+  expect(
+    rest !== null &&
+      button !== null &&
+      rest.x >= button.x &&
+      rest.x <= button.x + button.width &&
+      rest.y >= button.y &&
+      rest.y <= button.y + button.height,
+    `the "everyone" option's centre ${JSON.stringify(rest)} lies over the newest-messages button ${JSON.stringify(button)}`,
+  ).toBe(true);
+  await everyone.click();
   await canField.pressSequentially('hemen bakıyorum');
   await canField.press('Enter');
   const answer = messageRows(can.page, t, 'hemen bakıyorum');
