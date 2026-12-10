@@ -296,7 +296,7 @@ bayt aynıdır. Okumanın gösterdikleri hükmün parçasıdır:
   için söylenemez.
 - **Hafta işlemci sınırıyla koştu.** Makine hafta boyunca ölçümlerle ve paketlerle paylaşıldığı için pilot baştan sona
   `--confine 24-31` ve duraklatma dosyasıyla, sekiz mantıksal işlemcide çalıştı (günlükteki her gözetmen başlangıcı bunu
-  yazar). Pilottaki süreleri ve arayüz adımlarının zaman aşımlarını okuyan bunu bilmelidir.
+  yazar). Pilottaki süreleri okuyan bunu bilmelidir; betikli istemcilerin başarısız arayüz eylemleri ise yükü izlemez (§5'in ayıklaması).
 - 2026-12-04'ün denetimleri duraklamadan sonra, 04:58–04:59Z'de tamamlandı (o günkü ölçüm için pilot duraklatılmıştı).
 
 Kaydın söylemediği: gerçek kişiler (gerçek kişilerle pilot sahibin yer kararını bekler), birden çok düğüm ve gerçek ağ
@@ -326,6 +326,38 @@ ekran metni), kusur mu değil mi, giderse hangi pakete.
 | 13 | Oturum 6, doğrulananlar | Kusur çıkmayan denemeler | Koltukların yanıtları (ekran satırlarıyla) | Kendi gönderiminden sonra görülmemiş thread bahsetmesi "okunmadı" kalır, thread açılınca söner (koltuk 30; okuma raporuyla da, koltuk 29); silinen bahsetme Etkinlik'ten kalkar; çevrimdışı okunan kanal bağlantı ve yenilemeden sonra okunmuş kalır; uzun sohbette arama sonucu doğru mesajı "aranan mesaj" diye açar; "yeni mesaj" düğmesi görünürken thread açılır; aynı adlı kanallar listede ve "Sohbete git"te takım adıyla ayrılır; aynı takımda ikinci "DUYURULAR" açılmaz, pencere var olana götürür; boş sohbet sekme kapanıp açılınca listede durur; yanıt düğmesi "2 yanıt son yanıt 09:28", görülmemiş yanıtta "görmediğiniz yanıt var", İngilizcede "5 replies last reply 9:32 AM". Gönderilemeyen mesaj yok |
 
 İlk beş oturumun (2026-12-02) bulguları ve kararları `docs/m3-plan.md` P20'nin o günkü notlarındadır; bu tablo altıncı oturumla başlar.
+
+### Betikli istemcilerin başarısız arayüz eylemleri (bütün hafta; 2026-12-10'da ayıklandı)
+
+Bu bölümün sözü hafta boyunca tutulmadı: lider 2026-12-03'ten sonra günlüğü ayıklamadı. Hüküm yazıldıktan sonra bağımsız bir
+okuyucu günlüğün tamamını (190.023 satır) düzeneğin ve ürünün koduyla birlikte okudu. Bir başarısızlık bir kez, eylemin
+satırı olarak sayılır; `recovery` satırı onun yinelemesinin sonucudur.
+
+| Gün (UTC) | Eylem | Başarısız | Okuma | Yanıt | Tepki | Düzenleme | Silme | Yineleme: başarılı / başarısız |
+|---|---|---|---|---|---|---|---|---|
+| 2026-12-02 | 21.181 | 9 | 1 | 4 | 2 | 2 | 0 | 5 / 3 |
+| 2026-12-03 | 21.546 | 14 | 5 | 3 | 6 | 0 | 0 | 9 / 0 |
+| 2026-12-04 | 18.287 | 14 | 0 | 5 | 4 | 1 | 4 | 9 / 5 |
+| 2026-12-05 | 22.780 | 20 | 4 | 8 | 4 | 3 | 1 | 12 / 4 |
+| 2026-12-06 | 22.750 | 9 | 5 | 1 | 2 | 0 | 1 | 3 / 1 |
+| 2026-12-07 | 23.057 | 3 | 1 | 0 | 1 | 1 | 0 | 1 / 1 |
+| 2026-12-08 | 22.877 | 19 | 6 | 4 | 7 | 1 | 1 | 11 / 2 |
+| Hafta | 152.478 | 88 | 22 | 25 | 26 | 8 | 7 | 50 / 16 |
+
+Hiçbir gönderim, yeni konuşma ya da bahsetme başarısız olmadı; hiçbir yazma reddedilmedi ya da kuyrukta kalmadı. Okuma
+eylemi yinelenmez (düzenek yalnız yazmaları yineler). **Başarısızlıklar yükü izlemiyor:** her başarısızlığın ±10 dakikasında
+bütün istemcilerin gönderim ortancası 1,86–2,19 sn'dir, günlük ortanca 1,86–2,03 sn; duraklamaların ve yükseltmelerin
+çevresinde başarısızlık yok; iki tarayıcı eşit taşır (Edge 76.967 eylemde 40, Chrome 77.506 eylemde 48). **Kayıp 0'a
+dokunmaz:** başarısız her düzenleme ve silme, "Diğer işlemler" tıklanmadan önce, satırın işlem grubunu beklerken durdu; ürüne
+hiçbir işlem ulaşmadı ve sekiz günün ham denetim yanıtlarında uyuşmazlık da çözülmemiş işlem de yok.
+
+| # | Kaynak | Bulgu | Kanıt | Karar |
+|---|---|---|---|---|
+| 14 | Betikli istemciler, hafta | Kendi mesajını düzenleme ve silme 15 kez başarısız oldu (8 düzenleme, 7 silme). On beşinde de satırın "Mesaj işlemleri" grubu, üzerine gelindikten sonra 5 sn içinde görünmedi ve hemen yapılan yineleme aynı adımda kaldı. On üçünde istemcinin birkaç dakika önceki son yazması bir bahsetmeydi (on birinde hemen önceki eylem) | Bir önceki eyleme göre düzenleme ve silme: bahsetmeden sonra 598'de 12 başarısız, düz gönderimden sonra 3.490'da 0, tepkiden sonra 638'de 2, ikinci sekmeden sonra 19'da 1. O anlarda yük sıradandı. Satırların saatleri ve istemcileri ayıklamanın sonucundadır (depoda değildir) | **Yeniden üretilecek** (`m4-pilot-findings`). İki aday: (a) kişinin kendi `@herkes` bahsetmesinin satırı işlemlerini göstermiyor: ürün kusuru olur, kişi o mesajı fareyle düzenleyemez ve silemez (klavyeyle odak yolu yine gösterirdi); (b) bahsetme seçicisi imleci yeni satırın üstünde bırakıyor ve aynı noktaya yeniden gelmek olay üretmiyor: yalnız düzeneğin sorunu olur. Kod okumak ikisini ayırmıyor |
+| 15 | #11'in devamı | Okuma eyleminin 30 sn'lik üzerine gelme zaman aşımı haftada 22 kez oldu (okumaların %0,03–0,16'sı): 12 istemcide, iki tarayıcıda on birer kez, sıradan yükte. İki kez aynı istemcide dakikalar içinde iki kere, arada başarılı eylemlerle: makineyi değil, bir sayfanın ya da konuşmanın durumunu gösterir | Günlük Playwright hatasının yalnız ilk satırını tutar; hangi denetimin kaldığı (görünür değil, sabit değil, başka bir öğe imleci kesiyor) yazılı değil | #11'in kararı ("yinelenirse düzeneğe ayrıntı eklenir") uygulanır: düzenek başarısız eylemde çağrı günlüğünün sonunu, konuşmanın türünü ve satır sayısını, açık pencere, menü, thread bölmesi, ipucu ya da "yeni mesajlar" düğmesi olup olmadığını yazar (`m4-pilot-findings`). Belirsiz: zaman çizelgesini örten bir katman düzeneğin yapıntısından ayrılamıyor |
+| 16 | Yanıt, 20 sn'lik üç bekleme | Düzeneğin yanıt eyleminde üç ayrı adım aynı iletiyle düşer: thread bölmesi, yanıt alanı, gönderilen yanıtın satırı. Hangisinin kaldığı günlükten ayrılamıyor. Sonuncusuysa yanıt gönderildi ama 20 sn içinde açık thread'de görünmedi ve yineleme ikinci bir yanıt yazdı; düzenek "Gönderilemedi" satırlarına yalnız ana akışta bakar | 2026-12-02 17:48 (istemci 10), 2026-12-05 08:36 (istemci 17), 2026-12-08 16:52 (istemci 2) | Belirsiz. Düzenek adımlarını adlandırır ve thread bölmesine de bakar (`m4-pilot-findings`). Denetim değişmez: her yanıt kendi mesajı olarak yargılanır |
+| 17 | Tepki ve yanıtta 30 sn'lik altı tıklama zaman aşımı | Tepkidekilerin ikisi M4 derlemesine geçişten sonraki ilk 45 dakikadadır (2026-12-06 03:08 ve 03:45), biri sessiz bir aradan sonraki ilk eylemdir; yanıttaki üçünde örüntü yok. Her yineleme başarılı | Günlük satırları | Zayıf; yinelenmedikçe izlenmez. #15'in ayrıntısı bunu da ayırır |
+| 18 | Yanıt ve tepkide işlem grubunun 5 sn'lik beklemesi (yaklaşık 40) | Düzenek satırı konumuyla bulur ve 0,2–0,4 sn arayla iki kez üzerine gelir; bu başarısızlıkların hepsi toplam 5,2–5,36 sn sürdü: ilk gelişte işlemler görünmüş, ikincisinde görünmemiştir (liste kaymış ya da satır yeniden kurulmuş olabilir). Yeni rastgele satırla yapılan 50 yinelemenin 49'u başarılı | Günlük satırları, `clients/tools/pilot/src/client.ts` | Büyük olasılıkla düzeneğin konuma dayalı bulucusu; kanıtlanamıyor. Düzenek satırı anahtarıyla tutar, hedefin anahtarını ve türünü yazar; başarısız düzenleme ve silmenin yinelemesi aynı hedefe gittiğini yazar (`m4-pilot-findings`) |
 
 ## 6. Deneme koşusu (m3-pilot-b)
 
