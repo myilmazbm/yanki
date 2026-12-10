@@ -57,6 +57,22 @@ describe("a failed action's call log", () => {
     expect(line).not.toContain('Toplantı');
   });
 
+  it("keeps no person's or conversation's name from a locator, and the app's own words", () => {
+    const error = new Error(
+      [
+        'locator.click: Timeout 30000ms exceeded.',
+        'Call log:',
+        `${DIM}  - waiting for getByRole('listbox', { name: 'Kişiler' }).getByRole('option', { name: 'Ada Yılmaz' })${UNDIM}`,
+        `${DIM}  - waiting for locator('internal:role=link[name="Ada Yılmaz"i]')${UNDIM}`,
+        `${DIM}  - waiting for getByRole('button', { name: 'Diğer işlemler' })${UNDIM}`,
+      ].join('\n'),
+    );
+    const all = [shortError(error), ...callLogTail(error)].join('\n');
+    expect(all).not.toContain('Ada');
+    expect(all).toContain("getByRole('listbox', { name: 'Kişiler' })");
+    expect(all).toContain("getByRole('button', { name: 'Diğer işlemler' })");
+  });
+
   it('says which of several waits stopped, the call log kept', () => {
     const named = namedStep('the thread pane did not open', hoverTimeout());
     expect(shortError(named).startsWith('the thread pane did not open: locator.hover')).toBe(true);

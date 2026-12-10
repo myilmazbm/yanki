@@ -520,7 +520,12 @@ function messageLines(error: unknown): string[] {
     .filter((line) => line !== '');
 }
 
-/** No message body in what the journal keeps of a locator or an element (see shortError). */
+/**
+ * No message body and no name a person gave in what the journal keeps of a locator or an element
+ * (see shortError): besides text and descriptions, the name of a link, an option or a heading is
+ * cut out (a conversation's or a team's title, a person's name in a picker); the rig's other
+ * names (buttons, groups, fields) are the app's own words.
+ */
 function redact(line: string): string {
   return line
     .replace(
@@ -528,6 +533,11 @@ function redact(line: string): string {
       '$1…',
     )
     .replace(/(internal:(?:has-)?text=|description=)"(?:\.|[^"])*"[is]?/g, '$1…')
+    .replace(
+      /(getByRole\((['"])(?:link|option|heading)\2,\s*\{\s*name:\s*)(['"/])(?:\.|(?!\3).)*\3[a-z]*/g,
+      '$1…',
+    )
+    .replace(/(internal:role=(?:link|option|heading)\[name=)"(?:\.|[^"])*"[is]?/g, '$1…')
     .replace(/>[^<]+</g, '>…<');
 }
 
