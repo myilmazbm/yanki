@@ -2536,6 +2536,27 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   4. *5. satırın laboratuvar ayağı (standart kullanıcının yükseltme istemeden kurulumu ve güncellemesi):* sahibin yanıtı
      gelmediği için M4'ün kapanışında **adlı sapma** olarak yazılır: sunucu Windows'unda gösterilemez; CI koşucusunda
      yönetici hesabıyla gösterilmiştir; istemci Windows'unda ya da ilke değişikliğine izinle ilk fırsatta gösterilir.
+- **`m4-share-outage-polish` birleşti: gerçek kesintinin gösterdiği üç küçük kusur** (yazıldı, bağımsız okundu, düzeltildi;
+  "`m4-lab4` birleşti" girdisinin 1.–3. kararları).
+  1. *Kesintide gövdesi akan indirme artık günlüğe hata yağdırmaz:* depo "kullanılamıyor" derse gönderim sarmalayıcısı
+     yakalar, bağlantıyı keser (yarım gövde bütün sanılmaz) ve isteği dosya uçlarının var olan oran sınırının arkasından
+     sayar (olay 4040, sonuç "connection cut"); henüz hiçbir bayt gitmemişse istek öteki reddedilenler gibi 503 alır. Başka
+     her kural dışı durum eskisi kadar gürültülüdür (sınamayla gösterildi).
+  2. *`yanki doctor` düğümün olayını yazmaz:* teşhis akışında sınırı aşan çağrı 4003 yazmaz ve durumu işaretlemez; sonucu
+     kendi satırında söyler.
+  3. *İptal edilmiş oturumun artığı bir sonraki turda gider:* süpürücünün oturum geçişi, süresi dolmamış iptal edilmiş
+     oturumları da okur ve içeriği, sonra satırları kaldırır; pay erişilemezse geçiş durur ve işaret kalır. Protokolün
+     "İptal sırası" bir cümle kazandı. Okuma kümelenmiş anahtarda tek sınırlı bir aralık aramasıdır; okuyucu ilk halinde
+     imlecin yalnız süzgeç olduğunu ve her sayfanın aralığı baştan okuduğunu buldu, düzeltildi (300.000 oturumluk tabloda
+     aralığın tamamı 4.913 mantıksal okuma, aralığın dörtte üçündeki sayfa 4.176 yerine 494). Yeni dizin yok.
+  **Liderin kararı (okuyucunun bıraktığı):** kesilen indirmenin istek satırı bugün 200 ve Information görünür; kesinti
+  boyunca verilen her 503'ün istek satırı ise Error'dır (laboratuvar düğümünün günlüğünde iki kesintide 2.600 Error satırı).
+  İkisi de yanlış yerde durur: bilerek verilen "sonra deneyin" beklenmeyen bir hata değildir, kesilen aktarım ise temiz bir
+  200 değildir. İstek günlüğünde 503 Warning olur, kesilen yanıt işaretlenir ve Warning yazılır; Error beklenmeyene kalır.
+  Küçük bir değişikliktir ve M4'ün kapanış borçları paketine girer; o zamana dek işletim belgesi 13.3 bugünkü halini söyler.
+  Zararlı dosya geçişinin iki okumasının ayrı ayrı 5.000'lik sınırı (belge "en çok 5.000" der) aynı pakette belgede
+  düzeltilir.
+- **`main` doğrulandı** (2026-12-13 20:51Z, `d19201ab`: .NET 2.018 test ve 20 atlanan (sözleşme 150, bütünleştirme 874, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
