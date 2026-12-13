@@ -2109,13 +2109,16 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      ölçümlerini başka süreçlerin yükünden korur; kesinti akışı sonuç ister (gönderilen bayt, her parçanın bir kez
      kabulü, eşit SHA-256, tek ve tam mesaj) ve sürelere üst sınır koyar; başka bir sürecin yükü böyle bir akışı ancak
      düşürebilir, geçiremez. Adıyla: karar koşular görüldükten sonra verildi; kural koşunun bütününe uygulansaydı w02, w03
-     ve s02 atılırdı (on iki koşunun üçü); on ikisi de geçti.
+     ve s02 atılırdı (on bir örnek dosyasının üçü; s02'nin masaüstü ve web raporları tek dosyayı paylaşır, rapor sayısıyla on
+     ikinin dördü; *düzeltme, 2026-12-13:* "on iki koşunun üçü" yazılmıştı); on iki rapor da geçti.
   3. *Bellek okuması ve kural:* **kural bellek penceresine uygulanmaz.** Kural süreli pencereden çalınan işlemci
      zamanıyla ilgilidir; bellek sayısı kendi süreç ağacımızın özel çalışma kümelerinin toplamıdır. Bellek penceresinde
-     eşiği geçen yabancı süreç olan koşular kayıtta adlarıyla yazılır; raporlar okuma anındaki boş belleği değil
-     makinenin belleğini kaydeder (adlı eksik).
+     eşiği geçen yabancı süreç olan koşular kayıtta adlarıyla yazılır; raporlar boş belleği okuma anında değil, bellek
+     penceresinin iki ucunda kaydeder (adlı eksik; *düzeltme, 2026-12-13:* ilk yazım raporların boş belleği hiç
+     kaydetmediğini söylüyordu).
   4. *M4'ün atılması neye dayanıyordu:* çalışma zamanının arka plan derleyicisinin tam 1,00 mantıksal işlemcilik
-     örneklerine (tek iş parçacıklı bir süreç; örnekleyici iki haneye yuvarlar). Kural "bir ve üstü" der ve harfiyle
+     örneklerine (örnekleyici iki haneye yuvarlar; süreç o pencerelerde 1,00'ı hiç aşmadı; *düzeltme, 2026-12-13:* "tek iş
+     parçacıklı" yazılmıştı, örnekler iş parçacığı sayısını kaydetmez). Kural "bir ve üstü" der ve harfiyle
      uygulandı; **M4 atılmış kalır, hiçbir şey yeniden yargılanmaz.** Ama kayıt şunu da yazar: M4'ün kalan-penceresi
      sayılsaydı sekiz koşunun içindeki üçüncü geçerli örnek olurdu ve N1'e, yani adlı sapmaya gerek kalmazdı. Sapmanın
      nedeni bu kadar dardır.

@@ -337,7 +337,8 @@ tutar ve yazılır; `System` listelenir, atmaz; öteki her yabancı süreç tek 
 (`MsMpEng`) liderin kararıyla (bölüm 2) ölçülen yolun parçasıdır: bu bölüm onu M6'dan önce kendi kararıyla böyle saymıştı, lider
 2026-12-09'da onayladı (planın "Liderin ölçüm kararları" girdisi). Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,11–0,18 mantıksal işlemci (M0–M6; trafiğin
 başında biten altmış saniye, özetlerin `minuteBeforeTraffic` penceresi, bu bölümün örtüşme okumasıyla, örnekleyicinin
-listelemediği örnekler sıfır sayılarak; yalnız damgası pencerenin içinde olan örneklerle 0,09–0,15. Düzeltme, 2026-12-13:
+listelemediği örnekler sıfır sayılarak; yalnız damgası pencerenin içinde olan örneklerle 0,09–0,15; motor o dakikada
+üç ya da dört örnekte listelenir ve tek örneklerinin en yükseği koşuya göre 0,53–1,05'tir, 1,05 M5'te. Düzeltme, 2026-12-13:
 ilk yazım 0,06–0,10 diyordu; o sayı yeniden türetilemedi ve onu veren bir betik yoktur; planın "Kapanış denetiminin
 düzeltmeleri" girdisi, karar 1), kararlı pencerenin geri kalanında 0,49–0,62 (saniyede beş dosya mesajı), yükleme evresinde 0,79–0,87 (saniyede bir gigabit), en
 çok 1,25 (M4). Katı kuralla okunsaydı dokuz koşunun her yükleme evresi atılırdı (evrede ≥ 1 olan 3–21 örnek). Motor düğümün
