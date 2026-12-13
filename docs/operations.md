@@ -3049,7 +3049,10 @@ tutulur (zamanlayıcıları seyrekleşir); gerçek zamanlı bağlantı açık ka
 
 **Çıkış ve güncelleme.** "Çık", uygulamanın ikinci açılışının `--quit`'i ve güncellemeden önceki kapanış aynı yoldan
 biter: pencere kapanır, sayfa kendini gizli bulur ve yazılmakta olan taslağı kaydeder, uygulama en çok 300 ms sonra biter;
-soru sorulmaz. Windows'ta oturum kapatma ve bilgisayarı kapatmada pencere Windows'un sorusuyla gizlenir ve sayfa taslağı
+soru sorulmaz. `yanki-desktop.exe --quit` komutunun çıkış kodu bir betiğe ne olduğunu söyler: **0** uygulama kapandı ya da
+zaten çalışmıyordu (o zaman hemen döner); **4** çalışan uygulama sekiz saniyede yanıt vermedi; **5** uygulama başka bir
+yetki düzeyinde çalışıyor (örneğin yönetici olarak başlatılmış) ve bu komut ona ulaşamadı: aynı yetkiyle yeniden verilir.
+Windows'ta oturum kapatma ve bilgisayarı kapatmada pencere Windows'un sorusuyla gizlenir ve sayfa taslağı
 Windows'un soru ile kapanış arasında bıraktığı sürede kaydeder; çıkıştan farklı olarak uygulama kendi beklemesini eklemez
 ve bunları geciktirmez, bu yüzden o anda meşgul bir sayfa taslağı kaybedebilir (masaüstü README'sindeki `sessionend`
 satırı). İptal edilen kapanıştan sonra pencere eskisi gibi çalışır. Süren bir yükleme çıkışla yarıda kalır: sonraki açılış dosyayı adıyla yeniden eklemeyi ister. Güncelleme ise

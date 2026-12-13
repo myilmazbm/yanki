@@ -42,9 +42,10 @@ use crate::log::Log;
 pub const EXIT_WEBVIEW: i32 = 3;
 /// A hand-over to the running shell did not end in time.
 pub const EXIT_HANDOFF: i32 = 4;
-/// `--quit` found a running shell it cannot reach (`LockState::Denied`). For now the hand-over's code: the command did
-/// not reach a shell that runs. Whether this case keeps 4, ends with 0 or gets a code of its own is open (README).
-pub const EXIT_QUIT_DENIED: i32 = EXIT_HANDOFF;
+/// `--quit` found a running shell it cannot reach (`LockState::Denied`): a code of its own (the lead's decision,
+/// docs/m4-plan.md). Not 0, because the shell still runs; not the hand-over's 4, because nothing was handed over and
+/// waiting longer would not help: the caller has to ask again with the token the shell runs under.
+pub const EXIT_QUIT_DENIED: i32 = 5;
 /// How long the creation of a web view may take before the shell gives up (an ordinary one takes well under a second).
 pub const CREATE_BOUND_MS: u64 = 30_000;
 /// Below the plugin's own ten seconds: the bound is this program's, and it says so in the log.
