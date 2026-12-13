@@ -100,6 +100,6 @@ L0'a kayıt kuralı uygulamadı (3.4): özeti kuralın bu betikteki sonucunu yaz
   2026-12-13). Tablonun "yanında en yüksek yabancı yük" sütunu `foreign.py`'den gelir ve yalnız dört ada bakar. Kural
   koşunun tamamına, düzeneğin maskesi (`0xFFFFFF`) dışındaki her sürece (`sqlservr`, `System` hariç) uygulansaydı: w02
   (`svchost` 1,08; `vmmem`'in 1,02 ve 1,78'i ardışık değil), w03 (`svchost` 1,07) ve s02 (`svchost` 1,02; `vmmem` 18
-  örnekte 1,68–2,38) atılırdı; öteki dokuzunda ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek dosyasındadır ve
+  örnekte 1,68–2,38) atılırdı; öteki sekiz koşunun (d01–d05, w01, w04, w05) örneklerinde ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek dosyasındadır ve
   ≥ 1 örneklerin damgaları web yüzeyinin süresindedir. Kesinti akışlarının yargılanacak bir penceresi tanımlı değildir; bu
   okuma koşunun tamamınındır ve kaydın hükmü değildir.

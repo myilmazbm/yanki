@@ -621,7 +621,7 @@ düzeltmeleri" girdisi, karar 2). Kural süre ölçen pencereleri başka süreç
 isteği düğümün bitirmesi) ve sürelere üst sınır koyar; başka bir sürecin yükü böyle bir akışı düşürebilir, geçiremez. Karar
 koşular görüldükten sonra verildi. Kural koşunun bütününe uygulansaydı (düzeneğin işlemcileri `0xFFFFFF` dışında koşan her
 süreç, `sqlservr` ve `System` hariç) w02 (`svchost` 1,08), w03 (`svchost` 1,07) ve s02 (`svchost` 1,02, ayrıca `vmmem` 18
-örnekte 1,68–2,38, on yedisi ≥ 2) atılırdı; öteki dokuzunda ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek
+örnekte 1,68–2,38, on yedisi ≥ 2) atılırdı; öteki sekiz koşunun (d01–d05, w01, w04, w05) örneklerinde ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek
 dosyasındadır; ≥ 1 örneklerinin damgalarının hepsi web yüzeyinin süresindedir (21:07:49–21:09:59Z; web yüzeyi 21:07:46Z'de
 başladı). Tablonun "yanında en yüksek yabancı
 yük" sütunu yalnız dört süreç adına (`vmmem`, `svchost`, `MsMpEng`, `SearchIndexer`) bakan bir betikten gelir
