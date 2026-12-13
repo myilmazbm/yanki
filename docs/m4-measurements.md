@@ -530,10 +530,11 @@ karşılanır; bu kayıt yalnız birincisini taşır:
 - *Yükleme kesintiden kurtulur (bu kayıt): sağlandı*, masaüstünde ve web'de, aşağıdaki koşularla.
 - *Yüklemeden sonra önizleme görünür:* web'de akış F2'de gösterilir (`clients/apps/web/e2e/flows/files-verdicts.flow.ts`,
   kesintisiz; her doğrulamada ve CI'da koşar). Masaüstünde kabuğun dosya akışında gösterilir
-  (`clients/apps/desktop/harness/flows.ts`, akış `files`; 2026-12-13'te eklendi): sürüklenip bırakılan küçük bir resmin (640×360
+  (`clients/apps/desktop/harness/flows.ts`, akış `files`): sürüklenip bırakılan küçük bir resmin (640×360
   PNG) kesintisiz yüklemesinden sonra akış, o resmin açma düğmesinin içinde önizlemenin `blob:` kaynaklı resim öğesini bekler,
   sonra görüntüleyicide resmin tamamını (doğal genişliği 640) bekler. Akış kabuğun sınama derlemesiyle, masaüstü iş akışında
   koşar (`.github/workflows/desktop.yml`, "The product's flows in the shell"); önizleme öğesinin pikselleri ayrıca denetlenmez.
+  (Masaüstünün bu cümleleri 2026-12-13'te eklendi; akışın kendisi ölçümlerden öncedir.)
   Bu kaydın akışında gösterilmedi: akışın dosyası rastgele baytlardır, önizleme yalnız resimler içindir ve göndericinin
   istemcisi üretir (K12); akış mesajın oluştuğunu ve taramanın bittiğini (kutunun "temiz" durumu) denetler.
 - *Düğüm değişimi:* sunucu bütünleştirme testinde gösterilir (`UploadTwoNodeTests`: kesilen parça ve parçanın ortasında giden
