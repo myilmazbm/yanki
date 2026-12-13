@@ -82,6 +82,39 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         Assert.NotNull(await store.GetInfoAsync(key, ct));
     }
 
+    [Fact]
+    public async Task A_call_that_finds_no_free_worker_answers_unavailable_without_marking_the_share_or_touching_it()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = cts.Token;
+        FileShareStatus status = Available();
+        using var silence = new SilentShare();
+        var store = new ShareBlobStore(_root, status, workers: 1, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        string key = BlobKeys.Temporary(Guid.CreateVersion7());
+        await store.CreateTemporaryAsync(key, ct);
+
+        // The one worker is held by work that nobody waits for (it has no limit of its own); the share is silent.
+        using var held = new ManualResetEventSlim(false);
+        store.Workers.Post(() => held.Wait(ct));
+        await WaitAsync(() => store.Workers.Busy == 1, ct);
+        silence.Begin();
+
+        var clock = Stopwatch.StartNew();
+        BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(key, ct));
+        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.False(Assert.IsType<ShareCallTimeoutException>(refused.InnerException).Ran);
+        Assert.Equal(FileShareState.Available, status.State);
+        Assert.Null(status.TakeCallOutage());
+
+        // The worker is free again while the share is still silent: the refused call, still in the queue, never reaches it.
+        held.Set();
+        await WaitAsync(() => store.Workers.Busy == 0, ct);
+        await Task.Delay(200, ct);
+        Assert.Equal(0, silence.Entered);
+        silence.End(answer: true);
+        Assert.NotNull(await store.GetInfoAsync(key, ct));
+    }
+
     private static FileShareStatus Available()
     {
         var status = new FileShareStatus();

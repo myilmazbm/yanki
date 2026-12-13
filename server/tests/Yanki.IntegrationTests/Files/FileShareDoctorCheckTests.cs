@@ -203,6 +203,47 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         }
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_call_over_its_limit_writes_4003_once_and_the_next_passing_check_answers_it_with_4001()
+    {
+        // m4-share-silence: a store call over its limit marks the share between two passing checks (4003, once per change of
+        // state, however many calls time out); the next passing check writes 4001 although the check before it passed too.
+        Directory.CreateDirectory(_root);
+        var lines = new IdsLogger();
+        var status = new FileShareStatus();
+        using var silence = new SilentShare();
+        var store = new ShareBlobStore(_root, status, workers: 4, TimeSpan.FromMilliseconds(300), TimeProvider.System, lines) { Hook = silence };
+        using var monitor = new FileShareMonitor(
+            store,
+            status,
+            new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>()),
+            Options.Create(new FilesOptions { ShareUnc = _root }),
+            NodeInfo.Create(new NodeOptions { Id = "late-" + Guid.NewGuid().ToString("N")[..8], Roles = "api" }, TimeProvider.System),
+            TimeProvider.System,
+            lines);
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal([YankiLogEventIds.FileShareAvailableAgain], lines.Ids);
+
+        silence.Begin();
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(BlobKeys.Probe(), CancellationToken.None));
+        Assert.Equal(FileShareState.Unavailable, status.State);
+        silence.End(answer: true);
+        await WaitForAsync(() => store.Workers.Busy == 0);
+
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(FileShareState.Available, status.State);
+        Assert.Equal(
+            [YankiLogEventIds.FileShareAvailableAgain, YankiLogEventIds.FilesStoreFirst + 3, YankiLogEventIds.FileShareAvailableAgain],
+            lines.Ids);
+
+        // Answered once: the next passing check is silent again.
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(3, lines.Ids.Length);
+    }
+
     private static async Task<FileShareCheck> WaitForRowAsync(FileShareCheckStore records, string nodeId, Func<FileShareCheck, bool> condition)
     {
         DateTime giveUp = DateTime.UtcNow.AddSeconds(30);
