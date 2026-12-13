@@ -2137,8 +2137,16 @@ olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `
   koymuş olsa da) **Error**'dır: beklenmeyen budur. Bilerek kesilen yanıt (yukarıda) Warning'dir; geri kalan her istek
   Information'dır. `/healthz` ve `/readyz`'in satırları ne yanıtlarsa yanıtlasınlar Warning ve üstünde yazılmaz (§10).
   Warning ve üstü Uygulama günlüğüne de gider (§8): bir kesinti boyunca verilen 503'lerin satırları orada Warning olarak
-  görünür (M4'ün kapanışına dek Error'dı: laboratuvar düğümünde iki kesintide 2.600 Error satırı); Error'a bakan bir
-  izleme kuralı artık yalnız beklenmeyeni görür.
+  görünür (M4'ün kapanışına dek Error'dı: laboratuvar düğümünde iki kesintide 2.600 Error satırı). Kesilen her indirme ya
+  da önizlemenin istek satırı da oraya Warning olarak gider: 4040'ın oran sınırının arkasında değildir, kesilen yanıt başına
+  bir kayıttır (laboratuvarda bir sessizliğin başında yoldaki 100 indirme, 100 kayıt). Error'a bakan bir izleme kuralı
+  bilinen kesintileri artık görmez, ama her beklenmeyeni de görmez: üç yol yakaladığı geniş bir kural dışı durum kümesini
+  503'e çevirir ve kendi satırını Warning yazar, istek satırı da 503 olduğu için Warning'dir. LDAP girişi doğrulayıcının
+  her kural dışı durumunu (olay **2404**, `directory_error`), Negotiate girişi kullanıcı çözümleyicinin iptal dışındaki her
+  kural dışı durumunu (olay **2415**), oturum araması `SqlException`, `TimeoutException` ve `InvalidOperationException`'ı
+  (olay **2109**, yığınıyla) böyle karşılar. Bu yollardaki bir kod hatası (ör. `NullReferenceException`) dizin ya da SQL
+  kesintisi gibi görünür; onu ayıran, satırdaki kural dışı durumun türüdür (2404 ve 2415'te `ExceptionType`). Bu üç olayı
+  izleyen kural, dizin ve SQL'in bilinen türleri dışında bir tür gördüğünde ayrıca uyarmalıdır.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
   son dosya) okumak için açılınca "dosya yok" derken payın kökü yanıt veriyorsa ve düğümün pay durumu (§13.2) iki bakışın da
