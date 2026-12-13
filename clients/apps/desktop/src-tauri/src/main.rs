@@ -319,19 +319,29 @@ fn main() {
     if let Some(pid) = config.wait_pid.filter(|_| config.after_update) {
         restart::wait_for_predecessor(pid);
     }
-    // Read before anything else of this process can wait: a process that will hand over to a running shell.
-    let hands_over = config.quit || instance::another_instance_runs();
+    // Read before anything else of this process can wait: a process that will hand over to a running shell. A lock
+    // that does not open is no hand-over: the plugin makes such a process a first instance (instance.rs).
+    let lock = instance::lock_state();
+    let hands_over = lock == instance::LockState::Held;
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
-    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
-    if update::starts_in_tray(&config, &paths.data) {
-        config.background = true;
-    }
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",
         json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION"), "test": config.test }),
     );
+    if config.quit {
+        // Nothing to ask to leave, or a shell this process cannot reach: ends here, before Tauri (instance.rs).
+        match lock {
+            instance::LockState::None => instance::quit_with_nothing_running(&log, "start", false),
+            instance::LockState::Denied => instance::quit_denied(&log),
+            instance::LockState::Held => {}
+        }
+    }
+    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
+    if update::starts_in_tray(&config, &paths.data) {
+        config.background = true;
+    }
     seams::set_process_aumid();
     if hands_over {
         instance::arm_handoff_watchdog(log.clone(), config.quit);
@@ -350,7 +360,7 @@ fn main() {
     };
     // The system proxy resolver switch for this run: the policy, then the record of an earlier fall-back (resolver.rs).
     // Decided in every process (one that expected to hand over may still become the first instance), logged only by
-    // one that does not expect to.
+    // one that does not expect to; one that expected to and became the first instance logs it from its setup.
     let (start, runtime) = proxy_resolver_start(&config, registry.as_ref(), &paths.data, &log, !hands_over);
     let (notifier, opener, prompter): (Box<dyn seams::Notifier>, Box<dyn seams::Opener>, Arc<dyn seams::Prompter>) =
         if config.test {
@@ -418,12 +428,18 @@ fn main() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             if handle.state::<Shell>().config.quit {
-                // `--quit` with no shell running: nothing to do (the watchdog stays armed until the process ends).
-                handle.exit(0);
-                return Ok(());
+                // `--quit` whose shell was gone by the time the plugin looked: this process took the lock itself, so
+                // there is nothing to hand over. Not through `handle.exit` (instance.rs).
+                instance::quit_with_nothing_running(&handle.state::<Shell>().log, "setup", true);
             }
             // This process is the first instance: nothing is handed over.
-            instance::disarm_handoff_watchdog();
+            if instance::disarm_handoff_watchdog() {
+                // It expected to hand over (the lock was there at its start) and the shell ended before the plugin
+                // looked: the policy lines it did not write at the start are written now.
+                let shell = handle.state::<Shell>();
+                let _ =
+                    proxy_resolver_start(&shell.config, shell.registry.as_ref(), &shell.paths.data, &shell.log, true);
+            }
             if let Some(ms) = handle.state::<Shell>().config.test_hang_ui_ms {
                 // Test runs only: a first instance whose UI thread answers nothing for a while.
                 handle.state::<Shell>().log.event("test.hang", json!({ "ms": ms }));

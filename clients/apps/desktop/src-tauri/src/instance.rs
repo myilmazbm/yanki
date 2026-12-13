@@ -10,8 +10,25 @@
 //!   which waits at most ten seconds for the first instance to take it (`SendMessageTimeoutW`,
 //!   tauri-plugin-single-instance 2.5.5). Whatever else could hold such a process (the first instance in any state), a
 //!   watchdog ends it after `HANDOFF_BOUND_MS` with an `instance.handoff-timeout` line and `EXIT_HANDOFF`. It is armed
-//!   only in a process that will hand over (the first instance's lock exists, or `--quit`), and a first instance
-//!   disarms it when its setup starts.
+//!   only in a process that will hand over (the first instance's lock exists and opens), and a first instance disarms
+//!   it when its setup starts.
+//! - **`--quit` with no shell running** has nothing to do: an `instance.quit-none` line, then the process ends with 0
+//!   before anything of Tauri starts (no event loop, no window, no web view). The application's own exit
+//!   (`AppHandle::exit`) is not used for it: it puts the request in a channel and wakes the event loop with a message
+//!   to tao's hidden target window, and neither the window's creation nor that message's delivery is checked
+//!   (tao 0.38 `create_event_target_window`, `EventLoopProxy::send_event`), so a process whose message never arrives
+//!   lives on while Tauri reports the exit as sent. In the laboratory, in a session without a person, such a process
+//!   lived until the watchdog's code 4 after 8 s; which link failed there is not known without that machine.
+//!   The check reads the lock once and takes nothing: a shell that takes the lock after it was read is started after
+//!   this `--quit` and keeps running; one whose lock was read gets the command handed over. A `--quit` that saw the
+//!   lock but whose plugin then took it itself (the shell ended in between) ends the same way from its setup, before
+//!   any window (`before: setup`, `lockSeen: true`).
+//! - **A lock that exists but does not open** (`LockState::Denied`: a shell of the same session running with another
+//!   token, for example an elevated shell and a standard user's `--quit`): nothing can be handed to that shell. The
+//!   plugin's own `CreateMutexW` fails there with `ERROR_ACCESS_DENIED`, not `ERROR_ALREADY_EXISTS`, so a process that
+//!   went on would become a first instance of its own. An ordinary start does so, as before (a second shell; it is
+//!   not a hand-over, so no watchdog and its policy lines are written). A `--quit` ends at once instead, before Tauri,
+//!   with an `instance.quit-denied` line and `EXIT_QUIT_DENIED`: never a line saying no shell runs, never a silent 0.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -25,6 +42,9 @@ use crate::log::Log;
 pub const EXIT_WEBVIEW: i32 = 3;
 /// A hand-over to the running shell did not end in time.
 pub const EXIT_HANDOFF: i32 = 4;
+/// `--quit` found a running shell it cannot reach (`LockState::Denied`). For now the hand-over's code: the command did
+/// not reach a shell that runs. Whether this case keeps 4, ends with 0 or gets a code of its own is open (README).
+pub const EXIT_QUIT_DENIED: i32 = EXIT_HANDOFF;
 /// How long the creation of a web view may take before the shell gives up (an ordinary one takes well under a second).
 pub const CREATE_BOUND_MS: u64 = 30_000;
 /// Below the plugin's own ten seconds: the bound is this program's, and it says so in the log.
@@ -35,22 +55,55 @@ pub const HANDOFF_BOUND_MS: u64 = 8_000;
 const LOCK_NAME: &str = "yanki.desktop-sim";
 
 static DISARMED: AtomicBool = AtomicBool::new(false);
+static ARMED: AtomicBool = AtomicBool::new(false);
 
-/// Whether another instance holds the single-instance lock now.
-pub fn another_instance_runs() -> bool {
-    use windows::Win32::Foundation::CloseHandle;
+/// What this process finds of the single-instance lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockState {
+    /// No such object: no shell runs.
+    None,
+    /// The lock exists and opens: the plugin will hand this process's arguments over.
+    Held,
+    /// The lock exists and this process may not open it (any error but "no such object"): nothing can be handed over.
+    Denied,
+}
+
+/// Reads the single-instance lock once; takes nothing.
+pub fn lock_state() -> LockState {
+    lock_state_of(LOCK_NAME)
+}
+
+fn lock_state_of(name: &str) -> LockState {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND};
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &windows::core::HSTRING::from(LOCK_NAME)) } {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &windows::core::HSTRING::from(name)) } {
         Ok(h) => {
             let _ = unsafe { CloseHandle(h) };
-            true
+            LockState::Held
         }
-        Err(_) => false,
+        Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => LockState::None,
+        Err(_) => LockState::Denied,
     }
+}
+
+/// `--quit` found no shell to hand over to: one line, then the process ends with 0 (the log is written and flushed
+/// before `exit`; nothing else of this process holds anything to save). `lock_seen`: the lock was there when the
+/// process started and gone when the plugin looked (the shell ended in between).
+pub fn quit_with_nothing_running(log: &Log, before: &str, lock_seen: bool) -> ! {
+    log.event("instance.quit-none", json!({ "before": before, "lockSeen": lock_seen, "exitCode": 0 }));
+    std::process::exit(0);
+}
+
+/// `--quit` found a shell's lock it may not open: that shell runs and cannot be asked to leave from here. One line,
+/// then the process ends with `EXIT_QUIT_DENIED`.
+pub fn quit_denied(log: &Log) -> ! {
+    log.event("instance.quit-denied", json!({ "exitCode": EXIT_QUIT_DENIED }));
+    std::process::exit(EXIT_QUIT_DENIED);
 }
 
 /// Arms the watchdog of a process that will hand its arguments over.
 pub fn arm_handoff_watchdog(log: Arc<Log>, quit: bool) {
+    ARMED.store(true, Ordering::SeqCst);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(HANDOFF_BOUND_MS));
         if DISARMED.load(Ordering::SeqCst) {
@@ -61,9 +114,11 @@ pub fn arm_handoff_watchdog(log: Arc<Log>, quit: bool) {
     });
 }
 
-/// This process is the first instance (its setup runs): it hands nothing over.
-pub fn disarm_handoff_watchdog() {
+/// This process is the first instance (its setup runs): it hands nothing over. Returns whether the watchdog was armed,
+/// that is whether the process expected to hand over when it started.
+pub fn disarm_handoff_watchdog() -> bool {
     DISARMED.store(true, Ordering::SeqCst);
+    ARMED.load(Ordering::SeqCst)
 }
 
 /// The HRESULT a web view creation failed with, from the error's text (wry keeps WebView2's `windows::core::Error` in
@@ -123,5 +178,36 @@ mod tests {
         assert_eq!(hresult_of(&"HRESULT(0x80070002)").as_deref(), Some("0x80070002"));
         assert_eq!(hresult_of(&"a window with label `main` already exists"), None);
         assert_eq!(hresult_of(&"HRESULT(C:\\Users\\someone)"), None);
+    }
+
+    /// A lock this process may not open reads as `Denied`, never as no shell (the `--quit` that would say "nothing
+    /// running" while a shell of another token runs). The lock here has an empty DACL: it exists and grants nothing.
+    #[test]
+    fn a_lock_that_does_not_open_is_not_nothing_running() {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Security::{
+            InitializeAcl, InitializeSecurityDescriptor, SetSecurityDescriptorDacl, ACL, ACL_REVISION,
+            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
+        };
+        use windows::Win32::System::Threading::CreateMutexW;
+        let name = format!("yanki.desktop-test-{}", std::process::id());
+        assert_eq!(lock_state_of(&name), LockState::None);
+        let mut acl = ACL::default();
+        let mut sd = SECURITY_DESCRIPTOR::default();
+        let psd = PSECURITY_DESCRIPTOR(&mut sd as *mut _ as *mut _);
+        unsafe {
+            InitializeAcl(&mut acl, std::mem::size_of::<ACL>() as u32, ACL_REVISION).unwrap();
+            InitializeSecurityDescriptor(psd, 1).unwrap();
+            SetSecurityDescriptorDacl(psd, true, Some(&acl), false).unwrap();
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: psd.0,
+            bInheritHandle: false.into(),
+        };
+        let held = unsafe { CreateMutexW(Some(&sa), true, &windows::core::HSTRING::from(name.as_str())) }.unwrap();
+        assert_eq!(lock_state_of(&name), LockState::Denied);
+        let _ = unsafe { CloseHandle(held) };
+        assert_eq!(lock_state_of(&name), LockState::None);
     }
 }

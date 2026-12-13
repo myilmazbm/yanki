@@ -42,11 +42,15 @@ impl Log {
         Log { file: Mutex::new(file), verbose }
     }
 
+    /// The line and its newline go out in one write: two processes of the same data folder (a hand-over and the running
+    /// shell, a `--quit` and a first start) append to the same file, and the file is opened for appending only, so one
+    /// write lands whole at the end (`writeln!` would make two writes, and another process's line could fall between).
     pub fn event(&self, kind: &str, fields: Value) {
-        let line = line(kind, fields);
+        let mut line = line(kind, fields);
+        line.push('\n');
         if let Ok(mut guard) = self.file.lock() {
             if let Some(file) = guard.as_mut() {
-                let _ = writeln!(file, "{line}");
+                let _ = file.write_all(line.as_bytes());
                 let _ = file.flush();
             }
         }

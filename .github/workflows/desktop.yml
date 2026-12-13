@@ -205,7 +205,7 @@ jobs:
         env:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
           DESKTOP_REAL_FOCUS: '1'
-        run: node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update fallback nowebview
+        run: node harness/main.ts pin errorpage redirects spelling publicorigin confirmretry useraddress csp links download basics update fallback nowebview quit
 
       # The product's flows inside the shell's WebView2, against the test node, with a person in the installed Edge at
       # the other end (README, "Ürünün akışları kabukta"). They run even when a scenario above failed, so that one
