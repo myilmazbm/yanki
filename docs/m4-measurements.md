@@ -1584,7 +1584,9 @@ was made on this node"); `doctor` `files-scanner` **Error** ("No valid scanner p
 
 Kendiliğinden yenileme sonra yeniden açıldı (anahtar kaldırıldı, yeniden başlatma; geçerli kanıt durduğu için yeni kanıt
 yapılmadı). Bu, 10.3 (c)'nin tarama paketinden önceki derlemedeki gösterimini bugünkü derlemede yeniler: kanıtsız düğüm dosyayı
-sağlayıcıya yine verdi (sağlayıcı bir şey bulmadı) ve dosya "taranmadı" bitti.
+"taranmadı" bitirdi. Dosyanın kanıtsız düğümde de sağlayıcıya verildiği bu koşuda **gözlenmedi** (o dosya için ölçer ya da
+log satırı alınmadı); kodun (`FileCheckProcessor`: kayıtlı bir sağlayıcı varsa kanıt olsun olmasın tarar, "algılanmadı"yı
+kanıtsız `no-proof` sayar) ve `docs/operations.md` 14.1'in ("Kanıt yokken de tarama yapılır") söylediğidir.
 
 ### 12.5 Yedek sırası gerçek bir SMB payında (`docs/operations.md` 13.4, 7)
 
