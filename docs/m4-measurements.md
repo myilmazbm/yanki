@@ -2500,3 +2500,219 @@ her seferinde kaldırıldı. Düğümde servis, klasörler, ürünün kuralı, s
 yok; SQL makinesinde pay, klasörü (bırakılan üç geçici nesneyle birlikte), veritabanı, giriş ve yedek geçmişi yok; dizinde
 birim yok. Kalanlar: düğümde Defender'ın koruma geçmişinde bir yeni öğe (hizmetin ilk açılışta kendiliğinden yaptığı tarayıcı
 kanıtı; 18'den 19'a), laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (10.4) ve Windows'un kendi günlükleri.
+
+## 16. Laboratuvar, üçüncü masaüstü turu: gerçek arızada geri çekilme ve 6. satırın kalan kullanıcı ayağı
+
+14.2'nin bulduğu arıza (kabuğun varsayılan çözümleyici bayrağıyla sayfa bu istemcide hiç yüklenmiyordu) yalnız bu istemcide
+gerçektir; kabuğun geri çekilmesi (planın "`m4-resolver-fallback` birleşti" girdisi, `docs/operations.md` 16 "Proxy") geliştirme
+makinesinde bir dikişle ve süreç öldürülerek gösterilmişti. Liderin kararı: masaüstü, geri çekilme burada görülmeden dağıtılmaz.
+Bu tur onu gerçek arızada gördü (16.2) ve 14.3'ün denemediği yedek ayağı koştu (16.3). Ürün kodu değişmedi. Aynı üç makine,
+aynı kurallar (13. bölümün girişi, 13.1 ve 14.1). 2026-12-13, 19:27–19:58 UTC. Ham günlükler ve betikler laboratuvarı
+adlandırdıkları için depoda değil, paketin karalama klasöründedir.
+
+### 16.1 Koşullar ve adlı sapmalar
+
+13.1'in ve 14.1'in bütün satırları geçerlidir (Windows Server 2025 istemci, tek istemci, etkileşimli oturum yok, uygulama
+standart sınama kullanıcısının PowerShell Direct oturumunda, **oturum 0'da**; betikle üretilmiş kök ve atılabilir anahtar; üç
+makine alan üyesi; tek düğüm, LocalSystem, SQL Server 2022; dosyalar düğümün yerel klasöründe; derleme burada, imza yalnız
+laboratuvarda). Bu turun farkları:
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` 6c1117ca (geri çekilme bu yapıda). **A = 0.0.65535** (sürüm bu çalışma ağacında indirildi, derlemeden hemen sonra `git` ile geri alındı), **B = 0.1.0**; ikisine de turun açık değerleri derlendi. Düğümde yalnız B yayımlandı (sıra 1); öteki imzalayanın paketi imzalandı ama yayımlanmadı |
+| Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı. **`UseSystemProxyResolver` yok (ürünün varsayılanı)** her açılışta; yalnız 16.2'de adı geçen iki açılışta 1 ve 0 |
+| WebView2 ilkesi | `AdditionalBrowserArguments` yalnız DevTools kapısı için (sürücü, 13.1'deki gibi). Sekiz açılışta aynı değere motorun hata ayıklama günlüğü anahtarları eklendi: 16.2'nin süreç listesi okunan altı teşhis açılışı (paragraf "Motorun olayı") ve yedi ilk açılıştan ikisi (üçüncü geri çekilme koşusunun açılışları); o açılışların süreleri ötekilerle aynı aralıktadır |
+| Kurulum türü | 16.2 makine kapsamında (laboratuvar hesabı, yükseltilmiş `msiexec /i A /qn ALLUSERS=1 SERVER_URL=…`), 16.3 kullanıcı kapsamında (16.3'ün ilk satırı) |
+| İnternetsiz | 13.2'deki giden engelleme kuralı 19:33Z'den temizliğe (19:56Z) kadar açıktı. Kanıt: kural eklendikten sonra internete iki TCP denemesi ve adla bir HTTPS denemesi başarısız, düğüm 200; her durumda istemcinin **bütün süreçlerinin** kurulu ve kurulmakta olan TCP bağlantılarının birkaç anlık okuması (hiçbirinde laboratuvar ağı dışına bağlantı yok); açık proxy durumunda proxy'nin günlüğü. Güvenlik duvarının engellenen paket günlüğü bu turda açılmadı (14.7'nin dosyası hâlâ hizmetçe tutuluyor) |
+| Hizmetler | İstemcide hiçbir hizmete dokunulmadı. Düğümde yalnız kendi `Yanki` hizmetimiz 16.2'nin "düğüm durmuşken" denemesinde iki kez durduruldu ve başlatıldı |
+| Tarayıcının kanıtı | Bu turda `yanki doctor --prove-scanner` koşulmadı; düğüm tarayıcının kanıtını kurulumdan sonra kendisi üretti (`doctor`: "Scanning is on and proven on this node") |
+
+### 16.2 Bölüm 1: geri çekilme, gerçek arızada
+
+Her açılış: makineye kurulu A, standart sınama kullanıcısı (yönetici değil, "Medium Mandatory Level", oturum 0) uygulamayı kişi
+gibi (`yanki-desktop.exe`, anahtarsız) başlattı; süreler kabuğun kendi günlüğünden (`shell.jsonl`), o açılışın `process.start`
+satırına göre. "İlk açılış" kayıt dosyası (`proxy-resolver.json`) silinmiş açılıştır: birincisinde kullanıcının veri klasörü
+bütünüyle silindi, ötekilerinde yalnız kayıt (oturum yerinde kaldı); üç yapılandırmanın ve 16.3'ün ilk açılışlarında veri
+klasörü bütünüyle silinmişti.
+
+**İlk açılış, düğüm çalışırken: 17 açılışın hepsi geri çekildi ve sayfa yüklendi, tetik her seferinde `deadline`.**
+
+| Ölçü (17 açılış: 7 + 6 teşhis + 3 yapılandırma + 16.3'ün A'sı) | En az | Ortanca | En çok |
+|---|---|---|---|
+| `process.start` → ilk `nav.start` | 0,19 sn | | 0,32 sn |
+| `process.start` → `proxy-resolver.fallback` | 4,22 sn | 4,26 sn | 4,35 sn |
+| `process.start` → `proxy-resolver.rebuilt` | 5,43 sn | 5,56 sn | 5,71 sn |
+| `process.start` → bayraksız web görünümünde `nav.done` (`Loaded`, 200) | 5,52 sn | 5,63 sn | 5,80 sn |
+
+Her `proxy-resolver.fallback` satırı: `trigger: deadline`, `engine: Silent` (motor isteği ağa hiç koymadı), `windows: {status:
+200}` (Windows'un düğümün ping'ine yanıtı 21–34 ms; proxy'de 28, PAC'ta 34), `waitedMs` 4 022–4 036 (gezinmeden 3 sn, Windows'un
+turu, 1 sn sonraki ikinci okuma). Ardından `proxy-resolver.recorded` ve `proxy-resolver.rebuilt` (`cause: browser-exited`,
+`attempt: 1`, geri çekilmeden 1,2–1,4 sn sonra: ilk tarayıcı sürecinin bitmesi beklendi). `rebuild-retry`, `rebuild-failed`,
+`restored` ya da `watch-failed` hiçbir açılışta yok. Kayıt dosyası her seferinde `{"runtime":"158.0.4370.61","trigger":"deadline",
+"at":…}`. Geri çekilmeden sonra oturum sessizce açıktı (sürücü bağlandığında oturum isteği 200; düğümün listesinde `kerberos`).
+
+**Motorun olayı (`webview.process-failed`) bu 17 açılışın hiçbirinde gelmedi; çünkü çözümleyici süreci o sürede ölmedi.** Altı
+teşhis açılışında, ayrı bir oturumdan ~60 ms arayla okunan süreç listesi ve süreçlerin tutamaçları: çözümleyici süreci
+(`--utility-sub-type=proxy_resolver.mojom.SystemProxyResolver`, `--service-sandbox-type=proxy_resolver`) `process.start`'tan
+0,2 sn sonra başladı, geri çekilmenin ilk tarayıcı sürecini kapatmasına kadar (~4,3 sn) **yaşadı** ve tarayıcıyla birlikte çıkış
+kodu **0** ile bitti. Yine de motorun sayfa isteği o süre boyunca proxy çözümlemesinden çıkmadı (`engine: Silent`). Aynı
+açılışlarda ilk tarayıcının kendi hata ayıklama günlüğünde (geri çekilmeden önce dosya adı değiştirildi; yeniden kurulan
+tarayıcı ayrı dosyaya yazdı) "Child Process Crashed" satırı yok. WebView2 profilinde çökme raporları oluştu (profil en çok dördünü tuttu; tutulan dördünün oluşma anı, o açılışların
+çözümleyici sürecinin başladığı an); biri okundu: süreç kimliği çözümleyici süreçininki, dökümün zamanı sürecin başladığı an, kural dışı durum `0x80000003`,
+adres `msedge.dll`'de, 20 modül, `winhttp.dll` yok: 14.2'deki dökümle aynı imza. Yani bu turda süreç başlarken bir rapor yazdı ve
+**yaşamayı sürdürdü ama çözümlemeyi hiç yanıtlamadı**; 14.2'de aynı raporlu süreç bir açılışta 0,21, birinde 5,6 sn sonra öldü
+(motor günlüğü). Ölümün zamanı için bu turun tek kanıtı aşağıdaki "düğüm durmuşken" açılışlarıdır (`process.start`'tan 5,28 ve 5,38 sn). Sürecin **en
+başta** öldüğü bir açılış bu turda görülmedi; o durumda olayın gelip gelmediği gösterilmedi.
+
+**Olay gelince** (aşağıda, düğüm durmuşken; iki açılış): `webview.process-failed` `processKind: 4`
+(`UTILITY_PROCESS_EXITED`), `reason: 3`, `exitCode: -2147483645` (`0x80000003`), `description: "WinHttp Proxy Resolver"`,
+`phase: Waiting(2)`; aynı milisaniyede `proxy-resolver.fallback` `trigger: event`, kayıt `trigger: event`, `rebuilt` 0,36–0,37 sn
+sonra. Olay `process.start`'tan 5,28 ve 5,38 sn sonra, yani 3 sn'lik sürenin **ardından** geldi. Gözlenen bu kadardır: düğüm
+çalışırkenki 17 açılışta çözümleyici geri çekilmeden önce ölmedi, o yüzden olay hiç görülmedi ve onlar için olayın zamanı yoktur;
++5,3 sn yalnız bu iki düğüm-durmuş açılışından gelir. Süre (4,22–4,35 sn'de geri çekilme) bu turun açılışlarında olaydan önce
+davrandı; ölüm bu iki açılıştaki gibi geç olursa her zaman böyle olacağı bir çıkarımdır. 14.2'deki gibi erken bir ölümde (bir
+açılışta 0,21 sn) olayın süreden önce gelip gelmediği gösterilmedi.
+
+**İkinci açılış** (kayıt yerinde, ilke yok): `proxy-resolver.skipped` (`reason: record`, `runtime: 158.0.4370.61`), `window.built`
+`systemProxyResolver: false`, geri çekilme ve denetim satırı yok, sayfa `process.start`'tan **0,28 sn** sonra yüklendi. 16.3'te B'nin
+açılışı da kayıt yüzünden aynı biçimde bayraksız açıldı.
+
+**İlke.** `UseSystemProxyResolver` = 1 (kayıt yerinde): `proxy-resolver.record-ignored` (`recorded: 158.0.4370.61`), bayrakla
+açıldı, yine `deadline` ile geri çekildi (4,24 / 5,43 / 5,51 sn), kayıt yeniden yazıldı. `UseSystemProxyResolver` = 0:
+`policy.proxy-resolver` `system: false`, hiçbir `proxy-resolver.*` satırı yok (izleme yok), sayfa 0,28 sn'de yüklendi.
+
+**Üç yapılandırma, ürünün varsayılanıyla** (makine kapsamı; her durumda veri klasörü silinmiş, kayıt yok; 13.2'deki gibi
+yapılandırma kullanıcının `HKCU`'sunda, sınama proxy'si kopyalanıp çalıştırıldı ve bu turda her `CONNECT`'in `User-Agent`'ını da
+yazdı):
+
+| | (a) Doğrudan | (b) Açık proxy | (c) PAC |
+|---|---|---|---|
+| İlk açılış | geri çekildi `deadline` 4,28 sn, yüklendi 5,68 sn | 4,25 / 5,53 sn | 4,32 / 5,80 sn |
+| Windows'un kendi isteği (denetimin ping'i) | doğrudan; düğümün günlüğünde açılıştan 3,28 sn sonra `GET /api/v1/ping` 200 | proxy'nin günlüğünde açılıştan **3,23 sn** sonra düğüme ilk tünel (`User-Agent`'sız, WinHTTP'nin `CONNECT`'i); ilk web görünümünden düğüme hiç tünel yok, WebView2'nin tünelleri ancak yeniden kurulumdan sonra | açılıştan **3,29 sn** sonra düğüme `User-Agent`'sız ilk tünel (PAC'la proxy'den); WebView2 PAC dosyasını ancak yeniden kurulumdan sonra istedi, tünelleri ondan sonra |
+| Sessiz oturum | `kerberos`, istemcinin adresinden | aynı | aynı |
+| Mesaj | masaüstünden giden düğümün geçmişinde; öteki kişinin WebSocket'le gönderdiği masaüstünde göründü | aynı | aynı |
+| Dosya | 256 KiB yukarı ve 256 KiB aşağı, iki yönde **SHA-256 eşit**, durum `CLEAN` | aynı | aynı |
+| Güncelleme bildirimi | `update.manifest` `route: devtools`, 200, sıra 1, B sunuluyor, `update.not-installing` "installed for the machine" | aynı, proxy'den | aynı, PAC'la proxy'den |
+| Trafiğin yolu (TCP sahipleri) | düğüme WebView2 ve kabuk (`yanki-desktop`) | düğüme yalnız proxy süreci; WebView2 ve kabuk yalnız 127.0.0.1:8888'e | aynı |
+| İnternete denemeler | örneklemelerde dışarı bağlantı yok | proxy Microsoft adreslerine giden denemeleri reddetti (`login.live.com`, `config.edge.skype.com`, `odc.officeapps.live.com`, `edge.microsoft.com`, bir telemetri adresi; WebView2'nin mi, kullanıcının oturumundaki başka bir bileşenin mi olduğu ayrılmadı) | PAC'ın "DIRECT" dediği aynı denemeler kurala takıldı |
+
+**Geri çekilmemesi gereken: düğüm durmuşken** (iki açılış; düğümün hizmeti durduruldu, istemciden .NET'le ping zaman aşımı:
+bağlantı reddedilmedi, yanıtsız kaldı). Beklenen (`docs/operations.md` 16, "Yanıt
+gelmezse"): Windows da ulaşamadığı için geri çekilme yok, kayıt yok, denetim yinelenir. **Görülen: geri çekildi ve kayıt yazıldı,
+ama `deadline`'la değil `event`'le.** 3 sn'deki denetimin Windows isteği düğüme ulaşamadığı için WinHTTP'nin 5 sn'lik süresini
+bekliyordu; o beklerken (+5,28 ve +5,38 sn) çözümleyici süreci öldü ve olay tasarım gereği hemen geri çekti (olayda Windows'a
+sorulmaz). Denetimin sonucu geri çekilmeden sonra geldi ve atıldı: `proxy-resolver.check` satırı yok. Bayraksız web görünümü
+düğümü bekledi: ilk gezinme 21 sn sonra `Failed` (`webError: 7`), kabuğun yerel hata sayfası, kabuğun kendi yeniden denemesi; düğüm
+yeniden başlatılıp hazır olunca sayfa **kendiliğinden yüklendi** (birinde `process.start`'tan 57,98 sn sonra, düğüm hazır olur olmaz; ötekinde 43,13 sn). Yani bu istemcide düğüm durmuşken de sonuç doğrudur (motorun çözümleyicisi gerçekten ölmüştür),
+ama "düğüme ulaşılamıyorsa geri çekilme ve kayıt yok" kuralı **gösterilmedi**: o yalnız `deadline` tetiği içindir ve burada olay
+ondan önce geldi. `deadline`'ın `Network` kararı (ve 10/30/60 sn'lik yinelemeler) gerçek istemcide görülmedi; 3 sn'lik sürenin
+sağlıklı bir bayraklı açılışta yanlış ateşlemediği de burada gösterilemez (bu istemcide bayraklı her açılış arızalıdır).
+
+**Web görünümü kurulamayan kabuk** (`m4-resolver-fallback`'in ikinci bölümü, gerçek durumunda). Sınama kullanıcısı istemcinin
+Administrators grubuna **yalnız bu adım için** eklendi (belirteç: Administrators etkin, "High Mandatory Level", oturum 0), makineye
+kurulu A yükseltilmiş başlatıldı: `process.start`, `proxy-resolver.skipped` (kayıt vardı), sonra **16 ms sonra**
+`webview.create-failed` `{"step":"startup","hresult":"0x8000401a","exitCode":3}`; süreç çıkış kodu **3** ile bitti. 1,0 sn sonra
+başlatılan `--quit` 8,03 sn'de döndü, çıkış kodu 4, günlükte `instance.handoff-timeout` (`boundMs: 8000`). İlk süreç o sırada çoktan
+bitmişti; aynı şey hiç örnek çalışmazken standart kullanıcının `--quit`'inde de görüldü (8,04 sn, kod 4, aynı satır). Bu, 16.5'te
+lidere bildirilen bir kusurdur. Grup üyeliği sonra kaldırıldı ve doğrulandı.
+
+### 16.3 Bölüm 2: 6. satır kullanıcı kapsamında, kabuğun doğrulayıp tuttuğu paketle
+
+**Bu bölümdeki iki kurulum (A'nın kullanıcı kapsamlı kurulumu ve kabuğun tuttuğu paketin kurulumu) yükseltilmiş bir hesapla
+yapıldı ve yalnız 6. satıra sayılır; 5. satırın standart kullanıcı maddesine hiçbir zaman sayılmaz.** Doğrudan yapılandırma,
+**ürünün varsayılan çözümleyicisiyle** (ilke yok), kural açık (internetsiz). Uygulamanın kendisi her adımda aynı kullanıcının
+yükseltilmemiş oturumunda çalıştı.
+
+1. Sınama kullanıcısı Administrators'a eklendi; yükseltilmiş oturumundan `msiexec /i A /qn SERVER_URL=https://<düğüm>:8443/`
+   (ALLUSERS yok): 0, 1,04 sn; `HKCU\Software\Yanki\Desktop\InstallDir` kullanıcının `Programs` klasörü, HKLM'de ürün anahtarı
+   yok; MSI günlüğü: `DisableMsi` 1, "MSI_LUA: Credential prompt not required, user is an admin", `MSIINSTALLPERUSER = 1`. Üyelik
+   kaldırıldı.
+2. Yükseltilmemiş oturum (Administrators belirteçte yok, "Medium Mandatory Level"): A `--background` ile (oturum açılınca
+   başlatılır gibi). İlk açılış: `deadline` ile geri çekildi (4,30 sn), sayfa 5,71 sn'de yüklendi; oturum sessizce açık, oturum
+   kimliğinin özeti `cabdd0be…`; IndexedDB ve localStorage'a işaret.
+3. Kabuğun kendi turu (açılıştan 32 sn sonra): `update.manifest` `route: devtools` 200, sıra 1, `update.offer` 0.1.0 (4 173 824
+   bayt), `update.package` `route: devtools` 161 ms, `update.state` "ready" (boyut, SHA-256, Authenticode ve sabitlenmiş imzalayan
+   geçmeden yazılmaz), devirden önce bildirim yeniden (`trigger: hand-over`), `update.handed-over`, beş saniyelik izleme
+   **`update.install-refused` `code: 1625`** 100 ms'de (14.3'teki gibi: yükseltilmemiş kullanıcı kapsamlı kurulumu sunucu
+   Windows'unun `DisableMSI` varsayılanı reddeder). Kabuğun tuttuğu dosya `…\Yanki\Desktop\updates\yanki-desktop-update.msi`:
+   4 173 824 bayt, SHA-256 düğümün yayımladığıyla eşit (`b14ea5ac…`), Authenticode `Valid`, imzalayan turun imzalayanı. A açık,
+   aynı oturum, işaret yerinde.
+4. A `--quit` ile kapatıldı (5,4 sn): başarılı bir devirde A'nın kendisi çıkardı; burada devir reddedildiği için çıkış elle
+   yapıldı. Kullanıcı yeniden Administrators'a eklendi; yükseltilmiş oturumundan **kabuğun tuttuğu dosya** kabuğun argümanlarıyla
+   kuruldu: **`msiexec /i <o dosya> /qn /norestart`**. Kabuğun geçtiği `RELAUNCH=1` **bırakıldı**: o, kurucuya uygulamayı kuran
+   kullanıcı olarak başlattırır; burada kuran yükseltilmiş oturumdur ve oturum 0'da yükseltilmiş kabuk web görünümünü kuramaz
+   (16.2), B'nin ise yükseltilmemiş açılması gerekir. `RELAUNCH` olmadığı için paket `MSIRMSHUTDOWN`'ı da kendisi koymadı (A zaten
+   kapalıydı). Sonuç **0**, 1,03 sn; MSI günlüğü: `WIX_UPGRADE_DETECTED` (A), `RemoveExistingProducts`, "Skipping action:
+   LaunchAfterUpdate (condition is false)", "Installation completed successfully", sürüm 0.1.0, `MSIINSTALLPERUSER = 1`; kurulu
+   dosya 0.1.0, `HKCU` `ServerUrl` yerinde. Üyelik kaldırıldı.
+5. Yükseltilmemiş oturum: B, kurucunun başlatacağı gibi **`yanki-desktop.exe --after-update`** ile: `process.start` `version
+   0.1.0`, `proxy-resolver.skipped` (A'nın kaydı), `update.start` `afterUpdate: true`, `last: Applied`, **`update.applied`
+   `0.1.0`**, `update.state` "updated"; sayfa 0,31 sn'de yüklendi; **aynı oturum** (özet `cabdd0be…`, yeniden giriş yok), **işaret**
+   IndexedDB'de ve localStorage'da, uygulamanın sohbet veritabanı yerinde; kabuğun `updates\` klasörü silinmiş. B'nin kendi
+   bakışı: `update.current` (`offered 0.1.0`). Düğümün günlüğü: `manifest` 200, `packages/0.1.0` 200, devirden önce `manifest` 200,
+   B'den `manifest` 200.
+
+**Ne gösterildi, ne gösterilmedi.** Gösterilen (yükseltilmiş kurulumla, doğrudan yapılandırmada, varsayılan çözümleyiciyle):
+kullanıcı kapsamında kabuğun indirip doğruladığı paketin kurulması, B'nin `--after-update` ile açılması, B'de oturumun ve yerel
+verinin durması, B'nin güncellemeyi uygulanmış saydığı. **Gösterilmeyen**: kabuğun kendi `msiexec` çağrısının başarması (bu
+istemcide `DisableMSI` varsayılanı onu 1625 ile reddeder; etkileşimli bir oturum ya da `DisableMSI` = 0 ister), kurucunun
+`RELAUNCH=1` ile B'yi kendisinin başlatması, A'nın devirden sonra kendiliğinden çıkması ve Yeniden Başlatma Yöneticisi'nin
+kullanıcı oturumundaki davranışı; 5. satırın standart kullanıcısı (değişmedi, 13.7). Açık proxy ve PAC'ta bu yedek ayak
+denenmedi (14.3 onlarda devire kadar gösterdi).
+
+### 16.4 Kriterlerin durumu (bu turdan sonra)
+
+13.7'nin ve 14.6'nın yerine geçmez; onları bu turun gösterdikleriyle tamamlar.
+
+- **6. satır**, maddeler:
+  - *"İnternete çıkışı olmayan makinede sessiz kurulum"*: makine kapsamında 13.2 (ilke 0) ve bu tur (16.2, **ürünün
+    varsayılanıyla**); kullanıcı kapsamında yükseltilmiş hesapla 14.3 (ilke 0) ve 16.3 (varsayılanla). Kanıt kural, kuraldan
+    sonraki denemeler, bütün süreçlerin bağlantı örneklemeleri ve proxy'nin günlüğü (16.1).
+  - *"(a) özel CA'lı https", "(b) açık proxy", "(c) PAC"*: 13.2 ilke 0'la; bu turda üçü de **ürünün varsayılanıyla**, her birinde
+    ilk açılış gerçek arızada geri çekilerek (16.2). Ürünün varsayılanıyla sayfanın bu istemcide yüklenmemesi (13.5 (1), 14.2)
+    artık geçerli değildir: varsayılan, ilk açılışta ~5,6 sn boş pencereden sonra yüklenir, sonraki açılışlar beklemeden.
+  - *"Bir kez makine kapsamında, adres ilke anahtarından"*: 13.2 (değişmedi).
+  - *"Oturum açar (alan üyesinde sessiz)"*: varsayılanla da her durumda `kerberos`.
+  - *"WS bağlanır, mesaj gider ve gelir, dosya yüklenir ve indirilir"*: varsayılanla üç yapılandırmada, SHA-256 eşit.
+  - *"Güncelleme turu aynı yoldan geçer"*: bildirim varsayılanla üç yapılandırmada WebView2'nin yolundan (makine kapsamı:
+    yalnız "yeni sürüm var"); kullanıcı kapsamında kabuğun turu devire kadar 14.3'te (ilke 0, üç yapılandırma) ve bu turda
+    (varsayılan, doğrudan); **kurulum, B'nin açılması, oturum ve yerel veri** kullanıcı kapsamında bu turda gösterildi, yalnız
+    doğrudan yapılandırmada ve **kurulum yükseltilmiş oturumdan, `RELAUNCH=1`'siz** (16.3); kabuğun kendi `msiexec`'inin başarması
+    gösterilmedi. Paketin WinHTTP yolu gösterilmedi (WebView2'nin yolu hiç başarısız olmadı).
+  - Adlı sapmalar 13.1, 14.1 ve 16.1'dedir; hepsi Windows Server 2025, oturum 0, tek istemci.
+- **5. satır, laboratuvar ayağı**: değişmedi (13.7, 14.6). Standart hesabın yükseltme istemeden kurulumu ve güncellemesi bu
+  istemcide gösterilemez.
+
+### 16.5 Lidere bildirilenler
+
+1. **Bu turun gerçek arızasında tetik her seferinde `deadline`'dı, olay değil.** Düğüm çalışırkenki 17 açılışta çözümleyici
+   süreci başlarken bir rapor yazdı ama geri çekilmeye kadar (~4,3 sn) yaşadı; ölmediği için olay görülmedi. Olayın zamanı
+   yalnız iki düğüm-durmuş açılışından bilinir (+5,28 / +5,38 sn); sürenin (+4,22–4,35 sn) geç bir ölümden hep önce davranacağı
+   bir çıkarımdır. 14.2'deki erken ölüm (bir açılışta 0,21 sn) bu turda yinelenmedi; o durumda olayın süreden önce gelip gelmediği
+   gösterilmedi. Etkilenen makinenin ilk açılışı
+   5,52–5,80 sn (17 açılış, ortanca 5,63 sn); `docs/operations.md` 16'nın "yaklaşık 6 sn"i doğrudur.
+2. **Düğüm durmuşken geri çekilme ve kayıt oldu** (olayla, 16.2). Arıza gerçek olduğundan sonuç yanlış değildir, ama işletim
+   belgesinin "Windows da ulaşamıyorsa geri çekilme yok, hiçbir şey hatırlanmaz" cümlesi yalnız süre tetiği için doğrudur; olay
+   tetiği Windows'a sormaz. Bir bağlantı reddi değil düşürme gören (güvenlik duvarı) bir ağda Windows'un denetimi 5 sn'ye kadar
+   sürer ve olay araya girebilir. Belgeye bu ayrım yazıldı (`docs/operations.md` 16); davranışın kendisi liderindir.
+3. **Hiç örnek çalışmazken `--quit` 8 sn bekler ve 4 koduyla biter** (16.2: yükseltilmiş ve standart kullanıcıyla birer kez,
+   `instance.handoff-timeout`). Kod (`main.rs`, kurulumda `--quit` için `handle.exit(0)`) burada hemen 0 ile bitmesini bekler;
+   bu istemcide süreç bekçinin sınırına kadar yaşadı. Bir dağıtım betiği `--quit`'i "uygulamayı kapat" diye her makinede
+   koşarsa her seferinde 8 sn ve başarısız kod görür. Yalnız bu istemcide görüldü (geliştirme makinesinde ürün ikilisi
+   çalıştırılmaz); düzeltme ya da belge liderindir.
+4. 13.5 (1)'in ve 14.5 (1)'in "varsayılanla sayfa yüklenmez"i geri çekilmeyle kapanmıştır (bu istemcide); kayıt dosyası ve
+   `proxy-resolver.fallback` satırı belgede yazıldığı gibidir.
+
+### 16.6 Laboratuvarda kalanlar
+
+Temizlikten sonra (19:58Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi: üç makinenin bütün güvenlik duvarı
+kuralları turdan önceki listeyle **aynı** (düğüm 340, SQL makinesi 346, istemci 324; aynı özetler); istemcinin güvenilen kök
+listesi aynı (28); Administrators (3 üye) ve Remote Management Users turdan önceki gibi, bizden üye yok; ilke anahtarları turdan
+önceki gibi yok; WinHTTP proxy "Direct access"; istemcide ürün (iki kapsamda), araç klasörü, sınama kullanıcısının profili
+(WebView2 profili, kayıt dosyası ve çökme raporlarıyla birlikte) yok; düğümde servis, klasörler, ürünün kuralı, kimliğin dört
+sertifikası ve anahtarları yok; SQL makinesinde veritabanı, giriş ve yedek geçmişi yok; dizinde birim yok. SQL makinesine hiçbir
+şey kurulmadı. **14.7'nin kalanı yerinde**: istemcide `%SystemRoot%\System32\LogFiles\Firewall\pfirewall.log` (12 570 bayt) ve
+klasörü; istemci 14. turdan beri yeniden başlamadı (çalışma süresi turun başında 9 sa 25 dk), dosya hâlâ güvenlik duvarı
+hizmetince tutuluyor, silinmedi; bu tur dosyaya bir şey eklemedi (engellenen paket günlüğü kapalı kaldı). Ayrıca: düğümde
+Defender'ın koruma geçmişinde hizmetin kendi tarayıcı kanıtının öğesi ve Windows'un kendi günlüklerindeki kurulum ve oturum açma
+olayları.
