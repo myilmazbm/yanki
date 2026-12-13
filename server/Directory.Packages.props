@@ -59,8 +59,8 @@
     <PackageVersion Include="Lucene.Net.Queries" Version="4.8.0-beta00018" />
     <!-- GHSA-jhxf-6qff-p2jg (2026-12-10, fixed in 10.0.16): Microsoft.IdentityModel.Tokens 8.x references
          Microsoft.Bcl.Cryptography 10.0.2. Transitive pinning is off, so this version takes effect through
-         the direct reference in Yanki.Identity, which every graph that carries the token library inherits.
-         Drop both when the token library references a fixed version itself. -->
+         the direct reference in Yanki.Identity, so only in graphs that reference Yanki.Identity; a project
+         that brings in the token library without it restores 10.0.2, and NuGet's audit fails it. Drop both when the token library references a fixed version itself. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>
