@@ -2416,8 +2416,12 @@ sohbetin onayı ve `/readyz` 200 isteğin aynı saniyede yanıtlandığı ya da 
 işlemci); sessizliğin geri kalanında ortanca 2 ms. (5) Düğüm logunda dosya çağrıları dışında payı bekleyen bir şey yok: iki
 sessizlikte de yalnız 4003, 4000, 4001, bir 4010, oranla sınırlanmış 4040 satırları ve indirmelerin satırları; arka plan
 işleri (Defender durumu, dizin eşitlemesi) olağan zamanlarında yazdı. (6) Sessizlikte iptal edilen yüklemeler `204` aldı, oturumları
-"iptal" kaldı ve 64 MiB'lık geçici nesneleri payda durdu; `docs/operations.md` 13.6'nın tablosunun ilk satırıdır (açılıştan
-24 + 1 saat sonra süpürülür). Payın `probe/` klasöründe nesne kalmadı.
+"iptal" kaldı ve 64 MiB'lık geçici nesneleri payda durdu. Hangi kuralın geçtiği kodun okunmasıyladır, görülmedi: iptal pay
+erişilemezken nesneyi silmeye girişmez, oturumu "iptal" işaretler ve 204 döner (`FileUploads.CancelAsync`); süpürücü
+oturumları yalnız süreleri geçince okur, yani bu nesneler `docs/operations.md` 13.6'nın tablosunun ilk satırıyla (açılıştan
+24 + 1 saat sonra) gider; ikinci satır ("iptalde; iptal bitiremediyse bir sonraki turda") tamamlanmış yüklemelerin işaretli
+satırlarınındır. Süpürme görülmedi (nesneler temizlikte payla birlikte silindi). `docs/protocol.md`'nin "İptal sırası" bu
+durumu söylemez (15.7, 5. madde). Payın `probe/` klasöründe nesne kalmadı.
 
 **"Havuzdan hiçbir iş parçacığı paya giden bir çağrıda beklemedi" ne kadar sağlam.** İki dayanağı var, ağırlıkları eşit.
 *Ölçerler:* havuzun iş parçacığı sayısı sessizlikte 3'ten 6'ya çıktı, kuyruğu ortanca 0 (en çok 159 ve 185, 200 isteğin aynı
@@ -2478,6 +2482,14 @@ laboratuvarda, bu yükte. Trafik biçimlendirilmedi, araç eklenmedi.
 4. İki işlemcili laboratuvar düğümü 200 dosya istemcisiyle işlemcide doydu: sağlıklı dosya yükü altında sohbetin onayı
    ortanca 110–125 ms (boşta 2 ms). Çıkış kriterinin 8. satırı geliştirme makinesinde ölçülmüştü; bu bir kapasite notudur,
    pay kesintisinin sonucu değil.
+5. **Kesintide iptal `204` verir, içerik payda kalır.** Pay erişilemezken `DELETE /uploads/{id}` `204` döndü, oturum "iptal"
+   işaretlendi ve 64 MiB'lık geçici nesne payda kaldı (iki koşuda üç iptal; biri sessizlikte başlayıp 52 ms'de yanıt aldı). Kodun
+   okunmasıyla nesneyi süpürücü açılıştan 24 + 1 saat sonra kaldırır (`docs/operations.md` 13.6'nın ilk satırı); süpürme
+   görülmedi. `docs/protocol.md` "İptal sırası" `204`'ü "oturum, parçalar ve paydaki dosya kaldırılır" diye tanımlar; 503'ü
+   ya da ertelenmiş silmeyi anmaz. Protokole göre istemci için sonuç aynıdır (iptal edilmiş yükleme sonra her istekte `404`);
+   fark payda bir güne dek kalan içerik ve protokolü okuyanın beklediğidir. Protokole bir cümle mi eklenir, davranış mı
+   değişir (pay erişilemezken iptale 503, ya da süpürücünün iptal edilmiş oturumu süresini beklemeden alması), liderindir;
+   `docs/protocol.md` dondurulmuş dosyadır, bu turda değişmedi.
 
 ### 15.8 Laboratuvarda kalanlar
 
