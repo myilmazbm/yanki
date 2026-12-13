@@ -2123,12 +2123,22 @@ olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `
   görür (laboratuvarda sessizliğin başında yoldaki 100 indirmenin hepsi 4,9–5,4. saniyede kesildi, `docs/m4-measurements.md`
   §15.4). Düğüm bilinen bir kesintiyi yakalanmamış kural dışı durum olarak yazmaz: kesilen indirme ya da önizleme, 503'lerle
   aynı oran sınırının arkasından olay **4040** ile sayılır (iki uç birlikte saniyede en çok bir satır, `Outcome: connection
-  cut`; yazılmayanlar bir sonraki satırın `Suppressed` sayısındadır), istek satırı Information'dır, yığın yazılmaz (bu
-  değişiklikten önce indirme başına yığınlı iki Error ve bir Warning, sessizlik başına 300 satır, `docs/m4-measurements.md`
-  §15.7). İlk okuması sınırı
-  aşan, yani gövdesi henüz başlamamış indirme 503 alır. Payın "erişilemez" dışındaki bir hatası eskisi gibi yığınıyla Error
-  yazar. 503 yetki ve
+  cut`; yazılmayanlar bir sonraki satırın `Suppressed` sayısındadır), yığın yazılmaz (bu değişiklikten önce indirme başına
+  yığınlı iki Error ve bir Warning, sessizlik başına 300 satır, `docs/m4-measurements.md` §15.7). Kesilen isteğin istek
+  satırı **Warning**'dir, durumu gönderilmiş olandır (`StatusCode: 200`) ve kesildiğini ve nedenini söyleyen bir özellik
+  taşır: `ResponseCut: "file share unavailable"`; bu özellik yalnız düğümün bilerek kestiği yanıtlarda bulunur. İlk okuması
+  sınırı aşan, yani gövdesi henüz başlamamış indirme 503 alır. Payın "erişilemez" dışındaki bir hatası eskisi gibi
+  yığınıyla Error yazar (istek satırı da Error'dır ve kesildi işareti taşımaz). 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
+- **İstek satırlarının düzeyi** (bütün uçlar için, yalnız dosya uçları değil): `503` alan bir isteğin satırı **Warning**'dir:
+  düğümün bilerek verdiği "sonra deneyin" yanıtıdır (pay ya da SQL erişilemiyor, oturum araması geçici olarak yapılamıyor,
+  giriş için dizin ya da veritabanı yok, hazır arama düğümü yok, güncelleme paketinin akış yuvaları ya da istemci hata
+  kuyruğu dolu). `500` ve 503 dışındaki her 5xx ile yakalanmamış bir kural dışı durumla biten her istek (istek önceden 503
+  koymuş olsa da) **Error**'dır: beklenmeyen budur. Bilerek kesilen yanıt (yukarıda) Warning'dir; geri kalan her istek
+  Information'dır. `/healthz` ve `/readyz`'in satırları ne yanıtlarsa yanıtlasınlar Warning ve üstünde yazılmaz (§10).
+  Warning ve üstü Uygulama günlüğüne de gider (§8): bir kesinti boyunca verilen 503'lerin satırları orada Warning olarak
+  görünür (M4'ün kapanışına dek Error'dı: laboratuvar düğümünde iki kesintide 2.600 Error satırı); Error'a bakan bir
+  izleme kuralı artık yalnız beklenmeyeni görür.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
   son dosya) okumak için açılınca "dosya yok" derken payın kökü yanıt veriyorsa ve düğümün pay durumu (§13.2) iki bakışın da
@@ -2209,9 +2219,14 @@ düğümün saatiyle yazılır; süpürücü her ömre bir saat ekler, saati bir
 silmez (bekleme süresi bir ömür değil, silinmiş bir mesajın olgusudur; ona pay eklenmez).
 
 **Yük.** Her geçiş yalnız kendi süzgeçli indeksinin aralığını okur, 100'lük sayfalarla, nesneleri tek tek işler, sayfalar
-arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır (oturum turunun iki okuması,
-süresi geçmiş ve süresi geçmemiş iptal edilmiş oturumlar, bu sınırı paylaşır: süresi geçmişler sınıra ulaşırsa iptal
-edilmişler sonraki tura kalır). 5.000 nesne, nesne başına iki dört
+arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır. İki okuması olan iki geçiş bu
+sınırı paylaşır: oturum geçişinde süresi geçmiş ve süresi geçmemiş iptal edilmiş oturumlar (süresi geçmişler sınıra
+ulaşırsa iptal edilmişler sonraki tura kalır), zararlı geçişinde zararlı dosyalar ve zararlı dosyaların küçük resimleri
+(dosyalar sınıra ulaşırsa küçük resimler sonraki tura kalır). İkinci okuma birincinin bıraktığını alır ve son sayfa
+yalnız sınırdan kalanı ister: bir geçiş 5.000'i aşmaz. Birikmiş iş her turda azaldıkça ikinci okuma sırasını alır;
+kaldırılamayan (meşgul, yabancı anahtarlı) 5.000 nesne birinci okumanın başında kalırsa ikinci okuma beklemeyi sürdürür,
+tıpkı tek okumalı bir geçişte o 5.000'in arkasındakilerin beklemesi gibi (olay 4073 ve `busy` sayısı bunu gösterir).
+5.000 nesne, nesne başına iki dört
 pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Zararlı
 dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
 aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Süresi geçmemiş iptal
