@@ -1,0 +1,313 @@
+{
+  "run": "h02",
+  "kind": "line 7, desktop budgets (docs/m4-measurements.md 7)",
+  "set": "second set (long history)",
+  "recorded": true,
+  "source": {
+    "samples": "cpu.jsonl of server/tools/Yanki.Cluster/scripts/sample-cpu.ps1 (5 s, -Watch 0xFFFFFF, -Names of the run): one line a second, every fifth with the processes of the run's names and the 8 busiest processes at >= 0.2 logical processors; not committed",
+    "bytes": 267490,
+    "sha256": "acb5868e28012e19d8ffae314beace8134d7dedf878ce1d6171ac49a3d8e0bee",
+    "processLines": 111,
+    "ours": "a name of the run (yanki-desktop, msedgewebview2, yanki-testnode, yanki, yanki-seed, node, msedge) or a helper of the harness (powershell, pwsh, conhost, cmd) on the harness's processors (mask 0xFFFFFF); every sqlservr (the harness's LocalDB instance ran unconfined), listed apart",
+    "windowTimes": "the report's samples[].at: startup-warm-<k>:before and :after for the openings; the memory window from startup-warm-4:after to \"after the run\""
+  },
+  "tool": {
+    "report": "docs/m4-runs/desktop/h02-budgets.json",
+    "commit": "f0ea548a",
+    "warmSpawnToPaintMs": [
+      769,
+      755,
+      736,
+      776,
+      772
+    ],
+    "warmMedianMs": 769,
+    "memory": {
+      "privateWorkingSetMB": 183.7,
+      "workingSetMB": 535.3,
+      "privateBytesMB": 384.7,
+      "processes": 8,
+      "windowState": "shown off-screen without focus",
+      "picturesDrawn": "20 of 20"
+    }
+  },
+  "windows": {
+    "warmOpenings": {
+      "from": "2026-12-09T23:07:37.731Z",
+      "to": "2026-12-09T23:08:07.539Z",
+      "samples": 7,
+      "samplesStampedInside": 6,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.06
+      },
+      "sqlServerLp": {
+        "meanLp": 0.0,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 0.27,
+        "max": 3.14,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.27,
+          "maxLpStampedInside": 0.27
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.2,
+          "maxLpStampedInside": 0.2
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "verdict": "valid"
+    },
+    "warm1": {
+      "from": "2026-12-09T23:07:37.731Z",
+      "to": "2026-12-09T23:07:42.713Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.03
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 1.46,
+        "max": 3.14,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.26,
+          "maxLpStampedInside": 0.26
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "keeps"
+    },
+    "warm2": {
+      "from": "2026-12-09T23:07:43.894Z",
+      "to": "2026-12-09T23:07:48.900Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.01,
+        "maxLp": 0.03
+      },
+      "sqlServerLp": {
+        "meanLp": 0.0,
+        "maxLp": 0.0
+      },
+      "busy0to23Lp": {
+        "min": 0.27,
+        "max": 3.14,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.21,
+          "maxLpStampedInside": 0.21
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "keeps"
+    },
+    "warm3": {
+      "from": "2026-12-09T23:07:50.092Z",
+      "to": "2026-12-09T23:07:55.084Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.06
+      },
+      "sqlServerLp": {
+        "meanLp": 0.0,
+        "maxLp": 0.0
+      },
+      "busy0to23Lp": {
+        "min": 0.27,
+        "max": 0.58,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": null
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "keeps"
+    },
+    "warm4": {
+      "from": "2026-12-09T23:07:56.277Z",
+      "to": "2026-12-09T23:08:01.348Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.04,
+        "maxLp": 0.06
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 0.58,
+        "max": 0.99,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.27,
+          "maxLpStampedInside": 0.22
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "keeps"
+    },
+    "warm5": {
+      "from": "2026-12-09T23:08:02.542Z",
+      "to": "2026-12-09T23:08:07.539Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.04,
+        "maxLp": 0.05
+      },
+      "sqlServerLp": {
+        "meanLp": 0.0,
+        "maxLp": 0.0
+      },
+      "busy0to23Lp": {
+        "min": 0.46,
+        "max": 1.61,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.24,
+          "maxLpStampedInside": 0.24
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.2,
+          "maxLpStampedInside": 0.2
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "keeps"
+    },
+    "memory": {
+      "from": "2026-12-09T23:08:07.539Z",
+      "to": "2026-12-09T23:10:45.066Z",
+      "samples": 31,
+      "samplesStampedInside": 31,
+      "ours": {
+        "meanLp": 0.15,
+        "maxLp": 0.31
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.03
+      },
+      "busy0to23Lp": {
+        "min": 0.34,
+        "max": 2.64,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #1",
+          "maxLp": 2.45,
+          "maxLpStampedInside": 2.45
+        },
+        {
+          "process": "vmmem #3",
+          "maxLp": 0.58,
+          "maxLpStampedInside": 0.58
+        },
+        {
+          "process": "vmmem #2",
+          "maxLp": 0.53,
+          "maxLpStampedInside": 0.53
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.28,
+          "maxLpStampedInside": 0.28
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": 0.22
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside)",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #1",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:10:07.044Z",
+              "lp": 1.16
+            },
+            {
+              "t": "2026-12-09T23:10:12.050Z",
+              "lp": 2.45
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1 and a sample >= 2"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "the record's rule covers the five warm openings only (section 7, its validity paragraph)",
+      "ruleWouldSay": "discards"
+    }
+  },
+  "toolChecks": {
+    "fiveWarmOpenings": true,
+    "memoryWindowState": "shown off-screen without focus",
+    "recordedMode": true
+  },
+  "verdict": {
+    "warmOpenings": "valid",
+    "run": "valid"
+  }
+}

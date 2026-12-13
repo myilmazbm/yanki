@@ -1,0 +1,493 @@
+{
+  "run": "h03",
+  "kind": "line 7, desktop budgets (docs/m4-measurements.md 7)",
+  "set": "second set (long history)",
+  "recorded": true,
+  "source": {
+    "samples": "cpu.jsonl of server/tools/Yanki.Cluster/scripts/sample-cpu.ps1 (5 s, -Watch 0xFFFFFF, -Names of the run): one line a second, every fifth with the processes of the run's names and the 8 busiest processes at >= 0.2 logical processors; not committed",
+    "bytes": 263945,
+    "sha256": "c6565e5740dd96f24b9400fb3fd8af45cb9bfae1a97666aa493e3e3ac9478232",
+    "processLines": 108,
+    "ours": "a name of the run (yanki-desktop, msedgewebview2, yanki-testnode, yanki, yanki-seed, node, msedge) or a helper of the harness (powershell, pwsh, conhost, cmd) on the harness's processors (mask 0xFFFFFF); every sqlservr (the harness's LocalDB instance ran unconfined), listed apart",
+    "windowTimes": "the report's samples[].at: startup-warm-<k>:before and :after for the openings; the memory window from startup-warm-4:after to \"after the run\""
+  },
+  "tool": {
+    "report": "docs/m4-runs/desktop/h03-budgets.json",
+    "commit": "f0ea548a",
+    "warmSpawnToPaintMs": [
+      786,
+      757,
+      753,
+      763,
+      728
+    ],
+    "warmMedianMs": 757,
+    "memory": {
+      "privateWorkingSetMB": 172.7,
+      "workingSetMB": 522.9,
+      "privateBytesMB": 353.5,
+      "processes": 8,
+      "windowState": "shown off-screen without focus",
+      "picturesDrawn": "20 of 20"
+    }
+  },
+  "windows": {
+    "warmOpenings": {
+      "from": "2026-12-09T23:16:54.853Z",
+      "to": "2026-12-09T23:17:24.617Z",
+      "samples": 7,
+      "samplesStampedInside": 6,
+      "ours": {
+        "meanLp": 0.02,
+        "maxLp": 0.04
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.02
+      },
+      "busy0to23Lp": {
+        "min": 1.5,
+        "max": 3.19,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.16,
+          "maxLpStampedInside": 1.14
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.39,
+          "maxLpStampedInside": 0.28
+        },
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.26,
+          "maxLpStampedInside": null
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": 0.22
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:16:56.948Z",
+              "lp": 1.14
+            },
+            {
+              "t": "2026-12-09T23:17:01.952Z",
+              "lp": 1.07
+            },
+            {
+              "t": "2026-12-09T23:17:06.946Z",
+              "lp": 1.01
+            },
+            {
+              "t": "2026-12-09T23:17:11.951Z",
+              "lp": 1.1
+            },
+            {
+              "t": "2026-12-09T23:17:16.940Z",
+              "lp": 1.05
+            },
+            {
+              "t": "2026-12-09T23:17:21.954Z",
+              "lp": 1.04
+            },
+            {
+              "t": "2026-12-09T23:17:26.948Z",
+              "lp": 1.16
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "verdict": "discarded",
+      "discardedBy": [
+        "vmmem #3: consecutive samples >= 1 (1.14 at 23:16:56, 1.07 at 23:17:01, 1.01 at 23:17:06, 1.10 at 23:17:11, 1.05 at 23:17:16, 1.04 at 23:17:21, 1.16 at 23:17:26)"
+      ]
+    },
+    "warm1": {
+      "from": "2026-12-09T23:16:54.853Z",
+      "to": "2026-12-09T23:16:59.907Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.04
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 1.5,
+        "max": 1.65,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.14,
+          "maxLpStampedInside": 1.14
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.28,
+          "maxLpStampedInside": null
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": null
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:16:56.948Z",
+              "lp": 1.14
+            },
+            {
+              "t": "2026-12-09T23:17:01.952Z",
+              "lp": 1.07
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "discards"
+    },
+    "warm2": {
+      "from": "2026-12-09T23:17:01.140Z",
+      "to": "2026-12-09T23:17:06.134Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.04
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 1.5,
+        "max": 1.63,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.07,
+          "maxLpStampedInside": 1.07
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.28,
+          "maxLpStampedInside": 0.28
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": 0.22
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:17:01.952Z",
+              "lp": 1.07
+            },
+            {
+              "t": "2026-12-09T23:17:06.946Z",
+              "lp": 1.01
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "discards"
+    },
+    "warm3": {
+      "from": "2026-12-09T23:17:07.330Z",
+      "to": "2026-12-09T23:17:12.274Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.02,
+        "maxLp": 0.03
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 1.62,
+        "max": 3.19,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.1,
+          "maxLpStampedInside": 1.1
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.28,
+          "maxLpStampedInside": 0.28
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:17:11.951Z",
+              "lp": 1.1
+            },
+            {
+              "t": "2026-12-09T23:17:16.940Z",
+              "lp": 1.05
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "discards"
+    },
+    "warm4": {
+      "from": "2026-12-09T23:17:13.468Z",
+      "to": "2026-12-09T23:17:18.463Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.01,
+        "maxLp": 0.02
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.01
+      },
+      "busy0to23Lp": {
+        "min": 1.56,
+        "max": 3.19,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.05,
+          "maxLpStampedInside": 1.05
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.22,
+          "maxLpStampedInside": 0.22
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:17:16.940Z",
+              "lp": 1.05
+            },
+            {
+              "t": "2026-12-09T23:17:21.954Z",
+              "lp": 1.04
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "discards"
+    },
+    "warm5": {
+      "from": "2026-12-09T23:17:19.658Z",
+      "to": "2026-12-09T23:17:24.617Z",
+      "samples": 2,
+      "samplesStampedInside": 1,
+      "ours": {
+        "meanLp": 0.03,
+        "maxLp": 0.03
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.02
+      },
+      "busy0to23Lp": {
+        "min": 1.56,
+        "max": 1.95,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.16,
+          "maxLpStampedInside": 1.04
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.39,
+          "maxLpStampedInside": null
+        },
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.26,
+          "maxLpStampedInside": null
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside). The shell of an opening lives a few seconds and the sampler measures a process only between two of its 5 s lines, so the run's own load in the openings is mostly not seen (ours); busy0to23Lp sees it",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:17:21.954Z",
+              "lp": 1.04
+            },
+            {
+              "t": "2026-12-09T23:17:26.948Z",
+              "lp": 1.16
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "one opening; the rule is applied to the five openings together (warmOpenings)",
+      "ruleWouldSay": "discards"
+    },
+    "memory": {
+      "from": "2026-12-09T23:17:24.617Z",
+      "to": "2026-12-09T23:19:50.664Z",
+      "samples": 29,
+      "samplesStampedInside": 29,
+      "ours": {
+        "meanLp": 0.16,
+        "maxLp": 0.31
+      },
+      "sqlServerLp": {
+        "meanLp": 0.01,
+        "maxLp": 0.02
+      },
+      "busy0to23Lp": {
+        "min": 0.28,
+        "max": 2.12,
+        "note": "sum of processors 0-23 in the 1 s reading of each 5 s line, ours included"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 1.16,
+          "maxLpStampedInside": 1.16
+        },
+        {
+          "process": "vmmem #2",
+          "maxLp": 0.69,
+          "maxLpStampedInside": 0.69
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.39,
+          "maxLpStampedInside": 0.39
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.26,
+          "maxLpStampedInside": 0.26
+        },
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.26,
+          "maxLpStampedInside": 0.26
+        }
+      ],
+      "note": "samples overlap the window (the record's 3.4 reading); the scripts behind section 7 took the samples stamped inside it (samplesStampedInside, maxLpStampedInside)",
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #3",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T23:17:26.948Z",
+              "lp": 1.16
+            },
+            {
+              "t": "2026-12-09T23:17:31.948Z",
+              "lp": 1.15
+            },
+            {
+              "t": "2026-12-09T23:17:36.953Z",
+              "lp": 1.1
+            },
+            {
+              "t": "2026-12-09T23:17:41.941Z",
+              "lp": 1.09
+            },
+            {
+              "t": "2026-12-09T23:17:51.944Z",
+              "lp": 1.06
+            },
+            {
+              "t": "2026-12-09T23:17:56.952Z",
+              "lp": 1.11
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "discards: consecutive samples >= 1"
+        }
+      ],
+      "system": [],
+      "judged": false,
+      "why": "the record's rule covers the five warm openings only (section 7, its validity paragraph)",
+      "ruleWouldSay": "discards"
+    }
+  },
+  "toolChecks": {
+    "fiveWarmOpenings": true,
+    "memoryWindowState": "shown off-screen without focus",
+    "recordedMode": true
+  },
+  "verdict": {
+    "warmOpenings": "discarded",
+    "run": "invalid"
+  }
+}

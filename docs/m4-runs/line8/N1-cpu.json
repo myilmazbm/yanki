@@ -1,0 +1,397 @@
+{
+  "run": "N1",
+  "kind": "line 8 (docs/m4-measurements.md 3.4)",
+  "set": "corrected set, extra runs after the instance restart",
+  "recorded": true,
+  "source": {
+    "samples": "cpu.jsonl of server/tools/Yanki.Cluster/scripts/sample-cpu.ps1 (-PidFile, -Watch 0xFFFFFFFF, -NameForeign): one line a second, every fifth with the run's processes and the 8 busiest processes at >= 0.2 logical processors; not committed",
+    "bytes": 558444,
+    "sha256": "e20044ba8b6743901df97da863212ac0fc5c727f0e7d24658eadbb27c6010b30",
+    "processLines": 285,
+    "phaseTimes": "docs/m4-runs/line8/N1-load.json: generator.trafficStartUtc, config.warmupSeconds, steadySeconds, files.uploadPhase.nominalFromUtc and phaseToUtc",
+    "ours": "by process id: SQL Server, the two search processes, the driver, the load command and all its descendants (node, generator), the samplers"
+  },
+  "rule": "docs/m3-measurements.md 4.2 per phase (docs/m4-measurements.md section 2 and 3.4); see tools/README.md",
+  "busiestListLimit": {
+    "entries": 8,
+    "floorLp": 0.2,
+    "fullListsInJudgedWindows": 0,
+    "largestEighthEntryLp": 0.0,
+    "meaning": "a foreign process at >= 1 is missing from a sample only when the list was full and its eighth entry was >= 1"
+  },
+  "windows": {
+    "quietMinute": {
+      "intervals": [
+        [
+          "2026-12-09T20:07:01.595Z",
+          "2026-12-09T20:08:01.625Z"
+        ]
+      ],
+      "samples": 12,
+      "firstSample": "2026-12-09T20:07:07.462Z",
+      "lastSample": "2026-12-09T20:08:02.467Z",
+      "ours": {
+        "meanLp": 0.08,
+        "maxLp": 0.22,
+        "byProgram": {
+          "SQL Server": {
+            "meanLp": 0.01,
+            "maxLp": 0.02
+          },
+          "driver and samplers": {
+            "meanLp": 0.06,
+            "maxLp": 0.2
+          },
+          "search processes": {
+            "meanLp": 0.02,
+            "maxLp": 0.05
+          }
+        }
+      },
+      "antimalwareEngineLp": {
+        "samplesListed": 0,
+        "meanOfListedSamples": null,
+        "meanWithUnlistedAsZero": 0.0,
+        "maxLp": null,
+        "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
+      },
+      "judged": false,
+      "why": "the driver's quiet minute (samplers running, the load not yet started; times from the run's driver.log, not committed); not judged, summarized for the engine figure the record quotes for \"the minute before the traffic\"",
+      "foreignMaxima": [
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.57
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.22
+        }
+      ]
+    },
+    "warmUp": {
+      "intervals": [
+        [
+          "2026-12-09T20:08:34.431Z",
+          "2026-12-09T20:10:34.431Z"
+        ]
+      ],
+      "samples": 25,
+      "firstSample": "2026-12-09T20:08:37.467Z",
+      "lastSample": "2026-12-09T20:10:37.463Z",
+      "ours": {
+        "meanLp": 9.65,
+        "maxLp": 10.29,
+        "byProgram": {
+          "SQL Server": {
+            "meanLp": 0.39,
+            "maxLp": 0.46
+          },
+          "console host of the load command": {
+            "meanLp": 0.0,
+            "maxLp": 0.0
+          },
+          "driver and samplers": {
+            "meanLp": 0.01,
+            "maxLp": 0.05
+          },
+          "generator": {
+            "meanLp": 3.11,
+            "maxLp": 3.42
+          },
+          "load command": {
+            "meanLp": 0.01,
+            "maxLp": 0.04
+          },
+          "node": {
+            "meanLp": 5.87,
+            "maxLp": 6.3
+          },
+          "search processes": {
+            "meanLp": 0.26,
+            "maxLp": 0.53
+          }
+        }
+      },
+      "antimalwareEngineLp": {
+        "samplesListed": 25,
+        "meanOfListedSamples": 0.54,
+        "meanWithUnlistedAsZero": 0.54,
+        "maxLp": 0.69,
+        "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
+      },
+      "judged": false,
+      "why": "the record judges two windows per run (upload phase, rest of the steady window); the warm-up is not judged",
+      "foreignMaxima": [
+        {
+          "process": "vmmem #3",
+          "maxLp": 0.72
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.69
+        },
+        {
+          "process": "NisSrv #1",
+          "maxLp": 0.36
+        },
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.33
+        },
+        {
+          "process": "vmmem #4",
+          "maxLp": 0.24
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.22
+        },
+        {
+          "process": "vmmem #6",
+          "maxLp": 0.21
+        }
+      ]
+    },
+    "uploadPhase": {
+      "intervals": [
+        [
+          "2026-12-09T20:18:04.431Z",
+          "2026-12-09T20:23:17.820Z"
+        ]
+      ],
+      "samples": 64,
+      "firstSample": "2026-12-09T20:18:07.460Z",
+      "lastSample": "2026-12-09T20:23:22.462Z",
+      "ours": {
+        "meanLp": 11.04,
+        "maxLp": 13.32,
+        "byProgram": {
+          "SQL Server": {
+            "meanLp": 0.41,
+            "maxLp": 0.58
+          },
+          "console host of the load command": {
+            "meanLp": 0.0,
+            "maxLp": 0.0
+          },
+          "driver and samplers": {
+            "meanLp": 0.01,
+            "maxLp": 0.03
+          },
+          "generator": {
+            "meanLp": 3.56,
+            "maxLp": 3.92
+          },
+          "load command": {
+            "meanLp": 0.01,
+            "maxLp": 0.02
+          },
+          "node": {
+            "meanLp": 6.76,
+            "maxLp": 7.62
+          },
+          "search processes": {
+            "meanLp": 0.3,
+            "maxLp": 1.3
+          }
+        }
+      },
+      "antimalwareEngineLp": {
+        "samplesListed": 64,
+        "meanOfListedSamples": 0.79,
+        "meanWithUnlistedAsZero": 0.79,
+        "maxLp": 1.12,
+        "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
+      },
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #1",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T20:19:37.455Z",
+              "lp": 1.16
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "kept: single samples in [1, 2)"
+        }
+      ],
+      "system": [],
+      "antimalwareEngine": {
+        "process": "MsMpEng #1",
+        "samples": 64,
+        "maxLp": 1.12,
+        "samplesAtLeast1": [
+          {
+            "t": "2026-12-09T20:18:17.453Z",
+            "lp": 1.12
+          },
+          {
+            "t": "2026-12-09T20:18:27.464Z",
+            "lp": 1.01
+          },
+          {
+            "t": "2026-12-09T20:22:02.450Z",
+            "lp": 1.01
+          },
+          {
+            "t": "2026-12-09T20:22:12.458Z",
+            "lp": 1.0
+          }
+        ],
+        "rule": "part of the measured path (lead, 2026-12-09); listed, never discards",
+        "asOrdinaryForeign": "discards"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #1",
+          "maxLp": 1.16
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 1.12
+        },
+        {
+          "process": "vmmem #3",
+          "maxLp": 0.86
+        },
+        {
+          "process": "svchost #1",
+          "maxLp": 0.38
+        },
+        {
+          "process": "vmmem #2",
+          "maxLp": 0.3
+        },
+        {
+          "process": "vmmem #4",
+          "maxLp": 0.27
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.24
+        }
+      ],
+      "verdict": "valid",
+      "verdictIfEngineWereForeign": "discarded"
+    },
+    "restOfWindow": {
+      "intervals": [
+        [
+          "2026-12-09T20:10:34.431Z",
+          "2026-12-09T20:18:04.431Z"
+        ],
+        [
+          "2026-12-09T20:23:17.820Z",
+          "2026-12-09T20:30:34.431Z"
+        ]
+      ],
+      "samples": 179,
+      "firstSample": "2026-12-09T20:10:37.463Z",
+      "lastSample": "2026-12-09T20:30:37.458Z",
+      "ours": {
+        "meanLp": 9.83,
+        "maxLp": 11.08,
+        "byProgram": {
+          "SQL Server": {
+            "meanLp": 0.38,
+            "maxLp": 0.63
+          },
+          "console host of the load command": {
+            "meanLp": 0.0,
+            "maxLp": 0.0
+          },
+          "driver and samplers": {
+            "meanLp": 0.01,
+            "maxLp": 0.04
+          },
+          "generator": {
+            "meanLp": 3.18,
+            "maxLp": 3.5
+          },
+          "load command": {
+            "meanLp": 0.01,
+            "maxLp": 0.02
+          },
+          "node": {
+            "meanLp": 5.99,
+            "maxLp": 6.6
+          },
+          "search processes": {
+            "meanLp": 0.27,
+            "maxLp": 1.26
+          }
+        }
+      },
+      "antimalwareEngineLp": {
+        "samplesListed": 179,
+        "meanOfListedSamples": 0.49,
+        "meanWithUnlistedAsZero": 0.49,
+        "maxLp": 0.73,
+        "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
+      },
+      "foreignAtLeast1": [
+        {
+          "process": "vmmem #1",
+          "samplesAtLeast1": [
+            {
+              "t": "2026-12-09T20:17:37.456Z",
+              "lp": 1.04
+            },
+            {
+              "t": "2026-12-09T20:23:37.454Z",
+              "lp": 1.21
+            }
+          ],
+          "rule": "two consecutive samples >= 1 or one >= 2 discard; a single sample in [1, 2) keeps",
+          "decides": "kept: single samples in [1, 2)"
+        }
+      ],
+      "system": [],
+      "antimalwareEngine": {
+        "process": "MsMpEng #1",
+        "samples": 179,
+        "maxLp": 0.73,
+        "samplesAtLeast1": [],
+        "rule": "part of the measured path (lead, 2026-12-09); listed, never discards",
+        "asOrdinaryForeign": "keeps"
+      },
+      "foreignMaxima": [
+        {
+          "process": "vmmem #1",
+          "maxLp": 1.21
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.73
+        },
+        {
+          "process": "vmmem #3",
+          "maxLp": 0.7
+        },
+        {
+          "process": "vmmem #2",
+          "maxLp": 0.53
+        },
+        {
+          "process": "svchost #3",
+          "maxLp": 0.26
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.24
+        },
+        {
+          "process": "vmmem #4",
+          "maxLp": 0.22
+        }
+      ],
+      "verdict": "valid",
+      "verdictIfEngineWereForeign": "valid"
+    }
+  },
+  "verdict": {
+    "uploadPhase": "valid",
+    "restOfWindow": "valid"
+  }
+}
