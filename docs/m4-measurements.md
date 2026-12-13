@@ -2059,3 +2059,181 @@ istemcinin güvenilen kök listesi aynı (28); ilke anahtarları turdan önceki 
 makinesinde veritabanı ve giriş yok (yedek alınmadı, geçmiş satırı 0); birim yok. SQL makinesine hiçbir şey kurulmadı ve masaüstü
 oraya hiç gitmedi. Kalanlar: düğümde Defender'ın koruma geçmişinde iki yeni öğe (kurulumdaki kanıtlar; toplam 16) ve olayları;
 istemcide ve düğümde Windows'un kendi günlüklerindeki kurulum ve oturum açma olayları.
+
+## 14. Laboratuvar, ikinci masaüstü turu: varsayılan proxy çözümleyicisinde sayfanın neden yüklenmediği ve 6. satırın kullanıcı kapsamı
+
+13. bölümün liderce verilen iki açığı (planın "`m4-lab-desktop` birleşti" girdisi, karar 1 ve 2): kabuğun varsayılanıyla
+(`--use-system-proxy-resolver`) sayfanın istemcide hiç yüklenmemesinin nedeni ve 6. satırın kullanıcı kapsamlı kurulumu ile
+kabuğun kendi güncelleme turu. Aynı üç makine, aynı kurallar (13. bölümün girişi ve 13.1). 2026-12-13, 13:55–14:58 UTC. Ham
+günlükler ve betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama klasöründedir.
+
+### 14.1 Koşullar ve adlı sapmalar
+
+13.1'in bütün satırları geçerlidir (Windows Server 2025 istemci, tek istemci, etkileşimli oturum yok, betikle üretilmiş kök ve
+atılabilir anahtar, üç makine alan üyesi, tek düğüm, LocalSystem, SQL Server 2022, dosyalar düğümün yerel klasöründe, derleme
+burada ve imza yalnız laboratuvarda). Bu turun farkları:
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` a5c0b058. **A = 0.0.65535**, **B = 0.1.0** (13.1'deki gibi). B'nin öteki imzalayanla imzalanmış kopyası 0.1.0 olarak yayımlandığı için (14.3) olumlu tur için **C = 0.1.1** de aynı yolla derlendi (sürüm bu çalışma ağacında yazıldı, derlemeden hemen sonra `git` ile geri alındı), laboratuvarda imzalandı |
+| **Sapma: yükseltme** | 14.3'ün kurulumları, sınama kullanıcısı istemcinin yerel Administrators grubuna **yalnız o adım için** eklenerek, yükseltilmiş PowerShell Direct oturumunda yapıldı (belirteç: Administrators etkin, "High Mandatory Level"); ekleme ve çıkarma her durumda günlükte, sonunda grup turdan önceki listeyle aynı |
+| **Sapma: uygulama yükseltilmemiş çalıştı** | Oturum 0'da yükseltilmiş bir kabuk WebView2'sini kuramaz (14.2, sonuncu madde): uygulama her durumda aynı kullanıcının grup üyeliği kaldırıldıktan sonra açılan **yükseltilmemiş** oturumunda çalıştı ("Medium Mandatory Level", Administrators belirteçte yok) |
+| Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı; 14.3'te `UseSystemProxyResolver` = **0** (14.2: bu makinede varsayılanın çalıştığı bir durum bulunmadı); 14.2'de varsayılan (değer yok) ve bir karşılaştırmada 0. WebView2'nin `AdditionalBrowserArguments` ilkesi DevTools kapısı için; 14.2'nin teşhis açılışlarında aynı değere motorun ağ günlüğü ve hata ayıklama günlüğü anahtarları ile bir kez `--no-sandbox` eklendi, her açılıştan sonra değer geri yazıldı |
+| İnternetsiz | 13.2'deki kural, 14:13Z'den temizliğe kadar; **14.3'ün bütün süresince** Windows Güvenlik Duvarı'nın etki alanı profilinde engellenen paketlerin günlüğü açıktı (14.4) |
+| Hizmetler | Hiçbir hizmetin başlangıç türü ya da durumu değiştirilmedi, hiçbiri başlatılmadı (14.2: gerekmedi) |
+
+### 14.2 Bulgu: varsayılan çözümleyiciyle sayfa neden yüklenmiyor
+
+Her açılış: A makineye kuruldu, standart sınama kullanıcısı uygulamayı kendi PowerShell Direct oturumundan başlattı (oturum 0,
+"Medium Mandatory Level"), ilke `UseSystemProxyResolver` yok (kabuğun varsayılanı). Bulgu, kanıtıyla:
+
+- **Yeniden üretildi ve kendiliğinden bitmez.** İnternet açıkken bir açılış 10 dakika kendi hâline bırakıldı: sayfa +20, +60,
+  +180, +300 ve +600 sn'de `about:blank`; düğüme hiç bağlantı yok; kabuğun günlüğünde `nav.start` var, `nav.done` yok. Motorun
+  kendi ağ günlüğünde (`--log-net-log`) düğüme giden ana çerçeve isteği açılıştan 0,14 sn sonra **proxy çözümlemesine girdi ve
+  hiç çıkmadı**: çözümleme 606,2 sn sonra, uygulamadan çıkılınca "CANCELLED" ile bitti; bir sonuç, bir hata, doğrudan bağlantıya
+  geri dönüş yok. Motorun kendi yapılandırma istekleri de çözümlemede kaldı ve kendi çağıranlarınca 60 sn sonra iptal edildi.
+  İnternet kapalıyken (kural açık) aynısı.
+- **Takılan, motorun Windows'a soran süreci değil; o süreç hiç yaşamıyor.** Motorun hata ayıklama günlüğü her açılışta bir
+  yardımcı sürecin başlayıp hemen "Child Process Crashed" ile öldüğünü yazdı (birinci açılışta 5,6 sn, ikincide 0,21 sn sonra);
+  WebView2 profilinde her açılışta bir çökme dökümü oluştu. Dökümün komut satırı: `--utility-sub-type=proxy_resolver.mojom.SystemProxyResolver
+  --service-sandbox-type=proxy_resolver`, yani `--use-system-proxy-resolver`'ın açtığı çözümleyici süreci. Dökümün kural dışı
+  durumu `0x80000003` (bir denetimin bilerek düşürdüğü kesme), adresi motorun `msedge.dll`'inde (WebView2 158.0.4370.61);
+  süreçte yüklü yalnız 20 modül var, `winhttp.dll` aralarında değil: süreç Windows'un çözümlemesini **hiç çağırmadan** ölüyor.
+  Hangi denetimin düştüğü sembolsüz okunamadı. Motor süreci yeniden başlatmıyor ve bekleyen çözümlemeyi yanıtsız bırakıyor;
+  sonraki örneklemelerde öyle bir süreç yok.
+- **Kum havuzu.** Chromium'un kaynağında bu süreç `proxy_resolver` kum havuzu türüyle, en düşük ayrıcalıklı bir AppContainer
+  (LPAC; `internetClient`, `lpacServicesManagement`, `lpacEnterprisePolicyChangeNotifications` yetenekleri) ve ayrı bir pencere
+  istasyonu içinde başlatılır (`sandbox/policy/win/sandbox_win.cc`). Teşhis için bir açılışta WebView2 ilkesiyle `--no-sandbox`
+  eklendi: çözümleyici süreci +20 sn'de yaşıyordu, sayfa hemen yüklendi (`/chat`, düğüme 8 bağlantı). Neden, bu makinede bu
+  oturumda **kum havuzlu çözümleyici sürecinin başlarken ölmesidir**; ölümün iç nedeni (hangi kum havuzu adımı) bilinmiyor.
+  (`--no-sandbox` bir teşhis anahtarıdır, çare değildir: bütün süreçlerin kum havuzunu kapatır.)
+- **Windows'un kendi çözümlemesi aynı oturumda çalışıyor.** Aynı kullanıcı, aynı oturum: `WinHttpGetIEProxyConfigForCurrentUser`
+  "otomatik algıla açık, PAC yok, proxy yok"; motorun yaptığı çağrının aynısı (`WinHttpGetProxyForUrlEx`, zaman uyumsuz oturum,
+  `ALLOW_STATIC | ALLOW_CM | AUTO_DETECT`, DHCP ve DNS) **2 ms'de** "DIRECT" döndü, `ALLOW_CM`'siz 0 ms'de aynı; eski eşzamanlı
+  çağrı WPAD bulamadı (12180) ve hemen döndü. Makinenin WinHTTP proxy'si "Direct access"; `WinHttpAutoProxySvc` çalışıyor (el ile
+  başlar), `NlaSvc` durmuş (el ile başlar), `Dnscache` ve `iphlpsvc` çalışıyor. Bunlara dokunulmadı: Windows yanıt verdiği için bir
+  hizmeti başlatmak bir şey kanıtlamazdı. Elenenler: WinHTTP'nin, otomatik algılamanın, makinenin ya da kullanıcının proxy
+  ayarının, durmuş bir hizmetin beklenmesi.
+- **Kabuk değil, motor.** Kurulu Edge (159.0.4402.55), aynı kullanıcı, aynı oturum, başsız, `/readyz` için: bayrakla 60 sn'de
+  sayfa yok (ağ günlüğünde çözümleme başladı, bitmedi), bayraksız 0,65 sn'de yanıt. Kullanıcı yükseltilmişken Edge'de de aynı.
+- **Yükseltilmiş hesap.** Kullanıcı Administrators'a eklenip yükseltilmiş oturumdan başlatılınca kabuk WebView2'sini hiç
+  kuramadı: `0x8000401A` ("The server process could not be started because the configured identity is incorrect"), uygulama
+  açılışta bitti (ilke 0'ken de, aynı oturumun SAFER ile kısılmış belirteciyle de). Bu yüzden varsayılan çözümleyici yükseltilmiş
+  bir kabukla sınanamadı; yükseltilmiş Edge'de çözümleyici aynı biçimde takıldı.
+
+**Kalan ve kanıtın taşımadığı.** CI koşucusunda (Windows Server 2025 26100, WebView2 158.0.4370.45, yönetici hesabı, **etkileşimli
+oturum**) aynı varsayılanla akışlar geçer; burada (aynı işletim sistemi, WebView2 158.0.4370.61, oturum 0) hem standart hem
+yükseltilmiş kullanıcıda, hem uygulamada hem Edge'de düşer. Yani "sunucu Windows'u" tek başına neden değildir. Kalan farklar
+oturum 0 (etkileşimli pencere istasyonu yok, PowerShell Direct oturum açması), alan üyeliği ve küçük WebView2 sürüm farkıdır;
+etkileşimli oturum burada açılamadığı için hangisi olduğu **gösterilmedi**. En olası etken oturum 0'dır (kum havuzu ayrı bir
+pencere istasyonu ve AppContainer kurar; ikisi de oturuma bağlıdır), ama bu bir çıkarımdır. **Kişili bir oturumda** (bir
+istemcide ya da sunucuda Uzak Masaüstüyle) aynı şeyin olup olmadığını bu kanıt söyleyemez; söyleyebildiği: olursa belirtisi
+budur (sayfa boş, kabuk günlüğünde `nav.start` var `nav.done` yok, WebView2 profilinde `Crashpad\reports` altında bir döküm) ve
+`UseSystemProxyResolver` = 0 onu giderir.
+
+**Ürün için seçenekler ve bedelleri** (karar liderindir; burada yalnız ölçülen ya da okunan bedeller):
+
+1. *Varsayılan kapalı* (yok = 0, ilke 1 ile açılır): bu arıza hiç görülmez. Bedeli `docs/operations.md` 16'nın ölçtüğü ilk istek
+   beklemesi: "Ayarları otomatik algıla" açık kurumlarda açılışta ~0,95 sn (bayrakla ~0,05 sn). Kod: kabukta varsayılanın
+   çevrilmesi, ADMX'in metni, CI'ın senaryoları (bayraklı ve bayraksız ikisi de koşar), belge.
+2. *Varsayılan açık, bir süre sonra geri çekilme*: kabuk çözümleyicinin ölümünü doğrudan göremez; görebildiği, ilk gezinmenin
+   (`nav.start`) belli bir sürede `nav.done` ya da sayfa içeriği vermemesidir. WebView2'nin tarayıcı bayrakları ortam kurulurken
+   verilir: geri çekilmek WebView2'yi bayraksız yeniden kurmak demektir (yeni tarayıcı süreci, aynı profil). Bedeli: etkilenen
+   makinede her açılışta o süre kadar boş pencere (sonucu saklanırsa yalnız ilk açılışta), yavaş bir ağda yanlış geri çekilme
+   riski, sınanması gereken yeni bir yol.
+3. *Açılışta algılama*: örneğin süreç oturum 0'daysa ya da etkileşimli bir pencere istasyonunda değilse bayrağı vermemek. Ucuz,
+   ama yalnız etken oturum 0 ise doğrudur ve bu gösterilmedi.
+4. *Yalnız belge*: işletim belgesi belirtiyi ve ilkeyi söyler. Bedeli: etkilenen bir kurumda uygulama BT ilkeyi yazana kadar boş
+   açılır; kullanıcı bir hata görmez, BT'nin günlükten okuması gerekir.
+
+### 14.3 Kriter 6, kullanıcı kapsamı: yükseltilmiş kurulum, kabuğun kendi turu
+
+**Bu bölümdeki her kurulum yükseltilmiş bir hesapla yapıldı ve yalnız 6. satıra sayılır; 5. satırın standart kullanıcı
+maddesine hiçbir zaman sayılmaz.** Bütün durumlar `UseSystemProxyResolver` = 0 ilkesiyle ve kural açıkken (internetsiz) koştu.
+
+Her durum: (1) sınama kullanıcısı Administrators'a eklenir, yükseltilmiş oturumundan `msiexec /i A /qn SERVER_URL=https://<düğüm>:8443/`
+(ALLUSERS yok: kullanıcı kapsamı); üyelik kaldırılır. (2) Aynı kullanıcının yeni, yükseltilmemiş oturumu yapılandırmayı kendi
+`HKCU`'suna yazar (13.2'deki gibi), sınama proxy'si çalışır, A oturum açılınca başlatılır gibi (`--background`, pencere tepside:
+devir sessiz anı beklemez, CI'daki gibi) açılır, sessiz oturum, IndexedDB ve localStorage'a bir işaret. (3) Kabuğun kendi bakışı
+(açılıştan 20 sn–3 dk sonra) ve devamı. (4) Devirden sonra uygulama, oturum ve işaret. (5) Temizlik: üyelik yeniden eklenir,
+ürün yükseltilmiş oturumdan kaldırılır, üyelik kaldırılır.
+
+| | (a) Doğrudan | (b) Açık proxy | (c) PAC |
+|---|---|---|---|
+| Kullanıcı kapsamlı kurulum, yükseltilmiş | 0, ~1,0 sn; `HKCU\Software\Yanki\Desktop\InstallDir` = kullanıcının `Programs` klasörü, HKLM'de ürün anahtarı yok; MSI günlüğü: `DisableMsi` 1, "MSI_LUA: Credential prompt not required, user is an admin", "Setting MsiRunningElevated property to 1", `MSIINSTALLPERUSER = 1` | aynı | aynı |
+| Uygulama ve sessiz oturum (yükseltilmemiş oturum) | `update.start`'ta `installKind: user`; sürücü bağlandığında oturum sessizce açılmıştı (sohbet listesi, oturum isteği 200); işaret yazıldı | aynı | aynı |
+| Öteki imzalayanın paketi (0.1.0) | İndirildi (`route: devtools`, 99–156 ms), **`update.refused`, `step: package`, `reason: signer`**, hiçbir şey devredilmedi (`msiexec` yok), durum boşa döndü | aynı ret, paket proxy'den indi | aynı ret, paket PAC'la proxy'den indi |
+| Bildirim (C, sıra 2) | `update.manifest`, `route: devtools`, 200, ilk yolda hata yok | aynı, proxy'den | aynı, PAC'la proxy'den |
+| Paket (C, 4 112 384 bayt) | `update.package`, `route: devtools`, 121 ms; boyut ve SHA-256 bildirimle eşit, Authenticode ve sabitlenmiş imzalayan geçti (`update.state` "ready": bunlar geçmeden "ready" yazılmaz; ret satırı yok) | 116 ms, aynı | 100 ms, aynı |
+| Devir | Devirden önce bildirim yeniden alındı (`trigger: hand-over`), **`update.handed-over`** (`attempt: 1`), `msiexec /i … /qn /norestart RELAUNCH=1` başladı | aynı | aynı |
+| Beş saniyelik izleme | **`update.install-refused`, `code: 1625`**, 100 ms'de; Windows Installer'ın Uygulama günlüğü: 1040 (işlem başladı, paket kabuğun `updates\` klasöründeki dosya), 1033 "Installation success or error status: 1625", 11708 "Installation failed"; durum "failed" | aynı (1625, 100 ms) | aynı (1625, 100 ms) |
+| Devirden sonra | A çalışmayı sürdürdü (aynı süreç), kurulu dosya hâlâ 0.0.65535, **aynı oturum** (oturum kimliğinin özeti açılıştakiyle aynı), **işaret** IndexedDB'de ve localStorage'da, uygulamanın veritabanı yerinde | aynı | aynı |
+| Trafiğin yolu | Düğüme bağlantılar WebView2'nin süreçlerinde; proxy yok | Düğüme bağlantılar **yalnız proxy sürecinde**, WebView2'ninkiler yalnız 127.0.0.1:8888'e; proxy günlüğü: paketi taşıyan tünel düğüme, ~4,1 MB aşağı; başka hedefe tünel yok, WebView2'nin Microsoft'a iki denemesi reddedildi | Aynı süreç sahipliği; PAC dosyası istendi (WebView2'nin ve Windows'un otomatik proxy hizmetinin kimliğiyle); paketi taşıyan tünel düğüme, ~4,1 MB |
+| Düğümün gördüğü | `GET /updates/desktop/manifest` 200, `GET /updates/desktop/packages/0.1.1` 200, devirden önce yine `manifest` 200 | aynı | aynı |
+
+**Ne gösterildi, ne gösterilmedi.** Gösterilen: kullanıcı kapsamlı sessiz kurulum (yükseltilmiş) üç yapılandırmada; kabuğun kendi
+turu gerçek bir makinede devire kadar: bulma, bildirim imzası, iki indirme yolundan **WebView2'ninki** (üç yapılandırmada,
+proxy ve PAC'ta proxy'den), boyut, SHA-256, Authenticode ve sabitlenmiş imzalayan, öteki imzalayanın reddi (üç yapılandırmada),
+paketi tutarken `msiexec`'e devir ve beş saniyelik izlemenin gerçek bir ret kodunu yakalaması (1625; uygulama açık kaldı, oturum
+ve yerel veri durdu). **Gösterilmeyen**: kurulumun kendisi, A'nın kapanması, B'nin `--after-update` ile açılması ve B'de oturumun
+ve yerel verinin durması. Neden: devri yapan kabuktur ve kabuk ancak yükseltilmemiş çalışabildi (oturum 0'da yükseltilmiş kabuk
+WebView2'sini kuramaz, 14.2); yükseltilmemiş bir kullanıcı kapsamlı kurulumu sunucu Windows'unun `DisableMSI` varsayılanı 1625
+ile reddeder (13.3). Bu ikisinin birleşimi bu makinede kişisiz bir oturumla aşılamaz: ya etkileşimli bir oturum (yükseltilmiş
+kabuk WebView2'yi kurabilir; CI koşucusunun durumu) ya da istemcide `DisableMSI` = 0 (sahibe sorulan) gerekir. WinHTTP yolu
+gösterilmedi: birinci yol hiç başarısız olmadı.
+
+### 14.4 "İnternetsiz"in kanıtı
+
+13.2'nin anlık örneklemelerine ek olarak, 14.3'ün bütün süresince (14:34–14:56 UTC) Windows Güvenlik Duvarı'nın **etki alanı
+profilinde** (istemcinin etkin profili) engellenen paketlerin günlüğü açıktı (`LogBlocked` = True; önceki değer False, dosya adı
+ve boyut sınırı değiştirilmedi; öteki profillere dokunulmadı; sonunda False'a döndü). Günlükte 135 satır var, hepsi `DROP TCP …
+SEND`, hepsinin hedefi laboratuvarın ağı dışında bir internet adresi (443 ve 80): yani kural, istemciden internete giden her
+yeni bağlantı denemesini o süre içinde düşürdü; düşürülen her deneme kayıtlı, hiçbiri geçmedi. Düşenlerin sahipleri Windows'un
+kendi hizmetleri (ağ profili, bildirim, Defender, tanılama) ve günlük okunduğunda bitmiş kısa ömürlü süreçlerdir. 14.2'nin
+açılışlarında (14:13–14:31) kural açıktı ama günlük henüz açık değildi; orada kanıt yine örneklemelerdir.
+
+### 14.5 Görülen ürün kusurları ve açıklar (lidere bildirildi)
+
+1. **Varsayılan çözümleyici (14.2).** Motorun sistem proxy çözümleyicisi süreci bu makinede başlarken ölür, motor ne yeniden
+   başlatır ne geri döner; sayfa sonsuza dek boş kalır. Seçenekler 14.2'de.
+2. **WebView2 kurulamayınca kabuk günlüğe hiçbir şey yazmadan biter.** Yükseltilmiş oturum 0'da kabuk `0x8000401A` ile panikledi;
+   iz yalnız standart hata akışında (kurulu uygulamada görünmez) ve `shell.jsonl`'de `process.start`'tan sonra hiçbir satır yok.
+   Kişi bir şey görmez, BT günlükte bir neden bulamaz. Aynı durumda o sırada başlatılan `--quit` dönmedi (birkaç dakika sonra
+   durduruldu).
+3. **Bir sürüm bir kez yayımlanır.** Öteki imzalayanın paketi 0.1.0 olarak yayımlanınca gerçek 0.1.0 artık yayımlanamadı ("A
+   version is published once"; tasarım, `docs/operations.md` 15.5). Laboratuvarda olumsuz ve olumlu tur bu yüzden iki sürüm ister;
+   CI'daki tur bunu düğümün önündeki ara katmanla çözer. Ürün kusuru değil, bir sonraki laboratuvar turu için not.
+
+### 14.6 Kriterlerin durumu (bu turdan sonra)
+
+13.7'nin yerine geçmez, onu bu turun gösterdikleriyle tamamlar.
+
+- **6. satır.** "İnternete çıkışı olmayan makinede sessiz kurulum": makine kapsamında 13.2; **kullanıcı kapsamında, yükseltilmiş
+  hesapla, üç yapılandırmada gösterildi** (14.3; internetsizliğin kanıtı kural ve engellenenlerin günlüğü, 14.4). "Oturum açar
+  (alan üyesinde sessiz)": kullanıcı kapsamlı kurulumla da `installKind: user` ve sessiz oturum. "Güncelleme turu aynı yoldan
+  geçer": kabuğun kendi turu üç yapılandırmada **devire kadar** aynı yoldan geçti (bildirim ve paket WebView2'nin yolundan, proxy
+  ve PAC'ta proxy'den; iki imza denetimi; öteki imzalayanın reddi); kurulumun kendisi, B'nin açılması ve B'de oturum ve yerel
+  verinin durması kullanıcı kapsamında **gösterilmedi** (14.3'ün nedeni); makine kapsamında BT'nin güncellemesiyle 13.2'de
+  gösterilmişti. Her satır yalnız `UseSystemProxyResolver` = 0 ilkesiyle geçerlidir: kabuğun varsayılanıyla bu makinede sayfa
+  hiçbir yapılandırmada yüklenmez (14.2). Adlı sapmalar 13.1 ve 14.1'dedir.
+- **5. satır, laboratuvar ayağı.** Değişmedi (13.7): standart hesabın yükseltme istemeden kurulumu ve güncellemesi sunucu
+  Windows'unda gösterilemez. Bu turdan eklenen ve 5. satırın standart kullanıcı maddesine sayılmayan: kabuğun gerçek bir makinede
+  Authenticode ve sabitlenmiş imzalayan denetimi (geçen ve öteki imzalayanı reddeden) ve beş saniyelik izlemenin gerçek bir
+  1625'i yakalaması.
+
+### 14.7 Laboratuvarda kalanlar
+
+Temizlikten sonra (14:58Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi: üç makinenin bütün güvenlik duvarı
+kuralları turdan önceki listeyle **aynı** (düğüm 340, SQL makinesi 346, istemci 324); istemcinin güvenilen kök listesi aynı (28);
+Administrators ve Remote Management Users grupları turdan önceki gibi (bizden üye yok); ilke anahtarları turdan önceki gibi yok;
+WinHTTP proxy "Direct access"; güvenlik duvarı profillerinin günlük ayarları turdan önceki değerlerinde; istemcide ürün (iki
+kapsamda), araç klasörü ve profil yok; düğümde servis, klasörler, kimliğin dört sertifikası ve anahtarları yok; SQL makinesinde
+veritabanı ve giriş yok; birim yok. Temizlik betiğinin Remote Management Users'tan çıkarması hata verdi (`net localgroup` 2);
+üyelik, hesap silindikten sonra SID'iyle kaldırıldı ve doğrulandı. **Kalan bir şey var:** istemcide
+`%SystemRoot%\System32\LogFiles\Firewall\pfirewall.log` (12 570 bayt, bu turun engellenen paket satırları) ve klasörü. Klasör turdan
+önce yoktu; günlük kapatıldıktan sonra da dosya güvenlik duvarı hizmetince açık tutuluyor ve silinemedi. Hizmeti yeniden başlatmak
+bir güvenlik ayarına dokunmak olacağı için yapılmadı; istemcinin bir sonraki yeniden başlatmasından sonra silinebilir (lidere).
+Ayrıca: 14.2'nin açılışlarında WebView2 profilinde oluşan çökme dökümleri profil ile birlikte silindi; internet açıkken yapılan
+ilk açılışta WebView2'nin bir süreci, motorun ağ günlüğünde görünmeyen bir internet adresine 443'ten bağlıydı (+20 ve +60 sn; büyük
+olasılıkla çökme raporunun gönderilmesi, doğrulanmadı). Düğümde Defender'ın koruma geçmişinde tarayıcının kanıtının öğeleri (`yanki doctor --prove-scanner`, 13.8'deki gibi) ve
+Windows'un kendi günlüklerindeki kurulum ve oturum açma olayları kalır.
