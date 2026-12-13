@@ -1,0 +1,53 @@
+# Excerpt of a CI job log: M4 exit line 5 (the signed update round), docs/m4-measurements.md section 7A.
+# Source: workflow "Desktop" (.github/workflows/desktop.yml), run 48467700267, commit 324a463d (main, push,
+# 2026-12-10), job "desktop install, signing and update round (windows)", conclusion success. This is the latest
+# run on main in which the job ran (the later pushes up to 238bea2d skipped it). The log on GitHub expires.
+# Read with `gh run view 48467700267 --log` (read-only). Lines are copied unchanged, each prefixed with its step
+# name and a tab. Kept: the lines that carry the conditions (runner image and Windows version, Rust, WebView2,
+# the kind of signing identity, the two package versions, elevation, the node) and every verdict line of the round.
+# Left out: everything else (environment variables, key and certificate fingerprints, paths, build output, the
+# runner's identity and location, the node's loopback address).
+Set up job	2026-12-10T03:52:56.2667987Z ##[group]Operating System
+Set up job	2026-12-10T03:52:56.2669043Z Microsoft Windows Server 2025
+Set up job	2026-12-10T03:52:56.2670121Z 10.0.26100
+Set up job	2026-12-10T03:52:56.2670976Z Datacenter
+Set up job	2026-12-10T03:52:56.2673109Z ##[group]Runner Image
+Set up job	2026-12-10T03:52:56.2674191Z Image: windows-2025-vs2026
+Set up job	2026-12-10T03:52:56.2675183Z Version: 20261207.335.1
+Rust toolchain (pinned)	2026-12-10T03:53:13.3825072Z rustc 1.99.1 (58cf8f9c3 2026-10-13)
+WebView2 runtime of the runner	2026-12-10T03:56:25.4584818Z WebView2 Runtime (found): per machine 158.0.4370.61, per user none.
+Make the run's throw-away signing identity	2026-12-10T03:56:28.2595025Z The update key is held by Windows in CurrentUser\My (CNG, P-256, export policy None).
+Make the run's throw-away signing identity	2026-12-10T03:56:28.2734616Z A throw-away signing identity exists for this run: a root trusted on this runner only, two code-signing certificates under it and an update key held by Windows (no key exportable). Nothing of it is printed, cached or uploaded.
+Build and sign the packages	2026-12-10T03:56:28.8677582Z Version A: 0.0.65535 (lowered in this checkout only), version B: 0.1.0.
+Check the signed package (install-free, signature required)	2026-12-10T04:02:30.3506945Z All desktop MSI checks passed.
+Signed update round	2026-12-10T04:03:45.3324899Z [rig] node program yanki.exe: server collector, 4 heaps (running process); configured System.GC.Server=true
+Signed update round	2026-12-10T04:03:45.4028324Z [updatereal] the harness runs elevated (high integrity)
+Signed update round	2026-12-10T04:03:46.6936121Z [updatereal] ok   installed: msiexec 0, version 0.0.65535 installed for this user
+Signed update round	2026-12-10T04:03:46.7343235Z [updatereal] signedin: starting the installed shell
+Signed update round	2026-12-10T04:03:50.6640114Z [updatereal] ok   signedin: session answered 200 as a user: yes; application databases 1; marker written: yes; window process exit: running
+Signed update round	2026-12-10T04:03:50.9099290Z [updatereal] changedpackage: starting the installed shell
+Signed update round	2026-12-10T04:05:42.5067744Z [updatereal] ok   changedpackage: update.refused at package: sha256; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+Signed update round	2026-12-10T04:05:42.5115074Z [updatereal] unknownkey: starting the installed shell
+Signed update round	2026-12-10T04:07:33.9667955Z [updatereal] ok   unknownkey: update.refused at manifest: unknown key; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+Signed update round	2026-12-10T04:07:34.1767205Z [updatereal] othersigner: starting the installed shell
+Signed update round	2026-12-10T04:10:33.8231832Z [updatereal] ok   othersigner: update.refused at package: signer; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+Signed update round	2026-12-10T04:10:34.7871676Z [updatereal] ok   published: sign exit 0 with the run's key (not exportable, found by thumbprint); publish exit 0
+Signed update round	2026-12-10T04:10:34.8085920Z [updatereal] installrefused: starting the installed shell
+Signed update round	2026-12-10T04:13:22.6722870Z [updatereal] ok   installrefused: installer ended with 1625 after 200 ms; application open: yes; state failed: yes
+Signed update round	2026-12-10T04:13:26.0286760Z [updatereal] ok   failingpackage: YankiCiFailLate at 6599 (InstallFiles 4000, InstallFinalize 6600); package code its own; read back: as reported, one row more in CustomAction and InstallExecuteSequence, every other table as in B; exclusive access at attempt 1 after 12 ms; signed (exit 0) and its envelope signed with the run's key
+Signed update round	2026-12-10T04:13:26.0288811Z [updatereal] installfailed: starting the installed shell
+Signed update round	2026-12-10T04:15:26.9697441Z [updatereal] ok   installfailed: version A ended: ended by the installer (session-query, session-end from 270 ms, close request of an installation: yes; the page's moment 300 ms; then process.exit) (process.exit 571 ms after, process exit code 0); not registered for a restart (OwnUpdate); Windows Installer's record: failed actions YankiCiFailLate, installation status 1603; started again 2672 ms after the hand-over: version 0.0.65535, --after-update: yes, in the tray: yes, last attempt Failed; state failed: yes; one more try offered: yes; its look: not handed over again (earlier attempts failed); handed over again: no; installed file version 0.0.65535; yanki-desktop.exe processes 1
+Signed update round	2026-12-10T04:15:26.9714504Z [updatereal] positive: starting the installed shell
+Signed update round	2026-12-10T04:17:13.6238649Z [updatereal] ok   positive: A signed in before the update: yes; handed over 0.1.0 (download route devtools); version A ended: ended by the installer (session-query, session-end from 338 ms, close request of an installation: yes; the page's moment 300 ms; then process.exit) (process.exit 639 ms after, process exit code 0); not registered for a restart (OwnUpdate), seen 656 ms after the hand-over; the installer started pid 3200 (version 0.1.0), 2635 ms after the hand-over; started with --after-update: yes, in the tray: yes, installation kind user; applied 0.1.0, installed file version 0.1.0; pinned origin kept: yes; WebView2 profile kept: yes; yanki-desktop.exe processes 10 s after: 1
+Signed update round	2026-12-10T04:17:13.6245205Z [updatereal] ok   sessionkept: B (0.1.0, started by the installer) asked for its session with the signed-in user's cookie: answered 200; other session answers after the update: 0; requests of the sign-in page or a sign-in since the user was signed in: 0
+Signed update round	2026-12-10T04:17:13.6597069Z [updatereal] localdatakept: starting the installed shell
+Signed update round	2026-12-10T04:17:15.9345264Z [updatereal] ok   localdatakept: marker in IndexedDB: yes, in localStorage: yes; application databases before 1, now 1, all kept: yes; session 200, same user: yes, same session: yes; version 0.1.0
+Signed update round	2026-12-10T04:17:16.1490408Z [updatereal] olderversion: starting the installed shell
+Signed update round	2026-12-10T04:17:42.5779495Z [updatereal] ok   olderversion: update.current (offered 0.0.65535); package requests 0; handed over: no
+Signed update round	2026-12-10T04:17:43.5693840Z [updatereal] ok   uninstalled: exit 0
+Signed update round	2026-12-10T04:17:44.2116837Z [updatereal] machineclose: starting the installed shell
+Signed update round	2026-12-10T04:19:02.9557991Z [updatereal] machineclose-marker: starting the installed shell
+Signed update round	2026-12-10T04:19:05.8532805Z [updatereal] machineclose: the per-machine copy removed (msiexec /x B 0, /x A 1605)
+Signed update round	2026-12-10T04:19:05.8538433Z [updatereal] ok   machineclose: msiexec 0, installed file version 0.1.0; A ended: ended by the installer (session-query, session-end from 245 ms, close request of an installation: yes; the page's moment 274 ms; then process.exit) (process.exit 546 ms after, process exit code 0); registered for Restart Manager's restart (ok); restarted 1597 ms after msiexec started, 18 ms from its return (msiexec returned at 1579 ms): version 0.1.0, pid 4360; running 1 (pid 4360 (the restarted one): --restarted); --after-update: yes; window shown 900 ms after the restart's start, cause UpdaterRelaunch, asking for the foreground: no; the hidden page's marker after 150 ms of work: IndexedDB yes, written 172 ms after Windows's first word and -129 ms from the end of the page's moment; inside the moment: yes, localStorage yes
+Signed update round	2026-12-10T04:19:07.0169358Z [updatereal] clean-up: no product of the package was left installed; products of the package now: none; still registered: nothing; yanki-desktop.exe processes 0
+Signed update round	2026-12-10T04:19:07.0172516Z [updatereal] passed in 921.7 s
