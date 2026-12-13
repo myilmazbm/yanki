@@ -5,7 +5,7 @@ Durum (2026-12-14, kapanış denetiminin üçüncü bölümünden sonra; `m4-aud
 yeri yazılıdır. Aşağıdaki tarihli paragraflar ölçümün gidişidir; tarihleriyle olduğu gibi durur, bugünkü durum bu bloktadır.
 
 - **Satır 1 (sözleşme): sağlandı.** Her `main` doğrulamasının ve CI'ın sözleşme testleri taşır; dondurulan akışlar planın
-  1.3'ünde adlarıyla yazılıdır, doğrulamalar planın "`main` doğrulandı" girdilerindedir (son yazılı olanı `8e55a2ef`,
+  1.3'ünde adlarıyla yazılıdır, doğrulamalar planın "`main` doğrulandı" girdilerindedir (son yazılı olanı `66a64553`,
   2026-12-13: sözleşme 150 test). Bu kaydın bir bölümü değildir.
 - **Satır 2: sağlandı**, üç kanıtla (6): kesinti akışları bu kayıttadır; yüklemeden sonra önizleme web akışı F2'de ve kabuğun
   dosya akışındadır; düğüm değişimi sunucu bütünleştirme testindedir. Kesinti akışları 2026-12-09'da koştu, pay deposunun
@@ -29,7 +29,8 @@ yeri yazılıdır. Aşağıdaki tarihli paragraflar ölçümün gidişidir; tari
   istemcisi Windows Installer varsayılanı bunu reddeden bir sunucu Windows'udur, sahip o ilkenin bir koşu süresince
   değiştirilmesine yanıt vermedi (planın "`m4-lab-desktop3` birleşti" girdisi, karar 4). Laboratuvarın eklediği (13–16):
   Authenticode'un gerçek bir makinenin deposunda geçerli okunması (13.3), eski sürümün ve başka imzalayanın gerçek bir düğümle
-  reddi (13.3, 14.3), kabuğun turunun devire kadar yürümesi (14.3, 16.3), yedek ayak (16.3).
+  reddi (13.3, 14.3), kabuğun turunun devire kadar yürümesi (14.3, 16.3). Yedek ayak (16.3) yükseltilmiş bir kurulumdur
+  ve yalnız 6. satıra sayılır.
 - **Satır 6: adlı sapmalarla sağlandı.** Makine kapsamı: üç yapılandırma, ilke 0'la (13.2) ve ürünün varsayılanıyla, geri
   çekilme üzerinden (16.2); adresin ilke anahtarından okunması yalnız ilke 0'la (13.2). Kullanıcı kapsamı: kurulumlar yalnız
   yükseltilmiş. Kabuğun turu üç yapılandırmada ilke 0'la (14.3) ve doğrudan yapılandırmada varsayılanla (16.3) devire ulaştı.
@@ -53,7 +54,7 @@ yeri yazılıdır. Aşağıdaki tarihli paragraflar ölçümün gidişidir; tari
   200 dosya istemcisi) sohbetin onay ortancası 110–125 ms'ye çıktı (15.7, 4. madde): bu satırın dışındadır, M7'nin kapasite
   listesindedir.
 - **Satır 9 (web): sağlandı.** Web akışları ve ilk yük bütçesi her `main` doğrulamasında taşır (planın "`main` doğrulandı"
-  girdileri; son yazılı olanı `8e55a2ef`: 45 akış, ilk yük 247,08 / 250 kB). Bu kaydın bir bölümü değildir.
+  girdileri; son yazılı olanı `66a64553`: 45 akış, ilk yük 247,08 / 250 kB). Bu kaydın bir bölümü değildir.
 - **Satır 10: sağlandı, bir nitelemeyle ve adlı sınırlarıyla.** Kesintide yeni dosya istekleri 503 alır; gövdesi akmakta olan
   bir indirme 503 alamaz, bağlantısı kesilir; yazması bitmiş, yoldaki bir parça yine 204 alabilir (15.4: 196 parçanın 185'i
   503, 11'i 204). Gerçek bir SMB sunucusu ve iki yüz istemciyle sohbet ve hazır olma etkilenmedi (15.4). Adlı sınırlar:
@@ -1079,7 +1080,8 @@ istemcisinde koşulmadı (16.2).)*
 - Laboratuvar ayağı (gerçek bir istemci makinesi, K2b) yapılmadı; sahibin yanıtını bekliyor. *(2026-12-14: K2b
   2026-12-13'te yanıtlandı ve üç masaüstü turu koştu (13, 14, 16). 5. satıra eklediklerini 13.3, 14.3 ve 16.3 yazar:
   Authenticode'un gerçek bir makinenin deposunda geçerli okunması, eski sürümün ve başka imzalayanın gerçek bir düğümle reddi,
-  kabuğun turunun devire kadar yürümesi ve beş saniyelik izlemenin gerçek bir 1625'i yakalaması, yedek ayak. Standart
+  kabuğun turunun devire kadar yürümesi ve beş saniyelik izlemenin gerçek bir 1625'i yakalaması (16.3'ün yedek ayağı
+  yükseltilmiş bir kurulumdur ve yalnız 6. satıra sayılır). Standart
   kullanıcının ayağı yukarıdaki ilk maddenin notundaki adlı sapmadır.)*
 - Bu kayıt bir koşuyu anar; günlüğün kendisi GitHub'da süresi dolunca gider, alıntı depoda kalır.
 

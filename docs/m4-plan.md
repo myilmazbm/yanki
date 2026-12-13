@@ -2043,7 +2043,10 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      günlükten bir alıntı olarak girer (`m4-audit2-record`); CI günlüğünün süresi dolar.
   6. *Satır 7, "mesajlaşmada":* tanım ikinci kümeden önce paketin görev yazısında verilmişti (2026-12-09) ve depoya bu
      girdiyle giriyor: beş konuşma, her birinde en az 2.000 mesajlık geçmiş, sırayla açılır, her birinde on sayfa geri
-     gidilir, yirmi resim çizilir; istemci bir konuşmanın birkaç yüz mesajını yerel deposunda tutar. İlk küme (boş
+     gidilir, yirmi resim çizilir; istemci bir konuşmanın birkaç yüz mesajını yerel deposunda tutar *(2026-12-14, kapanış denetiminin üçüncü
+     bölümünden: koşudan önceki görev metni "istemci o konuşmanın birkaç yüz mesajını tutar, tek sayfayı değil" diyordu ve
+     nerede tuttuğunu söylemiyordu; bellek okunurken tutulan mesaj sayısını da istiyordu ve o sayı ölçülmedi. "Yerel
+     deposunda" okuması koşudan sonra liderin kararıdır: "`m4-desktop-budgets-history` birleşti" girdisi, karar 2)*. İlk küme (boş
      konuşmalar) tanı olarak kalır.
   7. *Satır 2:* düğüm değişimi testi yalnız gösterdiğini iddia eder (düğümler arası sunucu durumu; istemcinin
      "bitmiş parça yeniden gönderilmez"i tek düğümde kesinti koşularıyla gösterilmiştir); önizlemenin masaüstü kanıtı
@@ -2454,7 +2457,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kaldırıldı; kalan yalnız düğümde Defender geçmişinde bir öğedir.
   *10. satırın laboratuvar yarısı artık çok istekle gösterildi* ("dosya payının kesintisi sohbetin kesintisi olmaz"): 100
   yükleyen ve 100 indiren istemci sürerken dosya sunucusuna bağlantılar düşürüldü, iki kez. Payı sınırı aşan ilk çağrı
-  4,8 ve 4,9 sn'de işaretledi (4003); uçuştaki parçalar 503'ünü sessizliğin 4,8–6,0. saniyeleri arasında aldı; her sessizlikte başlayan 2.200'den
+  4,8 ve 4,9 sn'de işaretledi (4003); uçuştaki parçalar 503'ünü sessizliğin 4,8–6,0. saniyeleri arasında aldı *(2026-12-14, kapanış denetiminin üçüncü
+  bölümünden: hepsi değil; uçuştaki 196 parçanın 185'i 503, 11'i 204 aldı, çünkü onların yazması ve boşaltması bitmişti ve
+  yalnız kapanışları sınırı aştı; gövdesi akan indirmeler ise 503 alamaz, bağlantıları kesilir; kayıt 15.4)*; her sessizlikte başlayan 2.200'den
   fazla dosya isteğinin hiçbiri 1 sn'den uzun sürmedi; **sohbetin onayı ortanca 2,3 ms (en çok 248 ms), hazır olma ucu hep
   200**; depo SMB vazgeçene dek (yaklaşık 35 sn) 64 + 64 + 1 iş parçacığı tuttu, havuzun hiçbir iş parçacığı paya giden bir
   çağrıda görülmedi (iki dayanak: havuzun kendi ölçüleri ve dışarıdan alınan yığınlar; yığın aracının sınıflandırıcısı
@@ -2602,6 +2607,87 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      alımının dolması, düğüm dururken sohbet yetişme yuvası, yöneticinin mesaj kaldırmasının hız sınırı, yapılandırmayla
      kapalı OIDC kapısı; istek satırları artık yalnız düğüm günlüğündedir.
 - **`main` doğrulandı** (2026-12-13 22:00Z, `66a64553`: .NET 2.024 test ve 20 atlanan (sözleşme 150, bütünleştirme 878, arama 103, birim 814, yük araçları 79), web 45 akış, kabuk 76 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **M4 KAPANDI (2026-12-14, liderin kararı).** Kapanış denetiminin üçüncü ve son bölümü okundu, kayıt ona göre
+  düzeltildi, on iki çıkış satırının hükmü aşağıdadır. Hükümlerin tam metni ve her birinin kanıtının yeri kaydın başındaki
+  2026-12-14 tarihli durum bloğundadır (`docs/m4-measurements.md`).
+  *Denetimin üçüncü bölümü:* dört bağımsız okuyucu (dosya deposunun satırları 3 ve 10; masaüstünün satırları 5 ve 6;
+  ikinci bölümün bıraktığı 28 maddenin her biri; öteki satırlar ve kaydın durum paragrafı), her bulgu ikinci bir okuyucuya
+  çürüttürüldü: 28 bulgunun 27'si ayakta kaldı. **Hiçbir satır, taşımayan bir kanıtla "sağlandı" sayılmamıştır.** Ayakta
+  kalanların hepsi kaydın, planın ve işletim belgesinin defter tutmasıdır: durum paragrafı on iki satırın üçünde ve
+  2026-12-10'da kalmıştı; bazı bölümler sonradan değişeni tarihli not olmadan açık gösteriyordu; bazı sayılar aynı yoldaki
+  bir değişiklikten önce ölçülmüştü ve kayıt bunu söylemiyordu; işletim belgesinin "ölçüldü" dediği yerel ölçümler kaydın
+  hiçbir bölümünde yoktu. İkinci bölümün 28 maddesinin hepsinin akıbeti izlendi (kapandı ya da adıyla açık). Düzeltmeler
+  `m4-audit3-record` paketindedir (yazıldı, bağımsız okundu, düzeltildi); iki yanlış cümlem yerinde, tarihli notla
+  düzeltildi (`m4-lab4` girdisi; ikinci bölümün 6. kararındaki tanım alıntısı).
+  *Bu planın kendi girdilerinde denetimin düzelttikleri (o girdiler bu notlarla okunur):*
+  - "`m4-measure` birleşti": "değişen okumalar koşular arası yayılımın içinde" bir sonuç değil tanıdır: yapı başına tek
+    koşunun iki turu, önce soğuk sonra ılık, yabancı süreç örneklemesi yok (kayıt 4.3).
+  - `m4-lab-carryover` (11. satır): gösterilmeyenler de yazılmalıydı: günlük yedeği zinciri, Kerberos'un yalnız açık
+    kimlik bilgisiyle sınanması, tarayıcıdan sessiz Windows oturumu, OIDC.
+  - "`m4-lab-desktop` birleşti": sağlayıcının 128 MiB'a kadar "okuması" süreden çıkarımdır, algılama değil.
+  - "`m4-lab4` birleşti": karar 6'nın gösterilmeyenlerine ayrı bir dosya sunucusu, başka Windows ve SMB sürümleri ve yavaş
+    bağlantı eklenir; karar 4'ün kaçan satırı 10 ms varsayar, gerçek payda yük altında ortanca 33–36 ms ölçüldü ve deponun o
+    gecikmedeki bedeli ölçülmedi.
+  - "`m4-share-outage-polish` birleşti": üç düzeltme yalnız sınamalarla gösterildi; laboratuvar turu bu paketten önceydi.
+  - "`m4-share-writes` birleşti": 8. satırın yinelenmeme gerekçesi bu paketin G/Ç yolu için de geçerlidir (aşağıda).
+  - "`m4-lab-desktop3` birleşti": "6. satırın maddeleri ürünün varsayılanıyla da gösterilmiştir" makine kapsamı içindir
+    (adresin ilke anahtarından okunması yalnız ilke 0'la gösterildi); yedek ayak yükseltilmiş bir kurulumdur ve yalnız 6.
+    satıra sayılır (kayıtta 5. satırın listesinden çıkarıldı). Karar 1 ("dağıtım koşulu karşılandı") tek istemcide 17 ilk
+    açılışa dayanır: çözümleyicinin 14. bölümdeki erken ölümü yinelenmedi (olay yolu o durumda gösterilmedi) ve arızanın bir
+    kişinin oturumunda olup olmadığı bilinmiyor. Koşul yine karşılanmıştır: koşul, geri çekilmenin gerçek arızada görülmesiydi.
+  - "`m4-desktop-quit` birleşti": düzeltme sınama aracıyla ve koşucudaki masaüstü iş akışında gösterildi (`357ff52a`); arızanın
+    görüldüğü laboratuvar istemcisinde koşulmadı; 5 kodu hiçbir koşuda görülmedi (yalnız birim sınaması).
+  **On iki satır:**
+  1. *Sözleşme* — sağlandı.
+  2. *Yükleme kesintiden kurtulur* — sağlandı. Kesinti akışları 2026-12-09'da, deponun çağrıları kendi iş parçacıklarına
+     taşınmadan önce koştu ve yinelenmedi; **karar: yinelenmez.** Değişen, sunucuda deponun iş parçacığı düzenidir;
+     sürdürmenin mantığı ve istemci değişmedi; bugünkü kodda sunucu tarafını her doğrulamanın yükleme bütünleştirme
+     sınamaları, masaüstü iş akışının dosya senaryoları ve laboratuvarın gerçek paydaki yüz yükleyicisi taşır.
+  3. *Tarama* — sağlandı. Sağlayıcının verileni okuduğu ve 128 MiB tavanı süreden çıkarımdır, algılama değil.
+  4. *Yetki* — sağlandı.
+  5. *İmzalı güncelleme turu* — **sağlandı, adlı sapmayla.** Tur CI koşucusunda, yükseltilmiş süreçte geçer (son olarak
+     geri çekilmeyi ve çıkış düzeltmesini taşıyan kodda). **Sapma: standart kullanıcının yükseltme istemeden kurulumu ve
+     güncellemesi hiçbir yerde gösterilmedi** (koşucu yükseltilmiş; laboratuvarın istemcisi sunucu Windows'u ve Windows
+     Installer'ın oradaki varsayılanı bunu reddeder; ilkeyi bir koşu için değiştirme iznine sahipten yanıt gelmedi). İlk
+     fırsatta gösterilir: istemci Windows'lu bir makinede ya da o izinle.
+  6. *Çevrimdışı kurulum, proxy ve CA* — **sağlandı, adlı sapmalarla.** Makine kapsamında üç ağ düzeninde, ilke 0'la ve
+     ürünün varsayılanıyla (geri çekilmeyle) gösterildi. Kullanıcı kapsamındaki her kurulum yükseltilmişti; kabuğun kendi
+     turu üç düzende devire kadar, kurulum ve yeni sürümün açılışı yalnız doğrudan düzende ve yedek ayakla gösterildi.
+     Gösterilmeyenler kayıtta sayılıdır (kabuğun kendi kurucu çağrısının başarması, kurucunun yeniden başlatması, alan
+     dışı makinede form, Windows 10/11, kişinin oturumu ve ona bağlı her şey). İki genel sapma: istemci olarak sunucu
+     makineleri ve ekran başında kimsenin olmaması (sahibin 2026-12-13 sözü: "sunucu işletim sisteminde deneyin").
+  7. *Masaüstü bütçeleri* — sağlandı, iki kümeyle. Ölçülen kabuk kaynakları geri çekilmeden ve çıkış düzeltmesinden
+     eskidir; izlemenin bedeli eşli koşularla ölçüldü (ilk boyamada fark yok, ilk yanıta yaklaşık 10 ms).
+  8. *Sıcak yol korunur* — sağlandı, liderin kararıyla ve adlı sapmasıyla (koşu ve küme sınırı). Deponun iki paketinden
+     önce ölçüldü ve yinelenmedi; **karar: yinelenmez**, gerekçe iki paket için de aynıdır: sohbetin sıcak yolu depoyu hiç
+     çağırmaz ve deponun üç iş parçacığı kümesi kendisinindir, hiçbiri havuzdan değildir. M7'nin yük çalışması son yapıda
+     yeniden ölçer.
+  9. *Web* — sağlandı.
+  10. *İşletim* — **sağlandı, bir nitelemeyle.** Kesintide yeni dosya istekleri 503 alır; gövdesi akan indirme 503
+      alamaz, bağlantısı kesilir; yazması bitmiş uçuştaki parça 204 alabilir. Dosya payının kesintisi sohbetin kesintisi
+      olmadı: gerçek bir SMB sunucusu ve iki yüz istemciyle görüldü. Adlı sınırlar: sessizlik, bağlantıları düşüren bir
+      kuraldı (açık oturumda susan sunucu değil); tek düğüm; dosya sunucusu SQL makinesiydi; LocalSystem; DFS yok. Son
+      laboratuvar turundan sonra birleşen üç düzeltme yalnız sınamalarla gösterildi.
+  11. *Devreden istisnalar* — sağlandı (kaydın 9. bölümü, 9.1'in sapmalarıyla).
+  12. *Kayıt* — sağlandı: kapanış üç bölümde bağımsız okuyuculara denetletildi; bulgular düzeltildi ya da adlandırıldı.
+  **M4'ten taşınanlar (izleme listesi; hiçbiri bir çıkış satırını açık bırakmaz):**
+  - *İlk fırsatta gösterilecekler:* standart kullanıcının kurulumu ve güncellemesi (5. satırın sapması); kişinin oturumuna
+    bağlı masaüstü davranışları (tepsi, ön plan, bildirimler, kişinin oturumunda yeniden başlatma); Windows 10/11 ve alan
+    dışı makine. Gerçek kişilerle pilot bunların doğal yeridir (yeri ve kişileri sahibindir, K10).
+  - *M7'nin dayanıklılık ve yük turuna:* açık bir SMB oturumunda yanıt vermeyi bırakan sunucu, DFS, çok kanallı SMB,
+    birden çok düğüm, gMSA; geçici nesnenin boyunu baştan ayırmak (uzatan yazmayı başlatmak yük altında ortanca 33–36 ms);
+    küçük düğümde dosya trafiğinin sohbeti işlemcide sıkıştırması; 8. satırın son yapıda yeniden ölçümü; kimlik yollarının
+    istek başına yazılan kesinti satırlarının oran sınırı; kendi Uygulama günlüğü satırı olmayan dört 503 kaynağı.
+  - *Masaüstü:* motorun çökme dökümlerinin satıcısına gitmesi (web görünümü kitaplığı ayarı açınca kapatılır; her
+    kitaplık güncellemesinde bakılır); izlemenin daha ucuz bir biçimi; reddedilen güncellemenin makineye gitmeden
+    görünmesi; çalışma zamanı tabanının elle yükseltilmesi.
+  - *Sahibin kararını bekleyenler:* laboratuvarın iki makinesinde Windows'un eklediği paylaşım kuralları (kaldırılsın mı);
+    lisans kararı (sürüm etiketi ve paket dağıtımı onu bekler); pilotun yeri ve kişileri.
+  **Temizlik (K9: mesajlaşma ölçümünün veritabanı 8. satır ölçülene kadar kalırdı; satır ölçüldü ve M4 kapandı):** ölçüm
+  kümesi, LocalDB örneği, ikinci diskteki iki dosyası ve klasörü, yedeği ve koşu sırrı silinir; paketlerin çalışma ağaçları
+  ve dalları kaldırılır; laboratuvarda bizden kalan iki küçük şey (istemcideki güvenlik duvarı günlüğü, düğümdeki üç eski
+  kurulum günlüğü) ilk fırsatta silinir. Yapıldığında bu girdinin altına yazılır.
+  **Sırada:** M5 (aramalar, toplantılar, push; `docs/plan-v1.md`). Planı lider yazar; başlamadan önce sahibe sunulur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
