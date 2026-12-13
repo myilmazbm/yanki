@@ -326,13 +326,14 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"actor connections that got ResyncRequired: {actors.Count(a => a.ResyncsReceived > 0)} of {Actors} ({actors.Sum(a => a.ResyncsReceived)} frames); ResyncRequired the nodes counted: {resyncs.Describe()}"));
+            IReadOnlySet<long> retriedSendSeqs = retries.RetriedSendSeqs;
             for (int node = 0; node < watchers.Count; node++)
             {
-                var watch = new Watch(cluster, node, watcherTokens[node], conversationId, probes, baseSeq, baseRev, messageOfRev, resyncs.Describe);
+                var watch = new Watch(cluster, node, watcherTokens[node], conversationId, probes, baseSeq, baseRev, messageOfRev, retriedSendSeqs, resyncs.Describe);
                 WatchResult seen = await watch.RunAsync(watchers[node], expectedSeqs, expectedRevs, ct);
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"watcher on node {node}: {seen.Resyncs} ResyncRequired; seqs {WatchResult.Count(seen.SeqSources, Source.Live)} live, {WatchResult.Count(seen.SeqSources, Source.CatchUp)} through the history; revs {WatchResult.Count(seen.RevSources, Source.Live)} live, {WatchResult.Count(seen.RevSources, Source.CatchUp)} through /changes; {seen.LiveAfterCatchUp} live frames repeated what a catch-up had read (a client drops them)"));
+                    $"watcher on node {node}: {seen.Resyncs} ResyncRequired; seqs {WatchResult.Count(seen.SeqSources, Source.Live)} live, {WatchResult.Count(seen.SeqSources, Source.CatchUp)} through the history; revs {WatchResult.Count(seen.RevSources, Source.Live)} live, {WatchResult.Count(seen.RevSources, Source.CatchUp)} through /changes; {seen.LiveAfterCatchUp} live frames repeated what a catch-up had read (a client drops them); {seen.Rebroadcasts} re-broadcasts of retried sends"));
                 Assert.Equal(expectedSeqs, seen.SeqSources.Keys.Order());
                 Assert.Equal(expectedRevs, seen.RevSources.Keys.Order());
             }
@@ -421,7 +422,11 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     private sealed class ClientRetries
     {
         private readonly ConcurrentQueue<string> _retried = new();
+        private readonly ConcurrentDictionary<long, byte> _retriedSendSeqs = new();
         private int _count;
+
+        /// <summary>The seqs of the sends that were acked after a retry: the only ones a node may re-broadcast.</summary>
+        public IReadOnlySet<long> RetriedSendSeqs => _retriedSendSeqs.Keys.ToHashSet();
 
         public async Task<(ServerFrame Answer, string Label)> RequestAsync(FramePump actor, ClientFrame frame, string label, CancellationToken ct)
         {
@@ -434,6 +439,11 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     if (retry == 0)
                     {
                         return (answer, label);
+                    }
+
+                    if (frame.BodyCase == ClientFrame.BodyOneofCase.SendMessage && answer.BodyCase == ServerFrame.BodyOneofCase.Ack)
+                    {
+                        _retriedSendSeqs[answer.Ack.Seq] = 0;
                     }
 
                     string retried = string.Create(CultureInfo.InvariantCulture, $"{label} after {retry} retries");
@@ -517,7 +527,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     }
 
     /// <summary>What one watcher saw: the first source of every seq and rev above the baseline, each counted once.</summary>
-    private sealed record WatchResult(IReadOnlyDictionary<long, Source> SeqSources, IReadOnlyDictionary<long, Source> RevSources, int Resyncs, int LiveAfterCatchUp)
+    private sealed record WatchResult(IReadOnlyDictionary<long, Source> SeqSources, IReadOnlyDictionary<long, Source> RevSources, int Resyncs, int LiveAfterCatchUp, int Rebroadcasts)
     {
         public static int Count(IReadOnlyDictionary<long, Source> sources, Source source) => sources.Values.Count(s => s == source);
     }
@@ -530,7 +540,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     /// does after <c>GET /api/v1/sync</c>; it does not call <c>/sync</c> (the conversation is known), so the sync side of a
     /// resync (lastSeq and lastRev against the watermarks) is not checked here. It applies each page's authoritative range
     /// to its watermark and goes on with the live stream. Every seq and rev above the baseline is counted once, from where
-    /// it came first. A live frame that repeats what a catch-up already read is what a client drops (counted apart); a live
+    /// it came first. A live frame that repeats what a catch-up already read is what a client drops (counted apart), and so
+    /// is the re-broadcast of a send that an actor retried (counted apart; one of any other seq fails); a live
     /// append out of seq order or twice, a change twice live, or a seq hole held when the first resync comes, fails.
     /// The watchers are read only after the mix and the SQL checks, so every catch-up reads the final state and every
     /// live frame after it is a repeat: this covers what is read and counted (nothing skipped, nothing twice), not the
@@ -545,6 +556,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         long baseSeq,
         long baseRev,
         IReadOnlyDictionary<long, string> messageOfRev,
+        IReadOnlySet<long> retriedSendSeqs,
         Func<string> resyncReasons)
     {
         private readonly Dictionary<long, Source> _seqs = [];
@@ -559,6 +571,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         private long _lastLiveSeq;
         private int _resyncs;
         private int _liveAfterCatchUp;
+        private int _rebroadcasts;
 
         /// <summary>
         /// Reads until every expected seq and rev is in. Appends come live, gap-filled or after a resync, so the watcher waits
@@ -612,7 +625,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 await CatchUpAsync(ct);
             }
 
-            return new WatchResult(_seqs, _revs, _resyncs, _liveAfterCatchUp);
+            return new WatchResult(_seqs, _revs, _resyncs, _liveAfterCatchUp, _rebroadcasts);
         }
 
         private async Task TakeAsync(ServerFrame frame, CancellationToken ct)
@@ -641,7 +654,23 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
                 case ServerFrame.BodyOneofCase.MessageAppended when frame.MessageAppended.Message.ConversationId == conversationId:
                     long seq = frame.MessageAppended.Message.Seq;
-                    if (seq > baseSeq)
+                    if (frame.MessageAppended.Path == DeliveryPath.Rebroadcast)
+                    {
+                        // A send retried with its clientMsgId after its first attempt was stored (an UNAVAILABLE that came
+                        // after the commit) re-broadcasts the stored message (docs/protocol.md "Gönderim" step 4), outside
+                        // the seq order and whatever this node delivered before (T3 ii). A client takes it by seq; it
+                        // makes no seq of its own (the acked sets and the counters above say so). Only a retried send is
+                        // re-broadcast: any other one is a stray.
+                        Assert.True(
+                            retriedSendSeqs.Contains(seq),
+                            string.Create(CultureInfo.InvariantCulture, $"node {node}: a re-broadcast of seq {seq}, which no retried send was acked with: {frame}"));
+                        _rebroadcasts++;
+                        if (seq > baseSeq && !_seqs.ContainsKey(seq))
+                        {
+                            Count(_seqs, _seqsToCome, seq, Source.Live);
+                        }
+                    }
+                    else if (seq > baseSeq)
                     {
                         Assert.True(
                             seq > _lastLiveSeq,
