@@ -47,10 +47,13 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
         int entered = silence.Entered;
         await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.FlushAsync(ct));
+        Assert.Equal(entered, silence.Entered);
         clock.Restart();
         await writer.DisposeAsync();
         Assert.True(clock.Elapsed < Limit, $"the close was awaited for {clock.Elapsed.TotalMilliseconds:0} ms");
-        Assert.Equal(entered, silence.Entered);
+
+        // The close is posted to a worker, which may already have met the silence with it (one call, never awaited here).
+        Assert.InRange(silence.Entered, entered, entered + 1);
 
         // The server answers again: the open completes late on its worker, and the store closes the handle it got.
         silence.End(answer: true);
