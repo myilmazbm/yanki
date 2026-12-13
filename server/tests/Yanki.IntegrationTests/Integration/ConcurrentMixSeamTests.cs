@@ -137,7 +137,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 {
                     async Task<string> SendSetUpAsync(string body)
                     {
-                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, Send(conversationId, body), $"set-up actor {i} send {body}", ct);
+                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, Send(conversationId, body), $"set-up actor {i} send {body}", null, ct);
                         Ack ack = AckOf(answer, label);
                         seqOf[ack.Id] = ack.Seq;
                         return ack.Id;
@@ -146,14 +146,14 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     editable[i] = await SendSetUpAsync($"s-{i}");
                     deletable[i] = await SendSetUpAsync($"t-{i}");
                     deleted[i] = await SendSetUpAsync($"d-{i}");
-                    (ServerFrame deleteAnswer, string deleteLabel) = await retries.RequestAsync(actor, Delete(conversationId, deleted[i]), $"set-up actor {i} delete", ct);
+                    (ServerFrame deleteAnswer, string deleteLabel) = await retries.RequestAsync(actor, Delete(conversationId, deleted[i]), $"set-up actor {i} delete", null, ct);
                     deletedRevs[i] = AckOf(deleteAnswer, deleteLabel).Rev;
                 },
                 ct)));
             await Task.WhenAll(actors.Select((actor, i) => Task.Run(
                 async () =>
                 {
-                    (ServerFrame answer, string label) = await retries.RequestAsync(actor, React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), $"set-up actor {i} reaction", ct);
+                    (ServerFrame answer, string label) = await retries.RequestAsync(actor, React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), $"set-up actor {i} reaction", null, ct);
                     return AckOf(answer, label);
                 },
                 ct)));
@@ -185,6 +185,21 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             var inFlight = new int[4];
             int mostKindsAtOnce = 0;
             Step[] schedule = Enum.GetValues<Step>();
+            void InFlight(Kind kind, int delta)
+            {
+                Interlocked.Add(ref inFlight[(int)kind], delta);
+                if (delta > 0)
+                {
+                    int kinds = 0;
+                    for (int j = 0; j < inFlight.Length; j++)
+                    {
+                        kinds += Volatile.Read(ref inFlight[j]) > 0 ? 1 : 0;
+                    }
+
+                    InterlockedMax(ref mostKindsAtOnce, kinds);
+                }
+            }
+
             using var gate = new SemaphoreSlim(0, Actors);
             Task[] mixing = [.. actors.Select((actor, i) => Task.Run(
                 async () =>
@@ -195,31 +210,10 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                         Step step = schedule[(i + k) % schedule.Length];
                         (Kind kind, ClientFrame frame, string? target) = Request(step, i);
                         bool counted = step is not (Step.RefusedEditOfOthers or Step.RefusedSecondDelete or Step.RefusedReactionOnDeleted);
-                        if (counted)
-                        {
-                            Interlocked.Increment(ref inFlight[(int)kind]);
-                            int kinds = 0;
-                            for (int j = 0; j < inFlight.Length; j++)
-                            {
-                                kinds += Volatile.Read(ref inFlight[j]) > 0 ? 1 : 0;
-                            }
 
-                            InterlockedMax(ref mostKindsAtOnce, kinds);
-                        }
-
-                        ServerFrame answer;
-                        string label;
-                        try
-                        {
-                            (answer, label) = await retries.RequestAsync(actor, frame, string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}"), ct);
-                        }
-                        finally
-                        {
-                            if (counted)
-                            {
-                                Interlocked.Decrement(ref inFlight[(int)kind]);
-                            }
-                        }
+                        // Each attempt is in flight while it waits for its answer; a pause before a retry is not.
+                        Action<int>? attempt = counted ? delta => InFlight(kind, delta) : null;
+                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, frame, string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}"), attempt, ct);
 
                         switch (step)
                         {
@@ -428,11 +422,28 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         /// <summary>The seqs of the sends that were acked after a retry: the only ones a node may re-broadcast.</summary>
         public IReadOnlySet<long> RetriedSendSeqs => _retriedSendSeqs.Keys.ToHashSet();
 
-        public async Task<(ServerFrame Answer, string Label)> RequestAsync(FramePump actor, ClientFrame frame, string label, CancellationToken ct)
+        // attempt: called with +1 when an attempt is sent and -1 when its answer came (or it ended otherwise); the pauses
+        // between attempts are not in flight. A request cancelled after an UNAVAILABLE answer leaves a line naming it.
+        public async Task<(ServerFrame Answer, string Label)> RequestAsync(FramePump actor, ClientFrame frame, string label, Action<int>? attempt, CancellationToken ct)
         {
             for (int retry = 0; ; retry++)
             {
-                ServerFrame answer = await actor.RequestAsync(frame, ct);
+                ServerFrame answer;
+                attempt?.Invoke(1);
+                try
+                {
+                    answer = await actor.RequestAsync(frame, ct);
+                }
+                catch (OperationCanceledException) when (retry > 0)
+                {
+                    _retried.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{label} cancelled waiting for the answer to retry {retry}"));
+                    throw;
+                }
+                finally
+                {
+                    attempt?.Invoke(-1);
+                }
+
                 bool unavailable = answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Code == ErrorCode.Unavailable;
                 if (!unavailable || retry == MaxRetries)
                 {
@@ -452,7 +463,15 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
 
                 Interlocked.Increment(ref _count);
-                await Task.Delay(RetryPause(retry), ct);
+                try
+                {
+                    await Task.Delay(RetryPause(retry), ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    _retried.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{label} cancelled in the pause before retry {retry + 1}"));
+                    throw;
+                }
             }
         }
 
