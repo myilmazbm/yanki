@@ -51,6 +51,9 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         return TimeSpan.FromMilliseconds(ms * (1 + (0.2 * ((2 * Random.Shared.NextDouble()) - 1))));
     }
 
+    /// <summary>A change of the mix as its actor got it acked: the ack's rev is the change's own only when not retried.</summary>
+    private sealed record Change(string Target, Kind Kind, long Rev, bool Retried, string Label);
+
     /// <summary>The kinds whose overlap in time the test measures.</summary>
     private enum Kind
     {
@@ -137,7 +140,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 {
                     async Task<string> SendSetUpAsync(string body)
                     {
-                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, Send(conversationId, body), $"set-up actor {i} send {body}", null, ct);
+                        (ServerFrame answer, string label, _) = await retries.RequestAsync(actor, Send(conversationId, body), $"set-up actor {i} send {body}", null, ct);
                         Ack ack = AckOf(answer, label);
                         seqOf[ack.Id] = ack.Seq;
                         return ack.Id;
@@ -146,14 +149,14 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     editable[i] = await SendSetUpAsync($"s-{i}");
                     deletable[i] = await SendSetUpAsync($"t-{i}");
                     deleted[i] = await SendSetUpAsync($"d-{i}");
-                    (ServerFrame deleteAnswer, string deleteLabel) = await retries.RequestAsync(actor, Delete(conversationId, deleted[i]), $"set-up actor {i} delete", null, ct);
+                    (ServerFrame deleteAnswer, string deleteLabel, _) = await retries.RequestAsync(actor, Delete(conversationId, deleted[i]), $"set-up actor {i} delete", null, ct);
                     deletedRevs[i] = AckOf(deleteAnswer, deleteLabel).Rev;
                 },
                 ct)));
             await Task.WhenAll(actors.Select((actor, i) => Task.Run(
                 async () =>
                 {
-                    (ServerFrame answer, string label) = await retries.RequestAsync(actor, React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), $"set-up actor {i} reaction", null, ct);
+                    (ServerFrame answer, string label, _) = await retries.RequestAsync(actor, React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), $"set-up actor {i} reaction", null, ct);
                     return AckOf(answer, label);
                 },
                 ct)));
@@ -178,8 +181,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
             // The mix. Every actor waits at the gate, then runs its schedule from its own rotation.
             var ackedSeqs = new ConcurrentBag<long>();
-            var ackedRevs = new ConcurrentBag<long>();
-            var ackedRevsOf = new ConcurrentDictionary<string, ConcurrentBag<long>>(StringComparer.Ordinal);
+            var changes = new ConcurrentBag<Change>();
             var lastEditBody = new string[Actors];
             var refusals = new ConcurrentBag<string>();
             var inFlight = new int[4];
@@ -213,7 +215,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
                         // Each attempt is in flight while it waits for its answer; a pause before a retry is not.
                         Action<int>? attempt = counted ? delta => InFlight(kind, delta) : null;
-                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, frame, string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}"), attempt, ct);
+                        (ServerFrame answer, string label, int retried) = await retries.RequestAsync(actor, frame, string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}"), attempt, ct);
 
                         switch (step)
                         {
@@ -234,8 +236,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                             default:
                                 long rev = AckOf(answer, label).Rev;
                                 Assert.True(rev > 0, label);
-                                ackedRevs.Add(rev);
-                                ackedRevsOf.GetOrAdd(target!, _ => []).Add(rev);
+                                changes.Add(new Change(target!, kind, rev, retried > 0, label));
                                 if (kind == Kind.Edit)
                                 {
                                     // An actor's own edits run one after the other, so the later one's body is the one kept.
@@ -250,30 +251,118 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             gate.Release(Actors);
             await Task.WhenAll(mixing);
 
-            // 3 sends and 6 changes per actor; the 3 refusals per actor take nothing. An action applied twice by a retry
-            // (a send under a new clientMsgId, a change given a second rev) takes a seq or a rev no ack names: the acked sets
-            // and the counters then differ.
+            // 3 sends and 6 changes per actor; the 3 refusals per actor take nothing. A send retried with its clientMsgId is
+            // answered with its stored seq (docs/protocol.md "Gönderim" step 4), so every send's ack names its own seq; one
+            // applied twice by a retry (under a new clientMsgId) takes a seq no ack names, and the set and the counter differ.
             long[] expectedSeqs = [.. Enumerable.Range(1, 3 * Actors).Select(n => baseSeq + n)];
             long[] expectedRevs = [.. Enumerable.Range(1, 6 * Actors).Select(n => baseRev + n)];
             Assert.Equal(expectedSeqs, ackedSeqs.Order());
-            Assert.Equal(expectedRevs, ackedRevs.Order());
             Assert.Equal(3 * Actors, refusals.Count);
             Assert.Equal((expectedSeqs[^1], expectedRevs[^1]), await CountersAsync(conversation, ct));
 
             // The four kinds were in flight together, not one kind after another.
             Assert.Equal(4, mostKindsAtOnce);
 
-            // Every message: the stored rev is the highest acked for it (a change that collided with another on the same
-            // message was neither overwritten nor left the row behind a later ack, so /changes and resync see it), the
-            // body is its owner's later edit, and the reactions are exactly the ones added and not removed.
+            // Revs. A change acked at its first attempt was applied by that attempt and its ack names its own rev. A change
+            // acked after a retry may have been stored by an attempt whose answer was lost: the retry is then answered with
+            // the message's current rev (docs/protocol.md "Düzenleme" step 7, "Reaksiyon" step 5, "Silme (M3)"), which can
+            // be another actor's later change on the same message. So only first-attempt acks are taken as a change's rev:
+            // they are distinct, and the counter is exactly 6 per actor above the baseline (a change applied twice takes a
+            // seventh). Every other rev of the range is owned by a retried change of its kind on its message, as SQL holds
+            // it: an edit's or a delete's rev has its message_changes row, a message's current rev its messages row. What is
+            // left is a reaction's rev that a later change on its message overwrote; it goes to the retried reactions not
+            // yet matched, and a retried change's own ack must name a rev of its message.
+            Change[] all = [.. changes];
+            Assert.Equal(6 * Actors, all.Length);
+            Change[] firstTry = [.. all.Where(c => !c.Retried)];
+            Change[] retriedChanges = [.. all.Where(c => c.Retried)];
+            long[] twice = [.. firstTry.GroupBy(c => c.Rev).Where(g => g.Count() > 1).Select(g => g.Key).Order()];
+            Assert.True(twice.Length == 0, $"revs acked at the first attempt to more than one change: {string.Join(", ", twice)}");
+            string[] outside = [.. firstTry.Where(c => c.Rev <= baseRev || c.Rev > expectedRevs[^1]).Select(c => $"{c.Label}: rev {c.Rev}")];
+            Assert.True(outside.Length == 0, $"first-attempt acks outside the mix's revs: {string.Join("; ", outside)}");
+
             Dictionary<long, (long Rev, string? Body, bool Deleted)> stored = await MessagesAsync(conversation, ct);
+            Dictionary<long, (long Seq, Kind Kind)> changeRows = await ChangeRowsAsync(conversation, baseRev, ct);
+            Dictionary<long, string> messageOfSeq = seqOf.ToDictionary(p => p.Value, p => p.Key);
+            var currentRevOf = new Dictionary<long, string>();
+            foreach ((long seq, (long rev, _, _)) in stored.Where(p => p.Value.Rev > baseRev))
+            {
+                Assert.True(messageOfSeq.TryGetValue(seq, out string? message), $"seq {seq}, a message the mix does not change, holds rev {rev}");
+                currentRevOf.Add(rev, message);
+            }
+
+            (string? Message, Kind Kind) Evidence(long rev)
+            {
+                if (changeRows.TryGetValue(rev, out (long Seq, Kind Kind) row))
+                {
+                    Assert.True(messageOfSeq.TryGetValue(row.Seq, out string? message), $"rev {rev}: a {row.Kind} of seq {row.Seq}, a message the mix does not change");
+                    return (message, row.Kind);
+                }
+
+                return (currentRevOf.GetValueOrDefault(rev), Kind.Reaction);
+            }
+
+            var messagesOfRev = new Dictionary<long, string[]>();
+            foreach (Change c in firstTry)
+            {
+                (string? message, Kind kind) = Evidence(c.Rev);
+                Assert.True(kind == c.Kind && (message is null || message == c.Target), $"{c.Label}: acked rev {c.Rev}, which SQL holds as a {kind} of message {message}");
+                messagesOfRev.Add(c.Rev, [c.Target]);
+            }
+
+            long[] missing = [.. expectedRevs.Where(r => !messagesOfRev.ContainsKey(r))];
+            Assert.Equal(retriedChanges.Length, missing.Length);
+            Dictionary<(string Target, Kind Kind), int> unmatched = retriedChanges.GroupBy(c => (c.Target, c.Kind)).ToDictionary(g => g.Key, g => g.Count());
+            var overwritten = new List<long>();
+            foreach (long rev in missing)
+            {
+                (string? message, Kind kind) = Evidence(rev);
+                if (message is null)
+                {
+                    overwritten.Add(rev);
+                    continue;
+                }
+
+                Assert.True(
+                    unmatched.TryGetValue((message, kind), out int left) && left > 0,
+                    $"rev {rev}, a {kind} of message {message} in SQL, was acked to no change at its first attempt and no retried {kind} of that message is left to own it");
+                unmatched[(message, kind)] = left - 1;
+                messagesOfRev.Add(rev, [message]);
+            }
+
+            string[] notStored = [.. unmatched.Where(p => p.Value > 0 && p.Key.Kind != Kind.Reaction).Select(p => $"{p.Key.Kind} of {p.Key.Target}")];
+            Assert.True(notStored.Length == 0, $"retried changes whose rev SQL does not hold: {string.Join(", ", notStored)}");
+            Assert.Equal(unmatched.Values.Sum(), overwritten.Count);
+            string[] reactionCandidates = [.. unmatched.Where(p => p.Value > 0).Select(p => p.Key.Target).Distinct(StringComparer.Ordinal)];
+            foreach (long rev in overwritten)
+            {
+                messagesOfRev.Add(rev, reactionCandidates);
+            }
+
+            output.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"changes acked after a retry: {retriedChanges.Length} of {all.Length}; their revs owned through SQL: {missing.Length - overwritten.Count}, overwritten reaction revs matched by kind only: {overwritten.Count}; retried acks that named a first-attempt change's rev: {retriedChanges.Count(c => firstTry.Any(f => f.Rev == c.Rev))}"));
+
+            foreach (Change c in retriedChanges)
+            {
+                Assert.True(
+                    messagesOfRev.TryGetValue(c.Rev, out string[]? owners) && owners.Contains(c.Target, StringComparer.Ordinal),
+                    $"{c.Label}: acked rev {c.Rev}, which is no change of its message");
+            }
+
+            // Every message: the stored rev is the highest of its changes' revs (a change that collided with another on the
+            // same message was neither overwritten nor left the row behind a later ack, so /changes and resync see it), the
+            // body is its owner's later edit, and the reactions are exactly the ones added and not removed.
             ILookup<long, (string Emoji, Guid User)> reactions = await ReactionsAsync(conversation, ct);
+            ILookup<string, Change> changesOf = all.ToLookup(c => c.Target, StringComparer.Ordinal);
+            ILookup<string, long> revsOf = messagesOfRev.Where(p => p.Value.Length == 1).ToLookup(p => p.Value[0], p => p.Key, StringComparer.Ordinal);
             for (int i = 0; i < Actors; i++)
             {
                 string label = string.Create(CultureInfo.InvariantCulture, $"actor {i}");
                 (long rev, string? body, bool isDeleted) = stored[seqOf[editable[i]]];
-                Assert.Equal(5, ackedRevsOf[editable[i]].Count);
-                Assert.Equal(ackedRevsOf[editable[i]].Max(), rev);
+                Assert.Equal(5, changesOf[editable[i]].Count());
+                Assert.Equal(revsOf[editable[i]].Max(), rev);
+                Assert.True(changesOf[editable[i]].All(c => c.Rev <= rev), label);
                 Assert.False(isDeleted, label);
                 Assert.Equal(lastEditBody[i], body);
                 (string, Guid)[] expectedReactions =
@@ -285,9 +374,10 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     expectedReactions.Order(),
                     reactions[seqOf[editable[i]]].Order());
 
+                // Nothing changes a deleted message, so a retried delete's ack names the delete's rev too.
                 (rev, _, isDeleted) = stored[seqOf[deletable[i]]];
                 Assert.True(isDeleted, label);
-                Assert.Equal(ackedRevsOf[deletable[i]].Single(), rev);
+                Assert.Equal(changesOf[deletable[i]].Single().Rev, rev);
                 Assert.Empty(reactions[seqOf[deletable[i]]]);
 
                 // Refused: the already deleted message keeps its rev and takes no reaction.
@@ -306,15 +396,6 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             // since before the set-up, so a change at or below the baseline seen twice live is a stray re-broadcast. Blind
             // spot: a stray whose original set-up event this node never got (a mesh drop or a queue overflow loses live
             // frames by design) is indistinguishable from that original.
-            var messageOfRev = new Dictionary<long, string>();
-            foreach ((string message, ConcurrentBag<long> revs) in ackedRevsOf)
-            {
-                foreach (long rev in revs)
-                {
-                    messageOfRev.Add(rev, message);
-                }
-            }
-
             // Whose queues overflowed: the frames each connection received. The nodes' counter says neither where nor how many
             // frames (for queue_overflow it counts overflows that dropped frames, also those that placed no new frame).
             output.WriteLine(string.Create(
@@ -323,7 +404,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             IReadOnlySet<long> retriedSendSeqs = retries.RetriedSendSeqs;
             for (int node = 0; node < watchers.Count; node++)
             {
-                var watch = new Watch(cluster, node, watcherTokens[node], conversationId, probes, baseSeq, baseRev, messageOfRev, retriedSendSeqs, resyncs.Describe);
+                var watch = new Watch(cluster, node, watcherTokens[node], conversationId, probes, baseSeq, baseRev, messagesOfRev, retriedSendSeqs, resyncs.Describe);
                 WatchResult seen = await watch.RunAsync(watchers[node], expectedSeqs, expectedRevs, ct);
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
@@ -410,7 +491,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     /// <summary>
     /// The actors' requests as a client makes them: an <c>UNAVAILABLE</c> answer is followed, after the client's pause, by
     /// the same frame again (a send keeps its <c>clientMsgId</c>; edits, deletes and reactions are idempotent by their
-    /// content; only the rid is new, as a client's is), at most <see cref="MaxRetries"/> times. Any other answer, and the
+    /// content; only the rid is new, as a client's is), at most <see cref="MaxRetries"/> times. The answer says how many
+    /// retries it took: a change acked after a retry may be acked with its message's current rev, not its own. Any other answer, and the
     /// last one, goes to the test's assertions. Counts the retries and keeps a line per retried request.
     /// </summary>
     private sealed class ClientRetries
@@ -424,7 +506,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
         // attempt: called with +1 when an attempt is sent and -1 when its answer came (or it ended otherwise); the pauses
         // between attempts are not in flight. A request cancelled after an UNAVAILABLE answer leaves a line naming it.
-        public async Task<(ServerFrame Answer, string Label)> RequestAsync(FramePump actor, ClientFrame frame, string label, Action<int>? attempt, CancellationToken ct)
+        public async Task<(ServerFrame Answer, string Label, int Retries)> RequestAsync(FramePump actor, ClientFrame frame, string label, Action<int>? attempt, CancellationToken ct)
         {
             for (int retry = 0; ; retry++)
             {
@@ -449,7 +531,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 {
                     if (retry == 0)
                     {
-                        return (answer, label);
+                        return (answer, label, 0);
                     }
 
                     if (frame.BodyCase == ClientFrame.BodyOneofCase.SendMessage && answer.BodyCase == ServerFrame.BodyOneofCase.Ack)
@@ -459,7 +541,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
 
                     string retried = string.Create(CultureInfo.InvariantCulture, $"{label} after {retry} retries");
                     _retried.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{retried}: {Outcome(answer)}"));
-                    return (answer, retried);
+                    return (answer, retried, retry);
                 }
 
                 Interlocked.Increment(ref _count);
@@ -575,7 +657,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         long probes,
         long baseSeq,
         long baseRev,
-        IReadOnlyDictionary<long, string> messageOfRev,
+        IReadOnlyDictionary<long, string[]> messagesOfRev,
         IReadOnlySet<long> retriedSendSeqs,
         Func<string> resyncReasons)
     {
@@ -799,11 +881,13 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 }
             }
 
-            foreach ((long rev, string message) in messageOfRev.Where(p => p.Key > from && p.Key <= through && !_revs.ContainsKey(p.Key)).OrderBy(p => p.Key))
+            foreach ((long rev, string[] messages) in messagesOfRev.Where(p => p.Key > from && p.Key <= through && !_revs.ContainsKey(p.Key)).OrderBy(p => p.Key))
             {
+                // A rev whose message SQL no longer names (a reaction a later change overwrote, its change retried) has as
+                // candidates every message with such a retried reaction; any of them coming back at that rev or later is enough.
                 Assert.True(
-                    current.TryGetValue(message, out long now) && now >= rev,
-                    string.Create(CultureInfo.InvariantCulture, $"node {node}: rev {rev} (message {message}) came neither live nor through /changes after {from}"));
+                    messages.Any(m => current.TryGetValue(m, out long now) && now >= rev),
+                    string.Create(CultureInfo.InvariantCulture, $"node {node}: rev {rev} (message {string.Join(" or ", messages)}) came neither live nor through /changes after {from}"));
                 Count(_revs, _revsToCome, rev, Source.CatchUp);
             }
 
@@ -901,6 +985,31 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         }
 
         return rows.ToLookup(r => r.Seq, r => (r.Emoji, r.User));
+    }
+
+    /// <summary>The conversation's edits and deletes above <paramref name="afterRev"/> as message_changes holds them (T9).</summary>
+    private async Task<Dictionary<long, (long Seq, Kind Kind)>> ChangeRowsAsync(Guid conversation, long afterRev, CancellationToken ct)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(ct);
+        await using var command = new SqlCommand(
+            "SELECT rev, seq, kind FROM message_changes WHERE conversation_id = @c AND rev > @r;",
+            connection);
+        command.Parameters.AddWithValue("@c", conversation);
+        command.Parameters.AddWithValue("@r", afterRev);
+        var rows = new Dictionary<long, (long, Kind)>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            byte kind = reader.GetByte(2);
+            rows.Add(reader.GetInt64(0), (reader.GetInt64(1), kind switch
+            {
+                0 => Kind.Edit,
+                1 => Kind.Delete,
+                _ => throw new InvalidOperationException($"message_changes kind {kind}"),
+            }));
+        }
+
+        return rows;
     }
 
     private async Task<(long Seq, long Rev)> CountersAsync(Guid conversation, CancellationToken ct)
