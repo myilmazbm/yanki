@@ -1536,7 +1536,8 @@ değer (`count=1`).
 | 100 MiB, üç kez | **146,0 / 146,4 / 142,2 ms** | 275,7 / 281,6 / 273,0 ms | temiz (üçü) |
 | 128 MiB (134.217.728 bayt), bir kez | **175,8 ms** | 342,5 ms | temiz |
 
-Sağlayıcı çağrısının süresi arabelleğin boyutuyla doğru orantılı büyüdü (yaklaşık 0,7 GiB/sn); ön çalışmanın tavanın üstünde
+Sağlayıcı çağrısının süresi arabelleğin boyutuyla doğrusal büyüdü: çağrı başına birkaç ms sabit, sonra yaklaşık
+0,7–0,9 GiB/sn (ortancalarla 1 MiB'tan 100 MiB'a 0,7, 100'den 128 MiB'a yaklaşık 0,9 GiB/sn; sabit kısım yaklaşık 4 ms; doğru orantılı değil: 100 kat bayt yaklaşık 25 kat süre); ön çalışmanın tavanın üstünde
 gördüğü 3–5 ms'lik "okumadan geçirme" bu boyutlarda yoktur. Bu, sağlayıcının arabelleği okuduğunun süreden çıkarımıdır,
 bir algılama değildir.
 

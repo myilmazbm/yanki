@@ -2177,7 +2177,7 @@ baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 12
 Kanıt bu yüzden yalnız metindir. 2026-12-09'da (platform aynı, motor 1.1.26110.6) bu kanıt gerçek tarayıcıda geçerli oldu:
 hizmet onu ilk açılışında kendisi yaptı, 1 MiB ve 100 MiB'lık zararsız dosyalar "temiz", sınama metni "zararlı" bitti
 (`docs/m4-measurements.md` §11.4). 2026-12-13'te (aynı sürümler) sağlayıcı çağrısının kendi süresi ölçüldü
-(`yanki.files.scan_duration`): 1 MiB 6–14 ms, 100 MiB 142–146 ms, 128 MiB 176 ms; süre boyutla doğru orantılı büyür, yani
+(`yanki.files.scan_duration`): 1 MiB 6–14 ms, 100 MiB 142–146 ms, 128 MiB 176 ms; süre boyutla doğrusal büyür (birkaç ms sabit, sonra yaklaşık 0,7–0,9 GiB/sn), yani
 sağlayıcı arabelleği bu boyutlara kadar okur (süreden çıkarım). Ama son 68 baytı sınama metni olan 128 MiB'lık bir dosya
 ürünün taramasında **algılanmadı ve "temiz" bitti** (`docs/m4-measurements.md` §12.3): sağlayıcı metni arabelleğin
 sonundayken sınanan hiçbir boyutta tanımadı. Bir arabelleğin içindeki zararlı içeriğin bulunduğu, zararsız sınama metniyle gösterilemez.
