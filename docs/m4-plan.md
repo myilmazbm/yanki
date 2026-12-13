@@ -2357,6 +2357,12 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   M4'ün kapanışından önceki son laboratuvar girişlerine kalır; pay oluşturmak gerektirir (SQL makinesinde Windows'un eklediği
   paylaşım kuralları duruyor: yeni bir pay kural eklemez, öncesi ve sonrası listeyle doğrulanır; sahibin "kaldırın" yanıtı
   gelirse tur bittikten sonra hepsi birlikte kaldırılır).
+- **CI `542ebbb4`'te kırmızıydı: bir sınamanın zamanlama alt sınırı** (2026-12-13; masaüstü iş akışı yeşildi). Düşen tek
+  sınama yeni depo sınamalarından biriydi (`ShareBlobStoreSilenceTests`, "boş işçi bulamayan çağrı"): çağrının 300 ms'lik
+  sınırdan **önce** yanıtlanmadığını tam 300 ms'ye göre denetliyordu ve koşucuda 298,99 ms ölçtü. Çalışma zamanının
+  zamanlayıcıları sistemin tik'leriyle, sınama yüksek çözünürlüklü saatle sayar; ürün davranışı değişmedi. Aynı alt sınır dört
+  yerdeydi; dördü de 50 ms'lik payla denetler (sınırı hiç beklemeyen bir yanıt yine düşer). Lider düzeltti (yalnız sınama
+  dosyası), sınıf yerelde üç kez geçti. Yerel doğrulama bunu yakalamadı: aynı sınama bu makinede hep geçmişti.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
