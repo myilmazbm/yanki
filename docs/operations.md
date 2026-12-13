@@ -1895,7 +1895,12 @@ paya bakmaz. Pay erişilemezken bir denetim geçince olay **4001** (Information;
 yazılır, §12.5) yazılır ve dosya uçları yeniden çalışır; 4001 sürecin ilk geçen denetiminde de bir kez yazılır (önceki bir
 sürecin açık bıraktığı 4000'i kapatır; bir 4000'i o düğümün bir sonraki 4001'i kapatır). Bir denetim
 `ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır (ölü bir SMB payında bir dosya çağrısı çok daha
-uzun bloklanabilir; o bekleyişi istekler değil denetim öder). Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
+uzun bloklanabilir). Düğüm bunu bildikten sonra dosya istekleri 503'ü hemen alır; ama yanıt vermeyen bir dosya sunucusunda
+düğüm bir denetim aralığı artı zaman aşımı içinde öğrenir ve **o ana kadar paya dokunan istekler SMB'nin kendi süresi kadar
+bekler**, sonra 503 alır (laboratuvar, 2026-12-13: düğüm 11,9 ve 18,6 sn'de öğrendi; o arada bir indirmenin açılışı 30–33 sn,
+bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi; sohbet, `/readyz` ve iş parçacığı havuzu etkilenmedi,
+`docs/m4-measurements.md` §12.2). `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: aynı durumda 7–10 sn
+bekleyip `Root` dedi. Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
 davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir; o
 düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yoktur, §14.4).
 
@@ -1910,8 +1915,9 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
   2026-12-09; laboratuvarda durum okumaları ve açma istekleri arasında 1,6, 3,8, 8, 18 sn, sonra 30 sn ±%20 görüldü,
   `docs/m4-measurements.md` §11.3): soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede
   döner, uzun bir kesinti yarım dakikada bir küçük istektir. Bu soru düğümde her
-  zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu en geç bir denetim
-  aralığında (§13.2) öğrenir, istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu çoğu kez bir denetim
+  aralığında (§13.2) öğrenir; yanıt vermeyen bir sunucu geri geldiğinde dönüşten sonraki ilk denetim de zaman aşımına düşebilir
+  ve süre iki aralığa yaklaşır (laboratuvar, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
@@ -2163,7 +2169,11 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
 baytlık ya da daha büyük bir arabelleğin sonunda algılamadı (100 MiB ve 128 MiB dahil). Bu, sınama dosyasının kendi tanımıdır.
 Kanıt bu yüzden yalnız metindir. 2026-12-09'da (platform aynı, motor 1.1.26110.6) bu kanıt gerçek tarayıcıda geçerli oldu:
 hizmet onu ilk açılışında kendisi yaptı, 1 MiB ve 100 MiB'lık zararsız dosyalar "temiz", sınama metni "zararlı" bitti
-(`docs/m4-measurements.md` §11.4).
+(`docs/m4-measurements.md` §11.4). 2026-12-13'te (aynı sürümler) sağlayıcı çağrısının kendi süresi ölçüldü
+(`yanki.files.scan_duration`): 1 MiB 6–14 ms, 100 MiB 142–146 ms, 128 MiB 176 ms; süre boyutla doğru orantılı büyür, yani
+sağlayıcı arabelleği bu boyutlara kadar okur (süreden çıkarım). Ama son 68 baytı sınama metni olan 128 MiB'lık bir dosya
+ürünün taramasında **algılanmadı ve "temiz" bitti** (`docs/m4-measurements.md` §12.3): sağlayıcı metni arabelleğin
+sonundayken sınanan hiçbir boyutta tanımadı. Bir arabelleğin içindeki zararlı içeriğin bulunduğu, zararsız sınama metniyle gösterilemez.
 
 ### 14.2 Kurulumdan sonra operatörün yapacakları
 
@@ -2266,7 +2276,8 @@ hesabına `root\Microsoft\Windows\Defender` ad alanında okuma hakkı verin.
 (Defender'la birlikte de) Defender'ın durumu kuralı belirlemez; o zaman güvence yalnız kanıt ve en uzun ömrüdür (`doctor`
 `defenderStatus`'ta "not applicable" yazar). Durumun "açık" demesi AMSI'nin her arabelleği taradığını kanıtlamaz (onu kanıt
 kanıtlar); imza ya da motor güncellemesi kaydı değiştirmez ve durumda görünmez. AMSI'nin gerçek zamanlı koruma kapalıyken ya
-da pasif kipte ne yanıt verdiği belgelenmemiştir; laboratuvar gösterecektir (K8).
+da pasif kipte ne yanıt verdiği belgelenmemiştir ve laboratuvarda gösterilmedi (Defender'ın bir ayarını değiştirmeyi ister;
+buna izin verilmedi, `docs/m4-measurements.md` §12.6). Kuralın o durumda kanıtı geçersiz sayması bu yüzdendir.
 
 ### 14.4 `doctor`'ın `files-scanner` satırı
 
