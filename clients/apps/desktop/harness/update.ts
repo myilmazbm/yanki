@@ -6,8 +6,8 @@
 // `--test-update-trust-package`, because a signed package exists only on the CI runner), the same over the second
 // path (`--test-update-no-devtools`: WinHTTP), the start after an update, and the refusals: a changed package,
 // another signer (a file this machine already has, validly signed by somebody else, with the real check), an older
-// sequence replayed, a withdrawn release, a manifest for another product, a key the shell does not trust; and IT's
-// per-machine copy, which downloads nothing. How the installer ends while the shell watches it (the test build's
+// sequence replayed, a withdrawn release, a manifest for another product, a key the shell does not trust; IT's
+// per-machine copy, which downloads nothing; and an older version offered as the newest, refused under its own reason. How the installer ends while the shell watches it (the test build's
 // installer ends with the code `--test-update-installer-exit` gives, or keeps running): 1618 keeps the application and
 // the package and hands it over again later; 1625 keeps the application, says "failed" and offers one more try in the
 // tray menu, once a day.
@@ -534,6 +534,43 @@ export async function updateRound(ctx: Context): Promise<Record<string, unknown>
       return { state: state.state, version: state.version };
     },
   );
+
+  // 11. An older version offered as the newest (a desktop already on 0.5.0 sees 0.4.0's valid envelope): refused
+  // under its own reason with both versions, not "up to date"; nothing is requested or handed over, the state is idle.
+  const olderSince = Date.now();
+  await run(
+    'olderversion',
+    ['--test-update-version', '0.5.0', ...user, '--test-update-trust-package'],
+    async (shell) => {
+      const end = await lookEnds(shell);
+      expect(
+        end.kind === 'update.refused' &&
+          end.step === 'manifest' &&
+          end.reason === 'older than the running version' &&
+          end.offered === '0.4.0' &&
+          end.running === '0.5.0',
+        `olderversion: ${JSON.stringify(end)}`,
+      );
+      const packages = rig.front.requests.filter(
+        (r) => r.at >= olderSince && r.path.startsWith(PACKAGE_PREFIX),
+      );
+      expect(packages.length === 0, 'a package was requested');
+      expect(
+        ofKind(shell, 'update.installer-recorded').length === 0,
+        'the installer was given something',
+      );
+      expect(ofKind(shell, 'update.current').length === 0, 'also said to be up to date');
+      await shell.waitFor('update.state', (e) => e.state === 'idle' && e.t >= end.t);
+      const states = ofKind(shell, 'update.state').map((e) => e.state);
+      return {
+        step: end.step,
+        reason: end.reason,
+        offered: end.offered,
+        running: end.running,
+        states,
+      };
+    },
+  );
   return results;
 }
 
@@ -578,7 +615,9 @@ export function randomish(size: number): Uint8Array {
  *    answered as the signed-in user; nothing asked for a sign-in since `signedin`.
  * 9. `localdatakept`: B started once more with the DevTools port: the marker, the application's own database and the
  *    same user are there.
- * 10. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: nothing is downloaded.
+ * 10. `olderversion`: B running, a validly signed manifest with a higher sequence offers A: refused under its own
+ *    reason (`update.refused` at `manifest`, "older than the running version", with both versions), not "up to date";
+ *    no package is requested and nothing is handed over.
  * Then B is uninstalled. Between 6 and 7: `failingpackage` (the throw-away package that fails late, `failingPackage`)
  * and `installfailed` (A hands it over, the installation fails after A was closed, A comes back); after 10:
  * `machineclose` (a per-machine copy updated from outside: A closed in order by the installer's close request, and
@@ -1710,12 +1749,13 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
     },
   );
 
-  // 10. An older version, validly signed and offered as the newest (a higher sequence): nothing is downloaded.
+  // 10. An older version, validly signed and offered as the newest (a higher sequence): refused under its own reason
+  // (not "up to date"), with the two versions; nothing is downloaded.
   served((await signed(4, versionA, msiA)).served);
   const since = Date.now();
   await attempt(
     'olderversion',
-    `${versionA} offered to ${versionB} as the newest: not newer, nothing downloaded or handed over`,
+    `${versionA} offered to ${versionB} as the newest: update.refused at manifest (older than the running version, offered ${versionA}, running ${versionB}), no package requested, nothing handed over`,
     async () => {
       const old = start('olderversion');
       try {
@@ -1724,10 +1764,13 @@ async function updateRealCases(ctx: Context): Promise<Record<string, unknown>> {
           (r) => r.at >= since && r.path.startsWith(PACKAGE_PREFIX),
         );
         return {
-          observed: `${describe(end)}${end.offered === undefined ? '' : ` (offered ${text(end.offered)})`}; package requests ${String(packages.length)}; handed over: ${handedOver(old) ? 'yes' : 'no'}`,
+          observed: `${describe(end)}${end.offered === undefined ? '' : ` (offered ${text(end.offered)}, running ${text(end.running)})`}; package requests ${String(packages.length)}; handed over: ${handedOver(old) ? 'yes' : 'no'}`,
           ok:
-            end.kind === 'update.current' &&
+            end.kind === 'update.refused' &&
+            end.step === 'manifest' &&
+            end.reason === 'older than the running version' &&
             end.offered === versionA &&
+            end.running === versionB &&
             packages.length === 0 &&
             !handedOver(old),
         };

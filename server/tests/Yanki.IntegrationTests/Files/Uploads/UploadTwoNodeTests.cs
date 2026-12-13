@@ -18,8 +18,18 @@ namespace Yanki.IntegrationTests.Files.Uploads;
 /// <summary>
 /// M4 exit criterion 2, the node change (docs/m4-plan.md §1.3): two nodes share SQL and the share; the parts of one
 /// upload alternate between them, one part is cut by the network in the middle, one node goes away while it is receiving
-/// a part (whose resend the other node accepts) and comes back, and the complete lands on the other. Nothing finished is sent again (bytes sent ≤ file + two parts) and the stored
-/// file's SHA-256 is the source's.
+/// a part (whose resend the other node accepts) and comes back, and the complete lands on the other.
+/// What it shows is the server's state across the node change, as each node reports it: the part cut on B and the half
+/// part A was receiving when it went are not recorded (B reports part 1 only); B accepts the resend and reports parts 1
+/// and 2; A, back, reports the same and accepts part 3; the complete on B and its repeat on A answer the same attachment;
+/// the stored file's SHA-256 is the source's and the temporary object is gone. The test is the client and decides what
+/// it sends next, so it does not show that a client sends nothing finished again: that is the product client's
+/// behaviour, shown on one node by the cut flows (clients/apps/desktop/harness/cut.ts, shell and web).
+/// What it does show from the nodes' side is that a recorded part is not accepted twice across the node change
+/// (docs/protocol.md: a recorded part's second send is answered from SQL, nothing is written): every node's share is
+/// wrapped by test code that logs each write to the upload's temporary object, and once B has recorded part 2 the test
+/// sends part 1 again to B (recorded on A) and part 2 again to A, back (recorded on B); both answer 204 and no node
+/// writes into the range of part 1 or 2 from then on.
 /// </summary>
 public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFixture<YankiDatabaseFixture>
 {
@@ -47,7 +57,9 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         UploadNode? b = null;
         try
         {
-            // Node A's share tells when it writes, so the node is known to be receiving the part when it goes.
+            // Every node's share logs its writes to the temporary object (test code; the product is unchanged), and node
+            // A's tells when it writes, so the node is known to be receiving the part when it goes.
+            var writes = new WriteLog();
             WriteSignalStore? storeOfA = null;
             a = await UploadNode.StartAsync(
                 fixture.ConnectionString,
@@ -55,10 +67,10 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
                 "two-a-" + suffix,
                 "api",
                 services => services.AddSingleton<IBlobStore>(sp =>
-                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp))),
+                    storeOfA = new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp), writes)),
                 "Yanki:Server:DrainSeconds=" + (orderly ? "1" : "0"));
             _ = a.App.Services.GetRequiredService<IBlobStore>();
-            b = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-b-" + suffix);
+            b = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-b-" + suffix, "api", LoggedShare(writes));
             Guid[] users = await fixture.CreateUsersAsync(2, "two-" + suffix + "-", CancellationToken.None);
             string token = await a.IssueTokenAsync(users[0]);
             using HttpClient ownerOnA = a.Http(token);
@@ -66,21 +78,18 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             Guid conversation = await CreateGroupAsync(ownerOnA, users[1]);
 
             byte[] file = Content((2 * P) + (3 * 1024 * 1024), seed: 10);
-            long sent = 0;
             Guid id = await OpenFileAsync(ownerOnA, conversation, file.Length, "kayit.mp4", "video/mp4");
 
             // Part 1 on node A.
             Assert.Equal(204, (await PutPartAsync(ownerOnA, id, 1, Part(file, 1))).Status);
-            sent += P;
 
             // Part 2 on node B, cut by the network half way: nothing of it is recorded.
-            sent += await SendCutAsync(b.Address, token, id, 2, Part(file, 2), cutAfter: 4 * 1024 * 1024);
+            await SendCutAsync(b.Address, token, id, 2, Part(file, 2), cutAfter: 4 * 1024 * 1024);
 
             // Node A goes away while it is receiving part 2 (half of it sent, its gate held, half a range written on the
             // share): the client asks the state on node B and sends part 2 there; nothing only node A could free stops it.
             Task writing = storeOfA!.NextWrite();
-            (Task<HttpResponseMessage> onDyingNode, int half) = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2), writing);
-            sent += half;
+            Task<HttpResponseMessage> onDyingNode = await SendHalfAsync(a.Address, token, id, 2, Part(file, 2), writing);
             if (orderly)
             {
                 // A short drain (1 s), then the web server waits for the part in flight up to the shutdown time
@@ -104,14 +113,22 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             await Assert.ThrowsAnyAsync<Exception>(() => onDyingNode.WaitAsync(TimeSpan.FromSeconds(60)));
             Assert.Equal(new[] { 1 }, ReceivedParts(await GetAsync(onB, id)));
             Assert.Equal(204, (await PutPartAsync(onB, id, 2, Part(file, 2))).Status);
-            sent += P;
             Assert.Equal(new[] { 1, 2 }, ReceivedParts(await GetAsync(onB, id)));
+            int recorded = writes.Count;
 
-            // Node A is back; the client sends only what is missing, there.
-            a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix);
+            // Node A is back: it reports what node B received, and takes the part still missing.
+            a = await UploadNode.StartAsync(fixture.ConnectionString, share, "two-a-" + suffix, "api", LoggedShare(writes));
             using HttpClient onA = a.Http(token);
+            Assert.Equal(new[] { 1, 2 }, ReceivedParts(await GetAsync(onA, id)));
+
+            // A recorded part is not accepted twice across the node change: part 1 (recorded on A) sent again to B and
+            // part 2 (recorded on B) sent again to A are answered without a write.
+            Assert.Equal(204, (await PutPartAsync(onB, id, 1, Part(file, 1))).Status);
+            Assert.Equal(204, (await PutPartAsync(onA, id, 2, Part(file, 2))).Status);
             Assert.Equal(204, (await PutPartAsync(onA, id, 3, Part(file, 3))).Status);
-            sent += Part(file, 3).Length;
+            WriteLog.Write[] after = writes.Since(recorded);
+            Assert.DoesNotContain(after, w => w.Offset < 2L * P);
+            Assert.Contains(after, w => w.Offset >= 2L * P);
 
             // The complete lands on node B; its repeat on node A answers the same attachment.
             Answer completed = await CompleteAsync(onB, id);
@@ -119,7 +136,6 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             Answer repeated = await CompleteAsync(onA, id);
             Assert.Equal(completed.Body, repeated.Body);
 
-            Assert.InRange(sent, file.Length, file.Length + (2L * P));
             Assert.Equal(SHA256.HashData(file), SHA256.HashData(await File.ReadAllBytesAsync(PathOf(share, BlobKeys.Final(id)))));
             Assert.False(File.Exists(PathOf(share, BlobKeys.Temporary(id))));
         }
@@ -148,9 +164,9 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
 
     /// <summary>
     /// Sends <paramref name="cutAfter"/> bytes of a part over a connection of its own, then drops the connection (the
-    /// client cancels: the socket is closed under the request). Returns the bytes sent.
+    /// client cancels: the socket is closed under the request).
     /// </summary>
-    private static async Task<long> SendCutAsync(Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes, int cutAfter)
+    private static async Task SendCutAsync(Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes, int cutAfter)
     {
         using var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.Zero };
         using var http = new HttpClient(handler) { BaseAddress = address };
@@ -168,14 +184,13 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         await Task.Delay(200);
         await cancel.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
-        return cutAfter;
     }
 
     /// <summary>
     /// Sends half of a part over a connection of its own and keeps the request open (the client is still there; the node
-    /// is about to go). Returns the request in flight and the bytes sent.
+    /// is about to go). Returns the request in flight.
     /// </summary>
-    private static async Task<(Task<HttpResponseMessage> Sending, int Sent)> SendHalfAsync(
+    private static async Task<Task<HttpResponseMessage>> SendHalfAsync(
         Uri address, string token, Guid id, int part, ReadOnlyMemory<byte> bytes, Task nodeWrote)
     {
         var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.Zero };
@@ -192,7 +207,7 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         Task<HttpResponseMessage> sending = SendAndDisposeAsync(http, request);
         await cut.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await nodeWrote.WaitAsync(TimeSpan.FromSeconds(30)); // the node holds the part's gate and has written to the share
-        return (sending, half);
+        return sending;
 
         static async Task<HttpResponseMessage> SendAndDisposeAsync(HttpClient http, HttpRequestMessage request)
         {
@@ -204,14 +219,57 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
         }
     }
 
+    /// <summary>Registers a node's share wrapped so that its writes to the temporary object go to <paramref name="writes"/>.</summary>
+    private static Action<IServiceCollection> LoggedShare(WriteLog writes) =>
+        services => services.AddSingleton<IBlobStore>(sp =>
+            new WriteSignalStore(ActivatorUtilities.CreateInstance<ShareBlobStore>(sp), writes));
+
+    /// <summary>The writes of every node to an upload's temporary object, in the order they completed.</summary>
+    private sealed class WriteLog
+    {
+        private readonly List<Write> _writes = [];
+
+        public int Count
+        {
+            get
+            {
+                lock (_writes)
+                {
+                    return _writes.Count;
+                }
+            }
+        }
+
+        public void Add(long offset, int length)
+        {
+            lock (_writes)
+            {
+                _writes.Add(new Write(offset, length));
+            }
+        }
+
+        public Write[] Since(int index)
+        {
+            lock (_writes)
+            {
+                return _writes.Skip(index).ToArray();
+            }
+        }
+
+        public readonly record struct Write(long Offset, int Length);
+    }
+
     /// <summary>
-    /// The node's share: a local folder whose writes to an upload's temporary object complete <see cref="NextWrite"/>.
+    /// The node's share: a local folder whose writes to an upload's temporary object are logged and complete
+    /// <see cref="NextWrite"/>.
     /// </summary>
-    private sealed class WriteSignalStore(IBlobStore inner) : IBlobStore
+    private sealed class WriteSignalStore(IBlobStore inner, WriteLog log) : IBlobStore
     {
         private TaskCompletionSource _write = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool IsConfigured => inner.IsConfigured;
+
+        public WriteLog Log => log;
 
         /// <summary>A task that completes at the next write to an upload's temporary object from now on.</summary>
         public Task NextWrite()
@@ -244,6 +302,7 @@ public sealed class UploadTwoNodeTests(YankiDatabaseFixture fixture) : IClassFix
             public async ValueTask WriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
             {
                 await inner.WriteAsync(offset, data, cancellationToken);
+                store.Log.Add(offset, data.Length);
                 Volatile.Read(ref store._write).TrySetResult();
             }
 

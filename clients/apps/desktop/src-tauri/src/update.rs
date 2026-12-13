@@ -580,6 +580,12 @@ fn check(app: &AppHandle, up: &Updater, trigger: &str) -> Next {
     if let Some(accepted) = &checked.remember {
         up.log.event("update.sequence", json!({ "sequence": accepted.sequence.to_string() }));
     }
+    // Remembered like any accepted manifest (a replay of an earlier envelope stays refused), but not "up to date":
+    // the one offer that would take this desktop back.
+    if let Some(offered) = older_offer(&checked, &up.running) {
+        up.log.event("update.refused", older_fields(offered, &up.running));
+        return back("idle", None);
+    }
     let offer = match checked.verdict {
         Verdict::Install(offer) => offer,
         _ => {
@@ -793,7 +799,35 @@ fn still_offered(app: &AppHandle, up: &Updater, origin: &str, offer: &Offer) -> 
         (status, _) => return Err(format!("http {status}")),
     };
     let (checked, _) = remember(up.store.as_ref(), &bytes, &up.keys, &up.running)?;
+    // Not this package any more (the caller says so); an older version offered meanwhile is also said as what it is.
+    if let Some(offered) = older_offer(&checked, &up.running) {
+        up.log.event("update.refused", older_fields(offered, &up.running));
+    }
     Ok(same_offer(&checked.verdict, offer))
+}
+
+/// The reason of a validly signed manifest, with an accepted sequence, that offers a version older than the running
+/// one (docs/operations.md 15.7).
+const OLDER_REASON: &str = "older than the running version";
+
+/// The offered version when an accepted manifest offers a version lower than the running one: an attempt to take this
+/// desktop back, or IT publishing an earlier release again. Neither installed nor "up to date". The order is the
+/// verifier's own (`verify::parse_version`, compared as `verify::check` compares "newer"): the running version offered
+/// again, a withdrawal (no offer) and a running version that does not parse are not this.
+fn older_offer<'a>(checked: &'a verify::Checked, running: &str) -> Option<&'a str> {
+    if checked.verdict != Verdict::Nothing {
+        return None;
+    }
+    let offered = checked.offered.as_deref()?;
+    match (verify::parse_version(offered), verify::parse_version(running)) {
+        (Some(offered_version), Some(running_version)) if offered_version < running_version => Some(offered),
+        _ => None,
+    }
+}
+
+/// The `update.refused` entry of an older version offered: the step, the fixed reason and the two versions.
+fn older_fields(offered: &str, running: &str) -> serde_json::Value {
+    json!({ "step": "manifest", "reason": OLDER_REASON, "offered": offered, "running": running })
 }
 
 /// The verdict still offers exactly this package (version, address, size and hash).
@@ -1188,6 +1222,60 @@ mod tests {
         // A newer release, or the same version with other bytes.
         assert!(!same_offer(&Verdict::Install(Offer { version: "1.3.0".into(), ..offer.clone() }), &offer));
         assert!(!same_offer(&Verdict::Install(Offer { sha256: "bb".into(), ..offer.clone() }), &offer));
+    }
+
+    #[test]
+    fn an_older_version_offered_is_refused_and_the_running_one_is_current() {
+        let key = verify::tests::TestKey::new(11);
+        let keys = [key.trusted.clone()];
+        let sha = "ab".repeat(32);
+        let offering = |sequence: u64, version: &str| {
+            let checked = verify::check(
+                &key.envelope(&verify::tests::manifest(sequence, Some((version, 10, &sha)))),
+                &keys,
+                None,
+                "1.2.0",
+            );
+            (older_offer(&checked, "1.2.0").map(str::to_string), checked)
+        };
+        // Lower in each part, numerically (1.10.0 is not lower than 1.9.x, as in the verifier).
+        for version in ["1.1.65535", "0.255.255", "1.1.0"] {
+            let (older, checked) = offering(5, version);
+            assert_eq!(older.as_deref(), Some(version), "{version}");
+            // Accepted all the same: its sequence is remembered, so a replay of an earlier envelope stays refused.
+            assert_eq!(checked.remember.map(|a| a.sequence), Some(5));
+        }
+        // The running version offered again, and a newer one: not this.
+        assert_eq!(offering(5, "1.2.0").0, None);
+        assert!(matches!(offering(5, "1.10.0").1.verdict, Verdict::Install(_)));
+        assert_eq!(offering(5, "1.10.0").0, None);
+        // A withdrawal offers nothing; a refused manifest is refused for its own reason.
+        let withdrawal = verify::check(&key.envelope(&verify::tests::manifest(6, None)), &keys, None, "1.2.0");
+        assert_eq!(older_offer(&withdrawal, "1.2.0"), None);
+        let other = verify::tests::TestKey::new(12);
+        let unknown = verify::check(
+            &other.envelope(&verify::tests::manifest(7, Some(("1.1.0", 10, &sha)))),
+            &keys,
+            None,
+            "1.2.0",
+        );
+        assert_eq!(older_offer(&unknown, "1.2.0"), None);
+        // A running version that does not parse orders nothing.
+        let (_, checked) = offering(5, "1.1.0");
+        assert_eq!(older_offer(&checked, "not a version"), None);
+
+        let line = crate::log::line("update.refused", older_fields("1.1.0", "1.2.0"));
+        let entry: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            (&entry["kind"], &entry["step"], &entry["reason"], &entry["offered"], &entry["running"]),
+            (
+                &json!("update.refused"),
+                &json!("manifest"),
+                &json!("older than the running version"),
+                &json!("1.1.0"),
+                &json!("1.2.0")
+            )
+        );
     }
 
     #[test]
