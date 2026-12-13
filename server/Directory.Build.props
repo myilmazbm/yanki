@@ -27,8 +27,10 @@
        Microsoft.AspNetCore.App, Microsoft.WindowsDesktop.App) is below it, or on another major.minor line, whose own floor is set here first.
        Set to 10.0.16 on 2026-12-13 by GHSA-jhxf-6qff-p2jg (CVE-2026-128145: denial of service in JSON and CBOR
        validation, runtime 10.0.0-10.0.15 affected). Raised when a .NET servicing release fixes a vulnerability that
-       reaches a server like ours, to the release that fixes it. Framework-dependent builds, `dotnet build` and
-       `dotnet test`, and the framework-dependent tools run on the machine's runtime and are not checked. -->
+       reaches a server like ours, to the release that fixes it. Builds and tests that are not self-contained (plain
+       `dotnet build` and `dotnet test` of the solution, framework-dependent tools) run on the machine's runtime and are
+       not checked; a self-contained build of an executable (dotnet build with a runtime identifier and SelfContained
+       true) is checked like a publish. -->
   <PropertyGroup>
     <YankiMinimumRuntimeVersion>10.0.16</YankiMinimumRuntimeVersion>
   </PropertyGroup>
