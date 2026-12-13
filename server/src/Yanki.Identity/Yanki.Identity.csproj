@@ -23,6 +23,12 @@
     <PackageReference Include="System.DirectoryServices.Protocols" />
   </ItemGroup>
 
+  <!-- Not used by this project's code: lifts the Microsoft.Bcl.Cryptography the token library brings in
+       above GHSA-jhxf-6qff-p2jg (see Directory.Packages.props). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Yanki.UnitTests" />
     <InternalsVisibleTo Include="Yanki.IntegrationTests" />
