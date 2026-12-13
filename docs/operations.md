@@ -1978,7 +1978,8 @@ sayılacak (aşağıda "Sessizlikte ne okunur"). Her
   biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Okuma ve yazmanın G/Ç
   yolunda başlatılması (`m4-share-writes`; 2026-12-13, dosya önbelleğinden, boşta bir depoda, önce ve sonra altışar koşu,
   aynı oturumda iki turda): 1 MiB'lık okuma 52–106 µs'ten 67–124 µs'e (ortanca yaklaşık 72'den 89 µs'e, bir geçiş), var
-  olan baytların üzerine 1 MiB'lık yazma 99–113 µs'ten 80–144 µs'e, dosyayı uzatan 1 MiB'lık yazma 304–339 µs'ten
+  olan baytların üzerine 1 MiB'lık yazma 99–113 µs'ten 80–144 µs'e (ortanca yaklaşık 105'ten 128 µs'e: altı koşunun beşi
+  önceki her koşudan yavaş), dosyayı uzatan 1 MiB'lık yazma 304–339 µs'ten
   318–420 µs'e (ortanca 318'den 350 µs'e); 100 MiB'lık yükleme 178–336 ms'ye karşı 189–342 ms, indirme 104–158 ms'ye
   karşı 86–167 ms (ilk koşular her iki yanda en yavaşı), yani uçtan uca saçılımın içinde. **Okuyucunun önden okuması:**
   okuyucu son çağrısının baytlarını tutar ve sıralı okumada çağrısını iki katına, en çok **256 KiB**'a çıkarır (aralık
