@@ -244,6 +244,65 @@ public sealed class FileShareDoctorCheckTests(YankiDatabaseFixture fixture) : IC
         Assert.Equal(3, lines.Ids.Length);
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_check_that_cannot_run_changes_nothing_in_the_monitor_and_is_a_warning_in_doctor()
+    {
+        // m4-share-silence (D1): the check's own worker is still held by an earlier check's call over its limit. The next
+        // check does not run: the monitor keeps the status, its events and its record as they were (also when the record's
+        // minute has passed), and doctor warns instead of reporting the share.
+        Directory.CreateDirectory(_root);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var lines = new IdsLogger();
+        var status = new FileShareStatus();
+        using var silence = new SilentShare();
+        var limit = TimeSpan.FromMilliseconds(300);
+        var store = new ShareBlobStore(_root, status, workers: 2, limit, TimeProvider.System, lines) { Hook = silence };
+        string nodeId = "notrun-" + Guid.NewGuid().ToString("N")[..8];
+        var records = new FileShareCheckStore(fixture.Resolve<SqlConnectionSource>());
+        using var monitor = new FileShareMonitor(
+            store,
+            status,
+            records,
+            Options.Create(new FilesOptions { ShareUnc = _root }),
+            NodeInfo.Create(new NodeOptions { Id = nodeId, Roles = "api" }, TimeProvider.System),
+            clock,
+            lines);
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(FileShareState.Available, status.State);
+
+        // The share goes silent: the check's first call exceeds its limit and stays blocked on the lane's worker.
+        silence.Begin();
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(ShareProbeStep.Timeout, status.LastProbe!.FailedStep);
+        int[] ids = lines.Ids;
+        Assert.Equal(YankiLogEventIds.FilesStoreFirst, ids[^1]);
+        FileShareCheck recorded = (await records.ReadAsync(nodeId, CancellationToken.None))!.Value.Check;
+        Assert.Equal(ShareProbeStep.Timeout, recorded.FailedStep);
+
+        // The next check cannot run: nothing changes, although the record's minute has passed.
+        clock.Advance(FileShareMonitor.RecordInterval + TimeSpan.FromSeconds(1));
+        var took = System.Diagnostics.Stopwatch.StartNew();
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.True(took.Elapsed < limit, $"the check waited {took.Elapsed.TotalMilliseconds:0} ms");
+        Assert.Equal((FileShareState.Unavailable, (ShareProbeStep?)ShareProbeStep.Timeout), (status.State, status.LastProbe!.FailedStep));
+        Assert.Equal(ids, lines.Ids);
+        FileShareCheck after = (await records.ReadAsync(nodeId, CancellationToken.None))!.Value.Check;
+        Assert.Equal((recorded.CheckedAt, recorded.FailedStep), (after.CheckedAt, after.FailedStep));
+
+        // doctor in the same state: a warning, not a finding about the share.
+        (FileShareDoctorCheck doctor, _, _) = Create(_root, store);
+        DoctorResult warned = await doctor.RunAsync(CancellationToken.None);
+        Assert.Equal(DoctorSeverity.Warning, warned.Severity);
+        Assert.Contains("was not checked", warned.Message, StringComparison.Ordinal);
+        Assert.False(warned.Details!.ContainsKey("failedStep"));
+
+        silence.End(answer: true);
+        await WaitForAsync(() => store.CheckLane is { Held: 0, Posted: 0, Busy: 0 });
+        await monitor.ProbeOnceAsync(timeout, CancellationToken.None);
+        Assert.Equal(FileShareState.Available, status.State);
+    }
+
     private static async Task<FileShareCheck> WaitForRowAsync(FileShareCheckStore records, string nodeId, Func<FileShareCheck, bool> condition)
     {
         DateTime giveUp = DateTime.UtcNow.AddSeconds(30);

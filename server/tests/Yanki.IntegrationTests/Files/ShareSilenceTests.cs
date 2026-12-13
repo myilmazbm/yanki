@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -200,6 +201,12 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         Assert.InRange(run.MaxBlocked, 1, workers + ShareBlobStore.CheckLaneWorkers);
         Assert.InRange(run.WorkerThreadsMax, 1, workers);
         Assert.InRange(run.CheckLaneThreadsMax, 0, ShareBlobStore.CheckLaneWorkers);
+
+        // The laboratory reads the store's workers in use from the node's own meter (D4): the gauge the host builds shows the
+        // silent share holding the request workers, and the check's lane at most its one worker.
+        PoolSample[] silent = run.Samples.Pool.Where(p => run.Samples.Phase(p.At) == "silence").ToArray();
+        Assert.InRange(silent.Max(p => p.RequestWorkers), 1, workers);
+        Assert.InRange(silent.Max(p => p.CheckWorkers), 0, ShareBlobStore.CheckLaneWorkers);
         Assert.Equal((HttpStatusCode.OK, 201), (run.DownloadAfter, run.OpenAfter));
     }
 
@@ -267,7 +274,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             Task chat = ChatLoopAsync(alice, bob, conversation, samples, stop.Token);
             Task ready = ProbeLoopAsync(anonymous, "/readyz", samples.Ready, samples, stop.Token);
             Task health = ProbeLoopAsync(anonymous, "/healthz", samples.Health, samples, stop.Token);
-            var sampler = new Thread(() => samples.SamplePool(silence, stop.Token)) { IsBackground = true, Name = "silence-sampler" };
+            using var gauge = new WorkersGauge(node.App.Services.GetRequiredService<IMeterFactory>());
+            var sampler = new Thread(() => samples.SamplePool(silence, gauge, stop.Token)) { IsBackground = true, Name = "silence-sampler" };
             sampler.Start();
 
             // Before: three seconds of a healthy share.
@@ -430,7 +438,55 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
 
     private sealed record ProbeSample(TimeSpan At, TimeSpan Took, int Status);
 
-    private sealed record PoolSample(TimeSpan At, int Threads, long Queue, int ProcessThreads, int Blocked);
+    /// <summary>Reads <see cref="ShareBlobStore.WorkersInUseInstrument"/> of one node (its own meter factory), by lane.</summary>
+    private sealed class WorkersGauge : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private int _requests = -1;
+        private int _check = -1;
+
+        public WorkersGauge(IMeterFactory node)
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Scope == node && instrument.Name == ShareBlobStore.WorkersInUseInstrument)
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<int>((_, value, tags, _) =>
+            {
+                foreach (KeyValuePair<string, object?> tag in tags)
+                {
+                    if (tag.Key == "lane")
+                    {
+                        if ((string?)tag.Value == "requests")
+                        {
+                            _requests = value;
+                        }
+                        else
+                        {
+                            _check = value;
+                        }
+                    }
+                }
+            });
+            _listener.Start();
+        }
+
+        /// <summary>The gauge now; -1 for a lane it did not report.</summary>
+        public (int Requests, int Check) Read()
+        {
+            _requests = -1;
+            _check = -1;
+            _listener.RecordObservableInstruments();
+            return (_requests, _check);
+        }
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    private sealed record PoolSample(TimeSpan At, int Threads, long Queue, int ProcessThreads, int Blocked, int RequestWorkers, int CheckWorkers);
 
     /// <summary>Everything sampled in one run, on one clock.</summary>
     private sealed class Samples(Stopwatch clock)
@@ -450,13 +506,14 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         public ConcurrentBag<PoolSample> Pool { get; } = [];
 
         /// <summary>On its own thread (not the pool's): the pool, the process's threads and the share's blocked threads every 100 ms.</summary>
-        public void SamplePool(SilentShare silence, CancellationToken ct)
+        public void SamplePool(SilentShare silence, WorkersGauge gauge, CancellationToken ct)
         {
             using var process = Process.GetCurrentProcess();
             while (!ct.IsCancellationRequested)
             {
                 process.Refresh();
-                Pool.Add(new PoolSample(clock.Elapsed, ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount, process.Threads.Count, silence.Blocked));
+                (int requestWorkers, int checkWorkers) = gauge.Read();
+                Pool.Add(new PoolSample(clock.Elapsed, ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount, process.Threads.Count, silence.Blocked, requestWorkers, checkWorkers));
                 ct.WaitHandle.WaitOne(100);
             }
         }
@@ -492,7 +549,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 PoolSample[] pool = Samples.Pool.Where(p => Samples.Phase(p.At) == phase).ToArray();
                 if (pool.Length > 0)
                 {
-                    text.Append(CultureInfo.InvariantCulture, $"{phase,-8} pool threads max {pool.Max(p => p.Threads)} (first {pool.MinBy(p => p.At)!.Threads}), queue max {pool.Max(p => p.Queue)}, process threads max {pool.Max(p => p.ProcessThreads)}, share-blocked threads max {pool.Max(p => p.Blocked)}\n");
+                    text.Append(CultureInfo.InvariantCulture, $"{phase,-8} pool threads max {pool.Max(p => p.Threads)} (first {pool.MinBy(p => p.At)!.Threads}), queue max {pool.Max(p => p.Queue)}, process threads max {pool.Max(p => p.ProcessThreads)}, share-blocked threads max {pool.Max(p => p.Blocked)}, store workers in use (gauge) max {pool.Max(p => p.RequestWorkers)} requests and {pool.Max(p => p.CheckWorkers)} check\n");
                 }
             }
 
