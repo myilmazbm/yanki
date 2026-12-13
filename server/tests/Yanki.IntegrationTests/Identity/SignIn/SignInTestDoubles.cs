@@ -127,12 +127,15 @@ internal sealed class FakeDirectoryUserResolver : IDirectoryUserResolver
 
     public bool Throw { get; set; }
 
+    /// <summary>What a lookup throws while <see cref="Throw"/> is set: by default the directory area's own "unavailable".</summary>
+    public Exception Failure { get; set; } = new Yanki.Identity.Directory.DirectoryUnavailableException("directory down");
+
     public ValueTask<DirectoryUser?> FindBySidAsync(string sid, CancellationToken cancellationToken)
     {
         Lookups.Enqueue(sid);
         if (Throw)
         {
-            throw new InvalidOperationException("directory down");
+            throw Failure;
         }
 
         return ValueTask.FromResult(BySid.TryGetValue(sid, out DirectoryUser? user) ? user : null);

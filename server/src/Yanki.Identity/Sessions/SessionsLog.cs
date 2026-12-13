@@ -46,9 +46,22 @@ internal static partial class SessionsLog
         Message = "The session sweep failed; it runs again at the next interval.")]
     public static partial void SweepFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 2109, Level = LogLevel.Warning,
+    /// <summary>
+    /// Warning for an exception the lookup expects from SQL (<see cref="DependencyFailures.IsExpectedFromSql"/>), Error for
+    /// any other (m4-closing-debts, D1); one event id, its level given per call.
+    /// </summary>
+    [LoggerMessage(EventId = 2109,
         Message = "Session lookup is temporarily unavailable; the request is answered 503.")]
-    public static partial void LookupUnavailable(ILogger logger, Exception exception);
+    public static partial void LookupUnavailable(ILogger logger, LogLevel level, Exception exception);
+
+    /// <summary>
+    /// <see cref="LookupUnavailable(ILogger, LogLevel, Exception)"/> at the level the exception calls for.
+    /// </summary>
+    public static void LookupUnavailable(ILogger logger, Exception exception)
+    {
+        LogLevel level = DependencyFailures.LevelOf(DependencyFailures.IsExpectedFromSql(exception));
+        LookupUnavailable(logger, level, exception);
+    }
 
     [LoggerMessage(EventId = 2110, Level = LogLevel.Debug,
         Message = "Session cookie ignored on {Method}: the request's Origin is not allowed.")]

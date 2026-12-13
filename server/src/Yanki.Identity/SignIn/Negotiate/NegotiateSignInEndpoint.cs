@@ -192,7 +192,14 @@ internal static partial class NegotiateSignInEndpoint
         }
         catch (Exception ex)
         {
-            LogDirectoryUnavailable(logger, ex.GetType().Name);
+            // 503 either way (fail closed). An exception of the directory, SQL, a time-out or a cancellation
+            // (DependencyFailures) is logged at Warning by its type only; any other is a defect of ours and is logged at
+            // Error with its type and stack trace, never its message (m4-closing-debts, D1).
+            string exceptionType = ex.GetType().Name;
+            bool expected = DependencyFailures.IsExpectedFromDirectory(ex);
+            LogLevel level = DependencyFailures.LevelOf(expected);
+            Exception? logged = expected ? null : DependencyFailures.WithoutMessages(ex);
+            LogDirectoryUnavailable(logger, level, exceptionType, logged);
             return (false, null);
         }
     }
@@ -230,8 +237,9 @@ internal static partial class NegotiateSignInEndpoint
     [LoggerMessage(EventId = 2414, Level = LogLevel.Debug, Message = "Negotiate sign-in over {Protocol}: asking the client to retry on HTTP/1.1.")]
     private static partial void LogDowngrade(ILogger logger, string protocol);
 
-    [LoggerMessage(EventId = 2415, Level = LogLevel.Warning, Message = "Negotiate sign-in could not resolve the user ({ExceptionType}).")]
-    private static partial void LogDirectoryUnavailable(ILogger logger, string exceptionType);
+    /// <summary>Warning for the directory's own failures, Error (type and stack trace, no message) for an unexpected one (D1).</summary>
+    [LoggerMessage(EventId = 2415, Message = "Negotiate sign-in could not resolve the user ({ExceptionType}).")]
+    private static partial void LogDirectoryUnavailable(ILogger logger, LogLevel level, string exceptionType, Exception? exception);
 
     [LoggerMessage(EventId = 2416, Level = LogLevel.Error, Message = "Negotiate sign-in is not available: {Service} is not registered.")]
     private static partial void LogNotConfigured(ILogger logger, string service);

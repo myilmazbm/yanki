@@ -67,6 +67,8 @@ internal sealed class SessionAuthenticationHandler(
         }
         catch (Exception ex) when (ex is TimeoutException or Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
         {
+            // 503 either way (fail closed); the line is Warning for what SQL and the lookup's own "not yet" throw and Error,
+            // with the exception, for an InvalidOperationException of any other code (DependencyFailures).
             SessionsLog.LookupUnavailable(Logger, ex);
             _unavailable = true;
             return AuthenticateResult.Fail("The session could not be checked right now.");
