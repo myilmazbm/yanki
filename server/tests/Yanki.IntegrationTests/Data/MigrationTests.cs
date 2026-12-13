@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Data;
 using Yanki.Core.Diagnostics;
 using Yanki.Data;
@@ -193,10 +194,24 @@ public sealed class MigrationTests(YankiDatabaseFixture fixture) : IClassFixture
         // "did not answer within 2 s".
         string database = "yanki_missing_" + Guid.NewGuid().ToString("N");
         var builder = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = database, ConnectTimeout = 15 };
-        var check = new SqlHealthCheck(new SqlConnectionSource(
-            Options.Create(new DatabaseOptions { ConnectionString = builder.ConnectionString })));
+        var connections = new SqlConnectionSource(Options.Create(new DatabaseOptions { ConnectionString = builder.ConnectionString }));
 
-        var result = await check.CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
+        // The two seconds are the product's readiness budget, not the test's. On a busy machine the open that learns the
+        // cause can outlast them too; the probe then answers "did not answer within 2 s", and the node asks again on the
+        // first probe after the cause window. The test probes as the node does, on a fake clock moved past the window, at
+        // most three times; any other answer is asserted at once.
+        var clock = new FakeTimeProvider();
+        HealthCheckResult result = default;
+        for (int probe = 1; probe <= 3; probe++)
+        {
+            result = await new SqlHealthCheck(connections, timeProvider: clock).CheckHealthAsync(new HealthCheckContext(), CancellationToken.None);
+            if (result.Description?.Contains("did not answer within", StringComparison.Ordinal) != true)
+            {
+                break;
+            }
+
+            clock.Advance(SqlHealthCheck.CauseWindow + TimeSpan.FromSeconds(1));
+        }
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Contains("SQL error 4060", result.Description, StringComparison.Ordinal);
