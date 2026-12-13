@@ -1928,8 +1928,11 @@ boşaltma, kapatma ve öteki çağrılar; `ShareCallWorkers` kadar), G/Ç yolu (
 `ShareCallWorkers` kadar, böylece bir okuma ya da yazma hiçbir zaman bir boşaltmanın arkasında beklemez) ve denetimin
 işçisi (bir). Susan bir sunucunun tutabileceği iş parçacığı en çok `2 × ShareCallWorkers + 1`'dir (varsayılanla 129).
 Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) iş parçacığı
-tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir; SMB istemcisinin susan bir sunucuya karşı böyle davranıp
-davranmadığı bilinmiyor, ama artık sonucu değiştirmez: G/Ç beklemeye geçerse işçi hemen serbest kalır ve tamamlanma iş
+tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir. Laboratuvarın tek SMB sunucusunda (2026-12-13, Windows
+Server 2025, `docs/m4-measurements.md` §15.2) hiçbir okuma ya da yazma çağrının içinde tamamlanmadı, ama G/Ç'yi **başlatan
+çağrı** bloklanabildi: sağlıklı payda dosyayı uzatan 1 MiB'lık yazmanınki boşta yaklaşık 1 ms, yük altında ortanca 33–36 ms
+(en çok 115 ms) sürdü; bağlantısı kopan susan sunucuda, sessizlikten önce açılmış bir dosyada ilk uzatan yazmayı ve okumaları
+başlatan çağrılar 16,5–33 sn bloklandı (üzerine yazma hemen beklemeye geçti). Bu sonucu değiştirmez: G/Ç beklemeye geçerse işçi hemen serbest kalır ve tamamlanma iş
 parçacığı tutmadan beklenir; çağrı eşzamanlı takılırsa takılan isteğin değil G/Ç yolunun iş parçacığıdır, yani öteki çağrılar
 gibi yolun sınırına ve `workers_in_use{lane=io}`'ya sayılır, sınırda 503 verdirir ve payı işaretler (başlatma ile tamamlanma birlikte
 tek bir sınırın içindedir). Boş işçi bulamayan bir okuma ya da yazma payı işaretlemez ve dosyayı bozuk saymaz; sınırı aşan
@@ -1945,10 +1948,13 @@ isteği 503'ünü en geç 2,06 sn'de aldı, düğüm kendiliğinden toparlandı.
 parçacığında başlatan yapıda (`m4-share-writes`'tan önce) düşer: aynı gün 32 yazma havuzun iş parçacığını tuttu, sohbetin
 onayı ve hazır olma ucu 6,6 sn'ye çıktı, havuz kuyruğu 296 oldu, parçalar yanıtlarını 10 sn sonra aldı (bir önceki
 denemede 45 yazma, 8,7 sn, kuyruk 263).
-**Laboratuvara kalan:** gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi; SMB istemcisinin uzatan yazmayı
-gerçekten eşzamanlı tamamlayıp tamamlamadığı ve çağrıların gerçek bekleme süreleri laboratuvarın çok istekli tekrarında
-sayılacak (aşağıda "Sessizlikte ne okunur"). Her
-çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
+**Gerçek bir SMB sunucusunda, çok istekle** (laboratuvar, 2026-12-13, tek düğüm, 200 istemci yüklerken iki sessizlik;
+`docs/m4-measurements.md` §15.4): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki parçalar en
+geç 6,0 sn'de 503 aldı, her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; G/Ç yolunun 64 işçisi
+yazmayı başlatırken, isteklerin yolundan 37–41'i tutamaç kapatırken SMB'nin kendi süresince (yaklaşık 34 sn) bloklandı
+(64 + 64 + 1), yığınların anlık görüntülerinde hiçbir havuz iş parçacığı paya giden bir çağrıda görülmedi; sohbetin onayı
+sessizlikte ortanca 2,3 ms, düğüm kendiliğinden döndü. Gövdesi akan indirmeler 503 değil, bağlantının kesilmesini aldı (§13.3).
+Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
 - Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
   hemen yazar (`failedStep: Timeout`), olay **4003** (Warning) hangi çağrının aştığını söyler (durum değişiminde bir kez).
@@ -2033,7 +2039,10 @@ sayılacak (aşağıda "Sessizlikte ne okunur"). Her
   boşaltmalarla 200 istemci dalgalar halinde ilerlediği için bu, parçayı bir sonraki dalgaya kaydırır (koşuların
   ortancaları kümelenir: önce 1,7–1,8 ve 2,1–2,2 sn, sonra 2,1–2,2 ve 3,2–3,3 sn). Gecikmesiz aynı satır kaçmaz (tek
   koşudaki 2.266 ms dışında). Ayarlanmadı; liderin kararı.
-  **Gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi** (yukarıda "Laboratuvara kalan").
+  **Gerçek bir SMB payında** (laboratuvar, 2026-12-13, 100 yükleyen ve 100 indiren istemci, düğüm iki işlemcili ve yükün
+  sınırı oydu; `docs/m4-measurements.md` §15.3): 8 MiB'lık boşaltma boşta yaklaşık 6 ms, bu yük altında ortanca 10–68 ms, en
+  çok 205 ms sürdü (tablonun +200 ms satırının altında); denetimlerin hepsi geçti (ortanca 1,3 sn, en çok 2,6 sn), işçi yokluğundan 503 yoktu,
+  G/Ç yolu sınırına (64) değdi, istekler yolu en çok 45.
 
   Denetimin süresi yalnız kendi boşaltmasıdır, istek sayısından bağımsızdır (eski düzende, 16 işçi ve ortak sırayla, 200
   istemci ve 500 ms'de her denetim düşmüş, 38 istek işçi yokluğundan 503 almıştı). **Ne zaman değiştirilir:** sağlıklı ama
@@ -2067,7 +2076,8 @@ sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bit
 23 ms, `/readyz` en çok 1 ms, kuyruk en çok 4, her dosya isteği 5,0–5,1 sn'de 503 aldı ve depo en çok 16 iş parçacığı tuttu.
 64 işçiyle aynı 200 istek: gönderim onayı en çok 2,6 ms, `/readyz` en çok 3,6 ms, havuzun kuyruğu en çok 4, her dosya isteği
 5,03–5,07 sn'de 503, susan sunucu en çok 65 iş parçacığı tuttu (64 istek işçisi ve denetimin işçisi), hiçbiri havuzdan
-değildi; düğüm kendiliğinden döndü. Laboratuvarda çok istekli bir tekrar henüz yapılmadı.
+değildi; düğüm kendiliğinden döndü. Laboratuvarda gerçek bir SMB sunucusuyla 200 istemcilik yük altında iki kez tekrarlandı
+(yukarıda "Gerçek bir SMB sunucusunda, çok istekle"; `docs/m4-measurements.md` §15.4).
 
 `doctor`'ın kendi kimliğiyle denetimi de aynı depodan, denetimin kendi işçisinde geçer: her çağrısı aynı sınırla koşar,
 susan bir sunucuda en geç bir sınırda `Timeout` der (işçisi boştadır; bu değişiklikten önce sınırsızdı; laboratuvarda
@@ -2093,11 +2103,17 @@ SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsız
   işçisinde ve sınırla koşar, istek çağrıları onu tutamaz; ama önceki bir denetimin sınırı aşan çağrısı o işçide hâlâ
   bloklanmışsa sonraki denetimler çalışamaz (durumu değiştirmezler, pay erişilemez kalır), ta ki o çağrı dönene kadar
   (sınırı SMB'nin kendi zaman aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı
-  daha (bu değişiklikten önceki laboratuvar turu, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  daha (bu değişiklikten önceki laboratuvar turu, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2). Bloklanmış
+  bir denetim olmadan da bir aralıktan uzun sürebilir: laboratuvarın çok istekli turunda kural kalktığında denetimin işçisi
+  boştaydı, düğüm dönüşü yine 15,1 ve 25,9 sn sonra öğrendi; dönüşten sonraki ilk denetim de geçmeyebilir, nedeni logda
+  görünmez (`docs/m4-measurements.md` §15.4). İstemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
-- İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. 503 yetki ve
+- İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. Yanıtının
+  gövdesi akmakta olan bir indirme 503 alamaz: okuması sınırı aşınca bağlantısı kesilir ve istemci yarıda kalmış bir aktarım
+  görür (laboratuvarda sessizliğin başında yoldaki 100 indirmenin hepsi 4,9–5,4. saniyede kesildi, `docs/m4-measurements.md`
+  §15.4). 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
