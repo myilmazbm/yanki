@@ -65,7 +65,9 @@ yeri yazılıdır. Aşağıdaki tarihli paragraflar ölçümün gidişidir; tari
   Kerberos yalnız açık kimlik bilgileriyle, `kerberos-ticket` denetimi atlandı (9.5 (a)); tarayıcıdan sessiz Windows oturumu
   ve OIDC (planın "`m4-lab-carryover` birleşti" girdisi).
 - **Satır 12: bu denetimle sağlandı.** Kapanış denetimi üç bölümdür (2026-12-06, 2026-12-10, 2026-12-14); üçüncü bölümün
-  bulguları bu kayıtta ve işletim belgesinde düzeltildi ya da adlandırıldı.
+  bulgularının kayda ve işletim belgesine düşenleri burada düzeltildi ya da adlandırıldı; planda kalanlar (C2, A4 ve A8'in
+  plan cümleleri, C1'in plandaki aktarımı, B5, `m4-closing-debts`'in birleşme girdisi) liderin planındaki kapanış
+  girdisindedir.
 
 Bu kaydın bölümleri: 1–8 bu makinedeki kayıtlı ölçümler ve CI turu, 9–16 laboratuvar, 17 işletim belgesinin andığı ve
 başka bölümde olmayan yerel ölçümler (2026-12-14'te eklendi).
@@ -92,8 +94,9 @@ birinci küme tanı olarak kalır, planın "Kapanış denetimi, ikinci bölüm" 
 girdisindedir (`docs/m4-plan.md`, 2026-12-10; başlığı "Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da
 gerekçeleriyle buraya yazıldı …)"); kayıt onları bu girdiyle anar. Bu kayıtta yazılmayan: laboratuvar bölümlerinin açık
 kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir. *(2026-12-14, kapanış
-denetiminin üçüncü bölümünden: bu paragraf yalnız 8, 2 ve 7. satırlara hükmeder. Laboratuvar bölümleri artık 9–16'dır ve her
-birinin kendi "Gösterilmeyenler"i ile "Kriterlerin durumu" vardır; on iki satırın bugünkü durumu en üstteki 2026-12-14
+denetiminin üçüncü bölümünden: bu paragraf yalnız 8, 2 ve 7. satırlara hükmeder. Laboratuvar bölümleri artık 9–16'dır; açık
+kalanlar bölümlerin kendi alt bölümlerindedir (11.5, 12.6, 13.6–13.7, 14.6, 15.6, 16.4), 9 ve 10'un böyle ayrı bir alt
+bölümü yoktur; on iki satırın bugünkü durumu en üstteki 2026-12-14
 bloğundadır.)*
 
 Durum (2026-12-09, `m4-measure` bölüm A): kayıtlı sıranın veri adımları yapıldı. Yedek alındı ve doğrulandı, "önce" ve
