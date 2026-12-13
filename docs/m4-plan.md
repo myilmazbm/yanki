@@ -2557,6 +2557,24 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   Zararlı dosya geçişinin iki okumasının ayrı ayrı 5.000'lik sınırı (belge "en çok 5.000" der) aynı pakette belgede
   düzeltilir.
 - **`main` doğrulandı** (2026-12-13 20:51Z, `d19201ab`: .NET 2.018 test ve 20 atlanan (sözleşme 150, bütünleştirme 874, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **`m4-desktop-quit` birleşti: çalışan uygulama yokken `--quit` hemen ve 0 ile biter** (yazıldı, bağımsız okundu,
+  düzeltildi; "`m4-lab-desktop3` birleşti" girdisinin 3. kararı). `--quit` başında tek örnek kilidini bir kez okur; kilit
+  yoksa bir satır yazar ve Tauri, pencere ya da web görünümü kurulmadan çıkar (bu makinede yaklaşık 20 ms; taze ikilinin ilk
+  açılışında 175 ms). Bekçi yalnız kilit görüldüğünde kurulur. *Laboratuvardaki neden:* uygulamanın kendi çıkışı olay
+  döngüsüne yalnız bir uyandırma iletisi yollar ve iletinin ulaştığını hiçbir şey denetlemez; kişisiz oturumda hangi halkanın
+  koptuğu o istemci olmadan bilinemez, yol artık ona bağlı değildir.
+  *Okuyucunun bulduğu:* kilit var ama açılamıyorsa (uygulama başka bir yetkiyle çalışıyor: yükseltilmiş kabuk, standart
+  kullanıcının `--quit`'i) ilk hal bunu "çalışan yok" sayıp 0 ile bitiyordu. Düzeltildi: kendi satırı
+  (`instance.quit-denied`) ve sıfırdan farklı bir kod; olağan bir açılış ise eskisi gibi ilk örnek olur.
+  **Liderin kararı:** bu durumun **kendi çıkış kodu vardır, 5.** 0 değil (uygulama hâlâ çalışıyor), devrin 4'ü de değil
+  (4, ulaşılan uygulamanın sekiz saniyede yanıt vermemesidir; burada beklemek yaramaz, komut uygulamanın yetkisiyle yeniden
+  verilir). İşletim belgesi 17 üç kodu söyler.
+  *Yanında:* günlük bir satırı ve satır sonunu tek yazmayla yazar (iki süreç aynı dosyaya eklerken satırlar karışmasın);
+  `resolver.rs`'in açıklaması süre tetiğiyle olay tetiğini ayırır. *`useraddress` senaryosunun bu makinede düşmesi:* düşen
+  koşuların günlüklerinde aranan satır vardı; sınama aracı kendi saatini kabuğun saatiyle karşılaştırıyordu. Neden
+  günlüklerden çıkarımdır, yeniden üretilemedi (şimdi iki saat arasındaki fark 0,5–1,4 ms); araç artık satırları sayar ve
+  kabuğun kendi zamanlarıyla karşılaştırır. Yeni `quit` senaryosu masaüstü iş akışında koşar.
+- **CI ve masaüstü iş akışı, `5c3267d4`: baştan sona yeşil** (yeniden deneyen sohbet sınamasının koşucudaki ilk koşusu). **`main` doğrulandı** (2026-12-13 21:07Z, `8e55a2ef`: .NET 2.018 test ve 20 atlanan (sözleşme 150, bütünleştirme 874, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 76 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). Kabuğun `quit` senaryosu bu doğrulamada koşmaz; koşucudaki masaüstü iş akışından okunur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
