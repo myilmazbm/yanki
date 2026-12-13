@@ -1,0 +1,44 @@
+<Project>
+
+  <!-- Runtime floor (YankiMinimumRuntimeVersion, Directory.Build.props): a self-contained build or publish of an
+       executable under server/ carries the runtime packs the SDK resolved, so it stops when one of them is below the
+       floor or on another major.minor line than the floor. Versions are compared as versions (10.0.9 < 10.0.16). It
+       runs right after the SDK resolves the runtime packs, which every self-contained publish passes through (dotnet
+       publish, -t:Publish, a publish profile, the single-file bundle, with or without no-build), so it fails before
+       anything is compiled. Libraries inherit SelfContained from the command line but carry no runtime and are skipped.
+       When SelfContained is not true (dotnet build and dotnet test of the solution, framework-dependent tools) the
+       target is skipped by its condition and nothing in it is evaluated. -->
+  <Target Name="YankiCheckRuntimeFloor" AfterTargets="ResolveFrameworkReferences"
+          Condition="'$(SelfContained)' == 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')">
+    <Error Condition="'$(YankiMinimumRuntimeVersion)' == ''"
+           Text="YankiMinimumRuntimeVersion is empty. It names the lowest .NET runtime a self-contained Yanki publish may carry (server/Directory.Build.props)." />
+
+    <PropertyGroup>
+      <_YankiRuntimeFloorLine>$([System.Version]::Parse('$(YankiMinimumRuntimeVersion)').ToString(2))</_YankiRuntimeFloorLine>
+      <_YankiRuntimeNextLine>$([System.Version]::Parse('$(YankiMinimumRuntimeVersion)').Major).$([MSBuild]::Add($([System.Version]::Parse('$(YankiMinimumRuntimeVersion)').Minor), 1))</_YankiRuntimeNextLine>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_YankiRuntimePack Include="@(ResolvedRuntimePack->'%(NuGetPackageId)')">
+        <PackVersion>%(ResolvedRuntimePack.NuGetPackageVersion)</PackVersion>
+      </_YankiRuntimePack>
+      <_YankiRuntimePack>
+        <BelowFloor>$([MSBuild]::VersionLessThan('%(PackVersion)', '$(YankiMinimumRuntimeVersion)'))</BelowFloor>
+        <OtherLine>$([MSBuild]::VersionGreaterThanOrEquals('%(PackVersion)', '$(_YankiRuntimeNextLine)'))</OtherLine>
+      </_YankiRuntimePack>
+    </ItemGroup>
+
+    <!-- Fail closed: a self-contained build that resolved no .NET runtime pack means the SDK changed how it names them,
+         and the check would otherwise pass without having looked at anything. -->
+    <Error Condition="'@(ResolvedRuntimePack->WithMetadataValue('FrameworkName', 'Microsoft.NETCore.App'))' == ''"
+           Text="Self-contained publish, but no Microsoft.NETCore.App runtime pack was resolved, so the runtime floor ($(YankiMinimumRuntimeVersion)) cannot be checked. YankiCheckRuntimeFloor in server/Directory.Build.targets needs to follow the SDK." />
+
+    <Error Condition="'%(_YankiRuntimePack.BelowFloor)' == 'true'"
+           Text="This self-contained publish would carry .NET runtime pack %(_YankiRuntimePack.Identity) %(_YankiRuntimePack.PackVersion), below the minimum $(YankiMinimumRuntimeVersion) (YankiMinimumRuntimeVersion, server/Directory.Build.props; a runtime below it has a known vulnerability). Publish with a current .NET SDK whose runtime is $(YankiMinimumRuntimeVersion) or later, and do not pin RuntimeFrameworkVersion below it." />
+    <Error Condition="'%(_YankiRuntimePack.OtherLine)' == 'true'"
+           Text="This self-contained publish would carry .NET runtime pack %(_YankiRuntimePack.Identity) %(_YankiRuntimePack.PackVersion), but the minimum runtime YankiMinimumRuntimeVersion ($(YankiMinimumRuntimeVersion), server/Directory.Build.props) names the $(_YankiRuntimeFloorLine) line. Set the minimum for the new line (its lowest patch without a known vulnerability) when the target framework moves." />
+
+    <Message Importance="high" Text="Runtime floor $(YankiMinimumRuntimeVersion): @(_YankiRuntimePack->'%(Identity) %(PackVersion)', ', ')" />
+  </Target>
+
+</Project>
