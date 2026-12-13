@@ -39,7 +39,8 @@ public sealed record FileSweepPassReport(FileSweepPass Pass, FileSweepOutcome Ou
 /// transaction open, then the row goes in a short transaction that re-checks the claim. <b>A share that cannot be
 /// reached or listed stops the run</b> (<see cref="BlobStoreUnavailableException"/>); it is never read as "nothing
 /// there". <b>Gentle</b>: bounded pages on the filtered index of each pass, at most <see cref="MaxItemsPerPass"/> objects
-/// per pass and run, a pause between pages, one object at a time.</para>
+/// per pass and run (a pass with two reads shares it between them), a pause between pages, one object at a
+/// time.</para>
 /// <para><b>Content the file system took</b> (m4-files-av (d)): an object the share refuses as infected is not an error of
 /// the pass. Where the sweeper moves it (an interrupted complete) the file ends harmful through
 /// <see cref="FileContentLoss"/>; where it only deletes it (content already on its way out) it counts as busy and the next
@@ -63,6 +64,12 @@ public sealed partial class FileSweeper(
 
     /// <summary>Most objects one pass handles in one run; the rest waits for the next run.</summary>
     public const int MaxItemsPerPass = 5_000;
+
+    /// <summary>
+    /// The bound every pass of this sweeper keeps: <see cref="MaxItemsPerPass"/>; a test sets a small one to show what a pass
+    /// does when it reaches its bound without writing thousands of rows.
+    /// </summary>
+    internal int PassBound { get; init; } = MaxItemsPerPass;
 
     /// <summary>Time between two runs of the database-driven passes and the temporary listing.</summary>
     public static readonly TimeSpan RunInterval = TimeSpan.FromMinutes(10);
@@ -248,15 +255,15 @@ public sealed partial class FileSweeper(
         DateTime cutoff = now - ClockMargin;
         FileSweepOutcome expired = await PagedAsync(
             tally,
-            after => sql.ReadExpiredSessionsAsync(cutoff, after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadExpiredSessionsAsync(cutoff, after, limit, cancellationToken),
             static session => new SweepCursor(session.ExpiresAt, session.Id),
             session => RemoveSessionAsync(session, cutoff, now, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
-        // The two reads share the pass's bound (MaxItemsPerPass): an expired backlog that reached it leaves the cancelled
+        // The two reads share the pass's bound (PassBound): an expired backlog that reached it leaves the cancelled
         // sessions to the next run, and the cancelled read gets what the expired one left.
-        long seen = tally.Counts.Values.Sum();
-        if (expired == FileSweepOutcome.Partial || seen >= MaxItemsPerPass)
+        int left = LeftOfBound(tally, expired);
+        if (left == 0)
         {
             return FileSweepOutcome.Partial;
         }
@@ -266,11 +273,21 @@ public sealed partial class FileSweeper(
         DateTime openedFrom = cutoff - FileContract.UploadSessionLifetime - ClockMargin;
         return await PagedAsync(
             tally,
-            after => sql.ReadCancelledSessionsAsync(cutoff, openedFrom, after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadCancelledSessionsAsync(cutoff, openedFrom, after, limit, cancellationToken),
             static session => new SweepCursor(DateTime.MinValue, session.Id),
             session => RemoveCancelledSessionAsync(session, now, cancellationToken),
             cancellationToken,
-            MaxItemsPerPass - (int)seen).ConfigureAwait(false);
+            left).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What is left of the pass's bound for its second read, after its first read ended <paramref name="first"/>: 0 when
+    /// the first reached the bound (the second waits for the next run), otherwise the bound less what the pass has seen.
+    /// </summary>
+    private int LeftOfBound(Tally tally, FileSweepOutcome first)
+    {
+        long seen = tally.Counts.Values.Sum();
+        return first == FileSweepOutcome.Partial || seen >= PassBound ? 0 : PassBound - (int)seen;
     }
 
     /// <summary>One expired session (public for the tests that interleave other writers between read and removal).</summary>
@@ -381,7 +398,7 @@ public sealed partial class FileSweeper(
         DateTime cutoff = now - FileContract.UnboundUploadLifetime - ClockMargin;
         return PagedAsync(
             tally,
-            after => sql.ReadUnboundAsync(cutoff, after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadUnboundAsync(cutoff, after, limit, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
             file => RemoveUnboundAsync(file, cutoff, now, cancellationToken),
             cancellationToken);
@@ -417,7 +434,7 @@ public sealed partial class FileSweeper(
         DateTime cutoff = now - TimeSpan.FromDays(_options.DeletedContentGraceDays);
         return PagedAsync(
             tally,
-            after => sql.ReadCondemnedAsync(cutoff, after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadCondemnedAsync(cutoff, after, limit, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
             file => RemoveCondemnedAsync(file, now, cancellationToken),
             cancellationToken);
@@ -427,25 +444,33 @@ public sealed partial class FileSweeper(
     /// Harmful files whose content is still there (K7): their content goes, the row stays with <c>content_deleted_at</c>.
     /// A row without its <c>file.harmful</c> audit line first gets it (the process that committed it ended before it wrote
     /// it: <see cref="FileContentLoss.RecordMissedHarmfulAuditAsync"/>); such a row younger than
-    /// <see cref="UnfinishedHarmfulMinimumAge"/> is left to its own finisher and waits for the next run. Then the thumbnails of harmful files whose content is still there (the verdict deletes them too, docs/protocol.md
-    /// "Küçük resim"; a delete that failed then is finished here, also once the file's own content is gone).
+    /// <see cref="UnfinishedHarmfulMinimumAge"/> is left to its own finisher and waits for the next run. Then the thumbnails
+    /// of harmful files whose content is still there (the verdict deletes them too, docs/protocol.md "Küçük resim"; a delete
+    /// that failed then is finished here, also once the file's own content is gone). The two reads share the pass's bound
+    /// (m4-closing-debts): a backlog of files that reaches it leaves the thumbnails to the next run.
     /// </summary>
     private async Task<FileSweepOutcome> SweepHarmfulAsync(Tally tally, CancellationToken cancellationToken)
     {
         DateTime now = Now();
         FileSweepOutcome files = await PagedAsync(
             tally,
-            after => sql.ReadHarmfulAsync(after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadHarmfulAsync(after, limit, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
             file => RemoveHarmfulFileAsync(file, now, cancellationToken),
             cancellationToken).ConfigureAwait(false);
-        FileSweepOutcome thumbnails = await PagedAsync(
+        int left = LeftOfBound(tally, files);
+        if (left == 0)
+        {
+            return FileSweepOutcome.Partial;
+        }
+
+        return await PagedAsync(
             tally,
-            after => sql.ReadHarmfulThumbnailsAsync(after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadHarmfulThumbnailsAsync(after, limit, cancellationToken),
             static thumbnail => new SweepCursor(thumbnail.OrderAt, thumbnail.Id),
             thumbnail => RemoveHarmfulContentAsync(thumbnail, sql.MarkHarmfulThumbnailContentDeletedAsync, now, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return files == FileSweepOutcome.Partial ? files : thumbnails;
+            cancellationToken,
+            left).ConfigureAwait(false);
     }
 
     private async Task<FileSweepResult> RemoveHarmfulFileAsync(SweepAttachment file, DateTime now, CancellationToken cancellationToken)
@@ -500,7 +525,7 @@ public sealed partial class FileSweeper(
         DateTime cutoff = now - UnstoredMinimumAge;
         return PagedAsync(
             tally,
-            after => sql.ReadUnstoredAsync(cutoff, after, BatchSize, cancellationToken),
+            (after, limit) => sql.ReadUnstoredAsync(cutoff, after, limit, cancellationToken),
             static file => new SweepCursor(file.OrderAt, file.Id),
             file => RepairUnstoredAsync(file, now, cancellationToken),
             cancellationToken);
@@ -618,7 +643,7 @@ public sealed partial class FileSweeper(
                 await DeleteUnknownTemporariesAsync(batch, tally, cancellationToken).ConfigureAwait(false);
                 seen += batch.Count;
                 batch.Clear();
-                if (seen >= MaxItemsPerPass)
+                if (seen >= PassBound)
                 {
                     return FileSweepOutcome.Partial;
                 }
@@ -776,20 +801,28 @@ public sealed partial class FileSweeper(
             && string.Equals(BlobKeys.Temporary(id), key, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Reads and handles pages of at most <see cref="BatchSize"/> rows, never more than <paramref name="bound"/> rows in all
+    /// (the pass's bound, <see cref="PassBound"/>, unless a pass gives a read the part of it another read left): the last
+    /// page asks only for what is left of the bound, so a pass never looks at more than its bound. Complete when a page
+    /// came back shorter than it asked; Partial when the bound was reached (no pause after the last page).
+    /// </summary>
     private async Task<FileSweepOutcome> PagedAsync<T>(
         Tally tally,
-        Func<SweepCursor, Task<IReadOnlyList<T>>> read,
+        Func<SweepCursor, int, Task<IReadOnlyList<T>>> read,
         Func<T, SweepCursor> cursorOf,
         Func<T, Task<FileSweepResult>> handle,
         CancellationToken cancellationToken,
-        int bound = MaxItemsPerPass)
+        int? bound = null)
     {
+        int limit = bound ?? PassBound;
         SweepCursor cursor = SweepCursor.Start;
         int seen = 0;
-        while (seen < bound)
+        while (seen < limit)
         {
             RequireShare();
-            IReadOnlyList<T> page = await read(cursor).ConfigureAwait(false);
+            int asked = Math.Min(BatchSize, limit - seen);
+            IReadOnlyList<T> page = await read(cursor, asked).ConfigureAwait(false);
             foreach (T item in page)
             {
                 tally.Add(await handle(item).ConfigureAwait(false));
@@ -797,9 +830,14 @@ public sealed partial class FileSweeper(
             }
 
             seen += page.Count;
-            if (page.Count < BatchSize)
+            if (page.Count < asked)
             {
                 return FileSweepOutcome.Complete;
+            }
+
+            if (seen >= limit)
+            {
+                break;
             }
 
             await Task.Delay(BatchPause, time, cancellationToken).ConfigureAwait(false);
