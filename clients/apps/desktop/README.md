@@ -463,7 +463,10 @@ güvenmez (`resolver.rs`; liderin kararı, `docs/m4-plan.md`, "`m4-lab-desktop2`
   yapılır. _Son tarih_: `nav.start`'tan 3 sn sonra motordan hiçbir yanıt yoksa (ne yönlendirme ne içerik ne tamamlanma) kabuk düğümün
   ping'ini WinHTTP'den (güncelleyicinin ikinci yolu) ister ve motorun gezinmenin isteğini hiç ağa çıkarıp çıkarmadığına bakar
   (bayraklı çalışmada ilk gezinmeden önce açılan ve ilk yanıtla kapanan DevTools `Network` olayları: belge isteği için
-  `requestWillBeSentExtraInfo`); **yalnız Windows bir HTTP yanıtı alırken motor isteği hiç göndermemişse** geri çekilir. Bu,
+  `requestWillBeSentExtraInfo`; `Network.enable` 1 sn'de yanıt vermezse gezinme izlemesiz başlar, `proxy-resolver.watch-failed`);
+  **yalnız Windows ping'in kendi yanıtını (2xx; proxy'nin 407'si ya da 5xx'i değil) alırken motor isteği hiç göndermemişse ve
+  1 sn sonraki ikinci okumada da göndermemişse** geri çekilir. Olay bağlantı, proxy tüneli ve TLS kurulduktan sonra gelir:
+  "sessiz" yavaş bir tüneli de kapsar; ikinci okuma motora Windows'un bütün turunu ve bir saniye daha verir. Bu,
   görevin "Windows ulaşıyor mu" sorusundan keskindir: yavaş bir sunucu ya da ağ (istek gönderildi) geri çekilme olmaz, takılan
   motor (istek proxy çözümlemesinden hiç çıkmadı) olur. İlk deneme motora da ping sorduruyordu (`Network.loadNetworkResource`):
   gezinmesi bekleyen çerçeve için yavaş bir sayfada ping'in kendisi yavaş değilken 1,5 sn'de yanıt gelmedi ve sağlıklı makine
@@ -471,13 +474,15 @@ güvenmez (`resolver.rs`; liderin kararı, `docs/m4-plan.md`, "`m4-lab-desktop2`
   yok; sayfa yanıt bekledikçe denetim 10, 30, sonra 60 sn arayla yinelenir.
 - **Nasıl**: aynı süreçte. Pencere (gizli, hiçbir şey boyamamış) kapatılır, ilk tarayıcı sürecinin bittiği WebView2'nin
   `BrowserProcessExited` olayıyla bilinir (en çok 10 sn beklenir), pencere başlangıçtaki gibi bayraksız yeniden kurulur (aynı
-  profil, aynı veri klasörü). Neden süreç içinde: tepsi, tek örnek kilidi, güncelleyici ve log sürecindir ve kalır; ardıl bir
+  profil, aynı veri klasörü); kurulamazsa yarım saniye arayla on deneme, sonra son çare olarak ilk web görünümünün argümanlarıyla
+  (bayrakla; yaşayan ilk tarayıcı süreciyle aynı) kurulur: `proxy-resolver.rebuild-failed`, `proxy-resolver.restored`, bugünkü
+  davranış, süreç ve tepsi kalır. Neden süreç içinde: tepsi, tek örnek kilidi, güncelleyici ve log sürecindir ve kalır; ardıl bir
   başlatma (`restart.rs`'in yolu) tepsi simgesini söküp yeniden kurar, başlatmanın anahtarlarını (bağlantı, `--after-update`)
   ikinci kez işler ve yine de tarayıcı sürecinin bitmesini beklemek zorundadır. Yeni ortam eskisinin olayının içinden
   kurulamaz (hiç bitmedi, görüldü): kurulum olay döngüsünden yapılır. Tauri son pencere kapanınca çıkmak ister: geri çekilme
   sürerken `ExitRequested` engellenir. Bir kişi o arada pencereyi tepsiden açtıysa yeni pencere ilk boyamada öne geçmeden
   gösterilir; yoksa başlangıcın kendi kuralı (`ui::first_paint_cause`).
-- **Kayıt**: `<veri klasörü>\proxy-resolver.json` (WebView2 sürümü, tetik, zaman). Aynı sürümle sonraki açılış beklemeden bayraksız
+- **Kayıt**: `<veri klasörü>\proxy-resolver.json` (WebView2 sürümü, tetik: `deadline`, `event` ya da `event-check`, zaman). Aynı sürümle sonraki açılış beklemeden bayraksız
   (`proxy-resolver.skipped`), başka sürümde yeniden dener (`proxy-resolver.retry`). İlke `UseSystemProxyResolver`: yok = açık,
   geri çekilme ve kayıtla; 1 = açık, geri çekilmeyle, kayıt yok sayılır (`proxy-resolver.record-ignored`); 0 = kapalı, hiçbiri.
   Sürüm yalnız bir kayıt varken okunur (sıradan açılış bunu ödemez).

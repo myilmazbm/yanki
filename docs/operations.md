@@ -2858,23 +2858,32 @@ ilk boyamaya kadar gizli kalır, hiçbir şey öne geçmez):
   yapılır.
 - *Yanıt gelmezse*: ilk gezinmeden 3 sn sonra WebView2'den hiçbir yanıt (ne sayfa ne hata) yoksa uygulama düğümün
   `/api/v1/ping` adresini Windows üzerinden (WinHTTP, Windows'un proxy ayarlarıyla) ister ve WebView2'nin sayfa isteğini ağa hiç
-  gönderip göndermediğine bakar. **Yalnız Windows bir HTTP yanıtı alırken WebView2 isteği hiç göndermemişse** (istek proxy
-  çözümlemesinde kalmış) geri çekilir. Yavaş bir sunucu ya da ağ geri çekilme değildir (istek gönderilmiştir); Windows da
-  sunucuya ulaşamıyorsa bu bir ağ sorunudur: geri çekilme yok,
+  gönderip göndermediğine bakar. **Yalnız Windows ping'in kendi yanıtını (2xx) alırken WebView2 isteği hiç göndermemişse ve
+  Windows yanıt verdikten 1 sn sonra da göndermemişse** (istek proxy çözümlemesinde kalmış) geri çekilir. Bir proxy'nin kendi
+  yanıtı (407, 502, 503, 504) ya da hazır olmayan bir düğümün yanıtı düğüme ulaşmak sayılmaz. WebView2 isteği ancak bağlantı
+  (proxy tüneli ve TLS dahil) kurulunca gönderilmiş sayılır; ikinci okuma bu yüzden vardır: WebView2, Windows'tan 3 sn önce
+  başlamış olarak, Windows'un bütün turu artı bir saniye içinde göndermemişse takılmıştır. Yavaş bir sunucu ya da ağ geri
+  çekilme değildir (istek gönderilmiştir); Windows da sunucunun ping'ine ulaşamıyorsa bu bir ağ sorunudur: geri çekilme yok,
   hiçbir şey hatırlanmaz, sayfa bugünkü gibi davranır (WebView2 hatasını bildirince "sunucuya ulaşılamıyor" sayfası). Sayfa
   yanıt bekledikçe denetim 10 sn, 30 sn, sonra dakikada bir yinelenir (şirket ağına sonradan bağlanan dizüstü boş kalmaz).
 
 Bir çalışmada en çok bir geri çekilme olur; bayraksız başlamış bir çalışma hiç geri çekilmez; geri çekilmeden sonra sayfa yine
-yüklenmezse bugünkü davranış sürer. Geri çekilen uygulama bunu kullanıcının veri klasöründe `proxy-resolver.json` dosyasına,
+yüklenmezse bugünkü davranış sürer. Yeniden başlatma ilk WebView2 tarayıcı sürecinin bitmesini en çok 10 sn bekler, sonra
+yarım saniye arayla on kez dener; bayraksız WebView2 yine kurulamazsa (ilk tarayıcı süreci yaşıyorsa) uygulama onu ilk açılıştaki
+gibi bayrakla kurar (`proxy-resolver.rebuild-failed`, ardından `proxy-resolver.restored`): bugünkü davranış, uygulama ve tepsi
+açık kalır, kayıt yazılmıştır ve sonraki açılış bayraksızdır. O da kurulamazsa uygulama `webview.create-failed` satırıyla ve
+çıkış kodu 3 ile biter (aşağıda, web görünümü kurulamazsa). Geri çekilen uygulama bunu kullanıcının veri klasöründe `proxy-resolver.json` dosyasına,
 WebView2 çalışma zamanının sürümüyle yazar; aynı sürümle sonraki açılışlar **beklemeden** bayraksız açılır, WebView2 güncellenince
 bayrak yeniden denenir. Kaydı silmek (uygulama kapalıyken) de bayrağı yeniden denetir. Bedeli: etkilenen bir makinede ilk açılış
-yaklaşık 5 sn boş pencere (3 sn bekleme, denetim, yeniden başlatma; bu makinede sayfa açılıştan 4,8 sn sonra yüklendi), sonraki açılışlarda bayraksız WebView2'nin kendi
+yaklaşık 6 sn boş pencere (3 sn bekleme, denetim ve 1 sn sonraki ikinci okuma, yeniden başlatma; bu makinede sayfa açılıştan 5,9 sn sonra yüklendi), sonraki açılışlarda bayraksız WebView2'nin kendi
 çözümleyicisi ("otomatik algıla" açıksa ~1 sn bekleme). Haksız bir kayıt (sağlıklı bir makinede geri çekilme) aynı bedeli WebView2'nin
 bir sonraki güncellemesine (genellikle bir ay içinde) kadar taşır; ilke `1` ya da kaydı silmek onu hemen kaldırır.
 
 **Logda görülenler** (`shell.jsonl`; kişi ya da adres yazılmaz, köken zaten loglanır): `proxy-resolver.fallback` (tetik:
-`deadline` ya da `event`, ilk gezinmeden beri geçen süre, Windows'un yanıtı ve süresi, WebView2'nin sürümü), ardından
-`proxy-resolver.recorded` ve `proxy-resolver.rebuilt`; geri çekilmeyen bir denetim `proxy-resolver.check` (`verdict`: `Network`,
+`deadline`, `event` ya da `event-check` (başka bir yardımcı süreç bitti ve hemen yapılan denetim geri çekildi); ilk gezinmeden
+beri geçen süre, Windows'un yanıtı ve süresi, WebView2'nin sürümü; kaydın `trigger` alanı aynı üç değerden biridir), ardından
+`proxy-resolver.recorded` ve `proxy-resolver.rebuilt`; DevTools izlemesi kurulamadıysa ya da 1 sn'de yanıt vermediyse
+`proxy-resolver.watch-failed` (ilk gezinme yine başlar, karar yalnız Windows'un yanıtına dayanır); geri çekilmeyen bir denetim `proxy-resolver.check` (`verdict`: `Network`,
 `EngineSent` ya da `Answered`); kayıt yüzünden bayraksız açılış `proxy-resolver.skipped`; sürüm değiştiği için yeniden deneme
 `proxy-resolver.retry`; ilke `1` yüzünden kaydın yok sayılması `proxy-resolver.record-ignored`; WebView2'nin bildirdiği her biten
 süreç `webview.process-failed`. Bir makinenin etkilendiği yalnız bu logdan görülür: `proxy-resolver.fallback` ya da `skipped`.
