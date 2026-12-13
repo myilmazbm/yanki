@@ -120,7 +120,9 @@ public sealed partial class ShareBlobStore
     /// A reader: a seekable, unbuffered stream over one object, whose length is the object's when it was opened. Reads are
     /// overlapped I/O of at most <see cref="MaxIoBytes"/> into a buffer of the store's own, issued on a worker of the reader's
     /// lane (<see cref="IoAsync"/>), awaited within the limit and then copied to the caller's (a read left to finish alone
-    /// never writes into memory the caller has reused). A read's own
+    /// never writes into memory the caller has reused). The buffer is kept as a window: reads inside it need no call, and a
+    /// read that continues where the last call ended asks for twice as much, up to <see cref="MaxIoBytes"/>, so a sequential
+    /// download makes about one call (one worker hop) per MiB whatever its copy size. A read's own
     /// failure arrives as the file system gives it (the download watches for the file system's "infected" code). After a
     /// read over its limit the reader is broken. Synchronous reads are not offered: they would wait on the caller's thread.
     /// </summary>
@@ -129,6 +131,12 @@ public sealed partial class ShareBlobStore
         private long _position;
         private int _closed;
         private volatile bool _broken;
+
+        // The last fetch's bytes (m4-share-writes fix round): reads inside it are served without a call to the share.
+        private IoBlock? _window;
+        private long _windowStart;
+        private int _windowCount;
+        private int _lastFetch;
 
         public override bool CanRead => Volatile.Read(ref _closed) == 0;
 
@@ -189,7 +197,18 @@ public sealed partial class ShareBlobStore
                 return 0;
             }
 
-            int count = (int)Math.Min(Math.Min(buffer.Length, MaxIoBytes), length - position);
+            if (_window is not null && position >= _windowStart && position < _windowStart + _windowCount)
+            {
+                return FromWindow(position, buffer.Span);
+            }
+
+            // A read that continues where the last fetch ended fetches twice as much, up to MaxIoBytes (a download's
+            // 64 KiB copies make about one call per MiB, not sixteen); any other read fetches what was asked (a range read
+            // does not pull a mebibyte it will not send).
+            bool sequential = _window is not null && position == _windowStart + _windowCount;
+            int want = sequential ? Math.Max(buffer.Length, Math.Min(_lastFetch * 2, MaxIoBytes)) : buffer.Length;
+            int count = (int)Math.Min(Math.Min(want, MaxIoBytes), length - position);
+            DropWindow();
             var block = new IoBlock(count);
             int read = await store.IoAsync(
                 lane,
@@ -199,11 +218,29 @@ public sealed partial class ShareBlobStore
                 () => _broken = true,
                 cancellationToken).ConfigureAwait(false);
 
-            // Read: the read is done with the buffer.
-            block.Array.AsSpan(0, read).CopyTo(buffer.Span);
-            block.Return();
-            _position = position + read;
-            return read;
+            // Read: the read is done with the buffer, which is now the reader's window until the next fetch or the close.
+            _window = block;
+            _windowStart = position;
+            _windowCount = read;
+            _lastFetch = count;
+            return read == 0 ? 0 : FromWindow(position, buffer.Span);
+        }
+
+        private int FromWindow(long position, Span<byte> destination)
+        {
+            int at = (int)(position - _windowStart);
+            int count = Math.Min(destination.Length, _windowCount - at);
+            _window!.Array.AsSpan(at, count).CopyTo(destination);
+            _position = position + count;
+            return count;
+        }
+
+        /// <summary>Gives the window's buffer back (no I/O uses it: it is only kept after its read completed).</summary>
+        private void DropWindow()
+        {
+            _window?.Return();
+            _window = null;
+            _windowCount = 0;
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -232,6 +269,7 @@ public sealed partial class ShareBlobStore
         {
             if (Interlocked.Exchange(ref _closed, 1) == 0)
             {
+                DropWindow();
                 await store.CloseAsync(lane, handle, key, ShareOperation.CloseReader).ConfigureAwait(false);
             }
 
@@ -243,6 +281,8 @@ public sealed partial class ShareBlobStore
         {
             if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
             {
+                DropWindow();
+
                 // A synchronous dispose does not wait: the close runs on a worker.
                 lane.Post(() =>
                 {
