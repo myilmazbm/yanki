@@ -35,7 +35,8 @@ public sealed class FileShareHealthCheck(IFileShareStatus status) : IHealthCheck
 /// <summary>
 /// <c>yanki doctor</c>'s <c>files-share</c> check (M4 exit criterion 10), on <c>api</c> and <c>worker</c> nodes: the share
 /// check (root, write, flush, rename, read, delete, latency) with the identity doctor runs as, and the last check the
-/// running service recorded with its own identity (<c>file_share_checks</c>).
+/// running service recorded with its own identity (<c>file_share_checks</c>). What it finds is said in its result only:
+/// it writes none of the node's share events.
 /// </summary>
 public sealed class FileShareDoctorCheck(
     IBlobStore store,
@@ -71,6 +72,11 @@ public sealed class FileShareDoctorCheck(
             ["checkedAs"] = ProcessIdentity.Name(),
         };
 
+        // doctor runs in its own process and writes into the node's log folder: what its check finds goes into its own
+        // result below, never into the node's events (a call over its limit writes no 4003 here; m4-share-outage-polish,
+        // the lead's decision 2). The node's other share events (4000, 4001, 4002) come from its monitor only, which a
+        // doctor process does not start. Ends with this method.
+        ShareBlobStore.EnterDiagnosticFlow();
         FileShareProbeResult own = await FileShareProbe.RunAsync(store, cancellationToken).ConfigureAwait(false);
         details["latencyMs"] = Milliseconds(own.Elapsed);
         DoctorResult service = await ServiceRecordAsync(details, cancellationToken).ConfigureAwait(false);
