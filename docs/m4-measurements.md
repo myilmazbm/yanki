@@ -149,9 +149,9 @@ Ayrım şudur:
     "bu makinede belirlenemedi" olur. Düzeltilmiş küme yedi koşuda durduruldu (M0 kayıt dışı, M1–M6; L0 ile görevin 8.
     kararındaki sekiz deneme doldu), çünkü lider veritabanının yerini koşu başına 589 MB sayarak hesaplamıştı (gerçek büyüme
     316–343 MB'tı; bölüm 1). Lider M0–M6'yı gördükten sonra en çok dört koşu daha tanıdı: örnek yeniden başlatılır, ilki kayıt
-    dışıdır, eksik örneği veren ilk kayıtlı koşuda durulur. N1 düzeltilmiş kümenin dokuzuncu koşusudur ve kararlı pencerenin
-    geri kalanında M1 ve M2 ile birlikte ilk üçe sayılır. Planın girdisi bunu adlı sapma olarak yazar ve satır 8'i bu sapmayla
-    karşılanmış sayar; dar okuma ve liderin gerekçesi 3.4'tedir.
+    dışıdır, eksik örneği veren ilk kayıtlı koşuda durulur. N1 sekiz denemenin ötesindeki ek koşudur, ayrı bir kümededir
+    (küme 3; 3.4, "Adlı sapmanın ikinci yarısı") ve kararlı pencerenin geri kalanında M1 ve M2 ile birlikte ilk üçe sayılır.
+    Planın girdisi bunu adlı sapma olarak yazar ve satır 8'i bu sapmayla karşılanmış sayar; dar okuma ve liderin gerekçesi 3.4'tedir.
   - *Gözlemler:* evre dışındaki ack p99'unun M3'ün kümeleriyle karşılaştırması tanı değil gözlem olarak yazılır (3.4). Bu bir
     hüküm değildir; planın girdisinde ayrıca yazılı değildir.
 - **Değişmeyen (yeniden açılmasın diye).** Ürünün pay yoklaması değişmez: beş saniyelik tek bir zaman aşımı payı, bir
@@ -233,10 +233,10 @@ yolun parçasıdır ve koşu sınırının aşılması adlı bir sapmadır (böl
 *Yazılı kuralın dar okuması ve liderin gerekçesi.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç
 geçerli yoksa satır "bu makinede belirlenemedi" olur; görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi
 düzeltilmiş kümeye en çok yedi koşu verir. L0 ile M0–M6 sekiz denemedir ve evre evre okumayla bile kararlı pencerenin geri
-kalanının bu kümede yalnız iki geçerli örneği vardır (M1, M2). N1 düzeltilmiş kümenin dokuzuncu koşusudur ve bir yeniden
-başlatmadan sonra alınmıştır (örnek M6'dan sonra durdurulup 19:38:53Z'de yeniden başlatıldı, arama süreçleri yeniden
-başlatıldı, N0 kayıt dışı ısınmaydı; bölüm 1, küme 3). Yazılı kuralın dar okumasıyla satır 8'in bu evresi bu makinede
-belirlenemedi. Lider başka karar verdi; gerekçesi, planın girdisinden kısaltılarak: sınır, geçen koşu seçilmesin diyedir;
+kalanının bu kümede yalnız iki geçerli örneği vardır (M1, M2). N1 sekiz denemenin ötesindeki ek koşudur ve ayrı bir kümededir
+(küme 3; aşağıda "Adlı sapmanın ikinci yarısı"): bir yeniden başlatmadan sonra alınmıştır (örnek M6'dan sonra durdurulup
+19:38:53Z'de yeniden başlatıldı, arama süreçleri yeniden başlatıldı, N0 kayıt dışı ısınmaydı; bölüm 1, küme 3).
+Yazılı kuralın dar okumasıyla satır 8'in bu evresi bu makinede belirlenemedi. Lider başka karar verdi; gerekçesi, planın girdisinden kısaltılarak: sınır, geçen koşu seçilmesin diyedir;
 geçerlilik koşunun sonucuna değil başka süreçlerin işlemci kullanımına bakar, sayılan örnek sırayla gelen ilk geçerli örnektir,
 durma kuralı sonuca bağlı değildir ve N1 kalsaydı satır "tutmadı" olurdu; yapı, veritabanı, düzen, araç ve koşullar N1'de
 aynıydı, değişen yalnız yeniden başlatmaydı ve onu kayıt dışı N0 karşıladı; düzeltilmiş araçla alınan dokuz koşunun hepsi
