@@ -16,8 +16,8 @@ testindedir; küçük resmin kendi yüklemesi kesinti altında gösterilmedi (6)
 birebir konuşma, kısa geçmiş; uzun geçmiş ve medya ölçülmedi (7). *(Düzeltme, 2026-12-13, kapanış denetiminin ikinci
 bölümünden: bu cümle satır 7'nin birinci kümesini, "boş konuşmalarla"yı anlatır. Satırın bugünkü hükmü ikinci kümeyledir,
 "uzun geçmişle": açılış 0,769 sn, bellek 185,4 MB; uzun geçmiş ve yirmi resim ölçüldü, lider satırı iki kümeyle sağlanmış
-saydı. Yukarıdaki paragraf ve bölüm 7, "İkinci küme"; birinci küme tanı olarak kalır, planın "Kapanış denetimi, ikinci
-bölüm" girdisi, karar 6.)* Kararlar ve gerekçeleri planın "Liderin ölçüm kararları"
+saydı (planın "`m4-desktop-budgets-history` birleşti" girdisi, karar 1). Yukarıdaki paragraf ve bölüm 7, "İkinci küme";
+birinci küme tanı olarak kalır, planın "Kapanış denetimi, ikinci bölüm" girdisi, karar 6.)* Kararlar ve gerekçeleri planın "Liderin ölçüm kararları"
 girdisindedir (`docs/m4-plan.md`, 2026-12-10; başlığı "Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da
 gerekçeleriyle buraya yazıldı …)"); kayıt onları bu girdiyle anar. Bu kayıtta yazılmayan: laboratuvar bölümlerinin açık
 kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir.
