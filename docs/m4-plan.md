@@ -2050,7 +2050,8 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   8. *Laboratuvar, üçüncü tur* (`m4-lab3`; sahibin 2026-12-09 izniyle iki makinede): hiç yanıt vermeyen dosya sunucusu
      (düğüm makinesinde, dosya sunucusunun adresine ve tek bağlantı noktasına bizim eklediğimiz ve kaldırdığımız bir
      giden engel kuralıyla), o sırada sohbetin süreleri; sağlayıcı çağrısının 1 ve 100 MiB'deki süresi ve tek çağrının
-     tavanında sınama metninin bulunması; geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu; gerçek payda
+     tavanında sınama metninin bulunması (*düzeltme, 2026-12-13:* bu adım yalnız başarısız olabilirdi; sınama metni tanımı
+     gereği kısa bir dosyanın başında tanınır ve kayıt 10.3 (b) bunu göstermişti; `m4-lab3` girdisi, karar 2); geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu; gerçek payda
      yedek sırası. **Sahnelenmeyen:** gerçek zamanlı koruma kapalı ya da edilgen kipteyken sağlayıcının yanıtı (bir
      Defender anahtarı ister; kimse izin vermedi): adıyla gösterilmeyenler listesine girer, kılavuzun sözü düzeltilir.
   **Bu planda düzeltilen cümleler** (yerlerinde, tarihleriyle): `m4-lab-carryover` girdisindeki "arama tabanının
@@ -2183,6 +2184,45 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   yapılır; paket denetimi çalışma zamanı duyurularını kendiliğinden yakalamaz, sürüm adayından önce .NET'in bakım
   sürümüne bakmak sürüm listesine girer.
 - **CI ve masaüstü iş akışı, `9869590c`: baştan sona yeşil** (duyurudan sonraki ilk yeşil; güncelleme turu koşucuda eski sürümü kendi ret satırıyla gösterdi: "update.refused at manifest: older than the running version", paket isteği 0; alıntısı `docs/m4-runs/desktop/update-round-ci-9869590c.txt`, kayıt 7A). **`main` doğrulandı** (2026-12-13 11:54Z, `c9625d52`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **`m4-lab3` birleşti: üçüncü laboratuvar turu** (2026-12-13; kayıt `docs/m4-measurements.md` 12. bölüm; yazıldı, bağımsız
+  okundu, düzeltildi; okuyucu laboratuvara yalnız durum denetimi için girdi). Laboratuvar temiz bırakıldı; kalanlar
+  aşağıda. *Görülenler:* **(a) Susan dosya sunucusu** (düğüm makinesinde dosya sunucusuna giden tek bağlantı noktasını
+  kesen, bizim ekleyip kaldırdığımız kuralla): düğüm kesintiyi 11,9 ve 18,6 sn'de fark etti; o ana kadar paya dokunan
+  dosya çağrıları SMB'yi bekledi (indirme açılışı 30–33 sn, yükleme açılışı 18,6 sn, uçuştaki parça 37 sn) ve sonra 503
+  aldı; fark edildikten sonra 503 hemen geldi; tarayıcı uçuştaki parçadan sonra bayt göndermedi. Sessizlik boyunca sohbet
+  çalıştı (28 mesaj, gönderim onayı ortancası 3 ms), hazır olma uçları 200 verdi; düğüm yeniden başlatılmadan 5,0 ve 26,5
+  sn'de toparlandı, yükleme kendiliğinden sürdü. **Bu, en çok iki bekleyen dosya isteğiyle görüldü.** (b) **Sağlayıcı
+  çağrısının süresi** boyutla doğrusal büyür (1 MiB ~6 ms, 100 MiB ~145 ms, 128 MiB 176 ms; çağrı başına ~4 ms sabit):
+  sağlayıcı arabelleği okuyor; bu bir zamanlama çıkarımıdır, bir algılama değil. (c) **Geçerli kanıt yokken** zararsız
+  dosya bugünkü derlemede "taranmadı" olur (gönderen ve üye indiremez, üye olmayan hiçbir şey görmez, yönetici listede
+  görür). (d) **Gerçek payda yedek sırası** belgenin söylediği gibi çalıştı. İşletim belgesinin iki yanlış cümlesi
+  düzeltildi (pay denetiminin beklemeyi isteklerden aldığı; dönüşün tek denetim aralığında fark edildiği).
+  **Liderin kararları:**
+  1. *Susan pay ve iş parçacıkları (okuyucunun yüksek önemli bulgusu): ürün düzeltilir* (`m4-share-silence`). Pay deposu
+     dosyaları eşzamanlı açar; susan bir sunucuda, düğüm kesintiyi fark edene kadar (12–19 sn) paya dokunan her istek bir
+     iş parçacığı havuzu iş parçacığını SMB'nin bekleme süresince tutar. İki bekleyen istekle bile hazır olma uçları iki
+     kez yarım saniye gecikti ve havuz kuyruğu dokuza çıktı; yüzlerce eşzamanlı dosya isteğinde bunun sohbeti durdurması
+     beklenir, yani 10. satırın sözü ("dosya payının kesintisi sohbetin kesintisi olmaz") en olası üretim kesintisinde
+     tutmayabilir. Paket önce bunu yerelde, SMB gibi bekleten bir depoyla gösterir; sonra düzeltir: paya giden çağrılar
+     sınırlı sayıda ayrı işçide koşar, süresini aşan ilk çağrı isteğe hemen 503 verdirir ve payı o an "kullanılamaz"
+     yapar, bilinen kesintide kapanış da beklenmez (uçuştaki parçanın ikinci bekleyişi). Olağan yolun maliyeti ölçülür.
+     Laboratuvarda çok istekli tekrar, düzeltmeden sonra kararlaştırılır.
+  2. *Sınama metni ve tavan (liderin tasarım hatası):* denetim girdisindeki "tek çağrının tavanında sınama metninin
+     bulunması" adımı yalnız başarısız olabilirdi: standart sınama metni tanımı gereği kısa bir dosyanın başında tanınır
+     ve kayıt 10.3 (b) bunu zaten göstermişti; 128 MiB'lik dosyanın sonundaki metin iki kez "temiz" çıktı, beklendiği
+     gibi. Kriter 3 yazıldığı haliyle karşılanır (gerçek sağlayıcı, bellekte sınama metni, K5, bitmeyen tarama); **risk
+     6'nın "ikili veriyi taramıyor" yarısı zararsız bir metinle gösterilemez**: elde olan zamanlama çıkarımıdır ve kayıt
+     öyle yazar. Tavanın dayanağı (128 MiB'in üstündeki arabelleğin okunmadan geçtiği) eski bir motorla ölçülmüştü;
+     bugünkü motorda zararsız bir arabellekle yeniden ölçülmesi bir sonraki laboratuvar girişine eklendi.
+  3. *SQL makinesinde kalan güvenlik duvarı kuralları:* pay oluşturulunca Windows dosya paylaşımı kurallarını yine
+     ekledi (SQL makinesinde 44 → 55 kural: etki alanı profilinde etkin 11 yeni gelen kuralı ve 11 kuralda profil
+     değişikliği; düğüm makinesinde bir yeni kural, bir değişiklik). Görev buna izin vermiyordu; kayıt bunu olduğu gibi
+     yazar. Kaldırmak da bir güvenlik duvarı değişikliğidir: **sahibe soruldu**; yanıta kadar durur. Bundan sonraki
+     laboratuvar girişleri pay oluşturmaz (masaüstü turu düğümün dosyalarını yerel klasörde tutar); pay gereken bir
+     giriş kuralları önce kaydeder, sonunda eski haline getirir.
+  4. *Adlı kalanlar (kayıt 12.6, 11.5):* açık bir oturumda yanıt vermeyi kesen sunucu (kuralımız bağlantıları 1–4 sn'de
+     kopardı; görülen "bağlantı koptu, sonra sessizlik"tir); tavanın üstündeki dosyanın reddi; gerçek zamanlı koruma
+     kapalıyken sağlayıcının yanıtı.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
