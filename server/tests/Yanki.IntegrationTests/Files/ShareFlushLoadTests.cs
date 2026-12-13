@@ -241,10 +241,10 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
         double[] p = [.. parts.Order()];
         double[] c = [.. checks.Select(static x => x.Ms).Order()];
         var text = new StringBuilder();
-        text.Append(CultureInfo.InvariantCulture, $"== {clients} clients, flush +{flushDelay.TotalMilliseconds:0} ms, write +{writeDelay.TotalMilliseconds:0} ms (on pool threads {slow.PoolWrites} of {slow.Writes}), {length.TotalSeconds:0} s, workers {defaults.ShareCallWorkers} + check lane {ShareBlobStore.CheckLaneWorkers}, limit {limit.TotalSeconds:0} s, {Environment.ProcessorCount} logical processors ==\n");
+        text.Append(CultureInfo.InvariantCulture, $"== {clients} clients, flush +{flushDelay.TotalMilliseconds:0} ms, write +{writeDelay.TotalMilliseconds:0} ms (on pool threads {slow.PoolWrites}, on the I/O lane {slow.IoLaneWrites} of {slow.Writes}), {length.TotalSeconds:0} s, workers {defaults.ShareCallWorkers} + I/O lane {defaults.ShareCallWorkers} + check lane {ShareBlobStore.CheckLaneWorkers}, limit {limit.TotalSeconds:0} s, {Environment.ProcessorCount} logical processors ==\n");
         text.Append(CultureInfo.InvariantCulture, $"checks n={c.Length} passed={checks.Count(static x => x.Passed)} outcomes [{string.Join(' ', checks.GroupBy(static x => x.Outcome).Select(static g => $"{g.Key}x{g.Count()}"))}] ms min {At(c, 0):0} p50 {At(c, 0.5):0} max {At(c, 1):0} (limit {limit.TotalMilliseconds:0})\n");
         text.Append(CultureInfo.InvariantCulture, $"parts done={p.Length} ({p.Length / length.TotalSeconds:0.0}/s) ms p50 {At(p, 0.5):0} p99 {At(p, 0.99):0} max {At(p, 1):0}; 503 no-worker={noWorker}; other failures={otherFailures}\n");
-        text.Append(CultureInfo.InvariantCulture, $"store threads max {store.Workers.MaxThreads} (requests) + {store.CheckLane.MaxThreads} (check lane)\n");
+        text.Append(CultureInfo.InvariantCulture, $"store threads max {store.Workers.MaxThreads} (requests) + {store.IoLane.MaxThreads} (I/O lane) + {store.CheckLane.MaxThreads} (check lane)\n");
         if (side)
         {
             double[] d = [.. downloads.Order()];
@@ -262,12 +262,14 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
 
     /// <summary>
     /// A healthy share whose flushes take <paramref name="delay"/> more, on the thread that flushes (a worker), and whose
-    /// writes block the thread that issues them <paramref name="writeDelay"/> (counted, and how many of them on a pool thread).
+    /// writes block the thread that issues them <paramref name="writeDelay"/> (counted, and how many of them on a pool thread
+    /// and on the store's I/O lane).
     /// </summary>
     private sealed class SlowFlush(TimeSpan delay, TimeSpan writeDelay) : ShareCallHook
     {
         private int _writes;
         private int _poolWrites;
+        private int _ioLaneWrites;
         private int _reads;
 
         public int Writes => Volatile.Read(ref _writes);
@@ -275,6 +277,8 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
         public int Reads => Volatile.Read(ref _reads);
 
         public int PoolWrites => Volatile.Read(ref _poolWrites);
+
+        public int IoLaneWrites => Volatile.Read(ref _ioLaneWrites);
 
         public override void Enter(ShareOperation operation, string key)
         {
@@ -297,6 +301,11 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
                 if (Thread.CurrentThread.IsThreadPoolThread)
                 {
                     Interlocked.Increment(ref _poolWrites);
+                }
+
+                if (Thread.CurrentThread.Name == "yanki-share-io")
+                {
+                    Interlocked.Increment(ref _ioLaneWrites);
                 }
 
                 Thread.Sleep(writeDelay);

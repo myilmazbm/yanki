@@ -217,7 +217,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
     /// (so a call's limit is 2 s). Chat and the readiness answers stay where a healthy share has them (every ack, arrival
     /// and readiness answer within 1 s: two orders of magnitude above their median of 1-2 ms, and an order below what the
     /// build before m4-share-silence showed with 50 and 200 waiting requests, 7-16 s); no thread-pool thread ever waits in
-    /// the share, and the store holds at most its request workers (the default bound) plus the share check's own lane; every
+    /// the share, and the store holds at most its request workers and its I/O lane (the default bound each) plus the share
+    /// check's own lane; every
     /// file request has its 503 within twice the limit
     /// (a worker, then the call) plus 2 s for the machine; the node comes back by itself. The silence ends with the
     /// blocked calls answering late, so the handles they open must be closed by the store (counted to zero).
@@ -240,8 +241,9 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
     /// The same with the door forced open (m4-share-writes): in the silence a read or write on an open handle blocks the
     /// thread that issues it, as a write that extends its file does when Windows completes it synchronously (whether the
     /// SMB client does so toward a silent server was never measured). The parts in flight meet the silence in their writes,
-    /// so the issuing calls really block (counted); the same bounds hold: no thread-pool thread waits in the share, the
-    /// store holds at most its bound plus the check's lane, every file request has its 503 in time, the node recovers.
+    /// so the issuing calls really block (counted), on the I/O lane; the same bounds hold: no thread-pool thread waits in the
+    /// share, the store holds at most twice its bound plus the check's lane, every file request has its 503 in time, the
+    /// node recovers.
     /// </summary>
     [RequiresSqlServerFact]
     public async Task Two_hundred_file_requests_in_a_silent_share_whose_writes_block_their_thread_leave_chat_and_readiness_alone()
@@ -275,17 +277,20 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             Assert.All(during, p => Assert.True(p.Status == 200 && p.Took <= bound, $"readiness {p.Status} after {p.Took.TotalMilliseconds:0} ms"));
         }
 
-        // The silent store holds at most the request workers' bound (the default) plus the share check's own lane.
+        // The silent store holds at most the request workers' bound (the default) and as many on the I/O lane, plus the
+        // share check's own lane.
         int workers = new Core.Configuration.FilesOptions().ShareCallWorkers;
         Assert.Equal(0, run.PoolThreadsBlocked);
-        Assert.InRange(run.MaxBlocked, 1, workers + ShareBlobStore.CheckLaneWorkers);
+        Assert.InRange(run.MaxBlocked, 1, (2 * workers) + ShareBlobStore.CheckLaneWorkers);
         Assert.InRange(run.WorkerThreadsMax, 1, workers);
+        Assert.InRange(run.IoLaneThreadsMax, 0, workers);
         Assert.InRange(run.CheckLaneThreadsMax, 0, ShareBlobStore.CheckLaneWorkers);
 
         // The laboratory reads the store's workers in use from the node's own meter (D4): the gauge the host builds shows the
-        // silent share holding the request workers, and the check's lane at most its one worker.
+        // silent share holding the request workers, the I/O lane at most its bound, and the check's lane at most its one worker.
         PoolSample[] silent = run.Samples.Pool.Where(p => run.Samples.Phase(p.At) == "silence").ToArray();
         Assert.InRange(silent.Max(p => p.RequestWorkers), 1, workers);
+        Assert.InRange(silent.Max(p => p.IoWorkers), 0, workers);
         Assert.InRange(silent.Max(p => p.CheckWorkers), 0, ShareBlobStore.CheckLaneWorkers);
         Assert.Equal((HttpStatusCode.OK, 201), (run.DownloadAfter, run.OpenAfter));
     }
@@ -400,7 +405,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             await WaitAsync(() => Task.FromResult(store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
 
             return new SilenceRun(
-                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads, store.CheckLane.MaxThreads, silence.IoBlocked);
+                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads, store.IoLane.MaxThreads, store.CheckLane.MaxThreads, silence.IoBlocked);
         }
         finally
         {
@@ -523,6 +528,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
     {
         private readonly MeterListener _listener = new();
         private int _requests = -1;
+        private int _io = -1;
         private int _check = -1;
 
         public WorkersGauge(IMeterFactory node)
@@ -544,6 +550,10 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                         {
                             _requests = value;
                         }
+                        else if ((string?)tag.Value == "io")
+                        {
+                            _io = value;
+                        }
                         else
                         {
                             _check = value;
@@ -555,18 +565,19 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         }
 
         /// <summary>The gauge now; -1 for a lane it did not report.</summary>
-        public (int Requests, int Check) Read()
+        public (int Requests, int Io, int Check) Read()
         {
             _requests = -1;
+            _io = -1;
             _check = -1;
             _listener.RecordObservableInstruments();
-            return (_requests, _check);
+            return (_requests, _io, _check);
         }
 
         public void Dispose() => _listener.Dispose();
     }
 
-    private sealed record PoolSample(TimeSpan At, int Threads, long Queue, int ProcessThreads, int Blocked, int RequestWorkers, int CheckWorkers);
+    private sealed record PoolSample(TimeSpan At, int Threads, long Queue, int ProcessThreads, int Blocked, int RequestWorkers, int IoWorkers, int CheckWorkers);
 
     /// <summary>Everything sampled in one run, on one clock.</summary>
     private sealed class Samples(Stopwatch clock)
@@ -592,8 +603,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             while (!ct.IsCancellationRequested)
             {
                 process.Refresh();
-                (int requestWorkers, int checkWorkers) = gauge.Read();
-                Pool.Add(new PoolSample(clock.Elapsed, ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount, process.Threads.Count, silence.Blocked, requestWorkers, checkWorkers));
+                (int requestWorkers, int ioWorkers, int checkWorkers) = gauge.Read();
+                Pool.Add(new PoolSample(clock.Elapsed, ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount, process.Threads.Count, silence.Blocked, requestWorkers, ioWorkers, checkWorkers));
                 ct.WaitHandle.WaitOne(100);
             }
         }
@@ -611,6 +622,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         HttpStatusCode DownloadAfter,
         int OpenAfter,
         int WorkerThreadsMax,
+        int IoLaneThreadsMax,
         int CheckLaneThreadsMax,
         int IoBlocked)
     {
@@ -630,7 +642,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 PoolSample[] pool = Samples.Pool.Where(p => Samples.Phase(p.At) == phase).ToArray();
                 if (pool.Length > 0)
                 {
-                    text.Append(CultureInfo.InvariantCulture, $"{phase,-8} pool threads max {pool.Max(p => p.Threads)} (first {pool.MinBy(p => p.At)!.Threads}), queue max {pool.Max(p => p.Queue)}, process threads max {pool.Max(p => p.ProcessThreads)}, share-blocked threads max {pool.Max(p => p.Blocked)}, store workers in use (gauge) max {pool.Max(p => p.RequestWorkers)} requests and {pool.Max(p => p.CheckWorkers)} check\n");
+                    text.Append(CultureInfo.InvariantCulture, $"{phase,-8} pool threads max {pool.Max(p => p.Threads)} (first {pool.MinBy(p => p.At)!.Threads}), queue max {pool.Max(p => p.Queue)}, process threads max {pool.Max(p => p.ProcessThreads)}, share-blocked threads max {pool.Max(p => p.Blocked)}, store workers in use (gauge) max {pool.Max(p => p.RequestWorkers)} requests, {pool.Max(p => p.IoWorkers)} io and {pool.Max(p => p.CheckWorkers)} check\n");
                 }
             }
 
@@ -640,7 +652,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 text.Append(CultureInfo.InvariantCulture, $"file {kind.Key,-8} n={kind.Count()} {statuses} answer {Stats(kind.Select(a => a.Took))}\n");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax} (requests) and {CheckLaneThreadsMax} (the check's lane), reads and writes that blocked their issuing thread {IoBlocked}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
+            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax} (requests), {IoLaneThreadsMax} (the I/O lane) and {CheckLaneThreadsMax} (the check's lane), reads and writes that blocked their issuing thread {IoBlocked}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
             return text.ToString();
         }
 

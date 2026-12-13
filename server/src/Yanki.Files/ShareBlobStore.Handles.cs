@@ -9,7 +9,7 @@ public sealed partial class ShareBlobStore
 {
     /// <summary>
     /// A writer on one temporary object. Writes are overlapped I/O in blocks of at most <see cref="MaxIoBytes"/>, each
-    /// issued on a worker of the writer's lane and awaited within the limit from a buffer of the store's own (a write left
+    /// issued on a worker of the I/O lane (the check's lane for the check's writer) and awaited within the limit from a buffer of the store's own (a write left
     /// to finish alone after its caller was answered never reads a buffer the caller has reused); a flush and the close run
     /// on the workers. After a call over its limit the writer is broken: every later write and flush is "unavailable" at
     /// once, without touching the share.
@@ -118,11 +118,12 @@ public sealed partial class ShareBlobStore
 
     /// <summary>
     /// A reader: a seekable, unbuffered stream over one object, whose length is the object's when it was opened. Reads are
-    /// overlapped I/O of at most <see cref="MaxIoBytes"/> into a buffer of the store's own, issued on a worker of the reader's
-    /// lane (<see cref="IoAsync"/>), awaited within the limit and then copied to the caller's (a read left to finish alone
-    /// never writes into memory the caller has reused). The buffer is kept as a window: reads inside it need no call, and a
-    /// read that continues where the last call ended asks for twice as much, up to <see cref="MaxIoBytes"/>, so a sequential
-    /// download makes about one call (one worker hop) per MiB whatever its copy size. A read's own
+    /// overlapped I/O of at most <see cref="MaxIoBytes"/> into a buffer of the store's own, issued on a worker of the I/O
+    /// lane (the check's lane for the check's reader; <see cref="IoAsync"/>), awaited within the limit and then copied to
+    /// the caller's (a read left to finish alone never writes into memory the caller has reused). The buffer is kept as a
+    /// window: reads inside it need no call, and a read that continues where the last call ended asks for twice as much, up
+    /// to <see cref="MaxIoBytes"/>, so a sequential download makes about one call (one worker hop) per MiB whatever its copy
+    /// size. A read's own
     /// failure arrives as the file system gives it (the download watches for the file system's "infected" code). After a
     /// read over its limit the reader is broken. Synchronous reads are not offered: they would wait on the caller's thread.
     /// </summary>

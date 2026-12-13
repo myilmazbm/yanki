@@ -22,9 +22,12 @@ namespace Yanki.Files;
 /// docs/m4-measurements.md 12.2). So no call of this store runs on its caller's thread: every synchronous file system call
 /// (create, open, information, move, delete, list, flush, close, and the root check behind a failure) runs on the store's
 /// own bounded workers (<see cref="ShareCallWorkers"/>, <c>Yanki:Files:ShareCallWorkers</c>), and reads and writes on an
-/// open handle are overlapped I/O issued on those workers too and awaited without a thread (m4-share-writes: a write the
-/// file system completes synchronously blocks a worker, never the caller). The share check (<see cref="FileShareProbe"/>) has a lane of its
-/// own, one worker outside that bound, so it never waits behind requests. Every call has a limit, the share check's own
+/// open handle are overlapped I/O issued on workers too and awaited without a thread (m4-share-writes: a write the file
+/// system completes synchronously blocks a worker, never the caller). Three lanes: the requests' (opens, flushes, closes
+/// and the rest; <c>ShareCallWorkers</c> threads), the I/O lane (as many again, only to issue reads and writes on open
+/// handles of requests, so an issue never waits behind a flush), and the share check's own (one worker outside both, for
+/// all of the check's calls, its reads and writes included, so it never waits behind requests). A silent share holds at
+/// most twice <c>ShareCallWorkers</c> plus one threads. Every call has a limit, the share check's own
 /// (<c>ShareProbeTimeoutSeconds</c>): a caller waits at most that long for a worker and that long for its call; a call that
 /// finds no free worker is "unavailable" for its caller and says nothing about the share (nothing is marked). The first
 /// call that runs longer marks the share unavailable (<see cref="FileShareStatus"/>, recorded for <c>yanki doctor</c>, event
@@ -48,7 +51,8 @@ public sealed partial class ShareBlobStore : IBlobStore
 
     /// <summary>
     /// The gauge of the store's workers inside a call now (<c>Yanki.Files</c> meter), by <c>lane</c>: <c>requests</c> (bounded
-    /// by <c>Yanki:Files:ShareCallWorkers</c>) and <c>check</c> (the share check's own worker, 0 or 1).
+    /// by <c>Yanki:Files:ShareCallWorkers</c>), <c>io</c> (issuing reads and writes; the same bound) and <c>check</c> (the
+    /// share check's own worker, 0 or 1).
     /// </summary>
     public const string WorkersInUseInstrument = "yanki.files.share.workers_in_use";
 
@@ -62,6 +66,7 @@ public sealed partial class ShareBlobStore : IBlobStore
     private readonly string? _root;
     private readonly IFileShareStatus? _status;
     private readonly ShareCallWorkers _workers;
+    private readonly ShareCallWorkers _ioLane;
     private readonly ShareCallWorkers _checkLane;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
@@ -99,10 +104,11 @@ public sealed partial class ShareBlobStore : IBlobStore
             () => new Measurement<int>[]
             {
                 new(_workers.Busy, new KeyValuePair<string, object?>("lane", "requests")),
+                new(_ioLane.Busy, new KeyValuePair<string, object?>("lane", "io")),
                 new(_checkLane.Busy, new KeyValuePair<string, object?>("lane", "check")),
             },
             "{worker}",
-            "File share workers inside a call now: requests (at most Yanki:Files:ShareCallWorkers) and the share check's own lane.");
+            "File share workers inside a call now: requests and io (each at most Yanki:Files:ShareCallWorkers) and the share check's own lane.");
     }
 
     /// <summary>Creates the store over <paramref name="root"/> (a fully qualified folder; empty: not configured).</summary>
@@ -118,7 +124,8 @@ public sealed partial class ShareBlobStore : IBlobStore
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? NullLogger.Instance;
         _workers = new ShareCallWorkers(workers, limit, _time, ReportTimeout);
-        _checkLane = new ShareCallWorkers(CheckLaneWorkers, limit, _time, ReportTimeout, failWhenHeld: true);
+        _ioLane = new ShareCallWorkers(workers, limit, _time, ReportTimeout, name: "yanki-share-io");
+        _checkLane = new ShareCallWorkers(CheckLaneWorkers, limit, _time, ReportTimeout, failWhenHeld: true, name: "yanki-share-check");
         if (string.IsNullOrWhiteSpace(root))
         {
             return;
@@ -139,6 +146,9 @@ public sealed partial class ShareBlobStore : IBlobStore
 
     /// <summary>The requests' workers (their bound and how many threads they hold).</summary>
     internal ShareCallWorkers Workers => _workers;
+
+    /// <summary>The I/O lane: issues the reads and writes of requests' open handles (as many threads as the requests').</summary>
+    internal ShareCallWorkers IoLane => _ioLane;
 
     /// <summary>The share check's own lane.</summary>
     internal ShareCallWorkers CheckLane => _checkLane;
@@ -567,8 +577,9 @@ public sealed partial class ShareBlobStore : IBlobStore
     }
 
     /// <summary>
-    /// A read or write on an open handle (m4-share-writes). The call that issues it runs on a worker of
-    /// <paramref name="lane"/>, never on the caller's thread: overlapped I/O that the file system leaves pending frees the
+    /// A read or write on an open handle (m4-share-writes). The call that issues it runs on a worker of the I/O lane (of the
+    /// check's lane when <paramref name="lane"/>, the handle's, is the check's), never on the caller's thread and never
+    /// behind an open, a flush or a close: overlapped I/O that the file system leaves pending frees the
     /// worker at once and is awaited here without a thread; one that the file system completes synchronously (Windows may,
     /// for a write that extends its file, even on an overlapped handle) blocks the worker, not the caller, and is a call
     /// like any other: a worker within the limit or "no free worker" (nothing marked, the handle not broken), then the
@@ -590,12 +601,14 @@ public sealed partial class ShareBlobStore : IBlobStore
         Action broken,
         CancellationToken cancellationToken)
     {
+        // The check's reads and writes stay on its own lane (it never waits behind requests); a request's go to the I/O lane.
+        ShareCallWorkers issuer = lane == _checkLane ? _checkLane : _ioLane;
         Task<int> io;
         try
         {
             // On the worker: the issuing call returns the pending I/O (or, if the file system completed it on the spot, the
             // done one). A call refused by its caller first never reaches the share.
-            io = await lane.RunAsync(
+            io = await issuer.RunAsync(
                 operation,
                 () => block.TryIssue(_time.GetTimestamp()) ? issue(block.Array) : Task.FromResult(0),
                 late: block.ReturnWhenDone,
@@ -625,7 +638,7 @@ public sealed partial class ShareBlobStore : IBlobStore
         if (!io.IsCompleted)
         {
             // Issued and pending: the worker is free; the rest of the call's limit is waited for without a thread.
-            TimeSpan left = lane.Limit - _time.GetElapsedTime(block.IssuedAt);
+            TimeSpan left = issuer.Limit - _time.GetElapsedTime(block.IssuedAt);
             await ((Task)io).WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, _time, cancellationToken)
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             if (!io.IsCompleted)
@@ -635,8 +648,8 @@ public sealed partial class ShareBlobStore : IBlobStore
                 cancellationToken.ThrowIfCancellationRequested();
                 ReportTimeout(operation);
                 throw new BlobStoreUnavailableException(
-                    $"A file share call ({operation}) did not return within {lane.Limit.TotalSeconds:0.#} s.",
-                    new ShareCallTimeoutException(operation, ran: true, lane.Limit));
+                    $"A file share call ({operation}) did not return within {issuer.Limit.TotalSeconds:0.#} s.",
+                    new ShareCallTimeoutException(operation, ran: true, issuer.Limit));
             }
         }
 
