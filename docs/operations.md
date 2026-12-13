@@ -2723,7 +2723,7 @@ oturumunda, çünkü oturum 0'da yükseltilmiş kabuk WebView2'sini kuramaz; ilk
 sabitlenmiş imzalayan geçti, öteki imzalayanın paketi `signer` ile reddedildi, paket tutulurken `msiexec`'e devredildi ve beş
 saniyelik izleme gerçek kodu yakaladı: **1625** (yükseltilmemiş kabuğun kullanıcı kapsamlı kurulumu sunucu Windows'unun
 `DisableMSI` varsayılanıyla reddedildi; `update.install-refused`, uygulama açık kaldı, oturum ve yerel veri durdu). Kurulumun
-kendisi ve yeni sürümün `--after-update` ile açılması, WinHTTP yolu ve 407 gerçek bir makinede hâlâ görülmedi.
+kendisi ve yeni sürümün `--after-update` ile açılması, paketin WinHTTP yolu ve 407 gerçek bir makinede hâlâ görülmedi.
 
 ---
 
