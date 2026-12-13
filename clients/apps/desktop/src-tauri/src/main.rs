@@ -10,12 +10,14 @@ mod cdp;
 mod config;
 mod downloads;
 mod i18n;
+mod instance;
 mod links;
 mod log;
 mod origin;
 mod policy;
 mod presence;
 mod registry;
+mod resolver;
 mod restart;
 mod seams;
 mod shell;
@@ -193,14 +195,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
         }
         shell.log.event("policy.allowlist", json!({ "entries": list.len() }));
     }
-    // The system proxy resolver: on unless the machine policy turns it off (a test run's registry is empty).
-    let proxy = policy::ProxyResolverPolicy::read(shell.registry.as_ref());
-    match proxy {
-        policy::ProxyResolverPolicy::Off => shell.log.event("policy.proxy-resolver", json!({ "system": false })),
-        policy::ProxyResolverPolicy::Invalid => shell.log.event("policy.proxy-resolver-invalid", json!({})),
-        _ => {}
-    }
-    let args = policy::browser_args(allowlist.as_deref(), proxy, &shell.config.test_args);
+    // The system proxy resolver: decided at the start (resolver.rs); a web view built again by a fall-back has it only
+    // as the last resort, when the one without it cannot be built.
+    let system_resolver = shell.resolver.switch_for_build();
+    let args = policy::browser_args(allowlist.as_deref(), system_resolver, &shell.config.test_args);
 
     // The first page (the address, or the setup or unreachable page) is loaded by the shell itself once its
     // navigation handlers are in place (webview::install); until then the window holds a blank page. The local pages
@@ -234,7 +232,10 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
     ui::restore_window_state(&window);
     webview::install(app, first);
     presence::install(app);
-    shell.log.event("window.built", json!({ "address": matches!(state, AddressState::Configured(..)) }));
+    shell.log.event(
+        "window.built",
+        json!({ "address": matches!(state, AddressState::Configured(..)), "systemProxyResolver": system_resolver }),
+    );
     Ok(())
 }
 
@@ -262,6 +263,51 @@ impl NewWindowDecision {
     }
 }
 
+/// The switch for this run (resolver.rs) and the runtime version it was decided with; logs what an administrator needs
+/// to see why a start runs without it.
+fn proxy_resolver_start(
+    config: &Config,
+    registry: &dyn Registry,
+    data: &std::path::Path,
+    log: &log::Log,
+    logged: bool,
+) -> (resolver::Start, Option<String>) {
+    let policy = policy::ProxyResolverPolicy::read(registry);
+    let event = |kind: &str, fields: serde_json::Value| {
+        if logged {
+            log.event(kind, fields);
+        }
+    };
+    match policy {
+        policy::ProxyResolverPolicy::Off => event("policy.proxy-resolver", json!({ "system": false })),
+        policy::ProxyResolverPolicy::Invalid => event("policy.proxy-resolver-invalid", json!({})),
+        _ => {}
+    }
+    if !policy.enabled() {
+        return (resolver::start_decision(policy, false, None, None), None);
+    }
+    let record = resolver::read_record(data);
+    // The version is read only when a record asks for it (the ordinary start does not pay for it).
+    let runtime = record.as_ref().and_then(|_| resolver::runtime_version());
+    let start =
+        resolver::start_decision(policy, config.test_args.own_proxy_resolver, record.as_ref(), runtime.as_deref());
+    match &start.reason {
+        resolver::StartReason::Record => event(
+            "proxy-resolver.skipped",
+            json!({ "reason": "record", "runtime": runtime, "since": record.as_ref().map(|r| r.at) }),
+        ),
+        resolver::StartReason::RuntimeChanged { recorded } => {
+            event("proxy-resolver.retry", json!({ "recorded": recorded, "runtime": runtime }))
+        }
+        resolver::StartReason::RecordIgnored => event(
+            "proxy-resolver.record-ignored",
+            json!({ "policy": 1, "recorded": record.as_ref().map(|r| r.runtime.clone()) }),
+        ),
+        _ => {}
+    }
+    (start, runtime)
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().collect();
     let mut config = config::parse(&argv);
@@ -273,6 +319,8 @@ fn main() {
     if let Some(pid) = config.wait_pid.filter(|_| config.after_update) {
         restart::wait_for_predecessor(pid);
     }
+    // Read before anything else of this process can wait: a process that will hand over to a running shell.
+    let hands_over = config.quit || instance::another_instance_runs();
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
     // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
@@ -285,10 +333,25 @@ fn main() {
         json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION"), "test": config.test }),
     );
     seams::set_process_aumid();
+    if hands_over {
+        instance::arm_handoff_watchdog(log.clone(), config.quit);
+    }
 
     let language = i18n::language();
-    let registry: Box<dyn Registry> =
-        if config.test { Box::new(MemoryRegistry::default()) } else { Box::new(WindowsRegistry) };
+    let registry: Box<dyn Registry> = if config.test {
+        let memory = MemoryRegistry::default();
+        #[cfg(feature = "test-run")]
+        if let Some(v) = config.test_proxy_resolver_policy {
+            memory.set_dword(Hive::LocalMachine, address::POLICY_KEY, policy::PROXY_RESOLVER_POLICY_VALUE, v);
+        }
+        Box::new(memory)
+    } else {
+        Box::new(WindowsRegistry)
+    };
+    // The system proxy resolver switch for this run: the policy, then the record of an earlier fall-back (resolver.rs).
+    // Decided in every process (one that expected to hand over may still become the first instance), logged only by
+    // one that does not expect to.
+    let (start, runtime) = proxy_resolver_start(&config, registry.as_ref(), &paths.data, &log, !hands_over);
     let (notifier, opener, prompter): (Box<dyn seams::Notifier>, Box<dyn seams::Opener>, Arc<dyn seams::Prompter>) =
         if config.test {
             let answer = config.test_download_answer.as_deref().map(|a| a == "yes");
@@ -325,6 +388,8 @@ fn main() {
         next_download: AtomicU64::new(1),
         presence: presence::Presence::default(),
         page_pending: AtomicBool::new(false),
+        resolver: resolver::Run::new(start.switch),
+        resolver_runtime: runtime,
         paths,
         config,
     };
@@ -353,12 +418,28 @@ fn main() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             if handle.state::<Shell>().config.quit {
-                // `--quit` with no shell running: nothing to do.
+                // `--quit` with no shell running: nothing to do (the watchdog stays armed until the process ends).
                 handle.exit(0);
                 return Ok(());
             }
-            // The window first: it resolves the address, which the tray menu needs.
-            build_window(&handle)?;
+            // This process is the first instance: nothing is handed over.
+            instance::disarm_handoff_watchdog();
+            if let Some(ms) = handle.state::<Shell>().config.test_hang_ui_ms {
+                // Test runs only: a first instance whose UI thread answers nothing for a while.
+                handle.state::<Shell>().log.event("test.hang", json!({ "ms": ms }));
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+            // The window first: it resolves the address, which the tray menu needs. A shell without a web view ends
+            // with a line that says why (instance.rs).
+            let watch = instance::CreationWatch::start(
+                handle.state::<Shell>().log.clone(),
+                "startup",
+                handle.state::<Shell>().config.test_create_bound_ms,
+            );
+            if let Err(e) = build_window(&handle) {
+                instance::creation_failed(&handle.state::<Shell>().log, "startup", &e);
+            }
+            watch.done();
             ui::create_tray(&handle)?;
             let link = handle.state::<Shell>().config.open_link.clone();
             if let Some(Ok(links::Route::Path(path))) = link.as_deref().map(links::parse) {
@@ -390,6 +471,10 @@ fn main() {
             }
             _ => {}
         },
+        // The fall-back closes the only window before it builds the next one: the process stays.
+        RunEvent::ExitRequested { code: None, api, .. } if app.state::<Shell>().resolver.falling_back() => {
+            api.prevent_exit();
+        }
         RunEvent::Exit => {
             app.state::<Shell>().log.event("process.exit", json!({}));
             restart::start_successor_if_owed(app);

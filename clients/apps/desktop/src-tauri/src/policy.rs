@@ -18,23 +18,27 @@ pub const AUTH_ALLOWLIST_VALUE: &str = "AuthServerAllowlist";
 /// (`stall` scenario: 6 of 8 starts 0.95-0.97 s from navigation start to the first response, 0.05-0.06 s with this
 /// flag); WinHTTP's resolver uses the system's shared auto-proxy cache. The flag is on WebView2's browser-flags page,
 /// which says such flags are not for production use: a later WebView2 may drop it, and the cost is then that wait
-/// again, not a failure. An operator turns it off without a new build with the policy value
+/// again. The switch itself failed on one machine (docs/m4-measurements.md 14.2: the engine's resolver process died at
+/// its start and the first request waited for ever), so the shell does not trust it: resolver.rs brings the web view
+/// up again without it and remembers that. An operator turns it off without a new build with the policy value
 /// `PROXY_RESOLVER_POLICY_VALUE`. With the flag WebView2 ignores a `--proxy-server` given on its command line
 /// (observed), so test runs that need their own proxy pass `--test-own-proxy-resolver`.
 pub const SYSTEM_PROXY_RESOLVER_ARG: &str = "--use-system-proxy-resolver";
 
-/// The REG_DWORD under `address::POLICY_KEY` (HKLM) that turns `SYSTEM_PROXY_RESOLVER_ARG` off: absent or 1 = on,
-/// 0 = off (WebView2's own resolver). The shell only reads it; nothing writes it.
+/// The REG_DWORD under `address::POLICY_KEY` (HKLM) for `SYSTEM_PROXY_RESOLVER_ARG` (resolver.rs): absent = on, with the
+/// fall-back and its record; 1 = on with the fall-back, the record ignored (every start tries the switch); 0 = off
+/// (WebView2's own resolver, no fall-back). The shell only reads it; nothing writes it.
 pub const PROXY_RESOLVER_POLICY_VALUE: &str = "UseSystemProxyResolver";
 
 /// What the policy value says about the system proxy resolver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyResolverPolicy {
-    /// No value (or not a DWORD): the default, on.
+    /// No value (or not a DWORD): the default, on, with the fall-back and its record.
     Default,
+    /// 1: on, with the fall-back; the record of an earlier fall-back is ignored.
     On,
     Off,
-    /// A DWORD other than 0 or 1: the default (on) applies, and the shell logs it.
+    /// A DWORD other than 0 or 1: the default applies, and the shell logs it.
     Invalid,
 }
 
@@ -53,9 +57,14 @@ impl ProxyResolverPolicy {
         Self::from_value(registry.read_dword(Hive::LocalMachine, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE))
     }
 
-    /// Whether the shell passes `SYSTEM_PROXY_RESOLVER_ARG`.
+    /// Whether the shell may pass `SYSTEM_PROXY_RESOLVER_ARG` at all (resolver.rs decides each start).
     pub fn enabled(self) -> bool {
         self != ProxyResolverPolicy::Off
+    }
+
+    /// Whether a start reads the record of an earlier fall-back (resolver.rs).
+    pub fn reads_record(self) -> bool {
+        matches!(self, ProxyResolverPolicy::Default | ProxyResolverPolicy::Invalid)
     }
 }
 
@@ -122,15 +131,26 @@ pub struct TestArgs {
     pub proxy_server: Option<String>,
     pub proxy_bypass: Option<String>,
     pub extra: Vec<String>,
-    /// Leave proxy resolution to WebView2's own resolver (the `stall` scenario's comparison).
+    /// Leave proxy resolution to WebView2's own resolver (the `stall` scenario's comparison). Such a run starts
+    /// without the switch, so it never falls back.
     pub own_proxy_resolver: bool,
+    /// The `fallback` scenario's stuck engine (`--test-stuck-pac <url>`): where the switch would be passed, WebView2 is
+    /// given this proxy script address instead (a harness server that never answers), so the engine really waits in
+    /// proxy resolution while Windows reaches the node. The switch itself cannot be given with it (with the switch
+    /// WebView2 ignores proxy settings of its command line, observed). A web view built without the switch (a
+    /// fall-back, a start that skips it) gets neither.
+    pub stuck_pac: Option<String>,
 }
 
-/// The whole `AdditionalBrowserArguments` string.
-pub fn browser_args(allowlist: Option<&[String]>, proxy: ProxyResolverPolicy, test: &TestArgs) -> String {
+/// The whole `AdditionalBrowserArguments` string. `system_resolver`: this web view gets `SYSTEM_PROXY_RESOLVER_ARG`
+/// (resolver.rs decided it: policy, record, a fall-back of this run).
+pub fn browser_args(allowlist: Option<&[String]>, system_resolver: bool, test: &TestArgs) -> String {
     let mut args = vec![WRY_DEFAULT_ARGS.to_string()];
-    if proxy.enabled() && !test.own_proxy_resolver {
-        args.push(SYSTEM_PROXY_RESOLVER_ARG.to_string());
+    if system_resolver {
+        match &test.stuck_pac {
+            Some(pac) => args.push(format!("--proxy-pac-url={pac}")),
+            None => args.push(SYSTEM_PROXY_RESOLVER_ARG.to_string()),
+        }
     }
     if let Some(entries) = allowlist {
         args.push(allowlist_arg(entries));
@@ -181,45 +201,53 @@ mod tests {
 
     #[test]
     fn no_signin_switch_by_default() {
-        let args = browser_args(None, ProxyResolverPolicy::Default, &TestArgs::default());
+        let args = browser_args(None, true, &TestArgs::default());
         assert_eq!(args, format!("{WRY_DEFAULT_ARGS} {SYSTEM_PROXY_RESOLVER_ARG}"));
         assert!(!args.contains("auth-server"));
-        let with =
-            browser_args(Some(&["yanki.corp.example".to_string()]), ProxyResolverPolicy::Default, &TestArgs::default());
+        let with = browser_args(Some(&["yanki.corp.example".to_string()]), true, &TestArgs::default());
         assert!(with.ends_with(" --auth-server-allowlist=yanki.corp.example"));
     }
 
     #[test]
-    fn system_proxy_resolver_is_on_unless_the_policy_says_zero() {
+    fn the_policy_value_has_three_meanings() {
         use crate::registry::MemoryRegistry;
         let reg = MemoryRegistry::default();
-        let args = |reg: &MemoryRegistry| browser_args(None, ProxyResolverPolicy::read(reg), &TestArgs::default());
+        let read = |reg: &MemoryRegistry| ProxyResolverPolicy::read(reg);
 
-        assert_eq!(ProxyResolverPolicy::read(&reg), ProxyResolverPolicy::Default);
-        assert!(args(&reg).contains(SYSTEM_PROXY_RESOLVER_ARG));
+        assert_eq!(read(&reg), ProxyResolverPolicy::Default);
+        assert!(read(&reg).enabled() && read(&reg).reads_record());
         // A string value of the same name is not the policy (REG_DWORD only): the default holds.
         reg.write_string(Hive::LocalMachine, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE, "0").unwrap();
-        assert!(args(&reg).contains(SYSTEM_PROXY_RESOLVER_ARG));
+        assert_eq!(read(&reg), ProxyResolverPolicy::Default);
 
         reg.set_dword(Hive::LocalMachine, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE, 1);
-        assert_eq!(ProxyResolverPolicy::read(&reg), ProxyResolverPolicy::On);
-        assert!(args(&reg).contains(SYSTEM_PROXY_RESOLVER_ARG));
+        assert_eq!(read(&reg), ProxyResolverPolicy::On);
+        assert!(read(&reg).enabled() && !read(&reg).reads_record());
 
         reg.set_dword(Hive::LocalMachine, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE, 7);
-        assert_eq!(ProxyResolverPolicy::read(&reg), ProxyResolverPolicy::Invalid);
-        assert!(args(&reg).contains(SYSTEM_PROXY_RESOLVER_ARG));
+        assert_eq!(read(&reg), ProxyResolverPolicy::Invalid);
+        assert!(read(&reg).enabled() && read(&reg).reads_record());
 
         reg.set_dword(Hive::LocalMachine, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE, 0);
-        assert_eq!(ProxyResolverPolicy::read(&reg), ProxyResolverPolicy::Off);
-        assert_eq!(args(&reg), WRY_DEFAULT_ARGS);
+        assert_eq!(read(&reg), ProxyResolverPolicy::Off);
+        assert!(!read(&reg).enabled());
 
         // The same name under the user's hive is not a machine policy.
         let user = MemoryRegistry::default();
         user.set_dword(Hive::CurrentUser, POLICY_KEY, PROXY_RESOLVER_POLICY_VALUE, 0);
-        assert!(args(&user).contains(SYSTEM_PROXY_RESOLVER_ARG));
+        assert_eq!(read(&user), ProxyResolverPolicy::Default);
+    }
 
-        // A test run's own resolver wins over the default.
-        let own = TestArgs { own_proxy_resolver: true, ..TestArgs::default() };
-        assert!(!browser_args(None, ProxyResolverPolicy::Default, &own).contains(SYSTEM_PROXY_RESOLVER_ARG));
+    #[test]
+    fn the_switch_or_the_test_seam_in_its_place() {
+        assert_eq!(browser_args(None, false, &TestArgs::default()), WRY_DEFAULT_ARGS);
+        let stuck = TestArgs { stuck_pac: Some("http://127.0.0.1:9/never.pac".into()), ..TestArgs::default() };
+        let args = browser_args(None, true, &stuck);
+        assert!(
+            args.ends_with(" --proxy-pac-url=http://127.0.0.1:9/never.pac")
+                && !args.contains(SYSTEM_PROXY_RESOLVER_ARG)
+        );
+        // Without the switch the seam is not given either: the web view after a fall-back is not stuck again.
+        assert_eq!(browser_args(None, false, &stuck), WRY_DEFAULT_ARGS);
     }
 }
