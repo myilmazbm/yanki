@@ -59,8 +59,9 @@ internal abstract class ShareCallHook
     public abstract void Enter(ShareOperation operation, string key);
 
     /// <summary>
-    /// Runs before an asynchronous read or write on an open handle: it may stay pending without a thread (overlapped I/O
-    /// waiting for the server) or throw.
+    /// Runs before an asynchronous read or write on an open handle, on the thread that issues it (a worker of the store): it
+    /// may stay pending without a thread (overlapped I/O waiting for the server), block that thread before returning (a
+    /// write the file system completes synchronously), or throw.
     /// </summary>
     public abstract ValueTask EnterIoAsync(ShareOperation operation, string key);
 }

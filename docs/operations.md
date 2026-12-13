@@ -1922,10 +1922,32 @@ diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi 
 `Yanki:Files:ShareCallWorkers`'tır (64). Payın denetimi (düğümün 15 sn'lik denetimi ve `doctor`'ınki) bu sınırın dışında
 **kendi işçisinde** koşar: isteklerin dolu kuyruğu bir denetimi ne geciktirir ne düşürür; denetim payı ölçer, kuyruğu değil.
 Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç olarak istenir, her çağrı
-en çok 1 MiB. **Doğrulanmadı:** Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) G/Ç iş parçacığı
+en çok 1 MiB; G/Ç'yi **başlatan çağrı da** isteğin iş parçacığında değil, deponun üçüncü işçi yolunda, **G/Ç yolunda**
+yapılır (denetimin kendi dosyalarınınki denetimin işçisinde). Yani deponun üç yolu vardır: isteklerin işçileri (açma,
+boşaltma, kapatma ve öteki çağrılar; `ShareCallWorkers` kadar), G/Ç yolu (yalnız okuma ve yazmayı başlatır; yine
+`ShareCallWorkers` kadar, böylece bir okuma ya da yazma hiçbir zaman bir boşaltmanın arkasında beklemez) ve denetimin
+işçisi (bir). Susan bir sunucunun tutabileceği iş parçacığı en çok `2 × ShareCallWorkers + 1`'dir (varsayılanla 129).
+Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) iş parçacığı
 tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir; SMB istemcisinin susan bir sunucuya karşı böyle davranıp
-davranmadığı ölçülmedi. Davranıyorsa yoldaki bir parçanın yazması isteğin iş parçacığını SMB'nin kendi süresince tutar ve
-sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarında sayılacak, aşağıda "Sessizlikte ne okunur"). Her
+davranmadığı bilinmiyor, ama artık sonucu değiştirmez: G/Ç beklemeye geçerse işçi hemen serbest kalır ve tamamlanma iş
+parçacığı tutmadan beklenir; çağrı eşzamanlı takılırsa takılan isteğin değil G/Ç yolunun iş parçacığıdır, yani öteki çağrılar
+gibi yolun sınırına ve `workers_in_use{lane=io}`'ya sayılır, sınırda 503 verdirir ve payı işaretler (başlatma ile tamamlanma birlikte
+tek bir sınırın içindedir). Boş işçi bulamayan bir okuma ya da yazma payı işaretlemez ve dosyayı bozuk saymaz; sınırı aşan
+bir okuma ya da yazmadan sonra o dosyaya bir daha dokunulmaz. Sınırı aşan bir yazma, isteğe 503 verildikten sonra da
+payda tamamlanabilir (parça yinelenebilir, kuralları değişmez). Bu makinede, başlatan çağrıyı yapay olarak eşzamanlı
+bekleten bir depoyla gösterildi (`m4-share-writes`; 200 dosya isteği, 10 sn sessizlik, 2 sn sınır; aynı makine, sayılar
+tanı amaçlıdır). Okuma ve yazma isteklerin işçilerinde başlatılırken (iki koşu): 50 ve 63 okuma ya da yazma başlatırken
+takıldı, hepsi işçide, hiçbiri havuzda; sohbetin onayı en çok 1,9 ve 3,3 ms, her dosya isteği 503'ünü en geç 2,05 ve
+2,08 sn'de aldı, pay tarafından tutulan iş parçacığı en çok 65. Ayrı G/Ç yoluyla (2026-12-13, bir koşu): 64 yazma
+başlatırken takıldı, hepsi G/Ç yolunda, hiçbiri havuzda; pay tarafından tutulan iş parçacığı en çok 129 (64 istek işçisi,
+64 G/Ç işçisi, denetiminki; sınır `2 × 64 + 1`); sohbetin onayı en çok 2,3 ms, hazır olma ucu en çok 3,7 ms, her dosya
+isteği 503'ünü en geç 2,06 sn'de aldı, düğüm kendiliğinden toparlandı. Aynı sınama okuma ve yazmayı isteğin iş
+parçacığında başlatan yapıda (`m4-share-writes`'tan önce) düşer: aynı gün 32 yazma havuzun iş parçacığını tuttu, sohbetin
+onayı ve hazır olma ucu 6,6 sn'ye çıktı, havuz kuyruğu 296 oldu, parçalar yanıtlarını 10 sn sonra aldı (bir önceki
+denemede 45 yazma, 8,7 sn, kuyruk 263).
+**Laboratuvara kalan:** gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi; SMB istemcisinin uzatan yazmayı
+gerçekten eşzamanlı tamamlayıp tamamlamadığı ve çağrıların gerçek bekleme süreleri laboratuvarın çok istekli tekrarında
+sayılacak (aşağıda "Sessizlikte ne okunur"). Her
 çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
 - Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
@@ -1941,7 +1963,8 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   o denetim zaman aşımı (`Timeout`) bildirir: susan payla kendisi karşılaşmıştır. Yani paya
   dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi denetimden önce, ilk aşan
   çağrıda öğrenir.
-- Susan sunucu en çok işçi sayısı kadar, artı denetimin işçisi, iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
+- Susan sunucu en çok iki yolun işçileri (her biri `ShareCallWorkers` kadar), artı denetimin işçisi, iş parçacığı tutar
+  (varsayılanla 129), iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
   sistemi dönene kadar işçisinde kalır; geç dönen sonucu atılır: geç açılan dosya kapatılır, geç gelen bir hata payı
   yeniden işaretlemez (arada bir denetim payı erişilebilir bulmuş olabilir). Pay yalnız bir denetim geçince erişilebilir
   olur, bir çağrı onu hiçbir zaman erişilebilir yapmaz.
@@ -1952,7 +1975,21 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   `ShareProbeTimeoutSeconds` büyütülür (sınır onunla birlikte büyür).
 - İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
-  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Uzun çağrı bir parçanın
+  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Okuma ve yazmanın G/Ç
+  yolunda başlatılması (`m4-share-writes`; 2026-12-13, dosya önbelleğinden, boşta bir depoda, önce ve sonra altışar koşu,
+  aynı oturumda iki turda): 1 MiB'lık okuma 52–106 µs'ten 67–124 µs'e (ortanca yaklaşık 72'den 89 µs'e, bir geçiş), var
+  olan baytların üzerine 1 MiB'lık yazma 99–113 µs'ten 80–144 µs'e (ortanca yaklaşık 105'ten 128 µs'e: altı koşunun beşi
+  önceki her koşudan yavaş), dosyayı uzatan 1 MiB'lık yazma 304–339 µs'ten
+  318–420 µs'e (ortanca 318'den 350 µs'e); 100 MiB'lık yükleme 178–336 ms'ye karşı 189–342 ms, indirme 104–158 ms'ye
+  karşı 86–167 ms (ilk koşular her iki yanda en yavaşı), yani uçtan uca saçılımın içinde. **Okuyucunun önden okuması:**
+  okuyucu son çağrısının baytlarını tutar ve sıralı okumada çağrısını iki katına, en çok **256 KiB**'a çıkarır (aralık
+  okuması yalnız istediğini getirir); açık bir indirme okumaları arasında en çok 256 KiB (ya da kendi okuması daha
+  büyükse o kadar, en çok 1 MiB) tutar, indirme ucunun 64 KiB'lık kopyasıyla 100 MiB'lık indirme yaklaşık 400 geçiş
+  yapar. Önden okuma bunu hak ettiği için kaldı (aynı gün, ikişer ya da üçer koşu): kapalıyken (her okuma istediğini
+  getirir) 100 MiB'lık indirme boşta 120–183 ms, 256 KiB'la 86–167 ms (ortanca yaklaşık 138'e karşı 116 ms), aşağıdaki yan
+  yükte 50 istemciyle saniyede 2.327–2.507 MiB'a karşı 3.181–3.451 MiB (200 istemcide fark saçılımın içinde). 1 MiB'lık
+  pencere boşta 90–102 ms, yan yükte 50 istemciyle 5.326–6.094 MiB/s, 200 istemciyle 392–402 / 164–177 MiB/s verdi;
+  açık indirme başına dört kat bellek tuttuğu için alınmadı (yüzlerce indirme aynı anda yüzlerce MiB tutardı). Uzun çağrı bir parçanın
   diske boşaltılmasıdır (parça başına bir; SMB'de yüzlerce milisaniye sürebilir): işçiler aynı anda en çok işçi sayısı
   kadar boşaltma taşır, yani saniyede yaklaşık işçi sayısı ÷ boşaltma süresi kadar parça (64 işçi, 500 ms: 128 parça/sn;
   çıkış kriterinin 8. satırının yükü saniyede yaklaşık on altı 8 MiB parçadır). **Varsayılan 64**, çünkü sınır fırtınada
@@ -1969,25 +2006,56 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   | 200 | +200 ms | 208–224 ms | 671 / 984 ms | 0 | 64 + 1 |
   | 200 | +500 ms | 516–526 ms | 1.574 / 2.606 ms | 0 | 64 + 1 |
 
+  **Yanında indirme ve büyük parçalarla** (`m4-share-writes`, `YANKI_FLUSH_SIDE=1`): aynı yükün yanında art arda
+  100 MiB'lık indirmeler (64 KiB'lık okumalar) ve 8 MiB'lık parça yazan iki istemci. Okuma ve yazma isteklerin işçilerinde
+  başlatıldığında açmalar ve boşaltmalarla aynı sırada beklerdi; 200 istemcide indirme saniyede 357–389 / 136–143 MiB'tan
+  0,8 / 0,3 MiB'a inmiş, 8 MiB'lık parçanın ortancası iki katına çıkmıştı. Ayrı G/Ç yoluyla, okuma ve yazmayı isteğin iş
+  parçacığında başlatan yapıyla (önce) karşılaştırma, aynı oturumda (2026-12-13, dosya önbelleğinden, işlemci 0–23; 50
+  istemcili satırlar ikişer, 200 istemcili satırlar beşer koşu; sayılar tanı amaçlıdır; indirme MiB/s, parça ortancası ms):
+
+  | İstemci | Boşaltma | Yazma gecikmesi | İndirme önce | İndirme sonra | 8 MiB parça önce | 8 MiB parça sonra |
+  |---|---|---|---|---|---|---|
+  | 50 | +200 ms | 0 | 1.797–2.637 | 3.181–3.208 | 219 | 220–223 |
+  | 50 | +500 ms | 0 | 2.448–2.813 | 3.336–3.451 | 518–521 | 517–539 |
+  | 200 | +200 ms | 0 | 359–394 | 385–419 | 701–727 | 708–789 |
+  | 200 | +500 ms | 0 | 148–157 | 146–164 | 1.571–1.648 | 1.563–2.266 (ortanca 1.630) |
+  | 50 | +200 ms | 10 ms | 2.302–2.476 | 3.113–3.131 | 338 | 342–347 |
+  | 50 | +500 ms | 10 ms | 2.553–2.764 | 3.352–3.365 | 639 | 642–652 |
+  | 200 | +200 ms | 10 ms | 271–309 | 270–320 | 773–1.117 (ortanca 1.056) | 984–1.314 (ortanca 1.181) |
+  | 200 | +500 ms | 10 ms | 119–133 | 115–131 | 1.677–2.232 (ortanca 1.820) | 2.119–3.301 (ortanca 3.254) |
+
+  Bütün koşularda 15 denetimin 15'i geçti (en çok 582 ms, sınır 5 sn), hiçbir istek, indirme ya da parça işçi yokluğundan
+  503 almadı, başka hata olmadı; depo iş parçacığı en çok 64 + 64 + 1. "10 ms" satırlarında her yazma (denetiminki de)
+  başlatan iş parçacığını 10 ms eşzamanlı tutar (sağlıklı bir payın eşzamanlı tamamladığı yazma): önce bu yazmaların hepsi
+  havuzun iş parçacığındaydı, sonra hepsi G/Ç yolunda (denetiminkiler denetimin işçisinde), hiçbiri havuzda. Tek kaçan
+  satır son satırın 8 MiB parçasıdır (ortanca %79 yavaş): parçanın sekiz eşzamanlı 10 ms'lik yazması artık aynı dalgadaki
+  istemcilerin yazmalarıyla G/Ç yolunun sırasını paylaşır ve parça boşaltma sırasına biraz geç girer; 500 ms'lik
+  boşaltmalarla 200 istemci dalgalar halinde ilerlediği için bu, parçayı bir sonraki dalgaya kaydırır (koşuların
+  ortancaları kümelenir: önce 1,7–1,8 ve 2,1–2,2 sn, sonra 2,1–2,2 ve 3,2–3,3 sn). Gecikmesiz aynı satır kaçmaz (tek
+  koşudaki 2.266 ms dışında). Ayarlanmadı; liderin kararı.
+  **Gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi** (yukarıda "Laboratuvara kalan").
+
   Denetimin süresi yalnız kendi boşaltmasıdır, istek sayısından bağımsızdır (eski düzende, 16 işçi ve ortak sırayla, 200
   istemci ve 500 ms'de her denetim düşmüş, 38 istek işçi yokluğundan 503 almıştı). **Ne zaman değiştirilir:** sağlıklı ama
   yoğun bir payda istekler işçi yokluğundan 503 alıyorsa (yükleme ya da indirme 503 verirken `/readyz`'de `files-share`
-  sağlıklı, olay 4000 ya da 4003 yok, `yanki.files.share.workers_in_use{lane=requests}` sınırda) büyütülür (en çok 256);
-  küçültmek yalnız susan bir sunucunun tutacağı iş parçacığını azaltır ve yoğun payda 503'ü erken getirir.
+  sağlıklı, olay 4000 ya da 4003 yok, `yanki.files.share.workers_in_use`'ın `lane=requests` ya da `lane=io` değeri
+  sınırda) büyütülür (en çok 256; iki yol birlikte büyür, susan sunucunun tutabileceği iş parçacığı da iki katı artı bir
+  olur); küçültmek yalnız susan bir sunucunun tutacağı iş parçacığını azaltır ve yoğun payda 503'ü erken getirir.
 
 **Sessizlikte ne okunur** (hata ayıklayıcı olmadan, düğümün süreci dışından, saniyelik): .NET'in kendi ölçerleri
 `System.Runtime`'da iş parçacığı havuzunun iş parçacıkları (`dotnet.thread_pool.thread.count`) ve kuyruğu
 (`dotnet.thread_pool.queue.length`); deponun işçileri `Yanki.Files` ölçerinde `yanki.files.share.workers_in_use` (anlık değer,
-`lane`: `requests` en çok `ShareCallWorkers`, `check` denetimin işçisi, 0 ya da 1). Üçü de `dotnet-counters`'ın kullandığı
+`lane`: `requests` en çok `ShareCallWorkers`, `io` okuma ve yazmayı başlatan G/Ç yolu, en çok yine `ShareCallWorkers`,
+`check` denetimin işçisi, 0 ya da 1). Üçü de `dotnet-counters`'ın kullandığı
 EventPipe sağlayıcısıyla okunur (laboratuvar kaydının ölçüm aracı, `docs/m4-measurements.md`). Dakikalık serilerde (§12.1)
-yalnız havuzun kuyruğu vardır (`threadpool.queue_length`). Susan bir sunucuda `requests` sınıra çıkar. Havuzun iş
+yalnız havuzun kuyruğu vardır (`threadpool.queue_length`). Susan bir sunucuda `requests` sınıra çıkar (yolda yazması olan parçalar varsa `io` da). Havuzun iş
 parçacığı sayısının sessizliğin başında artması tek başına bir şey kanıtlamaz: aynı anda gelen yüzlerce istek havuzu
 kendisi büyütür. Yerelde 200 isteklik 20 sn'lik koşuda havuz sessizlikten önce 11, sessizliğin ilk örneğinde 44 iş
 parçacığıydı ve hiçbir pay çağrısı havuzun iş parçacığında beklemiyordu; 10 sn'lik
 koşuda 41'den 44'e çıktı (bu artışın bir kısmı testin aynı süreçteki HTTP istemcilerinden de gelebilir). Havuz boşta kalan
 iş parçacıklarını da hemen bırakmaz: 20 sn'lik koşuda istekler 503'lerini aldıktan sonra sessizlik sürerken sayı 44'te
-kaldı, kuyruk en çok 4'tü. Bir çağrının isteğin iş parçacığını tuttuğunun (yukarıdaki doğrulanmamış nokta) işareti
-sayının kendisi değil, istekler 503'lerini aldıktan sonra sessizlik sürerken **kuyruğun boşalmaması ve sayının saniye
+kaldı, kuyruk en çok 4'tü. Bir çağrının isteğin iş parçacığını tuttuğunun (yapı gereği olmamalı; laboratuvar yine de
+bakar) işareti sayının kendisi değil, istekler 503'lerini aldıktan sonra sessizlik sürerken **kuyruğun boşalmaması ve sayının saniye
 saniye artmaya devam etmesidir** (havuz aç kaldığında iş parçacığı ekler). Laboratuvar karşılaştırma için aynı istek
 dalgasını önce sağlıklı bir paya gönderip havuzun sayısını ve kuyruğunu aynı biçimde okur; sessizlikteki okumayı o
 koşuyla karşılaştırır.

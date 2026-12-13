@@ -3,10 +3,10 @@ using System.Collections.Concurrent;
 namespace Yanki.Files;
 
 /// <summary>
-/// The store's own workers (m4-share-silence): every call of <see cref="ShareBlobStore"/> that can block in the file system
-/// runs on one of at most <c>Yanki:Files:ShareCallWorkers</c> dedicated threads, never on the caller's (a thread-pool
-/// thread of a request or a job). A silent SMB server can therefore hold at most that many threads, whatever the number of
-/// requests that meet it.
+/// One lane of the store's own workers (m4-share-silence): every call of <see cref="ShareBlobStore"/> that can block in the
+/// file system runs on one of a lane's few dedicated threads, never on the caller's (a thread-pool thread of a request or a
+/// job). A silent SMB server can therefore hold at most the lanes' bounds together, whatever the number of requests that
+/// meet it.
 /// </summary>
 /// <remarks>
 /// <para>A caller waits without a thread. It waits for a free worker at most the call limit
@@ -19,9 +19,11 @@ namespace Yanki.Files;
 /// callback.</para>
 /// <para>Threads are started when calls wait and no worker is free, up to the bound, and end after a minute without work.</para>
 /// <para>"No free worker" is never evidence about the share, for a request or for the share check: such a call ends with
-/// <see cref="ShareCallTimeoutException.Ran"/> false and nothing is reported. The store keeps two sets of workers: the
-/// requests' (<c>Yanki:Files:ShareCallWorkers</c>) and the share check's own lane (one worker, outside that bound), so a full
-/// queue of request calls can neither delay a check nor fail it. The lane does not queue behind a call of an earlier check
+/// <see cref="ShareCallTimeoutException.Ran"/> false and nothing is reported. The store keeps three sets of workers: the
+/// requests' (<c>Yanki:Files:ShareCallWorkers</c>: opens, flushes, closes and the other calls), the I/O lane (as many
+/// again, only to issue reads and writes on open handles, so an issue never waits behind a flush; m4-share-writes) and
+/// the share check's own lane (one worker, outside both), so a full queue of request calls can neither delay a check nor
+/// fail it. The check's lane does not queue behind a call of an earlier check
 /// that is still blocked in the file system, nor behind posted work (<c>failWhenHeld</c>): its next call ends at once,
 /// without a worker.</para>
 /// </remarks>
@@ -44,6 +46,7 @@ internal sealed class ShareCallWorkers
     private readonly TimeProvider _time;
     private readonly Action<ShareOperation>? _timedOut;
     private readonly bool _failWhenHeld;
+    private readonly string _name;
     private int _threads;
     private int _busy;
     private int _maxThreads;
@@ -60,7 +63,8 @@ internal sealed class ShareCallWorkers
     /// is still blocked in the file system) or taken by posted work (<see cref="Post"/>, waiting or running), a new call does
     /// not wait for one and ends at once ("no free worker"). A call never waits in the lane's queue.
     /// </param>
-    public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null, bool failWhenHeld = false)
+    /// <param name="name">The name of the lane's threads (seen in a dump and by the tests).</param>
+    public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null, bool failWhenHeld = false, string name = "yanki-share")
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
@@ -69,6 +73,7 @@ internal sealed class ShareCallWorkers
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _timedOut = timedOut;
         _failWhenHeld = failWhenHeld;
+        _name = name ?? throw new ArgumentNullException(nameof(name));
     }
 
     /// <summary>A call's limit (and a caller's longest wait for a worker).</summary>
@@ -253,7 +258,7 @@ internal sealed class ShareCallWorkers
                 }
 
                 // UnsafeStart: a worker does not carry the context of the caller that happened to start it.
-                var thread = new Thread(Work) { IsBackground = true, Name = "yanki-share" };
+                var thread = new Thread(Work) { IsBackground = true, Name = _name };
                 thread.UnsafeStart();
             }
         }
