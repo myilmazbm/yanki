@@ -7,7 +7,9 @@
 //! in a run that started with the switch:
 //!
 //! - **The engine says so**: WebView2's `ProcessFailed` for a utility process that names the proxy resolver: the shell
-//!   falls back at once. Any other utility process that ends while that navigation waits brings the check below
+//!   falls back at once, without asking Windows: a resolver process that died is the cause whether or not the node is
+//!   reachable, so this trigger falls back (and writes the record) on a network the machine cannot reach too (seen in
+//!   the laboratory, `m4-lab-desktop3`). Any other utility process that ends while that navigation waits brings the check below
 //!   forward (the description is the runtime's own, possibly translated, text: a name that does not match is not
 //!   trusted either way).
 //! - **Nothing came back** (`DEADLINE_MS` after `nav.start`, no response and no error): the shell asks Windows for the
@@ -19,8 +21,8 @@
 //!   before the network, not waiting for a server. That event fires only once the connection (and a proxy's tunnel and
 //!   TLS) is up, so "silent" also covers a slow tunnel; the second read gives the engine, which started 3 s before
 //!   Windows, Windows' whole round trip and a second more for what Windows did in full. A slow page is not a fall-back
-//!   (its request was sent), nor is a network the machine cannot reach (Windows has no answer either: today's behaviour,
-//!   nothing is remembered). While the navigation still waits the check is repeated (`next_check_ms`), so a laptop that
+//!   (its request was sent), nor, for this trigger, is a network the machine cannot reach (Windows has no answer either:
+//!   today's behaviour, nothing is remembered; the engine's event above does not ask). While the navigation still waits the check is repeated (`next_check_ms`), so a laptop that
 //!   reaches the company network later is not left on a blank window.
 //!
 //!   Why not ask the engine for the ping as well: `Network.loadNetworkResource` for the frame whose navigation is
