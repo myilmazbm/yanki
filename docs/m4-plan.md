@@ -2223,6 +2223,46 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   4. *Adlı kalanlar (kayıt 12.6, 11.5):* açık bir oturumda yanıt vermeyi kesen sunucu (kuralımız bağlantıları 1–4 sn'de
      kopardı; görülen "bağlantı koptu, sonra sessizlik"tir); tavanın üstündeki dosyanın reddi; gerçek zamanlı koruma
      kapalıyken sağlayıcının yanıtı.
+- **`m4-lab-desktop` birleşti: masaüstünün laboratuvar turu, istemci olarak bir sunucu makinesinde** (2026-12-13; kayıt
+  `docs/m4-measurements.md` 13. bölüm; yazıldı, bağımsız okundu, düzeltildi). Laboratuvar temiz bırakıldı: üç makinenin
+  güvenlik duvarı listeleri öncesiyle aynı, istemcinin güvenilen kökleri, ilkeleri ve vekil ayarları eski halinde; pay
+  oluşturulmadı. Yazan sonucu "kısmi" diye bildirdi; doğrusu da budur.
+  *Gösterilenler (makine kapsamında kurulum, internet kesikken, üç ağ düzeninde: doğrudan ve özel kökle, açık vekil, PAC):*
+  sessiz Windows oturumu (`kerberos`, üç düzende de), mesaj, iki yönde dosya (SHA-256 eşit), vekil ve PAC düzenlerinde
+  trafiğin vekilden geçtiği, güncelleme bildiriminin aynı yoldan alındığı, BT'nin makine güncellemesinden sonra oturumun ve
+  yerel verinin durduğu; sunucu adresinin ilke anahtarından okunması; form yolu (belgeli çıkış yoluyla); eski sürüm reddi
+  gerçek düğümle. *12. bölümden kalan ölçüm:* sağlayıcı bugünkü motorda da 128 MiB'a kadar okur (176–181 ms), 129 ve 192
+  MiB'lık zararsız arabellekleri 3–5 ms'de geçirir; ürün tavanın üstündeki dosyayı hiç içeri almaz (400 ve 422). Tavanın
+  dayanağı böylece bugünkü motorda yinelendi (`m4-lab3` girdisinin 2. kararındaki açık madde kapandı).
+  *Gösterilmeyenler ve bulgular; **liderin kararları:***
+  1. *Varsayılan vekil çözümleyicisiyle sayfa hiç yüklenmedi (ürün bulgusu).* Kabuğun varsayılanı
+     (`--use-system-proxy-resolver`) açıkken istemcide sayfa hiçbir düzende, vekilsiz doğrudan durumda da, yüklenmedi;
+     ürünün kendi ilkesiyle (`UseSystemProxyResolver = 0`) hemen yüklendi ve yukarıdaki her şey o ilkeyle gösterildi.
+     Nedeni bilinmiyor: görülen makinede etkileşimli oturum yoktu (oturum 0), işletim sistemi sunucuydu; CI koşucusunda
+     aynı varsayılanla akışlar geçer. **Bir kurumda böyle olursa uygulama açılmaz; neden bilinmeden masaüstü dağıtılmaz.**
+     İkinci bir laboratuvar girişi nedeni arar (`m4-lab-desktop2`); varsayılanın ne olacağı ondan sonra kararlaştırılır.
+  2. *6. satırın kullanıcı kapsamı ve kabuğun kendi güncelleme turu gösterilmedi; gösterilebilirdi.* Yazan bunu "sunucuda
+     olanaksız" diye yazmıştı; okuyucu düzeltti: sunucu Windows'unun varsayılanı yalnız **yükseltilmemiş** kullanıcı
+     kapsamlı kurulumu engeller. Yükseltilmiş kullanıcı kapsamlı kurulumla üç düzende kabuğun kendi güncellemesi (iki indirme
+     yolu, iki imza denetimi, devir, B olarak açılış) ve başka imzalayanın reddi aynı ikinci girişte gösterilir; öyle
+     yazılır ve yalnız 6. satır için sayılır.
+  3. *5. satırın laboratuvar ayağı (standart kullanıcının yükseltme istemeden kurulumu ve güncellemesi) sunucu Windows'unda
+     gösterilemez:* Windows Installer'ın `DisableMSI` ilkesi sunucuda anahtar yokken de 1 sayılır ve kurulum 1625 ile
+     biter. İstemci makinede ilkeyi koşu süresince 0 yapmak bir güvenlik varsayılanını gevşetmektir: **sahibe soruldu**;
+     yanıt yoksa ya da hayırsa bu ayak, kriterin kendi cümlesiyle, adlı sapmadır. İşletim belgesi 17.1 artık sunucu
+     Windows'unda kullanıcı kapsamının standart kullanıcıya kapalı olduğunu ve o kurumların makine kapsamını kuracağını
+     söyler.
+  4. *BT'nin makine güncellemesi, uygulama aynı etkileşimsiz oturumda çalışırken:* Yeniden Başlatma Yöneticisi uygulamayı
+     kapatamadı (351), kurulum 0 ile bitti ve dosyayı değiştirdi, eski süreç çalışmayı sürdürdü; kişi uygulamayı kapatıp
+     açınca yeni sürüm çalıştı. Kişili bir oturumda bakılmadı; kayıtta gözlem olarak durur, işletim belgesine kişili
+     bir oturumda görülmeden cümle yazılmaz.
+  5. *Kişi gerektiren her şey* (tepsi tıklaması ve ön plan, ilk tıklamadaki yeniden çizim, gerçek bildirimler, sistem
+     tarayıcısı, kişinin kendi oturumunda yeniden başlatma) ve Windows 10/11, alan üyesi olmayan makine, WPAD, kimlik
+     soran vekil: gösterilmedi, adlarıyla durur (13.6).
+- **`m4-share-silence` döndü** (yazıldı, bağımsız okundu, düzeltildi; karar turunda, henüz birleşmedi): açık yerelde
+  gösterildi ve düzeltildi; okuyucunun bulduğu yan risk (sınırlı işçi sayısının yoğun ama sağlıklı bir payda denetimi
+  düşürebilmesi) için liderin kararları tura verildi: pay denetimi kendi ayrı işçisinde koşar, sınırın varsayılanı 64
+  olur, "boş işçi yok" hiçbir yerde pay hakkında kanıt sayılmaz. Sayılar birleşince bu plana işlenir.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
