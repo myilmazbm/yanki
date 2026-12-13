@@ -73,12 +73,14 @@ public sealed class FilesOptions
     public int ShareProbeTimeoutSeconds { get; set; } = 5;
 
     /// <summary>
-    /// m4-share-silence: the most threads the file store's request calls run on (create, open, information, move, delete,
-    /// list, flush, close). It caps the threads a silent file server can hold in a storm (never a thread-pool thread of a
-    /// request); it is not meant to throttle a healthy share. A request call that finds no free worker waits without a
-    /// thread at most <see cref="ShareProbeTimeoutSeconds"/>, then answers 503 without marking the share. The share check
-    /// has a worker of its own outside this bound. Raise it when a busy, healthy share shows 503s for want of a worker
-    /// (the gauge <c>yanki.files.share.workers_in_use</c> at the bound); docs/operations.md §13.2.
+    /// m4-share-silence, m4-share-writes: the size of each of the file store's two lanes of threads: the one its request
+    /// calls run on (create, open, information, move, delete, list, flush, close) and the one that issues reads and
+    /// writes on open handles. A silent file server can therefore hold at most twice this number plus the share check's
+    /// one thread in a storm (never a thread-pool thread of a request); it is not meant to throttle a healthy share. A
+    /// call that finds no free thread on its lane waits without a thread at most <see cref="ShareProbeTimeoutSeconds"/>,
+    /// then answers 503 without marking the share. Raise it when a busy, healthy share shows 503s for want of a worker
+    /// (the gauge <c>yanki.files.share.workers_in_use</c> at the bound, lane <c>requests</c> or <c>io</c>);
+    /// docs/operations.md §13.2.
     /// </summary>
     [Range(1, 256)]
     public int ShareCallWorkers { get; set; } = 64;
