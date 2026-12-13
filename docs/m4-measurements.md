@@ -2356,7 +2356,7 @@ indirme hızlarını verdi.
 | Hız | Yükleme ortalama 466 MiB/sn, indirme 116 MiB/sn |
 | 503 ya da başka hata | **Yok** (düğümün istek logunda iki koşu boyunca hiçbir 5xx yok) |
 | Payın denetimi | Hepsi geçti (4000 ya da 4003 yok); `/readyz`'in bildirdiği son denetimin süresi ortanca 1.299 ms, en çok 1.771 ms (bir sonraki koşunun sessizlikten önceki yükünde en çok 2.629 ms); sınır 5 sn. Yükün 150. sn'sinde `doctor`'ın kendi kimliğiyle denetimi 6.613 ms sürdü (`files-share` Warning "yavaş"), hizmetin son denetimi 1.772 ms |
-| Deponun iş parçacıkları | G/Ç yolu en çok **64** (sınır; ortanca 24), istekler yolu en çok 45 (ortanca 15), denetiminki en çok 1. 19 anlık görüntüde deponun iş parçacıklarından en çok 53'ü (G/Ç) ve 19'u (istekler) bir dosya çağrısındaydı; havuzdan hiçbiri |
+| Deponun iş parçacıkları | G/Ç yolu en çok **64** (sınır; ortanca 24), istekler yolu en çok 45 (ortanca 15), denetiminki en çok 1. 19 anlık görüntüde deponun iş parçacıklarından en çok 53'ü (G/Ç) ve 19'u (istekler) bir dosya çağrısında görüldü (açmaları görmeyen süzgeçle, 15.4); havuzdan hiçbiri paya giden bir çağrıda değil |
 | İş parçacığı havuzu | 3–4 iş parçacığı; kuyruk ortanca 130, en çok 204 |
 | Sınırı ne koydu | Düğümün iki işlemcisi (makinenin işlemcisi %100, `yanki` yaklaşık %77). Yük aracı istemci makinesinin işlemcisinin yaklaşık %10'unu kullandı, kendi kuyruğu en çok 2 |
 | Sohbet | 210 mesaj, hepsi gitti ve geldi; onay ortanca 110 ms, p99 314, en çok 420 ms; varış ortanca 120 ms. `/readyz` ortanca 76 ms, en çok 244 ms |
@@ -2382,8 +2382,8 @@ daha sürdü. `doctor` sessizliğin yaklaşık 15. ve 89. saniyesinde. Yığınl
 | Yoldaki açma ve iptal | 2 açma 503 (+5,4 sn); 2 iptal 204 (+5,3 sn) | — |
 | Sessizlikte başlayan dosya istekleri | 2.202, hepsi 503; **hiçbiri 1 sn sürmedi**: indirme ortanca 5,9 ms (en çok 39), parça 80 ms (en çok 657; 8 MiB'lık gövde), açma 3,7 ms (en çok 295) | 2.212: 2.211'i 503, bir iptal 204 (52 ms); hiçbiri 1 sn sürmedi: indirme 11,5 (49), parça 85 (993), açma 13,5 (562) ms |
 | Deponun iş parçacıkları (ölçer) | G/Ç yolu +2 sn'den, istekler yolu +7 sn'den +34 sn'ye dek **64'te**, denetiminki 1: toplam 129 = 2 × 64 + 1; +35 sn'de üçü de 0 | G/Ç +1 sn'den, istekler +6 sn'den +34 sn'ye dek 64, denetiminki 1; +35 sn'de 0 |
-| Yığınlarda | G/Ç yolunun 64'ü `WriteFile`'ı başlatırken, istekler yolunun 37'si `CloseHandle`'da ve 4'ü `GetFileAttributesEx`'te, denetiminki `GetFileAttributesEx`'te | G/Ç 64 `WriteFile`, istekler 41 `CloseHandle`, denetiminki `GetFileAttributesEx` |
-| İş parçacığı havuzu | 3'ten 6'ya; kuyruk ortanca 0 (en çok 159, toplu yanıtın saniyesinde); 34 anlık görüntünün **hiçbirinde havuzun bir iş parçacığı paya giden bir dosya çağrısında değil** | 3'ten 6'ya; kuyruk ortanca 0 (en çok 185); 35 görüntüde yok (birinde bir havuz iş parçacığı yerel bir dosya çağrısında: arama dizininin bellek eşlemesi) |
+| Yığınlarda | G/Ç yolunun 64'ü `WriteFile`'ı başlatırken, istekler yolunun 37'si `CloseHandle`'da ve 4'ü `GetFileAttributesEx`'te, denetiminki `GetFileAttributesEx`'te; ölçerin istekler yolunda saydığı 64'ün öteki **23'ü sınıflandırılmadı** (aşağıda) | G/Ç 64 `WriteFile`, istekler 41 `CloseHandle` (öteki 23 sınıflandırılmadı), denetiminki `GetFileAttributesEx` |
+| İş parçacığı havuzu | 3'ten 6'ya; kuyruk ortanca 0 (en çok 159, toplu yanıtın saniyesinde); 34 anlık görüntünün **hiçbirinde havuzun bir iş parçacığı paya giden bir dosya çağrısında değil**; dördünde biri arama dizininin yerel dosyalarında (açma, boşaltma) | 3'ten 6'ya; kuyruk ortanca 0 (en çok 185); 35 görüntüde yok; dördünde biri arama dizininin yerel dosyalarında (boşaltma, bellek eşlemesi) |
 | Sohbet, sessizlikte | 140 mesaj, hepsi gitti ve geldi; onay ortanca 2,3 ms, p99 242, en çok 248 ms; varış ortanca 2,3, en çok 294 ms | 140: onay 2,3 / 167 / 176 ms; varış 2,4, en çok 242 ms |
 | Sohbet, önce (yük altında) ve sonra | Önce 90: onay ortanca 125, en çok 418 ms; sonra (kural kalktıktan 30 sn sonra) 69: 107 / 267 ms | Önce 91: 124 / 396 ms; sonra 68: 136 / 290 ms |
 | `/readyz`, `/healthz`, sessizlikte | 140'ar, hepsi 200 (önce `Healthy`, +5 sn'den `Degraded`); ortanca 1,6 ve 0,5 ms, en çok 223 ve 75 ms (önce ortanca 71 ve 37 ms) | Ortanca 1,7 ve 0,5 ms, en çok 145 ve 84 ms (önce 79 ve 38) |
@@ -2412,18 +2412,31 @@ işleri (Defender durumu, dizin eşitlemesi) olağan zamanlarında yazdı. (6) S
 "iptal" kaldı ve 64 MiB'lık geçici nesneleri payda durdu; `docs/operations.md` 13.6'nın tablosunun ilk satırıdır (açılıştan
 24 + 1 saat sonra süpürülür). Payın `probe/` klasöründe nesne kalmadı.
 
-**"Havuzdan hiçbir iş parçacığı paya giden bir çağrıda beklemedi" ne kadar sağlam.** Yöntem: düğüm sürecinin 4 sn'de bir
-anlık görüntüsü (Windows'un `PssCaptureSnapshot`'ı, süreç her seferinde 15–53 ms durdu); her yönetilen iş parçacığının
-Windows'taki adı (`GetThreadDescription`: çalışma zamanının havuzu kendi iş parçacıklarına ".NET TP Worker" ve ".NET ThreadPool
-IO", depo kendi iş parçacıklarına "yanki-share", "yanki-share-io", "yanki-share-check" adını verir) ve ClrMD'nin okuduğu
-yığını. Bir iş parçacığı, yığınının üstteki 12 çerçevesinden biri dosya sisteminin bir çağrısıysa (`CreateFile`, `WriteFile`,
-`ReadFile`, `FlushFileBuffers`, `CloseHandle`, `GetFileAttributesEx` … ya da `System.IO`'nun dosya yöntemleri) "dosya
-çağrısında", yığınında `Yanki.Files.` çerçevesi de varsa "paya giden" sayılır. Güveni: yöntem aynı görüntülerde deponun 106
-bloklanmış iş parçacığını adıyla ve çağrısıyla gördü ve bir havuz iş parçacığını yerel bir dosya çağrısında yakaladı; bu
-sessizlikte paya giden çağrılar yaklaşık 30 sn bloklandı, yani 4 sn'lik aralık böyle bir bekleyişi kaçıramaz. Kaçırabileceği:
-4 sn'den kısa bir bekleyiş, yalnız yerel kod çerçevesi olan bir bekleyiş, ve çalışma zamanının adını vermediği bir havuz
-iş parçacığı (görülmedi). Bunu ölçerler destekler: havuzun iş parçacığı sayısı sessizlikte 3'ten 6'ya çıktı, kuyruğu ortanca 0
-(`docs/operations.md` 13.2'nin "kuyruğun boşalmaması ve sayının saniye saniye artması" işareti yok).
+**"Havuzdan hiçbir iş parçacığı paya giden bir çağrıda beklemedi" ne kadar sağlam.** İki dayanağı var, ağırlıkları eşit.
+*Ölçerler:* havuzun iş parçacığı sayısı sessizlikte 3'ten 6'ya çıktı, kuyruğu ortanca 0 (en çok 159 ve 185, 200 isteğin aynı
+saniyede yanıtlandığı anda); `docs/operations.md` 13.2'nin "kuyruğun boşalmaması ve sayının saniye saniye artması" işareti yok.
+12.2'nin yapısında bekleyen her istek havuzun bir iş parçacığını SMB'nin süresince tutuyordu; burada 200 istek yoldayken sayı
+6'yı geçmedi. *Yığınlar:* düğüm sürecinin 4 sn'de bir anlık görüntüsü (Windows'un `PssCaptureSnapshot`'ı, süreç her seferinde
+15–53 ms durdu); her yönetilen iş parçacığının Windows'taki adı (`GetThreadDescription`: çalışma zamanının havuzu kendi iş
+parçacıklarına ".NET TP Worker" ve ".NET ThreadPool IO", depo kendi iş parçacıklarına "yanki-share", "yanki-share-io",
+"yanki-share-check" adını verir) ve ClrMD'nin okuduğu yığını. Araç bir iş parçacığını, yığınının üstteki 12 çerçevesinden
+biri dosya sisteminin bir çağrısıysa "dosya çağrısında", yığınında `Yanki.Files.` çerçevesi de varsa "paya giden" saydı.
+**Bu süzgecin ölçülmüş bir kör noktası var.** İmleri (`Interop+Kernel32.CreateFile`, `…FlushFileBuffers` …) çalışma zamanının
+ürettiği çağrı kalıplarının adlarına (`Interop+Kernel32.<CreateFilePrivate>g____PInvoke`, `<FlushFileBuffers>g____PInvoke`)
+uymaz; bir çağrı ancak altındaki bir `System.IO` ya da `SafeFileHandle` çerçevesi bir ime uyarsa görüldü (kapatmalar,
+yazmalar ve bilgi çağrıları öyle görüldü). Sonuçları: (i) ölçerin +7…+34 sn'de istekler yolunda 64 saydığı işçiden yığınlarda yalnız 37–41'i bir
+dosya çağrısında göründü, **23'ü görünmedi**; araç sınıflandırmadığı deponun iş parçacıklarının yığınını yazmadı, ne
+beklediklerini söyleyemeyiz. Bütün koşular boyunca deponun hiçbir iş parçacığı `CreateFile`'da sınıflandırılmadı (sağlıklı
+yükte 1.507 açma varken) ve (a)'nın 4003'ünü bir açma (`OpenWrite`) yazdı: 23'ün açmada beklemesi en olası açıklamadır,
+gösterilmedi. (ii) Aynı süzgeç havuzun iş parçacıklarını da kaçırdı: sessizliklerde havuzun bir iş parçacığı her koşuda dört
+görüntüde arama dizininin yerel dosyalarındaydı (Lucene'in açması ve boşaltması, `SearchIndexRoot`'un boşaltması, bir bellek
+eşlemesi); araç bunlardan yalnız birini saydı. Havuz için kapatan şey: araç **her** havuz iş parçacığının üst dört çerçevesini
+her görüntüde, sınıflandırsın ya da sınıflandırmasın, yazdı. Düzeltme turunda bu satırlar üretilmiş kalıpların adlarını da
+tanıyan bir desenle yeniden okundu (betik ve çıktısı paketin karalama klasöründe): sessizliklerde havuzun 155 ve 181 örneğinin
+140 ve 163'ü boş bekliyordu (`GetQueuedCompletionStatus`), ötekiler soket, TLS, özet hesabı ve yukarıdaki yerel dosya
+çağrılarındaydı ya da yönetilen kod çalıştırmıyordu (8 örnek: yerel bir çerçeve doğrudan `WorkerThreadStart`'ın üstünde ya
+da hiç yönetilen çerçeve yok); hiçbiri paya giden bir çağrıda değil. Kaçırabileceği: 4 sn'den kısa bir bekleyiş (bu
+sessizlikte paya giden çağrılar yaklaşık 30 sn bloklandı) ve üst dört çerçevesinde dosya çağrısı görünmeyen bir bekleyiş.
 
 ### 15.5 Yavaş bağlantı: gerçek süreler 5 sn'lik sınıra karşı
 
@@ -2441,7 +2454,7 @@ laboratuvarda, bu yükte. Trafik biçimlendirilmedi, araç eklenmedi.
 - Sessizlikte tamamlanan ve taranan yüklemeler (yük yüklemeleri iptal etti), önizleme ve küçük resimler.
 - Birden çok düğüm; gMSA (hizmet LocalSystem).
 - Ölçerin istekler yolunda 64 saydığı işçilerden 23'ünün, yığınlarda dosya çağrısında görünmediği sırada neyi beklediği
-  (yığınları yazdırılmadı).
+  (yığınları yazdırılmadı; en olası açıklama açma, 15.4).
 
 ### 15.7 Lidere bildirilenler
 

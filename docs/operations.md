@@ -1950,9 +1950,11 @@ onayı ve hazır olma ucu 6,6 sn'ye çıktı, havuz kuyruğu 296 oldu, parçalar
 denemede 45 yazma, 8,7 sn, kuyruk 263).
 **Gerçek bir SMB sunucusunda, çok istekle** (laboratuvar, 2026-12-13, tek düğüm, 200 istemci yüklerken iki sessizlik;
 `docs/m4-measurements.md` §15.4): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki parçalar en
-geç 6,0 sn'de 503 aldı, her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; G/Ç yolunun 64 işçisi
-yazmayı başlatırken, isteklerin yolundan 37–41'i tutamaç kapatırken SMB'nin kendi süresince (yaklaşık 34 sn) bloklandı
-(64 + 64 + 1), yığınların anlık görüntülerinde hiçbir havuz iş parçacığı paya giden bir çağrıda görülmedi; sohbetin onayı
+geç 6,0 sn'de 503 aldı, her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; depo SMB'nin kendi
+süresince (yaklaşık 34 sn) sınırı kadar, 64 + 64 + 1 iş parçacığı tuttu (ölçer); yığınlarda G/Ç yolunun 64'ü yazmayı başlatırken,
+isteklerin yolundan 37–41'i tutamaç kapatırken bloklanmış görüldü, öteki 23'ün beklediği çağrı görülmedi. Havuzun iş
+parçacığı sayısı 3–6'da, kuyruğu ortanca 0'da kaldı ve yığınların anlık görüntülerinde hiçbir havuz iş parçacığı paya giden bir
+çağrıda görülmedi; sohbetin onayı
 sessizlikte ortanca 2,3 ms, düğüm kendiliğinden döndü. Gövdesi akan indirmeler 503 değil, bağlantının kesilmesini aldı (§13.3).
 Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
