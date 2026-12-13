@@ -1,0 +1,486 @@
+# M5 Aramalar + Toplantılar + Push — iş paketi planı
+
+Durum: **taslak (2026-12-14); sahibin §2'deki kararlarını bekliyor. Karar gelmeden hiçbir M5 paketi başlamaz.** Lider yazdı;
+altı okuyucunun bugünkü kod, belgeler ve üreticilerin kendi sayfaları üzerine çıkardığı haritaya dayanır. Taslağı beş okuyucu
+koda, ürün planına ve üreticilerin belgelerine karşı inceledi: 68 bulgu (dokuzu yüksek önemde); kanıtıyla gösterilenler bu
+metne işlendi, belgelerin karara bağlamadığı olgular ön çalışmaların sınama listesine girdi (§4, dalga 0). M4 kapandı
+(`docs/m4-plan.md`, "M4 KAPANDI"). Kapsamın kaynağı `docs/plan-v1.md` §3.9, §3.10, §4.2, §4.3, §4.5, §5–§7, §10, §11 ve §9'un
+M5 satırıdır; bu belge onu bugünkü koda göre paketlere böler ve plan-v1'den ayrıldığı yerleri adıyla söyler. Uygulama
+ayrıntısı tasarlanmaz: her paket hedefi, kısıtı ve doğrulamayı alır; yöntemi yazan seçer.
+
+## 0. Plan yazılırken elimizde ne vardı (koddan ve üretici sayfalarından; 2026-12-14)
+
+Bu tablo planın yazıldığı günün fotoğrafıdır ve güncellenmez; bugünkü durum §4'ün durum bölümlerine yazılır.
+
+| Alan | Durum | Kaynak |
+|---|---|---|
+| Sunucuda medya | `Yanki.Media` boş projedir (yalnız proje dosyası). İkilide LiveKit'e dair hiçbir şey yok: ters vekil yok (YARP paketi yok), belirteç üretimi, oda çağrıları, webhook ucu, `yanki doctor` satırı, hazır olma denetimi yok | `server/src/Yanki.Media`, `server/Directory.Packages.props` |
+| Sunucuda push | `Yanki.Push` boş projedir. `push-relay` rolü yalnız addır: ayrıştırılır, hiçbir şey başlatmaz. Her rol SQL bağlantısı ister, `/readyz` SQL'e bakar ve her düğüm kendini SQL'e yazar; rol bugünkü haliyle SQL'siz bir DMZ makinesinde çalışamaz. Küme dinleyicisi yalnız `api` ve `search` düğümlerinde açılır ve tek bir izin listesi oradaki her hizmete (yayın, arama) kapı açar | `NodeRole.cs`, `HostingPlan.cs`, `MeshPeerCertificatePolicy.cs`, `docs/cluster.md` |
+| Şema | `calls`, `call_participants` ve `devices` ilk göçten beri vardır; okuyan ya da yazan kod yoktur (`devices` satırı hiç yazılmaz, oturumun cihaz kimliği boştur). `push_token` tek dizedir, bir web push aboneliğini tutamaz. Arama durumları sonuçlarla karışıktır ve "iptal" yoktur; aramada medya düğümü, oda kimliği, sürüm, toplantı alanları yoktur | `Yanki.Core/Domain/Calls.cs`, `Identity.cs`, `Enums.cs`, `docs/data-model.md` |
+| Tel sözleşmesi | `MESSAGE_KIND_CALL = 3` ayrılmıştır, üreten yoktur; düzey 4 istemci onu "desteklenmeyen mesaj" olarak gösterir. Arama ya da push için çerçeve, uç ya da akış yoktur; `docs/protocol.md` aramalardan söz etmez. Özellik düzeyi 4'tür; `frames.proto` ve OpenAPI belgesi v1 kilidindedir | `api/proto`, `api/fixtures/v1.lock.json`, `NodeFeatureLevel.cs` |
+| Gerçek zamanlı yol | Kişiye yönelik ipucu yayını vardır (`EVENT_KIND_USER_HINT`): listelenen kişilerin her `api` düğümündeki her bağlantısına tek kodlanmış çerçeve gider. İpuçları yeniden oynatılmaz; küme bağlantısı kopunca yakalama yalnız mesajları onarır. Giden kuyruk taşınca kalıcı ipucu konuşması için yeniden eşitleme isteğine döner, geçici ipucu düşer. Yayına yalnız `api` düğümleri katılır. İş kuyruğunda yinelenen iş yoktur; boşta yoklama bir saniyedir | `mesh.proto`, `LocalDelivery.cs`, `OutboundQueue.cs`, `CatchUpRunner.cs`, `docs/protocol.md` |
+| Mesaj yazma yolu ve durum | Yalnız metin ve dosya mesajı yazılır; yazma gönderenin üyeliğini aynı deyimde kanıtlar; sistem ya da arama mesajı yazan yol yoktur. Durum (çevrimiçi / çevrimdışı) `api` düğümlerinin belleğindedir: `worker` düğümü kimin çevrimiçi olduğunu bilemez; eski istemci bilmediği bir durum değerini çevrimdışı okur | `SqlChatMessageWriter.cs`, `PresenceDirectory.cs`, `clients/packages/core` |
+| İstemci çekirdeği ve web | Arama kodu, medya kitaplığı, `getUserMedia` / `getDisplayMedia` çağrısı ve hizmet işçisi yoktur. Motoru ve WebSocket'i tarayıcı profilinde tek sekme taşır (etkin sekme kilidi); bilinmeyen çerçeve gövdesi sessizce yok sayılır. Çerçeve tanımları ilk yükün içindedir: sözleşmeye eklenen her ileti ilk yükü büyütür. İçerik güvenlik politikasında bağlantı yalnız kendi kökenine açıktır; izin politikası kamera, mikrofon ve ekran yakalamayı kendi kökeninde serbest bırakır. Çekirdek 35,60 / 36 kB, ilk yük 247,08 / 250 kB (`66a64553` doğrulaması). Uçtan uca akışlar kurulu Edge ile koşar | `clients/packages/core`, `clients/packages/protocol`, `clients/apps/web`, `SecurityHeaders.cs` |
+| Masaüstü kabuğu | Tauri 2.13.0, `webview2-com` 0.39.1. İzin isteğinde sabitlenen köken dışını ve bildirimi reddeder; kamera ve mikrofonu WebView2'nin kendi sorusuna bırakır; ekran yakalamanın başlamasını dinlemez. Bildirimi eylemsizdir (aksiyonlu bildirim M4'te M5'e bırakıldı) ve sınama derlemesi bildirimi göstermez, kaydeder. Güncelleyici, sayfa "elimde iş var" dediği sürece (en çok dört saat) yeniden başlatmaz; arama bunu bugün bildirmez. Tepsiden Çıkış, ikinci başlatmanın `--quit`'i ve bir kurucunun kapatma isteği sormadan kapatır | `clients/apps/desktop/src-tauri` (`webview.rs`, `bridge.rs`, `update/rules.rs`, `ui.rs`, `seams.rs`), `docs/m4-plan.md` 1.2 |
+| LiveKit kurulumu | `deploy/livekit` betikleri 1.13.11'e sabitlidir ve TURN/TLS'i 5349'da kurar. M0'ın ön çalışması Windows hizmeti olarak kurulumu, temiz durdurmayı, hesap değişimini ve küçük bir yükü gösterdi; **yük ölçümü hiç koşmadı** (belgenin 4. bölümü boştur) ve "Windows'ta kal ya da Hyper-V cihazı" kararı verilmedi. Şablonda webhook bloğu kapalıdır; Hyper-V yedeği yarımdır | `deploy/livekit`, `docs/livekit-windows-spike.md`, `docs/operations.md` |
+| Üreticilerin belgeleri (okuyucular, 2026-12-14) | LiveKit 1.14.0 2026-12-10'da çıktı (güvenlik sürümü; kıran değişikliklerle). Windows derlenen ama üretim için belgelenmeyen bir hedeftir. Redis yokken her düğüm tek başınadır ve oda tek düğümde yaşar. Webhook teslimi garantili değildir. Belirteçte yazılmayan izin verilmiş sayılır; süre yalnız ilk bağlantıda denetlenir; sunucu bağlı istemcinin belirtecini kendiliğinden yeniler ve kendi kurulumumuzda çıkarılanın belirtecini iptal etmez. Bir odada aynı kimlikle tek bağlantı olur. TURN/TLS 443 kapısını ve güvenilen bir yetkiliden sertifika ister. İstemci kitaplığı belirteci bağlantı adresinin sorgusunda taşır. WebView2'de web push yoktur ve ekran seçicisini değiştiren bir API yoktur. Tarayıcının push'u tarayıcı üreticisinin hizmetinden geçer (Edge'de Microsoft'un, Chrome'da Google'ın) | üreticilerin sayfaları; adresleri hazırlık ve inceleme kayıtlarında |
+| Ölçüm ve CI | Medya yolunu sınayan hiçbir şey yoktur; yük araçları medyayı bilmez. M3 ve M4'ün mesajlaşma ölçüm düzeneği M4'ün kapanışında silindi (K9): M5 kendi düzeneğini tohumlar. CI'da Windows koşucusu, LocalDB, Edge ve Playwright vardır | `docs/load-tools.md`, `.github/workflows`, `docs/m4-plan.md` |
+| Devredenler | Spike A'nın yük ölçümü ve kararı (M0'ın açık çıkış satırı; M0 kapanışı "gerçek sunucu donanımında, M5'ten önce" demişti); gerçek kişilerle pilot (M3'ten beri K10); M4'ün iki adlı sapması (standart kullanıcının kurulumu ve güncellemesi; kişinin oturumuna bağlı masaüstü davranışları); aksiyonlu bildirim, genel kısayol, boşta algılama; admin panelinin medya ekranları (M3 K10); uzun metnin dosyaya çevrilmesi (M2 K10) | `docs/plan-v1.md` §9, `docs/m3-plan.md`, `docs/m4-plan.md` |
+
+## 1. Kapsam
+
+### 1.1 M5'te yapılır
+- **Aramalar, sunucu**: arama durum makinesi ve kayıtları (başlat, çaldır, kabul, ret, iptal, zaman aşımı, bitir); her
+  cihazda çalma ve "başka cihazda yanıtlandı"; kaybolan iletinin sunucuda ve istemcide onarımı; LiveKit bütünleşmesi (oda,
+  belirteç, webhook, katılımcı mutabakatı); medya düğümü kaydı ve seçimi; sinyalleşmenin ikili üzerinden geçmesi; konuşmada
+  süren aramanın görünmesi, biten aramanın kartı ve cevapsız arama; `yanki doctor` ve hazır olma satırları; admin panelinde
+  medya düğümleri, odalar ve katılımcılar.
+- **Toplantılar**: bir konuşmada ya da bağlantıyla başlatılan çok kişili oda; ızgara ve konuşmacı görünümü; ekran paylaşımı
+  (tarayıcı ve WebView2); toplantı sahibi denetimleri (sustur, çıkar, herkes için bitir); webinar kipi (izleyici yayınlayamaz).
+- **İstemci**: çekirdekte ayrı arama modülü; web'de zil, arama penceresi, katılmadan önce aygıt denetimi ve aygıt seçimi,
+  toplantı görünümleri, var olan ekranlardaki arama yüzeyleri (başlat düğmeleri, süren arama bandı, arama kartı); iki dil;
+  klavyeyle kullanım. Masaüstünde kamera, mikrofon ve ekran yakalama izinleri, eylemli zil bildirimi (Yanıtla / Reddet),
+  arama sürerken güncellemenin ve çıkışın davranışı.
+- **Push**: cihaz ve abonelik kaydı; sunucuda bildirim kuralı (kime, ne için, ne zaman push gider); DMZ'de çalışan
+  aktarıcı (`push-relay`) ve iç düğümlerden ona giden güvenli yol; web push gönderimi ve tarayıcıda yalnız push'a bakan hizmet
+  işçisi. Push kurulumda kapalı gelir (K4).
+- **M0'dan devreden**: LiveKit'in 1.14.0 ile yeniden kabulü; Spike A'nın yük ölçümü ve "Windows'ta kal" kararı (K1).
+- **M4'ten devreden masaüstü işi**: aksiyonlu bildirim (zil için zorunlu; bildirimden yanıt isteğe bağlı paket).
+- **Kanıt**: arama kurulum süresi, art arda yüz arama, toplantı ve masaüstü belleği, kısıtlı ağdan katılım, sıcak yolun
+  aramalar altında ölçümü, kurtarma tatbikatları; kayıt `docs/m5-measurements.md`.
+
+### 1.2 M5'te yapılmaz
+- Mobil uygulama ve mobil push'un kendisi (M6): APNs ve FCM göndericileri, Apple ve Google hesapları, VoIP push. Aktarıcının
+  ileti biçimi M6'yı engellemeyecek biçimde kurulur (T15); hesap açılmaz.
+- Lobi ve misafir (kurum dışı) katılımcı: plan-v1 §9 bunları v1.1'e koyar; §3.9'un "lobi backend tarafında" cümlesi o güne
+  kalır. Toplantıya yalnız oturum açmış kullanıcı katılır (K9).
+- Takvim, zamanlanmış toplantı daveti, Outlook eklentisi (K9); kayıt (Egress), transkripsiyon, SIP, uçtan uca şifreleme
+  (plan-v1: v1'de kapalı), arka plan bulanıklığı, gürültü bastırma eklentisi, el kaldırma ve tepkiler, ara odalar.
+- Aynı kişinin bir aramada iki cihazla bulunması: ikinci cihazdan katılmak aramayı o cihaza taşır (T5). Ayrı arama
+  penceresi ve birden çok sekmede arama da yoktur: arama, motoru taşıyan sekmede yaşar (K5). Çok sekmeli motor M7'dir.
+- "Aramada" durumunun kişilerin yanında gösterilmesi: isteğe bağlı pakettir (§4, dalga 2). Durum yolunu ve küme sözleşmesini
+  değiştirir, çekirdeğin dolu bütçesine girer ve durumun kurumdaki herkese görünmesi sahibin kararıdır; M5'in satırı onu istemez.
+- Admin panelinde arama kalitesi (gecikme, titreşim, kayıp) ve TURN kullanımı (plan-v1 §4.5): istemcinin kalite bildirmesini
+  ister; M7'nin sertleştirmesine. Gecelik `lk load-test` (otuz paralel oda), aramalar için ağ bozulma matrisi, katılım
+  başarısının (≥ %99,5) ölçekte ölçümü, iki gerçek medya düğümüyle düğüm öldürme tatbikatı ve 50k kapasite yükü de M7'dir;
+  M5 yeniden yerleştirmeyi yazar ve sahte düğümle sınar (T6).
+- Federasyon (v1.1): oda adı ve kimlik biçimi onu engellemeyecek biçimde seçilir (T5).
+- Genel kısayol ve boşta algılama: isteğe bağlı paketlerdir; kararı dalga 2 başında lider verir.
+- Üretim imza sertifikası (M4 K3; M7'nin sürüm adayından önce). Spike B (iki orman; sahibin donanımına bağlı).
+
+### 1.3 Çıkış kriterinin açık yazımı
+plan-v1 §9'un M5 satırı dört cümledir: "1:1 kurulum <2 s; 100 sıralı arama 0 hata; 25 katılımcılı toplantı bellek tavanında;
+UDP kapalı istemci TURN/TLS ile <3 s katılır". Ölçülebilir yazımı (her satırda kanıtın nerede üretildiği yazılıdır):
+
+1. **Sözleşme**: M2, M3 ve M4 akışları dosyaları değişmeden iki koşucuda geçer. M5'in akışları eklenir ve dalga 1'in
+   sonunda düzey 5 ile dondurulur: çaldırma ve kabul, ret, iptal, zaman aşımı; başka cihazda yanıtlanınca çalmanın durması;
+   yeniden bağlanan istemcinin çalan aramayı geri alması; üye olmayanın 404 alması; konuşmada süren aramanın görünmesi ve
+   geçmişte arama kartı; toplantıya katılım ve webinar izleyicisinin belirteci; cihaz ve abonelik kaydı, oturum iptalinde
+   aboneliğin silinmesi (yerel koşu ve CI).
+2. **1:1 kurulum**: kabul isteğinin gönderilmesinden iki yanda ilk çözülen ses ve görüntü karesine kadar geçen süre p95 < 2 sn
+   (plan-v1 §6: ilk medya p95 < 2 sn). Ürünün yolundan (ikilinin vekili üzerinden sinyalleşme, UDP medya), yerel ağda; web–web
+   ve masaüstü–web çiftlerinde, §6'daki kurallarla. Davetin gönderilmesinden karşı cihazda çalmaya kadar geçen süre de aynı
+   koşularda yazılır (ölçüm düzeneği; iki makineyle laboratuvar).
+3. **Art arda yüz arama, sıfır hata**: gerçek tarayıcılar ve gerçek medya sunucusuyla yüz tam döngü (çaldır, kabul, iki yönde
+   en az beş saniye medya, kapat); yüz katılımın yüzü başarılıdır; hiçbirinde hata, asılı kalan çalma, kapanmayan oda ya da
+   yetim katılımcı kalmaz. Bir kez web–web, bir kez masaüstü–web (ölçüm düzeneği).
+4. **Doğruluk yayına dayanmaz**: (a) çalarken on saniye bağlantısı kopan istemci döndüğünde aramayı (ya da bittiğini)
+   görür; (b) bir cihazda kabul, bağlı öteki cihazlarda çalmayı bir saniye içinde durdurur; hiçbir cihaz sunucunun verdiği
+   sürenin iki saniye ötesinde çalmaz; (c) kaybolan bir webhook aramayı asılı bırakmaz: mutabakat 60 saniye içinde kapatır;
+   (d) çalma sırasında aramayı yayımlayan `api` düğümü ölünce ya da düğümler arası bağlantı kopunca, bağlantısı ayakta kalan
+   karşı taraf yine çalar (on saniye içinde); (e) arama sürerken `api` düğümünün yeniden başlaması medyayı kesmez
+   (sinyalleşme yeniden bağlanır). Bütünleştirme testleri, akışlar ve bir tatbikat koşusu (ölçüm düzeneği).
+5. **Toplantı**: 25 katılımcılı toplantıda ızgara ve konuşmacı görünümü, ekran paylaşımı (tarayıcıdan ve masaüstünden) ve
+   toplantı sahibi denetimleri çalışır (ölçüm düzeneği, 6. satırın yapay katılımcılarıyla). Webinar izleyicisinin yayını
+   gerçek LiveKit'te reddedilir (yalnız arayüzde değil). Çıkarılan katılımcı, elindeki son belirteçle geri dönmeyi denediğinde
+   en geç otuz saniye içinde yeniden çıkarılır ve bizden yeni belirteç alamaz (gerçek LiveKit'e karşı akış).
+6. **Masaüstü belleği**: 25 katılımcılı toplantıda masaüstü uygulamasının belleği, ürünün sunduğu her görünümde 600 MB'ı
+   geçmez (plan-v1 §6; ölçüm M4'ün yöntemiyle). Izgara aynı anda en az dokuz görüntü gösterir; sınır bu ölçümle seçilir (T9)
+   ve dokuzun altına inmesi gerekirse satır karşılanmış sayılmaz, sahibe adıyla götürülür.
+7. **Kısıtlı ağ**: medya düğümüne yalnız TURN/TLS kapısından (TCP 443) ulaşabilen ve UDP'si kapalı bir istemci 3 sn'den kısa
+   sürede katılır; seçilen yolun TURN/TLS olduğu tarayıcının istatistiğinden yazılır. Yalnız UDP'si kapalı istemcinin ne
+   yaptığı (ICE/TCP) ayrıca ölçülür (laboratuvar; K2; kısıtlamanın tam biçimi §6'da).
+8. **Masaüstü davranışı**: gelen arama pencereyi öne zorlamadan, Yanıtla ve Reddet düğmeli bildirimle çalar; kamera ve
+   mikrofon izni K6'daki gibi işler; ekran paylaşımı WebView2'nin seçicisiyle çalışır; güncelleme arama sürerken yeniden
+   başlatmaz; çıkış K7'deki gibi davranır. CI senaryoları sayfadan bildirime giden yolu kayıtlı dikişle gösterir; gerçek
+   bildirimin görünmesi ve düğmelerinin çalışması ön çalışmanın bulduğu yerde (CI koşucusunun etkileşimli oturumu) ya da
+   pilotta gösterilir; gösterilemezse adlı sapmadır.
+9. **Sıcak yol korunur**: M3 madde 3'ün mesajlaşma yükü, saniyede beş arama kurulurken ve yüz arama sürerken tutar
+   (send→ack p99 < 30 ms, fan-out p99 < 150 ms). Aramaların değiştirdiği her okuma önce/sonra ölçülür: bağlantı açılışındaki
+   kurtarma okuması yeniden bağlanma dalgasında ve arama kartının yazılması. Giden kuyruğun ve durum yolunun kodu değişmez;
+   değişirse bu satıra girer.
+10. **Push**: (a) sahte push hizmetiyle, `api` ve `worker` ayrı düğümlerdeyken: kural doğru işler (bağlantısı açık cihaza,
+    sessize alınmış konuşmaya ve kayıtsız cihaza push gitmez; yeni mesaj ve cevapsız arama gider; mesajın yazılmasından
+    aktarıcıya isteğe p95 < 5 sn); aktarıcı izinli listenin dışındaki adresi reddeder, anahtar ve kullanıcı verisi tutmaz,
+    SQL'siz başlar; push kapalıyken `yanki.exe` dışarı istek atmaz ve web uygulaması abone olmaz. (b) Laboratuvarda web push
+    Edge'de uçtan uca görülür (K4 çıkışa izin verirse; vermezse adlı sapma).
+11. **Web**: arama ve toplantı akışları gerçek düğüme ve gerçek medya sunucusuna karşı, sahte aygıtlarla uçtan uca çalışır;
+    yanıtlama ve arama denetimleri yalnız klavyeyle yapılabilir; iki dil eksiksizdir; ilk yük ≤ 250 kB kapı olarak kalır
+    (sözleşmenin büyümesi dahil); tembel medya parçasının sayısal bütçesi konur ve tutulur.
+12. **İşletim**: `yanki doctor` medya düğümünü denetler. Sağlıklı medya düğümü kalmayınca `api` düğümü hazır kalır (bozulmuş
+    durum, 200) ve aramalar 503 verir: medyanın kesintisi sohbetin kesintisi olmaz. `docs/operations.md` medya düğümünün
+    kurulumunu, anahtarları ve değişimini, TURN sertifikasını (ad, yetkili, yenileme), kapıları, ikinci düğümü, tek sunuculu
+    kurulumda ikinci adres gereğini, aktarıcının DMZ kurulumunu ve çıkış adreslerini, Windows'un kamera ve mikrofon gizlilik
+    ayarlarını, zil bildiriminin "Rahatsız etmeyin" altındaki davranışını, Edge'in uyuyan sekmelerini, BT'nin ittiği
+    güncellemenin aramayı kestiğini ve ses için DSCP önerisini anlatır. **M0'ın açık satırı**: Spike A koşar ve karar yazılır;
+    satır ancak gerçek sunucu donanımındaki koşuyla kapanır, laboratuvar koşusuyla kapanırsa adlı sapmadır (K1).
+13. **Devredenler**: gerçek kişilerle pilot aramalarla yapılır (K10); M4'ün iki adlı sapması orada gösterilir. Pilot
+    yapılamazsa her biri sahibin kararıyla, adıyla taşınır.
+14. **Kayıt**: her sayı `docs/m5-measurements.md`'de ölçüm koşullarıyla durur; kapanış bağımsız okuyuculara depodaki kanıta
+    karşı denetletilir.
+
+## 2. Sahibin kararları (her birinde önerim yazılı)
+
+- **K1. LiveKit'in yükü nerede ölçülsün (Spike A)?** M0'ı kapatırken koşulunuz şuydu: ölçüm gerçek sunucu donanımında ve
+  M5'ten önce yapılır. Belgedeki profil 16 çekirdekli, 32 GB'lık, 10 GbE'li bir sunucu, ayrı bir yük üreteci ve UDP'si kapalı
+  bir istemcidir. Böyle bir makine bugün yok. **Önerim bu koşulu değiştirir**, o yüzden açık yazıyorum: ölçümü şimdi
+  laboratuvarda, sizin ayıracağınız en büyük sanal makinede yapalım ve M5'in kodu onu beklemesin. Laboratuvar bu
+  geliştirme makinesinin üstünde çalıştığı için o ölçüm işlemciyi ve ağı yük üreteciyle paylaşır: "çalışıyor mu, nerede
+  zorlanıyor" sorusunu yanıtlar, "bir sunucu kaç toplantı taşır" sorusunu yanıtlamaz. "Windows'ta kal" kararı o yüzden geçici
+  olur; gerçek donanımdaki ölçüm M7'den önce yapılır ve M5 bu konuda adlı sapmayla kapanır. Ölçüm kötü çıkarsa yedek yol
+  (Hyper-V üstünde Linux medya cihazı) "yalnız Windows Server" kararınıza dokunur; o durumda size ayrıca gelirim.
+- **K2. Laboratuvarın M5'te kullanımı.** M4'teki üç makine ve aynı özen. Yeni olanlar: (a) sınama düğümünde (ya da sizin
+  ayıracağınız bir makinede) LiveKit hizmeti kurulur ve iş bitince kaldırılır; (b) TURN'ün 443'te dinlemesi için o makineye
+  ikinci bir adres ya da ayrı bir makine gerekir; (c) TURN'ün sertifikasına istemcinin güvenmesi gerekir: M4'teki gibi betiğin
+  ürettiği bir sınama kökünün koşu süresince istemcinin güvenilen köklerine eklenip kaldırılmasına izin; (d) kısıtlı ağ
+  denemesi için istemciye koşu süresince giden trafik kuralı; (e) aktarıcı laboratuvarın bir makinesinde DMZ'nin yerine
+  geçerek kurulur ve kaldırılır; (f) istemciler yine sunucu işletim sistemidir (adlı sapma). *Öneri: evet.* Makineye işlemci
+  ya da adres vermek sizin işleminizdir; ben makine oluşturmam. M4'ten kalan iki soru da buradadır: Windows'un iki makineye
+  eklediği dosya paylaşımı kuralları kaldırılsın mı (önerim: evet), ve yönetici olmayan kullanıcının kurulumunu göstermek için
+  istemcide Windows Installer ilkesi bir koşu süresince gevşetilsin mi (önerim: hayır; bunu pilotta, gerçek bir istemci
+  bilgisayarında gösterelim).
+- **K3. LiveKit bu makinede de çalışsın mı?** Geliştirme döngüsü ve arama akışları için LiveKit'in resmî Windows ikilisi
+  (ürünün üç parçasından biri) ve yük aracı, hizmet olarak kurulmadan, yalnız bu makinenin kendi içinde (loopback) çalışır;
+  sürüm sabittir ve dosyanın özeti doğrulanır; güvenlik duvarı kuralı ve sistem ayarı değişmez. LiveKit'in ses ve görüntü
+  kapılarını yalnız loopback'e bağlayabildiği üreticinin belgesinde yazmıyor; ön çalışma bunu dener ve **bağlanamıyorsa
+  burada çalıştırılmaz**. *Öneri: evet.* Hayır denirse ya da bağlanamazsa medya akışları yalnız CI'da ve laboratuvarda
+  koşar; iş yavaşlar.
+- **K4. Push'un kapsamı ve dışarı çıkış.** Tarayıcı push'u her zaman tarayıcı üreticisinin internetteki hizmetinden geçer
+  (Edge'de Microsoft, Chrome'da Google); interneti olmayan ağda çalışmaz ve Microsoft kendi hizmetinin vekil sunucu ardında
+  çalışmayabileceğini söyler. Masaüstü uygulaması push'a ihtiyaç duymaz (bağlantısı açıktır, Windows bildirimi gösterir).
+  Mobil push M6'dadır ve Apple ile Google hesapları ister. *Öneri:* M5'te aktarıcı, kural ve kayıt ile web push yazılsın,
+  **kurulumda kapalı** gelsin; yönetici açarsa içeriksiz bildirim gider; hesap M6'dan önce açılmaz. Açıldığında dışarıya
+  yalnız DMZ'deki aktarıcı çıksın (iç sunucuların doğrudan internete çıkması ayrı bir ayar olsun ve kapalı gelsin).
+  Laboratuvarda bir kez uçtan uca görmek için aktarıcının `*.notify.windows.com`'a, istemcinin `*.wns.windows.com`'a
+  çıkmasına izin gerekir; izin yoksa o adım adlı sapma olur.
+- **K5. Tarayıcıda arama nerede çalar (bilgi; itirazınız yoksa böyle).** Tarayıcıda Yankı tek sekmede çalışır: arama yalnız
+  açık bir Yankı sekmesi varken çalar ve o sekmede yaşar; ayrı arama penceresi M5'te yoktur. Edge kullanılmayan sekmeyi
+  uyutursa o sekme de çalmaz (BT bunu ilkeyle önleyebilir; işletim belgesine yazılır). Bir kişi bir aramada tek cihazla
+  bulunur; ikinci cihazdan katılmak aramayı oraya taşır. Sekme kapalıyken güvenilir çalan istemci masaüstü uygulamasıdır.
+- **K6. Masaüstünde kamera ve mikrofon izni.** *Öneri:* masaüstü uygulaması kamera ve mikrofonu yalnız şirketin kendi Yankı
+  sunucusuna, kullanıcıya her seferinde sormadan versin (Teams gibi); her veriliş günlüğe yazılsın; BT bunu ilkeyle
+  kapatabilsin. Windows'un kendi gizlilik ayarı yine geçerlidir. Öteki yol uygulamanın içinde tarayıcı tarzı bir sorudur.
+- **K7. Arama sırasında çıkış ve güncelleme.** *Öneri:* güncelleme arama sürerken uygulamayı yeniden başlatmasın (var olan
+  dört saatlik üst sınırla: dört saati aşan kesintisiz bir aramada güncelleme daha fazla beklemez); tepsiden Çıkış arama
+  sürerken bir kez sorsun ("Aramadasınız; ayrılıp çıkılsın mı?"). Windows oturumunu kapatma geciktirilmez. BT'nin uzaktan
+  ittiği bir kurulum uygulamayı sormadan kapatır ve aramayı keser; BT'ye bunu mesai dışında yapması yazılır.
+- **K8. Kimde çalar, arayan ne görür?** *Öneri:* birebir konuşmada ve küçük grupta (en çok sekiz kişi; ayar) herkesin
+  cihazları çalsın; daha büyük grupta ve kanalda kimse çalmasın, konuşmanın üstünde "toplantı sürüyor, katıl" bandı görünsün.
+  Aranan kişi başka bir aramadaysa zil çalmadan sessiz bir bildirim görsün; arayana "meşgul" denmesin, süre dolunca
+  cevapsız arama düşsün.
+- **K9. Toplantıların M5 kapsamı.** *Öneri:* toplantıya yalnız oturum açmış kullanıcılar katılsın: bir konuşmanın üyeleri ya
+  da bağlantıyı bilen kurum kullanıcıları. Lobi ve misafir plan-v1'deki gibi v1.1'de; kayıt, takvim ve Outlook eklentisi
+  M5'te yok. Outlook eklentisini 2026-12-13'te anmıştınız: M5'ten sonra ayrı küçük bir iş olarak mı istersiniz?
+- **K10. Gerçek kişilerle pilot.** M3'ten beri taşınıyor. *Öneri:* M5'in sonunda, aramalarla birlikte, bir hafta; yeri ve
+  kişileri sizindir. M4'ün iki adlı sapması (yönetici olmayan kullanıcının kurulumu, kişinin oturumundaki masaüstü
+  davranışları) ve aramanın insan kulağıyla ve gözüyle kalitesi orada görülür. Pilot sunucusu tek makineyse kısıtlı ağdan
+  katılım için ikinci bir adres ve sertifika ister; yoksa pilot yalnız açık ağda yapılır.
+
+## 3. Liderin verdiği tasarım kararları
+
+Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çürütülürse burada düzeltilir.
+
+- **T1. Aramanın doğrusu SQL'dedir; çerçeveler ipucudur; kaybolan ipucunu hem istemci hem sunucu onarır.** Arama ve katılımcı
+  satırları durumu taşır; her geçiş durum korumalı tek bir güncellemedir (ilk kabul kazanır, yineleme zararsızdır) ve
+  aramanın artan sürüm sayısını yükseltir. İstemciye giden arama çerçevesi küçük bir ipucudur (kimlikler, durum, sürüm,
+  çalmanın kalan süresi); ayrıntı HTTP okumasındadır; istemci eski sürümü yok sayar. İpuçları yeniden oynatılmadığı için:
+  (a) istemci **her bağlantı açılışından ve her yeniden eşitleme isteğinden sonra** "çalan ve süren aramalarım" okumasını
+  yapar; (b) çalmanın bitişi sunucudan gelir ve istemcinin saatine dayanmadan hesaplanır: istemci o an geçince kendiliğinden
+  susar; (c) konuşmaya bağlı aramanın ipucu kalıcı ipucu olarak konuşmasının kapsamıyla yayımlanır: giden kuyruk taşarsa
+  var olan kural onu o konuşma için yeniden eşitleme isteğine çevirir (kuyruğun kodu değişmez); konuşmasız toplantıda çalma
+  yoktur, ipucu düşebilir; (d) **sunucu yanı:** düğümler arası bağlantı her yeniden kurulduğunda düğüm, yerel bağlantısı
+  olan katılımcıların canlı aramalarını yeniden okur ve özetlerini yeniden gönderir; çalan arama, çaldığı sürece birkaç
+  saniyede bir yeniden duyurulur (yayımlayan düğüm yazdıktan sonra ölse de karşı taraf çalar); (e) süren aramada medya
+  bağlantısı ikinci tanıktır: oda kapanınca istemci bunu LiveKit'ten de görür. Bağlantı açılışındaki okumanın yeniden
+  bağlanma dalgasındaki bedeli `m5-calls`'ta, düzey dondurulmadan önce ölçülür: istemcinin HTTP okuması ile sunucunun
+  açılıştan sonra kendiliğinden gönderdiği çerçeve karşılaştırılır ve ucuz olan sözleşmeye yazılır.
+- **T2. İstekler HTTP'den, olaylar WebSocket'ten gider.** plan-v1 §3.9 arama iletilerinin sohbet WebSocket'inden geçtiğini
+  söyler; olaylar için doğrudur. İstekler (başlat, kabul, ret, iptal, ayrıl, toplantıya katıl) HTTP uçlarıdır: konuşma sırasına
+  bağlı değildirler; üyelik denetimi, kişi başına hız sınırı ve yineleme var olan kalıplarla gelir; kabul yanıtı medya
+  belirtecini taşır; WebSocket'in gelen istek yolu (sıcak yol) değişmez; M6'da telefon, bağlantısı kurulmadan push'tan
+  yanıtlayabilir. Her istek istemcinin verdiği kimlikle yinelenebilir.
+- **T3. Durum makinesi.** `çalıyor → sürüyor → bitti`; sonuç ayrı yazılır (tamamlandı, cevapsız, reddedildi, iptal,
+  başarısız). Şemadaki karışık sayım sadeleştirilir (bugün okuyan kod ve satır yoktur). Bir konuşmada aynı anda tek canlı
+  arama vardır ve bunu veritabanı zorlar: süren aramaya "başlat" diyen ona katılır. Çalma süresi 30 sn'dir (ayar; bağlantı
+  açılışında duyurulur). Aramadaki kişiye gelen ikinci arama sessiz gösterilir, arayan "meşgul" görmez (K8). Üye olmayan 404
+  alır; arama başlatma ayrı bir hız sınırı kovasındadır.
+- **T4. Zaman aşımı, yeniden duyuru ve mutabakat `api` düğümlerinde iş olarak koşar.** Yayına yalnız `api` düğümleri katıldığı
+  için bunlar, M4'ün tarama sonucu yayıncısı gibi `api` düğümünün sahiplendiği işlerdir. İş kuyruğunda yinelenen iş
+  olmadığından iş kendini yeniden kuyruğa koyar (tekilleştirme anahtarıyla); sahipsiz kalan işin devralınma süresi çalma
+  süresinden kısa tutulur. Mutabakat otuz saniyede bir, süren aramaların katılımcılarını LiveKit'in oda ve katılımcı
+  listesiyle karşılaştırır: webhook teslimi garantili olmadığından bu zorunludur. Webhook geçişleri yinelenebilirdir.
+- **T5. LiveKit bütünleşmesi.** Oda adı aramanın kimliğidir; katılımcı kimliği kullanıcının kimliğidir (federasyon için ev
+  alanı üstveride taşınabilir); belirteci konuşmanın ev sunucusunun (kümesinin) herhangi bir `api` düğümü üretir. **Bir kişi
+  bir aramada tek cihazla bulunur:** LiveKit aynı kimlikle ikinci bağlantıda ilkini düşürür; bunu "aramayı bu cihaza al"
+  davranışı olarak kullanırız, ilk cihaz ne olduğunu söyler; webhooklar katılımcının oturum kimliğiyle eşleştirilir ki eski
+  oturumun ayrılışı yenisini kapatmasın. Belirteç her izni açıkça yazar (yazılmayan verilmiş sayılır) ve kısa sürelidir.
+  **Çıkarılanı dışarıda tutan süre değil, sunucudur:** LiveKit bağlı istemcinin belirtecini kendiliğinden yeniler ve
+  çıkarılanınkini iptal etmez; o yüzden arama, çıkarılanların listesini tutar, arka uç onlara belirteç vermez ve katılım
+  webhook'u ile mutabakat listedeki birini görünce yeniden çıkarır (1.14.0'ın iptal listesi kendi kurulumumuzda çalışıyorsa
+  ön çalışma bunu söyler ve o kullanılır). Toplantı sahibi denetimleri arayüzden değil sunucudan, LiveKit'in oda hizmeti
+  çağrılarıyla uygulanır; uzaktan susturma vardır, uzaktan açma yoktur. Arama bitince arka uç odayı siler (LiveKit boş odayı
+  kendi süresi kadar açık tutar). Webhook isteğinin denetimi imzası ve gövde özetidir; kaynak adresi koşul değildir (yük
+  dengeleyicinin ardında adres medya düğümününki olmaz). LiveKit anahtarı var olan korumalı anahtar halkasında durur
+  (yapılandırmada düz metin sır yoktur), günlüğe ve tanılama çıktısına yazılmaz; belirteç günlüğe yazılmaz.
+- **T6. Düğüm seçimi Redis'siz, oda tek düğümde.** Medya düğümleri yapılandırmada listelenir; ikili sağlıklarını yoklar ve
+  odayı katılımcısı en az olana kurar (Windows'ta LiveKit işlemci yükünü vermez; sayım bizim kayıtlarımızdan ve mutabakattan
+  gelir). Seçilen düğüm ve LiveKit'in verdiği oda kimliği arama satırına yazılır; **başka düğümden ya da başka oda
+  kimliğinden gelen webhook ve mutabakat sonucu yok sayılır** (aynı ad iki düğümde iki ayrı odadır). Düğüm ölürse odayı,
+  yeniden yer soran ilk istemci sağlıklı bir düğüme taşır (durum korumalı; ötekiler aynı düğümü alır); eski düğüme
+  ulaşılabiliyorsa oda orada silinir. İstemci kuralı: medya kitaplığı "yeniden bağlanıyor" dediğinde arama modülü arka uca
+  yerini sorar, kitaplığın kendi kırk saniyelik denemesini beklemez. M5 bunu yazar ve sahte düğümle sınar (geri gelen eski
+  düğüm dahil); iki gerçek düğümle tatbikat M7'dir. **Hazır olma:** sağlıklı medya düğümü yokken `api` düğümü hazır kalır
+  (bozulmuş, 200) ve aramalar 503 verir; plan-v1 §5'in "hazır olmak için en az bir LiveKit" cümlesi, M4'ün dosya payı için
+  verdiği kararla aynı nedenle uygulanmaz.
+- **T7. Sinyalleşme ikilinin kendi adresinden geçer; medya doğrudan medya düğümüne gider.** Tarayıcı LiveKit'in sinyal
+  bağlantısını `yanki.exe`'nin adresinden, ikilinin içindeki ters vekil üzerinden kurar (plan-v1 §3.9; YARP bir kitaplıktır,
+  ayrı ürün değildir): tek ad ve tek sertifika, içerik güvenlik politikası değişmez, LiveKit'in yönetim kapısı istemcilere
+  açılmaz. Vekil yalnız yapılandırılmış düğümlere ve yalnız adıyla sayılan sinyal yollarına iletir (bağlantı yolu, yeni
+  sürümünün yolu ve ikisinin doğrulama isteği; hangilerinin gerektiğini ön çalışma kesinleştirir); istemcinin gönderdiği
+  iletim başlığını aktarmaz, kendisininkini yazar. **İstemci kitaplığı belirteci adresin sorgusunda taşır: medya yollarında
+  vekilin ve istek günlüğünün hiçbir satırı sorguyu yazmaz** (testi: vekilli bir katılımdan sonra günlükte belirteç aranır).
+  Medya (UDP, ICE/TCP) ve TURN doğrudan medya düğümüne gider. **TURN/TLS medya düğümünün kendi adresinde 443'te dinler** ve
+  şirketin sertifika yetkilisinden bir sertifika ister (üreticinin koşulu; betiklerdeki 5349 kalkar). `yanki.exe` ile aynı
+  sunucuda çalışan medya düğümü bunun için ikinci bir adres ister. Vekilin bedeli (her arama boyunca `api` düğümünde bir
+  bağlantı; katılım süresine eki) ön çalışmada ölçülür; 2. satırı tehdit ederse yedek yol sinyal adresinin politikaya
+  adıyla yazılmasıdır.
+- **T8. LiveKit 1.14.0 ve Spike A.** Kurulum betiklerinin sabit sürümü, tam kabul koşusundan sonra 1.14.0 olur (güvenlik
+  sürümü); belirteç ve webhook kodu ona karşı yazılır. Spike A, K1'in profiliyle ve kabul edilmiş kurulumla koşar: tek UDP
+  kapısıyla ve çekirdek sayısı kadar kapıyla (üretici ikincisini önerir; plan-v1 tek kapı der), kayıp ve işlemci belgenin
+  ölçütleriyle okunur; karar `docs/livekit-windows-spike.md` §4'e ve plan-v1'e yazılır. Geçemezse yedek yol ayrı bir
+  pakettir ve sahibe götürülür (K1).
+- **T9. Toplantı modeli.** Toplantı, türü "toplantı" olan bir aramadır: ya bir konuşmaya bağlıdır (üyeleri katılır) ya da
+  bağlantılıdır (bağlantıdaki sırrı bilen kurum kullanıcısı katılır). Başlatan toplantı sahibidir ve başkasını ortak sahip
+  yapabilir. Webinar kipinde sahipler dışındakiler izleyicidir: belirteçleri yayına izin vermez. Izgara aynı anda sınırlı
+  sayıda görüntü gösterir, fazlası sayfalanır; sınır 6. satırın ölçümüyle seçilir (başlangıç on altı; en az dokuz) ve
+  görünmeyen görüntüye abone olunmaz. Katılımcı üst sınırı ayardır ve Spike A'dan sonra konur.
+- **T10. Arama kartı.** Konuşmaya bağlı arama bittiğinde (ya da cevapsız kaldığında) konuşmaya türü "arama" olan tek bir
+  mesaj yazılır (sonuç, süre, başlangıç). Gönderen aramayı başlatandır; kart, üyelik kanıtı istemeyen ayrı bir yazma
+  girişiyle yazılır (başlatan o arada konuşmadan ayrılmış olabilir) ve arama başına bir kez yazıldığı başlatan ile arama
+  kimliğinden türetilen anahtarla sağlanır. Sıra numarası alır ve geçmişle, eşitlemeyle, aramayla her mesaj gibi akar;
+  cevapsız aramanın bildirimi ve sayacı bu mesajdan doğar. Metin ve dosya yolu değişmez; gönderim önce/sonra ölçülür.
+  Bağlantılı toplantı kart bırakmaz. Açık kalmış eski sekmeler kartı "desteklenmeyen mesaj" olarak gösterir (M4'ün dosya
+  mesajındaki geçiş gibi; kabul edildi).
+- **T11. Süren arama konuşmada görünür.** Kart bitişte yazıldığı için süren aramayı mesaj değil canlı durum gösterir: T1'in
+  okuması kişinin üyesi olduğu konuşmalardaki canlı aramaları da döner ve başlangıç ile bitiş konuşmaya yönelik ipucuyla
+  duyurulur; web konuşmanın üstünde "sürüyor, katıl" bandını bundan çizer (K8'in çalmayan büyük grubu ve kanalı dahil).
+  Toplantının başladığı, konuşmanın bildirim düzeyine göre sıradan bir bildirimle duyurulur; zil değildir.
+- **T12. Çekirdekte ayrı giriş.** Arama durum makinesi `@yanki/core`'un ayrı bir girişidir (yüklemeler gibi): çerçeveleri
+  dinler, istekleri yapar, T1'in okumasını her bağlantı açılışında ve her yeniden eşitleme isteğinde yapar, süreleri ve
+  T6'nın yer sorma kuralını yönetir, oturum bittiğinde (çıkış, iptal ya da süre dolması) aramayı bitirir; platformdan
+  bağımsızdır (M6 aynısını kullanır) ve kendi boyut satırını taşır. Eşitleme motoru ve `createChatClient` bütçesi büyümez.
+- **T13. Web.** Sözleşmenin eklediği çerçeve tanımları ilk yüke girer; o yüzden **M5'in ilk yüke toplam eki** (sözleşme,
+  dinleyici ve var olan ekranlardaki arama yüzeyleri) sayılır ve 250 kB kapısının içinde kalır; `m5-contracts` üretimden
+  sonra ilk yük kapısını koşar ve büyümeyi yazar; yer kalmazsa aynı pakette ilk yükten bir şey tembelleştirilir, kapı
+  yükseltilmez. Zil arayüzü boşta, medya parçası (LiveKit istemcisi ve arama penceresi) ancak arama açılırken yüklenir ve
+  kendi sayısal bütçesini taşır. LiveKit'in hazır bileşen kitaplığı alınmaz: görünümler kendi arayüz kitimizle yazılır;
+  istemci kitaplığı doğrudan kullanılır. Arama motoru taşıyan sekmede yaşar; başka sekmenin "burada kullan" demesi arama
+  sürerken yanıt bekler ve onay ister (sekmeler arası yeni bir yanıt iletisi; eski sürüm sekme soramaz ve bekler). Zil sesi
+  tarayıcının kendiliğinden çalma kuralına takılırsa bildirim ve görsel zil kalır (ön çalışma ölçer). Aygıt seçimi,
+  katılmadan önce denetim ve izin hatalarının anlaşılır iletileri (Windows gizlilik ayarı dahil) kapsamdadır.
+- **T14. Masaüstü.** (a) Kamera ve mikrofon sabitlenen kökene K6'daki gibi verilir, başka her kökene reddedilir. Yanıt
+  profile kaydedilmez (kaydedilirse sonraki verilişler günlüğe düşmez ve sonradan kapatılan ilke etkisiz kalır); ilke
+  kapalıyken kaydedilmiş durum temizlenir. Zil sesinin kendiliğinden çalma izni aynı kökene verilir (yolu ön çalışmada).
+  (b) Ekran yakalamanın başlaması dinlenir: sabitlenen kökenin ana çerçevesi dışındaki her istek iptal edilir; kaynak seçimi
+  WebView2'nin kendi seçicisidir (ne listelediği ve ses paylaşımı ön çalışmada görülür). (c) Gelen arama Yanıtla ve Reddet
+  düğmeli bildirimle çalar; kabuk pencereyi öne zorlamaz; düğmeye basmak kişinin eylemidir ve pencere o zaman gösterilir.
+  Kurulmamış uygulamada düğmelerin etkinleşmesi için gereken (kısayoldaki etkinleştirici dahil) ön çalışmada belirlenir.
+  (d) Arama, sayfanın var olan "elimde iş var" bildirimiyle güncellemeyi bekletir (köprünün bugünkü komutu; kurulu M4
+  kabuklarıyla da çalışır; dört saatlik sınır kalır); çıkışın sorusu yeni kabuk işidir. (e) Köprü sürümü 2 olur (zil
+  komutları); eski sayfa ile yeni kabuk ve tersi bozulmadan çalışır. (f) Pencere simge durumunda ya da tepsideyken ses sürer;
+  görüntünün durması kabul edilir. WebView2'de web push yoktur: masaüstü bildirimi açık bağlantısından alır.
+- **T15. Push.** (a) *Kural sunucudadır, gönderim yolunun dışındadır ve `api` düğümünde koşar* (kimin çevrimiçi olduğu yalnız
+  orada bilinir; M4'ün yayıncısı gibi `api` düğümünün sahiplendiği iştir). Adaylar yeni mesajların zaman sıralı okumasından
+  (arama dizinleyicisinin kalıbı; `message_changes` yalnız düzenleme ve silme tutar) ve arama geçişlerinden gelir; gönderim
+  (send) yolu değişmez; kayıtlı cihazı olmayan kişi için iş yapılmaz. Kural plan-v1 §3.10'daki gibi cihaz başınadır:
+  bağlantısı açık cihaza push gitmez; kişinin başka bir cihazı açıkken öteki cihazlarına push on saniye gecikir ve mesaj o
+  arada okunduysa gitmez; sessize alma ve bildirim düzeyi gözetilir (`docs/protocol.md`'nin bu ayarları yalnız istemciye
+  bırakan cümlesi değişir); birebir ve grupta her mesaj, kanalda anma; cevapsız ve gelen arama. M6'nın beş saniyelik hedefi
+  tasarımı yönetir. İçerik gitmez: yük yalnız konuşma ve mesaj kimliğidir. (b) *Kayıt:* cihaz satırı ilk kez yazılır; web
+  push aboneliği kendi tablosundadır ve oturuma bağlıdır: çıkışta ve oturum iptalinde silinir (ortak bilgisayarda sonraki
+  kişiye bildirim gitmez); push hizmetinin "yok" dediği abonelik silinir. (c) *Anahtarlar içeride kalır:* web push'un imza
+  anahtarını `yanki` üretir ve korumalı anahtar halkasında tutar (değişimi abonelikleri geçersiz kılar; istemci yeniden abone
+  olur); imza ve şifreleme iç düğümde yapılır. DMZ'deki aktarıcı **anahtar ve kullanıcı verisi tutmayan, yalnız izinli
+  adres listesine ileten** bir geçittir: liste son ek olarak, bütün etiketlerle eşleşir, yalnız https ve 443 kabul eder,
+  yönlendirme izlemez ve hem içeride hem aktarıcıda denetlenir (abonelik adresi tarayıcıdan gelir). Çağrı tekildir ve push
+  hizmetinin yanıt kodunu geri taşır. **Aktarıcı küme yayınının eşi değildir:** bağlantıyı her zaman iç düğüm kurar;
+  aktarıcının kimliği yalnız bu bağlantı için tanınır ve küme kapısında istemci olarak kabul edilmez; aktarıcı yalnız
+  aktarma hizmetini sunar; iç düğümler onu yapılandırmadaki adresinden bulur; gönderen rolün istemci sertifikası küme
+  yayını kapalı tek sunuculu kurulumda da çalışır. Aktarıcı SQL'e bağlanmaz: SQL'siz kip yalnız rol tek başına
+  `push-relay` iken geçerlidir. M6 için: aktarıcıdan geçen istek, içeride tek bir sahibin üretip ömrü boyunca yeniden
+  kullandığı taşıyıcı belirteci taşır; izinli listeye o gün Apple'ın ve Google'ın adresleri (Google'ın belirteç ucu dahil)
+  eklenir. (d) *Web:* hizmet işçisi yalnız push ve bildirime tıklamayı işler, istek yakalamaz; tarayıcılar her push'ta
+  bildirim göstermeyi şart koştuğundan işçi içeriği kendi sunucusundan almayı dener, alamazsa genel bir metin gösterir;
+  kişinin bildirim içeriği tercihi işçinin okuyabildiği yerde tutulur. (e) Push kurulumda kapalıdır; kapalıyken sunucu
+  dışarı istek atmaz, web uygulaması abone olmaz. Açık olduğu ve açık anahtar bağlantı açılışında duyurulur.
+- **T16. Düzey 5.** M3 ve M4'ün kalıbı: eklemeler yeni numaralarla; istemci düzey 5'in uçlarını ancak düzey 5 duyuran
+  bağlantıdan sonra çağırır; eski istemci bilmediği çerçeveyi yok sayar; küme tek düzeydedir. Arama ipucu var olan yayın
+  türleriyle taşınır; küme sözleşmesine eklenen tek şey aktarıcının hizmetidir. Düzey dalga 1'in sonunda, arayüz paketlerinin
+  taslak sözleşmeye karşı kuru koşusundan sonra açılır; akışları lider dondurur; kilit ayrı commit'tir.
+- **T17. Medya kalitesi** plan-v1 §3.9'daki gibidir: VP8, eşzamanlı üç katman, görünmeyene abone olmama ve uyarlanır akış
+  açıkça açılır, konuşma için Opus (DTX ve RED), ekran için ayrıntı öncelikli kodlama. Uçtan uca şifreleme kapalıdır.
+- **T18. Sınama.** Birim ve bütünleştirme testleri sahte bir LiveKit'e karşı koşar (oda hizmeti, webhook, düğüm ölümü).
+  Uçtan uca akışlar gerçek LiveKit'e ve tarayıcının sahte aygıtlarına karşı koşar (K3). CI yalnız doğruluğu ölçer (arama
+  kuruldu, iki yanda kare çözüldü; cömert bir bekleme sınırıyla): plan-v1 §7'nin CI'daki süre kapısı ("≤ 5 sn") süre
+  ölçümünün CI'da güvenilmez olduğu için uygulanmaz, süreler ölçüm düzeneğinde ve laboratuvardadır. Kabuğun sınama derlemesi
+  bildirimi göstermez, kaydeder; bu makinede kabuk bildirim göstermez ve öne gelmez (var olan kurallar).
+
+## 4. İş paketleri
+
+Yönetim M4'teki gibidir: lider planlar ve birleştirir; Opus ajanları yazar, bağımsız bir Opus okuyucusu inceler, tek düzeltme
+turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez; testler yalnız bir gerilemenin fark edilmeyeceği yerde.
+
+### Dalga 0: ön çalışma, sözleşme, şema, ortak dikişler
+| Paket | Hedef | Alan |
+|---|---|---|
+| `m5-livekit-qualify` | 1.14.0'ın tam kabul koşusu (laboratuvar); betiklerin sabit sürümü; şablonda webhook bloğu ve TURN'ün 443'ü; güvenlik duvarı ve denetim betikleri; işletim belgesinin LiveKit, kapı ve sertifika bölümleri; Hyper-V yedeğinin durumu (tamamla ya da dondur); kayıt | `deploy/livekit`, `docs/livekit-windows-spike.md` (§4 dışı), `docs/operations.md` (LiveKit bölümleri) |
+| `m5-spike-a` | Kabul edilmiş kurulumla, `m5-livekit-qualify` birleştikten sonra: K1'in profiliyle yük ölçümü (tek kapı ve kapı aralığı), kısıtlı istemcinin katılım süresi; karar | laboratuvar; `docs/livekit-windows-spike.md` §4 |
+| `m5-media-spike` | Atılır dal; olgular plana: vekil üzerinden sinyalleşme (kitaplığın istediği yollar, katılım süresi vekilli ve doğrudan, üretim politikası altında Edge'de ihlalsiz); medya parçasının bizim derleyicimizle boyutu; Edge'de sahte aygıtlarla `getUserMedia` ve `getDisplayMedia`; LiveKit'in ses ve görüntü kapılarının yalnız loopback'e bağlanması (K3); "çıkar, son belirteçle dön" davranışı ve 1.14.0'ın iptal listesi; webhook yinelemesi; zil sesinin kendiliğinden çalması | atılır dal |
+| `m5-shell-spike` | Atılır dal; olgular plana: kabukta izin verilen kamera ve mikrofon, yanıtın profile kaydedilmemesi, kendiliğinden çalma izninin yolu; WebView2 seçicisinin listeledikleri ve ses; ekran yakalama olayının bağlanması; sahte aygıt ve yakalama anahtarları (boşluk içeren değer sorunu); eylemli bildirimin kurulmamış uygulamada etkinleşmesi ve CI koşucusunda görünüp görünmediği; simge durumunda arama | atılır dal |
+| `m5-contracts` | T1–T3, T9–T11, T15, T16'nın sözleşmesi: küçük arama ipucu çerçevesi, sınırlar ve hata kodları; arama, toplantı, canlı aramalar okuması, cihaz ve abonelik uçlarının imzaları (501 gövdeli); push'un açık olduğunun ve açık anahtarın duyurulması; aktarıcı hizmeti; `docs/protocol.md` M5 bölümü (bildirim ayarları cümlesi dahil); düzey 5 akış biçimi ve koşuculara sunucu eylemleri (benzetilmiş webhook, çalma saati); **üretimden sonra ilk yük kapısı**; kilit commit'i | `api/**`, `docs/protocol.md`, uç imzaları, üretilen tipler, iki koşucu |
+| `m5-schema` | **M5'in tek göçü** (yalnız ekler): aramada sürüm, çalma bitişi, medya düğümü ve oda kimliği, sonuç, istek kimliği, toplantı alanları (roller, webinar, bağlantı sırrı), çıkarılanlar; konuşma başına tek canlı aramayı zorlayan süzülmüş tekil dizin ve "canlı aramalarım" okumasının dizini; cihaz yazma yolu; web push abonelikleri. **Dalga 1'in paylaştığı dikişler:** arama deposunun ve durum makinesinin arayüzü, push göndericisinin dikişi. `docs/data-model.md`; `Yanki:Media` ve `Yanki:Push` ayar sınıfları, sırların anahtar halkasındaki yeri, `docs/configuration.md` | `Yanki.Data`, `Yanki.Core` |
+
+### Dalga 1: sunucu, çekirdek, kabuk
+Önce (paralel):
+
+| Paket | Hedef | Alan |
+|---|---|---|
+| `m5-calls` | Durum makinesi, depo, arama uçları, ipuçlarının teslimi, canlı aramalar okuması ve dalga ölçümü, küme bağlantısı yeniden kurulunca onarım (T1–T3, T11) | `Yanki.Core`, `Yanki.Data/Calls`, `Endpoints/Calls`, `Yanki.Realtime` (yeni eşleme ve onarım) |
+| `m5-livekit` | Belirteç, oda hizmeti istemcisi, webhook ucu, düğüm kaydı, seçimi **ve yeniden yerleştirme**, sağlık yoklaması ve hazır olma kuralı, sahte LiveKit, `doctor` satırı, ölçüler (T5, T6) | `Yanki.Media` |
+| `m5-media-proxy` | Sinyal vekili ve kuralları, günlükte belirteç testi (T7); sahte üst akışa karşı testler; üçüncü taraf bildirimi | `Yanki.Media/Proxy`, tek eşleme satırı |
+| `m5-push-core` | Kayıt uçları, `api` düğümündeki kural işi, web push gönderimi, sahte push hizmeti (T15 a–c) | `Yanki.Push/Sender` |
+| `m5-push-relay` | SQL'siz rol, iç düğümden aktarıcıya bağlantı ve kimliği, izinli adres geçidi, alan dışı makinede hizmet kimliği, kurulum yolu, `doctor`, işletim bölümü (T15 c) | `Yanki.Push/Relay`, `Yanki.Server/Hosting`, `Yanki.Data` ve `Yanki.Realtime/Cluster`'ın kayıt satırları, `deploy/windows` |
+| `m5-client-core-calls` | Çekirdeğin arama girişi, sahte ve başvuru sunucuları (T12) | `clients/packages/core`, `test-utils` |
+| `m5-web-ui-kit` | Aygıt listesi, bildirim kutusu, aç/kapa düğmeleri, görüntü karosu, ızgara ilkeli; iki tema (hemen başlar) | `clients/apps/web/src/ui` |
+| `m5-shell-media` | İzinler, ekran yakalama dinleyicisi, ilke değeri ve şablonları (T14 a, b) | `src-tauri` (`webview.rs`, `policy.rs`), `deploy/desktop/policy` |
+
+Sonra:
+
+| Paket | Hedef | Alan |
+|---|---|---|
+| `m5-calls-jobs` | Çalma süresi, yeniden duyuru ve mutabakat işleri, çıkarılanın yeniden çıkarılması, arama kartı (T4, T5, T10); önce/sonra ölçümleri (`m5-calls` ve `m5-livekit`'ten sonra) | iş kuyruğu, `Yanki.Data/Chat` (yeni yazma girişi) |
+| `m5-meetings` | Toplantı oluşturma ve katılım, sahip denetimleri, webinar kipi (T9) (`m5-calls` ve `m5-livekit`'ten sonra) | `Endpoints/Meetings` |
+| `m5-shell-call` | Köprü 2: zil bildirimi ve eylemleri, çıkışın sorusu, aramanın güncellemeyi bekletmesi; masaüstü arama davranışının işletim metni (T14 c–e) (`m5-shell-media`'dan sonra) | `src-tauri` (`build.rs`, `main.rs`, `bridge.rs`, `seams.rs`, `ui.rs`, `webview.rs`'in köprü izin listesi), web köprüsü, gerekirse kurulum paketinin kısayolu, `docs/operations.md` 16 |
+| `m5-integration` | Kayıt çağrıları, ortak ölçü ve olay listeleri, rol kapıları, M5 akışlarının iki koşucuda koşması | ortak listeler, `Modules.cs` |
+| `m5-level5` | T16'nın son adımı; lider sıralar | düzey sabitleri, kilit |
+
+### Dalga 2: arayüz, düzenekler
+| Paket | Hedef | Alan |
+|---|---|---|
+| `m5-e2e-rig` | Akış düzeneğine sabit sürümlü LiveKit ve sahte aygıtlar (ilk iş; kabuk senaryoları da bunu kullanır) | `clients/apps/web/e2e/rig` |
+| `m5-web-ring` | İlk yük dinleyicisi, zil arayüzü ve sesi, bildirim, sekmeler arası yanıt iletisi ve arama sürerken devir kuralı (T13) | `features/calls/attach.ts`, `features/calls/ring`, `data/activeTab.ts`, `data/controller.ts` |
+| `m5-web-surfaces` | Var olan ekranlardaki yüzeyler: konuşma başlığında arama ve toplantı düğmeleri, süren arama bandı, zaman çizelgesinde arama kartı, liste önizlemesi ve bildirim metni, cevapsız arama sayacı (T10, T11) | `features/timeline`, `features/sidebar`, `features/settings` (bildirim) |
+| `m5-web-call` | Tembel medya parçası: LiveKit sarmalayıcısı, arama penceresi, katılmadan önce denetim, aygıt seçimi, hata iletileri, T6'nın yer sorma kuralı; bütçe satırı | `features/calls/room` |
+| `m5-web-meeting` | Izgara ve konuşmacı görünümü, ekran paylaşımı, sahip denetimleri, webinar görünümü (`m5-web-call`'dan sonra) | `features/calls/meeting` |
+| `m5-web-push` | Hizmet işçisi, abonelik ve çıkışta iptali, içerik tercihinin işçinin okuyabildiği yere taşınması, ayar anahtarı (T15 d) | `clients/apps/web` (işçi dosyası, ayarlar) |
+| `m5-admin-media` | Medya düğümleri, odalar ve katılımcılar, süren aramalar, push'un durumu | `Endpoints/Admin`, web admin |
+| `m5-e2e-media` | Arama ve toplantı akışları, webinar ve çıkarma akışları (5. ve 11. satır; arayüz paketlerinden sonra) | `clients/apps/web/e2e` |
+| `m5-shell-scenarios` | Kabuk senaryoları: 1:1 arama kabuk–Edge, simge durumunda arama, arama sürerken güncelleme ve çıkış (`m5-e2e-rig`'den sonra) | `clients/apps/desktop/harness` |
+| `m5-ci-media` | CI'da medya işi: koşucuda LiveKit, düğüm, iki tarayıcı; yalnız doğruluk | `.github/workflows` |
+| isteğe bağlı | `m5-presence-incall` ("aramada" durumu; 1.2'deki nedenlerle ve sahibin görünürlük kararıyla), `m5-notify-reply` (bildirimden yanıt), `m5-shell-hotkey` (genel kısayol), `m5-shell-idle` (boşta algılama), `m5-long-text` (uzun metnin dosyaya çevrilmesi, M2 K10) | kararı dalga 2 başında |
+
+### Dalga 3: kanıt
+| Paket | Hedef |
+|---|---|
+| `m5-measure` | Ölçüm düzeneğinin yeniden tohumlanması; 2., 3., 5., 6. ve 9. satırlar; 4. satırın tatbikat koşusu; kayıt |
+| `m5-lab` | Laboratuvar: 7. satır, iki makineyle arama (2. satırın laboratuvar ayağı), gerçek WebView2 istemcisi (8. satır), aktarıcının kurulumu ve web push (10. satır b); kayıt |
+| `m5-pilot-guide` | `docs/pilot.md`'nin arama bölümü: pilot sunucusuna LiveKit, TURN adresi ve sertifikası, katılımcılara söylenecekler |
+| pilot | Gerçek kişilerle, aramalarla (K10) |
+| kapanış denetimi | On dört satır bağımsız okuyuculara, depodaki kanıta karşı |
+
+### Sıra, paralellik ve makine
+`m5-contracts` ve `m5-schema` birleşmeden dalga 1 kesilmez; `m5-spike-a`, `m5-livekit-qualify`'dan sonra koşar ve kodu
+bekletmez; `m5-media-spike` vekil kararını doğrulamadan `m5-media-proxy`, `m5-shell-spike` seçiciyi ve bildirimi görmeden
+kabuk paketleri başlamaz. `m5-web-ui-kit` hemen başlar. Dalga 1'in "sonra" paketleri adı yazılı paketleri bekler. Laboratuvara
+aynı anda tek mühendis girer; ölçüm koşuları laboratuvar pencereleriyle çakıştırılmaz (aynı makinenin işlemcisi ve belleği).
+Bu makineye hizmet ve MSI kurulmaz; LiveKit yalnız K3 evet ise ve yalnız loopback'te çalışır. Açık dizinlere ve belge
+sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
+
+## 5. İncelemecinin bakacağı noktalar
+- **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
+  çerçevesi eski istemcide zararsız mı; sözleşme ilk yükü ne kadar büyüttü.
+- **Doğruluk**: ipucu kaybolunca ne olur (bağlantı kopması, kuyruk taşması, yayımlayan düğümün ölümü, küme bağlantısının
+  kopması); iki cihazın aynı anda kabulü; kabul ile iptalin, kabul ile zaman aşımının yarışı; kaybolan, yinelenen ve eski
+  odadan gelen webhook; istemci saati yanlışken çalma süresi; ikinci cihazdan katılınca ilk cihazın ayrılışı.
+- **Yetki**: üye olmayanın araması, katılması, belirteç alması; çıkarılanın son belirteciyle geri dönmesi; izleyicinin
+  yayınlaması; sahip olmayanın sahip denetimi; başkasının aboneliğini silme; oturumu iptal edilenin aboneliği.
+- **Sır ve kişisel veri**: LiveKit anahtarı, belirteç (adresin sorgusu dahil), abonelik adresi ve anahtarları günlükte,
+  ölçüde, hata iletisinde yok; push yükü içeriksiz; aktarıcıda anahtar ve kullanıcı verisi yok; sırlar anahtar halkasında.
+- **Vekil ve aktarıcı**: açık vekil olabiliyor mu (yapılandırılmamış hedef, sayılmayan yol); aktarıcı izinli liste dışına
+  istek atabiliyor mu; ele geçirilmiş bir aktarıcı kümenin yayınına ya da aramasına ulaşabiliyor mu; iletim başlığı.
+- **Sıcak yol**: gönderim, bağlantı açılışı, giden kuyruk ve durum yolu ölçülmeden değişmiş mi; kural işi gönderim yolunda mı.
+- **Masaüstü**: izin başka kökene sızıyor mu ve profile kaydediliyor mu; ekran yakalama başka çerçeveden başlatılabiliyor mu;
+  kabuk pencereyi öne zorluyor mu; arama sürerken güncelleme ya da çıkış aramayı kesiyor mu.
+- **Boyut**: ilk yük, çekirdek ve tembel medya parçasının bütçeleri.
+- **Açık depo**: anahtar, sertifika, laboratuvar adı, yerel yol yok.
+
+## 6. Ölçüm kuralları (M3 §6'ya, M3 kaydının 8. bölümüne ve M4 §6'ya ek)
+- **Kurulum süresi (2. satır)**: başlangıç kabul isteğinin tarayıcıdan çıkışı, bitiş iki yanda ilk çözülen ses ve görüntü
+  karesidir (tarayıcının kendi istatistiklerinden, yazılı bir yoklama aralığıyla). Tek saat kullanılır: iki tarayıcı aynı
+  makinededir; iki makineli laboratuvar koşusunda saat farkı ölçülür ve yazılır. Çift başına en az elli arama, ilk beşi
+  kayıt dışı; p50, p95 ve en kötü yazılır; hüküm p95'tedir. Sahte aygıt kullanıldığı, çizim kipi ve işlemci sayısı yazılır.
+- **Yüz arama (3. satır)**: tek koşu yüz döngüdür; bir hata koşuyu düşürür ve nedeni bulunmadan yinelenmez. Her döngüde,
+  bitiş olayından sonra, sunucuda açık arama ve LiveKit'te açık oda ile katılımcı kalmadığı okunur (arka uç odayı siler; T5).
+- **Toplantı ve bellek (5. ve 6. satır)**: 24 yapay katılımcı kamera (üç katmanlı) ve ses yayınlar; masaüstü uygulaması 25.
+  katılımcıdır. Bellek M4'ün yöntemiyle (süreç ağacının özel çalışma kümelerinin toplamı) on dakikanın sonunda, her
+  görünümde, donanım ve yazılım çizimiyle ayrı ayrı okunur. Yapay katılımcılar yük aracındandır ve öyle yazılır.
+- **Kısıtlı ağ (7. satır)**: kısıtlama istemci makinesindeki giden trafik kuralıdır: etki alanı denetleyicisine ad çözümlemesi
+  dışında bütün UDP kapalıdır; medya düğümünün TURN/TLS kapısı (443) dışındaki bütün kapıları kapalıdır; istemci alan üyesi
+  olduğu için kalan izinler (ikilinin adresi, dizin) kayda yazılır. Katılım süresi 2. satırdaki gibi ölçülür; seçilen aday
+  çiftinin TLS üzerinden aktarma olduğu tarayıcı istatistiğinden yazılır.
+- **Sıcak yol (9. satır)**: düzenek M5 için yeniden tohumlanır (ölçeği kayıtta yazılır); geçerlilik kuralları M3 kaydının
+  8.1'indeki gibidir; arama yükü yük aracına eklenen bir kiptir ve medya taşımaz (sinyalleşme, kayıt ve ipucu yükü).
+- **Laboratuvar**: istemciler sunucu işletim sistemidir, ekranda kimse yoktur, laboratuvar geliştirme makinesinin üstündedir;
+  her bölüm bunu ve kendi sapmalarını yazar.
+
+## 7. Maliyet tahmini
+Otuz iki planlı paket (dalga 0: altı; dalga 1: on üç; dalga 2: on; dalga 3: üç), beş isteğe bağlı paket ve pilot. M4'ün
+dersi: yirmi iki paket planlandı, dokuz günde doksana yakın dal birleşti; fazlası düzeltme, karar turu ve laboratuvar
+paketleriydi. Aynı oranla M5'te 100–130 dal beklenir. Süre üç hafta dolayındadır ve laboratuvar pencerelerine, Spike A'nın
+donanımına ve pilotun gününe bağlıdır. M5'te M4'ten fazla yeni zemin vardır: medya sunucusu, gerçek zamanlı ses ve görüntü,
+tarayıcı izinleri, DMZ'de bir rol.
+
+## 8. Riskler (önem sırasıyla)
+1. **LiveKit Windows'ta üretim için belgelenmez ve yükü hiç ölçülmedi; laboratuvar ölçümü kapasiteyi göstermez.** Karşı
+   önlem: Spike A ilk iştir (K1); kod onu beklemez; gerçek donanım ölçümü M7'den önce; yedek yol sahibin kararıdır.
+2. **Arama iletisi kaybolur ve biri çalmaya devam eder ya da hiç çalmaz.** Karşı önlem: T1 (SQL doğrudur; istemcinin
+   okuması; sunucunun yeniden duyurusu ve bağlantı onarımı; sunucunun verdiği süre); 4. satır; inceleme noktası.
+3. **Webhook kaybolur ya da eski odadan gelir; arama asılı kalır, hayalet katılımcı olur.** Karşı önlem: T4'ün zorunlu
+   mutabakatı; T6'nın düğüm ve oda kimliği; 3. ve 4. satır.
+4. **Çıkarılan katılımcı geri döner** (LiveKit belirteci kendi yeniler, iptal etmez). Karşı önlem: T5'in sunucu engeli;
+   5. satır son belirteçle dener.
+5. **Vekil katılımı yavaşlatır, kitaplığın beklediği bir yolu taşımaz ya da belirteci günlüğe yazar.** Karşı önlem:
+   `m5-media-spike`; T7'nin yol listesi ve günlük testi; yedek yol T7'de yazılı.
+6. **Kısıtlı ağ satırı gösterilemez** (443'te TURN, güvenilen sertifika, ikinci adres). Karşı önlem: K2 ilk sorulardandır;
+   sapma biçimi yazılıdır.
+7. **WebView2'nin ekran seçicisi ya da ses paylaşımı yetersiz kalır; eylemli bildirim kurulmamış uygulamada çalışmaz ya da
+   CI'da görünmez.** Karşı önlem: `m5-shell-spike` ilk iştir; seçici değiştirilemediği için sonuç kullanıcıya yazılır;
+   8. satırın sapma biçimi yazılıdır.
+8. **Toplantı belleği 600 MB'ı aşar.** Karşı önlem: T9'un görüntü sınırı ölçümle seçilir; alt sınır dokuzdur; görünmeyene
+   abone olunmaz.
+9. **İlk yük bütçesi dolu** (2,92 kB boş); sözleşmenin kendisi de ilk yükü büyütür; medya kitaplığı tek başına bütçenin
+   yarısından büyük. Karşı önlem: T13 (toplam ek sayılır, ipucu çerçevesi küçük tutulur, kapı yükseltilmez).
+10. **Düzey 5 arayüz yazılmadan donar; dalga 2'de eksik bir alan çıkar.** Karşı önlem: T16'nın kuru koşusu; eksik çıkarsa
+    ekleme yeni numarayla ve adıyla yapılır.
+11. **Web push internetsiz ağda çalışmaz; aktarıcı bugünkü haliyle SQL'siz kurulamaz; DMZ'deki bir makine kümeye kapı
+    olabilir.** Karşı önlem: K4 (kapalı gelir, beklenti yazılıdır); T15 c (ayrı kimlik, tek yönlü bağlantı).
+12. **Sıcak yol**: bağlantı açılışına eklenen okuma, yeniden bağlanma dalgasında yük olur. Karşı önlem: T1'in ölçümü düzey
+    donmadan yapılır; 9. satır.
+13. **Laboratuvar geliştirme makinesini paylaşır** (LiveKit, 24 yapay katılımcı, masaüstü uygulaması ve sanal makineler aynı
+    işlemcide ve bellekte). Karşı önlem: ölçüm ve laboratuvar pencereleri çakıştırılmaz; her kayıt koşulunu yazar.
+14. **Medya sınamaları kararsız olur** (koşucuda ekran kartı ve ses aygıtı yok). Karşı önlem: CI yalnız doğruluğu ölçer;
+    süreler ölçüm düzeneğinde ve laboratuvarda.
+15. **Laboratuvar gerçek kullanıcıyı göstermez** (sunucu işletim sistemi, ekranda kimse yok). Karşı önlem: K10'un pilotu;
+    yapılamazsa adlı sapma.
+16. **Yeni bağımlılıklar** (LiveKit istemci kitaplığı, YARP): lisans ve bildirim. Karşı önlem: bildirim üreteci her
+    birleştirmede koşar; listede olmayan paket sahibin kararını bekler.
