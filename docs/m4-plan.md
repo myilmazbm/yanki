@@ -2351,7 +2351,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   bekletmeden döndürürse işçi hemen boşalır, bekletirse bekleyen deponun işçisidir, sınırı vardır ve isteğin iş parçacığı
   tutulmaz. Gerekçe: dosyayı uzatan yazmanın susan bir SMB sunucusunda nasıl davrandığını bir laboratuvar turuyla öğrenmek,
   "bekletiyor" çıkarsa aynı değişikliği ve ikinci bir turu gerektirir; değişikliğin bilinen bedeli çağrı başına yaklaşık
-  20 µs'dir (1 MiB'lık okuma ya da yazma başına bir işçi geçişi). Paket bedeli ölçer (100 MiB'lık yükleme ve indirme, yazmaya
+  20 µs'dir (1 MiB'lık okuma ya da yazma başına bir işçi geçişi) *(2026-12-13, lider: bu sayı boş depoda ölçülmüştü ve
+  asıl bedeli göstermiyordu; yoğun bir payda başlatma boşaltmaların arkasında kuyrukta bekledi ve indirmeler çöktü;
+  okuyucu buldu, düzeltmesi "`m4-share-writes` birleşti" girdisindedir)*. Paket bedeli ölçer (100 MiB'lık yükleme ve indirme, yazmaya
   da gecikme eklenmiş yoğun yük) ve kapıyı zorla açan bir sınamayla (başlatan çağrının kendisi bekler) hiçbir havuz iş
   parçacığının tutulmadığını gösterir. Gerçek bir susan SMB sunucusunun çok istekle görülmesi yine laboratuvarın işidir ve
   M4'ün kapanışından önceki son laboratuvar girişlerine kalır; pay oluşturmak gerektirir (SQL makinesinde Windows'un eklediği
@@ -2395,6 +2397,41 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   4. *Bu makinede bir masaüstü senaryosu (`useraddress`) paketten önceki derlemeyle de düşüyor* (yalnız koşulduğunda üçte
      iki): paketin işi değil; koşucudaki sonucu bu gönderimin masaüstü iş akışından okunur ve nedeni ayrıca aranır.
 - **`main` doğrulandı** (2026-12-13 17:38Z, `c93d6287`: .NET 2.009 test ve 20 atlanan (sözleşme 150, bütünleştirme 865, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). Kabuğun senaryoları (`fallback` ve `nowebview` dahil) bu doğrulamada koşmaz; koşucudaki masaüstü iş akışından okunur.
+- **`m4-share-writes` birleşti: açık tutamaktaki okuma ve yazma da isteğin iş parçacığını tutamaz** (yazıldı, bağımsız
+  okundu, düzeltildi; liderin karar turu da bağımsız okundu ve düzeltildi).
+  *İlk hali birleştirilmedi; lider kararının bedelini yanlış tartmıştı.* Paket istenileni yaptı (okuma ve yazmayı başlatan
+  çağrı deponun işçisinden yapılır), ama okuyucu bunun yoğun ve sağlıklı bir paydaki bedelini buldu: başlatma, açma, boşaltma
+  ve kapatmayla aynı kuyrukta bekliyordu. 200 istemci 200 ya da 500 ms'lik boşaltmalarla yüklerken 100 MiB'lık bir indirme
+  357–389 / 136–143 MiB/s'den 0,8 / 0,3 MiB/s'ye iniyor, 8 MiB'lık parçanın ortancası iki katına çıkıyordu. Liderin "çağrı
+  başına yaklaşık 20 µs" hesabı boş depoda ölçülen sayıydı; asıl bedel kuyrukta beklemekti. Dosya sunucusunun susması
+  nadirdir, yoğun olması her iş günüdür.
+  *Liderin kararları ve sonuçları:*
+  1. **Okuma ve yazmayı başlatmanın kendi yolu var** (üçüncü bir iş parçacığı kümesi; istek çağrılarının işçilerinden ve
+     denetimin işçisinden ayrı; boyu `ShareCallWorkers` kadar, yeni ayar yok): başlatma hiçbir zaman bir boşaltmanın
+     arkasında beklemez. Kurallar aynı (sınır, sınırda 503 ve payın işaretlenmesi, "boş işçi yok" hiçbir şeyi işaretlemez).
+     Susan bir sunucu en çok ayarın iki katı artı bir iş parçacığı tutabilir (varsayılanla 129).
+  2. **Koşul: yoğun ve sağlıklı payda eski deponun %15'i içinde.** Aynı oturumda, eski depoyla (`aa1c69a1`) yan yana ölçüldü
+     (50 ve 200 istemci, 200 ve 500 ms'lik boşaltma, yanında art arda 100 MiB'lık indirmeler ve 8 MiB'lık parçalar):
+     indirme her satırda %15'in içinde ya da daha iyi (200 istemcide 385–419'a karşı 359–394 ve 146–164'e karşı 148–157
+     MiB/s; 50 istemcide daha iyi); 8 MiB'lık parçanın ortancası **bir satır dışında** içinde. Her denetim geçti (en kötüsü
+     582 ms, sınır 5 sn), hiçbir istek "boş işçi yok" yüzünden 503 almadı.
+  3. **Kaçan satır kabul edildi, adıyla:** 200 istemci, 500 ms'lik boşaltma ve her yazmanın başlatanını 10 ms beklettiği
+     varsayımıyla parçanın ortancası 1.820 ms'den 3.254 ms'ye çıktı (%79). Bu satır, sağlıklı bir payda yazmanın kendini
+     başlatanı beklettiği varsayımını doygunlukta sınar; orada eski depo yalnızca havuzdan sınırsız iş parçacığı ödünç aldığı
+     için hızlıydı, ki paketin kaldırdığı tam da budur. Aynı satır gecikmesiz tutar (1.630'a karşı 1.602 ms). Gerçek bir
+     payda yazmanın başlatanı bekletip bekletmediği laboratuvarda ölçülecek; bekletiyorsa bu satır yeniden ele alınır.
+  4. **Okuyucunun ileri okuma penceresi 256 KiB'la sınırlı kaldı** (düzeltme turu 1 MiB'la eklemişti): kuralla karar verildi
+     (penceresiz indirme yan yükte %10'dan fazla yavaş: 2.327–2.507'ye karşı 3.181–3.451 MiB/s). Açık bir indirme en çok
+     256 KiB tutar.
+  *Kapı zorla açılınca* (başlatan çağrının kendisi bekler; 200 dosya isteği sessizliğe girer): hiçbir havuz iş parçacığı
+  tutulmadı, sohbetin onayı en çok 2,3 ms, pay tarafından tutulan iş parçacığı en çok 129; aynı sınama eski depoda düşer
+  (32 havuz iş parçacığı tutuldu, sohbetin onayı 6,6 sn, havuz kuyruğu 296).
+  *Sağlıklı yolun bedeli, boşta:* 1 MiB'lık okumanın ortancası yaklaşık 72'den 89 µs'ye, var olan baytların üzerine yazmanın
+  105'ten 128 µs'ye, dosyayı uzatan yazmanın 318'den 350 µs'ye; 100 MiB'lık yükleme ve indirmede görünür fark yok.
+  *Adlı kalanlar:* gerçek bir susan SMB sunucusunun çok istekle görülmesi ve gerçek payda yazmanın başlatanı bekletip
+  bekletmediği (laboratuvar); yük altında bir kez düşen ve tek başına geçen bir sınama
+  (`MigrationTests`, SQL'in 2 sn'de yanıt vermesini bekleyen sağlık denetimi): izleme listesinde.
+- **`main` doğrulandı** (2026-12-13 18:01Z, `40f7048d`: .NET 2.013 test ve 20 atlanan (sözleşme 150, bütünleştirme 869, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
