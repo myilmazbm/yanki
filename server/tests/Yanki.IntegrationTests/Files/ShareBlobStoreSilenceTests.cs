@@ -115,6 +115,64 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         Assert.NotNull(await store.GetInfoAsync(key, ct));
     }
 
+    [Fact]
+    public async Task The_share_check_runs_on_its_own_lane_and_never_waits_behind_request_calls()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = cts.Token;
+        FileShareStatus status = Available();
+        var limit = TimeSpan.FromSeconds(10);
+        var store = new ShareBlobStore(_root, status, workers: 2, limit, TimeProvider.System, logger: null);
+
+        // Every request worker is held and a request call queues behind them (it may wait up to the limit); the share
+        // itself answers.
+        using var held = new ManualResetEventSlim(false);
+        store.Workers.Post(() => held.Wait(ct));
+        store.Workers.Post(() => held.Wait(ct));
+        await WaitAsync(() => store.Workers.Busy == 2, ct);
+        Task<BlobInfo?> queued = store.GetInfoAsync(BlobKeys.Temporary(Guid.CreateVersion7()), ct);
+
+        FileShareProbeResult check = await FileShareProbe.RunAsync(store, ct);
+        Assert.True(check.Available, check.Error);
+        Assert.True(check.Elapsed < TimeSpan.FromSeconds(2), $"the check took {check.Elapsed.TotalMilliseconds:0} ms");
+        Assert.Equal(1, store.CheckLane.MaxThreads);
+        Assert.False(queued.IsCompleted);
+
+        held.Set();
+        Assert.Null(await queued);
+    }
+
+    [Fact]
+    public async Task A_check_whose_worker_is_still_held_by_an_earlier_check_does_not_run_and_reports_so()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = cts.Token;
+        FileShareStatus status = Available();
+        using var silence = new SilentShare();
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = silence };
+
+        // The share goes silent: the check's first call exceeds its limit and stays blocked on the lane's one worker.
+        silence.Begin();
+        FileShareProbeResult first = await FileShareProbe.RunAsync(store, ct);
+        Assert.Equal((false, false, (ShareProbeStep?)ShareProbeStep.Timeout), (first.Available, first.NotRun, first.FailedStep));
+        Assert.Equal(FileShareState.Unavailable, status.State);
+        int entered = silence.Entered;
+
+        // The next check finds its worker still held: it does not wait, does not touch the share and finds nothing.
+        var clock = Stopwatch.StartNew();
+        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct);
+        Assert.True(clock.Elapsed < Limit, $"the check waited {clock.Elapsed.TotalMilliseconds:0} ms");
+        Assert.Equal((false, true, (ShareProbeStep?)null), (second.Available, second.NotRun, second.FailedStep));
+        Assert.Equal(entered, silence.Entered);
+
+        // The blocked call returns: the lane is free and the next check passes.
+        silence.End(answer: true);
+        await WaitAsync(() => store.CheckLane.Held == 0 && store.CheckLane.Busy == 0, ct);
+        FileShareProbeResult third = await FileShareProbe.RunAsync(store, ct);
+        Assert.True(third.Available, third.Error);
+        Assert.Equal(0, silence.PoolThreadsBlocked);
+    }
+
     private static FileShareStatus Available()
     {
         var status = new FileShareStatus();

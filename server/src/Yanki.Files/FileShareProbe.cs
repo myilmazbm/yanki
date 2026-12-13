@@ -12,6 +12,13 @@ namespace Yanki.Files;
 /// <param name="Error">One English line about the failure (keys at most, never a user's file name).</param>
 public sealed record FileShareProbeResult(bool Available, ShareProbeStep? FailedStep, int? ErrorCode, TimeSpan Elapsed, string? Error)
 {
+    /// <summary>
+    /// True when the check could not run (its own worker is still held by a call of an earlier check that has not returned):
+    /// it found nothing about the share. <see cref="Available"/> is false and <see cref="FailedStep"/> null; the node's
+    /// monitor keeps the share's status, its events and its record as they were.
+    /// </summary>
+    public bool NotRun { get; init; }
+
     /// <summary>A probe that did not finish within <paramref name="timeout"/>.</summary>
     public static FileShareProbeResult TimedOut(TimeSpan timeout) =>
         new(false, ShareProbeStep.Timeout, null, timeout, $"The share check did not finish within {timeout.TotalSeconds:0} s.");
@@ -32,6 +39,9 @@ public static class FileShareProbe
     {
         ArgumentNullException.ThrowIfNull(store);
 
+        // The check's calls run on its own lane, never behind request calls (m4-share-silence, the lead's decision D1): it
+        // measures the share, not the requests' queue. Ends with this method.
+        ShareBlobStore.EnterCheckLane();
         string key = BlobKeys.Probe();
         string moved = key + "-moved";
         var step = ShareProbeStep.Root;
@@ -75,9 +85,14 @@ public static class FileShareProbe
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in. So, for
-            // now, is a call that found no free worker: the check waits in the same queue as requests (an open point for the
-            // lead, docs/operations.md 13.2: a busy but healthy share can fail the check this way). Its
+            // "No free worker" is never evidence about the share: the check's own worker is still held by a call of an
+            // earlier check that has not returned. The check did not run; it reports so and turns nothing.
+            if (ex.InnerException is ShareCallTimeoutException { Ran: false })
+            {
+                return Fail(null, null, started, "The share check could not run: its own worker is still held by a call of an earlier check that has not returned.") with { NotRun = true };
+            }
+
+            // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in. Its
             // clean-up is skipped: on a silent share each delete would wait up to two limits more and hold a worker for the
             // SMB client's own time-out, at every interval of an outage. A probe object left behind is harmless (unique key,
             // 4 KiB, the sweeper does not touch probe/).
@@ -91,7 +106,7 @@ public static class FileShareProbe
         }
     }
 
-    private static FileShareProbeResult Fail(ShareProbeStep step, int? code, long started, string error) =>
+    private static FileShareProbeResult Fail(ShareProbeStep? step, int? code, long started, string error) =>
         new(false, step, code, Stopwatch.GetElapsedTime(started), error);
 
     private static async Task CleanUpAsync(IBlobStore store, string key, string moved)

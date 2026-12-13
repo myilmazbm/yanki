@@ -17,7 +17,7 @@ public sealed partial class ShareBlobStore
     /// server was not measured. If it does, such a write blocks the caller's thread inside RandomAccess.WriteAsync and the
     /// limit does not start.
     /// </summary>
-    private sealed class Writer(ShareBlobStore store, string key, SafeFileHandle handle) : IBlobWriter
+    private sealed class Writer(ShareBlobStore store, ShareCallWorkers lane, string key, SafeFileHandle handle) : IBlobWriter
     {
         private int _closed;
         private volatile bool _broken;
@@ -48,7 +48,7 @@ public sealed partial class ShareBlobStore
                 }
                 catch (Exception ex) when (IsFileSystemError(ex))
                 {
-                    throw await store.TranslateOnWorkerAsync(ex, key, ShareOperation.Write).ConfigureAwait(false);
+                    throw await store.TranslateOnWorkerAsync(lane, ex, key, ShareOperation.Write).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -70,7 +70,8 @@ public sealed partial class ShareBlobStore
             ThrowIfBroken();
             try
             {
-                _ = await store.CallAsync(
+                _ = await CallAsync(
+                    lane,
                     ShareOperation.Flush,
                     () =>
                     {
@@ -96,7 +97,7 @@ public sealed partial class ShareBlobStore
         }
 
         public ValueTask DisposeAsync() =>
-            Interlocked.Exchange(ref _closed, 1) == 0 ? store.CloseAsync(handle, key, ShareOperation.CloseWriter) : ValueTask.CompletedTask;
+            Interlocked.Exchange(ref _closed, 1) == 0 ? store.CloseAsync(lane, handle, key, ShareOperation.CloseWriter) : ValueTask.CompletedTask;
 
         private static async Task<bool> AsResult(Task io)
         {
@@ -131,7 +132,7 @@ public sealed partial class ShareBlobStore
     /// failure arrives as the file system gives it (the download watches for the file system's "infected" code). After a
     /// read over its limit the reader is broken. Synchronous reads are not offered: they would wait on the caller's thread.
     /// </summary>
-    private sealed class Reader(ShareBlobStore store, string key, SafeFileHandle handle, long length) : Stream
+    private sealed class Reader(ShareBlobStore store, ShareCallWorkers lane, string key, SafeFileHandle handle, long length) : Stream
     {
         private long _position;
         private int _closed;
@@ -250,7 +251,7 @@ public sealed partial class ShareBlobStore
         {
             if (Interlocked.Exchange(ref _closed, 1) == 0)
             {
-                await store.CloseAsync(handle, key, ShareOperation.CloseReader).ConfigureAwait(false);
+                await store.CloseAsync(lane, handle, key, ShareOperation.CloseReader).ConfigureAwait(false);
             }
 
             // The handle is closed above; the base only finishes the stream's own dispose.
@@ -262,7 +263,7 @@ public sealed partial class ShareBlobStore
             if (disposing && Interlocked.Exchange(ref _closed, 1) == 0)
             {
                 // A synchronous dispose does not wait: the close runs on a worker.
-                store._workers.Post(() =>
+                lane.Post(() =>
                 {
                     try
                     {

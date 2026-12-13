@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,8 +23,10 @@ namespace Yanki.Files;
 /// docs/m4-measurements.md 12.2). So no call of this store runs on its caller's thread: every synchronous file system call
 /// (create, open, information, move, delete, list, flush, close, and the root check behind a failure) runs on the store's
 /// own bounded workers (<see cref="ShareCallWorkers"/>, <c>Yanki:Files:ShareCallWorkers</c>), and reads and writes on an
-/// open handle are overlapped I/O awaited without a thread. Every call has a limit, the share check's own
-/// (<c>ShareProbeTimeoutSeconds</c>): a caller waits at most that long for a worker and that long for its call. The first
+/// open handle are overlapped I/O awaited without a thread. The share check (<see cref="FileShareProbe"/>) has a lane of its
+/// own, one worker outside that bound, so it never waits behind requests. Every call has a limit, the share check's own
+/// (<c>ShareProbeTimeoutSeconds</c>): a caller waits at most that long for a worker and that long for its call; a call that
+/// finds no free worker is "unavailable" for its caller and says nothing about the share (nothing is marked). The first
 /// call that runs longer marks the share unavailable (<see cref="FileShareStatus"/>, recorded for <c>yanki doctor</c>, event
 /// 4003) and its caller gets <see cref="BlobStoreUnavailableException"/> at that moment; the next requests are refused by
 /// the status without touching the share. A call that returns after its caller left is cleaned up and otherwise ignored (a
@@ -43,9 +46,23 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// <summary>Directory entries taken per worker call while listing.</summary>
     internal const int ListBatch = 256;
 
+    /// <summary>
+    /// The gauge of the store's workers inside a call now (<c>Yanki.Files</c> meter), by <c>lane</c>: <c>requests</c> (bounded
+    /// by <c>Yanki:Files:ShareCallWorkers</c>) and <c>check</c> (the share check's own worker, 0 or 1).
+    /// </summary>
+    public const string WorkersInUseInstrument = "yanki.files.share.workers_in_use";
+
+    /// <summary>Workers of the share check's own lane (outside <c>Yanki:Files:ShareCallWorkers</c>).</summary>
+    internal const int CheckLaneWorkers = 1;
+
+    // Set by the share check (FileShareProbe) for the calls of its own async flow; an async method's change does not flow
+    // back to its caller, so it never reaches a request.
+    private static readonly AsyncLocal<bool> CheckFlow = new();
+
     private readonly string? _root;
     private readonly IFileShareStatus? _status;
     private readonly ShareCallWorkers _workers;
+    private readonly ShareCallWorkers _checkLane;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
     private int _openHandles;
@@ -68,6 +85,26 @@ public sealed partial class ShareBlobStore : IBlobStore
     {
     }
 
+    /// <summary>
+    /// Creates the store over <c>Yanki:Files:ShareUnc</c> (as above) and its gauge of workers in use
+    /// (<see cref="WorkersInUseInstrument"/>) on the <c>Yanki.Files</c> meter.
+    /// </summary>
+    public ShareBlobStore(IOptions<FilesOptions> options, IFileShareStatus status, TimeProvider time, ILogger<ShareBlobStore> logger, IMeterFactory meters)
+        : this(options, status, time, logger)
+    {
+        ArgumentNullException.ThrowIfNull(meters);
+        Meter meter = meters.Create(Core.Diagnostics.YankiInstruments.Meters.Files);
+        meter.CreateObservableGauge(
+            WorkersInUseInstrument,
+            () => new Measurement<int>[]
+            {
+                new(_workers.Busy, new KeyValuePair<string, object?>("lane", "requests")),
+                new(_checkLane.Busy, new KeyValuePair<string, object?>("lane", "check")),
+            },
+            "{worker}",
+            "File share workers inside a call now: requests (at most Yanki:Files:ShareCallWorkers) and the share check's own lane.");
+    }
+
     /// <summary>Creates the store over <paramref name="root"/> (a fully qualified folder; empty: not configured).</summary>
     public ShareBlobStore(string? root, IFileShareStatus? status = null)
         : this(root, status, new FilesOptions().ShareCallWorkers, TimeSpan.FromSeconds(new FilesOptions().ShareProbeTimeoutSeconds), TimeProvider.System, logger: null)
@@ -81,6 +118,7 @@ public sealed partial class ShareBlobStore : IBlobStore
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? NullLogger.Instance;
         _workers = new ShareCallWorkers(workers, limit, _time, ReportTimeout);
+        _checkLane = new ShareCallWorkers(CheckLaneWorkers, limit, _time, ReportTimeout, failWhenHeld: true);
         if (string.IsNullOrWhiteSpace(root))
         {
             return;
@@ -99,8 +137,20 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// <summary>Test seam: runs where the store touches the file system (<see cref="ShareCallHook"/>).</summary>
     internal ShareCallHook? Hook { get; set; }
 
-    /// <summary>The store's workers (their bound and how many threads they hold).</summary>
+    /// <summary>The requests' workers (their bound and how many threads they hold).</summary>
     internal ShareCallWorkers Workers => _workers;
+
+    /// <summary>The share check's own lane.</summary>
+    internal ShareCallWorkers CheckLane => _checkLane;
+
+    /// <summary>The lane of the current flow: the share check's own, or the requests'.</summary>
+    private ShareCallWorkers Lane => CheckFlow.Value ? _checkLane : _workers;
+
+    /// <summary>
+    /// From here on, the calls the current async flow makes on a <see cref="ShareBlobStore"/> run on the share check's own
+    /// lane (<see cref="FileShareProbe"/> calls it first; the change ends with the calling async method).
+    /// </summary>
+    internal static void EnterCheckLane() => CheckFlow.Value = true;
 
     /// <summary>Handles this store opened and has not closed yet (writers, readers, and handles that opened late).</summary>
     internal int OpenHandles => Volatile.Read(ref _openHandles);
@@ -241,7 +291,9 @@ public sealed partial class ShareBlobStore : IBlobStore
 
         string root = RequireConfigured();
         string directory = Path.Combine(root, prefix.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar));
+        ShareCallWorkers lane = Lane;
         Listing? listing = await CallAsync(
+            lane,
             ShareOperation.List,
             () =>
             {
@@ -275,7 +327,7 @@ public sealed partial class ShareBlobStore : IBlobStore
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                List<BlobInfo>? batch = await CallAsync(ShareOperation.List, () => listing.Next(this, root, prefix), late: null, cancellationToken)
+                List<BlobInfo>? batch = await CallAsync(lane, ShareOperation.List, () => listing.Next(this, root, prefix), late: null, cancellationToken)
                     .ConfigureAwait(false);
                 if (batch is null)
                 {
@@ -291,7 +343,7 @@ public sealed partial class ShareBlobStore : IBlobStore
         finally
         {
             // The enumerator's close is a file system call too: on a worker, not awaited (the listing is over).
-            listing.Release(_workers.Post);
+            listing.Release(lane.Post);
         }
     }
 
@@ -320,12 +372,19 @@ public sealed partial class ShareBlobStore : IBlobStore
     private static int Win32Code(Exception ex) =>
         (ex.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? ex.HResult & 0xFFFF : ex.HResult;
 
-    /// <summary>Runs <paramref name="call"/> on a worker within the limits; a call over its limit is "unavailable".</summary>
-    private async Task<T> CallAsync<T>(ShareOperation operation, Func<T> call, Action<T?>? late, CancellationToken cancellationToken)
+    /// <summary>Runs <paramref name="call"/> on a worker of the current flow's lane within the limits.</summary>
+    private Task<T> CallAsync<T>(ShareOperation operation, Func<T> call, Action<T?>? late, CancellationToken cancellationToken) =>
+        CallAsync(Lane, operation, call, late, cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="call"/> on a worker of <paramref name="lane"/> within the limits; a call over its limit, or one
+    /// that found no free worker (which says nothing about the share and is not reported), is "unavailable".
+    /// </summary>
+    private static async Task<T> CallAsync<T>(ShareCallWorkers lane, ShareOperation operation, Func<T> call, Action<T?>? late, CancellationToken cancellationToken)
     {
         try
         {
-            return await _workers.RunAsync(operation, call, late, cancellationToken).ConfigureAwait(false);
+            return await lane.RunAsync(operation, call, late, cancellationToken).ConfigureAwait(false);
         }
         catch (ShareCallTimeoutException ex)
         {
@@ -335,7 +394,9 @@ public sealed partial class ShareBlobStore : IBlobStore
 
     private async Task<IBlobWriter> OpenWriterCoreAsync(string path, string key, CancellationToken cancellationToken)
     {
+        ShareCallWorkers lane = Lane;
         SafeFileHandle handle = await CallAsync(
+            lane,
             ShareOperation.OpenWrite,
             () =>
             {
@@ -353,12 +414,14 @@ public sealed partial class ShareBlobStore : IBlobStore
             },
             late: Close,
             cancellationToken).ConfigureAwait(false);
-        return new Writer(this, key, handle);
+        return new Writer(this, lane, key, handle);
     }
 
     private async Task<Stream> OpenReadCoreAsync(string path, string key, CancellationToken cancellationToken)
     {
+        ShareCallWorkers lane = Lane;
         (SafeFileHandle handle, long length) = await CallAsync(
+            lane,
             ShareOperation.OpenRead,
             () =>
             {
@@ -388,7 +451,7 @@ public sealed partial class ShareBlobStore : IBlobStore
             },
             late: opened => Close(opened.Item1),
             cancellationToken).ConfigureAwait(false);
-        return new Reader(this, key, handle, length);
+        return new Reader(this, lane, key, handle, length);
     }
 
     /// <summary>The move, on a worker.</summary>
@@ -453,7 +516,7 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// SMB a second time; docs/m4-measurements.md 12.2); otherwise it waits within the limits, and a close over its limit
     /// is reported like any other call. Never throws: the handle is closed whatever the close returns.
     /// </summary>
-    private async ValueTask CloseAsync(SafeFileHandle handle, string key, ShareOperation operation)
+    private async ValueTask CloseAsync(ShareCallWorkers lane, SafeFileHandle handle, string key, ShareOperation operation)
     {
         void CloseOnWorker()
         {
@@ -473,13 +536,13 @@ public sealed partial class ShareBlobStore : IBlobStore
 
         if (_status is { IsAvailable: false })
         {
-            _workers.Post(CloseOnWorker);
+            lane.Post(CloseOnWorker);
             return;
         }
 
         try
         {
-            _ = await _workers.RunAsync(
+            _ = await lane.RunAsync(
                 operation,
                 () =>
                 {
@@ -492,7 +555,7 @@ public sealed partial class ShareBlobStore : IBlobStore
         catch (ShareCallTimeoutException ex) when (!ex.Ran)
         {
             // No worker was free: the close waits for one without its caller.
-            _workers.Post(CloseOnWorker);
+            lane.Post(CloseOnWorker);
         }
         catch (ShareCallTimeoutException)
         {
@@ -700,11 +763,11 @@ public sealed partial class ShareBlobStore : IBlobStore
     }
 
     /// <summary>Translates a failure of an overlapped write on a worker (the translation may look at the root).</summary>
-    private async Task<BlobStoreException> TranslateOnWorkerAsync(Exception ex, string key, ShareOperation operation)
+    private async Task<BlobStoreException> TranslateOnWorkerAsync(ShareCallWorkers lane, Exception ex, string key, ShareOperation operation)
     {
         try
         {
-            return await CallAsync(operation, () => Translate(ex, key), late: null, CancellationToken.None).ConfigureAwait(false);
+            return await CallAsync(lane, operation, () => Translate(ex, key), late: null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (BlobStoreUnavailableException unavailable)
         {

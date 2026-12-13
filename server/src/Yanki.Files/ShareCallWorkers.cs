@@ -18,6 +18,11 @@ namespace Yanki.Files;
 /// once for a worker, once for its call. A running call that exceeds its limit is reported through the constructor's
 /// callback.</para>
 /// <para>Threads are started when calls wait and no worker is free, up to the bound, and end after a minute without work.</para>
+/// <para>"No free worker" is never evidence about the share, for a request or for the share check: such a call ends with
+/// <see cref="ShareCallTimeoutException.Ran"/> false and nothing is reported. The store keeps two sets of workers: the
+/// requests' (<c>Yanki:Files:ShareCallWorkers</c>) and the share check's own lane (one worker, outside that bound), so a full
+/// queue of request calls can neither delay a check nor fail it. The lane does not queue behind a call of an earlier check
+/// that is still blocked in the file system (<c>failWhenHeld</c>): its next call ends at once, without a worker.</para>
 /// </remarks>
 [SuppressMessage(
     "Design",
@@ -37,16 +42,22 @@ internal sealed class ShareCallWorkers
     private readonly int _max;
     private readonly TimeProvider _time;
     private readonly Action<ShareOperation>? _timedOut;
+    private readonly bool _failWhenHeld;
     private int _threads;
     private int _busy;
     private int _maxThreads;
+    private int _held;
 
     /// <summary>Creates the workers.</summary>
     /// <param name="max">The most threads at once.</param>
     /// <param name="limit">The call limit.</param>
     /// <param name="time">The clock of the limits.</param>
     /// <param name="timedOut">Called on the caller's side each time a running call exceeds its limit; the store reports it.</param>
-    public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null)
+    /// <param name="failWhenHeld">
+    /// True for the share check's lane: when every worker is held by a call whose caller has left (it exceeded its limit and
+    /// is still blocked in the file system), a new call does not wait for one and ends at once ("no free worker").
+    /// </param>
+    public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null, bool failWhenHeld = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
@@ -54,6 +65,7 @@ internal sealed class ShareCallWorkers
         Limit = limit;
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _timedOut = timedOut;
+        _failWhenHeld = failWhenHeld;
     }
 
     /// <summary>A call's limit (and a caller's longest wait for a worker).</summary>
@@ -68,8 +80,11 @@ internal sealed class ShareCallWorkers
     /// <summary>The most threads alive at once since the workers were made.</summary>
     public int MaxThreads => Volatile.Read(ref _maxThreads);
 
-    /// <summary>Workers inside a call now.</summary>
+    /// <summary>Workers inside a call now (the store's gauge of workers in use reads it).</summary>
     public int Busy => Volatile.Read(ref _busy);
+
+    /// <summary>Workers held by a call whose caller has left while it ran (blocked past its limit, or its caller cancelled).</summary>
+    public int Held => Math.Max(0, Volatile.Read(ref _held));
 
     /// <summary>
     /// True on a worker whose call's caller has left (the call exceeded its limit or the caller was cancelled): what
@@ -93,6 +108,13 @@ internal sealed class ShareCallWorkers
     {
         ArgumentNullException.ThrowIfNull(call);
         cancellationToken.ThrowIfCancellationRequested();
+        if (_failWhenHeld && Held >= _max)
+        {
+            // Every worker of the lane is still blocked in a call whose caller left: waiting would measure that call, not
+            // the share now.
+            throw new ShareCallTimeoutException(operation, ran: false, Limit);
+        }
+
         var item = new WorkItem<T>(call, late);
         Enqueue(item);
 
@@ -125,7 +147,7 @@ internal sealed class ShareCallWorkers
         {
             return await item.Result.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, _time, cancellationToken).ConfigureAwait(false);
         }
-        catch (TimeoutException) when (item.TryAbandon(WorkItem.Running))
+        catch (TimeoutException) when (AbandonRunning(item))
         {
             _timedOut?.Invoke(operation);
             throw new ShareCallTimeoutException(operation, ran: true, Limit);
@@ -149,7 +171,7 @@ internal sealed class ShareCallWorkers
     /// </summary>
     private void Leave<T>(WorkItem<T> item, Action<T?>? late)
     {
-        if (item.TryAbandon(WorkItem.Running) || late is null)
+        if (AbandonRunning(item) || late is null)
         {
             return;
         }
@@ -191,6 +213,18 @@ internal sealed class ShareCallWorkers
         Enqueue(item);
     }
 
+    /// <summary>The caller leaves a running call: true when it still ran (its worker counts as held until it returns).</summary>
+    private bool AbandonRunning(WorkItem item)
+    {
+        if (!item.TryAbandon(WorkItem.Running))
+        {
+            return false;
+        }
+
+        Interlocked.Increment(ref _held);
+        return true;
+    }
+
     private void Enqueue(WorkItem item)
     {
         _queue.Enqueue(item);
@@ -211,8 +245,9 @@ internal sealed class ShareCallWorkers
                     Volatile.Write(ref _maxThreads, _threads);
                 }
 
+                // UnsafeStart: a worker does not carry the context of the caller that happened to start it.
                 var thread = new Thread(Work) { IsBackground = true, Name = "yanki-share" };
-                thread.Start();
+                thread.UnsafeStart();
             }
         }
     }
@@ -246,7 +281,11 @@ internal sealed class ShareCallWorkers
                 // Calls still waiting behind this one get a thread of their own, up to the bound.
                 EnsureWorkers();
                 t_current = item;
-                item.Execute(_time);
+                if (item.Execute(_time) && item.IsLeftWhileRunning)
+                {
+                    // Its caller left while it ran (AbandonRunning counted it): the worker is free again.
+                    Interlocked.Decrement(ref _held);
+                }
             }
             finally
             {
@@ -277,21 +316,26 @@ internal sealed class ShareCallWorkers
 
         public bool IsAbandoned => Volatile.Read(ref _state) is Abandoned or Detached;
 
+        /// <summary>After <see cref="Execute"/> returned true: the caller left while the call ran.</summary>
+        public bool IsLeftWhileRunning => Volatile.Read(ref _state) == Abandoned;
+
         /// <summary>The caller leaves: true when the call was still in <paramref name="from"/>.</summary>
         public bool TryAbandon(int from, bool keep = false) =>
             Interlocked.CompareExchange(ref _state, keep ? Detached : Abandoned, from) == from;
 
-        public void Execute(TimeProvider time)
+        /// <summary>Runs the call unless its caller left while it waited; true when it ran.</summary>
+        public bool Execute(TimeProvider time)
         {
             StartedAt = time.GetTimestamp();
             int state = Interlocked.CompareExchange(ref _state, Running, Queued);
             if (state == Abandoned)
             {
-                return; // the caller left while it waited: never touch the share for it
+                return false; // the caller left while it waited: never touch the share for it
             }
 
             StartedSource.TrySetResult();
             Run(detached: state == Detached);
+            return true;
         }
 
         /// <summary>Runs the call; hands its result to the caller, or to the late action when the caller has left.</summary>
