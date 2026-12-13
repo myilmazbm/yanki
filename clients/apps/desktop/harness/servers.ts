@@ -25,6 +25,9 @@ export interface Front {
   portal: boolean;
   /** The first visit of `/` goes to the identity provider stand-in, which sends the user back. */
   idpFirst: string | null;
+  /** The next this many requests of `/` wait `pageDelayMs` before they pass (a slow page; the ping is not delayed). */
+  pageDelays: number;
+  pageDelayMs: number;
   readonly pings: {
     at: number;
     cookie: boolean;
@@ -57,6 +60,8 @@ export interface FrontRequest {
   readonly method: string;
   readonly path: string;
   readonly session: string | undefined;
+  /** The request's User-Agent (the shell's WinHTTP requests say `Yanki-Desktop/<version>`). */
+  readonly agent: string | undefined;
   status: number | undefined;
 }
 
@@ -149,6 +154,8 @@ export async function startFront(upstreamPort: number): Promise<Front> {
     pingFailures: 0,
     portal: false,
     idpFirst: null,
+    pageDelays: 0,
+    pageDelayMs: 0,
     pings: [],
     requests: [],
     upgrades: [],
@@ -203,6 +210,7 @@ export async function startFront(upstreamPort: number): Promise<Front> {
       method: req.method ?? '',
       path: url.pathname,
       session: sessionOf(req.headers.cookie),
+      agent: req.headers['user-agent'],
       status: undefined,
     };
     front.requests.push(seen);
@@ -245,6 +253,10 @@ export async function startFront(upstreamPort: number): Promise<Front> {
       }
       passThrough(req, res);
       return;
+    }
+    if (url.pathname === '/' && front.pageDelays > 0) {
+      front.pageDelays -= 1;
+      await sleep(front.pageDelayMs);
     }
     const answer = front.intercept?.(url.pathname);
     if (answer !== undefined) {

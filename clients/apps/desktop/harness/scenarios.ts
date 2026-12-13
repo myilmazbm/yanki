@@ -35,6 +35,7 @@ import { cutDesktop, cutWeb } from './cut.ts';
 import { measureBudgets, signedInTemplate } from './budgets.ts';
 import { flows } from './flows.ts';
 import { presenceFlows, processName } from './presence.ts';
+import { fallbackScenario, nowebviewScenario } from './fallback.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -261,6 +262,10 @@ export const scenarios: Record<string, Scenario> = {
   update: updateRound,
   /** The real installation and update, on a CI runner only (update.ts). */
   updatereal: updateReal,
+  /** The fall-back from the system proxy resolver switch (fallback.ts). */
+  fallback: fallbackScenario,
+  /** A web view that cannot be created, and a hand-over to a first instance that answers nothing (fallback.ts). */
+  nowebview: nowebviewScenario,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;
