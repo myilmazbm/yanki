@@ -1932,9 +1932,9 @@ tek bir sınırın içindedir). Boş işçi bulamayan bir okuma ya da yazma pay�
 bir okuma ya da yazmadan sonra o dosyaya bir daha dokunulmaz. Sınırı aşan bir yazma, isteğe 503 verildikten sonra da
 payda tamamlanabilir (parça yinelenebilir, kuralları değişmez). Bu makinede, başlatan çağrıyı yapay olarak eşzamanlı
 bekleten bir depoyla gösterildi (2026-12-13, `m4-share-writes`; 200 dosya isteği, 10 sn sessizlik, 2 sn sınır; aynı
-makine, sayılar tanı amaçlıdır): 50 yazma başlatırken takıldı, hepsi işçide, hiçbiri havuzda; sohbetin onayı en çok 1,9 ms,
-her dosya isteği 503'ünü en geç 2,05 sn'de aldı, pay tarafından tutulan iş parçacığı en çok 65 (64 işçi ve denetiminki),
-düğüm kendiliğinden toparlandı. Aynı sınama bu düzeltmeden önceki yapıda düşer: 45 yazma havuzun iş parçacığını tuttu,
+makine, sayılar tanı amaçlıdır; iki koşunun ikisi de verilir): 50 ve 63 okuma ya da yazma başlatırken takıldı, hepsi
+işçide, hiçbiri havuzda; sohbetin onayı en çok 1,9 ve 3,3 ms, her dosya isteği 503'ünü en geç 2,05 ve 2,08 sn'de aldı, pay
+tarafından tutulan iş parçacığı en çok 65 (64 işçi ve denetiminki), düğüm kendiliğinden toparlandı. Aynı sınama bu düzeltmeden önceki yapıda düşer: 45 yazma havuzun iş parçacığını tuttu,
 sohbetin onayı ve hazır olma ucu 8,7 sn'ye çıktı, havuz kuyruğu 263 oldu, parçalar yanıtlarını 10 sn sonra aldı.
 **Laboratuvara kalan:** gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi; SMB istemcisinin uzatan yazmayı
 gerçekten eşzamanlı tamamlayıp tamamlamadığı ve çağrıların gerçek bekleme süreleri laboratuvarın çok istekli tekrarında
@@ -1966,11 +1966,15 @@ sayılacak (aşağıda "Sessizlikte ne okunur"). Her
 - İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
   biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Okuma ve yazmanın da
-  işçide başlatılması (`m4-share-writes`, altışar koşu, dosya önbelleğinden) 1 MiB'lık okumaya yaklaşık 20–30 µs ekler
-  (51–59 µs'ten 66–103 µs'e), var olan baytların üzerine 1 MiB'lık yazmaya benzer bir pay (52–112 µs'ten 69–145 µs'e),
+  işçide başlatılması (`m4-share-writes`, altışar koşu, dosya önbelleğinden, boşta bir depoda) 1 MiB'lık okumaya yaklaşık
+  10–50 µs ekler (koşuların aralığı 51–59 µs'ten 66–103 µs'e), var olan baytların üzerine 1 MiB'lık yazmada fark
+  saçılımla karışır (52–112 µs'ten 69–145 µs'e),
   dosyayı uzatan yazma saçılımın içinde kaldı (254–346 µs; 270–365 µs); 100 MiB'lık yükleme değişmedi (187–216 ms; 197–241
-  ms, ilk koşular hariç), indirme 64 KiB'lık okumalarla yaklaşık 1.600 geçiş yapar ve önbellekten 111–138 ms'den 132–178
-  ms'e çıktı (saniyede yaklaşık 600 MiB'ın üzerinde; bir SMB bağlantısının çok üstünde). Uzun çağrı bir parçanın
+  ms, ilk koşular hariç), indirme 64 KiB'lık okumalarla yaklaşık 1.600 geçiş yapıyordu ve önbellekten 111–138 ms'den
+  132–178 ms'e çıktı. Okuyucu artık son çağrısının baytlarını tutar ve sıralı okumada çağrısını 1 MiB'a kadar iki katına
+  çıkarır (aralık okuması yalnız istediğini getirir): 100 MiB'lık indirme yaklaşık 100 geçiş yapar ve 86–121 ms sürdü
+  (üç koşu, ilk koşu dahil; aynı ölçümün 1 MiB okuma satırı artık aynı yeri pencereden okuduğu için payı ölçmez). Yoğun
+  bir paydaki bedeli aşağıdaki açık noktadadır. Uzun çağrı bir parçanın
   diske boşaltılmasıdır (parça başına bir; SMB'de yüzlerce milisaniye sürebilir): işçiler aynı anda en çok işçi sayısı
   kadar boşaltma taşır, yani saniyede yaklaşık işçi sayısı ÷ boşaltma süresi kadar parça (64 işçi, 500 ms: 128 parça/sn;
   çıkış kriterinin 8. satırının yükü saniyede yaklaşık on altı 8 MiB parçadır). **Varsayılan 64**, çünkü sınır fırtınada
@@ -1992,6 +1996,18 @@ sayılacak (aşağıda "Sessizlikte ne okunur"). Her
   tamamladığı yazma): 24 koşunun hepsinde 15 denetimin 15'i geçti (en çok 334 ms), hiçbir istek işçi yokluğundan 503 almadı,
   depo iş parçacığı en çok 64 + 1; gecikmeli yazmaların hiçbiri havuzun iş parçacığında olmadı (düzeltmeden önce hepsi
   havuzdaydı), parçaların p99'u en çok 2,7 sn (200 istemci, 500 ms).
+
+  **Açık nokta (liderin kararı bekleniyor):** okuma ve yazmanın her biri artık açmalar ve boşaltmalarla aynı sıradan bir
+  işçi beklediği için, yoğun bir payda yanlarında koşan indirme ve büyük parçalar yavaşlar. Aynı ölçüme yanına art arda
+  100 MiB'lık indirmeler (64 KiB'lık okumalar) ve 8 MiB'lık parça yazan iki istemci eklenerek (2026-12-13, ikişer koşu,
+  dosya önbelleğinden; sayılar tanı amaçlıdır) indirme hızı: 50 istemcide saniyede 2.192–2.372 MiB'tan 1.523–2.117 MiB'a
+indi (okuyucunun aşağıdaki düzeltmesiyle 4.691–5.713 MiB); 200 istemcide (boşaltma +200 / +500 ms)
+  düzeltmeden önce saniyede 357–389 / 136–143 MiB, okuma ve yazma işçide başlatılınca 0,8 / 0,3 MiB. Okuyucu, son
+  çağrısının baytlarını tutup sıralı okumada çağrısını 1 MiB'a kadar büyütünce (MiB başına yaklaşık bir geçiş, on altı
+  yerine) 11,4–11,5 / 4,7–4,9 MiB'a çıktı, yani önceki hızın hâlâ otuzda biri kadarı. 8 MiB'lık parçaların p50'si 200
+  istemcide 0,73 / 1,6 sn'den 1,28–1,32 / 2,8–3,2 sn'ye çıktı. Hiçbir koşuda denetim düşmedi, istekler işçi yokluğundan
+  503 almadı. Okuma ve yazmanın sırada beklemesini kaldırmak, onlara ayrı bir işçi yolu ya da sırada öncelik vermek
+  demektir ve iş parçacığı sınırını değiştirir; bu karar liderindir.
 
   Denetimin süresi yalnız kendi boşaltmasıdır, istek sayısından bağımsızdır (eski düzende, 16 işçi ve ortak sırayla, 200
   istemci ve 500 ms'de her denetim düşmüş, 38 istek işçi yokluğundan 503 almıştı). **Ne zaman değiştirilir:** sağlıklı ama
