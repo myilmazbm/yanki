@@ -1232,11 +1232,13 @@ pay geri yükleme).
 | MSI kurulumu | `msiexec /l*v <dosya>` ile verdiğiniz yol |
 | Arama indeksi (log değil, veri) | `Yanki:Search:IndexDirectory` (varsayılan `%ProgramData%\Yanki\search`, bölüm 4.5) |
 
-Düğüm logunda her isteğin bir istek satırı vardır (`HTTP GET … responded 200 in … ms`) ve düzeyi ne olduğunu söyler:
+Düğüm logunda yoklamalar (`/healthz`, `/readyz`: varsayılan düzeyde satırları yazılmaz, §10) dışında her isteğin bir istek
+satırı vardır (`HTTP GET … responded 200 in … ms`) ve düzeyi ne olduğunu söyler:
 Information olağan bir yanıt, Warning düğümün bilerek verdiği bir 503 ("sonra deneyin") ya da bilerek kestiği bir yanıt
 (`ResponseCut` özelliğiyle), Error 503 dışındaki her 5xx ve yakalanmamış bir kural dışı durumla biten istek (§13.3). 503 alan
 ve kesilen isteklerin istek satırları yalnız düğüm logundadır, Uygulama günlüğüne gitmez: bir kesintiyi orada yanıtı veren
-yerin kendi satırı anlatır (dosya uçlarında 4040, SQL'de 1091, ikisi de oran sınırlı).
+yerin kendi satırı anlatır (dosya uçlarında 4040, SQL'de 1091, ikisi de oran sınırlı; girişlerin ve oturum aramasının
+oran sınırsız satırları, §13.3).
 
 Bir isteği izlemek için JSON log satırlarındaki izleme kimliğini (`@tr`) kullanın. Düğümler
 arası izleme bugün yoktur; mesh M2'de gelir.
@@ -2139,7 +2141,8 @@ olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **İstek satırlarının düzeyi** (bütün uçlar için, yalnız dosya uçları değil): `503` alan bir isteğin satırı **Warning**'dir:
   düğümün bilerek verdiği "sonra deneyin" yanıtıdır (pay ya da SQL erişilemiyor, oturum araması geçici olarak yapılamıyor,
-  giriş için dizin ya da veritabanı yok, hazır arama düğümü yok, istemci hata kuyruğu dolu). `500` ve 503 dışındaki her 5xx
+  giriş için dizin ya da veritabanı yok, hazır arama düğümü yok, güncelleme paketinin akış yuvaları dolu (olay 1091, tür
+  `update_streams_busy`, §15.6), istemci hata kuyruğu dolu). `500` ve 503 dışındaki her 5xx
   ile yakalanmamış bir kural dışı durumla biten her istek (istek önceden 503 koymuş olsa da) **Error**'dır. Bilerek kesilen
   yanıt (yukarıda) Warning'dir; geri kalan her istek Information'dır. `/healthz` ve `/readyz`'in satırları ne yanıtlarsa
   yanıtlasınlar Warning ve üstünde yazılmaz (§10).
@@ -2148,7 +2151,9 @@ olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `
   bir sessizliğin başında yoldaki 100 indirme kesildi). Bir kesintiyi Uygulama günlüğünde yanıtı veren yerin kendi satırı
   anlatır: dosya uçlarında payın kesintisi için **4040** ve SQL'in kesintisi için **1091** (ikisi de oran sınırlı, saniyede en
   çok bir satır), payın durumu için 4000/4003 ve onları kapatan 4001 (§13.2), girişlerde 2404, 2407, 2415, 2417 (aşağıda),
-  oturum aramasında 2109. 503 dışındaki 5xx'lerin ve yakalanmamış kural dışı durumların istek satırları Uygulama günlüğüne
+  oturum aramasında 2109. Girişlerin ve oturum aramasının bu satırları oran sınırlı **değildir**: başarısız olan her giriş ya
+  da her oturum araması bir satır yazar (2109 için önbellekte bulunmayan her kimlikli istek), yani bir SQL ya da dizin
+  kesintisinde bunlar istek başına bir kayıttır. 503 dışındaki 5xx'lerin ve yakalanmamış kural dışı durumların istek satırları Uygulama günlüğüne
   eskisi gibi gider.
 - **Beklenmeyen bir kural dışı durum yakalandığı yerde de Error'dır.** Geniş bir küme yakalayıp 503 veren üç yer 503'lerini
   korur (kapalı kalmak doğrudur, kişi yeniden deneyebilir), ama kendi satırlarının düzeyi kural dışı durumun türüne göredir:
