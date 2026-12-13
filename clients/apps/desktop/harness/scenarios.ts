@@ -36,6 +36,7 @@ import { measureBudgets, signedInTemplate } from './budgets.ts';
 import { flows } from './flows.ts';
 import { presenceFlows, processName } from './presence.ts';
 import { fallbackScenario, nowebviewScenario } from './fallback.ts';
+import { quitScenario } from './quit.ts';
 
 export interface Context {
   readonly rig: Rig;
@@ -266,6 +267,8 @@ export const scenarios: Record<string, Scenario> = {
   fallback: fallbackScenario,
   /** A web view that cannot be created, and a hand-over to a first instance that answers nothing (fallback.ts). */
   nowebview: nowebviewScenario,
+  /** `--quit` with nothing running, to a running shell, and together with a first start (quit.ts). */
+  quit: quitScenario,
   /** The pin happens only after the shell's own confirmation; until then every command is refused. */
   async pin(ctx) {
     const { rig } = ctx;
