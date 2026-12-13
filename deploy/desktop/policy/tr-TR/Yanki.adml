@@ -34,9 +34,11 @@ Uygulama değeri açılırken okur.</string>
       <string id="UseSystemProxyResolver">Proxy'yi Windows (WinHTTP) ile çözümle</string>
       <string id="UseSystemProxyResolver_Help">Uygulamanın bir adres için proxy'yi nasıl bulacağı. Uygulama her durumda Windows'un proxy ayarlarına (açık proxy, PAC dosyası, otomatik algılama) uyar; bu ilke yalnız onları hangi bileşenin değerlendireceğini seçer.
 
-Yapılandırılmamış ya da Etkin: Windows'un kendi çözümleyicisi (WinHTTP) kullanılır. "Ayarları otomatik algıla" açıkken her açılıştaki yaklaşık bir saniyelik beklemeyi önler, çünkü sistemin paylaşılan önbelleğini kullanır. Uygulama bunu Microsoft'un üretim uygulamaları için önermediği bir WebView2 tarayıcı bayrağıyla yapar; sonraki bir WebView2 bayrağı kaldırırsa bedeli o bekleme olur, arıza değil.
+Yapılandırılmamış: Windows'un kendi çözümleyicisi (WinHTTP) kullanılır. "Ayarları otomatik algıla" açıkken her açılıştaki yaklaşık bir saniyelik beklemeyi önler, çünkü sistemin paylaşılan önbelleğini kullanır. Uygulama bunu Microsoft'un üretim uygulamaları için önermediği bir WebView2 tarayıcı bayrağıyla yapar. Bir sınama makinesinde bayrağın kendisi arızalandı (WebView2'nin çözümleyici süreci başlarken bitti, sayfa boş kaldı); bu yüzden uygulama ilk sayfanın yüklenmesini izler: WebView2 çözümleyici sürecinin bittiğini bildirirse ya da WebView2 birkaç saniye içinde ilk isteğini bile göndermemişken Windows sunucuya ulaşıyorsa uygulama WebView2'yi bayraksız yeniden başlatır, loguna geri çekildiğini yazar ve bunu bu WebView2 sürümü için kullanıcının veri klasöründe hatırlar. Aynı WebView2 sürümüyle sonraki açılışlar beklemeden bayraksız açılır; yeni bir WebView2 sürümü bayrağı yeniden dener.
 
-Devre dışı: WebView2'nin kendi çözümleyicisi kullanılır. Ağınızda WinHTTP ile proxy çözümlemesi çalışmıyorsa bunu seçin.
+Etkin: yapılandırılmamış gibi, ama hatırlanan sonuç yok sayılır: her açılış bayrağı dener (arızalanırsa yine geri çekilir). Bir arızayı hatırlamış makinelerde uygulamaya yeniden denetmek için kullanın.
+
+Devre dışı: her zaman WebView2'nin kendi çözümleyicisi kullanılır; hiçbir şey denenmez ve hatırlanmaz. Ağınızda WinHTTP ile proxy çözümlemesi çalışmıyorsa bunu seçin.
 
 Uygulama değeri açılırken okur.</string>
     </stringTable>

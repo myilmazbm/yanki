@@ -2843,18 +2843,47 @@ zaten göndermiş olabilir.
 algıla" açıkken WebView2'nin kendi çözümleyicisi her açılışta WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir;
 WinHTTP sistemin paylaşılan önbelleğini kullanır (ölçümde açılışta gezinmeden ilk yanıta ~0,95 sn yerine ~0,05 sn). Bayrak
 Microsoft'un WebView2 tarayıcı bayrakları sayfasındadır ve sayfa şunu söyler: "For production apps, do not use these flags."
-Bir WebView2 sürümü bayrağı kaldırırsa ya da değiştirirse bedeli o ~1 sn'lik beklemenin geri gelmesidir, arıza değil.
-**Bayrağın kendisi ise bir makinede arızaya yol açabilir** (laboratuvar, `docs/m4-measurements.md` §14.2: Windows Server 2025,
+Bir WebView2 sürümü bayrağı kaldırırsa ya da değiştirirse bedeli o ~1 sn'lik beklemenin geri gelmesidir.
+**Bayrağın kendisi ise bir makinede arızaya yol açtı** (laboratuvar, `docs/m4-measurements.md` §14.2: Windows Server 2025,
 WebView2 158, kişisiz oturum 0): bayrak WebView2'ye çözümlemeyi kum havuzlu ayrı bir süreçte yaptırır; o makinede bu süreç
 başlarken öldü, WebView2 onu yeniden başlatmadı ve doğrudan bağlantıya da dönmedi, sayfa boş kaldı (10 dakikada da). Windows'un
-kendi çözümlemesi aynı oturumda milisaniyede yanıt verdi; kurulu Edge aynı bayrakla aynı biçimde takıldı. Belirtisi: pencere boş,
-`shell.jsonl`'de `nav.start` var `nav.done` yok, WebView2 profilinde (`WebView2\EBWebView\Crashpad\reports`) bir çökme dökümü.
-Giderilmesi aşağıdaki ilkeyle (`UseSystemProxyResolver` = 0). Kişili bir oturumda görülüp görülmediği bilinmiyor; CI koşucusunda
-(etkileşimli oturum) bayrakla çalışır.
-**Kapatmak** için yeni derleme gerekmez: makine ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, değer
-`UseSystemProxyResolver` (REG_DWORD): yok ya da `1` = açık, `0` = kapalı (WebView2'nin kendi çözümleyicisi kullanılır);
-uygulama açılışta okur, yalnız okur. Başka bir sayı açık sayılır ve uygulama logunda görünür (`policy.proxy-resolver-invalid`);
-REG_SZ gibi başka türde bir değer yok sayılır. PAC ve WPAD'in bayrak açıkken ve kapalıyken doğru çalıştığı sürüm adayından
+kendi çözümlemesi aynı oturumda milisaniyede yanıt verdi; kurulu Edge aynı bayrakla aynı biçimde takıldı. Kişili bir oturumda
+görülüp görülmediği bilinmiyor; CI koşucusunda (etkileşimli oturum) bayrakla çalışır.
+
+**Uygulama bayrağa güvenmez: geri çekilir.** Bayraklı bir açılışta uygulama sunucuya giden ilk gezinmeyi izler ve iki durumda
+WebView2'yi aynı profille, **bayraksız** yeniden başlatır (oturum ve yerel veri yerinde kalır, ikinci pencere açılmaz, pencere
+ilk boyamaya kadar gizli kalır, hiçbir şey öne geçmez):
+- *WebView2 söylerse*: WebView2 bir yardımcı sürecin bittiğini bildirir ve süreç proxy çözümleyicisidir (WebView2'nin verdiği ad
+  `WinHttp` içerir ya da İngilizce "proxy resolver"dır): beklemeden. Başka bir yardımcı süreç biterse aşağıdaki denetim hemen
+  yapılır.
+- *Yanıt gelmezse*: ilk gezinmeden 3 sn sonra WebView2'den hiçbir yanıt (ne sayfa ne hata) yoksa uygulama düğümün
+  `/api/v1/ping` adresini Windows üzerinden (WinHTTP, Windows'un proxy ayarlarıyla) ister ve WebView2'nin sayfa isteğini ağa hiç
+  gönderip göndermediğine bakar. **Yalnız Windows bir HTTP yanıtı alırken WebView2 isteği hiç göndermemişse** (istek proxy
+  çözümlemesinde kalmış) geri çekilir. Yavaş bir sunucu ya da ağ geri çekilme değildir (istek gönderilmiştir); Windows da
+  sunucuya ulaşamıyorsa bu bir ağ sorunudur: geri çekilme yok,
+  hiçbir şey hatırlanmaz, sayfa bugünkü gibi davranır (WebView2 hatasını bildirince "sunucuya ulaşılamıyor" sayfası). Sayfa
+  yanıt bekledikçe denetim 10 sn, 30 sn, sonra dakikada bir yinelenir (şirket ağına sonradan bağlanan dizüstü boş kalmaz).
+
+Bir çalışmada en çok bir geri çekilme olur; bayraksız başlamış bir çalışma hiç geri çekilmez; geri çekilmeden sonra sayfa yine
+yüklenmezse bugünkü davranış sürer. Geri çekilen uygulama bunu kullanıcının veri klasöründe `proxy-resolver.json` dosyasına,
+WebView2 çalışma zamanının sürümüyle yazar; aynı sürümle sonraki açılışlar **beklemeden** bayraksız açılır, WebView2 güncellenince
+bayrak yeniden denenir. Kaydı silmek (uygulama kapalıyken) de bayrağı yeniden denetir. Bedeli: etkilenen bir makinede ilk açılış
+yaklaşık 5 sn boş pencere (3 sn bekleme, denetim, yeniden başlatma; bu makinede sayfa açılıştan 4,8 sn sonra yüklendi), sonraki açılışlarda bayraksız WebView2'nin kendi
+çözümleyicisi ("otomatik algıla" açıksa ~1 sn bekleme). Haksız bir kayıt (sağlıklı bir makinede geri çekilme) aynı bedeli WebView2'nin
+bir sonraki güncellemesine (genellikle bir ay içinde) kadar taşır; ilke `1` ya da kaydı silmek onu hemen kaldırır.
+
+**Logda görülenler** (`shell.jsonl`; kişi ya da adres yazılmaz, köken zaten loglanır): `proxy-resolver.fallback` (tetik:
+`deadline` ya da `event`, ilk gezinmeden beri geçen süre, Windows'un yanıtı ve süresi, WebView2'nin sürümü), ardından
+`proxy-resolver.recorded` ve `proxy-resolver.rebuilt`; geri çekilmeyen bir denetim `proxy-resolver.check` (`verdict`: `Network`,
+`EngineSent` ya da `Answered`); kayıt yüzünden bayraksız açılış `proxy-resolver.skipped`; sürüm değiştiği için yeniden deneme
+`proxy-resolver.retry`; ilke `1` yüzünden kaydın yok sayılması `proxy-resolver.record-ignored`; WebView2'nin bildirdiği her biten
+süreç `webview.process-failed`. Bir makinenin etkilendiği yalnız bu logdan görülür: `proxy-resolver.fallback` ya da `skipped`.
+
+**İlke** (yeni derleme gerekmez): makine ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, değer `UseSystemProxyResolver`
+(REG_DWORD): **yok** = açık, geri çekilme ve kayıtla; **`1`** = açık, geri çekilmeyle, ama kayıt yok sayılır (her açılış bayrağı
+dener: yöneticinin "yeniden dene" yolu); **`0`** = kapalı (WebView2'nin kendi çözümleyicisi; hiçbir şey denenmez, hatırlanmaz).
+Uygulama açılışta okur, yalnız okur. Başka bir sayı yok sayılmış (varsayılan) sayılır ve uygulama logunda görünür
+(`policy.proxy-resolver-invalid`); REG_SZ gibi başka türde bir değer yok sayılır. PAC ve WPAD'in bayrak açıkken ve kapalıyken doğru çalıştığı sürüm adayından
 önce laboratuvarda sınanır (bayrak kapalıyken açık proxy ve PAC laboratuvarda çalıştı, §13 ve §14; bayrak açıkken laboratuvar
 makinesinde hiçbir yapılandırma çalışmadı, yukarıda; WPAD sınanmadı). Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
 test koşuları bu yüzden `--test-own-proxy-resolver` da verir (yalnız test derlemesinde vardır).
@@ -2875,8 +2904,15 @@ ve deney hizmetine (`config.edge.skype.com:443`) bağlanmayı dener; kabuk bunu 
 başarısız olur, uygulamayı etkilemez. Durdurmak için WebView2 ilkesi: `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2`,
 `ExperimentationAndConfigurationServiceControl` = `0` (REG_DWORD, "RestrictedMode"; Microsoft önermez, ama yapılandırma
 yükünü de kapatır). WebView2'nin ağ yığını dışında kalan ve bu gözlemin göremediği iki yol: WebView2 çalışma zamanının
-güncellemesi (Microsoft Edge Update hizmeti; Edge güncelleme ilkeleriyle yönetilir) ve çökme raporları (Windows Hata
-Bildirimi; Windows'un kendi ilkesiyle kapatılır).
+güncellemesi (Microsoft Edge Update hizmeti; Edge güncelleme ilkeleriyle yönetilir) ve tanılama verisi ile çökme raporları.
+Microsoft'un "Data and privacy in WebView2" sayfasına göre: WebView2 zorunlu tanılama verisini her durumda, isteğe bağlı olanı
+Windows'un "Tanılama verileri" ayarına (kurumda Windows'un tanılama verisi ilkesine) göre gönderir; bir WebView2 süreci çökerse
+döküm dosyaları Microsoft'a gönderilir. Uygulamanın kapatabileceği tek desteklenen ayar ortam seçeneği
+`IsCustomCrashReportingEnabled`'dır ("Windows won't send crash data to the Microsoft endpoint"); uygulamanın kullandığı web görünümü
+kitaplığı (wry 0.58) bu seçeneği dışarı açmaz, bu yüzden **Yankı bugün çökme dökümlerinin gönderilmesini kapatmaz** (ileride
+kitaplık açarsa kapatılacak). Yönetici dışarı gideni Windows'un tanılama verisi ilkesiyle en aza indirir ve kapalı ağda bu
+bağlantılar yalnız başarısız olur; dökümlerin gönderildiği adresleri kurumun proxy'si ya da güvenlik duvarında engellemek de
+uygulamayı etkilemez.
 
 **Pencere görülüyor mu.** Uygulama bir mesajı ancak kişi pencereyi görüp kullanabiliyorsa okundu sayar: pencere açık,
 küçültülmemiş ve öndeki pencere, oturum kilitli değil ve bağlı (uzak masaüstü oturumu koptuysa değil). Pencere tepside,
@@ -2905,7 +2941,8 @@ pencere açılmadan başlar). İndirmeler kullanıcının İndirilenler klasör�
 çalıştırılabilir türler (exe, msi, ps1 ve benzerleri) ancak kullanıcı onaylarsa kaydedilir.
 
 **Kullanıcı verisi.** `%LOCALAPPDATA%\Yanki\Desktop`: WebView2 profili (`WebView2\`: oturum çerezi, IndexedDB, önbellek),
-`settings.json` (kullanıcının verdiği adres), `state.json` (sabitlenen köken), `window-state.json`, `logs\shell.jsonl`
+`settings.json` (kullanıcının verdiği adres), `state.json` (sabitlenen köken), `window-state.json`, `proxy-resolver.json` (yalnız
+proxy çözümleyicisinden geri çekilmiş bir makinede: WebView2 sürümü, yukarıda "Proxy"), `logs\shell.jsonl`
 (kabuğun logu: köken ve olay türleri; belirteç, mesaj, dosya adı ya da tam adres yazılmaz). Uygulamayı sıfırlamak için
 uygulama kapalıyken bu klasör silinir.
 
@@ -3030,7 +3067,7 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 |---|---|---|
 | Sunucu adresi | `ServerUrl` (REG_SZ) | Kurulumun ve kullanıcının adresinden önce gelir; kullanıcı değiştiremez (bölüm 16) |
 | Windows ile oturum açmaya izin verilen sunucular | `AuthServerAllowlist` (REG_SZ) | Yerel intranet bölgesi kullanılmayan kurumlarda sessiz oturum açma (bölüm 16) |
-| Proxy'yi Windows (WinHTTP) ile çözümle | `UseSystemProxyResolver` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış ya da Etkin: WinHTTP; Devre dışı: WebView2'nin kendi çözümleyicisi (bölüm 16) |
+| Proxy'yi Windows (WinHTTP) ile çözümle | `UseSystemProxyResolver` (REG_DWORD; Etkin 1, Devre dışı 0) | Yapılandırılmamış: WinHTTP, arızada geri çekilme ve kaydı; Etkin: aynı, ama kayıt yok sayılır (her açılış yeniden dener); Devre dışı: WebView2'nin kendi çözümleyicisi, geri çekilme yok (bölüm 16) |
 
 ### 17.5 Güncelleme, sürüm düşürme, onarım
 
@@ -3107,8 +3144,8 @@ hepsi makine ilkesi, `HKLM\SOFTWARE\Policies\Yanki\Desktop` altında; uygulama a
 `SOFTWARE\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `yanki://` anahtarının tamamı, kısayol. Makinede öteki türden bir
 kopya kurulu olsa da böyledir ve o kopyaya dokunulmaz (iki tür bileşen paylaşmaz, 17.1). Bilerek kalanlar:
 
-- **Kullanıcı verisi** `%LOCALAPPDATA%\Yanki\Desktop` (oturum çerezi, yerel veri, ayarlar, log; bölüm 16), uygulamayı
-  kullanan her kullanıcıda. Yeniden kurulumda oturum ve yerel veri yerinde bulunur. Silmek için uygulama kapalıyken klasör
+- **Kullanıcı verisi** `%LOCALAPPDATA%\Yanki\Desktop` (oturum çerezi, yerel veri, ayarlar, log, proxy çözümleyicisinin kaydı
+  `proxy-resolver.json`; bölüm 16), uygulamayı kullanan her kullanıcıda. Yeniden kurulumda oturum ve yerel veri yerinde bulunur. Silmek için uygulama kapalıyken klasör
   silinir.
 - Kullanıcı "Oturum açılınca başlat"ı açtıysa uygulamanın kendisinin yazdığı `HKCU\...\CurrentVersion\Run\Yanki` değeri
   (kurulum onu yazmadığı için kaldırmaz; artık olmayan dosyayı gösterir, Windows açılışta atlar; Görev Yöneticisi'nin

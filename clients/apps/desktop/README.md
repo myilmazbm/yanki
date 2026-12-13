@@ -17,7 +17,9 @@ tarafı (adres, ilkeler, dışarıya giden bağlantılar, kullanıcı verisi): `
 `src-tauri/src/`: `origin.rs` (T1 (a) kuralı, saf mantık ve birim testleri), `webview.rs` (WebView2 olayları: gezinme,
 doğrulama ve sabitleme, yerel sayfalar ve yeniden deneme, indirmeler, izinler, ilk boyama), `cdp.rs` (WebView2'nin kendi
 DevTools çağrısı: `Network.loadNetworkResource` ile ağ yığınından GET, ilk boyama olayı), `bridge.rs` (köprünün komutları,
-sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, proxy çözümleyicisi ilkesi, T2 izin listesi), `seams.rs`
+sürüm 1), `address.rs` (adres kaynakları ve sırası), `policy.rs` (tarayıcı argümanları, proxy çözümleyicisi ilkesi, T2 izin listesi),
+`resolver.rs` (proxy çözümleyicisi anahtarı ve ondan geri çekilme, aşağıda), `instance.rs` (web görünümü kurulamayınca ve
+çalışan kabuğa devir sınırı), `seams.rs`
 (bildirim, sistem tarayıcısı, Gezgin, evet/hayır sorusu; gerçek ve kayıtlı), `ui.rs` (tepsi, sayaç, görev çubuğu işareti,
 pencere konumu, düzenli çıkış), `presence.rs` (kişinin pencereyi görüp kullanıp kullanamadığı, aşağıda), `restart.rs`
 (bir kurulum kapattıktan sonra geri gelme, "Çıkış" altında), `downloads.rs`,
@@ -259,6 +261,7 @@ DESKTOP_OUT=<geçici klasör> node harness/main.ts pin errorpage redirects spell
 DESKTOP_OUT=<geçici klasör> node harness/main.ts session message files reconnect leaving    # ürünün akışları (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts presence draftquit sessionend updatewait traylong focus # pencere ve çıkış (aşağıda)
 DESKTOP_OUT=<geçici klasör> node harness/main.ts cut-desktop cut-web                        # kesinti akışı, iki yüzey
+DESKTOP_OUT=<geçici klasör> node harness/main.ts fallback nowebview         # proxy çözümleyicisinden geri çekilme, kurulamayan web görünümü
 DESKTOP_OUT=<geçici klasör> node harness/main.ts network stall startup     # gözlem ve ölçüm
 DESKTOP_OUT=<geçici klasör> node harness/measure.ts                         # masaüstü bütçeleri (aşağıda)
 ```
@@ -299,6 +302,8 @@ LocalDB örneği ve klasörleri silinir. Sonuç: `<DESKTOP_OUT>/results/<senaryo
 | `update`       | Güncelleme turu (`harness/update.ts`): bellekte üretilmiş anahtarla imzalanıp düğümde yayımlanan sürüm iki yoldan (WebView2, WinHTTP) indirilip kurucuya verilir (sahte kurucu komutu kaydeder); yeni sürümün açılışı; değiştirilmiş paket, başka imzalayan (gerçek Authenticode), eski sıra, geri çekilmiş sürüm, başka ürün ve bilinmeyen anahtar reddedilir; çalışandan eski bir sürüm "güncel" değil kendi nedeniyle reddedilir (`update.refused`, `older than the running version`); BT'nin kopyası indirmez; kurucu 1618 dönerse uygulama açık kalır ve paket sonra indirilmeden yeniden devredilir; 1625'te uygulama açık kalır, durum "kurulamadı", tepsi menüsünden günde bir yeniden deneme                                                                                                                                                                                                                                                                  |
 | `network`      | Kabuğun ping'i WebView2'nin proxy'sinden geçer; WebView2'nin düğüm dışında denediği adresler (T1 (c))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `stall`        | Açılıştaki ~1 sn'lik beklemenin teşhisi: kabuğun WinHTTP çözümleyicisi, WebView2'nin kendi çözümleyicisi, proxy'siz                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `fallback`     | Proxy çözümleyicisinden geri çekilme (`harness/fallback.ts`, aşağıda "Proxy çözümleyicisi"): takılan motorda son tarihle geri çekilme, sayfa, oturum ve yerel veri, kayıt; ikinci açılış beklemeden anahtarsız; ilke 1 yeniden dener; başka çalışma zamanı sürümü yeniden dener; ilke 0 hiçbirini yapmaz; Windows'un da ulaşamadığı düğümde geri çekilme ve kayıt yok; gerçek anahtarla yavaş sayfa geri çekilme değildir, çözümleyici süreci sonlandırılınca olayla geri çekilme |
+| `nowebview`    | Web görünümü kurulamaz (profil klasörünün yerinde bir dosya): `webview.create-failed` satırı ve çıkış kodu 3; UI iş parçacığı yanıt vermeyen ilk örneğe `--quit` sınırı içinde döner (`instance.handoff-timeout`, kod 4) |
 | `startup`      | Soğuk ve ılık açılış (beşer koşu), beş konuşmadan sonra süreç ağacının belleği (üç ölçü)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `setup`        | Adres yokken ilk açılış sayfası: adres verilene kadar düğüme hiçbir istek gitmez, sayfada köprü yoktur; https olmayan (loopback dışı) adres sayfanın kendi sözüyle reddedilir; düğümün adresi sabitlenir, `settings.json`'a yazılır, sonraki açılış doğrudan düğüme gider                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `earlylink`    | Köken doğrulanmadan (ping 25 sn geciktirilir) uygulama çizilir ve mesajdaki dış bağlantıya dört yoldan (tıklama, Enter, Ctrl, orta tuş) basılır: hiçbir şey açılmaz, dış adres istek almaz, pencere düğümde kalır; köken sabitlendikten sonra da geç bir devir olmaz                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -448,11 +453,51 @@ Kabuk varsayılan olarak WebView2'ye `--use-system-proxy-resolver` verir (`polic
 çözülür. "Ayarları otomatik algıla" açık makinede (kurumlarda Windows'un varsayılanı) WebView2'nin kendi çözümleyicisi her
 yeni süreçte WPAD aramasını baştan yapar ve ilk isteği ~1 sn bekletir (`stall` senaryosu: gezinmeden ilk yanıta ~0,95 sn
 yerine ~0,05 sn). WebView2'nin tarayıcı bayrakları sayfası şunu söyler: "For production apps, do not use these flags."
-Sonraki bir WebView2 bayrağı kaldırırsa bedeli o bekleme olur, arıza değil. İşletmen yeni derleme olmadan kapatır: makine
-ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, `UseSystemProxyResolver` (REG_DWORD; yok ya da 1 = açık, 0 = kapalı, başka sayı
-açık sayılır ve loglanır, başka tür yok sayılır). Kabuk değeri yalnız okur. PAC ve WPAD bayrak açıkken ve kapalıyken sürüm
-adayından önce laboratuvarda sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz: kendi proxy'sini
-veren test koşuları `--test-own-proxy-resolver` da verir.
+Sonraki bir WebView2 bayrağı kaldırırsa bedeli o bekleme olur. Bayrağın kendisi laboratuvar istemcisinde arızalandı
+(`docs/m4-measurements.md` 14.2: motorun çözümleyici süreci başlarken öldü, ilk istek sonsuza dek bekledi), bu yüzden kabuk ona
+güvenmez (`resolver.rs`; liderin kararı, `docs/m4-plan.md`, "`m4-lab-desktop2` birleşti"):
+
+- **Ne zaman**: yalnız bayrakla başlamış bir çalışmada ve düğüme giden ilk gezinme için. *Olay*: WebView2'nin `ProcessFailed`'ı bir
+  yardımcı süreç için ve açıklaması çözümleyiciyi adlandırıyorsa (`WinHttp` ya da İngilizce "proxy resolver"; açıklama çevrilir:
+  bu makinede Türkçe WebView2 158 "WinHttp Proxy Çözümleyici" der) hemen; başka bir yardımcı süreç biterse aşağıdaki denetim hemen
+  yapılır. *Son tarih*: `nav.start`'tan 3 sn sonra motordan hiçbir yanıt yoksa (ne yönlendirme ne içerik ne tamamlanma) kabuk düğümün
+  ping'ini WinHTTP'den (güncelleyicinin ikinci yolu) ister ve motorun gezinmenin isteğini hiç ağa çıkarıp çıkarmadığına bakar
+  (bayraklı çalışmada ilk gezinmeden önce açılan ve ilk yanıtla kapanan DevTools `Network` olayları: belge isteği için
+  `requestWillBeSentExtraInfo`); **yalnız Windows bir HTTP yanıtı alırken motor isteği hiç göndermemişse** geri çekilir. Bu,
+  görevin "Windows ulaşıyor mu" sorusundan keskindir: yavaş bir sunucu ya da ağ (istek gönderildi) geri çekilme olmaz, takılan
+  motor (istek proxy çözümlemesinden hiç çıkmadı) olur. İlk deneme motora da ping sorduruyordu (`Network.loadNetworkResource`):
+  gezinmesi bekleyen çerçeve için yavaş bir sayfada ping'in kendisi yavaş değilken 1,5 sn'de yanıt gelmedi ve sağlıklı makine
+  geri çekildi (`fallback` senaryosu bunu yakaladı); o yol bırakıldı. Windows da ulaşamazsa ağ sorunudur: geri çekilme yok, kayıt
+  yok; sayfa yanıt bekledikçe denetim 10, 30, sonra 60 sn arayla yinelenir.
+- **Nasıl**: aynı süreçte. Pencere (gizli, hiçbir şey boyamamış) kapatılır, ilk tarayıcı sürecinin bittiği WebView2'nin
+  `BrowserProcessExited` olayıyla bilinir (en çok 10 sn beklenir), pencere başlangıçtaki gibi bayraksız yeniden kurulur (aynı
+  profil, aynı veri klasörü). Neden süreç içinde: tepsi, tek örnek kilidi, güncelleyici ve log sürecindir ve kalır; ardıl bir
+  başlatma (`restart.rs`'in yolu) tepsi simgesini söküp yeniden kurar, başlatmanın anahtarlarını (bağlantı, `--after-update`)
+  ikinci kez işler ve yine de tarayıcı sürecinin bitmesini beklemek zorundadır. Yeni ortam eskisinin olayının içinden
+  kurulamaz (hiç bitmedi, görüldü): kurulum olay döngüsünden yapılır. Tauri son pencere kapanınca çıkmak ister: geri çekilme
+  sürerken `ExitRequested` engellenir. Bir kişi o arada pencereyi tepsiden açtıysa yeni pencere ilk boyamada öne geçmeden
+  gösterilir; yoksa başlangıcın kendi kuralı (`ui::first_paint_cause`).
+- **Kayıt**: `<veri klasörü>\proxy-resolver.json` (WebView2 sürümü, tetik, zaman). Aynı sürümle sonraki açılış beklemeden bayraksız
+  (`proxy-resolver.skipped`), başka sürümde yeniden dener (`proxy-resolver.retry`). İlke `UseSystemProxyResolver`: yok = açık,
+  geri çekilme ve kayıtla; 1 = açık, geri çekilmeyle, kayıt yok sayılır (`proxy-resolver.record-ignored`); 0 = kapalı, hiçbiri.
+  Sürüm yalnız bir kayıt varken okunur (sıradan açılış bunu ödemez).
+- **Sınama**: gerçek arıza burada üretilemez. Test derlemesi `--test-stuck-pac <adres>` alır: anahtarın verileceği yerde motora,
+  düzeneğin hiç yanıt vermeyen bir proxy betiği adresi verilir; motor gerçekten proxy çözümlemesinde bekler (betiği kendisi
+  getirmeye çalışır, ~30 sn), Windows düğüme doğrudan ulaşır. Anahtarla birlikte verilemez (anahtar açıkken WebView2 komut
+  satırının proxy ayarlarını kullanmaz). Bayraksız kurulan web görünümü onu da almaz. `--test-proxy-resolver-policy <n>` ilkeyi
+  sınama koşusunun bellekteki kayıt defterine yazar.
+
+İşletmen yeni derleme olmadan kapatır (ilke 0). PAC ve WPAD bayrak açıkken ve kapalıyken sürüm adayından önce laboratuvarda
+sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz: kendi proxy'sini veren test koşuları
+`--test-own-proxy-resolver` da verir; böyle bir koşu bayraksız başlamış sayılır ve geri çekilmez.
+
+**Web görünümü kurulamazsa** (`instance.rs`; laboratuvarda yükseltilmiş, kişisiz oturumda `0x8000401A` ve iz yok): `webview.create-failed`
+satırı (adım ve kod; kurulum 30 sn'de bitmezse `timeout`), çıkış kodu 3, pencere ve iletişim kutusu yok. Bu makinede profil
+klasörünün yerinde bir dosya varken WebView2'nin kurulumu hiç bitmedi ve tarayıcı süreci kabuktan sonra da kaldı (`nowebview`
+onu kendisi kapatır). Çalışan kabuğa bir komut veren başlatma (`--quit`, bağlantı, ikinci açılış) eklentinin kendi 10 sn'sinden
+önce, 8 sn'de biter (`instance.handoff-timeout`, kod 4): eklentinin göndermesi beklerken de, başka bir şey takılırsa da. Not:
+WebView2 çalışma zamanı hiç yoksa Tauri kendisi bir hata penceresi gösterir (`tauri-runtime-wry`, "Could not find the WebView2
+Runtime"); kurulum WebView2'yi önkoşul saydığı için (K6) değiştirilmedi.
 
 ## Güncelleyici
 
@@ -496,7 +541,9 @@ ve kullanıcının tepsi menüsünden yeniden denemesi, 1618'den sonraki bekleme
   `--test-update-install-kind user|machine|none`, `--test-update-no-devtools` (birinci yol hemen başarısız),
   `--test-update-first-look-ms <n>`, `--test-update-version <x.y.z>`, `--test-update-installer-exit <kod|running>` (her
   devir için sırayla; sahte kurucu o kodla biter ya da çalışmayı sürdürür, liste bitince sürdürür),
-  `--test-update-busy-retry-ms <n>` (1618'den sonraki 15 dakika yerine). İkinci bir test başlatması `--test-tray-item <kimlik>`
+  `--test-update-busy-retry-ms <n>` (1618'den sonraki 15 dakika yerine). Proxy çözümleyicisi ve kurulamayan web görünümü için:
+  `--test-stuck-pac <adres>`, `--test-proxy-resolver-policy <n>`, `--test-hang-ui-ms <n>` (ilk örneğin UI iş parçacığı kurulumdan
+  önce o kadar uyur), `--test-create-bound-ms <n>` (web görünümü kurulumunun 30 sn'lik sınırı yerine). İkinci bir test başlatması `--test-tray-item <kimlik>`
   ile tepsi menüsünde o an bulunan bir öğeyi kullanıcı seçmiş gibi seçer. Sınama derlemesi `msiexec`'i hiçbir zaman
   çalıştırmaz: devri loga yazar (`update.installer-recorded`), kayıt defterine dokunmaz (kurulum türü anahtardan gelir).
 - **CI'daki gerçek tur** (`updatereal`, yalnız `CI=true` ve `DESKTOP_UPDATE_REAL=1`; `.github/workflows/desktop.yml`'nin
