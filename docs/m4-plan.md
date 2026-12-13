@@ -2263,6 +2263,43 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   gösterildi ve düzeltildi; okuyucunun bulduğu yan risk (sınırlı işçi sayısının yoğun ama sağlıklı bir payda denetimi
   düşürebilmesi) için liderin kararları tura verildi: pay denetimi kendi ayrı işçisinde koşar, sınırın varsayılanı 64
   olur, "boş işçi yok" hiçbir yerde pay hakkında kanıt sayılmaz. Sayılar birleşince bu plana işlenir.
+- **`m4-share-silence` birleşti: susan dosya sunucusu artık düğümün iş parçacıklarını tutmaz** (yazıldı, bağımsız
+  okundu, düzeltildi; liderin karar turu da bağımsız okundu ve düzeltildi; `m4-lab3` girdisinin 1. kararının paketi).
+  *Açık, yerelde gösterildi* (SMB gibi bekleten bir depoyla, 20 sn'lik sessizlik, gerçek SQL'li düğüm; aynı makine,
+  sayılar tanı amaçlıdır): sessizliğe 2 dosya isteği girince sohbet etkilenmedi (onay en çok 1,9 ms); **50 istekle
+  sohbetin onayı 10,5 sn'ye, hazır olma ucu 8,0 sn'ye çıktı, havuz kuyruğu 50 oldu; 200 istekle 16,4 sn, 13,3 sn ve 157.**
+  Dosya istekleri yanıtlarını 18–20 sn sonra aldı. Laboratuvarın iki istekle gördüğü "sohbet etkilenmedi" doğruydu
+  ve yanıltıcıydı.
+  *Düzeltme:* pay deposunun dosya sistemine giden her çağrısı (oluşturma, yazmaya ve okumaya açma, bilgi, taşıma, silme,
+  listeleme, boşaltma, kapatma) çağıranın iş parçacığında değil, deponun kendi sınırlı işçilerinde koşar
+  (`Yanki:Files:ShareCallWorkers`, varsayılan 64); açık tutamaktaki okuma ve yazma iş parçacığı tutmayan örtüşmeli G/Ç'dir.
+  Her çağrının sınırı pay denetiminin sınırıdır (`ShareProbeTimeoutSeconds`, 5 sn): sınırı aşan ilk çağrı isteğe o an 503
+  verdirir ve payı o an "kullanılamaz" yapar (yeni olay 4003; bir sonraki geçen denetimin 4001'i kapatır), sonraki istekler
+  paya dokunmadan reddedilir. Çağıranı gittikten sonra dönen sonuç temizlenir (geç açılan tutamak kapanır). Pay yine yalnız
+  geçen bir denetimle "kullanılabilir" olur.
+  *Liderin kararları (okuyucunun bulduğu yan risk üzerine):* sınırlı işçi sayısı, yoğun ama sağlıklı bir payda denetimi
+  kuyruğun arkasında bırakıp düşürebiliyordu (16 işçi, 200 istemci, 500 ms'lik boşaltma: her denetim düştü, 38 istek 503
+  aldı). (1) **Pay denetimi kendi ayrı işçisinde koşar**; istek kuyruğu onu ne geciktirir ne düşürür. (2) **"Boş işçi
+  yok" hiçbir yerde pay hakkında kanıt değildir**: istek 503 alır, pay işaretlenmez; denetimin kendi işçisi önceki
+  denetimin takılı çağrısıyla doluysa denetim "koşmadı" der ve durum olduğu gibi kalır. (3) **Varsayılan 64**: sınır,
+  fırtınada iş parçacığı sayısını tutmak içindir, sağlıklı payı kısmak için değil. Ölçüm (depoda, boşaltmaya gecikme
+  eklenerek, 15 sn, saniyede bir denetim): 200 istemci ve 500 ms'lik boşaltmada 15 denetimin 15'i geçti (en çok 521 ms),
+  hiçbir istek "işçi yok" yüzünden 503 almadı, parçaların p99'u 2,2 sn; öbür üç koşu daha rahat.
+  *Düzeltmeyle aynı sınama* (200 istek, 20 sn sessizlik, 64 işçi): sohbetin onayı en çok 2,3 ms, hazır olma ucu en çok
+  3,1 ms, her dosya isteği 503'ünü en geç 5,05 sn'de aldı, pay tarafından tutulan iş parçacığı en çok 65 (64 işçi ve
+  denetiminki), hiçbiri havuzdan değil; düğüm kendiliğinden toparlandı. Sınama düzeltmesiz yapıda düşer.
+  *Sağlıklı yolun maliyeti* (yazanın ölçümü, üçer koşu, yerel klasör): çağrı başına ~20 µs'lik bir işçi geçişi (açma ve
+  kapama 21–32 µs → 60–62 µs); 100 MiB'lık yükleme ve indirmenin uçtan uca süresinde görünür fark yok. 8. satırın
+  ölçümü işçiler yokken yapıldı ve yinelenmedi: sohbetin sıcak yolu depoyu hiç çağırmaz ve işçiler havuzdan iş parçacığı
+  almaz.
+  *Adlı kalanlar:* (a) **dosyayı uzatan bir yazmanın susan bir SMB sunucusunda isteğin iş parçacığını tutup tutmadığı
+  ölçülmedi** (yerel klasörle gösterilemez); laboratuvarda çok parça uçuştayken bakılacak, bunun için düğüm havuzun iş
+  parçacığı sayısını, kuyruğunu ve deponun kullanılan işçilerini (yeni ölçü `yanki.files.share.workers_in_use`) dışarıdan
+  okutur. (b) Yavaş ama yaşayan bir bağlantı (1 MiB'lık yazma ya da 8 MiB'lık boşaltma 5 sn'yi aşarsa) susmuş sayılır;
+  belgede yazılıdır, çaresi sınırı yükseltmektir. (c) Denetimin işçisi beş dakikadan uzun takılı kalırsa `yanki doctor`
+  hizmetin kaydını "eski" gösterir (ölçülmedi). (d) Laboratuvarda çok istekli doğrulama, pay oluşturmayı ve Windows'un
+  eklediği kuralları geri almayı gerektirir: sahibin yanıtını bekler.
+- **`main` doğrulandı** (2026-12-13 15:11Z, `c3622015`: .NET 2.009 test ve 20 atlanan (sözleşme 150, bütünleştirme 865, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
