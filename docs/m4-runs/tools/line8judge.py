@@ -20,8 +20,9 @@ usage: python -I line8judge.py <run folder>"""
 # Committed by m4-audit2-validity (2026-12-13) as it ran on 2026-12-09 (m4-measure part B, scratch copy); the logic
 # is unchanged. Its input is not in the repository: see README.md. Its output names process ids and the names of
 # other software; it is not committed either.
-# The docstring's engine figure for "the minute before the traffic" (0.06-0.10) is the record's (3.4) and is not
-# re-derived by the committed summaries: see README.md, "Yazılı yargıyla ayrıldığı yerler".
+# The docstring's engine figure for "the minute before the traffic" (0.06-0.10) is the record's first writing and
+# could not be re-derived; since 2026-12-13 the record (3.4) quotes the committed summaries' minuteBeforeTraffic
+# instead (0.11-0.18, unlisted samples as zero): see README.md, "Yazılı yargıyla ayrıldığı yerler".
 
 import json, os, sys, datetime as dt
 
