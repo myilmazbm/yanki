@@ -1919,8 +1919,10 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
   `docs/m4-measurements.md` §11.3): soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede
   döner, uzun bir kesinti yarım dakikada bir küçük istektir. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu çoğu kez bir denetim
-  aralığında (§13.2) öğrenir; yanıt vermeyen bir sunucu geri geldiğinde dönüşten sonraki ilk denetim de zaman aşımına düşebilir
-  ve süre iki aralığa yaklaşır (laboratuvar, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  aralığında (§13.2) öğrenir. Yanıt vermeyen bir sunucu geri geldiğinde daha uzun sürebilir: SMB'de hâlâ bloklanmış bir denetim
+  varken düğüm yenisini başlatmaz ve payı erişilemez tutar; o denetimin SMB çağrısı dönene kadar (sınırı SMB'nin kendi zaman
+  aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı daha (laboratuvar, 2026-12-13: 5,0 ve 26,5 sn,
+  `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.

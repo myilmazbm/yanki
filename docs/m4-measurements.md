@@ -1509,7 +1509,11 @@ sözü bu ilk saniyeler için doğru değildi (düzeltildi). Düğüm bildikten 
 o anda paya dokunan istekleri ve her biri için havuzdan bir iş parçacığını tutar (1); bu koşularda aynı anda en çok iki istek
 bekledi. (4) Dönüşte düğüm bir koşuda
 5,0 sn'de, ötekinde 26,5 sn'de (bir denetim aralığından uzun) öğrendi; belge "en geç bir denetim aralığında" diyordu
-(düzeltildi: dönüşten sonraki ilk denetim de zaman aşımına düşebilir). İstemcinin bekleyişi buna en çok bir bekleme aralığı
+(düzeltildi). Kodda (`FileShareMonitor.ProbeOnceAsync`) önceki denetim SMB'de hâlâ bloklanmışken gelen tik yeni bir denetim
+başlatmaz ve payı erişilemez tutar; dönüş, bloklanmış çağrı SMB'nin kendi süresiyle dönene kadar, sonra en çok bir aralık
+gecikir. (b)'de kural 10:36:01,3Z'de kalktı, 10:36:12,8Z'deki tik geçmedi, 10:36:27,8Z'deki 31 ms'de geçti; o tikte
+denetimin atlandığı mı, yeni bir denetimin zaman aşımına mı düştüğü logdan ayrılamaz. Üst sınırı bizim zaman aşımımız değil
+SMB'ninkidir. İstemcinin bekleyişi buna en çok bir bekleme aralığı
 ekler (bu koşularda 24,5 ve 4 sn). (5) `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: sessizliğin başında 6,9 ve
 9,7 sn bekledi, sonra Windows'un olumsuz önbelleğinden 17–22 ms'de döndü.
 
@@ -1624,7 +1628,8 @@ gitti. Log yedeği zinciri gösterilmedi.
    dosya isteğiyle sohbetin durmadığı **gösterilmedi**, bu yüzden "ürün kusuru değil" denemez. Karar liderindir: eşzamanlı
    istekli bir koşu mu, ürün değişikliği mi (paya açma ve yazmayı denetimin zaman aşımıyla sınırlamak, ya da bir dosya çağrısı
    bu süreyi aşınca payı hemen "erişilemez" saymak), ya da ikisi. Belge (`docs/operations.md` 13.2) yalnız gösterileni söyler.
-3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)); belge düzeltildi.
+3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)): SMB'de bloklanmış bir denetim dönene kadar
+   yenisi başlamaz, yani sınır SMB'nin zaman aşımıdır; belge düzeltildi.
 4. **`main` bugün derlenmiyor**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düşer, `Microsoft.Bcl.Cryptography`
    10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil.
 
