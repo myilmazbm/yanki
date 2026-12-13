@@ -1452,7 +1452,7 @@ kuruldu; geliştirme makinesinde kurulmadı, yazılmadı, gönderilmedi.
 
 | Kalem | Değer |
 |---|---|
-| Yapı | `main` 238bea2d (`yanki 0.1.0+238bea2d`); `docs/pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish`, bu makinede işlemci 0-23'te. **`dotnet publish` `main`'de bugün NU1903 ile düştü** (`Microsoft.Bcl.Cryptography` 10.0.2 için yeni yayımlanan yüksek önemli bir güvenlik bildirimi; uyarılar hata sayılır); laboratuvar yapısı `-p:NuGetAudit=false` ile alındı (NuGet denetimi derlenen kodu değiştirmez; 12.7) |
+| Yapı | `main` 238bea2d (`yanki 0.1.0+238bea2d`); `docs/pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish`, bu makinede işlemci 0-23'te. **`dotnet publish` 238bea2d'de NU1903 ile düştü** (`Microsoft.Bcl.Cryptography` 10.0.2 için yeni yayımlanan yüksek önemli bir güvenlik bildirimi; uyarılar hata sayılır); laboratuvar yapısı `-p:NuGetAudit=false` ile alındı (NuGet denetimi derlenen kodu değiştirmez; 12.7) |
 | Kurulum | Kılavuzun yolu, 11.2'deki gibi (bütün roller, HTTPS 8443, LocalSystem, `-FileShare` SQL sunucusundaki payın UNC yolu); bu kez DBA adımı kurulumdan önce tamamlandı: `Install-Yanki.ps1` **0** ile bitti (12 sn, "the node answers ready"); `doctor` 0 Error |
 | SQL | SQL Server 2022 Developer, bu tur 16.0.4325.4 (laboratuvarın kendi güncellemesi; 11'de 16.0.1000.6) |
 | Defender | İki makinede platform 4.18.26100.4, motor 1.1.26110.6, imzalar 1.465.72.0; `AMRunningMode Normal`, gerçek zamanlı koruma açık. SQL makinesinde yalnız okundu |
@@ -1634,8 +1634,9 @@ gitti. Log yedeği zinciri gösterilmedi.
    bu süreyi aşınca payı hemen "erişilemez" saymak), ya da ikisi. Belge (`docs/operations.md` 13.2) yalnız gösterileni söyler.
 3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)): SMB'de bloklanmış bir denetim dönene kadar
    yenisi başlamaz, yani sınır SMB'nin zaman aşımıdır; belge düzeltildi.
-4. **`main` bugün derlenmiyor**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düşer, `Microsoft.Bcl.Cryptography`
-   10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil.
+4. **238bea2d derlenmiyordu**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düştü, `Microsoft.Bcl.Cryptography`
+   10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil. (`main`'de `m4-deps-advisory` ile, 198fc186,
+   paket 10.0.16'ya çekilerek düzeltildi.)
 5. Gözlem: yoldaki parçanın yazması başarısız olduktan sonra yanıt 18 sn daha gecikti (12.2 (3)); büyük olasılıkla hata
    yolunda yazıcının ölü paydaki tutamacı kapatması ikinci bir SMB beklemesidir. Düğüm payın gittiğini zaten bildiği halde paya
    bir çağrı daha yapılır. Ürün değişikliği gerekip gerekmediği liderindir.
