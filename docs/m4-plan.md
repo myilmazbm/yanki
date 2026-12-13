@@ -584,7 +584,7 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   gönderimlerde, sürüm etiketlerinde, elle ve haftada bir koşar. Kararlar: (a) **çıkış kriterinin 5. satırı koşucuda
   bütünüyle gösterilir** (*düzeltme, 2026-12-10, kapanış denetimi:* "bütünüyle" fazlaydı. Tur koşucuda yükseltilmiş bir
   süreçte koşar; standart hesabın yükseltme istemi olmadan güncellemesi, donanımda duran gerçek imza anahtarı ve
-  `docs/operations.md` 15. bölümün "Gösterilmeyenler" listesindeki öbürleri koşucuda gösterilmez): A sürümü koşucunun kullanıcısına kurulur, B sürümünün bildirimini ürünün kendi komutu
+  `docs/operations.md` 17.8'in "Gösterilmeyenler" listesindeki öbürleri koşucuda gösterilmez; bölüm numarası 2026-12-13'te düzeltildi): A sürümü koşucunun kullanıcısına kurulur, B sürümünün bildirimini ürünün kendi komutu
   Windows'un tuttuğu dışa aktarılamayan anahtarla imzalar, kabuk bulur, doğrular, kurar ve açar; **oturum ve yerel veri
   durur** (güncellemeden önce oturum açan sınama kullanıcısı sonra da açıktır, kökenin deposu yerindedir); değiştirilmiş
   paket, bilinmeyen anahtar, başka imzalayan ve eski sürüm reddedilir; laboratuvara yalnız alan gerektiren kalır
@@ -2019,8 +2019,10 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   2. *Satır 8, iki küme:* kalan-pencerenin üç geçerli örneği M1 ve M2 (küme 2) ile N1'dir (küme 3; SQL örneği ve iki arama
      süreci yeniden başlatıldıktan sonra). Küme sınırı bu evre için aşılmıştır ve **aynı adlı sapmanın parçasıdır**
      (koşu üst sınırıyla birlikte). Gerekçe: yeniden başlatmanın iki yanında aynı ikili ve aynı veritabanı vardı, durum
-     değişikliğinden sonraki ilk koşu (N0) kuralın istediği gibi kayıt dışı kaldı, üç değer birbirini tutuyor (2,97;
-     4,29; 4,38 ms, sınır 30), yükleme evresinin üç örneği tek kümedendir. Yeni koşu yapılmaz (veritabanında beş koşuluk
+     değişikliğinden sonraki ilk koşu (N0) kuralın istediği gibi kayıt dışı kaldı, üç koşunun değerleri birbirini tutuyor (fan-out
+     ack / sohbet ack / canlı fan-out p99: M1 2,71 / 3,98 / 4,16, M2 2,84 / 4,18 / 4,32, N1 2,97 / 4,29 / 4,38 ms; sınırlar
+     30 / 30 / 150; *düzeltme, 2026-12-13:* ilk yazımda N1'in üç ölçüsü üç koşunun değeri gibi ve tek sınırla yazılmıştı),
+     yükleme evresinin üç örneği tek kümedendir. Yeni koşu yapılmaz (veritabanında beş koşuluk
      yer kaldı; yeni bir küme için ilk koşu yine kayıt dışı olurdu ve kazanılacak şey sınırın yedide biri kadar olan bir sayının
      dördüncü örneğidir). Yazılı kuralın dar okuması değişmedi ve kayıtta durur: "bu makinede belirlenemedi".
   3. *Satır 8, önce/sonra okumalar:* karşılaştırma tanı amaçlıdır (derleme başına tek koşu, yabancı süreç örneklemesi
@@ -2044,7 +2046,7 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   7. *Satır 2:* düğüm değişimi testi yalnız gösterdiğini iddia eder (düğümler arası sunucu durumu; istemcinin
      "bitmiş parça yeniden gönderilmez"i tek düğümde kesinti koşularıyla gösterilmiştir); önizlemenin masaüstü kanıtı
      kabuğun dosya akışıdır, kayıt onu anar ya da gösterilmediğini söyler; kesinti raporları bundan sonra derleme
-     kimliğini kendisi yazar (kayıtlı on rapor yeniden koşulmaz).
+     kimliğini kendisi yazar (kayıtlı on iki rapor yeniden koşulmaz; *düzeltme, 2026-12-13:* "on" yazılmıştı).
   8. *Laboratuvar, üçüncü tur* (`m4-lab3`; sahibin 2026-12-09 izniyle iki makinede): hiç yanıt vermeyen dosya sunucusu
      (düğüm makinesinde, dosya sunucusunun adresine ve tek bağlantı noktasına bizim eklediğimiz ve kaldırdığımız bir
      giden engel kuralıyla), o sırada sohbetin süreleri; sağlayıcı çağrısının 1 ve 100 MiB'deki süresi ve tek çağrının

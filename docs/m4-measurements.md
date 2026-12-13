@@ -10,7 +10,8 @@ bakılmasını istiyordu; lider baktı ve karara bağladı (2026-12-10, planın 
 
 Durum (2026-12-10, liderin kararlarından sonra): kayıtlı sıranın bütün adımları yapıldı ve kayıtlıdır: veri adımları (yedek,
 4.3, 5, bölüm 1), satır 8 (3.4), satır 2 (6), satır 7 (7). **Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu
-sınırı)**; yazılı kuralın dar okumasıyla bu makinede belirlenemedi, kayıt bunu da yazar (3.4). **Satır 2: sağlandı**, üç
+sınırı)** *(2026-12-13, kapanış denetiminin ikinci bölümünden: sapma koşu ve küme sınırıdır; 3.4, "Adlı sapmanın ikinci
+yarısı")*; yazılı kuralın dar okumasıyla bu makinede belirlenemedi, kayıt bunu da yazar (3.4). **Satır 2: sağlandı**, üç
 kanıtla: kesinti akışları bu kayıttadır, yüklemeden sonra önizleme web akışı F2'de, düğüm değişimi sunucu bütünleştirme
 testindedir; küçük resmin kendi yüklemesi kesinti altında gösterilmedi (6). **Satır 7: sağlandı**, ölçüldüğü koşulla: beş
 birebir konuşma, kısa geçmiş; uzun geçmiş ve medya ölçülmedi (7). *(Düzeltme, 2026-12-13, kapanış denetiminin ikinci
@@ -225,10 +226,11 @@ rapor ikisini de yazar). Üretecin saat sınırı varsayılanındadır (`--wsloa
 
 ### 3.4 Sonuçlar
 
-**Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu sınırı).** Yükleme evresinin ilk üç geçerli örneği M1, M2, M3;
+**Satır 8: sağlandı (liderin kararıyla; adlı sapma: koşu ve küme sınırı).** Yükleme evresinin ilk üç geçerli örneği M1, M2, M3;
 kararlı pencerenin geri kalanının ilk üç geçerli örneği M1, M2, N1. Altısı da her denetimi geçti. Hükmün kaynağı planın
 "Liderin ölçüm kararları" girdisidir (`docs/m4-plan.md`, 2026-12-10): geçerliliğin birimi evredir, Defender'ın motoru ölçülen
-yolun parçasıdır ve koşu sınırının aşılması adlı bir sapmadır (bölüm 2).
+yolun parçasıdır ve koşu sınırının aşılması, küme sınırıyla birlikte (aşağıda "Adlı sapmanın ikinci yarısı"), adlı bir
+sapmadır (bölüm 2).
 
 *Yazılı kuralın dar okuması ve liderin gerekçesi.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç
 geçerli yoksa satır "bu makinede belirlenemedi" olur; görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi
