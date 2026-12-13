@@ -1619,7 +1619,8 @@ gitti. Log yedeği zinciri gösterilmedi.
 - Gerçek zamanlı koruma kapalıyken ya da edilgen kipteyken AMSI'nin yanıtı: bir Defender anahtarı ister, kimse izin vermedi
   (`docs/operations.md` 14.3 buna göre düzeltildi).
 - Sağlayıcının bir arabelleğin içindeki zararlı içeriği bulması (12.3): zararsız sınama metniyle gösterilemez.
-- Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); takılan kanıt çağrısı (4323).
+- Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); sağlayıcının bu motorda (1.1.26110.6) 128 MiB'ın üstündeki
+  arabelleği okumadan geçirmesi (tavan ön çalışmanın ölçümüne dayanır; 12.7); takılan kanıt çağrısı (4323).
 - Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
 - Dosya sunucusu sessizken aynı anda çok sayıda dosya isteği: her biri beklerken havuzdan bir iş parçacığı tutar (12.2 (1));
   bu turda aynı anda en çok iki istek bekledi.
@@ -1627,8 +1628,14 @@ gitti. Log yedeği zinciri gösterilmedi.
 
 ### 12.7 Lidere bildirilenler
 
-1. **Tavanda sınama metni bulunmadı, dosya "temiz" bitti** (12.3): kriter 3'ün ve risk 6'nın laboratuvar karşı önlemi bu
-   yoldan gösterilemez; sağlayıcının okuduğu yalnız süreden görünür. Karar liderindir (kriterin dili ya da başka bir kanıt).
+1. **Tavanda sınama metni bulunmadı, dosya "temiz" bitti** (12.3): kriter 3'ün ve risk 6'nın laboratuvar karşı önlemi
+   (`docs/m4-plan.md` bölüm 4, 8. madde: "tek çağrının tavanında sınama metninin bulunması") bu yoldan gösterilemez; 10.3 (b)
+   bunu önceden gösteriyordu (68 bayttan büyük hiçbir arabelleğin sonundaki metin bulunmadı), yani bu adım yalnız düşebilirdi.
+   Sağlayıcının okuduğu yalnız süreden görünür, ve tavanın kendisi (128 MiB) hâlâ ön çalışmanın ölçümüne dayanır: 175,8 ms
+   tavanda bir okumayı gösterir, tavanın üstünde okumadan geçirmeyi bu motorda hiçbir şey göstermez. Karar liderindir: planın
+   maddesinin ve kriterin laboratuvar yarısının dili (okumayı süreyle göstermek), ve 128 MiB'ı tutmak için tavanın üstünde
+   zararsız bir süre ölçümünün (örneğin düğümde 129 MiB'lık zararsız bir arabellekle doğrudan bir AMSI çağrısı) gerekip
+   gerekmediği. Plan ve kriter bu kararı bekler; bu kayıt onu verilmiş saymaz.
 2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler ve her biri bu sürede havuzdan bir iş parçacığı
    tutar (12.2 (1), (3)). Aynı anda en çok iki bekleyen istekle sohbet ve hazır olma etkilenmedi, ama `/readyz`'in iki
    yarım saniyelik yanıtı ve havuz kuyruğunun 9'a çıkması sıkışmanın ilk izleridir; meşgul bir düğümde çok sayıda eşzamanlı

@@ -2161,7 +2161,9 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
   ve dosya sınırına bağlı değildir (sınır değişince kanıt bayatlamaz). Kanıt şu an kayıtlı sağlayıcının kimliği ve sürümüyle
   `scanner_proofs`'a yazılır.
 - **Boyut sınırı bir süre ölçümüdür, algılama değil.** Dosya sınırının en çok 128 MiB olması ön çalışmanın ölçümüne dayanır:
-  sağlayıcı o boyuta kadar arabelleği okumaya zaman harcadı, üstünü okumadan geçirdi. Hiçbir sınama, bir arabelleğin içindeki
+  sağlayıcı o boyuta kadar arabelleği okumaya zaman harcadı, üstünü okumadan geçirdi. Laboratuvar (2026-12-13, motor
+  1.1.26110.6) yalnız 128 MiB'a kadar okumayı süreyle gördü; tavanın üstündeki geçirmeyi bu motorla yeniden ölçmedi
+  (`docs/m4-measurements.md` §12.3, §12.6). Hiçbir sınama, bir arabelleğin içindeki
   zararlı bir parçanın her boyutta algılandığını göstermez.
 - **"Temiz"** şunu söyler: dosyanın bütün baytları, sınama dosyasını algıladığı görülmüş (geçerli kanıtı olan) sağlayıcıya tek
   arabellek olarak verildi ve sağlayıcı algılama bildirmedi. Kanıt yoksa, başka bir sağlayıcı ya da sürümle yapılmışsa,
