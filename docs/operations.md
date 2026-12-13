@@ -3204,8 +3204,8 @@ güncellemesi (aynı etkileşimsiz oturumda uygulamayı kapatamadı, kurulum 0 i
 yerel veri durdu). İkinci turda (§14.3, aynı koşullar ve aynı ilke): kullanıcı kapsamında, **yükseltilmiş hesapla** sessiz
 kurulum üç yapılandırmada; kabuğun kendi turu devire kadar (bildirim ve paket WebView2'nin yolundan, proxy ve PAC'ta proxy'den;
 Authenticode ve sabitlenmiş imzalayan; öteki imzalayanın reddi; devir ve beş saniyelik izlemenin gerçek 1625'i, uygulama açık
-kaldı); internetsizliğin kanıtı olarak güvenlik duvarının engellenen paket günlüğü (o süre içinde internete giden her deneme
-düşürüldü).
+kaldı); internetsizliğin kanıtı olarak güvenlik duvarının engellenen paket günlüğü (o süre içinde internete 136 deneme
+düşürüldü; izin verilenler günlüğe yazılmadı, "geçen yok" bütün süreçlerin anlık bağlantı örneklemelerine dayanır).
 
 **Laboratuvarda da gösterilmeyenler** (bu turlardan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan
 makinede form; kabuğun varsayılan proxy çözümleyicisiyle herhangi bir yapılandırma (sayfa yüklenmedi: WebView2'nin kum havuzlu

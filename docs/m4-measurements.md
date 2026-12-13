@@ -2212,9 +2212,11 @@ girdisidir; yapılıp yapılmayacağı liderin kararıdır. WinHTTP indirme yolu
 
 13.2'nin anlık örneklemelerine ek olarak, 14.3'ün bütün süresince (14:34–14:56 UTC) Windows Güvenlik Duvarı'nın **etki alanı
 profilinde** (istemcinin etkin profili) engellenen paketlerin günlüğü açıktı (`LogBlocked` = True; önceki değer False, dosya adı
-ve boyut sınırı değiştirilmedi; öteki profillere dokunulmadı; sonunda False'a döndü). Günlükte 135 satır var, hepsi `DROP TCP …
-SEND`, hepsinin hedefi laboratuvarın ağı dışında bir internet adresi (443 ve 80): yani kural, istemciden internete giden her
-yeni bağlantı denemesini o süre içinde düşürdü; düşürülen her deneme kayıtlı, hiçbiri geçmedi. Düşenlerin sahipleri Windows'un
+ve boyut sınırı değiştirilmedi; öteki profillere dokunulmadı; sonunda False'a döndü). Günlükte 136 düşürme satırı var, hepsi
+`DROP TCP … SEND`, hepsinin hedefi laboratuvarın ağı dışında bir internet adresi (443 ve 80). İzin verilen trafik günlüğe
+yazılmadı (`LogAllowed` False kaldı): günlük kuralın düşürdüklerini gösterir, hiçbir şeyin geçmediğini göstermez. "Geçen yok"un
+dayanağı örneklemelerdir: her durumda iki kez (oturum açıldıktan sonra ve devirden sonra) istemcinin **bütün süreçlerinin**
+kurulu ya da kurulmakta olan TCP bağlantıları okundu ve laboratuvarın ağı dışında hiçbiri yoktu. Düşenlerin sahipleri Windows'un
 kendi hizmetleri (ağ profili, bildirim, Defender, tanılama) ve günlük okunduğunda bitmiş kısa ömürlü süreçlerdir. 14.2'nin
 açılışlarında (14:13–14:31) kural açıktı ama günlük henüz açık değildi; orada kanıt yine örneklemelerdir.
 
@@ -2235,7 +2237,7 @@ açılışlarında (14:13–14:31) kural açıktı ama günlük henüz açık de
 13.7'nin yerine geçmez, onu bu turun gösterdikleriyle tamamlar.
 
 - **6. satır.** "İnternete çıkışı olmayan makinede sessiz kurulum": makine kapsamında 13.2; **kullanıcı kapsamında, yükseltilmiş
-  hesapla, üç yapılandırmada gösterildi** (14.3; internetsizliğin kanıtı kural ve engellenenlerin günlüğü, 14.4). "Oturum açar
+  hesapla, üç yapılandırmada gösterildi** (14.3; internetsizliğin kanıtı kural, engellenenlerin günlüğü ve bağlantı örneklemeleri, 14.4). "Oturum açar
   (alan üyesinde sessiz)": kullanıcı kapsamlı kurulumla da `installKind: user` ve sessiz oturum. "Güncelleme turu aynı yoldan
   geçer": kabuğun kendi turu üç yapılandırmada **devire kadar** aynı yoldan geçti (bildirim ve paket WebView2'nin yolundan, proxy
   ve PAC'ta proxy'den; iki imza denetimi; öteki imzalayanın reddi); kurulumun kendisi, B'nin açılması ve B'de oturum ve yerel
