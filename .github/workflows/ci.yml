@@ -105,6 +105,15 @@ jobs:
           path: artifacts/test-results/*.trx
           if-no-files-found: warn
 
+      # The server ships its own .NET runtime, and a self-contained publish stops when that runtime is below the
+      # floor in server/Directory.Build.props (YankiMinimumRuntimeVersion). The only job that publishes is the MSI
+      # job (tags and manual runs), so without this step nothing on a push would notice a floor this SDK cannot meet,
+      # or a check that an SDK update broke. The step resolves the runtime packs as a publish would and runs the
+      # check, without compiling. It is last in the job on purpose: it restores the server for win-x64 and rewrites
+      # its assets files, which the steps above must not see.
+      - name: Check the runtime floor of a self-contained publish
+        run: dotnet msbuild server/src/Yanki.Server/Yanki.Server.csproj -restore -t:ResolveFrameworkReferences -p:SelfContained=true -p:RuntimeIdentifier=win-x64
+
   clients:
     name: clients (linux)
     runs-on: ubuntu-latest
