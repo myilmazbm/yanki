@@ -615,6 +615,18 @@ sonra her rapora koşulların bloğunu yazar (`m4-audit2-code`); kayıtlı rapor
 | masaüstü | s02 (21:05Z) | sessiz | geçti | 104,19 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,25 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 154,9 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; sessiz: parça 3, ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderim 54,2 sn'de kabul edildi (sınır 91 sn), düğüm 1 durgun parça logladı (4012); yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 2,38, `svchost` 1,02 |
 | web | s02 (21:05Z) | sessiz | geçti | 104,26 (sınır 116,78) | evet (12/12) | evet | clean | 14 parça isteği (12 parça), istemcinin proxy'ye gönderdiği 104,31 MB; kesintiler 30,0/30,0/30,0 sn; seçimden temize 170,0 sn; tamamlama istekleri 2, sonuncusu 200 ve iletildi; dosyayı taşıyan mesaj 1; sessiz: parça 3, ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderim 60,8 sn'de kabul edildi (sınır 91 sn), düğüm 1 durgun parça logladı (4012); yanında en yüksek yabancı yük (5 sn'lik örnek, mantıksal işlemci): `vmmem` 2,38, `svchost` 1,02 |
 
+**Yabancı süreç kuralı kesinti akışlarına uygulanmaz** (2026-12-13'te eklendi; liderin kararı, planın "Kapanış denetiminin
+düzeltmeleri" girdisi, karar 2). Kural süre ölçen pencereleri başka süreçlerin yükünden korur. Kesinti akışı sonuç doğrular
+(gönderilen parça baytları sınırına karşı, her parçanın bir kez kabulü, eşit SHA-256, tek ve tam mesaj, sessiz kipte durgun
+isteği düğümün bitirmesi) ve sürelere üst sınır koyar; başka bir sürecin yükü böyle bir akışı düşürebilir, geçiremez. Karar
+koşular görüldükten sonra verildi. Kural koşunun bütününe uygulansaydı (düzeneğin işlemcileri `0xFFFFFF` dışında koşan her
+süreç, `sqlservr` ve `System` hariç) w02 (`svchost` 1,08), w03 (`svchost` 1,07) ve s02 (`svchost` 1,02, ayrıca `vmmem` 18
+örnekte 1,68–2,38, on yedisi ≥ 2) atılırdı; öteki dokuzunda ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek
+dosyasındadır; ≥ 1 örneklerinin damgalarının hepsi web yüzeyinin süresindedir (21:07:49–21:09:59Z; web yüzeyi 21:07:46Z'de
+başladı). Tablonun "yanında en yüksek yabancı
+yük" sütunu yalnız dört süreç adına (`vmmem`, `svchost`, `MsMpEng`, `SearchIndexer`) bakan bir betikten gelir
+(`docs/m4-runs/tools/foreign.py`; girdileri `docs/m4-runs/tools/README.md`'de).
+
 ## 7. Satır 7: masaüstü bütçeleri
 
 `clients/apps/desktop/README.md` "Masaüstü bütçeleri". Kabuğun sınama derlemesiyle ölçülür. Açılış ≤ 1,0 sn'dir (ılık açılış,
@@ -685,9 +697,11 @@ mantıksal işlemciydi (koşunun kendi süreçleri dahil); 0,5 mantıksal işlem
 anlık örnekleri her açılıştan önce ve sonra makinenin %8–19'unu meşgul okudu; en meşgul öteki süreç `vmmem`, en çok makinenin
 %3,9'u (~1,25 mantıksal işlemci, 20:39:08Z, üçüncü ılık açılıştan sonra), `SearchIndexer` en çok %1,9 (20:39:14Z, dördüncüden
 sonra). Beşinci açılışın (507 ms) ötekilerden kısa olmasının nedeni bu kayıtta bilinmiyor; ortancayı değiştirmez. m02
-(21:16:24–21:16:53Z): 0-23'ün toplam yükü 1,0–2,2 mantıksal işlemci; yabancıların en yükseği `MsMpEng` 0,30, donanım yardımcı
+(21:16:24–21:16:53Z): 0-23'ün toplam yükü 0,97–2,88 mantıksal işlemci (düzeltme, 2026-12-13: ilk yazım 1,0–2,2 diyordu; ilk
+betik süreç listesi boş olan 21:16:39Z örneğini atlamıştı); yabancıların en yükseği `MsMpEng` 0,30, donanım yardımcı
 hizmeti 0,24, `vmmem` 0,20; aracın anlık örnekleri makineyi %1–24 meşgul okudu, en meşgul öteki süreç en çok %1,6 (~0,51 mantıksal
-işlemci, donanım yardımcı hizmeti). m03 (21:17:42–21:18:11Z): 0-23'ün toplam yükü 0,4–1,7 mantıksal işlemci; yabancıların en
+işlemci, donanım yardımcı hizmeti). m03 (21:17:42–21:18:11Z): 0-23'ün toplam yükü 0,38–2,69 mantıksal işlemci (düzeltme, 2026-12-13: ilk yazım 0,4–1,7 diyordu;
+ilk betik süreç listesi boş olan 21:17:57Z örneğini atlamıştı); yabancıların en
 yükseği `MsMpEng` 0,32, donanım yardımcı hizmeti 0,23; aracın anlık örnekleri makineyi %0–13 meşgul okudu, en meşgul öteki süreç en
 çok %1,4 (~0,45 mantıksal işlemci, aynı hizmet).
 
@@ -766,16 +780,31 @@ açılışta 0,760 sn, bellekte 183,4 MB okudu: kayıtlı koşuların aralığı
 resimleri yazmak koşu başına 343–353 sn sürdü; bu süre ölçülen aralıkların dışındadır (açılışlardan önce).
 
 **Geçerlilik** bölümün yukarıdaki tanımıyladır. h03 geçersizdir: beş ılık açılış boyunca (23:16:54–23:17:24Z) örnekleyicinin
-ardışık beş örneğinde `vmmem` (laboratuvar sanal makineleri) 1,01–1,14 mantıksal işlemci kullandı. M3'ün kuralında ardışık iki
+ardışık altı örneğinde (damgası aralığın içinde olanlar; örtüşme okumasıyla yedi, en çok 1,16) `vmmem` (laboratuvar sanal
+makineleri) 1,01–1,14 mantıksal işlemci kullandı (düzeltme, 2026-12-13: ilk yazım "ardışık beş örnek" diyordu; beş, ilk
+betiğin yazdığı örneklerin sayısıdır, dizinin ilk örneği 1,14 o listeye girmemişti). M3'ün kuralında ardışık iki
 örnekte ≥ 1 koşuyu atar. Bu yüzden dördüncü koşu (h04) yapıldı. h01, h02 ve h04 geçerlidir: üçü de bitti ve bütün alanlarını
 yazdı, pencereler yukarıdaki durumdaydı. Açılışlar sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabancı
 süreç yoktu. Yabancıların en yükseği: h01'de `vmmem` 0,32, `MsMpEng` 0,26, bir donanım yardımcı hizmeti 0,22; h02'de `MsMpEng`
-0,27, aynı hizmet 0,20; h04'te `MsMpEng` 0,27, aynı üreticinin iki hizmeti 0,23 ve 0,22. Durum değişikliğinden sonraki ilk koşu
+0,27, aynı hizmet 0,20; h04'te `MsMpEng` 0,27, aynı üreticinin iki hizmeti 0,23 ve 0,22. Bu bölümün iki kümede yazdığı
+yabancı yük tepeleri, damgası açılışların aralığına düşen örneklerle okunmuştur; örtüşme okumasıyla (3.4'ün okuması, özetlerin
+`maxLp`'si) motorun (`MsMpEng`) tepeleri daha yüksektir: m01 0,32, m02 0,39, m03 0,35, h01 0,28, h04 0,28 (h02'de ikisi de
+0,27); hepsi eşiğin ve 0,5'in altındadır (2026-12-13'te eklendi; okumaya göre ayrılan sayılar `docs/m4-runs/tools/README.md`'de).
+Durum değişikliğinden sonraki ilk koşu
 kuralı karar 5'in okumasıyladır: aracın saymadığı ilk açılış onu karşılar. h01, son kayıt dışı tanı koşusunun (t05, aynı
 yapılar) bitişinden 2 dk 30 sn sonra başladı; arada istemcinin denetimleri (`typecheck`, `lint`) koştu. Dört koşunun ve bu
 bölümün andığı tanı koşularının (t01–t05, s01, n01, f01; belleği okuyanlar okumalarıyla) örnekleyici özetleri
 `docs/m4-runs/desktop/<koşu>-cpu.json`'dadır; yargı betiği `docs/m4-runs/tools/validity.py`'dir, özetlerden yeniden kuran `judge.py`
 birinci kümedeki gibidir.
+
+*Bellek okuması ve yabancı süreç kuralı* (2026-12-13'te eklendi; liderin kararı, planın "Kapanış denetiminin düzeltmeleri"
+girdisi, karar 3). Kural iki kümede de bellek penceresine (beşinci ılık açılışın bitişinden koşunun sonuna) uygulanmaz: kural
+süreli bir pencereden alınan işlemci zamanıyla ilgilidir; bellek sayısı kendi süreç ağacımızın özel çalışma kümelerinin
+toplamıdır ve başka bir sürecin işlemci kullanımına bağlı değildir. Özetlere göre bellek penceresinde eşiğe varan yabancı süreç
+iki koşuda vardı: h02'de `vmmem` ardışık iki örnekte 1,16 ve 2,45 (23:10:07–12Z), h03'te `vmmem` altı örnekte 1,06–1,16
+(23:17:26–56Z; ilk dördü ve son ikisi ardışık). Öteki koşuların (m01–m03, h01, h04 ve belleği okuyan tanı koşuları) bellek pencerelerinde
+yoktur. Raporlar makinenin belleğinin büyüklüğünü (127 GB) ve boş belleği bellek penceresinin iki ucunda (`samples`'ın
+`availableMB`'si) yazar; bellek okunduğu andaki boş belleği yazmaz.
 
 **Yapılar.** Sunucu: bu dalın tabanında (`1cf4d18c`) `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0
 uyarı 0 hata, 21:53Z'de bitti. Sunucunun kaynakları birinci kümenin yapısınınkiyle aynıdır (`eb4f86b5..1cf4d18c` arasında
