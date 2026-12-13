@@ -307,7 +307,9 @@ koşunun yükleme evresini geçerli bırakmazdı (her koşuda evrede ≥ 1 olan 
 o karara dayanır.
 
 **Yabancı süreç kuralı nasıl uygulandı.** M3 kaydının 4.2'si evre başına, M3'ün yeniden alınmasındaki yargı betiğinden
-uyarlanan bir betikle (bu bölümün; depoda değildir, ham örnekler gibi) her koşunun `cpu.jsonl`'ine uygulandı (`sample-cpu.ps1`,
+uyarlanan bir betikle (`docs/m4-runs/tools/line8judge.py`; ham örnekler depoda değildir, her koşunun evre özeti
+`docs/m4-runs/line8/<koşu>-cpu.json`'dadır ve `docs/m4-runs/tools/judge.py` hükmü yalnız özetlerden yeniden kurar; araçların
+okuduğu ve kuramadıkları `docs/m4-runs/tools/README.md`'de) her koşunun `cpu.jsonl`'ine uygulandı (`sample-cpu.ps1`,
 5 sn'lik örnekler; bizim süreçler kimlikle ayrılır: SQL, iki arama süreci, sürücü, `load` ve bütün alt süreçleri, örnekleyiciler).
 Evreler: yükleme evresi `[nominalFromUtc, phaseToUtc)` (`generator.files.uploadPhase`), geri kalanı kararlı pencerenin geri
 kalanı (trafiğin başı + 2 dk ısınmadan 20 dk; iki parça). Bir örnek kapsadığı 5 sn bir evrenin aralığıyla örtüşürse o evrenindir.
@@ -563,7 +565,9 @@ ilk yazımı `vmmem` ve Windows Search'ü yükleri ne olursa olsun istisna sayı
 koşunun kararı değişmez: açılışlarda örnekleyicide `vmmem` en çok 0,47'dir. Üç koşu da geçerlidir: üçü de bitti ve bütün alanlarını yazdı, pencereler yukarıdaki durumdaydı, açılışlar
 sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabancı süreç yoktu (aracın kendi anlık örneklerinde
 istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
-gerekmedi.
+gerekmedi. Örnekleyicinin her koşudaki açılış ve bellek pencerelerinin özeti `docs/m4-runs/desktop/<koşu>-cpu.json`'dadır;
+yargı betiği `docs/m4-runs/tools/validity.py`'dir, `docs/m4-runs/tools/judge.py` hükmü yalnız özetlerden yeniden kurar (ham
+örnekler depoda değildir; `docs/m4-runs/tools/README.md`).
 
 **Satır 7: sağlandı**, belleği aşağıdaki koşulla ölçülmüş olarak (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`,
 2026-12-10). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
@@ -662,7 +666,9 @@ yazdı, pencereler yukarıdaki durumdaydı. Açılışlar sırasında örnekleyi
 süreç yoktu. Yabancıların en yükseği: h01'de `vmmem` 0,32, `MsMpEng` 0,26, bir donanım yardımcı hizmeti 0,22; h02'de `MsMpEng`
 0,27, aynı hizmet 0,20; h04'te `MsMpEng` 0,27, aynı üreticinin iki hizmeti 0,23 ve 0,22. Durum değişikliğinden sonraki ilk koşu
 kuralı karar 5'in okumasıyladır: aracın saymadığı ilk açılış onu karşılar. h01, son kayıt dışı tanı koşusunun (t05, aynı
-yapılar) bitişinden 2 dk 30 sn sonra başladı; arada istemcinin denetimleri (`typecheck`, `lint`) koştu.
+yapılar) bitişinden 2 dk 30 sn sonra başladı; arada istemcinin denetimleri (`typecheck`, `lint`) koştu. Dört koşunun ve bu
+bölümün andığı tanı koşularının (t01–t05, s01, n01, f01; belleği okuyanlar okumalarıyla) örnekleyici özetleri
+`docs/m4-runs/desktop/<koşu>-cpu.json`'dadır; yargı betiği ve özetlerden yeniden kuran `judge.py` birinci kümedeki gibidir.
 
 **Yapılar.** Sunucu: bu dalın tabanında (`1cf4d18c`) `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0
 uyarı 0 hata, 21:53Z'de bitti. Sunucunun kaynakları birinci kümenin yapısınınkiyle aynıdır (`eb4f86b5..1cf4d18c` arasında
