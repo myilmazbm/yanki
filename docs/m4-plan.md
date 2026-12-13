@@ -2432,6 +2432,20 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   bekletmediği (laboratuvar); yük altında bir kez düşen ve tek başına geçen bir sınama
   (`MigrationTests`, SQL'in 2 sn'de yanıt vermesini bekleyen sağlık denetimi): izleme listesinde.
 - **`main` doğrulandı** (2026-12-13 18:01Z, `40f7048d`: .NET 2.013 test ve 20 atlanan (sözleşme 150, bütünleştirme 869, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **CI ve masaüstü iş akışı, `a2c7141f`: baştan sona yeşil** (kabuğun senaryoları koşucuda geçti: `fallback` 65,9 sn,
+  `nowebview` 22,5 sn, bu makinede düşen `useraddress` 2,5 sn; kurulum, imza ve güncelleme turu da yeşil). `useraddress`'in
+  bu makinede düşmesi makineye özgüdür; nedeni aranmadı, izleme listesinde.
+- **CI `89d8eb37`'de kırmızıydı: eski bir sohbet sınaması, koşucunun yavaş SQL'i** (2026-12-13; masaüstü iş akışı yeşildi).
+  Düşen tek sınama `ConcurrentMixSeamTests`'in yüz aktörlü karışımıydı: koşucuda o anın deyimleri beş saniyeyi aştı (üç
+  düğümün günlüğü: konuşmanın satır kilidinde 2–4 sn bekleme, 363 ms'ye varan günlük yazması, 226 ms'lik sayfa okuması),
+  düğümler düzenleme, silme, tepki ve bir gönderime "kullanılamıyor" yanıtı verdi (olay 1091) ve sınama onay olmayan her
+  yanıtı hata sayar. Gönderim sohbet ya da SQL koduna dokunmamıştı (yalnız dosya deposu); aynı sınama aynı gün bu makinede
+  yük altında bir kez düşmüş, tek başına geçmişti. Ürünün yanıtı protokolün yanıtıdır (istemci aynı kimlikle yeniden
+  gönderir); yanlış olan sınamadır: istemci gibi davranmıyor. **Liderin kararı:** (1) düşen iş yeniden koşturuldu ve geçti
+  (ikinci deneme yeşil); (2) sınama istemci gibi yeniden dener ve yeniden denemenin hiçbir şeyi kaybettirmediğini ya da iki
+  kez uygulamadığını da doğrular, bugün eklenen ağır dosya sınamalarının koşucuda bu sınamayla aynı anda koşup koşmadığına
+  bakılır (paket `m4-ci-mix-flake`); (3) düzeltme birleşene kadar `main`'e gönderim yapılmaz (her kırmızı koşu sahibe bir
+  e-posta demektir).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
