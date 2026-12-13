@@ -11,22 +11,22 @@
     <PackageVersion Include="Grpc.Tools" Version="2.83.0" />
     <PackageVersion Include="Grpc.AspNetCore" Version="2.83.0" />
     <PackageVersion Include="Grpc.Net.Client" Version="2.83.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-    <!-- Pinned to the version Microsoft.EntityFrameworkCore.SqlServer 10.0.15 resolves to, so the
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <!-- Pinned to the version Microsoft.EntityFrameworkCore.SqlServer 10.0.16 resolves to, so the
          data layer and the EF provider always agree on one Microsoft.Data.SqlClient. -->
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.7" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
     <PackageVersion Include="Serilog.Sinks.EventLog" Version="4.0.0" />
@@ -38,17 +38,17 @@
     <!-- M1 identity (m1-foundation): appended, keep alphabetical inside this block. The
          IdentityModel pin lifts the 8.19.x the OpenIdConnect handler references to the current
          patch level; the handler accepts any 8.x. -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
     <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.23.0" />
-    <PackageVersion Include="System.DirectoryServices.Protocols" Version="10.0.15" />
+    <PackageVersion Include="System.DirectoryServices.Protocols" Version="10.0.16" />
     <!-- M2 (m2-contracts-seams): appended, keep alphabetical inside this block. Every package the
          wave-1 packages need is added here once; wave 1 does not touch this file (docs/m2-plan.md
          section 4). FsCheck.Xunit 3.x is the line that targets xunit 2.x. -->
     <PackageVersion Include="FsCheck" Version="3.6.0" />
     <PackageVersion Include="FsCheck.Xunit" Version="3.6.0" />
     <PackageVersion Include="Grpc.AspNetCore.Server" Version="2.83.0" />
-    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Logging" Version="10.0.16" />
     <!-- M3 (m3-search-spike, first step): appended, keep alphabetical inside this block. Lucene.NET 4.8 has
          been a prerelease line for years; every Lucene.Net* package is pinned to the same prerelease. The
          Lucene.Net.Analysis.Common "4.9.0" entry on nuget.org is an unrelated, dependency-less upload and is
@@ -57,5 +57,10 @@
     <PackageVersion Include="Lucene.Net.Analysis.Common" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.Misc" Version="4.8.0-beta00018" />
     <PackageVersion Include="Lucene.Net.Queries" Version="4.8.0-beta00018" />
+    <!-- GHSA-jhxf-6qff-p2jg (2026-12-10, fixed in 10.0.16): Microsoft.IdentityModel.Tokens 8.x references
+         Microsoft.Bcl.Cryptography 10.0.2. Transitive pinning is off, so this version takes effect through
+         the direct reference in Yanki.Identity, so only in graphs that reference Yanki.Identity; a project
+         that brings in the token library without it restores 10.0.2, and NuGet's audit fails it. Drop both when the token library references a fixed version itself. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>
