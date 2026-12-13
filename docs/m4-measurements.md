@@ -1361,13 +1361,18 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
   hazır kaldı, dosya uçları 503 verdi, sohbet sürdü, kesintide (ilk 503'ten sonra) hiçbir parça baytı gitmedi, pay dönünce
   yükleme kendiliğinden sürdü, düğüm yeniden başlatılmadı. Gösterilmeyen (2026-12-13'te tamamlandı; bölüm 12'nin
   gösterdikleri listeden çıktı): DFS ad alanı ve hedef değişimi; gMSA'nın erişimi; düğüm makinesinin kendisinin gitmesi;
-  birden çok düğüm. Yanıt vermeyen dosya sunucusu ve yedek sırasının gerçek payda koşusu artık gösterildi (12.2, 12.5).
+  birden çok düğüm; açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1); dosya sunucusu sessizken aynı anda çok
+  sayıda dosya isteği (her biri beklerken havuzdan bir iş parçacığı tutar; 12.2 (1), 12.7). Bağlantılarını kaybedip sessiz
+  kalan bir dosya sunucusu, aynı anda en çok iki bekleyen dosya isteğiyle, ve yedek sırasının gerçek payda koşusu artık
+  gösterildi (12.2, 12.5).
 - **Satır 3, K8**: gerçek tarayıcı kanıtı verdi, kendiliğinden yeniledi, temiz dosyalar 1 MiB ve 100 MiB'da temiz bitti,
   sınama metnini ürünün kendi taraması zararlı bitirdi (kanıtla ve kanıtsız), gerçek zamanlı koruma kararı önce verdiğinde
   ürün onu belgelenen zararlı yolundan kaydetti. Gösterilmeyen (2026-12-13'te tamamlandı): 4323 (takılan kanıt çağrısı,
   Defender'a dokunmayı ister); gerçek zamanlı koruma kapalıyken ya da edilgen kipteyken sağlayıcının yanıtı (bir Defender
   anahtarı ister, kimse izin vermedi); sağlayıcının bir arabelleğin **içindeki** zararlı içeriği bulduğu: sınama metni
-  128 MiB'lık bir arabelleğin sonundayken bulunmadı ve dosya "temiz" bitti (12.3). Sağlayıcı çağrısının 1 MiB ve 100 MiB'daki
+  128 MiB'lık bir arabelleğin sonundayken bulunmadı ve dosya "temiz" bitti (12.3); tavanın üstündeki bir dosyaya ne olduğu ve
+  sağlayıcının bu motorda (1.1.26110.6) 128 MiB'ın üstündeki arabelleği hâlâ okumadan geçirip geçirmediği (tavan ön çalışmanın
+  geliştirme makinesindeki ölçümüne dayanır ve bu motorla yeniden ölçülmedi; 12.3, 12.6). Sağlayıcı çağrısının 1 MiB ve 100 MiB'daki
   süresi ve geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu artık gösterildi (12.3, 12.4).
 
 ### 11.6 Görülen ürün kusurları ve açıklar (lidere bildirildi)
@@ -1485,16 +1490,24 @@ düğüm logunun istek satırlarından.
 | Yükleme kendiliğinden sürdü | Parça 1 kuraldan 24,5 sn sonra yeniden gitti, 204; dosya mesajı öteki kişiye 87,8 sn'de (12 parçanın her biri ~5 sn sürdü; tanı) | Açma 201 31 sn sonra, mesaj 31,6 sn'de |
 | Sonra | Önceki 1 MiB'lık dosya 200, SHA-256 aynı; iki dosya da temiz | Aynı |
 
-Okunan. (1) **Sohbet sessizlikten etkilenmedi**: mesaj süreleri sessizlik öncesiyle aynı aralıkta ve hepsi sessizliğin
-içinde (kural eklendikten sonra, kaldırılmadan önce) gönderildi; dosya istekleri beklerken de. Hazır olma 200 kaldı,
-`/readyz` ve `/healthz` kendi süresinde yanıt verdi (yarım saniyelik iki tek an dışında), iş parçacığı havuzunda birikme
-yok. Bu koşularda sohbeti, hazır olmayı ya da sessizlik bittikten sonra süren bir beklemeyi gösteren bir ürün kusuru
-görülmedi. (2) Denetim belgelendiği gibi çalıştı: 5 sn'lik zaman aşımıyla düştü (`step Timeout`) ve düğüm bir denetim
+Okunan. (1) **Aynı anda en çok iki bekleyen dosya isteğiyle sohbet sessizlikten etkilenmedi**: mesaj süreleri sessizlik
+öncesiyle aynı aralıkta ve hepsi sessizliğin içinde (kural eklendikten sonra, kaldırılmadan önce) gönderildi; dosya istekleri
+beklerken de. Hazır olma 200 kaldı, `/readyz` ve `/healthz` kendi süresinde yanıt verdi, iki tek an dışında: (a)'da
+sessizliğin 4,2. sn'sinde (indirmenin açılışı bloklanmaya başladıktan hemen sonra) ikisi de 520 ms sürdü, `/readyz`'in kendi
+denetimleri 0,6 ms; yani istek işlenmeden önce bekledi. (b)'de 26,4. sn'de (yükleme açılışının beklediği sırada) 573 ms sürdü,
+bunun 564 ms'i SQL denetimiydi. Ortanca 4–5 ms'dir; iş parçacığı havuzunun kuyruğu (b)'de bir an 9'a çıktı. Bunlar iş
+parçacığı havuzunun kısa bir sıkışmasının ilk izleridir: payın dosyaları eşzamanlı açılır (`ShareBlobStore`: `File.OpenHandle`
+ve `FileStream`'in kurucusu; hata yolunda yazıcının kapatılması da eşzamanlıdır), yani sessiz bir payda dosya açan (ya da kapatan) her istek
+SMB beklediği sürece havuzdan bir iş parçacığı tutar. Sohbet 15 sn'de bir örneklendi; yarım saniyelik bir duraklamayı göremezdi.
+**Aynı anda çok sayıda dosya isteği beklerken** (meşgul bir düğümde, düğüm payın gittiğini öğrenmeden önceki 12–20 sn'de)
+sohbetin ve hazır olmanın etkilenmediği gösterilmedi (12.6, 12.7). Bu koşularda sohbeti, hazır olmayı ya da sessizlik
+bittikten sonra süren bir beklemeyi gösteren bir ürün kusuru görülmedi. (2) Denetim belgelendiği gibi çalıştı: 5 sn'lik zaman aşımıyla düştü (`step Timeout`) ve düğüm bir denetim
 aralığı artı zaman aşımı içinde (11,9 ve 18,6 sn) "erişilemez"e geçti. (3) **Ama düğüm bunu öğrenene kadar paya dokunan
 dosya istekleri SMB'nin kendi süresi kadar bekledi** (indirme açma 30–33 sn, yükleme açma 18,6 sn, parçanın yazması 16,6 sn,
 parça isteğinin tamamı 37 sn) ve sonra 503 aldı; `docs/operations.md` 13.2'deki "o bekleyişi istekler değil denetim öder"
 sözü bu ilk saniyeler için doğru değildi (düzeltildi). Düğüm bildikten sonra dosya istekleri 503'ü hemen alır. Bu bekleyiş
-yalnız o anda paya dokunan istekleri tutar; bu koşularda aynı anda en çok iki istek bekledi. (4) Dönüşte düğüm bir koşuda
+o anda paya dokunan istekleri ve her biri için havuzdan bir iş parçacığını tutar (1); bu koşularda aynı anda en çok iki istek
+bekledi. (4) Dönüşte düğüm bir koşuda
 5,0 sn'de, ötekinde 26,5 sn'de (bir denetim aralığından uzun) öğrendi; belge "en geç bir denetim aralığında" diyordu
 (düzeltildi: dönüşten sonraki ilk denetim de zaman aşımına düşebilir). İstemcinin bekleyişi buna en çok bir bekleme aralığı
 ekler (bu koşularda 24,5 ve 4 sn). (5) `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: sessizliğin başında 6,9 ve
@@ -1597,15 +1610,20 @@ gitti. Log yedeği zinciri gösterilmedi.
 - Sağlayıcının bir arabelleğin içindeki zararlı içeriği bulması (12.3): zararsız sınama metniyle gösterilemez.
 - Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); takılan kanıt çağrısı (4323).
 - Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
+- Dosya sunucusu sessizken aynı anda çok sayıda dosya isteği: her biri beklerken havuzdan bir iş parçacığı tutar (12.2 (1));
+  bu turda aynı anda en çok iki istek bekledi.
 - DFS ad alanı ve hedef değişimi; birden çok düğüm; gMSA (hizmet LocalSystem).
 
 ### 12.7 Lidere bildirilenler
 
 1. **Tavanda sınama metni bulunmadı, dosya "temiz" bitti** (12.3): kriter 3'ün ve risk 6'nın laboratuvar karşı önlemi bu
    yoldan gösterilemez; sağlayıcının okuduğu yalnız süreden görünür. Karar liderindir (kriterin dili ya da başka bir kanıt).
-2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler (12.2 (3)): ürün kusuru değil (sohbet, hazır
-   olma, iş parçacığı havuzu etkilenmedi; bekleyen istekler sessizlikle bitti), belge düzeltildi. İstenirse: düğüm bir dosya
-   çağrısının kendi süre sınırını aşmasını da "erişilemez" sayabilir.
+2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler ve her biri bu sürede havuzdan bir iş parçacığı
+   tutar (12.2 (1), (3)). Aynı anda en çok iki bekleyen istekle sohbet ve hazır olma etkilenmedi, ama `/readyz`'in iki
+   yarım saniyelik yanıtı ve havuz kuyruğunun 9'a çıkması sıkışmanın ilk izleridir; meşgul bir düğümde çok sayıda eşzamanlı
+   dosya isteğiyle sohbetin durmadığı **gösterilmedi**, bu yüzden "ürün kusuru değil" denemez. Karar liderindir: eşzamanlı
+   istekli bir koşu mu, ürün değişikliği mi (paya açma ve yazmayı denetimin zaman aşımıyla sınırlamak, ya da bir dosya çağrısı
+   bu süreyi aşınca payı hemen "erişilemez" saymak), ya da ikisi. Belge (`docs/operations.md` 13.2) yalnız gösterileni söyler.
 3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)); belge düzeltildi.
 4. **`main` bugün derlenmiyor**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düşer, `Microsoft.Bcl.Cryptography`
    10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil.

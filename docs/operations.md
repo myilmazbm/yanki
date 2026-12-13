@@ -1898,8 +1898,11 @@ sürecin açık bıraktığı 4000'i kapatır; bir 4000'i o düğümün bir sonr
 uzun bloklanabilir). Düğüm bunu bildikten sonra dosya istekleri 503'ü hemen alır; ama yanıt vermeyen bir dosya sunucusunda
 düğüm bir denetim aralığı artı zaman aşımı içinde öğrenir ve **o ana kadar paya dokunan istekler SMB'nin kendi süresi kadar
 bekler**, sonra 503 alır (laboratuvar, 2026-12-13: düğüm 11,9 ve 18,6 sn'de öğrendi; o arada bir indirmenin açılışı 30–33 sn,
-bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi; sohbet, `/readyz` ve iş parçacığı havuzu etkilenmedi,
-`docs/m4-measurements.md` §12.2). `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: aynı durumda 7–10 sn
+bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi; aynı anda en çok iki bekleyen dosya isteğiyle sohbet ve
+`/readyz` etkilenmedi, `docs/m4-measurements.md` §12.2). Düğüm paydaki dosyayı eşzamanlı açar: bekleyen her istek bu sürede
+iş parçacığı havuzundan bir iş parçacığı tutar. Meşgul bir düğümde sessiz bir dosya sunucusu karşısında aynı anda çok sayıda
+dosya isteğinin sohbeti ve hazır olmayı etkilemediği gösterilmedi (laboratuvarda iki istekle `/readyz` bir an yarım saniye
+sürdü). `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: aynı durumda 7–10 sn
 bekleyip `Root` dedi. Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
 davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir; o
 düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yoktur, §14.4).
