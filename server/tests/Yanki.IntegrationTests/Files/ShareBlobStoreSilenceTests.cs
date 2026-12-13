@@ -76,15 +76,19 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         await writer.WriteAsync(0, new byte[8192], ct);
         Stream reader = await store.OpenReadAsync(key, ct);
 
+        // Each call starts on a pool thread, as a request's does, and is given its limit plus 2 s: a store that issued on the
+        // caller's thread would leave that thread blocked until the silence ends (the test fails, it does not hang).
         silence.Begin(blockIo: true);
         var clock = Stopwatch.StartNew();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.WriteAsync(8192, new byte[4096], ct));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => Task.Run(async () => await writer.WriteAsync(8192, new byte[4096], ct), ct)
+            .WaitAsync(Limit + TimeSpan.FromSeconds(2), ct));
         Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
         Assert.Equal(FileShareState.Unavailable, status.State);
         Assert.Equal(ShareProbeStep.Timeout, status.TakeCallOutage()?.FailedStep);
 
         clock.Restart();
-        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => _ = await reader.ReadAsync(new byte[4096], ct));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => Task.Run(async () => _ = await reader.ReadAsync(new byte[4096], ct), ct)
+            .WaitAsync(Limit + TimeSpan.FromSeconds(2), ct));
         Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
 
         // Both issuing calls really blocked, each on a worker that stays counted until it returns; none on the pool.

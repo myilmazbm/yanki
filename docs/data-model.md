@@ -509,7 +509,8 @@ eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeri
   hiç oluşturmaz.
 - **Her çağrının sınırı vardır** (`ShareProbeTimeoutSeconds`): sınırı aşan çağrı da kesintidir
   (`BlobStoreUnavailableException`, durum erişilemez, adım `Timeout`). Çağrılar çağıranın iş parçacığında değil deponun sınırlı
-  işçilerinde koşar (`Yanki:Files:ShareCallWorkers`); okuma ve yazma iş parçacığı tutmayan G/Ç'dir, çağrı başına en çok 1 MiB.
+  işçilerinde koşar (`Yanki:Files:ShareCallWorkers`); okuma ve yazma iş parçacığı tutmayan G/Ç'dir, çağrı başına en çok 1 MiB,
+  ve onları başlatan çağrı da bir işçide yapılır (eşzamanlı tamamlanan bir yazma isteği değil işçiyi tutar, sınırı vardır).
   Okuma akışının uzunluğu açıldığı andaki uzunluktur ve akış yalnız eşzamansız okunur. Çağıranı gittikten sonra dönen bir
   çağrının sonucu atılır (geç açılan dosya kapatılır, geç gelen hata payı işaretlemez); geç tamamlanan bir oluşturma ya da
   yerine alma payda bir nesne bırakabilir, kuralları değişmez (oturumsuz geçici nesneyi süpürücü kaldırır, yerine alma

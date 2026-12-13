@@ -1922,10 +1922,23 @@ diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi 
 `Yanki:Files:ShareCallWorkers`'tır (64). Payın denetimi (düğümün 15 sn'lik denetimi ve `doctor`'ınki) bu sınırın dışında
 **kendi işçisinde** koşar: isteklerin dolu kuyruğu bir denetimi ne geciktirir ne düşürür; denetim payı ölçer, kuyruğu değil.
 Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç olarak istenir, her çağrı
-en çok 1 MiB. **Doğrulanmadı:** Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) G/Ç iş parçacığı
+en çok 1 MiB; G/Ç'yi **başlatan çağrı da** isteğin iş parçacığında değil, dosyanın açıldığı yoldaki bir işçide yapılır
+(isteklerinki ya da denetiminki). Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) iş parçacığı
 tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir; SMB istemcisinin susan bir sunucuya karşı böyle davranıp
-davranmadığı ölçülmedi. Davranıyorsa yoldaki bir parçanın yazması isteğin iş parçacığını SMB'nin kendi süresince tutar ve
-sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarında sayılacak, aşağıda "Sessizlikte ne okunur"). Her
+davranmadığı bilinmiyor, ama artık sonucu değiştirmez: G/Ç beklemeye geçerse işçi hemen serbest kalır ve tamamlanma iş
+parçacığı tutmadan beklenir; çağrı eşzamanlı takılırsa takılan isteğin değil işçinin iş parçacığıdır, yani öteki çağrılar
+gibi işçi sayısına ve `workers_in_use`'a sayılır, sınırda 503 verdirir ve payı işaretler (başlatma ile tamamlanma birlikte
+tek bir sınırın içindedir). Boş işçi bulamayan bir okuma ya da yazma payı işaretlemez ve dosyayı bozuk saymaz; sınırı aşan
+bir okuma ya da yazmadan sonra o dosyaya bir daha dokunulmaz. Sınırı aşan bir yazma, isteğe 503 verildikten sonra da
+payda tamamlanabilir (parça yinelenebilir, kuralları değişmez). Bu makinede, başlatan çağrıyı yapay olarak eşzamanlı
+bekleten bir depoyla gösterildi (2026-12-13, `m4-share-writes`; 200 dosya isteği, 10 sn sessizlik, 2 sn sınır; aynı
+makine, sayılar tanı amaçlıdır): 50 yazma başlatırken takıldı, hepsi işçide, hiçbiri havuzda; sohbetin onayı en çok 1,9 ms,
+her dosya isteği 503'ünü en geç 2,05 sn'de aldı, pay tarafından tutulan iş parçacığı en çok 65 (64 işçi ve denetiminki),
+düğüm kendiliğinden toparlandı. Aynı sınama bu düzeltmeden önceki yapıda düşer: 45 yazma havuzun iş parçacığını tuttu,
+sohbetin onayı ve hazır olma ucu 8,7 sn'ye çıktı, havuz kuyruğu 263 oldu, parçalar yanıtlarını 10 sn sonra aldı.
+**Laboratuvara kalan:** gerçek susan bir SMB sunucusu çok istekle hâlâ görülmedi; SMB istemcisinin uzatan yazmayı
+gerçekten eşzamanlı tamamlayıp tamamlamadığı ve çağrıların gerçek bekleme süreleri laboratuvarın çok istekli tekrarında
+sayılacak (aşağıda "Sessizlikte ne okunur"). Her
 çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
 - Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
@@ -1952,7 +1965,12 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   `ShareProbeTimeoutSeconds` büyütülür (sınır onunla birlikte büyür).
 - İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
-  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Uzun çağrı bir parçanın
+  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Okuma ve yazmanın da
+  işçide başlatılması (`m4-share-writes`, altışar koşu, dosya önbelleğinden) 1 MiB'lık okumaya yaklaşık 20–30 µs ekler
+  (51–59 µs'ten 66–103 µs'e), var olan baytların üzerine 1 MiB'lık yazmaya benzer bir pay (52–112 µs'ten 69–145 µs'e),
+  dosyayı uzatan yazma saçılımın içinde kaldı (254–346 µs; 270–365 µs); 100 MiB'lık yükleme değişmedi (187–216 ms; 197–241
+  ms, ilk koşular hariç), indirme 64 KiB'lık okumalarla yaklaşık 1.600 geçiş yapar ve önbellekten 111–138 ms'den 132–178
+  ms'e çıktı (saniyede yaklaşık 600 MiB'ın üzerinde; bir SMB bağlantısının çok üstünde). Uzun çağrı bir parçanın
   diske boşaltılmasıdır (parça başına bir; SMB'de yüzlerce milisaniye sürebilir): işçiler aynı anda en çok işçi sayısı
   kadar boşaltma taşır, yani saniyede yaklaşık işçi sayısı ÷ boşaltma süresi kadar parça (64 işçi, 500 ms: 128 parça/sn;
   çıkış kriterinin 8. satırının yükü saniyede yaklaşık on altı 8 MiB parçadır). **Varsayılan 64**, çünkü sınır fırtınada
@@ -1968,6 +1986,12 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   | 50 | +500 ms | 507–530 ms | 516 / 546 ms | 0 | 51 + 1 |
   | 200 | +200 ms | 208–224 ms | 671 / 984 ms | 0 | 64 + 1 |
   | 200 | +500 ms | 516–526 ms | 1.574 / 2.606 ms | 0 | 64 + 1 |
+
+  Aynı ölçüm okuma ve yazmanın işçide başlatılmasından sonra (`m4-share-writes`) her satır için üçer kez yinelendi, bir de
+  her yazmaya, başlatan iş parçacığını tutan 10 ms'lik eşzamanlı bir gecikme eklenerek (sağlıklı bir payın eşzamanlı
+  tamamladığı yazma): 24 koşunun hepsinde 15 denetimin 15'i geçti (en çok 334 ms), hiçbir istek işçi yokluğundan 503 almadı,
+  depo iş parçacığı en çok 64 + 1; gecikmeli yazmaların hiçbiri havuzun iş parçacığında olmadı (düzeltmeden önce hepsi
+  havuzdaydı), parçaların p99'u en çok 2,7 sn (200 istemci, 500 ms).
 
   Denetimin süresi yalnız kendi boşaltmasıdır, istek sayısından bağımsızdır (eski düzende, 16 işçi ve ortak sırayla, 200
   istemci ve 500 ms'de her denetim düşmüş, 38 istek işçi yokluğundan 503 almıştı). **Ne zaman değiştirilir:** sağlıklı ama
@@ -1986,8 +2010,8 @@ kendisi büyütür. Yerelde 200 isteklik 20 sn'lik koşuda havuz sessizlikten ö
 parçacığıydı ve hiçbir pay çağrısı havuzun iş parçacığında beklemiyordu; 10 sn'lik
 koşuda 41'den 44'e çıktı (bu artışın bir kısmı testin aynı süreçteki HTTP istemcilerinden de gelebilir). Havuz boşta kalan
 iş parçacıklarını da hemen bırakmaz: 20 sn'lik koşuda istekler 503'lerini aldıktan sonra sessizlik sürerken sayı 44'te
-kaldı, kuyruk en çok 4'tü. Bir çağrının isteğin iş parçacığını tuttuğunun (yukarıdaki doğrulanmamış nokta) işareti
-sayının kendisi değil, istekler 503'lerini aldıktan sonra sessizlik sürerken **kuyruğun boşalmaması ve sayının saniye
+kaldı, kuyruk en çok 4'tü. Bir çağrının isteğin iş parçacığını tuttuğunun (yapı gereği olmamalı; laboratuvar yine de
+bakar) işareti sayının kendisi değil, istekler 503'lerini aldıktan sonra sessizlik sürerken **kuyruğun boşalmaması ve sayının saniye
 saniye artmaya devam etmesidir** (havuz aç kaldığında iş parçacığı ekler). Laboratuvar karşılaştırma için aynı istek
 dalgasını önce sağlıklı bir paya gönderip havuzun sayısını ve kuyruğunu aynı biçimde okur; sessizlikteki okumayı o
 koşuyla karşılaştırır.
