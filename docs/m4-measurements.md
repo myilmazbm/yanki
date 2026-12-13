@@ -566,8 +566,9 @@ koşunun kararı değişmez: açılışlarda örnekleyicide `vmmem` en çok 0,47
 sırasında örnekleyicinin örneklerinde 0,5 mantıksal işlemciye varan yabancı süreç yoktu (aracın kendi anlık örneklerinde
 istisnalardan başka en yükseği ~0,51, m02; ayrıntı aşağıda). Geçersiz koşu olmadı; dört ve beşinci koşu
 gerekmedi. Örnekleyicinin her koşudaki açılış ve bellek pencerelerinin özeti `docs/m4-runs/desktop/<koşu>-cpu.json`'dadır;
-yargı betiği `docs/m4-runs/tools/validity.py`'dir, `docs/m4-runs/tools/judge.py` hükmü yalnız özetlerden yeniden kurar (ham
-örnekler depoda değildir; `docs/m4-runs/tools/README.md`).
+bu bölüm koşuları `docs/m4-runs/tools/cpusum.py` ile yargıladı (`validity.py` ikinci kümenin betiğidir), `docs/m4-runs/tools/judge.py`
+hükmü yalnız özetlerden yeniden kurar (ham örnekler depoda değildir; girdileri ve özetlerle ayrılan sayılar
+`docs/m4-runs/tools/README.md`'de).
 
 **Satır 7: sağlandı**, belleği aşağıdaki koşulla ölçülmüş olarak (planın "Liderin ölçüm kararları" girdisi, `docs/m4-plan.md`,
 2026-12-10). Açılış: üç koşunun ılık açılış ortancaları 0,724, 0,695, 0,717 sn; en kötüsü **0,724 sn** (m01; sınır
@@ -654,7 +655,7 @@ belleğin (zaman çizelgesinin penceresinin) bellek okunurken kaç mesaj tuttuğ
 sayfa 1,5 ölçekte 800×534 CSS px). Kayıtlı koşularda araç, satırında bir `img` öğesi olan resmi "çizildi" saydı; öğe önizlemenin kaynağı olunca
 konur, pikselleri o an çözülmüş olmayabilir. Bu yüzden "20'nin 20'si" WebView2'nin çözüp tuttuğu resmi fazla gösterebilir.
 Araç bu kayıttan sonra resmi yalnız pikselleri çözülünce (`complete` ve `naturalWidth > 0`) sayar; kayıtlı koşular yeniden
-alınmadı. Değişmiş araçla bir tanı koşusu (f01, kayda girmez, yalnız karalama klasöründe; aynı yapılar, sınama düğümü,
+alınmadı. Değişmiş araçla bir tanı koşusu (f01, kayda girmez; ham örnekleri karalama klasöründe, örnekleyici özeti `docs/m4-runs/desktop/f01-cpu.json`; aynı yapılar, sınama düğümü,
 2026-12-09 23:48–23:58Z) yirmi resmin yirmisini çözülmüş saydı (dördünde beş saniye beklenip geçildi, sonra çizildiler),
 açılışta 0,760 sn, bellekte 183,4 MB okudu: kayıtlı koşuların aralığındadır. Konuşma başına geri gidip dönmek 21–23 sn, beşincide resimlerle 37–47 sn sürdü. Mesajları ve
 resimleri yazmak koşu başına 343–353 sn sürdü; bu süre ölçülen aralıkların dışındadır (açılışlardan önce).
@@ -668,7 +669,8 @@ süreç yoktu. Yabancıların en yükseği: h01'de `vmmem` 0,32, `MsMpEng` 0,26,
 kuralı karar 5'in okumasıyladır: aracın saymadığı ilk açılış onu karşılar. h01, son kayıt dışı tanı koşusunun (t05, aynı
 yapılar) bitişinden 2 dk 30 sn sonra başladı; arada istemcinin denetimleri (`typecheck`, `lint`) koştu. Dört koşunun ve bu
 bölümün andığı tanı koşularının (t01–t05, s01, n01, f01; belleği okuyanlar okumalarıyla) örnekleyici özetleri
-`docs/m4-runs/desktop/<koşu>-cpu.json`'dadır; yargı betiği ve özetlerden yeniden kuran `judge.py` birinci kümedeki gibidir.
+`docs/m4-runs/desktop/<koşu>-cpu.json`'dadır; yargı betiği `docs/m4-runs/tools/validity.py`'dir, özetlerden yeniden kuran `judge.py`
+birinci kümedeki gibidir.
 
 **Yapılar.** Sunucu: bu dalın tabanında (`1cf4d18c`) `dotnet build server/Yanki.slnx -c Release -m:1 -p:NodeReuse=false`, 0
 uyarı 0 hata, 21:53Z'de bitti. Sunucunun kaynakları birinci kümenin yapısınınkiyle aynıdır (`eb4f86b5..1cf4d18c` arasında
@@ -729,8 +731,8 @@ koşular bu üç değişikliği birbirinden ayırmaz. Kayıt dışı iki tanı k
 Buna göre iki küme arasındaki açılış farkının (en kötülerde 45 ms) çoğu tohumdan gelmez: birinci kümenin koşulu bu yapılarla
 ve bu saatte 0,742 sn okudu (birinci kümenin en kötüsü 0,724). Uzun geçmişli tohumla ürün düğümü n01'de 11 ms, sınama düğümüyle
 kayıtlı en kötü (h02) 27 ms daha yüksektir. Tek koşuların bu farkları ölçüm gürültüsünden ayırmaya yetmediği de yazılır. Kayıtlı koşulardan önceki tanı koşuları
-t01–t05 de kayda girmez; yalnız karalama klasöründe dururlar (oradaki klasör adları `d01`–`d05`'tir; bölüm 6'daki kesinti
-koşuları d01–d05 başka koşulardır). Üçü belleği okudu, aynı tohumla ve resimlerle, henüz commit'lenmemiş araçla: t03 214,2 MB
+t01–t05 de kayda girmez; ham örnekleri karalama klasöründedir (oradaki klasör adları `d01`–`d05`'tir; bölüm 6'daki kesinti
+koşuları d01–d05 başka koşulardır), örnekleyici özetleri `docs/m4-runs/desktop/<koşu>-cpu.json`'dadır. Üçü belleği okudu, aynı tohumla ve resimlerle, henüz commit'lenmemiş araçla: t03 214,2 MB
 (tekerlek 1200 px'lik adımlarla döndü, satırlar atlandı; 20 resmin 4'ü çizildi), t04 220,4 MB (resim beklemesi görünürdeki
 değil belgedeki satırlara bakıyordu; 20'nin 2'si çizildi), t05 178,1 MB (kayıtlı koşulardaki 250 px / 100 ms adımlar ve görünürdeki resimde
 durma; 20'nin 20'si). Araç resimler çizilsin diye değiştirildi, bellek için değil; sayı geçmişin nasıl kaydırıldığıyla yaklaşık
