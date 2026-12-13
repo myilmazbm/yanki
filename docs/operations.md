@@ -1933,9 +1933,12 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
   Sonraki istekler paya dokunmadan 503'ü hemen alır.
 - **"Boş işçi yok" hiçbir zaman pay hakkında bir kanıt değildir.** Boş işçi bulamayan bir istek çağrısı iş parçacığı
   tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez, olay yazmaz (paya sorulmadı). Denetimin işçisi
-  yalnız önceki bir denetimin sınırı aşıp hâlâ dönmeyen çağrısı tutuyorsa dolu olur (pay o an zaten erişilemez
-  sayılmıştır); o zaman sonraki denetim beklemez, paya dokunmaz ve "çalışamadı" der: düğüm durumu, olayları ve
-  `file_share_checks` satırını olduğu gibi bırakır, `doctor` aynı durumda Warning verir ("tekrar çalıştırın"). Yani paya
+  yalnız önceki bir denetimin sınırı aşıp hâlâ dönmeyen çağrısı (ya da o çağrının arkasında bekleyen tanıtıcı kapatması)
+  tutuyorsa dolu olur (pay o an zaten erişilemez sayılmıştır); denetim kendi kapatmalarını da sınırı içinde bekler, pay
+  erişilemez sayılırken bile arka plana bırakmaz, yani işçisini sayılmayan bir işle meşgul etmez. İşçi doluyken sonraki
+  denetim kuyrukta beklemez, paya dokunmaz ve "çalışamadı" der: düğüm durumu, olayları ve `file_share_checks` satırını
+  olduğu gibi bırakır, `doctor` aynı durumda Warning verir ("tekrar çalıştırın"). Denetimin kendi kapatması sınırı aşarsa
+  o denetim zaman aşımı (`Timeout`) bildirir: susan payla kendisi karşılaşmıştır. Yani paya
   dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi denetimden önce, ilk aşan
   çağrıda öğrenir.
 - Susan sunucu en çok işçi sayısı kadar, artı denetimin işçisi, iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
@@ -1977,9 +1980,17 @@ sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarınd
 (`dotnet.thread_pool.queue.length`); deponun işçileri `Yanki.Files` ölçerinde `yanki.files.share.workers_in_use` (anlık değer,
 `lane`: `requests` en çok `ShareCallWorkers`, `check` denetimin işçisi, 0 ya da 1). Üçü de `dotnet-counters`'ın kullandığı
 EventPipe sağlayıcısıyla okunur (laboratuvar kaydının ölçüm aracı, `docs/m4-measurements.md`). Dakikalık serilerde (§12.1)
-yalnız havuzun kuyruğu vardır (`threadpool.queue_length`). Susan bir sunucuda `requests` sınıra çıkar, havuzun iş
-parçacıkları ve kuyruğu yerinde kalır; havuzun iş parçacıkları da artıyorsa bir çağrı isteğin iş parçacığında bekliyor
-demektir (yukarıdaki doğrulanmamış nokta).
+yalnız havuzun kuyruğu vardır (`threadpool.queue_length`). Susan bir sunucuda `requests` sınıra çıkar. Havuzun iş
+parçacığı sayısının sessizliğin başında artması tek başına bir şey kanıtlamaz: aynı anda gelen yüzlerce istek havuzu
+kendisi büyütür. Yerelde 200 isteklik 20 sn'lik koşuda havuz sessizlikten önce 11, sessizliğin ilk örneğinde 44 iş
+parçacığıydı ve hiçbir pay çağrısı havuzun iş parçacığında beklemiyordu; 10 sn'lik
+koşuda 41'den 44'e çıktı (bu artışın bir kısmı testin aynı süreçteki HTTP istemcilerinden de gelebilir). Havuz boşta kalan
+iş parçacıklarını da hemen bırakmaz: 20 sn'lik koşuda istekler 503'lerini aldıktan sonra sessizlik sürerken sayı 44'te
+kaldı, kuyruk en çok 4'tü. Bir çağrının isteğin iş parçacığını tuttuğunun (yukarıdaki doğrulanmamış nokta) işareti
+sayının kendisi değil, istekler 503'lerini aldıktan sonra sessizlik sürerken **kuyruğun boşalmaması ve sayının saniye
+saniye artmaya devam etmesidir** (havuz aç kaldığında iş parçacığı ekler). Laboratuvar karşılaştırma için aynı istek
+dalgasını önce sağlıklı bir paya gönderip havuzun sayısını ve kuyruğunu aynı biçimde okur; sessizlikteki okumayı o
+koşuyla karşılaştırır.
 
 Yerelde gösterildi (2026-12-13, tek düğüm, gerçek SQL, yerel klasör deponun kendi çağrılarında susan bir SMB sunucusu gibi
 bekletilerek, `ShareSilenceTests`): 20 sn'lik sessizliğe aynı anda 50 ve 200 dosya isteği (indirme açılışı, yükleme açılışı,
