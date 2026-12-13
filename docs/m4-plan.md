@@ -2446,6 +2446,43 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   kez uygulamadığını da doğrular, bugün eklenen ağır dosya sınamalarının koşucuda bu sınamayla aynı anda koşup koşmadığına
   bakılır (paket `m4-ci-mix-flake`); (3) düzeltme birleşene kadar `main`'e gönderim yapılmaz (her kırmızı koşu sahibe bir
   e-posta demektir).
+- **`m4-lab4` birleşti: gerçek bir SMB sunucusu, iki yüz dosya istemcisi, iki düzeltmeden sonra** (2026-12-13; kayıt
+  `docs/m4-measurements.md` 15. bölüm; yazıldı, bağımsız okundu, düzeltildi). Laboratuvar temiz: üç makinenin güvenlik
+  duvarı listeleri öncesiyle aynı (pay oluşturmak SQL makinesine kural eklemedi), bizim tek kuralımız dört kez eklenip
+  kaldırıldı; kalan yalnız düğümde Defender geçmişinde bir öğedir.
+  *10. satırın laboratuvar yarısı artık çok istekle gösterildi* ("dosya payının kesintisi sohbetin kesintisi olmaz"): 100
+  yükleyen ve 100 indiren istemci sürerken dosya sunucusuna bağlantılar düşürüldü, iki kez. Payı sınırı aşan ilk çağrı
+  4,8 ve 4,9 sn'de işaretledi (4003); uçuştaki parçalar 503'ünü sessizliğin 4,8–6,0. saniyeleri arasında aldı; her sessizlikte başlayan 2.200'den
+  fazla dosya isteğinin hiçbiri 1 sn'den uzun sürmedi; **sohbetin onayı ortanca 2,3 ms (en çok 248 ms), hazır olma ucu hep
+  200**; depo SMB vazgeçene dek (yaklaşık 35 sn) 64 + 64 + 1 iş parçacığı tuttu, havuzun hiçbir iş parçacığı paya giden bir
+  çağrıda görülmedi (iki dayanak: havuzun kendi ölçüleri ve dışarıdan alınan yığınlar; yığın aracının sınıflandırıcısı
+  istek işçilerinin 23'ünü göremedi, kayıt bunu söyler); düğüm sunucu dönünce 15,1 ve 25,9 sn'de kendiliğinden toparlandı.
+  *İkinci düzeltmenin yanıtsız sorusu ölçüldü:* bu sunucuda, sunucu sustuğunda bir tutamaktaki ilk okuma ve dosyayı uzatan
+  ilk yazma **kendini başlatan çağrıyı 16,5–33 sn bekletir**; var olan baytların üzerine yazma hemen döner. Yani kapı
+  gerçekti: `m4-share-writes` olmasaydı uçuştaki her parça bir havuz iş parçacığı tutacaktı. Sağlıklı payda dosyayı uzatan
+  yazmayı başlatan çağrı boşta 1 ms, yük altında ortanca 33–36 ms sürdü.
+  **Liderin kararları:**
+  1. *Kesintide gövdesi akan indirme günlüğe hata yağdırıyor* (indirme başına yığınlı iki Error ve bir Warning; her
+     sessizlikte yarım saniyede 300 satır): ürün kusurudur. Bağlantının kesilmesi doğrudur; ama beklenen bir kesinti
+     "yakalanmamış kural dışı durum" olarak günlüğe düşmez, bir oran sınırının arkasından tek satırla sayılır. Düzeltilir.
+  2. *`yanki doctor` kendi denetimi için düğümün günlüğüne 4003 yazıyor:* teşhis aracı düğümün durum olayını yazmaz;
+     kendi çıktısında söyler. Düzeltilir.
+  3. *Kesintide iptal 204 verir ve geçici nesne payda bir güne dek kalır:* istemciye yanıt doğrudur (kişi iptal etti; pay
+     yok diye yeniden denetilmez). Yanlış olan artığın ömrüdür: işletim belgesi 13.6 "iptal bitiremediyse bir sonraki
+     turda" der, kod oturumun süresini bekler. Süpürücü iptal edilmiş oturumun artığını pay erişilebilir olduğu ilk turda
+     kaldırır; protokolün "İptal sırası" cümlesi bunu söyler. Üçü tek pakettir: `m4-share-outage-polish`.
+  4. *Kaçan satır artık varsayım değil, yine kabul.* `m4-share-writes`'ın %15'i kaçıran satırı her yazmanın başlatanını
+     10 ms beklettiğini varsayıyordu; gerçek payda yük altında ortanca 33–36 ms ölçüldü. Aynı turda G/Ç yolu sınırına (64)
+     değdi ve hiçbir istek reddedilmedi; yükleme 466, indirme 116 MiB/s'ydi ve sınır düğümün iki işlemcisiydi. Bedel
+     doygunlukta bir parçanın gecikmesidir, kazanç susan sunucuda sohbetin ayakta kalmasıdır. İzleme listesine: geçici
+     nesnenin boyu baştan ayrılırsa parça yazmaları "uzatan" olmaktan çıkar (üzerine yazmayı başlatmak yükte 0,25 ms);
+     M7'nin yük çalışmasında ölçülmeden değiştirilmez.
+  5. *Kapasite notu, M7'ye:* iki işlemcili düğümde 200 dosya istemcisi işlemciyi doldurdu ve sohbetin onayı ortanca
+     110–125 ms'ye çıktı (boşta 2 ms). Bu bir kesinti etkisi değildir; dosya trafiğinin küçük bir düğümde sohbeti
+     işlemcide sıkıştırdığını gösterir. Üretim boyunda bir düğümde ölçülür; gerekirse eşzamanlı dosya işine sınır konur.
+  6. *Gösterilmeyenler adlarıyla kalır:* açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (kuralımız bağlantıları
+     düşürtüyor), DFS, çok kanallı SMB, birden çok düğüm, gMSA, sessizlikte tamamlanan ya da taranan yükleme. Sunucu
+     döndükten sonraki ilk denetim, SMB istemcisi yeniden bağlanırken düşebilir (işletim belgesi 13.3 düzeltildi).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
