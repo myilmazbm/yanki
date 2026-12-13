@@ -320,18 +320,22 @@ fn main() {
         restart::wait_for_predecessor(pid);
     }
     // Read before anything else of this process can wait: a process that will hand over to a running shell.
-    let hands_over = config.quit || instance::another_instance_runs();
+    let hands_over = instance::another_instance_runs();
     let paths = Paths::new(data_dir(&config));
     let _ = std::fs::create_dir_all(&paths.data);
-    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
-    if update::starts_in_tray(&config, &paths.data) {
-        config.background = true;
-    }
     let log = Arc::new(log::Log::open(&paths.logs, config.test));
     log.event(
         "process.start",
         json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION"), "test": config.test }),
     );
+    if config.quit && !hands_over {
+        // Nothing to ask to leave: ends here, before Tauri (instance.rs).
+        instance::quit_with_nothing_running(&log, "start");
+    }
+    // Restarted by the installer after an update handed over while the window was in the tray: stay in the tray.
+    if update::starts_in_tray(&config, &paths.data) {
+        config.background = true;
+    }
     seams::set_process_aumid();
     if hands_over {
         instance::arm_handoff_watchdog(log.clone(), config.quit);
@@ -418,9 +422,9 @@ fn main() {
             let handle = app.handle().clone();
             let _ = APP.set(handle.clone());
             if handle.state::<Shell>().config.quit {
-                // `--quit` with no shell running: nothing to do (the watchdog stays armed until the process ends).
-                handle.exit(0);
-                return Ok(());
+                // `--quit` whose shell was gone by the time the plugin looked (or whose lock it could not open): this
+                // process took the lock itself, so there is nothing to hand over. Not through `handle.exit` (instance.rs).
+                instance::quit_with_nothing_running(&handle.state::<Shell>().log, "setup");
             }
             // This process is the first instance: nothing is handed over.
             instance::disarm_handoff_watchdog();

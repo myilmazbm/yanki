@@ -10,8 +10,19 @@
 //!   which waits at most ten seconds for the first instance to take it (`SendMessageTimeoutW`,
 //!   tauri-plugin-single-instance 2.5.5). Whatever else could hold such a process (the first instance in any state), a
 //!   watchdog ends it after `HANDOFF_BOUND_MS` with an `instance.handoff-timeout` line and `EXIT_HANDOFF`. It is armed
-//!   only in a process that will hand over (the first instance's lock exists, or `--quit`), and a first instance
-//!   disarms it when its setup starts.
+//!   only in a process that will hand over (the first instance's lock exists), and a first instance disarms it when
+//!   its setup starts.
+//! - **`--quit` with no shell running** has nothing to do: an `instance.quit-none` line, then the process ends with 0
+//!   before anything of Tauri starts (no event loop, no window, no web view). The application's own exit
+//!   (`AppHandle::exit`) is not used for it: it puts the request in a channel and wakes the event loop with a message
+//!   to tao's hidden target window, and neither the window's creation nor that message's delivery is checked
+//!   (tao 0.38 `create_event_target_window`, `EventLoopProxy::send_event`), so a process whose message never arrives
+//!   lives on while Tauri reports the exit as sent. In the laboratory, in a session without a person, such a process
+//!   lived until the watchdog's code 4 after 8 s; which link failed there is not known without that machine.
+//!   The check reads the lock once and takes nothing: a shell that takes the lock after it was read is started after
+//!   this `--quit` and keeps running; one whose lock was read gets the command handed over. A `--quit` that saw the
+//!   lock but whose plugin then took it itself (the shell ended in between, or its lock could not be opened) ends the
+//!   same way from its setup, before any window (`before: setup`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -36,17 +47,26 @@ const LOCK_NAME: &str = "yanki.desktop-sim";
 
 static DISARMED: AtomicBool = AtomicBool::new(false);
 
-/// Whether another instance holds the single-instance lock now.
+/// Whether another instance holds the single-instance lock now. Only "no such object" reads as no instance: a lock
+/// this process may not open (a shell of the same session running with another token) exists, and the command goes
+/// the bounded hand-over way.
 pub fn another_instance_runs() -> bool {
-    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND};
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
     match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &windows::core::HSTRING::from(LOCK_NAME)) } {
         Ok(h) => {
             let _ = unsafe { CloseHandle(h) };
             true
         }
-        Err(_) => false,
+        Err(e) => e.code() != ERROR_FILE_NOT_FOUND.to_hresult(),
     }
+}
+
+/// `--quit` found no shell to hand over to: one line, then the process ends with 0 (the log is written and flushed
+/// before `exit`; nothing else of this process holds anything to save).
+pub fn quit_with_nothing_running(log: &Log, before: &str) -> ! {
+    log.event("instance.quit-none", json!({ "before": before, "exitCode": 0 }));
+    std::process::exit(0);
 }
 
 /// Arms the watchdog of a process that will hand its arguments over.
