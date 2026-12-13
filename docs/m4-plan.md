@@ -2575,6 +2575,33 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   günlüklerden çıkarımdır, yeniden üretilemedi (şimdi iki saat arasındaki fark 0,5–1,4 ms); araç artık satırları sayar ve
   kabuğun kendi zamanlarıyla karşılaştırır. Yeni `quit` senaryosu masaüstü iş akışında koşar.
 - **CI ve masaüstü iş akışı, `5c3267d4`: baştan sona yeşil** (yeniden deneyen sohbet sınamasının koşucudaki ilk koşusu). **`main` doğrulandı** (2026-12-13 21:07Z, `8e55a2ef`: .NET 2.018 test ve 20 atlanan (sözleşme 150, bütünleştirme 874, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 76 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). Kabuğun `quit` senaryosu bu doğrulamada koşmaz; koşucudaki masaüstü iş akışından okunur.
+- **CI ve masaüstü iş akışı, `357ff52a`: baştan sona yeşil** (2026-12-14; kabuğun senaryoları koşucuda geçti: yeni `quit`
+  10,3 sn, `fallback` 68,6 sn, `nowebview` 22,9 sn, `useraddress` 2,8 sn; kurulum, imza ve güncelleme turu da yeşil).
+- **`m4-closing-debts` birleşti: istek günlüğünün düzeyleri ne olduğunu söyler, kesinti Windows Uygulama günlüğünü istek
+  satırlarıyla doldurmaz** (yazıldı, bağımsız okundu, düzeltildi; liderin karar turu da bağımsız okundu ve düzeltildi).
+  *İstek günlüğü:* 503 ile yanıtlanan istek Warning'dir (bilerek verilen "sonra deneyin" beklenmeyen bir hata değildir);
+  başka her 5xx ve yakalanmamış her kural dışı durum Error kalır; düğümün bilerek kestiği yanıt işaretlenir (`ResponseCut`)
+  ve Warning'dir. *Süpürücü:* zararlı dosya geçişinin iki okuması tek sınırı paylaşır ve hiçbir geçiş 5.000'i aşmaz.
+  *Masaüstü ölçüm raporu* hangi derlemeyi koşturduğunu yazar.
+  **Liderin kararları (okuyucunun bulduğu iki sonuç üzerine):**
+  1. *Beklenmeyen kural dışı durum, yakalandığı yerde Error'dır.* Üç yer geniş yakalayıp 503 verir (LDAP oturumu 2404,
+     Negotiate oturumu 2415, oturum sorgusu 2109); 503 Warning olunca oradaki bir kod hatası hiçbir yerde Error bırakmazdı.
+     Şimdi yerin kendi satırı, kural dışı durum bağımlılıktan beklenenlerden değilse (açık bir liste: SQL ve istemcisi, dizin
+     ve taşıması, zaman aşımı, iptal) Error yazılır; beklenenler Warning kalır; yanıtlar değişmez. SQL istemcisinin kendi
+     attığı `InvalidOperationException` (havuz tükendi) kaynağından tanınır; okuyucu bunu gerçek istemciyle sınadı.
+  2. *Oturum açma yerlerinde beklenmeyen kural dışı durumun iletisi yazılmaz, onaylandı:* tür ve yığın yazılır. İleti
+     kullanıcı adını ya da parolayı taşıyabilir (var olan bir sınama bunu yakaladı); kural, parola ve kişisel verinin
+     günlüğe girmemesidir.
+  3. *503'ün ve kesilen yanıtın istek satırı Windows Uygulama günlüğüne gitmez,* düğümün kendi günlüğünde kalır; kesintinin
+     Uygulama günlüğündeki anlatımı yanıt veren yerlerin kendi olaylarıdır. Başka 5xx'lerin ve yakalanmamış kural dışı
+     durumların istek satırı eskisi gibi oraya gider.
+  4. *İzleme listesine (M7, işletilebilirlik), bu pakette değişmedi:* (a) 2109, 2404/2407, 2415/2417 ve aramanın "yanıt veren
+     düğüm yok" satırı oran sınırının arkasında değildir: SQL ya da dizin kesintisinde istek başına bir Uygulama günlüğü
+     kaydı yazarlar (M1'den beri böyle; işletim belgesi artık söyler); 1091 gibi sınırlanmaları kimlik yolunun hata dalında
+     bir değişikliktir ve ölçülerek yapılır. (b) Kendi Uygulama günlüğü satırı olmayan dört 503 kaynağı: istemci hata
+     alımının dolması, düğüm dururken sohbet yetişme yuvası, yöneticinin mesaj kaldırmasının hız sınırı, yapılandırmayla
+     kapalı OIDC kapısı; istek satırları artık yalnız düğüm günlüğündedir.
+- **`main` doğrulandı** (2026-12-13 22:00Z, `66a64553`: .NET 2.024 test ve 20 atlanan (sözleşme 150, bütünleştirme 878, arama 103, birim 814, yük araçları 79), web 45 akış, kabuk 76 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
