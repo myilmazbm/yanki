@@ -2200,8 +2200,13 @@ ve yerel veri durdu). **Gösterilmeyen**: kurulumun kendisi, A'nın kapanması, 
 ve yerel verinin durması. Neden: devri yapan kabuktur ve kabuk ancak yükseltilmemiş çalışabildi (oturum 0'da yükseltilmiş kabuk
 WebView2'sini kuramaz, 14.2); yükseltilmemiş bir kullanıcı kapsamlı kurulumu sunucu Windows'unun `DisableMSI` varsayılanı 1625
 ile reddeder (13.3). Bu ikisinin birleşimi bu makinede kişisiz bir oturumla aşılamaz: ya etkileşimli bir oturum (yükseltilmiş
-kabuk WebView2'yi kurabilir; CI koşucusunun durumu) ya da istemcide `DisableMSI` = 0 (sahibe sorulan) gerekir. WinHTTP yolu
-gösterilmedi: birinci yol hiç başarısız olmadı.
+kabuk WebView2'yi kurabilir; CI koşucusunun durumu) ya da istemcide `DisableMSI` = 0 (sahibe sorulan) gerekir. **Denenmeyen bir
+yedek ayak vardı**: reddedilen devirden sonra kabuğun doğrulayıp tuttuğu paket (`updates\yanki-desktop-update.msi`) yükseltilmiş
+oturumdan kabuğun kendi argümanlarıyla (`/qn /norestart`; `RELAUNCH` olmadan ya da A önce kapatılarak) kurulabilir, sonra B
+yükseltilmemiş oturumda `--after-update` ile başlatılıp oturum kimliğinin özeti ve işaret denetlenebilirdi. Bu tur onu denemedi.
+Geçerse "B açılır, oturum ve yerel veri durur" maddesini kullanıcı kapsamında gösterir; gösterilmemiş kalan yalnız "kabuğun
+kendi `msiexec`'i başarır" olur (o da zaten `DisableMSI`'a ya da etkileşimli bir oturuma bağlıdır). Ayrı bir laboratuvar
+girdisidir; yapılıp yapılmayacağı liderin kararıdır. WinHTTP indirme yolu gösterilmedi: birinci yol hiç başarısız olmadı.
 
 ### 14.4 "İnternetsiz"in kanıtı
 
@@ -2234,7 +2239,7 @@ açılışlarında (14:13–14:31) kural açıktı ama günlük henüz açık de
   (alan üyesinde sessiz)": kullanıcı kapsamlı kurulumla da `installKind: user` ve sessiz oturum. "Güncelleme turu aynı yoldan
   geçer": kabuğun kendi turu üç yapılandırmada **devire kadar** aynı yoldan geçti (bildirim ve paket WebView2'nin yolundan, proxy
   ve PAC'ta proxy'den; iki imza denetimi; öteki imzalayanın reddi); kurulumun kendisi, B'nin açılması ve B'de oturum ve yerel
-  verinin durması kullanıcı kapsamında **gösterilmedi** (14.3'ün nedeni); makine kapsamında BT'nin güncellemesiyle 13.2'de
+  verinin durması kullanıcı kapsamında **gösterilmedi** (14.3'ün nedeni; 14.3'ün adını verdiği yedek ayak denenmedi, açık); makine kapsamında BT'nin güncellemesiyle 13.2'de
   gösterilmişti. Her satır yalnız `UseSystemProxyResolver` = 0 ilkesiyle geçerlidir: kabuğun varsayılanıyla bu makinede sayfa
   hiçbir yapılandırmada yüklenmez (14.2). Adlı sapmalar 13.1 ve 14.1'dedir.
 - **5. satır, laboratuvar ayağı.** Değişmedi (13.7): standart hesabın yükseltme istemeden kurulumu ve güncellemesi sunucu
