@@ -2053,6 +2053,41 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      Defender anahtarı ister; kimse izin vermedi): adıyla gösterilmeyenler listesine girer, kılavuzun sözü düzeltilir.
   **Bu planda düzeltilen cümleler** (yerlerinde, tarihleriyle): `m4-lab-carryover` girdisindeki "arama tabanının
   dışındaki kullanıcı"; masaüstü CI kararındaki "bütünüyle".
+- **Ara (2026-12-10 → 2026-12-13).** Denetimin dört düzeltme paketi 2026-12-10'da başladıktan birkaç dakika sonra haftalık
+  kullanım sınırına takılıp durdu (hiçbiri bir şey kaydetmemişti; laboratuvar paketi yalnız durum denetimini koşturmuştu,
+  laboratuvara dokunulmadı). Sahibin sözüyle ("başlayın", 2026-12-13) dördü de temiz çalışma ağaçlarında, `238bea2d`
+  üzerinde yeniden başlatıldı.
+- **K2b yanıtlandı (sahip, 2026-12-13): "sunucu işletim sisteminde deneyin"; ardından laboratuvardaki geliştirme makinesi
+  de verildi.** Masaüstünün laboratuvar denetimleri (çıkış kriterinin 6. satırı, 5. satırın laboratuvar ayağı, önceki
+  paketlerin "K2b'de elle bakılır" diye bıraktıkları) Windows 10/11 istemcisinde değil, laboratuvarın sunucu
+  makinelerinde yapılır. **Liderin kararları:**
+  1. *Makineler:* düğüm her zamanki sınama düğümündedir; **istemci, sahibin verdiği geliştirme makinesidir** (Windows
+     Server 2025, alan üyesi, WebView2 çalışma zamanı kurulu); SQL makinesine masaüstünden hiçbir şey kurulmaz (başka
+     projelerin veritabanlarını taşır; veritabanımız dışında orada işimiz yoktur).
+  2. *Adlı sapmalar (kayda en başta yazılır):* sunucu işletim sistemi; üç ağ düzeni ve iki kurulum kapsamı için tek
+     istemci makinesi (K2b'nin "tek makinede üç yapılandırma" seçeneği); makinede etkileşimli oturum yok, yani ekrana
+     bakan bir kişi isteyen hiçbir şey gösterilmez (tepsi tıklaması ve ön plan, ilk tıklamadaki yeniden çizim, gerçek
+     bildirimler, sistem tarayıcısı, kişinin kendi oturumunda Yeniden Başlatma Yöneticisi): bunlar "gösterilmedi" diye
+     adlarıyla kalır, kişi taklit edilmez; deneme sertifikası ve tek kullanımlık güncelleme anahtarı.
+  3. *Alan üyesi olmayan makine yok:* verilen üç makinenin üçü de alan üyesidir (lider sahibe SQL makinesini "alan dışı"
+     diye yazmıştı; yanlıştı, alan dışı olan sanallaştırma sunucusudur). 6. satırın "alan üyesi değilse form" cümlesi için
+     makine yoktur: form yolu, ürünün kendi belgelenmiş yoluyla dürüstçe ulaşılabiliyorsa alan üyesi makinede bir kez
+     gösterilir ve sapma her durumda adlandırılır.
+  4. *İstemci makinesinde, yalnız koşu süresince, bizim ekleyip kaldırdığımız ve doğruladığımız şeyler:* betikle üretilen
+     deneme kökünün açık sertifikası makinenin güvenilen köklerinde (6. satırın (a) düzeni tam bunu ister; kökün özel
+     anahtarı yaprak sertifikalar çıkınca silinir); ürünün ve WebView2'nin ilke anahtarları; vekil ayarları; internete
+     çıkışı kesen tek bir giden güvenlik duvarı kuralı; yönetici olmayan bir sınama kullanıcısı için gerekiyorsa bir
+     yerel grup üyeliği. Araçlar kopyalanıp çalıştırılır, kurulmaz; kurulan yalnız ürünün kendisidir.
+  5. *İmza:* geliştirme makinesinde hiçbir şey imzalanmaz, sertifika ya da anahtar üretilmez; kimlik laboratuvarda
+     üretilir, açık yarıları derleme için buraya gelir, her imza adımı laboratuvarda atılır.
+  6. *Standart kullanıcı (denetimin maddesi):* yönetici olmayan sınama kullanıcısıyla, yükseltilmemiş oturumda
+     kullanıcı kapsamlı kurulum ve A'dan B'ye güncelleme; "yükseltme istemi çıkmadı" ekransız denetlenebilir kanıtla
+     yazılır. Böyle bir oturum etkileşimli giriş olmadan elde edilemezse bu, gösterilmedi diye bildirilir; yükseltilmiş
+     gösterilip "standart kullanıcı" diye yazılmaz.
+  7. *Sıra:* paket (`m4-lab-desktop`) laboratuvara `m4-lab3` döndükten ve temizliği doğrulandıktan sonra girer
+     (laboratuvarda aynı anda tek mühendis).
+  Sahip aynı gün Exchange makinesini de, yalnız bir Outlook eklentisi sınanacaksa kullanılmak üzere verdi; M4'te böyle
+  bir iş yoktur, izin o iş gelene kadar kullanılmaz.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
