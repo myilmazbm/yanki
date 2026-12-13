@@ -2711,10 +2711,13 @@ saniyelik izlemenin gerçek kodları yakalaması (başka bir kurulum sürerken 1
 **Laboratuvarda görülen** (2026-12-13, `docs/m4-measurements.md` §13; istemci Windows Server 2025, etkileşimli oturum yok,
 makine kapsamı): bildirim WebView2'nin yolundan (`route: devtools`) doğrudan, açık proxy'den ve PAC'tan alındı; makine kurulumunda
 kabuk yalnız "yeni sürüm var" dedi (`installed for the machine`) ve hiçbir şey indirmedi; geçerli imzalı ama çalışandan eski
-bir sürüm sunan bildirim `older than the running version` ile reddedildi. Kabuğun varsayılan proxy çözümleyicisi açıkken
-WebView2 yolu zaman aşımına düştü ve bildirim WinHTTP'den alındı (bölüm 16'daki ilke `UseSystemProxyResolver` = 0 ile WebView2
-yolu çalıştı). Kabuğun kendi indirmesi ve devri orada gösterilmedi: sunucu Windows'unda standart kullanıcı paketi kendine
-kuramaz (`DisableMSI` varsayılanı, 1625). Liste bu yüzden değişmedi, yalnız bildirimin üç ağ yolu ve eski sürüm reddi
+bir sürüm sunan bildirim `older than the running version` ile reddedildi. Bunların hepsi bölüm 16'daki ilke
+`UseSystemProxyResolver` = 0 ile görüldü: kabuğun varsayılan proxy çözümleyicisi açıkken **sayfanın kendisi hiçbir yapılandırmada
+yüklenmedi**, proxy'siz doğrudan durumda da (WebView2 düğüme hiç bağlanmadı, sayfa `about:blank`'te kaldı); güncelleme bakışının
+WebView2 yolu zaman aşımına düştü ve bildirim WinHTTP'den alındı. Nedeni bilinmiyor (oturum 0'a ya da sunucu Windows'una özgü
+olabilir; kişili bir oturumda bakılmadı). Kabuğun kendi indirmesi ve devri orada gösterilmedi: sunucu Windows'unda
+yükseltilmemiş bir kullanıcı paketi kendine kuramaz (`DisableMSI` varsayılanı, 1625); yükseltilmiş kullanıcı kapsamlı kurulum
+bu ilkeyle engelli değildir ama denenmedi. Liste bu yüzden değişmedi, yalnız bildirimin üç ağ yolu ve eski sürüm reddi
 gerçek bir makinede görüldü.
 
 ---
@@ -3162,20 +3165,32 @@ taşımaz ve kurmaz (K6); bu kural sevk edilen paketle ilgilidir, deneme makines
 `GITHUB_TOKEN` salt okunurdur (`permissions: contents: read`), imzalama ve kurma işi çekme isteğinde koşmaz, isteğin
 önbelleği `main`'e görünmez, yüklenen tek şey başarısızlıkta senaryoların sonuç dosyalarıdır.
 
-**Laboratuvarın gösterdikleri** (K2b, 2026-12-13, `docs/m4-measurements.md` §13; istemci Windows 10/11 değil Windows Server
-2025, alan üyesi, etkileşimli oturum yok, makine kapsamında kurulum): internete çıkışı olmayan makinede sessiz kurulum; özel
-CA'lı https düğüm (kök yalnız makine deposunda); alan üyesi makinede sessiz Windows oturumu (`kerberos`) ve belgeli oturum
-kapatmadan sonra form; açık proxy ve PAC (bölüm 16'daki `UseSystemProxyResolver` = 0 ilkesiyle); mesaj ve dosya iki yönde;
-güncelleme bildiriminin üç ağ yolu ve eski sürüm reddi; BT'nin makine kapsamındaki güncellemesi (aynı etkileşimsiz oturumda
-uygulamayı kapatamadı, kurulum 0 ile bitti, kişi yeniden açınca yeni sürüm; oturum ve yerel veri durdu).
+**CI'ın göstermedikleri**: alan gerektirenler, yani alan üyesi makinede sessiz Windows oturumu ve kimlik sağlayıcısıyla
+oturum açma (koşucudaki oturum tohumlanmış kullanıcının oturum çerezidir); kurumsal proxy, PAC ve WPAD (iki indirme yolu, vekil
+çözümleyici anahtarı açık ve kapalı, kimlik soran vekil); özel CA'lı https düğüm (koşucuda düğüm 127.0.0.1 üzerinde http'dir);
+standart (yönetici olmayan) hesapla yükseltme istemeden kurulum (koşucunun hesabı yöneticidir); BT'nin gerçek dağıtımı (Grup
+İlkesi, makine kapsamında güncellemenin BT'ce yapılması); 1618 (başka kurulum sürerken); imza anahtarının gerçek bir donanım
+modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki anahtar Windows'un yazılım anahtar deposundadır; bulunuşu ve
+kullanılışı aynı yoldandır); gerçek bildirimler ve sistem tarayıcısı; internete çıkışı olmayan makine (koşucunun interneti
+vardır). TLS güveni, Negotiate oturumu ya da proxy işleyişine dokunan bir değişikliği CI sınamaz.
 
-**Gösterilmeyenler** (bu laboratuvar turundan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan makinede
-form; kabuğun kendi indirmesi ve devrinin bir laboratuvar makinesinde, iki indirme yolunun proxy ve PAC'tan geçmesi, vekil
-çözümleyici anahtarı açıkken PAC (laboratuvarda o anahtarla sayfa hiç yüklenmedi), WPAD, kimlik soran vekil; standart (yönetici
-olmayan) hesapla yükseltme istemeden kurulum ve güncelleme (koşucunun hesabı yöneticidir; sunucu Windows'unda standart
-kullanıcının kendine kurması `DisableMSI` varsayılanıyla 1625 ile engellidir, Windows 10/11 istemcisi gerekir); BT'nin
-gerçek dağıtımı (Grup İlkesi, SYSTEM olarak başka oturumdan); 1618 (başka kurulum sürerken); imza anahtarının gerçek bir
-donanım modülünde (akıllı kart, HSM) durması ve PIN sorması (koşucudaki ve laboratuvardaki anahtar Windows'un yazılım anahtar
-deposundadır; bulunuşu ve kullanılışı aynı yoldandır); kişi gerektirenler: gerçek bildirimler, sistem tarayıcısı, tepsiye
-tıklamada öne gelme, Yeniden Başlatma Yöneticisi'nin kişinin yükseltilmemiş oturumundaki yeniden başlatması. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
+**Bunlardan laboratuvarda bir kez görülenler** (CI'da değil; K2b, 2026-12-13, `docs/m4-measurements.md` §13; istemci Windows
+10/11 değil Windows Server 2025, alan üyesi, etkileşimli oturum yok, makine kapsamında kurulum; hepsi bölüm 16'daki
+`UseSystemProxyResolver` = 0 ilkesiyle, çünkü kabuğun varsayılanıyla sayfa proxy'siz doğrudan durumda da yüklenmedi):
+internete çıkışı olmayan makinede sessiz kurulum (kanıt giden engelleme kuralı, kuraldan sonraki denemeler, anlık bağlantı
+örneklemeleri ve proxy'nin günlüğü; kural kendinden önce kurulmuş bağlantıları kesmedi); özel CA'lı https düğüm (kök yalnız
+makine deposunda); alan üyesi makinede sessiz Windows oturumu (`kerberos`) ve belgeli oturum kapatmadan sonra form; açık proxy
+ve PAC; mesaj ve dosya iki yönde; güncelleme bildiriminin üç ağ yolu ve eski sürüm reddi; BT'nin makine kapsamındaki
+güncellemesi (aynı etkileşimsiz oturumda uygulamayı kapatamadı, kurulum 0 ile bitti, kişi yeniden açınca yeni sürüm; oturum ve
+yerel veri durdu).
+
+**Laboratuvarda da gösterilmeyenler** (bu turdan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan
+makinede form; kabuğun varsayılan proxy çözümleyicisiyle herhangi bir yapılandırma (sayfa yüklenmedi), WPAD, kimlik soran
+vekil; kabuğun kendi indirmesi ve devrinin bir laboratuvar makinesinde, iki indirme yolunun proxy ve PAC'tan geçmesi
+(yükseltilmiş kullanıcı kapsamlı kurulumla o makinede gösterilebilirdi, denenmedi); standart (yönetici olmayan) hesapla
+yükseltme istemeden kurulum ve güncelleme (sunucu Windows'unda yükseltilmemiş kullanıcının kendine kurması `DisableMSI`
+varsayılanıyla 1625 ile engellidir, Windows 10/11 istemcisi gerekir); BT'nin gerçek dağıtımı (Grup İlkesi, SYSTEM olarak başka
+oturumdan); 1618; imza anahtarının gerçek bir donanım modülünde durması (laboratuvardaki anahtar da yazılım anahtar
+deposundaydı); kişi gerektirenler: gerçek bildirimler, sistem tarayıcısı, tepsiye tıklamada öne gelme, Yeniden Başlatma
+Yöneticisi'nin kişinin yükseltilmemiş oturumundaki yeniden başlatması. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
 (adımın günlüğünde yazılır). Haftalık koşu, depoda 60 gün hiçbir etkinlik olmazsa GitHub tarafından kapatılır.
