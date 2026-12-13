@@ -514,7 +514,9 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// <summary>
     /// Closes <paramref name="handle"/> on a worker. With the share known down the caller does not wait (it would wait for
     /// SMB a second time; docs/m4-measurements.md 12.2); otherwise it waits within the limits, and a close over its limit
-    /// is reported like any other call. Never throws: the handle is closed whatever the close returns.
+    /// is reported like any other call. The share check's closes are always awaited within the limit: they are part of what
+    /// the check measures, and its lane runs no work that nobody limits while the lane is free (a check's next call would
+    /// otherwise wait behind it). Never throws: the handle is closed whatever the close returns.
     /// </summary>
     private async ValueTask CloseAsync(ShareCallWorkers lane, SafeFileHandle handle, string key, ShareOperation operation)
     {
@@ -534,7 +536,7 @@ public sealed partial class ShareBlobStore : IBlobStore
             }
         }
 
-        if (_status is { IsAvailable: false })
+        if (_status is { IsAvailable: false } && lane != _checkLane)
         {
             lane.Post(CloseOnWorker);
             return;
@@ -554,7 +556,8 @@ public sealed partial class ShareBlobStore : IBlobStore
         }
         catch (ShareCallTimeoutException ex) when (!ex.Ran)
         {
-            // No worker was free: the close waits for one without its caller.
+            // No worker was free: the close waits for one without its caller (on the check's lane: behind the held call,
+            // and the lane's next calls do not wait behind it).
             lane.Post(CloseOnWorker);
         }
         catch (ShareCallTimeoutException)

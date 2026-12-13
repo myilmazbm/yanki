@@ -22,7 +22,8 @@ namespace Yanki.Files;
 /// <see cref="ShareCallTimeoutException.Ran"/> false and nothing is reported. The store keeps two sets of workers: the
 /// requests' (<c>Yanki:Files:ShareCallWorkers</c>) and the share check's own lane (one worker, outside that bound), so a full
 /// queue of request calls can neither delay a check nor fail it. The lane does not queue behind a call of an earlier check
-/// that is still blocked in the file system (<c>failWhenHeld</c>): its next call ends at once, without a worker.</para>
+/// that is still blocked in the file system, nor behind posted work (<c>failWhenHeld</c>): its next call ends at once,
+/// without a worker.</para>
 /// </remarks>
 [SuppressMessage(
     "Design",
@@ -47,6 +48,7 @@ internal sealed class ShareCallWorkers
     private int _busy;
     private int _maxThreads;
     private int _held;
+    private int _posted;
 
     /// <summary>Creates the workers.</summary>
     /// <param name="max">The most threads at once.</param>
@@ -55,7 +57,8 @@ internal sealed class ShareCallWorkers
     /// <param name="timedOut">Called on the caller's side each time a running call exceeds its limit; the store reports it.</param>
     /// <param name="failWhenHeld">
     /// True for the share check's lane: when every worker is held by a call whose caller has left (it exceeded its limit and
-    /// is still blocked in the file system), a new call does not wait for one and ends at once ("no free worker").
+    /// is still blocked in the file system) or taken by posted work (<see cref="Post"/>, waiting or running), a new call does
+    /// not wait for one and ends at once ("no free worker"). A call never waits in the lane's queue.
     /// </param>
     public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null, bool failWhenHeld = false)
     {
@@ -86,6 +89,9 @@ internal sealed class ShareCallWorkers
     /// <summary>Workers held by a call whose caller has left while it ran (blocked past its limit, or its caller cancelled).</summary>
     public int Held => Math.Max(0, Volatile.Read(ref _held));
 
+    /// <summary>Posted work (<see cref="Post"/>) not finished yet, waiting or running.</summary>
+    public int Posted => Volatile.Read(ref _posted);
+
     /// <summary>
     /// True on a worker whose call's caller has left (the call exceeded its limit or the caller was cancelled): what
     /// the call finds is no longer anybody's news, and the store does not report it (a late failure must not mark a share
@@ -108,10 +114,10 @@ internal sealed class ShareCallWorkers
     {
         ArgumentNullException.ThrowIfNull(call);
         cancellationToken.ThrowIfCancellationRequested();
-        if (_failWhenHeld && Held >= _max)
+        if (_failWhenHeld && Held + Posted >= _max)
         {
-            // Every worker of the lane is still blocked in a call whose caller left: waiting would measure that call, not
-            // the share now.
+            // Every worker of the lane is still blocked in a call whose caller left, or taken by posted work that nobody
+            // limits: waiting would measure that work, not the share now.
             throw new ShareCallTimeoutException(operation, ran: false, Limit);
         }
 
@@ -210,6 +216,7 @@ internal sealed class ShareCallWorkers
             },
             late: null);
         item.TryAbandon(WorkItem.Queued, keep: true);
+        Interlocked.Increment(ref _posted);
         Enqueue(item);
     }
 
@@ -276,6 +283,7 @@ internal sealed class ShareCallWorkers
             }
 
             Interlocked.Increment(ref _busy);
+            bool posted = item.IsPosted;
             try
             {
                 // Calls still waiting behind this one get a thread of their own, up to the bound.
@@ -290,6 +298,11 @@ internal sealed class ShareCallWorkers
             finally
             {
                 t_current = null;
+                if (posted)
+                {
+                    Interlocked.Decrement(ref _posted);
+                }
+
                 Interlocked.Decrement(ref _busy);
             }
         }
@@ -315,6 +328,9 @@ internal sealed class ShareCallWorkers
         public long StartedAt { get; private set; }
 
         public bool IsAbandoned => Volatile.Read(ref _state) is Abandoned or Detached;
+
+        /// <summary>Posted work: nobody waits for it (its state never changes).</summary>
+        public bool IsPosted => Volatile.Read(ref _state) == Detached;
 
         /// <summary>After <see cref="Execute"/> returned true: the caller left while the call ran.</summary>
         public bool IsLeftWhileRunning => Volatile.Read(ref _state) == Abandoned;

@@ -173,6 +173,38 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         Assert.Equal(0, silence.PoolThreadsBlocked);
     }
 
+    [Fact]
+    public async Task A_check_whose_own_close_meets_the_silence_times_out_and_the_next_check_does_not_wait()
+    {
+        // The share is known down (a recovery) and goes silent at the check's close. The check's closes are awaited on its
+        // lane, never posted there: the close is held past its limit and counted, the check reports its time-out, and the
+        // next check does not wait in the lane's queue behind it. (A posted close kept the lane busy uncounted: every
+        // check then waited a full limit and reported "no free worker" as its finding.)
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = cts.Token;
+        var status = new FileShareStatus();
+        status.Record(new FileShareProbeResult(false, ShareProbeStep.Root, null, TimeSpan.Zero, "gone"), DateTimeOffset.UtcNow);
+        using var silence = new SilentShare();
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = new SilentAtFirstClose(silence) };
+
+        var clock = Stopwatch.StartNew();
+        FileShareProbeResult first = await FileShareProbe.RunAsync(store, ct);
+        Assert.Equal((false, false, (ShareProbeStep?)ShareProbeStep.Timeout), (first.Available, first.NotRun, first.FailedStep));
+        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.Equal((1, 0), (store.CheckLane.Held, store.CheckLane.Posted));
+
+        clock.Restart();
+        FileShareProbeResult second = await FileShareProbe.RunAsync(store, ct);
+        Assert.True(clock.Elapsed < Limit, $"the check waited {clock.Elapsed.TotalMilliseconds:0} ms");
+        Assert.True(second.NotRun);
+
+        silence.End(answer: true);
+        await WaitAsync(() => store.CheckLane is { Held: 0, Posted: 0, Busy: 0 } && store.OpenHandles == 0, ct);
+        FileShareProbeResult third = await FileShareProbe.RunAsync(store, ct);
+        Assert.True(third.Available, third.Error);
+        Assert.Equal(0, silence.PoolThreadsBlocked);
+    }
+
     private static FileShareStatus Available()
     {
         var status = new FileShareStatus();
@@ -188,5 +220,23 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         {
             await Task.Delay(20, deadline.Token);
         }
+    }
+
+    /// <summary>The share goes silent at the first close of a writer (once).</summary>
+    private sealed class SilentAtFirstClose(SilentShare silence) : ShareCallHook
+    {
+        private int _armed = 1;
+
+        public override void Enter(ShareOperation operation, string key)
+        {
+            if (operation == ShareOperation.CloseWriter && Interlocked.Exchange(ref _armed, 0) == 1)
+            {
+                silence.Begin();
+            }
+
+            silence.Enter(operation, key);
+        }
+
+        public override ValueTask EnterIoAsync(ShareOperation operation, string key) => silence.EnterIoAsync(operation, key);
     }
 }
