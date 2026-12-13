@@ -1835,6 +1835,7 @@ gitti. Log yedeği zinciri gösterilmedi.
 - Sağlayıcının bir arabelleğin içindeki zararlı içeriği bulması (12.3): zararsız sınama metniyle gösterilemez.
 - Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); sağlayıcının bu motorda (1.1.26110.6) 128 MiB'ın üstündeki
   arabelleği okumadan geçirmesi (tavan ön çalışmanın ölçümüne dayanır; 12.7); takılan kanıt çağrısı (4323).
+  *(2026-12-13, lider: ilk ikisi aynı gün bir sonraki turda ölçüldü ve kapandı, 13.4; takılan kanıt çağrısı açık kalır.)*
 - Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
 - Dosya sunucusu sessizken aynı anda çok sayıda dosya isteği: her biri beklerken havuzdan bir iş parçacığı tutar (12.2 (1));
   bu turda aynı anda en çok iki istek bekledi.
@@ -1849,7 +1850,8 @@ gitti. Log yedeği zinciri gösterilmedi.
    tavanda bir okumayı gösterir, tavanın üstünde okumadan geçirmeyi bu motorda hiçbir şey göstermez. Karar liderindir: planın
    maddesinin ve kriterin laboratuvar yarısının dili (okumayı süreyle göstermek), ve 128 MiB'ı tutmak için tavanın üstünde
    zararsız bir süre ölçümünün (örneğin düğümde 129 MiB'lık zararsız bir arabellekle doğrudan bir AMSI çağrısı) gerekip
-   gerekmediği. Plan ve kriter bu kararı bekler; bu kayıt onu verilmiş saymaz.
+   gerekmediği. Plan ve kriter bu kararı bekler; bu kayıt onu verilmiş saymaz. *(2026-12-13, lider: karar planın "`m4-lab3`
+   birleşti" girdisindedir, karar 2; tavanın üstündeki ölçüm 13.4'te yapıldı: 129 ve 192 MiB 3–5 ms'de geçirilir.)*
 2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler ve her biri bu sürede havuzdan bir iş parçacığı
    tutar (12.2 (1), (3)). Aynı anda en çok iki bekleyen istekle sohbet ve hazır olma etkilenmedi, ama `/readyz`'in iki
    yarım saniyelik yanıtı ve havuz kuyruğunun 9'a çıkması sıkışmanın ilk izleridir; meşgul bir düğümde çok sayıda eşzamanlı

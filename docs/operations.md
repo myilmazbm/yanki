@@ -2178,8 +2178,8 @@ döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına 
   `scanner_proofs`'a yazılır.
 - **Boyut sınırı bir süre ölçümüdür, algılama değil.** Dosya sınırının en çok 128 MiB olması ön çalışmanın ölçümüne dayanır:
   sağlayıcı o boyuta kadar arabelleği okumaya zaman harcadı, üstünü okumadan geçirdi. Laboratuvar (2026-12-13, motor
-  1.1.26110.6) yalnız 128 MiB'a kadar okumayı süreyle gördü; tavanın üstündeki geçirmeyi bu motorla yeniden ölçmedi
-  (`docs/m4-measurements.md` §12.3, §12.6). Hiçbir sınama, bir arabelleğin içindeki
+  1.1.26110.6) ikisini de süreyle gördü: 128 MiB'a kadar okuma zaman alır (128 MiB'ta 176–181 ms), 129 ve 192 MiB'lık
+  zararsız arabellekler 3–5 ms'de geçirilir (`docs/m4-measurements.md` §12.3, §13.4). Hiçbir sınama, bir arabelleğin içindeki
   zararlı bir parçanın her boyutta algılandığını göstermez.
 - **"Temiz"** şunu söyler: dosyanın bütün baytları, sınama dosyasını algıladığı görülmüş (geçerli kanıtı olan) sağlayıcıya tek
   arabellek olarak verildi ve sağlayıcı algılama bildirmedi. Kanıt yoksa, başka bir sağlayıcı ya da sürümle yapılmışsa,
@@ -2828,6 +2828,12 @@ güvenlik duvarına, proxy'ye, sertifika deposuna ve ilke anahtarına dokunmaz; 
 | Kayıt | `HKCU\Software\Yanki\Desktop` (`InstallDir`, `ServerUrl`), `HKCU\Software\Classes\yanki` | `HKLM\SOFTWARE\Yanki\Desktop`, `HKLM\SOFTWARE\Classes\yanki` |
 | Kısayol | Kullanıcının Başlat menüsü | Ortak Başlat menüsü |
 | Güncelleme | Uygulama kendini günceller (bölüm 15; paketi aynı kullanıcı olarak yeniden çalıştırır) | Uygulama yalnız "yeni sürüm var" der; BT yeni paketi aynı komutla dağıtır |
+
+**Windows Server'da kullanıcı kapsamı standart kullanıcıya kapalıdır.** Sunucu Windows'unda Windows Installer'ın
+`DisableMSI` ilkesi anahtar hiç yokken de 1 sayılır: yönetici olmayan bir kullanıcının kendi profiline kurulumu **1625** ile
+biter (laboratuvarda Windows Server 2025'te görüldü, `docs/m4-measurements.md` §13.3); tablodaki "yönetici hakkı gerekmez" bu
+yüzden istemci Windows'u içindir. Uygulamayı sunucu Windows'unda kullandıracak kurumlar (örneğin Uzak Masaüstü oturum
+sunucuları) makine kapsamını kurar; güncelleme o zaman BT'nindir.
 
 Varsayılan kullanıcı kapsamıdır: SYSTEM olarak çalışan bir dağıtım aracı `ALLUSERS=1` vermezse paket SYSTEM hesabına
 kurulur ve hiçbir kullanıcı görmez. Makine kapsamı için `ALLUSERS=1` her zaman açıkça verilir.
