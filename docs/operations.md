@@ -1803,7 +1803,7 @@ bu kılavuzdaki numaralar bir izleme kuralında (System Center, Event Forwarding
 düşen denetimler değişti) ve 3856'ya (hâlâ hazır değil, on dakikada bir) yazılır; bir 3855 her zaman hazır olması gereken bir
 düğümün hazır olmadığını söyler: açılışın ilk 60 sn'si ve istenen bir durdurmanın boşaltması 3855 yazmaz (3859, yalnız JSON
 logda; §10). Kapanış kuralı tek cümledir: bir düğümün Warning 3855'ini o düğümün bir sonraki **3857**'si (hazır,
-Information), Warning 4000'ini bir sonraki **4001**'i (pay erişilebilir, Information; §13.2) kapatır. Uygulama günlüğü
+Information), Warning 4000'ini ve 4003'ünü bir sonraki **4001**'i (pay erişilebilir, Information; §13.2) kapatır. Uygulama günlüğü
 Information düzeyinde yalnız bu iki kapanış satırını alır, numarasıyla. Bir süreç kendinden önceki sürecin ne yazdığını
 bilemediği için düğüm ikisini her açılışta birer kez yazar (3857 ilk hazır yanıtta; 4001 payın ilk geçen denetiminde,
 yalnız pay ayarlıysa ve düğüm `api` ya da `worker` rolündeyse, §13.2), ondan sonra yalnız Warning'lerinin ardından: olağan
@@ -1918,22 +1918,27 @@ verir; o düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak d
 **Yanıt vermeyen dosya sunucusu.** Susan bir sunucuda SMB bir dosya çağrısını kendi süresince bekletir (laboratuvar,
 2026-12-13: indirme açılışı 30–33 sn, yükleme açılışı 18,6 sn, parçanın yazması 16,6 sn; `docs/m4-measurements.md` §12.2).
 Bu yüzden düğümün paya giden her eşzamanlı dosya sistemi çağrısı (oluşturma, açma, bilgi, yerine alma, silme, listeleme,
-diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi işçilerinde** koşar; işçi sayısı
-`Yanki:Files:ShareCallWorkers`'tır (16). Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç olarak istenir, her çağrı
+diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi işçilerinde** koşar; isteklerin işçi sayısı
+`Yanki:Files:ShareCallWorkers`'tır (64). Payın denetimi (düğümün 15 sn'lik denetimi ve `doctor`'ınki) bu sınırın dışında
+**kendi işçisinde** koşar: isteklerin dolu kuyruğu bir denetimi ne geciktirir ne düşürür; denetim payı ölçer, kuyruğu değil.
+Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç olarak istenir, her çağrı
 en çok 1 MiB. **Doğrulanmadı:** Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) G/Ç iş parçacığı
 tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir; SMB istemcisinin susan bir sunucuya karşı böyle davranıp
 davranmadığı ölçülmedi. Davranıyorsa yoldaki bir parçanın yazması isteğin iş parçacığını SMB'nin kendi süresince tutar ve
-sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarında sayılacak). Her çağrının bir **sınırı** vardır,
-denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
+sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarında sayılacak, aşağıda "Sessizlikte ne okunur"). Her
+çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
 - Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
   hemen yazar (`failedStep: Timeout`), olay **4003** (Warning) hangi çağrının aştığını söyler (durum değişiminde bir kez).
   Sonraki istekler paya dokunmadan 503'ü hemen alır.
-- Boş işçi bulamayan bir istek çağrısı iş parçacığı tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez (paya
-  sorulmadı). Denetimin kendi çağrıları için bu kural geçmez: boş işçi bulamayan bir denetim çağrısı denetimi `Timeout` ile
-  düşürür (aşağıda, işçi sayısının bedeli). Yani paya dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi
-  denetimden önce, ilk aşan çağrıda öğrenir.
-- Susan sunucu en çok işçi sayısı kadar iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
+- **"Boş işçi yok" hiçbir zaman pay hakkında bir kanıt değildir.** Boş işçi bulamayan bir istek çağrısı iş parçacığı
+  tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez, olay yazmaz (paya sorulmadı). Denetimin işçisi
+  yalnız önceki bir denetimin sınırı aşıp hâlâ dönmeyen çağrısı tutuyorsa dolu olur (pay o an zaten erişilemez
+  sayılmıştır); o zaman sonraki denetim beklemez, paya dokunmaz ve "çalışamadı" der: düğüm durumu, olayları ve
+  `file_share_checks` satırını olduğu gibi bırakır, `doctor` aynı durumda Warning verir ("tekrar çalıştırın"). Yani paya
+  dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi denetimden önce, ilk aşan
+  çağrıda öğrenir.
+- Susan sunucu en çok işçi sayısı kadar, artı denetimin işçisi, iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
   sistemi dönene kadar işçisinde kalır; geç dönen sonucu atılır: geç açılan dosya kapatılır, geç gelen bir hata payı
   yeniden işaretlemez (arada bir denetim payı erişilebilir bulmuş olabilir). Pay yalnız bir denetim geçince erişilebilir
   olur, bir çağrı onu hiçbir zaman erişilebilir yapmaz.
@@ -1944,23 +1949,50 @@ denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
   `ShareProbeTimeoutSeconds` büyütülür (sınır onunla birlikte büyür).
 - İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
-  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. SMB'de bir açma bir ağ
-  gidiş-dönüşüdür (yerel ağda yarım milisaniye ve üstü); 16 işçi saniyede binlerce **açma** taşır. Uzun çağrılar için bu
-  söylenemez ve ölçülmedi: bir parçanın diske boşaltılması (parça başına bir) SMB'de yüzlerce milisaniye sürebilir, aynı anda
-  çok sayıda parça gelirken 16 işçi dolar ve çağrılar sırada bekler. Denetimin çağrıları (dokuz kadar) da aynı sırada bekler
-  ve bütün denetime tek bir sınır (5 sn) verilir; sağlıklı ama yoğun bir pay bu yüzden denetimde `Timeout` ile erişilemez
-  görünebilir (olay 4000, dosya istekleri bir denetim geçene kadar 503), işçi bekleyen istek de 5 sn'den sonra 503 alır.
-  Varsayılan işçi sayısı ve denetimin kendi yolu olup olmayacağı ölçümle karara bağlanacaktır (açık nokta).
+  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Uzun çağrı bir parçanın
+  diske boşaltılmasıdır (parça başına bir; SMB'de yüzlerce milisaniye sürebilir): işçiler aynı anda en çok işçi sayısı
+  kadar boşaltma taşır, yani saniyede yaklaşık işçi sayısı ÷ boşaltma süresi kadar parça (64 işçi, 500 ms: 128 parça/sn;
+  çıkış kriterinin 8. satırının yükü saniyede yaklaşık on altı 8 MiB parçadır). **Varsayılan 64**, çünkü sınır fırtınada
+  iş parçacığını sınırlamak içindir, sağlıklı payı kısmak için değil: susan bir sunucunun tuttuğu 64 iş parçacığı düğüme
+  fark edilir bir şey ödetmez, sağlıklı ama yoğun bir payın işçi yokluğundan reddettiği parça ise kişiye yüklemesini
+  ödetir. Bu makinede ölçüldü (2026-12-13, yerel klasör, her boşaltmaya, denetiminkine de, 200 ya da 500 ms eklenerek;
+  istemciler oluşturma, açma, 1 MiB yazma, boşaltma, kapatma, silmeyi 15 sn arka arkaya yapar, yanında saniyede bir
+  denetim; `ShareFlushLoadTests`, `YANKI_FILES_MEASURE=1`):
+
+  | İstemci | Boşaltma | Denetimler (15'i de geçti) | Parça p50 / p99 | İşçi yokluğundan 503 | Depo iş parçacığı en çok |
+  |---|---|---|---|---|---|
+  | 50 | +200 ms | 208–238 ms | 233 / 266 ms | 0 | 51 + 1 |
+  | 50 | +500 ms | 507–530 ms | 516 / 546 ms | 0 | 51 + 1 |
+  | 200 | +200 ms | 208–224 ms | 671 / 984 ms | 0 | 64 + 1 |
+  | 200 | +500 ms | 516–526 ms | 1.574 / 2.606 ms | 0 | 64 + 1 |
+
+  Denetimin süresi yalnız kendi boşaltmasıdır, istek sayısından bağımsızdır (eski düzende, 16 işçi ve ortak sırayla, 200
+  istemci ve 500 ms'de her denetim düşmüş, 38 istek işçi yokluğundan 503 almıştı). **Ne zaman değiştirilir:** sağlıklı ama
+  yoğun bir payda istekler işçi yokluğundan 503 alıyorsa (yükleme ya da indirme 503 verirken `/readyz`'de `files-share`
+  sağlıklı, olay 4000 ya da 4003 yok, `yanki.files.share.workers_in_use{lane=requests}` sınırda) büyütülür (en çok 256);
+  küçültmek yalnız susan bir sunucunun tutacağı iş parçacığını azaltır ve yoğun payda 503'ü erken getirir.
+
+**Sessizlikte ne okunur** (hata ayıklayıcı olmadan, düğümün süreci dışından, saniyelik): .NET'in kendi ölçerleri
+`System.Runtime`'da iş parçacığı havuzunun iş parçacıkları (`dotnet.thread_pool.thread.count`) ve kuyruğu
+(`dotnet.thread_pool.queue.length`); deponun işçileri `Yanki.Files` ölçerinde `yanki.files.share.workers_in_use` (anlık değer,
+`lane`: `requests` en çok `ShareCallWorkers`, `check` denetimin işçisi, 0 ya da 1). Üçü de `dotnet-counters`'ın kullandığı
+EventPipe sağlayıcısıyla okunur (laboratuvar kaydının ölçüm aracı, `docs/m4-measurements.md`). Dakikalık serilerde (§12.1)
+yalnız havuzun kuyruğu vardır (`threadpool.queue_length`). Susan bir sunucuda `requests` sınıra çıkar, havuzun iş
+parçacıkları ve kuyruğu yerinde kalır; havuzun iş parçacıkları da artıyorsa bir çağrı isteğin iş parçacığında bekliyor
+demektir (yukarıdaki doğrulanmamış nokta).
 
 Yerelde gösterildi (2026-12-13, tek düğüm, gerçek SQL, yerel klasör deponun kendi çağrılarında susan bir SMB sunucusu gibi
 bekletilerek, `ShareSilenceTests`): 20 sn'lik sessizliğe aynı anda 50 ve 200 dosya isteği (indirme açılışı, yükleme açılışı,
 yoldaki parça) girince, bu değişiklikten önce sohbetin gönderim onayı en çok 10,5 ve 16,4 sn, `/readyz` en çok 8,0 ve 13,3 sn
 sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bitene kadar (20 sn) bekledi; sonra onay en çok 2 ve
 23 ms, `/readyz` en çok 1 ms, kuyruk en çok 4, her dosya isteği 5,0–5,1 sn'de 503 aldı ve depo en çok 16 iş parçacığı tuttu.
-Laboratuvarda çok istekli bir tekrar henüz yapılmadı.
+64 işçiyle aynı 200 istek: gönderim onayı en çok 2,6 ms, `/readyz` en çok 3,6 ms, havuzun kuyruğu en çok 4, her dosya isteği
+5,03–5,07 sn'de 503, susan sunucu en çok 65 iş parçacığı tuttu (64 istek işçisi ve denetimin işçisi), hiçbiri havuzdan
+değildi; düğüm kendiliğinden döndü. Laboratuvarda çok istekli bir tekrar henüz yapılmadı.
 
-`doctor`'ın kendi kimliğiyle denetimi de aynı depodan geçer: her çağrısı aynı sınırla koşar, susan bir sunucuda en geç
-iki sınırda `Timeout` der (bu değişiklikten önce sınırsızdı; laboratuvarda 7–10 sn bekleyip `Root` demişti). Sınırı aşan bir
+`doctor`'ın kendi kimliğiyle denetimi de aynı depodan, denetimin kendi işçisinde geçer: her çağrısı aynı sınırla koşar,
+susan bir sunucuda en geç bir sınırda `Timeout` der (işçisi boştadır; bu değişiklikten önce sınırsızdı; laboratuvarda
+7–10 sn bekleyip `Root` demişti). Sınırı aşan bir
 denetim, düğümünki de, bıraktığı denetim nesnesini silmeye uğraşmaz (susan payda her silme bir sınır daha bekler ve bir işçiyi
 SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsızdır.
 
@@ -1978,10 +2010,10 @@ SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsız
   `docs/m4-measurements.md` §11.3): soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede
   döner, uzun bir kesinti yarım dakikada bir küçük istektir. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu çoğu kez bir denetim
-  aralığında (§13.2) öğrenir. Yanıt vermeyen bir sunucu geri geldiğinde daha uzun sürebilir: denetimin çağrıları da deponun
-  işçilerinde ve sınırla koşar, yani bloklanmış bir çağrı denetimi değil yalnız bir işçiyi tutar; ama susan sunucu deponun
-  **bütün** işçilerini tutuyorsa (çok sayıda eşzamanlı istek) denetim boş işçi bulamaz ve geçemez, ta ki bloklanmış bir
-  çağrı dönene kadar (sınırı SMB'nin kendi zaman aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı
+  aralığında (§13.2) öğrenir. Yanıt vermeyen bir sunucu geri geldiğinde daha uzun sürebilir: denetimin çağrıları kendi
+  işçisinde ve sınırla koşar, istek çağrıları onu tutamaz; ama önceki bir denetimin sınırı aşan çağrısı o işçide hâlâ
+  bloklanmışsa sonraki denetimler çalışamaz (durumu değiştirmezler, pay erişilemez kalır), ta ki o çağrı dönene kadar
+  (sınırı SMB'nin kendi zaman aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı
   daha (bu değişiklikten önceki laboratuvar turu, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
