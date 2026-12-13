@@ -2085,7 +2085,10 @@ değildi; düğüm kendiliğinden döndü. Laboratuvarda gerçek bir SMB sunucus
 susan bir sunucuda en geç bir sınırda `Timeout` der (işçisi boştadır; bu değişiklikten önce sınırsızdı; laboratuvarda
 7–10 sn bekleyip `Root` demişti). Sınırı aşan bir
 denetim, düğümünki de, bıraktığı denetim nesnesini silmeye uğraşmaz (susan payda her silme bir sınır daha bekler ve bir işçiyi
-SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsızdır.
+SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsızdır. `doctor` kendi sürecinde koşar ama düğümün log
+klasörüne yazar; bulduğunu **yalnız kendi satırında** söyler: sınırı aşan çağrısı satırda `failedStep: Timeout` olur, düğümün
+olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `doctor` ikinci bir 4003 yazmıştı,
+`docs/m4-measurements.md` §15.7). 4000, 4001 ve 4002'yi yalnız düğümün kendi denetimi yazar; `doctor` onu başlatmaz.
 
 ### 13.3 Pay kesintisinde ne olur
 
@@ -2118,7 +2121,13 @@ SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsız
 - İndirme ve önizleme 503 alır; kullanıcı mesajı ve dosyanın adını görmeye devam eder, dosya pay dönünce iner. Yanıtının
   gövdesi akmakta olan bir indirme 503 alamaz: okuması sınırı aşınca bağlantısı kesilir ve istemci yarıda kalmış bir aktarım
   görür (laboratuvarda sessizliğin başında yoldaki 100 indirmenin hepsi 4,9–5,4. saniyede kesildi, `docs/m4-measurements.md`
-  §15.4). 503 yetki ve
+  §15.4). Düğüm bilinen bir kesintiyi yakalanmamış kural dışı durum olarak yazmaz: kesilen indirme ya da önizleme, 503'lerle
+  aynı oran sınırının arkasından olay **4040** ile sayılır (iki uç birlikte saniyede en çok bir satır, `Outcome: connection
+  cut`; yazılmayanlar bir sonraki satırın `Suppressed` sayısındadır), istek satırı Information'dır, yığın yazılmaz (bu
+  değişiklikten önce indirme başına yığınlı iki Error ve bir Warning, sessizlik başına 300 satır, `docs/m4-measurements.md`
+  §15.7). İlk okuması sınırı
+  aşan, yani gövdesi henüz başlamamış indirme 503 alır. Payın "erişilemez" dışındaki bir hatası eskisi gibi yığınıyla Error
+  yazar. 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
@@ -2179,8 +2188,8 @@ süpürebilir.
 
 | Ne | Ne zaman gider | Nasıl |
 |---|---|---|
-| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık ya da iptal edilmiş) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya ve (o kimlikte ek satırı yoksa) aynı kimliğin son dosyası, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider. Kimliğinde satır olmayan son dosya ancak elle silinmiş bir satırdan kalır (iptal satırı silmez, işaretler; aşağıdaki satır) |
-| İptal edilmiş yükleme (dosya ve küçük resimleri) | iptalde; iptal bitiremediyse bir sonraki turda | iptal satırları önce silinmek üzere işaretler (`deleted_at`), sonra içeriği, en son satırları siler. Pay o an silmeyi reddederse ya da düğüm arada durursa işaretli satır kalır ve süpürücü onu beklemeden (bağlı bir mesajı yoktur) içerik, sonra satır sırasıyla kaldırır. O satır duran kısa süre boyunca aynı dosyaya yeni bir küçük resim tamamlanamaz (`409`); istemcimiz iptal ettiği küçük resmin yerine yenisini yüklemez |
+| Süren yüklemenin geçici dosyası (`tmp/`), parçaları ve oturumu (açık; iptal edilmiş olan bir sonraki satırda, süresi geçtiyse burada da) | açılıştan 24 saat + 1 saat sonra | oturum önce SQL'de "iptal" işaretlenir (artık hiçbir tamamlama onu eke çeviremez), sonra geçici dosya ve (o kimlikte ek satırı yoksa) aynı kimliğin son dosyası, sonra oturum ve parçaları; hiç tamamlanmamış dosyanın tamamlanmış küçük resmi de onunla gider. Kimliğinde satır olmayan son dosya ancak elle silinmiş bir satırdan kalır (iptal satırı silmez, işaretler; aşağıdaki satır) |
+| İptal edilmiş yükleme (dosya ve küçük resimleri) | iptalde; iptal bitiremediyse payın erişilebilir olduğu ilk turda | iptal oturumları "iptal", tamamlanmış satırları silinmek üzere (`deleted_at`) işaretler, sonra içeriği, en son satırları ve oturumları siler. Pay o an erişilemezse iptal yine `204` döner ve paya dokunmaz; pay silmeyi reddederse ya da düğüm arada durursa da işaretler kalır. Süpürücü işaretli satırı beklemeden (bağlı bir mesajı yoktur) içerik, sonra satır sırasıyla kaldırır; "iptal" işaretli oturumu da süresini beklemeden: o kimlikte ek satırı yoksa önce geçici dosyası (ve aynı kimliğin son dosyası, hiç tamamlanmamış dosyanın küçük resminin içeriği), sonra oturum ve parçaları (ek satırı varsa önce satır gider, oturum sonraki turda). Pay o turda da erişilemezse tur durur (4070), işaretler kalır, bir sonraki tur yeniden dener; bir yazıcının tuttuğu dosya da sonraki tura kalır. O satır duran kısa süre boyunca aynı dosyaya yeni bir küçük resim tamamlanamaz (`409`); istemcimiz iptal ettiği küçük resmin yerine yenisini yüklemez |
 | Tamamlanmış yüklemenin oturum satırı ve parçaları | 25 saat dolduktan ve dosyanın denetim işi sonucunu yazdıktan sonra | yalnız satırlar (dosya ekindir) |
 | Hiçbir mesaja bağlanmamış dosya ve küçük resmi | tamamlandıktan 7 gün + 1 saat sonra | satır önce konuşma kilidi altında, hâlâ bağlanmamışsa silinmek üzere işaretlenir (bu arada bağlanmışsa hiçbir şeyi silinmez), sonra içerik, sonra satır; bekleme yoktur (yarıda kalırsa işaretli satır bir sonraki turda gider) |
 | Silinen mesajın ekleri ve küçük resimleri | silmeden `DeletedContentGraceDays` (7) gün sonra | içerik, sonra satır. Bekleme süresi yalnız bir mesaja bağlanmış satırlar içindir: eski bir veritabanı yedeği mesajı geri getirdiğinde dosyası payda olsun diye (§13.4). **Bu süre boyunca dosya payda durur ama ürün içinden okunamaz** (mesaj silinmiştir; indirme ve önizleme `404`); yalnız paya erişen hesaplar onu görebilir (§13.1) |
@@ -2191,7 +2200,7 @@ süpürebilir.
 
 **Kurallar.** Silinen her anahtar veritabanının kendi değeridir: satırın kaydettiği son anahtar (yalnız satırın kimliğinden
 yapılan anahtarla birebir aynıysa; değilse satıra dokunulmaz ve 4073 sayar), veritabanının bildiği bir kimliğin geçici
-anahtarı ya da iptal işaretlenmiş, süresi geçmiş, ek satırı olmayan bir oturumun kimliğinin son anahtarı; tek istisna
+anahtarı ya da iptal işaretlenmiş (iptaliyle ya da süresi geçince), ek satırı olmayan bir oturumun kimliğinin son anahtarı; tek istisna
 yukarıdaki eski, adsız geçici dosyadır. Sıra her yerde önce içerik, sonra satırdır ve hiçbir pay
 çağrısı bir SQL işleminin içinde yapılmaz: satır önce kısa bir SQL deyimiyle sahiplenilir, pay işlemi işlem açık değilken
 yapılır, satır sonra sahiplenmeyi yeniden denetleyen kısa bir işlemde silinir. Pay ulaşılamaz ya da listelenemezse tur durur
@@ -2203,7 +2212,11 @@ silmez (bekleme süresi bir ömür değil, silinmiş bir mesajın olgusudur; ona
 arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır. 5.000 nesne, nesne başına iki dört
 pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Zararlı
 dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
-aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Dosya içeriği
+aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Süresi geçmemiş iptal
+edilmiş oturumları arayan okuma (`upload_sessions`'ta `state` üzerinde indeks yoktur) kümelenmiş anahtarı (zamana göre sıralı
+UUIDv7) yaklaşık son 26 saatlik aralığında tek bir aramayla okur: 26 saatte açılmış 200.000 oturumluk bir tabloda iptal
+edilmiş oturum yokken (aralığın tamamı okunur) 4.913 mantıksal okuma, ortanca 18,6 ms; 200'de biri iptal edilmişken ilk
+sayfa 684 okuma, 3,2 ms (2026-12-13, LocalDB, bu makine, tanı amaçlı; `CancelledSessionReadPlanTests`). Dosya içeriği
 hiçbir zaman okunmaz. Bir milyon son dosyalık payda günlük liste yalnız dizin kayıtlarını okur: ay ay listeleme (birkaç dakika,
 SMB'nin dizin sorgusu başına birkaç yüz kayıt), 500 anahtarlık 2.000 SQL araması (`UQ (object_key)`'de birer arama; toplam on
 saniyeler) ve aralarında 2.000 × 100 ms bekleme: yaklaşık 5–8 dakika, günde bir, her `worker` düğümünde.
@@ -2236,7 +2249,7 @@ koduna aittir.
 |---|---|---|---|
 | 4000–4009 | Dosya payının denetimi ve deposu | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den ya da 4003'ten sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil), 4003 (Warning) bir dosya çağrısı sınırını aştı, pay erişilemez sayıldı (çağrıyı adlandırır; durum değişiminde bir kez) | §13.2 |
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
-| 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
+| 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`, ya da gövdesi başlamış yanıt kesildi; §13.3), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |
 | 4300–4399 | Tarama işi, tarayıcı ve dosya sisteminin aldığı içerik | 4300–4323 | §14.6 |
 | 4700–4799 | Dosya mesajı | 4701 yayın döngüsü bir turda başarısız, 4702 bir yayın işi başarısız (kuyruk yeniden dener), 4703 `Welcome`'ın dosya politikası okunamadı (son değerler duyurulur) | §14.6 |
