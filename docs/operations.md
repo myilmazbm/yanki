@@ -1898,7 +1898,9 @@ sürecin açık bıraktığı 4000'i kapatır; bir 4000'i o düğümün bir sonr
 uzun bloklanabilir). Düğüm bunu bildikten sonra dosya istekleri 503'ü hemen alır; ama yanıt vermeyen bir dosya sunucusunda
 düğüm bir denetim aralığı artı zaman aşımı içinde öğrenir ve **o ana kadar paya dokunan istekler SMB'nin kendi süresi kadar
 bekler**, sonra 503 alır (laboratuvar, 2026-12-13: düğüm 11,9 ve 18,6 sn'de öğrendi; o arada bir indirmenin açılışı 30–33 sn,
-bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi; aynı anda en çok iki bekleyen dosya isteğiyle sohbet ve
+bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi ve o parçanın yanıtı yazma hatasından 18 sn daha sonra
+gitti, isteğin tamamı 37 sn; yoldaki bir parça yaklaşık iki SMB beklemesi öder, büyük olasılıkla ikincisi ölü paydaki dosyanın
+kapatılmasıdır; aynı anda en çok iki bekleyen dosya isteğiyle sohbet ve
 `/readyz` etkilenmedi, `docs/m4-measurements.md` §12.2). Düğüm paydaki dosyayı eşzamanlı açar: bekleyen her istek bu sürede
 iş parçacığı havuzundan bir iş parçacığı tutar. Meşgul bir düğümde sessiz bir dosya sunucusu karşısında aynı anda çok sayıda
 dosya isteğinin sohbeti ve hazır olmayı etkilemediği gösterilmedi (laboratuvarda iki istekle `/readyz` bir an yarım saniye

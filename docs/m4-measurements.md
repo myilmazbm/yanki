@@ -1504,7 +1504,11 @@ sohbetin ve hazır olmanın etkilenmediği gösterilmedi (12.6, 12.7). Bu koşul
 bittikten sonra süren bir beklemeyi gösteren bir ürün kusuru görülmedi. (2) Denetim belgelendiği gibi çalıştı: 5 sn'lik zaman aşımıyla düştü (`step Timeout`) ve düğüm bir denetim
 aralığı artı zaman aşımı içinde (11,9 ve 18,6 sn) "erişilemez"e geçti. (3) **Ama düğüm bunu öğrenene kadar paya dokunan
 dosya istekleri SMB'nin kendi süresi kadar bekledi** (indirme açma 30–33 sn, yükleme açma 18,6 sn, parçanın yazması 16,6 sn,
-parça isteğinin tamamı 37 sn) ve sonra 503 aldı; `docs/operations.md` 13.2'deki "o bekleyişi istekler değil denetim öder"
+parça isteğinin tamamı 37 sn) ve sonra 503 aldı. Parçanın yazması 10:22:37,6Z'de başarısız oldu (4010), ama yanıt
+10:22:55,7Z'de gitti: yazma hatasından 18 sn, düğümün 4000'inden 23 sn sonra. Bu 18 sn'yi log açıklamaz. Hata yolu
+(`FileUploads`, parçanın alınması) yazıcıyı kapatır, yani ölü paydaki tutamacı eşzamanlı kapatır, sonra gövdenin kalanını
+okur. Gövdenin kalanı 2 MiB/sn'lik öykünmeyle birkaç saniyedir; en olası açıklama kapatmanın ikinci bir SMB beklemesidir
+(gösterilmedi). Yoldaki bir parça böylece bir değil yaklaşık iki SMB beklemesi öder; `docs/operations.md` 13.2'deki "o bekleyişi istekler değil denetim öder"
 sözü bu ilk saniyeler için doğru değildi (düzeltildi). Düğüm bildikten sonra dosya istekleri 503'ü hemen alır. Bu bekleyiş
 o anda paya dokunan istekleri ve her biri için havuzdan bir iş parçacığını tutar (1); bu koşularda aynı anda en çok iki istek
 bekledi. (4) Dönüşte düğüm bir koşuda
@@ -1632,6 +1636,9 @@ gitti. Log yedeği zinciri gösterilmedi.
    yenisi başlamaz, yani sınır SMB'nin zaman aşımıdır; belge düzeltildi.
 4. **`main` bugün derlenmiyor**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düşer, `Microsoft.Bcl.Cryptography`
    10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil.
+5. Gözlem: yoldaki parçanın yazması başarısız olduktan sonra yanıt 18 sn daha gecikti (12.2 (3)); büyük olasılıkla hata
+   yolunda yazıcının ölü paydaki tutamacı kapatması ikinci bir SMB beklemesidir. Düğüm payın gittiğini zaten bildiği halde paya
+   bir çağrı daha yapılır. Ürün değişikliği gerekip gerekmediği liderindir.
 
 ### 12.8 Laboratuvarda kalanlar
 
