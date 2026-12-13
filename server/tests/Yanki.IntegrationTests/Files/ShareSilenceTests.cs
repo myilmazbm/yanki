@@ -110,6 +110,59 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 async () => await (await alone.OpenReadAsync(key, ct)).DisposeAsync(), ct)));
             took = Stopwatch.GetElapsedTime(started);
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: {Burst} open+close at once: the last done after {took.TotalMilliseconds:0.0} ms"));
+
+            // One read and one write of 1 MiB on an open handle (m4-share-writes): writes that extend a fresh object (256 MiB),
+            // writes over its first MiB, reads of its first MiB (from the file cache: the per-call cost is what changed).
+            string io = BlobKeys.Temporary(Guid.CreateVersion7());
+            await alone.CreateTemporaryAsync(io, ct);
+            byte[] mib = UploadClient.Content(1024 * 1024, seed: run);
+            const int Extending = 256;
+            const int Over = 1_000;
+            await using (IBlobWriter writer = await alone.OpenWriterAsync(io, ct))
+            {
+                started = Stopwatch.GetTimestamp();
+                for (int i = 0; i < Extending; i++)
+                {
+                    await writer.WriteAsync((long)i * mib.Length, mib, ct);
+                }
+
+                TimeSpan extending = Stopwatch.GetElapsedTime(started);
+                for (int i = 0; i < 100; i++)
+                {
+                    await writer.WriteAsync(0, mib, ct);
+                }
+
+                started = Stopwatch.GetTimestamp();
+                for (int i = 0; i < Over; i++)
+                {
+                    await writer.WriteAsync(0, mib, ct);
+                }
+
+                TimeSpan over = Stopwatch.GetElapsedTime(started);
+                output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: 1 MiB write extending {extending.TotalMicroseconds / Extending:0} us per call ({Extending} calls); over existing bytes {over.TotalMicroseconds / Over:0} us per call ({Over} calls)"));
+            }
+
+            byte[] into = new byte[mib.Length];
+            await using (Stream reader = await alone.OpenReadAsync(io, ct))
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    reader.Position = 0;
+                    await reader.ReadExactlyAsync(into, ct);
+                }
+
+                started = Stopwatch.GetTimestamp();
+                for (int i = 0; i < Over; i++)
+                {
+                    reader.Position = 0;
+                    await reader.ReadExactlyAsync(into, ct);
+                }
+
+                took = Stopwatch.GetElapsedTime(started);
+                output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: 1 MiB read {took.TotalMicroseconds / Over:0} us per call ({Over} calls)"));
+            }
+
+            Assert.True(await alone.DeleteAsync(io, ct));
         }
 
         // Through a node: a 100 MiB file up and down.
@@ -180,7 +233,34 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             answerLate: true,
             cts.Token);
         output.WriteLine(run.Describe());
+        AssertTheSilenceStayedInTheStore(run);
+    }
 
+    /// <summary>
+    /// The same with the door forced open (m4-share-writes): in the silence a read or write on an open handle blocks the
+    /// thread that issues it, as a write that extends its file does when Windows completes it synchronously (whether the
+    /// SMB client does so toward a silent server was never measured). The parts in flight meet the silence in their writes,
+    /// so the issuing calls really block (counted); the same bounds hold: no thread-pool thread waits in the share, the
+    /// store holds at most its bound plus the check's lane, every file request has its 503 in time, the node recovers.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Two_hundred_file_requests_in_a_silent_share_whose_writes_block_their_thread_leave_chat_and_readiness_alone()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        SilenceRun run = await RunAsync(
+            200,
+            TimeSpan.FromSeconds(10),
+            ["Yanki:Files:ShareProbeIntervalSeconds=5", "Yanki:Files:ShareProbeTimeoutSeconds=2"],
+            answerLate: true,
+            cts.Token,
+            blockIo: true);
+        output.WriteLine(run.Describe());
+        Assert.True(run.IoBlocked >= 1, "no write blocked the thread that issued it");
+        AssertTheSilenceStayedInTheStore(run);
+    }
+
+    private static void AssertTheSilenceStayedInTheStore(SilenceRun run)
+    {
         var limit = TimeSpan.FromSeconds(2);
         var bound = TimeSpan.FromSeconds(1);
         Assert.All(run.Answers, a => Assert.Equal(503, a.Status));
@@ -210,7 +290,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         Assert.Equal((HttpStatusCode.OK, 201), (run.DownloadAfter, run.OpenAfter));
     }
 
-    private async Task<SilenceRun> RunAsync(int requests, TimeSpan silenceLength, string[] settings, bool answerLate, CancellationToken ct)
+    private async Task<SilenceRun> RunAsync(int requests, TimeSpan silenceLength, string[] settings, bool answerLate, CancellationToken ct, bool blockIo = false)
     {
         using var silence = new SilentShare();
         await using Node node = await Node.StartAsync(fixture, _share, settings, ct);
@@ -283,7 +363,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
 
             // The silence: the parts' bodies go on, and the downloads and the upload opens arrive at once.
             samples.SilenceStarted = clock.Elapsed;
-            silence.Begin();
+            silence.Begin(blockIo);
             bodies.SetResult();
             var answers = new List<Task<FileAnswer>>(inFlight);
             for (int i = 0; i < downloads; i++)
@@ -320,7 +400,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             await WaitAsync(() => Task.FromResult(store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
 
             return new SilenceRun(
-                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads, store.CheckLane.MaxThreads);
+                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads, store.CheckLane.MaxThreads, silence.IoBlocked);
         }
         finally
         {
@@ -531,7 +611,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         HttpStatusCode DownloadAfter,
         int OpenAfter,
         int WorkerThreadsMax,
-        int CheckLaneThreadsMax)
+        int CheckLaneThreadsMax,
+        int IoBlocked)
     {
         public IEnumerable<ChatSample> ChatIn(string phase) => Samples.Chat.Where(c => Samples.Phase(c.At) == phase);
 
@@ -559,7 +640,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 text.Append(CultureInfo.InvariantCulture, $"file {kind.Key,-8} n={kind.Count()} {statuses} answer {Stats(kind.Select(a => a.Took))}\n");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax} (requests) and {CheckLaneThreadsMax} (the check's lane); after: download {(int)DownloadAfter}, open {OpenAfter}\n");
+            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax} (requests) and {CheckLaneThreadsMax} (the check's lane), reads and writes that blocked their issuing thread {IoBlocked}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
             return text.ToString();
         }
 

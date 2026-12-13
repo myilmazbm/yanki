@@ -60,6 +60,53 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_read_or_write_whose_issuing_call_blocks_holds_a_worker_within_the_limit_never_the_callers_thread()
+    {
+        // m4-share-writes: the door forced open. A write (and a read) whose issuing call itself blocks, as a write that
+        // extends its file does when Windows completes it synchronously, blocks a worker: the caller is answered within the
+        // limit and the share is marked; the worker is counted (busy, held) until the call returns; the handle is broken.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = cts.Token;
+        FileShareStatus status = Available();
+        using var silence = new SilentShare();
+        var store = new ShareBlobStore(_root, status, workers: 2, Limit, TimeProvider.System, logger: null) { Hook = silence };
+        string key = BlobKeys.Temporary(Guid.CreateVersion7());
+        await store.CreateTemporaryAsync(key, ct);
+        IBlobWriter writer = await store.OpenWriterAsync(key, ct);
+        await writer.WriteAsync(0, new byte[8192], ct);
+        Stream reader = await store.OpenReadAsync(key, ct);
+
+        silence.Begin(blockIo: true);
+        var clock = Stopwatch.StartNew();
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.WriteAsync(8192, new byte[4096], ct));
+        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.Equal(FileShareState.Unavailable, status.State);
+        Assert.Equal(ShareProbeStep.Timeout, status.TakeCallOutage()?.FailedStep);
+
+        clock.Restart();
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => _ = await reader.ReadAsync(new byte[4096], ct));
+        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+
+        // Both issuing calls really blocked, each on a worker that stays counted until it returns; none on the pool.
+        Assert.Equal((2, 0), (silence.IoBlocked, silence.PoolThreadsBlocked));
+        Assert.Equal((2, 2), (store.Workers.Busy, store.Workers.Held));
+
+        // Broken: the next write and read answer at once without touching the share.
+        int entered = silence.Entered;
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.WriteAsync(8192, new byte[4096], ct));
+        await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => _ = await reader.ReadAsync(new byte[4096], ct));
+        Assert.Equal(entered, silence.Entered);
+
+        // The server answers again: the blocked calls return on their workers, which are free again; the handles close.
+        silence.End(answer: true);
+        await WaitAsync(() => store.Workers is { Busy: 0, Held: 0 }, ct);
+        await writer.DisposeAsync();
+        await reader.DisposeAsync();
+        await WaitAsync(() => store.OpenHandles == 0 && store.Workers.Busy == 0, ct);
+        Assert.InRange(store.Workers.MaxThreads, 1, 2);
+    }
+
+    [Fact]
     public async Task A_failure_that_arrives_after_its_caller_left_does_not_mark_a_share_found_available_since()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));

@@ -89,13 +89,13 @@ public static class FileShareProbe
             // "No free worker" is never evidence about the share. At the check's first call it means the check's own worker
             // is still held by a call of an earlier check that has not returned (or by the close of that call's handle,
             // waiting behind it): the check did not run; it reports so and turns nothing. At a later step the lane was taken
-            // during this check, by this check's own close over its limit (the close does not throw): the check met the
+            // during this check, by this check's own call over its limit (a close, which does not throw): the check met the
             // silence, and that is its time-out.
             if (ex.InnerException is ShareCallTimeoutException { Ran: false })
             {
                 return step == ShareProbeStep.Root
                     ? Fail(null, null, started, "The share check could not run: its own worker is still held by a call of an earlier check that has not returned.") with { NotRun = true }
-                    : Fail(ShareProbeStep.Timeout, null, started, "A close of the share check did not return within its limit.");
+                    : Fail(ShareProbeStep.Timeout, null, started, "A call of the share check did not return within its limit.");
             }
 
             // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in. Its

@@ -28,7 +28,9 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
     /// Clients doing create, open, 1 MiB write, flush, close and delete back to back for 15 s; every flush (the check's too)
     /// takes the given delay more; a check every second, awaited within the limit as the node's monitor does. The store has
     /// the shipped defaults (<c>ShareCallWorkers</c>, <c>ShareProbeTimeoutSeconds</c>). <c>YANKI_FLUSH_LOAD</c> picks the
-    /// runs as <c>clients:delayMs</c> pairs (default <c>50:200,50:500,200:200,200:500</c>).
+    /// runs as <c>clients:delayMs</c> pairs (default <c>50:200,50:500,200:200,200:500</c>). <c>YANKI_FLUSH_WRITE_DELAY_MS</c>
+    /// (default 0; m4-share-writes) makes every write, the check's too, block the thread that issues it that long, as a write
+    /// a healthy share completes synchronously.
     /// </summary>
     [Fact]
     public async Task Measure_a_busy_healthy_share_with_the_check_beside_it()
@@ -39,16 +41,17 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
         }
 
         string runs = Environment.GetEnvironmentVariable("YANKI_FLUSH_LOAD") ?? "50:200,50:500,200:200,200:500";
+        var writeDelay = TimeSpan.FromMilliseconds(int.Parse(Environment.GetEnvironmentVariable("YANKI_FLUSH_WRITE_DELAY_MS") ?? "0", CultureInfo.InvariantCulture));
         foreach (string run in runs.Split(','))
         {
             string[] pair = run.Split(':');
             int clients = int.Parse(pair[0], CultureInfo.InvariantCulture);
             var delay = TimeSpan.FromMilliseconds(int.Parse(pair[1], CultureInfo.InvariantCulture));
-            output.WriteLine(await RunAsync(clients, delay, TimeSpan.FromSeconds(15)));
+            output.WriteLine(await RunAsync(clients, delay, writeDelay, TimeSpan.FromSeconds(15)));
         }
     }
 
-    private async Task<string> RunAsync(int clients, TimeSpan flushDelay, TimeSpan length)
+    private async Task<string> RunAsync(int clients, TimeSpan flushDelay, TimeSpan writeDelay, TimeSpan length)
     {
         string root = Path.Combine(_root, $"{clients}-{flushDelay.TotalMilliseconds:0}");
         Directory.CreateDirectory(root);
@@ -56,9 +59,10 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
         var limit = TimeSpan.FromSeconds(defaults.ShareProbeTimeoutSeconds);
         var status = new FileShareStatus();
         status.Record(new FileShareProbeResult(true, null, null, TimeSpan.FromMilliseconds(1), null), DateTimeOffset.UtcNow);
+        var slow = new SlowFlush(flushDelay, writeDelay);
         var store = new ShareBlobStore(root, status, defaults.ShareCallWorkers, limit, TimeProvider.System, logger: null)
         {
-            Hook = new SlowFlush(flushDelay),
+            Hook = slow,
         };
 
         var parts = new ConcurrentBag<double>();
@@ -129,7 +133,7 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
         double[] p = [.. parts.Order()];
         double[] c = [.. checks.Select(static x => x.Ms).Order()];
         var text = new StringBuilder();
-        text.Append(CultureInfo.InvariantCulture, $"== {clients} clients, flush +{flushDelay.TotalMilliseconds:0} ms, {length.TotalSeconds:0} s, workers {defaults.ShareCallWorkers} + check lane {ShareBlobStore.CheckLaneWorkers}, limit {limit.TotalSeconds:0} s, {Environment.ProcessorCount} logical processors ==\n");
+        text.Append(CultureInfo.InvariantCulture, $"== {clients} clients, flush +{flushDelay.TotalMilliseconds:0} ms, write +{writeDelay.TotalMilliseconds:0} ms (on pool threads {slow.PoolWrites} of {slow.Writes}), {length.TotalSeconds:0} s, workers {defaults.ShareCallWorkers} + check lane {ShareBlobStore.CheckLaneWorkers}, limit {limit.TotalSeconds:0} s, {Environment.ProcessorCount} logical processors ==\n");
         text.Append(CultureInfo.InvariantCulture, $"checks n={c.Length} passed={checks.Count(static x => x.Passed)} outcomes [{string.Join(' ', checks.GroupBy(static x => x.Outcome).Select(static g => $"{g.Key}x{g.Count()}"))}] ms min {At(c, 0):0} p50 {At(c, 0.5):0} max {At(c, 1):0} (limit {limit.TotalMilliseconds:0})\n");
         text.Append(CultureInfo.InvariantCulture, $"parts done={p.Length} ({p.Length / length.TotalSeconds:0.0}/s) ms p50 {At(p, 0.5):0} p99 {At(p, 0.99):0} max {At(p, 1):0}; 503 no-worker={noWorker}; other failures={otherFailures}\n");
         text.Append(CultureInfo.InvariantCulture, $"store threads max {store.Workers.MaxThreads} (requests) + {store.CheckLane.MaxThreads} (check lane)\n");
@@ -139,9 +143,19 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
     private static double At(double[] sorted, double q) =>
         sorted.Length == 0 ? double.NaN : sorted[Math.Clamp((int)Math.Ceiling(q * sorted.Length) - 1, 0, sorted.Length - 1)];
 
-    /// <summary>A healthy share whose flushes take <paramref name="delay"/> more, on the thread that flushes (a worker).</summary>
-    private sealed class SlowFlush(TimeSpan delay) : ShareCallHook
+    /// <summary>
+    /// A healthy share whose flushes take <paramref name="delay"/> more, on the thread that flushes (a worker), and whose
+    /// writes block the thread that issues them <paramref name="writeDelay"/> (counted, and how many of them on a pool thread).
+    /// </summary>
+    private sealed class SlowFlush(TimeSpan delay, TimeSpan writeDelay) : ShareCallHook
     {
+        private int _writes;
+        private int _poolWrites;
+
+        public int Writes => Volatile.Read(ref _writes);
+
+        public int PoolWrites => Volatile.Read(ref _poolWrites);
+
         public override void Enter(ShareOperation operation, string key)
         {
             if (operation == ShareOperation.Flush)
@@ -150,6 +164,20 @@ public sealed class ShareFlushLoadTests(ITestOutputHelper output) : IDisposable
             }
         }
 
-        public override ValueTask EnterIoAsync(ShareOperation operation, string key) => ValueTask.CompletedTask;
+        public override ValueTask EnterIoAsync(ShareOperation operation, string key)
+        {
+            if (operation == ShareOperation.Write && writeDelay > TimeSpan.Zero)
+            {
+                Interlocked.Increment(ref _writes);
+                if (Thread.CurrentThread.IsThreadPoolThread)
+                {
+                    Interlocked.Increment(ref _poolWrites);
+                }
+
+                Thread.Sleep(writeDelay);
+            }
+
+            return ValueTask.CompletedTask;
+        }
     }
 }
