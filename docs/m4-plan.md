@@ -2363,6 +2363,38 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   zamanlayıcıları sistemin tik'leriyle, sınama yüksek çözünürlüklü saatle sayar; ürün davranışı değişmedi. Aynı alt sınır dört
   yerdeydi; dördü de 50 ms'lik payla denetler (sınırı hiç beklemeyen bir yanıt yine düşer). Lider düzeltti (yalnız sınama
   dosyası), sınıf yerelde üç kez geçti. Yerel doğrulama bunu yakalamadı: aynı sınama bu makinede hep geçmişti.
+- **`m4-resolver-fallback` birleşti: masaüstü kabuğu vekil çözümleyici anahtarı yüzünden boş sayfada kalmaz** (yazıldı,
+  bağımsız okundu, düzeltildi; "`m4-lab-desktop2` birleşti" girdisinin 1.–3. kararlarının paketi).
+  *Ne yapar:* anahtar varsayılan olarak açık kalır. Kabuk düğüme ilk gezinmeyi izler ve iki durumda web görünümünü aynı
+  profille, anahtarsız yeniden kurar (aynı süreçte; tepsi, tek örnek kilidi ve güncelleyici yerinde kalır; koşuda en çok bir
+  kez): (1) motor çözümleyici sürecinin bittiğini bildirirse hemen; (2) gezinmeden 3 sn sonra motor hiçbir isteği ağa
+  koymamışken Windows'un kendisi düğümden 2xx alıyorsa ve 1 sn sonraki ikinci okumada durum aynıysa. Windows da düğüme
+  ulaşamıyorsa bu bir ağ meselesidir: geri çekilme yok, kayıt yok, denetim 10 sn, 30 sn ve sonra dakikada bir yinelenir.
+  Geri çekilen kabuk bunu çalışma zamanı sürümüyle kullanıcının veri klasörüne yazar; aynı sürümle sonraki açılışlar
+  anahtarsız başlar, sürüm değişince anahtar yeniden denenir. İlke: yok = bu davranış; 1 = kayıt yok sayılır (her açılış
+  anahtarı dener); 0 = kapalı. Yönetici bir makinenin etkilendiğini yalnız `shell.jsonl`'den görür.
+  *Sayılar* (bu makine, sınama derlemesi; arıza, motoru gerçekten vekil çözümlemesinde bekleten bir dikişle üretildi):
+  etkilenen makinenin ilk açılışında geri çekilme süreç başlangıcından 4,3 sn sonra, sayfa 5,9 sn'de yüklendi (oturum ve
+  yerel veri yerinde); ikinci açılış beklemeden 1,3 sn'de; süreç öldürülerek üretilen olayda geri çekilme 2 ms sonra;
+  yavaş ama sağlıklı bir sayfada geri çekilme yok ("istek ağda"); düğüme ulaşılamayınca geri çekilme ve kayıt yok.
+  *İkinci bölüm:* web görünümü kurulamayan kabuk günlüğe `webview.create-failed` yazar ve 3 koduyla biter; çalışan bir
+  örneğe devredilen başlatma (`--quit` dahil) en geç 8 sn'de döner.
+  **Liderin kararları:**
+  1. *İzlemenin bedeli kabul edildi ve gürültü diye yazılmaz.* Her varsayılan açılışta gezinme başlangıcından ilk yanıta
+     kadar olan süre yaklaşık 10 ms uzar (eşli koşular, onar açılış: taban 43 ve 46 ms, yeni 55 ve 55 ms); ilk boyamada fark
+     ölçülemedi (taban 733 ve 762 ms, yeni 733 ve 746 ms; hedef 1,0 sn). Karşılığı, yavaş bir sayfayı arızadan ayıran
+     işarettir ("istek ağa kondu"); o olmadan sağlıklı makinede haksız geri çekilme görüldü (yazanın ilk sürümü). Daha ucuz
+     bir izleme, açılış bütçesi daralırsa izleme listesindedir.
+  2. *Motorun çökme dökümleri satıcısına gider ve bugün kapatılamıyor* (3. bölüm yapılmadı): desteklenen tek ayarı kabuğun
+     kullandığı web görünümü kitaplığı dışarı açmıyor. İşletim belgesi 16 bunu ve kurumun ne yapabileceğini söyler (internete
+     çıkışı olmayan makinede bağlantı zaten kurulamaz; ötekinde adresler vekilde ya da güvenlik duvarında engellenir). M7'nin
+     listesine: kitaplık ayarı açtığında kapatılır; her kitaplık güncellemesinde bakılır.
+  3. *Laboratuvarda bakılacaklar* (`m4-lab-desktop3`): gerçek arızada hangi tetik çalışıyor (sürecin en başta ölümünde
+     motorun olayı gelir mi, gösterilmedi), 3 sn'lik sürenin gerçek istemcide yanlış ateşlemediği, sayfanın kaç saniyede
+     yüklendiği, ikinci açılış.
+  4. *Bu makinede bir masaüstü senaryosu (`useraddress`) paketten önceki derlemeyle de düşüyor* (yalnız koşulduğunda üçte
+     iki): paketin işi değil; koşucudaki sonucu bu gönderimin masaüstü iş akışından okunur ve nedeni ayrıca aranır.
+- **`main` doğrulandı** (2026-12-13 17:38Z, `c93d6287`: .NET 2.009 test ve 20 atlanan (sözleşme 150, bütünleştirme 865, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). Kabuğun senaryoları (`fallback` ve `nowebview` dahil) bu doğrulamada koşmaz; koşucudaki masaüstü iş akışından okunur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
