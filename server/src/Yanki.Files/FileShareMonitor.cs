@@ -15,9 +15,10 @@ namespace Yanki.Files;
 /// m4-lab2-findings).
 /// </summary>
 /// <remarks>
-/// A probe runs on a thread-pool thread and is awaited at most <c>ShareProbeTimeoutSeconds</c>: a dead SMB share can block
-/// a file system call far longer. A probe still blocked when the next tick comes is not doubled; the share stays
-/// unavailable until a probe passes.
+/// A probe is awaited at most <c>ShareProbeTimeoutSeconds</c>: a dead SMB share can block a file system call far longer.
+/// Its file system calls run on the store's workers, each within the same limit (m4-share-silence), so no thread-pool thread
+/// waits in them. A probe still running when the next tick comes is not doubled; the share stays unavailable until a probe
+/// passes.
 /// </remarks>
 public sealed partial class FileShareMonitor(
     IBlobStore store,

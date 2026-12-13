@@ -66,7 +66,7 @@ public sealed class FileShareStatus : IFileShareStatus
     }
 
     /// <inheritdoc />
-    public void ReportUnavailable() => ReportUnavailable(ShareProbeStep.Root, errorCode: null);
+    public void ReportUnavailable() => _ = ReportUnavailable(ShareProbeStep.Root, errorCode: null);
 
     /// <summary>
     /// A store call found the share unreachable (<see cref="ShareBlobStore"/>): marks it unavailable at once and, when that
@@ -77,18 +77,25 @@ public sealed class FileShareStatus : IFileShareStatus
     /// </summary>
     /// <param name="step">Where the call failed, as the probe's steps name it (a missing or unreachable root: <see cref="ShareProbeStep.Root"/>).</param>
     /// <param name="errorCode">The HRESULT of the failure, when there was one.</param>
-    public void ReportUnavailable(ShareProbeStep step, int? errorCode)
+    /// <returns>True when this call changed the node's known state (the first call of an outage).</returns>
+    public bool ReportUnavailable(ShareProbeStep step, int? errorCode)
     {
         lock (_gate)
         {
             if (_state is FileShareState.NotConfigured or FileShareState.Unavailable)
             {
-                return;
+                return false;
             }
 
             _state = FileShareState.Unavailable;
-            _callOutage = new FileShareProbeResult(false, step, errorCode, TimeSpan.Zero, "A file call found the share unreachable.");
+            _callOutage = new FileShareProbeResult(
+                false,
+                step,
+                errorCode,
+                TimeSpan.Zero,
+                step == ShareProbeStep.Timeout ? "A file call did not return within its limit." : "A file call found the share unreachable.");
             _callOutageSignal.TrySetResult();
+            return true;
         }
     }
 

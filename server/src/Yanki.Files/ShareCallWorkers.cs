@@ -1,0 +1,358 @@
+using System.Collections.Concurrent;
+
+namespace Yanki.Files;
+
+/// <summary>
+/// The store's own workers (m4-share-silence): every call of <see cref="ShareBlobStore"/> that can block in the file system
+/// runs on one of at most <c>Yanki:Files:ShareCallWorkers</c> dedicated threads, never on the caller's (a thread-pool
+/// thread of a request or a job). A silent SMB server can therefore hold at most that many threads, whatever the number of
+/// requests that meet it.
+/// </summary>
+/// <remarks>
+/// <para>A caller waits without a thread. It waits for a free worker at most the call limit
+/// (<c>ShareProbeTimeoutSeconds</c>); a call that finds none in that time ends "unavailable" without touching the share and
+/// without marking it (the workers are busy, the share itself was not asked). A call that runs longer than the limit
+/// ends "unavailable" for its caller at that moment and is reported; the worker stays
+/// with the blocked call until the file system returns, and what it returns then is handed to the call's
+/// <c>late</c> action (a handle opened late is closed there) and nothing else. So a caller waits at most twice the limit:
+/// once for a worker, once for its call. A running call that exceeds its limit is reported through the constructor's
+/// callback.</para>
+/// <para>Threads are started when calls wait and no worker is free, up to the bound, and end after a minute without work.</para>
+/// </remarks>
+[SuppressMessage(
+    "Design",
+    "CA1001:Types that own disposable fields should be disposable",
+    Justification = "The workers live as long as their store (a singleton). SemaphoreSlim holds no kernel handle unless AvailableWaitHandle is read, which it never is; idle threads end by themselves.")]
+internal sealed class ShareCallWorkers
+{
+    /// <summary>A worker without work for this long ends.</summary>
+    internal static readonly TimeSpan IdleExit = TimeSpan.FromMinutes(1);
+
+    [ThreadStatic]
+    private static WorkItem? t_current;
+
+    private readonly ConcurrentQueue<WorkItem> _queue = new();
+    private readonly SemaphoreSlim _ready = new(0);
+    private readonly Lock _gate = new();
+    private readonly int _max;
+    private readonly TimeProvider _time;
+    private readonly Action<ShareOperation>? _timedOut;
+    private int _threads;
+    private int _busy;
+    private int _maxThreads;
+
+    /// <summary>Creates the workers.</summary>
+    /// <param name="max">The most threads at once.</param>
+    /// <param name="limit">The call limit.</param>
+    /// <param name="time">The clock of the limits.</param>
+    /// <param name="timedOut">Called on the caller's side each time a running call exceeds its limit; the store reports it.</param>
+    public ShareCallWorkers(int max, TimeSpan limit, TimeProvider time, Action<ShareOperation>? timedOut = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(max, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
+        _max = max;
+        Limit = limit;
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _timedOut = timedOut;
+    }
+
+    /// <summary>A call's limit (and a caller's longest wait for a worker).</summary>
+    public TimeSpan Limit { get; }
+
+    /// <summary>The bound on threads.</summary>
+    public int MaxWorkers => _max;
+
+    /// <summary>Threads alive now.</summary>
+    public int Threads => Volatile.Read(ref _threads);
+
+    /// <summary>The most threads alive at once since the workers were made.</summary>
+    public int MaxThreads => Volatile.Read(ref _maxThreads);
+
+    /// <summary>Workers inside a call now.</summary>
+    public int Busy => Volatile.Read(ref _busy);
+
+    /// <summary>
+    /// True on a worker whose call's caller has left (the call exceeded its limit or the caller was cancelled): what
+    /// the call finds is no longer anybody's news, and the store does not report it (a late failure must not mark a share
+    /// that a check has found available since).
+    /// </summary>
+    public static bool CurrentCallAbandoned => t_current is { IsAbandoned: true };
+
+    /// <summary>
+    /// Runs <paramref name="call"/> on a worker and waits for it within the limits above.
+    /// </summary>
+    /// <param name="operation">What the call does (named when it exceeds its limit).</param>
+    /// <param name="call">The synchronous file system call. Its exceptions reach the caller as they are.</param>
+    /// <param name="late">
+    /// Runs on the worker with the call's result (default when it failed) when the call finishes after its caller left:
+    /// closes what the call opened. Its own failures are swallowed.
+    /// </param>
+    /// <param name="cancellationToken">The caller's token: the caller leaves at once; the call is treated as late.</param>
+    /// <exception cref="ShareCallTimeoutException">No worker in time, or the call exceeded its limit.</exception>
+    public async Task<T> RunAsync<T>(ShareOperation operation, Func<T> call, Action<T?>? late, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+        cancellationToken.ThrowIfCancellationRequested();
+        var item = new WorkItem<T>(call, late);
+        Enqueue(item);
+
+        // Waiting for a worker.
+        try
+        {
+            await item.Started.WaitAsync(Limit, _time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException) when (item.TryAbandon(WorkItem.Queued))
+        {
+            throw new ShareCallTimeoutException(operation, ran: false, Limit);
+        }
+        catch (TimeoutException)
+        {
+            // Taken by a worker at that very moment: its own limit runs from its start.
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!item.TryAbandon(WorkItem.Queued))
+            {
+                item.TryAbandon(WorkItem.Running);
+            }
+
+            throw;
+        }
+
+        // The call runs: its limit counts from its start on the worker.
+        TimeSpan left = Limit - _time.GetElapsedTime(item.StartedAt);
+        try
+        {
+            return await item.Result.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero, _time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException) when (item.TryAbandon(WorkItem.Running))
+        {
+            _timedOut?.Invoke(operation);
+            throw new ShareCallTimeoutException(operation, ran: true, Limit);
+        }
+        catch (TimeoutException)
+        {
+            // Finished at that very moment.
+            return await item.Result.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            item.TryAbandon(WorkItem.Running);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on a worker without waiting for it (closing a handle on a share known to be down: the
+    /// request does not wait for SMB a second time). Its failures are swallowed.
+    /// </summary>
+    public void Post(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var item = new WorkItem<bool>(
+            () =>
+            {
+                action();
+                return true;
+            },
+            late: null);
+        item.TryAbandon(WorkItem.Queued, keep: true);
+        Enqueue(item);
+    }
+
+    private void Enqueue(WorkItem item)
+    {
+        _queue.Enqueue(item);
+        _ready.Release();
+        EnsureWorkers();
+    }
+
+    /// <summary>Starts a thread when calls wait that no free worker will take, up to the bound.</summary>
+    private void EnsureWorkers()
+    {
+        lock (_gate)
+        {
+            while (_threads < _max && _threads - Volatile.Read(ref _busy) < _queue.Count)
+            {
+                _threads++;
+                if (_threads > _maxThreads)
+                {
+                    Volatile.Write(ref _maxThreads, _threads);
+                }
+
+                var thread = new Thread(Work) { IsBackground = true, Name = "yanki-share" };
+                thread.Start();
+            }
+        }
+    }
+
+    private void Work()
+    {
+        while (true)
+        {
+            if (!_ready.Wait(IdleExit))
+            {
+                lock (_gate)
+                {
+                    if (_ready.CurrentCount == 0)
+                    {
+                        _threads--;
+                        return;
+                    }
+                }
+
+                continue;
+            }
+
+            if (!_queue.TryDequeue(out WorkItem? item))
+            {
+                continue;
+            }
+
+            Interlocked.Increment(ref _busy);
+            try
+            {
+                // Calls still waiting behind this one get a thread of their own, up to the bound.
+                EnsureWorkers();
+                t_current = item;
+                item.Execute(_time);
+            }
+            finally
+            {
+                t_current = null;
+                Interlocked.Decrement(ref _busy);
+            }
+        }
+    }
+
+    /// <summary>A call waiting for, or on, a worker.</summary>
+    private abstract class WorkItem
+    {
+        public const int Queued = 0;
+        public const int Running = 1;
+        public const int Done = 2;
+        public const int Abandoned = 3;
+
+        // Posted work: runs even though nobody waits for it.
+        private const int Detached = 4;
+
+        private int _state;
+
+        public TaskCompletionSource StartedSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => StartedSource.Task;
+
+        public long StartedAt { get; private set; }
+
+        public bool IsAbandoned => Volatile.Read(ref _state) is Abandoned or Detached;
+
+        /// <summary>The caller leaves: true when the call was still in <paramref name="from"/>.</summary>
+        public bool TryAbandon(int from, bool keep = false) =>
+            Interlocked.CompareExchange(ref _state, keep ? Detached : Abandoned, from) == from;
+
+        public void Execute(TimeProvider time)
+        {
+            StartedAt = time.GetTimestamp();
+            int state = Interlocked.CompareExchange(ref _state, Running, Queued);
+            if (state == Abandoned)
+            {
+                return; // the caller left while it waited: never touch the share for it
+            }
+
+            StartedSource.TrySetResult();
+            Run(detached: state == Detached);
+        }
+
+        /// <summary>Runs the call; hands its result to the caller, or to the late action when the caller has left.</summary>
+        protected abstract void Run(bool detached);
+
+        /// <summary>True when the call's result is the caller's (it had not left).</summary>
+        protected bool TryFinish() => Interlocked.CompareExchange(ref _state, Done, Running) == Running;
+    }
+
+    private sealed class WorkItem<T>(Func<T> call, Action<T?>? late) : WorkItem
+    {
+        private readonly TaskCompletionSource<T> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<T> Result => _result.Task;
+
+        [SuppressMessage(
+            "Design",
+            "CA1031:Do not catch general exception types",
+            Justification = "A worker survives every failure of a call: the failure belongs to the caller, or to nobody once the caller left.")]
+        protected override void Run(bool detached)
+        {
+            T? value = default;
+            Exception? error = null;
+            try
+            {
+                value = call();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+
+            if (!detached && TryFinish())
+            {
+                if (error is null)
+                {
+                    _result.TrySetResult(value!);
+                }
+                else
+                {
+                    _result.TrySetException(error);
+                }
+
+                return;
+            }
+
+            if (late is null)
+            {
+                return;
+            }
+
+            try
+            {
+                late(error is null ? value : default);
+            }
+            catch (Exception)
+            {
+                // Cleaning up after a caller that left: nobody to tell.
+            }
+        }
+    }
+}
+
+/// <summary>A store call that found no worker within its limit, or ran longer than its limit (the share does not answer).</summary>
+internal sealed class ShareCallTimeoutException : TimeoutException
+{
+    public ShareCallTimeoutException(ShareOperation operation, bool ran, TimeSpan limit)
+        : base(ran
+            ? $"A file share call ({operation}) did not return within {limit.TotalSeconds:0.#} s."
+            : $"No file share worker was free within {limit.TotalSeconds:0.#} s for a call ({operation}).")
+    {
+        Operation = operation;
+        Ran = ran;
+    }
+
+    public ShareCallTimeoutException()
+    {
+    }
+
+    public ShareCallTimeoutException(string message)
+        : base(message)
+    {
+    }
+
+    public ShareCallTimeoutException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+
+    /// <summary>The call.</summary>
+    public ShareOperation Operation { get; }
+
+    /// <summary>True when the call ran and exceeded its limit; false when it found no worker.</summary>
+    public bool Ran { get; }
+}

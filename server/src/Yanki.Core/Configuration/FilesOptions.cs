@@ -64,9 +64,21 @@ public sealed class FilesOptions
     [Range(5, 3_600)]
     public int ShareProbeIntervalSeconds { get; set; } = 15;
 
-    /// <summary>A probe that takes longer marks the share unavailable.</summary>
+    /// <summary>
+    /// A probe that takes longer marks the share unavailable. Also every file share call's limit (m4-share-silence): a call
+    /// that runs longer answers 503 at once and marks the share unavailable, and a call waits at most this long for a free
+    /// worker (<see cref="ShareCallWorkers"/>).
+    /// </summary>
     [Range(1, 120)]
     public int ShareProbeTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// m4-share-silence: the most threads the file store's calls run on (create, open, information, move, delete, list,
+    /// flush, close). A silent file server holds at most this many threads, never a thread-pool thread of a request. Calls
+    /// beyond it wait without a thread, at most <see cref="ShareProbeTimeoutSeconds"/>. docs/operations.md §13.2.
+    /// </summary>
+    [Range(1, 256)]
+    public int ShareCallWorkers { get; set; } = 16;
 
     /// <summary>
     /// m4-files-sweeper: the content of a deleted message's attachments stays on the share this many days after the

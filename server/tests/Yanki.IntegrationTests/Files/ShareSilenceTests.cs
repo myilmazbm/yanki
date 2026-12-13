@@ -59,12 +59,147 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         foreach (int requests in counts.Split(',').Select(static c => int.Parse(c, CultureInfo.InvariantCulture)))
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6));
-            SilenceRun run = await RunAsync(requests, TimeSpan.FromSeconds(20), [], cts.Token);
+            SilenceRun run = await RunAsync(requests, TimeSpan.FromSeconds(20), [], answerLate: false, cts.Token);
             output.WriteLine(run.Describe());
         }
     }
 
-    private async Task<SilenceRun> RunAsync(int requests, TimeSpan silenceLength, string[] settings, CancellationToken ct)
+    /// <summary>
+    /// The healthy path's cost (part 3), three runs: opening and closing an existing object through the store (a local
+    /// folder), and a 100 MiB upload (open, 13 parts, complete) and download through a node. Runs only with
+    /// <c>YANKI_FILES_MEASURE=1</c>.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Measure_the_healthy_path()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("YANKI_FILES_MEASURE"), "1", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        CancellationToken ct = cts.Token;
+        Directory.CreateDirectory(_share);
+
+        // The store alone: open and close one existing object, 20,000 times after 2,000 to warm up.
+        var alone = new ShareBlobStore(_share);
+        string key = BlobKeys.Temporary(Guid.CreateVersion7());
+        await alone.CreateTemporaryAsync(key, ct);
+        for (int run = 1; run <= 3; run++)
+        {
+            for (int i = 0; i < 2_000; i++)
+            {
+                await (await alone.OpenReadAsync(key, ct)).DisposeAsync();
+            }
+
+            const int Calls = 20_000;
+            long started = Stopwatch.GetTimestamp();
+            for (int i = 0; i < Calls; i++)
+            {
+                await (await alone.OpenReadAsync(key, ct)).DisposeAsync();
+            }
+
+            TimeSpan took = Stopwatch.GetElapsedTime(started);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: open+close {took.TotalMicroseconds / Calls:0.0} us per call ({Calls} calls, {took.TotalMilliseconds:0} ms)"));
+
+            // Many at once: 200 opens and closes started together, until the last is done.
+            const int Burst = 200;
+            started = Stopwatch.GetTimestamp();
+            await Task.WhenAll(Enumerable.Range(0, Burst).Select(_ => Task.Run(
+                async () => await (await alone.OpenReadAsync(key, ct)).DisposeAsync(), ct)));
+            took = Stopwatch.GetElapsedTime(started);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: {Burst} open+close at once: the last done after {took.TotalMilliseconds:0.0} ms"));
+        }
+
+        // Through a node: a 100 MiB file up and down.
+        await using Node node = await Node.StartAsync(fixture, _share, [], ct);
+        Guid[] users = await fixture.CreateUsersAsync(2, $"cost-{Guid.NewGuid().ToString("N")[..6]}-", ct);
+        GroupCreateResult created = await fixture.Resolve<IConversationWriter>().CreateGroupAsync(
+            new GroupCreateRequest(users[0], Guid.NewGuid(), users[1..], "dosyalar"), ct);
+        Guid conversation = created.Conversation!.Id;
+        using HttpClient http = await node.HttpAsync(users[0], ct);
+        await using Chat chat = await node.ChatAsync(users[0], ct);
+        byte[] content = UploadClient.Content(100 * 1024 * 1024, seed: 7);
+        int parts = (content.Length + FileContract.PartBytes - 1) / FileContract.PartBytes;
+        for (int run = 1; run <= 3; run++)
+        {
+            long started = Stopwatch.GetTimestamp();
+            Guid file = await UploadClient.OpenFileAsync(http, conversation, content.Length, "b.bin", "application/octet-stream");
+            for (int part = 1; part <= parts; part++)
+            {
+                Assert.Equal(204, (await UploadClient.PutPartAsync(http, file, part, UploadClient.Part(content, part), cancellationToken: ct)).Status);
+            }
+
+            Assert.Equal(200, (await UploadClient.CompleteAsync(http, file)).Status);
+            TimeSpan upload = Stopwatch.GetElapsedTime(started);
+
+            await chat.SendAsync(conversation, string.Empty, [file], ct);
+            await WaitAsync(
+                async () => await fixture.ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @a AND scan_status = 1", ct, Id("@a", file)) == 1,
+                ct);
+            started = Stopwatch.GetTimestamp();
+            using HttpResponseMessage response = await http.GetAsync(
+                new Uri($"/api/v1/conversations/{conversation:D}/attachments/{file:D}", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            long received = 0;
+            await using (Stream body = await response.Content.ReadAsStreamAsync(ct))
+            {
+                byte[] buffer = new byte[256 * 1024];
+                int read;
+                while ((read = await body.ReadAsync(buffer, ct)) > 0)
+                {
+                    received += read;
+                }
+            }
+
+            TimeSpan download = Stopwatch.GetElapsedTime(started);
+            Assert.Equal(content.Length, received);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: 100 MiB upload (open, {parts} parts, complete) {upload.TotalMilliseconds:0} ms; download {download.TotalMilliseconds:0} ms"));
+        }
+    }
+
+    /// <summary>
+    /// Part 3's check: 200 file requests enter a silence of 10 s on a node whose share check runs every 5 s with a 2 s limit
+    /// (so a call's limit is 2 s). Chat and the readiness answers stay where a healthy share has them (every ack, arrival
+    /// and readiness answer within 1 s: two orders of magnitude above their median of 1-2 ms, and an order below what the
+    /// build before m4-share-silence showed with 50 and 200 waiting requests, 7-16 s); no thread-pool thread ever waits in
+    /// the share, and the store holds at most its workers (16); every file request has its 503 within twice the limit
+    /// (a worker, then the call) plus 2 s for the machine; the node comes back by itself. The silence ends with the
+    /// blocked calls answering late, so the handles they open must be closed by the store (counted to zero).
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task Two_hundred_file_requests_in_a_silent_share_leave_chat_and_readiness_alone()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        SilenceRun run = await RunAsync(
+            200,
+            TimeSpan.FromSeconds(10),
+            ["Yanki:Files:ShareProbeIntervalSeconds=5", "Yanki:Files:ShareProbeTimeoutSeconds=2"],
+            answerLate: true,
+            cts.Token);
+        output.WriteLine(run.Describe());
+
+        var limit = TimeSpan.FromSeconds(2);
+        var bound = TimeSpan.FromSeconds(1);
+        Assert.All(run.Answers, a => Assert.Equal(503, a.Status));
+        Assert.All(run.Answers, a => Assert.True(a.Took <= (2 * limit) + TimeSpan.FromSeconds(2), $"a {a.Kind} answered after {a.Took.TotalMilliseconds:0} ms"));
+        ChatSample[] chat = run.ChatIn("silence").ToArray();
+        Assert.True(chat.Length >= 20, $"only {chat.Length} chat messages in the silence");
+        Assert.All(chat, c => Assert.True(c.Ack <= bound && c.Arrival is { } arrival && arrival <= bound, $"chat ack {c.Ack.TotalMilliseconds:0} ms, arrival {c.Arrival?.TotalMilliseconds:0} ms"));
+        foreach (ConcurrentBag<ProbeSample> probe in new[] { run.Samples.Ready, run.Samples.Health })
+        {
+            ProbeSample[] during = run.ProbesIn(probe, "silence").ToArray();
+            Assert.True(during.Length >= 20, $"only {during.Length} readiness answers in the silence");
+            Assert.All(during, p => Assert.True(p.Status == 200 && p.Took <= bound, $"readiness {p.Status} after {p.Took.TotalMilliseconds:0} ms"));
+        }
+
+        Assert.Equal(0, run.PoolThreadsBlocked);
+        Assert.InRange(run.MaxBlocked, 1, 16);
+        Assert.InRange(run.WorkerThreadsMax, 1, 16);
+        Assert.Equal((HttpStatusCode.OK, 201), (run.DownloadAfter, run.OpenAfter));
+    }
+
+    private async Task<SilenceRun> RunAsync(int requests, TimeSpan silenceLength, string[] settings, bool answerLate, CancellationToken ct)
     {
         using var silence = new SilentShare();
         await using Node node = await Node.StartAsync(fixture, _share, settings, ct);
@@ -154,7 +289,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             }
 
             await Task.Delay(silenceLength, ct);
-            silence.End();
+            silence.End(answerLate);
             samples.SilenceEnded = clock.Elapsed;
             await Task.Delay(TimeSpan.FromSeconds(3), ct);
             await stop.CancelAsync();
@@ -169,7 +304,11 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             UploadClient.Answer reopened = await UploadClient.OpenAsync(
                 uploaders[0], new { conversationId = conversation, name = "r.bin", mediaType = "application/octet-stream", size = "1000" });
 
-            return new SilenceRun(requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status);
+            // Every handle the store opened is closed again, also those of calls that answered after their callers left.
+            await WaitAsync(() => Task.FromResult(store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
+
+            return new SilenceRun(
+                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads);
         }
         finally
         {
@@ -329,7 +468,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         int MaxBlocked,
         int PoolThreadsBlocked,
         HttpStatusCode DownloadAfter,
-        int OpenAfter)
+        int OpenAfter,
+        int WorkerThreadsMax)
     {
         public IEnumerable<ChatSample> ChatIn(string phase) => Samples.Chat.Where(c => Samples.Phase(c.At) == phase);
 
@@ -357,7 +497,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 text.Append(CultureInfo.InvariantCulture, $"file {kind.Key,-8} n={kind.Count()} {statuses} answer {Stats(kind.Select(a => a.Took))}\n");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
+            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
             return text.ToString();
         }
 

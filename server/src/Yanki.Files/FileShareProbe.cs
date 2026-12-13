@@ -76,7 +76,11 @@ public static class FileShareProbe
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             await CleanUpAsync(store, key, moved).ConfigureAwait(false);
-            return Fail(step, (ex.InnerException ?? ex).HResult, started, ex.Message);
+
+            // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in.
+            return ex.InnerException is TimeoutException
+                ? Fail(ShareProbeStep.Timeout, null, started, ex.Message)
+                : Fail(step, (ex.InnerException ?? ex).HResult, started, ex.Message);
         }
     }
 

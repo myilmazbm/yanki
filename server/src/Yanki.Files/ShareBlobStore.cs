@@ -1,4 +1,7 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Win32.SafeHandles;
 using Yanki.Core.Configuration;
@@ -15,25 +18,69 @@ namespace Yanki.Files;
 /// <para>The root is never created here: a missing root is an outage (<see cref="BlobStoreUnavailableException"/>), not an
 /// empty store. Every "not found" is checked against the root first, so an unreachable share is never reported as a
 /// missing object or an empty listing.</para>
-/// <para>Metadata calls (exists, move, delete, list) are synchronous file system calls run on the calling thread; on a
-/// dead share they can block for the SMB client's timeout. File endpoints consult <see cref="IFileShareStatus"/> first, so
-/// that wait is paid by the probe, not by requests.</para>
+/// <para>A file server that goes silent blocks file system calls for the SMB client's own time (m4-share-silence;
+/// docs/m4-measurements.md 12.2). So no call of this store runs on its caller's thread: every synchronous file system call
+/// (create, open, information, move, delete, list, flush, close, and the root check behind a failure) runs on the store's
+/// own bounded workers (<see cref="ShareCallWorkers"/>, <c>Yanki:Files:ShareCallWorkers</c>), and reads and writes on an
+/// open handle are overlapped I/O awaited without a thread. Every call has a limit, the share check's own
+/// (<c>ShareProbeTimeoutSeconds</c>): a caller waits at most that long for a worker and that long for its call. The first
+/// call that runs longer marks the share unavailable (<see cref="FileShareStatus"/>, recorded for <c>yanki doctor</c>, event
+/// 4003) and its caller gets <see cref="BlobStoreUnavailableException"/> at that moment; the next requests are refused by
+/// the status without touching the share. A call that returns after its caller left is cleaned up and otherwise ignored (a
+/// handle opened late is closed; its failure does not mark the share). With the share known down, closing a handle is not
+/// awaited.</para>
 /// </remarks>
-public sealed class ShareBlobStore : IBlobStore
+public sealed partial class ShareBlobStore : IBlobStore
 {
+    /// <summary>The most bytes one read or write on the share asks for; longer reads and writes are split.</summary>
+    /// <remarks>
+    /// With the default limit (5 s) a share that moves less than 1 MiB in 5 s (about 0.2 MiB/s) for one call is taken for a
+    /// silent one. A part (8 MiB) is written in blocks of <c>FileUploads.ReceiveBlockBytes</c> (1 MiB); the download's
+    /// copy reads 64 KiB at a time; the file check reads in its blocks, at most this per call.
+    /// </remarks>
+    internal const int MaxIoBytes = 1024 * 1024;
+
+    /// <summary>Directory entries taken per worker call while listing.</summary>
+    internal const int ListBatch = 256;
+
     private readonly string? _root;
     private readonly IFileShareStatus? _status;
+    private readonly ShareCallWorkers _workers;
+    private readonly TimeProvider _time;
+    private readonly ILogger _logger;
+    private int _openHandles;
 
-    /// <summary>Creates the store over <c>Yanki:Files:ShareUnc</c>.</summary>
+    /// <summary>Creates the store over <c>Yanki:Files:ShareUnc</c> with the default clock and no log.</summary>
     public ShareBlobStore(IOptions<FilesOptions> options, IFileShareStatus status)
-        : this(ArgumentGuard(options).Value.ShareUnc, status)
+        : this(options, status, TimeProvider.System, NullLogger<ShareBlobStore>.Instance)
+    {
+    }
+
+    /// <summary>Creates the store over <c>Yanki:Files:ShareUnc</c>, its workers and its limit from <c>Yanki:Files</c>.</summary>
+    public ShareBlobStore(IOptions<FilesOptions> options, IFileShareStatus status, TimeProvider time, ILogger<ShareBlobStore> logger)
+        : this(
+            ArgumentGuard(options).Value.ShareUnc,
+            status,
+            options.Value.ShareCallWorkers,
+            TimeSpan.FromSeconds(options.Value.ShareProbeTimeoutSeconds),
+            time,
+            logger)
     {
     }
 
     /// <summary>Creates the store over <paramref name="root"/> (a fully qualified folder; empty: not configured).</summary>
     public ShareBlobStore(string? root, IFileShareStatus? status = null)
+        : this(root, status, new FilesOptions().ShareCallWorkers, TimeSpan.FromSeconds(new FilesOptions().ShareProbeTimeoutSeconds), TimeProvider.System, logger: null)
+    {
+    }
+
+    /// <summary>Creates the store with explicit workers and limit (tests).</summary>
+    internal ShareBlobStore(string? root, IFileShareStatus? status, int workers, TimeSpan limit, TimeProvider time, ILogger? logger)
     {
         _status = status;
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? NullLogger.Instance;
+        _workers = new ShareCallWorkers(workers, limit, _time, ReportTimeout);
         if (string.IsNullOrWhiteSpace(root))
         {
             return;
@@ -52,35 +99,51 @@ public sealed class ShareBlobStore : IBlobStore
     /// <summary>Test seam: runs where the store touches the file system (<see cref="ShareCallHook"/>).</summary>
     internal ShareCallHook? Hook { get; set; }
 
+    /// <summary>The store's workers (their bound and how many threads they hold).</summary>
+    internal ShareCallWorkers Workers => _workers;
+
+    /// <summary>Handles this store opened and has not closed yet (writers, readers, and handles that opened late).</summary>
+    internal int OpenHandles => Volatile.Read(ref _openHandles);
+
+    /// <summary>A call's limit.</summary>
+    internal TimeSpan Limit => _workers.Limit;
+
     /// <inheritdoc />
     public Task CreateTemporaryAsync(string key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
-        try
-        {
-            Hook?.Enter(ShareOperation.Create, key);
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+        return CallAsync(
+            ShareOperation.Create,
+            () =>
+            {
+                try
+                {
+                    Hook?.Enter(ShareOperation.Create, key);
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
 
-        EnsureParent(path, key);
-        try
-        {
-            using SafeFileHandle handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
-        }
-        catch (IOException ex) when (Win32Code(ex) is ErrorFileExists or ErrorAlreadyExists)
-        {
-            // Idempotent: the object is there.
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+                EnsureParent(path, key);
+                try
+                {
+                    using SafeFileHandle handle = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
+                }
+                catch (IOException ex) when (Win32Code(ex) is ErrorFileExists or ErrorAlreadyExists)
+                {
+                    // Idempotent: the object is there.
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
 
-        return Task.CompletedTask;
+                return true;
+            },
+            late: null,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -88,18 +151,7 @@ public sealed class ShareBlobStore : IBlobStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
-        try
-        {
-            Hook?.Enter(ShareOperation.OpenWrite, key);
-
-            // Never FileShare.Delete: a move must fail while a writer is open (files study, point 2).
-            SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, FileOptions.Asynchronous);
-            return Task.FromResult<IBlobWriter>(new Writer(this, key, handle));
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+        return OpenWriterCoreAsync(path, key, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -107,24 +159,7 @@ public sealed class ShareBlobStore : IBlobStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
-        try
-        {
-            Hook?.Enter(ShareOperation.OpenRead, key);
-
-            // bufferSize 0: no FileStream buffer (callers read large blocks or hand the stream to the response).
-            Stream stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                bufferSize: 0,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            return Task.FromResult(stream);
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+        return OpenReadCoreAsync(path, key, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -132,22 +167,29 @@ public sealed class ShareBlobStore : IBlobStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
-        try
-        {
-            Hook?.Enter(ShareOperation.Info, key);
-            var info = new FileInfo(path);
-            if (info.Exists)
+        return CallAsync(
+            ShareOperation.Info,
+            () =>
             {
-                return Task.FromResult<BlobInfo?>(new BlobInfo(key, info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero)));
-            }
+                try
+                {
+                    Hook?.Enter(ShareOperation.Info, key);
+                    var info = new FileInfo(path);
+                    if (info.Exists)
+                    {
+                        return new BlobInfo(key, info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+                    }
 
-            RequireRoot();
-            return Task.FromResult<BlobInfo?>(null);
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+                    RequireRoot();
+                    return null;
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
+            },
+            late: null,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -156,32 +198,7 @@ public sealed class ShareBlobStore : IBlobStore
         cancellationToken.ThrowIfCancellationRequested();
         string source = PathOf(sourceKey);
         string destination = PathOf(destinationKey);
-        try
-        {
-            Hook?.Enter(ShareOperation.Move, sourceKey);
-            if (!File.Exists(source))
-            {
-                RequireRoot();
-                return File.Exists(destination)
-                    ? Task.FromResult(BlobMoveResult.AlreadyMoved)
-                    : throw new BlobNotFoundException($"Neither '{sourceKey}' nor '{destinationKey}' exists.");
-            }
-
-            EnsureParent(destination, destinationKey);
-            File.Move(source, destination, overwrite: false);
-            return Task.FromResult(BlobMoveResult.Moved);
-        }
-        catch (IOException ex) when (Win32Code(ex) is ErrorFileExists or ErrorAlreadyExists)
-        {
-            // The destination exists. If the source vanished meanwhile, a concurrent move did the work.
-            return File.Exists(source)
-                ? throw new BlobConflictException($"Both '{sourceKey}' and '{destinationKey}' exist.", ex)
-                : Task.FromResult(BlobMoveResult.AlreadyMoved);
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, sourceKey);
-        }
+        return CallAsync(ShareOperation.Move, () => Move(source, sourceKey, destination, destinationKey), late: null, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -189,22 +206,29 @@ public sealed class ShareBlobStore : IBlobStore
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
-        try
-        {
-            Hook?.Enter(ShareOperation.Delete, key);
-            if (!File.Exists(path))
+        return CallAsync(
+            ShareOperation.Delete,
+            () =>
             {
-                RequireRoot();
-                return Task.FromResult(false);
-            }
+                try
+                {
+                    Hook?.Enter(ShareOperation.Delete, key);
+                    if (!File.Exists(path))
+                    {
+                        RequireRoot();
+                        return false;
+                    }
 
-            File.Delete(path);
-            return Task.FromResult(true);
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, key);
-        }
+                    File.Delete(path);
+                    return true;
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
+            },
+            late: null,
+            cancellationToken);
     }
 
     /// <inheritdoc />
@@ -217,57 +241,57 @@ public sealed class ShareBlobStore : IBlobStore
 
         string root = RequireConfigured();
         string directory = Path.Combine(root, prefix.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar));
-        IEnumerator<FileInfo> files;
-        try
-        {
-            Hook?.Enter(ShareOperation.List, prefix);
-            if (!Directory.Exists(directory))
+        Listing? listing = await CallAsync(
+            ShareOperation.List,
+            () =>
             {
-                RequireRoot();
-                yield break;
-            }
-
-            files = new DirectoryInfo(directory)
-                .EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = 0 })
-                .GetEnumerator();
-        }
-        catch (Exception ex) when (IsFileSystemError(ex))
-        {
-            throw Translate(ex, prefix);
-        }
-
-        using (files)
-        {
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                BlobInfo? next;
                 try
                 {
-                    if (!files.MoveNext())
+                    Hook?.Enter(ShareOperation.List, prefix);
+                    if (!Directory.Exists(directory))
                     {
-                        yield break;
+                        RequireRoot();
+                        return null;
                     }
 
-                    FileInfo file = files.Current;
-                    string key = file.FullName[root.Length..].Replace(Path.DirectorySeparatorChar, '/');
-                    next = BlobKeys.IsValid(key)
-                        ? new BlobInfo(key, file.Length, new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero))
-                        : null;
+                    return new Listing(new DirectoryInfo(directory)
+                        .EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = 0 })
+                        .GetEnumerator());
                 }
                 catch (Exception ex) when (IsFileSystemError(ex))
                 {
                     throw Translate(ex, prefix);
                 }
+            },
+            late: static listing => listing?.Release(post: null),
+            cancellationToken).ConfigureAwait(false);
+        if (listing is null)
+        {
+            yield break;
+        }
 
-                if (next is not null)
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                List<BlobInfo>? batch = await CallAsync(ShareOperation.List, () => listing.Next(this, root, prefix), late: null, cancellationToken)
+                    .ConfigureAwait(false);
+                if (batch is null)
                 {
-                    yield return next;
+                    yield break;
                 }
 
-                // Long listings yield the thread now and then; the enumeration itself is synchronous.
-                await Task.CompletedTask.ConfigureAwait(false);
+                foreach (BlobInfo blob in batch)
+                {
+                    yield return blob;
+                }
             }
+        }
+        finally
+        {
+            // The enumerator's close is a file system call too: on a worker, not awaited (the listing is over).
+            listing.Release(_workers.Post);
         }
     }
 
@@ -295,6 +319,228 @@ public sealed class ShareBlobStore : IBlobStore
 
     private static int Win32Code(Exception ex) =>
         (ex.HResult & unchecked((int)0xFFFF0000)) == unchecked((int)0x80070000) ? ex.HResult & 0xFFFF : ex.HResult;
+
+    /// <summary>Runs <paramref name="call"/> on a worker within the limits; a call over its limit is "unavailable".</summary>
+    private async Task<T> CallAsync<T>(ShareOperation operation, Func<T> call, Action<T?>? late, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _workers.RunAsync(operation, call, late, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ShareCallTimeoutException ex)
+        {
+            throw new BlobStoreUnavailableException(ex.Message, ex);
+        }
+    }
+
+    private async Task<IBlobWriter> OpenWriterCoreAsync(string path, string key, CancellationToken cancellationToken)
+    {
+        SafeFileHandle handle = await CallAsync(
+            ShareOperation.OpenWrite,
+            () =>
+            {
+                try
+                {
+                    Hook?.Enter(ShareOperation.OpenWrite, key);
+
+                    // Never FileShare.Delete: a move must fail while a writer is open (files study, point 2).
+                    return Opened(File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, FileOptions.Asynchronous));
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
+            },
+            late: Close,
+            cancellationToken).ConfigureAwait(false);
+        return new Writer(this, key, handle);
+    }
+
+    private async Task<Stream> OpenReadCoreAsync(string path, string key, CancellationToken cancellationToken)
+    {
+        (SafeFileHandle handle, long length) = await CallAsync(
+            ShareOperation.OpenRead,
+            () =>
+            {
+                try
+                {
+                    Hook?.Enter(ShareOperation.OpenRead, key);
+                    SafeFileHandle opened = Opened(File.OpenHandle(
+                        path,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan));
+                    try
+                    {
+                        return (opened, RandomAccess.GetLength(opened));
+                    }
+                    catch
+                    {
+                        Close(opened);
+                        throw;
+                    }
+                }
+                catch (Exception ex) when (IsFileSystemError(ex))
+                {
+                    throw Translate(ex, key);
+                }
+            },
+            late: opened => Close(opened.Item1),
+            cancellationToken).ConfigureAwait(false);
+        return new Reader(this, key, handle, length);
+    }
+
+    /// <summary>The move, on a worker.</summary>
+    private BlobMoveResult Move(string source, string sourceKey, string destination, string destinationKey)
+    {
+        try
+        {
+            Hook?.Enter(ShareOperation.Move, sourceKey);
+            if (!File.Exists(source))
+            {
+                RequireRoot();
+                return File.Exists(destination)
+                    ? BlobMoveResult.AlreadyMoved
+                    : throw new BlobNotFoundException($"Neither '{sourceKey}' nor '{destinationKey}' exists.");
+            }
+
+            EnsureParent(destination, destinationKey);
+            File.Move(source, destination, overwrite: false);
+            return BlobMoveResult.Moved;
+        }
+        catch (IOException ex) when (Win32Code(ex) is ErrorFileExists or ErrorAlreadyExists)
+        {
+            // The destination exists. If the source vanished meanwhile, a concurrent move did the work.
+            try
+            {
+                return File.Exists(source)
+                    ? throw new BlobConflictException($"Both '{sourceKey}' and '{destinationKey}' exist.", ex)
+                    : BlobMoveResult.AlreadyMoved;
+            }
+            catch (Exception probe) when (IsFileSystemError(probe))
+            {
+                throw Translate(probe, sourceKey);
+            }
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            throw Translate(ex, sourceKey);
+        }
+    }
+
+    /// <summary>Counts a handle this store opened.</summary>
+    private SafeFileHandle Opened(SafeFileHandle handle)
+    {
+        Interlocked.Increment(ref _openHandles);
+        return handle;
+    }
+
+    /// <summary>Closes a handle this store opened (on a worker: closing a handle on a dead share can block too).</summary>
+    private void Close(SafeFileHandle? handle)
+    {
+        if (handle is null)
+        {
+            return;
+        }
+
+        handle.Dispose();
+        Interlocked.Decrement(ref _openHandles);
+    }
+
+    /// <summary>
+    /// Closes <paramref name="handle"/> on a worker. With the share known down the caller does not wait (it would wait for
+    /// SMB a second time; docs/m4-measurements.md 12.2); otherwise it waits within the limits, and a close over its limit
+    /// is reported like any other call. Never throws: the handle is closed whatever the close returns.
+    /// </summary>
+    private async ValueTask CloseAsync(SafeFileHandle handle, string key, ShareOperation operation)
+    {
+        void CloseOnWorker()
+        {
+            try
+            {
+                Hook?.Enter(operation, key);
+            }
+            catch (Exception ex) when (IsFileSystemError(ex))
+            {
+                // A close that fails closes the handle all the same.
+            }
+            finally
+            {
+                Close(handle);
+            }
+        }
+
+        if (_status is { IsAvailable: false })
+        {
+            _workers.Post(CloseOnWorker);
+            return;
+        }
+
+        try
+        {
+            _ = await _workers.RunAsync(
+                operation,
+                () =>
+                {
+                    CloseOnWorker();
+                    return true;
+                },
+                late: null,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (ShareCallTimeoutException ex) when (!ex.Ran)
+        {
+            // No worker was free: the close waits for one without its caller.
+            _workers.Post(CloseOnWorker);
+        }
+        catch (ShareCallTimeoutException)
+        {
+            // Reported by the workers; the worker closes the handle when the file system returns.
+        }
+    }
+
+    /// <summary>
+    /// Waits for an overlapped read or write within the limit. Over the limit (or cancelled) the I/O is left to finish
+    /// alone: <paramref name="leave"/> returns its buffer when it does, the call is reported, and the caller gets
+    /// <see cref="BlobStoreUnavailableException"/> (or its cancellation).
+    /// </summary>
+    private async ValueTask<T> WithinLimitAsync<T>(Task<T> io, ShareOperation operation, Action leave, CancellationToken cancellationToken)
+    {
+        if (io.IsCompleted)
+        {
+            return await io.ConfigureAwait(false);
+        }
+
+        try
+        {
+            return await io.WaitAsync(_workers.Limit, _time, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            leave();
+            ReportTimeout(operation);
+            throw new BlobStoreUnavailableException($"A file share call ({operation}) did not return within {_workers.Limit.TotalSeconds:0.#} s.", ex);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !io.IsCompleted)
+        {
+            leave();
+            throw;
+        }
+    }
+
+    /// <summary>Returns <paramref name="buffer"/> to the pool once <paramref name="io"/> is done (it may still read or write it).</summary>
+    private static void ReturnWhenDone(Task io, byte[] buffer) =>
+        _ = io.ContinueWith(
+            static (done, state) =>
+            {
+                _ = done.Exception; // observed: nobody waits for it any more
+                ArrayPool<byte>.Shared.Return((byte[])state!);
+            },
+            buffer,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     private string RequireConfigured()
     {
@@ -324,10 +570,17 @@ public sealed class ShareBlobStore : IBlobStore
 
     /// <summary>
     /// Tells the share status that a call found the share unreachable: every such call means the share itself (its root or
-    /// the network path to it), so the step is <see cref="Core.Domain.ShareProbeStep.Root"/>, with the call's HRESULT.
+    /// the network path to it), so the step is <see cref="Core.Domain.ShareProbeStep.Root"/>, with the call's HRESULT. Not
+    /// for a call whose caller has left (<see cref="ShareCallWorkers.CurrentCallAbandoned"/>): a failure that arrives after
+    /// a check may have found the share available again must not mark it.
     /// </summary>
     private void ReportUnavailable(int? errorCode)
     {
+        if (ShareCallWorkers.CurrentCallAbandoned)
+        {
+            return;
+        }
+
         if (_status is FileShareStatus status)
         {
             status.ReportUnavailable(Core.Domain.ShareProbeStep.Root, errorCode);
@@ -335,6 +588,32 @@ public sealed class ShareBlobStore : IBlobStore
         else
         {
             _status?.ReportUnavailable();
+        }
+    }
+
+    /// <summary>
+    /// A call exceeded its limit: the share is unavailable from now on, through the path a failed call uses (the finding
+    /// is recorded for <c>yanki doctor</c> with the step <see cref="Core.Domain.ShareProbeStep.Timeout"/>); event 4003
+    /// names the call, once per change of the node's known state.
+    /// </summary>
+    private void ReportTimeout(ShareOperation operation)
+    {
+        bool changed;
+        if (_status is FileShareStatus status)
+        {
+            changed = status.ReportUnavailable(Core.Domain.ShareProbeStep.Timeout, errorCode: null);
+        }
+        else
+        {
+            changed = _status is { IsAvailable: true };
+            _status?.ReportUnavailable();
+        }
+
+        if (changed)
+        {
+            string call = operation.ToString();
+            double limit = _workers.Limit.TotalSeconds;
+            LogCallTimedOut(_logger, call, limit);
         }
     }
 
@@ -372,6 +651,7 @@ public sealed class ShareBlobStore : IBlobStore
         }
     }
 
+    /// <summary>What a file system failure means. May look at the root (a file system call): runs on a worker.</summary>
     private BlobStoreException Translate(Exception ex, string key)
     {
         int code = Win32Code(ex);
@@ -419,54 +699,22 @@ public sealed class ShareBlobStore : IBlobStore
         };
     }
 
-    private sealed class Writer(ShareBlobStore store, string key, SafeFileHandle handle) : IBlobWriter
+    /// <summary>Translates a failure of an overlapped write on a worker (the translation may look at the root).</summary>
+    private async Task<BlobStoreException> TranslateOnWorkerAsync(Exception ex, string key, ShareOperation operation)
     {
-        public async ValueTask WriteAsync(long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+        try
         {
-            ArgumentOutOfRangeException.ThrowIfNegative(offset);
-            try
-            {
-                if (store.Hook is { } hook)
-                {
-                    await hook.EnterIoAsync(ShareOperation.Write, key).ConfigureAwait(false);
-                }
-
-                await RandomAccess.WriteAsync(handle, data, offset, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (IsFileSystemError(ex))
-            {
-                throw store.Translate(ex, key);
-            }
+            return await CallAsync(operation, () => Translate(ex, key), late: null, CancellationToken.None).ConfigureAwait(false);
         }
-
-        public ValueTask FlushAsync(CancellationToken cancellationToken)
+        catch (BlobStoreUnavailableException unavailable)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                store.Hook?.Enter(ShareOperation.Flush, key);
-                RandomAccess.FlushToDisk(handle);
-                return ValueTask.CompletedTask;
-            }
-            catch (Exception ex) when (IsFileSystemError(ex))
-            {
-                throw store.Translate(ex, key);
-            }
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            try
-            {
-                store.Hook?.Enter(ShareOperation.CloseWriter, key);
-            }
-            catch (Exception ex) when (IsFileSystemError(ex))
-            {
-                // A close that fails closes the handle all the same.
-            }
-
-            handle.Dispose();
-            return ValueTask.CompletedTask;
+            return unavailable;
         }
     }
+
+    [LoggerMessage(
+        EventId = Core.Diagnostics.YankiLogEventIds.FilesStoreFirst + 3,
+        Level = LogLevel.Warning,
+        Message = "A file share call ({Call}) did not return within {LimitSeconds} s; the share is unavailable and file requests answer 503 until a check passes.")]
+    private static partial void LogCallTimedOut(ILogger logger, string call, double limitSeconds);
 }

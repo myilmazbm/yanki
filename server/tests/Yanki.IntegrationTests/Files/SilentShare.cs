@@ -8,7 +8,8 @@ namespace Yanki.IntegrationTests.Files;
 /// <see cref="Begin"/> to <see cref="End"/> every synchronous call blocks the thread that makes it in a kernel wait, as an
 /// SMB call on a silent server does, and every read or write on an open handle stays pending without a thread, as
 /// overlapped I/O does; neither honours a cancellation. At <see cref="End"/> the calls that waited fail with the network
-/// error SMB gives when it stops waiting (<c>ERROR_NETNAME_DELETED</c>), and later calls go through. Counts what it held:
+/// error SMB gives when it stops waiting (<c>ERROR_NETNAME_DELETED</c>), or, with <c>answer: true</c>, go through late as
+/// on a server that answers again; later calls go through. Counts what it held:
 /// the threads blocked at once, and how many of them were thread-pool threads.
 /// </summary>
 internal sealed class SilentShare : ShareCallHook, IDisposable
@@ -18,7 +19,8 @@ internal sealed class SilentShare : ShareCallHook, IDisposable
     private readonly Lock _gate = new();
     private readonly List<ManualResetEvent> _events = [];
     private ManualResetEvent? _silence;
-    private TaskCompletionSource? _ioSilence;
+    private TaskCompletionSource<bool>? _ioSilence;
+    private bool _answer;
     private int _blocked;
     private int _maxBlocked;
     private int _poolThreadsBlocked;
@@ -56,25 +58,29 @@ internal sealed class SilentShare : ShareCallHook, IDisposable
 
             _silence = new ManualResetEvent(false);
             _events.Add(_silence);
-            _ioSilence = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ioSilence = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
     }
 
-    /// <summary>The share answers again: what waited fails, what comes now goes through.</summary>
-    public void End()
+    /// <summary>
+    /// The share answers again: what waited fails (or, with <paramref name="answer"/>, completes late), what comes now goes
+    /// through.
+    /// </summary>
+    public void End(bool answer = false)
     {
         ManualResetEvent? silence;
-        TaskCompletionSource? io;
+        TaskCompletionSource<bool>? io;
         lock (_gate)
         {
             silence = _silence;
             io = _ioSilence;
             _silence = null;
             _ioSilence = null;
+            Volatile.Write(ref _answer, answer);
         }
 
         silence?.Set();
-        io?.TrySetResult();
+        io?.TrySetResult(answer);
     }
 
     public override void Enter(ShareOperation operation, string key)
@@ -116,12 +122,17 @@ internal sealed class SilentShare : ShareCallHook, IDisposable
             Interlocked.Decrement(ref _blocked);
         }
 
+        if (Volatile.Read(ref _answer))
+        {
+            return;
+        }
+
         throw new IOException("The specified network name is no longer available.", ErrorNetNameDeleted);
     }
 
     public override async ValueTask EnterIoAsync(ShareOperation operation, string key)
     {
-        TaskCompletionSource? silence;
+        TaskCompletionSource<bool>? silence;
         lock (_gate)
         {
             silence = _ioSilence;
@@ -134,13 +145,19 @@ internal sealed class SilentShare : ShareCallHook, IDisposable
 
         Interlocked.Increment(ref _entered);
         Interlocked.Increment(ref _pending);
+        bool answer;
         try
         {
-            await silence.Task.ConfigureAwait(false);
+            answer = await silence.Task.ConfigureAwait(false);
         }
         finally
         {
             Interlocked.Decrement(ref _pending);
+        }
+
+        if (answer)
+        {
+            return;
         }
 
         throw new IOException("The specified network name is no longer available.", ErrorNetNameDeleted);
