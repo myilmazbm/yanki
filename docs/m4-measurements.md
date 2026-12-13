@@ -448,8 +448,10 @@ küçüktür (0,001–0,02 ms). Bu sayılar paylaşılan makinede tanı niteliğ
   `ReadsBenchFiles.cs`). 1. turda geçmiş sayfası ve `/sync` dosya adımından önce koşar. Dosya adımının 500 dosya mesajı en çok
   mesajlı grubun sonuna 1. turun sonunda girer; 2. turun gönderim adımı aynı gruba onların üstüne 3.300 metin mesajı yazar
   (300 ısınma, 3.000 ölçülen). "Son 50" sayfası bu yüzden iki turda da yalnız metin mesajıdır. Ölçülen, eklerin sütununu
-  taşıyan yeni okumanın eksiz satırlardaki bedelidir. `/sync` satırları `messages`'a dokunmaz ve M4'te değişmedi
-  (`docs/data-model.md`, "Dosya mesajı"). Ek taşıyan satırların okunması bu ölçümde yalnız yakalamada ölçüldü (tablonun son
+  taşıyan yeni okumanın eksiz satırlardaki bedelidir. `/sync` satırları `messages`'a dokunmaz ve dosya mesajıyla
+  değişmez (`docs/data-model.md`, "Dosya mesajı"). M4'teki değişikliği `joinedAt` ve indeksin INCLUDE'una eklenen
+  `joined_at`'tir (`docs/data-model.md`, `conversation_members`; T16). "Önce" M3'ün yapısıyla göç edilmemiş veritabanında,
+  "sonra" M4'ünküyle göçten sonra okuduğundan bu değişiklik tablonun `/sync` satırında önce ve sonra ölçülmüştür. Ek taşıyan satırların okunması bu ölçümde yalnız yakalamada ölçüldü (tablonun son
   satırı, yalnız sonra).
 - *Biçimi değişen okuma, elli dosya mesajı taşıyan geçmiş sayfası,* değişiklik yapılırken önce ve sonra ölçüldü
   (`docs/data-model.md`, "Dosya mesajı (M4, `m4-files-message`)", **Ölçüm**): p50 0,42–0,44 ms'den 0,68–0,75 ms'ye, p99
