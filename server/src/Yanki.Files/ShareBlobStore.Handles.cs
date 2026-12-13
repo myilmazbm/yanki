@@ -12,6 +12,10 @@ public sealed partial class ShareBlobStore
     /// awaited within the limit from a buffer of the store's own (a write left to finish alone after its caller was answered
     /// never reads a buffer the caller has reused); a flush and the close run on the workers. After a call over its limit
     /// the writer is broken: every later write and flush is "unavailable" at once, without touching the share.
+    /// Unverified (docs/operations.md 13.2): Windows may complete a write that extends a file synchronously even on a handle
+    /// opened for overlapped I/O, and every part write extends its object; whether the SMB client does so toward a silent
+    /// server was not measured. If it does, such a write blocks the caller's thread inside RandomAccess.WriteAsync and the
+    /// limit does not start.
     /// </summary>
     private sealed class Writer(ShareBlobStore store, string key, SafeFileHandle handle) : IBlobWriter
     {

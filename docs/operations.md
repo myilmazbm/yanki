@@ -1919,14 +1919,19 @@ verir; o düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak d
 2026-12-13: indirme açılışı 30–33 sn, yükleme açılışı 18,6 sn, parçanın yazması 16,6 sn; `docs/m4-measurements.md` §12.2).
 Bu yüzden düğümün paya giden her eşzamanlı dosya sistemi çağrısı (oluşturma, açma, bilgi, yerine alma, silme, listeleme,
 diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi işçilerinde** koşar; işçi sayısı
-`Yanki:Files:ShareCallWorkers`'tır (16). Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç'dir, her çağrı en çok
-1 MiB. Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
+`Yanki:Files:ShareCallWorkers`'tır (16). Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç olarak istenir, her çağrı
+en çok 1 MiB. **Doğrulanmadı:** Windows, dosyayı uzatan bir yazmayı (her parça geçici nesneyi uzatır) G/Ç iş parçacığı
+tutmayacak biçimde açılmış bir dosyada da eşzamanlı tamamlayabilir; SMB istemcisinin susan bir sunucuya karşı böyle davranıp
+davranmadığı ölçülmedi. Davranıyorsa yoldaki bir parçanın yazması isteğin iş parçacığını SMB'nin kendi süresince tutar ve
+sınır o yazmada işlemez (açık nokta; laboratuvarın çok istekli tekrarında sayılacak). Her çağrının bir **sınırı** vardır,
+denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
 
 - Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
   hemen yazar (`failedStep: Timeout`), olay **4003** (Warning) hangi çağrının aştığını söyler (durum değişiminde bir kez).
   Sonraki istekler paya dokunmadan 503'ü hemen alır.
-- Boş işçi bulamayan çağrı iş parçacığı tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez (paya
-  sorulmadı). Yani paya dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi
+- Boş işçi bulamayan bir istek çağrısı iş parçacığı tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez (paya
+  sorulmadı). Denetimin kendi çağrıları için bu kural geçmez: boş işçi bulamayan bir denetim çağrısı denetimi `Timeout` ile
+  düşürür (aşağıda, işçi sayısının bedeli). Yani paya dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi
   denetimden önce, ilk aşan çağrıda öğrenir.
 - Susan sunucu en çok işçi sayısı kadar iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
   sistemi dönene kadar işçisinde kalır; geç dönen sonucu atılır: geç açılan dosya kapatılır, geç gelen bir hata payı
@@ -1940,7 +1945,12 @@ diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi 
 - İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
   biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. SMB'de bir açma bir ağ
-  gidiş-dönüşüdür (yerel ağda yarım milisaniye ve üstü); 16 işçi saniyede binlerce çağrı taşır.
+  gidiş-dönüşüdür (yerel ağda yarım milisaniye ve üstü); 16 işçi saniyede binlerce **açma** taşır. Uzun çağrılar için bu
+  söylenemez ve ölçülmedi: bir parçanın diske boşaltılması (parça başına bir) SMB'de yüzlerce milisaniye sürebilir, aynı anda
+  çok sayıda parça gelirken 16 işçi dolar ve çağrılar sırada bekler. Denetimin çağrıları (dokuz kadar) da aynı sırada bekler
+  ve bütün denetime tek bir sınır (5 sn) verilir; sağlıklı ama yoğun bir pay bu yüzden denetimde `Timeout` ile erişilemez
+  görünebilir (olay 4000, dosya istekleri bir denetim geçene kadar 503), işçi bekleyen istek de 5 sn'den sonra 503 alır.
+  Varsayılan işçi sayısı ve denetimin kendi yolu olup olmayacağı ölçümle karara bağlanacaktır (açık nokta).
 
 Yerelde gösterildi (2026-12-13, tek düğüm, gerçek SQL, yerel klasör deponun kendi çağrılarında susan bir SMB sunucusu gibi
 bekletilerek, `ShareSilenceTests`): 20 sn'lik sessizliğe aynı anda 50 ve 200 dosya isteği (indirme açılışı, yükleme açılışı,
@@ -1950,7 +1960,9 @@ sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bit
 Laboratuvarda çok istekli bir tekrar henüz yapılmadı.
 
 `doctor`'ın kendi kimliğiyle denetimi de aynı depodan geçer: her çağrısı aynı sınırla koşar, susan bir sunucuda en geç
-iki sınırda `Timeout` der (bu değişiklikten önce sınırsızdı; laboratuvarda 7–10 sn bekleyip `Root` demişti).
+iki sınırda `Timeout` der (bu değişiklikten önce sınırsızdı; laboratuvarda 7–10 sn bekleyip `Root` demişti). Sınırı aşan bir
+denetim, düğümünki de, bıraktığı denetim nesnesini silmeye uğraşmaz (susan payda her silme bir sınır daha bekler ve bir işçiyi
+SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsızdır.
 
 ### 13.3 Pay kesintisinde ne olur
 

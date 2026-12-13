@@ -75,12 +75,19 @@ public static class FileShareProbe
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            await CleanUpAsync(store, key, moved).ConfigureAwait(false);
+            // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in. So, for
+            // now, is a call that found no free worker: the check waits in the same queue as requests (an open point for the
+            // lead, docs/operations.md 13.2: a busy but healthy share can fail the check this way). Its
+            // clean-up is skipped: on a silent share each delete would wait up to two limits more and hold a worker for the
+            // SMB client's own time-out, at every interval of an outage. A probe object left behind is harmless (unique key,
+            // 4 KiB, the sweeper does not touch probe/).
+            if (ex.InnerException is TimeoutException)
+            {
+                return Fail(ShareProbeStep.Timeout, null, started, ex.Message);
+            }
 
-            // A store call over its limit (m4-share-silence) is the check's own time-out, whichever step it was in.
-            return ex.InnerException is TimeoutException
-                ? Fail(ShareProbeStep.Timeout, null, started, ex.Message)
-                : Fail(step, (ex.InnerException ?? ex).HResult, started, ex.Message);
+            await CleanUpAsync(store, key, moved).ConfigureAwait(false);
+            return Fail(step, (ex.InnerException ?? ex).HResult, started, ex.Message);
         }
     }
 
