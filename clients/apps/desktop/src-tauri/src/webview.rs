@@ -63,6 +63,8 @@ thread_local! {
     /// refused the watch.
     static NET_SENT: Cell<bool> = const { Cell::new(false) };
     static NET_UNKNOWN: Cell<bool> = const { Cell::new(false) };
+    /// The run's first navigation while it waits for `Network.enable` (or for `ENABLE_BOUND_MS`, whichever is first).
+    static PENDING_NAV: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// The first web view's environment during a fall-back (its `BrowserProcessExited` brings the second).
     static OLD_ENV: RefCell<Option<ICoreWebView2Environment5>> = const { RefCell::new(None) };
 }
@@ -1047,7 +1049,8 @@ fn waited_ms() -> f64 {
 }
 
 /// Watches the engine's network from before the first navigation until its answer (resolver.rs, "Nothing came back");
-/// `then` runs once `Network.enable` answered (or failed: the watch is then unknown and the navigation goes on).
+/// `then` runs once `Network.enable` answered, or failed, or did not answer within `ENABLE_BOUND_MS` (the watch is then
+/// unknown and the navigation goes on: a DevTools call that never completes must not hold the first page).
 unsafe fn watch_network(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce(&ICoreWebView2) + 'static) {
     NET_SENT.with(|s| s.set(false));
     NET_UNKNOWN.with(|u| u.set(false));
@@ -1067,8 +1070,24 @@ unsafe fn watch_network(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce
         }
         Err(_) => NET_UNKNOWN.with(|u| u.set(true)),
     }
-    let a = app.clone();
     let c = core.clone();
+    PENDING_NAV.with(|p| *p.borrow_mut() = Some(Box::new(move || then(&c))));
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(resolver::ENABLE_BOUND_MS));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            if PENDING_NAV.with(|p| p.borrow().is_some()) {
+                NET_UNKNOWN.with(|u| u.set(true));
+                b.state::<Shell>().log.event(
+                    "proxy-resolver.watch-failed",
+                    json!({ "error": "timeout", "boundMs": resolver::ENABLE_BOUND_MS }),
+                );
+                start_pending_nav();
+            }
+        });
+    });
+    let a = app.clone();
     cdp::call(
         core,
         "Network.enable",
@@ -1078,9 +1097,17 @@ unsafe fn watch_network(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce
                 NET_UNKNOWN.with(|u| u.set(true));
                 a.state::<Shell>().log.event("proxy-resolver.watch-failed", json!({ "error": e }));
             }
-            then(&c);
+            start_pending_nav();
         }),
     );
+}
+
+/// Starts the first navigation held by `watch_network`, once.
+fn start_pending_nav() {
+    let go = PENDING_NAV.with(|p| p.borrow_mut().take());
+    if let Some(go) = go {
+        go();
+    }
 }
 
 /// What the engine did with the watched navigation's request so far.
@@ -1123,11 +1150,19 @@ fn resolver_check(app: &AppHandle, id: u64, trigger: &'static str) {
         };
         let windows_ms = started.elapsed().as_millis() as u64;
         let b = a.clone();
-        let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms));
+        let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms, false));
     });
 }
 
-fn conclude_check(app: &AppHandle, id: u64, trigger: &'static str, windows: WindowsAnswer, windows_ms: u64) {
+/// `confirmed`: this is the second read of the engine, `CONFIRM_MS` after a first one that said fall back.
+fn conclude_check(
+    app: &AppHandle,
+    id: u64,
+    trigger: &'static str,
+    windows: WindowsAnswer,
+    windows_ms: u64,
+    confirmed: bool,
+) {
     let shell = app.state::<Shell>();
     if !matches!(shell.resolver.phase(), resolver::Phase::Waiting(_) | resolver::Phase::Answered) {
         // Another trigger fell back already.
@@ -1141,8 +1176,18 @@ fn conclude_check(app: &AppHandle, id: u64, trigger: &'static str, windows: Wind
         WindowsAnswer::Failed(e) => json!({ "error": e, "ms": windows_ms }),
     };
     let fields = json!({ "trigger": trigger, "waitedMs": waited_ms(), "windows": windows_fields,
-                         "engine": format!("{engine:?}") });
+                         "engine": format!("{engine:?}"), "confirmMs": resolver::CONFIRM_MS });
     match verdict {
+        // Read once more a moment later: an error or a request of the engine just after Windows' answer is not a
+        // stuck resolver (resolver.rs).
+        Verdict::FallBack if !confirmed => {
+            let a = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(resolver::CONFIRM_MS));
+                let b = a.clone();
+                let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms, true));
+            });
+        }
         Verdict::FallBack => fall_back(app, trigger, fields),
         other => {
             let mut f = fields;
@@ -1259,6 +1304,8 @@ fn fall_back(app: &AppHandle, trigger: &str, fields: serde_json::Value) {
     });
     CORE.with(|c| *c.borrow_mut() = None);
     NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = None);
+    // A first navigation still held for the watch belongs to the web view that goes.
+    PENDING_NAV.with(|p| *p.borrow_mut() = None);
     shell.page_ready.store(false, Ordering::Relaxed);
     if let Ok(mut c) = shell.current_origin.lock() {
         *c = None;
@@ -1320,6 +1367,32 @@ fn rebuild_attempt(app: &AppHandle, cause: &'static str, since: f64, attempt: u3
                 let _ = a.run_on_main_thread(move || rebuild_attempt(&b, cause, since, attempt + 1));
             });
         }
-        Err(e) => crate::instance::creation_failed(&shell.log, "fall-back", &e),
+        Err(e) => {
+            // The web view without the switch cannot be built (the first browser process lives on, or its exit was
+            // never seen): the last attempt builds it as the first was built, with the switch, which that browser
+            // process shares. Today's behaviour, the process and the tray stay; the record is written and the next
+            // start goes without the switch.
+            shell.log.event(
+                "proxy-resolver.rebuild-failed",
+                json!({ "attempts": attempt, "hresult": crate::instance::hresult_of(&e), "then": "switch" }),
+            );
+            shell.resolver.restore();
+            let watch = crate::instance::CreationWatch::start(
+                shell.log.clone(),
+                "fall-back",
+                shell.config.test_create_bound_ms,
+            );
+            let built = crate::build_window(app);
+            watch.done();
+            match built {
+                Ok(()) => {
+                    shell.resolver.fell_back();
+                    shell
+                        .log
+                        .event("proxy-resolver.restored", json!({ "cause": cause, "ms": (now_ms() - since).round() }));
+                }
+                Err(e) => crate::instance::creation_failed(&shell.log, "fall-back", &e),
+            }
+        }
     }
 }

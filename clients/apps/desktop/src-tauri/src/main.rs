@@ -195,8 +195,9 @@ fn build_window(app: &AppHandle) -> tauri::Result<()> {
         }
         shell.log.event("policy.allowlist", json!({ "entries": list.len() }));
     }
-    // The system proxy resolver: decided at the start (resolver.rs); a web view built again by a fall-back never has it.
-    let system_resolver = shell.resolver.phase() == resolver::Phase::Armed;
+    // The system proxy resolver: decided at the start (resolver.rs); a web view built again by a fall-back has it only
+    // as the last resort, when the one without it cannot be built.
+    let system_resolver = shell.resolver.switch_for_build();
     let args = policy::browser_args(allowlist.as_deref(), system_resolver, &shell.config.test_args);
 
     // The first page (the address, or the setup or unreachable page) is loaded by the shell itself once its

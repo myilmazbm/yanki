@@ -13,8 +13,12 @@
 //! - **Nothing came back** (`DEADLINE_MS` after `nav.start`, no response and no error): the shell asks Windows for the
 //!   node's ping (WinHTTP, the updater's second path) and looks whether the engine ever put a request on the wire
 //!   (DevTools `Network.requestWillBeSentExtraInfo`, sent when a request's headers go out; watched from before the first
-//!   navigation, which starts only once the watch is on, until its first answer). It falls back only if Windows answered (any HTTP status) while the engine never sent the request: the
-//!   engine is stuck before the network (proxy resolution), not waiting for a server. A slow page is not a fall-back
+//!   navigation, which starts once the watch is on or after `ENABLE_BOUND_MS` without it, until its first answer). It
+//!   falls back only if Windows got the ping's own answer (a 2xx; a proxy's 407 or 5xx is not the node) while the engine
+//!   never sent the request, and the engine is still silent `CONFIRM_MS` after Windows answered: the engine is stuck
+//!   before the network, not waiting for a server. That event fires only once the connection (and a proxy's tunnel and
+//!   TLS) is up, so "silent" also covers a slow tunnel; the second read gives the engine, which started 3 s before
+//!   Windows, Windows' whole round trip and a second more for what Windows did in full. A slow page is not a fall-back
 //!   (its request was sent), nor is a network the machine cannot reach (Windows has no answer either: today's behaviour,
 //!   nothing is remembered). While the navigation still waits the check is repeated (`next_check_ms`), so a laptop that
 //!   reaches the company network later is not left on a blank window.
@@ -44,6 +48,12 @@ pub const DEADLINE_MS: u64 = 3_000;
 pub const WINDOWS_TIMEOUT_MS: i32 = 5_000;
 /// How long the fall-back waits for the first browser process to be gone before it builds the web view anyway.
 pub const BROWSER_EXIT_BOUND_MS: u64 = 10_000;
+/// After Windows answered with the ping, the engine's state is read again this much later before the shell falls back
+/// (an answer or a request of the engine in that time is not a stuck resolver).
+pub const CONFIRM_MS: u64 = 1_000;
+/// How long the first navigation waits for `Network.enable` to answer before it starts without the watch (the watch is
+/// then unknown).
+pub const ENABLE_BOUND_MS: u64 = 1_000;
 
 /// Delay before check `n` (0-based) while the first navigation still has no answer: 3 s, 10 s, 30 s, then every 60 s.
 pub fn next_check_ms(n: u32) -> u64 {
@@ -60,7 +70,7 @@ pub fn next_check_ms(n: u32) -> u64 {
 pub struct Record {
     /// The WebView2 runtime version the switch failed with.
     pub runtime: String,
-    /// `event` or `deadline`.
+    /// `event`, `deadline` or `event-check` (another utility process ended and its check fell back).
     pub trigger: String,
     /// When (ms since the epoch).
     pub at: f64,
@@ -134,7 +144,7 @@ pub fn start_decision(
 /// What Windows answered to the check's request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowsAnswer {
-    /// An HTTP status, any: Windows reached a server for the node's address.
+    /// An HTTP status (after WinHTTP's own redirects). Only a 2xx is the node's ping: a proxy answers 407 or 5xx itself.
     Status(u16),
     /// No HTTP answer (name, connection, proxy, timeout, TLS).
     Failed(String),
@@ -161,7 +171,8 @@ pub enum Verdict {
     Answered,
     /// The engine sent the request: a slow server or network, not a stuck resolver.
     EngineSent,
-    /// Windows cannot reach the node either: a network matter. Nothing changes, nothing is remembered.
+    /// Windows did not get the node's ping either (no answer, or a status that is not a 2xx: a proxy's own 407 or 5xx, a
+    /// node that is not ready): a network matter. Nothing changes, nothing is remembered.
     Network,
 }
 
@@ -170,10 +181,10 @@ pub fn verdict(nav_answered: bool, windows: &WindowsAnswer, engine: EngineAnswer
         Verdict::Answered
     } else if engine == EngineAnswer::Sent {
         Verdict::EngineSent
-    } else if let WindowsAnswer::Failed(_) = windows {
-        Verdict::Network
-    } else {
+    } else if matches!(windows, WindowsAnswer::Status(s) if (200..300).contains(s)) {
         Verdict::FallBack
+    } else {
+        Verdict::Network
     }
 }
 
@@ -218,6 +229,9 @@ pub enum Phase {
     FallingBack,
     /// The web view runs without the switch since a fall-back of this run.
     FellBack,
+    /// The web view without the switch could not be built: the last attempt builds it as the first was built, with the
+    /// switch, which the first browser process (if it still lives) shares. Today's behaviour; the record stays.
+    Restoring,
 }
 
 /// The run's state (one per process, in `Shell`).
@@ -298,8 +312,22 @@ impl Run {
         false
     }
 
+    /// The window is gone and its successor not yet built (the process must not end with its last window).
     pub fn falling_back(&self) -> bool {
-        self.phase() == Phase::FallingBack
+        matches!(self.phase(), Phase::FallingBack | Phase::Restoring)
+    }
+
+    /// Whether a web view built now gets the switch: the start's own (`Armed`), or the fall-back's last resort.
+    pub fn switch_for_build(&self) -> bool {
+        matches!(self.phase(), Phase::Armed | Phase::Restoring)
+    }
+
+    /// The web view without the switch could not be built: the last attempt goes with the first one's arguments.
+    pub fn restore(&self) {
+        let Ok(mut p) = self.phase.lock() else { return };
+        if *p == Phase::FallingBack {
+            *p = Phase::Restoring;
+        }
     }
 
     /// The second web view is built.
@@ -358,13 +386,17 @@ mod tests {
     #[test]
     fn each_trigger_with_each_answer_of_windows() {
         let reached = WindowsAnswer::Status(200);
-        let refused = WindowsAnswer::Status(503);
+        let no_content = WindowsAnswer::Status(204);
         let failed = WindowsAnswer::Failed("send 0x80072efd".into());
         use EngineAnswer::*;
-        // The stuck engine: Windows reaches the node (any status), the engine says nothing.
+        // The stuck engine: Windows gets the ping's answer (a 2xx), the engine says nothing.
         assert_eq!(verdict(false, &reached, Silent), Verdict::FallBack);
-        assert_eq!(verdict(false, &refused, Silent), Verdict::FallBack);
+        assert_eq!(verdict(false, &no_content, Silent), Verdict::FallBack);
         assert_eq!(verdict(false, &reached, Unknown), Verdict::FallBack);
+        // A proxy's own answer (or a node that is not ready) is not the node's ping: no fall-back.
+        for s in [301, 407, 500, 502, 503, 504] {
+            assert_eq!(verdict(false, &WindowsAnswer::Status(s), Silent), Verdict::Network, "status {s}");
+        }
         // A slow page: the engine sent its request.
         assert_eq!(verdict(false, &reached, Sent), Verdict::EngineSent);
         assert_eq!(verdict(false, &failed, Sent), Verdict::EngineSent);
@@ -405,6 +437,17 @@ mod tests {
         assert!(run.falling_back());
         run.fell_back();
         assert!(!run.begin_fall_back() && !run.on_nav_start(3), "the web view without the switch never falls back");
+        assert!(!run.switch_for_build());
+
+        // The last resort: the web view is built with the switch again, and that never falls back either.
+        let last = Run::new(true);
+        assert!(last.switch_for_build(), "the start's own web view has the switch");
+        assert!(last.on_nav_start(1) && !last.switch_for_build());
+        assert!(last.begin_fall_back());
+        last.restore();
+        assert!(last.falling_back() && last.switch_for_build());
+        last.fell_back();
+        assert!(!last.falling_back() && !last.begin_fall_back() && !last.switch_for_build());
 
         // Answered: nothing more to watch.
         let ok = Run::new(true);

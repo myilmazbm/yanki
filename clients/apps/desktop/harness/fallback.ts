@@ -187,8 +187,8 @@ export async function fallbackScenario(ctx: Context): Promise<Record<string, unk
       expect(fell.trigger === 'deadline', `trigger ${String(fell.trigger)}`);
       const windows = fell.windows as { status?: number } | undefined;
       expect(
-        typeof windows?.status === 'number',
-        `Windows did not answer: ${JSON.stringify(fell)}`,
+        typeof windows?.status === 'number' && windows.status >= 200 && windows.status < 300,
+        `Windows did not get the ping: ${JSON.stringify(fell)}`,
       );
       expect(fell.engine === 'Silent', `the engine sent the request: ${JSON.stringify(fell)}`);
       // The engine was really stuck: it asked for the proxy script, and nothing of it reached the node; the only
