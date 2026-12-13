@@ -2233,7 +2233,9 @@ ulaşırsa iptal edilmişler sonraki tura kalır), zararlı geçişinde zararlı
 (dosyalar sınıra ulaşırsa küçük resimler sonraki tura kalır). İkinci okuma birincinin bıraktığını alır ve son sayfa
 yalnız sınırdan kalanı ister: bir geçiş 5.000'i aşmaz. Birikmiş iş her turda azaldıkça ikinci okuma sırasını alır;
 kaldırılamayan (meşgul, yabancı anahtarlı) 5.000 nesne birinci okumanın başında kalırsa ikinci okuma beklemeyi sürdürür,
-tıpkı tek okumalı bir geçişte o 5.000'in arkasındakilerin beklemesi gibi (olay 4073 ve `busy` sayısı bunu gösterir).
+tıpkı tek okumalı bir geçişte o 5.000'in arkasındakilerin beklemesi gibi (bunu `pass=harmful` için
+`yanki.files.sweep.items`'ın `busy` ve `foreign` sayıları gösterir; yabancı anahtarlıları olay 4073 de sayar, meşgulleri
+hiçbir olay saymaz).
 5.000 nesne, nesne başına iki dört
 pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Zararlı
 dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
