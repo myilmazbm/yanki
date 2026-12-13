@@ -327,7 +327,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 WatchResult seen = await watch.RunAsync(watchers[node], expectedSeqs, expectedRevs, ct);
                 output.WriteLine(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"watcher on node {node}: {seen.Resyncs} ResyncRequired; seqs {WatchResult.Count(seen.SeqSources, Source.Live)} live, {WatchResult.Count(seen.SeqSources, Source.CatchUp)} through the history; revs {WatchResult.Count(seen.RevSources, Source.Live)} live, {WatchResult.Count(seen.RevSources, Source.CatchUp)} through /changes; {seen.LiveAfterCatchUp} live frames repeated what a catch-up had read (a client drops them); {seen.Rebroadcasts} re-broadcasts of retried sends"));
+                    $"watcher on node {node}: {seen.Resyncs} ResyncRequired; seqs {WatchResult.Count(seen.SeqSources, Source.Live)} live, {WatchResult.Count(seen.SeqSources, Source.CatchUp)} through the history; revs {WatchResult.Count(seen.RevSources, Source.Live)} live, {WatchResult.Count(seen.RevSources, Source.CatchUp)} through /changes; {seen.LiveAfterCatchUp} live frames repeated what a catch-up had read (a client drops them); {seen.Rebroadcasts} re-broadcasts of retried sends, {seen.OriginalsAfterRebroadcast} originals that came after their re-broadcast"));
                 Assert.Equal(expectedSeqs, seen.SeqSources.Keys.Order());
                 Assert.Equal(expectedRevs, seen.RevSources.Keys.Order());
             }
@@ -546,7 +546,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     }
 
     /// <summary>What one watcher saw: the first source of every seq and rev above the baseline, each counted once.</summary>
-    private sealed record WatchResult(IReadOnlyDictionary<long, Source> SeqSources, IReadOnlyDictionary<long, Source> RevSources, int Resyncs, int LiveAfterCatchUp, int Rebroadcasts)
+    private sealed record WatchResult(IReadOnlyDictionary<long, Source> SeqSources, IReadOnlyDictionary<long, Source> RevSources, int Resyncs, int LiveAfterCatchUp, int Rebroadcasts, int OriginalsAfterRebroadcast)
     {
         public static int Count(IReadOnlyDictionary<long, Source> sources, Source source) => sources.Values.Count(s => s == source);
     }
@@ -561,7 +561,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     /// to its watermark and goes on with the live stream. Every seq and rev above the baseline is counted once, from where
     /// it came first. A live frame that repeats what a catch-up already read is what a client drops (counted apart), and so
     /// is the re-broadcast of a send that an actor retried (counted apart; one of any other seq fails); a live
-    /// append out of seq order or twice, a change twice live, or a seq hole held when the first resync comes, fails.
+    /// append out of seq order or twice, a change twice live, or a seq hole held when the first resync comes or at the end, fails
+    /// (a re-broadcast does not fill a hole).
     /// The watchers are read only after the mix and the SQL checks, so every catch-up reads the final state and every
     /// live frame after it is a repeat: this covers what is read and counted (nothing skipped, nothing twice), not the
     /// timing of a catch-up while writes still land and live frames newer than it follow.
@@ -583,6 +584,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         private readonly HashSet<long> _liveRevs = [];
         private readonly SortedSet<long> _seqsAboveW = [];
         private readonly SortedSet<long> _revsAboveWr = [];
+        private readonly HashSet<long> _rebroadcastFirst = [];
         private HashSet<long> _seqsToCome = [];
         private HashSet<long> _revsToCome = [];
         private long _w = probes;
@@ -591,6 +593,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         private int _resyncs;
         private int _liveAfterCatchUp;
         private int _rebroadcasts;
+        private int _originalsAfterRebroadcast;
 
         /// <summary>
         /// Reads until every expected seq and rev is in. Appends come live, gap-filled or after a resync, so the watcher waits
@@ -644,7 +647,12 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 await CatchUpAsync(ct);
             }
 
-            return new WatchResult(_seqs, _revs, _resyncs, _liveAfterCatchUp, _rebroadcasts);
+            // Every append was delivered live in order or read by a catch-up the server asked for: W is at the last seq. A hole
+            // left here was lost live without a resync, whether or not a re-broadcast of the same seq came.
+            Assert.True(
+                _w == expectedSeqs[^1] && _seqsAboveW.Count == 0,
+                string.Create(CultureInfo.InvariantCulture, $"node {node}: W = {_w} after the read, last seq {expectedSeqs[^1]}, {_seqsAboveW.Count} seqs held above W: an append was lost live without a resync"));
+            return new WatchResult(_seqs, _revs, _resyncs, _liveAfterCatchUp, _rebroadcasts, _originalsAfterRebroadcast);
         }
 
         private async Task TakeAsync(ServerFrame frame, CancellationToken ct)
@@ -683,19 +691,32 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                         Assert.True(
                             retriedSendSeqs.Contains(seq),
                             string.Create(CultureInfo.InvariantCulture, $"node {node}: a re-broadcast of seq {seq}, which no retried send was acked with: {frame}"));
+                        // It does not move W: only the ordinary live appends and a catch-up's authoritative range do, so an
+                        // original append this node lost without a resync stays a hole even when its re-broadcast came.
                         _rebroadcasts++;
-                        if (seq > baseSeq && !_seqs.ContainsKey(seq))
+                        if (seq > baseSeq && _seqs.TryAdd(seq, Source.Live))
                         {
-                            Count(_seqs, _seqsToCome, seq, Source.Live);
+                            _seqsToCome.Remove(seq);
+                            _rebroadcastFirst.Add(seq);
                         }
+
+                        break;
                     }
-                    else if (seq > baseSeq)
+
+                    if (seq > baseSeq)
                     {
                         Assert.True(
                             seq > _lastLiveSeq,
                             string.Create(CultureInfo.InvariantCulture, $"node {node}: live seq {seq} after live seq {_lastLiveSeq} (out of order or twice): {frame}"));
                         _lastLiveSeq = seq;
-                        Count(_seqs, _seqsToCome, seq, Source.Live);
+                        if (_rebroadcastFirst.Remove(seq))
+                        {
+                            _originalsAfterRebroadcast++;
+                        }
+                        else
+                        {
+                            Count(_seqs, _seqsToCome, seq, Source.Live);
+                        }
                     }
 
                     Hold(ref _w, _seqsAboveW, seq);
