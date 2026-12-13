@@ -259,6 +259,13 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             blockIo: true);
         output.WriteLine(run.Describe());
         Assert.True(run.IoBlocked >= 1, "no write blocked the thread that issued it");
+
+        // The blocked issues held threads of the I/O lane, and the gauge showed them there (lane=io): an issue routed back
+        // to the request workers would stay inside the bound above and pass everything else.
+        Assert.True(run.IoLaneThreadsMax >= 1, "no thread of the I/O lane was held by a blocked issue");
+        Assert.True(
+            run.Samples.Pool.Where(p => run.Samples.Phase(p.At) == "silence").Max(p => p.IoWorkers) >= 1,
+            "the gauge never showed the I/O lane in use during the silence");
         AssertTheSilenceStayedInTheStore(run);
     }
 
