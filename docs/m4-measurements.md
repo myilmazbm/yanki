@@ -1650,15 +1650,22 @@ gitti. Log yedeği zinciri gösterilmedi.
 5. Gözlem: yoldaki parçanın yazması başarısız olduktan sonra yanıt 18 sn daha gecikti (12.2 (3)); büyük olasılıkla hata
    yolunda yazıcının ölü paydaki tutamacı kapatması ikinci bir SMB beklemesidir. Düğüm payın gittiğini zaten bildiği halde paya
    bir çağrı daha yapılır. Ürün değişikliği gerekip gerekmediği liderindir.
+6. **Laboratuvarda güvenlik duvarı değişikliği kaldı** (12.8): pay açılınca Windows SQL makinesine on bir açık gelen kural
+   ekledi ve on bir kuralın profilini değiştirdi, düğümde birer. Görevin izin vermediği bir değişikliktir; geri almak sahibin
+   sözünü ister. Karar liderindir.
 
 ### 12.8 Laboratuvarda kalanlar
 
 Temizlikten sonra (12:07Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi ürünün hiçbir izini bulmadı: bizim
 güvenlik duvarı kuralımız, iki dışlama girdisi (önce 0, sonra 0), servis, klasörler, ürünün kuralı, sertifika, iki pay ve
 klasörleri, veritabanı, yedek dosyası ve yedek/geri yükleme geçmişi satırları (1 ve 1, sonra 0), giriş, birim yok. Kalanlar:
-- Payları açınca Windows'un yeniden eklediği ya da değiştirdiği paylaşım kuralları: SQL makinesinde on bir yeni kural (Domain'de
-  açık) ve on bir "V2" kuralın profil değişikliği (29'dan 40 açık kurala; 44'ten 55 kurala); düğümde bir yeni kural ve bir profil
-  değişikliği (44'ten 45 kurala). Rol hizmeti iki makinede zaten kuruluydu (11.7) ve kuruludur.
+- **Bu turun bıraktığı bir güvenlik duvarı değişikliği**: payları açınca Windows'un eklediği ya da değiştirdiği paylaşım
+  kuralları. SQL makinesinde on bir yeni, GUID adlı, Domain profilinde açık gelen kural ve on bir "V2_1" kuralın profil
+  değişikliği (29'dan 40 açık kurala; 44'ten 55 kurala); düğümde bir yeni kural ve bir profil değişikliği (44'ten 45 kurala).
+  Görev SQL makinesinde hiçbir güvenlik duvarı değişikliğine izin vermiyordu ve önceki turların kurallarının bulunduğu gibi
+  bırakılmasını istiyordu: laboratuvar bu bakımdan bulunduğu gibi bırakılmadı. Kaldırmak da bir güvenlik duvarı değişikliğidir
+  ve sahibin sözünü ister; karar liderindir (12.7). Sonraki bir tur kuralları `New-SmbShare`'den önce kaydedip temizlikte geri
+  koyabilir ya da kilometre taşı boyunca tek bir payı tutabilir. Rol hizmeti iki makinede zaten kuruluydu (11.7) ve kuruludur.
 - Defender'ın öğeleri: düğümde iki yeni koruma geçmişi öğesi (hizmetin ve yöneticinin kanıtı; toplam 14), onların 1116/1117
   olayları ve dışlamaların dört 5007 olayı. SQL makinesinde yeni öğe yok (toplam 1).
 - Laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (bölüm 10.4; liderin).
