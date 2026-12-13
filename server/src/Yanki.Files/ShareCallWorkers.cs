@@ -113,7 +113,7 @@ internal sealed class ShareCallWorkers
         {
             if (!item.TryAbandon(WorkItem.Queued))
             {
-                item.TryAbandon(WorkItem.Running);
+                Leave(item, late);
             }
 
             throw;
@@ -137,9 +137,40 @@ internal sealed class ShareCallWorkers
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            item.TryAbandon(WorkItem.Running);
+            Leave(item, late);
             throw;
         }
+    }
+
+    /// <summary>
+    /// The caller leaves a call that a worker has taken. While the call runs, its result goes to <paramref name="late"/> on
+    /// the worker. When it finished for its caller at that very moment (state Done), nobody will read the result: it is
+    /// handed to <paramref name="late"/> on a worker here (a handle opened just then is closed, not leaked).
+    /// </summary>
+    private void Leave<T>(WorkItem<T> item, Action<T?>? late)
+    {
+        if (item.TryAbandon(WorkItem.Running) || late is null)
+        {
+            return;
+        }
+
+        // Done: the result is set right after the state changes, so wait for it without a thread.
+        _ = item.Result.ContinueWith(
+            done =>
+            {
+                if (done.IsCompletedSuccessfully)
+                {
+                    T value = done.Result;
+                    Post(() => late(value));
+                }
+                else
+                {
+                    _ = done.Exception; // observed: the caller has left
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>
