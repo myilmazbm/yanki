@@ -2682,11 +2682,17 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
     kitaplık güncellemesinde bakılır); izlemenin daha ucuz bir biçimi; reddedilen güncellemenin makineye gitmeden
     görünmesi; çalışma zamanı tabanının elle yükseltilmesi.
   - *Sahibin kararını bekleyenler:* laboratuvarın iki makinesinde Windows'un eklediği paylaşım kuralları (kaldırılsın mı);
-    lisans kararı (sürüm etiketi ve paket dağıtımı onu bekler); pilotun yeri ve kişileri.
-  **Temizlik (K9: mesajlaşma ölçümünün veritabanı 8. satır ölçülene kadar kalırdı; satır ölçüldü ve M4 kapandı):** ölçüm
-  kümesi, LocalDB örneği, ikinci diskteki iki dosyası ve klasörü, yedeği ve koşu sırrı silinir; paketlerin çalışma ağaçları
-  ve dalları kaldırılır; laboratuvarda bizden kalan iki küçük şey (istemcideki güvenlik duvarı günlüğü, düğümdeki üç eski
-  kurulum günlüğü) ilk fırsatta silinir. Yapıldığında bu girdinin altına yazılır.
+    pilotun yeri ve kişileri (K10). Lisans kararı beklemez: sahip, karar bekleyen beş paketi 2026-12-08'de koşullarıyla
+    kabul etti (yukarıda "Lisans"); sürüm etiketini imza sertifikası (K3) ve M7'nin sürüm adayı tutar.
+  **Temizlik yapıldı (2026-12-13 gecesi; K9: mesajlaşma ölçümünün veritabanı 8. satır ölçülene kadar kalırdı; satır
+  ölçüldü ve M4 kapandı).** Silinenler: ölçüm kümesi (arama dizini ve düğüm klasörleriyle), LocalDB örneği, veritabanının
+  ikinci diskteki iki dosyası ve klasörü (ikinci diskte bizden bir şey kalmadı), yedeği, koşu sırrı ve pilot haftasının
+  geçici kopyası. Kümenin koşu klasörlerindeki küçük ham örnekler (91 koşu, 78 MB) geçici klasörde tutuldu; depoya girmez.
+  Paketlerin 90 çalışma ağacı kaldırıldı (hepsi temizdi, kaydedilmemiş bir şey yoktu) ve `main`'e birleşmiş 87 dal silindi.
+  Birleşmemiş üç dal yerel dal olarak durur ve gönderilmez: `wp/m4-bind-refused` (içeriği `main`'de tek commit olarak
+  vardır) ve iki keşif dalı (`wp/m4-desktop-spike`, `wp/m4-files-spike`). Ölçüm düzeneği artık yoktur: sonraki bir ölçüm
+  (M7) verisini kendi üretir. Laboratuvarda bizden kalan iki küçük şey (istemcideki güvenlik duvarı günlüğü, düğümdeki üç
+  eski kurulum günlüğü) ilk fırsatta silinir.
   **Sırada:** M5 (aramalar, toplantılar, push; `docs/plan-v1.md`). Planı lider yazar; başlamadan önce sahibe sunulur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
