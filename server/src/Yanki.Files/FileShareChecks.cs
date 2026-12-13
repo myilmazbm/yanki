@@ -75,6 +75,12 @@ public sealed class FileShareDoctorCheck(
         details["latencyMs"] = Milliseconds(own.Elapsed);
         DoctorResult service = await ServiceRecordAsync(details, cancellationToken).ConfigureAwait(false);
 
+        if (own.NotRun)
+        {
+            // No free worker for the check is never evidence about the share (m4-share-silence).
+            return DoctorResult.Warning($"The file share was not checked for {details["checkedAs"]}: {own.Error} Run doctor again.", details);
+        }
+
         if (!own.Available)
         {
             details["failedStep"] = own.FailedStep?.ToString() ?? "unknown";

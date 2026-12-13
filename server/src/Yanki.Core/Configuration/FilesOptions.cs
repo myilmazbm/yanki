@@ -64,9 +64,24 @@ public sealed class FilesOptions
     [Range(5, 3_600)]
     public int ShareProbeIntervalSeconds { get; set; } = 15;
 
-    /// <summary>A probe that takes longer marks the share unavailable.</summary>
+    /// <summary>
+    /// A probe that takes longer marks the share unavailable. Also every file share call's limit (m4-share-silence): a call
+    /// that runs longer answers 503 at once and marks the share unavailable, and a request's call waits at most this long for
+    /// a free worker (<see cref="ShareCallWorkers"/>).
+    /// </summary>
     [Range(1, 120)]
     public int ShareProbeTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// m4-share-silence: the most threads the file store's request calls run on (create, open, information, move, delete,
+    /// list, flush, close). It caps the threads a silent file server can hold in a storm (never a thread-pool thread of a
+    /// request); it is not meant to throttle a healthy share. A request call that finds no free worker waits without a
+    /// thread at most <see cref="ShareProbeTimeoutSeconds"/>, then answers 503 without marking the share. The share check
+    /// has a worker of its own outside this bound. Raise it when a busy, healthy share shows 503s for want of a worker
+    /// (the gauge <c>yanki.files.share.workers_in_use</c> at the bound); docs/operations.md §13.2.
+    /// </summary>
+    [Range(1, 256)]
+    public int ShareCallWorkers { get; set; } = 64;
 
     /// <summary>
     /// m4-files-sweeper: the content of a deleted message's attachments stays on the share this many days after the

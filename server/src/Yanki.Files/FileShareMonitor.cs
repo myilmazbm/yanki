@@ -15,9 +15,11 @@ namespace Yanki.Files;
 /// m4-lab2-findings).
 /// </summary>
 /// <remarks>
-/// A probe runs on a thread-pool thread and is awaited at most <c>ShareProbeTimeoutSeconds</c>: a dead SMB share can block
-/// a file system call far longer. A probe still blocked when the next tick comes is not doubled; the share stays
-/// unavailable until a probe passes.
+/// A probe is awaited at most <c>ShareProbeTimeoutSeconds</c>: a dead SMB share can block a file system call far longer.
+/// Its file system calls run on the store's check lane (a worker of its own, never behind request calls), each within the same
+/// limit (m4-share-silence), so no thread-pool thread waits in them. A probe still running when the next tick comes is not
+/// doubled; the share stays unavailable until a probe passes. A probe that could not run (its worker still held by an
+/// earlier probe's call, <see cref="FileShareProbeResult.NotRun"/>) changes nothing.
 /// </remarks>
 public sealed partial class FileShareMonitor(
     IBlobStore store,
@@ -115,10 +117,21 @@ public sealed partial class FileShareMonitor(
             result = FileShareProbeResult.TimedOut(timeout);
         }
 
+        if (result.NotRun)
+        {
+            // The check's own worker is still held by a call of an earlier check (one that exceeded its limit, so the share
+            // is already unavailable and recorded so): nothing was learnt about the share; status, events and record stay.
+            return;
+        }
+
         DateTimeOffset now = time.GetUtcNow();
+
+        // A store call over its limit (event 4003) made the share unavailable since the last check: a passing check answers
+        // it with 4001 even when the last check passed too (m4-share-silence).
+        bool timeoutOpen = result.Available && status.TakeOpenTimeout();
         status.Record(result, now);
         bool changed = _lastAvailable != result.Available;
-        if (changed)
+        if (changed || timeoutOpen)
         {
             if (result.Available)
             {
