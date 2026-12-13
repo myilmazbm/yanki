@@ -1167,8 +1167,10 @@ sunucusu rolü olan bir sunucu sayılabilir.
 
 `docs/m4-plan.md` çıkış kriterinin 10. satırının laboratuvar yarısı (SMB payı, makine hesabının erişimi, payın gitmesi) ve
 3. satırı (gerçek tarayıcı bir kez, K8), ayrıca 2026-12-08'den beri değişen kurulum iddiaları; 2026-12-09, 08:27–09:20 UTC,
-aynı sınama düğümünde ve bu kez ikinci bir makinedeki gerçek bir SMB payıyla. Bölüm 10'un gösteremediği her şey burada
-yeniden alındı. Ham günlükler ve yardımcı betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama
+aynı sınama düğümünde ve bu kez ikinci bir makinedeki gerçek bir SMB payıyla. Bölüm 10'un gösteremediklerinin çoğu burada
+yeniden alındı; ikisi alınmadı: hiç yanıt vermeyen bir dosya sunucusu (buradaki iki kesinti de hatayı hemen döndürür) ve
+yedek sırasının gerçek bir SMB payında koşusu (10.2'de yerel klasördeydi). İkisi bölüm 12'de alındı. (Bu cümle 2026-12-13'te
+düzeltildi; önce "Bölüm 10'un gösteremediği her şey burada yeniden alındı" diyordu.) Ham günlükler ve yardımcı betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama
 klasöründedir; bu bölüm onların özetidir. Yardımcıların döküm dosyaları çoğu adımda yalnız başlıklarını tuttu (çıktı
 çağıranın borusundan geçtiği için); o adımların çıktısı karalama klasöründe konsoldan kopyalandı ve aynı koşuların bağımsız
 kaynakları yanında durur: düğümün kendi JSON logları (kaldırmadan önce kopyalandı), temizlikten sonra iki makineden geri
@@ -1357,11 +1359,16 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
 - **Satır 10, laboratuvar yarısı**: SMB payı ikinci bir makinede, makine hesabının erişimiyle, `doctor`'ın iki kimlikli satırı,
   hazır olma, gerçek tarayıcıda 100 MiB, kesintinin iki yolu (erişim, pay), her biri yükleme sürerken ve boştayken: düğüm
   hazır kaldı, dosya uçları 503 verdi, sohbet sürdü, kesintide (ilk 503'ten sonra) hiçbir parça baytı gitmedi, pay dönünce
-  yükleme kendiliğinden sürdü, düğüm yeniden başlatılmadı. Gösterilmeyen: DFS ad alanı ve hedef değişimi; gMSA'nın erişimi;
-  düğüm makinesinin kendisinin gitmesi.
+  yükleme kendiliğinden sürdü, düğüm yeniden başlatılmadı. Gösterilmeyen (2026-12-13'te tamamlandı; bölüm 12'nin
+  gösterdikleri listeden çıktı): DFS ad alanı ve hedef değişimi; gMSA'nın erişimi; düğüm makinesinin kendisinin gitmesi;
+  birden çok düğüm. Yanıt vermeyen dosya sunucusu ve yedek sırasının gerçek payda koşusu artık gösterildi (12.2, 12.5).
 - **Satır 3, K8**: gerçek tarayıcı kanıtı verdi, kendiliğinden yeniledi, temiz dosyalar 1 MiB ve 100 MiB'da temiz bitti,
   sınama metnini ürünün kendi taraması zararlı bitirdi (kanıtla ve kanıtsız), gerçek zamanlı koruma kararı önce verdiğinde
-  ürün onu belgelenen zararlı yolundan kaydetti. Gösterilmeyen: 4323 (takılan kanıt çağrısı).
+  ürün onu belgelenen zararlı yolundan kaydetti. Gösterilmeyen (2026-12-13'te tamamlandı): 4323 (takılan kanıt çağrısı,
+  Defender'a dokunmayı ister); gerçek zamanlı koruma kapalıyken ya da edilgen kipteyken sağlayıcının yanıtı (bir Defender
+  anahtarı ister, kimse izin vermedi); sağlayıcının bir arabelleğin **içindeki** zararlı içeriği bulduğu: sınama metni
+  128 MiB'lık bir arabelleğin sonundayken bulunmadı ve dosya "temiz" bitti (12.3). Sağlayıcı çağrısının 1 MiB ve 100 MiB'daki
+  süresi ve geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu artık gösterildi (12.3, 12.4).
 
 ### 11.6 Görülen ürün kusurları ve açıklar (lidere bildirildi)
 
@@ -1423,4 +1430,194 @@ oluşmadı). Şunlar kaldı:
 - Sınama düğümünde dünden kalan rol ve kurallar (sahibin kararıyla; bugün değişmedi).
 - Defender'ın öğeleri (11.4): düğümde dokuz yeni geçmiş öğesi (toplam 12), on sekiz 1116/1117 olayı ve dört 5007; SQL
   makinesinde bir geçmiş öğesi ve bir 1116/1117 çifti.
+- Laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (bölüm 10.4; liderin).
+
+## 12. Laboratuvar, üçüncü tur: yanıt vermeyen dosya sunucusu, sağlayıcının okuduğu, kanıtsız düğüm, gerçek payda yedek
+
+M4'ün kapanış denetiminin ikinci bölümünün laboratuvar maddeleri (`docs/m4-plan.md`, "Laboratuvar, üçüncü tur"): kriter
+10'un "dosya payının kesintisi sohbetin kesintisi olmaz" sözü, yanıt vermeyen bir dosya sunucusunda; kriter 3'te
+sağlayıcının kendisine verilen arabelleği okuduğu ve tek çağrının tavanı; K5 bugünkü derlemede; `docs/operations.md` 13.4'ün
+yedek sırası gerçek bir SMB payında. 2026-12-13, 10:12–12:10 UTC, aynı sınama düğümü ve SQL sunucusu sanal makinesi.
+Ham günlükler ve yardımcı betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama klasöründedir; bu
+bölüm onların özetidir. Bu turda yardımcıların her adımı çıktısını ayrıca bir dosyaya yazdı (11'deki "yalnız başlık"
+sorunu yoktur). Standart antivirüs sınama metni yalnız sınama düğümünün içinde, bir sürecin belleğinde bayt olarak
+kuruldu; geliştirme makinesinde kurulmadı, yazılmadı, gönderilmedi.
+
+### 12.1 Koşullar ve adlı sapmalar
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` 238bea2d (`yanki 0.1.0+238bea2d`); `docs/pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish`, bu makinede işlemci 0-23'te. **`dotnet publish` `main`'de bugün NU1903 ile düştü** (`Microsoft.Bcl.Cryptography` 10.0.2 için yeni yayımlanan yüksek önemli bir güvenlik bildirimi; uyarılar hata sayılır); laboratuvar yapısı `-p:NuGetAudit=false` ile alındı (NuGet denetimi derlenen kodu değiştirmez; 12.7) |
+| Kurulum | Kılavuzun yolu, 11.2'deki gibi (bütün roller, HTTPS 8443, LocalSystem, `-FileShare` SQL sunucusundaki payın UNC yolu); bu kez DBA adımı kurulumdan önce tamamlandı: `Install-Yanki.ps1` **0** ile bitti (12 sn, "the node answers ready"); `doctor` 0 Error |
+| SQL | SQL Server 2022 Developer, bu tur 16.0.4325.4 (laboratuvarın kendi güncellemesi; 11'de 16.0.1000.6) |
+| Defender | İki makinede platform 4.18.26100.4, motor 1.1.26110.6, imzalar 1.465.72.0; `AMRunningMode Normal`, gerçek zamanlı koruma açık. SQL makinesinde yalnız okundu |
+| İstemci | Bu makinenin kurulu Edge'i başsız, laboratuvarın iç anahtarı üzerinden (bölüm 9-11'deki gibi) |
+| Ölçüm aracı | Düğümün kendi ölçerleri süreç dışından okundu: karalama klasöründe derlenmiş, kendi içinde çalışan küçük bir EventPipe okuyucusu (`dotnet-counters`'ın kullandığı `System.Diagnostics.Metrics` sağlayıcısı, saniyelik), düğümün çalışma klasöründen çalıştırıldı, temizlikte silindi. Kurulum yok |
+| Sapma: sessizlik | Sessizlik düğüm makinesinde, dosya sunucusunun adresine ve TCP 445'e giden **bir engelleme kuralıyla** kuruldu (bizim ekleyip kaldırdığımız tek kural). Windows kural eklenince var olan SMB bağlantılarını da düşürdü (düğümün TCP 445 bağlantıları yükleme sürerken 1 sn içinde, boştayken 3,6 sn içinde yok oldu); sonraki her bağlantı denemesinin paketleri yanıtsız kaldı. Yani bu, "bağlantı kopar ve sunucu bir daha yanıt vermez" durumudur; açık bir oturumda yanıt vermeyi bırakan bir sunucu (paketleri ulaşan ama yanıtı gelmeyen istek) değildir. NetBIOS (139) kapısına giden bağlantı da görülmedi |
+| Sapma: ölçek | Tek düğüm; LocalSystem (paya makine hesabıyla gidildi); 12.3 ve 12.4'te pay düğümün kendisinde (UNC yoluyla) |
+
+### 12.2 Yanıt vermeyen dosya sunucusu (kriter 10)
+
+İki koşu: (a) gerçek tarayıcıda 100 MiB'lık bir yükleme sürerken (yükleme hızı Chromium'un ağ öykünmesiyle 2 MiB/sn, 8 MiB'lık
+parçalar; kural ilk parça yoldayken eklendi), 242 sn sessizlik; (b) düğüm boştayken, 182 sn sessizlik, kişi sessizliğin
+17,5. saniyesinde 5 MiB'lık bir dosya seçip Enter'a bastı. İkisinde de önce 1 MiB'lık bir dosya mesajı gönderildi ve
+sessizliğin 3. saniyesinde indirilmek istendi. Sohbet: okuyanın sayfasından öteki kişinin açık sohbetine metin mesajları,
+önce 5, sessizlikte 15 saniyede bir, sonra 3; her mesajda `SendMessage` çerçevesinden yanıtına (send→ack) ve öteki kişinin
+soketine ilk varışına kadar süre (tarayıcının kendi çerçeve olayları, tek saat). `/readyz` ve `/healthz` okuyanın sayfasından
+2 sn'de bir. Düğümde saniyede bir: SMB bağlantıları, sürecin iş parçacıkları, ölçerler (etkin HTTP istekleri, iş parçacığı
+havuzunun iş parçacığı sayısı ve kuyruğu, Kestrel bağlantıları). İstek sayıları ve süreleri tarayıcının ağ kaydından ve
+düğüm logunun istek satırlarından.
+
+| | (a) Yükleme sürerken | (b) Boştayken |
+|---|---|---|
+| Düğümün fark etmesi | Denetimin **4000**'i (adım `Timeout`) kuraldan **11,9 sn** sonra; `/readyz` `Degraded` 12,6 sn'de | 4000 (`Timeout`) **18,6 sn** sonra; `/readyz` `Degraded` 20,3 sn'de |
+| Yoldaki parça (`PUT`, 8 MiB) | Kuraldan 2,4 sn önce başladı; düğümün yazması kuraldan 16,6 sn sonra başarısız oldu (**4010**, `BlobStoreUnavailableException`), yanıt **503**, istek düğümde **37,2 sn** sürdü | — |
+| İndirme (sessizliğin 3. sn'sinde) | Açma **30,3 sn** bekledi, sonra **503** (4040 "open failed") | **33,0 sn**, sonra 503 |
+| Yükleme açma | — | Sessizliğin 17,5. sn'sinde: **18,6 sn** bekledi (düğüm henüz bilmiyordu), sonra 503 (4010 "upload open"); sonraki sekiz açma 5–6 ms'de 503 |
+| `doctor` | 25. sn'de: komut 7,6 sn; kendi denetimi 6,9 sn bekledi, sonra `files-share` **Error** `Root` (`0x80131620`); hizmetin satırı `serviceFailedStep: Timeout`. 150. sn'de: komut 1,4 sn, kendi denetimi `Root` 17 ms'de | 25. sn'de: 10,5 sn; kendi denetimi 9,7 sn sonra `Root` Error; hizmetin satırı `Timeout`. 150. sn'de: 1,4 sn, `Root` 22 ms'de |
+| Sohbet, sessizlikte | **16 mesaj**: send→ack ortanca 3 ms (en çok 4), öteki kişiye varış ortanca 5 ms (en çok 7); hepsi gitti ve geldi | **12 mesaj**: send→ack ortanca 3 (en çok 4), varış ortanca 3 (en çok 5) ms |
+| Sohbet, önce ve sonra | Önce 5: ack ortanca 4 (en çok 14), varış 4 (13) ms; sonra 3: 2 ve 2 ms | Önce 5: 3 (4) ve 4 (5) ms; sonra 3: 3 ve 4 ms |
+| `/readyz`, `/healthz` sessizlikte | 119'ar yanıt, hepsi **200** (`Healthy`, sonra `Degraded`); ortanca 5 ve 4 ms, en uzun 520 ms (bir kez, ikisi aynı anda, sessizliğin 4. sn'sinde) | 90'ar yanıt, hepsi 200; ortanca 5 ve 4 ms, en uzun 573 ms (bir kez) |
+| Aynı anda bekleyen | Etkin HTTP istekleri en çok 2 (biri yoldaki parça ya da indirme); iş parçacığı havuzu en çok 8 iş parçacığı, kuyruk en çok 3; süreç 27'den en çok 33 iş parçacığına | Etkin istek en çok 2, havuz en çok 7 iş parçacığı, kuyruk en çok 9 (bir an); süreç en çok 31 iş parçacığı |
+| Sayfanın gösterdiği | Bekleyen parça yanıt alana kadar (yaklaşık 35 sn) "%0 yüklendi"; 503'ten sonra "Sunucu şu anda dosya alamıyor; yükleme kendiliğinden sürecek." | Seçimden sonra açma beklerken "%0 yüklendi", 503'ten sonra aynı cümle |
+| Sessizlikte giden dosya baytı | Yalnız yoldaki parça (bir kez, 503); sonra **hiç**: 11 durum okuması (yalnız başlıklar), aralar 2, 4,7, 8,1, 16,8 sn, sonra 24–35 sn | **Hiç**: 9 açma isteği (145 baytlık JSON), hepsi 503, aralar 2,1 … 34,5 sn |
+| Kural kalkınca düğüm | **4001** 5,0 sn sonra; `/readyz` `Healthy` 6,5 sn'de; yeniden başlatma yok | 4001 **26,5 sn** sonra; `/readyz` `Healthy` 28,2 sn'de |
+| Yükleme kendiliğinden sürdü | Parça 1 kuraldan 24,5 sn sonra yeniden gitti, 204; dosya mesajı öteki kişiye 87,8 sn'de (12 parçanın her biri ~5 sn sürdü; tanı) | Açma 201 31 sn sonra, mesaj 31,6 sn'de |
+| Sonra | Önceki 1 MiB'lık dosya 200, SHA-256 aynı; iki dosya da temiz | Aynı |
+
+Okunan. (1) **Sohbet sessizlikten etkilenmedi**: mesaj süreleri sessizlik öncesiyle aynı aralıkta ve hepsi sessizliğin
+içinde (kural eklendikten sonra, kaldırılmadan önce) gönderildi; dosya istekleri beklerken de. Hazır olma 200 kaldı,
+`/readyz` ve `/healthz` kendi süresinde yanıt verdi (yarım saniyelik iki tek an dışında), iş parçacığı havuzunda birikme
+yok. Bu koşularda sohbeti, hazır olmayı ya da sessizlik bittikten sonra süren bir beklemeyi gösteren bir ürün kusuru
+görülmedi. (2) Denetim belgelendiği gibi çalıştı: 5 sn'lik zaman aşımıyla düştü (`step Timeout`) ve düğüm bir denetim
+aralığı artı zaman aşımı içinde (11,9 ve 18,6 sn) "erişilemez"e geçti. (3) **Ama düğüm bunu öğrenene kadar paya dokunan
+dosya istekleri SMB'nin kendi süresi kadar bekledi** (indirme açma 30–33 sn, yükleme açma 18,6 sn, parçanın yazması 16,6 sn,
+parça isteğinin tamamı 37 sn) ve sonra 503 aldı; `docs/operations.md` 13.2'deki "o bekleyişi istekler değil denetim öder"
+sözü bu ilk saniyeler için doğru değildi (düzeltildi). Düğüm bildikten sonra dosya istekleri 503'ü hemen alır. Bu bekleyiş
+yalnız o anda paya dokunan istekleri tutar; bu koşularda aynı anda en çok iki istek bekledi. (4) Dönüşte düğüm bir koşuda
+5,0 sn'de, ötekinde 26,5 sn'de (bir denetim aralığından uzun) öğrendi; belge "en geç bir denetim aralığında" diyordu
+(düzeltildi: dönüşten sonraki ilk denetim de zaman aşımına düşebilir). İstemcinin bekleyişi buna en çok bir bekleme aralığı
+ekler (bu koşularda 24,5 ve 4 sn). (5) `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: sessizliğin başında 6,9 ve
+9,7 sn bekledi, sonra Windows'un olumsuz önbelleğinden 17–22 ms'de döndü.
+
+### 12.3 Sağlayıcının okuduğu ve tek çağrının tavanı (kriter 3, K8)
+
+Pay düğümün kendi payıydı (UNC yoluyla) ve **ürünün kendi taramasının karar verdiği düzendeydi** (11.4 (ii)): klasör
+gerçek zamanlı taramanın dışında, yerel yoluyla ve UNC adıyla (tek klasör için iki dışlama girdisi; 10:42:16Z ve 10:42:17Z'de
+eklendi, 10:45:26Z ve 10:45:27Z'de kaldırıldı, önce 0, sonra 0 dışlama). Dosyalar düğümün içinden, ürünün yükleme yolundan bir
+deneme kullanıcısınca yüklendi ve mesaja bağlandı. Süre, düğümün kendi ölçerinden: `yanki.files.scan_duration` (yalnız
+sağlayıcı çağrısı) ve `yanki.files.check_duration` (okuma, SHA-256 ve tarama), her dosya ayrı bir saniyelik aralıkta tek
+değer (`count=1`).
+
+| Dosya (rastgele, zararsız) | Sağlayıcı çağrısı | Denetimin tamamı | Sonuç |
+|---|---|---|---|
+| 1 MiB, üç kez | **13,8 / 5,7 / 5,8 ms** | 28,5 / 15,1 / 14,3 ms | temiz (üçü) |
+| 100 MiB, üç kez | **146,0 / 146,4 / 142,2 ms** | 275,7 / 281,6 / 273,0 ms | temiz (üçü) |
+| 128 MiB (134.217.728 bayt), bir kez | **175,8 ms** | 342,5 ms | temiz |
+
+Sağlayıcı çağrısının süresi arabelleğin boyutuyla doğru orantılı büyüdü (yaklaşık 0,7 GiB/sn); ön çalışmanın tavanın üstünde
+gördüğü 3–5 ms'lik "okumadan geçirme" bu boyutlarda yoktur. Bu, sağlayıcının arabelleği okuduğunun süreden çıkarımıdır,
+bir algılama değildir.
+
+**Tavanda sınama metni.** Dosya sınırı yönetici API'siyle (panelin yolu) en büyük değere, 134.217.728 bayta çevrildi.
+Rastgele baytlardan, son 68 baytı sınama metni olan 134.217.728 baytlık bir dosya yüklendi ve mesaja bağlandı (iki kez: ilk
+denemede yardımcı betiğim yüklemeden ve bağlamadan sonra okuyanlar adımında bir değişken hatasıyla durdu, aynı yükleme bir kez
+daha yapıldı; iki dosyanın sonucu aynı).
+
+| Ne | Görülen |
+|---|---|
+| Sonuç | **İkisi de temiz** (`scan_status` 1, `scanned_by` düğüm; kayıt 10:43:16,7Z ve 10:44:09,8Z, sonuç 0,7 ve 0,9 sn sonra); ikisi de bir mesaja bağlandı ve indirilebilir durumdaydı (indirilmedi) |
+| Olay 4301, `file.harmful` denetim satırı | **Yok** |
+| Defender (düğüm) | Hiçbir olay; koruma geçmişi değişmedi |
+| Payda | İki dosya `files\` altında, 134.217.728 bayt (temizlikte payla birlikte silindi) |
+| Bu iki çağrının süresi | Kaydedilmedi (ölçer çıktısı yardımcının hatasıyla kayboldu); aynı boyuttaki zararsız dosyanınki 175,8 ms |
+
+**Sonuç: ürünün kendi taraması, dosyanın sonundaki sınama metnini tek çağrının tavanında bulmadı ve dosyayı "temiz"
+bitirdi.** Bulunan: arabelleğin tamamı sınama metniyken (68 bayt) her kanıt (10:17:30Z hizmetin, 10:48:30Z yöneticinin).
+Bulunmayan: 134.217.728 baytlık arabelleğin son 68 baytı (bu tur); 69 bayt, 4 KiB, 1 MiB, 100 MiB ve 128 MiB'ın sonu (10.3 (b),
+motorun önceki sürümüyle, `doctor`'ın kanıtı olarak). Bu, sınama dosyasının yayımlanan tanımıyla uyumludur (metin dosyanın
+başında durur) ve `docs/operations.md` 14.1'in "hiçbir sınama, bir arabelleğin içindeki zararlı bir parçanın her boyutta
+algılandığını göstermez" sözünü doğrular; ama kriter 3'ün ve planın 6. riskinin ("tarama sessizce temiz diyebilir")
+laboratuvarda gösterilmesini istediği şey **gösterilemedi**: sağlayıcının büyük bir arabelleğin içindeki zararlı içeriği
+bulduğu, zararsız sınama metniyle gösterilebilen bir şey değildir. Görevin kuralı gereği bu bölüm burada durdu: tavanın
+üstündeki dosyanın ne olduğu (politika yazımı `400`, açma `422 limit_exceeded`, `docs/operations.md` 13.8) bu turda
+sınanmadı. Lidere bildirildi (12.7).
+
+### 12.4 Geçerli kanıt yokken zararsız dosya, bugünkü derleme (K5)
+
+Pay düğümün kendisinde, gerçek zamanlı koruma kapsamında (dışlama kaldırılmıştı). `Yanki:Files:ScannerProofAutomatic` =
+`false` (`appsettings.Local.json`), yeniden başlatma, saklı kanıt silindi (10:46:06Z); 30 sn sonra olay **4303** ("no proof
+was made on this node"); `doctor` `files-scanner` **Error** ("No valid scanner proof on this node … Run 'yanki doctor
+--prove-scanner'"), `proofRenewal: off`. Varsayılan politika ("taranmadan indirilebilir" kapalı).
+
+| Adım | Görülen |
+|---|---|
+| 1 MiB'lık zararsız dosya (10:47:44Z) | **taranmadı** (`scan_status` 4, ayrıntı `no-proof`), son parçadan 0,9 sn sonra; bağlandı (FILE mesajı) |
+| Gönderen ve öteki üye | Geçmişte FILE mesajı, eki **taranmadı**, `hasPreview` false; indirme **409** `file_unavailable`; önizleme 404 |
+| Üye olmayan | Geçmiş, indirme, önizleme, yükleme durumu 404 |
+| Yönetici | Admin panelinin **taranmayan** listesi dosyayı gösterdi (`detail no-proof`, düğüm); `doctor` `notScannedLast24h: 1` |
+| Kanıt yenilendi | `doctor --prove-scanner` (yönetici, 10:48:30Z): algılandı, çıkış 0, 1,5 sn; `scanner_proofs` yeni satır; Defender'da 1116 (kaynak AMSI, kullanıcı komutu çalıştıran hesap); `files-scanner` OK |
+| İkinci 1 MiB'lık dosya | **temiz**, 0,24 sn; iki üye de indirdi (200) |
+| İlk dosya sonra | Yine **taranmadı**, indirme yine 409: kanıttan önceki dosya yeniden taranmaz (`docs/operations.md` 14.5) |
+
+Kendiliğinden yenileme sonra yeniden açıldı (anahtar kaldırıldı, yeniden başlatma; geçerli kanıt durduğu için yeni kanıt
+yapılmadı). Bu, 10.3 (c)'nin tarama paketinden önceki derlemedeki gösterimini bugünkü derlemede yeniler: kanıtsız düğüm dosyayı
+sağlayıcıya yine verdi (sağlayıcı bir şey bulmadı) ve dosya "taranmadı" bitti.
+
+### 12.5 Yedek sırası gerçek bir SMB payında (`docs/operations.md` 13.4, 7)
+
+Pay yeniden SQL sunucusundaki paydı (`ShareUnc` geri çevrildi, yeniden başlatma). 300.000 baytlık üç zararsız dosya mesajı:
+"önce" yedekten önce, "arada" veritabanı yedeğiyle payın kopyası arasında, "sonra" ikisinden sonra.
+
+| Adım | Sonuç |
+|---|---|
+| 1. `BACKUP DATABASE … WITH COMPRESSION, CHECKSUM, INIT` (10:50:18,6Z) | 348 ms (10,1 MiB, sıkıştırılmış 0,8 MiB); `RESTORE VERIFYONLY` geçti |
+| Arada | "arada" dosya mesajı (10:50:21Z), temiz |
+| 2. Payın kopyası, UNC yolundan | `robocopy \\<sql>\<pay>$ <düğümde bir klasör> /MIR /COPY:DAT /DCOPY:DAT`: 6 dosya, 107,6 MiB, 0,19 sn |
+| Sonra | "sonra" dosya mesajı (10:50:23Z); 62 mesaj, 18 ek satırı; üç dosya da payda ve iner (SHA-256 aynı) |
+| Geri yükleme 1. `Stop-Service` | 30,3 sn (boşaltma), çıkış kodu 0 |
+| 2. `RESTORE DATABASE … WITH REPLACE, RECOVERY` | 520 ms (tek tam yedek, log zinciri yok) |
+| 3. Pay kopyadan (`robocopy … /MIR` UNC yoluna) | "sonra"nın dosyası fazla (`*EXTRA File`) olarak silindi |
+| 4. İndeks klasörünün içi | 6 girdi silindi; korumalı ACL kaldı |
+| 5. `Start-Service`, `doctor` | `/readyz` 200 2 sn sonra; yeni indeks kuşağı; `doctor` 0 Error (iki Warning: iki günlük sertifika, arama düğümü yeniden kuruyor) |
+| Sonra | 60 mesaj, 16 ek satırı |
+| "önce" | Satır var, dosya payda, öteki üye indirdi: **200**, SHA-256 aynı |
+| "arada" | **Satır yok, dosya payda** (SHA-256 aynı); indirme 404. Satırsız bir son dosya (13.4, 2. madde) |
+| "sonra" | Satır yok, dosya yok; indirme 404 |
+| Süpürücünün sayması | Açılıştan bir saat sonraki ilk listede (11:54:16Z) olay **4072** (Warning): "found 1 files under files/ that no attachment row names; they are kept"; dosya silinmedi |
+
+Belgenin söylediği oldu: veritabanından sonra alınan pay kopyası, geri yüklenen veritabanındaki her ek satırının dosyasını
+taşıdı; iki yedek arasında tamamlanan dosya satırsız kaldı ve indirilemez; ikisinden sonra yazılanın hem satırı hem dosyası
+gitti. Log yedeği zinciri gösterilmedi.
+
+### 12.6 Gösterilmeyenler (bu turdan sonra)
+
+- Gerçek zamanlı koruma kapalıyken ya da edilgen kipteyken AMSI'nin yanıtı: bir Defender anahtarı ister, kimse izin vermedi
+  (`docs/operations.md` 14.3 buna göre düzeltildi).
+- Sağlayıcının bir arabelleğin içindeki zararlı içeriği bulması (12.3): zararsız sınama metniyle gösterilemez.
+- Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); takılan kanıt çağrısı (4323).
+- Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
+- DFS ad alanı ve hedef değişimi; birden çok düğüm; gMSA (hizmet LocalSystem).
+
+### 12.7 Lidere bildirilenler
+
+1. **Tavanda sınama metni bulunmadı, dosya "temiz" bitti** (12.3): kriter 3'ün ve risk 6'nın laboratuvar karşı önlemi bu
+   yoldan gösterilemez; sağlayıcının okuduğu yalnız süreden görünür. Karar liderindir (kriterin dili ya da başka bir kanıt).
+2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler (12.2 (3)): ürün kusuru değil (sohbet, hazır
+   olma, iş parçacığı havuzu etkilenmedi; bekleyen istekler sessizlikle bitti), belge düzeltildi. İstenirse: düğüm bir dosya
+   çağrısının kendi süre sınırını aşmasını da "erişilemez" sayabilir.
+3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)); belge düzeltildi.
+4. **`main` bugün derlenmiyor**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düşer, `Microsoft.Bcl.Cryptography`
+   10.0.2 için yeni bir güvenlik bildirimi. Paket sürümleri bu paketin değil.
+
+### 12.8 Laboratuvarda kalanlar
+
+Temizlikten sonra (12:07Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi ürünün hiçbir izini bulmadı: bizim
+güvenlik duvarı kuralımız, iki dışlama girdisi (önce 0, sonra 0), servis, klasörler, ürünün kuralı, sertifika, iki pay ve
+klasörleri, veritabanı, yedek dosyası ve yedek/geri yükleme geçmişi satırları (1 ve 1, sonra 0), giriş, birim yok. Kalanlar:
+- Payları açınca Windows'un yeniden eklediği ya da değiştirdiği paylaşım kuralları: SQL makinesinde on bir yeni kural (Domain'de
+  açık) ve on bir "V2" kuralın profil değişikliği (29'dan 40 açık kurala; 44'ten 55 kurala); düğümde bir yeni kural ve bir profil
+  değişikliği (44'ten 45 kurala). Rol hizmeti iki makinede zaten kuruluydu (11.7) ve kuruludur.
+- Defender'ın öğeleri: düğümde iki yeni koruma geçmişi öğesi (hizmetin ve yöneticinin kanıtı; toplam 14), onların 1116/1117
+  olayları ve dışlamaların dört 5007 olayı. SQL makinesinde yeni öğe yok (toplam 1).
 - Laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (bölüm 10.4; liderin).
