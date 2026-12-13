@@ -805,8 +805,9 @@ export const scenarios: Record<string, Scenario> = {
           // before the command's answer arrives: a call is retried while the page is being replaced, and setting
           // the address is confirmed from the shell's log. A new `address.user-set` line is found by counting the
           // lines, never by comparing its time with this process's clock: the line is written a few milliseconds after
-          // the call (3-11 ms on this machine), and Node's `Date.now()` and the shell's clock are two readings of the
-          // system time that can disagree by more than that, which made the line look older than the call. The returned
+          // the call (3-11 ms on this machine). That the two clocks disagreed by more than that, making the line look
+          // older than the call, is inferred from the logs of the failed runs (the line was there) and was not
+          // reproduced here (the two readings differed by 0.5-1.4 ms); counting is right either way. The returned
           // line's time is the shell's own, for the waits that follow it.
           const onLocal = async (cmd: string, a: Record<string, unknown> = {}) => {
             for (let i = 0; ; i++) {
