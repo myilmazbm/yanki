@@ -36,13 +36,17 @@ payına erişim, saat kaynağı, disk alanı. Herhangi bir `Fail` varsa çıkı�
 
 **.NET güvenlik bültenleri.** `yanki.exe` .NET 10 çalışma zamanını (Microsoft.NETCore.App, Microsoft.AspNetCore.App) ve
 kullandığı .NET paketlerini kendi içinde taşır; makinede kurulu bir .NET'i kullanmaz, Windows Update'in .NET yamaları onu
-değiştirmez. Taşıdığı yama düzeyini yayını üreten SDK belirler (CI her çalışmada en son 10.0 SDK'sını kurar); düğümde
-`yanki version`'ın `runtime` satırı ve `yanki doctor`'ın `runtime` satırı gösterir. Microsoft .NET 10 çalışma zamanı ya da
-ayrıca dağıtılan bir .NET paketi (ör. System.Text.Json) için bülten yayımladığında yönetici düğümde tek başına bir şey
-yamayamaz: bültenin düzelttiği sürümü taşıyan Yankı yayınını bekler (Yankı'nın derlemesi bilinen açığı olan bir pakette
-durur), onu olağan yükseltmeyle (§6) bütün düğümlere kurar ve her düğümde `yanki version`'ın gösterdiği sürümün
-bültenin düzelttiği sürümle aynı ya da daha yeni olduğuna bakar. Eski bir yayına geri dönmek eski çalışma zamanını da geri
-getirir.
+değiştirmez. Taşıdığı yama düzeyini yayını yapan makinenin .NET SDK'sı belirler: CI'da derlenen MSI'da bu, CI'ın her
+çalışmada kurduğu en son 10.0 SDK'sıdır; `Install-Yanki.ps1` ile kurulan bir düğümde ise `-SourceDir`'deki yayını
+(`dotnet publish ... --self-contained`) yapan makinenin SDK'sıdır. Depo daha eski bir 10.0 SDK'sıyla da derlenir, o
+yüzden betikle kurulumda yayından önce o makinenin .NET 10 SDK'sı güncellenir. Düğümde taşınan sürümü `yanki version`'ın
+`runtime` satırı ve `yanki doctor`'ın `runtime` satırı gösterir. Microsoft .NET 10 çalışma zamanı ya da ayrıca dağıtılan
+bir .NET paketi (ör. System.Text.Json) için bülten yayımladığında yönetici düğümde tek başına bir şey yamayamaz:
+bültenin düzelttiği sürümü taşıyan Yankı yayınını bekler (betikle kurulumda: güncel SDK ile kendi yaptığı yayını), onu
+olağan yükseltmeyle (§6) bütün düğümlere kurar ve her düğümde `yanki version`'ın `runtime` satırındaki .NET sürümünün
+bültenin düzelttiği sürümle aynı ya da daha yeni olduğuna bakar. Yankı'nın derlemesi yalnız ayrıca dağıtılan bir pakette
+bilinen bir açık bulunca durur; çalışma zamanının kendi yama düzeyini derleme denetlemez, onu yalnız bu `runtime` satırı
+gösterir. Eski bir yayına geri dönmek eski çalışma zamanını da geri getirir.
 
 **Çöp toplayıcı.** `yanki.exe` her rolde sunucu GC ile ve DATAS (.NET 9'dan beri varsayılan, yığın sayısını belleğe göre
 küçülten uyarlama) **kapalı** çalışır: ayar ikili dosyanın çalışma zamanı yapılandırmasındadır, düğüm ayarıyla değişmez.
