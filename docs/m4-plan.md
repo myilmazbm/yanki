@@ -2483,6 +2483,23 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   6. *Gösterilmeyenler adlarıyla kalır:* açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (kuralımız bağlantıları
      düşürtüyor), DFS, çok kanallı SMB, birden çok düğüm, gMSA, sessizlikte tamamlanan ya da taranan yükleme. Sunucu
      döndükten sonraki ilk denetim, SMB istemcisi yeniden bağlanırken düşebilir (işletim belgesi 13.3 düzeltildi).
+- **`m4-ci-mix-flake` birleşti: yüz aktörlü sohbet sınaması istemci gibi davranır** (yazıldı, bağımsız okundu, düzeltildi;
+  yalnız iki sınama dosyası). Aktörler "kullanılamıyor" yanıtını aynı istekle yeniden gönderir (gönderim kimliğini korur;
+  düzenleme, silme ve tepki içeriğiyle aynıdır), istemci çekirdeğinin beklemesiyle (1 sn, iki katına, en çok 30 sn), istek
+  başına en çok beş kez; başka her yanıt eskisi gibi hatadır. Sınama bununla güçlendi: yeniden denemenin hiçbir şeyi
+  kaybettirmediği ve iki kez uygulamadığı denetlenir (yeniden denenen değişikliğin `rev`'i SQL'den kendi mesajına bağlanır;
+  yeniden yayımlanan bir ekleme izleyicinin tuttuğu boşluğu artık kapatmaz). Okuyucu, yeniden denenen düzenleme ve
+  tepkilerin başka bir değişikliğin `rev`'iyle onaylanabildiğini ve ilk halin bunu hata sayacağını buldu; düzeltildi.
+  *Kanıt ve sınırı:* koşucudaki arıza bu makinede yeniden üretilemedi (dört işlemciye kapatılmış süreç ve SQL yükü
+  altında değişiklikten önce 20 koşunun 0'ı düştü, sonra 20'nin 20'si geçti, hiç yeniden deneme olmadı); yeniden deneme
+  yolu sınamaya geçici olarak eklenen kayıp yanıtlarla çalıştırıldı ve sınamanın yakalaması gerekenleri yakaladığı
+  gösterildi (yeni kimlikle yeniden gönderilen ileti, yeni gövdeyle yeniden gönderilen düzenleme, düşürülüp yeniden
+  yayımlanan ekleme: üçü de düşer). Yani düzeltmenin koşucudaki arızayı giderdiği oradaki koşularla görülecektir.
+  *Öteki sınama:* SQL sağlık denetiminin sınaması, ürünün iki saniyelik süresi yük altında dolunca düğümün yaptığı gibi
+  yeniden yoklar; ürünün süresi değişmedi.
+  *Ağır dosya sınamaları suçsuz:* düşen koşunun sınama sonuçlarına göre koşucuda sınamalar birer birer koşar; sessizlik
+  sınamaları on dakika sonra koşmuştu. Küme değişikliği yapılmadı.
+- **`main` doğrulandı** (2026-12-13 20:25Z, `0a466514`: .NET 2.013 test ve 20 atlanan (sözleşme 150, bütünleştirme 869, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
