@@ -2556,7 +2556,10 @@ kimlik doğrulaması isteyen (407) bir proxy'de ikinci yol sınanmadı (laboratu
    mi, sıra kabul ettiği en yüksek sıradan geri mi gidiyor (protokolün "Kabuğun kuralı").
 2. Kabul ettiği sırayı **önce saklar**, sonra davranır: `%LOCALAPPDATA%\Yanki\Desktop\update-state.json` (yalnız kabuk
    yazar; sayfanın dosya sistemine yolu yoktur). Saklayamazsa (disk dolu) hiçbir şey yapmaz.
-3. Sürüm çalışandan büyük değilse ya da bildirim sürüm sunmuyorsa (geri çekme) bir şey yapmaz.
+3. Bildirim sürüm sunmuyorsa (geri çekme) ya da çalışan sürümü sunuyorsa bir şey yapmaz (`update.current`). Çalışandan
+   **küçük** bir sürüm sunuyorsa onu reddeder (`update.refused`, aşağıda): hiçbir şey indirmez, durum boşa döner, sırayı
+   yine de saklar (daha eski bir zarfın yeniden gösterilmesi reddedilmeye devam eder). Büyük ve küçük, kabuğun "daha yeni"
+   kararındaki karşılaştırmadır (`MAJOR.MINOR.BUILD`, parça parça sayı olarak).
 4. **Kurulum türü** (kurucunun `SOFTWARE\Yanki\Desktop\InstallDir` değeri): makinede makine kurulumu varsa (HKLM'de
    `InstallDir` mevcut) kabuk hangi klasörden çalışırsa çalışsın yalnız "yeni sürüm var" der, hiçbir şey indirmez;
    güncellemeyi BT aynı MSI ile dağıtır (K4; kullanıcının kendi kopyası da böyle, 17.1). Makine kurulumu yokken HKCU'nun
@@ -2625,11 +2628,11 @@ taşımaz; düğümün kökenini taşır). `update.` ile başlayan satırlar:
 | `update.start` | Açılış: kurulum türü (`installKind`: `user`, `machine`, `none`; `kind` günlüğün kendi anahtarıdır, olayın adı), derlenmiş anahtar ve imzalayan sayısı, son denemenin sonucu (`last`) |
 | `update.off` | Bakmıyor: `not installed` (kurulum klasöründe çalışmıyor) ya da `no trusted key` (anahtarsız derleme) |
 | `update.manifest` | Bildirim isteği: neden (`trigger`: `schedule`, `page`, devirden önceki `hand-over`), köken, yol (`devtools`, `winhttp`), birinci yolun hatası, HTTP durumu |
-| `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`, `refused before`: aynı paket daha önce reddedildi) |
-| `update.current` | Kurulacak bir şey yok (sürüm çalışandan büyük değil ya da geri çekme) |
+| `update.refused` | Ret: `step` (`manifest`, `package`, `hand-over`) ve `reason` (`envelope`, `unknown key`, `signature`, `manifest form`, `repeated key`, `product, platform or channel`, `sequence`, `older than the running version`: geçerli bildirim çalışandan eski bir sürüm sunuyor, `offered` ve `running` iki sürümü taşır; `size`, `sha256`, `signer`, `authenticode 0x…`, `http …`, `refused before`: aynı paket daha önce reddedildi) |
+| `update.current` | Kurulacak bir şey yok: bildirim çalışan sürümü sunuyor ya da hiçbir sürüm sunmuyor (geri çekme) |
 | `update.not-installing` | Yeni sürüm var ama bu kopya kurmuyor: `installed for the machine`, `no pinned signer in this build`, `earlier attempts failed` |
 | `update.package` | Paket indirmesi: yol, süre, hata |
-| `update.offer-changed` / `update.recheck-failed` | Devirden hemen önce: paket artık sunulmuyor (geri çekildi ya da daha yenisi var; paket silindi) / bildirim alınamadı (devir bir sonraki bakışa kaldı) |
+| `update.offer-changed` / `update.recheck-failed` | Devirden hemen önce: paket artık sunulmuyor (geri çekildi, daha yenisi var ya da çalışandan eskisi sunuluyor: o durumda önce `update.refused` da yazılır; paket silindi) / bildirim alınamadı (devir bir sonraki bakışa kaldı) |
 | `update.handed-over` | `msiexec`'e verildi (`attempt`: o paketin kaçıncı devri) |
 | `update.installer-running` | İzlemenin sonu: kurulum sürüyor (`code` yok) ya da başarıyla bitti (`code` 0, 3010); kabuk kapanıyor |
 | `update.install-busy` | `msiexec` 1618 döndü: başka bir kurulum sürüyor; deneme sayılmadı, paket saklandı, `retryMs` sonra yeniden |
@@ -2643,6 +2646,25 @@ Bildirim reddi çoğu zaman yayın tarafını gösterir (`unknown key`: kabuğa 
 zarf ya da elle silinip yeniden kurulmuş bir veritabanı); `signer` ve `authenticode` MSI'ın imzasını ya da kabuğa derlenmiş
 imzalayan listesini. `update-state.json`'u silmek kabuğun kabul ettiği sırayı, son denemeyi ve reddedilen paketi unutturur (yalnız o kullanıcının kendisi
 yapabilir); masaüstü bir sonraki bakışta sunulan zarfı yeniden kabul eder.
+
+**Reddedilen güncellemeyi kim görür.** Bir paket kurulmadığında bunu bildiren, kabuğun kendi günlüğündeki tek bir
+`update.refused` satırıdır; onu BT okur. Kişi bir şey görmez (ret için not yoktur: yapabileceği bir şey yoktur) ve
+sunucuya haber gitmez (masaüstleri M4'te sunucuya bir şey bildirmez). `step` reddin nerede olduğunu, `reason` nedenini
+söyler; aşağıdakiler sınama derlemesinin bir koşusundan alınmış gerçek satırlardır (`t` alanı çıkarıldı):
+
+| Ne geldi | Günlükte |
+|---|---|
+| Değiştirilmiş paket (bir bayt) | `{"kind":"update.refused","reason":"sha256","step":"package"}` |
+| Paketi başka biri imzalamış | `{"kind":"update.refused","reason":"signer","step":"package"}` |
+| Kabuğa derlenmemiş anahtarla imzalı bildirim | `{"kind":"update.refused","reason":"unknown key","step":"manifest"}` |
+| Başka ürünün bildirimi | `{"kind":"update.refused","reason":"product, platform or channel","step":"manifest"}` |
+| Daha eski bir zarf yeniden gösterildi | `{"kind":"update.refused","reason":"sequence","step":"manifest"}` |
+| Geçerli bildirim çalışandan eski sürüm sunuyor | `{"kind":"update.refused","offered":"0.4.0","reason":"older than the running version","running":"0.5.0","step":"manifest"}` |
+| Karşılaştırma için, ret değil: çalışan sürüm sunuluyor / geri çekme | `{"kind":"update.current","offered":"0.2.0"}` / `{"kind":"update.current","offered":null}` |
+
+**Bir sürümü eskisiyle geri almak.** BT bir sürümü eskisini yeniden sunarak geri alırsa (15.3'teki önceki sürüme dönen
+zarf), yeni sürümü kurmuş masaüstleri geri gitmez (tasarım gereği) ve bunu her bakışta `older than the running version` ile
+yazar; onları düzeltmek için düzeltmeyi daha yüksek bir sürümle yayımlayın (15.2, 15.4).
 
 **Laboratuvarın ve CI koşucusunun sınayacakları** (bu makinede kurulum yapılmaz, K13): gerçek `msiexec` devri ve yeniden
 açılma (`--after-update`), tanıtıcı açıkken `msiexec`'in paketi okuyabilmesi, imzalı bir pakette Authenticode kabulü
