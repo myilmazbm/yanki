@@ -1,0 +1,19 @@
+{
+  "run": "t02",
+  "kind": "line 7, desktop budgets (docs/m4-measurements.md 7)",
+  "set": "second set, diagnostic run before the recorded runs",
+  "recorded": false,
+  "scratchFolderName": "d02",
+  "source": {
+    "samples": "cpu.jsonl of server/tools/Yanki.Cluster/scripts/sample-cpu.ps1 (5 s, -Watch 0xFFFFFF, -Names of the run): one line a second, every fifth with the processes of the run's names and the 8 busiest processes at >= 0.2 logical processors; not committed",
+    "bytes": 318265,
+    "sha256": "fc05520b769ce754c4c0ad84cc361674e3ce73b52998e07a8c531e047d4a92a3",
+    "processLines": 130,
+    "ours": "a name of the run (yanki-desktop, msedgewebview2, yanki-testnode, yanki, yanki-seed, node, msedge) or a helper of the harness (powershell, pwsh, conhost, cmd) on the harness's processors (mask 0xFFFFFF); every sqlservr (the harness's LocalDB instance ran unconfined), listed apart",
+    "windowTimes": "none: the run wrote no report"
+  },
+  "outcome": "failed: going back read no older page (the wheel moved nothing); no report, no reading",
+  "verdict": {
+    "warmOpenings": "not judged (no report, no reading)"
+  }
+}

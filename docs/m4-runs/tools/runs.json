@@ -1,0 +1,32 @@
+{
+  "about": "Every attempt docs/m4-measurements.md lists for line 8 (section 3.4) and line 7 (section 7), in the order they ran, with where its 5 s samples were taken. windows.py reads this list; judge.py reads it to know the run order and which runs the record counts.",
+  "line8": [
+    { "run": "L0", "set": "before the tool fix", "recorded": false, "recordJudged": false, "recordStatus": "before the fix, unrecorded; the record did not apply the foreign-process rule" },
+    { "run": "M0", "set": "corrected set", "recorded": false, "recordStatus": "unrecorded (first run after the tool fix); the record says both phases would be discarded by vmmem" },
+    { "run": "M1", "set": "corrected set", "recorded": true },
+    { "run": "M2", "set": "corrected set", "recorded": true },
+    { "run": "M3", "set": "corrected set", "recorded": true },
+    { "run": "M4", "set": "corrected set", "recorded": true },
+    { "run": "M5", "set": "corrected set", "recorded": true },
+    { "run": "M6", "set": "corrected set", "recorded": true },
+    { "run": "N0", "set": "corrected set, extra runs after the instance restart", "recorded": false, "recordStatus": "unrecorded (cold instance); the record says both phases would be kept" },
+    { "run": "N1", "set": "corrected set, extra runs after the instance restart", "recorded": true }
+  ],
+  "desktop": [
+    { "run": "m01", "set": "first set (empty conversations)", "recorded": true },
+    { "run": "m02", "set": "first set (empty conversations)", "recorded": true },
+    { "run": "m03", "set": "first set (empty conversations)", "recorded": true },
+    { "run": "t01", "set": "second set, diagnostic run before the recorded runs", "recorded": false, "scratchFolderName": "d01", "outcome": "the harness hung in its history writer and was stopped after about 9 minutes; no shell started, no report, no reading" },
+    { "run": "t02", "set": "second set, diagnostic run before the recorded runs", "recorded": false, "scratchFolderName": "d02", "outcome": "failed: going back read no older page (the wheel moved nothing); no report, no reading" },
+    { "run": "t03", "set": "second set, diagnostic run before the recorded runs", "recorded": false, "scratchFolderName": "d03" },
+    { "run": "t04", "set": "second set, diagnostic run before the recorded runs", "recorded": false, "scratchFolderName": "d04" },
+    { "run": "t05", "set": "second set, diagnostic run before the recorded runs", "recorded": false, "scratchFolderName": "d05" },
+    { "run": "h01", "set": "second set (long history)", "recorded": true },
+    { "run": "h02", "set": "second set (long history)", "recorded": true },
+    { "run": "h03", "set": "second set (long history)", "recorded": true },
+    { "run": "h04", "set": "second set (long history)", "recorded": true },
+    { "run": "s01", "set": "second set, diagnostic run after the recorded runs (--short, product node)", "recorded": false },
+    { "run": "n01", "set": "second set, diagnostic run after the recorded runs (--no-pictures, product node)", "recorded": false },
+    { "run": "f01", "set": "second set, diagnostic run after the tool's picture fix (test node)", "recorded": false }
+  ]
+}
