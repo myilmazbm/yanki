@@ -23,6 +23,7 @@ use crate::i18n::fill;
 use crate::links;
 use crate::log::now_ms;
 use crate::origin::{self, classify_completion, Completion, NavDecision, NavRequest, PinOutcome, LOCAL_ORIGIN};
+use crate::resolver::{self, EngineAnswer, EventAction, Verdict, WindowsAnswer};
 use crate::seams::{Group, Notice};
 use crate::shell::{backoff_seconds, AddressState, Shell};
 use crate::ui::{self, WINDOW};
@@ -56,6 +57,14 @@ thread_local! {
     static FIRST_LOADED: Cell<bool> = const { Cell::new(false) };
     static CHECKS: RefCell<HashMap<u64, (ICoreWebView2SaveFileSecurityCheckStartingEventArgs, ICoreWebView2Deferral)>> =
         RefCell::new(HashMap::new());
+    /// When the run's first navigation to the node started (resolver.rs watches it), ms since the epoch.
+    static WATCH_AT: Cell<f64> = const { Cell::new(0.0) };
+    /// While the first navigation is watched (resolver.rs): the engine put a request on the wire, and whether DevTools
+    /// refused the watch.
+    static NET_SENT: Cell<bool> = const { Cell::new(false) };
+    static NET_UNKNOWN: Cell<bool> = const { Cell::new(false) };
+    /// The first web view's environment during a fall-back (its `BrowserProcessExited` brings the second).
+    static OLD_ENV: RefCell<Option<ICoreWebView2Environment5>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn core() -> Option<ICoreWebView2> {
@@ -96,8 +105,14 @@ pub fn install(app: &AppHandle, first: Option<Url>) {
             shell.log.event("webview.register-failed", json!({ "hresult": format!("{:#x}", e.code().0) }));
         }
         lifecycle(&app, &core);
-        if let Some(url) = first {
-            navigate_now(&app, &core, &url);
+        match first {
+            // With the switch, the first navigation starts once the engine's network is watched (no event missed).
+            Some(url) if shell.resolver.phase() == resolver::Phase::Armed => {
+                let a = app.clone();
+                watch_network(&app, &core, move |core| navigate_now(&a, core, &url));
+            }
+            Some(url) => navigate_now(&app, &core, &url),
+            None => {}
         }
     });
     if let Err(e) = result {
@@ -128,10 +143,16 @@ unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Resu
 
     let a = app.clone();
     core.add_ContentLoading(
-        &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
+        &ContentLoadingEventHandler::create(Box::new(move |sender, args| {
             let Some(sender) = sender else { return Ok(()) };
             let source = read_str(|p| sender.Source(p));
             let shell = a.state::<Shell>();
+            if let Some(args) = args {
+                let mut id = 0u64;
+                if args.NavigationId(&mut id).is_ok() {
+                    answered(&sender, &shell, id);
+                }
+            }
             let current = Url::parse(&source).ok().and_then(|u| origin::origin_of(&u));
             shell.log.event_with("page.content", json!({ "origin": current }), || json!({ "url": source }));
             if let Ok(mut c) = shell.current_origin.lock() {
@@ -167,6 +188,17 @@ unsafe fn register(app: &AppHandle, core: &ICoreWebView2) -> windows::core::Resu
         &DownloadStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             on_download_starting(&a, &args)
+        })),
+        &mut token,
+    )?;
+
+    let a = app.clone();
+    core.add_ProcessFailed(
+        &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                on_process_failed(&a, &args);
+            }
+            Ok(())
         })),
         &mut token,
     )?;
@@ -211,7 +243,14 @@ unsafe fn lifecycle(app: &AppHandle, core: &ICoreWebView2) {
                     json!({ "origin": shell.current_origin.lock().ok().and_then(|c| c.clone()) }),
                 );
                 if !shell.shown.load(Ordering::Relaxed) {
-                    if let Some(cause) = ui::first_paint_cause(&shell.config) {
+                    // The window a person had brought up before a fall-back comes back, without asking for the
+                    // foreground; otherwise the start's own rule.
+                    let cause = if shell.resolver.take_reshow() {
+                        Some(ui::ShowCause::UpdaterRelaunch)
+                    } else {
+                        ui::first_paint_cause(&shell.config)
+                    };
+                    if let Some(cause) = cause {
                         ui::show_window(&a, cause);
                     }
                 }
@@ -251,6 +290,14 @@ unsafe fn on_navigation_starting(
         args.SetCancel(true)?;
         return Ok(());
     }
+    if redirected.as_bool() {
+        // The engine had an answer for this navigation: a redirect.
+        if let Some(core) = core() {
+            answered(&core, &shell, id);
+        }
+    } else if origin.is_some() && origin == shell.configured().and_then(|(a, _)| origin::origin_of(&a)) {
+        watch_first_navigation(app, id);
+    }
     shell.page_ready.store(false, Ordering::Relaxed);
     // The document that said it had work in hand goes; the next one says its own after its hello.
     if shell.page_pending.swap(false, Ordering::Relaxed) {
@@ -283,6 +330,7 @@ unsafe fn on_navigation_completed(
     NAV_IN_FLIGHT.with(|n| {
         n.borrow_mut().take_if(|n| *n == id);
     });
+    answered(sender, &shell, id);
     let completion =
         if downloaded { Completion::Ignore } else { classify_completion(success.as_bool(), status, web_error.0) };
     let origin = url.as_ref().and_then(origin::origin_of);
@@ -966,4 +1014,312 @@ pub fn probe_state(app: &AppHandle) {
                     "pending": shell.page_pending() }),
         );
     });
+}
+
+// ---- the proxy resolver's fall-back (resolver.rs) ---------------------------------------------------------------------
+
+/// The run's first navigation to the node started: in a run with the switch, the deadline starts.
+fn watch_first_navigation(app: &AppHandle, id: u64) {
+    let shell = app.state::<Shell>();
+    if !shell.resolver.on_nav_start(id) {
+        return;
+    }
+    WATCH_AT.with(|w| w.set(now_ms()));
+    schedule_resolver_check(app, id);
+}
+
+fn schedule_resolver_check(app: &AppHandle, id: u64) {
+    let delay = app.state::<Shell>().resolver.next_check();
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || {
+            if b.state::<Shell>().resolver.waiting() == Some(id) {
+                resolver_check(&b, id, "deadline");
+            }
+        });
+    });
+}
+
+fn waited_ms() -> f64 {
+    (now_ms() - WATCH_AT.with(|w| w.get())).round()
+}
+
+/// Watches the engine's network from before the first navigation until its answer (resolver.rs, "Nothing came back");
+/// `then` runs once `Network.enable` answered (or failed: the watch is then unknown and the navigation goes on).
+unsafe fn watch_network(app: &AppHandle, core: &ICoreWebView2, then: impl FnOnce(&ICoreWebView2) + 'static) {
+    NET_SENT.with(|s| s.set(false));
+    NET_UNKNOWN.with(|u| u.set(false));
+    match core.GetDevToolsProtocolEventReceiver(&HSTRING::from("Network.requestWillBeSentExtraInfo")) {
+        Ok(receiver) => {
+            let mut token = 0i64;
+            let added = receiver.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(|_, _| {
+                    NET_SENT.with(|s| s.set(true));
+                    Ok(())
+                })),
+                &mut token,
+            );
+            if added.is_err() {
+                NET_UNKNOWN.with(|u| u.set(true));
+            }
+        }
+        Err(_) => NET_UNKNOWN.with(|u| u.set(true)),
+    }
+    let a = app.clone();
+    let c = core.clone();
+    cdp::call(
+        core,
+        "Network.enable",
+        json!({}),
+        Box::new(move |r| {
+            if let Err(e) = r {
+                NET_UNKNOWN.with(|u| u.set(true));
+                a.state::<Shell>().log.event("proxy-resolver.watch-failed", json!({ "error": e }));
+            }
+            then(&c);
+        }),
+    );
+}
+
+/// What the engine did with the watched navigation's request so far.
+fn engine_answer() -> EngineAnswer {
+    if NET_SENT.with(|s| s.get()) {
+        EngineAnswer::Sent
+    } else if NET_UNKNOWN.with(|u| u.get()) {
+        EngineAnswer::Unknown
+    } else {
+        EngineAnswer::Silent
+    }
+}
+
+/// The engine answered navigation `id`: the watch ends (and the network events with it).
+fn answered(core: &ICoreWebView2, shell: &Shell, id: u64) {
+    if shell.resolver.on_answer(id) {
+        cdp::call(core, "Network.disable", json!({}), Box::new(|_| {}));
+    }
+}
+
+/// Asks Windows for the node's ping (resolver.rs, "Nothing came back"); the engine's side is what it has sent so far.
+fn resolver_check(app: &AppHandle, id: u64, trigger: &'static str) {
+    let shell = app.state::<Shell>();
+    let Some(origin) = shell.configured().and_then(|(a, _)| origin::origin_of(&a)) else {
+        return;
+    };
+    let url = format!("{origin}{PING_PATH}");
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let windows = match Url::parse(&url) {
+            Ok(u) => match crate::update::winhttp::get(&u, resolver::WINDOWS_TIMEOUT_MS, &mut |_| {
+                crate::update::winhttp::Sink::More
+            }) {
+                Ok(crate::update::winhttp::Outcome::Status(s)) => WindowsAnswer::Status(s),
+                Ok(crate::update::winhttp::Outcome::TooLong) => WindowsAnswer::Status(200),
+                Err(e) => WindowsAnswer::Failed(e),
+            },
+            Err(e) => WindowsAnswer::Failed(e.to_string()),
+        };
+        let windows_ms = started.elapsed().as_millis() as u64;
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || conclude_check(&b, id, trigger, windows, windows_ms));
+    });
+}
+
+fn conclude_check(app: &AppHandle, id: u64, trigger: &'static str, windows: WindowsAnswer, windows_ms: u64) {
+    let shell = app.state::<Shell>();
+    if !matches!(shell.resolver.phase(), resolver::Phase::Waiting(_) | resolver::Phase::Answered) {
+        // Another trigger fell back already.
+        return;
+    }
+    let engine = engine_answer();
+    let answered = shell.resolver.waiting() != Some(id);
+    let verdict = resolver::verdict(answered, &windows, engine);
+    let windows_fields = match &windows {
+        WindowsAnswer::Status(s) => json!({ "status": s, "ms": windows_ms }),
+        WindowsAnswer::Failed(e) => json!({ "error": e, "ms": windows_ms }),
+    };
+    let fields = json!({ "trigger": trigger, "waitedMs": waited_ms(), "windows": windows_fields,
+                         "engine": format!("{engine:?}") });
+    match verdict {
+        Verdict::FallBack => fall_back(app, trigger, fields),
+        other => {
+            let mut f = fields;
+            f["verdict"] = json!(format!("{other:?}"));
+            shell.log.event("proxy-resolver.check", f);
+            // Only the deadline's own chain looks again (an event's check does not start a second chain).
+            if other != Verdict::Answered && trigger == "deadline" && shell.resolver.waiting() == Some(id) {
+                schedule_resolver_check(app, id);
+            }
+        }
+    }
+}
+
+unsafe fn on_process_failed(app: &AppHandle, args: &ICoreWebView2ProcessFailedEventArgs) {
+    let shell = app.state::<Shell>();
+    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
+    let _ = args.ProcessFailedKind(&mut kind);
+    let (mut reason, mut exit_code, mut description) = (COREWEBVIEW2_PROCESS_FAILED_REASON(0), 0i32, String::new());
+    if let Ok(a2) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+        let _ = a2.Reason(&mut reason);
+        let _ = a2.ExitCode(&mut exit_code);
+        description = read_str(|p| a2.ProcessDescription(p));
+    }
+    // The description is the runtime's name for the process (no address, no person).
+    shell.log.event(
+        "webview.process-failed",
+        json!({ "processKind": kind.0, "reason": reason.0, "exitCode": exit_code, "description": description,
+                "phase": format!("{:?}", shell.resolver.phase()) }),
+    );
+    let utility = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED;
+    let action = resolver::event_action(utility, &description);
+    if action == EventAction::Ignore {
+        return;
+    }
+    // Out of WebView2's own event first: the fall-back closes this web view.
+    from_event_loop(app, move |a| {
+        let shell = a.state::<Shell>();
+        match action {
+            EventAction::FallBack => fall_back(
+                a,
+                "event",
+                json!({ "trigger": "event", "waitedMs": waited_ms(), "description": description }),
+            ),
+            EventAction::Check => {
+                if let Some(id) = shell.resolver.waiting() {
+                    resolver_check(a, id, "event-check");
+                }
+            }
+            EventAction::Ignore => {}
+        }
+    });
+}
+
+/// Runs `f` on the main thread from the event loop, never inside the caller's stack (`run_on_main_thread` called on
+/// the main thread runs at once).
+fn from_event_loop(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || f(&b));
+    });
+}
+
+/// Brings the web view up again without the switch, on the same profile, once in a run (resolver.rs). The first web
+/// view's window goes (hidden as it is: it has painted nothing), the first browser process ends, then the window is
+/// built again exactly as at the start, without the switch. Nothing is shown and nothing asks for the foreground on the
+/// way; the tray, the single-instance lock, the updater and the log are the process's and stay.
+fn fall_back(app: &AppHandle, trigger: &str, fields: serde_json::Value) {
+    let shell = app.state::<Shell>();
+    if shell.presence.leaving() || !shell.resolver.begin_fall_back() {
+        return;
+    }
+    let old = core();
+    let env = old.as_ref().and_then(|c| unsafe { c.cast::<ICoreWebView2_2>().and_then(|c| c.Environment()).ok() });
+    let runtime = env
+        .as_ref()
+        .map(|e| read_str(|p| unsafe { e.BrowserVersionString(p) }))
+        .filter(|v| !v.is_empty())
+        .or_else(|| shell.resolver_runtime.clone())
+        .unwrap_or_default();
+    let mut f = fields;
+    f["runtime"] = json!(runtime);
+    shell.log.event("proxy-resolver.fallback", f);
+    let record = resolver::Record { runtime, trigger: trigger.into(), at: now_ms() };
+    match resolver::write_record(&shell.paths.data, &record) {
+        Ok(()) => shell.log.event("proxy-resolver.recorded", json!({ "runtime": record.runtime })),
+        Err(e) => shell.log.event("proxy-resolver.record-failed", json!({ "error": e.kind().to_string() })),
+    }
+    let at = now_ms();
+    // The second web view starts once the first browser process is gone (WebView2 refuses other browser arguments on
+    // a user data folder whose browser process lives); bounded, in case that event never comes.
+    let a = app.clone();
+    if let Some(env5) = env.and_then(|e| e.cast::<ICoreWebView2Environment5>().ok()) {
+        let mut token = 0i64;
+        let registered = unsafe {
+            env5.add_BrowserProcessExited(
+                &BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
+                    // Never inside the old environment's own event: creating the new one there never completes (seen).
+                    from_event_loop(&a, move |b| rebuild(b, "browser-exited", at));
+                    Ok(())
+                })),
+                &mut token,
+            )
+        };
+        if registered.is_ok() {
+            OLD_ENV.with(|o| *o.borrow_mut() = Some(env5));
+        }
+    }
+    let a = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(resolver::BROWSER_EXIT_BOUND_MS));
+        let b = a.clone();
+        let _ = a.run_on_main_thread(move || rebuild(&b, "bound", at));
+    });
+    CORE.with(|c| *c.borrow_mut() = None);
+    NAV_IN_FLIGHT.with(|n| *n.borrow_mut() = None);
+    shell.page_ready.store(false, Ordering::Relaxed);
+    if let Ok(mut c) = shell.current_origin.lock() {
+        *c = None;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        // A window a person brought up meanwhile (the tray) comes back at the new first paint.
+        let visible = window.is_visible().unwrap_or(false);
+        shell.resolver.set_reshow(visible);
+        shell.shown.store(false, Ordering::Relaxed);
+        if let Err(e) = window.destroy() {
+            shell.log.event("proxy-resolver.destroy-failed", json!({ "error": e.to_string() }));
+        }
+    }
+}
+
+static REBUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn rebuild(app: &AppHandle, cause: &'static str, since: f64) {
+    let shell = app.state::<Shell>();
+    if !shell.resolver.falling_back() || REBUILDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if shell.presence.leaving() {
+        return;
+    }
+    OLD_ENV.with(|o| *o.borrow_mut() = None);
+    rebuild_attempt(app, cause, since, 1);
+}
+
+/// Attempts at the second web view: the first browser process may still be on its way out after the bound.
+const REBUILD_ATTEMPTS: u32 = 10;
+
+fn rebuild_attempt(app: &AppHandle, cause: &'static str, since: f64, attempt: u32) {
+    let shell = app.state::<Shell>();
+    if shell.presence.leaving() {
+        return;
+    }
+    let watch =
+        crate::instance::CreationWatch::start(shell.log.clone(), "fall-back", shell.config.test_create_bound_ms);
+    let built = crate::build_window(app);
+    watch.done();
+    match built {
+        Ok(()) => {
+            shell.resolver.fell_back();
+            shell.log.event(
+                "proxy-resolver.rebuilt",
+                json!({ "cause": cause, "attempt": attempt, "ms": (now_ms() - since).round() }),
+            );
+        }
+        Err(e) if attempt < REBUILD_ATTEMPTS => {
+            shell.log.event(
+                "proxy-resolver.rebuild-retry",
+                json!({ "attempt": attempt, "hresult": crate::instance::hresult_of(&e) }),
+            );
+            let a = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(500));
+                let b = a.clone();
+                let _ = a.run_on_main_thread(move || rebuild_attempt(&b, cause, since, attempt + 1));
+            });
+        }
+        Err(e) => crate::instance::creation_failed(&shell.log, "fall-back", &e),
+    }
 }
