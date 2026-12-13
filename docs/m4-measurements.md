@@ -1,5 +1,77 @@
 # M4 ölçüm kaydı
 
+Durum (2026-12-14, kapanış denetiminin üçüncü bölümünden sonra; `m4-audit3-record`). Çıkış ölçütü on iki satırdır
+(`docs/m4-plan.md` 1.3). Her satırın hükmü liderindir ve denetimin üçüncü bölümünün bulgularıyla verildi; yanında kanıtının
+yeri yazılıdır. Aşağıdaki tarihli paragraflar ölçümün gidişidir; tarihleriyle olduğu gibi durur, bugünkü durum bu bloktadır.
+
+- **Satır 1 (sözleşme): sağlandı.** Her `main` doğrulamasının ve CI'ın sözleşme testleri taşır; dondurulan akışlar planın
+  1.3'ünde adlarıyla yazılıdır, doğrulamalar planın "`main` doğrulandı" girdilerindedir (son yazılı olanı `8e55a2ef`,
+  2026-12-13: sözleşme 150 test). Bu kaydın bir bölümü değildir.
+- **Satır 2: sağlandı**, üç kanıtla (6): kesinti akışları bu kayıttadır; yüklemeden sonra önizleme web akışı F2'de ve kabuğun
+  dosya akışındadır; düğüm değişimi sunucu bütünleştirme testindedir. Kesinti akışları 2026-12-09'da koştu, pay deposunun
+  çağrıları kendi iş parçacıklarına taşınmadan (2026-12-13; `m4-share-silence`, `m4-share-writes`) önce, ve yeniden koşulmadı
+  (CI'da yoklar). Bugünkü kodda sunucu yanını her doğrulamanın yükleme bütünleştirme testleri (`UploadStallTests`,
+  `UploadTwoNodeTests`, `UploadEndpointTests`), masaüstü iş akışının dosya senaryoları ve laboratuvarın gerçek bir paya karşı
+  yüz yükleyicisi (15.3) taşır. Küçük resmin kendi yüklemesi kesinti altında gösterilmedi.
+- **Satır 3: sağlandı.** Yerel yarısı (sahte tarayıcıyla zararlının hiçbir yoldan verilmemesi, süresinde bitmeyen taramanın
+  "taranamadı"ya geçmesi) her doğrulamanın bütünleştirme testleridir (planın "Kapanış denetimi, birinci bölüm" girdisi).
+  Laboratuvar yarısı: gerçek sağlayıcı kanıt verdi, zararsız dosyalar temiz bitti, sınama metni zararlı bitti (11.4);
+  sağlayıcının kendisine verileni okuduğu ve 128 MiB'lık tavan süreye dayanır, bir algılamaya değil (12.3, 13.4); bir
+  arabelleğin içindeki zararlı içeriğin bulunduğu zararsız bir örnekle gösterilemez; gerçek zamanlı koruma kapalıyken ya da
+  edilgen kipteyken sağlayıcının yanıtı sahnelenmedi (12.6).
+- **Satır 4 (yetki): sağlandı.** Sunucu bütünleştirme testleri ve sözleşme akışları (`m4_download_authorization`,
+  `m4_preview_rules`, `m4_file_message_read`) her `main` doğrulamasında taşır; satırı kapanış denetiminin birinci bölümü okudu
+  ve bulduğu eksikler iki paketle kapandı (planın "Kapanış denetimi, birinci bölüm" girdisi ve sonraki iki girdi). Bu kaydın
+  bir bölümü değildir.
+- **Satır 5: sağlandı**, CI koşucusunda, yönetici hesabıyla yükseltilmiş bir süreçte (7A; `324a463d`, `9869590c`, `a2c7141f`
+  ve `357ff52a` turları, sonuncusu geri çekilmeli ve çıkış düzeltmeli kodda). **Adlı sapma: standart bir kullanıcının
+  yükseltme istemi olmadan kurulumu ve güncellemesi hiçbir yerde gösterilmedi**: koşucu yükseltilmiştir, laboratuvarın
+  istemcisi Windows Installer varsayılanı bunu reddeden bir sunucu Windows'udur, sahip o ilkenin bir koşu süresince
+  değiştirilmesine yanıt vermedi (planın "`m4-lab-desktop3` birleşti" girdisi, karar 4). Laboratuvarın eklediği (13–16):
+  Authenticode'un gerçek bir makinenin deposunda geçerli okunması (13.3), eski sürümün ve başka imzalayanın gerçek bir düğümle
+  reddi (13.3, 14.3), kabuğun turunun devire kadar yürümesi (14.3, 16.3), yedek ayak (16.3).
+- **Satır 6: adlı sapmalarla sağlandı.** Makine kapsamı: üç yapılandırma, ilke 0'la (13.2) ve ürünün varsayılanıyla, geri
+  çekilme üzerinden (16.2); adresin ilke anahtarından okunması yalnız ilke 0'la (13.2). Kullanıcı kapsamı: kurulumlar yalnız
+  yükseltilmiş. Kabuğun turu üç yapılandırmada ilke 0'la (14.3) ve doğrudan yapılandırmada varsayılanla (16.3) devire ulaştı.
+  Kurulum, B'nin açılması, oturum ve yerel veri yalnız doğrudan yapılandırmada, `RELAUNCH=1`'siz yükseltilmiş bir kurulumdan
+  gösterildi (16.3). Gösterilmeyenler: kabuğun kendi `msiexec`'inin başarması, kurucunun yeniden başlatması, kullanıcı
+  kapsamında proxy ve PAC'ta devrin ötesi, paketin WinHTTP yolu, alan üyesi olmayan bir makinede form, Windows 10/11 ve bir
+  kişinin oturumu. İki genel sapma: istemci olarak kullanılan sunucu makineleri ve ekranda kimsenin olmaması (13.1, 14.1,
+  16.1).
+- **Satır 7: iki kümeyle sağlandı** (7): ikinci küme ("uzun geçmişle") en kötü açılış 0,769 sn, bellek 185,4 MB; birinci küme
+  tanı olarak kalır. İki küme de geri çekilmeden ve çıkış düzeltmesinden eski kabuk kaynaklarıyla (`5d4d914d`) ölçüldü.
+  Geri çekilmenin izlemesi eşli koşularla ölçüldü: ilk boyama ölçümün içinde değişmedi, gezinmenin ilk yanıtına yaklaşık
+  10 ms eklendi (17.5). Çözümleyicisi arızalı bir istemcide ilk açılış yaklaşık 5,6 sn'de, sonrakiler 0,28 sn'de yüklenir
+  (16.2). "Mesajlaşmada" tanımı: koşudan önceki görev yazısı (2026-12-09) istemcinin bir konuşmanın birkaç yüz mesajını
+  tuttuğunu söyledi, nerede tuttuğunu söylemedi, ve bellek okunurken tutulan sayıyı istedi; o sayı ölçülmedi; lider koşudan
+  sonra koşulu yerel depoyla (550 mesaj) okumaya karar verdi (7, "İkinci küme"; planın "`m4-desktop-budgets-history`
+  birleşti" girdisi, karar 2).
+- **Satır 8: liderin kararıyla sağlandı**, adlı sapmasıyla (koşu ve küme sınırı; 3.4). Kaydın andığı yapıda (`eb4f86b5`), iki
+  depo paketinden önce ölçüldü ve yeniden ölçülmedi; liderin gerekçesi ikisi için de geçerlidir: sohbetin sıcak yolu depoyu
+  hiç çağırmaz, deponun üç iş parçacığı kümesi kendisinindir, hiçbiri havuzdan değildir. Geliştirme makinesinde, düğüm
+  işlemcilerinin yarısına (32'nin 16'sı) kapatılmışken ölçüldü. Başka bir yük altında (iki işlemcili laboratuvar düğümünde
+  200 dosya istemcisi) sohbetin onay ortancası 110–125 ms'ye çıktı (15.7, 4. madde): bu satırın dışındadır, M7'nin kapasite
+  listesindedir.
+- **Satır 9 (web): sağlandı.** Web akışları ve ilk yük bütçesi her `main` doğrulamasında taşır (planın "`main` doğrulandı"
+  girdileri; son yazılı olanı `8e55a2ef`: 45 akış, ilk yük 247,08 / 250 kB). Bu kaydın bir bölümü değildir.
+- **Satır 10: sağlandı, bir nitelemeyle ve adlı sınırlarıyla.** Kesintide yeni dosya istekleri 503 alır; gövdesi akmakta olan
+  bir indirme 503 alamaz, bağlantısı kesilir; yazması bitmiş, yoldaki bir parça yine 204 alabilir (15.4: 196 parçanın 185'i
+  503, 11'i 204). Gerçek bir SMB sunucusu ve iki yüz istemciyle sohbet ve hazır olma etkilenmedi (15.4). Adlı sınırlar:
+  sessizlik Windows'un bağlantıları düşürmesine yol açan bir kuraldı (açık bir oturumda yanıt vermeyi bırakan sunucu değil);
+  tek düğüm; dosya sunucusu SQL makinesiydi; hizmet LocalSystem, DFS yok, tek Windows ve SMB sürümü, yavaş bağlantı yok
+  (15.1, 15.6). Son laboratuvar koşusundan sonra birleşen üç düzeltme (`m4-share-outage-polish`) yalnız testlerle
+  gösterilmiştir (15.4 ve 15.7'nin tarihli notları).
+- **Satır 11: sağlandı**, bölüm 9 ile ve 9.1'in sapmalarıyla. Ayrıca gösterilmeyenler: günlük yedeği zinciri (9.4, 12.5);
+  Kerberos yalnız açık kimlik bilgileriyle, `kerberos-ticket` denetimi atlandı (9.5 (a)); tarayıcıdan sessiz Windows oturumu
+  ve OIDC (planın "`m4-lab-carryover` birleşti" girdisi).
+- **Satır 12: bu denetimle sağlandı.** Kapanış denetimi üç bölümdür (2026-12-06, 2026-12-10, 2026-12-14); üçüncü bölümün
+  bulgularının kayda ve işletim belgesine düşenleri burada düzeltildi ya da adlandırıldı; planda kalanlar (C2, A4 ve A8'in
+  plan cümleleri, C1'in plandaki aktarımı, B5, `m4-closing-debts`'in birleşme girdisi) liderin planındaki kapanış
+  girdisindedir.
+
+Bu kaydın bölümleri: 1–8 bu makinedeki kayıtlı ölçümler ve CI turu, 9–16 laboratuvar, 17 işletim belgesinin andığı ve
+başka bölümde olmayan yerel ölçümler (2026-12-14'te eklendi).
+
 Durum (2026-12-10, `m4-desktop-budgets-history`): satır 7'nin iki kümesi vardır (7). Birincisi "boş konuşmalarla"dır ve
 değişmedi. İkincisi "uzun geçmişle"dir. Onda kişinin beş konuşmasının her biri 2.000'i aşkın mesaj tutar, birinde 20 resim
 vardır. Kişi her konuşmada en az on sayfa geri gidip en yeniye döner. Geçerli üç koşunun (h01, h02, h04) en kötüsüyle açılış
@@ -21,7 +93,11 @@ saydı (planın "`m4-desktop-budgets-history` birleşti" girdisi, karar 1). Yuka
 birinci küme tanı olarak kalır, planın "Kapanış denetimi, ikinci bölüm" girdisi, karar 6.)* Kararlar ve gerekçeleri planın "Liderin ölçüm kararları"
 girdisindedir (`docs/m4-plan.md`, 2026-12-10; başlığı "Liderin ölçüm kararları (2026-12-09 akşamı verildi, 2026-12-10'da
 gerekçeleriyle buraya yazıldı …)"); kayıt onları bu girdiyle anar. Bu kayıtta yazılmayan: laboratuvar bölümlerinin açık
-kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir.
+kalanları (9–11). Çıkış tablosu liderindir. Aşağıdaki tarihli paragraflar ölçümün gidişidir. *(2026-12-14, kapanış
+denetiminin üçüncü bölümünden: bu paragraf yalnız 8, 2 ve 7. satırlara hükmeder. Laboratuvar bölümleri artık 9–16'dır; açık
+kalanlar bölümlerin kendi alt bölümlerindedir (11.5, 12.6, 13.6–13.7, 14.6, 15.6, 16.4), 9 ve 10'un böyle ayrı bir alt
+bölümü yoktur; on iki satırın bugünkü durumu en üstteki 2026-12-14
+bloğundadır.)*
 
 Durum (2026-12-09, `m4-measure` bölüm A): kayıtlı sıranın veri adımları yapıldı. Yedek alındı ve doğrulandı, "önce" ve
 "sonra" okumaları (4.3), M4 göçü (5) ve iki arama dizininin biçim 5'e yeniden kurulması (bölüm 1) kayıtlıdır. Satır 8
@@ -42,7 +118,8 @@ birebir konuşmada, açılışlarda akışta 3–4 satırla; bölüm 7; aşağı
 liderin 10. kararındaki "bir kez"i lider düzeltti). Satır 2: masaüstünde ve web'de art arda beşer gürültülü koşu ve birer
 sessiz koşu, hepsi geçti (bölüm 6). İki satırın hükmü yukarıda ve 6, 7'dedir.
 
-İskelet `m4-measure-tools`'tandır (2026-12-06); bölüm 9 ve 10 laboratuvarındır (2026-12-08). Ölçümü alacak komutlar, koşulların
+İskelet `m4-measure-tools`'tandır (2026-12-06); bölüm 9 ve 10 laboratuvarındır (2026-12-08). *(2026-12-14: 11–16 da
+laboratuvarındır, 7A CI turunundur, 17 işletim belgesinin andığı yerel ölçümlerindir.)* Ölçümü alacak komutlar, koşulların
 yazılacağı tablolar, geçerlilik kuralları ve boş sonuç tabloları buradadır. Kayıtlı koşular `m4-measure` paketinde yapılır.
 Plan onları pilot haftasından sonraya koymuştu, yalnız pilot yüzünden. Pilot 2026-12-09 02:03Z'de kalıcı olarak durdu ve
 liderin kararıyla ölçüm aynı gün yapıldı; koşullar "pilot durmuş" yazar. Her bölüm, sonucu yazılana kadar "henüz
@@ -158,7 +235,9 @@ Ayrım şudur:
 - **Değişmeyen (yeniden açılmasın diye).** Ürünün pay yoklaması değişmez: beş saniyelik tek bir zaman aşımı payı, bir
   yoklama geçene kadar kullanılamaz sayar. Sohbeti korur: en küçük işlemi beş saniyeyi aşan bir pay dosya sisteminde iş
   parçacıklarını bloklar, 503 alan dosya trafiği yeniden gönderilir. Tam ölçekte olup olmadığını kayıtlı koşular gösterir ve
-  yukarıdaki satırla adını koyar.
+  yukarıdaki satırla adını koyar. *(2026-12-14, kapanış denetiminin üçüncü bölümünden: "iş parçacıklarını bloklar" bu
+  ölçümlerin yapısını anlatır. 2026-12-13'ten beri (`m4-share-silence`, `m4-share-writes`) paya giden her çağrı deponun kendi
+  iş parçacıklarında koşar ve sınırı aşan ilk çağrı payı o an erişilemez yapar; 15.4, 17.2, 17.3.)*
 
 ## 3. Satır 8: sıcak yol, dosya yükü altında
 
@@ -231,6 +310,15 @@ kararlı pencerenin geri kalanının ilk üç geçerli örneği M1, M2, N1. Alt�
 "Liderin ölçüm kararları" girdisidir (`docs/m4-plan.md`, 2026-12-10): geçerliliğin birimi evredir, Defender'ın motoru ölçülen
 yolun parçasıdır ve koşu sınırının aşılması, küme sınırıyla birlikte (aşağıda "Adlı sapmanın ikinci yarısı"), adlı bir
 sapmadır (bölüm 2).
+
+*(2026-12-14, kapanış denetiminin üçüncü bölümünden, liderin hükmü: bu sayılar `eb4f86b5`'te alındı, yüklemenin pay
+çağrılarını deponun kendi iş parçacıklarına taşıyan iki paketten (`m4-share-silence`, `m4-share-writes`, 2026-12-13) önce,
+ve yeniden ölçülmedi. Liderin gerekçesi ikisi için de geçerlidir: sohbetin sıcak yolu depoyu hiç çağırmaz; deponun üç iş
+parçacığı kümesi (isteklerin işçileri, G/Ç yolu, denetimin işçisi) kendisinindir, hiçbiri havuzdan değildir. Depo
+değişikliğinin kendi bedeli yalnız depo düzeyinde, yerel bir klasörle ölçüldü (17.4). Satır geliştirme makinesinde, düğüm işlemcilerinin
+yarısına (32'nin 16'sı, bölüm 1) kapatılmışken ölçüldü. Başka bir yük altında (iki işlemcili laboratuvar düğümünde 200 dosya
+istemcisi) sohbetin onay ortancası 110–125 ms'ye çıktı (15.7, 4. madde): o yük bu satırın dışındadır ve M7'nin kapasite
+listesindedir.)*
 
 *Yazılı kuralın dar okuması ve liderin gerekçesi.* Planın §6'sı M3 kaydının 8.1'ini uygular: küme en çok sekiz koşu, sekizde üç
 geçerli yoksa satır "bu makinede belirlenemedi" olur; görevin 8. kararı da sekiz deneme der ve planın 2026-12-09 girdisi
@@ -567,6 +655,15 @@ karşılanır; bu kayıt yalnız birincisini taşır:
 
 Adlı sınır: küçük resmin kendi yüklemesi kesinti altında gösterilmedi (aynı yükleme modülünün tek parçalı yoludur).
 
+*(2026-12-14, kapanış denetiminin üçüncü bölümünden, liderin hükmü: aşağıdaki on iki kesinti raporu 2026-12-09'da, pay
+deposunun çağrıları kendi iş parçacıklarına taşınmadan önce alındı (2026-12-13: `m4-share-silence` ve `m4-share-writes`
+yükleme ve indirme yolunu, `m4-share-outage-polish` kesilen indirmeyi değiştirdi) ve yeniden koşulmadı; kesinti akışları
+CI'da yoktur (`.github/workflows/desktop.yml`'ın senaryo listesi). Bugünkü kodda satırın sunucu yanını her doğrulamanın
+yükleme bütünleştirme testleri (`UploadStallTests`, `UploadTwoNodeTests`, `UploadEndpointTests`; planın "`main` doğrulandı"
+girdileri), masaüstü iş akışının dosya senaryoları ve laboratuvarın gerçek bir paya karşı yüz yükleyicisi (15.3) taşır; deponun
+yerel bedeli 17.4'tedir. Küçük resmin kendi yüklemesi kesinti altında gösterilmedi. Yukarıdaki "`m4-audit2-code`'da
+kaldırılır": o paket birleşti ve doğrulama kaldırıldı.)*
+
 Kesinti akışlarının sonuçları. Masaüstünde d01–d05, web'de w01–w05 ilk koşudan başlayarak art arda beş
 gürültülü koşu geçti; başarısız ya da yinelenen koşu yok. Sessiz koşu (s02) iki yüzeyde de geçti: düğüm durgun parçayı logladı
 (olay 4012), yarıda kesilen ilk istek kesintiden 31,0 sn sonra bitti, yeniden gönderilen parça masaüstünde 54,2, web'de 60,8 sn'de
@@ -642,6 +739,13 @@ DESKTOP_OUT=<kısa geçici klasör> node harness/measure.ts --recorded
 Bölümde iki küme vardır. Birincisi "boş konuşmalarla"dır (`m4-measure`, aşağıda olduğu gibi). İkincisi "uzun geçmişle"dir
 (`m4-desktop-budgets-history`, birincinin altında). `m4-desktop-budgets-history`'den beri komut ikinci kümenin koşuluyla
 ölçer. Birinci kümenin koşulu bugün `--short` ile alınır.
+
+*(2026-12-14, kapanış denetiminin üçüncü bölümünden, liderin hükmü: iki küme de kabuğun `5d4d914d` kaynaklarıyla ölçüldü,
+iki sonraki değişiklikten önce: `m4-resolver-fallback` (her varsayılan açılış ilk gezinmeyi izler) ve `m4-desktop-quit` (her
+açılış tek örnek kilidini okur). Geri çekilmenin izlemesi eşli koşularla ölçüldü: ilk boyama ölçümün içinde değişmedi, gezinme
+başlangıcından ilk yanıta yaklaşık 10 ms eklendi (17.5); kilidin okunması ayrıca ölçülmedi. Sistem proxy çözümleyicisi
+arızalı bir istemcide ilk açılış yaklaşık 5,6 sn'de (5,52–5,80), sonraki açılışlar 0,28 sn'de yüklenir (16.2): satırın
+sınırının çok üstündedir ve satır o makine için ölçülmedi. Satır sağlıklı bir makinede ölçülmüştür.)*
 
 ### Birinci küme: boş konuşmalarla
 
@@ -753,6 +857,14 @@ beklenir, süreç ağacının toplamları alınır. Pencere de birinci kümedeki
 dışında odaksız gösterilmiş. Kabuğun yoklaması dört koşuda da şunu söyledi: görünür, önde değil, konum 20000, 20000, boyut
 1200×800. Sayfa `visibilityState=visible` dedi. Ürüne kanca eklenmedi: eski sayfaları zaman çizelgesi, üstüne yaklaşıldıkça
 kendisi ister. Araç yalnız hata ayıklama kapısından fare olayı gönderir ve belgeyi okur.
+
+*(Düzeltme, 2026-12-14, kapanış denetiminin üçüncü bölümünden: yukarıdaki "Koşul" paragrafı tanımı koşudan önce verilmiş
+gibi "istemci bir konuşmanın birkaç yüz mesajını yerel deposunda tutar" diye aktarır; "yerel deposunda" koşudan sonraki
+okumadır. Koşudan önceki görev yazısı (2026-12-09) istemcinin o konuşmanın birkaç yüz mesajını tuttuğunu söyledi (bir sayfa
+değil), nerede tuttuğunu söylemedi; rapordan bellek okunurken istemcinin tuttuğu mesaj sayısını da istedi. O sayı ölçülmedi
+(aşağıda: zaman çizelgesinin penceresi konuşma başına yaklaşık 200 satır tutar, ürün bu sayıyı dışarı söylemez). Lider
+koşudan sonra koşulu yerel depoyla (550 mesaj) okumaya karar verdi: planın "`m4-desktop-budgets-history` birleşti" girdisi,
+karar 2. Planın "Kapanış denetimi, ikinci bölüm" girdisinin 6. kararı aynı aktarımı taşır; plan liderindir.)*
 
 Konuşma başına (üç geçerli koşu, h01, h02, h04; raporun `result.memory.history`'si):
 
@@ -934,17 +1046,41 @@ nedeniyle "reddedildi" yazdıran yarısı `m4-audit2-code`'un işidir; bu koşud
 running version (offered 0.0.65535, running 0.1.0)`, paket isteği 0, devredilmedi; öbür durumların hepsi yine geçti. Alıntısı
 `docs/m4-runs/desktop/update-round-ci-9869590c.txt`. Yukarıdaki tablo 324a463d koşusunundur ve olduğu gibi durur.)*
 
+*(2026-12-14, kapanış denetiminin üçüncü bölümünden: sonraki iki tur. `324a463d` ve `9869590c` kabuğun iki sonraki
+değişikliğinden öncedir: `m4-resolver-fallback` (her varsayılan açılış ilk gezinmeyi izler, gerekirse web görünümünü yeniden
+kurar) ve `m4-desktop-quit` (her açılış tek örnek kilidini okur ve devre ondan karar verir; kurucunun `--after-update` ile
+başlattığı açılış da). `a2c7141f`'in turu (koşu 49141752559; geri çekilmeli kod) yeşildi; bunu yalnız planın "CI ve masaüstü
+iş akışı, `a2c7141f`" girdisi yazar, günlüğünden alıntı alınmadı. **`357ff52a`'nın turu** (koşu 49164024954, `main`'e
+gönderim, 2026-12-13, iş 21:08:12–21:30:28Z; geri çekilmeli ve çıkış düzeltmeli kodda turun ilk koşusu) geçti ("passed in
+811.3 s"): bu tablonun bütün durumları ve eski sürümün kendi ret satırı (`older than the running version`) yine geçti,
+düzenek yine yükseltilmiş bir süreçte koştu; alıntısı `docs/m4-runs/desktop/update-round-ci-357ff52a.txt` (`9869590c`'ninkiyle aynı
+seçim: iki paket sürümü, yükseltme satırı ve turun her hüküm satırı, değiştirilmeden; koşucunun adı ve yeri, yollar, anahtar ve
+sertifika izleri alınmadı). Aynı koşunun "desktop shell
+and installer (windows)" işinde kabuğun `quit` senaryosu geçti (10,3 sn; günlükten okundu, alıntısı alınmadı): senaryo
+çalışan kabuk yokken `--quit`'in 0'ını, çalışan kabuğa devri ve bir açılışla eşzamanlı `--quit`'i sınar. 5 koduyla biten bir
+`--quit` hiçbir koşuda yoktur (yalnız kilidin durumunun birim testi), ve düzeltme 8 sn ile 4 kodunun görüldüğü laboratuvar
+istemcisinde koşulmadı (16.2).)*
+
 **Adlı sınırlar** (`docs/operations.md` 17.8, "Gösterilmeyenler"; planın "Kapanış denetimi, ikinci bölüm" girdisi, karar 5):
 - Her durum yükseltilmiş bir süreçte koştu (koşucunun hesabı yöneticidir). Standart (yönetici olmayan) bir hesabın yükseltme
   istemi olmadan kullanıcı kapsamlı güncellemesi gösterilmedi; K2b'nin listesine girer. Yükseltmenin bu yolda önemsiz olduğu
   varsayılamaz: turun ilk gerçek koşusu WebView2'nin ortam değişkeniyle açılması beklenen kapıyı kapalı buldu ve belgelenmiş
-  olası neden yükseltmedir (tek açıklama değildir; `docs/operations.md` 17.8, `signedin`).
+  olası neden yükseltmedir (tek açıklama değildir; `docs/operations.md` 17.8, `signedin`). *(2026-12-14, kapanış denetiminin
+  üçüncü bölümünden: K2b'nin üç turu bunu gösteremedi; laboratuvarın istemcisi sunucu Windows'udur ve Windows Installer
+  varsayılanı standart kullanıcının kullanıcı kapsamlı kurulumunu 1625 ile reddeder (13.3, 14.3, 16.3). Sahip o ilkenin bir
+  koşu süresince değiştirilmesine yanıt vermedi; liderin kararıyla bu, M4'ün kapanışında 5. satırın **adlı sapmasıdır**
+  (planın "`m4-lab-desktop3` birleşti" girdisi, karar 4; en üstteki 2026-12-14 bloğu): koşucuda yalnız yönetici hesabıyla
+  yükseltilmiş süreçte gösterildi, istemci Windows'unda ya da ilke değişikliğine izinle ilk fırsatta gösterilir.)*
 - İmza o koşunun deneme kimliğiyledir; üretim anahtarı ve onun donanım modülünde (akıllı kart, HSM) durup PIN sorması
   gösterilmedi (koşucudaki anahtar Windows'un yazılım anahtar deposundadır).
 - Tek bir koşucu görüntüsü: Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir.
 - Düğüm 127.0.0.1 üzerinde http'dir: özel CA'lı https düğüm, kurumsal proxy, PAC ve WPAD gösterilmedi; indirme `devtools`
   yolundan yapıldı, ikinci yol (WinHTTP) bu turda kullanılmadı. 1618 (başka bir kurulum sürerken) gösterilmedi.
-- Laboratuvar ayağı (gerçek bir istemci makinesi, K2b) yapılmadı; sahibin yanıtını bekliyor.
+- Laboratuvar ayağı (gerçek bir istemci makinesi, K2b) yapılmadı; sahibin yanıtını bekliyor. *(2026-12-14: K2b
+  2026-12-13'te yanıtlandı ve üç masaüstü turu koştu (13, 14, 16). 5. satıra eklediklerini 13.3, 14.3 ve 16.3 yazar:
+  Authenticode'un gerçek bir makinenin deposunda geçerli okunması, eski sürümün ve başka imzalayanın gerçek bir düğümle reddi,
+  kabuğun turunun devire kadar yürümesi ve beş saniyelik izlemenin gerçek bir 1625'i yakalaması, yedek ayak. Standart
+  kullanıcının ayağı yukarıdaki ilk maddenin notundaki adlı sapmadır.)*
 - Bu kayıt bir koşuyu anar; günlüğün kendisi GitHub'da süresi dolunca gider, alıntı depoda kalır.
 
 ## 8. Kayıtlı koşuların sırası
@@ -1578,7 +1714,11 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
   birden çok düğüm; açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1); dosya sunucusu sessizken aynı anda çok
   sayıda dosya isteği (her biri beklerken havuzdan bir iş parçacığı tutar; 12.2 (1), 12.7). Bağlantılarını kaybedip sessiz
   kalan bir dosya sunucusu, aynı anda en çok iki bekleyen dosya isteğiyle, ve yedek sırasının gerçek payda koşusu artık
-  gösterildi (12.2, 12.5).
+  gösterildi (12.2, 12.5). *(2026-12-14, kapanış denetiminin üçüncü bölümünden: "dosya sunucusu sessizken aynı anda çok sayıda
+  dosya isteği" ve onun parantezi ürünü iki düzeltmeden önce anlatır. `m4-share-silence` ve `m4-share-writes`'tan (2026-12-13)
+  beri hiçbir istek paya giden bir çağrıda havuzun iş parçacığını tutmaz; bu, gerçek bir SMB sunucusunda 200 istekle 15.4'te
+  gösterildi (sohbetin onay ortancası 2,3 ms, havuzun hiçbir iş parçacığı paya giden bir çağrıda görülmedi), yerelde 17.2 ve
+  17.3'te. Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu, DFS, gMSA ve birden çok düğüm açık kalır (15.6).)*
 - **Satır 3, K8**: gerçek tarayıcı kanıtı verdi, kendiliğinden yeniledi, temiz dosyalar 1 MiB ve 100 MiB'da temiz bitti,
   sınama metnini ürünün kendi taraması zararlı bitirdi (kanıtla ve kanıtsız), gerçek zamanlı koruma kararı önce verdiğinde
   ürün onu belgelenen zararlı yolundan kaydetti. Gösterilmeyen (2026-12-13'te tamamlandı): 4323 (takılan kanıt çağrısı,
@@ -1587,7 +1727,12 @@ gerçek zamanlı koruma algılaması (biri yerel yolda dosya sunucusu olarak, bi
   128 MiB'lık bir arabelleğin sonundayken bulunmadı ve dosya "temiz" bitti (12.3); tavanın üstündeki bir dosyaya ne olduğu ve
   sağlayıcının bu motorda (1.1.26110.6) 128 MiB'ın üstündeki arabelleği hâlâ okumadan geçirip geçirmediği (tavan ön çalışmanın
   geliştirme makinesindeki ölçümüne dayanır ve bu motorla yeniden ölçülmedi; 12.3, 12.6). Sağlayıcı çağrısının 1 MiB ve 100 MiB'daki
-  süresi ve geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu artık gösterildi (12.3, 12.4).
+  süresi ve geçerli kanıt yokken zararsız dosyanın bugünkü derlemedeki sonu artık gösterildi (12.3, 12.4). *(2026-12-14,
+  kapanış denetiminin üçüncü bölümünden: tavanın üstündeki dosyanın reddi ve bu motorda 128 MiB'ın üstündeki arabelleğin
+  geçirilmesi 13.4'te ölçüldü: 129 MiB'lık ilke yazması 400, 129 MiB'lık yükleme açılışı 422 `limit_exceeded` aldı; 129 ve
+  192 MiB'lık zararsız arabellekler 3–5 ms'de geçti, 128 MiB 176–181 ms sürdü. Bu bir süre çıkarımıdır, algılama değil.
+  Listede açık kalanlar: 4323, gerçek zamanlı koruma kapalıyken ya da edilgen kipteyken sağlayıcının yanıtı, bir arabelleğin
+  içindeki zararlı içerik.)*
 
 ### 11.6 Görülen ürün kusurları ve açıklar (lidere bildirildi)
 
@@ -1838,7 +1983,10 @@ gitti. Log yedeği zinciri gösterilmedi.
   *(2026-12-13, lider: ilk ikisi aynı gün bir sonraki turda ölçüldü ve kapandı, 13.4; takılan kanıt çağrısı açık kalır.)*
 - Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
 - Dosya sunucusu sessizken aynı anda çok sayıda dosya isteği: her biri beklerken havuzdan bir iş parçacığı tutar (12.2 (1));
-  bu turda aynı anda en çok iki istek bekledi.
+  bu turda aynı anda en çok iki istek bekledi. *(2026-12-14, kapanış denetiminin üçüncü bölümünden: bu, ürünü iki
+  düzeltmeden önce anlatır. `m4-share-silence` ve `m4-share-writes`'tan (2026-12-13) beri paya giden her çağrı deponun kendi
+  iş parçacıklarındadır; gerçek bir SMB sunucusunda 200 istekle 15.4'te gösterildi (havuzun hiçbir iş parçacığı paya giden bir
+  çağrıda görülmedi, sohbetin onay ortancası 2,3 ms), yerelde 17.2 ve 17.3'te.)*
 - DFS ad alanı ve hedef değişimi; birden çok düğüm; gMSA (hizmet LocalSystem).
 
 ### 12.7 Lidere bildirilenler
@@ -1858,6 +2006,10 @@ gitti. Log yedeği zinciri gösterilmedi.
    dosya isteğiyle sohbetin durmadığı **gösterilmedi**, bu yüzden "ürün kusuru değil" denemez. Karar liderindir: eşzamanlı
    istekli bir koşu mu, ürün değişikliği mi (paya açma ve yazmayı denetimin zaman aşımıyla sınırlamak, ya da bir dosya çağrısı
    bu süreyi aşınca payı hemen "erişilemez" saymak), ya da ikisi. Belge (`docs/operations.md` 13.2) yalnız gösterileni söyler.
+   *(2026-12-14, kapanış denetiminin üçüncü bölümünden: lider ürün değişikliğini seçti ve ikisi birleşti: `m4-share-silence`
+   (paya giden her çağrı deponun işçilerinde, sınırı aşan ilk çağrı 503 verdirir ve payı o an işaretler) ve `m4-share-writes`
+   (okuma ve yazmayı başlatan çağrı da kendi G/Ç yolunda). Yerelde 17.2 ve 17.3'te, gerçek bir SMB sunucusunda 200 istekle
+   15.4'te gösterildi: sohbet ve hazır olma etkilenmedi, havuzun hiçbir iş parçacığı paya giden bir çağrıda görülmedi.)*
 3. Dönüşü fark etmek bir denetim aralığından uzun sürebilir (26,5 sn; 12.2 (4)): SMB'de bloklanmış bir denetim dönene kadar
    yenisi başlamaz, yani sınır SMB'nin zaman aşımıdır; belge düzeltildi.
 4. **238bea2d derlenmiyordu**: `dotnet publish` (ve CI'ın derlemesi) NU1903 ile düştü, `Microsoft.Bcl.Cryptography`
@@ -1865,7 +2017,10 @@ gitti. Log yedeği zinciri gösterilmedi.
    paket 10.0.16'ya çekilerek düzeltildi.)
 5. Gözlem: yoldaki parçanın yazması başarısız olduktan sonra yanıt 18 sn daha gecikti (12.2 (3)); büyük olasılıkla hata
    yolunda yazıcının ölü paydaki tutamacı kapatması ikinci bir SMB beklemesidir. Düğüm payın gittiğini zaten bildiği halde paya
-   bir çağrı daha yapılır. Ürün değişikliği gerekip gerekmediği liderindir.
+   bir çağrı daha yapılır. Ürün değişikliği gerekip gerekmediği liderindir. *(2026-12-14, kapanış denetiminin üçüncü
+   bölümünden: `m4-share-silence`'tan (2026-12-13) beri pay bilinen kesintideyken tutamacın kapatılması işçiye bırakılır ve
+   beklenmez, yani ikinci SMB beklemesi yoktur (`docs/operations.md` 13.2). Bu yalnız sınamayla gösterildi
+   (`ShareBlobStoreSilenceTests`); 15.4'ün laboratuvar koşusu bu davranışı ayrıca okumadı.)*
 6. **Laboratuvarda güvenlik duvarı değişikliği kaldı** (12.8): pay açılınca Windows SQL makinesine on bir açık gelen kural
    ekledi ve on bir kuralın profilini değiştirdi, düğümde birer. Görevin izin vermediği bir değişikliktir; geri almak sahibin
    sözünü ister. Karar liderindir.
@@ -2048,7 +2203,10 @@ bir algılama değil). Bu ve aşağıdaki ret, 12.6'nın açık bıraktığı ik
 - **5. satır, laboratuvar ayağı**: gerçek bir makinede imzalı kurulum ve güncelleme turu **gösterilmedi** (kullanıcı kapsamı
   sunucu Windows'unda standart kullanıcıya kapalı); "eski sürüm" reddi gerçek düğümle bir kez gösterildi; paketlerin
   Authenticode imzası gerçek bir makinenin deposunda geçerli okundu. Standart hesabın yükseltme istemeden güncellemesi açık
-  kalır: Windows 10/11 bir istemci ya da istemci makinede `DisableMSI = 0` ister (sahibin sözü).
+  kalır: Windows 10/11 bir istemci ya da istemci makinede `DisableMSI = 0` ister (sahibin sözü). *(2026-12-14, kapanış
+  denetiminin üçüncü bölümünden: sahip yanıt vermedi; liderin kararıyla standart hesabın ayağı M4'ün kapanışında 5. satırın
+  **adlı sapmasıdır** (planın "`m4-lab-desktop3` birleşti" girdisi, karar 4): tur yalnız CI koşucusunda, yönetici hesabıyla
+  yükseltilmiş süreçte gösterildi (7A). Bugünkü durum en üstteki 2026-12-14 bloğundadır.)*
 
 ### 13.8 Laboratuvarda kalanlar
 
@@ -2247,7 +2405,7 @@ açılışlarında (14:13–14:31) kural açıktı ama günlük henüz açık de
 - **5. satır, laboratuvar ayağı.** Değişmedi (13.7): standart hesabın yükseltme istemeden kurulumu ve güncellemesi sunucu
   Windows'unda gösterilemez. Bu turdan eklenen ve 5. satırın standart kullanıcı maddesine sayılmayan: kabuğun gerçek bir makinede
   Authenticode ve sabitlenmiş imzalayan denetimi (geçen ve öteki imzalayanı reddeden) ve beş saniyelik izlemenin gerçek bir
-  1625'i yakalaması.
+  1625'i yakalaması. *(2026-12-14: standart hesabın ayağı M4'ün kapanışında 5. satırın adlı sapmasıdır; 13.7'nin notu.)*
 
 ### 14.7 Laboratuvarda kalanlar
 
@@ -2411,7 +2569,12 @@ sonraki denetim (18:56:16,6) de geçmedi, bir sonraki (31,6) geçti: 25,9 sn, i�
 adımı durum değişmediği için logda yazmaz; en olası neden SMB istemcisinin sunucuya henüz yeniden bağlanmamış olmasıdır
 (15.2'de açık tutamaklar kural kalktıktan 19 ve 39 sn sonra yeniden bağlandı), gösterilmedi. `docs/operations.md` 13.3 buna
 göre düzeltildi. (3) **Gövdesi akan indirmeler 503 alamaz**, bağlantıları sınırda kesildi; her biri düğüm logunda üç
-satır bıraktı, ikisi Error ("An unhandled exception …", yığınıyla), sessizlik başına 300 satır (15.7, 1. madde). (4) Kısa sıçramalar:
+satır bıraktı, ikisi Error ("An unhandled exception …", yığınıyla), sessizlik başına 300 satır (15.7, 1. madde). *(2026-12-14,
+kapanış denetiminin üçüncü bölümünden: bu turdan sonra değişti. `m4-share-outage-polish`'ten (2026-12-13) beri kesilen
+indirme yığın yazmaz, dosya uçlarının oran sınırının arkasından olay 4040 ile sayılır (`Outcome: connection cut`); gövdesi
+başlamamış indirme 503 alır; `m4-closing-debts`'ten (`66a64553`) beri kesilen yanıtın istek satırı Warning'dir, `ResponseCut`
+taşır ve yalnız düğüm logundadır (`docs/operations.md` 13.3). Yeni davranış yalnız sınamalarla gösterildi; bu turun yapısı
+(`89d8eb37`) iki paketten öncedir ve laboratuvarda yeniden koşulmadı.)* (4) Kısa sıçramalar:
 sohbetin onayı ve `/readyz` 200 isteğin aynı saniyede yanıtlandığı ya da kesildiği anda (+5 sn) 248 ve 223 ms'ye çıktı (iki
 işlemci); sessizliğin geri kalanında ortanca 2 ms. (5) Düğüm logunda dosya çağrıları dışında payı bekleyen bir şey yok: iki
 sessizlikte de yalnız 4003, 4000, 4001, bir 4010, oranla sınırlanmış 4040 satırları ve indirmelerin satırları; arka plan
@@ -2421,7 +2584,11 @@ erişilemezken nesneyi silmeye girişmez, oturumu "iptal" işaretler ve 204 dön
 oturumları yalnız süreleri geçince okur, yani bu nesneler `docs/operations.md` 13.6'nın tablosunun ilk satırıyla (açılıştan
 24 + 1 saat sonra) gider; ikinci satır ("iptalde; iptal bitiremediyse bir sonraki turda") tamamlanmış yüklemelerin işaretli
 satırlarınındır. Süpürme görülmedi (nesneler temizlikte payla birlikte silindi). `docs/protocol.md`'nin "İptal sırası" bu
-durumu söylemez (15.7, 5. madde). Payın `probe/` klasöründe nesne kalmadı.
+durumu söylemez (15.7, 5. madde). Payın `probe/` klasöründe nesne kalmadı. *(2026-12-14, kapanış denetiminin üçüncü
+bölümünden: bu turdan sonra değişti. `m4-share-outage-polish`'ten (2026-12-13) beri süpürücünün oturum geçişi süresi
+dolmamış iptal edilmiş oturumları da okur ve içeriklerini pay erişilebilir olduğu ilk turda kaldırır (pay erişilemezse geçiş
+durur, işaret kalır); "24 + 1 saat" artık geçerli değildir ve `docs/protocol.md`'nin "İptal sırası" bunu bir cümleyle söyler.
+İptalin kendisi değişmedi (yine `204`). Yeni davranış yalnız sınamalarla gösterildi; laboratuvarda görülmedi.)*
 
 **"Havuzdan hiçbir iş parçacığı paya giden bir çağrıda beklemedi" ne kadar sağlam.** İki dayanağı var, ağırlıkları eşit.
 *Ölçerler:* havuzun iş parçacığı sayısı sessizlikte 3'ten 6'ya çıktı, kuyruğu ortanca 0 (en çok 159 ve 185, 200 isteğin aynı
@@ -2474,14 +2641,19 @@ laboratuvarda, bu yükte. Trafik biçimlendirilmedi, araç eklenmedi.
    indirme için Error düzeyinde iki satır (`An unhandled exception has occurred while executing the request` ve Kestrel'in
    `An unhandled exception was thrown by the application`, ikisi de `BlobStoreUnavailableException` yığınıyla) ve bir Warning
    (`The response has already started`); iki sessizlikte 300'er satır, yarım saniye içinde. 4040'ın oran sınırı bunları
-   kapsamaz. Ürün değişikliği gerekip gerekmediği liderindir.
+   kapsamaz. Ürün değişikliği gerekip gerekmediği liderindir. *(2026-12-14: lider değiştirdi, `m4-share-outage-polish`
+   (2026-12-13): kesilen indirme 4040'ın oran sınırının arkasından sayılır, yığın yazılmaz; istek satırının düzeyi
+   `m4-closing-debts`'te (`66a64553`) Warning oldu. Yalnız sınamalarla gösterildi; 15.4 (3)'ün notu.)*
 2. `yanki doctor`'ın kendi denetimi sınırı aşınca kendi süreci aynı log klasörüne bir 4003 yazar (`Call: Info`, istek yok):
-   bir kesintide `doctor` çalıştırılırsa yönetici iki 4003 görür. Belgede yazmıyor.
+   bir kesintide `doctor` çalıştırılırsa yönetici iki 4003 görür. Belgede yazmıyor. *(2026-12-14: lider değiştirdi,
+   `m4-share-outage-polish` (2026-12-13): `doctor`'ın akışında sınırı aşan çağrı 4003 yazmaz ve durumu işaretlemez, sonucu
+   kendi satırında söyler. Yalnız sınamalarla gösterildi; laboratuvarda görülmedi.)*
 3. Sağlıklı yükte G/Ç yolu sınırına (64) değdi, 503 olmadı; uzatan yazmayı başlatan çağrı bu yükte ortanca 33–36 ms. Daha
    büyük bir düğümde ya da daha çok eşzamanlı parçada `ShareCallWorkers`'ın payının ne olduğu ölçülmedi.
 4. İki işlemcili laboratuvar düğümü 200 dosya istemcisiyle işlemcide doydu: sağlıklı dosya yükü altında sohbetin onayı
    ortanca 110–125 ms (boşta 2 ms). Çıkış kriterinin 8. satırı geliştirme makinesinde ölçülmüştü; bu bir kapasite notudur,
-   pay kesintisinin sonucu değil.
+   pay kesintisinin sonucu değil. *(2026-12-14: lider M7'nin kapasite listesine aldı (planın "`m4-lab4` birleşti" girdisi,
+   karar 5); 3.4'ün notu ve en üstteki 2026-12-14 bloğu 8. satırda bunu anar.)*
 5. **Kesintide iptal `204` verir, içerik payda kalır.** Pay erişilemezken `DELETE /uploads/{id}` `204` döndü, oturum "iptal"
    işaretlendi ve 64 MiB'lık geçici nesne payda kaldı (iki koşuda üç iptal; biri sessizlikte başlayıp 52 ms'de yanıt aldı). Kodun
    okunmasıyla nesneyi süpürücü açılıştan 24 + 1 saat sonra kaldırır (`docs/operations.md` 13.6'nın ilk satırı); süpürme
@@ -2489,7 +2661,10 @@ laboratuvarda, bu yükte. Trafik biçimlendirilmedi, araç eklenmedi.
    ya da ertelenmiş silmeyi anmaz. Protokole göre istemci için sonuç aynıdır (iptal edilmiş yükleme sonra her istekte `404`);
    fark payda bir güne dek kalan içerik ve protokolü okuyanın beklediğidir. Protokole bir cümle mi eklenir, davranış mı
    değişir (pay erişilemezken iptale 503, ya da süpürücünün iptal edilmiş oturumu süresini beklemeden alması), liderindir;
-   `docs/protocol.md` dondurulmuş dosyadır, bu turda değişmedi.
+   `docs/protocol.md` dondurulmuş dosyadır, bu turda değişmedi. *(2026-12-14: lider davranışı değiştirdi,
+   `m4-share-outage-polish` (2026-12-13): iptal yine `204` verir, artık süpürücü iptal edilmiş oturumun içeriğini pay
+   erişilebilir olduğu ilk turda kaldırır ve protokolün "İptal sırası" bunu bir cümleyle söyler. Yalnız sınamalarla
+   gösterildi; 15.4 (6)'nın notu.)*
 
 ### 15.8 Laboratuvarda kalanlar
 
@@ -2681,7 +2856,8 @@ denenmedi (14.3 onlarda devire kadar gösterdi).
     gösterilmedi. Paketin WinHTTP yolu gösterilmedi (WebView2'nin yolu hiç başarısız olmadı).
   - Adlı sapmalar 13.1, 14.1 ve 16.1'dedir; hepsi Windows Server 2025, oturum 0, tek istemci.
 - **5. satır, laboratuvar ayağı**: değişmedi (13.7, 14.6). Standart hesabın yükseltme istemeden kurulumu ve güncellemesi bu
-  istemcide gösterilemez.
+  istemcide gösterilemez. *(2026-12-14: M4'ün kapanışında 5. satırın adlı sapmasıdır; 13.7'nin notu. 6. satırın bugünkü
+  hükmü ve adlı sapmaları en üstteki 2026-12-14 bloğundadır.)*
 
 ### 16.5 Lidere bildirilenler
 
@@ -2716,3 +2892,161 @@ klasörü; istemci 14. turdan beri yeniden başlamadı (çalışma süresi turun
 hizmetince tutuluyor, silinmedi; bu tur dosyaya bir şey eklemedi (engellenen paket günlüğü kapalı kaldı). Ayrıca: düğümde
 Defender'ın koruma geçmişinde hizmetin kendi tarayıcı kanıtının öğesi ve Windows'un kendi günlüklerindeki kurulum ve oturum açma
 olayları.
+
+## 17. Bu makinede yerel ölçümler: pay deposu ve kabuğun geri çekilmesi (2026-12-13)
+
+2026-12-14'te yazıldı (kapanış denetiminin üçüncü bölümü: işletim belgesi bu ölçümleri "ölçüldü" diye anıyordu ve kayıtta
+bölümleri yoktu; 2. ve 8. satırların yeniden ölçülmemesinin dayanağı da bunlardır). Bu bölüm yeni bir şey ölçmedi. Her sayı
+üç paketin (`m4-share-silence`, `m4-share-writes`, `m4-resolver-fallback`) ve karar turlarının günlüklerinden ve sonuç
+dosyalarından okundu; ham çıktılar paketlerin karalama klasörlerindedir, depoda yoktur. İşletim belgesinin ve planın sayıları
+günlüklerle karşılaştırıldı; aşağıdaki her sayı günlükteki sayıdır. Plan ve belge kimi yerde aynı ölçümün iki koşusundan
+farklı birini anar; orada ikisi de yazılır (17.2, 17.4). Günlükle ayrışan iki yuvarlama bulundu ve işletim belgesinde düzeltildi
+(13.2, yerel sessizlik paragrafı): ilk düzeltmeden sonra `/readyz` "en çok 1 ms" değil 1,2 ms'dir (50 istek), düzeltmeden önce
+dosya istekleri "20 sn" değil 18–20 sn bekledi (200 istekte indirmelerin ortancası 17,8 sn). Saatler UTC'dir, "yerel saat"
+diye yazılanlar dışında.
+
+### 17.1 Koşullar
+
+| Kalem | Değer |
+|---|---|
+| Makine | Geliştirme makinesi (bölüm 1: 32 mantıksal işlemci, 16 fiziksel çekirdek); paylaşılıyordu, pilot durmuştu. Sayılar tanı amaçlıdır: bir gerilemeyi ya da yokluğunu gösterir, hiçbir ölçüt satırını kapatmaz |
+| İşlemci | Depo ölçümleri çoğunlukla 0-23'e kapatılmış süreçte (testin yazdığı "24 logical processors"); `m4-share-writes`'ın ilk sürümünün zorla açma koşuları kapatılmadan (testin yazdığı "32 logical processors"); her satırda yazılır |
+| Depo ölçümleri | Sunucu bütünleştirme testleri (`Yanki.IntegrationTests`, Debug yapısı, `YANKI_FILES_MEASURE=1` ile açılan ölçüm testleri): gerçek SQL'li (LocalDB) bir düğüm ya da yalnız depo; pay yerel bir klasördür (dosya önbelleğinden). Sessizlik ve yavaşlık bir dikişle üretilir: depo paya giden çağrıyı ya da boşaltmayı bekletir. Gerçek SMB yoktur (gerçek SMB 12 ve 15'tedir) |
+| Depo yapıları | `m4-share-silence`: önce = dalın tabanı `317062c2`'nin deposu; sonra = paketin ilk düzeltmesi (16 işçi), sonra karar turu (64 işçi, denetimin ayrı işçisi). `m4-share-writes`: önce = `aa1c69a1`'in deposu (okuma ve yazmayı isteğin iş parçacığında başlatır), ilk sürüm (başlatma isteklerin işçilerinde), karar turunun sürümü (ayrı G/Ç yolu, 256 KiB önden okuma) |
+| Kabuk ölçümleri | Kabuğun sınama derlemesi (`--features test-run`); önce = `aa1c69a1`'in kabuğu, sonra = paketin düzeltilmiş derlemesi (`30762671`'in kodu); düğüm ürünün `yanki.exe`'si (sunucu toplayıcısı, 24 yığın); web'in üretim yapısı; düzenek 0-23'te |
+
+### 17.2 Susan pay, yerelde: düzeltmeden önce ve sonra
+
+`ShareSilenceTests.Measure_file_requests_entering_a_silent_share`: düğüm ayaktayken pay 20 sn susar (paya giden her çağrı
+sessizlik bitene dek bekler); o sırada 2, 50 ya da 200 dosya isteği (parça, indirme, açma) girer; yanında bir sohbet
+göndericisi ve `/readyz` ile `/healthz` yoklaması koşar. Payın denetimi ürünün varsayılanıdır (15 sn'de bir, 5 sn sınır). İşlemci
+0-23. Sayılar sessizliğin içindendir.
+
+| İstek | Yapı | Sohbet onayı en çok (ms) | `/readyz` en çok (ms) | Havuz iş parçacığı / kuyruk en çok | Paya giden çağrıda bloklanan iş parçacığı (havuzdan) | Dosya isteklerinin yanıtı |
+|---|---|---|---|---|---|---|
+| 2 | önce (`317062c2`) | 1,9 | 24,5 | 12 / 2 | 3 (3) | 503, 20,03 sn |
+| 50 | önce | 10.489,3 | 7.964,3 | 46 / 50 | 35 (35) | 503, ortanca 20,01 sn |
+| 200 | önce | 16.375,0 (sessizlikte 12 mesaj) | 13.292,0 | 75 / 157 | 68 (68) | 503; parça ve açma ortanca 20,01–20,02 sn, indirme 17,8 sn |
+| 2 | ilk düzeltme (16 işçi) | 25,8 | 3,4 | 12 / 2 | 4 (0) | 503, 5,02 sn |
+| 50 | ilk düzeltme | 2,0 | 1,2 | 24 / 4 | 16 (0) | 503, en geç 5,04 sn |
+| 200 | ilk düzeltme | 22,6 | 1,0 | 24 / 3 | 16 (0) | 503, en geç 5,05 sn |
+| 200 | karar turu (64 işçi + denetimin işçisi), iki koşu | 2,6 ve 2,3 | 3,6 ve 3,1 | 44 / 4 ve 44 / 3 | 65 (0): 64 + 1 | 503; türlerin ortancaları 5,03–5,07 ve 5,03–5,05 sn, en geç 5,07 ve 5,05 sn |
+
+Önceki yapıda iki istek zararsızdı, elli istek sohbeti 10,5 sn durdurdu: laboratuvarın iki istekle gördüğü "sohbet etkilenmedi"
+(12.2) doğruydu ve yanıltıcıydı. Sonraki her yapıda havuzun hiçbir iş parçacığı paya giden bir çağrıda bloklanmadı. Karar
+turunun iki koşusu aynı ölçümün iki koşusudur (17:01 ve 17:54 yerel saat): işletim belgesinin 13.2'si birincisini (2,6 / 3,6
+ms, 5,03–5,07 sn), planın "`m4-share-silence` birleşti" girdisi ikincisini (2,3 / 3,1 ms, 5,05 sn) anar. Aynı turun 10 sn'lik
+sessizlik sınaması (`Two_hundred_file_requests_in_a_silent_share_leave_chat_and_readiness_alone`, düzeltmesiz yapıda düşer)
+iki koşuda da geçti: sohbet onayı en çok 2,1 ve 1,9 ms, 503 en geç 2,05 sn.
+
+### 17.3 Kapı zorla açılınca: okuma ve yazmayı başlatan çağrı beklerse
+
+`ShareSilenceTests.Two_hundred_file_requests_in_a_silent_share_whose_writes_block_their_thread_leave_chat_and_readiness_alone`:
+okuma ve yazmayı başlatan çağrının kendisi pay sustuğunda bekler (bir sağlıklı payın eşzamanlı tamamladığı yazmanın en kötüsü);
+200 dosya isteği, 10 sn sessizlik, 2 sn sınır.
+
+| Yapı | Koşu | İşlemci | Başlatırken bloklanan okuma ve yazma (havuzda) | Sohbet onayı en çok (ms) | `/readyz` en çok (ms) | Havuz kuyruğu en çok | Pay tarafından tutulan iş parçacığı en çok | Dosya isteklerinin yanıtı | Sınama |
+|---|---|---|---|---|---|---|---|---|---|
+| önce (`aa1c69a1`) | ilk deneme | 32 | 45 (45) | 8.680,4 | 8.680,3 | 263 | 72 | parçalar 204 ya da 400, ortanca 10,0 sn; indirmeler 503, açmalar (ikisi dışında) 503, ortanca ~9,3 sn | düştü |
+| önce | karar turu | 24 | 32 (32) | 6.623,4 | 6.622,8 | 296 | 72 | parçalar 204 ya da 400, en geç 10,04 sn; indirme ve açma 503, ~7,3 sn | düştü |
+| ilk sürüm (başlatma isteklerin işçilerinde) | iki koşu | 32 | 50 ve 63 (0) | 1,9 ve 3,3 | 1,0 ve 3,4 | 16 ve 93 | 65 | 503, en geç 2,05 ve 2,08 sn | geçti |
+| ayrı G/Ç yolu | karar turu | 24 | 64 (0), hepsi G/Ç yolunda | 2,3 | 3,7 | 20 | 129 (64 + 64 + 1) | 503, en geç 2,06 sn | geçti |
+| ayrı G/Ç yolu | düzeltme turu | 24 | 64 (0) | 3,5 | 3,4 | 2 | 129 | 503, en geç 2,06 sn | geçti |
+
+Önceki yapının ilk denemesinin sayıları (45, 8,7 sn, 263) işletim belgesinin 13.2'sinde "bir önceki deneme" diye geçer.
+
+### 17.4 Sağlıklı yolun bedeli ve yoğun ama sağlıklı pay
+
+*İşçiye geçiş (açma ve kapama).* `ShareSilenceTests.Measure_the_healthy_path`, yalnız depo, var olan bir nesneyi 20.000 kez açıp
+kapatır (2.000 ısınmadan sonra), üç koşu. "Sonra" 0-23'te koştu (aynı koşunun sessizlik ölçümünün başlığı 24 işlemci yazar);
+"önce"nin koşusu işlemci sayısını yazmaz.
+
+| | Önce (`317062c2`) | İlk düzeltme |
+|---|---|---|
+| Açma + kapama, çağrı başına | 32,4 / 28,8 / 20,8 µs | 62,0 / 60,9 / 60,2 µs |
+| Aynı anda 200 açma + kapama, sonuncusunun bitişi | 7,1 / 4,3 / 4,5 ms | 8,9 / 5,9 / 8,1 ms |
+| 100 MiB yükleme (açma, 13 parça, tamamlama) | 356 / 198 / 178 ms | 211 / 179 / 181 ms |
+| 100 MiB indirme | 132 / 120 / 104 ms | 132 / 108 / 103 ms |
+
+*G/Ç'yi başlatmanın yolu* (`m4-share-writes`'ın karar turu, aynı test; önce `aa1c69a1`, sonra ayrı G/Ç yolu; her yan için üçer
+koşulu iki tur, aynı oturumda, yani altışar koşu; işlemci 0-23; aralık ve ortanca):
+
+| | Önce | Sonra |
+|---|---|---|
+| 1 MiB okuma | 52–106 µs (ortanca 72) | 67–124 µs (88,5) |
+| Var olan baytların üzerine 1 MiB yazma | 99–113 µs (105) | 80–144 µs (127,5); altı koşunun beşi öncekilerin hepsinden yavaş |
+| Dosyayı uzatan 1 MiB yazma | 304–339 µs (318,5) | 318–420 µs (350) |
+| 100 MiB yükleme | 178–336 ms | 189–342 ms |
+| 100 MiB indirme | 104–158 ms | 86–167 ms |
+
+Bu turda "önce"nin açma + kapaması da (o depo `m4-share-silence`'ın işçilerini zaten taşır) 58–72 µs'tir.
+
+*Yoğun ama sağlıklı pay* (`ShareFlushLoadTests`): istemciler 15 sn boyunca oluşturma, açma, 1 MiB yazma, boşaltma, kapatma,
+silme yapar; her boşaltmaya (denetiminkine de) 200 ya da 500 ms eklenir; yanında saniyede bir denetim; sınır 5 sn; işlemci
+0-23. `m4-share-silence`'ın karar turu (64 işçi, denetimin ayrı işçisi), iki koşu:
+
+| İstemci | Boşaltma | Denetimler (15'in 15'i geçti), en kısa–en uzun | Parça p50 / p99 | İşçi yokluğundan 503 | Depo iş parçacığı en çok |
+|---|---|---|---|---|---|
+| 50 | +200 ms | 208–238 ve 208–257 ms | 233 / 266 ve 234 / 250 ms | 0 | 51 + 1 |
+| 50 | +500 ms | 507–530 ve 508–524 ms | 516 / 546 ve 515 / 540 ms | 0 | 51 + 1 |
+| 200 | +200 ms | 208–224 ve 207–222 ms | 671 / 984 ve 668 / 1.050 ms | 0 | 64 + 1 |
+| 200 | +500 ms | 516–526 ve 509–521 ms | 1.574 / 2.606 ve 1.560 / 2.180 ms | 0 | 64 + 1 |
+
+İşletim belgesinin 13.2'sindeki tablo birinci koşudur. İlk düzeltmenin düzeni (16 işçi, denetim isteklerle aynı sırada),
+200 istemci ve +500 ms'de: üç denetimin üçü 5 sn'de düştü, 38 istek işçi yokluğundan 503 aldı, parça p50 / p99 5.254 / 11.179
+ms; işletim belgesinin "eski düzende her denetim düşmüş, 38 istek" cümlesi budur.
+
+*Yanında indirme ve büyük parçalarla* (`YANKI_FLUSH_SIDE=1`): aynı yükün yanında art arda 100 MiB'lık indirmeler (64 KiB'lık
+okumalar) ve 8 MiB'lık parça yazan iki istemci. `m4-share-writes`'ın ilk sürümü (başlatma isteklerin işçilerinde) 200 istemcide
+indirmeyi saniyede 357–389 / 136–143 MiB'tan (önce) 0,8 / 0,3 MiB'a indirdi, 8 MiB'lık parçanın ortancası 0,73 / 1,6 sn'den
+1,28–1,29 / 2,8–3,2 sn'ye çıktı (+200 / +500 ms; ikişer koşu; paketin düzeltme turu, işlemci 0-23). Karar turunun karşılaştırması (önce
+`aa1c69a1`, sonra ayrı G/Ç yolu; aynı oturum; 50 istemcili satırlar ikişer, 200 istemcili satırlar beşer koşu; işlemci 0-23;
+indirme MiB/s, parça ortancası ms; "yazma gecikmesi" her yazmanın başlatanını o kadar eşzamanlı tutması):
+
+| İstemci | Boşaltma | Yazma gecikmesi | İndirme önce | İndirme sonra | 8 MiB parça önce | 8 MiB parça sonra |
+|---|---|---|---|---|---|---|
+| 50 | +200 ms | 0 | 1.797–2.637 | 3.181–3.208 | 219 | 220–223 |
+| 50 | +500 ms | 0 | 2.448–2.813 | 3.336–3.451 | 518–521 | 517–539 |
+| 200 | +200 ms | 0 | 359–394 | 385–419 | 701–727 | 708–789 |
+| 200 | +500 ms | 0 | 148–157 | 146–164 | 1.571–1.648 | 1.563–2.266 (ortanca 1.630) |
+| 50 | +200 ms | 10 ms | 2.302–2.476 | 3.113–3.131 | 338 | 342–347 |
+| 50 | +500 ms | 10 ms | 2.553–2.764 | 3.352–3.365 | 639 | 642–652 |
+| 200 | +200 ms | 10 ms | 271–309 | 270–320 | 773–1.117 (ortanca 1.056) | 984–1.314 (ortanca 1.181) |
+| 200 | +500 ms | 10 ms | 119–133 | 115–131 | 1.677–2.232 (ortanca 1.820) | 2.119–3.301 (ortanca 3.254) |
+
+Bütün koşularda 15 denetimin 15'i geçti (en uzunu 582 ms), hiçbir istek, indirme ya da parça işçi yokluğundan 503 almadı;
+depo iş parçacığı en çok 64 + 64 + 1. "10 ms" satırlarında önce bütün yazmalar havuzun iş parçacığındaydı, sonra hepsi G/Ç
+yolunda. Koşulu (%15) kaçıran tek satır sonuncunun 8 MiB parçasıdır (%79); liderin kararıyla kabul edildi (planın
+"`m4-share-writes` birleşti" girdisi, karar 3). 10 ms bir varsayımdır: laboratuvarın gerçek payında yük altında (düğümün
+işlemcisi doymuşken) dosyayı uzatan yazmayı başlatan çağrı ortanca 33–36 ms sürdü (15.2) ve deponun o gecikmedeki bedeli
+ölçülmedi.
+
+*Önden okuma penceresi* (aynı karar turu, işlemci 0-23): kapalıyken (her okuma istediğini getirir) 100 MiB'lık indirme boşta
+120–183 ms (üç koşu), yan yükte 50 istemciyle saniyede 2.327–2.507 MiB; 256 KiB'la boşta 86–167 ms (altı koşu; ortanca 138'e
+karşı 116,5 ms), 50 istemciyle 3.181–3.451 MiB/s; 1 MiB'la boşta 90–102 ms, 50 istemciyle 5.326–6.094, 200 istemciyle 392–402 /
+164–177 MiB/s (+200 / +500 ms). Pencere 256 KiB'ta kaldı (planın girdisi, karar 4).
+
+### 17.5 Kabuğun geri çekilmesi, yerelde
+
+*Etkilenen açılış* (`fallback` senaryosu, düzeltilmiş derleme, 2026-12-13, 16:51:59Z'de başladı): arıza bir dikişle üretilir (yanıt vermeyen
+bir proxy betiği adresi; yalnız sınama derlemesinde). İlk açılışta geri çekilme süreç başlangıcından 4.343 ms sonra (Windows'un
+kendi isteği 18 ms'de 200 aldı), web görünümü 4.894 ms'de yeniden kuruldu, sayfa 5.923 ms'de yüklendi (oturum ve yerel veri
+yerinde); kayıt `deadline` tetiğiyle yazıldı. İkinci açılış kayıt yüzünden anahtarsız başladı ve 1.284 ms'de yüklendi (WebView2'nin
+kendi otomatik proxy algılaması dahil). İlke 1: kayıt yok sayıldı, geri çekilme 4.326 ms'de, sayfa 4.953 ms'de. Düğüme
+ulaşılamayınca: karar `Network`, kayıt yok, iki denetim, motorun kendi hatası 30.362 ms'de. Çözümleyici süreci öldürülünce olay
+tetiği 2 ms sonra geri çekti. Senaryo 73,7 sn'de geçti. (Gerçek arıza laboratuvarda 16.2'dedir: 17 ilk açılışta sayfa 5,52–5,80
+sn'de.)
+
+*Olağan açılışın bedeli* (`stall` senaryosu, "shell" türü: ürünün varsayılan açılışı, anahtar açık; Windows'un otomatik proxy
+algılaması açık; koşu başına 10 açılış; önce ve sonra iç içe: önce, sonra, önce, sonra; 16:53–17:00Z):
+
+| Koşu | Derleme | Gezinmeden ilk yanıta, ortanca (en çok) | İlk boyamaya, ortanca (en kısa–en uzun) |
+|---|---|---|---|
+| xb1 | önce | 43 ms (46) | 733 ms (637–819) |
+| xn1 | sonra | 55 ms (93) | 733 ms (641–899) |
+| xb2 | önce | 46 ms (54) | 762 ms (628–835) |
+| xn2 | sonra | 55 ms (63) | 746 ms (619–862) |
+
+Gezinmeden ilk yanıta yaklaşık 10 ms eklendi (izleme açılışta motorun ağ olaylarını dinler); ilk boyamada fark bu ölçümün
+içinde görülmedi. Liderin kararıyla bedel kabul edildi ve gürültü diye yazılmaz (planın "`m4-resolver-fallback` birleşti"
+girdisi, karar 1). `m4-desktop-quit`'in her açılışta kilidi okuması ayrıca ölçülmedi.

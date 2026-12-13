@@ -1947,7 +1947,7 @@ tek bir sınırın içindedir). Boş işçi bulamayan bir okuma ya da yazma pay�
 bir okuma ya da yazmadan sonra o dosyaya bir daha dokunulmaz. Sınırı aşan bir yazma, isteğe 503 verildikten sonra da
 payda tamamlanabilir (parça yinelenebilir, kuralları değişmez). Bu makinede, başlatan çağrıyı yapay olarak eşzamanlı
 bekleten bir depoyla gösterildi (`m4-share-writes`; 200 dosya isteği, 10 sn sessizlik, 2 sn sınır; aynı makine, sayılar
-tanı amaçlıdır). Okuma ve yazma isteklerin işçilerinde başlatılırken (iki koşu): 50 ve 63 okuma ya da yazma başlatırken
+tanı amaçlıdır; `docs/m4-measurements.md` §17.3). Okuma ve yazma isteklerin işçilerinde başlatılırken (iki koşu): 50 ve 63 okuma ya da yazma başlatırken
 takıldı, hepsi işçide, hiçbiri havuzda; sohbetin onayı en çok 1,9 ve 3,3 ms, her dosya isteği 503'ünü en geç 2,05 ve
 2,08 sn'de aldı, pay tarafından tutulan iş parçacığı en çok 65. Ayrı G/Ç yoluyla (2026-12-13, bir koşu): 64 yazma
 başlatırken takıldı, hepsi G/Ç yolunda, hiçbiri havuzda; pay tarafından tutulan iş parçacığı en çok 129 (64 istek işçisi,
@@ -1957,8 +1957,11 @@ parçacığında başlatan yapıda (`m4-share-writes`'tan önce) düşer: aynı 
 onayı ve hazır olma ucu 6,6 sn'ye çıktı, havuz kuyruğu 296 oldu, parçalar yanıtlarını 10 sn sonra aldı (bir önceki
 denemede 45 yazma, 8,7 sn, kuyruk 263).
 **Gerçek bir SMB sunucusunda, çok istekle** (laboratuvar, 2026-12-13, tek düğüm, 200 istemci yüklerken iki sessizlik;
-`docs/m4-measurements.md` §15.4): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki parçalar en
-geç 6,0 sn'de 503 aldı, her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; depo SMB'nin kendi
+`docs/m4-measurements.md` §15.4; sessizlik, düğümde Windows'un pay sunucusuna giden bağlantıları düşürmesine yol açan bir engel
+kuralıdır; dosya sunucusu ayrı bir makine değil, veritabanı sunucusuyla aynı makineydi; hizmet LocalSystem olarak koştu.
+Gösterilmeyenlerden bazıları (tam liste §15.6): açık bir oturumda yanıt vermeyi bırakan sunucu, DFS, çok kanallı SMB, ayrı bir dosya sunucusu
+makinesi, başka Windows ve SMB sürümleri, yavaş bir bağlantı, birden çok düğüm): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki 196 parçanın
+185'i en geç 6,0 sn'de 503 aldı, yazması bitmiş 11'i 204 aldı (§15.4), her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; depo SMB'nin kendi
 süresince (yaklaşık 34 sn) sınırı kadar, 64 + 64 + 1 iş parçacığı tuttu (ölçer); yığınlarda G/Ç yolunun 64'ü yazmayı başlatırken,
 isteklerin yolundan 37–41'i tutamaç kapatırken bloklanmış görüldü, öteki 23'ün beklediği çağrı görülmedi. Havuzun iş
 parçacığı sayısı 3–6'da, kuyruğu ortanca 0'da kaldı ve yığınların anlık görüntülerinde hiçbir havuz iş parçacığı paya giden bir
@@ -1989,7 +1992,8 @@ Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`Sha
   pay erişilemez sayılır; yani düğümle dosya sunucusu arasında saniyede yaklaşık 1,6 MiB'tan yavaş bir bağlantı (diske
   boşaltma, istemci önbelleği parçanın tamamını tutmuşsa) susan bir sunucu gibi görünür. Böyle bir bağlantıda
   `ShareProbeTimeoutSeconds` büyütülür (sınır onunla birlikte büyür).
-- İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
+- İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü; koşulları ve sayıları
+  `docs/m4-measurements.md` §17.4): bir açma ya da kapatma işçiye geçerken
   yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
   biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. Okuma ve yazmanın G/Ç
   yolunda başlatılması (`m4-share-writes`; 2026-12-13, dosya önbelleğinden, boşta bir depoda, önce ve sonra altışar koşu,
@@ -2048,7 +2052,10 @@ Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`Sha
   istemcilerin yazmalarıyla G/Ç yolunun sırasını paylaşır ve parça boşaltma sırasına biraz geç girer; 500 ms'lik
   boşaltmalarla 200 istemci dalgalar halinde ilerlediği için bu, parçayı bir sonraki dalgaya kaydırır (koşuların
   ortancaları kümelenir: önce 1,7–1,8 ve 2,1–2,2 sn, sonra 2,1–2,2 ve 3,2–3,3 sn). Gecikmesiz aynı satır kaçmaz (tek
-  koşudaki 2.266 ms dışında). Ayarlanmadı; liderin kararı.
+  koşudaki 2.266 ms dışında). Ayarlanmadı; liderin kararı. 10 ms bir varsayımdır: laboratuvarın gerçek payında, yük altında
+  (düğümün işlemcisi doymuşken), dosyayı uzatan yazmayı başlatan çağrı ortanca 33–36 ms (en çok 115 ms) sürdü
+  (`docs/m4-measurements.md` §15.2) ve deponun o gecikmedeki bedeli ölçülmedi. Bu bölümdeki yerel ölçümlerin koşulları ve
+  günlükten okunan sayıları `docs/m4-measurements.md` §17'dedir.
   **Gerçek bir SMB payında** (laboratuvar, 2026-12-13, 100 yükleyen ve 100 indiren istemci, düğüm iki işlemcili ve yükün
   sınırı oydu; `docs/m4-measurements.md` §15.3): 8 MiB'lık boşaltma boşta yaklaşık 6 ms, bu yük altında ortanca 10–68 ms, en
   çok 205 ms sürdü (tablonun +200 ms satırının altında); denetimlerin hepsi geçti (ortanca 1,3 sn, en çok 2,6 sn), işçi yokluğundan 503 yoktu,
@@ -2082,12 +2089,13 @@ koşuyla karşılaştırır.
 Yerelde gösterildi (2026-12-13, tek düğüm, gerçek SQL, yerel klasör deponun kendi çağrılarında susan bir SMB sunucusu gibi
 bekletilerek, `ShareSilenceTests`): 20 sn'lik sessizliğe aynı anda 50 ve 200 dosya isteği (indirme açılışı, yükleme açılışı,
 yoldaki parça) girince, bu değişiklikten önce sohbetin gönderim onayı en çok 10,5 ve 16,4 sn, `/readyz` en çok 8,0 ve 13,3 sn
-sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bitene kadar (20 sn) bekledi; sonra onay en çok 2 ve
-23 ms, `/readyz` en çok 1 ms, kuyruk en çok 4, her dosya isteği 5,0–5,1 sn'de 503 aldı ve depo en çok 16 iş parçacığı tuttu.
+sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bitene kadar (18–20 sn) bekledi; sonra onay en çok 2 ve
+23 ms, `/readyz` en çok 1,2 ms, kuyruk en çok 4, her dosya isteği 5,0–5,1 sn'de 503 aldı ve depo en çok 16 iş parçacığı tuttu.
 64 işçiyle aynı 200 istek: gönderim onayı en çok 2,6 ms, `/readyz` en çok 3,6 ms, havuzun kuyruğu en çok 4, her dosya isteği
 5,03–5,07 sn'de 503, susan sunucu en çok 65 iş parçacığı tuttu (64 istek işçisi ve denetimin işçisi), hiçbiri havuzdan
-değildi; düğüm kendiliğinden döndü. Laboratuvarda gerçek bir SMB sunucusuyla 200 istemcilik yük altında iki kez tekrarlandı
-(yukarıda "Gerçek bir SMB sunucusunda, çok istekle"; `docs/m4-measurements.md` §15.4).
+değildi; düğüm kendiliğinden döndü (koşulları ve sayıları `docs/m4-measurements.md` §17.2). Laboratuvarda gerçek bir SMB
+sunucusuyla 200 istemcilik yük altında iki kez tekrarlandı (yukarıda "Gerçek bir SMB sunucusunda, çok istekle";
+`docs/m4-measurements.md` §15.4).
 
 `doctor`'ın kendi kimliğiyle denetimi de aynı depodan, denetimin kendi işçisinde geçer: her çağrısı aynı sınırla koşar,
 susan bir sunucuda en geç bir sınırda `Timeout` der (işçisi boştadır; bu değişiklikten önce sınırsızdı; laboratuvarda
@@ -2407,7 +2415,8 @@ Bir düğüm aynı anda en çok iki dosya tarar. Tarayıcı dördüncü bir ür�
 ### 14.1 Neden kanıt gerekir
 
 AMSI, sağlayıcıya özgü bir boyutun üstündeki arabelleği **taramadan** "algılanmadı" diye yanıtlayabilir (ön çalışma: bu
-makinedeki Defender yapısı 128 MiB'a kadar tarıyor, üstünü 3–5 ms'de geçiriyor); sağlayıcı yokken ya da kapalıyken ne
+makinedeki Defender yapısı 128 MiB'a kadar okumaya zaman harcıyor, üstünü 3–5 ms'de geçiriyor; bu bir süre çıkarımıdır,
+algılama değil, aşağıdaki ikinci madde); sağlayıcı yokken ya da kapalıyken ne
 döndüğü belgelenmemiştir. Bu yüzden "algılanmadı" yanıtı tek başına "temiz" değildir.
 
 - **Kanıt** standart antivirüs sınama dosyasının tanımındaki hâlidir: arabellek yalnız sınama metnidir (68 bayt), tek çağrıyla
@@ -2953,7 +2962,9 @@ bir sürüm sunan bildirim `older than the running version` ile reddedildi. Bunl
 `UseSystemProxyResolver` = 0 ile görüldü: kabuğun varsayılan proxy çözümleyicisi açıkken **sayfanın kendisi hiçbir yapılandırmada
 yüklenmedi**, proxy'siz doğrudan durumda da (WebView2 düğüme hiç bağlanmadı, sayfa `about:blank`'te kaldı); güncelleme bakışının
 WebView2 yolu zaman aşımına düştü ve bildirim WinHTTP'den alındı. Neden ikinci turda daraltıldı (§14.2, bölüm 16'nın "Proxy"
-paragrafı).
+paragrafı). *(Bu, kabuğun geri çekilmesinden önceydi. Geri çekilmeden beri (`m4-resolver-fallback`, üçüncü tur,
+`docs/m4-measurements.md` §16.2) aynı istemcide kabuğun varsayılanıyla sayfa ilk açılışta yaklaşık 5,6 sn'de, sonraki
+açılışlarda beklemeden yüklenir, üç yapılandırmada da.)*
 
 İkinci turda (§14.3; kurulum kullanıcı kapsamında, **yükseltilmiş** hesapla; uygulama aynı kullanıcının yükseltilmemiş
 oturumunda, çünkü oturum 0'da yükseltilmiş kabuk WebView2'sini kuramaz; ilke yine 0) kabuğun kendi turu üç yapılandırmada
@@ -3143,7 +3154,10 @@ güvenlik duvarına, proxy'ye, sertifika deposuna ve ilke anahtarına dokunmaz; 
 `DisableMSI` ilkesi anahtar hiç yokken de 1 sayılır: yönetici olmayan bir kullanıcının kendi profiline kurulumu **1625** ile
 biter (laboratuvarda Windows Server 2025'te görüldü, `docs/m4-measurements.md` §13.3); tablodaki "yönetici hakkı gerekmez" bu
 yüzden istemci Windows'u içindir. Uygulamayı sunucu Windows'unda kullandıracak kurumlar (örneğin Uzak Masaüstü oturum
-sunucuları) makine kapsamını kurar; güncelleme o zaman BT'nindir.
+sunucuları) makine kapsamını kurar; güncelleme o zaman BT'nindir. İstemci Windows'unda standart bir kullanıcının UAC sorusu
+olmadan kurması ve güncellemesi beklenen davranıştır (paket çift kiplidir, `docs/m4-measurements.md` §13.3), ama M4'te
+**gösterilmedi**: CI'ın güncelleme turu yükseltilmiş bir süreçte koşar (§17.8), laboratuvarın istemcisi Windows Server'dır
+(M4'ün kapanışında 5. satırın adlı sapması, `docs/m4-measurements.md` 7A).
 
 Varsayılan kullanıcı kapsamıdır: SYSTEM olarak çalışan bir dağıtım aracı `ALLUSERS=1` vermezse paket SYSTEM hesabına
 kurulur ve hiçbir kullanıcı görmez. Makine kapsamı için `ALLUSERS=1` her zaman açıkça verilir.
@@ -3492,7 +3506,9 @@ vardır). TLS güveni, Negotiate oturumu ya da proxy işleyişine dokunan bir de
 
 **Bunlardan laboratuvarda bir kez görülenler** (CI'da değil; K2b, 2026-12-13, `docs/m4-measurements.md` §13; istemci Windows
 10/11 değil Windows Server 2025, alan üyesi, etkileşimli oturum yok, makine kapsamında kurulum; hepsi bölüm 16'daki
-`UseSystemProxyResolver` = 0 ilkesiyle, çünkü kabuğun varsayılanıyla sayfa proxy'siz doğrudan durumda da yüklenmedi):
+`UseSystemProxyResolver` = 0 ilkesiyle, çünkü kabuğun varsayılanıyla sayfa proxy'siz doğrudan durumda da yüklenmedi; bu,
+geri çekilmeden önceydi: geri çekilmeden beri aynı istemcide varsayılanla sayfa ilk açılışta yaklaşık 5,6 sn'de, sonraki
+açılışlarda beklemeden yüklenir, aşağıdaki üçüncü tur ve `docs/m4-measurements.md` §16.2):
 internete çıkışı olmayan makinede sessiz kurulum (kanıt giden engelleme kuralı, kuraldan sonraki denemeler, anlık bağlantı
 örneklemeleri ve proxy'nin günlüğü; kural kendinden önce kurulmuş bağlantıları kesmedi); özel CA'lı https düğüm (kök yalnız
 makine deposunda); alan üyesi makinede sessiz Windows oturumu (`kerberos`) ve belgeli oturum kapatmadan sonra form; açık proxy
