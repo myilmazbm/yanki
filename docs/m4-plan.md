@@ -2127,6 +2127,43 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   6. *Sistem diskinde boşalan ~21 GB:* örnekler Windows'un kendi disk temizliğinin M3'ün sonunda ve M4'ün sakin
      dakikasında çalıştığını gösterir; kayda gözlem olarak girer (neden olarak kanıtlanmış değildir).
   *Ders (liderin):* denetim girdisindeki üç yanlışın üçü de özetten yazılmış sayıydı; plana giren sayı kayıttan okunur.
+- **CI 2026-12-13'te kırmızıydı: bir .NET güvenlik duyurusu; `m4-deps-advisory` birleşti** (yazıldı, bağımsız okundu,
+  düzeltildi). *Olan:* 2026-12-13'teki beş gönderimin (hepsi yalnız belge) CI'ı derlemeye başlamadan düştü: sunucu işi
+  "Restore"da, duman işi "Build the server"da, `NU1903` ile. Neden depoda değildi: Microsoft 2026-12-10'da yüksek önemde bir
+  duyuru yayınladı (GHSA-jhxf-6qff-p2jg: JSON ve CBOR doğrulamasında hizmet engelleme; 10.0.16'da düzeltildi). Duyuru
+  çalışma zamanını (10.0.0–10.0.15) ve ayrıca dağıtılan üç paketi adlandırır; bizde `Microsoft.Bcl.Cryptography` 10.0.2,
+  belirteç kitaplığı üzerinden dolaylı olarak yedi projenin grafiğindeydi. Derleme, bilinen açığı olan paketi bilerek hata
+  sayar; kırmızı, derlemenin işini yapmasıydı. *Liderin hatası:* o beş gönderimin CI sonucu okunmadan bir sonraki gönderim
+  yapıldı ("yalnız belge"); sahip durumu GitHub'ın başarısızlık postalarından öğrendi. **Kural (2026-12-13):** `main`'e
+  her gönderimin CI sonucu, yalnız belge de olsa, bir sonraki gönderimden önce okunur; CI depo dışı bir nedenle
+  kırmızıysa düzeltme birleşene kadar gönderim yapılmaz.
+  *Düzeltme:* `Microsoft.Bcl.Cryptography` 10.0.16'ya, kimlik projesindeki doğrudan başvuruyla çekildi (geçişli sabitleme
+  kapalıdır; açmak sekiz grafikte başka kitaplıkları ana sürüm yukarı taşıyacaktı, o yüzden açılmadı); çözülen sürüm yedi
+  grafiğin varlık dosyalarından okundu. 10.0 hattındaki on yedi Microsoft paketi aynı bakım sürümüne (10.0.16), SQL
+  istemcisi EF sağlayıcısının çözdüğü sürüme (6.1.8) çıktı. Bildirimler yeniden üretildi. İşletim belgesi (1. bölüm) bir
+  .NET duyurusu çıktığında yöneticinin ne yapacağını söyler: `yanki.exe` çalışma zamanını kendi taşır, Windows Update onu
+  yamamaz; düzeltme yeni bir Yankı sürümüdür ve `yanki version`'ın `runtime` satırı kurulu olanı gösterir. Denetimi
+  susturan hiçbir şey yoktur (`NoWarn`, `NuGetAudit`: dokunulmadı). Bu makinede ve CI'da bugün yapılan yayın 10.0.16
+  taşır. **Liderin kararları:** (1) *Çalışma zamanı için koruma:* bugün derleme, eski bir SDK ile ya da bir sürüm
+  geçersiz kılmasıyla 10.0.15 ve altını taşıyan bir sunucu yayınlayabilir ve bunu hiçbir şey durdurmaz; paket denetimi
+  yalnız paket düzeyine bakar. Kendi çalışma zamanını taşıyan yayın, deponun tek bir yerde adlandırdığı en düşük bakım
+  sürümünün altındaysa derleme durur (`m4-runtime-guard`, küçük ayrı paket). (2) *Rust paketleri:* GitHub'ın bağımlılık
+  grafiği masaüstü kabuğunun 459 Rust paketini zaten görüyor (uyarılar oradan gelir; `dependabot.yml` yalnız güncelleme
+  isteklerini yönetir ve sınırı sıfırdır): yapılandırma değişmez. NuGet grafiği yalnız doğrudan başvuruları görür (37
+  paket); bu duyuruyu GitHub'ın uyarıları değil derlemenin kendi denetimi yakaladı.
+- **`m4-audit2-code` birleşti** (yazıldı, bağımsız okundu, düzeltildi; denetimin üç kod maddesi). *Güncelleme reddi:*
+  geçerli imzalı, sırası kabul edilen ve **çalışandan eski** sürüm sunan bildirim kabuğun günlüğüne artık
+  `update.refused` (adım `manifest`, neden "older than the running version", sunulan ve çalışan sürüm) olarak düşer;
+  hiçbir şey indirilmez, durum boşa döner. Çalışan sürümün yeniden sunulması ve geri çekme `update.current` kalır.
+  Karşılaştırma güncelleyicinin kendi sürüm sırasıdır. İşletim belgesi 15.7 reddedilen paketin günlükte nasıl
+  göründüğünü ve BT bir sürümü eskisini yeniden yayınlayarak geri alırsa masaüstlerinin geri gitmediğini, bunu her
+  bakışta söylediğini yazar. Yerel turda yeni bir durum, CI turunun onuncu durumunda yeni satırın şartı vardır; **gerçek
+  kurulu yapıda yalnız CI koşucusu sınar.** *Düğüm değişimi testi:* hiçbir zaman düşemeyen bayt sınırı kaldırıldı;
+  yerine düğümlerin kendi yazmalarından okunan bir denetim: bir düğümün kaydettiği parça öbür düğüme yeniden
+  gönderilince 204 döner ve o parçanın aralığına hiçbir düğüm yeniden yazmaz. *Kesinti raporları:* koşulduğu commit'i,
+  derlemenin özetini ve sürümünü, tarayıcıyı, WebView2'yi, kesinti kipini ve düğümü kendileri yazar; başka bir derleme
+  gösterildiyse bunu söyler. Küçük borç: bütçe raporları (`measure.ts`) aynı işareti taşımaz.
+- **`main` doğrulandı** (2026-12-13 11:26Z, `198fc186`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). İlk deneme istemci zincirinde durmuştu: üretilen bir dosya yazılamadı (o an başka bir süreçte açıktı); dosya geri alındı ve doğrulama baştan koşuldu.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
