@@ -297,7 +297,8 @@ public static partial class FileEndpoints
     /// ends harmful by the same path as everywhere else (<see cref="FileContentLoss.EndInfectedAsync"/>: the next request
     /// is refused), and a response already started is cut (<see cref="HttpContext.Abort"/>), so no client can take the
     /// shortened body for the whole file. The exception then goes on as before (the server logs it; a response not yet
-    /// started is the framework's 500). Any other failure is untouched.
+    /// started is the framework's 500). A send whose source the store reports unavailable ends quietly
+    /// (<see cref="EndUnavailableSendAsync"/>). Any other failure is untouched.
     /// </summary>
     private static async Task SendWatchedAsync(HttpContext context, RequestDelegate send, bool preview)
     {
@@ -322,6 +323,35 @@ public static partial class FileEndpoints
 
             throw;
         }
+        catch (BlobStoreUnavailableException)
+        {
+            await EndUnavailableSendAsync(context, preview);
+        }
+    }
+
+    /// <summary>
+    /// The send's source failed with the store's "unavailable" (a read over its limit on a silent share, or the share found
+    /// gone): an outage the node already knows about (the store marked the share and wrote its own event), not an unhandled
+    /// exception (m4-share-outage-polish, the lead's decision 1). A response already started is cut
+    /// (<see cref="HttpContext.Abort"/>: the shortened body must never look whole) and counted through the endpoints' 503
+    /// gate (event 4040, one line per second); nothing else is logged for it, and the request ends without an exception, so
+    /// neither the exception handler nor the web server writes a line. A response not started yet (the first read failed)
+    /// answers the same <c>503 unavailable</c> as an open that failed; the headers the file's answer had set (its length,
+    /// its cache rule) are cleared first. Any other failure of the send is untouched (it goes on to the server as before).
+    /// </summary>
+    private static async Task EndUnavailableSendAsync(HttpContext context, bool preview)
+    {
+        DownloadEndpointServices services = context.RequestServices.GetRequiredService<DownloadEndpointServices>();
+        string site = preview ? PreviewSite : DownloadSite;
+        if (context.Response.HasStarted)
+        {
+            services.ShareCut(site);
+            context.Abort();
+            return;
+        }
+
+        context.Response.Clear();
+        await services.ShareUnavailable(site, "read failed").ExecuteAsync(context);
     }
 
     /// <summary>

@@ -69,6 +69,10 @@ public sealed partial class ShareBlobStore : IBlobStore
     // back to its caller, so it never reaches a request.
     private static readonly AsyncLocal<bool> CheckFlow = new();
 
+    // Set by yanki doctor's share check (FileShareDoctorCheck) for the calls of its own async flow (m4-share-outage-polish,
+    // the lead's decision 2): a call of a diagnostic run that exceeds its limit is the run's finding, not the node's state.
+    private static readonly AsyncLocal<bool> DiagnosticFlow = new();
+
     private readonly string? _root;
     private readonly IFileShareStatus? _status;
     private readonly ShareCallWorkers _workers;
@@ -167,6 +171,14 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// lane (<see cref="FileShareProbe"/> calls it first; the change ends with the calling async method).
     /// </summary>
     internal static void EnterCheckLane() => CheckFlow.Value = true;
+
+    /// <summary>
+    /// From here on, the calls the current async flow makes are a diagnostic tool's (<c>yanki doctor</c>'s share check,
+    /// which runs in its own process and writes into the node's log folder): a call over its limit still fails its caller
+    /// with <see cref="BlobStoreUnavailableException"/>, but writes no event 4003 and does not mark the status for it: both
+    /// are the node's statements about the node. The change ends with the calling async method.
+    /// </summary>
+    internal static void EnterDiagnosticFlow() => DiagnosticFlow.Value = true;
 
     /// <summary>Handles this store opened and has not closed yet (writers, readers, and handles that opened late).</summary>
     internal int OpenHandles => Volatile.Read(ref _openHandles);
@@ -723,10 +735,16 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// <summary>
     /// A call exceeded its limit: the share is unavailable from now on, through the path a failed call uses (the finding
     /// is recorded for <c>yanki doctor</c> with the step <see cref="Core.Domain.ShareProbeStep.Timeout"/>); event 4003
-    /// names the call, once per change of the node's known state.
+    /// names the call, once per change of the node's known state. Nothing in a diagnostic flow (<see cref="EnterDiagnosticFlow"/>).
     /// </summary>
     private void ReportTimeout(ShareOperation operation)
     {
+        // Called on the caller's side of the call (ShareCallWorkers, IoAsync), so the caller's flow decides.
+        if (DiagnosticFlow.Value)
+        {
+            return;
+        }
+
         bool changed;
         if (_status is FileShareStatus status)
         {

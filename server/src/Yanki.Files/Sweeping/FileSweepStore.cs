@@ -23,6 +23,11 @@ public sealed record ExpiredUploadSession(
     bool AttachmentExists,
     bool AttachmentPending);
 
+/// <summary>A cancelled upload session not yet past its expiry, as the sweeper reads it.</summary>
+/// <param name="Id">The session id (the keyset's column).</param>
+/// <param name="Kind">File or thumbnail.</param>
+public sealed record CancelledUploadSession(Guid Id, AttachmentKind Kind);
+
 /// <summary>An attachment row one of the sweeper's passes looks at; every key it deletes comes from here.</summary>
 /// <param name="Id">The attachment id (= its upload session id).</param>
 /// <param name="Kind">File or thumbnail.</param>
@@ -75,6 +80,22 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
          WHERE s.expires_at < @cutoff
            AND (s.expires_at > @afterAt OR (s.expires_at = @afterAt AND s.id > @afterId))
          ORDER BY s.expires_at, s.id;
+        """;
+
+    // Cancelled sessions not yet past the expired read's cutoff (m4-share-outage-polish, the lead's decision 3): a cancel
+    // that could not remove its content (the share unavailable at that moment, a writer still holding the object, the
+    // node stopping) leaves its session cancelled, and the sessions pass takes it at its next run instead of at its expiry.
+    // A cancelled session stays cancelled (no statement turns state 2 back, and a complete needs an open one), so neither a
+    // fence nor an age is needed. upload_sessions has no index on state, so the read walks the clustered key from @from:
+    // ids are UUIDv7 stored big-endian (time-ordered); @from is the larger of the id-time of the oldest session that can
+    // still be before its expiry (older ones are the expired read's) and the id just after the page cursor (SeekFrom). One
+    // lower bound, so the seek starts there: with two (the floor and the cursor) the plan seeks on one and filters on the
+    // other, and every page after the first read again from the floor.
+    private const string ReadCancelledSessionsSql = """
+        SELECT TOP (@limit) s.id, s.kind
+          FROM dbo.upload_sessions AS s
+         WHERE s.id >= @from AND s.state = 2 AND s.expires_at >= @cutoff
+         ORDER BY s.id;
         """;
 
     // The fence of an open or cancelled session: once it reads cancelled, a complete (which needs an open session) can no
@@ -231,6 +252,78 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         }
 
         return sessions;
+    }
+
+    /// <summary>The statement of <see cref="ReadCancelledSessionsAsync"/> (its plan is pinned by a test).</summary>
+    internal static string ReadCancelledSessionsStatement => ReadCancelledSessionsSql;
+
+    /// <summary>
+    /// Cancelled sessions whose expiry is at or after <paramref name="cutoff"/> (the expired read takes the others), opened
+    /// at or after <paramref name="openedFrom"/> by their id's time, after <paramref name="after"/> (by id), in id order:
+    /// one range seek of the clustered key from <see cref="SeekFrom"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<CancelledUploadSession>> ReadCancelledSessionsAsync(
+        DateTime cutoff, DateTime openedFrom, SweepCursor after, int limit, CancellationToken cancellationToken)
+    {
+        byte[]? from = SeekFrom(openedFrom, after.Id);
+        if (from is null)
+        {
+            return [];
+        }
+
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using SqlCommand command = Command(ReadCancelledSessionsSql, connection);
+        command.Parameters.Add("@limit", SqlDbType.Int).Value = limit;
+        AddTime(command, "@cutoff", cutoff);
+        command.Parameters.Add("@from", SqlDbType.Binary, 16).Value = from;
+
+        var sessions = new List<CancelledUploadSession>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            sessions.Add(new CancelledUploadSession(ReadId(reader, 0), (AttachmentKind)reader.GetByte(1)));
+        }
+
+        return sessions;
+    }
+
+    /// <summary>
+    /// The one lower bound (inclusive, stored bytes) of the cancelled read's seek: the larger of <see cref="IdFloor"/> of
+    /// <paramref name="openedFrom"/> and the stored id just after <paramref name="afterId"/> (the page cursor; the empty id
+    /// on the first page). Null when no id follows <paramref name="afterId"/>.
+    /// </summary>
+    internal static byte[]? SeekFrom(DateTime openedFrom, Guid afterId)
+    {
+        byte[] floor = IdFloor(openedFrom);
+        byte[] next = MessageIdStorage.ToBytes(afterId);
+        int i = next.Length - 1;
+        while (i >= 0 && ++next[i] == 0)
+        {
+            i--;
+        }
+
+        if (i < 0)
+        {
+            return null; // afterId was the largest id; its successor wrapped to zeros.
+        }
+
+        return next.AsSpan().SequenceCompareTo(floor) > 0 ? next : floor;
+    }
+
+    /// <summary>
+    /// The smallest stored id (RFC 9562 byte order, as <see cref="MessageIdStorage"/> keeps it) of a UUIDv7 made at or after
+    /// <paramref name="time"/>: its 48-bit millisecond timestamp, then zeros.
+    /// </summary>
+    internal static byte[] IdFloor(DateTime time)
+    {
+        long ms = Math.Max(0, new DateTimeOffset(DateTime.SpecifyKind(time, DateTimeKind.Utc)).ToUnixTimeMilliseconds());
+        byte[] bytes = new byte[16];
+        for (int i = 0; i < 6; i++)
+        {
+            bytes[i] = (byte)(ms >> (8 * (5 - i)));
+        }
+
+        return bytes;
     }
 
     /// <summary>

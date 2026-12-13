@@ -52,7 +52,10 @@ public sealed partial class DownloadEndpointServices(
     /// <summary>One line per second for the SQL 503s of both endpoints together (<see cref="DataFailureLog"/>).</summary>
     public LogRateGate UnavailableGate { get; } = new(DataFailureLog.Interval, time);
 
-    /// <summary>One line per second for the share 503s of both endpoints together (event 4040).</summary>
+    /// <summary>
+    /// One line per second for the share 503s of both endpoints together, and for the responses cut because the store
+    /// became unavailable after they started (event 4040).
+    /// </summary>
     public LogRateGate ShareGate { get; } = new(DataFailureLog.Interval, time);
 
     /// <summary>One line per second for the content faults of both endpoints together (event 4041), apart from the 503s.</summary>
@@ -70,11 +73,28 @@ public sealed partial class DownloadEndpointServices(
     {
         if (ShareGate.TryEnter(out long suppressed))
         {
-            LogShareUnavailable(Logger, site, reason, suppressed);
+            LogShareUnavailable(Logger, site, reason, Answered503, suppressed);
         }
 
         return ChatProblems.Unavailable();
     }
+
+    /// <summary>
+    /// Counts a response whose source the store reported unavailable after the response had started (m4-share-outage-polish,
+    /// the lead's decision 1): the caller cuts the connection; this writes event 4040 through the same gate as the 503s of
+    /// both endpoints (one line per second, the rest counted in the next line's <c>Suppressed</c>), nothing per request.
+    /// </summary>
+    internal void ShareCut(string site)
+    {
+        if (ShareGate.TryEnter(out long suppressed))
+        {
+            LogShareUnavailable(Logger, site, CutReason, CutOutcome, suppressed);
+        }
+    }
+
+    private const string Answered503 = "answered 503";
+    private const string CutReason = "read failed after the response started";
+    private const string CutOutcome = "connection cut";
 
     /// <summary>
     /// Logs a stored object that does not match its row (missing, or another length): the request is answered
@@ -90,8 +110,8 @@ public sealed partial class DownloadEndpointServices(
     }
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileDownloadsFirst, Level = LogLevel.Warning,
-        Message = "{Site}: the file share cannot be read ({Reason}), answered 503; {Suppressed} more since the last line.")]
-    private static partial void LogShareUnavailable(ILogger logger, string site, string reason, long suppressed);
+        Message = "{Site}: the file share cannot be read ({Reason}), {Outcome}; {Suppressed} more since the last line.")]
+    private static partial void LogShareUnavailable(ILogger logger, string site, string reason, string outcome, long suppressed);
 
     [LoggerMessage(EventId = Core.Diagnostics.YankiLogEventIds.FileDownloadsFirst + 1, Level = LogLevel.Warning,
         Message = "{Site}: the stored object of attachment {AttachmentId} does not match its row ({Fault}), answered {Answered}; {Suppressed} more since the last line.")]

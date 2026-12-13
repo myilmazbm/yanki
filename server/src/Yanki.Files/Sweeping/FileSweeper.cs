@@ -30,7 +30,8 @@ public sealed record FileSweepPassReport(FileSweepPass Pass, FileSweepOutcome Ou
 /// <remarks>
 /// <para>Rules every pass keeps. <b>The database names what goes</b>: every key deleted is the row's own recorded
 /// <c>object_key</c> (and only when it is exactly <see cref="BlobKeys.Final"/> of the row's id), the temporary key of
-/// an id the database holds, or the final key of a fenced, expired session's id that no row has; the one exception is a
+/// an id the database holds, or the final key of a cancelled (by its cancel, or fenced at its expiry) session's id that no
+/// row has; the one exception is a
 /// listed temporary object that no session or row names and that is older than any session could live. A final file the
 /// listing finds with no row is never deleted by the listing (it is counted and reported).
 /// <b>Content first, then the row</b>, and never share I/O inside a SQL transaction: a row is first claimed in SQL by a
@@ -237,18 +238,39 @@ public sealed partial class FileSweeper(
     /// no complete can still turn it into an attachment), then, when no attachment row has its id, its temporary object
     /// and its id's final key go (a cancelled completed upload's file whose delete the share refused), with the
     /// thumbnails a file that never completed left behind, then the session and its parts. A completed one goes (row
-    /// only; its file is the attachment's) once its attachment's check has written a result.
+    /// only; its file is the attachment's) once its attachment's check has written a result. Then the cancelled sessions
+    /// not yet expired (<see cref="RemoveCancelledSessionAsync"/>): a cancel that could not finish is finished at the next
+    /// run, not at the expiry (docs/operations.md 13.6).
     /// </summary>
-    private Task<FileSweepOutcome> SweepSessionsAsync(Tally tally, CancellationToken cancellationToken)
+    private async Task<FileSweepOutcome> SweepSessionsAsync(Tally tally, CancellationToken cancellationToken)
     {
         DateTime now = Now();
         DateTime cutoff = now - ClockMargin;
-        return PagedAsync(
+        FileSweepOutcome expired = await PagedAsync(
             tally,
             after => sql.ReadExpiredSessionsAsync(cutoff, after, BatchSize, cancellationToken),
             static session => new SweepCursor(session.ExpiresAt, session.Id),
             session => RemoveSessionAsync(session, cutoff, now, cancellationToken),
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+
+        // The two reads share the pass's bound (MaxItemsPerPass): an expired backlog that reached it leaves the cancelled
+        // sessions to the next run, and the cancelled read gets what the expired one left.
+        long seen = tally.Counts.Values.Sum();
+        if (expired == FileSweepOutcome.Partial || seen >= MaxItemsPerPass)
+        {
+            return FileSweepOutcome.Partial;
+        }
+
+        // A session whose expiry is at or after the cutoff was opened at most a lifetime plus the margin ago by its node's
+        // clock; one more margin covers a node whose clock ran behind this one's (an older session is the expired read's).
+        DateTime openedFrom = cutoff - FileContract.UploadSessionLifetime - ClockMargin;
+        return await PagedAsync(
+            tally,
+            after => sql.ReadCancelledSessionsAsync(cutoff, openedFrom, after, BatchSize, cancellationToken),
+            static session => new SweepCursor(DateTime.MinValue, session.Id),
+            session => RemoveCancelledSessionAsync(session, now, cancellationToken),
+            cancellationToken,
+            MaxItemsPerPass - (int)seen).ConfigureAwait(false);
     }
 
     /// <summary>One expired session (public for the tests that interleave other writers between read and removal).</summary>
@@ -272,19 +294,43 @@ public sealed partial class FileSweeper(
             return FileSweepResult.Changed; // Completed meanwhile, or already gone.
         }
 
+        return await RemoveFencedSessionAsync(session.Id, session.Kind, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One cancelled session before its expiry (m4-share-outage-polish, the lead's decision 3; public for the tests). The
+    /// cancel committed the session as cancelled before it touched the share, and a cancelled session never becomes open or
+    /// completed again, so it needs no fence: its content goes as an expired one's does, then the session and its parts.
+    /// If the cancel is still removing the same objects, both deletes find what is left (a delete of a missing object is
+    /// not an error) and the session's row goes once. A share that cannot be reached stops the pass with nothing deleted
+    /// from SQL; a writer still holding the object leaves it for the next run.
+    /// </summary>
+    public async Task<FileSweepResult> RemoveCancelledSessionAsync(CancelledUploadSession session, DateTime now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return await RemoveFencedSessionAsync(session.Id, session.Kind, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The content of a session marked cancelled (by its cancel, or by the expired read's fence), then the session: its
+    /// thumbnails' content (a file that never completed), its temporary object, its id's final key, then the rows.
+    /// </summary>
+    private async Task<FileSweepResult> RemoveFencedSessionAsync(Guid sessionId, AttachmentKind kind, DateTime now, CancellationToken cancellationToken)
+    {
         // An attachment row with the session's id names the temporary object as its content still to be moved: then the
         // object is not this session's to delete, whatever the session's state says (a complete that wrote the row and the
-        // state in two steps). The unstored pass owns it.
-        if (await sql.AttachmentExistsAsync(session.Id, cancellationToken).ConfigureAwait(false))
+        // state in two steps). The unstored pass owns it; a cancelled upload's condemned row is the deleted pass's, and the
+        // session goes at a later run once that row is gone.
+        if (await sql.AttachmentExistsAsync(sessionId, cancellationToken).ConfigureAwait(false))
         {
             return FileSweepResult.Changed;
         }
 
         // A file session that never completed may have a completed thumbnail; it follows the file.
         IReadOnlyList<SweepAttachment> thumbnails = [];
-        if (session.Kind == AttachmentKind.File)
+        if (kind == AttachmentKind.File)
         {
-            thumbnails = await sql.ReadThumbnailsAsync(session.Id, cancellationToken).ConfigureAwait(false);
+            thumbnails = await sql.ReadThumbnailsAsync(sessionId, cancellationToken).ConfigureAwait(false);
             if (thumbnails.Any(static thumbnail => FinalKeyOf(thumbnail) is null))
             {
                 return FileSweepResult.Foreign;
@@ -298,16 +344,16 @@ public sealed partial class FileSweeper(
                 await DeleteContentAsync(thumbnail, cancellationToken).ConfigureAwait(false);
             }
 
-            await store.DeleteAsync(BlobKeys.Temporary(session.Id), cancellationToken).ConfigureAwait(false);
+            await store.DeleteAsync(BlobKeys.Temporary(sessionId), cancellationToken).ConfigureAwait(false);
 
             // A session that completed and was then cancelled may still have its file at the final key when no row has its
             // id any more (a row removed by hand, or by an older build whose cancel deleted rows before content; today's
             // cancel condemns the row and the deleted pass removes content first). The key is made from the database's own
             // id, no row has that id, and a fenced session can never complete again, so nothing can reference that file.
             // The temporary object goes first, so a move still in flight cannot land after.
-            if (session.Id.Version == 7)
+            if (sessionId.Version == 7)
             {
-                await store.DeleteAsync(BlobKeys.Final(session.Id), cancellationToken).ConfigureAwait(false);
+                await store.DeleteAsync(BlobKeys.Final(sessionId), cancellationToken).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is BlobBusyException or BlobInfectedException)
@@ -317,10 +363,10 @@ public sealed partial class FileSweeper(
 
         if (thumbnails.Count > 0)
         {
-            await sql.DeleteOrphanThumbnailsAsync(session.Id, thumbnails, now, cancellationToken).ConfigureAwait(false);
+            await sql.DeleteOrphanThumbnailsAsync(sessionId, thumbnails, now, cancellationToken).ConfigureAwait(false);
         }
 
-        await sql.DeleteFencedSessionAsync(session.Id, cancellationToken).ConfigureAwait(false);
+        await sql.DeleteFencedSessionAsync(sessionId, cancellationToken).ConfigureAwait(false);
         return FileSweepResult.Removed;
     }
 
@@ -735,11 +781,12 @@ public sealed partial class FileSweeper(
         Func<SweepCursor, Task<IReadOnlyList<T>>> read,
         Func<T, SweepCursor> cursorOf,
         Func<T, Task<FileSweepResult>> handle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int bound = MaxItemsPerPass)
     {
         SweepCursor cursor = SweepCursor.Start;
         int seen = 0;
-        while (seen < MaxItemsPerPass)
+        while (seen < bound)
         {
             RequireShare();
             IReadOnlyList<T> page = await read(cursor).ConfigureAwait(false);

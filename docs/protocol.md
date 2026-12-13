@@ -1929,7 +1929,8 @@ isteği) yukarıdaki `404`'ü alır, ek taranamadı (içerik kayboldu) ya da zar
 
 **İptal sırası**: `404`; dosya bir mesaja bağlı, ya da tamamlanmış bir küçük resmin dosyası bir mesaja bağlı → `409 conflict`
 (dosya ve önizlemesi mesajla yaşar; mesaj silinir); iptal (oturum, parçalar ve paydaki dosya kaldırılır; süresi geçmiş yüklemenin
-iptali de) → `204`. Dosyanın iptali küçük resimlerini de (açık ya da tamamlanmış) iptal eder; bağlanmamış dosyanın tamamlanmış küçük
+iptali de) → `204`. Pay o an ulaşılamıyorsa da yanıt `204`'tür ve yükleme o andan iptal edilmiştir; paydaki içeriğini
+sunucu, pay yeniden ulaşılabilir olduktan sonraki ilk temizlik turunda kaldırır. Dosyanın iptali küçük resimlerini de (açık ya da tamamlanmış) iptal eder; bağlanmamış dosyanın tamamlanmış küçük
 resminin iptali dosyanın `hasPreview`'ını kapatır. İptal edilmiş yükleme ve iptal edilmiş dosyanın küçük resimleri sonra her
 istekte `404` alır.
 
