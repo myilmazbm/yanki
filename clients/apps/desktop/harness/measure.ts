@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, release, totalmem, version } from 'node:os';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { desktopRoot, dir, outRoot, shellExe } from './lib.ts';
 
@@ -92,6 +92,28 @@ async function affinity(): Promise<string> {
 
 const exe = readFileSync(shellExe);
 const cargo = readFileSync(join(desktopRoot, 'src-tauri', 'Cargo.toml'), 'utf8');
+const checkoutVersion = /^version = "([^"]+)"/m.exec(cargo)?.[1];
+// The build block cut.ts writes, with the same fields: `DESKTOP_SHELL_EXE` runs another test build (lib.ts), whose commit
+// and version are not the checkout's, and the block says so instead of naming them as if they had made it. Overridden is
+// also true when the file that runs is not the checkout's own test build, however it was named. The path is written
+// relative to the desktop folder, or as the bare file name when it lies outside: a report may be committed, and the
+// repository is public.
+const ownBuild = join(
+  desktopRoot,
+  'src-tauri',
+  'target',
+  'test-run',
+  'release',
+  'yanki-desktop.exe',
+);
+const overridden =
+  process.env.DESKTOP_SHELL_EXE !== undefined ||
+  resolve(shellExe).toLowerCase() !== resolve(ownBuild).toLowerCase();
+const fromDesktop = relative(desktopRoot, shellExe);
+const executable =
+  fromDesktop.startsWith('..') || isAbsolute(fromDesktop)
+    ? `${basename(shellExe)} (outside the checkout)`
+    : fromDesktop.replaceAll('\\', '/');
 const conditions: Record<string, unknown> = {
   recorded,
   note: recorded
@@ -101,8 +123,14 @@ const conditions: Record<string, unknown> = {
   commit: git(['rev-parse', 'HEAD']),
   uncommittedChanges: git(['status', '--porcelain']) !== '',
   build: {
-    kind: 'test build (cargo feature test-run, release profile; target/test-run)',
-    version: /^version = "([^"]+)"/m.exec(cargo)?.[1],
+    kind: overridden
+      ? 'test build named by DESKTOP_SHELL_EXE (cargo feature test-run); its commit and version are unknown to the harness'
+      : 'test build (cargo feature test-run, release profile; target/test-run)',
+    overridden,
+    executable,
+    ...(overridden
+      ? { checkoutCommit: git(['rev-parse', 'HEAD']), checkoutVersion }
+      : { version: checkoutVersion }),
     sha256: createHash('sha256').update(exe).digest('hex'),
     builtAt: statSync(shellExe).mtime.toISOString(),
     differsFromProduct:
@@ -208,7 +236,7 @@ const busiest = samples
   .sort((a, b) => b.cpuPercent - a.cpuPercent)[0];
 console.info(
   [
-    `${recorded ? 'Recorded' : 'Diagnostic'} desktop budgets (${String(conditions.commit).slice(0, 10)}, test build ${String((conditions.build as Record<string, unknown>).version)}):`,
+    `${recorded ? 'Recorded' : 'Diagnostic'} desktop budgets (${String(conditions.commit).slice(0, 10)}, ${overridden ? `another test build: ${executable}` : `test build ${String(checkoutVersion)}`}):`,
     `  start, median of ${String(runs)} warm, window hidden: ${String(verdict.startMedianMs)} ms (limit ${String(LIMIT_START_MS)}); runs ${JSON.stringify((result.warm as { spawnToPaintMs: number }[]).map((w) => w.spawnToPaintMs))}`,
     `  memory window: ${memoryWindow.state}${memoryWindow.reason === undefined ? '' : ` (${memoryWindow.reason})`}, page visibilityState=${String(memoryWindow.visibilityState)}`,
     `  memory after five conversations: private working sets ${String(verdict.memoryPrivateWorkingSetMB)} MB (limit ${String(LIMIT_MEMORY_MB)}), working sets ${String(verdict.workingSetMB)} MB, private bytes ${String(verdict.privateBytesMB)} MB, ${String(memory.processes)} processes`,
