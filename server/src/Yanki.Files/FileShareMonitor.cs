@@ -117,9 +117,13 @@ public sealed partial class FileShareMonitor(
         }
 
         DateTimeOffset now = time.GetUtcNow();
+
+        // A store call over its limit (event 4003) made the share unavailable since the last check: a passing check answers
+        // it with 4001 even when the last check passed too (m4-share-silence).
+        bool timeoutOpen = result.Available && status.TakeOpenTimeout();
         status.Record(result, now);
         bool changed = _lastAvailable != result.Available;
-        if (changed)
+        if (changed || timeoutOpen)
         {
             if (result.Available)
             {

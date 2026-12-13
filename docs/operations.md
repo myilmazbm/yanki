@@ -1891,43 +1891,72 @@ bir ürün değildir: müşterinin var olan dosya sunucusudur. Yalnız `api` ve 
 
 - **Kendi kimliği** (`checkedAs`): `probe/` altında bir dosya oluşturur, yazar, diske boşaltır, yeniden adlandırır, geri okur,
   siler ve süreyi ölçer. Bir adım başarısızsa satır Error'dur ve adımı söyler (`failedStep`: `Root` kök yok ya da erişilemez,
-  `Write`, `Flush`, `Rename`, `Read`, `Delete`); 500 ms'den yavaşsa Warning.
+  `Write`, `Flush`, `Rename`, `Read`, `Delete`; bir çağrı sınırını aşınca `Timeout`, aşağıda); 500 ms'den yavaşsa Warning.
 - **Hizmetin kimliği** (`serviceIdentity`): `doctor` hizmet hesabıyla çalışamaz (gMSA'yla oturum açılmaz). Çalışan düğüm aynı
   denetimi `Yanki:Files:ShareProbeIntervalSeconds`'ta bir (15 sn) kendi kimliğiyle yapar ve sonucu `file_share_checks`'e yazar
   (sonuç değişince ve en az dakikada bir); `doctor` o satırı okur. Hizmetin son denetimi başarısızsa Error, satır yoksa (hizmet
   M4'ten beri hiç çalışmadı) ya da beş dakikadan eskiyse (hizmet çalışmıyor ya da SQL'e yazamıyor) Warning. Düğüm payın
   gittiğini çoğu kez bir dosya çağrısında öğrenir (olay 4010 ya da 4040; `/readyz` hemen `Degraded` olur). Böyle bir çağrı
-  düğümün bildiği durumu "erişilemez"e çevirdiğinde düğüm satırını **o an** yazar (adım `Root`, varsa çağrının hata kodu),
+  düğümün bildiği durumu "erişilemez"e çevirdiğinde düğüm satırını **o an** yazar (adım `Root`, varsa çağrının hata kodu;
+  süresini aşan bir çağrıda adım `Timeout`),
   durum değişiminde bir kez, çağrı başına değil; başarılı bir parçanın yolunda hiçbir şey yapılmaz. Böylece `doctor`, `/readyz`
   503 verirken artık son denetimin eski "OK"unu göstermez (M4'ün laboratuvar kaydında kesintinin 11. saniyesinde göstermişti,
   `docs/m4-measurements.md` §11.3, §11.6). Payın geri geldiğini yine yalnız denetim söyler: bir sonraki geçen denetim satırı
   "erişilebilir"e çevirir (denetim, satırın söylediğinden farklı bir sonuç bulduğunda satırı her zaman yazar).
 
 **Pay düşünce sohbet sürer** (çıkış kriteri 10). Düğümün kendi denetimi başarısız olunca düğüm logu olay **4000**'i
-(Warning) yazar (bir dosya çağrısı payı erişilemez bulunca çağrının satırı 4010 ya da 4040'tır; 4000 sonraki denetimde
-gelir); `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
+(Warning) yazar (bir dosya çağrısı payı erişilemez bulunca çağrının satırı 4010 ya da 4040'tır, süresini aşan bir çağrı ayrıca
+**4003**'ü yazar; 4000 sonraki denetimde gelir); `/readyz` 200 döner ve `files-share` girdisi `Degraded` olur
 (yük dengeleyici düğümü havuzda tutar), yükleme ve indirme uçları 503 verir. Mesajlaşma, `/sync`, arama ve geri kalan her şey
 paya bakmaz. Pay erişilemezken bir denetim geçince olay **4001** (Information; 4000'i kapattığı için Uygulama günlüğüne de
 yazılır, §12.5) yazılır ve dosya uçları yeniden çalışır; 4001 sürecin ilk geçen denetiminde de bir kez yazılır (önceki bir
-sürecin açık bıraktığı 4000'i kapatır; bir 4000'i o düğümün bir sonraki 4001'i kapatır). Bir denetim
-`ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır (ölü bir SMB payında bir dosya çağrısı çok daha
-uzun bloklanabilir). Düğüm bunu bildikten sonra dosya istekleri 503'ü hemen alır; ama yanıt vermeyen bir dosya sunucusunda
-düğüm bir denetim aralığı artı zaman aşımı içinde öğrenir ve **o ana kadar paya dokunan istekler SMB'nin kendi süresi kadar
-bekler**, sonra 503 alır (laboratuvar, 2026-12-13: düğüm 11,9 ve 18,6 sn'de öğrendi; o arada bir indirmenin açılışı 30–33 sn,
-bir yükleme açılışı 18,6 sn, bir parçanın yazması 16,6 sn bekledi ve o parçanın yanıtı yazma hatasından 18 sn daha sonra
-gitti, isteğin tamamı 37 sn; yoldaki bir parça yaklaşık iki SMB beklemesi öder, büyük olasılıkla ikincisi ölü paydaki dosyanın
-kapatılmasıdır; aynı anda en çok iki bekleyen dosya isteğiyle sohbet ve
-`/readyz` etkilenmedi, `docs/m4-measurements.md` §12.2). Düğüm paydaki dosyayı eşzamanlı açar: bekleyen her istek bu sürede
-iş parçacığı havuzundan bir iş parçacığı tutar. Meşgul bir düğümde sessiz bir dosya sunucusu karşısında aynı anda çok sayıda
-dosya isteğinin sohbeti ve hazır olmayı etkilemediği gösterilmedi (laboratuvarda iki istekle `/readyz` bir an yarım saniye
-sürdü). `doctor`'ın kendi kimliğiyle denetiminin süre sınırı yoktur: aynı durumda 7–10 sn
-bekleyip `Root` dedi. Denetimin SQL'e yazılamaması olay **4002**'dir; düğümün
-davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning verir; o
-düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yoktur, §14.4).
+sürecin açık bıraktığı 4000'i kapatır; bir 4000'i ya da 4003'ü o düğümün bir sonraki 4001'i kapatır). Bir denetim
+`ShareProbeTimeoutSeconds`'tan (5 sn) uzun sürerse de pay erişilemez sayılır. Denetimin SQL'e yazılamaması olay **4002**'dir;
+düğümün davranışını değiştirmez. Pay ayarlanmamışsa dosyalar o düğümde kapalıdır, `/readyz` sağlıklıdır, `doctor` Warning
+verir; o düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yoktur, §14.4).
+
+**Yanıt vermeyen dosya sunucusu.** Susan bir sunucuda SMB bir dosya çağrısını kendi süresince bekletir (laboratuvar,
+2026-12-13: indirme açılışı 30–33 sn, yükleme açılışı 18,6 sn, parçanın yazması 16,6 sn; `docs/m4-measurements.md` §12.2).
+Bu yüzden düğümün paya giden her eşzamanlı dosya sistemi çağrısı (oluşturma, açma, bilgi, yerine alma, silme, listeleme,
+diske boşaltma, kapatma) isteğin iş parçacığında değil, deponun **kendi işçilerinde** koşar; işçi sayısı
+`Yanki:Files:ShareCallWorkers`'tır (16). Açık bir dosyada okuma ve yazma iş parçacığı tutmayan G/Ç'dir, her çağrı en çok
+1 MiB. Her çağrının bir **sınırı** vardır, denetimin kendi zaman aşımı (`ShareProbeTimeoutSeconds`, 5 sn):
+
+- Sınırı aşan ilk çağrı isteğe **o an** 503 verdirir ve payı **o an** erişilemez yapar: düğüm `file_share_checks` satırını
+  hemen yazar (`failedStep: Timeout`), olay **4003** (Warning) hangi çağrının aştığını söyler (durum değişiminde bir kez).
+  Sonraki istekler paya dokunmadan 503'ü hemen alır.
+- Boş işçi bulamayan çağrı iş parçacığı tutmadan en çok aynı süre bekler, sonra 503 alır; payı işaretlemez (paya
+  sorulmadı). Yani paya dokunan bir istek susan bir sunucuda en çok iki sınır (5 + 5 sn) bekler, düğüm kesintiyi
+  denetimden önce, ilk aşan çağrıda öğrenir.
+- Susan sunucu en çok işçi sayısı kadar iş parçacığı tutar, iş parçacığı havuzundan hiçbirini. Bloklanmış çağrı dosya
+  sistemi dönene kadar işçisinde kalır; geç dönen sonucu atılır: geç açılan dosya kapatılır, geç gelen bir hata payı
+  yeniden işaretlemez (arada bir denetim payı erişilebilir bulmuş olabilir). Pay yalnız bir denetim geçince erişilebilir
+  olur, bir çağrı onu hiçbir zaman erişilebilir yapmaz.
+- Pay bilinen kesintideyken dosyanın kapatılması beklenmez (yoldaki parçanın §12.2'deki ikinci SMB beklemesi yoktur).
+- **Yavaş ama yaşayan pay:** 1 MiB'lık bir okuma ya da yazma veya bir parçanın (8 MiB) diske boşaltılması 5 sn'yi aşarsa
+  pay erişilemez sayılır; yani düğümle dosya sunucusu arasında saniyede yaklaşık 1,6 MiB'tan yavaş bir bağlantı (diske
+  boşaltma, istemci önbelleği parçanın tamamını tutmuşsa) susan bir sunucu gibi görünür. Böyle bir bağlantıda
+  `ShareProbeTimeoutSeconds` büyütülür (sınır onunla birlikte büyür).
+- İşçi sayısının sağlıklı paydaki bedeli (bu makinede yerel klasörle ölçüldü): bir açma ya da kapatma işçiye geçerken
+  yaklaşık 20 µs ekler (açma+kapatma 21–32 µs'ten 60–62 µs'e), aynı anda gelen 200 açma+kapatma 4–7 ms yerine 6–9 ms'de
+  biter; 100 MiB'lık yükleme ve indirmenin uçtan uca süresi ölçüm saçılımının içinde değişmedi. SMB'de bir açma bir ağ
+  gidiş-dönüşüdür (yerel ağda yarım milisaniye ve üstü); 16 işçi saniyede binlerce çağrı taşır.
+
+Yerelde gösterildi (2026-12-13, tek düğüm, gerçek SQL, yerel klasör deponun kendi çağrılarında susan bir SMB sunucusu gibi
+bekletilerek, `ShareSilenceTests`): 20 sn'lik sessizliğe aynı anda 50 ve 200 dosya isteği (indirme açılışı, yükleme açılışı,
+yoldaki parça) girince, bu değişiklikten önce sohbetin gönderim onayı en çok 10,5 ve 16,4 sn, `/readyz` en çok 8,0 ve 13,3 sn
+sürdü, havuzun kuyruğu 50 ve 157'ye çıktı ve dosya istekleri sessizlik bitene kadar (20 sn) bekledi; sonra onay en çok 2 ve
+23 ms, `/readyz` en çok 1 ms, kuyruk en çok 4, her dosya isteği 5,0–5,1 sn'de 503 aldı ve depo en çok 16 iş parçacığı tuttu.
+Laboratuvarda çok istekli bir tekrar henüz yapılmadı.
+
+`doctor`'ın kendi kimliğiyle denetimi de aynı depodan geçer: her çağrısı aynı sınırla koşar, susan bir sunucuda en geç
+iki sınırda `Timeout` der (bu değişiklikten önce sınırsızdı; laboratuvarda 7–10 sn bekleyip `Root` demişti).
 
 ### 13.3 Pay kesintisinde ne olur
 
-- Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. İstemci kesinti boyunca
+- Süren yüklemeler 503 alır; kaydedilmiş parçalar SQL'dedir, pay dönünce yükleme kaldığı yerden sürer. Yanıt vermeyen bir
+  sunucuda o anda paya dokunan istek 503'ü en çok iki çağrı sınırında (5 + 5 sn) alır, düğüm kesintiyi öğrendikten sonra
+  hemen (§13.2, "Yanıt vermeyen dosya sunucusu"). İstemci kesinti boyunca
   dosya baytı göndermez (`docs/protocol.md` "Yükleme (T8)", **Pay beklerken**): ilk 503'ü almış parça bir kez gitmiştir; sonra
   bekleyen her yükleme geri çekilmenin aralığında yüklemenin durumunu sorar: aralık yaklaşık 1 sn'den başlar, her soruda iki
   katına çıkar, azami aralığa (30 sn ±%20) varır ve orada kalır; bir parça ya da tamamlama geçince yeniden kısadan başlar.
@@ -1937,10 +1966,11 @@ düğümde `files-scanner` satırı da en çok Warning'dir (tarayacak dosya yokt
   `docs/m4-measurements.md` §11.3): soru iki tarafa da parça baytı ödetmez, birkaç saniyelik bir kesinti kişiye birkaç saniyede
   döner, uzun bir kesinti yarım dakikada bir küçük istektir. Bu soru düğümde her
   zamanki tek SQL okumasıdır ve düğümün bildiği pay durumuyla yanıtlanır, paya bakmaz. Pay dönünce düğüm bunu çoğu kez bir denetim
-  aralığında (§13.2) öğrenir. Yanıt vermeyen bir sunucu geri geldiğinde daha uzun sürebilir: SMB'de hâlâ bloklanmış bir denetim
-  varken düğüm yenisini başlatmaz ve payı erişilemez tutar; o denetimin SMB çağrısı dönene kadar (sınırı SMB'nin kendi zaman
-  aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı daha (laboratuvar, 2026-12-13: 5,0 ve 26,5 sn,
-  `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  aralığında (§13.2) öğrenir. Yanıt vermeyen bir sunucu geri geldiğinde daha uzun sürebilir: denetimin çağrıları da deponun
+  işçilerinde ve sınırla koşar, yani bloklanmış bir çağrı denetimi değil yalnız bir işçiyi tutar; ama susan sunucu deponun
+  **bütün** işçilerini tutuyorsa (çok sayıda eşzamanlı istek) denetim boş işçi bulamaz ve geçemez, ta ki bloklanmış bir
+  çağrı dönene kadar (sınırı SMB'nin kendi zaman aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı
+  daha (bu değişiklikten önceki laboratuvar turu, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2); istemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.
@@ -2060,7 +2090,7 @@ koduna aittir.
 
 | Aralık | Sahibi | Kullanılan | Ayrıntı |
 |---|---|---|---|
-| 4000–4009 | Dosya payının denetimi | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil) | §13.2 |
+| 4000–4009 | Dosya payının denetimi ve deposu | 4000 pay erişilemez, 4001 pay erişilebilir (sürecin ilk geçen denetiminde bir kez, sonra yalnız bir 4000'den ya da 4003'ten sonra; Uygulama günlüğüne de gider), 4002 denetim SQL'e yazılamadı (dosya çağrısının bulduğu kesintinin kaydı dahil), 4003 (Warning) bir dosya çağrısı sınırını aştı, pay erişilemez sayıldı (çağrıyı adlandırır; durum değişiminde bir kez) | §13.2 |
 | 4010–4039 | Yükleme | 4010 (Warning) yükleme sırasında pay hatası (`503` ya da süpürücüye kalır), 4011 (Error) tamamlama kayıtlı bir yüklemenin ne geçici ne son dosyasını buldu ve pay ikinci bakışta yanıt veremedi (`503`; pay yanıt verirken içerik yoksa yükleme biter ve 4321 yazılır, §13.3), 4012 (Information) gövdesi 30 sn hiç ilerlemeyen bir parça isteği kesildi (hiçbir şey kaydedilmedi, istemci parçayı yeniden gönderir; saniyede en çok bir satır, bastırılanların sayısıyla; sayacı `yanki.files.upload.stalled_parts{kind}`, dakikalık serisi `files.upload_stalled_parts`) | `docs/protocol.md` "Yükleme (T8)", "Durgun parça" |
 | 4040–4069 | İndirme ve önizleme | 4040 pay okunamadı (`503`), 4041 paydaki nesne satırıyla uyuşmuyor | §10 |
 | 4070–4099 | Süpürücü | 4070 geçiş durdu, 4071 geçiş kaldırdı/onardı, 4072 satırsız son dosyalar, 4073 çözülemeyen nesneler | §13.6 |

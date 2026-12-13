@@ -15,6 +15,7 @@ public sealed class FileShareStatus : IFileShareStatus
     private TimeSpan? _latency;
     private FileShareProbeResult? _last;
     private FileShareProbeResult? _callOutage;
+    private bool _timeoutOpen;
     private TaskCompletionSource _callOutageSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <inheritdoc />
@@ -88,6 +89,7 @@ public sealed class FileShareStatus : IFileShareStatus
             }
 
             _state = FileShareState.Unavailable;
+            _timeoutOpen |= step == ShareProbeStep.Timeout;
             _callOutage = new FileShareProbeResult(
                 false,
                 step,
@@ -139,6 +141,20 @@ public sealed class FileShareStatus : IFileShareStatus
             }
 
             return found;
+        }
+    }
+
+    /// <summary>
+    /// True once after a store call over its limit made the share unavailable (the store's event 4003): the next passing
+    /// check answers it with 4001, as it answers the monitor's own 4000 (m4-share-silence).
+    /// </summary>
+    internal bool TakeOpenTimeout()
+    {
+        lock (_gate)
+        {
+            bool open = _timeoutOpen;
+            _timeoutOpen = false;
+            return open;
         }
     }
 
