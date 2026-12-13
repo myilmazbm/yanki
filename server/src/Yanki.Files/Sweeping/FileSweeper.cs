@@ -253,16 +253,24 @@ public sealed partial class FileSweeper(
             session => RemoveSessionAsync(session, cutoff, now, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
+        // The two reads share the pass's bound (MaxItemsPerPass): an expired backlog that reached it leaves the cancelled
+        // sessions to the next run, and the cancelled read gets what the expired one left.
+        long seen = tally.Counts.Values.Sum();
+        if (expired == FileSweepOutcome.Partial || seen >= MaxItemsPerPass)
+        {
+            return FileSweepOutcome.Partial;
+        }
+
         // A session whose expiry is at or after the cutoff was opened at most a lifetime plus the margin ago by its node's
         // clock; one more margin covers a node whose clock ran behind this one's (an older session is the expired read's).
         DateTime openedFrom = cutoff - FileContract.UploadSessionLifetime - ClockMargin;
-        FileSweepOutcome cancelled = await PagedAsync(
+        return await PagedAsync(
             tally,
             after => sql.ReadCancelledSessionsAsync(cutoff, openedFrom, after, BatchSize, cancellationToken),
             static session => new SweepCursor(DateTime.MinValue, session.Id),
             session => RemoveCancelledSessionAsync(session, now, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        return expired == FileSweepOutcome.Partial ? expired : cancelled;
+            cancellationToken,
+            MaxItemsPerPass - (int)seen).ConfigureAwait(false);
     }
 
     /// <summary>One expired session (public for the tests that interleave other writers between read and removal).</summary>
@@ -773,11 +781,12 @@ public sealed partial class FileSweeper(
         Func<SweepCursor, Task<IReadOnlyList<T>>> read,
         Func<T, SweepCursor> cursorOf,
         Func<T, Task<FileSweepResult>> handle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int bound = MaxItemsPerPass)
     {
         SweepCursor cursor = SweepCursor.Start;
         int seen = 0;
-        while (seen < MaxItemsPerPass)
+        while (seen < bound)
         {
             RequireShare();
             IReadOnlyList<T> page = await read(cursor).ConfigureAwait(false);

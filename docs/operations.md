@@ -2209,7 +2209,9 @@ düğümün saatiyle yazılır; süpürücü her ömre bir saat ekler, saati bir
 silmez (bekleme süresi bir ömür değil, silinmiş bir mesajın olgusudur; ona pay eklenmez).
 
 **Yük.** Her geçiş yalnız kendi süzgeçli indeksinin aralığını okur, 100'lük sayfalarla, nesneleri tek tek işler, sayfalar
-arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır. 5.000 nesne, nesne başına iki dört
+arasında 100 ms bekler ve bir turda en çok 5.000 nesneye bakar; kalanı sonraki tura kalır (oturum turunun iki okuması,
+süresi geçmiş ve süresi geçmemiş iptal edilmiş oturumlar, bu sınırı paylaşır: süresi geçmişler sınıra ulaşırsa iptal
+edilmişler sonraki tura kalır). 5.000 nesne, nesne başına iki dört
 pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'daki bir payda yaklaşık bir dakikadır. Zararlı
 dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
 aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Süresi geçmemiş iptal
