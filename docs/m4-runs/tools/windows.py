@@ -265,9 +265,10 @@ def line8(raw, label, names, meta):
                                'figure docs/m4-measurements.md 3.4 quotes for "the minute before the traffic": that '
                                'interval is minuteBeforeTraffic',
                 'minuteBeforeTraffic': '[trafficStartUtc - 60 s, trafficStartUtc) from the committed load report; not '
-                                       'judged; summarized for the engine figure 3.4 quotes for "the minute before the '
-                                       'traffic" (M0-M6, 0.06-0.10 logical processors). The figures here do not give '
-                                       'that range: tools/README.md, "Yazılı yargıyla ayrıldığı yerler"',
+                                       'judged; the engine figure 3.4 quotes for "the minute before the traffic" '
+                                       '(M0-M6) is antimalwareEngineLp.meanWithUnlistedAsZero here (corrected '
+                                       '2026-12-13; the first writing\'s 0.06-0.10 could not be re-derived): '
+                                       'tools/README.md, "Yazılı yargıyla ayrıldığı yerler"',
                 'warmUp': 'the record judges two windows per run (upload phase, rest of the steady window); the '
                           'warm-up is not judged',
             }[wname]

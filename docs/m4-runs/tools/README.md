@@ -53,7 +53,9 @@ tanımlar.
   koşularında (7) motor için istisna yoktur.
 - Pencereler: satır 8'de yükleme evresi `[nominalFromUtc, phaseToUtc)` ve kararlı pencerenin geri kalanı (iki parça);
   ısınma yargılanmaz. Masaüstünde beş ılık açılış birlikte (`startup-warm-0:before`'dan `startup-warm-4:after`'a) yargılanır;
-  her açılış ayrıca ve bellek penceresi (`startup-warm-4:after`'dan "after the run"a) yalnız özetlenir, kayıt onları yargılamaz.
+  her açılış ayrıca ve bellek penceresi (`startup-warm-4:after`'dan "after the run"a) yalnız özetlenir, kayıt onları yargılamaz
+  (kural bellek penceresine uygulanmaz: kaydın 7'si, planın "Kapanış denetiminin düzeltmeleri" girdisi, karar 3; özetin
+  `ruleWouldSay`'i yalnız bilgidir).
 - `t` damgalı bir örnek (t − 5 sn, t] aralığını kapsar ve örtüştüğü her pencereye girer (3.4). Bir sürecin iki örneği en çok
   6 sn arayla ise ardışıktır; ardışıklık pencerenin kendi örneklerinde aranır.
 - Bizim süreçler: satır 8'de süreç kimliğiyle (SQL, iki arama süreci, sürücü, `load` ve bütün alt süreçleri, örnekleyiciler).
@@ -69,15 +71,16 @@ Hükümlerin hiçbiri değişmez; sayıların bir kısmı değişir. Nedenleri:
 - `validity.py` bizim süreçleri yalnız adla ayırır (`node`, `msedgewebview2`, `powershell`, `WmiPrvSE` maskeden bağımsız
   bizimdir); `windows.py` ad ve maskeyle.
 
-Kaydın yazdığı sayılardan özetlerle ayrılanlar (2026-12-13'te bilinen; kayıt değiştirilmedi, düzeltmesi liderindir):
+Kaydın ilk yazımındaki sayılardan özetlerle ayrılanlar. Hükümleri değiştirmezler; kayıt 2026-12-13'te hepsini düzeltti ya da
+hangi okumayla yazıldığını söyledi (planın "Kapanış denetiminin düzeltmeleri" girdisi, kararlar 1 ve 5; son sütun):
 
-| Kayıtta | Kaydın sayısı | Özetin örtüşme okuması | Damgası içeride | Nedeni |
-|---|---|---|---|---|
-| 7, h03'ün açılışlarında `vmmem` | ardışık beş örnek 1,01–1,14 | yedi örnek 1,01–1,16 | altı örnek 1,01–1,14 | `validity.py`'nin attığı örnekler beştir (1,01–1,10): ilk ≥ 1 örnek (1,14) öncesi 1'in altında olduğu için o listeye girmez, ama ardışık dizinin parçasıdır; örtüşmede sondaki örnek (1,16) eklenir |
-| 7, `MsMpEng` en yükseği m01 / m02 / m03 | 0,29 / 0,30 / 0,32 | 0,32 / 0,39 / 0,35 | 0,29 / 0,30 / 0,32 | sondaki örnek |
-| 7, `MsMpEng` en yükseği h01 / h04 | 0,26 / 0,27 | 0,28 / 0,28 | 0,26 / 0,27 | sondaki örnek (h02'de ikisi de 0,27) |
-| 7, 0-23'ün toplam yükü m01 / m02 / m03 | 0,5–2,8 / 1,0–2,2 / 0,4–1,7 | 0,47–2,83 / 0,97–2,88 / 0,38–2,69 | — | m01: yuvarlama. m02'nin 2,88'i (21:16:39Z) ve m03'ün 2,69'u (21:17:57Z) busiest listesi boş satırlardır, `cpusum.py` onları atladı; o satırlarda hiçbir süreç listelenmedi |
-| 3.4, motorun "trafikten önceki dakikada" ortalaması (M0–M6) | 0,06–0,10 | listelenmeyen örnek 0 sayılarak 0,11–0,18; listelenen örneklerin ortalaması 0,40–0,69 | 0,09–0,15; 0,42–0,81 | özetlerde `minuteBeforeTraffic` (`[trafficStartUtc − 60 sn, trafficStartUtc)`). Sürücünün sessiz dakikasında (`quietMinute`, yükten önceki ayrı aralık) motor hiç listelenmedi (0,0). Kaydın aralığı hiçbir özetten çıkmıyor |
+| Kayıtta | Kaydın ilk sayısı | Özetin örtüşme okuması | Damgası içeride | Nedeni | Kayıtta şimdi (2026-12-13) |
+|---|---|---|---|---|---|
+| 7, h03'ün açılışlarında `vmmem` | ardışık beş örnek 1,01–1,14 | yedi örnek 1,01–1,16 | altı örnek 1,01–1,14 | `validity.py`'nin attığı örnekler beştir (1,01–1,10): ilk ≥ 1 örnek (1,14) öncesi 1'in altında olduğu için o listeye girmez, ama ardışık dizinin parçasıdır; örtüşmede sondaki örnek (1,16) eklenir | düzeltildi: altı örnek 1,01–1,14, örtüşmeyle yedi, en çok 1,16 |
+| 7, `MsMpEng` en yükseği m01 / m02 / m03 | 0,29 / 0,30 / 0,32 | 0,32 / 0,39 / 0,35 | 0,29 / 0,30 / 0,32 | sondaki örnek | açıklandı: sayılar kalır, kayıt damgası içeride okunduklarını ve örtüşme tepelerini yazar |
+| 7, `MsMpEng` en yükseği h01 / h04 | 0,26 / 0,27 | 0,28 / 0,28 | 0,26 / 0,27 | sondaki örnek (h02'de ikisi de 0,27) | açıklandı (bir üstteki gibi) |
+| 7, 0-23'ün toplam yükü m01 / m02 / m03 | 0,5–2,8 / 1,0–2,2 / 0,4–1,7 | 0,47–2,83 / 0,97–2,88 / 0,38–2,69 | 0,47–2,83 / 0,97–2,88 / 0,38–2,69 | m01: yuvarlama. m02'nin 2,88'i (21:16:39Z) ve m03'ün 2,69'u (21:17:57Z) busiest listesi boş satırlardır, `cpusum.py` onları atladı; o satırlarda hiçbir süreç listelenmedi | m02 ve m03 düzeltildi (0,97–2,88, 0,38–2,69); m01 kalır |
+| 3.4, motorun "trafikten önceki dakikada" ortalaması (M0–M6) | 0,06–0,10 | listelenmeyen örnek 0 sayılarak 0,11–0,18; listelenen örneklerin ortalaması 0,40–0,69 | 0,09–0,15; 0,42–0,81 | özetlerde `minuteBeforeTraffic` (`[trafficStartUtc − 60 sn, trafficStartUtc)`). Sürücünün sessiz dakikasında (`quietMinute`, yükten önceki ayrı aralık) motor hiç listelenmedi (0,0). İlk yazımın aralığı hiçbir özetten çıkmıyor ve onu veren betik yok | düzeltildi: 0,11–0,18 (damgası içeride 0,09–0,15), tanımıyla |
 
 L0'a kayıt kuralı uygulamadı (3.4): özeti kuralın bu betikteki sonucunu yazar, kaydın hükmü olarak değil
 (`verdict`: "not judged by the record ...", evrelerde `verdictNote`); `judge.py` de L0'ı öyle basar.
@@ -92,10 +95,11 @@ L0'a kayıt kuralı uygulamadı (3.4): özeti kuralın bu betikteki sonucunu yaz
   altındaysa ≥ 1 bir yabancı süreç dışarıda kalmamıştır.
 - 5 sn'den kısa yaşayan bir süreç örnekleyicide görünmez (yükü iki satırı arasında ölçülür); masaüstü açılışlarında
   kabuğun kendi yükü bu yüzden çoğunlukla görünmez, `busy0to23Lp` onu görür.
-- Satır 2'nin kesinti koşuları (6) örneklerden yargılanmadı ve özetleri yoktur. Kayıt onlar için yalnız "ilk koşu kuralı bu
-  akışlara uygulanmaz" der; yabancı süreç kuralının onlara uygulanıp uygulanmadığını söylemez. Bu, liderin kararıdır
-  (2026-12-13'te açık). Tablonun "yanında en yüksek yabancı yük" sütunu `foreign.py`'den gelir ve yalnız dört ada bakar.
-  Kural koşunun tamamına, düzeneğin maskesi (`0xFFFFFF`) dışındaki her sürece (`sqlservr`, `System` hariç) uygulansaydı:
-  w02 (`svchost` 1,08; `vmmem`'in 1,02 ve 1,78'i ardışık değil), w03 (`svchost` 1,07) ve s02 (`svchost` 1,02; `vmmem` 18
-  örnekte 1,68–2,38) atılırdı; öteki dokuzunda ≥ 1 yabancı örnek yoktur. Kesinti akışlarının yargılanacak bir penceresi
-  tanımlı değildir; bu okuma koşunun tamamınındır.
+- Satır 2'nin kesinti koşuları (6) örneklerden yargılanmadı ve özetleri yoktur: liderin kararıyla yabancı süreç kuralı
+  kesinti akışlarına uygulanmaz (kaydın bölüm 6'sı, nedeniyle; planın "Kapanış denetiminin düzeltmeleri" girdisi, karar 2,
+  2026-12-13). Tablonun "yanında en yüksek yabancı yük" sütunu `foreign.py`'den gelir ve yalnız dört ada bakar. Kural
+  koşunun tamamına, düzeneğin maskesi (`0xFFFFFF`) dışındaki her sürece (`sqlservr`, `System` hariç) uygulansaydı: w02
+  (`svchost` 1,08; `vmmem`'in 1,02 ve 1,78'i ardışık değil), w03 (`svchost` 1,07) ve s02 (`svchost` 1,02; `vmmem` 18
+  örnekte 1,68–2,38) atılırdı; öteki sekiz koşunun (d01–d05, w01, w04, w05) örneklerinde ≥ 1 yabancı örnek yoktur. s02'nin iki yüzeyi tek bir örnek dosyasındadır ve
+  ≥ 1 örneklerin damgaları web yüzeyinin süresindedir. Kesinti akışlarının yargılanacak bir penceresi tanımlı değildir; bu
+  okuma koşunun tamamınındır ve kaydın hükmü değildir.
