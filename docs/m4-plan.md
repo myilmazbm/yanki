@@ -2346,6 +2346,23 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      ve yerel veri denetlenir) ve 5. satırın o ayağı adlı sapma olur.
   5. *Bir sürüm bir kez yayımlanır* (laboratuvarda olumsuz ve olumlu tur iki sürüm ister): tasarımdır, yalnız bir sonraki
      tur için nottur.
+- **Karar (2026-12-13, lider): `m4-share-silence`'ın (a) açık noktası laboratuvarı beklemez, tasarımla kapatılır**
+  (paket `m4-share-writes`). Açık tutamaktaki okuma ve yazmayı başlatan çağrı da deponun işçisinden yapılır; Windows çağrıyı
+  bekletmeden döndürürse işçi hemen boşalır, bekletirse bekleyen deponun işçisidir, sınırı vardır ve isteğin iş parçacığı
+  tutulmaz. Gerekçe: dosyayı uzatan yazmanın susan bir SMB sunucusunda nasıl davrandığını bir laboratuvar turuyla öğrenmek,
+  "bekletiyor" çıkarsa aynı değişikliği ve ikinci bir turu gerektirir; değişikliğin bilinen bedeli çağrı başına yaklaşık
+  20 µs'dir (1 MiB'lık okuma ya da yazma başına bir işçi geçişi). Paket bedeli ölçer (100 MiB'lık yükleme ve indirme, yazmaya
+  da gecikme eklenmiş yoğun yük) ve kapıyı zorla açan bir sınamayla (başlatan çağrının kendisi bekler) hiçbir havuz iş
+  parçacığının tutulmadığını gösterir. Gerçek bir susan SMB sunucusunun çok istekle görülmesi yine laboratuvarın işidir ve
+  M4'ün kapanışından önceki son laboratuvar girişlerine kalır; pay oluşturmak gerektirir (SQL makinesinde Windows'un eklediği
+  paylaşım kuralları duruyor: yeni bir pay kural eklemez, öncesi ve sonrası listeyle doğrulanır; sahibin "kaldırın" yanıtı
+  gelirse tur bittikten sonra hepsi birlikte kaldırılır).
+- **CI `542ebbb4`'te kırmızıydı: bir sınamanın zamanlama alt sınırı** (2026-12-13; masaüstü iş akışı yeşildi). Düşen tek
+  sınama yeni depo sınamalarından biriydi (`ShareBlobStoreSilenceTests`, "boş işçi bulamayan çağrı"): çağrının 300 ms'lik
+  sınırdan **önce** yanıtlanmadığını tam 300 ms'ye göre denetliyordu ve koşucuda 298,99 ms ölçtü. Çalışma zamanının
+  zamanlayıcıları sistemin tik'leriyle, sınama yüksek çözünürlüklü saatle sayar; ürün davranışı değişmedi. Aynı alt sınır dört
+  yerdeydi; dördü de 50 ms'lik payla denetler (sınırı hiç beklemeyen bir yanıt yine düşer). Lider düzeltti (yalnız sınama
+  dosyası), sınıf yerelde üç kez geçti. Yerel doğrulama bunu yakalamadı: aynı sınama bu makinede hep geçmişti.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
