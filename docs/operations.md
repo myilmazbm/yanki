@@ -2106,9 +2106,12 @@ SMB'nin süresince tutardı); `probe/` altında kalan 4 KiB'lık nesne zararsız
   bloklanmışsa sonraki denetimler çalışamaz (durumu değiştirmezler, pay erişilemez kalır), ta ki o çağrı dönene kadar
   (sınırı SMB'nin kendi zaman aşımıdır, `ShareProbeTimeoutSeconds` değil), sonra en çok bir denetim aralığı
   daha (bu değişiklikten önceki laboratuvar turu, 2026-12-13: 5,0 ve 26,5 sn, `docs/m4-measurements.md` §12.2). Bloklanmış
-  bir denetim olmadan da bir aralıktan uzun sürebilir: laboratuvarın çok istekli turunda kural kalktığında denetimin işçisi
-  boştaydı, düğüm dönüşü yine 15,1 ve 25,9 sn sonra öğrendi; dönüşten sonraki ilk denetim de geçmeyebilir, nedeni logda
-  görünmez (`docs/m4-measurements.md` §15.4). İstemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
+  bir denetim olmadan da sunucu döndükten sonraki ilk denetim geçmeyebilir, büyük olasılıkla SMB istemcisi sunucuya henüz
+  yeniden bağlanmadığı için (laboratuvarda açık tutamaklar kural kalktıktan 19 ve 39 sn sonra yeniden bağlandı,
+  `docs/m4-measurements.md` §15.2); düğüm dönüşü ondan sonraki ilk geçen denetimde öğrenir. Laboratuvarın çok istekli
+  turunda denetimin işçisi boştaydı: bir koşuda kural kalktıktan 0,1 sn sonraki denetim geçmedi ve dönüş bir aralık sonra
+  (15,1 sn) öğrenildi, ötekinde 10,9 sn sonraki denetim de geçmedi ve dönüş 25,9 sn sürdü (§15.4). Geçmeyen denetimin adımı,
+  durum değişmediği için logda yazmaz. İstemci de bir bekleme aralığında (uzun kesintide en çok 30 sn; pay yeni gidip geldiyse en çok
   16 aralıkta); parça o zaman bir kez daha gider. Üç saatlik bir kesintide
   bekleyen bir 8 MiB parça için: istemci parçayı bir kez (8 MiB) ve yaklaşık 360 durum isteği gönderir (her biri yalnız
   başlıklar), düğüm yaklaşık 360 küçük JSON yanıtı ve 360 SQL okuması öder; parçanın gövdesini her aralıkta yeniden okuyup özetlemez.

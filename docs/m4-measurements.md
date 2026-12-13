@@ -2400,10 +2400,17 @@ hızlarında koştu (yükteki hızlarından iyi, çünkü dosya yükü durdu); d
 kendiliğinden sürdü. 12.2'de 16–37 sn bekleyen istekler burada en geç 6 sn'de yanıt aldı. (2) **Geliştirme makinesinin
 bloklanan deposundan farkları:** SMB'nin kendisi bağlantının kopmasından yaklaşık 33–35 sn sonra bütün bekleyen çağrıları 53
 ile bitirdi, deponun iş parçacıkları sessizliğin tamamı boyunca değil, +35 sn'ye kadar tutuldu; ondan sonra Windows çağrıların
-çoğuna 53'ü hemen verdi (`doctor` 89. sn'de 200–300 ms'de `Root`), ama denetimin işçisi sessizlik boyunca birkaç kez yeniden
-yaklaşık 11 sn bloklandı ((a) +67…+78 ve +112…+123 sn, (b) +77…+88 ve +122…+133 sn); kural kalkarken boştaydı. (b)'de dönüş yine de bir
-denetim aralığından uzun sürdü (25,9 sn): kural kalktıktan sonra en az bir denetim geçmedi, nedeni logda görünmez; `docs/operations.md`
-13.3 buna göre düzeltildi. (3) **Gövdesi akan indirmeler 503 alamaz**, bağlantıları sınırda kesildi; her biri düğüm logunda üç
+çoğuna 53'ü hemen verdi (`doctor` 89. sn'de 200–300 ms'de `Root`), ama denetimin işçisi sessizlik boyunca iki kez daha 8–15
+sn bloklandı. Denetimler sabit 15 sn'lik düzende başlar (4000 ve 4001 hep saniyenin x1,6 ya da x6,6'sında; başlamanın kendisi
+logda yazmaz, düzenden çıkarıldı). İşçi yığınlarda (a)'da +69,1 ve +73,2 sn'de (+65,0'daki denetim; +77,3'te boştu) ve
++110,1…+118,3 sn'de (+110,0'daki denetim; +122,3'te boş), (b)'de +78,6…+86,8 sn'de (+76,1'deki denetim; +91,0'da boş) ve
++123,6…+131,8 sn'de (+121,1'deki denetim; +135,9'da boş) bir dosya çağrısında göründü: bloklar planlı bir denetimle başladı,
+(a)'da 8–12, (b)'de 11–15 sn sürdü; kural kalkarken işçi boştaydı. Dönüş: (a)'da kural 18:46:31,49'da kalktı, 0,1 sn sonraki
+denetim (18:46:31,6) geçmedi, bir sonraki (46,6) geçti, yani tam bir aralık; (b)'de kural 18:56:05,73'te kalktı, 10,9 sn
+sonraki denetim (18:56:16,6) de geçmedi, bir sonraki (31,6) geçti: 25,9 sn, işçi boşken bir aralıktan uzun. Geçmeyen denetimin
+adımı durum değişmediği için logda yazmaz; en olası neden SMB istemcisinin sunucuya henüz yeniden bağlanmamış olmasıdır
+(15.2'de açık tutamaklar kural kalktıktan 19 ve 39 sn sonra yeniden bağlandı), gösterilmedi. `docs/operations.md` 13.3 buna
+göre düzeltildi. (3) **Gövdesi akan indirmeler 503 alamaz**, bağlantıları sınırda kesildi; her biri düğüm logunda üç
 satır bıraktı, ikisi Error ("An unhandled exception …", yığınıyla), sessizlik başına 300 satır (15.7, 1. madde). (4) Kısa sıçramalar:
 sohbetin onayı ve `/readyz` 200 isteğin aynı saniyede yanıtlandığı ya da kesildiği anda (+5 sn) 248 ve 223 ms'ye çıktı (iki
 işlemci); sessizliğin geri kalanında ortanca 2 ms. (5) Düğüm logunda dosya çağrıları dışında payı bekleyen bir şey yok: iki
