@@ -2090,6 +2090,40 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
      (laboratuvarda aynı anda tek mühendis).
   Sahip aynı gün Exchange makinesini de, yalnız bir Outlook eklentisi sınanacaksa kullanılmak üzere verdi; M4'te böyle
   bir iş yoktur, izin o iş gelene kadar kullanılmaz.
+- **Kapanış denetiminin düzeltmeleri (2026-12-13): `m4-audit2-record` ve `m4-audit2-validity` birleşti** (ikisi de yazıldı,
+  bağımsız okundu, düzeltildi; yalnız belge ve veri). *Kayıt:* denetimin kayıtta bulduğu eksikler yazıldı (satır 8'in
+  sapmasının ikinci yarısı ve hükmün başlığı "koşu ve küme sınırı"; önce/sonra okumaların sınırları ve `/sync` satırının
+  M4'teki gerçek değişikliğinin, `joinedAt`'in, o iki satırda önce ve sonra ölçülmüş olduğu; düğüm değişimi testinin
+  gösterdiği; önizlemenin masaüstü kanıtı; sessiz kesintinin taban sayısının koşulları; satır 7'nin tanımı ve ikinci kümenin
+  pilot bittikten sonra koştuğu; satır 5 için 7A bölümü ve CI günlüğünden alıntı). Yazan ve okuyan, liderin denetim
+  girdisinde üç yanlış buldu; üçü de yerinde ve tarihiyle düzeltildi (üç koşunun sayıları ve üç sınır, on iki kesinti
+  raporu, işletim belgesinin bölüm numarası). *Geçerlilik kanıtı:* kaydın saydığı her deneme için işlemci örneklerinin
+  pencere özeti (satır 8: on koşu; masaüstü: on beş) ve yargı betikleri depodadır (`docs/m4-runs/**/*-cpu.json`,
+  `docs/m4-runs/tools/`). **Yargı ham örneklerden yeniden koşuldu: satır 8'in on sekiz evre hükmü ve masaüstünün on üç
+  hükmü kayıtla aynıdır**; en yüksek bellek okuması 220,4 MB'tır (liderin 2026-12-10 cümlesi doğrulandı). Hüküm
+  değiştirmeyen farklar betiklerin yanındaki tabloda durur. **Liderin kararları** (kayda `m4-audit2-validity`'nin karar
+  turuyla işlenir):
+  1. *Motorun trafikten önceki sayısı:* kayıttaki "0,06–0,10" yeniden türetilemedi ve betiği yoktur; yerine özetlerin
+     taşıdığı sayı tanımıyla yazılır (trafik başlamadan önceki altmış saniye, listelenmeyen örnekler sıfır: 0,11–0,18).
+  2. *Kesinti akışları ve yabancı süreç kuralı:* **kural satır 2'nin kesinti akışlarına uygulanmaz.** Kural, süre
+     ölçümlerini başka süreçlerin yükünden korur; kesinti akışı sonuç ister (gönderilen bayt, her parçanın bir kez
+     kabulü, eşit SHA-256, tek ve tam mesaj) ve sürelere üst sınır koyar; başka bir sürecin yükü böyle bir akışı ancak
+     düşürebilir, geçiremez. Adıyla: karar koşular görüldükten sonra verildi; kural koşunun bütününe uygulansaydı w02, w03
+     ve s02 atılırdı (on iki koşunun üçü); on ikisi de geçti.
+  3. *Bellek okuması ve kural:* **kural bellek penceresine uygulanmaz.** Kural süreli pencereden çalınan işlemci
+     zamanıyla ilgilidir; bellek sayısı kendi süreç ağacımızın özel çalışma kümelerinin toplamıdır. Bellek penceresinde
+     eşiği geçen yabancı süreç olan koşular kayıtta adlarıyla yazılır; raporlar okuma anındaki boş belleği değil
+     makinenin belleğini kaydeder (adlı eksik).
+  4. *M4'ün atılması neye dayanıyordu:* çalışma zamanının arka plan derleyicisinin tam 1,00 mantıksal işlemcilik
+     örneklerine (tek iş parçacıklı bir süreç; örnekleyici iki haneye yuvarlar). Kural "bir ve üstü" der ve harfiyle
+     uygulandı; **M4 atılmış kalır, hiçbir şey yeniden yargılanmaz.** Ama kayıt şunu da yazar: M4'ün kalan-penceresi
+     sayılsaydı sekiz koşunun içindeki üçüncü geçerli örnek olurdu ve N1'e, yani adlı sapmaya gerek kalmazdı. Sapmanın
+     nedeni bu kadar dardır.
+  5. *Okumaya göre değişen sayılar (bölüm 7):* h03'ün örnek sayısı ve m02 ile m03'ün yük aralıkları örneklerin
+     gösterdiğiyle, tarihiyle düzeltilir; yabancı yük tepeleri hangi okumayla yazıldıklarını söyler. Hüküm değişmez.
+  6. *Sistem diskinde boşalan ~21 GB:* örnekler Windows'un kendi disk temizliğinin M3'ün sonunda ve M4'ün sakin
+     dakikasında çalıştığını gösterir; kayda gözlem olarak girer (neden olarak kanıtlanmış değildir).
+  *Ders (liderin):* denetim girdisindeki üç yanlışın üçü de özetten yazılmış sayıydı; plana giren sayı kayıttan okunur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
