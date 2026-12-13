@@ -15,6 +15,13 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
 {
     private static readonly TimeSpan Limit = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// The earliest a call may be answered for its limit. Not the limit itself: the runtime's timers count in the
+    /// system's ticks and this test in the high-resolution clock, so a limit of 300 ms was once read as 298.99 ms on
+    /// the CI runner. An answer that does not wait for the limit at all still fails.
+    /// </summary>
+    private static readonly TimeSpan NotBefore = Limit - TimeSpan.FromMilliseconds(50);
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "yanki-tests", "silence-store-" + Guid.NewGuid().ToString("N"));
 
     public ShareBlobStoreSilenceTests() => Directory.CreateDirectory(_root);
@@ -36,7 +43,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         silence.Begin();
         var clock = Stopwatch.StartNew();
         await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.OpenReadAsync(key, ct));
-        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
         Assert.Equal(FileShareState.Unavailable, status.State);
         Assert.Equal(ShareProbeStep.Timeout, status.TakeCallOutage()?.FailedStep);
 
@@ -44,7 +51,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         // broken and does not touch the share again; the share is known down, so its close is not awaited.
         clock.Restart();
         await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.WriteAsync(0, new byte[4096], ct));
-        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
         int entered = silence.Entered;
         await Assert.ThrowsAsync<BlobStoreUnavailableException>(async () => await writer.FlushAsync(ct));
         clock.Restart();
@@ -101,7 +108,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
 
         var clock = Stopwatch.StartNew();
         BlobStoreUnavailableException refused = await Assert.ThrowsAsync<BlobStoreUnavailableException>(() => store.GetInfoAsync(key, ct));
-        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
         Assert.False(Assert.IsType<ShareCallTimeoutException>(refused.InnerException).Ran);
         Assert.Equal(FileShareState.Available, status.State);
         Assert.Null(status.TakeCallOutage());
@@ -190,7 +197,7 @@ public sealed class ShareBlobStoreSilenceTests : IDisposable
         var clock = Stopwatch.StartNew();
         FileShareProbeResult first = await FileShareProbe.RunAsync(store, ct);
         Assert.Equal((false, false, (ShareProbeStep?)ShareProbeStep.Timeout), (first.Available, first.NotRun, first.FailedStep));
-        Assert.InRange(clock.Elapsed, Limit, Limit + TimeSpan.FromSeconds(2));
+        Assert.InRange(clock.Elapsed, NotBefore, Limit + TimeSpan.FromSeconds(2));
         Assert.Equal((1, 0), (store.CheckLane.Held, store.CheckLane.Posted));
 
         clock.Restart();
