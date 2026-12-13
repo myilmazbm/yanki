@@ -698,10 +698,10 @@ anlık örnekleri her açılıştan önce ve sonra makinenin %8–19'unu meşgul
 %3,9'u (~1,25 mantıksal işlemci, 20:39:08Z, üçüncü ılık açılıştan sonra), `SearchIndexer` en çok %1,9 (20:39:14Z, dördüncüden
 sonra). Beşinci açılışın (507 ms) ötekilerden kısa olmasının nedeni bu kayıtta bilinmiyor; ortancayı değiştirmez. m02
 (21:16:24–21:16:53Z): 0-23'ün toplam yükü 0,97–2,88 mantıksal işlemci (düzeltme, 2026-12-13: ilk yazım 1,0–2,2 diyordu; ilk
-betik süreç listesi boş olan 21:16:39Z örneğini atlamıştı); yabancıların en yükseği `MsMpEng` 0,30, donanım yardımcı
+betik en meşgul süreçler listesi boş olan (0,2 mantıksal işlemciye varan süreç yok) 21:16:39Z örneğini atlamıştı); yabancıların en yükseği `MsMpEng` 0,30, donanım yardımcı
 hizmeti 0,24, `vmmem` 0,20; aracın anlık örnekleri makineyi %1–24 meşgul okudu, en meşgul öteki süreç en çok %1,6 (~0,51 mantıksal
 işlemci, donanım yardımcı hizmeti). m03 (21:17:42–21:18:11Z): 0-23'ün toplam yükü 0,38–2,69 mantıksal işlemci (düzeltme, 2026-12-13: ilk yazım 0,4–1,7 diyordu;
-ilk betik süreç listesi boş olan 21:17:57Z örneğini atlamıştı); yabancıların en
+ilk betik en meşgul süreçler listesi boş olan (0,2 mantıksal işlemciye varan süreç yok) 21:17:57Z örneğini atlamıştı); yabancıların en
 yükseği `MsMpEng` 0,32, donanım yardımcı hizmeti 0,23; aracın anlık örnekleri makineyi %0–13 meşgul okudu, en meşgul öteki süreç en
 çok %1,4 (~0,45 mantıksal işlemci, aynı hizmet).
 
