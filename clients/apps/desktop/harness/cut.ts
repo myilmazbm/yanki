@@ -22,6 +22,12 @@
 // accepted within `silentAcceptBoundMs` of the cut. Before the rule the gate was freed only by a timeout of the test
 // front itself (Node's `requestTimeout`, 300 s, answering 408), 324 s after a 10 s cut; the front and the proxy now
 // have none, so without the rule the drill does not pass at all.
+//
+// Each leg's report carries `conditions`, the block the budgets reports carry (measure.ts): the commit and whether
+// the checkout had uncommitted changes, the shell's test build (its SHA-256, version and build time) or, on the web
+// surface, the browser and its version, the WebView2 version the shell's page runs in, the cut's mode and length, and
+// the node (program, scanner, the runtime facts the rig read).
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   createReadStream,
@@ -39,7 +45,7 @@ import type { Page } from 'playwright-core';
 import { composer, messageRows, startDirectChat } from '../../web/e2e/flows/chat.ts';
 import { newestMessage } from '../../web/e2e/flows/files.ts';
 import { freePort } from '../../web/e2e/rig/server.ts';
-import { expect, waitUntil, withShell } from './lib.ts';
+import { desktopRoot, expect, shellExe, waitUntil, withShell } from './lib.ts';
 import { partSummary, startCutProxy } from './cutproxy.ts';
 import type { CutProxy } from './cutproxy.ts';
 import { edgePerson, inShell, proxyArgs, serverAs, shellArgs, textsOf, who } from './people.ts';
@@ -117,6 +123,86 @@ function silentSummary(rig: Rig, proxy: CutProxy, uploadId: string) {
     resendAttempts: attempts.length - 1,
     resendAcceptedMs: since(accepted?.nodeAt),
     stalledParts: cut === undefined ? 0 : stalledPartsLogged(rig, cut.at - 1000),
+  };
+}
+
+function git(args: string[]): string {
+  try {
+    return execFileSync('git', args, { cwd: desktopRoot, encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The scanner the node said it proved at its start (event 4310, "Scanner proof attempt ...", in its compact JSON log):
+ * the provider's name and version, or `null` when the node wrote no such line.
+ */
+function provenScanner(rig: Rig): { provider: unknown; version: unknown } | null {
+  const folder = join(rig.runDir, 'logs');
+  let found: { provider: unknown; version: unknown } | null = null;
+  for (const name of readdirSync(folder)) {
+    if (!name.endsWith('.log')) continue;
+    for (const line of readFileSync(join(folder, name), 'utf8').split('\n')) {
+      if (!/"Id":4310\b/.test(line)) continue;
+      try {
+        const entry = JSON.parse(line) as Record<string, unknown>;
+        found = { provider: entry.Provider, version: entry.Version };
+      } catch {
+        // A line cut by a write in progress.
+      }
+    }
+  }
+  return found;
+}
+
+/** What a later run must know to be compared with this one, read from the run itself (see the top). */
+async function conditionsOf(rig: Rig, leg: Leg, cutMs: number): Promise<Record<string, unknown>> {
+  const session = await leg.page.context().newCDPSession(leg.page);
+  const browserVersion = (await session.send('Browser.getVersion')) as {
+    product: string;
+    userAgent: string;
+  };
+  await session.detach().catch(() => undefined);
+  const cargo = readFileSync(join(desktopRoot, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const silent = cutMode() === 'silent';
+  return {
+    startedAt: new Date().toISOString(),
+    commit: git(['rev-parse', 'HEAD']),
+    uncommittedChanges: git(['status', '--porcelain']) !== '',
+    ...(leg.surface === 'desktop'
+      ? {
+          build: {
+            kind: 'test build (cargo feature test-run, release profile; target/test-run)',
+            version: /^version = "([^"]+)"/m.exec(cargo)?.[1],
+            sha256: createHash('sha256').update(readFileSync(shellExe)).digest('hex'),
+            builtAt: statSync(shellExe).mtime.toISOString(),
+          },
+          webview2: browserVersion.product,
+        }
+      : {
+          browser: {
+            name: 'the installed Microsoft Edge (Playwright channel msedge), headless',
+            version: browserVersion.product,
+          },
+          webview2: 'not used on this surface',
+        }),
+    cut: {
+      mode: cutMode(),
+      seconds: cutMs / 1000,
+      source: process.env.CUT_SECONDS === undefined ? 'default' : 'CUT_SECONDS',
+      ...(silent ? { silentAcceptBoundMs: silentAcceptBoundMs(cutMs) } : {}),
+    },
+    node: {
+      kind: rig.node,
+      program: rig.nodeRuntime.program,
+      scanner:
+        rig.node === 'test'
+          ? "the test node's fake marker scanner (yanki-testnode started without --testnode-scanner)"
+          : "the product's AMSI scanner",
+      scannerProven: provenScanner(rig),
+      runtime: rig.nodeRuntime,
+    },
   };
 }
 
@@ -213,6 +299,7 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
   ctx.log(`source written (${String(FILE_BYTES)} bytes)`);
   const api = await serverAs(rig, uploader);
   const t = await textsOf(leg.page);
+  const conditions = await conditionsOf(rig, leg, cutMs);
   try {
     const caption = `kesinti ${leg.surface} ${String(started)}`;
     const before = await newestMessage(api.view, leg.conversationId);
@@ -299,6 +386,7 @@ async function upload(ctx: Context, proxy: CutProxy, leg: Leg, uploader: number)
     }));
     const silent = cutMode() === 'silent' ? silentSummary(rig, proxy, uploadId) : undefined;
     const result = {
+      conditions,
       surface: leg.surface,
       cutMode: cutMode(),
       silent,

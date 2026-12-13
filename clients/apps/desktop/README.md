@@ -361,6 +361,11 @@ kesinti gerçektir (soket yok edildi, istemcinin denemeleri reddedildi). `cut-de
 (`--test-own-proxy-resolver --test-proxy-server … --test-proxy-bypass <-loopback>`), `cut-web` kurulu Edge ile (başsız, aynı
 proxy) koşar. `CUT_SECONDS` kısa bir bakış için kesintiyi kısaltır (varsayılan 30). Ölçüt her yüzeyde art arda beş
 geçen koşudur; kayıtlı koşular `m4-measure`'ındır (pilot haftasından sonra).
+Her bacağın raporu bütçe raporlarındaki gibi bir koşullar bloğu (`conditions`) taşır: commit ve çalışma ağacında
+kaydedilmemiş değişiklik olup olmadığı, kabuğun sınama derlemesi (SHA-256, sürüm, derleme zamanı) ya da web yüzeyinde
+tarayıcı ve sürümü, kabuğun sayfasının çalıştığı WebView2 sürümü, kesintinin türü ve süresi, düğüm (program, virüs
+tarayıcısının türü ve düğümün açılışta kanıtladığı sağlayıcı, düzeneğin okuduğu çalışma zamanı bilgisi). Blok eklenmeden
+önce yazılmış raporlarda (`docs/m4-runs/desktop`) yoktur; onların koşulları kayıttadır.
 
 Kesintinin iki türü vardır (`CUT_MODE`). **Gürültülü** (`loud`, varsayılan): proxy düğüme giden bağlantılarını da kapatır,
 ön de istemcinin ölen isteğini düğüme iletir; düğüm her kesintiyi hemen öğrenir. **Sessiz** (`silent`): yalnız istemci
