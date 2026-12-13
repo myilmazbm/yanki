@@ -2897,7 +2897,11 @@ oturumunda, çünkü oturum 0'da yükseltilmiş kabuk WebView2'sini kuramaz; ilk
 sabitlenmiş imzalayan geçti, öteki imzalayanın paketi `signer` ile reddedildi, paket tutulurken `msiexec`'e devredildi ve beş
 saniyelik izleme gerçek kodu yakaladı: **1625** (yükseltilmemiş kabuğun kullanıcı kapsamlı kurulumu sunucu Windows'unun
 `DisableMSI` varsayılanıyla reddedildi; `update.install-refused`, uygulama açık kaldı, oturum ve yerel veri durdu). Kurulumun
-kendisi ve yeni sürümün `--after-update` ile açılması, paketin WinHTTP yolu ve 407 gerçek bir makinede hâlâ görülmedi.
+kendisi ve yeni sürümün `--after-update` ile açılması o turda görülmedi. Üçüncü turda (§16.3; doğrudan yapılandırma, ilke yok,
+yani kabuğun varsayılan çözümleyicisi ve geri çekilmesiyle) aynı devir yine 1625 aldı; ardından kabuğun doğrulayıp tuttuğu
+paket yükseltilmiş oturumdan `msiexec /i … /qn /norestart` ile (`RELAUNCH=1` bırakılarak) kuruldu, yeni sürüm yükseltilmemiş
+oturumda `--after-update` ile açıldı: `update.applied`, oturum ve yerel veri durdu. Kabuğun kendi `msiexec`'inin başarması,
+kurucunun `RELAUNCH=1` ile yeni sürümü başlatması, paketin WinHTTP yolu ve 407 gerçek bir makinede hâlâ görülmedi.
 
 ---
 
@@ -2935,7 +2939,8 @@ Microsoft'un WebView2 tarayıcı bayrakları sayfasındadır ve sayfa şunu söy
 Bir WebView2 sürümü bayrağı kaldırırsa ya da değiştirirse bedeli o ~1 sn'lik beklemenin geri gelmesidir.
 **Bayrağın kendisi ise bir makinede arızaya yol açtı** (laboratuvar, `docs/m4-measurements.md` §14.2: Windows Server 2025,
 WebView2 158, kişisiz oturum 0): bayrak WebView2'ye çözümlemeyi kum havuzlu ayrı bir süreçte yaptırır; o makinede bu süreç
-başlarken öldü, WebView2 onu yeniden başlatmadı ve doğrudan bağlantıya da dönmedi, sayfa boş kaldı (10 dakikada da). Windows'un
+başlarken bir hata raporu yazdı ve ya öldü (§14.2) ya da yaşadığı hâlde çözümlemeyi hiç yanıtlamadı (§16.2); WebView2 onu
+yeniden başlatmadı ve doğrudan bağlantıya da dönmedi, sayfa boş kaldı (10 dakikada da). Windows'un
 kendi çözümlemesi aynı oturumda milisaniyede yanıt verdi; kurulu Edge aynı bayrakla aynı biçimde takıldı. Kişili bir oturumda
 görülüp görülmediği bilinmiyor; CI koşucusunda (etkileşimli oturum) bayrakla çalışır.
 
@@ -2956,6 +2961,10 @@ ilk boyamaya kadar gizli kalır, hiçbir şey öne geçmez):
   hiçbir şey hatırlanmaz, sayfa bugünkü gibi davranır (WebView2 hatasını bildirince "sunucuya ulaşılamıyor" sayfası). Sayfa
   yanıt bekledikçe denetim 10 sn, 30 sn, sonra dakikada bir yinelenir (şirket ağına sonradan bağlanan dizüstü boş kalmaz).
 
+"Geri çekilme yok, hiçbir şey hatırlanmaz" yalnız süre tetiği içindir: WebView2'nin olayı Windows'a sormadan geri çeker.
+Laboratuvarın etkilenen istemcisinde düğüm durmuşken Windows'un denetimi kendi 5 sn'lik süresini beklerken çözümleyici süreci
+öldü ve uygulama olayla geri çekilip kaydı yazdı; sayfa düğüm geri gelince kendiliğinden yüklendi (§16.2).
+
 Bir çalışmada en çok bir geri çekilme olur; bayraksız başlamış bir çalışma hiç geri çekilmez; geri çekilmeden sonra sayfa yine
 yüklenmezse bugünkü davranış sürer. Yeniden başlatma ilk WebView2 tarayıcı sürecinin bitmesini en çok 10 sn bekler, sonra
 yarım saniye arayla on kez dener; bayraksız WebView2 yine kurulamazsa (ilk tarayıcı süreci yaşıyorsa) uygulama onu ilk açılıştaki
@@ -2964,7 +2973,8 @@ açık kalır, kayıt yazılmıştır ve sonraki açılış bayraksızdır. O da
 çıkış kodu 3 ile biter (aşağıda, web görünümü kurulamazsa). Geri çekilen uygulama bunu kullanıcının veri klasöründe `proxy-resolver.json` dosyasına,
 WebView2 çalışma zamanının sürümüyle yazar; aynı sürümle sonraki açılışlar **beklemeden** bayraksız açılır, WebView2 güncellenince
 bayrak yeniden denenir. Kaydı silmek (uygulama kapalıyken) de bayrağı yeniden denetir. Bedeli: etkilenen bir makinede ilk açılış
-yaklaşık 6 sn boş pencere (3 sn bekleme, denetim ve 1 sn sonraki ikinci okuma, yeniden başlatma; bu makinede sayfa açılıştan 5,9 sn sonra yüklendi), sonraki açılışlarda bayraksız WebView2'nin kendi
+yaklaşık 6 sn boş pencere (3 sn bekleme, denetim ve 1 sn sonraki ikinci okuma, yeniden başlatma; laboratuvarın etkilenen istemcisinde 17 ilk açılışta
+sayfa süreç başlangıcından 5,5–5,8 sn sonra yüklendi, ortanca 5,6 sn, tetik her seferinde süre, §16.2), sonraki açılışlarda bayraksız WebView2'nin kendi
 çözümleyicisi ("otomatik algıla" açıksa ~1 sn bekleme). Haksız bir kayıt (sağlıklı bir makinede geri çekilme) aynı bedeli WebView2'nin
 bir sonraki güncellemesine (genellikle bir ay içinde) kadar taşır; ilke `1` ya da kaydı silmek onu hemen kaldırır.
 
@@ -2983,7 +2993,7 @@ dener: yöneticinin "yeniden dene" yolu); **`0`** = kapalı (WebView2'nin kendi 
 Uygulama açılışta okur, yalnız okur. Başka bir sayı yok sayılmış (varsayılan) sayılır ve uygulama logunda görünür
 (`policy.proxy-resolver-invalid`); REG_SZ gibi başka türde bir değer yok sayılır. PAC ve WPAD'in bayrak açıkken ve kapalıyken doğru çalıştığı sürüm adayından
 önce laboratuvarda sınanır (bayrak kapalıyken açık proxy ve PAC laboratuvarda çalıştı, §13 ve §14; bayrak açıkken laboratuvar
-makinesinde hiçbir yapılandırma çalışmadı, yukarıda; WPAD sınanmadı). Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
+makinesinde üçü de ancak geri çekilmeyle çalıştı, §16.2; WPAD sınanmadı). Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
 test koşuları bu yüzden `--test-own-proxy-resolver` da verir (yalnız test derlemesinde vardır).
 
 **Windows ile oturum açma.** Tarayıcıdaki gibi Windows'un bölge ayarı belirler: sunucu ve ADFS "Yerel intranet"
@@ -3425,13 +3435,17 @@ yerel veri durdu). İkinci turda (§14.3, aynı koşullar ve aynı ilke): kullan
 kurulum üç yapılandırmada; kabuğun kendi turu devire kadar (bildirim ve paket WebView2'nin yolundan, proxy ve PAC'ta proxy'den;
 Authenticode ve sabitlenmiş imzalayan; öteki imzalayanın reddi; devir ve beş saniyelik izlemenin gerçek 1625'i, uygulama açık
 kaldı); internetsizliğin kanıtı olarak güvenlik duvarının engellenen paket günlüğü (o süre içinde internete 136 deneme
-düşürüldü; izin verilenler günlüğe yazılmadı, "geçen yok" bütün süreçlerin anlık bağlantı örneklemelerine dayanır).
+düşürüldü; izin verilenler günlüğe yazılmadı, "geçen yok" bütün süreçlerin anlık bağlantı örneklemelerine dayanır). Üçüncü
+turda (§16; ilke yok, yani kabuğun varsayılanı): üç yapılandırmada makine kapsamında ilk açılışın gerçek arızada geri çekilip
+yüklenmesi (tetik her seferinde süre), sessiz oturum, mesaj, dosya ve bildirim; kullanıcı kapsamında (doğrudan, kurulum
+yükseltilmiş oturumdan) kabuğun tuttuğu paketin kurulması, yeni sürümün `--after-update` ile açılması, oturum ve yerel verinin
+durması; web görünümü kurulamayan kabuğun `webview.create-failed` satırı ve 3 çıkış kodu.
 
 **Laboratuvarda da gösterilmeyenler** (bu turlardan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan
-makinede form; kabuğun varsayılan proxy çözümleyicisiyle herhangi bir yapılandırma (sayfa yüklenmedi: WebView2'nin kum havuzlu
-çözümleyici süreci o makinede başlarken öldü, §14.2; kişili bir oturumda bakılmadı), WPAD, kimlik soran vekil; kabuğun kendi
-devrettiği kurulumun bitmesi, yeni sürümün `--after-update` ile açılması ve onda oturumun ve yerel verinin durması, WinHTTP
-indirme yolu (laboratuvar makinesinde kişisiz oturumda yükseltilmiş kabuk WebView2'yi kuramaz, yükseltilmemiş kabuğun
+makinede form; kabuğun varsayılan proxy çözümleyicisinin geri çekilmesiz çalışması (o makinede çözümleyici süreci arızalı,
+§14.2, §16.2; kişili bir oturumda bakılmadı), WPAD, kimlik soran vekil; kabuğun kendi devrettiği `msiexec`'in başarması ve
+kurucunun yeni sürümü `RELAUNCH=1` ile başlatması (yeni sürümün açılışı, oturum ve yerel veri yükseltilmiş oturumdan yapılan
+kurulumla görüldü, §16.3), WinHTTP indirme yolu (laboratuvar makinesinde kişisiz oturumda yükseltilmiş kabuk WebView2'yi kuramaz, yükseltilmemiş kabuğun
 kurulumunu `DisableMSI` varsayılanı reddeder; etkileşimli bir oturum ya da `DisableMSI` = 0 gerekir); standart (yönetici olmayan) hesapla
 yükseltme istemeden kurulum ve güncelleme (sunucu Windows'unda yükseltilmemiş kullanıcının kendine kurması `DisableMSI`
 varsayılanıyla 1625 ile engellidir, Windows 10/11 istemcisi gerekir); BT'nin gerçek dağıtımı (Grup İlkesi, SYSTEM olarak başka
