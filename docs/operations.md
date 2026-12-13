@@ -34,6 +34,16 @@ payına erişim, saat kaynağı, disk alanı. Herhangi bir `Fail` varsa çıkı�
 
 .NET çalışma zamanı **gerekmez**: `yanki.exe` self-contained yayımlanır.
 
+**.NET güvenlik bültenleri.** `yanki.exe` .NET 10 çalışma zamanını (Microsoft.NETCore.App, Microsoft.AspNetCore.App) ve
+kullandığı .NET paketlerini kendi içinde taşır; makinede kurulu bir .NET'i kullanmaz, Windows Update'in .NET yamaları onu
+değiştirmez. Taşıdığı yama düzeyini yayını üreten SDK belirler (CI her çalışmada en son 10.0 SDK'sını kurar); düğümde
+`yanki version`'ın `runtime` satırı ve `yanki doctor`'ın `runtime` satırı gösterir. Microsoft .NET 10 çalışma zamanı ya da
+ayrıca dağıtılan bir .NET paketi (ör. System.Text.Json) için bülten yayımladığında yönetici düğümde tek başına bir şey
+yamayamaz: bültenin düzelttiği sürümü taşıyan Yankı yayınını bekler (Yankı'nın derlemesi bilinen açığı olan bir pakette
+durur), onu olağan yükseltmeyle (§6) bütün düğümlere kurar ve her düğümde `yanki version`'ın gösterdiği sürümün
+bültenin düzelttiği sürümle aynı ya da daha yeni olduğuna bakar. Eski bir yayına geri dönmek eski çalışma zamanını da geri
+getirir.
+
 **Çöp toplayıcı.** `yanki.exe` her rolde sunucu GC ile ve DATAS (.NET 9'dan beri varsayılan, yığın sayısını belleğe göre
 küçülten uyarlama) **kapalı** çalışır: ayar ikili dosyanın çalışma zamanı yapılandırmasındadır, düğüm ayarıyla değişmez.
 DATAS açıkken api düğümü yük altında tek yığınla kaldı ve birkaç saniyede bir 55–90 ms durdu; kapalıyken işlemci başına bir
