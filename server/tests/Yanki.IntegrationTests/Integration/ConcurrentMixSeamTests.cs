@@ -31,6 +31,26 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
     /// </summary>
     private static readonly TimeSpan LiveQuiet = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How many times an actor sends a request again after <c>UNAVAILABLE</c> before the answer fails the test. A statement
+    /// that cannot finish within its time is answered UNAVAILABLE (a slow SQL Server: on a CI runner the conversation's row
+    /// lock was waited on for seconds), and a client sends the same request again, a send with the same
+    /// <c>clientMsgId</c> (docs/protocol.md "Outbox kuralları", "İşlem kuyruğu (T14)" rule 5). Bounded: five retries take
+    /// about 31 s of pauses (37 s at most with the jitter), inside the test's deadline.
+    /// </summary>
+    private const int MaxRetries = 5;
+
+    /// <summary>
+    /// The pause before retry <c>n</c> (0-based): the client core's outbox backoff (<c>RETRY_BACKOFF</c> in
+    /// clients/packages/core/src/outbox/outbox.ts, docs/client-core.md "M2'den kalan kurallar": 1 s, ×2, at most 30 s,
+    /// ±20 % jitter).
+    /// </summary>
+    private static TimeSpan RetryPause(int n)
+    {
+        double ms = Math.Min(1000 * Math.Pow(2, n), 30_000);
+        return TimeSpan.FromMilliseconds(ms * (1 + (0.2 * ((2 * Random.Shared.NextDouble()) - 1))));
+    }
+
     /// <summary>The kinds whose overlap in time the test measures.</summary>
     private enum Kind
     {
@@ -71,6 +91,7 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         // queue can overflow (queue_overflow, the documented behaviour); the watcher then catches up as a client does
         // (Watch), with the same exactly-once assertions.
         using var resyncs = new ResyncReasonRecorder();
+        var retries = new ClientRetries();
         Guid[] users = await fixture.CreateUsersAsync(Actors + 3, "mix-", ct);
         Guid[] observers = users[Actors..];
 
@@ -116,7 +137,8 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                 {
                     async Task<string> SendSetUpAsync(string body)
                     {
-                        Ack ack = AckOf(await actor.RequestAsync(Send(conversationId, body), ct));
+                        (ServerFrame answer, string label) = await retries.RequestAsync(actor, Send(conversationId, body), $"set-up actor {i} send {body}", ct);
+                        Ack ack = AckOf(answer, label);
                         seqOf[ack.Id] = ack.Seq;
                         return ack.Id;
                     }
@@ -124,11 +146,16 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                     editable[i] = await SendSetUpAsync($"s-{i}");
                     deletable[i] = await SendSetUpAsync($"t-{i}");
                     deleted[i] = await SendSetUpAsync($"d-{i}");
-                    deletedRevs[i] = AckOf(await actor.RequestAsync(Delete(conversationId, deleted[i]), ct)).Rev;
+                    (ServerFrame deleteAnswer, string deleteLabel) = await retries.RequestAsync(actor, Delete(conversationId, deleted[i]), $"set-up actor {i} delete", ct);
+                    deletedRevs[i] = AckOf(deleteAnswer, deleteLabel).Rev;
                 },
                 ct)));
             await Task.WhenAll(actors.Select((actor, i) => Task.Run(
-                async () => AckOf(await actor.RequestAsync(React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), ct)),
+                async () =>
+                {
+                    (ServerFrame answer, string label) = await retries.RequestAsync(actor, React(conversationId, editable[(i + 2) % Actors], "🎉", add: true), $"set-up actor {i} reaction", ct);
+                    return AckOf(answer, label);
+                },
                 ct)));
             (long baseSeq, long baseRev) = await CountersAsync(conversation, ct);
             Assert.Equal(probes + (3 * Actors), baseSeq);
@@ -181,9 +208,10 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                         }
 
                         ServerFrame answer;
+                        string label;
                         try
                         {
-                            answer = await actor.RequestAsync(frame, ct);
+                            (answer, label) = await retries.RequestAsync(actor, frame, string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}"), ct);
                         }
                         finally
                         {
@@ -193,7 +221,6 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
                             }
                         }
 
-                        string label = string.Create(CultureInfo.InvariantCulture, $"actor {i} {step}");
                         switch (step)
                         {
                             case Step.Send1 or Step.Send2 or Step.Send3:
@@ -229,7 +256,9 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
             gate.Release(Actors);
             await Task.WhenAll(mixing);
 
-            // 3 sends and 6 changes per actor; the 3 refusals per actor take nothing.
+            // 3 sends and 6 changes per actor; the 3 refusals per actor take nothing. An action applied twice by a retry
+            // (a send under a new clientMsgId, a change given a second rev) takes a seq or a rev no ack names: the acked sets
+            // and the counters then differ.
             long[] expectedSeqs = [.. Enumerable.Range(1, 3 * Actors).Select(n => baseSeq + n)];
             long[] expectedRevs = [.. Enumerable.Range(1, 6 * Actors).Select(n => baseRev + n)];
             Assert.Equal(expectedSeqs, ackedSeqs.Order());
@@ -310,6 +339,9 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         }
         finally
         {
+            // Many retries say the machine's SQL was slow, not that the product is wrong: the assertions hold either way,
+            // and a retry that applied an action twice fails them.
+            output.WriteLine(retries.Describe());
             foreach (FramePump pump in watchers.Concat(actors))
             {
                 await pump.DisposeAsync();
@@ -378,6 +410,57 @@ public sealed class ConcurrentMixSeamTests(YankiDatabaseFixture fixture, ITestOu
         }
 
         public void Dispose() => _listener.Dispose();
+    }
+
+    /// <summary>
+    /// The actors' requests as a client makes them: an <c>UNAVAILABLE</c> answer is followed, after the client's pause, by
+    /// the same frame again (a send keeps its <c>clientMsgId</c>; edits, deletes and reactions are idempotent by their
+    /// content; only the rid is new, as a client's is), at most <see cref="MaxRetries"/> times. Any other answer, and the
+    /// last one, goes to the test's assertions. Counts the retries and keeps a line per retried request.
+    /// </summary>
+    private sealed class ClientRetries
+    {
+        private readonly ConcurrentQueue<string> _retried = new();
+        private int _count;
+
+        public async Task<(ServerFrame Answer, string Label)> RequestAsync(FramePump actor, ClientFrame frame, string label, CancellationToken ct)
+        {
+            for (int retry = 0; ; retry++)
+            {
+                ServerFrame answer = await actor.RequestAsync(frame, ct);
+                bool unavailable = answer.BodyCase == ServerFrame.BodyOneofCase.Error && answer.Error.Code == ErrorCode.Unavailable;
+                if (!unavailable || retry == MaxRetries)
+                {
+                    if (retry == 0)
+                    {
+                        return (answer, label);
+                    }
+
+                    string retried = string.Create(CultureInfo.InvariantCulture, $"{label} after {retry} retries");
+                    _retried.Enqueue(string.Create(CultureInfo.InvariantCulture, $"{retried}: {Outcome(answer)}"));
+                    return (answer, retried);
+                }
+
+                Interlocked.Increment(ref _count);
+                await Task.Delay(RetryPause(retry), ct);
+            }
+        }
+
+        public string Describe()
+        {
+            string[] retried = [.. _retried];
+            string text = string.Create(
+                CultureInfo.InvariantCulture,
+                $"retries after UNAVAILABLE: {Volatile.Read(ref _count)} for {retried.Length} requests (at most {MaxRetries} each)");
+            return retried.Length == 0 ? text : text + Environment.NewLine + string.Join(Environment.NewLine, retried.Order(StringComparer.Ordinal));
+        }
+
+        private static string Outcome(ServerFrame answer) => answer.BodyCase switch
+        {
+            ServerFrame.BodyOneofCase.Ack => string.Create(CultureInfo.InvariantCulture, $"ack seq {answer.Ack.Seq} rev {answer.Ack.Rev}"),
+            ServerFrame.BodyOneofCase.Error => answer.Error.Code.ToString(),
+            _ => answer.BodyCase.ToString(),
+        };
     }
 
     private static ClientFrame Send(string conversationId, string body) => new()
