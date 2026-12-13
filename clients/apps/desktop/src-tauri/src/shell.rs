@@ -163,6 +163,10 @@ pub struct Shell {
     /// The page on the pinned origin said it has work in hand (an upload, a set of files waiting, an unsent message):
     /// the updater's restart waits (update.rs). Cleared when another document starts loading (it reports its own).
     pub page_pending: AtomicBool,
+    /// The system proxy resolver switch in this run and its fall-back (resolver.rs).
+    pub resolver: crate::resolver::Run,
+    /// The WebView2 runtime version read at the start (resolver.rs; `None`: not read or not known).
+    pub resolver_runtime: Option<String>,
 }
 
 impl Shell {

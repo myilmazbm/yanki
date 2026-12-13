@@ -56,6 +56,15 @@ pub struct Config {
     pub test_leave_grace_ms: Option<u64>,
     /// The updater's test switches (update.rs).
     pub test_update: TestUpdate,
+    /// The policy value `UseSystemProxyResolver` in the test run's in-memory registry (`--test-proxy-resolver-policy`).
+    /// Read only in a test build.
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub test_proxy_resolver_policy: Option<u32>,
+    /// The UI thread sleeps this long at the start of the run's setup (`--test-hang-ui-ms`): a first instance that
+    /// answers nothing, for the bound of a hand-over (instance.rs).
+    pub test_hang_ui_ms: Option<u64>,
+    /// How long a web view's creation may take (ms), in place of `instance::CREATE_BOUND_MS`.
+    pub test_create_bound_ms: Option<u64>,
     /// A product build was given a `--test-*` switch before `--open-link`: the process exits at once.
     pub refused_test_switch: bool,
 }
@@ -146,6 +155,10 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
             }
         }
         "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
+        "--test-stuck-pac" => c.test_args.stuck_pac = Some(value()),
+        "--test-proxy-resolver-policy" => c.test_proxy_resolver_policy = value().parse().ok(),
+        "--test-hang-ui-ms" => c.test_hang_ui_ms = value().parse().ok(),
+        "--test-create-bound-ms" => c.test_create_bound_ms = value().parse().ok(),
         "--test-download-dir" => c.test_download_dir = Some(PathBuf::from(value())),
         "--test-download-answer" => c.test_download_answer = Some(value()),
         "--test-policy-url" => c.test_policy_url = Some(value()),

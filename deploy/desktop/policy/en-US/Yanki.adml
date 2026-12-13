@@ -34,9 +34,11 @@ The application reads the value when it starts.</string>
       <string id="UseSystemProxyResolver">Resolve the proxy through Windows (WinHTTP)</string>
       <string id="UseSystemProxyResolver_Help">How the application finds the proxy for an address. The application always follows the Windows proxy settings (explicit proxy, PAC file, automatic detection); this policy only chooses which component evaluates them.
 
-Not configured or Enabled: Windows' own resolver (WinHTTP) is used. With "Automatically detect settings" on, it avoids a wait of about one second at every start, because it uses the system's shared cache. The application does this with a WebView2 browser flag that Microsoft does not recommend for production applications; if a later WebView2 drops the flag, the cost is that wait, not a failure.
+Not configured: Windows' own resolver (WinHTTP) is used. With "Automatically detect settings" on, it avoids a wait of about one second at every start, because it uses the system's shared cache. The application does this with a WebView2 browser flag that Microsoft does not recommend for production applications. On one test machine the flag itself failed (WebView2's resolver process ended as it started and the page stayed blank), so the application watches its first page load: when WebView2 reports that its resolver process ended, or when WebView2 has not even sent its first request after a few seconds while Windows reaches the server, the application starts WebView2 again without the flag, writes "fall-back" in its log and remembers this in the user's data folder for this WebView2 version. Later starts with the same WebView2 version start without the flag at once; a new WebView2 version tries the flag again.
 
-Disabled: WebView2's own resolver is used. Choose this if proxy resolution through WinHTTP does not work in your network.
+Enabled: as not configured, but the remembered result is ignored: every start tries the flag (and falls back again if it fails). Use this to make the application try again on machines where it remembered a failure.
+
+Disabled: WebView2's own resolver is used, always; nothing is tried or remembered. Choose this if proxy resolution through WinHTTP does not work in your network.
 
 The application reads the value when it starts.</string>
     </stringTable>

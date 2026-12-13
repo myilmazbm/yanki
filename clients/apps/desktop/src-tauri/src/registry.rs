@@ -130,8 +130,9 @@ pub struct MemoryRegistry {
 }
 
 impl MemoryRegistry {
-    /// Sets a REG_DWORD value (tests; the shell itself writes no DWORD).
-    #[cfg(test)]
+    /// Sets a REG_DWORD value (unit tests and a test run's `--test-proxy-resolver-policy`; the shell itself writes no
+    /// DWORD).
+    #[cfg(any(test, feature = "test-run"))]
     pub fn set_dword(&self, hive: Hive, key: &str, name: &str, value: u32) {
         if let Ok(mut map) = self.dwords.lock() {
             map.insert(Self::k(hive, key, name), value);

@@ -36,7 +36,7 @@ pub mod package;
 pub mod rules;
 pub mod store;
 pub mod verify;
-mod winhttp;
+pub(crate) mod winhttp;
 
 use std::collections::VecDeque;
 use std::fs::File;
