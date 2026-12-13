@@ -2521,7 +2521,7 @@ laboratuvarda). Bu turun farkları:
 |---|---|
 | Yapı | `main` 6c1117ca (geri çekilme bu yapıda). **A = 0.0.65535** (sürüm bu çalışma ağacında indirildi, derlemeden hemen sonra `git` ile geri alındı), **B = 0.1.0**; ikisine de turun açık değerleri derlendi. Düğümde yalnız B yayımlandı (sıra 1); öteki imzalayanın paketi imzalandı ama yayımlanmadı |
 | Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı. **`UseSystemProxyResolver` yok (ürünün varsayılanı)** her açılışta; yalnız 16.2'de adı geçen iki açılışta 1 ve 0 |
-| WebView2 ilkesi | `AdditionalBrowserArguments` yalnız DevTools kapısı için (sürücü, 13.1'deki gibi). Sekiz teşhis açılışında (16.2, "Çözümleyici süreci") aynı değere motorun hata ayıklama günlüğü anahtarları eklendi; o açılışların süreleri ötekilerle aynı aralıktadır |
+| WebView2 ilkesi | `AdditionalBrowserArguments` yalnız DevTools kapısı için (sürücü, 13.1'deki gibi). Sekiz açılışta aynı değere motorun hata ayıklama günlüğü anahtarları eklendi: 16.2'nin süreç listesi okunan altı teşhis açılışı (paragraf "Motorun olayı") ve yedi ilk açılıştan ikisi (üçüncü geri çekilme koşusunun açılışları); o açılışların süreleri ötekilerle aynı aralıktadır |
 | Kurulum türü | 16.2 makine kapsamında (laboratuvar hesabı, yükseltilmiş `msiexec /i A /qn ALLUSERS=1 SERVER_URL=…`), 16.3 kullanıcı kapsamında (16.3'ün ilk satırı) |
 | İnternetsiz | 13.2'deki giden engelleme kuralı 19:33Z'den temizliğe (19:56Z) kadar açıktı. Kanıt: kural eklendikten sonra internete iki TCP denemesi ve adla bir HTTPS denemesi başarısız, düğüm 200; her durumda istemcinin **bütün süreçlerinin** kurulu ve kurulmakta olan TCP bağlantılarının birkaç anlık okuması (hiçbirinde laboratuvar ağı dışına bağlantı yok); açık proxy durumunda proxy'nin günlüğü. Güvenlik duvarının engellenen paket günlüğü bu turda açılmadı (14.7'nin dosyası hâlâ hizmetçe tutuluyor) |
 | Hizmetler | İstemcide hiçbir hizmete dokunulmadı. Düğümde yalnız kendi `Yanki` hizmetimiz 16.2'nin "düğüm durmuşken" denemesinde iki kez durduruldu ve başlatıldı |
@@ -2561,14 +2561,17 @@ tarayıcı ayrı dosyaya yazdı) "Child Process Crashed" satırı yok. WebView2 
 çözümleyici sürecinin başladığı an); biri okundu: süreç kimliği çözümleyici süreçininki, dökümün zamanı sürecin başladığı an, kural dışı durum `0x80000003`,
 adres `msedge.dll`'de, 20 modül, `winhttp.dll` yok: 14.2'deki dökümle aynı imza. Yani bu turda süreç başlarken bir rapor yazdı ve
 **yaşamayı sürdürdü ama çözümlemeyi hiç yanıtlamadı**; 14.2'de aynı raporlu süreç bir açılışta 0,21, birinde 5,6 sn sonra öldü
-(motor günlüğü). Ölümün zamanı için bu turun tek kanıtı aşağıdaki "düğüm durmuşken" açılışlarıdır (~5,1 sn). Sürecin **en
+(motor günlüğü). Ölümün zamanı için bu turun tek kanıtı aşağıdaki "düğüm durmuşken" açılışlarıdır (`process.start`'tan 5,28 ve 5,38 sn). Sürecin **en
 başta** öldüğü bir açılış bu turda görülmedi; o durumda olayın gelip gelmediği gösterilmedi.
 
 **Olay gelince** (aşağıda, düğüm durmuşken; iki açılış): `webview.process-failed` `processKind: 4`
 (`UTILITY_PROCESS_EXITED`), `reason: 3`, `exitCode: -2147483645` (`0x80000003`), `description: "WinHttp Proxy Resolver"`,
 `phase: Waiting(2)`; aynı milisaniyede `proxy-resolver.fallback` `trigger: event`, kayıt `trigger: event`, `rebuilt` 0,36–0,37 sn
-sonra. Olay `process.start`'tan 5,28 ve 5,38 sn sonra, yani 3 sn'lik sürenin **ardından** geldi; düğüm çalışırken süre
-(4,2–4,35 sn'de geri çekilme) her seferinde olaydan önce davranır.
+sonra. Olay `process.start`'tan 5,28 ve 5,38 sn sonra, yani 3 sn'lik sürenin **ardından** geldi. Gözlenen bu kadardır: düğüm
+çalışırkenki 17 açılışta çözümleyici geri çekilmeden önce ölmedi, o yüzden olay hiç görülmedi ve onlar için olayın zamanı yoktur;
++5,3 sn yalnız bu iki düğüm-durmuş açılışından gelir. Süre (4,22–4,35 sn'de geri çekilme) bu turun açılışlarında olaydan önce
+davrandı; ölüm bu iki açılıştaki gibi geç olursa her zaman böyle olacağı bir çıkarımdır. 14.2'deki gibi erken bir ölümde (bir
+açılışta 0,21 sn) olayın süreden önce gelip gelmediği gösterilmedi.
 
 **İkinci açılış** (kayıt yerinde, ilke yok): `proxy-resolver.skipped` (`reason: record`, `runtime: 158.0.4370.61`), `window.built`
 `systemProxyResolver: false`, geri çekilme ve denetim satırı yok, sayfa `process.start`'tan **0,28 sn** sonra yüklendi. 16.3'te B'nin
@@ -2682,9 +2685,11 @@ denenmedi (14.3 onlarda devire kadar gösterdi).
 
 ### 16.5 Lidere bildirilenler
 
-1. **Gerçek arızada tetik `deadline`'dır, olay değil.** Bu turda çözümleyici süreci başlarken bir rapor yazdı ama ~5 sn
-   yaşadı; olay ancak o öldüğünde (+5,3 sn) gelir, süre (+4,26 sn) her seferinde ondan önce davranır. 14.2'nin "başlarken ölür"
-   gözlemi bu turda yinelenmedi; en baştaki ölümde olayın gelip gelmediği hâlâ gösterilmedi. Etkilenen makinenin ilk açılışı
+1. **Bu turun gerçek arızasında tetik her seferinde `deadline`'dı, olay değil.** Düğüm çalışırkenki 17 açılışta çözümleyici
+   süreci başlarken bir rapor yazdı ama geri çekilmeye kadar (~4,3 sn) yaşadı; ölmediği için olay görülmedi. Olayın zamanı
+   yalnız iki düğüm-durmuş açılışından bilinir (+5,28 / +5,38 sn); sürenin (+4,22–4,35 sn) geç bir ölümden hep önce davranacağı
+   bir çıkarımdır. 14.2'deki erken ölüm (bir açılışta 0,21 sn) bu turda yinelenmedi; o durumda olayın süreden önce gelip gelmediği
+   gösterilmedi. Etkilenen makinenin ilk açılışı
    5,52–5,80 sn (17 açılış, ortanca 5,63 sn); `docs/operations.md` 16'nın "yaklaşık 6 sn"i doğrudur.
 2. **Düğüm durmuşken geri çekilme ve kayıt oldu** (olayla, 16.2). Arıza gerçek olduğundan sonuç yanlış değildir, ama işletim
    belgesinin "Windows da ulaşamıyorsa geri çekilme yok, hiçbir şey hatırlanmaz" cümlesi yalnız süre tetiği için doğrudur; olay
