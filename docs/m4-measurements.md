@@ -2078,7 +2078,7 @@ burada ve imza yalnız laboratuvarda). Bu turun farkları:
 | Yapı | `main` a5c0b058. **A = 0.0.65535**, **B = 0.1.0** (13.1'deki gibi). B'nin öteki imzalayanla imzalanmış kopyası 0.1.0 olarak yayımlandığı için (14.3) olumlu tur için **C = 0.1.1** de aynı yolla derlendi (sürüm bu çalışma ağacında yazıldı, derlemeden hemen sonra `git` ile geri alındı), laboratuvarda imzalandı |
 | **Sapma: yükseltme** | 14.3'ün kurulumları, sınama kullanıcısı istemcinin yerel Administrators grubuna **yalnız o adım için** eklenerek, yükseltilmiş PowerShell Direct oturumunda yapıldı (belirteç: Administrators etkin, "High Mandatory Level"); ekleme ve çıkarma her durumda günlükte, sonunda grup turdan önceki listeyle aynı |
 | **Sapma: uygulama yükseltilmemiş çalıştı** | Oturum 0'da yükseltilmiş bir kabuk WebView2'sini kuramaz (14.2, sonuncu madde): uygulama her durumda aynı kullanıcının grup üyeliği kaldırıldıktan sonra açılan **yükseltilmemiş** oturumunda çalıştı ("Medium Mandatory Level", Administrators belirteçte yok) |
-| Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı; 14.3'te `UseSystemProxyResolver` = **0** (14.2: bu makinede varsayılanın çalıştığı bir durum bulunmadı); 14.2'de varsayılan (değer yok) ve bir karşılaştırmada 0. WebView2'nin `AdditionalBrowserArguments` ilkesi DevTools kapısı için; 14.2'nin teşhis açılışlarında aynı değere motorun ağ günlüğü ve hata ayıklama günlüğü anahtarları ile bir kez `--no-sandbox` eklendi, her açılıştan sonra değer geri yazıldı |
+| Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı; 14.3'te `UseSystemProxyResolver` = **0** (14.2: bu makinede varsayılanın çalıştığı bir durum bulunmadı); 14.2'de varsayılan (değer yok) ve bir karşılaştırmada 0. WebView2'nin `AdditionalBrowserArguments` ilkesi DevTools kapısı için; 14.2'nin teşhis açılışlarında aynı değere motorun ağ günlüğü ve hata ayıklama günlüğü anahtarları eklendi, ayrıca birer kez: `--no-sandbox` (varsayılan çözümleyiciyle), `--enable-features=RendererAppContainer` (ilke 0'la, standart kullanıcı) ve `--do-not-de-elevate` (yükseltilmiş kullanıcı, varsayılan çözümleyici); her açılıştan sonra değer geri yazıldı |
 | İnternetsiz | 13.2'deki kural, 14:13Z'den temizliğe kadar; **14.3'ün bütün süresince** Windows Güvenlik Duvarı'nın etki alanı profilinde engellenen paketlerin günlüğü açıktı (14.4) |
 | Hizmetler | Hiçbir hizmetin başlangıç türü ya da durumu değiştirilmedi, hiçbiri başlatılmadı (14.2: gerekmedi) |
 
@@ -2092,7 +2092,8 @@ Her açılış: A makineye kuruldu, standart sınama kullanıcısı uygulamayı 
   kendi ağ günlüğünde (`--log-net-log`) düğüme giden ana çerçeve isteği açılıştan 0,14 sn sonra **proxy çözümlemesine girdi ve
   hiç çıkmadı**: çözümleme 606,2 sn sonra, uygulamadan çıkılınca "CANCELLED" ile bitti; bir sonuç, bir hata, doğrudan bağlantıya
   geri dönüş yok. Motorun kendi yapılandırma istekleri de çözümlemede kaldı ve kendi çağıranlarınca 60 sn sonra iptal edildi.
-  İnternet kapalıyken (kural açık) aynısı.
+  10 dakikalık gözlem internet açıkken yapıldı; internet kapalıyken (kural açık) aynı durum 30 sn boyunca görüldü (sayfa
+  `about:blank`, düğüme bağlantı yok, `nav.done` yok), daha uzun bırakılmadı.
 - **Takılan, motorun Windows'a soran süreci değil; o süreç hiç yaşamıyor.** Motorun hata ayıklama günlüğü her açılışta bir
   yardımcı sürecin başlayıp hemen "Child Process Crashed" ile öldüğünü yazdı (birinci açılışta 5,6 sn, ikincide 0,21 sn sonra);
   WebView2 profilinde her açılışta bir çökme dökümü oluştu. Dökümün komut satırı: `--utility-sub-type=proxy_resolver.mojom.SystemProxyResolver
@@ -2106,7 +2107,13 @@ Her açılış: A makineye kuruldu, standart sınama kullanıcısı uygulamayı 
   istasyonu içinde başlatılır (`sandbox/policy/win/sandbox_win.cc`). Teşhis için bir açılışta WebView2 ilkesiyle `--no-sandbox`
   eklendi: çözümleyici süreci +20 sn'de yaşıyordu, sayfa hemen yüklendi (`/chat`, düğüme 8 bağlantı). Neden, bu makinede bu
   oturumda **kum havuzlu çözümleyici sürecinin başlarken ölmesidir**; ölümün iç nedeni (hangi kum havuzu adımı) bilinmiyor.
-  (`--no-sandbox` bir teşhis anahtarıdır, çare değildir: bütün süreçlerin kum havuzunu kapatır.)
+  (`--no-sandbox` bir teşhis anahtarıdır, çare değildir: bütün süreçlerin kum havuzunu kapatır.) Bir başka teşhis açılışında
+  (ilke 0, standart kullanıcı, oturum 0) WebView2 ilkesiyle `--enable-features=RendererAppContainer` ("görüntüleyiciler bir
+  AppContainer'da") verildi: sayfa hemen yüklendi (`nav.done` 200, düğüme 8 bağlantı), çökme dökümü yok. Bu açılış çözümleyiciyi
+  sınamaz (ilke 0'dı) ve görüntüleyicilerin gerçekten bir AppContainer'da çalıştığı **denetlenmedi** (sürecin belirtecine
+  bakılmadı); ayrıca görüntüleyicinin AppContainer'ı, çözümleyicinin en düşük ayrıcalıklı AppContainer'ı (LPAC) ile aynı şey
+  değildir. Çalıştıysa, "oturum 0'da AppContainer kurulamaz" açıklamasını zayıflatır (LPAC'a ya da ayrı pencere istasyonuna
+  özgü bir adım kalır); çalışmadıysa bir şey göstermez.
 - **Windows'un kendi çözümlemesi aynı oturumda çalışıyor.** Aynı kullanıcı, aynı oturum: `WinHttpGetIEProxyConfigForCurrentUser`
   "otomatik algıla açık, PAC yok, proxy yok"; motorun yaptığı çağrının aynısı (`WinHttpGetProxyForUrlEx`, zaman uyumsuz oturum,
   `ALLOW_STATIC | ALLOW_CM | AUTO_DETECT`, DHCP ve DNS) **2 ms'de** "DIRECT" döndü, `ALLOW_CM`'siz 0 ms'de aynı; eski eşzamanlı
@@ -2117,16 +2124,21 @@ Her açılış: A makineye kuruldu, standart sınama kullanıcısı uygulamayı 
 - **Kabuk değil, motor.** Kurulu Edge (159.0.4402.55), aynı kullanıcı, aynı oturum, başsız, `/readyz` için: bayrakla 60 sn'de
   sayfa yok (ağ günlüğünde çözümleme başladı, bitmedi), bayraksız 0,65 sn'de yanıt. Kullanıcı yükseltilmişken Edge'de de aynı.
 - **Yükseltilmiş hesap.** Kullanıcı Administrators'a eklenip yükseltilmiş oturumdan başlatılınca kabuk WebView2'sini hiç
-  kuramadı: `0x8000401A` ("The server process could not be started because the configured identity is incorrect"), uygulama
-  açılışta bitti (ilke 0'ken de, aynı oturumun SAFER ile kısılmış belirteciyle de). Bu yüzden varsayılan çözümleyici yükseltilmiş
-  bir kabukla sınanamadı; yükseltilmiş Edge'de çözümleyici aynı biçimde takıldı.
+  kuramadı. Kod iki açılışta yakalandı: `0x8000401A` ("The server process could not be started because the configured identity
+  is incorrect"), uygulama açılışta bitti; biri ilke 0'la, öteki varsayılan çözümleyici ve WebView2 ilkesiyle verilen
+  `--do-not-de-elevate` ile (anahtar bir şey değiştirmedi). Varsayılan çözümleyiciyle anahtarsız bir yükseltilmiş açılışta ve
+  aynı oturumun SAFER ile kısılmış belirteciyle (varsayılan çözümleyici) yapılan bir açılışta da WebView2 ayağa kalkmadı
+  (DevTools kapısı yanıtsız, kabuk günlüğünde gezinme satırı yok; birincisinde örneklemede WebView2 süreci de yok); bu ikisinde
+  hata kodu ve standart hata akışı yakalanmadı. Bu yüzden varsayılan çözümleyici yükseltilmiş bir kabukla sınanamadı; yükseltilmiş Edge'de çözümleyici aynı
+  biçimde takıldı.
 
 **Kalan ve kanıtın taşımadığı.** CI koşucusunda (Windows Server 2025 26100, WebView2 158.0.4370.45, yönetici hesabı, **etkileşimli
 oturum**) aynı varsayılanla akışlar geçer; burada (aynı işletim sistemi, WebView2 158.0.4370.61, oturum 0) hem standart hem
 yükseltilmiş kullanıcıda, hem uygulamada hem Edge'de düşer. Yani "sunucu Windows'u" tek başına neden değildir. Kalan farklar
 oturum 0 (etkileşimli pencere istasyonu yok, PowerShell Direct oturum açması), alan üyeliği ve küçük WebView2 sürüm farkıdır;
 etkileşimli oturum burada açılamadığı için hangisi olduğu **gösterilmedi**. En olası etken oturum 0'dır (kum havuzu ayrı bir
-pencere istasyonu ve AppContainer kurar; ikisi de oturuma bağlıdır), ama bu bir çıkarımdır. **Kişili bir oturumda** (bir
+pencere istasyonu ve AppContainer kurar; ikisi de oturuma bağlıdır), ama bu bir çıkarımdır ve `RendererAppContainer` açılışı
+(yukarıda, "Kum havuzu") onu ne destekler ne çürütür. **Kişili bir oturumda** (bir
 istemcide ya da sunucuda Uzak Masaüstüyle) aynı şeyin olup olmadığını bu kanıt söyleyemez; söyleyebildiği: olursa belirtisi
 budur (sayfa boş, kabuk günlüğünde `nav.start` var `nav.done` yok, WebView2 profilinde `Crashpad\reports` altında bir döküm) ve
 `UseSystemProxyResolver` = 0 onu giderir.
@@ -2136,13 +2148,22 @@ budur (sayfa boş, kabuk günlüğünde `nav.start` var `nav.done` yok, WebView2
 1. *Varsayılan kapalı* (yok = 0, ilke 1 ile açılır): bu arıza hiç görülmez. Bedeli `docs/operations.md` 16'nın ölçtüğü ilk istek
    beklemesi: "Ayarları otomatik algıla" açık kurumlarda açılışta ~0,95 sn (bayrakla ~0,05 sn). Kod: kabukta varsayılanın
    çevrilmesi, ADMX'in metni, CI'ın senaryoları (bayraklı ve bayraksız ikisi de koşar), belge.
-2. *Varsayılan açık, bir süre sonra geri çekilme*: kabuk çözümleyicinin ölümünü doğrudan göremez; görebildiği, ilk gezinmenin
-   (`nav.start`) belli bir sürede `nav.done` ya da sayfa içeriği vermemesidir. WebView2'nin tarayıcı bayrakları ortam kurulurken
-   verilir: geri çekilmek WebView2'yi bayraksız yeniden kurmak demektir (yeni tarayıcı süreci, aynı profil). Bedeli: etkilenen
-   makinede her açılışta o süre kadar boş pencere (sonucu saklanırsa yalnız ilk açılışta), yavaş bir ağda yanlış geri çekilme
-   riski, sınanması gereken yeni bir yol.
+2. *Varsayılan açık, arızada geri çekilme*: WebView2'nin tarayıcı bayrakları ortam kurulurken verilir: geri çekilmek WebView2'yi
+   bayraksız yeniden kurmak demektir (yeni tarayıcı süreci, aynı profil). İki tetik var:
+   - (2a) *Olayla*: WebView2'nin `ProcessFailed` olayı beklenmedik biten bir yardımcı süreç için
+     `COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED` türünü ve çalışma zamanının sürece verdiği bir açıklamayı
+     (`ProcessDescription`) taşır (Microsoft'un WebView2 Win32 başvurusu: `COREWEBVIEW2_PROCESS_FAILED_KIND` ve
+     `ICoreWebView2ProcessFailedEventArgs2`). Motor günlüğündeki `[Child Process Crashed]` satırı WebView2'nin bu olayı üreten
+     katmanından (`embedded_browser_impl.cc`) gelir. Kabuk bu olaya bugün abone değildir; bu durumda olayın çözümleyici süreci için
+     gelip gelmediği, açıklamasının ne olduğu ve ölüm (bir açılışta başlangıçtan 0,21 sn sonra) aboneliğin kurulmasından önce olursa
+     olayın yine ulaşıp ulaşmadığı **denetlenmedi**; olayı günlüğe yazan bir test derlemesiyle tek bir teşhis açılışı gösterir. Olay
+     gelirse bedeli: süre sınırı yok, yavaş ağda yanlış geri çekilme yok, oturum 0 tahmini yok; etkilenen makinede her açılışta bir
+     yeniden kurulum (süresi ölçülmedi; sonucu saklanırsa yalnız ilk açılışta) ve sınanması gereken yeni bir yol.
+   - (2b) *Süreyle*: ilk gezinmenin (`nav.start`) belli bir sürede `nav.done` ya da sayfa içeriği vermemesi. Bedeli: etkilenen
+     makinede her açılışta o süre kadar boş pencere (sonucu saklanırsa yalnız ilk açılışta), yavaş bir ağda yanlış geri çekilme
+     riski, sınanması gereken yeni bir yol. 2a'nın olayı gelmezse kalan yol budur; ikisi birlikte de kurulabilir.
 3. *Açılışta algılama*: örneğin süreç oturum 0'daysa ya da etkileşimli bir pencere istasyonunda değilse bayrağı vermemek. Ucuz,
-   ama yalnız etken oturum 0 ise doğrudur ve bu gösterilmedi.
+   ama yalnız etken oturum 0 ise doğrudur ve bu gösterilmedi (2a gerçek arızaya bakar, bu bir tahmine).
 4. *Yalnız belge*: işletim belgesi belirtiyi ve ilkeyi söyler. Bedeli: etkilenen bir kurumda uygulama BT ilkeyi yazana kadar boş
    açılır; kullanıcı bir hata görmez, BT'nin günlükten okuması gerekir.
 
