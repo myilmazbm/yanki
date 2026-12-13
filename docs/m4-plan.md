@@ -2164,6 +2164,25 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   derlemenin özetini ve sürümünü, tarayıcıyı, WebView2'yi, kesinti kipini ve düğümü kendileri yazar; başka bir derleme
   gösterildiyse bunu söyler. Küçük borç: bütçe raporları (`measure.ts`) aynı işareti taşımaz.
 - **`main` doğrulandı** (2026-12-13 11:26Z, `198fc186`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok). İlk deneme istemci zincirinde durmuştu: üretilen bir dosya yazılamadı (o an başka bir süreçte açıktı); dosya geri alındı ve doğrulama baştan koşuldu.
+- **`m4-runtime-guard` birleşti: yayın, taşıyacağı çalışma zamanı tabanın altındaysa durur** (yazıldı, bağımsız okundu,
+  düzeltildi; yukarıdaki 1. kararın paketi). Taban tek yerdedir (`server/Directory.Build.props`,
+  `YankiMinimumRuntimeVersion`, bugün 10.0.16; onu koyan duyuru ve ne zaman yükseltileceği yanında yazılıdır). Hedef
+  (`server/Directory.Build.targets`) kendi çalışma zamanını taşıyan her çalıştırılabilir yayında, SDK çalışma zamanı
+  paketlerini çözer çözmez, derlemeden önce çalışır: tabanın altındaki ya da tabandan başka bir sürüm hattındaki paket
+  tek bir iletiyle hata verir (bulunan sürüm, taban, ne yapılacağı); hiç çalışma zamanı paketi çözülmemişse de durur
+  (denetim bakmadan geçmesin). Sürümler sürüm olarak karşılaştırılır (10.0.9 < 10.0.16). Kendi çalışma zamanını
+  taşımayan derleme ve testler denetlenmez ve yavaşlamaz (ikili günlükte hedef sıfır kez başlar); çerçeveye bağlı araçlar
+  makinenin çalışma zamanıyla koşar ve denetlenmez. Gösterilenler: iki kurulum yolunun yayın komutu bu makinede geçer ve
+  yayınlanan `yanki.exe`'nin `runtime` satırı 10.0.16 der; taban komut satırından 10.0.99 yapılınca ikisi de iletiyle
+  durur; 10.0.9 ile geçer. **Liderin kararları:** (a) okuyucunun bulduğu sınır: hiçbir gönderim işi bu hedeften
+  geçmiyordu (yayın yalnız etiketlerde ve elle koşan MSI işindedir). CI'ın sunucu işine son adım olarak, derlemeden
+  yalnız paketleri çözüp denetimi koşturan bir adım eklendi; SDK'nın karşılayamadığı bir taban ya da bir SDK
+  güncellemesinin bozduğu denetim artık her gönderimde görünür. (b) Başka sürüm hattındaki çalışma zamanının da hata
+  vermesi onaylandı: hedef çerçeveyi taşıyan, tabanı yeni hat için koyar. (c) Tabanın komut satırından geçersiz
+  kılınabilmesi bilerek bırakıldı (görünür bir eylemdir). **İzleme listesi (M7, sürüm süreci):** tabanı yükseltmek elle
+  yapılır; paket denetimi çalışma zamanı duyurularını kendiliğinden yakalamaz, sürüm adayından önce .NET'in bakım
+  sürümüne bakmak sürüm listesine girer.
+- **CI ve masaüstü iş akışı, `9869590c`: baştan sona yeşil** (duyurudan sonraki ilk yeşil; güncelleme turu koşucuda eski sürümü kendi ret satırıyla gösterdi: "update.refused at manifest: older than the running version", paket isteği 0; alıntısı `docs/m4-runs/desktop/update-round-ci-9869590c.txt`, kayıt 7A). **`main` doğrulandı** (2026-12-13 11:54Z, `c9625d52`: .NET 1.997 test ve 20 atlanan (sözleşme 150, bütünleştirme 853, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp

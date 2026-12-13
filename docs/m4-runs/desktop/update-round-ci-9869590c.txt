@@ -1,0 +1,28 @@
+# Excerpt of a CI job log: M4 exit line 5 (the signed update round), docs/m4-measurements.md section 7A.
+# Source: workflow "Desktop" (.github/workflows/desktop.yml), run 49103798548, commit 9869590c (main, push,
+# 2026-12-13), job "desktop install, signing and update round (windows)", conclusion success. The first run with
+# m4-audit2-code: the validly signed older version is refused under its own reason (the `olderversion` line).
+# The log on GitHub expires. Read with `gh run view 49103798548 --log` (read-only). Kept: the two package
+# versions, the elevation line and every verdict line of the round, copied unchanged without their timestamps.
+# Left out: everything else. The conditions of the runner are those of update-round-ci-324a463d.txt's kind
+# (a GitHub-hosted Windows runner, a throw-away signing identity); this file does not repeat them.
+Version A: 0.0.65535 (lowered in this checkout only), version B: 0.1.0.
+[updatereal] the harness runs elevated (high integrity)
+[updatereal] ok   installed: msiexec 0, version 0.0.65535 installed for this user
+[updatereal] ok   signedin: session answered 200 as a user: yes; application databases 1; marker written: yes; window process exit: running
+[updatereal] ok   changedpackage: update.refused at package: sha256; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+[updatereal] ok   unknownkey: update.refused at manifest: unknown key; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+[updatereal] ok   othersigner: update.refused at package: signer; installation kind user; the build trusts 1 key(s) and pins 1 signer(s); handed over: no
+[updatereal] ok   published: sign exit 0 with the run's key (not exportable, found by thumbprint); publish exit 0
+[updatereal] ok   installrefused: installer ended with 1625 after 301 ms; application open: yes; state failed: yes
+[updatereal] ok   failingpackage: YankiCiFailLate at 6599 (InstallFiles 4000, InstallFinalize 6600); package code its own; read back: as reported, one row more in CustomAction and InstallExecuteSequence, every other table as in B; exclusive access at attempt 1 after 10 ms; signed (exit 0) and its envelope signed with the run's key
+[updatereal] ok   installfailed: version A ended: ended by the installer (session-query, session-end from 319 ms, close request of an installation: yes; the page's moment 300 ms; then process.exit) (process.exit 621 ms after, process exit code 0); not registered for a restart (OwnUpdate); Windows Installer's record: failed actions YankiCiFailLate, installation status 1603; started again 2899 ms after the hand-over: version 0.0.65535, --after-update: yes, in the tray: yes, last attempt Failed; state failed: yes; one more try offered: yes; its look: not handed over again (earlier attempts failed); handed over again: no; installed file version 0.0.65535; yanki-desktop.exe processes 1
+[updatereal] ok   positive: A signed in before the update: yes; handed over 0.1.0 (download route devtools); version A ended: ended by the installer (session-query, session-end from 296 ms, close request of an installation: yes; the page's moment 300 ms; then process.exit) (process.exit 597 ms after, process exit code 0); not registered for a restart (OwnUpdate), seen 645 ms after the hand-over; the installer started pid 2796 (version 0.1.0), 2272 ms after the hand-over; started with --after-update: yes, in the tray: yes, installation kind user; applied 0.1.0, installed file version 0.1.0; pinned origin kept: yes; WebView2 profile kept: yes; yanki-desktop.exe processes 10 s after: 1
+[updatereal] ok   sessionkept: B (0.1.0, started by the installer) asked for its session with the signed-in user's cookie: answered 200; other session answers after the update: 0; requests of the sign-in page or a sign-in since the user was signed in: 0
+[updatereal] ok   localdatakept: marker in IndexedDB: yes, in localStorage: yes; application databases before 1, now 1, all kept: yes; session 200, same user: yes, same session: yes; version 0.1.0
+[updatereal] ok   olderversion: update.refused at manifest: older than the running version (offered 0.0.65535, running 0.1.0); package requests 0; handed over: no
+[updatereal] ok   uninstalled: exit 0
+[updatereal] machineclose: the per-machine copy removed (msiexec /x B 0, /x A 1605)
+[updatereal] ok   machineclose: msiexec 0, installed file version 0.1.0; A ended: ended by the installer (session-query, session-end from 269 ms, close request of an installation: yes; the page's moment 277 ms; then process.exit) (process.exit 570 ms after, process exit code 0); registered for Restart Manager's restart (ok); restarted 1627 ms after msiexec started, 21 ms from its return (msiexec returned at 1606 ms): version 0.1.0, pid 8684; running 1 (pid 8684 (the restarted one): --restarted); --after-update: yes; window shown 930 ms after the restart's start, cause UpdaterRelaunch, asking for the foreground: no; the hidden page's marker after 150 ms of work: IndexedDB yes, written 172 ms after Windows's first word and -128 ms from the end of the page's moment; inside the moment: yes, localStorage yes
+[updatereal] clean-up: no product of the package was left installed; products of the package now: none; still registered: nothing; yanki-desktop.exe processes 0
+[updatereal] passed in 921.4 s

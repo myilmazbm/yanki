@@ -929,7 +929,10 @@ taşıyan satırlar, değiştirilmeden (koşucunun kimliği ve yeri, yollar, ana
 güncellenmedi"), onu BT okur; kişi bir şey görmez, sunucuya haber gitmez (masaüstü M4'te sunucuya bir şey bildirmez). Bu
 koşunun günlüğü üç reddi `update.refused` satırıyla gösterir. Eski sürümü kendi ret satırıyla göstermez: `update.current`
 yazar, yani işletim belgesinin "kurulacak bir şey yok" dediği, olağan bir bakışla aynı satırı. Kararın eski sürüme kendi
-nedeniyle "reddedildi" yazdıran yarısı `m4-audit2-code`'un işidir; bu koşuda yoktu.
+nedeniyle "reddedildi" yazdıran yarısı `m4-audit2-code`'un işidir; bu koşuda yoktu. *(2026-12-13: o paket birleşti.
+`9869590c` üzerindeki koşu, 49103798548, eski sürümü kendi ret satırıyla gösterir: `update.refused at manifest: older than the
+running version (offered 0.0.65535, running 0.1.0)`, paket isteği 0, devredilmedi; öbür durumların hepsi yine geçti. Alıntısı
+`docs/m4-runs/desktop/update-round-ci-9869590c.txt`. Yukarıdaki tablo 324a463d koşusunundur ve olduğu gibi durur.)*
 
 **Adlı sınırlar** (`docs/operations.md` 17.8, "Gösterilmeyenler"; planın "Kapanış denetimi, ikinci bölüm" girdisi, karar 5):
 - Her durum yükseltilmiş bir süreçte koştu (koşucunun hesabı yöneticidir). Standart (yönetici olmayan) bir hesabın yükseltme
