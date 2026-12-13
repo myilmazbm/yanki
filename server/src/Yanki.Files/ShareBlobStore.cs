@@ -49,11 +49,23 @@ public sealed class ShareBlobStore : IBlobStore
     /// <summary>The root folder (with a trailing separator), or null when not configured.</summary>
     public string? Root => _root;
 
+    /// <summary>Test seam: runs where the store touches the file system (<see cref="ShareCallHook"/>).</summary>
+    internal ShareCallHook? Hook { get; set; }
+
     /// <inheritdoc />
     public Task CreateTemporaryAsync(string key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         string path = PathOf(key);
+        try
+        {
+            Hook?.Enter(ShareOperation.Create, key);
+        }
+        catch (Exception ex) when (IsFileSystemError(ex))
+        {
+            throw Translate(ex, key);
+        }
+
         EnsureParent(path, key);
         try
         {
@@ -78,6 +90,8 @@ public sealed class ShareBlobStore : IBlobStore
         string path = PathOf(key);
         try
         {
+            Hook?.Enter(ShareOperation.OpenWrite, key);
+
             // Never FileShare.Delete: a move must fail while a writer is open (files study, point 2).
             SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, FileOptions.Asynchronous);
             return Task.FromResult<IBlobWriter>(new Writer(this, key, handle));
@@ -95,6 +109,8 @@ public sealed class ShareBlobStore : IBlobStore
         string path = PathOf(key);
         try
         {
+            Hook?.Enter(ShareOperation.OpenRead, key);
+
             // bufferSize 0: no FileStream buffer (callers read large blocks or hand the stream to the response).
             Stream stream = new FileStream(
                 path,
@@ -118,6 +134,7 @@ public sealed class ShareBlobStore : IBlobStore
         string path = PathOf(key);
         try
         {
+            Hook?.Enter(ShareOperation.Info, key);
             var info = new FileInfo(path);
             if (info.Exists)
             {
@@ -141,6 +158,7 @@ public sealed class ShareBlobStore : IBlobStore
         string destination = PathOf(destinationKey);
         try
         {
+            Hook?.Enter(ShareOperation.Move, sourceKey);
             if (!File.Exists(source))
             {
                 RequireRoot();
@@ -173,6 +191,7 @@ public sealed class ShareBlobStore : IBlobStore
         string path = PathOf(key);
         try
         {
+            Hook?.Enter(ShareOperation.Delete, key);
             if (!File.Exists(path))
             {
                 RequireRoot();
@@ -201,6 +220,7 @@ public sealed class ShareBlobStore : IBlobStore
         IEnumerator<FileInfo> files;
         try
         {
+            Hook?.Enter(ShareOperation.List, prefix);
             if (!Directory.Exists(directory))
             {
                 RequireRoot();
@@ -406,6 +426,11 @@ public sealed class ShareBlobStore : IBlobStore
             ArgumentOutOfRangeException.ThrowIfNegative(offset);
             try
             {
+                if (store.Hook is { } hook)
+                {
+                    await hook.EnterIoAsync(ShareOperation.Write, key).ConfigureAwait(false);
+                }
+
                 await RandomAccess.WriteAsync(handle, data, offset, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsFileSystemError(ex))
@@ -419,6 +444,7 @@ public sealed class ShareBlobStore : IBlobStore
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                store.Hook?.Enter(ShareOperation.Flush, key);
                 RandomAccess.FlushToDisk(handle);
                 return ValueTask.CompletedTask;
             }
@@ -430,6 +456,15 @@ public sealed class ShareBlobStore : IBlobStore
 
         public ValueTask DisposeAsync()
         {
+            try
+            {
+                store.Hook?.Enter(ShareOperation.CloseWriter, key);
+            }
+            catch (Exception ex) when (IsFileSystemError(ex))
+            {
+                // A close that fails closes the handle all the same.
+            }
+
             handle.Dispose();
             return ValueTask.CompletedTask;
         }

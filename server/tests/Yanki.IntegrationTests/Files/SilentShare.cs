@@ -1,0 +1,162 @@
+using Yanki.Core.Files;
+using Yanki.Files;
+
+namespace Yanki.IntegrationTests.Files;
+
+/// <summary>
+/// A file server that goes silent, at the store's own file system calls (<see cref="ShareBlobStore.Hook"/>): from
+/// <see cref="Begin"/> to <see cref="End"/> every synchronous call blocks the thread that makes it in a kernel wait, as an
+/// SMB call on a silent server does, and every read or write on an open handle stays pending without a thread, as
+/// overlapped I/O does; neither honours a cancellation. At <see cref="End"/> the calls that waited fail with the network
+/// error SMB gives when it stops waiting (<c>ERROR_NETNAME_DELETED</c>), and later calls go through. Counts what it held:
+/// the threads blocked at once, and how many of them were thread-pool threads.
+/// </summary>
+internal sealed class SilentShare : ShareCallHook, IDisposable
+{
+    private const int ErrorNetNameDeleted = unchecked((int)0x80070040);
+
+    private readonly Lock _gate = new();
+    private readonly List<ManualResetEvent> _events = [];
+    private ManualResetEvent? _silence;
+    private TaskCompletionSource? _ioSilence;
+    private int _blocked;
+    private int _maxBlocked;
+    private int _poolThreadsBlocked;
+    private int _entered;
+    private int _pending;
+    private int _writersOpened;
+
+    /// <summary>Threads blocked in a file system call right now.</summary>
+    public int Blocked => Volatile.Read(ref _blocked);
+
+    /// <summary>The most threads blocked at once since the store was created.</summary>
+    public int MaxBlocked => Volatile.Read(ref _maxBlocked);
+
+    /// <summary>Of the blocked calls, those made on a thread-pool thread.</summary>
+    public int PoolThreadsBlocked => Volatile.Read(ref _poolThreadsBlocked);
+
+    /// <summary>Calls (synchronous or I/O) that met the silence.</summary>
+    public int Entered => Volatile.Read(ref _entered);
+
+    /// <summary>Reads and writes pending in the silence right now.</summary>
+    public int PendingIo => Volatile.Read(ref _pending);
+
+    /// <summary>Writers opened on upload objects (not the share check's) outside a silence.</summary>
+    public int WritersOpened => Volatile.Read(ref _writersOpened);
+
+    /// <summary>From now on the share is silent.</summary>
+    public void Begin()
+    {
+        lock (_gate)
+        {
+            if (_silence is not null)
+            {
+                return;
+            }
+
+            _silence = new ManualResetEvent(false);
+            _events.Add(_silence);
+            _ioSilence = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    /// <summary>The share answers again: what waited fails, what comes now goes through.</summary>
+    public void End()
+    {
+        ManualResetEvent? silence;
+        TaskCompletionSource? io;
+        lock (_gate)
+        {
+            silence = _silence;
+            io = _ioSilence;
+            _silence = null;
+            _ioSilence = null;
+        }
+
+        silence?.Set();
+        io?.TrySetResult();
+    }
+
+    public override void Enter(ShareOperation operation, string key)
+    {
+        ManualResetEvent? silence;
+        lock (_gate)
+        {
+            silence = _silence;
+        }
+
+        if (silence is null)
+        {
+            if (operation == ShareOperation.OpenWrite && key.StartsWith(BlobKeys.TemporaryPrefix, StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref _writersOpened);
+            }
+
+            return;
+        }
+
+        Interlocked.Increment(ref _entered);
+        if (Thread.CurrentThread.IsThreadPoolThread)
+        {
+            Interlocked.Increment(ref _poolThreadsBlocked);
+        }
+
+        int now = Interlocked.Increment(ref _blocked);
+        int max;
+        while (now > (max = Volatile.Read(ref _maxBlocked)) && Interlocked.CompareExchange(ref _maxBlocked, now, max) != max)
+        {
+        }
+
+        try
+        {
+            silence.WaitOne();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _blocked);
+        }
+
+        throw new IOException("The specified network name is no longer available.", ErrorNetNameDeleted);
+    }
+
+    public override async ValueTask EnterIoAsync(ShareOperation operation, string key)
+    {
+        TaskCompletionSource? silence;
+        lock (_gate)
+        {
+            silence = _ioSilence;
+        }
+
+        if (silence is null)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _entered);
+        Interlocked.Increment(ref _pending);
+        try
+        {
+            await silence.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _pending);
+        }
+
+        throw new IOException("The specified network name is no longer available.", ErrorNetNameDeleted);
+    }
+
+    public void Dispose()
+    {
+        End();
+        lock (_gate)
+        {
+            foreach (ManualResetEvent silence in _events)
+            {
+                silence.Dispose();
+            }
+
+            _events.Clear();
+        }
+    }
+}
