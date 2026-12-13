@@ -57,7 +57,7 @@
         "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
       },
       "judged": false,
-      "why": "the driver's quiet minute (samplers running, the load not yet started; times from the run's driver.log, not committed); not judged, summarized for the engine figure the record quotes for \"the minute before the traffic\"",
+      "why": "the driver's quiet minute (samplers running, the load not yet started; times from the run's driver.log, not committed); not judged. It is not the interval of the engine figure docs/m4-measurements.md 3.4 quotes for \"the minute before the traffic\": that interval is minuteBeforeTraffic",
       "foreignMaxima": [
         {
           "process": "vmmem #2",
@@ -70,6 +70,94 @@
         {
           "process": "vmmem #1",
           "maxLp": 0.22
+        }
+      ]
+    },
+    "minuteBeforeTraffic": {
+      "intervals": [
+        [
+          "2026-12-09T16:28:32.450Z",
+          "2026-12-09T16:29:32.450Z"
+        ]
+      ],
+      "samples": 13,
+      "firstSample": "2026-12-09T16:28:34.784Z",
+      "lastSample": "2026-12-09T16:29:34.792Z",
+      "ours": {
+        "meanLp": 1.61,
+        "maxLp": 6.94,
+        "byProgram": {
+          "SQL Server": {
+            "meanLp": 0.53,
+            "maxLp": 1.15
+          },
+          "console host of the load command": {
+            "meanLp": 0.0,
+            "maxLp": 0.0
+          },
+          "driver and samplers": {
+            "meanLp": 0.04,
+            "maxLp": 0.13
+          },
+          "generator": {
+            "meanLp": 1.01,
+            "maxLp": 2.12
+          },
+          "load command": {
+            "meanLp": 0.02,
+            "maxLp": 0.06
+          },
+          "node": {
+            "meanLp": 1.54,
+            "maxLp": 3.57
+          },
+          "search processes": {
+            "meanLp": 0.05,
+            "maxLp": 0.46
+          }
+        }
+      },
+      "antimalwareEngineLp": {
+        "samplesListed": 4,
+        "meanOfListedSamples": 0.42,
+        "meanWithUnlistedAsZero": 0.13,
+        "maxLp": 0.68,
+        "note": "the sampler lists a process only at >= 0.2 logical processors; the first mean is the one the record quotes for the judged windows"
+      },
+      "samplesStampedInside": 12,
+      "antimalwareEngineLpStampedInside": {
+        "samplesListed": 3,
+        "meanOfListedSamples": 0.47,
+        "meanWithUnlistedAsZero": 0.12,
+        "maxLp": 0.68,
+        "note": "the same figures over the samples stamped inside [trafficStartUtc - 60 s, trafficStartUtc)"
+      },
+      "judged": false,
+      "why": "[trafficStartUtc - 60 s, trafficStartUtc) from the committed load report; not judged; summarized for the engine figure 3.4 quotes for \"the minute before the traffic\" (M0-M6, 0.06-0.10 logical processors). The figures here do not give that range: tools/README.md, \"Yazılı yargıyla ayrıldığı yerler\"",
+      "foreignMaxima": [
+        {
+          "process": "vmmem #2",
+          "maxLp": 0.78
+        },
+        {
+          "process": "MsMpEng #1",
+          "maxLp": 0.68
+        },
+        {
+          "process": "NisSrv #1",
+          "maxLp": 0.4
+        },
+        {
+          "process": "vmmem #3",
+          "maxLp": 0.32
+        },
+        {
+          "process": "vmmem #1",
+          "maxLp": 0.25
+        },
+        {
+          "process": "the owner's software (1) #1",
+          "maxLp": 0.21
         }
       ]
     },

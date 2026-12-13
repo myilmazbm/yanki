@@ -203,17 +203,19 @@ def line8(raw, label, names, meta):
             quiet['from'] = ts(stamp)
         elif text.startswith('yanki-cluster load '):
             quiet['to'] = ts(stamp)
+    # minuteBeforeTraffic comes last so that the '#n' numbers of the windows before it stay as first published.
     windows = {
         'quietMinute': ([(quiet['from'], quiet['to'])], False),
         'warmUp': ([(traffic, s0)], False),
         'uploadPhase': ([(u0, u1)], True),
         'restOfWindow': ([(s0, u0), (u1, s1)], True),
+        'minuteBeforeTraffic': ([(traffic - dt.timedelta(seconds=60), traffic)], False),
     }
     out = {}
     full, eighth = 0, 0.0
     for wname, (intervals, judged) in windows.items():
         sel = [(t, o) for t, o in rows if in_window(t, intervals)]
-        own, by_prog, foreign, engine_all = [], {}, {}, []
+        own, by_prog, foreign, engine_all, engine_inside = [], {}, {}, [], []
         for t, o in sel:
             mine = [p for p in o.get('procs', []) if p['pid'] in ours]
             own.append(sum(p['lp'] for p in mine))
@@ -234,6 +236,8 @@ def line8(raw, label, names, meta):
                 foreign.setdefault(who, []).append((t, p['lp']))
                 if p['name'] == ENGINE:
                     engine_all.append(p['lp'])
+                    if intervals[0][0] <= t <= intervals[-1][1]:
+                        engine_inside.append(p['lp'])
         w = {'intervals': [[iso(a), iso(z)] for a, z in intervals], 'samples': len(sel),
              'firstSample': iso(sel[0][0]) if sel else None, 'lastSample': iso(sel[-1][0]) if sel else None,
              'ours': dict(stat(own), byProgram={k: stat(v) for k, v in sorted(by_prog.items())}),
@@ -244,13 +248,29 @@ def line8(raw, label, names, meta):
                  'maxLp': r2(max(engine_all)) if engine_all else None,
                  'note': 'the sampler lists a process only at >= 0.2 logical processors; the first mean is the one '
                          'the record quotes for the judged windows'}}
+        if wname == 'minuteBeforeTraffic':
+            inside = sum(1 for t, _ in sel if intervals[0][0] <= t <= intervals[-1][1])
+            w['samplesStampedInside'] = inside
+            w['antimalwareEngineLpStampedInside'] = {
+                'samplesListed': len(engine_inside),
+                'meanOfListedSamples': r2(sum(engine_inside) / len(engine_inside)) if engine_inside else None,
+                'meanWithUnlistedAsZero': r2(sum(engine_inside) / inside) if inside else None,
+                'maxLp': r2(max(engine_inside)) if engine_inside else None,
+                'note': 'the same figures over the samples stamped inside [trafficStartUtc - 60 s, trafficStartUtc)'}
         if not judged:
             w['judged'] = False
-            w['why'] = ('the driver\'s quiet minute (samplers running, the load not yet started; times from the run\'s '
-                        'driver.log, not committed); not judged, summarized for the engine figure the record quotes for '
-                        '"the minute before the traffic"' if wname == 'quietMinute'
-                        else 'the record judges two windows per run (upload phase, rest of the steady window); the '
-                             'warm-up is not judged')
+            w['why'] = {
+                'quietMinute': 'the driver\'s quiet minute (samplers running, the load not yet started; times from the '
+                               'run\'s driver.log, not committed); not judged. It is not the interval of the engine '
+                               'figure docs/m4-measurements.md 3.4 quotes for "the minute before the traffic": that '
+                               'interval is minuteBeforeTraffic',
+                'minuteBeforeTraffic': '[trafficStartUtc - 60 s, trafficStartUtc) from the committed load report; not '
+                                       'judged; summarized for the engine figure 3.4 quotes for "the minute before the '
+                                       'traffic" (M0-M6, 0.06-0.10 logical processors). The figures here do not give '
+                                       'that range: tools/README.md, "Yazılı yargıyla ayrıldığı yerler"',
+                'warmUp': 'the record judges two windows per run (upload phase, rest of the steady window); the '
+                          'warm-up is not judged',
+            }[wname]
             w['foreignMaxima'] = maxima(foreign)
             out[wname] = w
             continue
@@ -268,6 +288,13 @@ def line8(raw, label, names, meta):
         w['verdictIfEngineWereForeign'] = 'discarded' if decides or (engine and engine['samplesAtLeast1']) else 'valid'
         out[wname] = w
     cpu = os.path.join(run, 'cpu.jsonl')
+    verdict = {'uploadPhase': out['uploadPhase']['verdict'], 'restOfWindow': out['restOfWindow']['verdict']}
+    if meta.get('recordJudged') is False:
+        # The record did not apply the rule to this run (L0, before the tool fix): the rule's result is written as this
+        # script's, never as the record's verdict.
+        for phase in ('uploadPhase', 'restOfWindow'):
+            out[phase]['verdictNote'] = 'the rule applied by this script; the record did not apply it to this run'
+            verdict[phase] = 'not judged by the record (the rule applied here: %s)' % verdict[phase]
     return {
         'run': label,
         'kind': 'line 8 (docs/m4-measurements.md 3.4)',
@@ -289,8 +316,8 @@ def line8(raw, label, names, meta):
             'entries': 8, 'floorLp': 0.2, 'fullListsInJudgedWindows': full, 'largestEighthEntryLp': eighth,
             'meaning': 'a foreign process at >= 1 is missing from a sample only when the list was full and its eighth '
                        'entry was >= 1'},
-        'windows': out,
-        'verdict': {'uploadPhase': out['uploadPhase']['verdict'], 'restOfWindow': out['restOfWindow']['verdict']},
+        'windows': {k: out[k] for k in ('quietMinute', 'minuteBeforeTraffic', 'warmUp', 'uploadPhase', 'restOfWindow')},
+        'verdict': verdict,
     }
 
 

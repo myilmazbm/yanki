@@ -1,7 +1,7 @@
 {
   "about": "Every attempt docs/m4-measurements.md lists for line 8 (section 3.4) and line 7 (section 7), in the order they ran, with where its 5 s samples were taken. windows.py reads this list; judge.py reads it to know the run order and which runs the record counts.",
   "line8": [
-    { "run": "L0", "set": "before the tool fix", "recorded": false, "recordStatus": "before the fix, unrecorded; the record did not apply the foreign-process rule" },
+    { "run": "L0", "set": "before the tool fix", "recorded": false, "recordJudged": false, "recordStatus": "before the fix, unrecorded; the record did not apply the foreign-process rule" },
     { "run": "M0", "set": "corrected set", "recorded": false, "recordStatus": "unrecorded (first run after the tool fix); the record says both phases would be discarded by vmmem" },
     { "run": "M1", "set": "corrected set", "recorded": true },
     { "run": "M2", "set": "corrected set", "recorded": true },

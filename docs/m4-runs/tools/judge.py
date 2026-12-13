@@ -94,7 +94,10 @@ def line8(order):
                                                          zip(got, expect[phase])):
                 problems.append('%s %s: intervals differ from %s-load.json' % (run, phase, run))
             verdict, why = check(w, '%s %s' % (run, phase), True)
-            cells.append(verdict + (' (' + ', '.join(sorted({base(x) for x in why})) + ')' if why else ''))
+            cell = verdict + (' (' + ', '.join(sorted({base(x) for x in why})) + ')' if why else '')
+            if meta.get('recordJudged') is False:
+                cell = 'not judged by the record; rule: ' + cell
+            cells.append(cell)
             if verdict == 'valid' and meta['recorded'] and len(first[phase]) < 3:
                 first[phase].append(run)
         eng = [len((s['windows'][p].get('antimalwareEngine') or {}).get('samplesAtLeast1', []))
