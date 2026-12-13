@@ -97,13 +97,21 @@ public sealed class DownloadOutageLogTests(YankiDatabaseFixture fixture, ITestOu
         Assert.Contains("\"Suppressed\":5", gate[1], StringComparison.Ordinal);
 
         // Nothing else about the cut requests: no unhandled-exception line (the exception handler's, the web server's), no
-        // "response has already started", no request line at Error (a cut request's line is Information, below the node's
-        // level here), no stack. The two 503 answers keep the request line every 503 writes (unchanged by this package).
+        // "response has already started", no request line at Error, no stack. Each cut request's line is marked as cut and
+        // written at Warning with the status it sent (m4-closing-debts); the two 503 answers' request lines are Warning too.
         string[] about = [.. lines.Where(static l => l.Contains("/attachments/", StringComparison.Ordinal))];
+        string[] requestLines = [.. about.Where(static l => l.Contains("\"StatusCode\":", StringComparison.Ordinal))];
         Assert.All(about, static l => Assert.True(
-            l.Contains("\"EventId\":{\"Id\":4040,", StringComparison.Ordinal) || l.Contains("\"StatusCode\":503", StringComparison.Ordinal),
+            l.Contains("\"EventId\":{\"Id\":4040,", StringComparison.Ordinal) || l.Contains("\"StatusCode\":", StringComparison.Ordinal),
             l));
-        Assert.Equal(2, about.Count(static l => l.Contains("\"StatusCode\":503", StringComparison.Ordinal)));
+        Assert.All(requestLines, static l => Assert.Contains("\"@l\":\"Warning\"", l, StringComparison.Ordinal));
+        string[] cutLines = [.. requestLines.Where(static l => l.Contains("\"ResponseCut\":\"file share unavailable\"", StringComparison.Ordinal))];
+        Assert.Equal(5, cutLines.Length);
+        Assert.All(cutLines, static l => Assert.Contains("\"StatusCode\":200", l, StringComparison.Ordinal));
+        Assert.Equal(2, requestLines.Count(static l => l.Contains("\"StatusCode\":503", StringComparison.Ordinal)));
+        Assert.Equal(7, requestLines.Length);
+        Assert.DoesNotContain(requestLines, static l =>
+            l.Contains("\"StatusCode\":503", StringComparison.Ordinal) && l.Contains("ResponseCut", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, static l =>
             l.Contains("unhandled exception", StringComparison.OrdinalIgnoreCase)
             || l.Contains("has already started", StringComparison.Ordinal)
@@ -136,6 +144,11 @@ public sealed class DownloadOutageLogTests(YankiDatabaseFixture fixture, ITestOu
             l.Contains("\"@l\":\"Error\"", StringComparison.Ordinal)
             && l.Contains("An unhandled exception has occurred while executing the request.", StringComparison.Ordinal)
             && l.Contains(typeof(BlobStoreException).FullName!, StringComparison.Ordinal));
+
+        // Its request line stays an Error and is not marked as cut (only the share's "unavailable" is a cut on purpose).
+        string request = Assert.Single(lines, static l => l.Contains("/attachments/", StringComparison.Ordinal) && l.Contains("\"StatusCode\":", StringComparison.Ordinal));
+        Assert.Contains("\"@l\":\"Error\"", request, StringComparison.Ordinal);
+        Assert.DoesNotContain("ResponseCut", request, StringComparison.Ordinal);
     }
 
     /// <summary>Starts the download with headers only, then reads the body until it fails; returns the bytes received.</summary>

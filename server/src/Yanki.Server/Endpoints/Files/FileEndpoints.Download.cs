@@ -11,6 +11,7 @@ using Yanki.Files;
 using Yanki.Files.Scanning;
 using Yanki.Identity;
 using Yanki.Server.Endpoints.Chat;
+using Yanki.Server.Logging;
 
 namespace Yanki.Server.Endpoints.Files;
 
@@ -334,8 +335,9 @@ public static partial class FileEndpoints
     /// gone): an outage the node already knows about (the store marked the share and wrote its own event), not an unhandled
     /// exception (m4-share-outage-polish, the lead's decision 1). A response already started is cut
     /// (<see cref="HttpContext.Abort"/>: the shortened body must never look whole) and counted through the endpoints' 503
-    /// gate (event 4040, one line per second); nothing else is logged for it, and the request ends without an exception, so
-    /// neither the exception handler nor the web server writes a line. A response not started yet (the first read failed)
+    /// gate (event 4040, one line per second); its request line is marked as cut and written at Warning, its status as sent
+    /// (<see cref="YankiRequestLogging.MarkCut"/>, m4-closing-debts). Nothing else is logged for it, and the request ends
+    /// without an exception, so neither the exception handler nor the web server writes a line. A response not started yet (the first read failed)
     /// answers the same <c>503 unavailable</c> as an open that failed; the headers the file's answer had set (its length,
     /// its cache rule) are cleared first. Any other failure of the send is untouched (it goes on to the server as before).
     /// </summary>
@@ -346,6 +348,7 @@ public static partial class FileEndpoints
         if (context.Response.HasStarted)
         {
             services.ShareCut(site);
+            YankiRequestLogging.MarkCut(context, YankiRequestLogging.CutShareUnavailable);
             context.Abort();
             return;
         }

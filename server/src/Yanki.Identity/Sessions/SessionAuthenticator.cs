@@ -16,7 +16,7 @@ namespace Yanki.Identity.Sessions;
 /// not finish within <see cref="SessionOptions.LookupTimeout"/> or fails in SQL the call throws
 /// (temporarily unavailable), it never returns null for it.</para>
 /// <para>Until the node's end poll has succeeded once, a well-formed token is not looked up either:
-/// the call throws <see cref="InvalidOperationException"/> (temporarily unavailable). A session
+/// the call throws <see cref="SessionLookupUnavailableException"/> (temporarily unavailable). A session
 /// accepted before that could be revoked before the poll's first window and never be closed here.</para>
 /// <para>Development only: when the realtime module was configured with <c>AllowDevTokens</c> (which
 /// the host refuses outside Development), Bearer tokens with the <c>dev:</c> prefix go to the
@@ -86,7 +86,7 @@ internal sealed class SessionAuthenticator : ISessionAuthenticator
 
         if (!_cache.PollSucceededOnce)
         {
-            throw new InvalidOperationException("The session end poll has not succeeded yet on this node.");
+            throw new SessionLookupUnavailableException("The session end poll has not succeeded yet on this node.");
         }
 
         _metrics?.CacheMiss(untrusted: !_cache.IsTrusted);

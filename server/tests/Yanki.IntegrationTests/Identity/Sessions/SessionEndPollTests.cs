@@ -130,7 +130,7 @@ public sealed class SessionEndPollTests(YankiDatabaseFixture fixture) : IClassFi
 
         // The first poll fails: the session is not accepted (temporarily unavailable, not "no").
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => parts.Poller.PollOnceAsync(new CancellationToken(canceled: true)));
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await parts.AuthenticateAsync(session.Token, ct));
+        await Assert.ThrowsAsync<SessionLookupUnavailableException>(async () => await parts.AuthenticateAsync(session.Token, ct));
         Assert.Equal(0, parts.Cache.Count);
 
         // Revoked on another node before this node's first window: nothing here may still accept it.

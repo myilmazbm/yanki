@@ -192,9 +192,16 @@ internal static partial class LdapSignInEndpoint
         catch (Exception ex)
         {
             // Whether the directory saw the password is unknown, so the row stays a failure that counts.
-            // Only the type is logged: a directory exception message can carry the DN or the name.
+            // An exception of the directory, SQL, a time-out or a cancellation (DependencyFailures) is logged at Warning by
+            // its type only: a directory exception message can carry the DN or the name. Any other is a defect of ours,
+            // answered 503 the same way (fail closed) and logged at Error with its type and stack trace, never its message
+            // (the call carried the name and the password; m4-closing-debts, D1).
             await audit.UpdateAsync(Entry(SignInAuditActions.LdapFailed, "directory_error", name, client) with { Id = attempt }, serverSide);
-            LogDirectoryUnavailable(logger, "directory_error", ex.GetType().Name);
+            string exceptionType = ex.GetType().Name;
+            bool expected = DependencyFailures.IsExpectedFromDirectory(ex);
+            LogLevel level = DependencyFailures.LevelOf(expected);
+            Exception? logged = expected ? null : DependencyFailures.WithoutMessages(ex);
+            LogDirectoryUnavailable(logger, level, "directory_error", exceptionType, logged);
             return SignInResponses.Unavailable;
         }
 
@@ -202,7 +209,7 @@ internal static partial class LdapSignInEndpoint
         {
             // The verifier reports that it did not reach the directory: nothing to count.
             await audit.UpdateAsync(Entry(SignInAuditActions.LdapError, "source_unavailable", name, client, result.IdentitySourceId) with { Id = attempt }, serverSide);
-            LogDirectoryUnavailable(logger, "source_unavailable", null);
+            LogDirectoryUnavailable(logger, LogLevel.Warning, "source_unavailable", null, null);
             return SignInResponses.Unavailable;
         }
 
@@ -333,8 +340,9 @@ internal static partial class LdapSignInEndpoint
     [LoggerMessage(EventId = 2403, Level = LogLevel.Warning, Message = "LDAP sign-in refused: {Outcome}.")]
     private static partial void LogRefused(ILogger logger, string outcome);
 
-    [LoggerMessage(EventId = 2404, Level = LogLevel.Warning, Message = "LDAP sign-in could not verify the credentials: {Outcome} ({ExceptionType}).")]
-    private static partial void LogDirectoryUnavailable(ILogger logger, string outcome, string? exceptionType);
+    /// <summary>Warning for the directory's own failures, Error (type and stack trace, no message) for an unexpected one (D1).</summary>
+    [LoggerMessage(EventId = 2404, Message = "LDAP sign-in could not verify the credentials: {Outcome} ({ExceptionType}).")]
+    private static partial void LogDirectoryUnavailable(ILogger logger, LogLevel level, string outcome, string? exceptionType, Exception? exception);
 
     [LoggerMessage(EventId = 2405, Level = LogLevel.Error, Message = "LDAP sign-in is not available: {Service} is not registered.")]
     private static partial void LogNotConfigured(ILogger logger, string service);

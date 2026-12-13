@@ -206,6 +206,49 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
     }
 
     [RequiresSqlServerFact]
+    public async Task The_harmful_passs_two_reads_share_its_bound_and_the_thumbnails_get_their_turn_when_the_files_drain()
+    {
+        CancellationToken ct = CancellationToken.None;
+        await ResetAsync(ct);
+        Guid conversation = await fixture.CreateConversationAsync(ct);
+        DateTime now = Now();
+
+        // Four harmful files with content, and the thumbnail of a harmful file whose own content is already gone.
+        Guid[] files = new Guid[4];
+        for (int i = 0; i < files.Length; i++)
+        {
+            files[i] = UuidV7.Shared.Next();
+            await InsertAttachmentAsync(files[i], conversation, now, storedAt: now, messageId: UuidV7.Shared.Next(), scan: ScanStatus.Infected, ct: ct);
+            WriteBlob(BlobKeys.Final(files[i]));
+        }
+
+        Guid removed = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(removed, conversation, now, storedAt: now, messageId: UuidV7.Shared.Next(), scan: ScanStatus.Infected, ct: ct);
+        await ExecuteAsync("UPDATE attachments SET content_deleted_at = @now WHERE id = @id", ct, Id(removed), Time("@now", now));
+        Guid thumbnail = UuidV7.Shared.Next();
+        await InsertAttachmentAsync(thumbnail, conversation, now, storedAt: now, kind: AttachmentKind.Thumbnail, thumbnailOf: removed, ct: ct);
+        WriteBlob(BlobKeys.Final(thumbnail));
+
+        FileSweeper sweeper = CreateSweeper(passBound: 3);
+
+        // The files read reaches the bound: the pass looked at three objects, the thumbnails wait.
+        FileSweepPassReport first = await sweeper.RunPassAsync(FileSweepPass.Harmful, ct);
+        Assert.Equal(FileSweepOutcome.Partial, first.Outcome);
+        Assert.Equal(3, first.Counts.Values.Sum());
+        Assert.Equal(3, first.Count(FileSweepResult.Removed));
+        Assert.Equal(3, files.Count(id => !BlobExists(BlobKeys.Final(id))));
+        Assert.True(BlobExists(BlobKeys.Final(thumbnail)));
+
+        // The next run: the last file, then the thumbnails read gets what the files read left.
+        FileSweepPassReport second = await sweeper.RunPassAsync(FileSweepPass.Harmful, ct);
+        Assert.Equal(FileSweepOutcome.Complete, second.Outcome);
+        Assert.Equal(2, second.Count(FileSweepResult.Removed));
+        Assert.All(files, id => Assert.False(BlobExists(BlobKeys.Final(id))));
+        Assert.False(BlobExists(BlobKeys.Final(thumbnail)));
+        Assert.Equal(1, await ScalarAsync<int>("SELECT COUNT(*) FROM attachments WHERE id = @id AND content_deleted_at IS NOT NULL", ct, Id(thumbnail)));
+    }
+
+    [RequiresSqlServerFact]
     public async Task An_interrupted_move_is_finished_or_recorded_and_a_lost_one_is_left()
     {
         CancellationToken ct = CancellationToken.None;
@@ -452,7 +495,8 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
         Assert.True(validator.Validate(null, new FilesOptions { DeletedContentGraceDays = -1 }).Failed);
     }
 
-    private FileSweeper CreateSweeper(int graceDays = 7, IBlobStore? store = null, FileShareStatus? status = null, bool loss = false)
+    private FileSweeper CreateSweeper(
+        int graceDays = 7, IBlobStore? store = null, FileShareStatus? status = null, bool loss = false, int passBound = FileSweeper.MaxItemsPerPass)
     {
         status ??= new FileShareStatus();
         store ??= new ShareBlobStore(_root, status);
@@ -463,7 +507,10 @@ public sealed class FileSweeperTests(YankiDatabaseFixture fixture) : IClassFixtu
             Options.Create(new FilesOptions { ShareUnc = _root, DeletedContentGraceDays = graceDays }),
             fixture.Clock,
             NullLogger<FileSweeper>.Instance,
-            loss ? ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store) : null);
+            loss ? ContentLossKit.Create(fixture.Resolve<SqlConnectionSource>(), store) : null)
+        {
+            PassBound = passBound,
+        };
     }
 
     private DateTime Now()

@@ -124,7 +124,8 @@ internal static class YankiLogging
     ];
 
     /// <summary>
-    /// Writes to the Application log's sink what it takes: Warning and above, and the node's closing lines
+    /// Writes to the Application log's sink what it takes: Warning and above except the request lines that stay in the
+    /// node's own log (<see cref="IsNodeLogOnlyRequestLine"/>), and the node's closing lines
     /// (<see cref="ApplicationLogClosingIds"/>) at Information. Tests pass their own sink to see what the log would get.
     /// </summary>
     /// <param name="writeTo">The logger configuration's sinks.</param>
@@ -145,10 +146,32 @@ internal static class YankiLogging
     /// <summary>True for an event the Application log takes (see <see cref="WriteToApplicationLog"/>).</summary>
     /// <param name="logEvent">The event to test.</param>
     internal static bool IsApplicationLogEntry(LogEvent logEvent) =>
-        logEvent.Level >= LogEventLevel.Warning ||
-        (logEvent.Level == LogEventLevel.Information &&
+        logEvent.Level >= LogEventLevel.Warning ? !IsNodeLogOnlyRequestLine(logEvent) :
+        logEvent.Level == LogEventLevel.Information &&
             NodeEventIdProvider.NodeId(logEvent) is int id &&
-            Array.IndexOf(ApplicationLogClosingIds, id) >= 0);
+            Array.IndexOf(ApplicationLogClosingIds, id) >= 0;
+
+    /// <summary>The category of the request log's lines (Serilog's request logging middleware).</summary>
+    internal const string RequestLogCategory = "Serilog.AspNetCore.RequestLoggingMiddleware";
+
+    /// <summary>
+    /// True for a request line that stays in the node's own log (m4-closing-debts, the lead's decision D2): the line of a
+    /// request answered 503 and the line that carries the cut mark (<see cref="YankiRequestLogging.CutProperty"/>), both
+    /// Warning and without an exception. One per request and outside every rate gate, an outage would push everything else
+    /// out of the Application log; the places that answered write their own rate-gated lines there. A request line with an
+    /// exception, and the line of every other 5xx, still go there.
+    /// </summary>
+    /// <param name="logEvent">The event to test.</param>
+    internal static bool IsNodeLogOnlyRequestLine(LogEvent logEvent) =>
+        logEvent.Exception is null &&
+        logEvent.Level < LogEventLevel.Error &&
+        logEvent.Properties.TryGetValue("SourceContext", out LogEventPropertyValue? source) &&
+        source is ScalarValue { Value: string category } &&
+        string.Equals(category, RequestLogCategory, StringComparison.Ordinal) &&
+        (logEvent.Properties.ContainsKey(YankiRequestLogging.CutProperty) ||
+            (logEvent.Properties.TryGetValue("StatusCode", out LogEventPropertyValue? status) &&
+                status is ScalarValue { Value: int code } &&
+                code == StatusCodes.Status503ServiceUnavailable));
 
     /// <summary>Expands environment variables in a configured directory and makes the path absolute.</summary>
     /// <param name="configured">Raw <c>Yanki:Logging:Directory</c> value.</param>

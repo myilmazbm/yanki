@@ -403,8 +403,10 @@ bayt yanında; WebView2 süreçlerinin hepsinin ağaçta olduğu profilin süre�
 pencere, kişi yazışırken olduğu gibi gösterilir: ilk boyamadan sonra, zamanlanan aralığın dışında, ikinci bir başlatmayla
 ekranların dışına konur (`--test-bounds`) ve etkinleştirilmeden gösterilir (`--test-show`, `leaving` akışındaki gibi); kabuğun
 yoklaması gösterildiğini ve odağı almadığını söyler. Gösterilemezse pencere gizli kalır ve neden çıktıya yazılır. Çıktı her
-sayının hangi pencere durumunda alındığını yazar. Koşulları kendisi yazar: commit, derlemenin özeti ve ürün
-derlemesinden farkı, WebView2 sürümü, çizimin donanımla mı yazılımla mı yapıldığı, işlemci, bellek, işletim sistemi,
+sayının hangi pencere durumunda alındığını yazar. Koşulları kendisi yazar: commit, derleme (kesinti raporlarındaki
+alanlarla: hangi dosyanın koştuğu, özeti, sürümü, derleme zamanı; `DESKTOP_SHELL_EXE` başka bir derlemeyi seçtiyse ya da
+koşan dosya çalışma ağacının kendi sınama derlemesi değilse `overridden` bunu söyler ve commit ile sürüm çalışma ağacınınki
+diye adlandırılır) ve ürün derlemesinden farkı, WebView2 sürümü, çizimin donanımla mı yazılımla mı yapıldığı, işlemci, bellek, işletim sistemi,
 koşunun işlemci maskesi ve her açılıştan önce ve sonra makinenin durumu (işlemci doluluğu, boş bellek, en meşgul beş süreç
 adı). `--recorded` verilmezse çıktı tanı amaçlı diye işaretlenir. Bu araç sınama derlemesini ölçer (ortak kural: ürün ikilisi
 bu makinede başlatılmaz, kullanıcının profiline yazar). Ürün derlemesinden farkı aynı kod ve aynı `release` profilidir, artı:
