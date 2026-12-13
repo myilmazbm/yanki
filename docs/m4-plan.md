@@ -2371,7 +2371,9 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   profille, anahtarsız yeniden kurar (aynı süreçte; tepsi, tek örnek kilidi ve güncelleyici yerinde kalır; koşuda en çok bir
   kez): (1) motor çözümleyici sürecinin bittiğini bildirirse hemen; (2) gezinmeden 3 sn sonra motor hiçbir isteği ağa
   koymamışken Windows'un kendisi düğümden 2xx alıyorsa ve 1 sn sonraki ikinci okumada durum aynıysa. Windows da düğüme
-  ulaşamıyorsa bu bir ağ meselesidir: geri çekilme yok, kayıt yok, denetim 10 sn, 30 sn ve sonra dakikada bir yinelenir.
+  ulaşamıyorsa bu bir ağ meselesidir: geri çekilme yok, kayıt yok, denetim 10 sn, 30 sn ve sonra dakikada bir yinelenir
+  *(2026-12-13, lider: bu kural yalnız süre tetiği içindir; motorun olayı Windows'a sormadan geri çekilir ve kaydı yazar,
+  laboratuvarda düğüm durdurulmuşken öyle görüldü ve kabul edildi, "`m4-lab-desktop3` birleşti" girdisinin 2. kararı)*.
   Geri çekilen kabuk bunu çalışma zamanı sürümüyle kullanıcının veri klasörüne yazar; aynı sürümle sonraki açılışlar
   anahtarsız başlar, sürüm değişince anahtar yeniden denenir. İlke: yok = bu davranış; 1 = kayıt yok sayılır (her açılış
   anahtarı dener); 0 = kapalı. Yönetici bir makinenin etkilendiğini yalnız `shell.jsonl`'den görür.
@@ -2500,6 +2502,40 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   *Ağır dosya sınamaları suçsuz:* düşen koşunun sınama sonuçlarına göre koşucuda sınamalar birer birer koşar; sessizlik
   sınamaları on dakika sonra koşmuştu. Küme değişikliği yapılmadı.
 - **`main` doğrulandı** (2026-12-13 20:25Z, `0a466514`: .NET 2.013 test ve 20 atlanan (sözleşme 150, bütünleştirme 869, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 75 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **`m4-lab-desktop3` birleşti: geri çekilme arızanın gerçek olduğu istemcide görüldü; 6. satırın kalanı yedek ayakla
+  gösterildi** (2026-12-13; kayıt `docs/m4-measurements.md` 16. bölüm; yazıldı, bağımsız okundu, düzeltildi). Laboratuvar
+  temiz (üç makinenin güvenlik duvarı listeleri, istemcinin kökleri, grupları ve ilkeleri öncesiyle aynı); istemcide 14.
+  bölümden kalan güvenlik duvarı günlüğü duruyor, çünkü makine o zamandan beri yeniden başlamadı.
+  *Geri çekilme, ürünün varsayılanıyla, gerçek arızada:* düğüm ayaktayken yapılan **17 ilk açılışın 17'sinde** kabuk geri
+  çekildi ve sayfa yüklendi: geri çekilme süreç başlangıcından 4,22–4,35 sn sonra (ortanca 4,26), sayfa 5,52–5,80 sn'de
+  (ortanca 5,63); Windows'un kendi isteği 21–34 ms'de 200 aldı. Tetik her seferinde süreydi, motorun olayı değil: çözümleyici
+  süreci bu kez başında bir çökme raporu yazdı ama geri çekilmeye dek yaşadı. İkinci açılış kayıt yüzünden anahtarsız başladı
+  ve 0,28 sn'de yüklendi; ilke 1 kaydı yok saydı ve yeniden geri çekildi; ilke 0'da izleme kurulmadı. **Üç ağ düzeninde de
+  (doğrudan, açık vekil, PAC) ürünün varsayılanıyla:** sessiz Kerberos oturumu, iki yönde mesaj, iki yönde dosya (özetler
+  eşit), bildirim aynı yoldan; vekil düzenlerinde Windows'un kendi isteği de vekilden geçti. 6. satırın maddeleri artık yalnız
+  ilke 0'la değil, ürünün varsayılanıyla da gösterilmiştir.
+  *Yükseltilmiş kabuk:* web görünümünü kuramayan kabuk 16 ms içinde `webview.create-failed` (0x8000401a) yazdı ve 3 koduyla
+  bitti.
+  *6. satır, kullanıcı kapsamı, yedek ayak* (yükseltilmiş kurulum; yalnız 6. satıra sayılır): kabuğun kendi turu devire kadar
+  (1625), sonra kabuğun doğrulayıp tuttuğu paket (özeti yayımlananla eşit, imzası geçerli) yükseltilmiş oturumdan kabuğun
+  argümanlarıyla kuruldu (`RELAUNCH=1` dışında: kurucu yeni sürümü yükseltilmiş başlatırdı ve o oturumda web görünümü
+  kurulamaz), yeni sürüm yükseltilmemiş olarak `--after-update` ile açıldı: `update.applied`, **aynı oturum, yerel veri
+  yerinde**. Gösterilmemiş kalan: kabuğun kendi kurucu çağrısının başarması ve 5. satırın standart kullanıcısı; ikisi de
+  istemcide Windows Installer ilkesinin değişmesini ister (sahibe soruldu, yanıt yok).
+  **Liderin kararları:**
+  1. *Dağıtım koşulu karşılandı:* geri çekilme birleşti ve arızanın yeniden üretildiği istemcide görüldü. Masaüstünün
+     dağıtımını bu konu artık tutmaz (sürüm etiketi ve paket dağıtımı için öteki koşullar yerinde durur).
+  2. *Olay tetiği Windows'a sormaz; kabul.* Düğüm durdurulmuşken etkilenen istemci yine geri çekildi ve kaydı yazdı:
+     çözümleyici süreci 5,28 ve 5,38 sn'de öldü ve motorun olayı geldi. Sonuç doğrudur (süreç gerçekten öldü; o tarayıcı
+     süreciyle anahtar çalışamaz) ve kayıt doğrudur. "Windows da ulaşamıyorsa geri çekilme ve kayıt yok" kuralı yalnız süre
+     tetiği içindir; `m4-resolver-fallback` girdisinin cümlesi tarihli notla düzeltildi. Gerçek bir istemcide görülmemiş
+     kalanlar: süre tetiğinin "ağ" kararı ve yinelemeleri, ve sağlıklı bir makinede 3 sn'lik sürenin yanlış ateşlemediği
+     (koşucudaki senaryolar bunu her gönderimde sınar; laboratuvarda sağlıklı, anahtarlı bir istemci yok).
+  3. *`--quit`, çalışan örnek yokken 8 sn bekleyip 4 koduyla bitiyor* (hemen 0 ile bitmeliydi): ürün kusurudur, küçük bir
+     paketle düzeltilir (`m4-desktop-quit`); bir yöneticinin kaldırma betiği çıkış koduna bakar.
+  4. *5. satırın laboratuvar ayağı (standart kullanıcının yükseltme istemeden kurulumu ve güncellemesi):* sahibin yanıtı
+     gelmediği için M4'ün kapanışında **adlı sapma** olarak yazılır: sunucu Windows'unda gösterilemez; CI koşucusunda
+     yönetici hesabıyla gösterilmiştir; istemci Windows'unda ya da ilke değişikliğine izinle ilk fırsatta gösterilir.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
