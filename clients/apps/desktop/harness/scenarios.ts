@@ -803,7 +803,11 @@ export const scenarios: Record<string, Scenario> = {
           };
           // The unreachable page reloads the address on its schedule, and setting the address navigates away
           // before the command's answer arrives: a call is retried while the page is being replaced, and setting
-          // the address is confirmed from the shell's log.
+          // the address is confirmed from the shell's log. A new `address.user-set` line is found by counting the
+          // lines, never by comparing its time with this process's clock: the line is written a few milliseconds after
+          // the call (3-11 ms on this machine), and Node's `Date.now()` and the shell's clock are two readings of the
+          // system time that can disagree by more than that, which made the line look older than the call. The returned
+          // line's time is the shell's own, for the waits that follow it.
           const onLocal = async (cmd: string, a: Record<string, unknown> = {}) => {
             for (let i = 0; ; i++) {
               try {
@@ -814,20 +818,24 @@ export const scenarios: Record<string, Scenario> = {
               }
             }
           };
-          const setAddress = async (address: string) => {
-            const at = Date.now();
+          const setAddress = async (address: string): Promise<Entry> => {
+            const before = kinds(shell, 'address.user-set').length;
+            const added = () => kinds(shell, 'address.user-set')[before];
             try {
               await invoke(await pageAt(LOCAL), 'local_set_address', { address });
             } catch (error) {
               if (!String(error).includes('context was destroyed')) throw error;
             }
-            if (!kinds(shell, 'address.user-set').some((e) => e.t >= at)) {
+            if (added() === undefined) {
               // The page was replaced before the command reached the shell: once more.
               await sleep(200);
-              if (!kinds(shell, 'address.user-set').some((e) => e.t >= at))
+              if (added() === undefined)
                 await onLocal('local_set_address', { address }).catch(() => undefined);
             }
-            await shell.waitFor('address.user-set', (e) => e.t >= at, 10_000);
+            await waitUntil('a new address.user-set line', () => added() !== undefined, 10_000);
+            const line = added();
+            expect(line !== undefined, 'no new address.user-set line');
+            return line;
           };
           const state = await onLocal('local_state');
           expect(
@@ -838,23 +846,21 @@ export const scenarios: Record<string, Scenario> = {
           await setAddress(`${rig.front.origin}/`);
           const first = await shell.waitFor('bridge.granted');
           // The node goes away; a reload ends on the unreachable page.
+          // (Times compared below are the shell's own: a line after the grant, after the new address.)
           await rig.front.down();
-          const downAt = Date.now();
           const nodePage = await pageAt(rig.front.origin);
           await nodePage.reload().catch(() => undefined);
-          await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= downAt);
+          await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t > first.t);
           // The user types the address of a page that is no Yankı node: the pin goes, the page is not pinned,
           // and the unreachable page comes back.
-          const setAt = Date.now();
-          await setAddress(`${side.origin}/portal`);
-          const reset = await shell.waitFor('origin.reset', (e) => e.t >= setAt);
-          const notNode = await shell.waitFor('origin.not-a-node', (e) => e.t >= setAt);
+          const set = await setAddress(`${side.origin}/portal`);
+          const reset = await shell.waitFor('origin.reset', (e) => e.t >= set.t);
+          const notNode = await shell.waitFor('origin.not-a-node', (e) => e.t >= set.t);
           await shell.waitFor('page.content', (e) => e.origin === LOCAL && e.t >= notNode.t);
           // The node again: pinned anew in the same run, and its page has the bridge.
           await rig.front.up();
-          const backAt = Date.now();
-          await setAddress(`${rig.front.origin}/`);
-          const second = await shell.waitFor('bridge.granted', (e) => e.t >= backAt);
+          const back = await setAddress(`${rig.front.origin}/`);
+          const second = await shell.waitFor('bridge.granted', (e) => e.t >= back.t);
           const node = await pageAt(rig.front.origin);
           await node.waitForLoadState('load');
           const hello = await invoke(node, 'desktop_hello');
