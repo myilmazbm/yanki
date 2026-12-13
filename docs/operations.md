@@ -2214,9 +2214,12 @@ pay meta veri çağrısı (silme, varlık) ve iki üç kısa SQL deyimiyle LAN'd
 dosyaların küçük resimlerini arayan sorgu her turda bütün zararlı satırları (`IX_attachments_by_state`'in `scan_status = 2`
 aralığı, satırlar kalıcıdır ama azdır) ve her biri için `UQ (thumbnail_of)`'te bir arama okur. Süresi geçmemiş iptal
 edilmiş oturumları arayan okuma (`upload_sessions`'ta `state` üzerinde indeks yoktur) kümelenmiş anahtarı (zamana göre sıralı
-UUIDv7) yaklaşık son 26 saatlik aralığında tek bir aramayla okur: 26 saatte açılmış 200.000 oturumluk bir tabloda iptal
-edilmiş oturum yokken (aralığın tamamı okunur) 4.913 mantıksal okuma, ortanca 18,6 ms; 200'de biri iptal edilmişken ilk
-sayfa 684 okuma, 3,2 ms (2026-12-13, LocalDB, bu makine, tanı amaçlı; `CancelledSessionReadPlanTests`). Dosya içeriği
+UUIDv7) yaklaşık son 26 saatlik aralığında, tek bir alt sınırdan başlayan bir aramayla okur: sınır, aralığın başı ile
+sayfa imlecinin hemen sonrasından büyük olanıdır, yani her sayfa kaldığı yerden okur (aralığın başından değil). 39 saatte
+açılmış, üçte biri aralığın altında kalan 300.000 oturumluk bir tabloda (7.318 sayfa) iptal edilmiş oturum yokken aralığın
+tamamı 4.913 mantıksal okuma, ortanca 16,9 ms; imleci aralığın dörtte üçünde olan bir sayfa 1.231 okuma, 4,4 ms; 200'de
+biri iptal edilmişken ilk sayfa 684 okuma, 2,8 ms, imleci dörtte üçte olan sayfa 494 okuma, 2,1 ms (2026-12-13, LocalDB,
+bu makine, tanı amaçlı; `CancelledSessionReadPlanTests`). Dosya içeriği
 hiçbir zaman okunmaz. Bir milyon son dosyalık payda günlük liste yalnız dizin kayıtlarını okur: ay ay listeleme (birkaç dakika,
 SMB'nin dizin sorgusu başına birkaç yüz kayıt), 500 anahtarlık 2.000 SQL araması (`UQ (object_key)`'de birer arama; toplam on
 saniyeler) ve aralarında 2.000 × 100 ms bekleme: yaklaşık 5–8 dakika, günde bir, her `worker` düğümünde.

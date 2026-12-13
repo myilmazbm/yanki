@@ -86,13 +86,15 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     // that could not remove its content (the share unavailable at that moment, a writer still holding the object, the
     // node stopping) leaves its session cancelled, and the sessions pass takes it at its next run instead of at its expiry.
     // A cancelled session stays cancelled (no statement turns state 2 back, and a complete needs an open one), so neither a
-    // fence nor an age is needed. upload_sessions has no index on state, so the read walks the clustered key from @floor:
-    // ids are UUIDv7 stored big-endian (time-ordered), @floor is the id-time of the oldest session that can still be
-    // before its expiry (one range seek over the sessions of about the last day; older ones are the expired read's).
+    // fence nor an age is needed. upload_sessions has no index on state, so the read walks the clustered key from @from:
+    // ids are UUIDv7 stored big-endian (time-ordered); @from is the larger of the id-time of the oldest session that can
+    // still be before its expiry (older ones are the expired read's) and the id just after the page cursor (SeekFrom). One
+    // lower bound, so the seek starts there: with two (the floor and the cursor) the plan seeks on one and filters on the
+    // other, and every page after the first read again from the floor.
     private const string ReadCancelledSessionsSql = """
         SELECT TOP (@limit) s.id, s.kind
           FROM dbo.upload_sessions AS s
-         WHERE s.id >= @floor AND s.id > @afterId AND s.state = 2 AND s.expires_at >= @cutoff
+         WHERE s.id >= @from AND s.state = 2 AND s.expires_at >= @cutoff
          ORDER BY s.id;
         """;
 
@@ -258,17 +260,22 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
     /// <summary>
     /// Cancelled sessions whose expiry is at or after <paramref name="cutoff"/> (the expired read takes the others), opened
     /// at or after <paramref name="openedFrom"/> by their id's time, after <paramref name="after"/> (by id), in id order:
-    /// one range seek of the clustered key.
+    /// one range seek of the clustered key from <see cref="SeekFrom"/>.
     /// </summary>
     public async Task<IReadOnlyList<CancelledUploadSession>> ReadCancelledSessionsAsync(
         DateTime cutoff, DateTime openedFrom, SweepCursor after, int limit, CancellationToken cancellationToken)
     {
+        byte[]? from = SeekFrom(openedFrom, after.Id);
+        if (from is null)
+        {
+            return [];
+        }
+
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using SqlCommand command = Command(ReadCancelledSessionsSql, connection);
         command.Parameters.Add("@limit", SqlDbType.Int).Value = limit;
         AddTime(command, "@cutoff", cutoff);
-        command.Parameters.Add("@floor", SqlDbType.Binary, 16).Value = IdFloor(openedFrom);
-        AddId(command, "@afterId", after.Id);
+        command.Parameters.Add("@from", SqlDbType.Binary, 16).Value = from;
 
         var sessions = new List<CancelledUploadSession>();
         await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -278,6 +285,29 @@ public sealed class FileSweepStore(SqlConnectionSource connections)
         }
 
         return sessions;
+    }
+
+    /// <summary>
+    /// The one lower bound (inclusive, stored bytes) of the cancelled read's seek: the larger of <see cref="IdFloor"/> of
+    /// <paramref name="openedFrom"/> and the stored id just after <paramref name="afterId"/> (the page cursor; the empty id
+    /// on the first page). Null when no id follows <paramref name="afterId"/>.
+    /// </summary>
+    internal static byte[]? SeekFrom(DateTime openedFrom, Guid afterId)
+    {
+        byte[] floor = IdFloor(openedFrom);
+        byte[] next = MessageIdStorage.ToBytes(afterId);
+        int i = next.Length - 1;
+        while (i >= 0 && ++next[i] == 0)
+        {
+            i--;
+        }
+
+        if (i < 0)
+        {
+            return null; // afterId was the largest id; its successor wrapped to zeros.
+        }
+
+        return next.AsSpan().SequenceCompareTo(floor) > 0 ? next : floor;
     }
 
     /// <summary>
