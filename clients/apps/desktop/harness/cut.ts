@@ -24,7 +24,9 @@
 // have none, so without the rule the drill does not pass at all.
 //
 // Each leg's report carries `conditions`, the block the budgets reports carry (measure.ts): the commit and whether
-// the checkout had uncommitted changes, the shell's test build (its SHA-256, version and build time) or, on the web
+// the checkout had uncommitted changes, the shell's test build (which file ran, whether `DESKTOP_SHELL_EXE` named it
+// instead of the checkout's own build, its SHA-256 and build time, and the version: the checkout's, labelled as such
+// when the build was named from outside, since the harness cannot know another build's commit) or, on the web
 // surface, the browser and its version, the WebView2 version the shell's page runs in, the cut's mode and length, and
 // the node (program, scanner, the runtime facts the rig read).
 import { execFileSync } from 'node:child_process';
@@ -39,7 +41,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Page } from 'playwright-core';
 import { composer, messageRows, startDirectChat } from '../../web/e2e/flows/chat.ts';
@@ -165,6 +167,16 @@ async function conditionsOf(rig: Rig, leg: Leg, cutMs: number): Promise<Record<s
   };
   await session.detach().catch(() => undefined);
   const cargo = readFileSync(join(desktopRoot, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const checkoutVersion = /^version = "([^"]+)"/m.exec(cargo)?.[1];
+  // `DESKTOP_SHELL_EXE` runs another test build (lib.ts): the checkout's commit and version are then not the build's,
+  // and the block says so instead of naming them as if they had made it. The path is written relative to the desktop
+  // folder, or as the bare file name when it lies outside: a report may be committed, and the repository is public.
+  const overridden = process.env.DESKTOP_SHELL_EXE !== undefined;
+  const fromDesktop = relative(desktopRoot, shellExe);
+  const executable =
+    fromDesktop.startsWith('..') || isAbsolute(fromDesktop)
+      ? `${basename(shellExe)} (outside the checkout)`
+      : fromDesktop.replaceAll('\\', '/');
   const silent = cutMode() === 'silent';
   return {
     startedAt: new Date().toISOString(),
@@ -173,8 +185,14 @@ async function conditionsOf(rig: Rig, leg: Leg, cutMs: number): Promise<Record<s
     ...(leg.surface === 'desktop'
       ? {
           build: {
-            kind: 'test build (cargo feature test-run, release profile; target/test-run)',
-            version: /^version = "([^"]+)"/m.exec(cargo)?.[1],
+            kind: overridden
+              ? 'test build named by DESKTOP_SHELL_EXE (cargo feature test-run); its commit and version are unknown to the harness'
+              : 'test build (cargo feature test-run, release profile; target/test-run)',
+            overridden,
+            executable,
+            ...(overridden
+              ? { checkoutCommit: git(['rev-parse', 'HEAD']), checkoutVersion }
+              : { version: checkoutVersion }),
             sha256: createHash('sha256').update(readFileSync(shellExe)).digest('hex'),
             builtAt: statSync(shellExe).mtime.toISOString(),
           },

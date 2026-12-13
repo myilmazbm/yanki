@@ -362,7 +362,9 @@ kesinti gerçektir (soket yok edildi, istemcinin denemeleri reddedildi). `cut-de
 proxy) koşar. `CUT_SECONDS` kısa bir bakış için kesintiyi kısaltır (varsayılan 30). Ölçüt her yüzeyde art arda beş
 geçen koşudur; kayıtlı koşular `m4-measure`'ındır (pilot haftasından sonra).
 Her bacağın raporu bütçe raporlarındaki gibi bir koşullar bloğu (`conditions`) taşır: commit ve çalışma ağacında
-kaydedilmemiş değişiklik olup olmadığı, kabuğun sınama derlemesi (SHA-256, sürüm, derleme zamanı) ya da web yüzeyinde
+kaydedilmemiş değişiklik olup olmadığı, kabuğun sınama derlemesi (hangi dosyanın koştuğu, SHA-256, sürüm, derleme
+zamanı; `DESKTOP_SHELL_EXE` başka bir derlemeyi seçtiyse blok bunu `overridden` ile söyler ve commit ile sürümü
+derlemenin değil çalışma ağacının diye adlandırır) ya da web yüzeyinde
 tarayıcı ve sürümü, kabuğun sayfasının çalıştığı WebView2 sürümü, kesintinin türü ve süresi, düğüm (program, virüs
 tarayıcısının türü ve düğümün açılışta kanıtladığı sağlayıcı, düzeneğin okuduğu çalışma zamanı bilgisi). Blok eklenmeden
 önce yazılmış raporlarda (`docs/m4-runs/desktop`) yoktur; onların koşulları kayıttadır.
