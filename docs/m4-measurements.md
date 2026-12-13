@@ -1835,6 +1835,7 @@ gitti. Log yedeği zinciri gösterilmedi.
 - Sağlayıcının bir arabelleğin içindeki zararlı içeriği bulması (12.3): zararsız sınama metniyle gösterilemez.
 - Tavanın üstündeki dosyanın reddi (12.3'te görev gereği durdu); sağlayıcının bu motorda (1.1.26110.6) 128 MiB'ın üstündeki
   arabelleği okumadan geçirmesi (tavan ön çalışmanın ölçümüne dayanır; 12.7); takılan kanıt çağrısı (4323).
+  *(2026-12-13, lider: ilk ikisi aynı gün bir sonraki turda ölçüldü ve kapandı, 13.4; takılan kanıt çağrısı açık kalır.)*
 - Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (12.1: kural bağlantıları düşürdü); düğüm makinesinin kendisinin gitmesi.
 - Dosya sunucusu sessizken aynı anda çok sayıda dosya isteği: her biri beklerken havuzdan bir iş parçacığı tutar (12.2 (1));
   bu turda aynı anda en çok iki istek bekledi.
@@ -1849,7 +1850,8 @@ gitti. Log yedeği zinciri gösterilmedi.
    tavanda bir okumayı gösterir, tavanın üstünde okumadan geçirmeyi bu motorda hiçbir şey göstermez. Karar liderindir: planın
    maddesinin ve kriterin laboratuvar yarısının dili (okumayı süreyle göstermek), ve 128 MiB'ı tutmak için tavanın üstünde
    zararsız bir süre ölçümünün (örneğin düğümde 129 MiB'lık zararsız bir arabellekle doğrudan bir AMSI çağrısı) gerekip
-   gerekmediği. Plan ve kriter bu kararı bekler; bu kayıt onu verilmiş saymaz.
+   gerekmediği. Plan ve kriter bu kararı bekler; bu kayıt onu verilmiş saymaz. *(2026-12-13, lider: karar planın "`m4-lab3`
+   birleşti" girdisindedir, karar 2; tavanın üstündeki ölçüm 13.4'te yapıldı: 129 ve 192 MiB 3–5 ms'de geçirilir.)*
 2. Sessizliğin ilk saniyelerinde dosya istekleri SMB'nin süresi kadar bekler ve her biri bu sürede havuzdan bir iş parçacığı
    tutar (12.2 (1), (3)). Aynı anda en çok iki bekleyen istekle sohbet ve hazır olma etkilenmedi, ama `/readyz`'in iki
    yarım saniyelik yanıtı ve havuz kuyruğunun 9'a çıkması sıkışmanın ilk izleridir; meşgul bir düğümde çok sayıda eşzamanlı
@@ -1883,3 +1885,177 @@ klasörleri, veritabanı, yedek dosyası ve yedek/geri yükleme geçmişi satır
 - Defender'ın öğeleri: düğümde iki yeni koruma geçmişi öğesi (hizmetin ve yöneticinin kanıtı; toplam 14), onların 1116/1117
   olayları ve dışlamaların dört 5007 olayı. SQL makinesinde yeni öğe yok (toplam 1).
 - Laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (bölüm 10.4; liderin).
+## 13. Laboratuvar: masaüstü uygulaması bir sunucu istemcisinde (çıkış kriterinin 6. satırı, 5. satırın laboratuvar ayağı)
+
+Kriterin 6. satırı (internete çıkışı olmayan makinede sessiz kurulum, üç ağ yapılandırması, CA'lı https düğüm) ve 5. satırın
+laboratuvar ayağı (gerçek bir makinede imzalı güncelleme; standart hesabın yükseltme istemeden kullanıcı kapsamlı
+güncellemesi) ilk kez bir CI koşucusu olmayan makinede denendi (K2b; sahibin yanıtı 2026-12-13: "sunucu işletim sisteminde
+deneyin", ardından laboratuvarın geliştirme makinesi verildi). 2026-12-13, 12:29–13:40 UTC. Ham günlükler ve yardımcı
+betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama klasöründedir; bu bölüm onların özetidir.
+
+### 13.1 Koşullar ve adlı sapmalar
+
+| Kalem | Değer |
+|---|---|
+| **Sapma: işletim sistemi** | İstemci **Windows Server 2025 Datacenter** (26100), Windows 10/11 değil: laboratuvarda istemci sürümü yoktur |
+| **Sapma: tek istemci** | Üç yapılandırma ve iki kurulum türü için tek istemci makinesi (alan üyesi, 6 GB); her durum temiz başladı (ürün kaldırıldı, kullanıcının veri klasörü silindi) |
+| **Sapma: etkileşimli oturum yok** | İstemcide kimse oturum açmamıştır (`quser`: "No User exists"). Uygulama, bir PowerShell Direct oturumundan sınama kullanıcısı olarak başlatıldı ve **oturum 0'da** çalıştı (pencere kurulur, kimse görmez); sürülmesi WebView2'nin DevTools kapısından (127.0.0.1) oldu. Ekranda kişi gerektiren hiçbir şey gösterilmedi (13.6) |
+| **Sapma: sertifika ve anahtar** | Betikle üretilmiş atılabilir bir kök (CA, yol uzunluğu 0; sertifika hizmeti yok); altında düğümün https sertifikası ve iki kod imzalama sertifikası; P-256 güncelleme anahtarı (Windows'un yazılım anahtar deposunda, dışa aktarılamaz). Hepsi düğüm makinesinin `LocalMachine\My`'sinde; kökün özel anahtarı yapraklar üretilir üretilmez silindi. İstemci kökün açık sertifikasına **yalnız makine deposunda** (`LocalMachine\Root`) güvendi. İmzalar (ikililer, paketler, güncelleme zarfları) yalnız laboratuvarda atıldı; geliştirme makinesine yalnız açık değerler (anahtarın SubjectPublicKeyInfo'su, imzalayanın sabiti) geldi |
+| **Sapma: anahtarın yeri** | Güncelleme anahtarı imza için düğüm makinesindeydi (`yanki updates sign --store LocalMachine`); `docs/operations.md` 15.1 anahtarın düğümde durmamasını ister. CI koşucusunda da anahtar düğümle aynı makinededir |
+| **Sapma: alan** | Üç makine de alan üyesidir: "alan üyesi olmayan makinede form" için makine yoktur (13.3'te form, belgeli oturum kapatma yoluyla) |
+| **Sapma: sunucu** | Tek düğüm, LocalSystem, SQL Server 2022 (16.0.4325.4); dosyalar düğümün yerel klasöründe (bu turda SMB payı açılmadı: Windows'un paylaşım kurallarına dokunulmasın diye); sınama düğümü `docs/pilot.md` 3'teki yolla kuruldu, `Install-Yanki.ps1` 0, `doctor` 0 Error (yalnız sertifikanın kısa ömrü uyarı) |
+| Yapı | `main` 317062c2. Düğüm: `pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish` (denetim anahtarı verilmeden derlendi). Masaüstü: ürün derlemesi (deneme özelliği yok), araç zinciri 1.99.1; **A = 0.0.65535** (sürüm bu çalışma ağacında indirildi, derlemeden hemen sonra `git` ile geri alındı), **B = 0.1.0**; ikisine de turun açık değerleri derlendi |
+| **Sapma: derleme ve imza yolu** | CI işinde (`Build-DesktopCiPackages.ps1`) derleme, paketleme ve imza tek makinede, SDK'nın `signtool`'uyla (`/fd SHA256`, zaman damgasız) yürür. Burada iş bölündü: iki ikili geliştirme makinesinde derlendi (imzasız), laboratuvarda PowerShell'in `Set-AuthenticodeSignature`'ıyla (SHA-256, **zaman damgası yok**) imzalandı, geri getirilip burada `wix` ile paketlendi (`Build-DesktopMsi.ps1`'in 4. adımı gibi), paketler (A, B ve B'nin öteki imzalayanla imzalanmış kopyası) yine laboratuvarda aynı komutla imzalandı. İmzanın türü (SHA-256 Authenticode, zaman damgasız, aynı zincir yapısı) işinkiyle aynıdır; aracı farklıdır |
+| İstemci | WebView2 Runtime 158.0.4370.61 (makine kapsamında, önceden kurulu); kabuğun ürün ikilisi; Node 24 ve depodaki `playwright-core` kopyalanıp kendi klasöründen çalıştırıldı (kurulum yok) |
+| İnternetsiz | İstemcide bizim tek giden engelleme kuralımız: laboratuvarın kendi alt ağı dışındaki her IPv4 adresi ve 2000::/3 (13.2'nin her durumu bu kural açıkken koştu) |
+| Ürün ilkeleri | `AuthServerAllowlist` = düğümün adı (bölge ayarı yerine, `docs/operations.md` 16); `UseSystemProxyResolver` = **0** (13.5 (1): varsayılanla sayfa yüklenmedi); bir durumda `ServerUrl`. WebView2'nin `AdditionalBrowserArguments` ilkesi DevTools kapısı için (CI turundaki gibi). Hepsi turdan önce yoktu, sonra yine yok |
+
+### 13.2 Kriter 6: üç yapılandırma, internetsiz, makine kapsamında
+
+Her durum: (1) laboratuvar hesabı (yükseltilmiş) `msiexec /i A /qn ALLUSERS=1 SERVER_URL=https://<düğüm>:8443/` (PAC durumunda
+`SERVER_URL` yok, adres `ServerUrl` ilkesinden); (2) standart sınama kullanıcısı (yönetici değil, orta bütünlük; kendi PowerShell
+Direct oturumu) kendi `HKCU` İnternet ayarlarına yapılandırmayı yazar (açık proxy: `ProxyServer 127.0.0.1:8888`; PAC:
+`AutoConfigURL http://127.0.0.1:8889/lab.pac`; PAC yalnız düğümün adını proxy'ye gönderir), deponun sınama proxy'si
+(`harness/cutproxy.ts`'in kopyası: düğümün adına izin veren ve her tüneli günlüğe yazan küçük bir uyarlama) çalışır, uygulama
+başlar; (3) sürücü: oturum, sohbet, bir mesaj her yöne (öteki kişi düğüm tarafında başka bir sınama kullanıcısının API ve
+WebSocket oturumu), bir dosya her yöne, IndexedDB ve localStorage'a bir işaret; (4) kabuğun kendi güncelleme bakışı; (5) BT'nin
+güncellemesi: `msiexec /i B /qn ALLUSERS=1` A çalışırken; (6) B'de oturum, işaret ve eski mesaj.
+
+| | (a) Doğrudan | (b) Açık proxy | (c) PAC, adres ilkeden |
+|---|---|---|---|
+| Sessiz kurulum | 0, ~1,0 sn | 0, ~1,0 sn | 0, ~1,0 sn; kurulum `ServerUrl` yazmadı, uygulama adresi ilkeden aldı |
+| Sertifika | Düğümün sertifikası yalnız makine deposundaki köke zincirlendi (kök eklenmeden önce istemciden `/readyz` "trust relationship" hatası, sonra 200; hiçbir istisna yok) | aynı | aynı |
+| Sessiz oturum | Düğüm oturumu kabuğun `process.start` satırından ~0,45 sn sonra açtı; düğümün oturum listesinde `authMethod` **`kerberos`**, istemcinin adresinden, oturum açma sayfası görülmeden | aynı (`kerberos`) | aynı (`kerberos`) |
+| Mesaj | Masaüstünden giden düğümün geçmişinde (gönderen sınama kullanıcısı); öteki kişinin WebSocket'le gönderdiği masaüstünün açık sohbetinde göründü | aynı | aynı |
+| Dosya, masaüstünden | 3 MiB (istemcide üretilmiş rastgele bayt) uygulamanın dosya seçicisiyle yüklendi, mesajla gitti; öteki kişinin indirdiği **SHA-256 eşit**, durum `CLEAN` | eşit | eşit (öteki kişinin indirmesi tarama bitene kadar üç kez 409 aldı, sonra 200) |
+| Dosya, masaüstüne | 2 MiB (düğümde üretilmiş) mesajla geldi; uygulamanın indirme bağlantısıyla kabuğun indirme yolundan kullanıcının İndirilenler klasörüne indi, **SHA-256 eşit** | eşit | eşit |
+| Trafiğin yolu (istemcinin TCP bağlantıları ve sahip süreçleri) | Düğüme 8443'ten bağlantılar WebView2'nin süreçlerinde; proxy'ye hiç | Düğüme bağlantılar **yalnız proxy sürecinde** (node), WebView2'nin bağlantıları yalnız 127.0.0.1:8888'e; proxy günlüğü: düğüme 12 tünel (kapananlarda ~3,2 MB yukarı, ~2,6 MB aşağı), başka hedefe tünel yok | Düğüme bağlantılar yalnız proxy sürecinde; PAC dosyası 5 kez istendi (WebView2'nin kimliğiyle); 11 tünel, hepsi düğüme |
+| Düğümün gördüğü | Her oturum ve istek istemcinin adresinden (oturum listesi) | aynı adres (proxy istemcide çalıştı; ayrım yukarıdaki süreç sahipliğidir) | aynı |
+| İnternetsiz | Kural açıktı; kural eklendikten sonra bir internet adresine TCP ve bir adla HTTPS denemesi başarısız, düğüm 200. Kanıt **anlık örneklemelerdir**: her durumda birkaç anda (oturum, mesaj, dosya, bakıştan sonra, B gibi adımlarda) istemcinin TCP bağlantı listesi; bunlarda bizim hiçbir sürecimizin laboratuvar ağı dışına bağlantısı yok. Kuralın sayaçları ya da güvenlik duvarı günlüğü kullanılmadı: iki örnek arasında açılıp kapanan kısa bir bağlantı görülmezdi (kural engellemiş olurdu, ama engellenen denemeler de kaydedilmedi). Kuraldan önce kurulmuş iki Windows bağlantısı (svchost, Defender çekirdek hizmeti) kural eklendikten sonra bir süre açık kaldı (kural yalnız yeni bağlantıları keser, kurulmuş akışları kesmez), sonra görülmedi | Örneklemeler ve proxy'nin günlüğü: WebView2'nin Microsoft'a bağlanma denemeleri proxy'ye geldi ve reddedildi (`config.edge.skype.com` 4, `odc.officeapps.live.com` 4, `edge.microsoft.com` 1) | PAC'ın "DIRECT" dediği aynı denemeler kurala takıldı |
+| Güncelleme bakışı | Açılıştan 79–110 sn sonra (üç durumda); bildirim **WebView2'nin yolundan** (`route: devtools`), 200, sıra 1, B'yi sunuyor; makine kurulumu olduğu için `update.not-installing` "installed for the machine" (tasarım, `docs/operations.md` 15.7 adım 4); hiçbir şey indirilmedi | aynı (`devtools`, proxy'den) | aynı (`devtools`, PAC'la proxy'den) |
+| BT'nin güncellemesi A çalışırken | `msiexec /i B /qn ALLUSERS=1` **0** (~1,0 sn), kurulu dosya 0.1.0; **A kapatılmadı**: MSI günlüğü "RESTART MANAGER: Failed to shut down all applications in the service's session. Error: 351"; A eski görüntüsüyle çalışmayı sürdürdü (3010 yok) | aynı | aynı |
+| B | Kullanıcı A'dan çıkıp yeniden açınca süreç 0.1.0 (`process.start`); **aynı oturum** (oturum kimliğinin özeti A'dakiyle aynı, yeniden giriş yok), **işaret** IndexedDB'de ve localStorage'da, uygulamanın kendi veritabanı yerinde, eski mesaj görünüyor | aynı | aynı |
+
+Aynı kurulumla 13.3'te bir kez daha (B makinede, doğrudan) form ve eski sürüm reddi görüldü. Önceki denemeler (betik hataları:
+anahtarın yanlış iletilmesi, kökenin büyük harfi, eski proxy kopyası; ve 13.5 (1)'in takılması) aynı yerde yeniden koşuldu ve
+bu tabloya girmedi; PAC'ın ilk denemesinde PAC dosyası sunulmadı ve WebView2 doğrudan gitti (PAC alınamayınca doğrudan).
+
+### 13.3 Kriter 5'in laboratuvar ayağı ve form
+
+- **Standart hesabın kullanıcı kapsamlı kurulumu gösterilemedi.** Yönetici olmayan sınama kullanıcısının
+  `msiexec /i … /qn SERVER_URL=…` (kullanıcı kapsamı, varsayılan) kurulumu **1625** ile bitti ("This installation is
+  forbidden by system policy"). MSI günlüğü: `Machine policy value 'DisableMsi' is 1` (ilke anahtarı istemcide yoktu),
+  "MSI_LUA: Package is a dual mode package and is being installed in Per-User mode. No elevation is required." ardından 1625.
+  Microsoft'un "DisableMSI" sayfası: değer 1'de "Non-elevated per-user installations are blocked. Per-user elevated and
+  per-machine installs are allowed"; ilke yokken sunucu Windows'unda yönetilmeyen kurulumlar engellidir, istemci
+  Windows'unda değil. Yani **Windows Server'da yükseltilmemiş bir kullanıcı paketi kendine kuramaz** ve kendini
+  güncelleyemez; bu, Windows 10/11'deki davranışın sınaması değildir. İlkeyi değiştirmek (DisableMSI = 0) görevin izin
+  verdikleri arasında değildi; yapılmadı. Bu yüzden standart kullanıcının kullanıcı kapsamlı kurulumu, kendi güncellemesi
+  ve "yükseltme istemi olmadan" **gösterilmedi**. Kanıt: kurulumun günlüğü; oturumun belirteci (Administrators üyesi değil,
+  "Medium Mandatory Level").
+- **Yükseltilmiş kullanıcı kapsamlı kurulum denenmedi.** Aynı sayfaya göre değer 1'de yükseltilmiş kullanıcı kapsamlı kurulum
+  engelli değildir; bu turdaki tek kullanıcı kapsamlı deneme yukarıdaki yükseltilmemiş denemedir, 13.2'nin bütün durumları
+  makine kapsamındadır. Yani 6. satırın kullanıcı kapsamlı kurulumu ve kabuğun kendi güncelleme turu üç yapılandırmada (bulma,
+  iki imzanın ve sabitlenmiş imzalayanın doğrulanması, iki indirme yolu, `msiexec` devri, B olarak açılma) ile öteki
+  imzalayanın reddi bu makinede yükseltilmiş bir hesapla **gösterilebilirdi, gösterilmedi**; bunun için yeniden bir koşu
+  gerekir ve kararı liderindir (13.7). Öyle bir koşu yükseltilmiş diye yazılır ve yalnız 6. satıra sayılır, 5. satırın
+  standart kullanıcı maddesine sayılmaz.
+- **İmzalar istemcide**: üç paketin Authenticode imzası istemcide `Valid` (A ve B turun imzalayanı, B'nin kopyası öteki
+  imzalayan); düğümde (köke güvenmeyen) okunduğunda "UnknownError". Kabuğun paket denetimi (imzalayanın sabiti) indirme
+  olmadığı için çalışmadı.
+- **Eski sürüm reddi** (makine kapsamı, doğrudan): B çalışırken A, güncelleme anahtarıyla sıra 2 olarak imzalanıp yayımlandı
+  (`yanki updates publish` 0; komutun kendi notu: "desktops already on it or above do not install 0.0.65535"). B'nin bakışı:
+  `update.refused`, `step: manifest`, `reason: older than the running version`, `offered 0.0.65535`, `running 0.1.0`;
+  hiçbir şey indirilmedi (kabuğun indirme klasörü yok). Değiştirilmiş paket, bilinmeyen anahtar ve öteki imzalayan
+  **gösterilmedi**: ilk ikisini düğüm yayımlamaz (boyut, SHA-256 ve `TrustedKeyIds` denetimi), üçüncüsü indirme ister (yükseltilmiş
+  kullanıcı kapsamlı kurulumla erişilebilirdi, denenmedi); CI'daki
+  tur bunları düğümün önüne konan bir ara katmanla verir, burada öyle bir katman yoktu.
+- **Form**: sessiz oturumdan sonra hesap menüsünden "Oturumu kapat"; sayfa `/signin?signout=done`, oturum 401, sessiz deneme
+  yapılmadı (ürünün belgeli yolu: kapatmadan sonra sayfa Windows oturumunu kendiliğinden denemez); kullanıcı adı ve parolayla
+  form 0,6 sn'de oturum açtı, düğümün listesinde `ldap-bind`. Alan üyesi olmayan makinede form **gösterilmedi** (makine yok).
+
+### 13.4 Tavanın üstü bu motorda (12'den kalan ölçüm)
+
+Düğüm makinesinde, ön çalışmanın yoluyla: `AmsiInitialize`, `AmsiOpenSession`, `AmsiScanBuffer` doğrudan (Windows PowerShell
+5.1'den P/Invoke; kurulum yok), **zararsız** rastgele arabellekler, her boyut üç çağrı, yalnız `AmsiScanBuffer`'ın süresi;
+Defender platform 4.18.26100.4, motor 1.1.26110.6, imzalar 1.465.72.0, gerçek zamanlı koruma açık. Sınama metni kullanılmadı.
+
+| Boyut | Süre (ms) | Sonuç |
+|---|---|---|
+| 1 MiB | 15,3 / 2,0 / 1,7 | `S_OK`, `AMSI_RESULT` 1 (algılanmadı) |
+| 128 MiB | 181,3 / 176,6 / 175,9 | aynı |
+| 129 MiB | 4,0 / 3,2 / 2,8 | aynı |
+| 192 MiB | 5,4 / 3,3 / 3,1 | aynı |
+
+128 MiB'ta okumaya zaman harcanır (12.3'ün ürün içinden 175,8 ms'siyle aynı), 129 MiB ve üstünde arabellek birkaç ms'de
+geçirilir: ön çalışmanın gözlemi (128 MiB'a kadar okur, üstünü 3–5 ms'de geçirir) bugünkü motorda yinelendi (süreden çıkarım;
+bir algılama değil). Bu ve aşağıdaki ret, 12.6'nın açık bıraktığı iki maddeyi (tavanın üstündeki dosyanın reddi; sağlayıcının bu motorda
+128 MiB'ın üstünü geçirmesi, 12.7 (1)'in lidere koyduğu) yanıtlar; 12 ve plan bu paketin değildir, maddeyi kapatmak liderindir; `docs/operations.md` 14.1'in "yeniden ölçmedi" cümlesi bu bölümden eskidir (14 bu paketin değil: lidere).
+Ürün (bu düğüm, yönetici sınama kullanıcısı): politikaya 129 MiB yazmak **400** (sınır "1 to 134217728"),
+128 MiB yazmak 200; politika 128 MiB'ken 128 MiB'lık yükleme açılır (201, sonra iptal), 129 MiB'lık açma **422**
+`limit_exceeded`; politika eski değerine (100 MiB) döndü. Tavanın üstündeki bir dosya ürüne hiç giremez.
+
+### 13.5 Görülen ürün kusurları ve açıklar (lidere bildirildi)
+
+1. **Varsayılan proxy çözümleyicisiyle sayfa hiç yüklenmedi.** Kabuğun varsayılanı (`--use-system-proxy-resolver`,
+   `docs/operations.md` 16) açıkken, istemcide WebView2'nin düğüme hiçbir bağlantısı olmadı: sayfa `about:blank`'te kaldı
+   (`nav.start` var, `nav.done` yok, 45 sn), sayfa içi bir `fetch` 20 sn'de dönmedi, kabuğun güncelleme bakışının WebView2 yolu
+   zaman aşımına düştü (`firstPathError: timeout`) ve bildirim WinHTTP'den alındı. Kural kapalıyken (internet açık) de aynı.
+   Ürünün kendi ilkesiyle `UseSystemProxyResolver = 0` olunca sayfa hemen yüklendi ve her şey çalıştı (13.2 bu ilkeyle koştu).
+   Nedeni bilinmiyor: oturum 0'a, etkileşimli olmayan oturum açmaya ya da sunucu Windows'una özgü olabilir; etkileşimli bir
+   oturumda sınanmadı. Bir kurumda böyle olursa uygulama açılmaz; ilke çaredir. Karar liderindir (bayrağın varsayılanı,
+   belge, ya da kişili bir makinede yeniden bakmak).
+2. **Standart kullanıcı Windows Server'da kendine kuramaz** (13.3): sunucu Windows'unun `DisableMSI` varsayılanı.
+   `docs/operations.md` 17.5 1625'i `DisableUserInstalls` ya da `DisableMSI` ilkesine zaten bağlar; eksik olan yalnız sunucu
+   Windows'unda ilke anahtarı yokken de bunun böyle olduğudur. Asıl yanlış cümle 17.1'in tablosundaki "yönetici hakkı
+   gerekmez, UAC sorusu çıkmaz"dır: sunucu Windows'unda standart kullanıcı için geçmez, bir sunucu notu ister. Uzak Masaüstü
+   sunucularında masaüstü uygulamasını kullanacak kurumlar için makine kapsamı gerekir. Belgeye eklenmesi liderindir (17 bu
+   paketin değil).
+3. **Aynı oturumda (oturum 0) BT'nin makine güncellemesi çalışan uygulamayı kapatamadı** (Yeniden Başlatma Yöneticisi
+   351) ama kurulum 0 ile bitti ve dosyayı hemen değiştirdi; eski süreç çalışmayı sürdürdü. `docs/operations.md` 17.5 bu iki
+   yol için 3010 ya da kapatıp yeniden başlatma der; burada üçüncü bir durum görüldü (kurucu yönetici hesabı, uygulama başka
+   bir kullanıcı, ikisi aynı etkileşimsiz oturumda). Kişi uygulamadan çıkıp açınca yeni sürüm çalıştı. Kişili bir oturumda
+   bakılmadı.
+
+### 13.6 Gösterilmeyenler (bu turdan sonra)
+
+- Kullanıcı kapsamlı kurulum ve kabuğun kendi güncellemesi bir sunucu istemcisinde: standart kullanıcıyla `DisableMSI`
+  engeller (13.3); yükseltilmiş bir hesapla engel yoktur ama denenmedi (13.3); dolayısıyla 6. satırın "güncelleme turu aynı yoldan geçer"inin paket indirme kısmı (yalnız bildirim aynı yoldan geçti), iki
+  indirme yolunun proxy ve PAC'tan geçmesi, WinHTTP yolunun proxy'den geçmesi, kimlik soran proxy (407).
+- Değiştirilmiş paket, bilinmeyen anahtar ve öteki imzalayanın reddi (CI'da gösterildi; burada ara katman yok).
+- Kabuğun varsayılan çözümleyicisiyle (`--use-system-proxy-resolver`) hiçbir yapılandırma: sayfa proxy'siz doğrudan
+  durumda da yüklenmedi (13.5 (1)); WPAD hiç sınanmadı.
+- Kişi gerektirenler: tepsiye tıklamada öne gelme, sessiz gösterimden sonraki ilk tıklamada yeniden çizim, gerçek
+  bildirimler, sistem tarayıcısı, Yeniden Başlatma Yöneticisi'nin kişinin yükseltilmemiş oturumundaki yeniden başlatması,
+  1618 (başka kurulum sürerken). Oturum 0'da bunların hiçbiri anlamlı değildir; gösterilmiş sayılmaz.
+- Windows 10/11 istemcisi; alan üyesi olmayan makinede form; ADFS (OIDC); imza anahtarının gerçek bir donanım modülünde
+  durması; Grup İlkesi ile dağıtım.
+
+### 13.7 Kriterlerin durumu (bu turun bıraktığı)
+
+- **6. satır**: aşağıdaki her "gösterildi", (a) ve oturum, mesaj ve dosya maddeleri dahil, **yalnız ürünün
+  `UseSystemProxyResolver = 0` ilkesiyle** geçerlidir: kabuğun varsayılanıyla sayfa hiçbir yapılandırmada, proxy'siz doğrudan
+  durumda da, yüklenmedi (13.5 (1)). "İnternete çıkışı olmayan makinede sessiz kurulum" — makine kapsamında üç
+  yapılandırmada gösterildi (13.2; "internetsiz"in kanıtı kural, kuraldan sonraki denemeler, anlık bağlantı örneklemeleri ve
+  proxy'nin günlüğüdür, sürekli bir kayıt değil); kullanıcı kapsamında gösterilmedi (standart kullanıcıya `DisableMSI` kapalı;
+  yükseltilmiş kullanıcı kapsamı açıktı ama denenmedi, 13.3). "(a) sunucu sertifikası yalnız makine deposundaki özel CA'ya
+  güvenilerek" — gösterildi. "(b) açık proxy", "(c) PAC" — gösterildi. "Bir kez de makine kapsamında, sunucu adresi ilke
+  anahtarından" — gösterildi (PAC durumu). "Oturum açar (alan üyesinde sessiz, değilse form)" — sessiz `kerberos` her
+  durumda; form belgeli kapatma yoluyla, alan dışı makine yok. "WS bağlanır, mesaj gider ve gelir, dosya yüklenir ve
+  indirilir" — gösterildi, SHA-256 eşit. "Güncelleme turu aynı yoldan geçer" — yalnız bildirim ve BT'nin makine güncellemesi;
+  kabuğun kendi güncellemesi gösterilmedi. Bu makinede yükseltilmiş kullanıcı kapsamlı kurulumla gösterilebilirdi; yeniden
+  koşmak ya da satırı böyle adlandırmak liderin kararıdır. Adlı sapmalar 13.1'dedir.
+- **5. satır, laboratuvar ayağı**: gerçek bir makinede imzalı kurulum ve güncelleme turu **gösterilmedi** (kullanıcı kapsamı
+  sunucu Windows'unda standart kullanıcıya kapalı); "eski sürüm" reddi gerçek düğümle bir kez gösterildi; paketlerin
+  Authenticode imzası gerçek bir makinenin deposunda geçerli okundu. Standart hesabın yükseltme istemeden güncellemesi açık
+  kalır: Windows 10/11 bir istemci ya da istemci makinede `DisableMSI = 0` ister (sahibin sözü).
+
+### 13.8 Laboratuvarda kalanlar
+
+Temizlikten sonra (13:40Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi bizim hiçbir izimizi bulmadı. Üç
+makinenin bütün güvenlik duvarı kuralları turdan önceki listeyle **aynı** (düğüm 340, SQL makinesi 346, istemci 324; fark yok);
+istemcinin güvenilen kök listesi aynı (28); ilke anahtarları turdan önceki gibi yok; WinHTTP proxy "Direct access"; istemcide
+ürün, araç klasörü, profil ve grup üyeliği yok; düğümde servis, klasörler, kimliğin dört sertifikası ve anahtarları yok; SQL
+makinesinde veritabanı ve giriş yok (yedek alınmadı, geçmiş satırı 0); birim yok. SQL makinesine hiçbir şey kurulmadı ve masaüstü
+oraya hiç gitmedi. Kalanlar: düğümde Defender'ın koruma geçmişinde iki yeni öğe (kurulumdaki kanıtlar; toplam 16) ve olayları;
+istemcide ve düğümde Windows'un kendi günlüklerindeki kurulum ve oturum açma olayları.
