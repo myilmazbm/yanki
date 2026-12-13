@@ -475,7 +475,9 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 - `m4-desktop-shell` birleşti (2026-12-06; dalga 1'in dokuzuncu ve son paketi). Kararlar (T1'e ek): (a) kabuk vekil
   sunucu çözümünü Windows'a bıraktıran WebView2 anahtarını **varsayılan olarak kullanır** (otomatik vekil algılaması açık
   makinelerde her açılışta yaklaşık bir saniyelik beklemeyi kaldırır; üretici bu anahtarları üretim için önermez;
-  anahtar ileride kalkarsa sonuç o beklemenin dönmesidir, bozulma değil) ve operatör onu makine politikasıyla
+  anahtar ileride kalkarsa sonuç o beklemenin dönmesidir, bozulma değil) *(2026-12-13, lider: bu cümle anahtarın
+  kalkmasını tartmıştı, çalışmamasını değil; laboratuvarda anahtar açıkken sayfa hiç yüklenmedi, kayıt 14.2; karar
+  "`m4-lab-desktop2` birleşti" girdisindedir: kabuk anahtarsız yeniden kurulur)* ve operatör onu makine politikasıyla
   kapatabilir (`UseSystemProxyResolver` = 0); PAC ve WPAD, anahtar açık ve kapalı, laboratuvarda sınanır; (b)
   **kullanıcının tıkladığı bağlantı kabukta tüketilmez** (tek kullanımlık bağlantı sistem tarayıcısına kullanılmamış
   ulaşır): ölçüldü (mesajdaki bağlantının beş açılış yolunda da kabuktan o adrese giden istek 0, sistem tarayıcısına
@@ -2300,6 +2302,50 @@ derleme zamanı değerleridir; kimliği olmayan derleme hiçbir zaman kurmaz, ya
   hizmetin kaydını "eski" gösterir (ölçülmedi). (d) Laboratuvarda çok istekli doğrulama, pay oluşturmayı ve Windows'un
   eklediği kuralları geri almayı gerektirir: sahibin yanıtını bekler.
 - **`main` doğrulandı** (2026-12-13 15:11Z, `c3622015`: .NET 2.009 test ve 20 atlanan (sözleşme 150, bütünleştirme 865, arama 103, birim 812, yük araçları 79), web 45 akış, kabuk 69 test iki kez, ilk yük 247,08 / 250 kB, bildirim denetimi; kalan yok).
+- **`m4-lab-desktop2` birleşti: boş sayfanın nedeni daraltıldı; 6. satırın kullanıcı kapsamı devire kadar gösterildi**
+  (2026-12-13; kayıt `docs/m4-measurements.md` 14. bölüm; yazıldı, bağımsız okundu, düzeltildi; yazan sonucu yine "kısmi"
+  bildirdi). Laboratuvar temiz: üç makinenin güvenlik duvarı kuralları, istemcinin kökleri, grupları, ilkeleri öncesiyle
+  aynı. **Kalan tek şey** istemcide Windows Güvenlik Duvarı'nın engellenenler günlüğüdür (`pfirewall.log`, 12 570 bayt, ve
+  klasörü): günlük ayarı eski değerine döndü ama hizmet dosyayı açık tutuyor; istemcinin bir sonraki yeniden başlatmasından
+  sonra silinir (bunun için makineyi biz yeniden başlatmayız; sahibe söylendi).
+  *Bulgu (14.2):* kabuğun varsayılan anahtarı (`--use-system-proxy-resolver`) açıkken motor, Windows'a soran ayrı ve kum
+  havuzlu bir yardımcı süreç başlatır; **bu süreç istemcide her açılışta başlarken öldü** (Windows'u hiç çağırmadan), motor
+  onu ne yeniden başlattı ne de kendi çözümleyicisine döndü: ilk istek vekil çözümlemesinde sonsuza dek bekledi (606 sn
+  görüldü, uygulamadan çıkılınca bitti). Aynı oturumda Windows'un kendi çözümlemesi 2 ms'de yanıt verdi; kurulu Edge aynı
+  anahtarla aynı biçimde takıldı (kabuk değil, motor); teşhis için kum havuzu kapatılınca sayfa yüklendi. **Gösterilmeyen:**
+  etkenin kişisiz oturum (oturum 0) olup olmadığı; CI koşucusunda (aynı işletim sistemi, kişili oturum) aynı varsayılan
+  çalışır; laboratuvarda kişili oturum açılamaz. Yani bir kişinin oturumunda olup olmayacağını kimse bilmiyor.
+  *6. satır, kullanıcı kapsamı (14.3; her şey yükseltilmiş kurulumla ve ilke 0'la):* üç ağ düzeninde sessiz kurulum, sessiz
+  oturum, kabuğun kendi güncelleme turu **devire kadar** (bildirim ve 4 112 384 baytlık paket motorun yolundan, vekil ve
+  PAC'ta vekilden; iki imza denetimi geçti; başka imzalayanın paketi üçünde de reddedildi); devri Windows 1625 ile reddetti
+  (100 ms'de), uygulama açık kaldı, oturum ve yerel veri durdu. Kurulumun kendisi ve yeni sürümün açılışı kullanıcı
+  kapsamında gösterilmedi. İnternetsizliğin kanıtı artık güvenlik duvarının kendi günlüğüdür de (136 düşürme, hepsi internet
+  adreslerine).
+  **Liderin kararları:**
+  1. *Anahtar varsayılan olarak açık kalır ve kabuk ona artık güvenmez.* Anahtarın nedeni duruyor: otomatik vekil
+     algılaması açık makinelerde (Windows'un varsayılanı) açılışta yaklaşık bir saniyelik beklemeyi kaldırır ve masaüstünün
+     açılış hedefi 1,0 sn'dir (`docs/plan-v1.md` §6); varsayılanı kapatmak o makinelerin hepsinde hedefi bırakmaktır.
+     Ama T1'in "anahtar kalkarsa sonuç beklemenin dönmesidir, bozulma değil" cümlesi yalnız anahtarın kalkmasını tartmıştı;
+     çalışmaması tam bozulmadır. Karar: **kabuk boş pencerede kalamaz.** Motor çözümleyici sürecinin öldüğünü bildirirse ya
+     da ilk gezinme belirli bir sürede hiçbir yanıt almazsa kabuk web görünümünü anahtarsız yeniden kurar, bunu o makine ve
+     o çalışma zamanı sürümü için hatırlar (sonraki açılışlar beklemez) ve günlüğüne yazar; ilke 0 eskisi gibi anahtarı
+     kapatır. Paket: `m4-resolver-fallback`. Önceki girdinin "neden bilinmeden masaüstü dağıtılmaz" kararı şuna döner:
+     **geri çekilme birleşmeden ve arızanın yeniden üretildiği laboratuvar istemcisinde görülmeden masaüstü dağıtılmaz.**
+  2. *WebView2 kurulamayınca kabuk iz bırakmadan bitiyordu* (yükseltilmiş kişisiz oturumda görüldü; hata yalnız standart
+     hata akışında, o sırada başlatılan `--quit` dönmedi): aynı pakette düzeltilir (günlükte nedeniyle bir satır, sıfırdan
+     farklı çıkış kodu, `--quit` her durumda döner).
+  3. *Motorun satıcısına giden bağlantı:* internet açıkken yapılan ilk açılışta WebView2'nin bir süreci bir internet adresine
+     bağlıydı (büyük olasılıkla çökme raporu; doğrulanmadı). Kurum içinde çalışan bir ürünün motoru dışarıya döküm
+     göndermemelidir: aynı paket satıcının belgesinden varsayılanı okur ve desteklenen tek bir ayarla kapatılabiliyorsa
+     kapatır; değilse işletim belgesine yazar.
+  4. *Yedek ayak ayrı bir giriş olmaz.* Son masaüstü laboratuvar girişi (`m4-lab-desktop3`) geri çekilme birleşince koşar:
+     (a) ürünün varsayılanıyla laboratuvar istemcisinde sayfanın yüklendiği (hangi tetikle, kaç saniyede, ikinci açılışta
+     beklemeden); (b) sahip istemcide `DisableMSI` = 0'a bir koşu süresince izin verirse standart kullanıcının kurulumu ve
+     kabuğun bütün güncelleme turu (5. satırın laboratuvar ayağı ve 6. satırın kalanı); izin yoksa okuyucunun adını verdiği
+     yedek ayak (kabuğun doğrulayıp tuttuğu paket yükseltilmiş oturumdan kurulur, yeni sürüm yükseltilmemiş açılır, oturum
+     ve yerel veri denetlenir) ve 5. satırın o ayağı adlı sapma olur.
+  5. *Bir sürüm bir kez yayımlanır* (laboratuvarda olumsuz ve olumlu tur iki sürüm ister): tasarımdır, yalnız bir sonraki
+     tur için nottur.
 - **Dalga 1'in son adımından önce bir bütünleştirme turu** (`m4-files-integration`): her paketin kayıt çağrısı
   (`Modules.cs`, dosya modülünün kaydı), ölçülerin ve olay numaralarının ortak listelere girmesi (dakikalık seriler dahil),
   yukarıdaki (a)–(c) kuralları, bütün M4 akışlarının iki koşucuda koşması ve iki ayrı tam koşuda birer kez düşen, çöp
