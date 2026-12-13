@@ -46,6 +46,12 @@ public sealed partial class ShareBlobStore : IBlobStore
     /// </remarks>
     internal const int MaxIoBytes = 1024 * 1024;
 
+    /// <summary>
+    /// The most a reader fetches ahead of a sequential read (m4-share-writes, the lead's D2): one open download holds at most
+    /// this much (or its own read's size, if larger) between its reads.
+    /// </summary>
+    internal const int ReadAheadBytes = 256 * 1024;
+
     /// <summary>Directory entries taken per worker call while listing.</summary>
     internal const int ListBatch = 256;
 

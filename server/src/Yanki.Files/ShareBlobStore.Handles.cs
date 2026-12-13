@@ -122,8 +122,7 @@ public sealed partial class ShareBlobStore
     /// lane (the check's lane for the check's reader; <see cref="IoAsync"/>), awaited within the limit and then copied to
     /// the caller's (a read left to finish alone never writes into memory the caller has reused). The buffer is kept as a
     /// window: reads inside it need no call, and a read that continues where the last call ended asks for twice as much, up
-    /// to <see cref="MaxIoBytes"/>, so a sequential download makes about one call (one worker hop) per MiB whatever its copy
-    /// size. A read's own
+    /// to <see cref="ReadAheadBytes"/>, so a sequential download in 64 KiB copies makes about four calls per MiB. A read's own
     /// failure arrives as the file system gives it (the download watches for the file system's "infected" code). After a
     /// read over its limit the reader is broken. Synchronous reads are not offered: they would wait on the caller's thread.
     /// </summary>
@@ -203,11 +202,11 @@ public sealed partial class ShareBlobStore
                 return FromWindow(position, buffer.Span);
             }
 
-            // A read that continues where the last fetch ended fetches twice as much, up to MaxIoBytes (a download's
-            // 64 KiB copies make about one call per MiB, not sixteen); any other read fetches what was asked (a range read
-            // does not pull a mebibyte it will not send).
+            // A read that continues where the last fetch ended fetches twice as much, up to ReadAheadBytes (a download's
+            // 64 KiB copies make about four calls per MiB, not sixteen); any other read fetches what was asked (a range read
+            // does not pull what it will not send).
             bool sequential = _window is not null && position == _windowStart + _windowCount;
-            int want = sequential ? Math.Max(buffer.Length, Math.Min(_lastFetch * 2, MaxIoBytes)) : buffer.Length;
+            int want = sequential ? Math.Max(buffer.Length, Math.Min(_lastFetch * 2, ReadAheadBytes)) : buffer.Length;
             int count = (int)Math.Min(Math.Min(want, MaxIoBytes), length - position);
             DropWindow();
             var block = new IoBlock(count);

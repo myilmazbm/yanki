@@ -112,7 +112,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run {run}: {Burst} open+close at once: the last done after {took.TotalMilliseconds:0.0} ms"));
 
             // One read and one write of 1 MiB on an open handle (m4-share-writes): writes that extend a fresh object (256 MiB),
-            // writes over its first MiB, reads of its first MiB (from the file cache: the per-call cost is what changed).
+            // writes over its first MiB, reads of its first and second MiB in turn (from the file cache: the per-call cost is
+            // what changed; never from the reader's own window, which holds only the last read).
             string io = BlobKeys.Temporary(Guid.CreateVersion7());
             await alone.CreateTemporaryAsync(io, ct);
             byte[] mib = UploadClient.Content(1024 * 1024, seed: run);
@@ -147,14 +148,14 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             {
                 for (int i = 0; i < 100; i++)
                 {
-                    reader.Position = 0;
+                    reader.Position = (i % 2) * (long)mib.Length;
                     await reader.ReadExactlyAsync(into, ct);
                 }
 
                 started = Stopwatch.GetTimestamp();
                 for (int i = 0; i < Over; i++)
                 {
-                    reader.Position = 0;
+                    reader.Position = (i % 2) * (long)mib.Length;
                     await reader.ReadExactlyAsync(into, ct);
                 }
 

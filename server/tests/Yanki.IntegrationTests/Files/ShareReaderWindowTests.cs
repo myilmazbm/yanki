@@ -7,8 +7,9 @@ namespace Yanki.IntegrationTests.Files;
 
 /// <summary>
 /// m4-share-writes fix round: the share reader keeps its last call's bytes as a window and grows its calls while a read
-/// continues where the last one ended. What a download (64 KiB copies, a range by seeking) reads must stay the object's
-/// bytes, and a sequential read must make about one call per MiB.
+/// continues where the last one ended, up to <see cref="ShareBlobStore.ReadAheadBytes"/> (the lead's D2). What a download
+/// (64 KiB copies, a range by seeking) reads must stay the object's bytes, and a sequential read must make about one call
+/// per read-ahead.
 /// </summary>
 public sealed class ShareReaderWindowTests : IDisposable
 {
@@ -19,7 +20,7 @@ public sealed class ShareReaderWindowTests : IDisposable
     public void Dispose() => RoleHost.DeleteDataDirectory(_root);
 
     [Fact]
-    public async Task Sequential_copies_ranges_and_seeks_read_the_objects_bytes_with_about_one_call_per_mebibyte()
+    public async Task Sequential_copies_ranges_and_seeks_read_the_objects_bytes_with_about_one_call_per_read_ahead()
     {
         var counter = new ReadCounter();
         var store = new ShareBlobStore(_root) { Hook = counter };
@@ -36,11 +37,12 @@ public sealed class ShareReaderWindowTests : IDisposable
         Stream stream = await store.OpenReadAsync(key, CancellationToken.None);
         await using (stream)
         {
-            // A whole download in 64 KiB copies: the bytes, and at most a dozen calls for 8 MiB (sixteen per MiB before).
+            // A whole download in 64 KiB copies: the bytes, and about one call per read-ahead (sixteen per MiB without it).
             using var copy = new MemoryStream();
             await stream.CopyToAsync(copy, 64 * 1024, CancellationToken.None);
             Assert.Equal(content, copy.ToArray());
-            Assert.InRange(counter.Reads, 8, 14);
+            int calls = content.Length / ShareBlobStore.ReadAheadBytes;
+            Assert.InRange(counter.Reads, calls, calls + 4);
 
             // Ranges: back into the last window, into the middle of the object, a read shorter than asked at the end.
             foreach ((long at, int count) in new[] { ((long)content.Length - 5_000, 3_000), (3L << 20, 70_000), (100L, 64 * 1024), (101L, 10), (content.Length - 7L, 64 * 1024) })
