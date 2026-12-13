@@ -68,6 +68,38 @@ public sealed class RequestLogLevelTests
             (await RequestLineAsync(static context => Answer(context, StatusCodes.Status503ServiceUnavailable), YankiEndpoints.ReadinessPath)).Level);
     }
 
+    [Fact]
+    public async Task The_application_log_holds_back_the_lines_of_a_503_and_of_a_cut_and_the_nodes_own_log_keeps_all_four()
+    {
+        // D2: the node's composition of the Application log's sink (YankiLogging.WriteToApplicationLog) next to a sink that
+        // stands for the node's own log, both behind the real request logging middleware.
+        var nodeLog = new KeepSink();
+        var applicationLog = new KeepSink();
+        LoggerConfiguration configuration = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(nodeLog);
+        YankiLogging.WriteToApplicationLog(configuration.WriteTo, (sink, level) => sink.Sink(applicationLog, level));
+        using Logger logger = configuration.CreateLogger();
+
+        await RunAsync(logger, static context => Answer(context, StatusCodes.Status500InternalServerError));
+        await RunAsync(logger, static _ => throw new InvalidOperationException("boom"));
+        await RunAsync(logger, static context => Answer(context, StatusCodes.Status503ServiceUnavailable));
+        await RunAsync(logger, static context =>
+        {
+            YankiRequestLogging.MarkCut(context, YankiRequestLogging.CutShareUnavailable);
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(4, nodeLog.Events.Count);
+        Assert.All(nodeLog.Events, e => Assert.Equal(YankiLogging.RequestLogCategory, e.Properties["SourceContext"].ToString().Trim('"')));
+        Assert.Equal(
+            [LogEventLevel.Error, LogEventLevel.Error, LogEventLevel.Warning, LogEventLevel.Warning],
+            nodeLog.Events.Select(e => e.Level));
+
+        Assert.Equal(2, applicationLog.Events.Count);
+        Assert.Equal("500", applicationLog.Events[0].Properties["StatusCode"].ToString());
+        Assert.Null(applicationLog.Events[0].Exception);
+        Assert.IsType<InvalidOperationException>(applicationLog.Events[1].Exception);
+    }
+
     private static Task Answer(HttpContext context, int status)
     {
         context.Response.StatusCode = status;
@@ -79,6 +111,13 @@ public sealed class RequestLogLevelTests
     {
         var sink = new KeepSink();
         using Logger logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        await RunAsync(logger, endpoint, path);
+        return Assert.Single(sink.Events);
+    }
+
+    /// <summary>Runs one request through the request logging middleware, writing to <paramref name="logger"/>.</summary>
+    private static async Task RunAsync(Logger logger, RequestDelegate endpoint, string path = "/api/v1/conversations")
+    {
         var diagnostics = new DiagnosticContext(logger);
         var services = new ServiceCollection()
             .AddSingleton(diagnostics)
@@ -105,8 +144,6 @@ public sealed class RequestLogLevelTests
         {
             // The middleware logs the exception and lets it go on to the exception handler; there is none here.
         }
-
-        return Assert.Single(sink.Events);
     }
 
     private sealed class KeepSink : ILogEventSink
