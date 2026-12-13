@@ -163,7 +163,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
     /// (so a call's limit is 2 s). Chat and the readiness answers stay where a healthy share has them (every ack, arrival
     /// and readiness answer within 1 s: two orders of magnitude above their median of 1-2 ms, and an order below what the
     /// build before m4-share-silence showed with 50 and 200 waiting requests, 7-16 s); no thread-pool thread ever waits in
-    /// the share, and the store holds at most its workers (16); every file request has its 503 within twice the limit
+    /// the share, and the store holds at most its request workers (the default bound) plus the share check's own lane; every
+    /// file request has its 503 within twice the limit
     /// (a worker, then the call) plus 2 s for the machine; the node comes back by itself. The silence ends with the
     /// blocked calls answering late, so the handles they open must be closed by the store (counted to zero).
     /// </summary>
@@ -193,9 +194,12 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             Assert.All(during, p => Assert.True(p.Status == 200 && p.Took <= bound, $"readiness {p.Status} after {p.Took.TotalMilliseconds:0} ms"));
         }
 
+        // The silent store holds at most the request workers' bound (the default) plus the share check's own lane.
+        int workers = new Core.Configuration.FilesOptions().ShareCallWorkers;
         Assert.Equal(0, run.PoolThreadsBlocked);
-        Assert.InRange(run.MaxBlocked, 1, 16);
-        Assert.InRange(run.WorkerThreadsMax, 1, 16);
+        Assert.InRange(run.MaxBlocked, 1, workers + ShareBlobStore.CheckLaneWorkers);
+        Assert.InRange(run.WorkerThreadsMax, 1, workers);
+        Assert.InRange(run.CheckLaneThreadsMax, 0, ShareBlobStore.CheckLaneWorkers);
         Assert.Equal((HttpStatusCode.OK, 201), (run.DownloadAfter, run.OpenAfter));
     }
 
@@ -308,7 +312,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
             await WaitAsync(() => Task.FromResult(store.OpenHandles == 0 && store.Workers.Busy == 0), ct);
 
             return new SilenceRun(
-                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads);
+                requests, silenceLength, samples, answered, silence.MaxBlocked, silence.PoolThreadsBlocked, after, reopened.Status, store.Workers.MaxThreads, store.CheckLane.MaxThreads);
         }
         finally
         {
@@ -469,7 +473,8 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
         int PoolThreadsBlocked,
         HttpStatusCode DownloadAfter,
         int OpenAfter,
-        int WorkerThreadsMax)
+        int WorkerThreadsMax,
+        int CheckLaneThreadsMax)
     {
         public IEnumerable<ChatSample> ChatIn(string phase) => Samples.Chat.Where(c => Samples.Phase(c.At) == phase);
 
@@ -497,7 +502,7 @@ public sealed class ShareSilenceTests(YankiDatabaseFixture fixture, ITestOutputH
                 text.Append(CultureInfo.InvariantCulture, $"file {kind.Key,-8} n={kind.Count()} {statuses} answer {Stats(kind.Select(a => a.Took))}\n");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax}; after: download {(int)DownloadAfter}, open {OpenAfter}\n");
+            text.Append(CultureInfo.InvariantCulture, $"share: threads blocked at once max {MaxBlocked}, of the blocked calls on pool threads {PoolThreadsBlocked}, store worker threads max {WorkerThreadsMax} (requests) and {CheckLaneThreadsMax} (the check's lane); after: download {(int)DownloadAfter}, open {OpenAfter}\n");
             return text.ToString();
         }
 
