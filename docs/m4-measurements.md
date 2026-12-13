@@ -335,12 +335,20 @@ kalanı (trafiğin başı + 2 dk ısınmadan 20 dk; iki parça). Bir örnek kaps
 `vmmem` ve `SearchIndexer`: ardışık iki örnekte ≥ 1 ya da tek örnekte ≥ 2 mantıksal işlemci evreyi atar, 1–2 arasındaki tek örnek
 tutar ve yazılır; `System` listelenir, atmaz; öteki her yabancı süreç tek örnekte ≥ 1 ile evreyi atar. Defender'ın tarama motoru
 (`MsMpEng`) liderin kararıyla (bölüm 2) ölçülen yolun parçasıdır: bu bölüm onu M6'dan önce kendi kararıyla böyle saymıştı, lider
-2026-12-09'da onayladı (planın "Liderin ölçüm kararları" girdisi). Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,06–0,10 mantıksal işlemci (M0–M6),
-kararlı pencerenin geri kalanında 0,49–0,62 (saniyede beş dosya mesajı), yükleme evresinde 0,79–0,87 (saniyede bir gigabit), en
+2026-12-09'da onayladı (planın "Liderin ölçüm kararları" girdisi). Motorun yükü koşunun dosya yükünü izler: trafikten önceki dakikada ortalama 0,11–0,18 mantıksal işlemci (M0–M6; trafiğin
+başında biten altmış saniye, özetlerin `minuteBeforeTraffic` penceresi, bu bölümün örtüşme okumasıyla, örnekleyicinin
+listelemediği örnekler sıfır sayılarak; yalnız damgası pencerenin içinde olan örneklerle 0,09–0,15. Düzeltme, 2026-12-13:
+ilk yazım 0,06–0,10 diyordu; o sayı yeniden türetilemedi ve onu veren bir betik yoktur; planın "Kapanış denetiminin
+düzeltmeleri" girdisi, karar 1), kararlı pencerenin geri kalanında 0,49–0,62 (saniyede beş dosya mesajı), yükleme evresinde 0,79–0,87 (saniyede bir gigabit), en
 çok 1,25 (M4). Katı kuralla okunsaydı dokuz koşunun her yükleme evresi atılırdı (evrede ≥ 1 olan 3–21 örnek). Motor düğümün
 işlemcileriyle sınırlı değildir; bu koşunun aleyhine işler. Diskin tek yönlü kuralı geçen evreyi atmaz; bütün evreler geçtiği
 için uygulanacak yer olmadı. N0 ve N1'den önce birer dakika aynı örnekleyiciyle bakıldı (bölüm 1, "Yanında çalışan"): ikisinde de
-yabancı yük yoktu, beklenmedi.
+yabancı yük yoktu, beklenmedi. M4'ün iki evresini .NET'in yerel görüntü derleyicisinin (`mscorsvw`) tam 1,00 mantıksal
+işlemcilik örnekleri attı: yükleme evresinde 11, geri kalanında 21 örnek; aynı evrelerde öteki örnekleri 0,98–0,99'dur (15 ve
+24 örnek), hiçbiri 1,00'ı geçmez; örnekleyici değeri iki ondalığa yuvarlar (`sample-cpu.ps1`). Kural "tek örnekte ≥ 1" der ve
+harfiyle uygulandı: M4 atılmış kalır, hiçbir şey yeniden yargılanmaz. M4'ün geri kalanı sayılsaydı sekiz denemenin içindeki
+üçüncü geçerli örnek olurdu ve N1'e gerek kalmazdı (2026-12-13'te eklendi; planın "Kapanış denetiminin düzeltmeleri" girdisi,
+karar 4).
 
 **Ne görüldü.** Yükleme evresinde ack ve canlı teslim p99'ları her koşuda dışarıdakinden yüksektir (fan-out ack 3,34–5,56'ya
 karşı 2,71–3,03 ms, sohbet ack 5,41–8,29'a karşı 3,98–4,50 ms); tarama p99'u evrede 177,56–185,24, dışında 12,11–14,15 ms'dir.
@@ -359,7 +367,12 @@ Düğümün çöp toplama duraklamasının evredeki payı 223–282 ms, dışın
   saniyede beş dosya mesajı ve taramaları (ve Defender motorunun yükü), veritabanının boyutu (bu kümede 122,96–124,83M mesaj),
   yapı (`eb4f86b5`), 8.2 için ayrıca küme ve veri. Nedeni bu raporlarda ayrılmadı.
 - *Sistem diskinde boşalan yer.* M3'ün sonu (213,8 GB boş) ile M4'ün başı (234,6 GB) arasında sistem diskinde ~21 GB boşaldı; o
-  arada bu bölümün sürücünün okumalarından başka komutu yoktu. Bizim olmayan bir şey boşalttı; ne olduğu bakılmadı.
+  arada bu bölümün sürücünün okumalarından başka komutu yoktu. Bizim olmayan bir şey boşalttı; ne olduğu bakılmadı. Örneklerin
+  gösterdiği (2026-12-13'te eklendi; gözlemdir, neden olarak kanıtlanmadı; planın "Kapanış denetiminin düzeltmeleri" girdisi,
+  karar 6): örnekleyici Windows'un kendi disk temizliğini (`cleanmgr`) M3'ün son dakikasında (18:03:39–18:04:34Z, en çok 0,40
+  mantıksal işlemci; `docs/m4-runs/line8/M3-cpu.json`, geri kalanın yabancı tepeleri) ve M4'ün sakin dakikasında
+  (18:05:45–18:06:35Z, en çok 0,96; `M4-cpu.json`, `quietMinute`) listeledi. Sürücünün boş alan okumaları: M3'ten sonra
+  18:05:06Z'de 213,8 GB, M4'ün sakin dakikasından önce 18:05:34Z'de 231,3 GB; M4'ün raporu yükün başında 234,6 GB yazar.
 
 **L0.** Düzeltmeden önceki kayıt dışı koşu bu tabloda "düzeltmeden önce, kayıt dışı" olarak kalır (aşağıda).
 
