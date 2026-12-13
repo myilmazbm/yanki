@@ -2265,3 +2265,238 @@ Ayrıca: 14.2'nin açılışlarında WebView2 profilinde oluşan çökme döküm
 ilk açılışta WebView2'nin bir süreci, motorun ağ günlüğünde görünmeyen bir internet adresine 443'ten bağlıydı (+20 ve +60 sn; büyük
 olasılıkla çökme raporunun gönderilmesi, doğrulanmadı). Düğümde Defender'ın koruma geçmişinde tarayıcının kanıtının öğeleri (`yanki doctor --prove-scanner`, 13.8'deki gibi) ve
 Windows'un kendi günlüklerindeki kurulum ve oturum açma olayları kalır.
+
+## 15. Laboratuvar, dördüncü tur: gerçek bir SMB sunucusu çok istekle susarken (iki düzeltmeden sonra)
+
+12.2, susan bir dosya sunucusunun bir isteğin iş parçacığını SMB'nin kendi süresince tuttuğunu buldu; aynı anda en çok iki
+istek bekliyordu. O günden beri iki paket bunu değiştirdi (planın "`m4-share-silence` birleşti" ve "`m4-share-writes`
+birleşti" girdileri; `docs/operations.md` 13.2, 13.3): deponun her bloklayan çağrısı kendi sınırlı işçilerinde koşar, açık
+tutamaktaki okuma ve yazma ayrı bir G/Ç yolundan başlatılır, her çağrının denetimin sınırı vardır, sınırı aşan ilk çağrı
+503 verdirir ve payı işaretler (olay 4003). Bunların hepsi geliştirme makinesinde, bloklanmaya zorlanan bir depoyla
+gösterilmişti. Bu tur aynı şeyi gerçek bir SMB sunucusuna karşı, çok istekle okur ve deponun dayandığı soruyu (Windows bu
+çağrılarla ne yapıyor) yanıtlar. Ürün kodu değişmedi. 2026-12-13, 18:05–19:05 UTC; düğüm, SQL makinesi ve istemci makinesi
+(13. bölümdeki üç makine). Ham günlükler, araçlar ve betikler laboratuvarı adlandırdıkları için depoda değil, paketin karalama
+klasöründedir; bu bölüm onların özetidir. Sayılar tek düğümlü, iki işlemcili bir laboratuvarındır: tanı amaçlıdır.
+
+### 15.1 Koşullar ve adlı sapmalar
+
+| Kalem | Değer |
+|---|---|
+| Yapı | `main` 89d8eb37 (`yanki 0.1.0+89d8eb37`); `docs/pilot.md` 3.1'deki gibi web derlemesi ve `dotnet publish`, bu makinede işlemci 0-23'te |
+| Kurulum | Kılavuzun yolu, 12.1'deki gibi: bütün roller, HTTPS 8443, LocalSystem, `-FileShare` SQL makinesindeki gizli payın UNC yolu; DBA adımı kurulumdan önce; `Install-Yanki.ps1` **0** ile bitti (11 sn); seçenekler dosyasından sonra `doctor` 0 Error. `ShareCallWorkers` 64, `ShareProbeTimeoutSeconds` 5, `ShareProbeIntervalSeconds` 15 (varsayılanlar) |
+| Makineler | Düğüm 2 sanal işlemci, 4 GB, Windows Server 2025 (10.0.26100); dosya sunucusu SQL makinesi (8 işlemci, 16 GB), pay onun sistem biriminde; yükün istemcisi istemci makinesi (4 işlemci, 6 GB). Üçü bu geliştirme makinesindeki aynı sanal anahtarda |
+| SQL | SQL Server 2022 Developer 16.0.4325.4 |
+| Araçlar | Karalama klasöründe derlenmiş, kendi içinde çalışan dört küçük program; makinelere kopyalandı, temizlikte silindi, kurulum yok: `smbprobe` (deponun çağrılarını gerçek payda yapar, 15.2), `yload` (istemci makinesinde yük, sohbet ve hazır olma ölçümü; her istek bir satır), `metrictap` (12.1'deki EventPipe okuyucusu, düğümün ölçerleri saniyede bir), `stacksnap` (düğüm sürecinin bütün yönetilen iş parçacıklarının adı ve yığını, çalışma zamanının satıcısının ClrMD kütüphanesiyle bir süreç anlık görüntüsünden, 15.4) |
+| Sapma: sessizlik | 12.1'deki gibi: düğümde dosya sunucusunun adresine TCP 445'i engelleyen bizim tek kuralımız. Kural eklenince düğümün TCP 445 bağlantıları kuraldan sonraki ilk örnekte (en geç 1,6 sn içinde) yok oldu. Yani yine "bağlantı kopar ve sunucu bir daha yanıt vermez" durumudur; açık bir oturumda yanıt vermeyi bırakan sunucu değildir |
+| Sapma: yük | Yüklemeler tamamlanmadı: her yükleme 64 MiB (8 parça) olarak açıldı, parçaları sırayla `Content-Digest` ile gönderildi, sonra `DELETE` ile iptal edildi (tamamlama ve tarama yok, bağlanmamış dosya birikmez). İndirmeler önceden yüklenmiş dört 100 MiB'lık dosyanın tamamıdır (dosya sunucusunun ve düğümün önbelleği bunları tutabilir). 200 istemci üç deneme kullanıcısına dağıldı. 503'te istemci aynı isteği 1, 2, 4 … 16 sn sonra yineler (web istemcisinin kuralı değil, aracın) |
+| Sapma: 15.2'nin kimliği | `smbprobe` laboratuvar hesabının PowerShell Direct oturumunda koştu, paya o hesabın SMB oturumuyla gitti; hizmet makine hesabıyla |
+
+### 15.2 Windows deponun çağrılarıyla ne yapıyor (bu payda)
+
+`smbprobe` deponun yaptığı çağrıları yapar: tutamaç `File.OpenHandle` ile `FileOptions.Asynchronous` açılır (`ShareBlobStore`
+gibi); 1 MiB'lık dosyayı uzatan yazma, var olan baytların üzerine 1 MiB'lık yazma, 64 KiB ve 1 MiB'lık okuma, 8 MiB'lık
+boşaltma, kapatma. Her okuma ve yazma iki kez yapılır: çalışma zamanının `RandomAccess`'i ile (depo gibi) ve ikinci bir
+tutamakta (aynı biçimde açılmış) `kernel32`'nin `WriteFile`/`ReadFile`'ı ile; ikincisinin dönüş değeri G/Ç'nin çağrının
+içinde tamamlanıp tamamlanmadığını (TRUE) ya da beklemeye geçtiğini (`ERROR_IO_PENDING`) kesin söyler. Okunan dosyalar dosya
+sunucusunun kendi yazdığı dosyalardır (düğümün önbelleğinde hiç olmadılar). Her çağrı için: başlatan çağrının dönmesi,
+tamamlanma ve sonuç.
+
+**Sağlıklı payda.** Boşta 20 tekrar; yük altında (15.3'ün yükü, düğümün işlemcisi %100) iki kez 10 tekrar.
+
+| Çağrı | Boşta: başlatan çağrı (`RandomAccess`), ortanca / en çok | Boşta: tamamlanma, ortanca | Yükte: başlatan çağrı (`RandomAccess`), ortanca / en çok | Yükte: tamamlanma, en çok | Çağrının içinde tamamlanan (`kernel32`) |
+|---|---|---|---|---|---|
+| 1 MiB, dosyayı uzatan yazma | 1,02 / 5,65 ms | 1,05 ms | 33–36 / 115 ms | 347 ms | 0 / 160 (yükte 0 / 160) |
+| 1 MiB, var olan baytların üzerine | 0,18 / 0,30 ms | 0,96 ms | 0,25 / 19 ms | 125 ms | 0 / 160 (0 / 160) |
+| 64 KiB okuma | 0,01 / 1,05 ms | 0,40 ms | — | — | 0 / 320 |
+| 1 MiB okuma | 0,03 / 0,29 ms | 1,51 ms | 0,13 / 71 ms | 311 ms | 0 / 160 (0 / 160) |
+| 8 MiB boşaltma | 6,1–6,5 / 42,9 ms | — | 10–68 / 205 ms | — | — (eşzamanlı çağrı) |
+| Yazıcının kapatılması | 4,9 / 5,4 ms | — | 35–103 / 151 ms | — | — |
+| Okuyucunun açılması | 5,5 / 6,2 ms | — | 78–288 / 470 ms | — | — |
+
+Bu payda hiçbir okuma ya da yazma çağrının içinde tamamlanmadı, hepsi beklemeye geçti; ama dosyayı uzatan yazmayı başlatan
+çağrı boşta yaklaşık 1 ms, yük altında ortanca 33–36 ms (en çok 115 ms) sürdü (`kernel32` yolunda iki koşunun ortancası
+1,9 ve 35 ms), üzerine yazma ve okumalarınki milisaniyenin altında kaldı (yükte birkaç uç dışında).
+
+**Susan sunucuda.** İki geçiş; düğümün hizmeti boştaydı. Sessizlikten önce on tutamaç açıldı (dördü 8 MiB yazılıp boşaltılmış
+yazıcı, biri boşaltılacak yazıcı, biri kapatılacak yazıcı, dördü dosya sunucusunun yazdığı dosyalara okuyucu); kuraldan
+0,3 sn sonra her çağrı kendi iş parçacığında aynı anda başlatıldı.
+
+| Çağrı | Başlatan çağrının dönmesi | Sonuç (başlatmadan sonra) |
+|---|---|---|
+| 1 MiB uzatan yazma, `RandomAccess` | **16,5 sn bloklandı** (iki geçişte 16,49 ve 16,49 sn) | dönüşte hata `0x80070035` (Windows 53, "ağ yolu bulunamadı") |
+| 1 MiB uzatan yazma, `kernel32` | **33,3 sn bloklandı**, sonra `ERROR_IO_PENDING` | hemen 53 |
+| 1 MiB üzerine yazma (iki yol) | 0,1–1,7 ms, beklemede | 33,3 sn'de 53 |
+| 64 KiB ve 1 MiB okuma (iki yol) | **33,3 sn bloklandı** | 53 |
+| 8 MiB yazma (boşaltma için), sonra boşaltma | yazma 33,3 sn bloklandı | yazma 53; boşaltma 0,3–0,5 ms'de 53 |
+| Yazıcının kapatılması | 33,3 sn bloklandı | başarılı (tutamaç kapandı) |
+| Var olan nesneyi açma, yeni nesne, bilgi | 33,3 sn bloklandı | 53 |
+
+İkinci geçişte aynı tutamaklarda +8 ve +25 sn'de başlatılan okuma ve yazmalar 0,2 ms içinde beklemeye geçti, açma, oluşturma ve
+bilgi çağrıları bloklandı; hepsi birinci dalgayla aynı anda, kuraldan yaklaşık 33,6 sn sonra 53 ile bitti. Ondan sonra (+40 ve +90 sn)
+her çağrı 1,3 ms içinde 53 aldı. Kural kalktıktan 19 ve 39 sn sonra, sessizlikten önce açılmış tutamaklardaki her çağrı yeniden
+başarılı oldu (en çok 33 ms): SMB istemcisi tutamakları yeniden bağladı.
+
+Okunan: **bu sunucuda, bu ağda, bu Windows sürümünde ve bağlantıyı düşüren bu kuralla**, bir tutamaktaki ilk okumayı ve uzatan
+yazmayı başlatan çağrı SMB'nin yeniden bağlanma süresince (16,5 ya da 33 sn) bloklanır; "bir yazma kendisini başlatanı
+bloklar" burada gerçektir (okumalar için de), yani başlatmayı isteğin iş parçacığından deponun G/Ç yoluna taşımak
+gerekiyordu. Göstermediği: yanıt vermeyi açık bir oturumda bırakan (bağlantıyı koparmayan) bir sunucu, başka Windows ve SMB
+sürümleri, DFS, çok kanallı SMB, yavaş bir bağlantı.
+
+### 15.3 Meşgul, sağlıklı pay (200 istemci)
+
+İstemci makinesinden 100 yükleyen ve 100 indiren istemci, yanında sohbet (bir kişi saniyede bir mesaj gönderir, öteki
+alır) ve saniyede bir `/readyz` ve `/healthz`; 240 sn, ilk 30 sn'de istemciler sırayla başladı. Sayılar sürekli bölümden
+(210 sn). Aynı düzende önceki bir koşu (sohbet ölçümünde aracın bir hatası vardı, sohbeti kullanılmadı) aynı yükleme ve
+indirme hızlarını verdi.
+
+| Ne | Görülen |
+|---|---|
+| Parçalar (8 MiB) | 12.075, hepsi 204; ortanca 1.663 ms, p99 2.346, en çok 2.888 ms. Açma 1.507 (ortanca 170 ms), iptal 1.521 |
+| İndirmeler (100 MiB) | 200, hepsi bütün; ortanca 78 sn, p90 94 sn |
+| Hız | Yükleme ortalama 466 MiB/sn, indirme 116 MiB/sn |
+| 503 ya da başka hata | **Yok** (düğümün istek logunda iki koşu boyunca hiçbir 5xx yok) |
+| Payın denetimi | Hepsi geçti (4000 ya da 4003 yok); `/readyz`'in bildirdiği son denetimin süresi ortanca 1.299 ms, en çok 1.771 ms (bir sonraki koşunun sessizlikten önceki yükünde en çok 2.629 ms); sınır 5 sn. Yükün 150. sn'sinde `doctor`'ın kendi kimliğiyle denetimi 6.613 ms sürdü (`files-share` Warning "yavaş"), hizmetin son denetimi 1.772 ms |
+| Deponun iş parçacıkları | G/Ç yolu en çok **64** (sınır; ortanca 24), istekler yolu en çok 45 (ortanca 15), denetiminki en çok 1. 19 anlık görüntüde deponun iş parçacıklarından en çok 53'ü (G/Ç) ve 19'u (istekler) bir dosya çağrısında görüldü (açmaları görmeyen süzgeçle, 15.4); havuzdan hiçbiri paya giden bir çağrıda değil |
+| İş parçacığı havuzu | 3–4 iş parçacığı; kuyruk ortanca 130, en çok 204 |
+| Sınırı ne koydu | Düğümün iki işlemcisi (makinenin işlemcisi %100, `yanki` yaklaşık %77). Yük aracı istemci makinesinin işlemcisinin yaklaşık %10'unu kullandı, kendi kuyruğu en çok 2 |
+| Sohbet | 210 mesaj, hepsi gitti ve geldi; onay ortanca 110 ms, p99 314, en çok 420 ms; varış ortanca 120 ms. `/readyz` ortanca 76 ms, en çok 244 ms |
+
+13.2'deki boşaltma tablosunun laboratuvardaki karşılığı: gerçek 8 MiB'lık boşaltma boşta yaklaşık 6 ms, bu yük altında ortanca
+10–68 ms, en çok 205 ms sürdü (15.2), yani tablonun +200 ms satırının altında. Parçanın 1,7 sn'si burada çoğunlukla 8 MiB'ın
+yüz eşzamanlı yükleme arasında taşınmasıdır (466 MiB/sn ÷ 100), boşaltma değil. Sohbetin ve hazır olmanın buradaki süreleri dosya
+yükünün iki işlemciyi doyurmasının sonucudur, paya beklemenin değil (15.7).
+
+### 15.4 Susan sunucu, aynı yük altında (iki koşu)
+
+Aynı 200 istemci; kural yükün 121. sn'sinde eklendi, yaklaşık 140 sn sonra kaldırıldı, yük kural kalktıktan sonra 100 sn
+daha sürdü. `doctor` sessizliğin yaklaşık 15. ve 89. saniyesinde. Yığınlar 4 sn'de bir.
+
+| | (a) | (b) |
+|---|---|---|
+| Kural | 18:44:11,6Z; 139,9 sn | 18:53:45,5Z; 140,2 sn |
+| Kuraldan önce yolda | 200 istek: 96 parça, 2 açma, 2 iptal, 100 indirme | 200: 100 parça, 100 indirme |
+| Sınırı aşan ilk çağrı | **4003 +4,8 sn** (`OpenWrite`, bir parça) | **4003 +4,9 sn** (`Write`, bir parça) |
+| Denetimin 4000'i | +10,0 sn (adım `Timeout`) | +6,1 sn |
+| Yoldaki parçalar | 96'sı **503**, +4,8…+5,8 sn'de (en uzun istek 7,3 sn) | 89'u 503, +4,9…+6,0 sn'de (en uzun 6,8 sn); 11'i **204**, +4,9…+5,4 sn'de: yazma ve boşaltmaları kuraldan önce bitmişti, tutamacın kapatılması sınırı aştı, istek 6,2–7,1 sn |
+| Yoldaki indirmeler (gövde akarken) | 100'ü de +4,9…+5,35 sn'de **kesildi** (bağlantı kapandı; 503 değil) | 100'ü +5,1…+5,4 sn'de kesildi |
+| Yoldaki açma ve iptal | 2 açma 503 (+5,4 sn); 2 iptal 204 (+5,3 sn) | — |
+| Sessizlikte başlayan dosya istekleri | 2.202, hepsi 503; **hiçbiri 1 sn sürmedi**: indirme ortanca 5,9 ms (en çok 39), parça 80 ms (en çok 657; 8 MiB'lık gövde), açma 3,7 ms (en çok 295) | 2.212: 2.211'i 503, bir iptal 204 (52 ms); hiçbiri 1 sn sürmedi: indirme 11,5 (49), parça 85 (993), açma 13,5 (562) ms |
+| Deponun iş parçacıkları (ölçer) | G/Ç yolu +2 sn'den, istekler yolu +7 sn'den +34 sn'ye dek **64'te**, denetiminki 1: toplam 129 = 2 × 64 + 1; +35 sn'de üçü de 0 | G/Ç +1 sn'den, istekler +6 sn'den +34 sn'ye dek 64, denetiminki 1; +35 sn'de 0 |
+| Yığınlarda | G/Ç yolunun 64'ü `WriteFile`'ı başlatırken, istekler yolunun 37'si `CloseHandle`'da ve 4'ü `GetFileAttributesEx`'te, denetiminki `GetFileAttributesEx`'te; ölçerin istekler yolunda saydığı 64'ün öteki **23'ü sınıflandırılmadı** (aşağıda) | G/Ç 64 `WriteFile`, istekler 41 `CloseHandle` (öteki 23 sınıflandırılmadı), denetiminki `GetFileAttributesEx` |
+| İş parçacığı havuzu | 3'ten 6'ya; kuyruk ortanca 0 (en çok 159, toplu yanıtın saniyesinde); 34 anlık görüntünün **hiçbirinde havuzun bir iş parçacığı paya giden bir dosya çağrısında değil**; dördünde biri arama dizininin yerel dosyalarında (açma, boşaltma) | 3'ten 6'ya; kuyruk ortanca 0 (en çok 185); 35 görüntüde yok; dördünde biri arama dizininin yerel dosyalarında (boşaltma, bellek eşlemesi) |
+| Sohbet, sessizlikte | 140 mesaj, hepsi gitti ve geldi; onay ortanca 2,3 ms, p99 242, en çok 248 ms; varış ortanca 2,3, en çok 294 ms | 140: onay 2,3 / 167 / 176 ms; varış 2,4, en çok 242 ms |
+| Sohbet, önce (yük altında) ve sonra | Önce 90: onay ortanca 125, en çok 418 ms; sonra (kural kalktıktan 30 sn sonra) 69: 107 / 267 ms | Önce 91: 124 / 396 ms; sonra 68: 136 / 290 ms |
+| `/readyz`, `/healthz`, sessizlikte | 140'ar, hepsi 200 (önce `Healthy`, +5 sn'den `Degraded`); ortanca 1,6 ve 0,5 ms, en çok 223 ve 75 ms (önce ortanca 71 ve 37 ms) | Ortanca 1,7 ve 0,5 ms, en çok 145 ve 84 ms (önce 79 ve 38) |
+| `doctor` (+14,5 / +15,1 sn) | Komut 5,5 sn; `files-share` **Error** `Timeout` ("A file share call (Info) did not return within 5 s", 5.055 ms); hizmetin satırı `serviceFailedStep: Timeout` | Aynı, 5.069 ms |
+| `doctor` (+89,3 / +89,6 sn) | 1,4 sn; `Root` (`0x80131620`) 307 ms'de | 1,5 sn; `Root` 198 ms'de |
+| Kural kalkınca | **4001 15,1 sn sonra** (denetim 26 ms); `/readyz` aynı saniyede `Healthy`; yeniden başlatma yok | **4001 25,9 sn sonra** (28 ms) |
+| Yükleme ve indirme kendiliğinden | İlk parça 204 kural kalktıktan 24,5 sn sonra (aracın bekleme aralığı en çok 16 sn), ilk bütün indirme 93 sn sonra; kural kalktıktan sonra başlayan 150 indirmenin hepsi bütün indi | 26,0 sn; 104 sn; 100 indirme |
+| Bırakılan geçici nesneler | Kural sırasında yoldaki 2 iptal: `204`, oturum "iptal" (2) olarak kaldı, 64 MiB'lık geçici nesneleri payda | Sessizlikte gelen 1 iptal, aynı biçimde |
+
+Okunan. (1) **`docs/operations.md` 13.2'nin ve 13.3'ün iddiaları gerçek bir SMB sunucusunda, 200 istekle tuttu.** Sınırı aşan
+ilk çağrı 503'ü ve payın işaretini 5 sn'de getirdi; sonraki istekler paya dokunmadan milisaniyelerde 503 aldı; susan sunucu
+tam olarak `2 × ShareCallWorkers + 1` (129) iş parçacığı tuttu, havuzdan hiçbirini; sohbet ve hazır olma sessizlikte boştaki
+hızlarında koştu (yükteki hızlarından iyi, çünkü dosya yükü durdu); düğüm yeniden başlatılmadan döndü, yükleme ve indirme
+kendiliğinden sürdü. 12.2'de 16–37 sn bekleyen istekler burada en geç 6 sn'de yanıt aldı. (2) **Geliştirme makinesinin
+bloklanan deposundan farkları:** SMB'nin kendisi bağlantının kopmasından yaklaşık 33–35 sn sonra bütün bekleyen çağrıları 53
+ile bitirdi, deponun iş parçacıkları sessizliğin tamamı boyunca değil, +35 sn'ye kadar tutuldu; ondan sonra Windows çağrıların
+çoğuna 53'ü hemen verdi (`doctor` 89. sn'de 200–300 ms'de `Root`), ama denetimin işçisi sessizlik boyunca iki kez daha 8–15
+sn bloklandı. Denetimler sabit 15 sn'lik düzende başlar (4000 ve 4001 hep saniyenin x1,6 ya da x6,6'sında; başlamanın kendisi
+logda yazmaz, düzenden çıkarıldı). İşçi yığınlarda (a)'da +69,1 ve +73,2 sn'de (+65,0'daki denetim; +77,3'te boştu) ve
++110,1…+118,3 sn'de (+110,0'daki denetim; +122,3'te boş), (b)'de +78,6…+86,8 sn'de (+76,1'deki denetim; +91,0'da boş) ve
++123,6…+131,8 sn'de (+121,1'deki denetim; +135,9'da boş) bir dosya çağrısında göründü: bloklar planlı bir denetimle başladı,
+(a)'da 8–12, (b)'de 11–15 sn sürdü; kural kalkarken işçi boştaydı. Dönüş: (a)'da kural 18:46:31,49'da kalktı, 0,1 sn sonraki
+denetim (18:46:31,6) geçmedi, bir sonraki (46,6) geçti, yani tam bir aralık; (b)'de kural 18:56:05,73'te kalktı, 10,9 sn
+sonraki denetim (18:56:16,6) de geçmedi, bir sonraki (31,6) geçti: 25,9 sn, işçi boşken bir aralıktan uzun. Geçmeyen denetimin
+adımı durum değişmediği için logda yazmaz; en olası neden SMB istemcisinin sunucuya henüz yeniden bağlanmamış olmasıdır
+(15.2'de açık tutamaklar kural kalktıktan 19 ve 39 sn sonra yeniden bağlandı), gösterilmedi. `docs/operations.md` 13.3 buna
+göre düzeltildi. (3) **Gövdesi akan indirmeler 503 alamaz**, bağlantıları sınırda kesildi; her biri düğüm logunda üç
+satır bıraktı, ikisi Error ("An unhandled exception …", yığınıyla), sessizlik başına 300 satır (15.7, 1. madde). (4) Kısa sıçramalar:
+sohbetin onayı ve `/readyz` 200 isteğin aynı saniyede yanıtlandığı ya da kesildiği anda (+5 sn) 248 ve 223 ms'ye çıktı (iki
+işlemci); sessizliğin geri kalanında ortanca 2 ms. (5) Düğüm logunda dosya çağrıları dışında payı bekleyen bir şey yok: iki
+sessizlikte de yalnız 4003, 4000, 4001, bir 4010, oranla sınırlanmış 4040 satırları ve indirmelerin satırları; arka plan
+işleri (Defender durumu, dizin eşitlemesi) olağan zamanlarında yazdı. (6) Sessizlikte iptal edilen yüklemeler `204` aldı, oturumları
+"iptal" kaldı ve 64 MiB'lık geçici nesneleri payda durdu. Hangi kuralın geçtiği kodun okunmasıyladır, görülmedi: iptal pay
+erişilemezken nesneyi silmeye girişmez, oturumu "iptal" işaretler ve 204 döner (`FileUploads.CancelAsync`); süpürücü
+oturumları yalnız süreleri geçince okur, yani bu nesneler `docs/operations.md` 13.6'nın tablosunun ilk satırıyla (açılıştan
+24 + 1 saat sonra) gider; ikinci satır ("iptalde; iptal bitiremediyse bir sonraki turda") tamamlanmış yüklemelerin işaretli
+satırlarınındır. Süpürme görülmedi (nesneler temizlikte payla birlikte silindi). `docs/protocol.md`'nin "İptal sırası" bu
+durumu söylemez (15.7, 5. madde). Payın `probe/` klasöründe nesne kalmadı.
+
+**"Havuzdan hiçbir iş parçacığı paya giden bir çağrıda beklemedi" ne kadar sağlam.** İki dayanağı var, ağırlıkları eşit.
+*Ölçerler:* havuzun iş parçacığı sayısı sessizlikte 3'ten 6'ya çıktı, kuyruğu ortanca 0 (en çok 159 ve 185, 200 isteğin aynı
+saniyede yanıtlandığı anda); `docs/operations.md` 13.2'nin "kuyruğun boşalmaması ve sayının saniye saniye artması" işareti yok.
+12.2'nin yapısında bekleyen her istek havuzun bir iş parçacığını SMB'nin süresince tutuyordu; burada 200 istek yoldayken sayı
+6'yı geçmedi. *Yığınlar:* düğüm sürecinin 4 sn'de bir anlık görüntüsü (Windows'un `PssCaptureSnapshot`'ı, süreç her seferinde
+15–53 ms durdu); her yönetilen iş parçacığının Windows'taki adı (`GetThreadDescription`: çalışma zamanının havuzu kendi iş
+parçacıklarına ".NET TP Worker" ve ".NET ThreadPool IO", depo kendi iş parçacıklarına "yanki-share", "yanki-share-io",
+"yanki-share-check" adını verir) ve ClrMD'nin okuduğu yığını. Araç bir iş parçacığını, yığınının üstteki 12 çerçevesinden
+biri dosya sisteminin bir çağrısıysa "dosya çağrısında", yığınında `Yanki.Files.` çerçevesi de varsa "paya giden" saydı.
+**Bu süzgecin ölçülmüş bir kör noktası var.** İmleri (`Interop+Kernel32.CreateFile`, `…FlushFileBuffers` …) çalışma zamanının
+ürettiği çağrı kalıplarının adlarına (`Interop+Kernel32.<CreateFilePrivate>g____PInvoke`, `<FlushFileBuffers>g____PInvoke`)
+uymaz; bir çağrı ancak altındaki bir `System.IO` ya da `SafeFileHandle` çerçevesi bir ime uyarsa görüldü (kapatmalar,
+yazmalar ve bilgi çağrıları öyle görüldü). Sonuçları: (i) ölçerin +7…+34 sn'de istekler yolunda 64 saydığı işçiden yığınlarda yalnız 37–41'i bir
+dosya çağrısında göründü, **23'ü görünmedi**; araç sınıflandırmadığı deponun iş parçacıklarının yığınını yazmadı, ne
+beklediklerini söyleyemeyiz. Bütün koşular boyunca deponun hiçbir iş parçacığı `CreateFile`'da sınıflandırılmadı (sağlıklı
+yükte 1.507 açma varken) ve (a)'nın 4003'ünü bir açma (`OpenWrite`) yazdı: 23'ün açmada beklemesi en olası açıklamadır,
+gösterilmedi. (ii) Aynı süzgeç havuzun iş parçacıklarını da kaçırdı: sessizliklerde havuzun bir iş parçacığı her koşuda dört
+görüntüde arama dizininin yerel dosyalarındaydı (Lucene'in açması ve boşaltması, `SearchIndexRoot`'un boşaltması, bir bellek
+eşlemesi); araç bunlardan yalnız birini saydı. Havuz için kapatan şey: araç **her** havuz iş parçacığının üst dört çerçevesini
+her görüntüde, sınıflandırsın ya da sınıflandırmasın, yazdı. Düzeltme turunda bu satırlar üretilmiş kalıpların adlarını da
+tanıyan bir desenle yeniden okundu (betik ve çıktısı paketin karalama klasöründe): sessizliklerde havuzun 155 ve 181 örneğinin
+140 ve 163'ü boş bekliyordu (`GetQueuedCompletionStatus`), ötekiler soket, TLS, özet hesabı ve yukarıdaki yerel dosya
+çağrılarındaydı ya da yönetilen kod çalıştırmıyordu (8 örnek: yerel bir çerçeve doğrudan `WorkerThreadStart`'ın üstünde ya
+da hiç yönetilen çerçeve yok); hiçbiri paya giden bir çağrıda değil. Kaçırabileceği: 4 sn'den kısa bir bekleyiş (bu
+sessizlikte paya giden çağrılar yaklaşık 30 sn bloklandı) ve üst dört çerçevesinde dosya çağrısı görünmeyen bir bekleyiş.
+
+### 15.5 Yavaş bağlantı: gerçek süreler 5 sn'lik sınıra karşı
+
+`docs/operations.md` 13.2, 1 MiB'lık bir okuma ya da yazmanın ya da 8 MiB'lık bir boşaltmanın 5 sn'yi aşacağı kadar yavaş bir
+bağlantının susan bir sunucu sayılacağını söyler. 15.3'ün 200 istemcilik yükü altında (düğümün işlemcisi %100) iki kez 10
+tekrarla (15.2'nin tablosu): en uzun tek çağrı okuyucunun açılması 470 ms, 1 MiB'lık bir yazmanın tamamlanması en çok 347 ms,
+1 MiB'lık okuma 311 ms, 8 MiB'lık boşaltma en çok 205 ms. Payın kendi denetimi (oluşturma, yazma, boşaltma, yeniden
+adlandırma, okuma, silme bir arada) en çok 2,6 sn. Pay: her çağrıda en az yaklaşık 10 kat, boşaltmada en az 24 kat; bu
+laboratuvarda, bu yükte. Trafik biçimlendirilmedi, araç eklenmedi.
+
+### 15.6 Gösterilmeyenler (bu turdan sonra)
+
+- Açık bir SMB oturumunda yanıt vermeyi bırakan sunucu (kural bağlantıları düşürdü; 12.6'daki gibi açık); başka Windows ve SMB
+  sürümleri, DFS ad alanı, çok kanallı SMB, ayrı bir dosya sunucusu makinesi, yavaş bir bağlantı.
+- Sessizlikte tamamlanan ve taranan yüklemeler (yük yüklemeleri iptal etti), önizleme ve küçük resimler.
+- Birden çok düğüm; gMSA (hizmet LocalSystem).
+- Ölçerin istekler yolunda 64 saydığı işçilerden 23'ünün, yığınlarda dosya çağrısında görünmediği sırada neyi beklediği
+  (yığınları yazdırılmadı; en olası açıklama açma, 15.4).
+
+### 15.7 Lidere bildirilenler
+
+1. **Gövdesi akan indirme, sessizlikte log satırı yağdırır.** Okuması sınırı aşan her indirmenin bağlantısı kesildi (istemci
+   için doğru davranış: yarım gövde bütün sanılmaz) ama hata ara katmanına "yakalanmamış kural dışı durum" olarak ulaştı: her
+   indirme için Error düzeyinde iki satır (`An unhandled exception has occurred while executing the request` ve Kestrel'in
+   `An unhandled exception was thrown by the application`, ikisi de `BlobStoreUnavailableException` yığınıyla) ve bir Warning
+   (`The response has already started`); iki sessizlikte 300'er satır, yarım saniye içinde. 4040'ın oran sınırı bunları
+   kapsamaz. Ürün değişikliği gerekip gerekmediği liderindir.
+2. `yanki doctor`'ın kendi denetimi sınırı aşınca kendi süreci aynı log klasörüne bir 4003 yazar (`Call: Info`, istek yok):
+   bir kesintide `doctor` çalıştırılırsa yönetici iki 4003 görür. Belgede yazmıyor.
+3. Sağlıklı yükte G/Ç yolu sınırına (64) değdi, 503 olmadı; uzatan yazmayı başlatan çağrı bu yükte ortanca 33–36 ms. Daha
+   büyük bir düğümde ya da daha çok eşzamanlı parçada `ShareCallWorkers`'ın payının ne olduğu ölçülmedi.
+4. İki işlemcili laboratuvar düğümü 200 dosya istemcisiyle işlemcide doydu: sağlıklı dosya yükü altında sohbetin onayı
+   ortanca 110–125 ms (boşta 2 ms). Çıkış kriterinin 8. satırı geliştirme makinesinde ölçülmüştü; bu bir kapasite notudur,
+   pay kesintisinin sonucu değil.
+5. **Kesintide iptal `204` verir, içerik payda kalır.** Pay erişilemezken `DELETE /uploads/{id}` `204` döndü, oturum "iptal"
+   işaretlendi ve 64 MiB'lık geçici nesne payda kaldı (iki koşuda üç iptal; biri sessizlikte başlayıp 52 ms'de yanıt aldı). Kodun
+   okunmasıyla nesneyi süpürücü açılıştan 24 + 1 saat sonra kaldırır (`docs/operations.md` 13.6'nın ilk satırı); süpürme
+   görülmedi. `docs/protocol.md` "İptal sırası" `204`'ü "oturum, parçalar ve paydaki dosya kaldırılır" diye tanımlar; 503'ü
+   ya da ertelenmiş silmeyi anmaz. Protokole göre istemci için sonuç aynıdır (iptal edilmiş yükleme sonra her istekte `404`);
+   fark payda bir güne dek kalan içerik ve protokolü okuyanın beklediğidir. Protokole bir cümle mi eklenir, davranış mı
+   değişir (pay erişilemezken iptale 503, ya da süpürücünün iptal edilmiş oturumu süresini beklemeden alması), liderindir;
+   `docs/protocol.md` dondurulmuş dosyadır, bu turda değişmedi.
+
+### 15.8 Laboratuvarda kalanlar
+
+Temizlikten sonra (19:02Z) durum denetimi ve laboratuvarın kendi "kalan yok" denetimi: üç makinenin bütün güvenlik duvarı
+kuralları turdan önceki listeyle **aynı** (düğüm 340, SQL makinesi 346, istemci 324; aynı özetler); payı açmak SQL makinesinde
+hiçbir kuralı değiştirmedi (paylaşım kuralları önce ve sonra 55). Bizim engelleme kuralımız iki geçişten ve iki koşudan sonra
+her seferinde kaldırıldı. Düğümde servis, klasörler, ürünün kuralı, sertifika, araçlar yok; istemci makinesinde araç klasörü
+yok; SQL makinesinde pay, klasörü (bırakılan üç geçici nesneyle birlikte), veritabanı, giriş ve yedek geçmişi yok; dizinde
+birim yok. Kalanlar: düğümde Defender'ın koruma geçmişinde bir yeni öğe (hizmetin ilk açılışta kendiliğinden yaptığı tarayıcı
+kanıtı; 18'den 19'a), laboratuvar hesabının geçici klasöründeki üç eski MSI günlüğü (10.4) ve Windows'un kendi günlükleri.
