@@ -2714,11 +2714,16 @@ kabuk yalnız "yeni sürüm var" dedi (`installed for the machine`) ve hiçbir �
 bir sürüm sunan bildirim `older than the running version` ile reddedildi. Bunların hepsi bölüm 16'daki ilke
 `UseSystemProxyResolver` = 0 ile görüldü: kabuğun varsayılan proxy çözümleyicisi açıkken **sayfanın kendisi hiçbir yapılandırmada
 yüklenmedi**, proxy'siz doğrudan durumda da (WebView2 düğüme hiç bağlanmadı, sayfa `about:blank`'te kaldı); güncelleme bakışının
-WebView2 yolu zaman aşımına düştü ve bildirim WinHTTP'den alındı. Nedeni bilinmiyor (oturum 0'a ya da sunucu Windows'una özgü
-olabilir; kişili bir oturumda bakılmadı). Kabuğun kendi indirmesi ve devri orada gösterilmedi: sunucu Windows'unda
-yükseltilmemiş bir kullanıcı paketi kendine kuramaz (`DisableMSI` varsayılanı, 1625); yükseltilmiş kullanıcı kapsamlı kurulum
-bu ilkeyle engelli değildir ama denenmedi. Liste bu yüzden değişmedi, yalnız bildirimin üç ağ yolu ve eski sürüm reddi
-gerçek bir makinede görüldü.
+WebView2 yolu zaman aşımına düştü ve bildirim WinHTTP'den alındı. Neden ikinci turda daraltıldı (§14.2, bölüm 16'nın "Proxy"
+paragrafı).
+
+İkinci turda (§14.3; kurulum kullanıcı kapsamında, **yükseltilmiş** hesapla; uygulama aynı kullanıcının yükseltilmemiş
+oturumunda, çünkü oturum 0'da yükseltilmiş kabuk WebView2'sini kuramaz; ilke yine 0) kabuğun kendi turu üç yapılandırmada
+**devire kadar** görüldü: bildirim ve paket WebView2'nin yolundan (proxy ve PAC'ta proxy'den), boyut, SHA-256, Authenticode ve
+sabitlenmiş imzalayan geçti, öteki imzalayanın paketi `signer` ile reddedildi, paket tutulurken `msiexec`'e devredildi ve beş
+saniyelik izleme gerçek kodu yakaladı: **1625** (yükseltilmemiş kabuğun kullanıcı kapsamlı kurulumu sunucu Windows'unun
+`DisableMSI` varsayılanıyla reddedildi; `update.install-refused`, uygulama açık kaldı, oturum ve yerel veri durdu). Kurulumun
+kendisi ve yeni sürümün `--after-update` ile açılması, WinHTTP yolu ve 407 gerçek bir makinede hâlâ görülmedi.
 
 ---
 
@@ -2754,11 +2759,19 @@ algıla" açıkken WebView2'nin kendi çözümleyicisi her açılışta WPAD ara
 WinHTTP sistemin paylaşılan önbelleğini kullanır (ölçümde açılışta gezinmeden ilk yanıta ~0,95 sn yerine ~0,05 sn). Bayrak
 Microsoft'un WebView2 tarayıcı bayrakları sayfasındadır ve sayfa şunu söyler: "For production apps, do not use these flags."
 Bir WebView2 sürümü bayrağı kaldırırsa ya da değiştirirse bedeli o ~1 sn'lik beklemenin geri gelmesidir, arıza değil.
+**Bayrağın kendisi ise bir makinede arızaya yol açabilir** (laboratuvar, `docs/m4-measurements.md` §14.2: Windows Server 2025,
+WebView2 158, kişisiz oturum 0): bayrak WebView2'ye çözümlemeyi kum havuzlu ayrı bir süreçte yaptırır; o makinede bu süreç
+başlarken öldü, WebView2 onu yeniden başlatmadı ve doğrudan bağlantıya da dönmedi, sayfa boş kaldı (10 dakikada da). Windows'un
+kendi çözümlemesi aynı oturumda milisaniyede yanıt verdi; kurulu Edge aynı bayrakla aynı biçimde takıldı. Belirtisi: pencere boş,
+`shell.jsonl`'de `nav.start` var `nav.done` yok, WebView2 profilinde (`WebView2\EBWebView\Crashpad\reports`) bir çökme dökümü.
+Giderilmesi aşağıdaki ilkeyle (`UseSystemProxyResolver` = 0). Kişili bir oturumda görülüp görülmediği bilinmiyor; CI koşucusunda
+(etkileşimli oturum) bayrakla çalışır.
 **Kapatmak** için yeni derleme gerekmez: makine ilkesi `HKLM\SOFTWARE\Policies\Yanki\Desktop`, değer
 `UseSystemProxyResolver` (REG_DWORD): yok ya da `1` = açık, `0` = kapalı (WebView2'nin kendi çözümleyicisi kullanılır);
 uygulama açılışta okur, yalnız okur. Başka bir sayı açık sayılır ve uygulama logunda görünür (`policy.proxy-resolver-invalid`);
 REG_SZ gibi başka türde bir değer yok sayılır. PAC ve WPAD'in bayrak açıkken ve kapalıyken doğru çalıştığı sürüm adayından
-önce laboratuvarda sınanır. Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
+önce laboratuvarda sınanır (bayrak kapalıyken açık proxy ve PAC laboratuvarda çalıştı, §13 ve §14; bayrak açıkken laboratuvar
+makinesinde hiçbir yapılandırma çalışmadı, yukarıda; WPAD sınanmadı). Bayrak açıkken WebView2 komut satırındaki `--proxy-server`'ı kullanmaz; kendi proxy'sini veren
 test koşuları bu yüzden `--test-own-proxy-resolver` da verir (yalnız test derlemesinde vardır).
 
 **Windows ile oturum açma.** Tarayıcıdaki gibi Windows'un bölge ayarı belirler: sunucu ve ADFS "Yerel intranet"
@@ -3188,12 +3201,18 @@ internete çıkışı olmayan makinede sessiz kurulum (kanıt giden engelleme ku
 makine deposunda); alan üyesi makinede sessiz Windows oturumu (`kerberos`) ve belgeli oturum kapatmadan sonra form; açık proxy
 ve PAC; mesaj ve dosya iki yönde; güncelleme bildiriminin üç ağ yolu ve eski sürüm reddi; BT'nin makine kapsamındaki
 güncellemesi (aynı etkileşimsiz oturumda uygulamayı kapatamadı, kurulum 0 ile bitti, kişi yeniden açınca yeni sürüm; oturum ve
-yerel veri durdu).
+yerel veri durdu). İkinci turda (§14.3, aynı koşullar ve aynı ilke): kullanıcı kapsamında, **yükseltilmiş hesapla** sessiz
+kurulum üç yapılandırmada; kabuğun kendi turu devire kadar (bildirim ve paket WebView2'nin yolundan, proxy ve PAC'ta proxy'den;
+Authenticode ve sabitlenmiş imzalayan; öteki imzalayanın reddi; devir ve beş saniyelik izlemenin gerçek 1625'i, uygulama açık
+kaldı); internetsizliğin kanıtı olarak güvenlik duvarının engellenen paket günlüğü (o süre içinde internete giden her deneme
+düşürüldü).
 
-**Laboratuvarda da gösterilmeyenler** (bu turdan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan
-makinede form; kabuğun varsayılan proxy çözümleyicisiyle herhangi bir yapılandırma (sayfa yüklenmedi), WPAD, kimlik soran
-vekil; kabuğun kendi indirmesi ve devrinin bir laboratuvar makinesinde, iki indirme yolunun proxy ve PAC'tan geçmesi
-(yükseltilmiş kullanıcı kapsamlı kurulumla o makinede gösterilebilirdi, denenmedi); standart (yönetici olmayan) hesapla
+**Laboratuvarda da gösterilmeyenler** (bu turlardan sonra): kimlik sağlayıcısıyla (ADFS) oturum açma ve alan üyesi olmayan
+makinede form; kabuğun varsayılan proxy çözümleyicisiyle herhangi bir yapılandırma (sayfa yüklenmedi: WebView2'nin kum havuzlu
+çözümleyici süreci o makinede başlarken öldü, §14.2; kişili bir oturumda bakılmadı), WPAD, kimlik soran vekil; kabuğun kendi
+devrettiği kurulumun bitmesi, yeni sürümün `--after-update` ile açılması ve onda oturumun ve yerel verinin durması, WinHTTP
+indirme yolu (laboratuvar makinesinde kişisiz oturumda yükseltilmiş kabuk WebView2'yi kuramaz, yükseltilmemiş kabuğun
+kurulumunu `DisableMSI` varsayılanı reddeder; etkileşimli bir oturum ya da `DisableMSI` = 0 gerekir); standart (yönetici olmayan) hesapla
 yükseltme istemeden kurulum ve güncelleme (sunucu Windows'unda yükseltilmemiş kullanıcının kendine kurması `DisableMSI`
 varsayılanıyla 1625 ile engellidir, Windows 10/11 istemcisi gerekir); BT'nin gerçek dağıtımı (Grup İlkesi, SYSTEM olarak başka
 oturumdan); 1618; imza anahtarının gerçek bir donanım modülünde durması (laboratuvardaki anahtar da yazılım anahtar
