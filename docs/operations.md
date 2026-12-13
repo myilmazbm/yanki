@@ -1959,9 +1959,9 @@ denemede 45 yazma, 8,7 sn, kuyruk 263).
 **Gerçek bir SMB sunucusunda, çok istekle** (laboratuvar, 2026-12-13, tek düğüm, 200 istemci yüklerken iki sessizlik;
 `docs/m4-measurements.md` §15.4; sessizlik, düğümde Windows'un pay sunucusuna giden bağlantıları düşürmesine yol açan bir engel
 kuralıdır; dosya sunucusu ayrı bir makine değil, veritabanı sunucusuyla aynı makineydi; hizmet LocalSystem olarak koştu.
-Gösterilmeyenler, §15.6: açık bir oturumda yanıt vermeyi bırakan sunucu, DFS, çok kanallı SMB, ayrı bir dosya sunucusu
-makinesi, başka Windows ve SMB sürümleri, yavaş bir bağlantı, birden çok düğüm): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki parçalar en
-geç 6,0 sn'de 503 aldı, her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; depo SMB'nin kendi
+Gösterilmeyenlerden bazıları (tam liste §15.6): açık bir oturumda yanıt vermeyi bırakan sunucu, DFS, çok kanallı SMB, ayrı bir dosya sunucusu
+makinesi, başka Windows ve SMB sürümleri, yavaş bir bağlantı, birden çok düğüm): sınırı aşan ilk çağrı sessizliğin 4,8 ve 4,9. saniyesinde 4003'ü yazdı, yoldaki 196 parçanın
+185'i en geç 6,0 sn'de 503 aldı, yazması bitmiş 11'i 204 aldı (§15.4), her sessizlikte başlayan 2.200'ü aşkın dosya isteğinin hiçbiri 1 sn sürmedi; depo SMB'nin kendi
 süresince (yaklaşık 34 sn) sınırı kadar, 64 + 64 + 1 iş parçacığı tuttu (ölçer); yığınlarda G/Ç yolunun 64'ü yazmayı başlatırken,
 isteklerin yolundan 37–41'i tutamaç kapatırken bloklanmış görüldü, öteki 23'ün beklediği çağrı görülmedi. Havuzun iş
 parçacığı sayısı 3–6'da, kuyruğu ortanca 0'da kaldı ve yığınların anlık görüntülerinde hiçbir havuz iş parçacığı paya giden bir
