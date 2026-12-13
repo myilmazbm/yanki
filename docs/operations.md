@@ -1226,11 +1226,17 @@ pay geri yükleme).
 | Ne | Nerede |
 |---|---|
 | Yankı düğümü (JSON, günlük döner, son 30 dosya tutulur — `Yanki:Logging:RetainedFileCount`) | `<DataDir>\logs\yanki<yyyyMMdd>.log`, ör. `yanki20261124.log` |
-| Yankı uyarı ve hataları | Windows Olay Günlüğü → Application, kaynak `Yanki` (her iki kurulum yolu da kaynağı oluşturur) |
+| Yankı uyarı ve hataları | Windows Olay Günlüğü → Application, kaynak `Yanki` (her iki kurulum yolu da kaynağı oluşturur); 503 alan ve kesilen isteklerin istek satırları hariç (aşağıda) |
 | LiveKit (JSON, WinSW boyuta göre döndürür, 50 MB × 10) | `%ProgramData%\Yanki\logs\livekit\livekit-service.err.log` — LiveKit kendi logunu stderr'e yazar. Başlangıç hatası (yapılandırma, TURN sertifikası, port) tek düz satır olarak `livekit-service.out.log` içindedir, o dosya başka zaman boş kalır; `livekit-service.wrapper.log` WinSW'nin kendi logudur |
 | LiveKit servisinin çökmeleri | Olay Günlüğü → System, kaynak `Service Control Manager`, olay 7031 ("terminated unexpectedly"); sarmalayıcının kendi hatası Application, kaynak `.NET Runtime` (`livekit-service.exe`) |
 | MSI kurulumu | `msiexec /l*v <dosya>` ile verdiğiniz yol |
 | Arama indeksi (log değil, veri) | `Yanki:Search:IndexDirectory` (varsayılan `%ProgramData%\Yanki\search`, bölüm 4.5) |
+
+Düğüm logunda her isteğin bir istek satırı vardır (`HTTP GET … responded 200 in … ms`) ve düzeyi ne olduğunu söyler:
+Information olağan bir yanıt, Warning düğümün bilerek verdiği bir 503 ("sonra deneyin") ya da bilerek kestiği bir yanıt
+(`ResponseCut` özelliğiyle), Error 503 dışındaki her 5xx ve yakalanmamış bir kural dışı durumla biten istek (§13.3). 503 alan
+ve kesilen isteklerin istek satırları yalnız düğüm logundadır, Uygulama günlüğüne gitmez: bir kesintiyi orada yanıtı veren
+yerin kendi satırı anlatır (dosya uçlarında 4040, SQL'de 1091, ikisi de oran sınırlı).
 
 Bir isteği izlemek için JSON log satırlarındaki izleme kimliğini (`@tr`) kullanın. Düğümler
 arası izleme bugün yoktur; mesh M2'de gelir.
@@ -1796,7 +1802,7 @@ değişkeni yalnız durmuş servisin ortamına koyar, servisin 1067 ile bitip ye
 değişkeni kaldırır ve istenen durdurmanın 0 ile bittiğini ve yeniden başlatılmadığını denetler. `msi\Test-Msi.ps1
 -RehearseService` ve `Test-YankiInstall.ps1` onu çağırır.
 
-**Uygulama günlüğünün olay numaraları (M4).** Düğüm Warning ve üstü satırlarını, bir de bir Warning'ini kapatan iki Information satırını Uygulama günlüğüne (kaynak `Yanki`)
+**Uygulama günlüğünün olay numaraları (M4).** Düğüm Warning ve üstü satırlarını (503 alan ve kesilen isteklerin Warning istek satırları hariç: onlar yalnız düğüm logundadır, §8), bir de bir Warning'ini kapatan iki Information satırını Uygulama günlüğüne (kaynak `Yanki`)
 yazar. Düğümün kendi kodunun bir olay numarası taşıyan satırı orada **aynı numarayla** görünür (3851, 1091, 4000, 4316 …):
 bu kılavuzdaki numaralar bir izleme kuralında (System Center, Event Forwarding, `Get-WinEvent -FilterHashtable
 @{LogName='Application'; ProviderName='Yanki'; Id=3851}`) kullanılabilir. Hazır olmama için kural 3855'e (hazır değil ya da
@@ -2126,27 +2132,37 @@ olayı 4003'ü yazmaz (laboratuvarda bir kesinti sırasında çalıştırılan `
   cut`; yazılmayanlar bir sonraki satırın `Suppressed` sayısındadır), yığın yazılmaz (bu değişiklikten önce indirme başına
   yığınlı iki Error ve bir Warning, sessizlik başına 300 satır, `docs/m4-measurements.md` §15.7). Kesilen isteğin istek
   satırı **Warning**'dir, durumu gönderilmiş olandır (`StatusCode: 200`) ve kesildiğini ve nedenini söyleyen bir özellik
-  taşır: `ResponseCut: "file share unavailable"`; bu özellik yalnız düğümün bilerek kestiği yanıtlarda bulunur. İlk okuması
+  taşır: `ResponseCut: "file share unavailable"`; bu özellik yalnız düğümün bilerek kestiği yanıtlarda bulunur. Bu satır
+  yalnız düğüm logundadır (aşağıda). İlk okuması
   sınırı aşan, yani gövdesi henüz başlamamış indirme 503 alır. Payın "erişilemez" dışındaki bir hatası eskisi gibi
   yığınıyla Error yazar (istek satırı da Error'dır ve kesildi işareti taşımaz). 503 yetki ve
   durum denetiminden sonra verilir: üye olmayan yine 404, indirilemeyen durumdaki dosya yine 409 alır.
 - **İstek satırlarının düzeyi** (bütün uçlar için, yalnız dosya uçları değil): `503` alan bir isteğin satırı **Warning**'dir:
   düğümün bilerek verdiği "sonra deneyin" yanıtıdır (pay ya da SQL erişilemiyor, oturum araması geçici olarak yapılamıyor,
-  giriş için dizin ya da veritabanı yok, hazır arama düğümü yok, güncelleme paketinin akış yuvaları ya da istemci hata
-  kuyruğu dolu). `500` ve 503 dışındaki her 5xx ile yakalanmamış bir kural dışı durumla biten her istek (istek önceden 503
-  koymuş olsa da) **Error**'dır: beklenmeyen budur. Bilerek kesilen yanıt (yukarıda) Warning'dir; geri kalan her istek
-  Information'dır. `/healthz` ve `/readyz`'in satırları ne yanıtlarsa yanıtlasınlar Warning ve üstünde yazılmaz (§10).
-  Warning ve üstü Uygulama günlüğüne de gider (§8): bir kesinti boyunca verilen 503'lerin satırları orada Warning olarak
-  görünür (M4'ün kapanışına dek Error'dı: laboratuvar düğümünde iki kesintide 2.600 Error satırı). Kesilen her indirme ya
-  da önizlemenin istek satırı da oraya Warning olarak gider: 4040'ın oran sınırının arkasında değildir, kesilen yanıt başına
-  bir kayıttır (laboratuvarda bir sessizliğin başında yoldaki 100 indirme, 100 kayıt). Error'a bakan bir izleme kuralı
-  bilinen kesintileri artık görmez, ama her beklenmeyeni de görmez: üç yol yakaladığı geniş bir kural dışı durum kümesini
-  503'e çevirir ve kendi satırını Warning yazar, istek satırı da 503 olduğu için Warning'dir. LDAP girişi doğrulayıcının
-  her kural dışı durumunu (olay **2404**, `directory_error`), Negotiate girişi kullanıcı çözümleyicinin iptal dışındaki her
-  kural dışı durumunu (olay **2415**), oturum araması `SqlException`, `TimeoutException` ve `InvalidOperationException`'ı
-  (olay **2109**, yığınıyla) böyle karşılar. Bu yollardaki bir kod hatası (ör. `NullReferenceException`) dizin ya da SQL
-  kesintisi gibi görünür; onu ayıran, satırdaki kural dışı durumun türüdür (2404 ve 2415'te `ExceptionType`). Bu üç olayı
-  izleyen kural, dizin ve SQL'in bilinen türleri dışında bir tür gördüğünde ayrıca uyarmalıdır.
+  giriş için dizin ya da veritabanı yok, hazır arama düğümü yok, istemci hata kuyruğu dolu). `500` ve 503 dışındaki her 5xx
+  ile yakalanmamış bir kural dışı durumla biten her istek (istek önceden 503 koymuş olsa da) **Error**'dır. Bilerek kesilen
+  yanıt (yukarıda) Warning'dir; geri kalan her istek Information'dır. `/healthz` ve `/readyz`'in satırları ne yanıtlarsa
+  yanıtlasınlar Warning ve üstünde yazılmaz (§10).
+- **503 alan ve kesilen isteklerin satırları yalnız düğüm logundadır** (§8). Uygulama günlüğüne gitmezler: istek başına
+  birer satırdırlar ve hiçbir oran sınırının arkasında değildirler (laboratuvarda bir kesinti 2.600 isteğe 503 verdi;
+  bir sessizliğin başında yoldaki 100 indirme kesildi). Bir kesintiyi Uygulama günlüğünde yanıtı veren yerin kendi satırı
+  anlatır: dosya uçlarında payın kesintisi için **4040** ve SQL'in kesintisi için **1091** (ikisi de oran sınırlı, saniyede en
+  çok bir satır), payın durumu için 4000/4003 ve onları kapatan 4001 (§13.2), girişlerde 2404, 2407, 2415, 2417 (aşağıda),
+  oturum aramasında 2109. 503 dışındaki 5xx'lerin ve yakalanmamış kural dışı durumların istek satırları Uygulama günlüğüne
+  eskisi gibi gider.
+- **Beklenmeyen bir kural dışı durum yakalandığı yerde de Error'dır.** Geniş bir küme yakalayıp 503 veren üç yer 503'lerini
+  korur (kapalı kalmak doğrudur, kişi yeniden deneyebilir), ama kendi satırlarının düzeyi kural dışı durumun türüne göredir:
+  bağımlılıktan beklenen bir tür **Warning**, başka her tür **Error**. Beklenen türler açık bir listedir: dizin ve taşıması
+  (`LdapOperationException`, `DirectoryUnavailableException`, LDAP kütüphanesinin `DirectoryException`'ı), SQL ve istemcisi
+  (`DbException`, yani `SqlException`; SqlClient'ın kendi fırlattığı `InvalidOperationException`, ör. bağlantı havuzu
+  tükendi), zaman aşımı (`TimeoutException`), iptal (`OperationCanceledException`); oturum aramasında bir de düğümün oturum
+  sonu yoklaması bir kez başarmadan gelen "henüz denetlenemiyor". Kodumuzun fırlattığı bir `InvalidOperationException`,
+  bir `NullReferenceException` ya da listede olmayan her tür bir kod hatasıdır. LDAP girişi (olay **2404**,
+  `directory_error`) ve Negotiate girişi (olay **2415**) beklenen türü Warning olarak yalnız türüyle yazar, beklenmeyeni
+  Error olarak türü ve yığın iziyle, iletisi olmadan (çağrı kullanıcının adını, LDAP'ta parolasını taşıyordu; bir iletinin
+  onları içermediğine güvenilmez). Oturum araması (olay **2109**) ikisini de kural dışı durumla birlikte yazar, beklenmeyeni
+  Error olarak. Olay numaraları değişmedi, düzey satırdadır. Bu üç yolda bir kod hatası böylece bir dizin ya da SQL
+  kesintisi gibi görünmez: Error'a bakan bir izleme kuralı onu görür.
 - **Kesinti, kaybolan içerik ve virüslü içerik ayrı şeylerdir.** Ürün üçünü şöyle ayırır: dosya sistemi bir çağrıyı virüs
   hatasıyla (225, 226) reddederse içerik **virüslüdür** (dosya zararlı biter); bir yüklemenin bütün nesneleri (önce geçici, sonra
   son dosya) okumak için açılınca "dosya yok" derken payın kökü yanıt veriyorsa ve düğümün pay durumu (§13.2) iki bakışın da
