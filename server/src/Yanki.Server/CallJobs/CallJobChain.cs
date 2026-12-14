@@ -66,7 +66,8 @@ internal sealed class CallJobChain(
             }
             catch (Exception ex)
             {
-                CallJobsLog.PassFailed(logger, pass.JobType, ex);
+                string job = pass.Name;
+                CallJobsLog.PassFailed(logger, job, ex);
             }
 
             try
@@ -122,9 +123,9 @@ internal sealed class CallJobChain(
         string state = claim.Payload;
         string next = CallJobPass.EmptyState;
         bool stopping = false;
-        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+        using (var limit = new CancellationTokenSource(pass.Budget, time))
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, limit.Token))
         {
-            budget.CancelAfter(pass.Budget);
             try
             {
                 next = await pass.RunAsync(state, budget.Token) ?? CallJobPass.EmptyState;
@@ -151,7 +152,7 @@ internal sealed class CallJobChain(
 
         // Completed only while the claim holds; then the successor (the key is free once this job is completed). A node
         // that stops hands the pass on due now, within a few seconds of its own; if that fails, the claim goes stale.
-        using var handOver = new CancellationTokenSource(HandOverTimeout);
+        using var handOver = new CancellationTokenSource(HandOverTimeout, time);
         CancellationToken token = stopping ? handOver.Token : stoppingToken;
         if (await jobs.CompleteAsync(claim, token))
         {

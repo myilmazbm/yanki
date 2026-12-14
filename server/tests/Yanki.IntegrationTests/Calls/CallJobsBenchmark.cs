@@ -1,0 +1,235 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit.Abstractions;
+using Yanki.Core.Calls;
+using Yanki.Core.Data;
+using Yanki.Core.Domain;
+using Yanki.Core.Hosting;
+using Yanki.Core.Identity;
+using Yanki.Data.Calls;
+using Yanki.Data.Chat;
+using Yanki.IntegrationTests.Data;
+using Yanki.Server.CallJobs;
+
+namespace Yanki.IntegrationTests.Calls;
+
+/// <summary>
+/// M5 (m5-calls-jobs) diagnostic numbers: the ring pass idle and with a few hundred ringing calls, the chains' idle cost
+/// per minute, the card's write next to an ordinary send, and the edit batch next to the send. Runs only with
+/// <c>YANKI_BENCH=1</c>; prints its numbers. Server cost is read from <c>sys.dm_exec_query_stats</c> for the plans of
+/// this class's own database only (plan attribute <c>dbid</c>), as deltas around each phase; nothing else runs in it.
+/// </summary>
+public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputHelper output) : IClassFixture<YankiDatabaseFixture>
+{
+    private const int RingingCalls = 300;
+    private const int Writes = 1_000;
+    private const int Warmup = 100;
+
+    private static bool Enabled => string.Equals(Environment.GetEnvironmentVariable("YANKI_BENCH"), "1", StringComparison.Ordinal);
+
+    private static CancellationToken Ct => CancellationToken.None;
+
+    [RequiresSqlServerFact]
+    public async Task Call_jobs_card_and_edit_costs()
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        await using var kit = new CallJobsKit(fixture);
+        IChatMessageWriter writer = fixture.Resolve<IChatMessageWriter>();
+
+        // (1) Idle: the ring pass and the reconciliation's pass with no call at all.
+        await Measure("ring pass, idle", 500, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        await Measure("reconcile pass, idle (stand-in media: no node call)", 200, () => kit.Reconcile.PassAsync(new HashSet<string>(), Ct));
+
+        // (2) The chains' own statements per minute of an idle cluster: one api node, then a second one beside it.
+        await ChainMinuteAsync(kit, nodes: 1);
+        await ChainMinuteAsync(kit, nodes: 2);
+
+        // (3) A few hundred ringing calls: the re-announcing pass, then the pass that rings them all out (each ends missed
+        // and writes its card).
+        Guid caller = (await fixture.CreateUsersAsync(1, "benchcaller-" + Guid.NewGuid().ToString("N")[..6], Ct))[0];
+        Guid callerSession = await kit.SessionAsync(caller, Ct);
+        Guid[] callees = await fixture.CreateUsersAsync(RingingCalls, "benchcallee-" + Guid.NewGuid().ToString("N")[..6] + "-", Ct);
+        var conversations = new Guid[RingingCalls];
+        for (int i = 0; i < RingingCalls; i++)
+        {
+            conversations[i] = await fixture.CreateConversationAsync(Ct);
+            foreach (Guid member in new[] { caller, callees[i] })
+            {
+                await kit.ExecAsync(
+                    "INSERT INTO dbo.conversation_members (conversation_id, user_id, role, last_read_seq, visible_from_seq, mention_count, muted, notify_level, joined_at) VALUES (@c, @u, 0, 0, 1, 0, 0, 0, SYSUTCDATETIME());",
+                    Ct,
+                    ("@c", conversations[i]),
+                    ("@u", member));
+            }
+
+            await kit.RingAsync(conversations[i], CallKind.Direct, [caller, callees[i]], [callerSession, Guid.Empty], Ct);
+        }
+
+        await Measure($"ring pass, {RingingCalls} ringing calls (announce)", 20, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        await Measure($"ring pass, {RingingCalls} deadlines passed (ring out + {RingingCalls} cards)", 1, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
+
+        // (4) The card's write next to an ordinary send, sequential, on the same population.
+        var ended = new List<CallSnapshot>();
+        foreach (Guid conversation in conversations)
+        {
+            for (int k = 0; k < Writes / RingingCalls + 1 && ended.Count < Writes + Warmup; k++)
+            {
+                CallSnapshot ring = await kit.RingAsync(conversation, CallKind.Direct, [caller, callees[0]], [callerSession, Guid.Empty], Ct);
+                CallTransitionResult cancelled = await new CallTransitions(
+                        kit.Store, kit.Get<ICallAccessStore>(), kit.Hints, kit.Get<Microsoft.Extensions.Options.IOptions<Core.Configuration.MediaOptions>>(),
+                        new ServiceCollection().BuildServiceProvider(), fixture.Clock, NullLogger<CallTransitions>.Instance)
+                    .RunAsync(ring.CallId, _ => new CallCancelEvent(caller), Ct);
+                ended.Add(cancelled.Call!);
+            }
+        }
+
+        SqlCallCardWriter cards = kit.Get<SqlCallCardWriter>();
+        int next = 0;
+        int sent = 0;
+        Func<Task> card = async () =>
+        {
+            CallSnapshot call = ended[next++];
+            var record = new CallCardRecord(call.CallId, call.Kind, call.Outcome, call.StartedAt, 0);
+            CallCardWriteResult result = await cards.WriteAsync(call.ConversationId!.Value, call.StartedBy, call.CallId, record, Ct);
+            Assert.Equal(CallCardWriteStatus.Written, result.Status);
+        };
+        Func<Task> send = async () =>
+        {
+            AppendResult result = await writer.AppendAsync(
+                new ChatAppendRequest(conversations[sent++ % RingingCalls], caller, Guid.NewGuid(), "Toplantı saat üçte, salon B.", null), Ct);
+            Assert.Equal(AppendStatus.Appended, result.Status);
+        };
+        await RunWarmAsync(card, Warmup);
+        await RunWarmAsync(send, Warmup);
+        for (int round = 1; round <= 2; round++)
+        {
+            await Measure($"send (round {round})", Writes / 2, send);
+            await Measure($"card write (round {round})", Writes / 2, card);
+        }
+
+        // (5) The edit batch next to the send: edits of the caller's own messages, alternating bodies.
+        var own = new List<(Guid Conversation, Guid Message)>();
+        for (int i = 0; i < 200; i++)
+        {
+            Guid conversation = conversations[i % RingingCalls];
+            AppendResult result = await writer.AppendAsync(new ChatAppendRequest(conversation, caller, Guid.NewGuid(), "ilk metin", null), Ct);
+            own.Add((conversation, result.Message!.Id));
+        }
+
+        int edits = 0;
+        var everyone = new EveryoneMentionRule(0, ConversationRoleRequirement.Nobody);
+        Func<Task> edit = async () =>
+        {
+            int n = edits++;
+            (Guid conversation, Guid message) = own[n % own.Count];
+            MessageWriteResult result = await writer.EditAsync(
+                new MessageEditRequest(conversation, message, caller, "düzeltilmiş metin " + n.ToString(CultureInfo.InvariantCulture), null, kit.Transitions.Now(), 0, everyone, 4_000), Ct);
+            Assert.Equal(MessageWriteStatus.Written, result.Status);
+        };
+        await RunWarmAsync(edit, Warmup);
+        for (int round = 1; round <= 3; round++)
+        {
+            await Measure($"send (edit block, round {round})", Writes / 2, send);
+            await Measure($"edit (round {round})", Writes, edit);
+        }
+    }
+
+    private async Task ChainMinuteAsync(CallJobsKit kit, int nodes)
+    {
+        IJobQueue jobs = kit.Get<IJobQueue>();
+        CallJobsMetrics metrics = kit.Get<CallJobsMetrics>();
+        var chains = new List<CallJobChain>();
+        for (int i = 0; i < nodes; i++)
+        {
+            var node = new Node("bench-" + nodes.ToString(CultureInfo.InvariantCulture) + "-" + i.ToString(CultureInfo.InvariantCulture));
+            chains.Add(new CallJobChain(kit.Ring, jobs, node, fixture.Clock, metrics, NullLogger.Instance));
+            chains.Add(new CallJobChain(kit.Reconcile, jobs, node, fixture.Clock, metrics, NullLogger.Instance));
+        }
+
+        (long reads, long cpu, long execs) before = await TotalsAsync();
+        long started = Stopwatch.GetTimestamp();
+        for (int second = 0; second < 60; second++)
+        {
+            fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+            foreach (CallJobChain chain in chains)
+            {
+                // Each chain ticks at its own poll interval (ring 1 s, reconciliation 2 s).
+                if (second % (int)chain.Pass.PollInterval.TotalSeconds == 0)
+                {
+                    await chain.TickAsync(Ct);
+                }
+            }
+        }
+
+        double wall = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        (long reads, long cpu, long execs) after = await TotalsAsync();
+        output.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"chains, idle cluster of {nodes} api node(s), one simulated minute: {after.execs - before.execs} statements, {after.reads - before.reads} logical reads, {(after.cpu - before.cpu) / 1000.0:F1} ms server CPU, {wall:F0} ms wall (sequential)"));
+    }
+
+    private static async Task RunWarmAsync(Func<Task> action, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            await action();
+        }
+    }
+
+    private async Task Measure(string name, int count, Func<Task> action)
+    {
+        var samples = new double[count];
+        (long reads, long cpu, long execs) before = await TotalsAsync();
+        for (int i = 0; i < count; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            await action();
+            samples[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+
+        (long reads, long cpu, long execs) after = await TotalsAsync();
+        Array.Sort(samples);
+        output.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{name}: n={count} p50 {samples[count / 2]:F2} ms p99 {samples[Math.Min(count - 1, (int)(count * 0.99))]:F2} ms max {samples[^1]:F2} ms | per run: {(after.reads - before.reads) / (double)count:F1} logical reads, {(after.cpu - before.cpu) / (double)count:F0} us server CPU, {(after.execs - before.execs) / (double)count:F1} statements"));
+    }
+
+    /// <summary>The cumulative cost of every cached statement of this database (and only of it).</summary>
+    private async Task<(long Reads, long Cpu, long Execs)> TotalsAsync()
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(Ct);
+        await using var command = new SqlCommand(
+            """
+            SELECT ISNULL(SUM(qs.total_logical_reads), 0), ISNULL(SUM(qs.total_worker_time), 0), ISNULL(SUM(qs.execution_count), 0)
+            FROM sys.dm_exec_query_stats AS qs
+            CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
+            WHERE pa.attribute = 'dbid' AND CONVERT(int, pa.value) = DB_ID()
+              AND qs.sql_handle NOT IN (SELECT r.sql_handle FROM sys.dm_exec_requests AS r WHERE r.session_id = @@SPID);
+            """,
+            connection);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(Ct);
+        await reader.ReadAsync(Ct);
+        return (Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture), Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture), Convert.ToInt64(reader.GetValue(2), CultureInfo.InvariantCulture));
+    }
+
+    private sealed class Node(string id) : INodeInfo
+    {
+        public string NodeId => id;
+
+        public NodeRole Roles => NodeRole.Api;
+
+        public string Version => "bench";
+
+        public string HostName => "bench-host";
+
+        public DateTimeOffset StartedAt => DateTimeOffset.UnixEpoch;
+    }
+}
