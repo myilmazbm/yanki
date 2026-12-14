@@ -75,8 +75,8 @@
     "api/fixtures/ws/unauthenticated.json": "45ab74712a389ad5f54a86a184a161b8c275e3ef587e6d92c64a11fe26488652"
   },
   "files": {
-    "api/proto/yanki/v1/frames.proto": "9a35a7d26d045b179852c3b2103945c381af5766f80e969c58ea8712bffda544",
-    "api/openapi/yanki.v1.json": "08fac1e223bad14330a209c10f6efe87934912ba6f4d3898322eff220861a692",
+    "api/proto/yanki/v1/frames.proto": "2f052e7c9c3725c980459b82cca2d67bee230215deb60157ad6855439587c4ab",
+    "api/openapi/yanki.v1.json": "750d2ddafed0d8ea4ac258aeb6020534a155b2d6ccf4730338a12ab8447cb761",
     "api/emoji/emoji-15.1.txt": "7d02b0c0e712bc884b98cd9b84244695b9b003ca1002ff6ecc5ab3d7acb7d725",
     "api/fixtures/audit/digest_vectors.json": "9263e74b2ae1010b5e7196dd8c99c67c6fa6c8cc7df6f8ba79a00c192d14a2ee"
   },

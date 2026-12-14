@@ -106,6 +106,7 @@ export type {
   FlowHttpRequest,
   FlowHttpResponse,
   FlowLimitKey,
+  FlowMediaEvent,
   FlowMessagesExpectation,
   FlowClientView,
   FlowSeed,
@@ -138,6 +139,7 @@ export type {
   FlowInbound,
   FlowRunResult,
   FlowSeedIds,
+  FlowServerActionDetail,
   FlowTarget,
 } from './flow-runner.js';
 

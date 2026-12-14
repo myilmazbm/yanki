@@ -67,6 +67,12 @@ public enum AuthzAction
 
     /// <summary>M4 (K5, K7): change the file policy (file limit, blocked extensions, download of not scanned files). Audited.</summary>
     FilesPolicyWrite = 15,
+
+    /// <summary>
+    /// M5: read the media nodes with their health, the live calls with their participants and the state of push (never a
+    /// key, a token, a subscription's address, a meeting's title or secret).
+    /// </summary>
+    MediaRead = 16,
 }
 
 /// <summary>

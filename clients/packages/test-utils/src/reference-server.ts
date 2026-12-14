@@ -21,6 +21,7 @@ import { findFixturesRoot } from './flow.js';
 import type {
   FlowFixture,
   FlowLimitKey,
+  FlowMediaEvent,
   FlowScanVerdict,
   FlowSeedConversation,
   FlowSeedUserInfo,
@@ -81,6 +82,15 @@ export interface ReferenceLimits {
   /** M3 (P6): the per-user team and channel management bucket. */
   userManageBurst: number;
   userManagePerMinute: number;
+  /** M5 (K8): a ring is allowed in a group with at most this many members (`ringMaxMembers`). */
+  ringMaxMembers: number;
+  /** M5 (T9): seats of one call or meeting (`maxCallParticipants`). */
+  maxCallParticipants: number;
+  /** M5 (T3): the per-user call start bucket. */
+  userCallStartBurst: number;
+  userCallStartPerMinute: number;
+  /** M5 (T15 e): 1 = web push on (the node announces a public key); 0 = off, the default. */
+  webPushEnabled: number;
   /**
    * `Yanki:Realtime:MaxFrameBytes`: an event a write would produce must fit one frame (M2 send
    * step 2, M3 edit step 11, reaction step 8). UTF-8 bytes of the frame's JSON text.
@@ -152,6 +162,11 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   userCreatePerMinute: Number.POSITIVE_INFINITY,
   userManageBurst: 10,
   userManagePerMinute: 30,
+  ringMaxMembers: 8,
+  maxCallParticipants: 50,
+  userCallStartBurst: 5,
+  userCallStartPerMinute: 10,
+  webPushEnabled: 0,
   maxFrameBytes: 65_536,
 };
 
@@ -3040,6 +3055,27 @@ export class ReferenceServer {
     }
     if (upload.form === 'thumbnail' && upload.completedAt !== undefined && file !== undefined)
       file.hasPreview = false;
+  }
+
+  /**
+   * M5 test hook (`ring-expire`, "M5 ekleri"): the ring of `callId` (every ringing call when absent)
+   * reaches its deadline now. The reference server implements level 4: m5-client-core-calls fills
+   * this with its calls, and raises {@link REFERENCE_FEATURE_LEVEL} to 5.
+   */
+  ringExpire(_callId?: string): void {
+    throw new Error(
+      'ring-expire is not implemented by the reference server yet (m5-client-core-calls)',
+    );
+  }
+
+  /**
+   * M5 test hook (`media-event`, "M5 ekleri"): the call's media node reports `event` (for `userId`'s
+   * current seat, or the room's end). m5-client-core-calls fills it.
+   */
+  mediaEvent(_event: FlowMediaEvent, _callId: string, _userId?: string): void {
+    throw new Error(
+      'media-event is not implemented by the reference server yet (m5-client-core-calls)',
+    );
   }
 
   /**

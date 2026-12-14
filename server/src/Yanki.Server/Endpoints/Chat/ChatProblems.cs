@@ -36,6 +36,19 @@ public static class ChatProblems
         public const string PartsMissing = "parts_missing";
         public const string UploadExpired = "upload_expired";
         public const string FileUnavailable = "file_unavailable";
+
+        // M5 (m5-contracts): the call and push codes (docs/protocol.md "Arama hata kodları (M5)", "Push hata kodları
+        // (M5)"), HTTP only. Each is a place where the client acts differently; what would leak that something exists is
+        // the one 404.
+        public const string RingNotAllowed = "ring_not_allowed";
+        public const string CallEnded = "call_ended";
+        public const string CallRemoved = "call_removed";
+        public const string CallFull = "call_full";
+        public const string SeatMoved = "seat_moved";
+        public const string MediaUnavailable = "media_unavailable";
+        public const string DeviceRequired = "device_required";
+        public const string PushDisabled = "push_disabled";
+        public const string PushEndpointRefused = "push_endpoint_refused";
     }
 
     /// <summary>Code of the wave-0 placeholder answer; not part of the protocol and never documented.</summary>

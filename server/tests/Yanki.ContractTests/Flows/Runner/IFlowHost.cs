@@ -71,6 +71,23 @@ internal interface IFlowHost : IAsyncDisposable
     /// <c>Welcome</c>) meets the new value: no cache of the host stands between.
     /// </summary>
     Task SetUnscannedDownloadAllowedAsync(bool allowed, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M5: the <c>ring-expire</c> server action (docs/protocol.md "M5 ekleri"): the ring of <paramref name="callId"/> (every
+    /// ringing call when null) reaches its deadline now, as if its ring length had passed, and the call returns once the
+    /// deadline's transitions, their hints and the call card are committed and published. Behind the hook
+    /// <see cref="FlowCalls.RingExpireAsync"/> (m5-calls-jobs).
+    /// </summary>
+    Task RingExpireAsync(Guid? callId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// M5: the <c>media-event</c> server action (docs/protocol.md "M5 ekleri"): the call's media node reports
+    /// <paramref name="mediaEvent"/> (<c>participant-joined</c>, <c>participant-left</c> for <paramref name="userId"/>'s
+    /// current seat, <c>room-finished</c>) for the call's own node and room, as the webhook would; the call returns once the
+    /// event's transitions and hints are committed and published. Behind the hook <see cref="FlowCalls.MediaEventAsync"/>
+    /// (m5-livekit's fake media node, m5-calls' handling).
+    /// </summary>
+    Task MediaEventAsync(string mediaEvent, Guid callId, Guid? userId, CancellationToken cancellationToken);
 }
 
 /// <summary>

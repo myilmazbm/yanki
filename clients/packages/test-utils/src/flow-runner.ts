@@ -4,6 +4,7 @@ import { ClientFrameSchema } from '@yanki/protocol/v1';
 import type {
   FlowFixture,
   FlowHttpRequest,
+  FlowMediaEvent,
   FlowScanVerdict,
   FlowServerAction,
   FlowStep,
@@ -55,14 +56,27 @@ export interface FlowTarget {
   http(token: string | undefined, request: FlowHttpRequest): Promise<FlowHttpResult>;
   /**
    * `connection` is the actor's current connection, `token` its session, when the action names an
-   * actor; `detail` carries M4's `scan-settle` verdict and `file-policy` value.
+   * actor; `detail` carries M4's `scan-settle` verdict and `file-policy` value, and M5's call (the
+   * resolved id), media event and user (the seeded user's id) of `ring-expire` and `media-event`.
    */
   serverAction(
     action: FlowServerAction,
     actor?: { connection?: FlowConnection; token?: string },
-    detail?: { verdict?: FlowScanVerdict; unscannedDownloadAllowed?: boolean },
+    detail?: FlowServerActionDetail,
   ): Promise<void>;
   stop(): Promise<void>;
+}
+
+/** What a server action carries besides its actor (M4, M5). */
+export interface FlowServerActionDetail {
+  verdict?: FlowScanVerdict;
+  unscannedDownloadAllowed?: boolean;
+  /** M5: the call's id, resolved from the step's `{{ref:…}}`. */
+  callId?: string;
+  /** M5: the event of `media-event`. */
+  event?: FlowMediaEvent;
+  /** M5: the user id of a participant's `media-event`. */
+  userId?: string;
 }
 
 export interface FlowRunResult {
@@ -231,7 +245,18 @@ export async function runFlow(fixture: FlowFixture, target: FlowTarget): Promise
           // Client runner only (docs/protocol.md, "M3 ekleri").
           break;
         case 'server-action': {
-          if (step.verdict !== undefined) {
+          if (step.action === 'ring-expire' || step.action === 'media-event') {
+            // M5 ("M5 ekleri"): the call resolved from its {{ref:…}}, the user from its seed name.
+            const detail: FlowServerActionDetail = {};
+            if (step.call !== undefined) detail.callId = substitute(step.call, values) as string;
+            if (step.event !== undefined) detail.event = step.event;
+            if (step.user !== undefined) {
+              const userId = ids.users.get(step.user);
+              if (userId === undefined) throw new Error(`${where}: unknown user ${step.user}`);
+              detail.userId = userId;
+            }
+            await target.serverAction(step.action, undefined, detail);
+          } else if (step.verdict !== undefined) {
             await target.serverAction(step.action, undefined, { verdict: step.verdict });
           } else if (step.unscannedDownloadAllowed !== undefined) {
             await target.serverAction(step.action, undefined, {
@@ -404,6 +429,16 @@ export function referenceFlowTarget(): FlowTarget & { server(): ReferenceServer 
           if (detail?.unscannedDownloadAllowed === undefined)
             throw new Error('file-policy needs unscannedDownloadAllowed');
           reference.setUnscannedDownloadAllowed(detail.unscannedDownloadAllowed);
+          break;
+        case 'ring-expire':
+          // M5 ("M5 ekleri"): the reference server's ring clock (m5-client-core-calls fills it).
+          reference.ringExpire(detail?.callId);
+          break;
+        case 'media-event':
+          // M5 ("M5 ekleri"): a simulated media node event (m5-client-core-calls fills it).
+          if (detail?.event === undefined || detail.callId === undefined)
+            throw new Error('media-event needs an event and a call');
+          reference.mediaEvent(detail.event, detail.callId, detail.userId);
           break;
       }
       return Promise.resolve();

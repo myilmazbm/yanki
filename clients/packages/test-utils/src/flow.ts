@@ -115,6 +115,14 @@ export interface FlowHttpResponse {
 export type FlowScanVerdict = 'clean' | 'harmful' | 'failed' | 'not-scanned';
 const SCAN_VERDICTS: ReadonlySet<string> = new Set(['clean', 'harmful', 'failed', 'not-scanned']);
 
+/** M5: the events of `media-event` (docs/protocol.md "M5 ekleri"). */
+export type FlowMediaEvent = 'participant-joined' | 'participant-left' | 'room-finished';
+const MEDIA_EVENTS: ReadonlySet<string> = new Set([
+  'participant-joined',
+  'participant-left',
+  'room-finished',
+]);
+
 /** M3: `client-expect.view` (docs/protocol.md "M3 ekleri", İstemci görünümünün sözlüğü). */
 export interface FlowClientView {
   conversation: string;
@@ -145,6 +153,12 @@ export type FlowStep =
       verdict?: FlowScanVerdict;
       /** M4: the value `file-policy` sets ("M4 ekleri"). */
       unscannedDownloadAllowed?: boolean;
+      /** M5: the call `ring-expire` or `media-event` names, a `{{ref:…}}` bound earlier ("M5 ekleri"). */
+      call?: string;
+      /** M5: what `media-event` delivers. */
+      event?: FlowMediaEvent;
+      /** M5: the seed user whose seat a participant's `media-event` concerns. */
+      user?: string;
     };
 
 export type FlowServerAction =
@@ -157,7 +171,9 @@ export type FlowServerAction =
   | 'lose-next-live'
   | 'index-sync'
   | 'scan-settle'
-  | 'file-policy';
+  | 'file-policy'
+  | 'ring-expire'
+  | 'media-event';
 
 /** Fixture knobs a runner maps onto its own options (docs/protocol.md, "Kök", "M3 ekleri"). */
 export const FLOW_LIMIT_KEYS = [
@@ -178,6 +194,12 @@ export const FLOW_LIMIT_KEYS = [
   'userCreatePerMinute',
   'userManageBurst',
   'userManagePerMinute',
+  // M5 ("M5 ekleri"): the ring limit, the participant limit, the start bucket, web push on (1).
+  'ringMaxMembers',
+  'maxCallParticipants',
+  'userCallStartBurst',
+  'userCallStartPerMinute',
+  'webPushEnabled',
 ] as const;
 export type FlowLimitKey = (typeof FLOW_LIMIT_KEYS)[number];
 
@@ -212,6 +234,8 @@ const SERVER_ACTIONS: ReadonlySet<string> = new Set([
   'index-sync',
   'scan-settle',
   'file-policy',
+  'ring-expire',
+  'media-event',
 ]);
 const ACTOR_ACTIONS: ReadonlySet<string> = new Set([
   'revoke-session',
@@ -587,6 +611,8 @@ function parseLimits(raw: unknown, where: string): Partial<Record<FlowLimitKey, 
     // Burst knobs count tokens; rate knobs (…PerSecond, …PerMinute) are real numbers.
     if (key.endsWith('Burst') && !Number.isInteger(value))
       fail(where, `limit "${key}" must be an integer`);
+    if (key === 'webPushEnabled' && value !== 1)
+      fail(where, 'limit "webPushEnabled" is written only as 1');
     limits[key as FlowLimitKey] = value;
   }
   return limits;
@@ -746,6 +772,37 @@ function parseStep(raw: unknown, where: string, actors: Record<string, unknown>)
         if (typeof raw.unscannedDownloadAllowed !== 'boolean')
           fail(where, 'file-policy needs "unscannedDownloadAllowed": true or false');
         step.unscannedDownloadAllowed = raw.unscannedDownloadAllowed;
+      }
+      // M5 ("M5 ekleri"): ring-expire takes an optional call, media-event an event, a call and (for a
+      // participant's event) a user; nothing else carries them.
+      if (raw.call !== undefined) {
+        if (action !== 'ring-expire' && action !== 'media-event')
+          fail(where, '"call" belongs to ring-expire and media-event');
+        if (typeof raw.call !== 'string' || raw.call.length === 0)
+          fail(where, '"call" must be a string (a {{ref:…}})');
+        step.call = raw.call;
+      }
+      if (raw.event !== undefined && action !== 'media-event')
+        fail(where, '"event" belongs to media-event');
+      if (raw.user !== undefined && action !== 'media-event')
+        fail(where, '"user" belongs to media-event');
+      if (action === 'media-event') {
+        if (typeof raw.event !== 'string' || !MEDIA_EVENTS.has(raw.event))
+          fail(
+            where,
+            'media-event needs "event": participant-joined, participant-left or room-finished',
+          );
+        step.event = raw.event as FlowMediaEvent;
+        if (step.call === undefined) fail(where, 'media-event needs "call"');
+        const participantEvent = step.event !== 'room-finished';
+        if ((raw.user !== undefined) !== participantEvent)
+          fail(
+            where,
+            participantEvent
+              ? 'a participant\'s media-event needs "user"'
+              : 'room-finished takes no "user"',
+          );
+        if (raw.user !== undefined) step.user = requireString(raw.user, where, 'user');
       }
       return step;
     }
@@ -930,9 +987,14 @@ function validateReferences(fixture: FlowFixture): void {
         checkTokens(step.response.json, where, context, true);
         checkTokens(step.response.headers, where, context, true);
         break;
+      case 'server-action':
+        // M5 ("M5 ekleri"): a call named by a value bound earlier, a user by its seed name.
+        checkTokens(step.call, where, context, false);
+        if (step.user !== undefined && !context.users.has(step.user))
+          fail(where, `unknown user "${step.user}"`);
+        break;
       case 'barrier':
       case 'drop':
-      case 'server-action':
         break;
     }
   });

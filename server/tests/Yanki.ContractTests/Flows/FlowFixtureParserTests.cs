@@ -161,6 +161,16 @@ public sealed class FlowFixtureParserTests
         { "verdict elsewhere", """{"steps":[{"dir":"server-action","action":"drain","verdict":"clean"}]}""", "belongs to scan-settle" },
         { "file-policy without its value", """{"steps":[{"dir":"server-action","action":"file-policy","unscannedDownloadAllowed":"yes"}]}""", "file-policy needs" },
         { "policy value elsewhere", """{"steps":[{"dir":"server-action","action":"scan-settle","unscannedDownloadAllowed":true}]}""", "belongs to file-policy" },
+
+        // M5 ("M5 ekleri"): ring-expire and media-event, and the push knob.
+        { "call elsewhere", """{"steps":[{"dir":"server-action","action":"drain","call":"x"}]}""", "belongs to ring-expire and media-event" },
+        { "media-event without event", """{"steps":[{"dir":"server-action","action":"media-event","call":"x"}]}""", "media-event needs \"event\"" },
+        { "media-event without call", """{"steps":[{"dir":"server-action","action":"media-event","event":"room-finished"}]}""", "media-event needs \"call\"" },
+        { "participant event without user", """{"steps":[{"dir":"server-action","action":"media-event","event":"participant-left","call":"x"}]}""", "needs \"user\"" },
+        { "room-finished with user", """{"steps":[{"dir":"server-action","action":"media-event","event":"room-finished","call":"x","user":"alice"}]}""", "takes no \"user\"" },
+        { "media-event of unknown user", """{"steps":[{"dir":"server-action","action":"media-event","event":"participant-joined","call":"x","user":"zed"}]}""", "unknown user" },
+        { "call before its bind", """{"steps":[{"dir":"server-action","action":"ring-expire","call":"{{ref:c}}"}]}""", "before its bind" },
+        { "push knob not 1", """{"limits":{"webPushEnabled":2},"steps":[{"actor":"alice","dir":"barrier"}]}""", "written only as 1" },
     };
 
     public static TheoryData<string, string> GoodFlows => new()
@@ -171,6 +181,7 @@ public sealed class FlowFixtureParserTests
         { "client-action with one body", """{"clientActor":"alice","steps":[{"actor":"alice","dir":"client-action","json":{"ping":{}}}]}""" },
         { "management bucket", """{"limits":{"userManageBurst":2,"userManagePerMinute":0.5,"userReactionPerSecond":0.001},"steps":[{"actor":"alice","dir":"barrier"}]}""" },
         { "audit expected", """{"steps":[{"actor":"alice","dir":"s2c","json":{"x":"{{audit:c1:bob:1:2}}"}},{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x"},"response":{"status":200,"json":{"digest":"{{audit:c1:alice:2:9}}"}}}]}""" },
+        { "m5 ring-expire and media-event", """{"featureLevel":5,"limits":{"ringMaxMembers":2,"maxCallParticipants":3,"userCallStartBurst":1,"userCallStartPerMinute":0.5,"webPushEnabled":1},"steps":[{"actor":"alice","dir":"http","request":{"method":"POST","path":"/api/v1/conversations/{{conv:c1}}/calls","json":{"requestId":"0190f0a1-0000-7000-8000-000000000001","mode":"ring"}},"response":{"status":201,"json":{"call":{"id":"{{bind:call}}"}}}},{"dir":"server-action","action":"media-event","event":"participant-joined","call":"{{ref:call}}","user":"alice"},{"dir":"server-action","action":"ring-expire","call":"{{ref:call}}"},{"dir":"server-action","action":"ring-expire"},{"dir":"server-action","action":"media-event","event":"room-finished","call":"{{ref:call}}"}]}""" },
         { "m4 text body and scan-settle", """{"featureLevel":4,"steps":[{"actor":"alice","dir":"http","request":{"method":"PUT","path":"/x","headers":{"content-digest":"sha-256=:x:"},"body":{"text":"hello"}},"response":{"status":204}},{"dir":"server-action","action":"scan-settle","verdict":"harmful"},{"actor":"alice","dir":"http","request":{"method":"GET","path":"/x","headers":{"range":"bytes=0-1"}},"response":{"status":206,"text":"he"}}]}""" },
     };
 

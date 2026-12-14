@@ -82,6 +82,12 @@ internal sealed class RealtimeFlowHost : IFlowHost
     public Task SetUnscannedDownloadAllowedAsync(bool allowed, CancellationToken cancellationToken) =>
         throw new NotSupportedException("The realtime-only host has no file policy; file-policy runs on the SQL-backed host.");
 
+    public Task RingExpireAsync(Guid? callId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The realtime-only host has no calls; ring-expire runs on the SQL-backed host.");
+
+    public Task MediaEventAsync(string mediaEvent, Guid callId, Guid? userId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The realtime-only host has no calls; media-event runs on the SQL-backed host.");
+
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 }
 

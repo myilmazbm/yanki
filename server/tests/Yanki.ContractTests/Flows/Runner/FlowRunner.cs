@@ -299,12 +299,28 @@ internal sealed class FlowRunner
             case "file-policy":
                 await _host.SetUnscannedDownloadAllowedAsync(step.Raw.GetProperty("unscannedDownloadAllowed").GetBoolean(), cancellationToken);
                 break;
+            case "ring-expire":
+                await _host.RingExpireAsync(step.Raw.TryGetProperty("call", out JsonElement expiring) ? CallOf(expiring) : null, cancellationToken);
+                break;
+            case "media-event":
+                await _host.MediaEventAsync(
+                    step.Raw.GetProperty("event").GetString()!,
+                    CallOf(step.Raw.GetProperty("call")),
+                    step.Raw.TryGetProperty("user", out JsonElement user) ? _world.Users[user.GetString()!] : null,
+                    cancellationToken);
+                break;
             default:
                 throw new InvalidOperationException($"Unknown server action '{step.Action}'.");
         }
     }
 
     private Guid UserOf(string actor) => _world.Users[_fixture.Actors[actor] ?? actor];
+
+    /// <summary>M5: the call a server action names (a <c>{{ref:…}}</c> bound by an earlier step's answer).</summary>
+    private Guid CallOf(JsonElement call) =>
+        Guid.TryParse(FlowMatcher.ResolveString(call.GetString()!, _world, _bindings), out Guid id)
+            ? id
+            : throw new InvalidOperationException("The action's \"call\" does not resolve to a call id.");
 
     private async Task<Actor> OpenAsync(string name, CancellationToken cancellationToken)
     {
@@ -397,16 +413,17 @@ internal sealed class FlowRunner
 internal static class FlowServerSupport
 {
     /// <summary>
-    /// The highest <c>featureLevel</c> the server runner runs: M4 (docs/m4-plan.md T14), the build's own level since
-    /// m4-level4. The level gates the announcement only (P19 b), so the host announces each flow's own level
-    /// (<see cref="AnnouncedLevel"/>) and a frozen flow stays byte-identical when <c>NodeFeatureLevel.Current</c> moves: an
-    /// M3 flow meets a node that announces 3, an M4 flow the build's default.
+    /// The highest <c>featureLevel</c> the server runner runs: M5 since m5-contracts (as M4's contract raised it to 4 before
+    /// m4-level4), so a wave-1 package's level-5 flow runs on the server runner the day it arrives. The level gates the
+    /// announcement only (P19 b), so the host announces each flow's own level (<see cref="AnnouncedLevel"/>) and a frozen
+    /// flow stays byte-identical when <c>NodeFeatureLevel.Current</c> moves: an M3 flow meets a node that announces 3, an
+    /// M4 flow 4, an M5 flow 5.
     /// </summary>
-    public const int SupportedFeatureLevel = FlowFixture.M4FeatureLevel;
+    public const int SupportedFeatureLevel = FlowFixture.M5FeatureLevel;
 
     public const string ClientOnlyReason = "client-only flow (serverReplay: false): no server runner runs it";
 
-    public const string AboveSupportedLevelReason = "featureLevel above 4: the server runner runs up to 4";
+    public const string AboveSupportedLevelReason = "featureLevel above 5: the server runner runs up to 5";
 
     /// <summary>
     /// The level the host announces for <paramref name="fixture"/>: the flow's own level when it names one (an M3 flow
