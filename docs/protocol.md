@@ -2506,7 +2506,7 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
   bizden kimlik gitmez (M5, P23 ve P24): `Topic` aboneliğe özgü anahtarlı bir özettir,
   `base64url(HMAC-SHA-256(K, UTF-8(endpoint) || 0x00 || id))`'nin ilk 32 karakteri; `K = HKDF-SHA-256(IKM = sunucunun 32 baytlık VAPID
   gizli anahtarı, salt = boş, info = "yanki/web-push/topic/v1", L = 32)`, `endpoint` aboneliğin kayıtlı adresi, `id` mesaj ve cevapsız
-  aramada konuşmanın, gelen aramada aramanın kimliğinin ağ sırasındaki (RFC 9562) 16 baytı. Abonelikler arasında hiçbir değer eşleşmez;
+  aramada konuşmanın, gelen aramada aramanın kimliğinin ağ sırasındaki (RFC 9562) 16 baytı. Abonelikler arasında hiçbir konu eşleşmez;
   anahtar değişince bütün konular değişir. İstemci konuyu okumaz ve ondan bir şey çıkarmaz. Şifrelemeden önce yük, sınırlayıcı `0x02`
   ve sıfır dolgusuyla (RFC 8188 §2) 256 bayta tamamlanır: gövde her türde 358 bayttır; tarayıcı dolguyu kendisi atar. İmzanın `sub`
   alanı `Yanki:Push:Subject` ayarıdır (`mailto:` ya da `https:`); sunucunun kendi adresi değildir; ayar yokken push gönderilmez ve

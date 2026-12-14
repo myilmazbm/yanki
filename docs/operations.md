@@ -3833,6 +3833,10 @@ bir push isteğinde gördüğü her şey şudur: kendi adresi (tarayıcının ab
   bütün konu değerleri de değişir.
 - Gövde her türde aynı uzunluktadır (358 bayt): mesaj, cevapsız arama ve gelen arama uzunluktan ayırt edilmez. `Urgency` ve
   `TTL` gelen aramayı yine belli eder (çalan bir telefonun hemen uyanması için gereklidir).
+- Zamanlama ve gelen aramanın `TTL`'si abonelikleri hâlâ birbirine bağlayabilir: bir mesajın push'ları bütün üyelerin
+  cihazlarına aynı anda çıkar, gelen aramanın `TTL`'si çalmanın tek bitiş anından hesaplanır ve aranan her cihazın isteğinde
+  aynı anda hemen hemen aynı küçük sayıdır. Hizmet bunlardan hangi aboneliklerin bir aramayı ya da konuşmayı paylaştığını
+  tahmin edebilir; konu başlığı bu bilgiyi artık kalıcı ve kesin kılmaz.
 
 Safari: Apple'ın belgesi ("Sending web push notifications in web apps and browsers") ağ çıkışı kısıtlıysa
 `https://*.push.apple.com`'a izin verilmesini söyler; izinli listeye `push.apple.com` eklenir (belgeden, görülmedi). Aynı
