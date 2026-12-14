@@ -636,31 +636,42 @@ bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda oldu�
 SELECT c.id, c.conversation_id, c.kind, c.state, c.version, c.started_by, c.started_at, c.ring_deadline, c.webinar,
        p.state, p.role, p.seat_request_id
 FROM call_participants AS p JOIN calls AS c ON c.id = p.call_id
-WHERE p.user_id = @me AND p.state IN (1, 2) AND c.state < 2
+WHERE p.user_id = @me AND p.state IN (1, 2) AND c.state < 2 AND c.media_node IS NOT NULL
 UNION ALL
 SELECT c.id, c.conversation_id, c.kind, c.state, c.version, c.started_by, c.started_at, c.ring_deadline, c.webinar,
        p2.state, p2.role, p2.seat_request_id
 FROM conversation_members AS m JOIN calls AS c ON c.conversation_id = m.conversation_id AND c.state < 2
 LEFT JOIN call_participants AS p2 ON p2.call_id = c.id AND p2.user_id = @me
-WHERE m.user_id = @me AND (p2.state IS NULL OR p2.state NOT IN (1, 2));
+WHERE m.user_id = @me AND c.media_node IS NOT NULL AND (p2.state IS NULL OR p2.state NOT IN (1, 2));
 ```
+
+Odası yerleşmemiş arama (`media_node IS NULL`) iki kolda da yoktur: hiçbir şey aramayı yerleşmeden önce duyurmaz (P20;
+`docs/protocol.md`, başlatmanın 503 satırı ve "Yerleşmemiş arama"). Aynı sütun kart için de ayırıcıdır: yerleşimi hiç olmamış
+biten arama hiç duyurulmamıştır, kart almaz ve kartı yazılmamışların okuması (`IX_calls_uncarded`, artık bir koşul olarak
+`media_node IS NOT NULL`) onu döndürmez; satırlarının `MISSED`'i cevapsız arama değildir.
 
 İkinci kol kişinin çalmayan ve oturmayan satırını da taşır (`DECLINED`, `MISSED`, `LEFT`, `REMOVED`): protokol `seat`'i yalnız satır
 yokken yazmaz; ipucunu kaçıran bir cihaz kişinin başka bir cihazda reddettiğini ya da ayrıldığını listeden öğrenir (istemci kuralı 6).
 Bu satır anahtarın (`PK_call_participants (call_id, user_id)`) bir aramasıyla okunur; ilk biçimin `NOT EXISTS`'i kişinin canlı
 satırını `IX_call_participants_live_user`'da arıyordu (`m5-calls`'un düzeltmesi, 2026-12-14).
 
-Plan (LocalDB'de derlenen): birinci kol `IX_call_participants_live_user` araması ve `PK_calls` araması; ikinci kol
-`IX_conversation_members_user_id` araması, her üyelik için `UX_calls_live_conversation`'da bir arama, bulunan canlı arama için
-`IX_call_participants_live_user`'da bir arama. Hiçbir arama tablosu taranmaz. Ölçüm (tanısal; 2026-12-14, paylaşılan makinede SQL
-Server 2025 Express LocalDB 17.0, 12.000 kullanıcı, 2.910.531 üyelik (1.500 kanal, 30.000 beşlik grup, 300.000 DM), 100.000 biten
-ve 400 canlı arama, sıcak önbellek, fiziksel okuma 0, `dm_exec_query_stats`'tan yürütme başına, üç tur): rastgele 1.000 kullanıcıda
-(ortalama 243 üyelik) yürütme başına 594 mantıksal okuma (454–746) ve 0,26 ms CPU; en çok üyeliği olan 50 kullanıcıda (en az 297
-üyelik) 734 okuma ve 0,37 ms CPU. Bedel üyelik sayısıyla doğrusal büyür (üyelik başına yaklaşık iki sayfa: canlı arama indeksi
-küçüktür); karşılaştırma için M4'te `/sync` okuması aynı büyüklükteki nüfusta 1.895 okuma ve 1,36 ms CPU idi. Derleyici bu nüfusta
-canlı aramaları tarayıp her birini üyelik anahtarında doğrulayan öteki biçimi seçmedi (o biçim ölçülmedi; bedeli üyelik sayısıyla
-değil canlı arama sayısıyla büyür). Bağlantı açılışında HTTP okuması ile sunucunun kendiliğinden gönderdiği çerçevenin karşılaştırması (T1)
-`m5-calls`'undur.
+Plan (LocalDB'de derlenen, bugünkü biçim): birinci kol `IX_call_participants_live_user` araması ve `PK_calls` araması (`state`
+ve `media_node` o aramada artık koşul); ikinci kol `IX_conversation_members_user_id` araması, her üyelik için
+`UX_calls_live_conversation`'da bir arama, bulunan canlı arama için `PK_calls`'ta bir anahtar araması (`media_node` indeksin
+içinde değildir; yalnız canlı araması olan üyelik için olur) ve kişinin kendi satırı için `PK_call_participants (call_id,
+user_id)`'de bir arama. Hiçbir arama tablosu taranmaz.
+
+Ölçüm (tanısal; 2026-12-14, paylaşılan makinede, başka paketler yanında derlerken; SQL Server 2025 Express LocalDB 17.0; `m5-calls`'un
+yük nüfusu: 6.000 kullanıcı, 183.107 konuşma, 387.407 üyelik, 600.000 mesaj, 20.000 biten ve 400 canlı arama (200'ü süren, 200'ü
+çalan, hepsi yerleşmiş), 806 canlı satır; aynı rastgele 1.000 kullanıcı (ortalama 16,4 üyelik), sıcak önbellek, fiziksel okuma 0,
+`dm_exec_query_stats`'tan yürütme başına, üç sayılan tur, üç biçim aynı turda sırayla): ilk biçim (ikinci kol `NOT EXISTS` ile,
+kişinin kendi satırı yok) 38,9 mantıksal okuma (15–176) ve 0,034 ms CPU; `m5-calls`'un düzeltmesi (`LEFT JOIN` ile kendi satır) 39,1
+okuma (15–178) ve 0,032 ms; bugünkü biçim (ek olarak `media_node IS NOT NULL`) 39,5 okuma (15–184) ve 0,032 ms. Üç biçim bu nüfusta
+ölçüm gürültüsü içinde aynıdır. Şema paketinin ölçtüğü 594 okuma ve 0,26 ms başka bir nüfusta alındı (12.000 kullanıcı, 2.910.531
+üyelik, rastgele 1.000 kullanıcıda ortalama 243 üyelik; en çok üyeliği olan 50 kullanıcıda 734 okuma ve 0,37 ms): buradakilerin
+"öncesi" değildir; ikisi birlikte yalnız bedelin üyelik sayısıyla doğrusal büyüdüğünü gösterir (üyelik başına yaklaşık iki sayfa).
+Karşılaştırma için M4'te `/sync` okuması 243 üyelikli nüfusta 1.895 okuma ve 1,36 ms CPU idi. Bağlantı açılışından sonra
+istemcinin bu okumayı HTTP ile yapması T1'in ölçümüyle seçildi (`docs/m5-plan.md` P18).
 
 ### İşletim
 
