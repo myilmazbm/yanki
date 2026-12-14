@@ -1,7 +1,7 @@
 # M5 Aramalar + Toplantılar + Push — iş paketi planı
 
 Durum: **onaylandı (2026-12-14).** Sahip §2'deki on kararı önerildiği gibi kabul etti ("Öneriler kabul"); yanıtın okunuşu
-§2'nin sonundadır ve dalga 0 bu yanıtla başlar. Lider yazdı;
+§2'nin sonundadır. **Dalga 0 aynı gün tamamlandı ve dalga 1 başladı** (§4'ün sonundaki durum bölümü). Lider yazdı;
 altı okuyucunun bugünkü kod, belgeler ve üreticilerin kendi sayfaları üzerine çıkardığı haritaya dayanır. Taslağı beş okuyucu
 koda, ürün planına ve üreticilerin belgelerine karşı inceledi: 68 bulgu (dokuzu yüksek önemde); kanıtıyla gösterilenler bu
 metne işlendi, belgelerin karara bağlamadığı olgular ön çalışmaların sınama listesine girdi (§4, dalga 0). M4 kapandı
@@ -468,6 +468,11 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   ayarlanır. Zil ve gelen arama push'u konuşmanın sessize alınmasını ve bildirim düzeyini gözetmez (arama, mesaj
   değildir). Bağlantı sırrı, satırı "çıkarıldı" olmayan her katılımcıya verilir. M5'in göçü hiçbir kalıcı veritabanına
   uygulanmadığı için dalga 0 içinde yerinde düzeltilebilir; ikinci göç yazılmaz.
+- **P17. Süre dolduktan sonra gelen ret (2026-12-14).** Kabulde olduğu gibi rette de sunucunun saati belirler: çalma
+  süresi dolduğu anda ya da sonra gelen ret (ve çalan satırdaki ayrılma, ki rettir) çalan bir satır bulmaz; satır
+  "cevapsız"dır, ret bir şey değiştirmez ve bugünkü durumu yanıtlar. Önceki yazım ("ret kişinin yanıtıdır, hiç cevapsız
+  olmaz") yalnız süre adımı henüz çalışmamışsa tutuyordu: aynı istek, bir işin zamanlamasına göre iki ayrı sonuç
+  veriyordu ve reddeden kişiye bazen cevapsız arama bildirimi gidiyordu. `m5-late-decline` uygular; telde değişiklik yok.
 
 ## 4. İş paketleri
 
@@ -667,6 +672,28 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   süreyi beş düzenleme ve beş silme örneğinin ortancasında ister (`823eb228`; kuyruk M3 kaydında ölçülüdür). Arama
   testlerindeki beş başka üst sınır (bir zaman aşımı artı pay) listelendi ve bırakıldı; biri koşucuda düşerse payı
   genişletilir.
+- **`m5-wave0-unify` birleşti; sözleşme `main`'de (2026-12-14, `087a9e21`).** Sözleşme ile şemayı tek metne indiren
+  tur: protokolün arama bölümü, çerçeve tanımlarının açıklamaları, durum makinesi, deponun ve ipuçlarının sözleri,
+  ayarlar ve belgeler P10–P16'yı aynı biçimde söyler. Çalma bitişi tam olarak bir satır çaldığı sürece tutulur ve çalan
+  aramalar dizini buna süzülür (M5'in tek göçünün içinde düzeltildi; göç yine tektir). Kart mesaj satırının üstveri
+  sütununda, sürümlü kısa bir biçimde durur; hiçbir okuma yolunun SQL'i değişmedi (eşleme bedeli ölçüldü: fark gürültü
+  içinde). Sınırların tek yeri sözleşme sabitleridir; arama hız kovaları `Yanki:Media` altında ayardır. Okuyucunun beş
+  bulgusundan dördü düzeltildi (çalan satırda ayrılma rettir; kartın çerçeve terimi bir kez sayılır; çalan aramalar
+  taraması dizinin bütün koşulunu yazar; çıkarılmış kişiye biten aramada da çıkarıldığı söylenir); beşincisi P17'dir.
+  Birleştirmede lider, sinyal vekilinin medya düğümü adı denetimini sözleşme sabitlerine taşınan yerine bağladı (iki
+  satır). *Sonraki paketlere kalanlar:* düzenleme toplu işinin arama türündeki mesajı reddetmesi (`m5-calls-jobs`; sıcak
+  yol, önce/sonra ölçümüyle); ipucu çerçevesinin tür etiketi ve eşlemesi (`m5-calls`).
+- **`main` doğrulandı (2026-12-14 09:57Z, `087a9e21`):** .NET 2.148 test ve 20 atlanan (sözleşme 159, bütünleştirme 927,
+  arama 103, birim 880, yük araçları 79); istemci denetimleri; web 45 akış; ilk yük 247,08 / 250 kB, çekirdek 35,62 / 36
+  kB; kabuk 82 ve 83 test; bildirim denetimi. Kalan yok.
+- **Dalga 0 tamamlandı (2026-12-14).** Yedi paket ve iki ek (`m5-lab-turn`, `m5-wave0-unify`) birleşti; iki ön çalışmanın
+  belgeleri `main`'de. Açık kalanlar: `m5-spike-a` (yük ölçümü; sahibin ayıracağı makine boyutunu bekliyor) ve CI
+  koşucusundaki yoklama (lider koşar; `m5-shell-call` onu bekler). Dalga 1'den `m5-web-ui-kit`, `m5-shell-media` ve
+  `m5-media-proxy` de birleşti.
+- **Dalga 1'in kalanı başladı (2026-12-14, taban `087a9e21`):** `m5-calls`, `m5-livekit`, `m5-push-core`,
+  `m5-push-relay`, `m5-client-core-calls` ve küçük `m5-late-decline`. Ortak kural: M5'in akış dosyaları
+  `api/fixtures`'a `m5-integration`'dan önce girmez (sunucu koşucusu onları 501 gövdelere karşı koşardı); her paket
+  taslak akışını kendi testlerinin yanında tutar. Bağlantı açılışındaki M5 duyurularının tamamı `m5-calls`'ındır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
