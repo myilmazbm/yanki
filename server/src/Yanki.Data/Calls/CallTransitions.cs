@@ -200,6 +200,9 @@ public sealed class CallTransitions
                 // P30: only a real removal (the person's row is REMOVED: removed now, or connected again after a
                 // removal) writes the revocation moment; a seat that left, a seat whose session ended and a connection
                 // that holds no seat are dropped without it, so the person may come back at once with a new token.
+                // Open (the lead's decision): the cause is read from the row, not carried by the effect, so a webinar
+                // demotion (P28: dropped with the revocation written, the seat stays JOINED) put into RemoveFromRoom would
+                // be a plain disconnect here. A demotion must not rely on this dispatch until the effects carry the cause.
                 if (after.SeatOf(user)?.State == Core.Domain.CallParticipantState.Removed)
                 {
                     await MediaAsync(after.CallId, "remove", () => rooms.RemoveParticipantAsync(room, user, cancellationToken));

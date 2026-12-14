@@ -638,9 +638,11 @@ satırı okunur (bitmiş mi, bu konuşmanın mı, gönderen başlatan mı, kart 
 harcamaz), en son mesaj eklenir: tür 3, gövde NULL, kart `metadata`'da, `client_msg_id` başlatan ile aramadan türetilen anahtar
 (sürüm 8 UUID: sabit bir alan adı, başlatanın ve aramanın kimliğinin SHA-256'sı). Başlatanın istemcisi o anahtarı önce kendi
 bir mesajı için kullandıysa kart, sürecin UUIDv7 kaynağından yeni bir anahtar alır: kartı tek yapan anahtar değil, arama
-satırıdır. Üyelik kanıtı istenmez; `conversation_members`'a dokunulmaz (kimsenin okuma imleci ve anma sayacı oynamaz, P12).
-Kilit sırası `conversations` → `calls`'tır (aramalar sonda). Arşiv denetlenmez: kart, arşivden önce başlamış bir aramanın
-sunucu kaydıdır. Düzenleme partisi türü 3 olan mesajı gönderenin koduyla reddeder (`NotSender` → `FORBIDDEN`).
+satırıdır (protokolün kartı türetilen anahtara bağlayan cümlesiyle bu fark liderin kararını bekler). Üyelik kanıtı
+istenmez; `conversation_members`'a dokunulmaz (kimsenin okuma imleci ve anma sayacı oynamaz, P12). Kilit sırası
+`conversations` → `calls`'tır (aramalar sonda). Arşiv denetlenmez: kart, arşivden önce başlamış bir aramanın sunucu kaydıdır
+(yazarın seçimi; plan ve protokol söylemez, liderin kararını bekler). Düzenleme partisi türü 3 olan mesajı gönderenin koduyla
+reddeder (`NotSender` → `FORBIDDEN`).
 
 **Arama işleri** (`m5-calls-jobs`). `jobs` tablosunda yinelenen iş yoktur: iki zincir (`call-ring` ve `call-reconcile`) her
 geçişini bir iş olarak koşar; geçişi koşan düğüm işi tamamlar ve ardılını aynı türle, türü tekilleştirme anahtarı olarak, bir
