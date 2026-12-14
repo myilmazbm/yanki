@@ -734,6 +734,27 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   test sahteleri eşzamanlı çağrılır; çağrı başına yanıt yerelde tutulur, kayıt kilit altında yapılır. Bütün .NET
   takımları bu dalda ayrıca koşmadı (takım bayrağı o sırada bir ölçümdeydi); değişiklik tek bir test dosyasıdır, sınıfı
   `main`'de geçti ve gönderimin CI'ı hepsini koşar.
+- **`m5-client-core-calls` birleşti (2026-12-14, `283776e3`).** Çekirdeğin arama girişi (`@yanki/core/calls`) kendi
+  girişidir ve kendi boyut satırı vardır: 6,02 / 7 kB; `createChatClient` 35,64 / 36 kB; ilk yük değişmedi (247,08 kB).
+  Arama ipuçlarını sohbet bağlantısından dinler; her bağlantı açılışından ve her yeniden eşitleme isteğinden sonra "çalan
+  ve süren aramalarım"ı okur; sürüm kuralını, biten aramanın geri gelememesi için iz bırakarak uygular; kişinin kendi
+  satırına göre çalar ve zili sunucunun verdiği bitişte, tekdüze saatle susturur; koltuğu başka bir isteğin tuttuğunu
+  "başka cihazda yanıtlandı" sayar; istekleri kendi kimlikleriyle yineler ve hiç hata fırlatmaz; medya sinyali
+  kaybolunca yer sorma kuralını (T6) taşır. Başvuru sunucusu düzey 5 aramaları konuşur; arayüz paketleri için girişin bir
+  sahtesi dışa verilir; üç düzey-5 akışı sınama araçlarının yanında taslak olarak durur. Okuyucunun dokuz bulgusunun
+  hepsi düzeltildi; önemlileri: yeni koltuk verilmeden önceki aramadan ayrılınmaz (reddedilen bir kabul kişiyi içinde
+  olduğu aramadan düşürüyordu); son ipucu kaybolan zil bir kez okunur (cevapsız arama olayı o cihazda da doğar); başka
+  düğüme taşınan arama "yeniden bağlanıyor"da kalmaz; kullanılmayan belirteç yirmi saniyede atılır. *Liderin kararları:*
+  (1) **çekirdekte tek düzey kapısı vardır:** giriş, etkin düzey 5'in altında kullanılamaz; yani ürün, `m5-level5`
+  istemci düzeyini yükseltene dek arama yapmaz ve arayüz paketlerinin testleri düzey 5'i açıkça ister; (2) **kartın
+  içeriği istemci deposuna ulaşır:** saklanan mesaja isteğe bağlı tek bir alan eklenir (aramanın kimliği, türü, sonucu,
+  başlangıcı, süresi); depo biçiminin sürümü değişmez, eski satır kartsız okunur ve arayüz onu düz "arama" satırı olarak
+  çizer (`m5-client-core-card`; aynı paket başvuru sunucusunun reddini P17'ye getirir); (3) zilin yerel bitişinden sonra
+  son durum, sunucunun süre işiyle yarışmamak için 5 sn beklenip okunur; (4) arama girişinin bütçesi 7 kB'dir; (5) M5'in
+  hata kodları sohbetin dondurulmuş kod listesine eklenmez (giriş kendi küçük HTTP çağırıcısını kullanır; başka bir modül
+  isterse yeniden bakılır); (6) üç taslak akışın adları protokol tablosunun `m5-calls` ve `m5-calls-jobs`'a verdiği
+  adlardır: `m5-integration` her birinden tek kopya bırakır ve akışların "arayan kendi ipucunu da alır, çerçeveler sırasız
+  bir kümeden gelir, akış sırasında yeniden duyuru gelmez" varsayımlarını gerçek sunucuya göre düzeltir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
