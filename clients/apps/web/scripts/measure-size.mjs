@@ -247,6 +247,19 @@ for (const { label, chunks, count, budget } of LAZY_BUDGETS) {
   if (gzip > budget) process.exitCode = 1;
 }
 
+// The first load's scripts are the entry, the libraries and rolldown's runtime helper
+// (vite.config.ts, `codeSplitting`; m5-web-diet). Any other first-load script means that rule
+// broke (an edit to the groups, a rolldown upgrade) and the dozen small first-load chunks and
+// their overhead are back.
+const FIRST_LOAD_SCRIPT = /^assets\/(index|vendor|rolldown-runtime)-[\w-]+\.js$/;
+const strays = first.filter(({ path }) => path.endsWith('.js') && !FIRST_LOAD_SCRIPT.test(path));
+if (strays.length > 0) {
+  console.error(
+    `First load holds scripts other than index, vendor and rolldown-runtime: ${strays.map(({ path }) => path).join(', ')} (vite.config.ts, codeSplitting).`,
+  );
+  process.exitCode = 1;
+}
+
 const verdict = firstTotal.gzip <= BUDGET ? 'within' : 'OVER';
 console.info(
   `Budget ${kb(BUDGET)} gzip for the first load: ${verdict} (${kb(firstTotal.gzip)}).\n`,
