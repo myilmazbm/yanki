@@ -78,12 +78,18 @@ public interface ICallStore
     Task<IReadOnlyList<LiveCallSummary>> ReadLiveCallsForUserAsync(Guid userId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// T4: the calls with a ringing row, earliest deadline first (<c>IX_calls_ringing</c>: <c>ring_deadline IS NOT NULL</c>,
-    /// which holds exactly while a row rings): ringing calls, and active group calls whose other members still ring. The
+    /// T4: the calls with a ringing row, earliest deadline first (<c>IX_calls_ringing</c>; <c>ring_deadline</c> is set
+    /// exactly while a row rings): ringing calls, and active group calls whose other members still ring. The
     /// re-announce job sends each again to the people it rings; the ring-deadline job rings out those whose deadline
     /// passed (<see cref="CallRingTimeoutEvent"/>: the rows become missed, a call nobody answered ends). Also how a lost or
     /// orphaned ring-deadline job's work is found again: any call with a row ringing past its deadline is in this list.
     /// </summary>
+    /// <remarks>
+    /// The index is filtered on <c>[state] &lt; 2 AND [ring_deadline] IS NOT NULL</c>, and SQL Server uses a filtered index
+    /// only when the query's own predicate implies the whole filter, written as literals (not parameters). The scan
+    /// therefore repeats both terms: <c>WHERE state &lt; 2 AND ring_deadline IS NOT NULL ORDER BY ring_deadline</c>. A
+    /// query with only <c>ring_deadline IS NOT NULL</c> misses the index and reads the calls table.
+    /// </remarks>
     Task<IReadOnlyList<RingingCall>> ReadRingingAsync(int max, CancellationToken cancellationToken);
 
     /// <summary>
