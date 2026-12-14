@@ -1,4 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Yanki.Core.Calls;
+using Yanki.Core.Configuration;
+using Yanki.Core.Media;
+using Yanki.Media;
+using Yanki.Media.LiveKit;
+using Yanki.Media.Webhook;
+using Yanki.Testing.Media;
 
 namespace Yanki.ContractTests.Flows.Runner;
 
@@ -21,11 +29,58 @@ namespace Yanki.ContractTests.Flows.Runner;
 /// </summary>
 internal static class FlowCalls
 {
-    /// <summary>Configures the host of <paramref name="fixture"/>; nothing yet (m5-livekit, m5-push-core).</summary>
+    /// <summary>The fake media node of a level-5 flow.</summary>
+    internal const string FlowMediaNode = "flow-media";
+
+    private static int _sessions;
+
+    /// <summary>
+    /// Configures the host of <paramref name="fixture"/>. For a level-5 flow (m5-livekit): the media module over one fake
+    /// LiveKit node (<see cref="FakeLiveKit"/>: rooms, tokens, no webhooks of its own; the flow's media events come from
+    /// <see cref="MediaEventAsync"/>), its key in memory, a public address for the seat's signalling address when the
+    /// host has none, and the four call knobs on <c>Yanki:Media</c>. (m5-push-core adds <c>webPushEnabled</c>.)
+    /// </summary>
     public static void Configure(IServiceCollection services, FlowFixture fixture)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(fixture);
+        if (fixture.FeatureLevel < FlowFixture.M5FeatureLevel)
+        {
+            return;
+        }
+
+        var livekit = new FakeLiveKit();
+        FakeLiveKitNode node = livekit.AddNode(FlowMediaNode, new MediaNodeKey("APIflow", "flow-media-secret-0123456789abcdef0123456789"));
+        services.AddSingleton(livekit);
+        services.RemoveAll<LiveKitTransport>();
+        services.AddSingleton(livekit.Transport());
+        services.RemoveAll<IMediaNodeKeyStore>();
+        services.AddSingleton<IMediaNodeKeyStore>(new FlowMediaKeys(node.Key));
+        services.AddYankiMedia();
+        services.PostConfigure<ServerOptions>(o => o.PublicUrl ??= "http://localhost");
+        services.PostConfigure<MediaOptions>(o =>
+        {
+            o.Nodes = [new MediaNodeOptions { Name = node.Name, Url = node.Address.ToString() }];
+            if (fixture.Limits.TryGetValue("ringMaxMembers", out double ring))
+            {
+                o.RingLimit = (int)ring;
+            }
+
+            if (fixture.Limits.TryGetValue("maxCallParticipants", out double seats))
+            {
+                o.ParticipantLimit = (int)seats;
+            }
+
+            if (fixture.Limits.TryGetValue("userCallStartBurst", out double burst))
+            {
+                o.CallStartBurst = (int)burst;
+            }
+
+            if (fixture.Limits.TryGetValue("userCallStartPerMinute", out double rate))
+            {
+                o.CallStartsPerMinute = rate;
+            }
+        });
     }
 
     /// <summary>The <c>ring-expire</c> action; refused until m5-calls-jobs fills it.</summary>
@@ -35,11 +90,47 @@ internal static class FlowCalls
         return Task.FromException(new NotSupportedException("ring-expire is not filled yet (m5-calls-jobs)."));
     }
 
-    /// <summary>The <c>media-event</c> action; refused until m5-livekit fills it.</summary>
-    public static Task MediaEventAsync(IServiceProvider services, string mediaEvent, Guid callId, Guid? userId, CancellationToken cancellationToken)
+    /// <summary>
+    /// The <c>media-event</c> action (m5-livekit): the event the call's own node would post, built from the call's
+    /// placement (its node and LiveKit room id) and handed to the webhook's dispatcher, the same path a verified webhook
+    /// takes; returns once the call code returned. <c>participant-joined</c> brings a new LiveKit session for the person;
+    /// <c>participant-left</c> names the session the person's seat holds now.
+    /// </summary>
+    public static async Task MediaEventAsync(IServiceProvider services, string mediaEvent, Guid callId, Guid? userId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrEmpty(mediaEvent);
-        return Task.FromException(new NotSupportedException("media-event is not filled yet (m5-livekit)."));
+        CallSnapshot call = await services.GetRequiredService<ICallStore>().ReadAsync(callId, cancellationToken)
+                            ?? throw new InvalidOperationException($"media-event: no call {callId}.");
+        if (call.MediaNode is null || call.MediaRoomId is null)
+        {
+            throw new InvalidOperationException($"media-event: call {callId} has no room yet.");
+        }
+
+        string room = MediaNames.RoomName(callId);
+        string id = "EV_flow_" + Interlocked.Increment(ref _sessions).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        MediaWebhookEvent received = mediaEvent switch
+        {
+            "participant-joined" => new MediaWebhookEvent(
+                call.MediaNode, MediaWebhookEvent.ParticipantJoined, id, room, call.MediaRoomId, Person(userId), "PA_flow_" + id[8..]),
+            "participant-left" => new MediaWebhookEvent(
+                call.MediaNode, MediaWebhookEvent.ParticipantLeft, id, room, call.MediaRoomId, Person(userId),
+                call.SeatOf(userId!.Value)?.MediaSessionId ?? "PA_flow_none"),
+            "room-finished" => new MediaWebhookEvent(call.MediaNode, MediaWebhookEvent.RoomFinished, id, room, call.MediaRoomId, null, null),
+            _ => throw new NotSupportedException($"media-event: unknown event '{mediaEvent}'."),
+        };
+        await services.GetRequiredService<MediaWebhookDispatcher>().DispatchAsync(received, cancellationToken);
+    }
+
+    private static string Person(Guid? userId) =>
+        userId?.ToString("D") ?? throw new InvalidOperationException("media-event: a participant event names a user.");
+
+    /// <summary>The fake node's key, in memory.</summary>
+    private sealed class FlowMediaKeys(MediaNodeKey key) : IMediaNodeKeyStore
+    {
+        public ValueTask<MediaNodeKey?> GetAsync(string nodeName, CancellationToken cancellationToken) =>
+            ValueTask.FromResult<MediaNodeKey?>(nodeName == FlowMediaNode ? key : null);
+
+        public Task SetAsync(string nodeName, MediaNodeKey key, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

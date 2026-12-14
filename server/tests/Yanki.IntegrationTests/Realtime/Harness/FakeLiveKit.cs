@@ -282,8 +282,10 @@ public sealed class FakeLiveKitNode
     }
 
     /// <summary>
-    /// A client connects with <paramref name="token"/>, as LiveKit's signalling would admit it. Returns the participant's
-    /// session id and the refreshed token LiveKit hands a client right after its join, or the error LiveKit answers.
+    /// A client connects with <paramref name="token"/>, as LiveKit's signalling would admit it, and its media becomes
+    /// active (LiveKit 1.14.0 posts <c>participant_joined</c> only then; a client that never gets media is a
+    /// <c>participant_connection_aborted</c>, which the server does not act on). Returns the participant's session id and
+    /// the refreshed token LiveKit hands a client right after its join, or the error LiveKit answers.
     /// </summary>
     public async Task<FakeJoin> JoinAsync(string token, bool publishMicrophone = false)
     {

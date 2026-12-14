@@ -8,7 +8,10 @@ namespace Yanki.Media.Webhook;
 /// event's name and id, the room's name and LiveKit id, and for a participant event the participant's identity and its
 /// LiveKit session id (<c>participant.sid</c>: on a duplicate identity the old connection's <c>participant_left</c>
 /// arrives before the new one's <c>participant_joined</c>, and the two carry different session ids). Nothing else of
-/// the body is kept (it carries the room's TURN password).
+/// the body is kept (it carries the room's TURN password). LiveKit 1.14.0 posts <c>participant_joined</c> only when a
+/// client's media became active (<c>pkg/telemetry/events.go</c>); a connection that never did ends with
+/// <c>participant_connection_aborted</c>, which is not acted on: its seat never reported a session, and the
+/// reconciliation takes such a seat out after the connect grace (<c>CallRules.SeatConnectGrace</c>).
 /// </summary>
 /// <param name="NodeName">The node that sent it (the route's, verified by its key).</param>
 /// <param name="Name">The event's name (<c>room_started</c>, <c>room_finished</c>, <c>participant_joined</c>, <c>participant_left</c>, or another).</param>

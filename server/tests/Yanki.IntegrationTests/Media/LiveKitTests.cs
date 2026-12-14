@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -328,65 +327,5 @@ public sealed class LiveKitTests : IAsyncLifetime, IDisposable
 
         using HttpResponseMessage response = await _client.SendAsync(request);
         return (int)response.StatusCode;
-    }
-
-    private sealed record RecordedEvent(string Kind, MediaEventSource Source, Guid? UserId, string? MediaSessionId)
-    {
-        public Guid CallId => Source.CallId;
-    }
-
-    private sealed class RecordingMediaEvents : IMediaEvents
-    {
-        public ConcurrentQueue<RecordedEvent> Seen { get; } = new();
-
-        public async Task<RecordedEvent> WaitAsync(Func<RecordedEvent, bool> match)
-        {
-            for (int i = 0; i < 200; i++)
-            {
-                RecordedEvent? found = Seen.FirstOrDefault(match);
-                if (found is not null)
-                {
-                    return found;
-                }
-
-                await Task.Delay(25);
-            }
-
-            throw new TimeoutException("The event did not reach the call code.");
-        }
-
-        public Task<MediaEventOutcome> ParticipantJoinedAsync(MediaEventSource source, Guid userId, string mediaSessionId, CancellationToken cancellationToken) =>
-            Record(new RecordedEvent("joined", source, userId, mediaSessionId));
-
-        public Task<MediaEventOutcome> ParticipantLeftAsync(MediaEventSource source, Guid userId, string mediaSessionId, CancellationToken cancellationToken) =>
-            Record(new RecordedEvent("left", source, userId, mediaSessionId));
-
-        public Task<MediaEventOutcome> ParticipantAbsentAsync(MediaEventSource source, Guid userId, string? expectedMediaSessionId, CancellationToken cancellationToken) =>
-            Record(new RecordedEvent("absent", source, userId, expectedMediaSessionId));
-
-        public Task<MediaEventOutcome> RoomFinishedAsync(MediaEventSource source, CancellationToken cancellationToken) =>
-            Record(new RecordedEvent("finished", source, null, null));
-
-        private Task<MediaEventOutcome> Record(RecordedEvent recorded)
-        {
-            Seen.Enqueue(recorded);
-            return Task.FromResult(MediaEventOutcome.Applied);
-        }
-    }
-
-    private sealed class InMemoryKeys : IMediaNodeKeyStore
-    {
-        private readonly ConcurrentDictionary<string, MediaNodeKey> _keys = new(StringComparer.Ordinal);
-
-        public void Set(string node, MediaNodeKey key) => _keys[node] = key;
-
-        public ValueTask<MediaNodeKey?> GetAsync(string nodeName, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(_keys.TryGetValue(nodeName, out MediaNodeKey? key) ? key : null);
-
-        public Task SetAsync(string nodeName, MediaNodeKey key, CancellationToken cancellationToken)
-        {
-            Set(nodeName, key);
-            return Task.CompletedTask;
-        }
     }
 }
