@@ -144,7 +144,7 @@ rolüne göre başlar (`AddHostedServiceForRole`), uçlar rolüne göre eşlenir
 | Rol | M5'ten açılan | M5'ten çalışan | Bilerek olmayan |
 |---|---|---|---|
 | `api` | arama, toplantı, cihaz ve push uçları (`/api/v1/calls/**`, `/api/v1/conversations/{id}/calls`, `/api/v1/meetings`, `/api/v1/devices/{id}`, `/api/v1/push/**`), medya webhook'u (`/internal/livekit/webhook/{node}`), sinyal vekili (`/media/**`); hepsi istemci portunda | arama işleri (çalma bitişi ve yeniden duyuru, mutabakat zincirleri; küme başına tek zincir), medya düğümü yoklaması, webhook olaylarının işlenmesi, üyelik adımı (P19, P36), küme bağlantısı kurulunca ipuçlarının onarımı, push kuralı (push açıksa, küme başına tek sahip) | — |
-| `worker` | — | — | M5'in hiçbir işi ve ucu; `Yanki:Media` ve `Yanki:Push`'a bakmaz (`doctor` "Not an api node" der, `config validate` bölümleri tek satırla geçer) |
+| `worker` | — | — | M5'in hiçbir işi ve ucu; `Yanki:Media` ve `Yanki:Push`'u kullanmaz (`doctor` "Not an api node" der, `config validate` bölümleri tek satırla geçer). İki bölüm yine de her rolde doğrulanır: `Yanki:Push:Enabled` true ise bu düğüm de `AllowedHosts`'u ve (`DirectSend` kapalıyken) `Relay:Url` ile bir aktarıcı sabitlemesini ister, yoksa başlamaz (çıkış kodu 3) |
 | `search` | — | — | `worker` gibi |
 | `push-relay` | aktarıcı portu (yukarıda) | aktarma (istek başına) | tek rolken SQL, arama ve push'un iç tarafı; `Yanki:Media` |
 | `all` | `api` ile `push-relay`'in toplamı | `api`'ninki | — |
