@@ -37,6 +37,9 @@ export function showNotice(
   notice: Notice,
 ): Shown | null {
   if (policy?.allowed(userId) !== true) return null;
+  // Known gap, not settled: inside the shell this is a message notification. The page cannot
+  // close it, the shell's end of a ring does not withdraw it, and it has Windows' default sound
+  // (`silent` is not carried). Only a later notification with the same tag replaces it.
   if (desktopNotify(notice.tag, notice.title, notice.body)) return NOTHING;
   if (typeof Notification === 'undefined') return null;
   let shown: Notification;
