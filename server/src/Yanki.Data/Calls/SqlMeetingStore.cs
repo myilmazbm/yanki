@@ -4,8 +4,8 @@ using Yanki.Data.Chat;
 namespace Yanki.Data.Calls;
 
 /// <summary>
-/// M5 (m5-meetings; T9, P4, P19): the three reads the meeting routes and the membership step need and the call store does
-/// not have. Each is one statement on the call tables (and, for P19, a membership probe); none writes, none opens a
+/// M5 (m5-meetings; T9, P4, P19): the reads the meeting routes and the membership step need and the call store does not
+/// have. Each is one statement on the call tables (and, for P19, a membership probe); none writes, none opens a
 /// transaction. Writes go through <see cref="CallTransitions"/> like every other call change.
 /// </summary>
 /// <remarks>
@@ -34,6 +34,23 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
         JOIN OPENJSON(@users) WITH (u uniqueidentifier '$') AS j ON j.u = p.user_id
         WHERE c.conversation_id IS NOT NULL AND c.conversation_id = @conversation AND c.state < 2
           AND NOT EXISTS (SELECT 1 FROM dbo.conversation_members AS m WHERE m.conversation_id = @conversation AND m.user_id = p.user_id);
+        """;
+
+    /// <summary>
+    /// P19's backstop (the call jobs' reconciliation): every ringing or seated row of a live call bound to a conversation
+    /// whose person is not a member of that conversation, whatever the membership step's queue saw. One statement for the
+    /// whole cluster: the live conversation calls from <c>UX_calls_live_conversation</c> (its whole filter written out),
+    /// each call's rows by the key of <c>call_participants</c>, and one key seek in <c>conversation_members</c> per row; its
+    /// cost follows the live rows, not the members. A call never placed is included (P20: it is announced to nobody, but
+    /// the next start or accept places it, and must not ring a person who left).
+    /// </summary>
+    internal const string StraySql =
+        """
+        SELECT TOP (@max) c.id, p.user_id
+        FROM dbo.calls AS c
+        JOIN dbo.call_participants AS p ON p.call_id = c.id AND p.state IN (1, 2)
+        WHERE c.conversation_id IS NOT NULL AND c.state < 2
+          AND NOT EXISTS (SELECT 1 FROM dbo.conversation_members AS m WHERE m.conversation_id = c.conversation_id AND m.user_id = p.user_id);
         """;
 
     /// <summary>
@@ -100,6 +117,37 @@ public sealed class SqlMeetingStore(SqlConnectionSource connections)
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// P19's backstop: at most <paramref name="max"/> rows (call, person) that ring or are seated in a live call of a
+    /// conversation the person is no longer a member of. Empty when there is none (the usual answer).
+    /// </summary>
+    public Task<IReadOnlyList<CallStrayRow>> ReadStrayAsync(int max, CancellationToken cancellationToken) =>
+        ChatSql.RunAsync(
+            connections,
+            StraySql,
+            command => command.Parameters.Add("@max", System.Data.SqlDbType.Int).Value = max,
+            static async (command, ct) =>
+            {
+                var rows = new List<CallStrayRow>();
+                await using SqlDataReader reader = await command.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    rows.Add(new CallStrayRow(reader.GetGuid(0), reader.GetGuid(1)));
+                }
+
+                return (IReadOnlyList<CallStrayRow>)rows;
+            },
+            cancellationToken);
+}
+
+/// <summary>P19's backstop: a person who rings or sits in a live call of a conversation they are no longer a member of.</summary>
+/// <param name="CallId">The live call.</param>
+/// <param name="UserId">The person.</param>
+public sealed record CallStrayRow(Guid CallId, Guid UserId)
+{
+    /// <summary>The call only: never the person with the call.</summary>
+    public override string ToString() => $"CallStrayRow {{ CallId = {CallId} }}";
 }
 
 /// <summary>P19: a conversation's live call and the people in it who stopped being members.</summary>

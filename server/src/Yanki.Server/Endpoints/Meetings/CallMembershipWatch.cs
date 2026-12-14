@@ -16,11 +16,11 @@ namespace Yanki.Server.Endpoints.Meetings;
 /// </summary>
 /// <remarks>
 /// The node that committed the change acts (the sink sees only local commits; the mesh's copies go to delivery). This
-/// queue is the only path today and it is not durable: a change is lost when its node stops between the commit and the
-/// step, when the queue is full (warning 5201), or when it commits on a node without the call module. The person then
-/// stays seated (and listening) until they leave or the call ends; their requests are refused (404: not a member) and no
-/// check in SQL or in the reconciliation compares a seated row with the conversation's members. A durable backstop is an
-/// open decision of the lead's.
+/// queue is the fast path and it is not durable: a change is lost when its node stops between the commit and the step,
+/// when the queue is full (warning 5201), or when it commits on a node without the call module. The backstop is the call
+/// jobs' reconciliation (<c>CallJobs.CallMembershipBackstop</c>): every pass finds, from SQL alone, each ringing or
+/// seated row of a live conversation call whose person is not a member and gives it the same event, so such a person
+/// is out within one reconciliation interval (30 s) whatever happened to the queue.
 /// </remarks>
 internal sealed class CallMembershipWatch
 {

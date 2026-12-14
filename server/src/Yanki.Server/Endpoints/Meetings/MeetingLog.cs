@@ -22,4 +22,12 @@ internal static partial class MeetingLog
     [LoggerMessage(EventId = 5203, Level = LogLevel.Warning,
         Message = "Conversation {ConversationId}: taking people who left out of its live call failed ({Error}) after {Attempts} attempts.")]
     public static partial void LeaversFailed(ILogger logger, Guid conversationId, string error, int attempts);
+
+    [LoggerMessage(EventId = 5204, Level = LogLevel.Information,
+        Message = "The reconciliation took {Count} of {Found} people who are no longer members of their call's conversation out of the call (P19's backstop).")]
+    public static partial void BackstopTookOut(ILogger logger, int count, int found);
+
+    [LoggerMessage(EventId = 5205, Level = LogLevel.Warning,
+        Message = "Call {CallId}: the reconciliation could not take a former member out ({Error}); the next pass tries again.")]
+    public static partial void BackstopFailed(ILogger logger, Guid callId, string error);
 }

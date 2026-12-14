@@ -156,6 +156,9 @@ internal sealed class CallReconcilePass(
             cursor = LiveCallCursor.After(page[^1]);
         }
 
+        // P19's backstop: whoever still rings or sits in a call of a conversation they left (CallMembershipBackstop).
+        result.Differences += services.GetService<CallMembershipBackstop>() is { } members ? await members.RunAsync(cancellationToken) : 0;
+
         // (2) The cards a node that ended a call did not write (it died, or the write failed). Before the media nodes:
         // slow nodes can use up the pass's budget, and the cards must not wait for them.
         result.CardsWritten = await cards.RecoverAsync(now, CardGrace, MaxCardsPerPass, cancellationToken);
