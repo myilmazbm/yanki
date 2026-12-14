@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using Yanki.Core.Domain;
 using Yanki.Core.Push;
 using Yanki.Core.Sessions;
 using Yanki.Data.Push;
@@ -131,6 +132,47 @@ public sealed class PushSessionEndTests(YankiDatabaseFixture fixture) : IClassFi
     }
 
     [RequiresSqlServerFact]
+    public async Task A_put_that_meets_a_device_hand_over_never_leaves_the_earlier_persons_row_behind()
+    {
+        // The hand-over locks the earlier person's sessions as a revocation does (P25). A put that has read its session
+        // and not yet written its row is held at its write (a third transaction holds the endpoint's key range); the
+        // hand-over then waits for that put instead of deleting first and detaching after the put's commit.
+        CancellationToken ct = CancellationToken.None;
+        var parts = new SessionParts(fixture.ConnectionString);
+        var store = new SqlPushSubscriptionStore(parts.Connections);
+        var devices = new SqlDeviceRegistry(parts.Connections);
+        Guid[] users = await fixture.CreateUsersAsync(2, "push-hand-over-", ct);
+        Guid earlier = (await parts.IssueAsync(users[0], ct)).SessionId;
+        Guid later = (await parts.IssueAsync(users[1], ct)).SessionId;
+        DateTime now = parts.Clock.GetUtcNow().UtcDateTime;
+        Guid device = Guid.NewGuid();
+        Assert.Equal(DeviceRegistrationResult.Created, await devices.RegisterAsync(Registration(device, users[0], earlier, now), ct));
+        PushSubscriptionRegistration subscription = Subscription(users[0], earlier, "hand-over", now);
+
+        await using SqlConnection blocker = await fixture.OpenAsync(ct);
+        await using SqlTransaction range = (SqlTransaction)await blocker.BeginTransactionAsync(ct);
+        await using (var hold = new SqlCommand(
+            $"SELECT COUNT(*) FROM web_push_subscriptions WITH (UPDLOCK, SERIALIZABLE) WHERE endpoint_hash = {PushSql.EndpointHash};", blocker, range))
+        {
+            PushSql.AddEndpoint(hold, subscription.Endpoint);
+            Assert.Equal(0, (int)(await hold.ExecuteScalarAsync(ct))!);
+        }
+
+        Task<PushSubscriptionPut> put = store.PutAsync(subscription, ct);
+        await Task.Delay(300, ct);
+        Task<DeviceRegistrationResult> handOver = devices.RegisterAsync(Registration(device, users[1], later, now), ct);
+        await Task.Delay(500, ct);
+        Assert.False(put.IsCompleted);
+        Assert.False(handOver.IsCompleted);
+        await range.CommitAsync(ct);
+
+        Assert.Equal(PushSubscriptionPut.Created, await put);
+        Assert.Equal(DeviceRegistrationResult.MovedFromAnotherPerson, await handOver);
+        Assert.Empty(await EndpointsAsync(users[0], ct));
+        Assert.Equal(users[1], await fixture.ScalarAsync<Guid>("SELECT user_id FROM devices WHERE id = @d;", ct, new SqlParameter("@d", device)));
+    }
+
+    [RequiresSqlServerFact]
     public async Task Replacing_the_key_needs_confirmation_and_removes_every_subscription()
     {
         CancellationToken ct = CancellationToken.None;
@@ -191,6 +233,9 @@ public sealed class PushSessionEndTests(YankiDatabaseFixture fixture) : IClassFi
 
         return [.. names];
     }
+
+    private static DeviceRegistration Registration(Guid device, Guid user, Guid session, DateTime now) =>
+        new(device, user, session, DevicePlatform.Web, "Edge", "5.0.0", now);
 
     private static PushSubscriptionRegistration Subscription(Guid user, Guid session, string name, DateTime now)
     {
