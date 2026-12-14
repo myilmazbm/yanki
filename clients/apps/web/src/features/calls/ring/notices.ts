@@ -13,7 +13,10 @@
 // page's message notifications are: the browser keeps a page's own notifications and a worker's
 // apart, so a push for the same call (same tag) replaces the page's box instead of standing beside
 // it. Such a notification's click is the worker's: an open tab comes forward (and, for a missed
-// call whose conversation is known, opens it); nothing is answered.
+// call whose conversation is known, opens it); nothing is answered. Such a ring box outlives its
+// tab, so it carries when it was shown and when the ring is over at the latest: the next page whose
+// push turns on closes an earlier page's ring box, and the worker closes one whose ring is over at
+// its next push (`sw/shared.ts` `closeStaleRings`).
 import { desktopActive, desktopNotify } from '../../../platform/desktop.ts';
 import { noticeRegistration } from '../../../platform/notifyPolicy.ts';
 import type { NoticeRegistration, NotifyPolicy } from '../../../platform/notifyPolicy.ts';
@@ -43,6 +46,12 @@ export interface Notice {
    * opens it on a click (the worker's click handler cannot run `onClick`).
    */
   readonly conversationId?: string;
+  /**
+   * A ring: the latest moment it can still ring (epoch ms). Shown through the worker's
+   * registration, the notification outlives its tab: past this moment the worker closes it at its
+   * next push (`closeStaleRings`).
+   */
+  readonly ringEndsAt?: number;
 }
 
 const NOTHING: Shown = { close: () => undefined };
@@ -93,6 +102,13 @@ function throughRegistration(registration: NoticeRegistration, notice: Notice): 
     kind,
     callId: notice.tag,
     ...(notice.conversationId === undefined ? {} : { conversationId: notice.conversationId }),
+    // A ring's box outlives its tab: the stamps let the worker and the next page close it.
+    ...(notice.ring
+      ? {
+          shownAt: Date.now(),
+          ...(notice.ringEndsAt === undefined ? {} : { ringEndsAt: notice.ringEndsAt }),
+        }
+      : {}),
   };
   const showing = registration
     .showNotification(notice.title, {

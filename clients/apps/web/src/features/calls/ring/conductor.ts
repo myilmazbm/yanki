@@ -341,6 +341,8 @@ export class RingConductor {
             tag: ring.id,
             silent: ring.call.silent,
             ring: true,
+            // The call view carries no deadline: the longest a ring lasts from now (as the shell's).
+            ringEndsAt: Date.now() + (this.deps.calls.getState().limits?.ringSeconds ?? 30) * 1000,
             onClick: () => {
               this.deps.focusPage();
             },

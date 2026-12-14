@@ -14,6 +14,8 @@ import type {
   NotifyPolicy,
   RegisteredNotification,
 } from '../../src/platform/notifyPolicy.ts';
+import type { NotificationData } from '../../src/sw/handlers.ts';
+import { closeStaleRings } from '../../src/sw/shared.ts';
 
 const shell = vi.hoisted(() => ({ active: false, notified: [] as string[] }));
 vi.mock('../../src/platform/desktop.ts', () => ({
@@ -156,6 +158,22 @@ describe('a call notification', () => {
     await settle();
     expect(registration.kinds()).toEqual(['call-3:missed_call']);
     expect(made).toEqual([]);
+  });
+
+  test("a ring's box outlives its tab: the next page whose push turns on closes it, a push's stays", async () => {
+    vi.stubGlobal('Notification', FakeNotification);
+    const registration = new FakeRegistration();
+    registerNoticeRegistration(() => registration);
+    const before = Date.now();
+    showNotice(on, null, { ...notice(true, 'call-1'), ringEndsAt: before + 30_000 });
+    const data = registration.open.get('call-1')?.data as NotificationData;
+    expect(data).toMatchObject({ kind: 'incoming_call', ringEndsAt: before + 30_000 });
+    expect(data.shownAt).toBeGreaterThanOrEqual(before);
+    // The tab went away during the ring; a push rings another call.
+    registration.push('call-2', 'incoming_call');
+    // A later page's push turns on (`usePush.ts`): the earlier page's ring box goes.
+    closeStaleRings(await registration.getNotifications(), before + 1, Date.now() + 1);
+    expect(registration.kinds()).toEqual(['call-2:incoming_call']);
   });
 
   test('with web push on, inside the desktop shell: as without it (no ring box; the missed call through the shell)', () => {
