@@ -1072,6 +1072,11 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   eklenince `m5-web-surfaces` yeni sayıyı ölçümüyle önerir; (7) çekirdeğin arama görünümüne zilin kalan süresi
   eklenmez (kabuğa üst sınır olarak çalma süresi verilir; zili her zaman sayfa bitirir). (2), (4) ve (5)
   `m5-web-surfaces`'a yazıldı. Bu paketle birlikte `m5-web-surfaces` ve `m5-web-call` başladı.
+- **`main` doğrulandı (2026-12-14 15:40Z, `b39584d8`; `m5-calls-finish` ve `m5-web-ring` birleşmiş hâliyle).** .NET
+  2.257 test ve 21 atlanan (sözleşme 159, bütünleştirme 978, arama 103, birim 938, yük araçları 79); istemci
+  denetimleri; web 45 akış; ilk yük 249,59 / 250 kB, boşta yüklenen arama parçası 20,03 / 24 kB; kabuk 90 ve 90 test.
+  Kalan yok. `cc137202` gönderiminin CI'ı ve masaüstü iş akışı yeşil bitti; masaüstündeki beş arama senaryosu koşucuda
+  da geçti (adımın kendi günlük satırlarından okundu) ve adım artık işi düşürür.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
