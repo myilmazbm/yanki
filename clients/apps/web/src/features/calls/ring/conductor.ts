@@ -11,7 +11,8 @@
 // - a ring the entry marks silent (the person is in another call, K8) shows its box without sound
 //   and asks the shell nothing;
 // - the shell's events: Answer answers as if pressed here, Decline declines; "not shown" (Windows
-//   could not show it) hands the ring to the page from then on; a notification the person
+//   could not show it) and a press on the notification's body ("open": the window comes up) hand
+//   the ring to the page from then on; a notification the person
 //   dismissed leaves the ring silent on this device (P26: the box stays, no sound).
 // The shell is told when each ring ends, every time. A ring ignores the conversation's mute (P16);
 // the missed call (P13) respects it and its notification level, once per call on this device, and
@@ -373,8 +374,11 @@ export class RingConductor {
         if (ring !== undefined) ring.hushed = true;
         break;
       case 'open':
-        // The shell brings the window up as the person's act; the box is there.
-        return;
+        // The person pressed the notification's body: the shell brings the window up as the
+        // person's act and its notification no longer rings. The box is there and the page rings
+        // on (a press is not a dismissal: only the person's own close leaves it silent, P26).
+        if (ring?.owner === 'shell') ring.owner = 'page';
+        break;
       case 'leave':
         // The application ends in a moment: the call window leaves its call (`window.tsx`).
         return;

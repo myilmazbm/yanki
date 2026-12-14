@@ -243,6 +243,18 @@ describe('who rings: the desktop shell', () => {
     expect(r.shown.map((s) => s.tag)).toEqual([CALL]);
   });
 
+  test("a press on the notification's body: the window comes up and the page rings on", async () => {
+    const r = rig({ owner: 'shell' });
+    r.calls.ring({ id: CALL, conversationId: DM, startedBy: CALLER });
+    await settle();
+    r.see(true);
+    r.shellSays({ callId: CALL, action: 'open' });
+    await settle();
+    expect(r.tone.playing).toBe(true);
+    expect(r.shown).toEqual([]);
+    expect(r.calls.requests).toEqual([]);
+  });
+
   test('a notification the person dismissed leaves the ring silent here (P26), the box stays', async () => {
     const r = rig({ owner: 'shell' });
     r.calls.ring({ id: CALL, conversationId: DM, startedBy: CALLER });
