@@ -8,9 +8,8 @@ namespace Yanki.Server.Endpoints.Calls;
 /// M5 (m5-calls): the one registration of the call module, for <c>api</c> nodes: the store and the transitions
 /// (<c>Yanki.Data.Calls</c>), the media side's events (<c>IMediaEvents</c>), the call hints and their repair when a mesh
 /// link returns (<c>Yanki.Realtime</c>). The connection announcement of level 5 and the call routes need nothing more
-/// (the routes resolve this module on first use and answer 501 without it). <c>Modules.cs</c> is the lead's: the line
-/// <c>services.AddYankiCalls();</c> belongs in the api module next to <c>AddYankiChatEndpoints</c> (m5-integration adds it);
-/// <c>IMediaRooms</c> comes from m5-livekit.
+/// (the routes resolve this module on first use and answer 501 without it). Registered by <c>Modules.AddModules</c> after the
+/// realtime module and the chat endpoints (m5-integration); <c>IMediaRooms</c> comes from the media module.
 /// </summary>
 public static class CallsRegistration
 {

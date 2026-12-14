@@ -3802,7 +3802,9 @@ interneti olmayan ağda çalışmaz. Masaüstü uygulamasının push'a ihtiyacı
    verileceğini söyler), anahtar yoksa, bu düğüm anahtarı okuyamıyorsa ya da dışarı çıkış yolu yoksa (aktarıcı istemcisi yok ve
    `DirectSend` kapalı) Error, doğrudan gönderimde Warning (düğümün dışarı HTTPS çıkışı
    gerekir), aktarıcıyla OK. Satır yol ile izinli listenin uzunluğunu yazar; anahtar, adres ya da liste girdisi yazmaz. Push
-   açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar.
+   açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar: bağlantı açılışındaki duyuru push'un
+   bu satırla aynı "işler mi" yanıtından okunur (`Enabled` tek başına yetmez), yalnız `api` düğümünde. `push` satırı `api`
+   olmayan düğümde "Not an api node" der ve bir şey denetlemez.
 
 **Kim, ne zaman, ne alır** (`docs/protocol.md` "Push kuralı (T15 a)"). Kural tek bir `api` düğümünde, iş kuyruğundaki
 `push-rule` işini sahiplenen düğümde koşar: yeni mesajları kimlik sırasıyla okur (gönderim yoluna dokunmaz) ve çalan arama
@@ -3879,8 +3881,10 @@ Safari: Apple'ın belgesi ("Sending web push notifications in web apps and brows
 belge iletişim alanı bir URL ya da `mailto:` değilse isteği reddeder; alanın hiç olmadığı isteği reddettiği belgede yazmıyor,
 bildirilmiştir. `Subject` her hizmet için zorunludur.
 
-**Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, web istemcileri
-duyurulan anahtarı görmeyince tarayıcıdaki aboneliği bırakır. Sunucudaki abonelik satırları kalır ve kullanılmaz.
+**Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, bağlantı açılışında
+anahtar duyurulmaz; web istemcileri yeniden abone olmaz, tarayıcıdaki aboneliği ise yalnız bir abonelik isteği `409
+push_disabled` alınca ya da çıkışta bırakır (`docs/protocol.md` "Cihazlar ve web push", Duyuru; P21). Sunucudaki abonelik
+satırları kalır ve kullanılmaz.
 
 **Oturumun sonu.** Çıkış, bir oturumun ya da kişinin bütün oturumlarının iptali ve dizinin hesabı kapatması o oturumların
 aboneliklerini iptalin kendi SQL işleminde siler (`docs/m5-plan.md` P25): iptal commit edildiyse abonelikler de gitmiştir,
@@ -3888,10 +3892,22 @@ edilmediyse ikisi de yerindedir (ortak bilgisayarda sonraki kişiye bildirim git
 bekletir ya da oturumu bitmiş bulur; satır geride kalmaz. Süresi dolan oturumun aboneliği kurala hiç okunmaz ve oturum
 süpürücüsünün silmesiyle gider.
 
-**Günlük ve ölçüler.** Olaylar 5500–5508: kuralın düğüme geçmesi (5500) ve bırakılması (5501), başarısız tur (5502), push'un
-işlemez olması (5503, dakikada en çok bir), bırakılan push (5504, Debug), silinen abonelik (5505, Debug), dolan kuyruk (5506),
-değişen anahtar (5508); 5507 kullanılmıyor (oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
-anahtar, başlık değeri ya da kişi taşımaz. Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
+**Günlük ve ölçüler.** Olaylar (`Yanki.Push`); hiçbir satır, ölçü ya da hata metni abonelik adresi, anahtar, başlık değeri ya
+da kişi taşımaz:
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5500 | Information | Push kuralı bu `api` düğümüne geçti |
+| 5501 | Information | Bu düğüm push kuralını bıraktı |
+| 5502 | Warning | Kuralın bir turu başarısız oldu; sonraki turda yeniden denenir |
+| 5503 | Warning | Push açık ama bu düğümde işlemez (anahtar yok, çıkış yolu yok, anahtar okunamıyor); dakikada en çok bir satır |
+| 5504 | Debug | Bir push bırakıldı (push hizmeti ya da çıkış yolu reddetti); her zaman sayılır |
+| 5505 | Debug | Push hizmetinin "yok" dediği abonelik silindi |
+| 5506 | Warning | Gönderim ya da gecikme kuyruğu doldu, push'lar bırakıldı; dakikada en çok bir satır |
+| 5507 | — | Kullanılmıyor: oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz (numara yeniden verilmez) |
+| 5508 | Warning | Web push anahtarı değiştirildi (`--replace`); bütün abonelikler silindi |
+
+Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
 `accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,
 `bad_subscription`, `not_ringing`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`,
 `delayed`, `connected`, `read_meanwhile`, `session_ended`; `late` cihaz değil, ikinci okumanın bulduğu mesajı sayar).
@@ -3950,6 +3966,20 @@ anahtar, sır, webhook gövdesi, kullanıcı ile oda birlikte hiçbir zaman):
 **Ölçüler** (`Yanki.Media` ölçeri): `yanki.media.nodes.healthy`, `yanki.media.room_service.calls` (`method`, `result`),
 `yanki.media.webhook.events` (`event`), `yanki.media.webhook.refused` (`reason`), `yanki.media.webhook.duplicates`,
 `yanki.media.placements` (`result`: `placed`, `moved`, `none`). Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.
+
+**Aramaların günlük olayları** (durum makinesi `Yanki.Data.Calls`, ipuçları ve bağlantı açılışındaki duyuru
+`Yanki.Realtime`; arama kimlikleri, kapalı kümeden etkiler ve olaylar; kişi, belirteç ve anahtar hiçbir zaman):
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5000 | Warning | Kayıttan sonra medya tarafının etkisi (`remove`, `disconnect`, `publish`, `mute`, `delete`) başarısız oldu; kayıt geçerlidir, mutabakat onarır |
+| 5001 | Warning | Bir aramada art arda çok sayıda korumalı yazma başka yazanlara yenildi; istek "şimdi değil" (503) yanıtlandı |
+| 5002 | Warning | Arama bittikten sonra kartın tetiklenmesi başarısız oldu; kartın kurtarması aramayı yeniden bulur |
+| 5003 | Information | Başka bir yerleşimin ya da eski bir oturumun medya olayı yok sayıldı |
+| 5010 | Warning | Bir arama ipucu yayımlanamadı; istemcilerin okuması ve yeniden duyuru yerine koyar |
+| 5011 | Debug | Küme bağlantısı kurulunca ipuçlarının onarımı: okunan canlı arama, kuyruğa konan ipucu sayısı, süre |
+| 5012 | Warning | Küme bağlantısından sonraki ipucu onarımı başarısız oldu; istemcilerin okuması ve yeniden duyuru yerine koyar |
+| 5013 | Warning | Bağlantı açılışında duyurulacak web push anahtarı okunamadı; sonraki okumaya kadar son iyi anahtar duyurulur |
 
 **Arama işleri ve mutabakat** (`m5-calls-jobs`; `Yanki.Server.CallJobs`). İstek gelmeden aramaya olanlar `api` düğümlerinde iş
 kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, bir geçişi tek düğüm koşar, ayar yoktur:

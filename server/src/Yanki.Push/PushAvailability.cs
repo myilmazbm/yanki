@@ -79,11 +79,16 @@ public sealed class PushAvailability(PushTransportResolver transports, IWebPushK
     /// <summary>Whether subscriptions are accepted (push on); the endpoints answer <c>409 push_disabled</c> otherwise.</summary>
     public bool Enabled => transports.Route != PushRoute.Off;
 
+    /// <summary>
+    /// Whether push can work on this node, the key aside: push is on, a way out exists (the relay's client or direct
+    /// sending) and the contact is set (P23). The announcement asks this before it reads a key (m5-integration).
+    /// </summary>
+    public bool Operable => transports.Route is PushRoute.Relay or PushRoute.Direct && transports.Subject is not null;
+
     /// <summary>The 65-byte public key to announce, or null when push does not work on this node.</summary>
     public async ValueTask<byte[]?> GetAnnouncedPublicKeyAsync(CancellationToken cancellationToken)
     {
-        PushRoute route = transports.Route;
-        if (route is PushRoute.Off or PushRoute.None || transports.Subject is null)
+        if (!Operable)
         {
             return null;
         }

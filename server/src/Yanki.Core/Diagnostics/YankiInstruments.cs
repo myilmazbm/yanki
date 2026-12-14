@@ -42,6 +42,18 @@ public static class YankiInstruments
 
         /// <summary>M4: the files module: the check job and scanner (m4-files-scan), the sweeper (m4-files-sweeper), the upload's stalled parts (m4-upload-stall).</summary>
         public const string Files = "Yanki.Files";
+
+        /// <summary>
+        /// M5: the LiveKit integration (room service, tokens, webhook, node probe; m5-livekit) and the signalling proxy
+        /// (m5-media-proxy). Tags from closed sets only; never a node's key, a token or a signalling address's query.
+        /// </summary>
+        public const string Media = "Yanki.Media";
+
+        /// <summary>M5: push: the rule, the sender, the relay's client and the relay (m5-push-core, m5-push-relay). Never an address or a key.</summary>
+        public const string Push = "Yanki.Push";
+
+        /// <summary>M5: the call jobs: the ring pass, the reconciliation and the call card (m5-calls-jobs).</summary>
+        public const string CallJobs = "Yanki.CallJobs";
     }
 
     /// <summary>

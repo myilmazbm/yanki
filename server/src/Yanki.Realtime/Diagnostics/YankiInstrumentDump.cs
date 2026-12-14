@@ -28,6 +28,11 @@ public sealed class YankiInstrumentDump : IDisposable
         YankiInstruments.Meters.Data,
         YankiInstruments.Meters.Identity,
         YankiInstruments.Meters.Search,
+
+        // M5 (m5-integration): idle on a node without calls or push; a load run of calls reads them.
+        YankiInstruments.Meters.Media,
+        YankiInstruments.Meters.Push,
+        YankiInstruments.Meters.CallJobs,
     ];
 
     /// <summary>The instrument name of the dump's runtime element (<see cref="Runtime"/>); it carries no count or sum of its own.</summary>

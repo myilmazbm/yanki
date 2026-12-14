@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 5,
-  "description": "M5 (T9, K9, P4; \"Toplantılar (T9, K9)\"). A signed-in person opens a meeting by link: 201, the creator is its host and is handed the link's secret. Somebody of the organisation without the secret learns nothing: a wrong secret and a read are the 404 of a call that does not exist. The right secret takes a participant's seat, and the secret is given back to the person now inside. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "description": "M5 (T9, K9, P4; \"Toplantılar (T9, K9)\"). A signed-in person opens a meeting by link: 201, the creator is its host and is handed the link's secret. Somebody of the organisation without the secret learns nothing: a wrong secret and a read are the 404 of a call that does not exist. The right secret takes a participant's seat, and the secret is given back to the person now inside. Written by m5-meetings.",
   "actors": {
     "alice": { "user": "alice" },
     "bob": { "user": "bob" },

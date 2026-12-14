@@ -39,8 +39,8 @@ public static class PushEndpoints
     /// <summary>
     /// Registers <see cref="PushEndpointServices"/> and push itself on this node (<see cref="PushRegistration.AddYankiPush"/>,
     /// with the realtime module's view of connections, <see cref="RealtimePushPresence"/>); called from
-    /// <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c>, because <c>Modules.cs</c> is the lead's (m5-integration may
-    /// move the call there).
+    /// <c>ChatEndpointsRegistration.AddYankiChatEndpoints</c>. <c>Modules.AddModules</c> names push on its own line too
+    /// (m5-integration); both calls are idempotent, and a test host that composes the chat endpoints alone keeps push.
     /// </summary>
     public static IServiceCollection AddYankiPushEndpoints(this IServiceCollection services)
     {

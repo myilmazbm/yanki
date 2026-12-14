@@ -1,12 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Yanki.Cluster.V1;
 using Yanki.Core.Calls;
-using Yanki.Core.Configuration;
 using Yanki.Core.Ids;
-using Yanki.Core.Push;
 using Yanki.Realtime.Hub.Inbound;
 using Yanki.Protocol.V1;
 using Yanki.Realtime.Connections;
@@ -198,8 +195,7 @@ public sealed class CallHintTests
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var keys = new FlakyKeyStore();
         await using ServiceProvider services = new ServiceCollection()
-            .AddSingleton(Options.Create(new PushOptions { Enabled = true }))
-            .AddSingleton<IWebPushKeyStore>(keys)
+            .AddSingleton<ICallWelcomeSource>(keys)
             .BuildServiceProvider();
         var announcement = new CallAnnouncement(services, time, NullLogger.Instance);
 
@@ -215,15 +211,17 @@ public sealed class CallHintTests
         Assert.Equal(good, (await announcement.GetAsync(CancellationToken.None)).WebPushPublicKey);
     }
 
-    private sealed class FlakyKeyStore : IWebPushKeyStore
+    private sealed class FlakyKeyStore : ICallWelcomeSource
     {
         public bool Fail { get; set; }
 
         public TaskCompletionSource Failed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ValueTask<WebPushKeyPair?> GetAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public bool CallsAvailable => true;
 
-        public ValueTask<byte[]?> GetPublicKeyAsync(CancellationToken cancellationToken)
+        public bool WebPushOperable => true;
+
+        public ValueTask<byte[]?> GetWebPushPublicKeyAsync(CancellationToken cancellationToken)
         {
             if (Fail)
             {
@@ -236,7 +234,6 @@ public sealed class CallHintTests
             return ValueTask.FromResult<byte[]?>(key);
         }
 
-        public Task SetAsync(WebPushKeyPair pair, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private static CallHintPublisher Publisher(DeliveryTestKit kit) => new(kit.Delivery, kit.TimeProvider, NullLogger<CallHintPublisher>.Instance);

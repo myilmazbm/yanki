@@ -85,7 +85,7 @@ internal static partial class CallJobsLog
 public sealed class CallJobsMetrics : IDisposable
 {
     /// <summary>The meter's name.</summary>
-    public const string MeterName = "Yanki.CallJobs";
+    public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.CallJobs;
 
     /// <summary>Counter, <c>{pass}</c>: passes by <c>job</c> and <c>result</c> (<c>ok</c>, <c>failed</c>, <c>overrun</c>).</summary>
     public const string Passes = "yanki.calls.jobs.passes";

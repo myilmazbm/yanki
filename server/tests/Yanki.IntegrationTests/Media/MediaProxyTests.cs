@@ -428,8 +428,15 @@ public sealed class MediaProxyTests : IAsyncLifetime, IDisposable
             services =>
             {
                 services.AddSingleton(keys);
-                services.AddYankiMediaProxy();
                 more?.Invoke(services);
+            },
+            static services =>
+            {
+                // The product's media node probe (m5-integration registers the media module) would ask the fake upstream
+                // for its rooms and read the key: these tests count what reaches the media node through the proxy.
+                ServiceDescriptor probe = services.Single(static d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService)
+                    && d.ImplementationFactory?.Method.ReturnType == typeof(RoleGatedHostedService<Yanki.Media.Nodes.MediaNodeProber>));
+                services.Remove(probe);
             },
             [
                 $"Yanki:Media:Nodes:0:Name={Node}",
@@ -439,8 +446,7 @@ public sealed class MediaProxyTests : IAsyncLifetime, IDisposable
                 .. settings,
             ]);
 
-        // The lead's mapping line in Modules.MapModules (api nodes, after UseWebSockets).
-        app.MapYankiMediaProxy();
+        // The proxy is the product's (Modules registers it and maps it on api nodes after UseWebSockets).
         await app.StartAsync();
         return app;
     }

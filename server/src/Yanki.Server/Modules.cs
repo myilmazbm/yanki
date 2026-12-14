@@ -11,13 +11,18 @@ using Yanki.Files;
 using Yanki.Files.Scanning;
 using Yanki.Files.Sweeping;
 using Yanki.Identity;
+using Yanki.Media;
+using Yanki.Media.Proxy;
+using Yanki.Push;
 using Yanki.Realtime;
 using Yanki.Realtime.Cluster;
 using Yanki.Realtime.Sessions;
 using Yanki.Search;
 using Yanki.Search.Hosting;
+using Yanki.Server.CallJobs;
 using Yanki.Server.Diagnostics.Metrics;
 using Yanki.Server.Endpoints.Admin;
+using Yanki.Server.Endpoints.Calls;
 using Yanki.Server.Endpoints.Chat;
 using Yanki.Server.Endpoints.Ops;
 using Yanki.Server.Endpoints.Search;
@@ -34,7 +39,8 @@ namespace Yanki.Server;
 /// <see cref="MapModules"/>. Wired: Yanki.Data, Yanki.Realtime, Yanki.Identity, (M2) the chat module (business rules in
 /// Yanki.Core/Chat, HTTP endpoints in Endpoints/Chat) and (M3, m3-contracts-seams) the wave-1 modules: teams, users,
 /// search (index, node, endpoint, mesh service), operations and the admin panel; (M4) the files module with its check
-/// job, sweeper and file messages. Owned by the lead since wave 0 of M3.
+/// job, sweeper and file messages; (M5, m5-integration) calls with meetings, media, the signalling proxy, the call jobs,
+/// push and the push relay. Owned by the lead since wave 0 of M3.
 /// </summary>
 /// <remarks>
 /// Role gating (docs/configuration.md "Roller"): every module registers its services on every node (an
@@ -101,6 +107,28 @@ public static class Modules
         builder.Services.AddYankiFileSweeper(builder.Configuration);
         builder.Services.AddYankiFileMessages();
 
+        // M5 (m5-integration): calls, meetings, media, the signalling proxy, the call jobs and push, in the order they need
+        // each other. Like every module above they register on every node; what runs is gated by role (docs/configuration.md
+        // "Roller", the M5 rows): the jobs, the media node probe, the webhook's dispatcher, the membership step, the hints'
+        // repair and the push rule on api nodes only; their routes on nodes that serve clients only (MapModules).
+        //   - The settings first, bound here like the chat and cluster options above (m5-schema left them in AddYankiData).
+        //   - The call module after the realtime module and after the chat endpoints: the meetings' membership step wraps
+        //     the node's IChatEventSink and refuses at registration when none is there yet; no module below registers a
+        //     sink (one registered later would replace the wrapper, and the membership step then refuses to start).
+        //   - The media module after the data module and the call module: placement needs the call store.
+        //   - The signalling proxy's services (its route maps on api nodes after UseWebSockets, MapModules).
+        //   - The call jobs after calls and media: the ring and reconciliation passes read both.
+        //   - Push: the rule, the sender, the announcement's availability (AddYankiPushEndpoints, with the chat endpoints,
+        //     registers it too; idempotent). The relay's client is the cluster registration's (AddYankiRealtime).
+        builder.Services.AddYankiMediaOptions(builder.Configuration);
+        builder.Services.AddYankiPushOptions(builder.Configuration);
+        builder.Services.AddYankiCalls();
+        builder.Services.AddYankiMedia();
+        builder.Services.AddYankiMediaProxy();
+        builder.Services.AddYankiCallJobs();
+        builder.Services.AddYankiPush();
+        builder.Services.AddYankiCallWelcome();
+
         // M5 (m5-push-relay): the relay's gate and service (served where HostingPlan.RelayListener).
         PushRelayHosting.AddRelay(builder.Services, builder.Configuration);
 
@@ -141,6 +169,10 @@ public static class Modules
             app.MapYankiSearch();
             app.MapYankiOps();
             app.MapYankiAdminM3();
+
+            // M5 (m5-integration): the signalling proxy, everything under /media (T7), after UseWebSockets above. The call,
+            // meeting, device, push and media webhook routes are the chat endpoints' (MapYankiChat).
+            app.MapYankiMediaProxy();
         }
 
         if (plan.MeshListener)

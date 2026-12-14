@@ -92,12 +92,12 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
     public async Task The_media_webhook_takes_no_session()
     {
         // m5-livekit filled it: LiveKit's signature is its authentication, not a session (docs/protocol.md "Medya webhook'u").
-        // An anonymous request reaches the body: 503 while the media module is not wired on the node (AddYankiMedia, the
-        // lead's Modules line), 404 for a node that is not configured once it is; never 401 and no longer 501.
+        // An anonymous request reaches the body: the product registers the media module (m5-integration), so a node name
+        // that is not configured is 404; never 401 and no longer 501.
         using HttpClient anonymous = factory.CreateClient();
         using HttpResponseMessage answer = await SendAsync(anonymous, "POST", "/internal/livekit/webhook/media-1");
 
-        Assert.Contains(answer.StatusCode, (HttpStatusCode[])[HttpStatusCode.ServiceUnavailable, HttpStatusCode.NotFound]);
+        Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
     }
 
     private WebApplicationFactory<Yanki.Server.Program> WithSession() =>

@@ -166,6 +166,16 @@ export class ReferenceCalls {
     return this.calls.get(callId)?.node;
   }
 
+  /**
+   * The person who started call `callId` of conversation `conversationId`, for the push
+   * notification's content ("Cihazlar ve web push (T15)": the caller's name); `undefined` when the
+   * call does not exist or belongs to another conversation. Membership is the caller's to check.
+   */
+  starterOf(conversationId: string, callId: string): string | undefined {
+    const call = this.calls.get(callId.toLowerCase());
+    return call?.conversationId === conversationId ? call.startedBy : undefined;
+  }
+
   // ---------------------------------------------------------------------------------------
   // Routes
   // ---------------------------------------------------------------------------------------
@@ -633,11 +643,15 @@ export class ReferenceCalls {
 
   /**
    * The server's re-announcement (T1 d (i)): every live call with a ringing row is announced again
-   * to its ringing people, with the same version and the ring's time left now.
+   * to its ringing people, with the same version and the ring's time left now. A ring whose deadline
+   * has passed is not announced again (the real server's ring pass ends it instead; nothing
+   * announces a ring whose time is over): it waits for the deadline's own transition.
    */
   reannounce(): void {
+    const now = this.host.now();
     for (const call of this.calls.values()) {
       if (call.state === 'ended') continue;
+      if (call.ringDeadline !== undefined && now >= call.ringDeadline) continue;
       const ringing = [...call.rows.values()].filter((r) => r.state === 'ringing');
       for (const row of ringing) this.host.hint(this.hintFrame(call, row), [row.userId]);
     }

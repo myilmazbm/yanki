@@ -1,0 +1,313 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (T3; \"Arama uçları\": whoever cannot see the call gets the same 404 on every route, never 403). carol is not a member of alice and bob's DM while a call rings in it: her start in that conversation, her read of the call, her answer and her join are each 404 not_found, the same answer as for a call that does not exist; her list is empty and nothing of the call reaches anyone because of her. Written by m5-integration.",
+  "actors": {
+    "alice": {
+      "user": "alice"
+    },
+    "bob": {
+      "user": "bob"
+    },
+    "carol": {
+      "user": "carol"
+    }
+  },
+  "seed": {
+    "users": [
+      "alice",
+      "bob",
+      "carol"
+    ],
+    "conversations": [
+      {
+        "name": "d",
+        "type": "dm",
+        "members": [
+          "alice",
+          "bob"
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005801",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:alice}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c33"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:alice}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "c2s",
+      "json": {
+        "rid": "0190f0a1-0000-7000-8000-700000005802",
+        "hello": {
+          "protoVersion": 1,
+          "token": "{{token:bob}}",
+          "deviceId": "5a3c9e2b-1f44-4c8a-9d21-7e6b0f1a2c34"
+        }
+      }
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "json": {
+        "id": "…",
+        "welcome": {
+          "sessionId": "…",
+          "userId": "{{user:bob}}",
+          "nodeId": "…",
+          "serverTime": "…",
+          "heartbeatIntervalMs": 25000,
+          "featureLevel": 5,
+          "limits": {
+            "callsEnabled": true
+          }
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{conv:d}}/calls",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005811",
+          "mode": "ring"
+        }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "call": {
+            "id": "{{bind:call}}",
+            "kind": "CALL_KIND_DIRECT",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "startedAt": "…",
+            "conversationId": "{{conv:d}}",
+            "ringDeadline": "…",
+            "seat": {
+              "state": "CALL_PARTICIPANT_STATE_JOINED",
+              "role": "participant",
+              "requestId": "0190f0a1-0000-7000-8000-700000005811"
+            }
+          },
+          "media": {
+            "url": "…",
+            "token": "…"
+          },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:d}}",
+            "kind": "CALL_KIND_DIRECT",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_JOINED",
+            "seatRequestId": "0190f0a1-0000-7000-8000-700000005811",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:d}}",
+            "kind": "CALL_KIND_DIRECT",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ringRemainingMs": "…",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "bob",
+      "dir": "s2c",
+      "unordered": [
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:d}}",
+            "kind": "CALL_KIND_DIRECT",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ownState": "CALL_PARTICIPANT_STATE_RINGING",
+            "seatRequestId": "{{absent}}",
+            "ringRemainingMs": "…"
+          }
+        },
+        {
+          "id": "…",
+          "callHint": {
+            "callId": "{{ref:call}}",
+            "conversationId": "{{conv:d}}",
+            "kind": "CALL_KIND_DIRECT",
+            "state": "CALL_STATE_RINGING",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "ringRemainingMs": "…",
+            "ownState": "{{absent}}",
+            "seatRequestId": "{{absent}}"
+          }
+        }
+      ]
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conversations/{{conv:d}}/calls",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005821",
+          "mode": "ring"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls/{{ref:call}}"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/accept",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005822"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:call}}/join",
+        "json": {
+          "requestId": "0190f0a1-0000-7000-8000-700000005823"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls/0190f0a1-0000-7000-8000-700000005899"
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "title": "…",
+          "status": 404,
+          "code": "not_found"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/calls"
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "calls": [],
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "alice",
+      "dir": "barrier"
+    },
+    {
+      "actor": "bob",
+      "dir": "barrier"
+    }
+  ]
+}

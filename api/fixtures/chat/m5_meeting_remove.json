@@ -1,7 +1,7 @@
 {
   "format": 2,
   "featureLevel": 5,
-  "description": "M5 (T5, T9; \"Koltuk\", \"Çıkarılan dışarıda kalır\"). bob joins alice's link meeting and his connection is told his seat (a person's own hint: a link meeting has no conversation). alice removes him: his connection is told REMOVED, with no seat, and from then on neither the link nor \"where is my call\" gives him a seat or a token: 403 call_removed. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "description": "M5 (T5, T9; \"Koltuk\", \"Çıkarılan dışarıda kalır\"). bob joins alice's link meeting and his connection is told his seat (a person's own hint: a link meeting has no conversation). alice removes him: his connection is told REMOVED, with no seat, and from then on neither the link nor \"where is my call\" gives him a seat or a token: 403 call_removed. Written by m5-meetings.",
   "actors": {
     "alice": { "user": "alice" },
     "bob": { "user": "bob" }
