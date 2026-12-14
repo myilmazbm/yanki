@@ -261,7 +261,11 @@ internal static class PushRelayHosting
             {
                 ServerCertificate = certificate.Certificate,
                 ClientCertificateMode = ClientCertificateMode.RequireCertificate,
-                CheckCertificateRevocation = true,
+
+                // A subject counts only with a known, good revocation status, so it is fetched then; a pin needs none (the
+                // pin is withdrawn by removing it), and a DMZ relay, which goes out on TCP 443 only, usually cannot reach
+                // the inner CA's lists: fetching them for every connection would only stall it.
+                CheckCertificateRevocation = (push.Relay?.AllowedClientSubjects ?? []).Length > 0,
                 ClientCertificateValidation = (peer, chain, errors) =>
                 {
                     MeshPeerVerdict verdict = policies.InnerNodes.Evaluate(peer, chain, errors, MeshCertificatePurpose.Client);

@@ -3779,7 +3779,9 @@ sunmaz).
   bu sertifikayı açılışta yükler; yüklenemiyorsa açılmaz. Aktarıcı iç düğümleri
   `Yanki:Push:Relay:AllowedClientThumbprints` ile tanır. **DMZ'de parmak izi önerilir**: aktarıcının dışarısı yalnız TCP
   443'tür, iç yetkilinin iptal listelerine (çoğu zaman `http://`, 80) ulaşamaz; özneyle tanıma hatasız zincir ve bilinen
-  iptal durumu ister, orada reddeder. Sabitleme iptal durumunun bilinmemesini bağışlar.
+  iptal durumu ister, orada reddeder. Yalnız parmak izleri yazılıysa aktarıcı iptal listesi hiç aramaz (her bağlantıda
+  boşuna beklerdi); sabitlenen bir sertifika listeden çıkarılarak geri alınır. Özne yazılıysa aktarıcı iptal listesini
+  arar ve ulaşabilmelidir.
 - **Hizmet hesabı.** Aktarıcı makinesi çoğu zaman etki alanı üyesi değildir, gMSA kullanılamaz. `Install-Yanki.ps1
   -Roles push-relay` hizmeti `NT AUTHORITY\LocalService` ile kurar (parolasız, yerel ve en az yetkili yerleşik hesap;
   ağda anonim görünür, aktarıcının Windows kimliğiyle kimliğini doğrulayacağı bir yer yoktur), veri klasörüne yazma ve

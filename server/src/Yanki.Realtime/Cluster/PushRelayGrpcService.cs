@@ -64,7 +64,7 @@ public sealed class PushRelayGrpcService : PushRelayService.PushRelayServiceBase
 
         HttpContext http = context.GetHttpContext();
         var peer = http.Connection.ClientCertificate;
-        MeshPeerVerdict verdict = _policies.InnerNodes.Evaluate(peer, chain: null, SslPolicyErrors.None, MeshCertificatePurpose.Client);
+        MeshPeerVerdict verdict = Judge(peer);
         if (!MeshPeerCertificatePolicy.IsAccepted(verdict))
         {
             string thumbprint = peer?.Thumbprint ?? "-";
@@ -97,6 +97,25 @@ public sealed class PushRelayGrpcService : PushRelayService.PushRelayServiceBase
             _time.GetUtcNow().AddMilliseconds(request.DeadlineMs));
         PushDelivery delivery = await _gate.SendAsync(push, context.CancellationToken);
         return ToResponse(delivery);
+    }
+
+    /// <summary>
+    /// The connection's certificate judged again, without a network fetch: the listener's TLS callback already applied
+    /// the revocation rule to this connection, and a DMZ relay usually cannot reach the inner CA's revocation lists (a
+    /// fetch on every call would stall it). Identity, validity, usage and the chain itself are judged here as there.
+    /// </summary>
+    private MeshPeerVerdict Judge(System.Security.Cryptography.X509Certificates.X509Certificate2? peer)
+    {
+        if (peer is null)
+        {
+            return MeshPeerVerdict.Missing;
+        }
+
+        using var chain = new System.Security.Cryptography.X509Certificates.X509Chain();
+        chain.ChainPolicy.RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck;
+        chain.ChainPolicy.ApplicationPolicy.Add(new System.Security.Cryptography.Oid(MeshPeerCertificatePolicy.ClientAuthenticationOid));
+        SslPolicyErrors errors = chain.Build(peer) ? SslPolicyErrors.None : SslPolicyErrors.RemoteCertificateChainErrors;
+        return _policies.InnerNodes.Evaluate(peer, chain, errors, MeshCertificatePurpose.Client);
     }
 
     /// <summary>
