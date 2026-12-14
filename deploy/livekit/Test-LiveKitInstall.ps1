@@ -269,7 +269,7 @@ function Write-NodeConfig {
     $yaml = $yaml.Replace('"<C:\\Program Files\\LiveKit\\turn-cert.pem>"', (& $quote $Cert))
     $yaml = $yaml.Replace('"<C:\\Program Files\\LiveKit\\turn-key.pem>"', (& $quote $Key))
     $yaml = $yaml.Replace('"<yanki>": "<api-secret-at-least-32-chars>"', "`"yanki`": `"$secret`"")
-    $yaml = $yaml.Replace('api_key: "<yanki>"', 'api_key: "yanki"').Replace('"<https://yanki.corp/internal/livekit/webhook>"', (& $quote $WebhookUrl))
+    $yaml = $yaml.Replace('api_key: "<yanki>"', 'api_key: "yanki"').Replace('"<https://yanki.corp/internal/livekit/webhook/media-01>"', (& $quote $WebhookUrl))
     [IO.File]::WriteAllText($ConfigPath, $yaml, (New-Object System.Text.UTF8Encoding($false)))
     return @($yaml -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '"<[^"]*>"' }).Count
 }
