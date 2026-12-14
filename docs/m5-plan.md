@@ -597,6 +597,12 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapı, bağlantı başına kısa süreli bir sınır tutup altındakini düşürür (bağlantının ömrü boyunca konuşma başına sınır
   50 bin bağlantıda bellek ister: önerilmez), ya da protokol yeniden oynatma penceresinde "en az bir kez" der ve araç o
   pencereyi ayrı sayar. Sıcak yoldur; makine ayrılmışken ölçülür.
+  *Sonuç (aynı gün, `m5-replay-duplicates`):* kayıtlar okundu ve bu madde düzeltildi: bu, yeni bulunmuş bir kusur
+  değildir. M2'nin kaos kaydı bu tekrarı adıyla yazmış ve "ürüne bağlantı başına taban eklenmez" kararını vermişti;
+  M2 de M3 de "bağlantı, oynatma sınırının altındaki canlı olayı bir daha almaz" diye söz vermemişti. Sunucu
+  değişmedi. Protokolün kapı paragrafı artık açıkça söyler; yük aracı bu tekrarı kendi adıyla sayar ve koşuyu
+  düşürmez (başka her tekrar düşürür); çekirdekte bir test, eski bir canlı kopyanın hiçbir mesajı, konuşma satırını,
+  okunmamış ya da başlık durumunu değiştirmediğini ve mesaj düzeyinde olay çıkarmadığını sabitler.
 - **P35. Odadan düşürmenin nedeni kararın etkisinde taşınır (2026-12-14).** `m5-meetings` yayın izni geri alınan
   webinar yardımcı sunucusunu "odadan çıkar" listesine koyup iptal yazan çıkarmayı bekliyordu (P28); bu arada birleşen
   `m5-calls-jobs` nedeni kişinin satırından okuyordu (P30/P31: yalnız "çıkarıldı" satırı iptal yazar). Birleşik ağaçta
@@ -621,6 +627,16 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   odadan iptalle düşer, koltuğu ve istek kimliği kalır, istemci aynı kimlikle aramasının yerini sorar ve izleyici
   belirteci alır (belirteçlerin reddedildiği iki saniye boyunca saniyede bir yineler). Sessize almanın yarışı (yetkisi
   o anda geri alınan yardımcı sunucu bir kez sessize alabilir) kabul edilmiştir: kalıcı bir şey değişmez.
+- **P37. Üyeliği biten kişinin iptali tek denemeye bağlı kalmaz; son çalan kişi konuşmadan çıkınca arama "reddedildi"
+  biter (2026-12-14).** `m5-meetings-merge`'in incelemesinden. (a) Konuşmadan ayrılan oturan kişinin odadan
+  düşürülmesi iptalle bir kez denenir; o çağrı medya düğümüne ulaşmazsa satır artık "ayrıldı"dır ve mutabakat koltuğu
+  olmayan bağlantıyı yalnız keser (P30), iptal bir daha yazılmaz. Karar: konuşmaya bağlı bir aramada, koltuğu olmayan
+  ve kişisi o konuşmanın üyesi olmayan bağlantı her bulunduğunda iptalle düşürülür; öteki herkesin koltuksuz
+  bağlantısı bugünkü gibi yalnız kesilir. Üyelik okuması tek anahtar aramasıdır ve yalnız koltuksuz bağlantı için
+  yapılır. (b) Üyeliğin bitmesi çalan satırı "reddedildi" yapıyor ama çalacak kimse kalmayan aramayı "cevapsız"
+  bitiriyordu; son reddin bitirdiği arama ise "reddedildi" biter. Karar: tek kural, son reddin yolu. (c) P28'in ikinci
+  kalkanının testi (geri alması medya düğümüne ulaşmayan yardımcı sunucu) kalkanı kuran `m5-calls-jobs-finish`
+  birleşene dek atlanır. Üçü de `m5-calls-shields`'tedir; iki paket `main`'e girince başlar.
 
 ## 4. İş paketleri
 
@@ -1129,6 +1145,32 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   raporundadır; düzey 5 akış düzeneği arama deposu kaydedilmeden kurulamıyor (medya modülü onu ister). *`m5-lab`'a:*
   aktarıcı `doctor` atlanarak kurulur; sahip çıkışa izin vermeden aktarıcıda `doctor`, gerçek abonelik ve gerçek
   push yoktur; izin gelince push hizmetlerinin kök sertifikalarının aktarıcı makinede bulunduğu denetlenir.
+- **`main` doğrulandı ve gönderildi (2026-12-14 16:41Z, `f4d70a0f`; aktarıcı birleşmiş hâliyle).** .NET 2.307 test ve
+  21 atlanan (sözleşme 159, bütünleştirme 998, arama 103, birim 968, yük araçları 79); istemci denetimleri; web 45
+  akış; ilk yük 249,59 / 250 kB; kabuk 90 ve 90 test. Kalan yok. Gönderim öncesi taramada işletim belgesinin örnek
+  adresleri (iç ağ ve DMZ örnekleri) görüldü: depodaki kurulum betiklerinde M4'ten beri duran belge örnekleridir.
+- **`m5-meetings-merge` birleşti: toplantılar `main`'de (2026-12-14, `6cd434f2`).** P35 ve P36 kuruldu. Etkiler iki
+  liste taşır (iptalle düşürülenler, iptalsiz kesilenler) ve dağıtım satıra bakmaz; ilk birleştirmede düşen webinar
+  testi geçer. Konuşmadan ayrılan oturan kişi "ayrıldı", çalan kişi "reddetti" olur (ona cevapsız arama bildirilmez);
+  yalnız sunucunun çıkarması kalıcıdır. Üyelik adımı kişiyi almadan önce üyeliği yeniden okur (araya giren geri
+  ekleme ve katılma korunur); mutabakat, kartların kurtarılmasından sonra ve geçişin kendi payı içinde, tek küme
+  ifadesiyle kalıcı güvencedir (ifade her canlı satırın üyeliğini arar, bütün üyelikleri taramaz: 400 canlı arama ve
+  1.600 canlı satırda ~3.500 okuma, ~2,6 ms; paylaşılan makinede, tanılama). Eski tabandan gelen bir P20 hatası
+  düzeltildi: bağlantıyla toplantı yerleşiminden önce duyuruluyor, yani kimseye duyurulmuyordu. İşletim belgesinde
+  toplantıların paragrafı ve olay tablosu (5200–5206) arama işlerinin sonunda, 21. bölümden önce durur. Birleşik
+  ağaçta derleme uyarısız; arama, toplantı, medya ve push testleri geçti (110 ve 77); paket bütün takımları koşamadı
+  (bayrak hep başkalarındaydı, P32): onun koşusu liderin `main` doğrulamasıdır. Açık kalan üç nokta P37'dir.
+  *İstemci paketlerine:* geri almada ipucu "katıldı" ve aynı istek kimliğiyle gelir, LiveKit düşürür; istemci aynı
+  kimlikle yer sorar. Üyelik bitince ipucu "ayrıldı" ya da "reddetti"dir ve katılma, kişi yeniden üye olana dek 404
+  yanıtlar; "çıkarıldınız" artık yalnız sunucunun çıkarmasıdır. *`m5-admin-media`'ya:* "çıkarıldı" satırı her zaman
+  çıkaranı taşır.
+- **`m5-replay-duplicates` birleşti (2026-12-14).** P34'ün sonucu yukarıdadır. *Liderin kararları:* (1) çekirdek,
+  değişiklik getirmeyen bir kopyada da "konuşma değişti" sinyalini verir ve gelen her mesaj çerçevesinde gönderenin
+  "yazıyor" göstergesini kapatır (eski kopya dahil): görünümler aynı kalır, bildirim yalnız büyüyen son sıra
+  numarasına bakar; bilinen ve zararsız olarak kabul edilir, çekirdeğin 36 kB'lik bütçesi bunun için harcanmaz;
+  (2) kaos değerlendirmesi yeni sayacı henüz okumaz: `m5-measure` onu rapora "bildirilen sayı" olarak ekler ve
+  düzenleme senaryosunun dalga içi muafiyetinin hâlâ gerekip gerekmediğine bakar; (3) aynı bağlantıda bir
+  `ResyncRequired`'dan sonra gelen tekrar hata sayılmaya devam eder (protokol orada sınır vermez).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
