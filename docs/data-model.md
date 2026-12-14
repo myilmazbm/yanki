@@ -638,10 +638,10 @@ satırı okunur (bitmiş mi, bu konuşmanın mı, gönderen başlatan mı, kart 
 harcamaz), en son mesaj eklenir: tür 3, gövde NULL, kart `metadata`'da, `client_msg_id` başlatan ile aramadan türetilen anahtar
 (sürüm 8 UUID: sabit bir alan adı, başlatanın ve aramanın kimliğinin SHA-256'sı). Başlatanın istemcisi o anahtarı önce kendi
 bir mesajı için kullandıysa kart, sürecin UUIDv7 kaynağından yeni bir anahtar alır: kartı tek yapan anahtar değil, arama
-satırıdır (protokolün kartı türetilen anahtara bağlayan cümlesiyle bu fark liderin kararını bekler). Üyelik kanıtı
+satırıdır; türetilen anahtar boşsa kullanılır (`docs/m5-plan.md` P31 (b); protokol de böyle söyler). Üyelik kanıtı
 istenmez; `conversation_members`'a dokunulmaz (kimsenin okuma imleci ve anma sayacı oynamaz, P12). Kilit sırası
-`conversations` → `calls`'tır (aramalar sonda). Arşiv denetlenmez: kart, arşivden önce başlamış bir aramanın sunucu kaydıdır
-(yazarın seçimi; plan ve protokol söylemez, liderin kararını bekler). Düzenleme partisi türü 3 olan mesajı gönderenin koduyla
+`conversations` → `calls`'tır (aramalar sonda). Arşiv denetlenmez: kart arşivlenmiş konuşmaya da yazılır; kart olanın
+kaydıdır ve arşivleme geçmişi değiştirmez (`docs/m5-plan.md` P31 (a)). Düzenleme partisi türü 3 olan mesajı gönderenin koduyla
 reddeder (`NotSender` → `FORBIDDEN`).
 
 **Arama işleri** (`m5-calls-jobs`). `jobs` tablosunda yinelenen iş yoktur: iki zincir (`call-ring` ve `call-reconcile`) her
@@ -650,6 +650,31 @@ aralık sonrasına ekler. Kümede zincir başına tek iş, bekleyen ya da koşan
 iki saniyede bir (mutabakatta on) bayat talebi bırakır ve zinciri "önerir" (anahtarla ekleme: iş varken hiçbir şey eklemez).
 Çalma zinciri üç saniyede bir geçiş, günde ~28.800 tamamlanmış satır; mutabakat otuz saniyede bir, ~2.880; ikisi de
 `jobs`'un saklama süpürmesiyle silinir. Yeni sütun ve indeks yoktur.
+
+Çalma geçişinin okuması (`SELECT TOP (@max) id, ring_deadline, version FROM calls WHERE state < 2 AND ring_deadline IS NOT
+NULL ORDER BY ring_deadline`) süzgeçli `IX_calls_ringing`'in sıralı taramasıdır (`Top` → `Index Scan IX_calls_ringing`, önbellekteki
+plandan): yalnız çalan aramaların satırlarını okur, boşken 0, 300 çalan aramada 4 mantıksal okuma. *Ölçüm* (`m5-calls-jobs-finish`,
+tanısal; 2026-12-14, paylaşılan makine, 32 mantıksal işlemci, başka paketlerin derlemeleri yanında; SQL Server 2025 Express
+LocalDB; her tur kendi `yanki_test_` veritabanında, testlerin şema aracıyla kurulup sonra silinen, boş başlayan; bedel
+`dm_exec_query_stats`'ın o veritabanına ait planlarından, süre istemcide; medya tarafı küçük bir yerine-koyucudur, duyurular
+kaydedilir, ağa gitmez; dört tur, sıra sonra–önce–sonra–önce, "önce" düzenleme partisinin kartı reddeden tek satırı olmadan):
+boş çalma geçişi 1 ifade, 0 okuma, 8–13 µs CPU, p50 0,14–0,18 ms; boş mutabakat geçişi 2 ifade, 0 okuma, 19–30 µs, p50 0,31–0,39
+ms. Boş kümenin dakikası iki zincir için (geçişler, talepler, bayat talep bırakma ve zinciri önerme): tek `api` düğümünde 252
+ifade, ~1.480 okuma, 8,4–9,2 ms CPU; iki düğümde 414 ifade, ~2.170 okuma, 14,5–15,3 ms. Bu boş küme bedeli P36'dan öncedir:
+`m5-meetings`'in her mutabakat geçişine eklediği küme tabanlı üyelik ifadesi (`CallMembershipBackstop`, dakikada iki kez)
+ölçülmedi ve bu sayılara eklenir. 300 çalan aramada yeniden duyuru geçişi
+274 ifade, 1.226 okuma, 6,7–7,0 ms CPU, süre p50 8,8–9,1 ms, en kötü 25–29 ms (20 geçiş); 300 çalmanın süresi dolan geçişi
+(300 bitiş ve 300 kart) 127–136 ms, 3.301 ifade, ~14.950 okuma, ~110 ms CPU (dördüncü turda planlar önbellekten düştü, bedeli
+okunamadı). Kart yazımı sıradan gönderimin yanında, aynı nüfusta sırayla: kart 6 ifade, 20,8 okuma, 89–107 µs CPU, p50
+0,30–0,43 ms; gönderim 4 ifade, 14,5 okuma, 57–65 µs, p50 0,30–0,40 ms. Düzenleme (kartı reddeden satırla / satırsız): 7 ifade,
+20,0–20,3 okuma her iki biçimde, CPU sonra 91–99 µs, önce 93–99 µs, p50 0,32–0,36 / 0,33–0,36 ms; yanındaki gönderim iki biçimde
+de 14,5 okuma ve 57–65 µs: eklenen satırın ölçülebilir bir bedeli yoktur, gönderim kıpırdamadı. *Yeniden duyurunun aralığı*:
+geçişler arası 3 sn, ardılın alınması en çok bir yoklama (1 sn), artı geçişin kendi süresi, artı birden çok `api` düğümünde
+düğümlerin saat farkı (geçişi bitiren düğüm ardılın zamanını kendi saatinden yazar, alan düğüm kendi saatiyle karşılaştırır);
+tek düğümde ölçülen geçişle en kötü ~4,03 sn, sözleşmenin 5 sn'lik sınırının (`CallContract.MaxReannounceSeconds`) içinde.
+Sınır geçiş ile saat farkı birlikte bir saniyeyi aşarsa kaçar: bu ölçüm tek düğümlüdür (saat farkı yok) ve duyuruların ağ
+yayınını içermez (kayıt yerine-koyucusuna gider); binlerce çalan arama, yavaş bir yayın ya da saatleri bir saniyeye yakın
+ayrışmış düğümler bu payı tüketir; `m5-integration`'ın yük koşusunda, çok düğümlü bir durumla, okunmalıdır.
 
 **"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
 bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:

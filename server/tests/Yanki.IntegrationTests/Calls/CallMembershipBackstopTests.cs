@@ -85,11 +85,11 @@ public sealed class CallMembershipBackstopTests(YankiDatabaseFixture fixture) : 
 
     /// <summary>
     /// P28's second shield (docs/m5-plan.md P28, the m5-calls-jobs entry of section 4): when the demotion's drop does not
-    /// reach the media node, the reconciliation closes publishing on the viewer's seat. On this tree it does not: the pass
-    /// binds the still-connected publisher's session to the viewer's seat and leaves its permission as it is (the node's
-    /// listing carries no permission). This test describes the rule and is turned on by the package that builds it.
+    /// reach the media node, the reconciliation closes publishing on the viewer's seat: the first pass binds the
+    /// still-connected publisher's session to the viewer's seat, the second finds a viewer whose connection may publish
+    /// (the listing carries the permission) and switches publishing off.
     /// </summary>
-    [RequiresSqlServerFact(Skip = "P28's second shield is not built yet (m5-calls-jobs-finish): the reconciliation leaves a demoted viewer publishing.")]
+    [RequiresSqlServerFact]
     public async Task A_demoted_cohost_whose_drop_did_not_reach_the_node_loses_publishing_by_the_reconciliation()
     {
         await using var kit = new CallJobsKit(fixture, liveKit: true);

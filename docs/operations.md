@@ -3963,6 +3963,8 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   ve başka düğüme taşınmış aramanın iki geçişte görülen hayalet odası silinir. **Adı Yankı'nın bir araması olmayan oda
   sayılır, günlüğe yazılır ve olduğu gibi bırakılır**; `doctor`'ın sınama odaları sayılmaz. Yanıt vermeyen düğümün aramaları
   bu yüzden bitmez (taşıma ve sağlık yoklamasının işidir). Aynı geçiş, düğümüyle kaybolmuş arama kartlarını da yazar.
+  Kaybolan odayı istemcinin "aramam nerede" isteği de fark eder: arama başına üç saniyede bir medya düğümüne tek bir oda sorgusu,
+  oda yoksa aynı korumalı yoldan yeniden kurulur (hangisi önce gelirse; 5115).
 
 | Olay | Düzey | Ne zaman |
 |---|---|---|
@@ -3979,10 +3981,14 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 | 5110 | Warning | Bir fark uygulanamadı; sonraki geçiş yeniden dener |
 | 5111 | Warning | Çalma geçişi bir aramayı işleyemedi; geçiş öteki aramalarla sürer, sonraki geçiş yeniden dener |
 | 5112 | Warning | Mutabakat, oturumu biten bir koltuğu şimdi boşaltamadı; sonraki geçiş yeniden dener |
+| 5113 | Warning | Webinar'da izleyici koltuğundaki bir bağlantı yayın yapabiliyordu; yayın hakkı kapatıldı (eski bir belirteçle girilmiş olabilir; olmaması gerekir) |
+| 5114 | Information | Hiç yerleşmemiş, çalma süresi olmayan arama bir dakikadan sonra "başarısız" bitirildi (kimseye duyurulmamıştı) |
+| 5115 | Information | "Aramam nerede" isteği aramanın odasını düğümünde bulamadı; oda yeniden kuruldu (nereye kurulduğu yazılır) |
+| 5116 | Warning | Mutabakat hiç yerleşmemiş bir aramayı şimdi bitiremedi; sonraki geçiş yeniden dener |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,
-`room_recreated`, `room_deleted`, `foreign_room`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
+`room_recreated`, `room_deleted`, `foreign_room`, `viewer_publish_off`, `unplaced_ended`), `yanki.calls.cards` (`result`: `written`, `repeated`, `none`, `failed`).
 
 **Toplantılar ve konuşmadan çıkanlar** (`m5-meetings`; `Yanki.Server.Endpoints.Meetings`). Bir konuşmadan çıkan ya da çıkarılan
 kişi o konuşmanın süren aramasından çıkar (P19): koltuğu varsa ayrılmış sayılır, çalıyorsa çalması reddedilmiş gibi biter.

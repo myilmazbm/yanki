@@ -164,14 +164,15 @@ public sealed class PushHostTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         return session;
     }
 
+    /// <summary>A ringing call, placed (P20: the rule hears only of a placed call; PushRuleSourceTests has the unplaced one).</summary>
     private async Task<Guid> RingAsync(Guid conversation, Guid caller, Guid callee, CancellationToken ct)
     {
         Guid call = Guid.NewGuid();
         await PushTestNode.ExecuteAsync(
             fixture,
             """
-            INSERT INTO calls (id, conversation_id, kind, state, started_by, room_name, started_at, participant_count, version, outcome, webinar, ring_deadline)
-            VALUES (@id, @c, 0, 0, @caller, LOWER(CONVERT(nvarchar(36), @id)), SYSUTCDATETIME(), 1, 1, 0, 0, DATEADD(second, 30, SYSUTCDATETIME()));
+            INSERT INTO calls (id, conversation_id, kind, state, started_by, room_name, started_at, participant_count, version, outcome, webinar, ring_deadline, media_node, media_room_id)
+            VALUES (@id, @c, 0, 0, @caller, LOWER(CONVERT(nvarchar(36), @id)), SYSUTCDATETIME(), 1, 1, 0, 0, DATEADD(second, 30, SYSUTCDATETIME()), 'media-1', 'RM_push');
             INSERT INTO call_participants (call_id, user_id, state, invited_at, role) VALUES (@id, @caller, 2, SYSUTCDATETIME(), 0), (@id, @callee, 1, SYSUTCDATETIME(), 0);
             """,
             ct,

@@ -20,7 +20,8 @@ namespace Yanki.Server.CallJobs;
 /// seat whose session ended is taken out (<see cref="CallSeatSessionEndedEvent"/>, P1; the seat's connection is dropped
 /// without a revocation, P30); a call whose seat cannot be ended now is logged (5112) and the pass goes on. (2) The cards
 /// that are still missing (<see cref="CallCards.RecoverAsync"/>), before any media node, so a slow node that uses up the
-/// pass's budget cannot keep them waiting. (3) For each media node whose last probe found it healthy, its rooms and their
+/// pass's budget cannot keep them waiting; then P19's backstop (<see cref="CallMembershipBackstop"/>, one set-based statement
+/// and its own share of the budget). (3) For each media node whose last probe found it healthy, its rooms and their
 /// participants (<see cref="IMediaRooms.ListRoomsAsync"/>; a room that vanished between LiveKit's two listings is not in
 /// it), read after step 1's SQL, so a call placed meanwhile is not in our view and is left alone. A node that does not
 /// answer is skipped: a slow or dead node never ends a call here; that is the placement's and the health probe's
@@ -29,8 +30,8 @@ namespace Yanki.Server.CallJobs;
 /// its room is missing, or has another LiveKit id than ours (the node restarted between two probes and lost it): the room
 /// is made again with the call's current placement (<see cref="MediaPlacements.PlaceAsync"/>, P29; the same node unless
 /// another healthy one exists), never a reason to end the call; people who do not come back are found absent by the
-/// following passes. Only this pass re-creates a vanished room today: P29's other half ("where is my call" querying the
-/// room) waits for the lead's decision on a single-room query in <see cref="IMediaRooms"/>. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
+/// following passes. "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
+/// half); both take the same guarded path, so whichever comes first places the room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
 /// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
 /// is removed again with the revocation moment written (the same event: the state machine removes whoever is connected
 /// without a seat, and only a removed row revokes, P30); anyone else connected without a seat is dropped. Per seat not
@@ -46,10 +47,16 @@ namespace Yanki.Server.CallJobs;
 /// and node (5104), <b>left alone</b> (an operator may have made it); the room of a call that ended is deleted; the room
 /// of a live call placed on another node (a ghost after a move, on a node that came back) is deleted when it is seen in two
 /// passes in a row with the same LiveKit id (one pass alone could be a move between its room's creation and its record).
-/// A live call not placed yet is left alone (m5-calls-finish's).</para>
-/// <para><b>Not done (P28's second guard).</b> The node's listing (<see cref="MediaParticipantListing"/>) carries no
-/// permission, so a viewer's seat whose connection may publish cannot be seen here. LiveKit's <c>ListParticipants</c> already
-/// returns each participant's permission; reading it needs a field on that frozen Core record (the lead's decision).</para>
+/// The room of a live call not placed yet is left alone (its start may be placing it now); the call itself is not: the
+/// ring pass applies its ring deadline, and this pass ends one with no ring deadline after <see cref="UnplacedLimit"/>
+/// (P20, below).</para>
+/// <para><b>P28's second guard.</b> A webinar viewer's seat whose listed connection may publish
+/// (<see cref="MediaParticipantListing.CanPublish"/>) has publishing switched off (<see cref="IMediaRooms.SetCanPublishAsync"/>),
+/// counted and logged (5113), after the seat is read again (a promotion that committed since step 1 is not undone). It
+/// should never happen once a demotion drops the person and re-admits them with a viewer's token; if it does, somebody got
+/// in with an old publisher's token.</para>
+/// <para><b>P20.</b> A live call never placed and with no ring deadline (a meeting whose start died before its placement)
+/// is ended as failed once older than <see cref="UnplacedLimit"/>; a ringing one is the ring pass's (its deadline).</para>
 /// </remarks>
 internal sealed class CallReconcilePass(
     ICallStore store,
@@ -77,6 +84,13 @@ internal sealed class CallReconcilePass(
 
     /// <summary>How long after its end a call's card is left to the trigger before the recovery writes it.</summary>
     public static readonly TimeSpan CardGrace = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// P20: how long a live call with no ring deadline may stay unplaced before the pass ends it as failed: longer than a
+    /// placement takes (a room service attempt, its one retry, and the guarded record: seconds), so only a call whose start
+    /// died between its row and its placement is ended here.
+    /// </summary>
+    public static readonly TimeSpan UnplacedLimit = TimeSpan.FromMinutes(1);
 
     private readonly Lazy<IMediaRooms?> _rooms = new(() => services.GetService<IMediaRooms>());
     private readonly Lazy<MediaPlacements?> _placements = new(() => services.GetService<MediaPlacements>());
@@ -136,6 +150,7 @@ internal sealed class CallReconcilePass(
                 result.LiveCalls++;
                 CallSnapshot call = read.Call;
                 call = await EndSessionsAsync(call, read.EndedSeatSessions, result, cancellationToken);
+                call = await EndUnplacedAsync(call, now, result, cancellationToken);
 
                 if (call.IsLive && call.MediaNode is { } node && call.MediaRoomId is not null)
                 {
@@ -225,6 +240,41 @@ internal sealed class CallReconcilePass(
         return call;
     }
 
+    /// <summary>
+    /// P20: a live call that was never placed and has no ring deadline to end it (a meeting whose start died before its
+    /// placement) ends as failed once it is older than <see cref="UnplacedLimit"/>. The event's guard refuses it when a
+    /// request placed the call meanwhile. Announced to nobody, it gets no card, and its end reaches only its conversation.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "One call failing must not stop the pass; the next pass finds the call again.")]
+    private async Task<CallSnapshot> EndUnplacedAsync(CallSnapshot call, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+    {
+        if (!call.IsLive || call.MediaNode is not null || call.RingDeadline is not null || now - call.StartedAt <= UnplacedLimit)
+        {
+            return call;
+        }
+
+        Guid callId = call.CallId;
+        try
+        {
+            CallTransitionResult applied = await transitions.RunAsync(call, static _ => new CallPlacementFailedEvent(ExpectedNode: null), actor: null, veto: null, cancellationToken);
+            if (applied.Applied)
+            {
+                result.Differences++;
+                metrics.Action("unplaced_ended");
+                CallJobsLog.UnplacedEnded(logger, callId);
+            }
+
+            return applied.Call ?? call;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            string error = ex.GetType().Name;
+            CallJobsLog.UnplacedEndFailed(logger, callId, error);
+            return call;
+        }
+    }
+
     private async Task CompareNodeAsync(
         IMediaRooms rooms,
         string node,
@@ -254,7 +304,7 @@ internal sealed class CallReconcilePass(
             }
 
             matched.Add(name);
-            await CompareParticipantsAsync(call, node, room, now, result, cancellationToken);
+            await CompareParticipantsAsync(rooms, call, node, room, now, result, cancellationToken);
         }
 
         int foreign = 0;
@@ -301,7 +351,8 @@ internal sealed class CallReconcilePass(
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One call's difference failing must not stop the pass; the next pass finds it again.")]
-    private async Task CompareParticipantsAsync(CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
+    private async Task CompareParticipantsAsync(
+        IMediaRooms rooms, CallSnapshot call, string node, MediaRoomListing room, DateTime now, ReconcileResult result, CancellationToken cancellationToken)
     {
         var source = new MediaEventSource(node, room.RoomId, call.CallId);
         var present = new HashSet<Guid>();
@@ -320,7 +371,13 @@ internal sealed class CallReconcilePass(
                 if (seat is { State: CallParticipantState.Joined } &&
                     (string.Equals(seat.MediaSessionId, participant.MediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now)))
                 {
-                    // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks).
+                    // In agreement; or a seat so fresh that its own connection may not be listed yet (see the remarks). P28's
+                    // second guard: a viewer's seat whose connection may publish has publishing switched off again.
+                    if (seat.Role == CallParticipantRole.Viewer && participant.CanPublish)
+                    {
+                        await GuardViewerAsync(rooms, call.CallId, node, room.RoomId, user, participant.MediaSessionId, now, result, cancellationToken);
+                    }
+
                     continue;
                 }
 
@@ -350,6 +407,51 @@ internal sealed class CallReconcilePass(
             string error = ex.GetType().Name;
             CallJobsLog.DifferenceFailed(logger, callId, node, error);
         }
+    }
+
+    /// <summary>
+    /// P28's second guard for one listed connection. Step 1's snapshot is older than the listing: a viewer promoted to co-host
+    /// meanwhile (role written first, publishing switched on after) would otherwise lose publishing for good, since nothing
+    /// switches it on again. So the seat is read again before the switch, and once more after it: a promotion that committed
+    /// between the two reads may have switched publishing on before ours switched it off, and gets it back.
+    /// </summary>
+    private async Task GuardViewerAsync(
+        IMediaRooms rooms, Guid callId, string node, string roomId, Guid user, string mediaSessionId, DateTime now, ReconcileResult result,
+        CancellationToken cancellationToken)
+    {
+        if (await ReadSeatAsync(callId, node, roomId, user, mediaSessionId, now, cancellationToken) is not { Role: CallParticipantRole.Viewer })
+        {
+            return;
+        }
+
+        var roomRef = new MediaRoomRef(node, roomId, callId);
+        await rooms.SetCanPublishAsync(roomRef, user, canPublish: false, cancellationToken);
+        if (await ReadSeatAsync(callId, node, roomId, user, mediaSessionId, now, cancellationToken) is { Role: CallParticipantRole.Cohost or CallParticipantRole.Host })
+        {
+            await rooms.SetCanPublishAsync(roomRef, user, canPublish: true, cancellationToken);
+            return;
+        }
+
+        result.Differences++;
+        metrics.Action("viewer_publish_off");
+        CallJobsLog.ViewerCouldPublish(logger, callId, node);
+    }
+
+    /// <summary>The person's seat as SQL holds it now, if it is still joined in this room with this listed connection.</summary>
+    private async Task<CallSeat?> ReadSeatAsync(
+        Guid callId, string node, string roomId, Guid user, string mediaSessionId, DateTime now, CancellationToken cancellationToken)
+    {
+        if (await store.ReadAsync(callId, cancellationToken) is not { IsLive: true } call ||
+            !string.Equals(call.MediaNode, node, StringComparison.Ordinal) ||
+            !string.Equals(call.MediaRoomId, roomId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return call.SeatOf(user) is { State: CallParticipantState.Joined } seat &&
+            (string.Equals(seat.MediaSessionId, mediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now))
+            ? seat
+            : null;
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",

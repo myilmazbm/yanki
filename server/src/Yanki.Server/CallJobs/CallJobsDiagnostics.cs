@@ -60,6 +60,22 @@ internal static partial class CallJobsLog
     [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 12, Level = LogLevel.Warning,
         Message = "Call {CallId}: the reconciliation could not end the seat of a session that ended ({Error}); the next pass tries again.")]
     public static partial void SessionEndedFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 13, Level = LogLevel.Warning,
+        Message = "Call {CallId}: a viewer's connection on media node '{Node}' could publish; publishing was switched off (an old publisher's token?).")]
+    public static partial void ViewerCouldPublish(ILogger logger, Guid callId, string node);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 14, Level = LogLevel.Information,
+        Message = "Call {CallId}: never placed and older than its placement can take; ended as failed (announced to nobody).")]
+    public static partial void UnplacedEnded(ILogger logger, Guid callId);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 15, Level = LogLevel.Information,
+        Message = "Call {CallId}: its room was gone from media node '{Node}' when a client asked where the call is; the room was made again on '{Placed}'.")]
+    public static partial void LocateRoomRecreated(ILogger logger, Guid callId, string node, string placed);
+
+    [LoggerMessage(EventId = YankiLogEventIds.CallJobsFirst + 16, Level = LogLevel.Warning,
+        Message = "Call {CallId}: the reconciliation could not end a call that was never placed ({Error}); the next pass tries again.")]
+    public static partial void UnplacedEndFailed(ILogger logger, Guid callId, string error);
 }
 
 /// <summary>
@@ -77,7 +93,7 @@ public sealed class CallJobsMetrics : IDisposable
     /// <summary>
     /// Counter, <c>{action}</c>: what the passes did, by <c>action</c> (<c>ring_expired</c>, <c>reannounced</c>,
     /// <c>ring_failed</c>, <c>joined</c>, <c>absent</c>, <c>session_ended</c>, <c>room_recreated</c>, <c>room_deleted</c>,
-    /// <c>foreign_room</c>).
+    /// <c>foreign_room</c>, <c>viewer_publish_off</c>, <c>unplaced_ended</c>).
     /// </summary>
     public const string Actions = "yanki.calls.jobs.actions";
 

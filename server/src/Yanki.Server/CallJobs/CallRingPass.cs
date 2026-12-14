@@ -17,18 +17,30 @@ namespace Yanki.Server.CallJobs;
 /// (<see cref="ICallHints.AnnounceAsync"/>, with the time left), so a device whose first hint was lost rings within a pass
 /// interval; it stops by itself at the deadline (the hints skip a row past it, and the pass then rings the call out).</item>
 /// </list>
-/// A call whose room was never placed (its start died between the row and the placement, or is still placing) is
-/// neither announced nor rung out here: it was never announced to anyone (P20), and what ends it is m5-calls-finish's.
+/// A call whose room was never placed (its start died between the row and the placement, or is still placing) is never
+/// announced (P20), but its deadline applies as to any other call: it ends missed, told only to its conversation, with no
+/// card.
 /// </summary>
 /// <remarks>
-/// <para><b>Pace and bounds.</b> A pass every <see cref="IntervalSeconds"/> s, claimed within a second of being due: a
-/// re-announcement at most every four seconds (<see cref="CallContract.MaxReannounceSeconds"/> is five), a deadline
-/// applied at most four seconds late (a device stops by itself at the deadline it was given; the late write only tells
-/// the missed rows and ends the call). A node that dies during a pass leaves it to another node after at most
-/// <see cref="StaleClaimSeconds"/> + 2 + 1 = 9 s, less than a ring lasts (<see cref="CallContract.MinRingSeconds"/> is 10,
-/// the default 30). Each pass is cancelled at <see cref="BudgetSeconds"/> s.</para>
-/// <para><b>Cost.</b> An idle cluster pays one read of an empty filtered index per pass plus the chain's own statements
-/// (docs/m5-plan.md: measured). A ringing call costs one read per pass for its announcement and nothing more.</para>
+/// <para><b>Pace and bounds.</b> A pass every <see cref="IntervalSeconds"/> s after the previous one's end, claimed within
+/// a poll (<see cref="CallJobPass.PollInterval"/>, 1 s) of being due. The gap between two announcements of one call is
+/// therefore the interval, plus up to the poll, plus the pass's own duration (the call sits at about the same place in
+/// each pass, read in deadline order): 3 s + at most 1 s + the pass, plus, with several api nodes, the skew between their
+/// clocks (the node that ends a pass sets the next one's due time from its own clock, and the claiming node compares it
+/// with its own). <see cref="CallContract.MaxReannounceSeconds"/> (5 s) holds while the pass and the skew together stay
+/// under a second. Measured (diagnostic; docs/data-model.md, the call jobs' paragraph; one api node, so no skew): an idle
+/// pass 0.2 ms; a pass over 300 ringing calls 9 ms at p50 and 29 ms at worst, SQL only (the announcements went to a
+/// recording stand-in, not the mesh), so about 4.03 s at worst on one node. A ring whose first hint was lost and that began right after a pass read the
+/// index waits for that pass to end too: 3 s + 1 s + two passes. A deadline is applied at most the same gap late (a device
+/// stops by itself at the deadline it was given; the late write only tells the missed rows and ends the call). A node that
+/// dies during a pass leaves it to another node after at most <see cref="StaleClaimSeconds"/> + 2 + 1 = 9 s, less than a
+/// ring lasts (<see cref="CallContract.MinRingSeconds"/> is 10, the default 30). Each pass is cancelled at
+/// <see cref="BudgetSeconds"/> s.</para>
+/// <para><b>Cost.</b> An idle pass is one read of the empty filtered index (<c>IX_calls_ringing</c>, an ordered scan of
+/// the filtered rows only); with the chain's own statements an idle cluster of one api node pays about 250 statements,
+/// 1,500 logical reads and 9 ms of SQL processor time a minute for both chains together (two nodes: 414, 2,200, 15 ms),
+/// measured before P36's membership statement joined each reconciliation pass (not measured; it adds to these). A
+/// ringing call costs one read per pass for its announcement.</para>
 /// </remarks>
 internal sealed class CallRingPass(
     ICallStore store,
@@ -146,16 +158,24 @@ internal sealed class CallRingPass(
         try
         {
             CallSnapshot? snapshot = await store.ReadAsync(callId, cancellationToken);
-            if (snapshot is null || !snapshot.IsLive || snapshot.MediaNode is null || snapshot.RingDeadline is not { } deadline)
+            if (snapshot is null || !snapshot.IsLive || snapshot.RingDeadline is not { } deadline)
             {
-                // Gone, ended, no ring left since the read, or never placed (P20: not ours to announce or end).
+                // Gone, ended, or no ring left since the read.
                 return Handled.Nothing;
             }
 
             if (deadline <= now)
             {
+                // Placed or not (P20): a call never placed ends here too, silently (its end reaches only its conversation,
+                // and it gets no card: the publisher's guard and the card's mark see to that).
                 CallTransitionResult result = await runner.RunAsync(snapshot, static _ => new CallRingTimeoutEvent(), actor: null, veto: null, cancellationToken);
                 return result.Applied ? Handled.Expired : Handled.Nothing;
+            }
+
+            if (snapshot.MediaNode is null)
+            {
+                // Never placed (its start died before the placement, or is still placing it): never announced (P20).
+                return Handled.Nothing;
             }
 
             await hints.AnnounceAsync(snapshot, cancellationToken);

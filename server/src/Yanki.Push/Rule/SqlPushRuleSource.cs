@@ -185,7 +185,8 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
             """, StringComparison.Ordinal)}
         """;
 
-    // IX_calls_ringing holds exactly the calls with a ringing row (state < 2 AND ring_deadline IS NOT NULL).
+    // IX_calls_ringing holds exactly the calls with a ringing row (state < 2 AND ring_deadline IS NOT NULL). A call whose
+    // room is not placed (P20: its start is placing it, or died before) was announced to nobody and rings no phone.
     private const string RingingSql = """
         SET NOCOUNT ON;
         SELECT c.id, c.conversation_id, p.user_id, c.ring_deadline, c.started_at
@@ -193,6 +194,7 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
         JOIN dbo.call_participants AS p ON p.call_id = c.id
         WHERE c.state < 2 AND c.ring_deadline IS NOT NULL AND c.ring_deadline > SYSUTCDATETIME()
           AND c.kind IN (0, 1) AND c.conversation_id IS NOT NULL
+          AND c.media_node IS NOT NULL
           AND p.state = 1
           AND EXISTS (SELECT 1 FROM dbo.web_push_subscriptions AS w WHERE w.user_id = p.user_id);
         """;
@@ -204,13 +206,14 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
             WHERE p.call_id = @call_id AND p.user_id = @user_id AND p.state = 1) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END;
         """;
 
+    // A row of a call never placed is not read (P20): its MISSED is no missed call; the engine stops following it.
     private const string ParticipantsSql = """
         SET NOCOUNT ON;
         SELECT p.call_id, p.user_id, p.state, c.conversation_id,
                CAST(CASE WHEN cm.user_id IS NULL THEN 0 ELSE 1 END AS bit), ISNULL(cm.muted, 0), ISNULL(cm.notify_level, 0)
         FROM OPENJSON(@rows) WITH (c uniqueidentifier '$.c', u uniqueidentifier '$.u') AS j
         JOIN dbo.call_participants AS p ON p.call_id = j.c AND p.user_id = j.u
-        JOIN dbo.calls AS c ON c.id = p.call_id
+        JOIN dbo.calls AS c ON c.id = p.call_id AND c.media_node IS NOT NULL
         LEFT JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.conversation_id AND cm.user_id = p.user_id;
         """;
 

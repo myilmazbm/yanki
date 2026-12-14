@@ -252,9 +252,17 @@ public sealed class LiveKitMediaRooms : IMediaRooms
                     : new MediaRoomListing(
                         room.Name,
                         room.Sid,
-                        participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid)).ToArray());
+                        participants.Select(static p => new MediaParticipantListing(p.Identity, p.Sid, p.CanPublish)).ToArray());
             }).ConfigureAwait(false);
         return listings.OfType<MediaRoomListing>().ToArray();
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> RoomIdAsync(string nodeName, Guid callId, CancellationToken cancellationToken)
+    {
+        string roomName = MediaNames.RoomName(callId);
+        IReadOnlyList<LiveKitRoom> rooms = await _service.ListRoomsAsync(nodeName, [roomName], cancellationToken).ConfigureAwait(false);
+        return rooms.FirstOrDefault(r => string.Equals(r.Name, roomName, StringComparison.Ordinal))?.Sid;
     }
 
     private int Recent(string node, long now)

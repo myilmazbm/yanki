@@ -77,6 +77,10 @@ internal sealed class StandInMediaRooms : IMediaRooms
     public Task<IReadOnlyList<MediaRoomListing>> ListRoomsAsync(string nodeName, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<MediaRoomListing>>([]);
 
+    /// <summary>The stand-in keeps no rooms: every placed room is there, with the id it gave (P29's query finds nothing to repair).</summary>
+    public Task<string?> RoomIdAsync(string nodeName, Guid callId, CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(RoomId(nodeName, callId));
+
     /// <summary>The room id this stand-in gives a call on a node.</summary>
     public static string RoomId(string node, Guid callId) => "RM_" + node + "_" + callId.ToString("N")[..12];
 

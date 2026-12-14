@@ -42,10 +42,12 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
 
         await using var kit = new CallJobsKit(fixture);
         IChatMessageWriter writer = fixture.Resolve<IChatMessageWriter>();
+        output.WriteLine($"database {fixture.DatabaseName}, {Environment.ProcessorCount} logical processors");
 
         // (1) Idle: the ring pass and the reconciliation's pass with no call at all.
         await Measure("ring pass, idle", 500, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
         await Measure("reconcile pass, idle (stand-in media: no node call)", 200, () => kit.Reconcile.PassAsync(new HashSet<string>(), Ct));
+        await PlanAsync("ringing scan, idle", "ORDER BY ring_deadline");
 
         // (2) The chains' own statements per minute of an idle cluster: one api node, then a second one beside it.
         await ChainMinuteAsync(kit, nodes: 1);
@@ -73,6 +75,7 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
         }
 
         await Measure($"ring pass, {RingingCalls} ringing calls (announce)", 20, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
+        await PlanAsync($"ringing scan, {RingingCalls} ringing calls", "ORDER BY ring_deadline");
         fixture.Clock.Advance(TimeSpan.FromSeconds(31));
         await Measure($"ring pass, {RingingCalls} deadlines passed (ring out + {RingingCalls} cards)", 1, () => kit.Ring.PassAsync(null, kit.Transitions, Ct));
 
@@ -140,6 +143,48 @@ public sealed class CallJobsBenchmark(YankiDatabaseFixture fixture, ITestOutputH
             await Measure($"send (edit block, round {round})", Writes / 2, send);
             await Measure($"edit (round {round})", Writes, edit);
         }
+    }
+
+    /// <summary>
+    /// The cached plan of this database's statement whose text contains <paramref name="marker"/>: its operators with the
+    /// object each touches, and the logical reads of its last execution.
+    /// </summary>
+    private async Task PlanAsync(string name, string marker)
+    {
+        await using SqlConnection connection = await fixture.OpenAsync(Ct);
+        await using var command = new SqlCommand(
+            """
+            SELECT TOP (1) qs.execution_count, qs.last_logical_reads, CONVERT(nvarchar(max), qp.query_plan)
+            FROM sys.dm_exec_query_stats AS qs
+            CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) AS st
+            CROSS APPLY sys.dm_exec_query_plan(qs.plan_handle) AS qp
+            CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) AS pa
+            WHERE pa.attribute = 'dbid' AND CONVERT(int, pa.value) = DB_ID()
+              AND st.text LIKE '%' + @marker + '%' AND st.text NOT LIKE '%dm_exec_query_stats%'
+            ORDER BY qs.last_execution_time DESC;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@marker", marker);
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(Ct);
+        if (!await reader.ReadAsync(Ct))
+        {
+            output.WriteLine($"plan, {name}: not in the cache");
+            return;
+        }
+
+        long executions = reader.GetInt64(0);
+        long lastReads = reader.GetInt64(1);
+        var plan = System.Xml.Linq.XDocument.Parse(reader.GetString(2));
+        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        string[] operators = [.. plan.Descendants(ns + "RelOp").Select(op =>
+        {
+            string physical = (string?)op.Attribute("PhysicalOp") ?? "?";
+            System.Xml.Linq.XElement? target = op.Elements().SelectMany(e => e.Elements(ns + "Object")).FirstOrDefault();
+            string? index = (string?)target?.Attribute("Index");
+            string? table = (string?)target?.Attribute("Table");
+            return table is null ? physical : $"{physical} {table}.{index ?? "(heap)"}";
+        })];
+        output.WriteLine($"plan, {name}: {string.Join(" -> ", operators)} | {executions} executions, last execution {lastReads} logical reads");
     }
 
     private async Task ChainMinuteAsync(CallJobsKit kit, int nodes)
