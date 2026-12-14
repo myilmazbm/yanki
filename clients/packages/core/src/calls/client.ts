@@ -102,6 +102,11 @@ const RETRY_BASE_MS = 500;
 const READ_RETRY_MAX_MS = 30_000;
 /** A media pair waiting for the port is dropped after this (token included); a locate fetches a new one. */
 const PAIR_FRESH_MS = 20_000;
+/**
+ * A ring whose end passed without the hint that settles it (the server re-announces a ringing call
+ * at least every 5 s, `CallContract.MaxReannounceSeconds`) is read once after this much more.
+ */
+const RING_SETTLE_MS = 5_000;
 /** How long `dispose({leave: true})` waits for the leave's answer. */
 const LEAVE_WAIT_MS = 3_000;
 /** Ended calls remembered so that a late, older hint cannot bring them back. */
@@ -205,6 +210,8 @@ interface Held {
   answeredAt?: string;
   /** The version a read for an unknown kind or state was made at (one read per version). */
   readAt?: bigint;
+  /** The version a read after the ring's end was made at (one read per version). */
+  settledAt?: bigint;
 }
 
 /** The call this device is in. */
@@ -388,13 +395,33 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     for (const cause of events.emit('changed')) logger.error('a calls listener threw', { cause });
   }
 
-  /** The ring timer fires when the earliest ring ends (rule 4: no hint or read needed). */
+  /** Whether the call waits for the end of a ring to settle it (the call's, or the person's). */
+  const unsettled = (h: Held): boolean =>
+    h.ringEnds !== undefined &&
+    h.settledAt !== h.version &&
+    (h.state === S_RINGING || (h.own === P_RINGING && !h.quiet));
+
+  /**
+   * The ring timer fires when the earliest ring ends (rule 4: no hint or read needed), and when a
+   * ring that ended was not settled by a hint in time: then the call is read once, so that a lost
+   * final hint leaves no call drawn as ringing or cancellable and still gives the missed call (P13).
+   */
   function armRingTimer(): void {
     const now = clock();
     let next: number | undefined;
-    for (const h of held.values()) {
-      if (!rings(h, now) || h.ringEnds === undefined) continue;
-      if (next === undefined || h.ringEnds < next) next = h.ringEnds;
+    for (const h of [...held.values()]) {
+      if (h.ringEnds === undefined) continue;
+      let at: number | undefined;
+      if (rings(h, now)) at = h.ringEnds;
+      else if (unsettled(h)) {
+        at = h.ringEnds + RING_SETTLE_MS;
+        if (at <= now) {
+          h.settledAt = h.version;
+          void read(h.id);
+          continue;
+        }
+      }
+      if (at !== undefined && (next === undefined || at < next)) next = at;
     }
     if (next === undefined) ringTimer.clear();
     else ringTimer.arm(next - now, changed);
@@ -654,13 +681,17 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       listed.add(next.id);
       apply(next);
     }
+    const outcomes: string[] = [];
     for (const id of before) {
       const h = held.get(id);
       if (h === undefined || listed.has(id)) continue;
       if (current?.id === id && current.out === undefined) out('ended');
+      // A ring of the person's that ended unseen: its outcome is read once (a missed call, P13).
+      if (h.own === P_RINGING && !h.quiet) outcomes.push(id);
       forget(h);
     }
     changed();
+    for (const id of outcomes) void read(id);
   }
 
   function clearAll(reason: CallOutReason): void {

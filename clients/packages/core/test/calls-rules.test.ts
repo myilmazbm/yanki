@@ -15,6 +15,17 @@ const P_RINGING = 1;
 const P_JOINED = 2;
 const SEAT = '0190f0a1-0000-7000-8000-00000000f001';
 
+/** The read of CALL after its ring ended unanswered (`GET /api/v1/calls/{id}`). */
+const missedDto = (stub: Stub) => ({
+  call: {
+    ...ringingDto(2, '2026-12-14T10:00:30.000Z'),
+    state: 'CALL_STATE_ENDED',
+    outcome: 'CALL_OUTCOME_MISSED',
+    seat: { state: 'CALL_PARTICIPANT_STATE_MISSED', role: 'participant' },
+  },
+  serverTime: stub.serverTime,
+});
+
 const ringing = (stub: Stub): boolean => stub.calls.getState().ringing.some((c) => c.id === CALL);
 
 /** A device answers: the seat is this device's, the media connected. */
@@ -177,13 +188,37 @@ describe('calls: the list read', () => {
     stub.welcome();
     await stub.settle();
     expect(ringing(stub)).toBe(true);
-    // The hint that ended it was lost meanwhile: the next read does not list it.
+    // The hint that ended it was lost meanwhile: the next read does not list it, and its outcome
+    // is read once, so this device reports the missed call as the others do (P13).
+    const missed: string[] = [];
+    stub.calls.on('missed', (call) => missed.push(call.id));
+    stub.answer(`GET /api/v1/calls/${CALL}`, { status: 200, json: missedDto(stub) });
     stub.drop();
     stub.list = [];
     stub.welcome();
     await stub.settle();
     expect(ringing(stub)).toBe(false);
     expect(stub.calls.getState().calls).toEqual([]);
+    expect(missed).toEqual([CALL]);
+  });
+
+  it('a ring whose final hint was lost is read once after its end, then shows nothing', async () => {
+    const stub = createStub();
+    stub.welcome();
+    await stub.settle();
+    const missed: string[] = [];
+    stub.calls.on('missed', (call) => missed.push(call.id));
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    stub.answer(`GET /api/v1/calls/${CALL}`, { status: 200, json: missedDto(stub) });
+    await stub.advance(30_000);
+    expect(ringing(stub)).toBe(false);
+    await stub.advance(4_999);
+    expect(stub.requests.filter((r) => r.path === `/api/v1/calls/${CALL}`)).toHaveLength(0);
+    await stub.advance(1);
+    expect(stub.requests.filter((r) => r.path === `/api/v1/calls/${CALL}`)).toHaveLength(1);
+    expect(stub.calls.getState().calls).toEqual([]);
+    expect(missed).toEqual([CALL]);
+    expect(stub.clock.pending).toBe(0);
   });
 
   it('keeps a call first seen by a hint while the read flies', async () => {

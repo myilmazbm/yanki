@@ -974,7 +974,10 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
   öne alabilir, ileri alamaz; okumadan gelen bitiş `ringDeadline − serverTime`'dır. Koltuğu başka bir isteğin tuttuğunu
   söyleyen ipucu zili susturur ya da cihazı aramadan çıkarır (`elsewhere`). Her `Welcome`'dan sonra hemen, her
   `ResyncRequired`'dan sonra `[0, 1 sn]` içinde liste okunur (`refresh`, tek fonksiyon: ayrılmış `callList` seçimi
-  buradan değişir); okuma gönderilmeden tutulan ve listede olmayan arama kişi için bitmiştir. Tanınmayan tür ya da durum
+  buradan değişir); okuma gönderilmeden tutulan ve listede olmayan arama kişi için bitmiştir
+  (kişinin çalan satırıysa sonucu bir kez `GET /api/v1/calls/{id}` ile okunur: cevapsız arama bu cihazda da bildirilir).
+  Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
+  arama listeden düşer. Tanınmayan tür ya da durum
   çalmaz, arama bir kez okunur.
 - **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
   `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
