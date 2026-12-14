@@ -3892,10 +3892,22 @@ edilmediyse ikisi de yerindedir (ortak bilgisayarda sonraki kişiye bildirim git
 bekletir ya da oturumu bitmiş bulur; satır geride kalmaz. Süresi dolan oturumun aboneliği kurala hiç okunmaz ve oturum
 süpürücüsünün silmesiyle gider.
 
-**Günlük ve ölçüler.** Olaylar 5500–5508: kuralın düğüme geçmesi (5500) ve bırakılması (5501), başarısız tur (5502), push'un
-işlemez olması (5503, dakikada en çok bir), bırakılan push (5504, Debug), silinen abonelik (5505, Debug), dolan kuyruk (5506),
-değişen anahtar (5508); 5507 kullanılmıyor (oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
-anahtar, başlık değeri ya da kişi taşımaz. Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
+**Günlük ve ölçüler.** Olaylar (`Yanki.Push`); hiçbir satır, ölçü ya da hata metni abonelik adresi, anahtar, başlık değeri ya
+da kişi taşımaz:
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5500 | Information | Push kuralı bu `api` düğümüne geçti |
+| 5501 | Information | Bu düğüm push kuralını bıraktı |
+| 5502 | Warning | Kuralın bir turu başarısız oldu; sonraki turda yeniden denenir |
+| 5503 | Warning | Push açık ama bu düğümde işlemez (anahtar yok, çıkış yolu yok, anahtar okunamıyor); dakikada en çok bir satır |
+| 5504 | Debug | Bir push bırakıldı (push hizmeti ya da çıkış yolu reddetti); her zaman sayılır |
+| 5505 | Debug | Push hizmetinin "yok" dediği abonelik silindi |
+| 5506 | Warning | Gönderim ya da gecikme kuyruğu doldu, push'lar bırakıldı; dakikada en çok bir satır |
+| 5507 | — | Kullanılmıyor: oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz (numara yeniden verilmez) |
+| 5508 | Warning | Web push anahtarı değiştirildi (`--replace`); bütün abonelikler silindi |
+
+Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
 `accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,
 `bad_subscription`, `not_ringing`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`,
 `delayed`, `connected`, `read_meanwhile`, `session_ended`; `late` cihaz değil, ikinci okumanın bulduğu mesajı sayar).
@@ -3954,6 +3966,20 @@ anahtar, sır, webhook gövdesi, kullanıcı ile oda birlikte hiçbir zaman):
 **Ölçüler** (`Yanki.Media` ölçeri): `yanki.media.nodes.healthy`, `yanki.media.room_service.calls` (`method`, `result`),
 `yanki.media.webhook.events` (`event`), `yanki.media.webhook.refused` (`reason`), `yanki.media.webhook.duplicates`,
 `yanki.media.placements` (`result`: `placed`, `moved`, `none`). Hiçbir etiket düğüm adı, oda ya da kimlik taşımaz.
+
+**Aramaların günlük olayları** (durum makinesi `Yanki.Data.Calls`, ipuçları ve bağlantı açılışındaki duyuru
+`Yanki.Realtime`; arama kimlikleri, kapalı kümeden etkiler ve olaylar; kişi, belirteç ve anahtar hiçbir zaman):
+
+| Olay | Düzey | Ne zaman |
+|---|---|---|
+| 5000 | Warning | Kayıttan sonra medya tarafının etkisi (`remove`, `disconnect`, `publish`, `mute`, `delete`) başarısız oldu; kayıt geçerlidir, mutabakat onarır |
+| 5001 | Warning | Bir aramada art arda çok sayıda korumalı yazma başka yazanlara yenildi; istek "şimdi değil" (503) yanıtlandı |
+| 5002 | Warning | Arama bittikten sonra kartın tetiklenmesi başarısız oldu; kartın kurtarması aramayı yeniden bulur |
+| 5003 | Information | Başka bir yerleşimin ya da eski bir oturumun medya olayı yok sayıldı |
+| 5010 | Warning | Bir arama ipucu yayımlanamadı; istemcilerin okuması ve yeniden duyuru yerine koyar |
+| 5011 | Debug | Küme bağlantısı kurulunca ipuçlarının onarımı: okunan canlı arama, kuyruğa konan ipucu sayısı, süre |
+| 5012 | Warning | Küme bağlantısından sonraki ipucu onarımı başarısız oldu; istemcilerin okuması ve yeniden duyuru yerine koyar |
+| 5013 | Warning | Bağlantı açılışında duyurulacak web push anahtarı okunamadı; sonraki okumaya kadar son iyi anahtar duyurulur |
 
 **Arama işleri ve mutabakat** (`m5-calls-jobs`; `Yanki.Server.CallJobs`). İstek gelmeden aramaya olanlar `api` düğümlerinde iş
 kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, bir geçişi tek düğüm koşar, ayar yoktur:
