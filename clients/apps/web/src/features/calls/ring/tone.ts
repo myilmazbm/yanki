@@ -3,8 +3,10 @@
 //
 // A page the person has not clicked since it loaded may not play (Edge refuses every way, the
 // study measured it): the tone tries, never throws, and starts at the person's first click or key
-// while the ring still lasts. Silence is not a failure: the box, the title and the notification
-// ring on.
+// while the ring still lasts. A click or key that answers or declines (inside a ring's box, or the
+// key that moves the focus there) does not start it. Silence is not a failure: the box, the title
+// and the notification ring on.
+import { isIncomingCallShortcut } from '../../../ui/call/IncomingCall.tsx';
 
 /** What the tone uses of an `AudioContext`. */
 export interface AudioContextLike {
@@ -48,6 +50,21 @@ const NOTE_S = 0.32;
 /** A modest level: the application has no volume setting of its own (the system's applies). */
 const LEVEL = 0.18;
 const GESTURES = ['pointerdown', 'keydown'] as const;
+/** A ring's box (`ui/call/IncomingCall.tsx`): a press there answers or declines. */
+const BOX_SELECTOR = '[data-incoming-call]';
+
+/** A gesture that acts on the ring itself: a burst would sound just as it is answered. */
+function onTheRing(event: Event): boolean {
+  if (typeof KeyboardEvent !== 'undefined' && event instanceof KeyboardEvent) {
+    if (isIncomingCallShortcut(event)) return true;
+  }
+  const target = event.target;
+  return (
+    typeof Element !== 'undefined' &&
+    target instanceof Element &&
+    target.closest(BOX_SELECTOR) !== null
+  );
+}
 
 function browserContext(): AudioContextLike | null {
   const Context = (globalThis as { AudioContext?: new () => AudioContextLike }).AudioContext;
@@ -153,7 +170,8 @@ export class RingTone {
     oscillator.stop(at + NOTE_S + 0.02);
   }
 
-  private readonly onGesture = (): void => {
+  private readonly onGesture = (event: Event): void => {
+    if (onTheRing(event)) return;
     this.tryPlay();
   };
 

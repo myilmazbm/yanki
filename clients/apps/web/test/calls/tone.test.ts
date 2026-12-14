@@ -71,6 +71,37 @@ describe('the ring tone', () => {
     expect(context.notes).toBe(2);
   });
 
+  test("a press on the ring's box or the key to it does not start it (it answers or declines)", async () => {
+    const context = new FakeContext();
+    const page = document.createElement('div');
+    const box = document.createElement('div');
+    box.setAttribute('data-incoming-call', '');
+    const answer = document.createElement('button');
+    box.append(answer);
+    page.append(box);
+    const elsewhere = document.createElement('button');
+    page.append(elsewhere);
+    const tone = new RingTone({
+      createContext: () => context,
+      target: page,
+      setInterval: () => () => undefined,
+    });
+    tone.start();
+    await flush();
+    // The browser would allow it from now on.
+    context.activated = true;
+    answer.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    page.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'Space', ctrlKey: true, shiftKey: true }),
+    );
+    await flush();
+    expect(context.notes).toBe(0);
+    elsewhere.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await flush();
+    expect(context.notes).toBe(2);
+    tone.stop();
+  });
+
   test('a browser without Web Audio, or one that throws, rings silently', () => {
     const none = new RingTone({ createContext: () => null, target: new EventTarget() });
     const broken = new RingTone({
