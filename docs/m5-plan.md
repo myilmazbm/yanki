@@ -480,6 +480,30 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   "cevapsız"dır, ret bir şey değiştirmez ve bugünkü durumu yanıtlar. Önceki yazım ("ret kişinin yanıtıdır, hiç cevapsız
   olmaz") yalnız süre adımı henüz çalışmamışsa tutuyordu: aynı istek, bir işin zamanlamasına göre iki ayrı sonuç
   veriyordu ve reddeden kişiye bazen cevapsız arama bildirimi gidiyordu. `m5-late-decline` uygular; telde değişiklik yok.
+- **P18. T1'in açık seçeneği kapandı: istemci okur (2026-12-14).** Bağlantı açılışından sonra "çalan ve süren
+  aramalarım"ı istemci HTTP ile okur (protokolün 6. kuralı, yazıldığı gibi); sunucunun kendiliğinden göndereceği çerçeve
+  düzey 5'te kurulmaz, numarası ayrılmış kalır. `m5-calls` iki biçimi 5.000 bağlantılı yeniden bağlanma dalgasında
+  dönüşümlü sırayla ölçtü: düğümün ve SQL'in bedeli, `Welcome` süresi ve dalga sırasındaki onay süreleri iki biçimde
+  koşudan koşuya değişimin içinde kaldı; istemci aramalarını `Welcome`'dan 1–2 ms sonra biliyor. Çerçeve, bağlantı
+  açılışının sıcak yoluna bir SQL okuması eklerdi ve ölçülebilir bir kazancı yok.
+- **P19. Konuşmadan çıkan aramadan da çıkar (2026-12-14).** Konuşmanın canlı aramasında satırı "çalıyor" ya da "katıldı"
+  olan kişi konuşmanın üyesi olmaktan çıkarsa (çıkarılır ya da ayrılır), sunucu onu aramadan da çıkarır: toplantı
+  sahibinin çıkarmasıyla aynı yoldan (satır "çıkarıldı" olur, belirteç verilmez, LiveKit'ten düşürülür, mutabakat yeniden
+  görürse yeniden çıkarır), çıkaran "sistem"dir. Aksi halde gruptan çıkarılan kişi grubun aramasını dinlemeyi
+  sürdürebiliyordu; `m5-calls`'ın okuyucusu bunu tutarsız görünürlük olarak buldu (liste ve ipuçları aramayı gösteriyor,
+  uçlar 404 diyordu). Durum makinesindeki çıkarma bugün yalnız toplantıdadır; `m5-meetings` onu konuşmaya bağlı her
+  aramaya açar ve üyelik değişiminden sonraki adımı kurar.
+- **P20. Yerleştirilemeyen başlatma kimseye duyurulmaz (2026-12-14).** Başlatmada aramanın oluştuğu ipuçları, oda medya
+  düğümüne yerleştirildikten sonra yayımlanır. Yerleştirme başarısız olursa arama "başarısız" biter, arayan 503 alır,
+  **kart yazılmaz**; bitiş ipucu yine gider (o arada aramayı bir okumayla görmüş cihaz sussun diye; görmemiş cihaz için
+  zararsızdır). Önceki sıra, arayana "olmadı" denen bir başlatma için herkesi bir an çaldırıp konuşmaya "başarısız" kartı
+  bırakıyordu; yineleme ikinci kartı yazıyordu.
+- **P21. Anahtarın duyurulmaması abonelikten çıkarmaz (2026-12-14; protokolün "Düzey 5" maddesi düzeltilir).** Açılışta
+  web push anahtarı duyurulmadıysa web istemcisi abone olmaz, ama tarayıcıdaki var olan aboneliğine dokunmaz. Abonelik
+  üç yerde bırakılır: çıkışta, sunucu abonelik isteğine "push kapalı" dediğinde ve duyurulan anahtar değiştiğinde
+  (yeniden abone olunur). Düğümün anahtarı SQL'den ilk okuyuşu başarısız olursa o birkaç saniyede bağlanan herkes
+  aboneliğini bırakıp uygulamayı yeniden açana dek bildirim alamaz kalıyordu; kullanılmayan bir abonelik ise zararsızdır
+  (push kapalıyken sunucu dışarı istek atmaz).
 
 ## 4. İş paketleri
 
@@ -755,6 +779,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   isterse yeniden bakılır); (6) üç taslak akışın adları protokol tablosunun `m5-calls` ve `m5-calls-jobs`'a verdiği
   adlardır: `m5-integration` her birinden tek kopya bırakır ve akışların "arayan kendi ipucunu da alır, çerçeveler sırasız
   bir kümeden gelir, akış sırasında yeniden duyuru gelmez" varsayımlarını gerçek sunucuya göre düzeltir.
+- **`m5-calls` birleşti (2026-12-14, `7c4e3916`).** Aramalar sunucuda, medya dikişine kadar gerçek: arama deposu (her
+  geçiş sürüm ve yerleşim korumalı tek güncelleme; eylemin üyelik kanıtı aynı ifadede; SQL dışına çağrı yapılırken açık
+  işlem yok); başlat, okumalar, kabul, ret, iptal, ayrıl, herkes için bitir ve "aramam nerede" uçları protokolün adım
+  sırasıyla; ipucu çerçevesi ve eşlemesi; kişiye ve konuşmaya ipuçları (konuşma ipucu kalıcıdır: kuyruk taşması o
+  konuşma için yeniden eşitleme isteğine döner; kuyruğun kodu değişmedi); düğümler arası bağlantı geri gelince yerel
+  kişilerin canlı aramalarının yeniden gönderilmesi (iki düğümlü test: bağlantı kopukken başlatılan arama, bağlantı
+  dönünce 10 sn içinde çalar; onarım kaldırılınca test düşer); medya olaylarının uygulanması (başka düğümün, odanın ya da
+  oturumun olayı yok sayılır); düzey 5 bağlantıya açılışta söylenenler. Canlı aramalar okuması ölçüm nüfusunda 149
+  mantıksal okuma, çalıştırma başına 0,13–0,15 ms işlemci (tanı). Okuyucunun on bulgusundan yedisi düzeltildi; önemlileri:
+  canlı aramalar listesi kişinin kendi satırını her durumda taşır (reddi kaçıran cihaz bir sonraki okumada susar); yalnız
+  oluşan arama başlatma kovasından düşer (medya kesintisinde yineleyen kişi sonradan engellenmiyor); süresi dolmuş satıra
+  "çalıyor" ipucu gitmez; başarısız bir anahtar yenilemesi iyi anahtarı silmez. Üçü liderin kararıdır: P19, P20, P21;
+  T1'in seçimi P18'dir. *Borçlu kalanlar (`m5-calls-finish`):* P20 ve P21'in uygulanması; dalganın taban commit'e karşı
+  koşusu ve dalgada her kipte görülen 1–7 yinelenen canlı teslimin tabanda da olup olmadığı (bağlantı açılışı sıcak
+  yoldur; "önce" sayısı henüz yok); canlı okumanın yeni planı ve sayısı; oluşturma ile yerleştirme arasında çöken
+  isteğin bıraktığı yerleşimsiz aramanın nasıl toparlandığı. Düzeltme turunda bütün takımlar koşmadı (bayrak başka
+  paketteydi): lider birleştirmeden sonra `main`'de koşar. *`m5-calls-jobs`'a:* yeniden duyuru yalnız çalan satırlara
+  gider ve süresi dolmuş satırı atlar; koltuğun oturumu bitince koltuğun bitmesi (P1) mutabakatın okuduğu olaydan uygulanır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
