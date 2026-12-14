@@ -2199,8 +2199,10 @@ yerde o kuralın yanında "**M5 değişikliği**" notu bu bölüme gösterir.
 
 - Düzeyi 5 olan düğüm `Welcome.featureLevel = 5` duyurur ve `Welcome.limits`'in M5 alanlarını doldurur: `ringSeconds` (alan 15),
   `ringMaxMembers` (16), `maxCallParticipants` (17) ("Sınırlar (M5)"); ve sınır olmayan iki duyuruyu yazar: `callsEnabled` (18;
-  `lossAuditEnabled` gibi yalnız `true` taşınır: düğümde en az bir medya düğümü yapılandırılmıştır) ile `webPushPublicKey` (19;
-  yalnız push açıkken, T15 e). Düzeyi 4 olan düğüm bunların hiçbirini yazmaz; M4 duyurusunun baytları değişmez.
+  `lossAuditEnabled` gibi yalnız `true` taşınır: düğümde arama modülü çalışır ve en az bir medya düğümü yapılandırılmıştır) ile
+  `webPushPublicKey` (19; yalnız push o düğümde işler durumdayken: açık, dışarı çıkış yolu var, iletişim adresi verilmiş ve
+  anahtar üretilmiş, T15 e, P23; `Yanki:Push:Enabled` tek başına yetmez). İkisi de düğümün tek bir kaynağından okunur.
+  Düzeyi 4 olan düğüm bunların hiçbirini yazmaz; M4 duyurusunun baytları değişmez.
 - **M5 HTTP uçları** ("Arama uçları", "Toplantılar", "Cihazlar ve web push"): istemci onları yalnız aldığı en son `Welcome`
   `featureLevel ≥ 5` taşıdıysa çağırır (M3'ün "M3 HTTP uçları" kuralı, düzey 5 ile). `callsEnabled` duyurulmadıysa istemci arama ve
   toplantı düğmesi sunmaz ve `GET /api/v1/calls`'u çağırmaz. `webPushPublicKey` duyurulmadıysa web istemcisi şimdilik abone olmaz,
@@ -2518,9 +2520,10 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
   `platform` var olan kümedendir (`web`, `windows`, `mac-os`, `linux`, `android`, `ios`; masaüstü uygulaması `windows`), `name` 1–100,
   `appVersion` 1–32 karakter. Kayıt oturumun cihazını belirler. Başka bir kişinin oturumuyla gelen cihaz kimliği o kişiye geçer
   (ortak bilgisayar): önceki kişiden ona bağlı hiçbir şey (abonelik dahil) kalmaz. Sıra: `{id}` UUID değil, gövde biçimi ya da
-  `platform` `unknown` → `400`; uzunluk → `422 limit_exceeded`; yönetim kovası ("Sınırlar ve hız (M3)", P6) → `429`; yazma. İstemci
-  cihazını bir oturumun düzey 5 duyuran ilk `Welcome`'ından sonra ve sürümü değişince kaydeder. `Hello.deviceId` aynı kimliği
-  taşıyabilir; sunucu ona dayanmaz.
+  `platform` `unknown` → `400`; uzunluk → `422 limit_exceeded`; yönetim kovası ("Sınırlar ve hız (M3)", P6) → `429`; yazma. Cihaz
+  kaydı push içindir (P38 a): web istemcisi cihazını push'a abone olmadan hemen önce ve sürümü değişince kaydeder; push
+  kullanmayan oturum kayıt isteği göndermez ve sunucu bağlantı açılışında böyle bir istek beklemez (mobil kendi kuralını M6'da
+  yazar). `Hello.deviceId` aynı kimliği taşıyabilir; sunucu ona dayanmaz.
 - **Web push aboneliği.** `PUT /api/v1/push/web`, gövde tarayıcının `PushSubscription`'ı: `{"endpoint", "p256dh", "auth"}` → adres
   yeni ise `201 {}`, kayıtlı bir adresi değiştirdiyse `200 {}`. Abonelik oturuma (ve onun üzerinden kişiye ve cihaza) aittir; adres
   başına tek abonelik vardır, aynı adresin yeniden kaydı satırını değiştirir. `endpoint` en çok 2.048 ASCII karakterlik, 443
@@ -2533,7 +2536,8 @@ toplantıda satır yok ve sır yanlış) ayırt edilince bir şeyin varlığın�
   süresi dolan oturumun aboneliği push kuralınca kullanılmaz ve silinir; push hizmetinin "yok" dediği (`404`, `410`) abonelik silinir;
   el değiştiren cihazın abonelikleri silinir. Sunucunun web push anahtarı değişince bütün abonelikler geçersizdir (istemcinin
   yaptığı "Duyuru"dadır).
-- **Duyuru** (T15 e, P21). `Welcome.limits.webPushPublicKey` push açıkken sunucunun VAPID açık anahtarıdır (65 bayt, base64url).
+- **Duyuru** (T15 e, P21, P23). `Welcome.limits.webPushPublicKey`, push o düğümde işler durumdayken (açık, dışarı çıkış yolu var,
+  `Yanki:Push:Subject` verilmiş, anahtar üretilmiş) sunucunun VAPID açık anahtarıdır (65 bayt, base64url).
   Web uygulaması yalnız duyuru varken ve kişi tarayıcı bildirimlerini açmışken abone olur. Duyurunun olmaması "şimdi abone olma"
   demektir, aboneliği bırakmak değil: anahtarı geçici olarak okuyamayan bir düğüm de onu duyurmaz. Tarayıcıdaki abonelik yalnız
   üç yerde bırakılır: çıkışta (`DELETE` ile silinir ve bırakılır); sunucu bir abonelik isteğine `409 push_disabled` dediğinde;
@@ -2632,7 +2636,9 @@ Sözleşme `api/proto/yanki/cluster/v1/relay.proto`'dur (`PushRelayService.Send`
 değildir: oturum istemez, OpenAPI belgesinde yoktur, hiçbir istemci çağırmaz. Gövde LiveKit'indir; doğrulaması üreticinin imzası
 (`Authorization`'daki, düğümün kendi anahtarıyla imzalanmış belirteç) ve gövdenin SHA-256 özetidir; kaynak adresi koşul değildir (yük
 dengeleyicinin ardında adres medya düğümününki olmaz). Yanıt: alınan, yinelenen ya da başka düğümün veya başka oda kimliğinin olayı
-(yok sayılır) `200`; doğrulanmayan imza ya da özet `401`; yapılandırılmamış düğüm adı `404`. Geçişler yinelenebilirdir; katılımcı
+(yok sayılır) `200`; doğrulanmayan imza ya da özet `401`; yapılandırılmamış düğüm adı `404`; 64 KiB'ı aşan gövde `413` (okuma
+sınırda kesilir); düğümün anahtarı okunamıyor ya da olay kuyruğu dolu `503` (geçicidir: LiveKit isteği yeniden dener; arama
+modülü kayıtlı olmayan düğüm de `503` yanıtlar). Geçişler yinelenebilirdir; katılımcı
 olayları LiveKit oturum kimliğiyle eşlenir (eski oturumun ayrılışı yenisini kapatmaz). Teslim garantili olmadığından mutabakat
 zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 
@@ -2645,8 +2651,8 @@ zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 | `ringSeconds` | 30 (ayar, 10–120) | çalma süresi |
 | `ringMaxMembers` | 8 (ayar, 2–50) | `ring` ile başlatmanın kabul edildiği en büyük grup |
 | `maxCallParticipants` | 50 (ayar, 2–500; Spike A'dan sonra konur) | bir aramanın ya da toplantının koltukları |
-| `callsEnabled` | — | düğümde medya yapılandırılmış |
-| `webPushPublicKey` | — | push açık ve VAPID açık anahtarı |
+| `callsEnabled` | — | düğümde arama modülü çalışıyor ve medya düğümü yapılandırılmış |
+| `webPushPublicKey` | — | push düğümde işler durumda (açık, çıkış yolu, iletişim adresi, anahtar); VAPID açık anahtarı |
 
 **Duyurulmayan sabitler**: bağlantılı toplantının başlığı grup başlığı sınırında; sır 43 karakter; çalan aramanın yeniden duyurusu en
 çok 5 sn arayla; push'un öteki cihaz gecikmesi 10 sn; cihaz adı 100, uygulama sürümü 32, abonelik adresi 2.048 karakter; bildirim metni
@@ -2923,16 +2929,20 @@ M5 akışları da `format: 2`'dir, `api/fixtures/chat`'tedir ve `featureLevel: 5
 dosyaları değişmeden aynı anlamı taşır.
 
 **Akışın düzeyi.** "M4 ekleri"ndeki kural sürer: koşucular akışın kendi düzeyini duyurur (düzey 5 akışta düğüm `featureLevel: 5` ve
-M5'in `limits` alanlarını duyurur). Sunucu koşucusu düzeyi 5'e kadar olan akışı koşar (düzey yalnız duyuruyu belirlediği için M5
-akışı, düğümün varsayılanı 4 iken de koşar): dalga 1'in bir paketinin getirdiği akış geldiği gün koşar. Başvuru sunucusu uyguladığı
-düzeyin (4) üstündeki akışı "bekliyor" olarak atlar; `m5-client-core-calls` onu 5'e çıkarır. İstemci koşucusu istemcinin düzeyine
-bakar.
+M5'in `limits` alanlarını duyurur). Sunucu koşucusu düzeyi 5'e kadar olan akışı ürünün kendi birleşimiyle koşar (arama, toplantı,
+medya, arama işleri ve push modülleri `yanki.exe`'nin kayıtlarıyla; düzey yalnız duyuruyu belirlediği için M5 akışı, düğümün
+varsayılanı 4 iken de koşar). Başvuru sunucusu düzey 5'i uygular (`m5-client-core-calls`) ve M5 akışlarını koşar. İstemci koşucusu
+istemcinin düzeyine bakar.
 
 **Kilit** (**M5 değişikliği**, "M4 ekleri" Kilit). Kilitte adı geçmeyen ve kendi `featureLevel`'ı yapının düzeyinin
-(`NodeFeatureLevel.Current`) **üstünde** olan `chat` akışı "dışarıda, M<düzey>" sayılır: ne sorundur ne dondurulabilir. Bir M5 akışı
-onu geçiren paketle gelir ve hiçbir paket onun için kilidi değiştirmez. `m5-level5` yapının düzeyini 5'e çıkarınca bu akışlar yapının
-kendi düzeyindedir; lider onları M4'teki iki anahtarla dondurur ya da gerekçesiyle dışarıda bırakır. Kural geneldir; sonraki düzeyin
-yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte adı geçmeyen her fixture eskisi gibi sorundur.
+(`NodeFeatureLevel.Current`) **üstünde** olan `chat` akışı "dışarıda, M<düzey>" sayılır: ne sorundur ne dondurulabilir. Hiçbir paket
+bir M5 akışı için kilidi değiştirmez. Dalga 1'in paketleri akışlarını taslak olarak kendi testlerinin yanında tuttu (sunucu
+koşucusu onları gövdeleri `501` iken koşardı); `m5-integration` modüller ürüne kaydedilince her birini tek kopya olarak
+`api/fixtures/chat`'e taşıdı ve tablonun eksik dördünü yazdı. Kilit testi M5'in akışlarını "bilerek henüz dondurulmamış" diye
+adıyla sayar (`ContractLockTests`): `m5-level5` yapının düzeyini 5'e çıkarınca bu akışlar yapının kendi düzeyindedir ve o test
+kasıtlı olarak kırmızıya döner; lider onları M4'teki iki anahtarla dondurur ya da gerekçesiyle dışarıda bırakır ve listeyi
+kaldırır. Kural geneldir; sonraki düzeyin yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altındaki kilitte adı
+geçmeyen her fixture eskisi gibi sorundur.
 
 **Biçimin M5 ekleri.**
 
@@ -2958,20 +2968,27 @@ yükselişi de yalnız sabit değişikliğidir. Yapının düzeyindeki ve altın
 **Koşucuların kancaları.** Sunucu koşucusunda `Flows/Runner/FlowCalls.cs`: `Configure` (`m5-livekit` sahte medya düğümünü,
 `m5-push-core` push düğmesini ve sahte push hizmetini bağlar; M5 düğmelerini seçeneklere eşler), `RingExpireAsync` (`m5-calls-jobs`),
 `MediaEventAsync` (`m5-livekit`'in sahte düğümü, `m5-calls`'ın işleyişi). Başvuru sunucusunda `ReferenceServer.ringExpire` ve
-`mediaEvent` (`m5-client-core-calls`). Doldurulmamış kanca, eylemi kullanan akışı onu dolduracak paketin adıyla düşürür.
+`mediaEvent` (`m5-client-core-calls`). Kancaların hepsi doludur. Sunucu koşucusunun düzeneği arama işlerinin koşturucusunu
+başlatmaz: akış sırasında ne çalma kendiliğinden biter ne yeniden duyuru gelir (bitiş yalnız `ring-expire`'dandır); başvuru
+sunucusunda yeniden duyuru yalnız bir test kancasıdır ve sunucunun kuralı gibi çalma bitişi geçmiş zili duyurmaz.
 
-**Dalga 1'in yazacağı akışlar** (§1.3 madde 1; bilgi, normatif değil: adlar ve kapsam paketle kesinleşir):
+**Akışların gerçek sunucudan okunan üç özelliği.** (1) Arayan da kendi ipuçlarını alır: aramada satırı olan herkes kişiye ait
+ipucunu, konuşmanın her üyesi konuşma ipucunu alır, arayan ikisini de ("Arama ipucu", "Kime, hangi kodlamayla"). (2) Aynı geçişin
+bir bağlantıya giden ipuçları ve kartı (`messageAppended`) aralarında sırasızdır: akış onları `unordered` bir küme olarak bekler.
+(3) Akış sırasında yeniden duyuru gelmez (yukarıda); duyuru gelseydi aynı sürümün tekrarıydı ve istemcinin kuralıyla zararsızdı.
+
+**M5'in akışları** (§1.3 madde 1; `api/fixtures/chat`'tedir, iki koşucuda geçer, düzey 5'le dondurulur; "Paket" yazan pakettir):
 
 | Akış | Gösterdiği | Paket |
 |---|---|---|
 | `m5_call_ring_accept` | birebir arama arananın iki cihazında çalar; birinde kabul: arayana ve iki cihaza ipucu, öteki cihaz `seatRequestId`'den susar; ikinci cihazın kabulü `409 seat_moved` | `m5-calls` |
-| `m5_call_decline` | ret: arama `DECLINED` biter, iki yana ipucu | `m5-calls` |
-| `m5_call_cancel` | arayanın iptali: `CANCELLED`, aranan susar; iptalden sonra kabul `409 call_ended` | `m5-calls` |
+| `m5_call_decline` | ret: arama `DECLINED` biter, iki yana ipucu | `m5-integration` |
+| `m5_call_cancel` | arayanın iptali: `CANCELLED`, aranan susar; iptalden sonra kabul `409 call_ended` | `m5-integration` |
 | `m5_call_ring_timeout` | `ring-expire`: `MISSED`, ipuçları, geçmişte arama kartı (`call`, sonuç `MISSED`) | `m5-calls-jobs` |
 | `m5_call_group_ring` | üç kişilik grupta arama: biri kabul eder, arama `ACTIVE`, ötekine giden kişiye ait ipucu `ACTIVE` ile `RINGING` taşır; `ring-expire`: onun satırı `MISSED` (kendisine ipucu), arama sürer; sonra `join` ile girer | `m5-calls-jobs` |
 | `m5_call_reconnect_ringing` | çalarken düşen aranan yeniden bağlanır, `GET /api/v1/calls` çalan aramayı ve bitişini döner; biten arama listede yoktur | `m5-calls` |
-| `m5_call_not_member` | üye olmayan başlatma, okuma, kabul ve katılımda `404` alır | `m5-calls` |
-| `m5_call_live_in_conversation` | grupta toplantı: üyelere konuşma ipucu, listede canlı arama; `ring` sınırın üstündeki grupta `422 ring_not_allowed` | `m5-calls` |
+| `m5_call_not_member` | üye olmayan başlatma, okuma, kabul ve katılımda `404` alır | `m5-integration` |
+| `m5_call_live_in_conversation` | grupta toplantı: üyelere konuşma ipucu, listede canlı arama; `ring` sınırın üstündeki grupta `422 ring_not_allowed` | `m5-integration` |
 | `m5_call_card_history` | biten arama sonrası geçmişte ve değişikliklerde tek arama kartı; kart düzenlenemez | `m5-calls-jobs` |
 | `m5_meeting_link_join` | bağlantılı toplantı: sır yalnız içeridekine döner; doğru sırla katılım, yanlış sırla `404` | `m5-meetings` |
 | `m5_meeting_webinar_viewer` | webinar'da katılanın rolü `viewer` (belirtecin izinleri `m5-livekit`'in testindedir) | `m5-meetings` |

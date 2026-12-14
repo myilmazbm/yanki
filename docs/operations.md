@@ -3802,7 +3802,9 @@ interneti olmayan ağda çalışmaz. Masaüstü uygulamasının push'a ihtiyacı
    verileceğini söyler), anahtar yoksa, bu düğüm anahtarı okuyamıyorsa ya da dışarı çıkış yolu yoksa (aktarıcı istemcisi yok ve
    `DirectSend` kapalı) Error, doğrudan gönderimde Warning (düğümün dışarı HTTPS çıkışı
    gerekir), aktarıcıyla OK. Satır yol ile izinli listenin uzunluğunu yazar; anahtar, adres ya da liste girdisi yazmaz. Push
-   açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar.
+   açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar: bağlantı açılışındaki duyuru push'un
+   bu satırla aynı "işler mi" yanıtından okunur (`Enabled` tek başına yetmez), yalnız `api` düğümünde. `push` satırı `api`
+   olmayan düğümde "Not an api node" der ve bir şey denetlemez.
 
 **Kim, ne zaman, ne alır** (`docs/protocol.md` "Push kuralı (T15 a)"). Kural tek bir `api` düğümünde, iş kuyruğundaki
 `push-rule` işini sahiplenen düğümde koşar: yeni mesajları kimlik sırasıyla okur (gönderim yoluna dokunmaz) ve çalan arama
@@ -3879,8 +3881,10 @@ Safari: Apple'ın belgesi ("Sending web push notifications in web apps and brows
 belge iletişim alanı bir URL ya da `mailto:` değilse isteği reddeder; alanın hiç olmadığı isteği reddettiği belgede yazmıyor,
 bildirilmiştir. `Subject` her hizmet için zorunludur.
 
-**Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, web istemcileri
-duyurulan anahtarı görmeyince tarayıcıdaki aboneliği bırakır. Sunucudaki abonelik satırları kalır ve kullanılmaz.
+**Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, bağlantı açılışında
+anahtar duyurulmaz; web istemcileri yeniden abone olmaz, tarayıcıdaki aboneliği ise yalnız bir abonelik isteği `409
+push_disabled` alınca ya da çıkışta bırakır (`docs/protocol.md` "Cihazlar ve web push", Duyuru; P21). Sunucudaki abonelik
+satırları kalır ve kullanılmaz.
 
 **Oturumun sonu.** Çıkış, bir oturumun ya da kişinin bütün oturumlarının iptali ve dizinin hesabı kapatması o oturumların
 aboneliklerini iptalin kendi SQL işleminde siler (`docs/m5-plan.md` P25): iptal commit edildiyse abonelikler de gitmiştir,
