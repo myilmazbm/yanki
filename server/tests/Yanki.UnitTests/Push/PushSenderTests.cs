@@ -251,6 +251,25 @@ public sealed class PushSenderTests
         Assert.Contains("\"sub\":\"mailto:push-admin@corp.example\"", claims, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Doctor_names_a_missing_subject_and_the_key_is_not_announced()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IPushTransport>(_service);
+        ServiceProvider provider = services.BuildServiceProvider();
+        var resolver = new PushTransportResolver(Options(enabled: true, subject: null), provider);
+
+        Yanki.Core.Diagnostics.DoctorResult result = await new PushDoctorCheck(Options(enabled: true, subject: null), resolver, _keys).RunAsync(CancellationToken.None);
+
+        Assert.Equal(Yanki.Core.Diagnostics.DoctorSeverity.Error, result.Severity);
+        Assert.Contains("Yanki:Push:Subject is not set", result.Message, StringComparison.Ordinal);
+        Assert.Null(await new PushAvailability(resolver, _keys).GetAnnouncedPublicKeyAsync(CancellationToken.None));
+        Assert.NotNull(await new PushAvailability(new PushTransportResolver(Options(enabled: true), provider), _keys).GetAnnouncedPublicKeyAsync(CancellationToken.None));
+        Assert.False(PushOptions.IsSubject("https://user:pw@corp.example/"));
+        Assert.False(PushOptions.IsSubject("mailto:nobody"));
+        Assert.False(PushOptions.IsSubject("http://corp.example/"));
+    }
+
     private async Task<string> TopicAsync(string endpoint, Guid id) =>
         PushTopic.Of(PushTopic.DeriveKey((await _keys.GetAsync(CancellationToken.None))!), endpoint, id);
 
