@@ -987,8 +987,10 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
 - **Medya kapısı** (`attachMedia(port)`; `CallMediaPort`: `connect({url, token})`, `disconnect()`). Kitaplığın bildirdiği
   `mediaSignal('lost' | 'back' | 'reconnecting' | 'closed')`'dur. T6'nın düzeltilmiş kuralı: sinyal iki saniye kopuk
   kalırsa ya da kitaplık yeniden bağlandığını söylerse `locate` sorulur ve durum sürdükçe üç saniyede bir yinelenir;
-  aynı adres beklemektir, başka adres yeni çiftle `connect`'tir; `closed` aramayı okutur. Belirteç saklanmaz ve günlüğe
-  yazılmaz; kapı bağlanmadan gelen çift en çok 20 sn bekletilir, sonra yerine `locate` sorulur.
+  aynı adres beklemektir, başka adres yeni çiftle `connect`'tir (yeni bağlantı için `back` beklenmez: çiftin verilmesi
+  aramayı bitirir, kural yeni bağlantının kendi sinyalleriyle yeniden başlar); `closed` aramayı okutur. Belirteç
+  saklanmaz ve günlüğe yazılmaz; kapı bağlanmadan gelen çift en çok 20 sn tutulur, sonra belleğden atılır; kapı sonradan
+  bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa üç saniyede bir) sorulur.
 - **Oturum biterse arama biter** (T12): `sessionEnded` ya da bağlantının kalıcı kapanışı zili ve medyayı durdurur,
   istek göndermez (koltuğu sunucu çıkarır, P1). Çıkışta ve sekme devrinde uygulama `dispose({ leave: true })` çağırır:
   önce aramadan ayrılır (en çok 3 sn bekler), sonra durur.

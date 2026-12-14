@@ -142,7 +142,10 @@ export type CallResult =
   | { readonly ok: true; readonly call: CallView }
   | { readonly ok: false; readonly problem: CallProblem };
 
-/** Where and with what the media library connects: used at once, never stored, never logged. */
+/**
+ * Where and with what the media library connects: handed over at once (held at most 20 s while no
+ * port is attached), never stored, never logged.
+ */
 export interface CallMedia {
   readonly url: string;
   readonly token: string;
@@ -163,7 +166,8 @@ export interface CallMediaPort {
 /**
  * What the media library reports (T6, T1 e):
  * - `lost`: the signal connection dropped (the library's "signal reconnecting");
- * - `back`: the signal connection works again (reconnected);
+ * - `back`: the signal connection works again (reconnected). Not owed after a `connect`: handing
+ *   over a new pair ends the locating, and the new connection's own events start the rule again;
  * - `reconnecting`: the library itself began a full reconnect;
  * - `closed`: the room closed or the library gave up: the entry reads the call.
  */

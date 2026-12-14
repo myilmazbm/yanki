@@ -100,7 +100,7 @@ const REQUEST_RETRIES = 2;
 const RETRY_BASE_MS = 500;
 /** The list read retries a transient failure from 1 s, doubling, up to this. */
 const READ_RETRY_MAX_MS = 30_000;
-/** A media pair waiting for the port is used only while fresh; later a locate fetches a new one. */
+/** A media pair waiting for the port is dropped after this (token included); a locate fetches a new one. */
 const PAIR_FRESH_MS = 20_000;
 /** How long `dispose({leave: true})` waits for the leave's answer. */
 const LEAVE_WAIT_MS = 3_000;
@@ -261,8 +261,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   let userId = '';
   let disposed = false;
   let port: CallMediaPort | null = null;
-  /** A pair that arrived while no port was attached (used at attach while fresh). */
-  let waiting: { media: CallMedia; at: number } | null = null;
+  /** A pair that arrived while no port was attached (dropped after `PAIR_FRESH_MS`). */
+  let waiting: CallMedia | null = null;
+  /** This device holds a seat but the port has no pair for it: locate until one is handed over. */
+  let needsPair = false;
   /** The address the port was last told to connect to (no token). */
   let placedAt: string | undefined;
   let signalLost = false;
@@ -274,6 +276,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   const ringTimer = new OneShotTimer(timers);
   const readTimer = new OneShotTimer(timers);
   const locateTimer = new OneShotTimer(timers);
+  const waitingTimer = new OneShotTimer(timers);
   const waits = new Set<() => void>();
   /** Seat requests of this device not settled yet, by call (or start): their ids are reused. */
   const pendingSeats = new Map<string, string>();
@@ -924,17 +927,32 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   function place(media: CallMedia): void {
     if (current === null || current.out !== undefined) return;
     placedAt = media.url;
+    needsPair = false;
     if (port === null) {
-      waiting = { media, at: clock() };
+      waiting = media;
+      waitingTimer.arm(PAIR_FRESH_MS, () => {
+        // Too old to trust, and not kept: the attach asks for a fresh pair for the same seat.
+        waiting = null;
+        placedAt = undefined;
+        needsPair = true;
+      });
       return;
     }
     waiting = null;
+    waitingTimer.clear();
+    // A new connection: the old one's loss is over, and the library's events about the new one
+    // start T6's rule again (the port owes no 'back' after a connect).
+    signalLost = false;
+    reconnecting = false;
+    locateTimer.clear();
     port.connect(media);
   }
 
   function release(): void {
-    const placed = placedAt !== undefined;
+    const placed = placedAt !== undefined && waiting === null;
     waiting = null;
+    waitingTimer.clear();
+    needsPair = false;
     placedAt = undefined;
     signalLost = false;
     reconnecting = false;
@@ -955,7 +973,12 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
   async function locate(): Promise<void> {
     locateTimer.clear();
     const cur = current;
-    if (cur === null || cur.out !== undefined || !(signalLost || reconnecting) || !available())
+    if (
+      cur === null ||
+      cur.out !== undefined ||
+      !(signalLost || reconnecting || needsPair) ||
+      !available()
+    )
       return;
     locating = true;
     changed();
@@ -985,7 +1008,7 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       else if (problem === 'removed') out('removed');
       else if (problem === 'ended' || problem === 'not-found') out('ended');
     }
-    if (current === cur && !gone(cur) && (signalLost || reconnecting))
+    if (current === cur && !gone(cur) && (signalLost || reconnecting || needsPair))
       locateTimer.arm(LOCATE_REPEAT_MS, () => void locate());
     changed();
   }
@@ -1029,6 +1052,8 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     readTimer.clear();
     ringTimer.clear();
     locateTimer.clear();
+    waitingTimer.clear();
+    waiting = null;
     for (const done of [...waits]) done();
     for (const h of [...held.values()]) forget(h);
     changed();
@@ -1141,15 +1166,10 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       if (waiting !== null) {
         const pair = waiting;
         waiting = null;
-        if (clock() - pair.at <= PAIR_FRESH_MS) next.connect(pair.media);
-        else {
-          // The pair is too old to trust: fetch a fresh one for the same seat.
-          placedAt = undefined;
-          reconnecting = true;
-          void locate().then(() => {
-            reconnecting = false;
-          });
-        }
+        place(pair);
+      } else if (needsPair && current !== null && current.out === undefined && !locating) {
+        // The pair was dropped unused: ask for a fresh one for the same seat, until one arrives.
+        void locate();
       }
       return () => {
         if (port === next) port = null;

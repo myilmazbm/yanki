@@ -330,7 +330,8 @@ describe('calls: where is my call (T6)', () => {
       'wss://n1.corp.example/media/a/rtc',
       'wss://n1.corp.example/media/b/rtc',
     ]);
-    stub.calls.mediaSignal('back');
+    // The new connection owes no 'back': handing over the pair ends the locating.
+    expect(stub.calls.getState().current?.locating).toBe(false);
     await stub.advance(60_000);
     expect(locates(stub)).toBe(2);
     // The same seat throughout: every locate carried this device's request id.
@@ -370,6 +371,26 @@ describe('calls: where is my call (T6)', () => {
     await stub.settle();
     expect(locates(stub)).toBe(1);
     expect(stub.port.connects.at(-1)).toBe('wss://n1.corp.example/media/b/rtc');
+  });
+
+  it('a pair the port never took is dropped after 20 s; the late attach locates until it connects', async () => {
+    const stub = createStub();
+    stub.calls.attachMedia(stub.port)(); // no port while the seat is taken
+    stub.welcome();
+    await stub.settle();
+    stub.hint({ version: 1n, ownState: P_RINGING, ringRemainingMs: 30_000 });
+    await inCall(stub);
+    await stub.advance(20_000);
+    expect(stub.clock.pending).toBe(0); // nothing holds the pair (or its token) any more
+    stub.answer(locate, 'drop', at('wss://n1.corp.example/media/b/rtc'));
+    stub.calls.attachMedia(stub.port);
+    await stub.settle();
+    expect(locates(stub)).toBe(1); // lost: asked again, not given up
+    expect(stub.port.connects).toEqual([]);
+    await stub.advance(LOCATE_REPEAT_MS);
+    expect(stub.port.connects).toEqual(['wss://n1.corp.example/media/b/rtc']);
+    await stub.advance(60_000);
+    expect(locates(stub)).toBe(2);
   });
 
   it('a locate that finds the seat taken elsewhere releases the media', async () => {
