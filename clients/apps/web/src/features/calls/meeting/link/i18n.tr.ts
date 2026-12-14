@@ -26,4 +26,7 @@ export default defineCatalog({
   createStart: 'Toplantıyı başlat',
   createFailed: 'Toplantı başlatılamadı. Yeniden deneyin.',
   createNameTooLong: 'Başlık en çok {max} karakter olabilir.',
+  createInCall: 'Bir aramadasınız. Ondan ayrılıp bu toplantıyı başlatmak ister misiniz?',
+  createLeaveStart: 'Ayrıl ve başlat',
+  createTitleRefused: 'Sunucu bu başlığı kabul etmedi. Daha kısa bir başlık deneyin.',
 });

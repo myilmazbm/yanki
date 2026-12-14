@@ -78,6 +78,35 @@ export function linkProblem(t: MeetingTranslate, problem: CallProblem): string {
   }
 }
 
+/**
+ * Why a meeting could not be created, in a sentence. A refusal the client cannot tell apart
+ * (`failed`) with a title given is the server's title limit (`422 limit_exceeded`: the client
+ * sends no other malformed request, and the server's limit is configurable); without a title it
+ * is a fault.
+ */
+export function createProblem(t: MeetingTranslate, problem: CallProblem, titled: boolean): string {
+  switch (problem) {
+    case 'media-unavailable':
+      return t('linkMedia');
+    case 'unavailable':
+      return t('linkUnavailable');
+    case 'rate-limited':
+      return t('linkBusy');
+    case 'network':
+      return t('linkNetwork');
+    case 'failed':
+      return t(titled ? 'createTitleRefused' : 'createFailed');
+    case 'not-found':
+    case 'forbidden':
+    case 'ended':
+    case 'removed':
+    case 'full':
+    case 'answered-elsewhere':
+    case 'ring-not-allowed':
+      return t('createFailed');
+  }
+}
+
 export function MeetingLink({
   calls,
   request,
@@ -99,6 +128,7 @@ export function MeetingLink({
     const current = calls.getState().current;
     return current !== null && current.out === undefined;
   };
+  // Joining asks at once; creating asks when the person presses "Start the meeting".
   const [asking, setAsking] = useState(() => request.kind === 'join' && inCall());
 
   /** The join was asked (by the link itself or by the person): once. */
@@ -132,15 +162,21 @@ export function MeetingLink({
   });
 
   const tooLong = Array.from(title.trim()).length > MAX_TITLE;
-  const create = (): void => {
+  const create = (confirmed = false): void => {
     if (tooLong || busy) return;
+    // Starting a meeting leaves the call this device is in: asked first, as a join is.
+    if (!confirmed && inCall()) {
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
     setBusy(true);
     setProblem(null);
     const name = title.trim();
     void calls
       .createMeeting({ ...(name === '' ? {} : { title: name }), webinar })
       .then((result) => {
-        settle(result, (p) => (p === 'not-found' ? t('createFailed') : linkProblem(t, p)));
+        settle(result, (p) => createProblem(t, p, name !== ''));
       });
   };
 
@@ -160,8 +196,15 @@ export function MeetingLink({
         footer={
           <>
             {close}
-            <Button variant="primary" data-meeting-create="" disabled={busy} onClick={create}>
-              {t('createStart')}
+            <Button
+              variant="primary"
+              data-meeting-create=""
+              disabled={busy}
+              onClick={() => {
+                create(asking);
+              }}
+            >
+              {t(asking ? 'createLeaveStart' : 'createStart')}
             </Button>
           </>
         }
@@ -170,7 +213,7 @@ export function MeetingLink({
           className="flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            create();
+            create(asking);
           }}
         >
           <TextField
@@ -182,6 +225,7 @@ export function MeetingLink({
             {...(tooLong ? { error: t('createNameTooLong', { max: MAX_TITLE }) } : {})}
           />
           <Switch label={t('createWebinar')} checked={webinar} onCheckedChange={setWebinar} />
+          {asking ? <p className="text-sm">{t('createInCall')}</p> : null}
           {problem === null ? null : (
             <p role="alert" className="text-sm text-danger-fg">
               {problem}

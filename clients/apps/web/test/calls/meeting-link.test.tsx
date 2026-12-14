@@ -9,7 +9,14 @@ import type { FakeCallsClient } from '@yanki/core/testing/calls';
 import type { CallProblem } from '@yanki/core/calls';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { MeetingLinkHost, parseMeetingLink } from '../../src/features/calls/meeting/link/link.tsx';
+import {
+  createProblem,
+  linkProblem,
+  MeetingLinkHost,
+  parseMeetingLink,
+} from '../../src/features/calls/meeting/link/link.tsx';
+import type { MeetingTranslate } from '../../src/features/calls/meeting/link/link.tsx';
+import type en from '../../src/features/calls/meeting/link/i18n.en.ts';
 import { MEETING_LINK_KEY, meetingLinkRoute } from '../../src/features/calls/meeting/route.ts';
 import { LINK_KEY } from '../../src/features/calls/root.tsx';
 import { registerCallWindow } from '../../src/features/calls/window.tsx';
@@ -81,6 +88,34 @@ describe('reading a link', () => {
   });
 });
 
+describe('each refusal in a sentence', () => {
+  // Every problem the core can give (a new one fails the `Record`'s type), with its key.
+  const join: Record<CallProblem, keyof typeof en> = {
+    'not-found': 'linkNotFound',
+    forbidden: 'linkNotFound',
+    ended: 'linkEnded',
+    removed: 'linkRemoved',
+    full: 'linkFull',
+    'media-unavailable': 'linkMedia',
+    unavailable: 'linkUnavailable',
+    'rate-limited': 'linkBusy',
+    network: 'linkNetwork',
+    'answered-elsewhere': 'linkFailed',
+    'ring-not-allowed': 'linkFailed',
+    failed: 'linkFailed',
+  };
+  const t = ((key: keyof typeof en) => key) as unknown as MeetingTranslate;
+  test.each(Object.entries(join))('joining, %s', (problem, key) => {
+    expect(linkProblem(t, problem as CallProblem)).toBe(key);
+  });
+  test('creating: a refused title is said as such, never as "could not be joined"', () => {
+    expect(createProblem(t, 'failed', true)).toBe('createTitleRefused');
+    expect(createProblem(t, 'failed', false)).toBe('createFailed');
+    expect(createProblem(t, 'not-found', true)).toBe('createFailed');
+    expect(createProblem(t, 'media-unavailable', false)).toBe('linkMedia');
+  });
+});
+
 describe('opening a link', () => {
   test('joined with its secret: the window takes the call; the link is taken once', async () => {
     open(`/meet/${CALL}#${SECRET}`);
@@ -138,6 +173,21 @@ describe('opening a link', () => {
     expect(calls.requests.filter((r) => r.method === 'createMeeting').map((r) => r.args)).toEqual([
       [{ title: 'All hands', webinar: true }],
     ]);
+    expect(done).toBe(1);
+  });
+
+  test('/meet in another call: asked before the meeting is started', async () => {
+    calls.enter('0193a2b4-0000-7000-8000-0000000000e1');
+    open('/meet');
+    await userEvent.click(await screen.findByRole('button', { name: 'Start the meeting' }));
+    expect(
+      await screen.findByText('You are in a call. Leave it and start this meeting?'),
+    ).toBeTruthy();
+    expect(calls.requests.some((r) => r.method === 'createMeeting')).toBe(false);
+    await act(async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'Leave and start' }));
+    });
+    expect(calls.requests.filter((r) => r.method === 'createMeeting')).toHaveLength(1);
     expect(done).toBe(1);
   });
 });

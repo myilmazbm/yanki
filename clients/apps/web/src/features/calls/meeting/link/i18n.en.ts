@@ -25,4 +25,7 @@ export default {
   createStart: 'Start the meeting',
   createFailed: 'The meeting could not be started. Try again.',
   createNameTooLong: 'The title can be at most {max} characters.',
+  createInCall: 'You are in a call. Leave it and start this meeting?',
+  createLeaveStart: 'Leave and start',
+  createTitleRefused: 'The server did not accept this title. Try a shorter one.',
 } satisfies TranslationOf<typeof tr>;
