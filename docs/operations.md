@@ -4080,8 +4080,9 @@ DMZ'nin kendi güvenlik duvarının ya da çıkış denetiminin işidir (aşağ�
 ```
 
 `Yanki:Cluster:Certificate`'in yazılı olması gerekir (mesh kapalı olsa da): push'u aktarıcı üzerinden gönderen `api`
-düğümü onsuz açılmaz ve nedenini söyler. `Subject` için §19'a bakın; yoksa push "çalışamaz" kalır, aktarıcı hiç
-aranmaz. Güvenlik duvarında iç düğümden aktarıcıya
+düğümü onsuz açılmaz ve nedenini söyler. `Subject` için §19'a bakın; yoksa push "çalışamaz" kalır ve aktarıcı
+üzerinden hiçbir push gönderilmez; bağlantıyı yalnız `yanki doctor`'ın `push-relay-link` satırı dener (karşılıklı TLS
+ile bir yoklama; düğüm aktarıcıda tanımlı değilse aktarıcının günlüğünde 5661 olayı görünür). Güvenlik duvarında iç düğümden aktarıcıya
 TCP 9445 açılır; ters yön gerekmez. Tek sunuculu kurulumda (`all`) aktarıcı ayrı bir makine olmalıdır: aynı makine
 internete çıkabiliyorsa `Yanki:Push:DirectSend` daha yalındır.
 
