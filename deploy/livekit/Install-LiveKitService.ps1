@@ -9,8 +9,9 @@
 
     Steps:
       1. WinSW: an existing InstallDir\livekit-service.exe is hashed against the pinned
-         SHA-256 on every run and refused on a mismatch. Otherwise WinSW-x64.exe is
-         downloaded from its official release (or taken from the %TEMP% cache), copied to
+         SHA-256 on every run and refused on a mismatch. Otherwise WinSW-x64.exe is taken
+         from -SourceDir, or downloaded from its official release (or taken from the %TEMP%
+         cache) when -SourceDir is not given, copied to
          a temporary name inside InstallDir, hashed there and only then renamed to
          livekit-service.exe (WinSW reads the .xml with the same base name). WinSW
          publishes no checksums file and the binary is unsigned, so its SHA-256 is pinned
@@ -129,6 +130,14 @@
     is pinned in this script (see $WinSwSha256). Changing the version without updating that
     hash is refused.
 
+.PARAMETER SourceDir
+    Folder that holds WinSW-x64.exe (the file name of the WinSW release asset), for a node
+    without internet access: nothing is downloaded. The file is hashed against the pinned
+    SHA-256 before anything is changed and again as the copy that is installed; on a
+    mismatch it is left as it is (do not use it) and nothing is installed. Only read when
+    InstallDir\livekit-service.exe does not exist yet. The same folder can hold the LiveKit
+    archive for Get-LiveKit.ps1 -SourceDir.
+
 .PARAMETER WinSwSha256
     Expected SHA-256 of WinSW-x64.exe. Override only when you have independently verified a
     different release; the default covers 2.12.0. An installed livekit-service.exe must
@@ -188,6 +197,7 @@ param(
     [string] $ServiceAccount = 'LocalSystem',
     [string] $WinSwVersion = '2.12.0',
     [string] $WinSwSha256 = '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da',
+    [string] $SourceDir,
     [string[]] $SignalRemoteAddress = @('LocalSubnet'),
     [ValidateSet('Any', 'Domain', 'Private', 'Public', 'Domain,Private')]
     [string] $FirewallProfile = 'Domain',
@@ -887,6 +897,22 @@ if (-not (Test-Path -LiteralPath $ServerExe) -and -not $WhatIfPreference) {
     throw "livekit-server.exe not found in $InstallDir. Run Get-LiveKit.ps1 first."
 }
 
+# An offline WinSW is checked before anything changes (also under -WhatIf); step 1 hashes
+# the copy it installs once more.
+$WinSwSource = $null
+if ($SourceDir -and -not (Test-Path -LiteralPath $WrapperExe)) {
+    $WinSwSource = Join-Path (ConvertTo-NormalPath $SourceDir) 'WinSW-x64.exe'
+    if (-not (Test-Path -LiteralPath $WinSwSource -PathType Leaf)) {
+        throw "WinSW-x64.exe not found in $SourceDir (-SourceDir). Put the WinSW-x64.exe of WinSW $WinSwVersion there, or leave -SourceDir out to download it."
+    }
+    $actual = Get-Sha256 -Path $WinSwSource
+    if ($actual -ne $WinSwSha256.ToLowerInvariant()) {
+        throw ("SHA-256 mismatch for $WinSwSource (WinSW ${WinSwVersion}): expected $WinSwSha256, got $actual. " +
+            'The file was left as it is; do not use it. Nothing was changed.')
+    }
+    Write-Host "source   $WinSwSource (SHA-256 verified)"
+}
+
 # --- 1. WinSW ------------------------------------------------------------------------
 
 # WinSW ships no checksums file and WinSW-x64.exe is not Authenticode signed, so the only
@@ -902,14 +928,21 @@ if (Test-Path -LiteralPath $WrapperExe) {
     }
     Write-Host "present  $WrapperExe (SHA-256 verified)"
 }
-elseif ($PSCmdlet.ShouldProcess($WrapperExe, "Download WinSW $WinSwVersion")) {
+elseif ($PSCmdlet.ShouldProcess($WrapperExe, $(if ($WinSwSource) { "Copy WinSW $WinSwVersion from $WinSwSource" } else { "Download WinSW $WinSwVersion" }))) {
     if (-not (Test-Path -LiteralPath $InstallDir)) {
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     }
-    # The download is cached like Get-LiveKit.ps1 does.
-    $cached = Join-Path $WinSwCache "WinSW-x64-$WinSwVersion.exe"
-    $verb = 'cached  '
-    if (-not (Test-Path -LiteralPath $cached)) {
+    # Offline from -SourceDir (only read, never written), otherwise the download is cached
+    # like Get-LiveKit.ps1 does.
+    if ($WinSwSource) {
+        $cached = $WinSwSource
+        $verb = 'copied  '
+    }
+    else {
+        $cached = Join-Path $WinSwCache "WinSW-x64-$WinSwVersion.exe"
+        $verb = 'cached  '
+    }
+    if (-not $WinSwSource -and -not (Test-Path -LiteralPath $cached)) {
         New-Item -ItemType Directory -Path $WinSwCache -Force | Out-Null
         $url = "https://github.com/winsw/winsw/releases/download/v$WinSwVersion/WinSW-x64.exe"
         Invoke-WebRequest -Uri $url -OutFile $cached -UseBasicParsing -Headers @{ 'User-Agent' = 'yanki-deploy' }
@@ -921,9 +954,13 @@ elseif ($PSCmdlet.ShouldProcess($WrapperExe, "Download WinSW $WinSwVersion")) {
     Copy-Item -LiteralPath $cached -Destination $staged -Force
     $actual = Get-Sha256 -Path $staged
     if ($actual -ne $WinSwSha256.ToLowerInvariant()) {
-        Remove-Item -LiteralPath $staged, $cached -Force -ErrorAction SilentlyContinue
-        $left = @($staged, $cached | Where-Object { Test-Path -LiteralPath $_ })
-        $state = if ($left) { "Could not delete $($left -join ' and ') (in use?); delete by hand. " } else { 'The staged copy and the cached file were deleted. ' }
+        # A -SourceDir file is the operator's and stays; a cached download is deleted.
+        $delete = @($staged) + @(if (-not $WinSwSource) { $cached })
+        Remove-Item -LiteralPath $delete -Force -ErrorAction SilentlyContinue
+        $left = @($delete | Where-Object { Test-Path -LiteralPath $_ })
+        $state = if ($left) { "Could not delete $($left -join ' and ') (in use?); delete by hand. " }
+        elseif ($WinSwSource) { "The staged copy was deleted; $WinSwSource was left as it is, do not use it. " }
+        else { 'The staged copy and the cached file were deleted. ' }
         throw ("SHA-256 mismatch for WinSW-x64.exe ${WinSwVersion}: expected $WinSwSha256, got $actual. " + $state +
             "$WrapperExe was not created.")
     }

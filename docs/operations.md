@@ -543,8 +543,10 @@ Medya düğümü:
 
 ```powershell
 .\deploy\livekit\Get-LiveKit.ps1          # varsayılan sürüm 1.14.0 (aşağıya bakın)
-# İnternetsiz düğüm: arşivi başka makinede indirip bir klasöre koyun
+# İnternetsiz düğüm: arşivi ve WinSW-x64.exe'yi başka makinede indirip bir klasöre koyun ve
+# iki betiğe de -SourceDir ile verin:
 #   .\deploy\livekit\Get-LiveKit.ps1 -SourceDir C:\Media\livekit-1.14.0
+#   .\deploy\livekit\Install-LiveKitService.ps1 -SourceDir C:\Media\livekit-1.14.0 ...
 # İlk çalıştırma şablonu C:\Program Files\LiveKit\livekit.yaml olarak kopyalar, servisi başlatmaz
 .\deploy\livekit\Install-LiveKitService.ps1 -SignalRemoteAddress 10.20.30.0/24 `
     -ServiceAccount 'NT AUTHORITY\NetworkService' -NoStart
@@ -556,9 +558,13 @@ Medya düğümü:
 `Get-LiveKit.ps1`'in varsayılan sürümü, `Test-LiveKitInstall.ps1`'in tam koşusunu geçen en
 yeni sürümdür (bugün 1.14.0; `docs/livekit-windows-spike.md` §1.9). Arşivin SHA-256'sı hem sürümün
 `checksums.txt`'ine hem betikte sabitlenmiş değere karşı denetlenir; `-SourceDir` ile hiçbir şey indirilmez
-(sabitlenmemiş bir sürüm için `checksums.txt` de o klasörde olmalıdır). İnternetsiz düğümde WinSW de önceden
-konur: `WinSW-x64.exe` (2.12.0) dosyası `%TEMP%\winsw-download\WinSW-x64-2.12.0.exe` olarak; betik onu yine
-sabitlenmiş özetiyle denetler. Bir medya düğümü
+(sabitlenmemiş bir sürüm için `checksums.txt` de o klasörde olmalıdır). İnternetsiz düğümde WinSW de oradan gelir:
+`Install-LiveKitService.ps1 -SourceDir <klasör>` WinSW 2.12.0'ın `WinSW-x64.exe` dosyasını o klasörden alır, hiçbir
+şey indirmez ve dosyayı bir şey değiştirmeden önce (ve kurduğu kopyayı bir kez daha) betikte sabitlenmiş özetle
+denetler; uymazsa dosyaya dokunmadan durur. `-SourceDir`, `livekit-service.exe` henüz yokken, yani ilk kurulumda
+gerekir; sonraki çalıştırmalar kurulu dosyayı denetler. (Bu yol laboratuvarda koşulmadı; kabul koşusu WinSW'yi
+`%TEMP%\winsw-download\WinSW-x64-2.12.0.exe` önbelleğinden aldı, `-SourceDir` verilmeyince hâlâ işleyen yol.) Bir
+medya düğümü
 kazara sürüm değiştirmesin diye `-Version latest` hiçbir zaman varsayılan değildir; yalnızca
 açıkça istenir ve önce bir laboratuvar VM'inde kabul testinden geçirilmelidir.
 
@@ -733,7 +739,8 @@ baştan sona sınar; servis kurup kaldırdığı için yalnızca atılabilir bir
 .\deploy\livekit\Test-LiveKitInstall.ps1 -AcknowledgeServiceInstall `
     -NodeIp 10.20.30.41 -TurnDomain media-01.yanki.corp `
     -CertFile C:\certs\turn-cert.pem -KeyFile C:\certs\turn-key.pem
-# İnternetsiz VM: -SourceDir <arşivin klasörü>; WinSW ve lk önceden %TEMP% önbelleklerine konur
+# İnternetsiz VM: -SourceDir <arşivin klasörü> (yalnız Get-LiveKit.ps1'e geçer);
+# WinSW ve lk önceden %TEMP% önbelleklerine konur
 ```
 
 Şablonun doldurulmuş bir kopyasını `InstallDir`'e kendisi yazar (şablona dokunmaz), API sırrını
