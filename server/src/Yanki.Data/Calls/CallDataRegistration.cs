@@ -21,6 +21,7 @@ public static class CallDataRegistration
         services.TryAddSingleton<ICallStore>(static sp => sp.GetRequiredService<SqlCallStore>());
         services.TryAddSingleton<ICallAccessStore>(static sp => sp.GetRequiredService<SqlCallStore>());
         services.TryAddSingleton<CallTransitions>();
+        services.TryAddSingleton<SqlMeetingStore>();
         services.TryAddSingleton<IMediaEvents, CallMediaEvents>();
         return services;
     }

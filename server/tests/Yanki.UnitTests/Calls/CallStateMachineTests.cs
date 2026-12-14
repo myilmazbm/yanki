@@ -371,9 +371,10 @@ public sealed class CallStateMachineTests
         Assert.False(rungOut.Effects.DropsAnyone);
         Assert.Equal(CallState.Ringing, rungOut.State);
 
-        // Nobody left to answer a call that still rings: it ends unanswered, and no row becomes missed.
+        // Nobody left to answer a call that still rings: it ends as after the last decline (declined, not missed: the ring's
+        // time did not run out), and no row becomes missed.
         CallDecision last = Decide(Apply(ringing, rungOut), new CallMembershipEndedEvent(Callee));
-        Assert.Equal((CallState.Ended, CallOutcome.Missed), (last.State, last.Outcome));
+        Assert.Equal((CallState.Ended, CallOutcome.Declined), (last.State, last.Outcome));
         Assert.DoesNotContain(last.Changes, c => c.To == CallParticipantState.Missed);
 
         // A seated row is left, and the person is dropped from the room with the revocation (a token still held must
@@ -395,8 +396,8 @@ public sealed class CallStateMachineTests
 
     /// <summary>
     /// P28, P30: every way out of the room names its kind of drop, and the dispatch obeys it without reading the row. With
-    /// the revocation: a host's removal, a webinar demotion, the end of membership, a removed person's connection. Without:
-    /// a seat whose session ended, a connection that holds no seat. No drop at all: a leave, a seat moved to another device.
+    /// the revocation: a host's removal, a webinar demotion, the end of membership, a removed person's connection, a former
+    /// member's connection. Without: a seat whose session ended, any other connection that holds no seat. No drop at all: a leave, a seat moved to another device.
     /// </summary>
     [Fact]
     public void Each_way_out_of_the_room_is_a_drop_with_the_revocation_or_without_it()
@@ -412,6 +413,7 @@ public sealed class CallStateMachineTests
             ("membership ended", meeting, new CallMembershipEndedEvent(Third), true),
             ("removed person connects", removed, new CallMediaJoinedEvent(Here, Third, "PA_back"), true),
             ("session ended", meeting, new CallSeatSessionEndedEvent(Third, SessionB), false),
+            ("former member connects", left, new CallMediaJoinedEvent(Here, Third, "PA_old") { OutsideConversation = true }, true),
             ("left person connects", left, new CallMediaJoinedEvent(Here, Third, "PA_old"), false),
             ("stranger connects", meeting, new CallMediaJoinedEvent(Here, Fourth, "PA_x"), false),
             ("leave", meeting, new CallLeaveEvent(Third), null),
