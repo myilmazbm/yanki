@@ -72,7 +72,8 @@ const LAZY_BUDGETS = [
   },
   // The call's media (docs/m5-plan.md T13; docs/spike-media.md §4; m5-web-call): the media
   // library with the wrapper of ours (`room/media.ts`, `callMedia.ts`), loaded when a call opens.
-  // The study measured the library's part at 145.59 kB; 148.53 kB with the wrapper. A version
+  // The study measured the library's part at 145.59 kB; 148.53 kB with the wrapper; 149.42 kB with
+  // screen sharing and the subscriptions of what is on screen (m5-web-meeting). A version
   // change of the library measures this line again.
   {
     label: 'calls: media library',
@@ -87,6 +88,23 @@ const LAZY_BUDGETS = [
     chunks: /^assets\/CallRoom-[\w-]+\.(js|css)$/,
     count: 2,
     budget: 20 * 1024,
+  },
+  // The meeting's views (m5-web-meeting): the grid and the speaker view, screen sharing, the people
+  // and the host's controls, with their catalog and stylesheet; loaded by the call window when the
+  // call is a meeting or outgrew the small layout. 12.13 kB measured (11.37 + 0.76); 14 kB proposed.
+  {
+    label: 'calls: meeting views',
+    chunks: /^assets\/Meeting-[\w-]+\.(js|css)$/,
+    count: 2,
+    budget: 14 * 1024,
+  },
+  // A meeting's link opened, or a meeting created (m5-web-meeting): loaded by the idle chunk only
+  // when the link's route left a link in the tab. 3.66 kB measured; 4.5 kB proposed.
+  {
+    label: 'calls: meeting link',
+    chunks: /^assets\/link-[\w-]+\.js$/,
+    count: 1,
+    budget: 4.5 * 1024,
   },
 ];
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist');

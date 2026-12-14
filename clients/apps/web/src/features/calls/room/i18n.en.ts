@@ -13,7 +13,8 @@ export default {
   audioStart: 'Turn on sound',
   devices: 'Devices',
   retry: 'Try again',
-  viewerCannotPublish: 'Viewers cannot turn on the microphone or camera.',
+  viewerNote:
+    'You join as a viewer: you see and hear the meeting; your microphone and camera stay off.',
 
   checkTitle: 'Before you join',
   checkJoin: 'Join',

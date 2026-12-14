@@ -32,7 +32,7 @@ export default {
 
   outEnded: 'The call has ended.',
   outElsewhere: 'The call continues on another of your devices.',
-  outRemoved: 'You were removed from the call.',
+  outRemoved: 'The host removed you from the meeting.',
   outSignedOut: 'You left the call because the session ended.',
   dismiss: 'Close',
   untitledCall: 'Call',

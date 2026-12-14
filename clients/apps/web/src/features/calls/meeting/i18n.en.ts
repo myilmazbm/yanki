@@ -1,0 +1,58 @@
+// Texts of the meeting views and the meeting link: English, key for key with the Turkish source.
+import type { TranslationOf } from '@yanki/i18n';
+import type tr from './i18n.tr.ts';
+
+export default {
+  layoutGrid: 'Grid view',
+  layoutSpeaker: 'Speaker view',
+  pin: 'Pin',
+  unpin: 'Unpin',
+  tileActions: '{name}: actions',
+  people: 'People',
+  peopleCount: { one: 'People ({count})', other: 'People ({count})' },
+  closePeople: 'Close people',
+  roleHost: 'host',
+  roleCohost: 'co-host',
+  roleViewer: 'viewer',
+  micOffMark: 'microphone off',
+  sharingMark: 'sharing a screen',
+  connectingMark: 'connecting',
+  you: '{name} (you)',
+
+  shareStart: 'Share screen',
+  shareStop: 'Stop sharing',
+  sharingMonitor: 'You are sharing your entire screen.',
+  sharingWindow: 'You are sharing a window.',
+  sharingBrowser: 'You are sharing a tab.',
+  sharingOther: 'You are sharing your screen.',
+  shareBusyOther: '{name} is sharing their screen. One screen is shared at a time.',
+  shareFailed: 'The screen could not be shared. Try again.',
+  shareTakenOver: '{name} started sharing at the same moment as you; your share stopped.',
+  shareEnded: 'Screen sharing ended.',
+
+  mute: 'Mute (they can turn their microphone back on)',
+  remove: 'Remove from the meeting',
+  makeCohost: 'Make co-host',
+  unmakeCohost: 'Remove as co-host',
+  unmakeCohostWebinar: 'Remove as co-host (becomes a viewer)',
+  removeTitle: 'Remove {name} from the meeting?',
+  removeBody: 'They cannot join this meeting again.',
+  removeConfirm: 'Remove',
+  removeCancel: 'Cancel',
+  mutedDone: '{name} was muted.',
+  removedDone: '{name} was removed from the meeting.',
+  cohostDone: '{name} is now a co-host.',
+  cohostUndone: '{name} is no longer a co-host.',
+  hostMediaDown: 'The media server did not answer; {name} was not muted. Try again in a moment.',
+  hostForbidden: 'This control is no longer yours; the people list was refreshed.',
+  hostGone: '{name} is no longer in the meeting.',
+  hostBusy: 'Too many attempts. Wait a moment and try again.',
+  hostFailed: 'That did not work. Try again.',
+
+  promoted: 'You can speak now: turn on your microphone or camera when you are ready.',
+  demoted: 'You are now watching. A host can let you speak again.',
+
+  copyLink: 'Copy meeting link',
+  linkCopied: 'Link copied.',
+  linkCopyFailed: 'The link could not be copied. The browser does not allow the clipboard.',
+} satisfies TranslationOf<typeof tr>;
