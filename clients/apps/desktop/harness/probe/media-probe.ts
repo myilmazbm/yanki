@@ -27,6 +27,7 @@ if (process.env.GITHUB_ACTIONS !== 'true' || process.env.RUNNER_ENVIRONMENT !== 
   process.exit(0);
 }
 
+await import('../ts-resolve.ts');
 const { freePort } = await import('../../../web/e2e/rig/server.ts');
 const { launchShell, shellExe } = await import('../lib.ts');
 const { Observer } = await import('../observer.ts');
