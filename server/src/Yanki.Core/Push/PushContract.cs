@@ -42,7 +42,7 @@ public static class PushContract
     public const int MaxRelayDeadlineMs = 30_000;
 
     /// <summary>Most characters of one relayed header value.</summary>
-    public const int MaxRelayHeaderValueLength = 1024;
+    public const int MaxRelayHeaderValueLength = 4096;
 
     /// <summary>Most UTF-16 units of the message text <c>POST /api/v1/push/notification</c> answers (cut, never split inside a pair).</summary>
     public const int MaxNotificationTextLength = 200;

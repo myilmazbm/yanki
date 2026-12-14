@@ -54,8 +54,8 @@ message PushSendRequest {
   uint32 deadline_ms = 4;
 }
 
-// One header of the closed set. `value` is ASCII without control characters, at most 1024 characters
-// (VAPID's Authorization header fits it), never logged.
+// One header of the closed set. `value` is ASCII without control characters, at most 4096 characters
+// (VAPID's Authorization header and an M6 provider's bearer token fit it), never logged.
 message RelayHeader {
   RelayHeaderName name = 1;
   string value = 2;

@@ -2559,7 +2559,7 @@ zorunludur (T4). Gövde ve `Authorization` başlığı günlüğe yazılmaz.
 
 **Duyurulmayan sabitler**: bağlantılı toplantının başlığı grup başlığı sınırında; sır 43 karakter; çalan aramanın yeniden duyurusu en
 çok 5 sn arayla; push'un öteki cihaz gecikmesi 10 sn; cihaz adı 100, uygulama sürümü 32, abonelik adresi 2.048 karakter; bildirim metni
-200 UTF-16 birimi; aktarıcının gövdesi 4.096 bayt, bekleme sınırı 30 sn, başlık değeri 1.024 karakter; medya düğümü adı 1–32
+200 UTF-16 birimi; aktarıcının gövdesi 4.096 bayt, bekleme sınırı 30 sn, başlık değeri 4.096 karakter; medya düğümü adı 1–32
 (`a-z 0-9 -`); LiveKit'in verdiği kimlikler en çok 64 ASCII karakter. Başlatma kovası ve arama kovası düğüm başınadır ("Sınırlar ve hız
 (T7)"); varsayılanları `CallContract`'tadır.
 
