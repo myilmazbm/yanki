@@ -91,7 +91,7 @@ const LAZY_BUDGETS = [
   },
   // The meeting's views (m5-web-meeting): the grid and the speaker view, screen sharing, the people
   // and the host's controls, with their catalog and stylesheet; loaded by the call window when the
-  // call is a meeting or outgrew the small layout. 12.13 kB measured (11.37 + 0.76); 14 kB proposed.
+  // call is a meeting or outgrew the small layout. 12.21 kB measured (11.44 + 0.76); 14 kB proposed.
   {
     label: 'calls: meeting views',
     chunks: /^assets\/Meeting-[\w-]+\.(js|css)$/,
@@ -99,7 +99,7 @@ const LAZY_BUDGETS = [
     budget: 14 * 1024,
   },
   // A meeting's link opened, or a meeting created (m5-web-meeting): loaded by the idle chunk only
-  // when the link's route left a link in the tab. 3.66 kB measured; 4.5 kB proposed.
+  // when the link's route left a link in the tab. 3.96 kB measured; 4.5 kB proposed.
   {
     label: 'calls: meeting link',
     chunks: /^assets\/link-[\w-]+\.js$/,
