@@ -7,13 +7,16 @@ import { ChatClientProvider } from '@yanki/hooks';
 import type { ChatClient } from '@yanki/core';
 import { setLocalePreference } from '@yanki/i18n/web';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { callsAnnounced, leaveMeetingLink, MEETINGS_LEVEL } from '../../src/data/callsAnnounced.ts';
 import { CALLS_LEVEL } from '../../src/features/calls/loader.tsx';
 import { MEETING_LINK_KEY as LINK_CHUNK_KEY } from '../../src/features/calls/meeting/link/link.tsx';
+import { LINK_KEY as ROOT_KEY } from '../../src/features/calls/root.tsx';
 import {
+  callsAnnounced,
+  MEETINGS_LEVEL as UNAVAILABLE_LEVEL,
   MEETING_LINK_KEY as UNAVAILABLE_KEY,
   MeetingsUnavailable,
 } from '../../src/features/calls/meeting/unavailable/unavailable.tsx';
+import { leaveMeetingLink, MEETINGS_LEVEL } from '../../src/features/people/NewChatPage.tsx';
 import { MEETING_LINK_KEY } from '../../src/platform/meetingLink.ts';
 import { OtherTabScreen } from '../../src/shell/OtherTabScreen.tsx';
 import { UiProvider } from '../../src/ui/index.ts';
@@ -75,7 +78,9 @@ afterEach(() => {
 test('every copy of the key and of the level is the same', () => {
   expect(LINK_CHUNK_KEY).toBe(MEETING_LINK_KEY);
   expect(UNAVAILABLE_KEY).toBe(MEETING_LINK_KEY);
+  expect(ROOT_KEY).toBe(MEETING_LINK_KEY);
   expect(MEETINGS_LEVEL).toBe(CALLS_LEVEL);
+  expect(UNAVAILABLE_LEVEL).toBe(CALLS_LEVEL);
   let told = 0;
   const count = (): void => {
     told += 1;

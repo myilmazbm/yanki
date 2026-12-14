@@ -146,7 +146,13 @@ test('"start a meeting" is there only where calls are announced, and opens the c
   };
   addEventListener('yanki.meet', note);
   try {
-    await user.click(await screen.findByRole('button', { name: t('startMeeting') }));
+    await screen.findByRole('button', { name: t('startMeeting') });
+    // Reconnecting (no Welcome known): the last answer stays, as the header's call button keeps it.
+    chat.welcome = null;
+    act(() => {
+      chat.publish({ connection: 'reconnecting' });
+    });
+    await user.click(screen.getByRole('button', { name: t('startMeeting') }));
   } finally {
     removeEventListener('yanki.meet', note);
     window.sessionStorage.clear();

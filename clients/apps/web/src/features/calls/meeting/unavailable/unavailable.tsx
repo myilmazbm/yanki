@@ -5,8 +5,8 @@
 // waiting in the tab (`platform/meetingLink.ts`) is removed, so its secret does not stay in the
 // tab's storage, and the person is told once. Where they are announced it draws nothing and leaves
 // the link to the calls chunk.
+import type { ChatClient } from '@yanki/core';
 import { useEffect, useState } from 'react';
-import { callsAnnounced } from '../../../../data/callsAnnounced.ts';
 import { useChatClient } from '../../../../data/index.ts';
 import { Banner, useT } from '../../../../ui/index.ts';
 import { unavailableMessages } from './messages.ts';
@@ -16,6 +16,26 @@ import { unavailableMessages } from './messages.ts';
  * for this chunk (a test pins the copies).
  */
 export const MEETING_LINK_KEY = 'yanki.meet';
+
+/**
+ * `CALLS_LEVEL` of `features/calls/loader.tsx` (the core's `CALLS_FEATURE_LEVEL`), written out. The
+ * new-chat page has its own copy of this and of `callsAnnounced`: a module both lazy parts imported
+ * would become a chunk of its own, one more request on every page (a test pins the copies).
+ */
+export const MEETINGS_LEVEL = 5;
+
+/**
+ * Whether calls are announced to this connection, as the calls entry's `available` reads it: the
+ * effective feature level is 5 or more and the node's `Welcome` says `callsEnabled`. `undefined`
+ * while the connection is not open (its `Welcome` is not known then).
+ */
+export function callsAnnounced(chat: ChatClient): boolean | undefined {
+  const welcome = chat.ws.welcome;
+  if (welcome === null) return undefined;
+  return (
+    chat.store.getState().featureLevel >= MEETINGS_LEVEL && welcome.limits?.callsEnabled === true
+  );
+}
 
 /** Removes the waiting link (its secret goes with it); whether there was one. */
 function dropMeetingLink(): boolean {

@@ -1,10 +1,9 @@
 import { useNavigate } from '@tanstack/react-router';
 import { isYankiApiError, uuidv7 } from '@yanki/core';
-import type { ChatState, DirectoryUser } from '@yanki/core';
+import type { ChatClient, ChatState, DirectoryUser } from '@yanki/core';
 import { useChatSelector, useOptionalChatClient } from '@yanki/hooks';
 import { ArrowLeft, Check, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import { callsAnnounced, leaveMeetingLink } from '../../data/callsAnnounced.ts';
 import {
   useChatClient,
   useM3Gate,
@@ -58,20 +57,54 @@ export function NewChatPage() {
   );
 }
 
+// The few lines below are copies, not imports: a module that this lazy page and another lazy part
+// (`features/calls/meeting/unavailable/`) both imported would become a chunk of its own, one more
+// request on every page (web README "İlk yük"). A test pins the copies.
+
+/** `CALLS_LEVEL` of `features/calls/loader.tsx` (the core's `CALLS_FEATURE_LEVEL`), written out. */
+export const MEETINGS_LEVEL = 5;
+
+/**
+ * `leaveMeetingLink` of `platform/meetingLink.ts`, written out with its key (`MEETING_LINK_KEY`
+ * there): the first load exports nothing more for this page.
+ */
+export function leaveMeetingLink(href: string): void {
+  sessionStorage.setItem('yanki.meet', href);
+  dispatchEvent(new Event('yanki.meet'));
+}
+
+/**
+ * Whether calls are announced to this connection, as the calls entry's `available` reads it: the
+ * effective feature level is 5 or more and the node's `Welcome` says `callsEnabled`. `undefined`
+ * while the connection is not open (its `Welcome` is not known then).
+ */
+function callsAnnounced(chat: ChatClient): boolean | undefined {
+  const welcome = chat.ws.welcome;
+  if (welcome === null) return undefined;
+  return (
+    chat.store.getState().featureLevel >= MEETINGS_LEVEL && welcome.limits?.callsEnabled === true
+  );
+}
+
 /** What decides whether meetings are announced (a re-render when either changes). */
 const meetingInputs = (state: ChatState): string =>
   `${state.connection} ${String(state.featureLevel)}`;
 
 /**
  * "Start a meeting" (P43 a): shown only where calls are announced to this connection, as the
- * conversation header's call button is. It opens the calls chunk's create form in place (the
- * meeting link's `/meet`, left in the tab: no address changes, no request is made).
+ * conversation header's call button is; while the connection reconnects it keeps the last answer,
+ * as that button does (the calls entry keeps the last `Welcome`'s). It opens the calls chunk's
+ * create form in place (the meeting link's `/meet`, left in the tab: no address changes, no request
+ * is made).
  */
 function StartMeeting() {
   const t = useT(peopleMessages);
   const client = useChatClient();
   useChatSelector(meetingInputs);
-  if (callsAnnounced(client) !== true) return null;
+  const now = callsAnnounced(client);
+  const [known, setKnown] = useState(now);
+  if (now !== undefined && now !== known) setKnown(now);
+  if ((now ?? known) !== true) return null;
   return (
     <Button
       variant="secondary"

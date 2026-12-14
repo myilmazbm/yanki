@@ -3,7 +3,7 @@
 // can be (a module the entry reaches ships whole: what only lazy parts need is not added here).
 // The link's route (`features/calls/meeting/route.ts`), a message body's link to this origin's
 // `/meet` (`features/timeline/Body.tsx`) and the new-chat page (a copy in
-// `data/callsAnnounced.ts`) leave a link; the other-tab screen says that one waits. The calls chunk
+// `features/people/NewChatPage.tsx`) leave a link; the other-tab screen says that one waits. The calls chunk
 // takes it (`features/calls/root.tsx` -> `meeting/link/`), or the chunk of `meeting/unavailable/`
 // removes it where meetings do not exist; the event of the same name tells them that a link was
 // left while they run. Every copy of the key is pinned by a test.
