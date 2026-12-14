@@ -570,6 +570,15 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   koşusu) için alınır ve koşular arasında bırakılır; aynı anda yalnız bir paket ölçüm yapar (lider sıralar); paketler
   sınama veritabanını yalnız adından kendisinin olduğunu bildiğinde siler (bugün bir paket iki veritabanını yalnız
   oluşturulma zamanına bakarak sildi; başkasının olabilirdi).
+- **P33. Push'ta iki küçük kural (2026-12-14).** (a) Gelen aramanın bildiriminde `TTL` çalmanın kalan saniyesi değil,
+  ayarlı çalma süresidir: kalan süre, aynı aramanın bütün arananlarında aynı anda neredeyse aynı küçük sayıydı ve push
+  hizmetine onları birbirine bağlayan bir değer veriyordu. Geç ulaşan bildirimin doğrusunu hizmet işçisi kendi
+  sunucumuzdan okur (arama bittiyse "cevapsız arama" gösterir); gönderen her denemeden önce satıra yine bakar. Aynı anda
+  gönderim (bir mesajın üyelere birlikte gitmesi) ortamın doğasıdır: belgede yazılıdır, gizlenmeye çalışılmaz. (b) Kural
+  işinin sakladığı imleç bir dakikadan eskiyse (push kapalıydı ya da sahipsiz kaldı) kural şimdiden başlar: eski mesajlar
+  yeniden oynatılmaz. Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer. Ölçümde eski bir imleç, açılışta bir
+  dakikalık mesajı on binlik gönderim kuyruğuna boşaltıp 60 bin bildirimi düşürtmüştü. İkisini de `m5-push-presence`
+  kurar (kural motoruna zaten dokunuyor).
 
 ## 4. İş paketleri
 
@@ -960,6 +969,22 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   geçiş, çalan aramalarla geçiş, kartın gönderimin yanındaki bedeli, düzenlemenin önce/sonrası) koşamadı: bayrak baştan
   sona başka paketlerdeydi (P32). Hedefli takımlar geçti (43 test); bütün takımları lider `main`'de koşar.
   *`m5-integration`'a:* iş koşturucusunun kayıt satırı; akış düzeneği onu başlatmaz.
+- **`m5-push-finish` birleşti (2026-12-14, `aa39cab8`).** P23, P24 ve P25 kuruldu. İletişim adresi `Yanki:Push:Subject`
+  ayarıdır (bozuk değer açılışı durdurur; push açık ve ayar yokken push "çalışamaz", `doctor` ayarı adıyla söyler).
+  `Topic`, abonelik adresi ile konuşmanın (zilde aramanın) kimliğinden, push özel anahtarından türetilen bir anahtarla
+  hesaplanan özettir; kuruluş protokolde yazılıdır ve bilinen-yanıt testiyle sabittir. Her şifreli gövde 358 bayttır.
+  İki iptal ifadesi de abonelikleri kendi işleminde siler; iptalle ya da cihazın el değiştirmesiyle yarışan bir abonelik
+  yazımı artık oturumundan uzun yaşayamaz (okuyucunun bulduğu ikinci yarış da kapatıldı; yarış testi eski kodda düşer).
+  **Gerçek şifrelemeyle yük koşusu** (küme aracına ölçüm seçeneği; bildirimler süreç içindeki bir alıcıya gider ve yüzde
+  biri açılıp doğrulanır): 1.500 bağlı kullanıcı, saniyede 500 sohbet ve 200 yayın mesajı, sıra kapalı–açık–açık–kapalı:
+  sohbet onayı p99 9,22 / 8,33 / 2,78 / 2,58 ms (ilk çift iki yanda da gürültülü); açıkken saniyede ~500 bildirim
+  gerçekten şifrelenip imzalandı (150.771 karar = 150.771 istek, hepsi 358 bayt), düğümde ~0,3 çekirdek ek işlemci.
+  Gönderim yolunda koşudan koşuya değişimin ötesinde etki yok. Okuyucunun altı bulgusundan üçü düzeltildi; liderin
+  kararı P33'tür. *Kalan, kabul edilen:* push hizmeti her abonelikte aynı sunucu anahtarını, aynı iletişim adresini ve
+  aynı anda gönderimi görür; zil olduğunu `Urgency`'den anlar. *`m5-integration`'a:* açılış duyurusu anahtarı push'un
+  "çalışabilir" yanıtından alır ve "push açık, iletişim adresi yok: anahtar duyurulmaz" bir testle sabitlenir (bugün
+  `main`'deki duyuru bunu bilmiyor; işletim belgesi ve protokol o güne dek ikilinin henüz yapmadığını söylüyor).
+  Düzeltme turunda bütün takımlar koşamadı (bayrak başkasındaydı): lider `main`'de koşar.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
