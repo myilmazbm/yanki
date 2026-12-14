@@ -9,7 +9,9 @@ görünürlük sınırını, grup anahtarını ve zaman sıralı mesaj kimliğin
 kanal görünürlüğü, herkese seslenme ve üye sayısı, takımın genel kanalı, değişiklik tablosu, arama düğümü durumu, kayıp denetimi
 (aşağıda "M3Messaging göçü"; yalnız ekleme, büyük tabloda yalnız meta veri değişikliği); `Migrations/20261201002435_M3TextLengths`
 `teams.description` ve `conversations.topic`'i protokolün sınırına genişletir (`docs/m3-plan.md` P20 (at): yalnız uzunluk artışı,
-hiçbir satır yazılmaz, hiçbir indekse dokunulmaz).
+hiçbir satır yazılmaz, hiçbir indekse dokunulmaz); `Migrations/20261205190737_M4Files` M4'ün dosya tablolarını getirir
+(aşağıda "M4Files göçü"); `Migrations/20261214074722_M5Calls` M5'in arama, cihaz ve push şemasını ekler (aşağıda "Aramalar
+(M5)" ve "M5Calls göçü"; yalnız ekleme, değişen tablolar o güne dek hiç yazılmamış iki arama tablosudur).
 
 Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSSQLLocalDB` 17.0).
 10.000–50.000 kullanıcı, tek `yanki.exe`, ayrı bir kuyruk/önbellek ürünü yok: iş kuyruğu da küme
@@ -33,7 +35,7 @@ Hedef: **SQL Server 2025** (üretimde Always On AG, geliştirmede `(localdb)\MSS
 ## ER genel görünümü
 
 ```
-identity_sources 1─────* users ─┬──* devices ──* sessions
+identity_sources 1─────* users ─┬──* devices ──* sessions ──* web_push_subscriptions   (M5)
                                 │        ^________|  (session.device_id)
                                 └──* sessions
 
@@ -56,12 +58,13 @@ users 1──* sign_in_handoffs          (tek kullanımlık giriş devri, K3)
 
 İşletim (uygulama grafiğinden bağımsız):
 jobs · cluster_nodes · search_nodes · metrics_1m · client_errors · loss_audits · audit_logs · federation_peers ·
-data_protection_keys
+data_protection_keys · cluster_secrets (M5)
 ```
 
 Yabancı anahtarlar yalnızca kimlik ve üyelik tablolarında vardır: `users → identity_sources`,
 `team_members → teams|users`, `conversations → teams`, `teams → conversations` (genel kanal), `dm_pairs → conversations`,
-`conversation_members → conversations|users`, `devices → users`, `sessions → users|devices`, `sign_in_handoffs → users`.
+`conversation_members → conversations|users`, `devices → users`, `sessions → users|devices`, `sign_in_handoffs → users`,
+`web_push_subscriptions → sessions` (M5).
 Mesaj kapsamındaki tablolar (`messages`, `reactions`, `attachments`, `thread_meta`, `message_changes`) ve arama/çağrı
 geçmişi (`calls`, `call_participants`) bilinçli olarak FK taşımaz — gerekçe aşağıda.
 
@@ -95,6 +98,14 @@ Kısıt: `ck_identity_sources_config_json`.
 **`devices`** — Kullanıcının bir istemci kurulumu; push jetonu burada durur.
 - `UQ (push_token) WHERE push_token IS NOT NULL`: aynı jeton iki cihazda kayıtlıysa fan-out çift teslim eder.
 - `IX (user_id)`: "cihazlarım" ve push fan-out.
+- M5 (T15 b): satırı ilk kez M5 yazar (`IDeviceRegistry`, `Yanki.Data/Push/SqlDeviceRegistry`). Kimlik istemcinin bir kez
+  ürettiği UUID'dir (profilinde tutar); kayıt satırı yazar ya da tazeler ve oturumun `device_id`'sini ona çevirir. Ad en çok 100,
+  uygulama sürümü en çok 32 karakterdir (ortak sözlük; sütunlar ilk göçten 128 ve 64'tür, daraltılmaz). **Cihaz el
+  değiştirince** (aynı kimlik başka bir kişinin oturumuyla gelir; ortak bilgisayar) tek işlemde: önceki kişinin bu cihazı
+  gösteren oturumlarının web push abonelikleri silinir, oturumların `device_id`'si NULL olur (oturumlar geçerli kalır), cihazın
+  mobil jetonu temizlenir ve satır yeni kişiye geçer: önceki kişiden cihaza bağlı hiçbir şey kalmaz. Kilit sırası `devices`,
+  `sessions`, `web_push_subscriptions`. `push_kind` ve `push_token` M6'nın mobil push'u için kalır; M5 web push'u bunlara değil
+  `web_push_subscriptions`'a yazar.
 
 **`sessions`** — Kimliği doğrulanmış oturum. Jetonun kendisi saklanmaz, yalnız SHA-256 özeti
 (`token_hash`, `UQ`). Kimlik doğrulama tek bir `token_hash` seek'idir.
@@ -114,6 +125,36 @@ bağlar (OIDC'de yerel istemcinin PKCE S256 challenge'ı); kullanım bunu aynen 
 olursa olsun `consumed_at`'i yazar (tek atomik `UPDATE ... OUTPUT`). Ömür saniyelerdir (en çok 5 dk); `IX (expires_at)`
 süpürme içindir. `user_id` FK'si `CASCADE`'dir: saniyelik bir devrin kullanıcısından ayrı yaşaması anlamsızdır.
 Erişim `Yanki.Identity.Handoff.ISignInHandoffStore` üzerindendir.
+
+**`web_push_subscriptions`** (M5, T15 b) — Bir oturumun W3C web push aboneliği (oturum üzerinden bir kişiye ve bir cihaza
+bağlıdır). Erişim yalnız `IPushSubscriptionStore` (`Yanki.Data/Push/SqlPushSubscriptionStore`) üzerindendir.
+- `id` kümelenmiş PK (sıralı GUID); `user_id` (oturumun kullanıcısı, kişinin aboneliklerini tek aramada bulmak için
+  kopyalanır); `session_id`; `endpoint varchar(2048)` (`https`, en çok 2.048 ASCII, ikili harmanlama); `p256dh binary(65)`
+  (sıkıştırılmamış P-256 noktası); `auth binary(16)`; `registered_at`.
+- `endpoint_hash binary(32)`: `HASHBYTES('SHA2_256', endpoint)`, SQL Server'ın hesapladığı **kalıcı hesaplanmış sütun**. Uç
+  indeks anahtarı için uzundur; tekilliği özeti üzerindedir ve özeti kimse yanlış yazamaz. Arama `varchar` bir parametreyle
+  aynı ifadeyi hesaplar (`PushSql.EndpointHash`); `nvarchar` parametre UTF-16 baytlarını özetler ve hiçbir şeyle eşleşmez.
+- `UQ (endpoint_hash)`: uç başına tek abonelik; aynı ucu yeniden kaydetmek satırını değiştirir, kimin olursa olsun (aynı tarayıcı
+  başka bir kişinin oturumuyla gelince ona geçer). Kayıt ve push hizmetinin "yok" yanıtıyla silme bunun üzerinde tek aramadır.
+- `IX (user_id)`: push kuralının kişinin aboneliklerini bulması (alıcı başına tek arama); okuma oturumun kümelenmiş anahtarıyla
+  birleşir ve iptal edilmiş ya da süresi dolmuş oturumun aboneliğini **hiç döndürmez**: kaçan bir silme çağrısı push'u bitmiş
+  bir oturuma ulaştıramaz.
+- `IX (session_id)`: çıkışta ve iptalde oturumun aboneliklerinin silinmesi ve kaskadın kendisi.
+- `FK → sessions ON DELETE CASCADE`: oturum süpürücüsünün silmesi (ve cihaz silinince oturumların kaskadı) abonelikleri de
+  götürür. `users` ya da `devices`'a anahtar yoktur: `users → devices → sessions` zaten kaskad olduğu için ikinci yol SQL Server
+  tarafından reddedilirdi.
+- Oturumun bittiği yerler (çağrılar `m5-push-core`'undur): her iptal `ISessionRevoker`'dan (`SessionRevoker`) geçer:
+  `RevokeSessionAsync` (çıkış, yöneticinin tek oturum iptali) ve `RevokeUserSessionsAsync` (yöneticinin "bütün oturumlar"ı,
+  dizinde kapatılan ya da silinen kullanıcı). Süre dolmasının çağrı yeri yoktur ve gerekmez (yukarıdaki okuma kuralı ve kaskad).
+
+**`cluster_secrets`** (M5) — Kümenin paylaştığı sırlar: bir medya düğümünün LiveKit API anahtarı (`media-node:<ad>`) ve web
+push anahtar çifti (`web-push`). `name varchar(64)` PK; `public_part varchar(256)` (sırrın gizli olmayan yarısı: API anahtarının
+adı, web push açık anahtarı base64url; anahtar halkası olmadan okunur); `protected_value varchar(max)` (anahtar halkasının
+blob'u: `ISecretProtector`, DPAPI-NG ile düğüm grubuna); `updated_at`. Korunan metin yuvanın adını taşır: başka yuvaya
+kopyalanan blob orada okunmaz. Ayar dosyasında, günlükte ve tanılama çıktısında sır yoktur. Başka makinedeki bir düğüm sırrı
+kimlik kaynağının sırrı gibi okur: hizmet hesabı anahtar halkasının tanımlayıcısının adlandırdığı grubun üyesidir
+(`Yanki:Identity:KeyRing:ProtectionDescriptor`; `docs/configuration.md`). Okumalar düğümde en çok 60 saniye bellekten
+verilir. Erişim yalnız `IMediaNodeKeyStore` ve `IWebPushKeyStore` (`Yanki.Data/Secrets/SqlClusterSecretStore`) üzerindendir.
 
 **`data_protection_keys`** — Tüm düğümlerin paylaştığı ASP.NET Data Protection anahtar halkası (karar K6): anahtar başına bir
 XML satırı, DPAPI-NG ile yapılandırılmış tanımlayıcıya (düğüm grubu) şifreli. Satırlar **asla güncellenmez veya silinmez**:
@@ -519,13 +560,85 @@ eklerine, konuşma kilidinin altında, aynı işlemde `deleted_at` yazar; içeri
   yinelenebilir).
 - Depo SQL'e dokunmaz; çağıran da pay G/Ç'si boyunca SQL işlemi açık tutmaz.
 
-### Aramalar
+### Aramalar (M5)
 
-**`calls`** — LiveKit odasının kalıcı kaydı. `UQ (room_name)`,
-`IX (conversation_id, started_at) WHERE conversation_id IS NOT NULL`,
-`IX (state) WHERE state < 2` (düğüm yeniden başlarken çalan/aktif çağrıları kurtarmak için).
+Kaynak `docs/m5-plan.md` T1, T3–T6, T9–T11, P1–P5 ve ortak sözlük; göç `M5Calls` (aşağıda). İki tablo ilk göçten beri vardır
+ve M5'ten önce hiçbir kod onlara yazmadı; M5 yalnız boş bırakılabilir, varsayılansız sütun ve indeks ekler. Aramanın doğrusu bu
+satırlardır (T1): her geçiş aramanın `version`'ına bağlı tek bir korumalı yazmadır (`ICallStore.ApplyAsync`: `WHERE id = @id
+AND version = @version`), ya kazanır ve sürümü bir artırır ya da hiçbir şey değiştirmeden bulduğu durumu döner. Hangi olayın
+hangi durumda neye yol açtığı ve yarışların kararı saf `CallStateMachine`'dedir (`Yanki.Core/Calls`). Depo yalnız arama
+tablolarına dokunur (önce `calls`, sonra `call_participants`): kilit sırasında aramalar sondadır ve arama işlemi hiçbir zaman
+LiveKit'e ya da aktarıcıya yapılan bir çağrıyı kapsamaz. FK yoktur (geçmiş tablolarının kuralı). "Canlı" her yerde
+`state < 2`'dir.
 
-**`call_participants`** — PK `(call_id, user_id)`; `IX (user_id, invited_at)` "arama geçmişim".
+**`calls`** — Bir arama ya da toplantı.
+- İlk göçten: `id` (sıralı GUID), `conversation_id` (bağlantılı toplantıda NULL), `kind`, `state`, `started_by`, `room_name`
+  (`UQ`; LiveKit oda adı = aramanın kimliğinin kanonik metni), `started_at`, `answered_at` (ilk etkin olduğu an), `ended_at`,
+  `participant_count` (en çok aynı anda oturan). **Kullanılmayanlar**: `end_reason` (yerine `outcome`) ve `recording_key`
+  (kayıt v1.1'dir); M5 bunları yazmaz.
+- M5: `version bigint` (her yazmada bir artar; oluşturmada 1), `ring_deadline datetime2(3)` (çalmanın bittiği an; toplantıda
+  NULL), `outcome tinyint` (`CallOutcome`; canlıyken 0, bitişte bir kez yazılır), `start_request_id uniqueidentifier`
+  (başlatmanın istek kimliği), `media_node varchar(32)` ve `media_room_id varchar(64)` (odanın yeri ve LiveKit'in oda kimliği;
+  yerleşene kadar NULL; ikili harmanlama), `webinar bit` (toplantı dışında 0), `link_secret binary(32)` (bağlantılı toplantının
+  sırrı; olduğu gibi saklanır, sabit zamanlı karşılaştırılır, günlüğe yazılmaz, yalnız toplantının içindekilere döner; bağlantı
+  aramanın kimliğini ve sırrı taşır, sırra indeks yoktur), `title nvarchar(2000)` (grup adı gibi sınırlı), `card_message_id
+  binary(16)` (arama kartının mesaj kimliği, mesaj kimliği gösteriminde; yazılana dek NULL). Sütunlar boş bırakılabilir çünkü
+  var olan tabloya eklendiler; M5'in her satırı hepsini yazar.
+
+| İndeks | Hizmet ettiği sorgu |
+|---|---|
+| `UQ (room_name)` | (ilk göç) oda adından arama |
+| `IX (conversation_id, started_at) WHERE conversation_id IS NOT NULL` | (ilk göç) konuşmanın arama geçmişi |
+| `IX (state) WHERE state < 2` | (ilk göç) korunur; M5'in taramaları aşağıdaki dar indeksleri kullanır |
+| `UX_calls_live_conversation UNIQUE (conversation_id) INCLUDE (kind, state, version, started_by, started_at, ring_deadline, webinar) WHERE conversation_id IS NOT NULL AND state < 2` | **Konuşma başına tek canlı arama (T3), veritabanı zorlar**: ikinci başlatma, ifadeler hangi sırayla gelirse gelsin (ekleme ya da biten aramayı yeniden canlandıran güncelleme) bu indekste 2601 hatasıyla kaybeder; `CallSchema.IsLiveConversationConflict` bunu başka her hatadan ayırır ve depo `LiveCallExists` ile canlı aramayı döner (başlatan ona katılır). Bağlantılı toplantı (konuşmasız) süzgecin dışındadır. Ayrıca "çalan ve süren aramalarım"ın ikinci yarısı: kişinin her üyeliği için anahtar araması olmadan tek arama |
+| `UX_calls_start_request UNIQUE (started_by, start_request_id) WHERE start_request_id IS NOT NULL` | Başlatmanın (ve bağlantılı toplantı oluşturmanın) yinelenmesi: aynı istek aynı aramayı adlandırır (`CallSchema.IsRepeatedStart`) |
+| `IX_calls_ringing (ring_deadline) INCLUDE (version) WHERE state = 0` | T4: çalma süresi işinin "süresi geçenler" taraması, yeniden duyurunun listesi; kaybolan ya da sahipsiz kalan çalma süresi işinin işi buradan yeniden bulunur (çalan her arama buradadır) |
+| `IX_calls_live_node (media_node) INCLUDE (media_room_id, version) WHERE state < 2 AND media_node IS NOT NULL` | T4: mutabakatın düğüm başına canlı aramaları; T6: yerleştirme için düğüm yükleri (oturanlar sonra `call_participants`'ın anahtarında sayılır) |
+| `IX_calls_uncarded (ended_at) WHERE state = 2 AND card_message_id IS NULL AND conversation_id IS NOT NULL` | T10: kartı henüz yazılmamış biten konuşma aramaları, en eskisi önce: düğümle kaybolan kart işinin işi yeniden bulunur. Yalnız birikmiş işi taşır |
+
+**`call_participants`** — Bir kişinin bir aramadaki satırı; PK `(call_id, user_id)`: kişi başına arama başına tek koltuk (T5).
+Çalan aramada arayan ve çaldırılan herkes için, toplantıda en az bir kez katılan herkes için satır vardır.
+- İlk göçten: `state`, `invited_at` (çaldırıldığı ya da ilk katıldığı an), `joined_at` (koltuğu son aldığı an), `left_at`,
+  `duration_seconds`. **Kullanılmayan**: `device_id` (telde cihaz kimliği yoktur, P2; koltuğu istek kimliği tutar).
+- M5: `role tinyint` (`CallParticipantRole`), `seat_request_id uniqueidentifier` (koltuğu tutan kabul ya da katılım isteği;
+  oturmuyorken NULL), `seat_session_id uniqueidentifier` (o isteğin geldiği oturum; bitince sunucu kişiyi çıkarır, P1),
+  `media_session_id varchar(64)` (koltuğu tutan bağlantının LiveKit oturum kimliği; eski bağlantının webhook'u yenisini kapatamaz),
+  `removed_by uniqueidentifier`, `removed_at datetime2(3)` (çıkarılan: durum 6; çıkarılanların listesi budur ve o kişiye bu
+  arama için hiçbir cihazdan belirteç verilmez).
+
+| İndeks | Hizmet ettiği sorgu |
+|---|---|
+| PK `(call_id, user_id)` kümelenmiş | Arama ve kişiden katılımcı; bir aramanın bütün katılımcıları (mutabakat, çıkarılanlar listesi, oturan sayısı, katılımcı sınırı) |
+| `IX (user_id, invited_at)` | (ilk göç) "arama geçmişim" |
+| `IX_call_participants_live_user (user_id) INCLUDE (state, role, seat_request_id) WHERE state IN (1, 2)` | "Çalan ve süren aramalarım"ın ilk yarısı: kişinin çalan ya da oturduğu satırlar. Aramanın her bitişi çalan satırları cevapsız, oturanları ayrıldı yapar (`CallStateMachine`), indeks yalnız canlı satırları taşır |
+
+**"Çalan ve süren aramalarım" okuması** (T1 a, T11; `ICallStore.ReadLiveCallsForUserAsync`, uygulaması `m5-calls`'un). Her
+bağlantı açılışında ve her yeniden eşitlemede koşar; sıcak yanda olduğu için biçimi ve bedeli burada sabitlenir:
+
+```sql
+SELECT c.id, c.conversation_id, c.kind, c.state, c.version, c.started_by, c.started_at, c.ring_deadline, c.webinar,
+       p.state, p.role, p.seat_request_id
+FROM call_participants AS p JOIN calls AS c ON c.id = p.call_id
+WHERE p.user_id = @me AND p.state IN (1, 2) AND c.state < 2
+UNION ALL
+SELECT c.id, c.conversation_id, c.kind, c.state, c.version, c.started_by, c.started_at, c.ring_deadline, c.webinar,
+       NULL, NULL, NULL
+FROM conversation_members AS m JOIN calls AS c ON c.conversation_id = m.conversation_id AND c.state < 2
+WHERE m.user_id = @me
+  AND NOT EXISTS (SELECT 1 FROM call_participants AS p2 WHERE p2.call_id = c.id AND p2.user_id = @me AND p2.state IN (1, 2));
+```
+
+Plan (LocalDB'de derlenen): birinci kol `IX_call_participants_live_user` araması ve `PK_calls` araması; ikinci kol
+`IX_conversation_members_user_id` araması, her üyelik için `UX_calls_live_conversation`'da bir arama, bulunan canlı arama için
+`IX_call_participants_live_user`'da bir arama. Hiçbir arama tablosu taranmaz. Ölçüm (tanısal; 2026-12-14, paylaşılan makinede SQL
+Server 2025 Express LocalDB 17.0, 12.000 kullanıcı, 2.910.531 üyelik (1.500 kanal, 30.000 beşlik grup, 300.000 DM), 100.000 biten
+ve 400 canlı arama, sıcak önbellek, fiziksel okuma 0, `dm_exec_query_stats`'tan yürütme başına, üç tur): rastgele 1.000 kullanıcıda
+(ortalama 243 üyelik) yürütme başına 594 mantıksal okuma (454–746) ve 0,26 ms CPU; en çok üyeliği olan 50 kullanıcıda (en az 297
+üyelik) 734 okuma ve 0,37 ms CPU. Bedel üyelik sayısıyla doğrusal büyür (üyelik başına yaklaşık iki sayfa: canlı arama indeksi
+küçüktür); karşılaştırma için M4'te `/sync` okuması aynı büyüklükteki nüfusta 1.895 okuma ve 1,36 ms CPU idi. Derleyici bu nüfusta
+canlı aramaları tarayıp her birini üyelik anahtarında doğrulayan öteki biçimi seçmedi (o biçim ölçülmedi; bedeli üyelik sayısıyla
+değil canlı arama sayısıyla büyür). Bağlantı açılışında HTTP okuması ile sunucunun kendiliğinden gönderdiği çerçevenin karşılaştırması (T1)
+`m5-calls`'undur.
 
 ### İşletim
 
@@ -1006,8 +1119,10 @@ sona ekleme yapılır (proto sözleşmelerindeki kuralın aynısı).
 | `UploadSessionState` | `upload_sessions.state` | 0 Open · 1 Completed · 2 Cancelled |
 | `ShareProbeStep` | `file_share_checks.failed_step` | 0 Root · 1 Write · 2 Flush · 3 Rename · 4 Read · 5 Delete · 6 Timeout |
 | `CallKind` | `calls.kind` | 0 Direct · 1 Group · 2 Meeting |
-| `CallState` | `calls.state` | 0 Ringing · 1 Active · 2 Ended · 3 Missed · 4 Declined · 5 Failed |
-| `CallParticipantState` | `call_participants.state` | 0 Invited · 1 Ringing · 2 Joined · 3 Left · 4 Declined · 5 Missed |
+| `CallState` | `calls.state` | 0 Ringing · 1 Active · 2 Ended. 3, 4 ve 5 (ilk göçün Missed, Declined, Failed'ı) M5'te emekliye ayrıldı: sonuçturlar, hiçbir kod yazmadı, yeniden kullanılmazlar |
+| `CallOutcome` (M5) | `calls.outcome` | 0 None (canlı) · 1 Completed · 2 Missed · 3 Declined · 4 Cancelled · 5 Failed |
+| `CallParticipantState` | `call_participants.state` | 0 Invited (M5 kullanmaz) · 1 Ringing · 2 Joined · 3 Left · 4 Declined · 5 Missed · 6 Removed (M5) |
+| `CallParticipantRole` (M5) | `call_participants.role` | 0 Participant · 1 Host · 2 Cohost · 3 Viewer (webinar izleyicisi: yayınlayamaz) |
 | `DevicePlatform` | `devices.platform`, `client_errors.platform` | 0 Unknown · 1 Web · 2 Windows · 3 MacOs · 4 Linux · 5 Android · 6 Ios |
 | `PushKind` | `devices.push_kind` | 0 None · 1 Fcm · 2 Apns · 3 WebPush |
 | `JobState` | `jobs.state` | 0 Pending · 1 Running · 2 Succeeded · 3 Dead · 4 Cancelled |
@@ -1106,6 +1221,10 @@ aşımı soğuk LocalDB için 60 s'ye çıkarılır.
 | `IDeliveryReader` → `SqlDeliveryReader` | singleton | boşluk doldurma, yakalama, oynatma |
 | `UuidV7` | singleton (`AddYankiIds`) | sürecin tek monoton kimlik kaynağı |
 | `IJobQueue` → `SqlJobQueue` | singleton | |
+| `IDeviceRegistry` → `SqlDeviceRegistry` | singleton | M5: cihaz kaydı ve oturumun cihazı |
+| `IPushSubscriptionStore` → `SqlPushSubscriptionStore` | singleton | M5: web push abonelikleri |
+| `IMediaNodeKeyStore`, `IWebPushKeyStore` → `SqlClusterSecretStore` | singleton | M5: `cluster_secrets`; kimlik modülünün `ISecretProtector`'ını ister |
+| `MediaOptions`, `PushOptions` | seçenek | M5: `Yanki:Media` ve `Yanki:Push` (`docs/configuration.md`); medya ve push modülleri kendi kayıtlarını yapana dek burada bağlanır |
 | `IClusterNodeRegistry` → `SqlClusterNodeRegistry` | singleton | |
 | `IDoctorCheck` → `SqlDoctorCheck` | singleton (enumerable) | `yanki doctor` kontrolü, adı `sql` |
 | `SqlConnectionSource` | singleton | EF dışı yolların ADO.NET bağlantıları |
@@ -1293,6 +1412,28 @@ M4'ün tek göçü (`m4-files-store`; dalga 1 paketleri göç eklemez). Yeni tab
   ileri, geri, ileri; üç sıcak tablonun sütunları, indeksleri ve satırı aynı kalır; üye indeksinin INCLUDE listesi ileride
   `joined_at`'i taşır, geride taşımaz; iki yöndeki SQL'de bu tabloları adlandıran tek satır üye indeksinin
   `DROP_EXISTING` ile yeniden kurulmasıdır.
+
+### `M5Calls` göçü
+
+M5'in tek göçü (`m5-schema`; dalga 1 paketleri göç eklemez). Yalnız ekleme:
+
+- Yeni tablolar `web_push_subscriptions` ve `cluster_secrets` (yukarıda "Kimlik").
+- `calls` ve `call_participants`'a boş bırakılabilir, varsayılansız sütunlar ve yukarıdaki indeksler ("Aramalar (M5)"). İki tablo
+  ilk göçten beri vardır ve M5'ten önce hiçbir kod onlara yazmaz: sütunlar yalnız meta veridir, indeksler boş tablo üzerinde
+  kurulur, büyük bir tabloda uzun kilit yoktur. Göç `LargeTableMigrations`'ta değildir.
+- Başka tabloya dokunulmaz: `sessions` yalnız aboneliklerin yabancı anahtarının hedefi olarak adlandırılır (şeması değişmez);
+  `messages`, `conversations` ve `conversation_members` iki yönde de adlandırılmaz. Mesajın sıcak yolunun hiçbir saklı yordamı ya
+  da partisi değişmez.
+- `CallState`'in 3–5 değerleri emekliye ayrılır (enum'dan çıkar, sayılar yeniden kullanılmaz); `CallParticipantState` 6 Removed
+  ve iki yeni enum (`CallOutcome`, `CallParticipantRole`) gelir. Satır olmadığı için veri dönüşümü yoktur.
+- `Down()` yeni tabloları, sütunları ve indeksleri düşürür (M4 kodu hiçbirini okumaz); M5'te yazılmış arama, abonelik ve sır
+  satırları kaybolur.
+- `M5CallsMigrationTests`: M4 verisi olan veritabanında ileri, geri, ileri; eklenen tablolar ve sütunlar tam olarak bunlardır,
+  arama tablolarına eklenen her sütun boş bırakılabilir ve varsayılansızdır; mesaj ve oturum tablolarının sütun ve indeksleri
+  aynı kalır; iki yöndeki SQL sıcak tabloları adlandırmaz. `M5SchemaTests`: tekil indeks ikinci canlı aramayı (ekleme ya da
+  yeniden canlandırma) reddeder, ilk bitince yenisine izin verir, bağlantılı toplantılar çakışmaz, yinelenen başlatma ayrı
+  tanınır; el değiştiren cihaz; oturumun abonelikleri silme çağrısından sonra yok ve bitmiş oturumunki hiç okunmaz; sırların
+  yuvası.
 
 ### Göçlerin uygulanması (çalışma zamanı)
 
