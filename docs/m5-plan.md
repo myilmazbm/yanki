@@ -303,6 +303,11 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapısıyla ve çekirdek sayısı kadar kapıyla (üretici ikincisini önerir; plan-v1 tek kapı der), kayıp ve işlemci belgenin
   ölçütleriyle okunur; karar `docs/livekit-windows-spike.md` §4'e ve plan-v1'e yazılır. Geçemezse yedek yol ayrı bir
   pakettir ve sahibe götürülür (K1).
+  *Kabul (2026-12-14):* 1.14.0 laboratuvar düğümünde üç tam kabul koşusunu geçti; betikler ona sabitlendi. Gömülü TURN
+  kendi düğümünün özel adresine aktarmayı ancak o adres açıkça izinli yazılınca yapar (şablonda); UDP TURN kapatılırsa
+  LiveKit istemciye internetteki genel STUN sunucularını verir, o yüzden açık kalır. Dolu bir düğümde hizmetin durdurulması
+  otuz saniye bekler ve süreç öldürülür: istemciye neden gitmez, ayrılış ve oda olayları gönderilmez; işletim belgesi
+  düğümü boşaltıp durdurmayı anlatır ve aramaları yine T4'ün mutabakatı kapatır.
 - **T9. Toplantı modeli.** Toplantı, türü "toplantı" olan bir aramadır: ya bir konuşmaya bağlıdır (üyeleri katılır) ya da
   bağlantılıdır (bağlantıdaki sırrı bilen kurum kullanıcısı katılır). Başlatan toplantı sahibidir ve başkasını ortak sahip
   yapabilir. Webinar kipinde sahipler dışındakiler izleyicidir: belirteçleri yayına izin vermez. Izgara aynı anda sınırlı
@@ -442,6 +447,7 @@ turu; her paket kendi çalışma ağacında; sıcak yol ölçümsüz değişmez;
 |---|---|---|
 | `m5-livekit-qualify` | 1.14.0'ın tam kabul koşusu (laboratuvar); betiklerin sabit sürümü; şablonda webhook bloğu ve TURN'ün 443'ü; güvenlik duvarı ve denetim betikleri; işletim belgesinin LiveKit, kapı ve sertifika bölümleri; Hyper-V yedeğinin durumu (tamamla ya da dondur); kayıt | `deploy/livekit`, `docs/livekit-windows-spike.md` (§4 dışı), `docs/operations.md` (LiveKit bölümleri) |
 | `m5-spike-a` | Kabul edilmiş kurulumla, `m5-livekit-qualify` birleştikten sonra: K1'in profiliyle yük ölçümü (tek kapı ve kapı aralığı), kısıtlı istemcinin katılım süresi; karar | laboratuvar; `docs/livekit-windows-spike.md` §4 |
+| `m5-lab-turn` (2026-12-14'te eklendi) | TURN/TLS katılımındaki değişmeyen üç saniyenin teşhisi: süre adımlarına ayrılır, neden bulunur, giderilebiliyorsa giderilmiş ölçüm; kayıt | laboratuvar; `docs/livekit-windows-spike.md` (yeni bölüm), gerekiyorsa `deploy/livekit` ve `docs/operations.md`'nin LiveKit bölümü |
 | `m5-media-spike` | Atılır dal; olgular plana: vekil üzerinden sinyalleşme (kitaplığın istediği yollar, katılım süresi vekilli ve doğrudan, üretim politikası altında Edge'de ihlalsiz); medya parçasının bizim derleyicimizle boyutu; Edge'de sahte aygıtlarla `getUserMedia` ve `getDisplayMedia`; LiveKit'in ses ve görüntü kapılarının yalnız loopback'e bağlanması (K3); "çıkar, son belirteçle dön" davranışı ve 1.14.0'ın iptal listesi; webhook yinelemesi; zil sesinin kendiliğinden çalması | atılır dal |
 | `m5-shell-spike` | Atılır dal; olgular plana: kabukta izin verilen kamera ve mikrofon, yanıtın profile kaydedilmemesi, kendiliğinden çalma izninin yolu; WebView2 seçicisinin listeledikleri ve ses; ekran yakalama olayının bağlanması; sahte aygıt ve yakalama anahtarları (boşluk içeren değer sorunu); eylemli bildirimin kurulmamış uygulamada etkinleşmesi ve CI koşucusunda görünüp görünmediği; simge durumunda arama | atılır dal |
 | `m5-contracts` | T1–T3, T9–T11, T15, T16'nın sözleşmesi: küçük arama ipucu çerçevesi, sınırlar ve hata kodları; arama, toplantı, canlı aramalar okuması, cihaz ve abonelik uçlarının imzaları (501 gövdeli); push'un açık olduğunun ve açık anahtarın duyurulması; aktarıcı hizmeti; `docs/protocol.md` M5 bölümü (bildirim ayarları cümlesi dahil); düzey 5 akış biçimi ve koşuculara sunucu eylemleri (benzetilmiş webhook, çalma saati); **üretimden sonra ilk yük kapısı**; kilit commit'i | `api/**`, `docs/protocol.md`, uç imzaları, üretilen tipler, iki koşucu |
@@ -557,6 +563,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   yukarıdaki yazımdır; (2) zil sesi için T13'ün yeni cümlesi; (3) `m5-media-proxy` başlayabilir; (4) çalışmanın okuyucusu
   geliştirme makinesinde M0'ın LiveKit denemesinden kalmış altı gelen-izin kuralı buldu (bu çalışmanın değil): sahibe
   bildirilir, kuralı sahip kaldırır ya da kaldırmamızı söyler.
+- **`m5-livekit-qualify` birleşti (2026-12-14, `005b4acb`); kayıt `docs/livekit-windows-spike.md` 1.9.** LiveKit 1.14.0
+  laboratuvar düğümünde üç tam kabul koşusunu geçti (her biri 117 denetim); betikler 1.14.0'a sabit, şablonda TURN/TLS 443,
+  webhook ve belirteç iptali açık; internetsiz düğüm ikilileri bir klasörden alır. Gerçek istemciyle görülenler: UDP
+  kapalıyken tarayıcı TCP üzerinden ICE'a geçer, o kapı da kapalıyken TLS üzerinden aktarmaya (tarayıcının istatistiğinden);
+  güvenilmeyen sertifikayla katılım düşer. Webhook: imza ham bir belirteçtir, gövdenin özetini taşır; alıcı kapalıyken beş
+  deneme yapılır, sıradaki olaylar otuz saniyede atılır, sonradan hiçbir şey yeniden gönderilmez; gövde odanın TURN
+  parolasını taşır (günlüğe yazılmaz). İlk iş olarak, M4'te Windows'un iki makineye eklediği dosya paylaşımı kuralları
+  kayıttaki listelere göre geri alındı (on iki kural kaldırıldı, on iki kuralın profili eski haline döndü; K2). Kayda
+  geçen kusur: bu adımın deneme koşusu, betiğin bağımsız değişkeni yanlış okuması yüzünden değişikliği uyguladı; kural
+  başına denetimler önce çalıştığı için sonuç planlananın aynısıdır. Okuyucunun yedi bulgusundan altısı düzeltildi.
+  *Liderin kararları:* (1) 7. satır ilk kanıtla risk altındadır (risk 6'ya yazıldı); teşhis, yük ölçümünü beklemeden,
+  `m5-lab-turn` adlı küçük bir laboratuvar paketidir; (2) anahtar değişimi sırasında webhook imzasının tutmadığı kısa
+  aralık M5'te kabul edilir (işletim belgesi anahtarı aramasız düğümde değiştirmeyi söyler; aralıksız değişim M7'nin
+  izleme listesine); (3) anahtarı koyan komutun adını `m5-livekit` işletim belgesine yazar; (4) M4'ün ilk paylaşım
+  denemelerinden (2026-12-09) kalan daha eski kural değişiklikleri bu görevin listesinde değildi: bir sonraki laboratuvar
+  girişi onları da kayıtla karşılaştırır ve kayıt yetiyorsa geri alır; (5) düğümde ağ hizmeti hesabına verilmiş "hizmet
+  olarak oturum açma" hakkının kaynağı bilinmiyor (hizmet sarmalayıcısı verir; M0'dan kalmış olabilir): dokunulmadı,
+  sahibe bildirilir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
@@ -615,6 +639,11 @@ tarayıcı izinleri, DMZ'de bir rol.
    `m5-media-spike`; T7'nin yol listesi ve günlük testi; yedek yol T7'de yazılı.
 6. **Kısıtlı ağ satırı gösterilemez** (443'te TURN, güvenilen sertifika, ikinci adres). Karşı önlem: K2 ilk sorulardandır;
    sapma biçimi yazılıdır.
+   *İlk kanıt (2026-12-14):* yapılandırma çalışıyor, **süre tutmuyor**: laboratuvarda TURN/TLS ile üç katılımın üçü de
+   3,15–3,26 sn sürdü ve her birinde aktarma adayından önce değişmeyen ~3,06 sn geçti; nedeni kanıtlanmadı (istemcinin ad
+   çözümlemesi ölçülen farkla uyuşmuyor). Değişmeyen bir süre bir zaman aşımını düşündürür. Karşı önlem: `m5-lab-turn`
+   süreyi adımlarına ayırır ve nedeni bulur; neden istemcinin ya da ağın ayarıysa işletim belgesine, LiveKit'in ya da
+   tarayıcının davranışıysa sahibe gider (7. satırın sınırı plan-v1'in sayısıdır).
 7. **WebView2'nin ekran seçicisi ya da ses paylaşımı yetersiz kalır; eylemli bildirim kurulmamış uygulamada çalışmaz ya da
    CI'da görünmez.** Karşı önlem: `m5-shell-spike` ilk iştir; seçici değiştirilemediği için sonuç kullanıcıya yazılır;
    8. satırın sapma biçimi yazılıdır.
