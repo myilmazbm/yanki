@@ -10,8 +10,10 @@ olduğu hipervizörü yönetir.
 
 **Durum:** Geliştirme makinesinde ön doğrulama (§1) ve 2026-11-25'te Windows Server 2025
 laboratuvar VM'inde kurulum + işlev denetimi (§1.2), ardından bağımsız bir incelemenin
-bulgularıyla ikinci tur ve LiveKit 1.13.11 (§1.3) yapıldı. Spike A'nın asıl konusu olan
-gerçek sunucu donanımında yük ölçümü (§2–§4) **açık**.
+bulgularıyla ikinci tur ve LiveKit 1.13.11 (§1.3) yapıldı. 2026-12-14'te LiveKit 1.14.0 aynı
+laboratuvarda yeniden kabul edildi; TURN/TLS 443'te gerçek bir sertifika zinciriyle, webhook'lar
+ve M5'in kodunun dayandığı üç davranış sınandı (§1.9); betiklerin sabit sürümü 1.14.0'dır. Spike A'nın
+asıl konusu olan yük ölçümü (§2–§4) **açık**.
 
 ---
 
@@ -304,6 +306,149 @@ edilen sınır) ve bileşik girdili anahtar okunamadı. Sembolik bağ durumu, ge
 olmadığı için koşulamadı.
 Son kod değişikliğinden sonra tam kabul koşusu: LiveKit 1.13.11, 116 PASS, 0 FAIL, çıkış 0, 278 sn.
 
+### 1.9 Sekizinci tur: LiveKit 1.14.0, TURN/TLS 443'te, webhook'lar (2026-12-14)
+
+**Bu da bir işlev denetimidir, Spike A ölçümü değildir** (yük ölçümü §4'tedir). Koşullar: medya düğümü
+yine 2 vCPU / 4 GB'lık Windows Server 2025 laboratuvar VM'i (etki alanı üyesi, özel bir düğüm adresi); istemci
+ayrı bir laboratuvar VM'i (Windows Server 2025, 4 vCPU / 6 GB, ekranında kimse yok), kurulu Edge 159.0.4402.55
+başsız, sahte kamera ve mikrofonla, oturum 0'da PowerShell Direct ile sürüldü; sayfa `livekit-client` 2.26.3'ün
+(npm'deki bütünlük özeti doğrulandı) etrafında birkaç satırdı ve istemcinin loopback'inden sunuldu. Sinyalleşme bu
+turda vekilsiz, düğümün 7880'ine doğrudan gitti (vekil M5'in kodudur). LiveKit 1.14.0, `lk` 2.18.6 ve WinSW 2.12.0
+geliştirme makinesine indirildi, özetleri üreticinin `checksums.txt`'iyle (WinSW için betikteki sabit özetle)
+karşılaştırıldı ve VM'e kopyalandı; düğüm internete çıkmadı (`Get-LiveKit.ps1 -SourceDir`). TURN sertifikası
+laboratuvarda betikle bellekte üretilen bir sınama kökünden geldi (kökün özel anahtarı hiç diske yazılmadı); kök
+yalnız koşu süresince istemcinin makine deposundaki güvenilen köklerdeydi. Ham günlükler depo dışındadır.
+
+**1.14.0 neyi değiştirdi (sürüm notları, #5335'in açıklaması ve `v1.14.0` etiketindeki kaynak).** M5'in yazacağı
+şeylere dokunanlar:
+
+| Değişiklik | Kimi ilgilendirir | Ne yapılır |
+|---|---|---|
+| `/rtc`'de `publish=<sonek>` parametresi reddedilir (400); kimlik yalnız belirteçten gelir | vekil, istemci | Vekil sorguya parametre eklemez; istemci kitaplığı bunu göndermez. Bir şey gerekmez |
+| Veri blobu saklamak `canUpdateOwnMetadata` izni ister | belirteç | Yankı blob kullanmaz; belirteç bu izni açıkça `false` yazar (yazılmayan izin verilmiş sayılır, T5) |
+| Odaya bağlı belirteç ajan kaydı yapamaz; `UpdateParticipant` ajan iznini veremez | belirteç, oda hizmeti | Ajan yok; bir şey gerekmez |
+| `AddTrack` iz türüyle uyuşmayan kaynağı reddeder | istemci | Kamera `CAMERA`, mikrofon `MICROPHONE`, ekran `SCREEN_SHARE` (ve sesi) olarak yayımlanır; kitaplık zaten böyle yapar |
+| Oda güncellemelerinde, `ListRooms`'ta ve webhook'larda `NumParticipants`/`NumPublishers` gizli katılımcıyı saymaz | mutabakat | Gizli katılımcı yok. Ayrıca: webhook'taki sayı güvenilir değildir (aşağıda), mutabakat `ListParticipants`'a bakar |
+| Webhook isteği deneme başına 10 sn'de zaman aşımına uğrar, alıcının `Retry-After`'ı sınırlanır | webhook ucu | Uç 10 sn'den çok önce yanıt verir; işi kuyruğa bırakıp hemen 2xx döner |
+| İstek, sinyal iletisi ve SDP boyutlarına sınır | vekil, istemci | Sınırlar SDK'nın gönderdiğinin çok üstünde; vekil kendi sınırını daha küçük koymaz |
+| Oda adı, kimlik ve ad en çok 256, üstveri 512 KiB, öznitelikler 64 KiB (`limit.*` varsayılanları); belirteçteki oda yapılandırması sınırı aşarsa katılım 400 | sözleşme, belirteç | Oda adı (arama kimliği) ve kimlik (kullanıcı kimliği) bu sınırların çok altında; belirtece oda yapılandırması konmaz |
+| `lk.` öznitelikleri kendi sınırına sayılır (`limit.max_lk_attributes_size` 2048) | — | Yok |
+| `turn.per_user_relay_allocation_limit` 12'den 24'e çıktı ve artık kimlik başınadır (yeniden katılımlar aynı kotayı kullanır); yeni `turn.per_allocation_permission_limit` 32 | işletim | Aktarım aralığı boyutu şablonun yorumunda; başka bir şey gerekmez (düğümün günlüğünde iki değer de görüldü) |
+| **Belirteç iptal listesi** (#4344): `token_revocation.enabled` (varsayılan kapalı) iken `RemoveParticipant` o kimliğin o odadaki eski belirteçlerini geçersiz kılar; Redis yokken liste sürecin belleğindedir | belirteç, oda hizmeti, T5 | Şablonda açık. Yankı çıkarırken `revoke_token_ts`'yi doldurur (aşağıdaki 60 sn boşluğu yüzünden). Liste yeniden başlatmada kaybolur: T5'in sunucu engeli kalır |
+| İstemci katılımda tercih ettiği aday protokolünü (udp/tcp/tls) söyleyebilir (#5267) | istemci | İsteğe bağlı; TURN/TLS'e düşen istemcinin bir sonraki katılımını hızlandırabilir (sınanmadı) |
+| `node_stats.host_cpu` (#5095) | düğüm seçimi | `/proc/stat` okur, yalnız Linux; Windows'ta düğüm yine `CPU monitoring unsupported` yazar (görüldü). T6 değişmez |
+| İstemci adresi `X-Forwarded-For`'un ilk girdisinden alınır (#5091) | vekil | Vekil istemcinin gönderdiği başlığı aktarmaz, kendisininkini yazar (T7) |
+| Temiz kapanışta kuyruktaki webhook'lar gönderilir (#5090) | webhook | Yalnız odalar o anda kapanabiliyorsa; bağlı katılımcı varken kapanış 30 sn'de öldürülür ve gönderilmez (aşağıda) |
+| Yenilenen belirteç katılım belirtecinin API anahtarıyla imzalanır (#5088) | anahtar değişimi | Birden çok anahtarla değişim mümkündür (`docs/operations.md` 4.2) |
+| DTLS 1.3, X25519MLKEM768 | istemci | Edge 159 ile medya kuruldu; bir şey gerekmez |
+| Sinyal yolları: `/rtc`, `/rtc/validate`, `/rtc/v1`, `/rtc/v1/validate` (`pkg/service/rtcservice.go`) | vekil | Vekilin adıyla sayacağı yollar bunlardır |
+| Başlangıç hatasında çıkış kodu 1 (1.13.10'dan beri, değişmedi) | kurulum betiği | Başarısız başlatma adımı 1.13.11'deki gibi işledi: 7031, kurtarma merdiveni betikçe bitirildi |
+
+Notlardaki öteki maddeler (ajan, ingress, WHIP, SIP, Prometheus, iç hata düzeltmeleri) M5'in kullandığı yollara
+dokunmaz. Sürüm notları ile kaynak arasında çelişki görülmedi.
+
+**Kabul koşusu (`Test-LiveKitInstall.ps1`, 1.14.0).** Betikler depodaki halleriyle, düğümde yükseltilmiş Windows
+PowerShell 5.1'de, bir yöneticinin çalıştıracağı gibi koşuldu. Üç tam koşu, üçü de temiz düğümde:
+
+| Koşu | Sonuç | Notlar |
+|---|---|---|
+| 1 (şablon `allow_restricted_peer_cidrs`'siz) | PASS, çıkış 0, 289 sn | Çıktının yalnız son 60 satırı saklandı; o yüzden 2. koşu yapıldı |
+| 2 (aynı kod) | 117 PASS, 0 FAIL, çıkış 0, 288 sn | Tam çıktı saklandı |
+| 3 (`97bc95ec`, son şablon) | 117 PASS, 0 FAIL, çıkış 0, 290 sn | Tam çıktı saklandı |
+
+1.13.11'e göre bir denetim fazladır (5349 kuralının kaldırılması). Ayrıntılar (2. ve 3. koşu aynı): ikinci
+`Get-LiveKit.ps1` "current" dedi; başarısız başlatma 85 sn'de "did not stay up ... no restart pending" ile bitti,
+`out.log` eksik sertifikayı andı, 35 sn boyunca 7031/7034 olmadı (koşu sırasında 1.14.0 da 1 koduyla çıktı ve SCM
+7031 yazdı: davranış 1.13.11'inki); LocalSystem kurulumunda servis Gecikmeli Otomatik, kurtarma 5/10/30 sn, sıfırlama
+86400 sn, `livekit-server.exe` yüksek öncelikte, TCP 7880/7881/443 ve UDP 3478/7882 LiveKit'te, altı kural; eski
+5349 kuralı kurulumca kaldırıldı; çalışırken ikinci kurulum, iki hesap değişikliği ve `-Remove`'un dördünde de
+`exit requested, shutting down`; süreç öldürülünce 5,9 sn ve 6,0 sn'de geri geldi; 1 yayıncı / 4 abone 30 sn: 4/4 iz,
+abone başına 1,3 Mbps, %0 kayıp; olmayan odaya negatif deneme FAIL ile 1; NetworkService'e geçişte aynı süreç 45 sn
+ayakta, 7031 yok, `.NET Runtime` hatası yok; LocalSystem'e dönüşte NETWORK SERVICE için girdi kalmadı.
+
+**Dolu düğümde temiz durdurma (kabul testinin görmediği).** Bağlı bir katılımcı varken `Stop-Service LiveKit`
+30,1 sn sürdü. LiveKit Ctrl+C'yi aldı (`exit requested, shutting down`), katılımcıyı çıkarmadı, beş saniyede bir
+`waiting for participants to exit` yazdı ve WinSW onu `stoptimeout` (30 sn) dolunca öldürdü (`Stopping process`).
+Katılımcıya ayrılma nedeni gitmedi; o odanın `participant_left` ve `room_finished` webhook'ları gönderilmedi.
+"Boşaltma" bu sürümde "katılımcıların kendiliğinden ayrılmasını 30 sn beklemek" demektir; boş bir düğümde durdurma
+anında biter (§1.4). M0'ın "boşaltır ve 0 ile çıkar" cümlesi yalnız boş düğüm için doğrudur.
+
+**TURN/TLS 443'te.** Düğümün 443'ünde koşudan önce hiçbir şey dinlemiyordu (IIS yalnız 80'deydi; `http.sys`'te 443
+bağlaması yoktu); ikinci adres gerekmedi. LiveKit 443'te dinledi (`turn.portTLS: 443` günlükte). Bulunanlar:
+
+| Deneme | Sonuç |
+|---|---|
+| İstemci VM'den 443'e TLS el sıkışması, kök güvenilmezken | TLS 1.3, sertifika düğümün adıyla; Windows: `RemoteCertificateChainErrors` (`PartialChain`) |
+| Aynısı, kök güvenilen köklerdeyken | `SslPolicyErrors=None`, zincir sunucu ← sınama kökü |
+| Yalnız aktarmaya zorlanmış katılımcı (`iceTransportPolicy: relay`, sunucuda UDP TURN kapalı), şablonun ilk hali | TURN/TLS adayı oluştu (TLS el sıkışması ve tahsis başarılı) ama ICE "checking"den hemen "disconnected"a düştü; 15 sn'de `could not establish pc connection`. Sebep kaynakta: gömülü TURN özel, loopback ve bağlantı-yerel adreslere aktarmayı reddeder (`isRestrictedPeerIP`, 1.13.11'de var, 1.13.6'da yoktu); SFU'nun adresi özeldir. **Bu, kurum içi her kurulumda TURN'ün hiç çalışmaması demektir** |
+| Aynısı, `turn.allow_restricted_peer_cidrs: ["<node_ip>/32"]` ile | Katıldı: bağlanma 3256 ms; seçilen aday çifti yerelde `relay`, `relayProtocol: "tls"`, `url: "turns:<turn.domain>:443?transport=tcp"`, uzakta SFU'nun `host` UDP 7882'si (tarayıcının `getStats()`'ı); ikinci katılımcıyla iki yönde medya (15 sn'de 303 ve 305 kare çözüldü, kayıp 0) |
+| Aynısı, kök istemcinin güvenilen köklerinden çıkarılınca | Aday hiç oluşmadı: `icecandidateerror` 701 "Failed to establish connection" (`turns:...:443`); katılım 15 sn'de başarısız. **Edge TURN/TLS sertifikasını Windows'un makine deposuna karşı denetler** |
+| Aktarmaya zorlanmadan, istemcide Edge'den düğüme bütün UDP kapalı (`Yanki lab:` giden kuralı), sunucuda UDP TURN açık | İstemci kendiliğinden ICE/TCP'ye geçti: aday çifti yerelde `prflx` TCP, uzakta 7881; bağlanma 255 ms ve 218 ms |
+| Aynısı, 7881 de kapalı | İstemci kendiliğinden TURN/TLS'e geçti: `relay`, `relayProtocol: "tls"`, 443; bağlanma 3176 ms ve 3149 ms; ilk görüntü karesi bağlanmadan 0,1–0,2 sn sonra |
+
+TURN/TLS'li her katılımda sürenin yaklaşık 3,06 sn'si aktarma adayı gelene kadar geçti. Aynı istemcide Edge'in bir
+adı çözmesi IP'ye göre 5 sn'den uzun sürdü (başsız `--dump-dom`, adla 6,4 sn, IP ile 1,1 sn; vekil algılamasını ve
+async DNS'i kapatmak değiştirmedi), Windows'un çözücüsü aynı adı 4 ms'de çözdü: gecikme büyük olasılıkla bu
+laboratuvar istemcisinin Edge'deki ad çözümüdür, kanıtlanmadı. 7. çıkış satırının "3 sn'den kısa" ölçümü bu yüzden
+istemcinin ad çözümüne bakılarak yapılmalıdır (`m5-spike-a`, `m5-lab`). Ayrıca: sunucuda UDP TURN kapalıyken LiveKit
+istemciye kendi STUN adresi yerine genel STUN sunucularını (`stun.l.google.com`, `global.stun.twilio.com`) verdi;
+kurum içi ağda bunlar ulaşılmazdır, UDP TURN açık kalmalıdır (şablondaki gibi). Sertifika dosyası değiştirilip
+servis yeniden başlatılmadan yapılan el sıkışması eski sertifikayı gösterdi, yeniden başlatmadan sonra yenisini:
+**yeni sertifika ancak yeniden başlatmayla geçerli olur.**
+
+**Webhook'lar.** Blok açık ve düğümün loopback'inde dinleyen küçük bir alıcıya yöneltilmişti (alıcı her isteği
+kendisi doğruladı ve kaydetti; 159 istek):
+
+- **Kimlik doğrulama (gözlendi, 159 isteğin hepsinde aynı):** `POST`, `Content-Type: application/webhook+json`,
+  `User-Agent: LiveKit`; `Authorization` başlığı **"Bearer" öneki olmadan** yalın bir JWT'dir: `{"alg":"HS256","typ":"JWT"}`,
+  iddiaları `iss` (API anahtarı), `nbf`, `iat`, `exp` (geçerlilik 300 sn) ve `sha256`. İmza `webhook.api_key`'in
+  sırrıyla HS256'dır; `sha256` iddiası **gövdenin ham baytlarının SHA-256'sının standart (URL güvenli olmayan, dolgulu)
+  Base64'üdür**. Doğrulama: imzayı anahtarın sırrıyla denetle, gövdenin özetini hesapla, iddiayla karşılaştır, sonra
+  JSON'u ayrıştır. Kaynak (`protocol/webhook/resource_url_notifier.go`) aynısını yazar.
+- **Bir odanın ömrü** (iki katılımcı, ikisi de yayımladı, sonra ayrıldı): `room_started` (oda oluşturulunca),
+  `participant_joined` ×2, `track_published` ×4 (ses, görüntü), `track_unpublished` ×2 ve `participant_left` (önce
+  izler, sonra ayrılış; katılımcı başına), en son `room_finished` (`roomEndReason: ROOM_END_IDLE_TIMEOUT`). Olay ile
+  varış arası yerelde ~10–50 ms (sayfanın bağlanma anı ile `participant_joined`'ın varışı aynı saatte 14 ms). Son
+  katılımcı ayrıldıktan 15,6 sn sonra `room_finished` (`departure_timeout: 15`).
+- **İki oda:** her odanın olayları kendi sırasıyla geldi, iki odanınkiler birbirine karıştı (oda başına ayrı kuyruk;
+  kaynak da böyle). Odalar arasında sıra yoktur.
+- **Alıcı kapalı (bağlantı reddi, bir dakika):** her olay 5 kez denendi (1+2+4+8 sn bekleme, toplam 15 sn) ve
+  `giving up after 5 attempt(s)` ile bırakıldı; o odanın arkada bekleyen olayları 30 sn'yi aşınca `dropped webhook ...
+  reason: age` ile atıldı. Odanın 8 olayının 8'i kayboldu; alıcı geri gelince hiçbiri yeniden gönderilmedi. Katılım
+  etkilenmedi (bağlanma 124 ms).
+- **Alıcı yavaş (12 sn'de yanıt, sınır 10 sn):** aynı olay (aynı `id`) 5 kez geldi (0, 12, 24, 37, 55. sn; alıcı tek
+  iş parçacıklıydı, aralıklar 10 sn'lik zaman aşımı ile 1/2/4/8 sn'lik beklemenin toplamıdır), 65 sn sonra bırakıldı;
+  odanın öteki 7 olayı yaşları yüzünden atıldı. **Aynı olay birden çok kez gelir: uç `id` ile yinelemeyi tanır.**
+- **Gövde odanın TURN parolasını taşır** (`room.turnPassword`; `CreateRoom` yanıtı da). Uç gövdeyi günlüğe yazmaz.
+- Webhook'taki `numParticipants` güvenilir değildir: iki katılımcılı odada birinin `participant_left`'i bir koşuda
+  `1`, ötekinde `2` taşıdı.
+
+Örnek biçimler (kısaltılmış; kimlikler, adlar ve parola yerine `…`):
+
+```json
+{"event":"room_started","room":{"sid":"RM_…","name":"…","emptyTimeout":60,"departureTimeout":15,"creationTime":"…","creationTimeMs":"…","turnPassword":"…","enabledCodecs":[…]},"id":"EV_…","createdAt":"…"}
+{"event":"participant_joined","room":{…},"participant":{"sid":"PA_…","identity":"…","state":"ACTIVE","joinedAt":"…","joinedAtMs":"…","version":2,"permission":{"canSubscribe":true,"canPublish":true,"canPublishData":true},"attributes":{"lk.rtc.joinRequestTime":"…"},"clientProtocol":3},"id":"EV_…","createdAt":"…"}
+{"event":"track_published","room":{"sid":"RM_…","name":"…"},"participant":{"sid":"PA_…","identity":"…"},"track":{"sid":"TR_…","type":"VIDEO","source":"CAMERA","width":1280,"height":720,"simulcast":true,"mimeType":"video/VP8","layers":[…]},"id":"EV_…","createdAt":"…"}
+{"event":"participant_left","room":{…,"numParticipants":1,"numPublishers":1},"participant":{"sid":"PA_…","identity":"…","state":"DISCONNECTED","disconnectReason":"CLIENT_INITIATED",…},"id":"EV_…","createdAt":"…"}
+{"event":"room_finished","room":{"sid":"RM_…","name":"…",…},"id":"EV_…","createdAt":"…","roomEndReason":"ROOM_END_IDLE_TIMEOUT"}
+```
+
+**M5'in koduna gereken üç davranış.**
+
+| Soru | Gözlenen |
+|---|---|
+| (a) `RemoveParticipant` ile çıkarılan, elindeki belirteçle hemen dönebilir mi? | `token_revocation` kapalıyken **evet** (3 dk önce üretilmiş belirteçle 1 sn sonra katıldı). Açıkken ve çağrı `revoke_token_ts` taşımazken: 3 dk'lık belirteç `invalid token: revoked` ile reddedildi, ama **çıkarmadan 1–10 sn önce üretilen belirteçle katıldı** (iptal, kaynakta 60 sn'lik saat kayması payıyla yalnız `nbf`'si çıkarmadan 60 sn'den eski belirteçleri vurur). `revoke_token_ts` = şimdi ile ikisi de reddedildi; çıkarmadan 1 sn sonra üretilen belirteç kabul edildi (yeniden kabul mümkün); başka kimliğin eski belirteci etkilenmedi; odada olmayan bir kimlik için de çağrı `{}` döndü ve iptal işledi |
+| (a) Sunucu belirteci yeniledikten sonra? | Sunucu bağlı istemcinin belirtecini 300 sn'de yeniledi (yenisi 600 sn geçerli). `revoke_token_ts` ile çıkarılınca hem ilk hem yenilenmiş belirteç reddedildi |
+| (a) Kendi kurulumumuzda onu dışarıda tutan bir şey var mı? | Evet: 1.14.0'ın iptal listesi Redis'siz de çalışır. Ama servis yeniden başlayınca iptal edilen belirteç yine kabul edildi (liste bellekte). T5'in sunucu engeli gerekli kalır; iptal listesi ona ek bir kattır |
+| (b) Aynı kimlikle ikinci bağlantı | İlk bağlantı `DUPLICATE_IDENTITY` ile düştü (istemci bunu `Disconnected` nedeni olarak görür); webhook sırası: eski katılımcının `participant_left` (`disconnectReason: DUPLICATE_IDENTITY`), **sonra** yenisinin `participant_joined`; iki olay ayrı katılımcı `sid`'leri taşır. Eşleştirme `sid` ile yapılmalıdır (T5) |
+| (c) Herkesin ayrıldığı oda | Son ayrılıştan 15,3 sn sonra `room_finished` (`ROOM_END_IDLE_TIMEOUT`), 16,1 sn sonra `ListRooms`'ta yok. Hiç kimsenin katılmadığı oda `CreateRoom`'dan 60,0 sn sonra kapandı (`empty_timeout`) |
+| (c) `DeleteRoom` bağlı katılımcıya | Katılımcı `ROOM_DELETED` nedeniyle düştü (8 ms içinde); webhook: `participant_left` (`ROOM_DELETED`) sonra `room_finished` |
+
+**Kalanlar ve sınırlar.** Anahtar değişimi (iki anahtarla) laboratuvarda denenmedi, `docs/operations.md` 4.2'deki
+yol kaynağa (#5088) ve yapılandırmanın yalnız başlarken okunmasına dayanır. Süresi dolmuş sertifika tarayıcıyla
+denenmedi (Windows'un el sıkışmasındaki yargısı ve güvenilmeyen kökteki davranış yazılı). arm64 arşivi denenmedi
+(özeti betikte sabittir). Sinyal vekili, YARP ve gerçek bir arama bu turun konusu değildi.
+
 ---
 
 ## 2. Spike A kurulumu (gerçek donanım)
@@ -318,13 +463,14 @@ Kurulum:
 
 ```powershell
 # SFU düğümünde, yükseltilmiş oturum
-.\deploy\livekit\Get-LiveKit.ps1    # varsayılan: kabul testini geçen en yeni sürüm (§1.3)
+.\deploy\livekit\Get-LiveKit.ps1    # varsayılan: kabul testini geçen en yeni sürüm (§1.9)
 # Şablonu C:\Program Files\LiveKit\livekit.yaml olarak kopyalar, servisi başlatmaz
 # -SignalRemoteAddress hem API düğümlerini hem yük üretecini kapsamalıdır (lk TCP 7880'e bağlanır).
 # -FirewallProfile varsayılanı Domain; SFU etki alanına bağlı değilse uygun profili verin
 # (betik, etkin ağların hiçbiri o profilde değilse uyarır).
 .\deploy\livekit\Install-LiveKitService.ps1 -SignalRemoteAddress <api-düğümü-CIDR>,<yük-üreteci-IP> -NoStart
-# O kopyadaki "<...>" yer tutucuları doldurun (node_ip, turn.domain, sertifika, keys);
+# O kopyadaki "<...>" yer tutucuları doldurun (node_ip, turn.domain, sertifika,
+# allow_restricted_peer_cidrs, keys, webhook adresi);
 # depodaki deploy\livekit\livekit.yaml şablon olarak doldurulmamış kalır
 .\deploy\livekit\Install-LiveKitService.ps1 -SignalRemoteAddress <api-düğümü-CIDR>,<yük-üreteci-IP>
 ```
@@ -409,6 +555,15 @@ donar. Kalırsa `deploy/hyperv/` tamamlanır ve `deploy/livekit/` yalnızca labo
 kurulumları için tutulur. Karar M1'in başında, tek seferde verilir; iki yol paralel
 sürdürülmez.
 
+**Bugünkü durum (2026-12-14): dondurulmuştur, tamamlanmamıştır.** Karar M1'de verilmedi; M5 de yedek yolu
+tamamlamaz. `deploy/hyperv` içinde olanlar: `New-MediaAppliance.ps1` (Generation 2 VM'i parametreleriyle kurar;
+temel imajın indirilmesi ve cloud-init seed ISO'sunun üretimi `TODO(M1)`; varsayılan LiveKit 1.13.6) ve
+`cloud-init/user-data` (Ubuntu, LiveKit kurulum betiği, systemd birimi, ufw). Eksik ve eskimiş olanlar: TURN aktarım
+aralığı (`turn.relay_range_*`) ve onun ufw kuralı yok (aktarılan medya akmaz), TURN/TLS 5349'da (1.14.0'ın istemciye
+bildirdiği 443 değil), `allow_restricted_peer_cidrs` yok (§1.9: özel adresli düğümde TURN hiç çalışmaz), sürüm
+`deploy/livekit` ile aynı değil, imaj ve seed üretimi yazılmadı. İki dosyanın başında bu durum yazılıdır. Tamamlamak,
+ancak Spike A başarısız olursa sahibin vereceği bir karardır (M5 planı, K1); o gün ayrı bir iş paketi olur.
+
 ---
 
 ## 6. Port özeti
@@ -417,11 +572,11 @@ Her iki yolda da aynı portlar gerekir.
 
 | Port | Protokol | Kim erişir | Not |
 |---|---|---|---|
-| 7880 | TCP | Yalnız Yankı API düğümleri | Sinyalleşme; istemciler `https://yanki.corp/media/{node}/rtc` üzerinden YARP ile ulaşır |
-| 7881 | TCP | İstemciler | UDP engelli istemciler için medya |
-| 7882 | UDP | İstemciler | Birincil medya (SRTP/ICE), tüm eşler tek portta çoğullanır |
+| 7880 | TCP | Yalnız Yankı API düğümleri | Sinyalleşme ve oda hizmeti; istemciler Yankı'nın adresinden (`/media/{node}/`) vekil üzerinden ulaşır |
+| 7881 | TCP | İstemciler | UDP engelli istemciler için medya (ICE/TCP; §1.9'da UDP'si kapalı istemci bunu seçti) |
+| 7882 | UDP | İstemciler | Birincil medya (SRTP/ICE), tüm eşler tek portta çoğullanır (tek port mu aralık mı: §4) |
 | 3478 | UDP | İstemciler | Gömülü TURN |
-| 5349 | TCP | İstemciler | TURN over TLS |
+| 443 | TCP | İstemciler | TURN over TLS (LiveKit istemciye her zaman 443'ü bildirir; 2026-12-14'e kadar 5349'du) |
 | 30000–40000 | UDP | İstemciler | TURN aktarım tahsisleri — **unutulursa medya akmaz** |
 
 ---

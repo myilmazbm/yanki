@@ -5,11 +5,12 @@
     through Invoke-LiveKitLoadTest.ps1.
 
 .DESCRIPTION
-    STATUS: executed on 2026-11-25 on a lab VM (Windows Server 2025 Datacenter,
-    2 vCPU / 4 GB, domain member, self-signed lab TURN certificate), driven over
-    PowerShell Direct from a clean reset, in this form (116 checks) with LiveKit 1.13.11
-    and 1.13.6: all checks passed (docs/livekit-windows-spike.md, sections 1.5 and 1.6).
-    That is a functional check, not the Spike A hardware measurement.
+    STATUS: executed on 2026-12-14 on a lab VM (Windows Server 2025, 2 vCPU / 4 GB, domain
+    member, TURN certificate from a lab test root), driven over PowerShell Direct on a clean
+    node with -SourceDir, in this form (117 checks) with LiveKit 1.14.0: all checks passed,
+    three runs (docs/livekit-windows-spike.md, section 1.9). Earlier forms passed with
+    1.13.11 and 1.13.6 on 2026-11-25 (sections 1.5 and 1.6). That is a functional check,
+    not the Spike A hardware measurement.
 
     It installs and removes the LiveKit service and its firewall rules, so run it only on
     a throw-away VM, elevated, with -AcknowledgeServiceInstall. The machine must not
@@ -32,7 +33,8 @@
     no restart pending", livekit-service.out.log must name the file, the six rules must
     exist again (created before the start), the recovery actions must be back to
     5/10/30 s, and 35 s later the service is Stopped with no LiveKit process and no event
-    7031/7034 -> install as LocalSystem -> service Running, Automatic (Delayed Start),
+    7031/7034 -> the rule "LiveKit - TURN over TLS (TCP 5349)" of earlier script versions is
+    put back and the next install must remove it -> install as LocalSystem -> service Running, Automatic (Delayed Start),
     restart after 5 s / 10 s / 30 s with reset 86400 s, livekit-server.exe a High-priority
     child of the wrapper under InstallDir, TCP 7880/7881/443 listening, UDP 3478 and 7882
     bound by it, GET http://127.0.0.1:7880/ returns 200 "OK", six enabled rules in the
