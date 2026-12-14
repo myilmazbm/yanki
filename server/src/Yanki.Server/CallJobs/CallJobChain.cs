@@ -23,7 +23,7 @@ namespace Yanki.Server.CallJobs;
 /// pass is cancelled at <see cref="CallJobPass.Budget"/>, before its claim can go stale and be released to another node;
 /// the margin between the two covers a clock skew between nodes of up to that difference (the claim's time is the
 /// claiming node's clock, the cutoff the releasing node's). A node whose claim was released anyway (a pause longer than
-/// the margin) finds its completion refused (the queue's fencing) and puts no successor in. Even then the passes'
+/// the margin) finds the return of the row refused (the queue's fencing) and changes nothing. Even then the passes'
 /// writes stay safe: every call write is guarded by the call's version and a repeated decision changes nothing.</para>
 /// <para><b>A pass that fails</b> is logged (5100) and counted; the chain goes on: the row is put back as for a pass
 /// that succeeded.</para>
