@@ -59,6 +59,14 @@ public sealed class MeetingTests(YankiDatabaseFixture fixture) : IClassFixture<Y
         _start.Dispose();
     }
 
+    [Fact]
+    public void The_call_module_refuses_to_register_before_the_nodes_event_sink()
+    {
+        // P19 wraps the node's event sink; without one (AddYankiCalls before AddYankiRealtime) it would silently not run.
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddYankiCalls());
+        Assert.Contains("AddYankiRealtime", refused.Message, StringComparison.Ordinal);
+    }
+
     [RequiresSqlServerFact]
     public async Task A_link_meetings_secret_admits_and_wrong_unknown_removed_and_ended_answer_as_the_protocol_says()
     {

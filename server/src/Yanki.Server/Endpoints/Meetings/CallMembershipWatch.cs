@@ -15,9 +15,12 @@ namespace Yanki.Server.Endpoints.Meetings;
 /// person of the change whose row in it rings or is seated and who is still not a member.
 /// </summary>
 /// <remarks>
-/// The node that committed the change acts (the sink sees only local commits; the mesh's copies go to delivery). A change
-/// lost with its node (a crash between the commit and the step) leaves the person in the call until they leave it; their
-/// requests are already refused (404: not a member), and a seat they hold is still the reconciliation's like any other.
+/// The node that committed the change acts (the sink sees only local commits; the mesh's copies go to delivery). This
+/// queue is the only path today and it is not durable: a change is lost when its node stops between the commit and the
+/// step, when the queue is full (warning 5201), or when it commits on a node without the call module. The person then
+/// stays seated (and listening) until they leave or the call ends; their requests are refused (404: not a member) and no
+/// check in SQL or in the reconciliation compares a seated row with the conversation's members. A durable backstop is an
+/// open decision of the lead's.
 /// </remarks>
 internal sealed class CallMembershipWatch
 {
@@ -32,6 +35,12 @@ internal sealed class CallMembershipWatch
     public CallMembershipWatch(ILogger<CallMembershipWatch> logger) => _logger = logger;
 
     internal ChannelReader<(Guid Conversation, IReadOnlyList<Guid> Users)> Reader => _queue.Reader;
+
+    /// <summary>True once a <see cref="CallMembershipSink"/> feeds this queue (the node's event sink is the wrapper).</summary>
+    internal bool Wired { get; private set; }
+
+    /// <summary>Called by the sink that feeds this queue.</summary>
+    internal void MarkWired() => Wired = true;
 
     /// <summary>Queues a change that removed <paramref name="users"/> from <paramref name="conversationId"/>. Never blocks, never throws.</summary>
     public void Offer(Guid conversationId, IReadOnlyList<Guid> users)
@@ -48,23 +57,38 @@ internal sealed class CallMembershipWatch
 /// unchanged; a <see cref="MembershipChangedEvent"/> that removed somebody is also queued for
 /// <see cref="CallMembershipService"/>. One type test per event and nothing else on the send path.
 /// </summary>
-internal sealed class CallMembershipSink(IChatEventSink inner, CallMembershipWatch watch) : IChatEventSink
+internal sealed class CallMembershipSink : IChatEventSink
 {
+    private readonly IChatEventSink _inner;
+    private readonly CallMembershipWatch _watch;
+
+    public CallMembershipSink(IChatEventSink inner, CallMembershipWatch watch)
+    {
+        _inner = inner;
+        _watch = watch;
+        watch.MarkWired();
+    }
+
     /// <inheritdoc />
     public ValueTask PublishAsync(ChatEvent chatEvent, CancellationToken cancellationToken)
     {
-        ValueTask published = inner.PublishAsync(chatEvent, cancellationToken);
+        ValueTask published = _inner.PublishAsync(chatEvent, cancellationToken);
         if (chatEvent is MembershipChangedEvent { RemovedUserIds.Count: > 0 } changed)
         {
-            watch.Offer(changed.ConversationId, changed.RemovedUserIds);
+            _watch.Offer(changed.ConversationId, changed.RemovedUserIds);
         }
 
         return published;
     }
 }
 
-/// <summary>P19: works off <see cref="CallMembershipWatch"/> on <c>api</c> nodes.</summary>
+/// <summary>
+/// P19: works off <see cref="CallMembershipWatch"/> on <c>api</c> nodes. Refuses to start when the node's
+/// <see cref="IChatEventSink"/> (resolved here, so built before the check) does not feed the queue: a sink registered after
+/// the call module replaced the wrapper, and P19 would not run.
+/// </summary>
 internal sealed class CallMembershipService(
+    IChatEventSink sink,
     CallMembershipWatch watch,
     SqlMeetingStore meetings,
     CallTransitions transitions,
@@ -97,6 +121,18 @@ internal sealed class CallMembershipService(
         {
             MeetingLog.LeaversRemoved(logger, leavers.CallId, removed);
         }
+    }
+
+    /// <inheritdoc />
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (sink is not CallMembershipSink && !watch.Wired)
+        {
+            throw new InvalidOperationException(
+                "The node's IChatEventSink does not feed P19's membership step: a sink was registered after AddYankiCalls.");
+        }
+
+        return base.StartAsync(cancellationToken);
     }
 
     /// <inheritdoc />
