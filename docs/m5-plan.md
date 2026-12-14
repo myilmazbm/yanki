@@ -665,6 +665,23 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   iki cihazlı bir dalga düğüm başına çerçeve sayısını ikiye katlar ve eş kuyruğunun 16.384'lük sınırına karşı
   ölçülmemiştir. (c) `mesh.proto` sözleşme kilidinde değildir ve eklenmez: düğümler arası protokolü `buf breaking`
   korur; kilit istemci sözleşmesi içindir.
+- **P40. Bağlantısı giden cihaz, adresi aynı olsa da yeni çift alır; çalan arama hemen bağlanır (2026-12-14).**
+  `m5-web-call`'un incelemesinden. (a) Çekirdeğin arama girişi, "aramam nerede"nin döndürdüğü çifti yalnız sinyal
+  adresi yerindekinden farklıysa yerleştiriyor; adres medya düğümü başınadır. Yanıt aynı düğümü gösterdiğinde
+  (webinar'da geri alınan kişi, P28; hızlı yeniden başlayan düğümde yeniden yapılan oda, P29; sağlıklı düğümde
+  başarısız ya da zaman aşımına uğrayan katılma; kitaplığın kendi denemelerinden vazgeçmesi) kişi koltukta ve
+  medyasız kalıyor, pencere süresiz "yeniden bağlanıyor" diyor. Karar: medya kapısı girişe "bağlantım gitti" der
+  ("kopuk, deniyorum"dan ayrı bir sinyal); giriş o andan sonra dönen ilk çifti adresine bakmadan yerleştirir ve
+  çift yerleşene ya da aramanın durumu kişinin dışarıda olduğunu söyleyene dek sormayı sürdürür; 503 aramanın sonu
+  değildir. Düzey 5'ten önce yapılır. (b) Aramanın süresi cihazın saatine göre sayılıyor: giriş, her okumada aldığı
+  sunucu saatinden pencerenin tekdüze saatle sayabileceği değeri verir. (c) **Çalan arama hemen bağlanır:** kişinin
+  "ara" ile başlattığı ya da yanıtladığı arama, hatırlanan aygıtlarla, mikrofon açık ve kamera kapalı olarak hemen
+  bağlanır; aygıt sorunu pencerede söylenir, katılmayı durdurmaz. Katılmadan önceki denetim toplantıya katılırken ve
+  banttan süren aramaya katılırken gösterilir (kişi kapatmadıysa). Kurulduğu hâliyle denetim yanıtlanan zilden sonra
+  da çıkıyor ve kişi ikinci kez basana dek ne yayın yapıyor ne duyuyordu; 2. satırın ölçümü artık düzenek ayarı
+  gerektirmez. (d) RED'in gerçekten seçildiği bu pakette doğrulanamadı (gerçek sunucu ve istatistik ister):
+  doğrulama `m5-e2e-media`'nındır; seçilemiyorsa T17'nin cümlesi "RED istenir" olur. (a), (b), (c) ve artık
+  kullanılmayan yer tutucunun kaldırılması `m5-call-relocate`'tedir.
 
 ## 4. İş paketleri
 
@@ -1269,6 +1286,29 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   için oturumda bir kez üye listesini okur (başarısız ilk okumayı bir kez yineler, bilinen sayıyı korur). Sayının
   eşitleme satırına eklenmesi sıcak yola ve sözleşmeye dokunur: M5'te yapılmaz, M7'nin izleme listesine yazıldı.
   (4) Türkçede başlık düğmesinin adı "Arama başlat (çaldır)"dır ("Ara" aramanın da adıdır).
+- **`main` doğrulandı ve gönderildi (2026-12-14 17:48Z, `6be6474f`).** Toplantılar, yeniden oynatma tekrarı, web
+  push, oturumların varlığı, arama işlerinin tamamlayıcısı ve web yüzeyleri birleşmiş hâliyle: .NET 2.348 test ve 21
+  atlanan (sözleşme 159, bütünleştirme 1.025, arama 103, birim 977, yük araçları 84); istemci denetimleri; web 45
+  akış; ilk yük 249,77 / 250 kB, boşta yüklenen parça 23,32 / 25 kB, hizmet işçisi 7,53 / 9 kB; kabuk 90 ve 90 test.
+  Kalan yok. Bu koşu, kendi dalında bütün takımları koşamayan `m5-meetings-merge`'in de o koşusudur. `f4d70a0f`
+  gönderiminin CI'ı yeşildi. `m5-integration` (ölçen tek paket), `m5-calls-shields`, `m5-push-notices` (P38 c, P39 a)
+  ve `m5-proxy-flake` bu commit'ten başladı; P38 b (bildirim metninde adlar) sözleşme değişikliğidir ve
+  `m5-integration`'dan sonra kendi paketiyle (`m5-push-names`) yapılır.
+- **`m5-web-call` birleşti (2026-12-14).** Medya kitaplığı (`livekit-client` 2.26.3, Apache-2.0, tam sürüme sabit;
+  bildirimler yeniden üretildi) yalnız arama açılınca yüklenen kendi parçasındadır (148,76 / 150 kB) ve yalnız bizim
+  ince sarmalayıcımız onu içe aktarır; arama penceresi yanındaki parçadır (18,19 / 20 kB). Sarmalayıcı çekirdeğin
+  beklediği medya kapısıdır: belirteç kitaplığın bağlanma çağrısına verilir ve başka hiçbir yerde tutulmaz; 15
+  saniyede bağlanamayan katılmadan vazgeçilir; yeni çiftte aynı yerel izler eski oda onları bıraktıktan sonra yeni
+  odada yayımlanır ve sunucunun onları tuttuğu sorulur; aygıtlar ve yayın sunucunun verdiği izne uyar (canlı değişim
+  dahil); biten iz kapalı görünür ve yeniden açılabilir. Ön çalışmanın doğruladığı kalite ayarları tek yerdedir.
+  Pencere: katılmadan önce denetim, karolar ve konuşan halkası, doğruyu gösteren düğmeler, aygıt ve izin sorunları
+  için cümleler, ayrıl ve "herkes için bitir", kişi uygulamada başka yere gidince şeride küçülme, giriş sormayı
+  sürdürdükçe kesintisiz "yeniden bağlanıyor", yeniden bağlanan pencerede arama başına tek medya oturumu. İstemci
+  denetimlerinin tamamı ve 45 web akışı paketin ucunda geçti; birleşik ağaçta biçim, tür, lint, web'in 440 testi ve
+  bildirim denetimi geçti; ilk yük 249,81 / 250 kB, boşta yüklenen parça 24,58 / 25 kB. **Gerçek medya sunucusu
+  kullanılmadı** (kitaplık sarmalayıcının ardında sahtedir); gerçek görüşme akış düzeneğindedir. Okuyucunun on
+  bulgusundan altısı düzeltildi; dördü P40'tır. *`m5-web-meeting`'e ve akış paketlerine:* pencerenin dikişleri ve
+  test kimlikleri paketin raporundadır.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
