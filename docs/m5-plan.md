@@ -1112,6 +1112,23 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   birleşik ağaçta düştü (P35). `m5-meetings-merge` toplantıları `main`'in ucuna getirir ve P35 ile P36'yı kurar.
   *`m5-integration`'a:* arama modülü gerçek zamanlı modülden sonra kaydedilir (ters sıra kayıtta hata verir);
   taslak üç toplantı akışı sözleşme klasörüne taşınır.
+- **`m5-push-relay-merge` birleşti: aktarıcı `main`'de (2026-12-14).** İşletim belgesinde push 19, medya düğümleri
+  20, aktarıcı 21'dir (betiğin kaçırdığı beş gönderme elle düzeltildi). Açılış kuralı tek bir soruya bağlandı: "bu
+  düğüm aktarıcı üzerinden mi gönderiyor?" (`api` rolü, push açık, doğrudan gönderim kapalı ve gönderim yolu
+  aktarıcının istemcisi). Küme sertifikası yalnız o zaman istenir; soru kayıttan yanıtlanır, böylece istemcinin
+  çevresine sarılan bir sarmalayıcı denetimi kapatamaz. Kendi gönderim yolunu koyan düzenek sertifikasız başlar.
+  Yalnız-aktarıcı düğümün raporu iletişim adresi ve anahtar tutmadığını söyler; iletişim adresi yokken "aktarıcı
+  yoldur" denmez, "push çalışamaz, hiçbir şey gönderilmez" denir. Dalında bütün .NET takımları geçti (sözleşme 159,
+  bütünleştirme 992, arama 103, birim 967, yük araçları 79); birleşik ağaçta derleme uyarısız, push, aktarıcı, açılış
+  ve arama testleri geçti. Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin kararı:* push açık ve doğrudan
+  gönderim kapalıyken aktarıcının adresini ve sabitlenmiş kimliğini isteyen ayar denetimi yerinde kalır: bu bir ayar
+  biçimi kuralıdır, ürünün birleşiminde her zaman doğrudur ve `config validate` onu düğümü kurmadan söyleyebilir;
+  sınama düzenekleri kimsenin aramadığı bir adres yazar. Betik denetim aracı indirilmedi (kural): 23 betik iki
+  PowerShell sürümünde ayrıştırıldı; aktarıcının kendi dalında araçla temiz çıkan betiklerde bu birleştirme yalnız bölüm
+  numaralarını değiştirdi. *`m5-integration`'a:* aktarıcının `Modules.cs`, açılış ve küme kaydı satırları paketin
+  raporundadır; düzey 5 akış düzeneği arama deposu kaydedilmeden kurulamıyor (medya modülü onu ister). *`m5-lab`'a:*
+  aktarıcı `doctor` atlanarak kurulur; sahip çıkışa izin vermeden aktarıcıda `doctor`, gerçek abonelik ve gerçek
+  push yoktur; izin gelince push hizmetlerinin kök sertifikalarının aktarıcı makinede bulunduğu denetlenir.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
