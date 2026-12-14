@@ -226,17 +226,24 @@ export default defineConfig({
     sourcemap: 'hidden',
     rolldownOptions: {
       output: {
-        // The first load is one script (m5-web-diet): every module the entry reaches by static
-        // imports (rolldown's `$initial` tag) goes into the entry's chunk. Left to itself, rolldown
-        // cut what the entry shares with lazy parts into a dozen small first-load chunks (13
-        // requests); one file compresses better and carries no imports and exports between the
-        // pieces: 4.85 kB gzip less, 2 requests (README, "İlk yük"). Lazy parts import what they
-        // share with the first load from this chunk, already loaded; what only lazy parts share
+        // The first load is two scripts (m5-web-diet): every module the entry reaches by static
+        // imports (rolldown's `$initial` tag) goes into the entry's chunk, the libraries among them
+        // into one chunk of their own. Left to itself, rolldown cut what the entry shares with lazy
+        // parts into a dozen small first-load chunks (13 requests); fewer files compress better and
+        // carry fewer imports and exports between the pieces: 6.43 kB gzip less, 4 requests (the
+        // two scripts, rolldown's 0.4 kB runtime helper, the stylesheet; README, "İlk yük"). Two
+        // scripts, not one: one script of 720 kB made the cold open 30 to 140 ms slower at native
+        // speed in two passes of web-perf (likely the lost parallel compile); the two scripts
+        // measured even with the old split in two passes. Lazy parts import what they
+        // share with the first load from these chunks, already loaded; what only lazy parts share
         // stays in shared lazy chunks. The tag is read before tree-shaking: a module that a
-        // first-load barrel re-exports joins this chunk as soon as any part uses it, so a module
-        // only lazy parts use is imported from its own path, never through a barrel.
+        // first-load barrel re-exports joins the first load as soon as any part uses it, so a
+        // module only lazy parts use is imported from its own path, never through a barrel.
         codeSplitting: {
-          groups: [{ name: 'app', tags: ['$initial'] }],
+          groups: [
+            { name: 'vendor', tags: ['$initial'], test: /[\\/]node_modules[\\/]/, priority: 1 },
+            { name: 'app', tags: ['$initial'] },
+          ],
         },
       },
       // Every other log goes on to Vite's own handler unchanged: it prints warnings and fails the
