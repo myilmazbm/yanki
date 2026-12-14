@@ -1,7 +1,8 @@
 namespace Yanki.Core.Diagnostics;
 
 /// <summary>
-/// M3: the log event id range of each wave-1 server package (m3-contracts-seams). A package numbers its
+/// M3: the log event id range of each wave-1 server package (m3-contracts-seams); M4 and M5 added theirs (M5: 5000–5799,
+/// the lead's P6; constants added by m5-schema). A package numbers its
 /// <c>LoggerMessage</c> events inside its own range only, so that sixteen packages never collide and an operator can
 /// tell the area of an event from its id. Ids below 3000 belong to M0–M2 code and stay where they are (M4 moved the few
 /// that two areas shared: every id names one event, <c>EventLogEventIdTests</c> keeps it so). Logs carry no
@@ -134,6 +135,30 @@ public static class YankiLogEventIds
 
     /// <summary>M4, m4-updates-server: the desktop update store and routes (4900–4999).</summary>
     public const int DesktopUpdatesFirst = 4900;
+
+    /// <summary>M5 (the lead's P6): calls: the state machine, the call endpoints, the hints (5000–5099; m5-calls).</summary>
+    public const int CallsFirst = 5000;
+
+    /// <summary>M5: the call jobs (ring deadline, re-announce, reconciliation) and the call card (5100–5199; m5-calls-jobs).</summary>
+    public const int CallJobsFirst = 5100;
+
+    /// <summary>M5: meetings: creation, joining, host controls, webinars (5200–5299; m5-meetings).</summary>
+    public const int MeetingsFirst = 5200;
+
+    /// <summary>M5: the LiveKit integration: token, room service, webhook, node registry and health (5300–5399; m5-livekit).</summary>
+    public const int LiveKitFirst = 5300;
+
+    /// <summary>M5: the signalling proxy (5400–5499; m5-media-proxy). No line carries a signalling address's query.</summary>
+    public const int MediaProxyFirst = 5400;
+
+    /// <summary>M5: push: registration, the rule, the sender (5500–5599; m5-push-core).</summary>
+    public const int PushFirst = 5500;
+
+    /// <summary>M5: the push relay (5600–5699; m5-push-relay).</summary>
+    public const int PushRelayFirst = 5600;
+
+    /// <summary>M5: the admin panel's media screens (5700–5799; m5-admin-media).</summary>
+    public const int AdminMediaFirst = 5700;
 
     /// <summary>Ids per range of a package (every constant above except the files module's sub-ranges, see <see cref="FilesSubRangeSize"/>).</summary>
     public const int RangeSize = 100;

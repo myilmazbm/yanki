@@ -17,7 +17,7 @@ namespace Yanki.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -270,6 +270,11 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("answered_at");
 
+                    b.Property<byte[]>("CardMessageId")
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("card_message_id")
+                        .IsFixedLength();
+
                     b.Property<Guid?>("ConversationId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("conversation_id");
@@ -288,6 +293,30 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("tinyint")
                         .HasColumnName("kind");
 
+                    b.Property<byte[]>("LinkSecret")
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("link_secret")
+                        .IsFixedLength();
+
+                    b.Property<string>("MediaNode")
+                        .HasMaxLength(32)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("media_node")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("MediaRoomId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("media_room_id")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte?>("Outcome")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("outcome");
+
                     b.Property<int>("ParticipantCount")
                         .HasColumnType("int")
                         .HasColumnName("participant_count");
@@ -298,12 +327,20 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("nvarchar(400)")
                         .HasColumnName("recording_key");
 
+                    b.Property<DateTime?>("RingDeadline")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("ring_deadline");
+
                     b.Property<string>("RoomName")
                         .IsRequired()
                         .HasMaxLength(128)
                         .IsUnicode(true)
                         .HasColumnType("nvarchar(128)")
                         .HasColumnName("room_name");
+
+                    b.Property<Guid?>("StartRequestId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("start_request_id");
 
                     b.Property<DateTime>("StartedAt")
                         .HasColumnType("datetime2(3)")
@@ -317,6 +354,20 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("tinyint")
                         .HasColumnName("state");
 
+                    b.Property<string>("Title")
+                        .HasMaxLength(2000)
+                        .IsUnicode(true)
+                        .HasColumnType("nvarchar(2000)")
+                        .HasColumnName("title");
+
+                    b.Property<long?>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<bool?>("Webinar")
+                        .HasColumnType("bit")
+                        .HasColumnName("webinar");
+
                     b.HasKey("Id");
 
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
@@ -329,6 +380,29 @@ namespace Yanki.Data.Migrations
 
                     b.HasIndex("ConversationId", "StartedAt")
                         .HasFilter("[conversation_id] IS NOT NULL");
+
+                    b.HasIndex(new[] { "MediaNode" }, "IX_calls_live_node")
+                        .HasFilter("[state] < 2 AND [media_node] IS NOT NULL");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MediaNode" }, "IX_calls_live_node"), new[] { "MediaRoomId", "Version" });
+
+                    b.HasIndex(new[] { "RingDeadline" }, "IX_calls_ringing")
+                        .HasFilter("[state] = 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "RingDeadline" }, "IX_calls_ringing"), new[] { "Version" });
+
+                    b.HasIndex(new[] { "EndedAt" }, "IX_calls_uncarded")
+                        .HasFilter("[state] = 2 AND [card_message_id] IS NULL AND [conversation_id] IS NOT NULL");
+
+                    b.HasIndex(new[] { "ConversationId" }, "UX_calls_live_conversation")
+                        .IsUnique()
+                        .HasFilter("[conversation_id] IS NOT NULL AND [state] < 2");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "ConversationId" }, "UX_calls_live_conversation"), new[] { "Kind", "State", "Version", "StartedBy", "StartedAt", "RingDeadline", "Webinar" });
+
+                    b.HasIndex(new[] { "StartedBy", "StartRequestId" }, "UX_calls_start_request")
+                        .IsUnique()
+                        .HasFilter("[start_request_id] IS NOT NULL");
 
                     b.ToTable("calls");
                 });
@@ -363,6 +437,33 @@ namespace Yanki.Data.Migrations
                         .HasColumnType("datetime2(3)")
                         .HasColumnName("left_at");
 
+                    b.Property<string>("MediaSessionId")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("media_session_id")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTime?>("RemovedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("removed_at");
+
+                    b.Property<Guid?>("RemovedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("removed_by");
+
+                    b.Property<byte?>("Role")
+                        .HasColumnType("tinyint")
+                        .HasColumnName("role");
+
+                    b.Property<Guid?>("SeatRequestId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("seat_request_id");
+
+                    b.Property<Guid?>("SeatSessionId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("seat_session_id");
+
                     b.Property<byte>("State")
                         .HasColumnType("tinyint")
                         .HasColumnName("state");
@@ -372,6 +473,11 @@ namespace Yanki.Data.Migrations
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("CallId", "UserId"));
 
                     b.HasIndex("UserId", "InvitedAt");
+
+                    b.HasIndex(new[] { "UserId" }, "IX_call_participants_live_user")
+                        .HasFilter("[state] IN (1, 2)");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "UserId" }, "IX_call_participants_live_user"), new[] { "State", "Role", "SeatRequestId" });
 
                     b.ToTable("call_participants");
                 });
@@ -492,6 +598,38 @@ namespace Yanki.Data.Migrations
                     b.HasIndex("LastSeenAt");
 
                     b.ToTable("cluster_nodes");
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.ClusterSecret", b =>
+                {
+                    b.Property<string>("Name")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("name")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("ProtectedValue")
+                        .IsRequired()
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(max)")
+                        .HasColumnName("protected_value");
+
+                    b.Property<string>("PublicPart")
+                        .HasMaxLength(256)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(256)")
+                        .HasColumnName("public_part");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Name");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Name"));
+
+                    b.ToTable("cluster_secrets", (string)null);
                 });
 
             modelBuilder.Entity("Yanki.Core.Domain.Conversation", b =>
@@ -2085,6 +2223,68 @@ namespace Yanki.Data.Migrations
                     b.ToTable("users");
                 });
 
+            modelBuilder.Entity("Yanki.Core.Domain.WebPushSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<byte[]>("Auth")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("binary(16)")
+                        .HasColumnName("auth")
+                        .IsFixedLength();
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(2048)")
+                        .HasColumnName("endpoint")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<byte[]>("EndpointHash")
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("endpoint_hash")
+                        .HasComputedColumnSql("CONVERT(binary(32), HASHBYTES('SHA2_256', [endpoint]))", true);
+
+                    b.Property<byte[]>("P256dh")
+                        .IsRequired()
+                        .HasMaxLength(65)
+                        .HasColumnType("binary(65)")
+                        .HasColumnName("p256dh")
+                        .IsFixedLength();
+
+                    b.Property<DateTime>("RegisteredAt")
+                        .HasColumnType("datetime2(3)")
+                        .HasColumnName("registered_at");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("session_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"));
+
+                    b.HasIndex("EndpointHash")
+                        .IsUnique();
+
+                    b.HasIndex("SessionId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("web_push_subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("Yanki.Core.Domain.Conversation", b =>
                 {
                     b.HasOne("Yanki.Core.Domain.Team", null)
@@ -2195,6 +2395,15 @@ namespace Yanki.Data.Migrations
                         .WithMany()
                         .HasForeignKey("IdentitySourceId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Yanki.Core.Domain.WebPushSubscription", b =>
+                {
+                    b.HasOne("Yanki.Core.Domain.Session", null)
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

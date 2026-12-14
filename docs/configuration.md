@@ -196,6 +196,13 @@ Kestrel HTTP/1.1 + HTTP/2 konuşur, `Server` başlığını göndermez, Developm
 |---|---|---|---|---|
 | `Yanki:Identity:KeyRing:ProtectionDescriptor` | string? | – | `YANKI_Identity__KeyRing__ProtectionDescriptor` | Kümenin SQL'deki Data Protection anahtar halkasını şifreleyen DPAPI-NG tanımlayıcısı; üretimde `SID=<düğümlerin servis hesabını içeren grubun SID'i>` (`LOCAL=machine`/`LOCAL=user` yalnız tek düğümlük laboratuvar ve test). Kimlik kaynağı sırları (trust'sız forest bağlanma parolası, OIDC istemci sırrı) bu halkayla korunur. |
 
+M5'ten beri aynı halka iki küme sırrını da korur: medya düğümünün LiveKit API anahtarı ve web push anahtar çifti (SQL'de
+`cluster_secrets`, `docs/data-model.md`). Bunlar ayar değildir; yapılandırma dosyasında düz metin sır yoktur. Başka makinedeki
+bir `api` düğümü belirteci kimlik kaynağının sırrını okuduğu yoldan üretir: hizmet hesabı tanımlayıcının adlandırdığı grubun
+üyesidir, halkanın anahtarını çözer, sonra blob'u. Bu yüzden medya ya da push kullanan her düğümün hesabı o gruptadır; değilse
+sır okunamaz ve `keyring` satırı bunu söyler. Sırları yazan komutlar (`m5-livekit`, `m5-push-core`) halkanın korunduğu her düğümde
+çalışır.
+
 Tanımlayıcı yoksa: Development'ta halka SQL'de **şifresiz** tutulur ve açılışta uyarı loglanır; başka her ortamda sır
 koruma yoktur, sır kullanan her işlem ayarı adlandıran bir yapılandırma hatası verir ve `yanki doctor` `keyring` satırında
 Error gösterir. Düğüm her durumda açılır. Etki alanı önkoşulları ve şifresiz anahtar kuralı: `docs/identity.md` "Sırlar ve
@@ -445,6 +452,47 @@ yapılandırması olmadan çalışır); `/updates` uçları da denetlemez (sakla
 | Anahtar | Tür | Varsayılan | Aralık | Açıklama |
 |---|---|---|---|---|
 | `Yanki:Updates:TrustedKeyIds` | string listesi | boş | her biri 16 küçük harf onaltılık rakam | Masaüstü kabuğuna derlenmiş güncelleme anahtarlarının kimlikleri (zarfın `keyId`'si; `docs/operations.md` §15.1). `publish` ve `withdraw`, `keyId`'si listede olmayan zarfı hiçbir şey yazmadan reddeder; liste boşken her zarfı reddeder. `yanki updates list` verilen zarfın anahtarının listede olup olmadığını yazar. Komutları çalıştıran her düğümde ayarlanır. Ortam değişkeniyle: `Yanki__Updates__TrustedKeyIds__0`, `__1`, … |
+
+### `Yanki:Media` (M5, `m5-schema`)
+
+Medya düğümleri (LiveKit) ve aramaların yöneticiye bırakılan sınırları (kod: `Yanki.Core/Configuration/MediaOptions.cs`,
+doğrulama `ValidateMediaOptions`). Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını söyler;
+doğrulama yalnız biçime bakar, ağa çıkmaz. **Düğümün API anahtarı ve sırrı ayar değildir**: anahtar halkasında durur (yukarıda
+"`Yanki:Identity:KeyRing`"; komutu `m5-livekit`'indir). Düğüm yokken aramalar 503 verir, sohbet etkilenmez (T6). Halka sınırı,
+çalma süresi ve katılımcı sınırı bağlantı açılışında istemcilere duyurulur. Bütün düğümlerde aynı olmalıdır.
+
+| Anahtar | Tür | Varsayılan | Aralık | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Media:Nodes` | nesne listesi | boş | – | Medya düğümleri. Her biri `Name` ve `Url`. Ortam değişkeniyle: `Yanki__Media__Nodes__0__Name`, `Yanki__Media__Nodes__0__Url`, … |
+| `Yanki:Media:Nodes:N:Name` | string | – | 1–32 karakter `a-z`, `0-9`, `-`; benzersiz | Düğümün adı. Sinyal adresinin bir yol parçası ve sırrının anahtarıdır; büyük harf ve nokta kabul edilmez |
+| `Yanki:Media:Nodes:N:Url` | string | – | mutlak `http`/`https` | Düğümün `api` düğümlerinden ulaşılan adresi (LiveKit'in HTTP kapısı: oda hizmeti ve ikilinin ilettiği sinyalleşme), ör. `http://media-01.corp.example:7880`. Kullanıcı bilgisi, sorgu ve parça kabul edilmez. İstemciler bu adresi görmez |
+| `Yanki:Media:RingSeconds` | int | `30` | 10–120 | Bir aramanın çalma süresi (T1, T3) |
+| `Yanki:Media:RingLimit` | int | `8` | 2–50; `ParticipantLimit`'ten büyük olamaz | Grup, üye sayısı en çok bu kadarken çaldırılabilir; daha büyük grup ve kanalda yalnız toplantı başlatılır (K8) |
+| `Yanki:Media:ParticipantLimit` | int | `50` | 2–500 | Bir aramada aynı anda en çok oturan kişi (T9); üretim değeri Spike A'dan sonra konur |
+| `Yanki:Media:TokenLifetimeSeconds` | int | `120` | 30–900 | Medya belirtecinin ilk bağlantı için geçerli kaldığı süre (T5). Kısadır: belirteç hemen kullanılmak içindir (LiveKit süreyi yalnız bağlantı açılırken denetler ve bağlı istemcinin belirtecini kendisi yeniler); yenisi "aramam nerede" isteğiyle alınır (T6) |
+
+### `Yanki:Push` (M5, `m5-schema`)
+
+Push kurulumda **kapalıdır** (K4); kapalıyken push'tan başka hiçbir şey istenmez ve ikili dışarı istek atmaz (kod:
+`Yanki.Core/Configuration/PushOptions.cs`, doğrulama `ValidatePushOptions`). Verilen her değerin biçimi push kapalıyken de
+denetlenir; açıkken iç düğümün gereği de. Geçersiz değer açılışı durdurur (çıkış kodu 3) ve `yanki config validate` aynısını
+söyler; doğrulama sertifika yüklemez, ad çözmez. **Web push anahtar çifti ayar değildir**: anahtar halkasında durur (komutu
+`m5-push-core`'undur). İç düğümler (`api`) push hizmetlerine DMZ'deki aktarıcı (`push-relay` rolü) üzerinden ulaşır; aktarıcı
+SQL'e bağlanmaz, anahtar ve kullanıcı verisi tutmaz, yalnız izinli listeye iletir (T15 c).
+
+| Anahtar | Tür | Varsayılan | Okuyan | Açıklama |
+|---|---|---|---|---|
+| `Yanki:Push:Enabled` | bool | `false` | iç düğüm | Push açık: iç düğümler push gönderir, web istemcisi abone olabilir; bağlantı açılışında duyurulur |
+| `Yanki:Push:DirectSend` | bool | `false` | iç düğüm | İç düğümler push hizmetlerine aktarıcısız, doğrudan gönderir. Yalnız iç düğümleri push hizmetlerine çıkabilen ağ için |
+| `Yanki:Push:AllowedHosts` | string listesi | boş | iç düğüm ve aktarıcı | Push hizmetlerinin ana bilgisayar son ekleri, bütün etiketlerle eşleşir: `notify.windows.com`, `db5p.notify.windows.com`'a izin verir, `evilnotify.windows.com`'a vermez. Yalnız `https` ve 443. Şema, kapı, yol, joker ve IP adresi kabul edilmez. Push açıkken zorunludur. Gönderen iç düğüm ve aktarıcı ayrı ayrı denetler |
+| `Yanki:Push:Relay:Url` | string | – | iç düğüm | Aktarıcının adresi, ör. `https://relay.corp.example:9445` (mutlak `https`, yol, sorgu ve kullanıcı bilgisi yok). Push açık ve `DirectSend` kapalıyken zorunludur |
+| `Yanki:Push:Relay:AllowedThumbprints`, `AllowedSubjects` | string listesi | boş | iç düğüm | Kabul edilen aktarıcı sertifikaları (anlamları `Yanki:Cluster:AllowedPeerThumbprints` ve `AllowedPeerSubjects` ile aynı: parmak izi sabitler, özne yalnız hatasız doğrulanan zincirle sayılır). Push açık ve `DirectSend` kapalıyken en az biri dolu olmalıdır |
+| `Yanki:Push:Relay:Port` | int | `9445` | aktarıcı | Aktarma hizmetinin dinlediği kapı (yalnız karşılıklı TLS) |
+| `Yanki:Push:Relay:Certificate` | nesne | `DevCert` | aktarıcı | Aktarıcının sunduğu sertifika (`Yanki:Server:Certificate` ile aynı alanlar) |
+| `Yanki:Push:Relay:AllowedClientThumbprints`, `AllowedClientSubjects` | string listesi | boş | aktarıcı | Aktarıcının kabul ettiği iç düğüm istemci sertifikaları. Küme yayınının izin listesinden ayrıdır: aktarıcının kimliği yalnız bu bağlantı için tanınır |
+
+Aktarıcı tarafının kendi koşulları (sertifikası, kabul ettiği istemciler, SQL'siz açılış) ve iç düğümün sunduğu istemci
+sertifikası rolün açılışında denetlenir; ayrıntısı ve kurulumu `m5-push-relay`'in bölümündedir.
 
 ---
 

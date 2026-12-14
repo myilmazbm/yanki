@@ -40,6 +40,12 @@ public static class YankiConfiguration
     /// <summary>Section bound to <see cref="FilesOptions"/> (M4).</summary>
     public const string FilesSection = "Yanki:Files";
 
+    /// <summary>Section bound to <see cref="MediaOptions"/> (M5).</summary>
+    public const string MediaSection = "Yanki:Media";
+
+    /// <summary>Section bound to <see cref="PushOptions"/> (M5).</summary>
+    public const string PushSection = "Yanki:Push";
+
     /// <summary>
     /// Prefix of the environment variables that override <see cref="RootSection"/> settings.
     /// The prefix stands for the root section, so <c>YANKI_Server__Urls__0</c> maps to

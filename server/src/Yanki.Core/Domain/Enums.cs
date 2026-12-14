@@ -203,39 +203,107 @@ public enum UploadSessionState
     Cancelled = 2,
 }
 
-/// <summary>Kind of a <see cref="Call"/>. Stored as <c>tinyint</c>.</summary>
+/// <summary>Kind of a <see cref="Call"/>. Stored as <c>tinyint</c>; the numbers are those of the first migration.</summary>
 public enum CallKind
 {
-    /// <summary>1:1 call inside a DM conversation.</summary>
+    /// <summary>A ringing call in a 1:1 (DM) conversation.</summary>
     Direct = 0,
 
-    /// <summary>Ad-hoc call started inside a group or channel.</summary>
+    /// <summary>A ringing call in a group conversation whose member count is at most the ring limit (K8).</summary>
     Group = 1,
 
-    /// <summary>Scheduled meeting with a join link.</summary>
+    /// <summary>
+    /// A meeting (T9): never rings; bound to a conversation of any kind, or opened by a link and bound to none
+    /// (<see cref="Call.ConversationId"/> null, <see cref="Call.LinkSecret"/> set).
+    /// </summary>
     Meeting = 2,
 }
 
-/// <summary>Lifecycle of a <see cref="Call"/>. Stored as <c>tinyint</c>.</summary>
+/// <summary>
+/// Lifecycle of a <see cref="Call"/> (T3): ringing, then active, then ended; a meeting starts active. Stored as
+/// <c>tinyint</c>. How a call ended is <see cref="CallOutcome"/>, written once with the end.
+/// </summary>
+/// <remarks>
+/// The values 3 (missed), 4 (declined) and 5 (failed) of the first migration are retired (M5, m5-schema): they are
+/// outcomes, not states, no code ever wrote them, and they are never reused. Every filter "the call lives" is
+/// <c>state &lt; 2</c>.
+/// </remarks>
 public enum CallState
 {
+    /// <summary>The call rings; <see cref="Call.RingDeadline"/> is set.</summary>
     Ringing = 0,
+
+    /// <summary>Someone answered (or the meeting was opened); media flows.</summary>
     Active = 1,
+
+    /// <summary>The call is over; <see cref="Call.Outcome"/> says how. Terminal.</summary>
     Ended = 2,
-    Missed = 3,
-    Declined = 4,
+}
+
+/// <summary>How a <see cref="Call"/> ended (T3). Stored as <c>tinyint</c> in <c>calls.outcome</c>.</summary>
+public enum CallOutcome
+{
+    /// <summary>The call lives (state ringing or active).</summary>
+    None = 0,
+
+    /// <summary>It was active and ended normally.</summary>
+    Completed = 1,
+
+    /// <summary>The ring ran out before anyone answered.</summary>
+    Missed = 2,
+
+    /// <summary>In a 1:1 call the other person declined; in a group every rung member declined.</summary>
+    Declined = 3,
+
+    /// <summary>The caller gave up while it rang.</summary>
+    Cancelled = 4,
+
+    /// <summary>No media node could take it, or the media side ended it abnormally.</summary>
     Failed = 5,
 }
 
-/// <summary>Lifecycle of a <see cref="CallParticipant"/>. Stored as <c>tinyint</c>.</summary>
+/// <summary>
+/// Lifecycle of a <see cref="CallParticipant"/>. Stored as <c>tinyint</c>; the numbers 0 to 5 are those of the first
+/// migration, <see cref="Removed"/> is new in M5.
+/// </summary>
 public enum CallParticipantState
 {
+    /// <summary>Not used by M5 (kept from the first migration; never written).</summary>
     Invited = 0,
+
+    /// <summary>Rung and not answered yet (ringing calls only).</summary>
     Ringing = 1,
+
+    /// <summary>Holds a seat in the call (the row's seat request and session say which device).</summary>
     Joined = 2,
+
+    /// <summary>Was in the call and left (or was taken out because the seat's session ended).</summary>
     Left = 3,
+
+    /// <summary>Was rung and declined.</summary>
     Declined = 4,
+
+    /// <summary>Was rung and the ring ended without an answer (ran out, cancelled, or the call ended meanwhile).</summary>
     Missed = 5,
+
+    /// <summary>Removed by a host (T5): kept out; gets no token for this call again, from any device.</summary>
+    Removed = 6,
+}
+
+/// <summary>A participant's role in a call (T9). Stored as <c>tinyint</c> in <c>call_participants.role</c>.</summary>
+public enum CallParticipantRole
+{
+    /// <summary>Everyone in a ringing call; a member who joins a meeting that is not a webinar.</summary>
+    Participant = 0,
+
+    /// <summary>The person who started the meeting.</summary>
+    Host = 1,
+
+    /// <summary>Made co-host by the host: has the host's controls except role changes.</summary>
+    Cohost = 2,
+
+    /// <summary>The audience of a webinar: may not publish (the token says so).</summary>
+    Viewer = 3,
 }
 
 /// <summary>Client platform of a <see cref="Device"/>. Stored as <c>tinyint</c>.</summary>

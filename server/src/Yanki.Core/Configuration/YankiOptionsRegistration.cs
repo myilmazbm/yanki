@@ -77,6 +77,22 @@ public static class YankiOptionsRegistration
         return AddAnnotated<FilesOptions>(services, configuration, FilesOptions.SectionName);
     }
 
+    /// <summary>M5: binds <see cref="MediaOptions"/> from <c>Yanki:Media</c> with startup validation (<see cref="ValidateMediaOptions"/>).</summary>
+    public static IServiceCollection AddYankiMediaOptions(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<MediaOptions>, ValidateMediaOptions>());
+        return AddAnnotated<MediaOptions>(services, configuration, MediaOptions.SectionName);
+    }
+
+    /// <summary>M5: binds <see cref="PushOptions"/> from <c>Yanki:Push</c> with startup validation (<see cref="ValidatePushOptions"/>).</summary>
+    public static IServiceCollection AddYankiPushOptions(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<PushOptions>, ValidatePushOptions>());
+        return AddAnnotated<PushOptions>(services, configuration, PushOptions.SectionName);
+    }
+
     private static IServiceCollection AddAnnotated<TOptions>(IServiceCollection services, IConfiguration configuration, string section)
         where TOptions : class
     {
