@@ -498,6 +498,13 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   **kart yazılmaz**; bitiş ipucu yine gider (o arada aramayı bir okumayla görmüş cihaz sussun diye; görmemiş cihaz için
   zararsızdır). Önceki sıra, arayana "olmadı" denen bir başlatma için herkesi bir an çaldırıp konuşmaya "başarısız" kartı
   bırakıyordu; yineleme ikinci kartı yazıyordu.
+  *Düzeltme (aynı gün, `m5-calls-finish`):* hiç duyurulmamış aramanın bitişi yalnız konuşmaya yönelik ipucuyla gider,
+  kişiye ipucu gitmez: kişiye giden ipucu "cevapsız" durumunu taşır ve istemci, hiç çalmamış bir arama için cevapsız
+  arama bildirimi çıkarırdı. "Hiç duyurulmadı"nın işareti aramada medya düğümünün yazılı olmamasıdır (yerleşim bir kez
+  yazılınca kaldırılmaz). Böyle bir arama hiçbir listede görünmez, yeniden duyurulmaz, onarılmaz; konuşmasındaki bir
+  sonraki başlatma ya da kabul onu yerleştirir. Süresi dolunca zil geçişi onu sessizce bitirir; süresi olmayan
+  yerleşmemiş toplantıyı mutabakat bir dakika sonra "başarısız" bitirir; push kuralı onu hiç görmez (son üçü
+  `m5-calls-jobs-finish`'tedir).
 - **P21. Anahtarın duyurulmaması abonelikten çıkarmaz (2026-12-14; protokolün "Düzey 5" maddesi düzeltilir).** Açılışta
   web push anahtarı duyurulmadıysa web istemcisi abone olmaz, ama tarayıcıdaki var olan aboneliğine dokunmaz. Abonelik
   üç yerde bırakılır: çıkışta, sunucu abonelik isteğine "push kapalı" dediğinde ve duyurulan anahtar değiştiğinde
@@ -579,6 +586,17 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   yeniden oynatılmaz. Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer. Ölçümde eski bir imleç, açılışta bir
   dakikalık mesajı on binlik gönderim kuyruğuna boşaltıp 60 bin bildirimi düşürtmüştü. İkisini de `m5-push-presence`
   kurar (kural motoruna zaten dokunuyor).
+- **P34. Yeniden bağlanmada ikinci teslim: M5'ten eski, kendi paketiyle ele alınır (2026-12-14).** `m5-calls-finish`'in
+  taban commit'e karşı koştuğu yeniden bağlanma dalgası, yük aracının "yinelenen canlı teslim" sayacının tabanda da
+  sıfır olmadığını gösterdi (koşu başına 1–64; hepsi kopuştan sonraki 0,1–2,1 saniyede, yeniden oynatma penceresinde).
+  Koddan okunan neden: bir konuşmanın yeniden oynatması bitince kapısı açılır ve ondan sonra gelen canlı olaylar sıra
+  sınırına bakılmadan geçer; yeniden oynatılmış bir mesajın hâlâ kuyrukta bekleyen yayını aynı bağlantıya ikinci kez
+  ulaşır. Sunucunun gerçek bir ikinci teslimidir, aracın yanlış sayımı değildir; istemci aynı sıra numarasını yok
+  saydığı için kullanıcı çift mesaj görmez (doğruluk yayına dayanmaz), ama ölçüm koşuları bu yüzden "düştü" yazar.
+  Karar: kendi paketi (`m5-replay-duplicates`): önce protokolün ve M2/M3 kayıtlarının ne söz verdiği okunur; sonra ya
+  kapı, bağlantı başına kısa süreli bir sınır tutup altındakini düşürür (bağlantının ömrü boyunca konuşma başına sınır
+  50 bin bağlantıda bellek ister: önerilmez), ya da protokol yeniden oynatma penceresinde "en az bir kez" der ve araç o
+  pencereyi ayrı sayar. Sıcak yoldur; makine ayrılmışken ölçülür.
 
 ## 4. İş paketleri
 
@@ -999,6 +1017,38 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   yazdığı bir kartla web akışı `m5-e2e-media`'nındır (başlangıç anının birimi ve canlı eklenen kart dahil); (3) türün
   ve sonucun sayıları web'de yerel sabitlerdir (üretilen sayım paketi web'in bağımlılığı değildir; test sayıları
   sabitler): kabul.
+- **`main` doğrulandı ve gönderildi (2026-12-14 15:01Z, `cc137202`).** Push, masaüstü zil, LiveKit, arama işleri, push
+  tamamlayıcısı ve web kartı birleşmiş hâliyle: .NET 2.250 test ve 21 atlanan (sözleşme 159, bütünleştirme 972, arama
+  103, birim 937, yük araçları 79); istemci denetimleri; web 45 akış; ilk yük 248,23 / 250 kB, `createChatClient` 35,72
+  / 36 kB, arama girişi 6,02 / 7 kB; kabuk 90 ve 90 test. Kalan yok. Bu koşu, düzeltme turunda bütün takımları
+  koşamayan `m5-calls-jobs` ve `m5-push-finish` için de o koşudur. Doğrulama sırasını bir saatten uzun bekledi (P32).
+- **`m5-push-relay` bitti; `main`'e alınması ayrı pakettir (2026-12-14).** Aktarıcı rolü SQL'siz düğüm olarak
+  çalışıyor: yalnız izinli son eklere, yalnız https ve 443'e, yalnız DNS adına iletir; adı bir kez çözer ve iç ağa,
+  loopback'e ya da ayrılmış aralıklara dönen adresi reddeder; yönlendirme izlemez; kapalı başlık kümesi dışında bir şey
+  yazmaz; çağrılar arasında bir şey tutmaz. Ayrı kapıda, karşılıklı TLS ile dinler; küme kapısı aktarıcının kimliğini
+  reddeder. Kurulum betiği aktarıcıyı veritabanısız kurar ve güvenlik duvarında `yanki.exe`'yi 443 dışına çıkarmaz.
+  Dalında bütün takımlar geçti; okuyucunun sekiz bulgusundan yedisi düzeltildi. **Liderin birleştirme denemesi geri
+  alındı:** taban yedi birleştirme eskiydi; işletim belgesinde üçüncü bir "19. bölüm" (aktarıcı 21 oldu), testlerde
+  push paketinin sahte hizmetiyle aynı adı taşıyan bir sınıf ve gerçek bir uyuşmazlık çıktı: aktarıcının açılış
+  denetimi push açık ve doğrudan gönderim kapalı olan her düğümden küme sertifikası istiyor; push paketinin dört testi
+  ve akış düzeneği böyle bir düğümü kendi gönderim yoluyla, sertifikasız başlatıyor. *Liderin kararı:* kural kalır ama
+  düğümün gerçekten kullanacağı yola bakar: sertifikayı yalnız aktarıcının istemcisini kullanan düğüm taşımak
+  zorundadır. `m5-push-relay-merge` aktarıcıyı `main`'in ucuna getirir. Kabul edilenler: aktarıcının dinleme adresi
+  ayarı; gRPC hizmeti ve istemcisinin küme kodunun yanında durması. *Kural ihlali (sahibe söylendi):* paketin düzeltme
+  turu betik denetim aracını açık galeriden geçici klasöre indirip çalıştırdı; kurulum yapılmadı; sonraki görevler
+  bunu açıkça yasaklar. *`m5-lab`'a:* aktarıcının `doctor` satırı internete çıkar; sahip çıkışa izin verene dek
+  aktarıcı `doctor` atlanarak kurulur.
+- **`m5-calls-finish` birleşti (2026-12-14).** P20 kuruldu (düzeltmesiyle, yukarıda); yerleşmeden ölen isteğin
+  bıraktığı arama toparlanır. Protokol P18'i, P21'i ve "kalan süre taşımayan çalıyor ipucu: sus" kuralını söyler;
+  istemci çekirdeği bu ipucunda susar; yük aracının çerçeve kipi kalktı. **Dalganın tabana karşı koşusu** (5.000
+  bağlantı, sıra taban–baş–baş–taban, her koşudan önce dört dakika ara): `Welcome` p50/p99 tabanda 1.017/1.990 ve
+  1.012/1.991 ms, başta 1.002/1.990 ve 1.018/1.994 ms; dalga sırasındaki onay p99'u bir taban koşusunda 28,6 ms,
+  ötekilerde 1,2–1,9 ms. Kopuştan sonraki 15 saniyede düğümün işlemci süresi tabanda 27,7 ve 25,9 sn, başta 27,3 ve
+  34,0 sn: ikinci baş koşusu iki taban koşusunun da üstündedir; makine paylaşılıyordu, **sonuç bu sütunda kesin
+  değildir** ve makine ayrılmışken yeniden ölçülür (`m5-integration`'ın önce/sonrası; `m5-measure`). Canlı aramalar
+  okuması aynı 1.000 kişide eski ve yeni biçimde 38,9 / 39,5 okuma, 0,03 ms. Dalgadaki yinelenen teslimler tabanda
+  da var: P34. Okuyucunun beş bulgusundan ikisi düzeltildi; üçü liderin kararıdır (P20'nin düzeltmesi; ikisi
+  `m5-calls-jobs-finish`'e yazıldı).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
