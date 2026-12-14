@@ -218,6 +218,12 @@ internal sealed record RunSummary
 
     public Dist ReconnectSync { get; init; } = Dist.Empty;
 
+    /// <summary>M5 (<c>--calls</c>): kill → the calls are known.</summary>
+    public Dist ReconnectCalls { get; init; } = Dist.Empty;
+
+    /// <summary>M5 (<c>--calls http</c>): calls reads that did not return 200.</summary>
+    public long CallsReadFailures { get; init; }
+
     public Transport? Ports { get; init; }
 
     public static RunSummary From(
@@ -310,6 +316,8 @@ internal sealed record RunSummary
             ReconnectWelcome = Dist.Of(metrics.ReconnectWelcome),
             ReconnectReplay = Dist.Of(metrics.ReconnectReplay),
             ReconnectSync = Dist.Of(metrics.ReconnectSync),
+            ReconnectCalls = Dist.Of(metrics.ReconnectCalls),
+            CallsReadFailures = Interlocked.Read(ref metrics.CallsReadFailures),
             Ports = transport,
         };
     }

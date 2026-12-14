@@ -731,6 +731,11 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
                 }
 
                 _ = ReconcileAfterReconnectAsync(kill, record, cancellationToken);
+                if (context.Options.CallsRead == "http")
+                {
+                    // M5 (T1's measurement): the calls read right after Welcome, without the /sync's delay (rule 6).
+                    _ = ReadCallsAfterReconnectAsync(kill, cancellationToken);
+                }
             }
 
             if (!EverWelcomed)
@@ -986,6 +991,30 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
         record?.Recovered(Stopwatch.GetTimestamp());
     }
 
+    /// <summary>M5 (<c>--calls http</c>): <c>GET /api/v1/calls</c> after a reconnect's Welcome, timed from the kill.</summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed calls read is counted, never fatal.")]
+    private async Task ReadCallsAfterReconnectAsync(long kill, CancellationToken cancellationToken)
+    {
+        try
+        {
+            HttpOutcome<int> result = await context.HttpFor(Endpoint).CallsAsync(token, kill, cancellationToken);
+            if (result.Status == HttpStatusCode.OK)
+            {
+                context.Metrics.ReconnectCalls.RecordTicks(result.ElapsedTicks);
+                return;
+            }
+
+            context.Metrics.CountError("reconnectCalls:" + ((int)result.Status).ToString(CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            context.Metrics.CountError("reconnectCalls:0");
+        }
+
+        Interlocked.Increment(ref context.Metrics.CallsReadFailures);
+    }
+
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "An HTTP failure during recovery is counted, never fatal.")]
     private async Task<HttpOutcome<List<SyncRow>>> SafeSyncAsync(long start, CancellationToken cancellationToken)
@@ -1238,6 +1267,15 @@ internal sealed class VirtualClient(long ordinal, string token, RunContext conte
 
             case FrameKind.ReplayComplete:
                 OnReplayComplete(frame, now);
+                break;
+
+            case FrameKind.CallList:
+                // M5 (T1's measurement, --calls frame): the server's list right after Welcome; timed from the kill.
+                if (context.Options.CallsRead == "frame" && _lastKill != 0)
+                {
+                    metrics.ReconnectCalls.RecordTicks(now - _lastKill);
+                }
+
                 break;
 
             case FrameKind.Reconnect:

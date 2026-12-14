@@ -1143,6 +1143,16 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
   503 aldı (açma 25, parça 3, iptal 3), 4 yükleme ve 24 dosya mesajı başarısız oldu, hız 34,18 MB/sn; karar **başarısız**
   (kural "4 upload(s) failed", geçersiz değil) ve özet satırı payı adıyla söyledi.
 
+### M5 eklemesi (`m5-calls`, 2026-12-14)
+
+**`yanki-wsload --calls <off|http|frame>`** (T1'in ölçümü: bağlantı açılışından sonra istemcinin çalan ve süren aramalarını
+öğrenmesi). `http`: yeniden bağlanan her istemci `Welcome`'dan hemen sonra, gecikmesiz `GET /api/v1/calls` ister
+(`docs/protocol.md` "Arama ipucu (T1)" kural 6); süre öldürme anından yanıtın son baytına kadardır. `frame`: istemci yalnız sunucunun
+`Welcome`'dan sonra kendiliğinden gönderdiği ayrılmış `callList` çerçevesinin gelişini öldürme anından ölçer (kural 7; ürün bu
+çerçeveyi göndermez, yalnız ölçüm yapısı gönderir; o yapı izlenen bir dosya değildir: ürünün bir yapısına karşı `frame`
+kipi yalnız bekler ve her okumayı zaman aşımıyla sayar). Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
+200 dönmeyen okuma `reconnectCalls:<durum>` hata kodu olarak sayılır. Varsayılan `off`'tur ve öteki her kipin davranışı değişmez.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,

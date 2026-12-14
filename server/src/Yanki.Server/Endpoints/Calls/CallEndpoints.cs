@@ -179,13 +179,21 @@ public static class CallEndpoints
     /// <summary>Starts a call or a meeting in a conversation, or answers the live one.</summary>
     // M5 (T3, K8, P3): 201 new; 200 a live call of the conversation (the start joins it, or accepts it when it rings the
     // caller) or a repeated requestId. Order of answers: docs/protocol.md "Arama uçları". The body is m5-calls'.
-    internal static Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> StartCallAsync(
+    internal static async Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> StartCallAsync(
         string id,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>>(
-            context.GetSessionPrincipal() is null ? ChatProblems.Unauthenticated() : ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.StartAsync(id, principal, context, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Opens a meeting by link.</summary>
     // M5 (T9, K9, P4): 201 new; 200 a repeated requestId. The body is m5-meetings'.
@@ -199,29 +207,50 @@ public static class CallEndpoints
     /// <summary>The caller's ringing and live calls.</summary>
     // M5 (T1 a, T11): the read after every Welcome and every ResyncRequired; measured before the level freezes
     // (docs/m5-plan.md T1, exit line 9). The body is m5-calls'.
-    internal static Task<Results<Ok<CallListResponse>, ProblemHttpResult>> ListCallsAsync(
+    internal static async Task<Results<Ok<CallListResponse>, ProblemHttpResult>> ListCallsAsync(
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallListResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests ? await requests.ListAsync(principal, cancellationToken) : ChatProblems.NotImplemented();
+    }
 
     /// <summary>One call.</summary>
     // M5 (T1, T3): 404 for whoever may not see it. The body is m5-calls'.
-    internal static Task<Results<Ok<CallResponse>, ProblemHttpResult>> GetCallAsync(
+    internal static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> GetCallAsync(
         string id,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests ? await requests.GetAsync(id, principal, cancellationToken) : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Accepts a ringing call.</summary>
     // M5 (T3, T5): the body is m5-calls'.
-    internal static Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> AcceptCallAsync(
+    internal static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> AcceptCallAsync(
         string id,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallJoinResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests ? await requests.AcceptAsync(id, principal, context, cancellationToken) : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Declines a ring.</summary>
     // M5 (T3): the body is m5-calls'.
@@ -230,7 +259,7 @@ public static class CallEndpoints
         HttpContext context,
         [FromServices] CallEndpointServices services,
         CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        ActAsync(id, context, services, CallAction.Decline, cancellationToken);
 
     /// <summary>Cancels a ringing call.</summary>
     // M5 (T3): the body is m5-calls'.
@@ -239,7 +268,7 @@ public static class CallEndpoints
         HttpContext context,
         [FromServices] CallEndpointServices services,
         CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        ActAsync(id, context, services, CallAction.Cancel, cancellationToken);
 
     /// <summary>Leaves a call.</summary>
     // M5 (T3): the body is m5-calls'.
@@ -248,7 +277,7 @@ public static class CallEndpoints
         HttpContext context,
         [FromServices] CallEndpointServices services,
         CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        ActAsync(id, context, services, CallAction.Leave, cancellationToken);
 
     /// <summary>Ends a call for everyone.</summary>
     // M5 (T3, T9): the body is m5-calls' (a ringing call's caller) and m5-meetings' (a meeting's host or cohost).
@@ -257,7 +286,7 @@ public static class CallEndpoints
         HttpContext context,
         [FromServices] CallEndpointServices services,
         CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        ActAsync(id, context, services, CallAction.End, cancellationToken);
 
     /// <summary>Joins a live call or meeting.</summary>
     // M5 (T5, T9, K9): the body is m5-meetings'.
@@ -270,12 +299,19 @@ public static class CallEndpoints
 
     /// <summary>Hands the seat of this request a fresh media pair.</summary>
     // M5 (T5, T6): the body is m5-calls' (the move to another node through m5-livekit's seam).
-    internal static Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> LocateCallAsync(
+    internal static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> LocateCallAsync(
         string id,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallJoinResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests ? await requests.LocateAsync(id, principal, context, cancellationToken) : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Mutes a participant's microphone.</summary>
     // M5 (T5, T9): the body is m5-meetings'.
@@ -307,6 +343,24 @@ public static class CallEndpoints
         CancellationToken cancellationToken) =>
         Pending<Ok<CallResponse>>(context);
 
+    /// <summary>Decline, cancel, leave and end: the present state is the answer.</summary>
+    private static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> ActAsync(
+        string id,
+        HttpContext context,
+        CallEndpointServices services,
+        CallAction action,
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.ActAsync(id, principal, context, action, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
+
     /// <summary>The wave-0 answer of a body its package has not written yet (401 without a session, as every body will).</summary>
     private static Task<Results<TOk, ProblemHttpResult>> Pending<TOk>(HttpContext context)
         where TOk : IResult =>
@@ -317,6 +371,18 @@ public static class CallEndpoints
 /// <summary>
 /// Everything the call handler bodies depend on, injected as one parameter so that adding a dependency never changes a
 /// frozen handler signature. m5-calls owns this file (m5-meetings adds what its bodies need). Singleton, registered by
-/// <see cref="CallEndpoints.AddYankiCallEndpoints"/>; empty in wave 0.
+/// <see cref="CallEndpoints.AddYankiCallEndpoints"/>.
 /// </summary>
-public sealed class CallEndpointServices;
+/// <remarks>
+/// The call module (<see cref="CallsRegistration.AddYankiCalls"/>: the store, the transitions, the hints) is resolved on
+/// first use: a node where it is not registered yet answers every call route <c>501 not_implemented</c>, as in wave 0,
+/// instead of failing to resolve this parameter.
+/// </remarks>
+public sealed class CallEndpointServices(IServiceProvider services)
+{
+    private readonly Lazy<CallRequests?> _requests = new(() =>
+        services.GetService<Yanki.Data.Calls.CallTransitions>() is null ? null : ActivatorUtilities.CreateInstance<CallRequests>(services));
+
+    /// <summary>The call routes' bodies; null when the call module is not registered on this node.</summary>
+    internal CallRequests? Requests => _requests.Value;
+}

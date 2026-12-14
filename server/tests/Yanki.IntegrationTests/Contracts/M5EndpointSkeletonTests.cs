@@ -18,11 +18,13 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
 {
     private const string Id = "0190f0a1-0000-7000-8000-000000000001";
 
-    /// <summary>Every client route of M5: a session is required, and behind it the body answers 501 (m5-calls, m5-meetings, m5-push-core).</summary>
-    public static TheoryData<string, string> ClientRoutes => new()
+    /// <summary>
+    /// Client routes whose bodies are filled (m5-calls): still behind a session; their answers are their package's tests
+    /// (<c>Yanki.IntegrationTests.Calls</c>).
+    /// </summary>
+    public static TheoryData<string, string> FilledClientRoutes => new()
     {
         { "POST", $"/api/v1/conversations/{Id}/calls" },
-        { "POST", "/api/v1/meetings" },
         { "GET", "/api/v1/calls" },
         { "GET", $"/api/v1/calls/{Id}" },
         { "POST", $"/api/v1/calls/{Id}/accept" },
@@ -30,8 +32,14 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
         { "POST", $"/api/v1/calls/{Id}/cancel" },
         { "POST", $"/api/v1/calls/{Id}/leave" },
         { "POST", $"/api/v1/calls/{Id}/end" },
-        { "POST", $"/api/v1/calls/{Id}/join" },
         { "POST", $"/api/v1/calls/{Id}/locate" },
+    };
+
+    /// <summary>The other client routes of M5: a session is required, and behind it the body answers 501 (m5-meetings, m5-push-core).</summary>
+    public static TheoryData<string, string> ClientRoutes => new()
+    {
+        { "POST", "/api/v1/meetings" },
+        { "POST", $"/api/v1/calls/{Id}/join" },
         { "POST", $"/api/v1/calls/{Id}/participants/{Id}/mute" },
         { "DELETE", $"/api/v1/calls/{Id}/participants/{Id}" },
         { "PUT", $"/api/v1/calls/{Id}/participants/{Id}/cohost" },
@@ -66,6 +74,19 @@ public sealed class M5EndpointSkeletonTests(YankiApplicationFactory factory) : I
             await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotImplemented, pending.StatusCode);
         Assert.Contains("\"code\":\"not_implemented\"", await pending.Content.ReadAsStringAsync(CancellationToken.None), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(FilledClientRoutes))]
+    public async Task Every_filled_m5_client_route_still_requires_a_session(string method, string path)
+    {
+        using HttpClient anonymous = factory.CreateClient();
+        using HttpResponseMessage unauthenticated = await SendAsync(anonymous, method, path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+        Assert.Equal(
+            """{"title":"Unauthorized","status":401,"code":"unauthenticated"}""",
+            await unauthenticated.Content.ReadAsStringAsync(CancellationToken.None));
     }
 
     [Theory]
