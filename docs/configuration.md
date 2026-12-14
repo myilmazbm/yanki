@@ -467,8 +467,8 @@ doğrulama yalnız biçime bakar, ağa çıkmaz. **Düğümün API anahtarı ve 
 | `Yanki:Media:Nodes:N:Name` | string | – | 1–32 karakter `a-z`, `0-9`, `-`; benzersiz | Düğümün adı. Sinyal adresinin bir yol parçası ve sırrının anahtarıdır; büyük harf ve nokta kabul edilmez |
 | `Yanki:Media:Nodes:N:Url` | string | – | mutlak `http`/`https` | Düğümün `api` düğümlerinden ulaşılan adresi (LiveKit'in HTTP kapısı: oda hizmeti ve ikilinin ilettiği sinyalleşme), ör. `http://media-01.corp.example:7880`. Kullanıcı bilgisi, sorgu ve parça kabul edilmez. İstemciler bu adresi görmez |
 | `Yanki:Media:RingSeconds` | int | `30` | 10–120 | Bir aramanın çalma süresi (T1, T3) |
-| `Yanki:Media:RingLimit` | int | `8` | 2–100; `ParticipantLimit`'ten büyük olamaz | Grup, üye sayısı en çok bu kadarken çaldırılabilir; daha büyük grup ve kanalda yalnız toplantı başlatılır (K8) |
-| `Yanki:Media:ParticipantLimit` | int | `50` | 2–1.000 | Bir aramada aynı anda en çok oturan kişi (T9); üretim değeri Spike A'dan sonra konur |
+| `Yanki:Media:RingLimit` | int | `8` | 2–50; `ParticipantLimit`'ten büyük olamaz | Grup, üye sayısı en çok bu kadarken çaldırılabilir; daha büyük grup ve kanalda yalnız toplantı başlatılır (K8) |
+| `Yanki:Media:ParticipantLimit` | int | `50` | 2–500 | Bir aramada aynı anda en çok oturan kişi (T9); üretim değeri Spike A'dan sonra konur |
 | `Yanki:Media:TokenLifetimeSeconds` | int | `120` | 30–900 | Medya belirtecinin ilk bağlantı için geçerli kaldığı süre (T5). Kısadır: belirteç hemen kullanılmak içindir (LiveKit süreyi yalnız bağlantı açılırken denetler ve bağlı istemcinin belirtecini kendisi yeniler); yenisi "aramam nerede" isteğiyle alınır (T6) |
 
 ### `Yanki:Push` (M5, `m5-schema`)

@@ -2,7 +2,8 @@ namespace Yanki.Core.Calls;
 
 /// <summary>
 /// M5 (m5-schema): the bounds the schema and the settings of calls take from the shared vocabulary. The wire's own
-/// constants are <c>CallContract</c>'s (m5-contracts); where both name a bound they are the same number.
+/// constants are <c>CallContract</c>'s (m5-contracts, written in parallel); where both name a bound they are the same
+/// number (the settings' ranges are the protocol's "Sınırlar (M5)"), and once both are merged one set should go.
 /// </summary>
 public static class CallBounds
 {
@@ -27,6 +28,18 @@ public static class CallBounds
     /// <summary>K8: a group rings only while its member count is at most this many (default of the setting).</summary>
     public const int DefaultRingLimit = 8;
 
+    /// <summary>The ring limit: the smallest allowed setting (the protocol's <c>ringMaxMembers</c>, 2 to 50).</summary>
+    public const int MinRingLimit = 2;
+
+    /// <summary>The ring limit: the largest allowed setting.</summary>
+    public const int MaxRingLimit = 50;
+
     /// <summary>T9: the most people joined to one call at once (default of the setting, until Spike A says otherwise).</summary>
     public const int DefaultParticipantLimit = 50;
+
+    /// <summary>The participant limit: the smallest allowed setting (the protocol's <c>maxCallParticipants</c>, 2 to 500).</summary>
+    public const int MinParticipantLimit = 2;
+
+    /// <summary>The participant limit: the largest allowed setting.</summary>
+    public const int MaxParticipantLimit = 500;
 }

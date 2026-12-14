@@ -28,11 +28,11 @@ public sealed class MediaOptions
     public int RingSeconds { get; set; } = CallBounds.DefaultRingSeconds;
 
     /// <summary>K8: a group rings only while its member count is at most this; announced to clients.</summary>
-    [Range(2, 100)]
+    [Range(CallBounds.MinRingLimit, CallBounds.MaxRingLimit)]
     public int RingLimit { get; set; } = CallBounds.DefaultRingLimit;
 
     /// <summary>T9: the most people seated in one call at once; announced to clients. Spike A decides the default for production.</summary>
-    [Range(2, 1_000)]
+    [Range(CallBounds.MinParticipantLimit, CallBounds.MaxParticipantLimit)]
     public int ParticipantLimit { get; set; } = CallBounds.DefaultParticipantLimit;
 
     /// <summary>

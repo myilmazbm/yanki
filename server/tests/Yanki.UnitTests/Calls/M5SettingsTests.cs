@@ -32,7 +32,9 @@ public sealed class M5SettingsTests
     [InlineData("Yanki:Media:Nodes:0:Url", "media-01.corp.example:7880", "Url must be")]
     [InlineData("Yanki:Media:RingSeconds", "9", "RingSeconds")]
     [InlineData("Yanki:Media:RingSeconds", "121", "RingSeconds")]
-    [InlineData("Yanki:Media:RingLimit", "60", "RingLimit must not be larger")]
+    [InlineData("Yanki:Media:RingLimit", "51", "RingLimit must be between 2 and 50")]
+    [InlineData("Yanki:Media:ParticipantLimit", "501", "ParticipantLimit must be between 2 and 500")]
+    [InlineData("Yanki:Media:ParticipantLimit", "5", "RingLimit must not be larger")]
     public void A_media_setting_out_of_its_rule_is_refused(string key, string value, string expected)
     {
         var settings = new Dictionary<string, string?>
