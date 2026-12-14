@@ -36,6 +36,9 @@ internal sealed record FlowFixture(
     /// <summary>The feature level of M4 (docs/m4-plan.md T14): what an M4 flow needs.</summary>
     public const int M4FeatureLevel = 4;
 
+    /// <summary>The feature level of M5 (docs/m5-plan.md T16): what an M5 flow needs.</summary>
+    public const int M5FeatureLevel = 5;
+
     /// <summary>Fixture knobs a runner maps onto its own options (M2, then "M3 ekleri").</summary>
     public static readonly IReadOnlySet<string> LimitKeys = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -56,6 +59,13 @@ internal sealed record FlowFixture(
         "userCreatePerMinute",
         "userManageBurst",
         "userManagePerMinute",
+
+        // M5 ("M5 ekleri"): the ring limit, the participant limit, the start bucket, and web push turned on (1).
+        "ringMaxMembers",
+        "maxCallParticipants",
+        "userCallStartBurst",
+        "userCallStartPerMinute",
+        "webPushEnabled",
     };
 
     /// <summary>The token-bucket burst knobs: whole numbers of operations.</summary>
@@ -191,6 +201,15 @@ internal static partial class FlowFixtureParser
     {
         "drain", "revoke-session", "pause-replay", "pause-replay-after-bound", "resume-replay",
         "unavailable-next", "lose-next-live", "index-sync", "scan-settle", "file-policy",
+
+        // M5 ("M5 ekleri").
+        "ring-expire", "media-event",
+    };
+
+    /// <summary>The events of <c>media-event</c> (docs/protocol.md "M5 ekleri").</summary>
+    internal static readonly IReadOnlySet<string> MediaEvents = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "participant-joined", "participant-left", "room-finished",
     };
 
     /// <summary>The verdicts of <c>scan-settle</c> (docs/protocol.md "M4 ekleri").</summary>
@@ -711,6 +730,7 @@ internal static partial class FlowFixtureParser
             Require(FlowFixture.LimitKeys.Contains(limit.Name), where, $"unknown limit \"{limit.Name}\"");
             Require(limit.Value.ValueKind == JsonValueKind.Number && limit.Value.GetDouble() > 0, where, $"limit \"{limit.Name}\" must be a positive number");
             Require(!FlowFixture.IsBurstKey(limit.Name) || limit.Value.TryGetInt64(out _), where, $"limit \"{limit.Name}\" must be a positive integer");
+            Require(limit.Name != "webPushEnabled" || limit.Value.GetDouble() == 1, where, "limit \"webPushEnabled\" is written only as 1");
             limits[limit.Name] = limit.Value.GetDouble();
         }
 
@@ -833,6 +853,24 @@ internal static partial class FlowFixtureParser
                     where,
                     "file-policy needs \"unscannedDownloadAllowed\": true or false");
 
+                // M5 ("M5 ekleri"): ring-expire takes an optional call, media-event an event, a call and (for a participant's
+                // event) a user; nothing else carries them.
+                bool hasCall = raw.TryGetProperty("call", out JsonElement call);
+                bool hasEvent = raw.TryGetProperty("event", out JsonElement mediaEvent);
+                bool hasUser = raw.TryGetProperty("user", out JsonElement mediaUser);
+                Require(!hasCall || action is "ring-expire" or "media-event", where, "\"call\" belongs to ring-expire and media-event");
+                Require(!hasCall || (call.ValueKind == JsonValueKind.String && call.GetString()!.Length > 0), where, "\"call\" must be a string (a {{ref:…}})");
+                Require(!hasEvent || action == "media-event", where, "\"event\" belongs to media-event");
+                Require(!hasUser || action == "media-event", where, "\"user\" belongs to media-event");
+                if (action == "media-event")
+                {
+                    Require(hasEvent && mediaEvent.ValueKind == JsonValueKind.String && MediaEvents.Contains(mediaEvent.GetString()!), where, "media-event needs \"event\": participant-joined, participant-left or room-finished");
+                    Require(hasCall, where, "media-event needs \"call\"");
+                    bool participantEvent = mediaEvent.GetString() != "room-finished";
+                    Require(hasUser == participantEvent, where, participantEvent ? "a participant's media-event needs \"user\"" : "room-finished takes no \"user\"");
+                    Require(!hasUser || mediaUser.ValueKind == JsonValueKind.String, where, "\"user\" must be a seed user's name");
+                }
+
                 return new FlowStep(dir, actor, action, raw);
 
             default:
@@ -911,6 +949,19 @@ internal static partial class FlowFixtureParser
                     break;
                 case "client-action":
                     CheckTokens(raw.GetProperty("json"), where, context, expectation: false);
+                    break;
+                case "server-action":
+                    // M5 ("M5 ekleri"): a call named by a value bound earlier, a user by its seed name.
+                    if (raw.TryGetProperty("call", out JsonElement call))
+                    {
+                        CheckTokens(call, where, context, expectation: false);
+                    }
+
+                    if (raw.TryGetProperty("user", out JsonElement user))
+                    {
+                        Require(context.Users.Contains(user.GetString()!), where, $"unknown user \"{user.GetString()}\"");
+                    }
+
                     break;
                 case "client-expect":
                     if (raw.TryGetProperty("view", out JsonElement view))

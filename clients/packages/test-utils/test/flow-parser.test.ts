@@ -399,6 +399,82 @@ describe('v2 flow parser', () => {
     ).toThrow(/belongs to file-policy/);
   });
 
+  it('reads the M5 server actions and knobs, and refuses their misuse', () => {
+    const flow = parseFlowFixture(
+      write('m5', {
+        ...base,
+        featureLevel: 5,
+        limits: { ringMaxMembers: 2, userCallStartPerMinute: 0.5, webPushEnabled: 1 },
+        steps: [
+          {
+            actor: 'alice',
+            dir: 'http',
+            request: { method: 'POST', path: '/api/v1/meetings', json: {} },
+            response: { status: 201, json: { call: { id: '{{bind:call}}' } } },
+          },
+          {
+            dir: 'server-action',
+            action: 'media-event',
+            event: 'participant-left',
+            call: '{{ref:call}}',
+            user: 'alice',
+          },
+          { dir: 'server-action', action: 'ring-expire' },
+          {
+            dir: 'server-action',
+            action: 'media-event',
+            event: 'room-finished',
+            call: '{{ref:call}}',
+          },
+        ],
+      }),
+    );
+    expect(flow.limits).toEqual({
+      ringMaxMembers: 2,
+      userCallStartPerMinute: 0.5,
+      webPushEnabled: 1,
+    });
+    expect(flow.steps[1]).toEqual({
+      dir: 'server-action',
+      action: 'media-event',
+      event: 'participant-left',
+      call: '{{ref:call}}',
+      user: 'alice',
+    });
+    expect(flow.steps[2]).toEqual({ dir: 'server-action', action: 'ring-expire' });
+
+    const action = (step: object, limits: object = {}): object => ({
+      ...base,
+      limits,
+      steps: [{ dir: 'server-action', ...step }],
+    });
+    expect(() => parseFlowFixture(write('c1', action({ action: 'drain', call: 'x' })))).toThrow(
+      /belongs to ring-expire and media-event/,
+    );
+    expect(() =>
+      parseFlowFixture(write('c2', action({ action: 'media-event', call: 'x', event: 'boom' }))),
+    ).toThrow(/media-event needs "event"/);
+    expect(() =>
+      parseFlowFixture(
+        write('c3', action({ action: 'media-event', call: 'x', event: 'participant-joined' })),
+      ),
+    ).toThrow(/needs "user"/);
+    expect(() =>
+      parseFlowFixture(
+        write(
+          'c4',
+          action({ action: 'media-event', call: 'x', event: 'room-finished', user: 'alice' }),
+        ),
+      ),
+    ).toThrow(/takes no "user"/);
+    expect(() =>
+      parseFlowFixture(write('c5', action({ action: 'ring-expire', call: '{{ref:c}}' }))),
+    ).toThrow(/before its bind/);
+    expect(() =>
+      parseFlowFixture(write('c6', action({ action: 'drain' }, { webPushEnabled: 2 }))),
+    ).toThrow(/written only as 1/);
+  });
+
   it('reads v1 and v2 directories side by side', () => {
     mkdirSync(join(dir, 'ws'));
     mkdirSync(join(dir, 'chat'));

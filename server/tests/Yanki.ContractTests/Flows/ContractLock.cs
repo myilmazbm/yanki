@@ -10,7 +10,8 @@ namespace Yanki.ContractTests.Flows;
 /// The v1 freeze (T15; docs/m3-plan.md §1.3 item 1): <c>api/fixtures/v1.lock.json</c> names every frozen flow and every
 /// frozen contract file (the client wire's proto, the OpenAPI document, the emoji set, the loss-audit vectors) with the
 /// SHA-256 of its content, and names every fixture that is not frozen with the reason. The check fails when a frozen
-/// file changed or disappeared, when a fixture is neither frozen nor excluded, and when the lock lists something twice.
+/// file changed or disappeared, when a fixture is neither frozen nor excluded (an unlisted chat flow above the build's
+/// level excepted, <see cref="IsOutsideAboveBuildLevel"/>), and when the lock lists something twice.
 /// Changing a frozen file is a separate, explicit commit that also rewrites the digests: run the check with
 /// <see cref="UpdateVariable"/>=1 (it rewrites the digests of the entries already listed and nothing else; it never adds,
 /// removes or moves an entry). Freezing a flow is a second explicit act: with <see cref="FreezeVariable"/>=1 as well, the
@@ -78,6 +79,11 @@ internal static class ContractLock
         {
             bool frozen = contract.Frozen.ContainsKey(fixture);
             bool excluded = contract.Excluded.ContainsKey(fixture);
+            if (!frozen && !excluded && IsOutsideAboveBuildLevel(repositoryRoot, fixture))
+            {
+                continue;
+            }
+
             if (!frozen && !excluded)
             {
                 problems.Add(IsFreezableFlow(repositoryRoot, fixture)
@@ -109,10 +115,31 @@ internal static class ContractLock
     {
         ArgumentNullException.ThrowIfNull(repositoryRoot);
         ArgumentNullException.ThrowIfNull(fixture);
-        if (!fixture.StartsWith("api/fixtures/chat/", StringComparison.Ordinal)
-            || Path.GetFileName(fixture).StartsWith("internal_", StringComparison.Ordinal))
+        return !Path.GetFileName(fixture).StartsWith("internal_", StringComparison.Ordinal)
+            && ChatFlowLevel(repositoryRoot, fixture) == NodeFeatureLevel.Current;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="fixture"/> is a chat flow whose own <c>featureLevel</c> is above the build's level
+    /// (<see cref="NodeFeatureLevel.Current"/>): "outside, M&lt;level&gt;" until the build announces that level, so the
+    /// check counts it as neither a problem nor freezable (docs/protocol.md "M5 ekleri", Kilit). A flow of a coming level
+    /// arrives with the package that passes it and no package edits the lock for it; when the level's package raises the
+    /// constant, these flows become the build's own and the lead freezes or excludes them (M4 ended its own "outside, M4"
+    /// rule at m4-level4; the rule is general since m5-contracts, so the next raise is a change of constants only).
+    /// </summary>
+    public static bool IsOutsideAboveBuildLevel(string repositoryRoot, string fixture)
+    {
+        ArgumentNullException.ThrowIfNull(repositoryRoot);
+        ArgumentNullException.ThrowIfNull(fixture);
+        return ChatFlowLevel(repositoryRoot, fixture) is { } level && level > NodeFeatureLevel.Current;
+    }
+
+    /// <summary>The <c>featureLevel</c> a chat flow names, or null for another fixture, a flow without one or a file that does not parse.</summary>
+    private static int? ChatFlowLevel(string repositoryRoot, string fixture)
+    {
+        if (!fixture.StartsWith("api/fixtures/chat/", StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
         try
@@ -122,11 +149,12 @@ internal static class ContractLock
                 && document.RootElement.TryGetProperty("featureLevel", out JsonElement level)
                 && level.ValueKind == JsonValueKind.Number
                 && level.TryGetInt32(out int value)
-                && value == NodeFeatureLevel.Current;
+                    ? value
+                    : null;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 
