@@ -3820,15 +3820,25 @@ bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) heme
 
 **Sınırlar.** Kuralı koşturan düğüm durunca iş, imlecini taşıyarak başka bir `api` düğümüne geçer; düğüm ölürse öteki düğümler
 sahipsiz kalan işi yirmi saniye sonra serbest bırakır ve yeni sahip en çok son otuz saniyeyi yeniden okur (bir mesajın push'u
-iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İş, imlecin yazıldığı anı da taşır: yeni sahip imleci SQL
-Server'ın saatine göre bir dakikadan eskiyse (push kapalıydı, ya da iş o kadar süre sahipsiz kaldı; `docs/m5-plan.md` P33)
-kullanmaz, şimdiden başlar ve hiçbir şeyi yeniden oynatmaz: o aradaki mesajların push'u gitmez, devralınan çalan satırlar da
-bırakılır (o an hâlâ çalan satırın zili yeni sayılıp gider). Bir dakikadan yeni imleç (sahip değişimi) kaldığı yerden sürer.
-Düğüm ölümünde imlecin yaşı otuz saniyelik yazım aralığı, yirmi saniyelik serbest bırakma ve iki saniyelik teklif aralığıyla
-elli iki saniyeye kadar çıkabilir; yazım anını ölen düğümün kendi saati koyar ve SQL Server'ın saatiyle karşılaştırılır, bu
-yüzden düğüm saatinin kayması, SQL gecikmesi ya da geciken bir yazım kalan sekiz saniyelik payı aşarsa yeni sahip şimdiden
-başlar ve o aradaki push'lar gitmez (açık nokta, lider kararı bekliyor). Yazım anı taşımayan, P33'ten önceki sürümün yükü
-(sürüm yükseltmedeki ilk devir) kaldığı yerden sürer. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
+iki kez gidebilir), on saniye bekleyen push'lar ise kaybolur. İşin ne kadar süre sahipsiz kaldığını yeni sahip, işi aldığı
+SQL deyiminin içinde, SQL Server'ın saatiyle okur: önceki sahibin son yenilemesinden (ölen düğümün talebi serbest
+bırakılırken bu an silinmez) ya da düzenli devirde işin yazılışından bu yana geçen süre (`docs/m5-plan.md` P39). Bu
+damgaları düğümler kendi saatleriyle yazdığı için her sahip, saatinin SQL Server'ınkinden farkını da işe yazar ve yeni sahip
+süreyi onunla düzeltir: hiçbir düğümün saati ya da onun SQL Server'ınkinden farkı sonucu değiştirmez. Süre bir dakikayı
+aşarsa (push kapalıydı, ya da iş o kadar süre sahipsiz kaldı; P33) yeni sahip imleci kullanmaz, şimdiden başlar ve hiçbir
+şeyi yeniden oynatmaz: o aradaki mesajların push'u gitmez, devralınan çalan satırlar da bırakılır (o an hâlâ çalan satırın
+zili yeni sayılıp gider). Daha kısaysa (sahip değişimi) kaldığı yerden sürer. Düğüm ölümünde süre son yenilemeden yirmi
+saniyelik serbest bırakma ve iki saniyelik teklif aralığıyla olağan olarak yirmi iki saniye kadardır; sınırın altında otuz
+sekiz saniyelik pay kalır. Bunun yanında, işin serbest bırakılmasının kendisi düğümlerin saatiyle karar verilir: saati
+ötekilerden ileri olan düğüm canlı sahibin talebini erken bırakır, geri olan ölü sahibinkini geç bırakır (bu durumda iş
+gerçekten o kadar sahipsiz kalmıştır). Canlı sahip talebini beş saniyede bir yeniler, talep yirmi saniyede bayatlar: bir
+düğümün saati sahibinkinden on beş saniyeye yakın (yenileme aralığı ve bir geçiş düşülünce kalan pay) ileriyse canlı talebi
+bırakır, bu yüzden düğümlerin saatleri birbirine bundan çok daha yakın olmalıdır (Windows etki alanının saat eşitlemesi
+yeter). Yeni sahip işi aldıktan sonraki ilk geçişte işi kendi damgası ve saat farkıyla yeniden yazar, başaramazsa her
+geçişte yeniden dener: o yazıma dek iş yeni sahibin damgasını önceki sahibin saat farkıyla taşır, bu arada yeni sahip de
+ölürse sonraki sahibin süresi iki düğümün saat farkları arasındaki fark kadar kayar. Saat farkı taşımayan, önceki sürümün yükü
+(sürüm yükseltmedeki ilk devir) SQL Server'ın saatiyle yazılmış sayılır; yeni sürüm, yükseltme sürerken önceki sürümün
+düğümleri için yazım anını da yazmaya devam eder. İş imleçle birlikte çalmakta olan ve zili bildirilmiş satırları da
 taşır: düzenli devirde (düğümün durması, sürüm yükseltme) yeni sahip bu satırları yeniden çaldırmaz ve cevapsız biterlerse
 bildirir. Düğüm ölür ya da sahipliği kaybederse iş en çok otuz saniye önceki yazımdan devralınır: o arada çalmaya başlamış
 satırların zili ikinci kez gidebilir, o arada başlayıp biten satırların cevapsız arama push'u gitmez.

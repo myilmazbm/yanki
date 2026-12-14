@@ -8,8 +8,19 @@
 // m5-web-ring): the shell's message notification cannot be withdrawn when the ring ends and plays
 // Windows' sound. There the shell's own incoming-call notification is the notification, and a ring
 // the page owns is its box and its sound. The missed call still goes through the shell.
+//
+// While web push is on (P38 c), both are shown through the service worker's registration, as the
+// page's message notifications are: the browser keeps a page's own notifications and a worker's
+// apart, so a push for the same call (same tag) replaces the page's box instead of standing beside
+// it. Such a notification's click is the worker's: an open tab comes forward (and, for a missed
+// call whose conversation is known, opens it); nothing is answered. Such a ring box outlives its
+// tab, so it carries when it was shown and when the ring is over at the latest: the next page whose
+// push turns on closes an earlier page's ring box, and the worker closes one whose ring is over at
+// its next push (`sw/shared.ts` `closeStaleRings`).
 import { desktopActive, desktopNotify } from '../../../platform/desktop.ts';
-import type { NotifyPolicy } from '../../../platform/notifyPolicy.ts';
+import { noticeRegistration } from '../../../platform/notifyPolicy.ts';
+import type { NoticeRegistration, NotifyPolicy } from '../../../platform/notifyPolicy.ts';
+import type { NotificationData } from '../../../sw/handlers.ts';
 
 /** A notification shown (or nothing to close, inside the shell). */
 export interface Shown {
@@ -30,6 +41,17 @@ export interface Notice {
   readonly ring: boolean;
   /** A click: the tab comes forward (nothing is answered). */
   readonly onClick: () => void;
+  /**
+   * The call's conversation: a missed call's notification shown through the worker's registration
+   * opens it on a click (the worker's click handler cannot run `onClick`).
+   */
+  readonly conversationId?: string;
+  /**
+   * A ring: the latest moment it can still ring (epoch ms). Shown through the worker's
+   * registration, the notification outlives its tab: past this moment the worker closes it at its
+   * next push (`closeStaleRings`).
+   */
+  readonly ringEndsAt?: number;
 }
 
 const NOTHING: Shown = { close: () => undefined };
@@ -48,6 +70,8 @@ export function showNotice(
   // The missed call, inside the shell: a message notification (a later one with the same tag
   // replaces it).
   if (desktopNotify(notice.tag, notice.title, notice.body)) return NOTHING;
+  const registration = noticeRegistration();
+  if (registration !== null) return throughRegistration(registration, notice);
   if (typeof Notification === 'undefined') return null;
   let shown: Notification;
   try {
@@ -64,4 +88,53 @@ export function showNotice(
     notice.onClick();
   };
   return shown;
+}
+
+/**
+ * Shown through the worker's registration (web push is on). Closing closes only this kind of
+ * notification of the call: when a push's missed call has already replaced the ring's (same tag),
+ * the ring's end leaves it standing; a push's incoming call that replaced the page's ring box is
+ * closed with it.
+ */
+function throughRegistration(registration: NoticeRegistration, notice: Notice): Shown {
+  const kind = notice.ring ? 'incoming_call' : 'missed_call';
+  const data: Partial<NotificationData> = {
+    kind,
+    callId: notice.tag,
+    ...(notice.conversationId === undefined ? {} : { conversationId: notice.conversationId }),
+    // A ring's box outlives its tab: the stamps let the worker and the next page close it.
+    ...(notice.ring
+      ? {
+          shownAt: Date.now(),
+          ...(notice.ringEndsAt === undefined ? {} : { ringEndsAt: notice.ringEndsAt }),
+        }
+      : {}),
+  };
+  const showing = registration
+    .showNotification(notice.title, {
+      body: notice.body,
+      tag: notice.tag,
+      silent: notice.silent,
+      data,
+    })
+    .then(
+      () => true,
+      () => false,
+    );
+  let closed = false;
+  return {
+    close: () => {
+      if (closed) return;
+      closed = true;
+      void showing
+        .then(async (shown) => {
+          if (!shown) return;
+          for (const open of await registration.getNotifications({ tag: notice.tag })) {
+            const openKind = (open.data as Partial<NotificationData> | null | undefined)?.kind;
+            if (open.tag === notice.tag && openKind === kind) open.close();
+          }
+        })
+        .catch(() => undefined);
+    },
+  };
 }

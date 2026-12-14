@@ -20,9 +20,9 @@ internal interface IPushQueue
 /// connection on any api node gets nothing of any kind, asked when the push is decided and again when a delayed one is
 /// due (P22; how fresh that answer is, and the upgrade case: <see cref="IPushPresence"/>); while another device of the
 /// person is connected anywhere, a message waits <see cref="PushContract.OtherDeviceDelay"/> and is not pushed if read
-/// meanwhile; a ring is not delayed and ignores mute and level; a missed call honours them. A new owner continues from the
-/// stored cursor when it was stored less than <see cref="MaxReplay"/> ago by SQL Server's clock, and otherwise starts from
-/// now (P33 b). Not thread-safe: one pass at a time.
+/// meanwhile; a ring is not delayed and ignores mute and level; a missed call honours them. Whether a new owner continues
+/// from the stored cursor is decided by its worker from the job's claim (P33 b, P39 a: <see cref="PushRuleWorker.StartOf"/>).
+/// Not thread-safe: one pass at a time.
 /// </summary>
 internal sealed class PushRuleEngine(
     IPushRuleSource source,
@@ -48,9 +48,9 @@ internal sealed class PushRuleEngine(
     public const int MaxSeen = 200_000;
 
     /// <summary>
-    /// The oldest stored cursor a new owner continues from (P33 b): a cursor stored longer ago than this (push was off, or the
-    /// job had no owner) is dropped with the rows it handed over, and the rule starts from SQL Server's clock. Also the
-    /// floor of every read.
+    /// The longest time without an owner after which a new owner still continues from the stored cursor (P33 b, P39 a):
+    /// past it (push was off, or the job had no owner) the cursor is dropped with the rows it handed over and the rule
+    /// starts from SQL Server's clock. Also the floor of every read.
     /// </summary>
     public static readonly TimeSpan MaxReplay = TimeSpan.FromMinutes(1);
 
@@ -75,8 +75,6 @@ internal sealed class PushRuleEngine(
     private readonly Queue<Guid> _seenOrder = new();
     private Guid? _settled;
     private long _delayOverflow;
-    private bool _checkStored;
-    private DateTimeOffset? _storedAt;
 
     /// <summary>The message id the next read starts after; null before the first pass.</summary>
     public Guid? Cursor { get; private set; }
@@ -87,24 +85,15 @@ internal sealed class PushRuleEngine(
     /// <summary>Messages the late read found that the eager read had passed, since the last reset (diagnostic, tests).</summary>
     public long LateFound { get; private set; }
 
-    /// <summary>Whether the last ownership found its stored cursor too old and started from now (diagnostic, tests).</summary>
-    public bool StartedFromNow { get; private set; }
-
     /// <summary>
-    /// Starts over from <paramref name="cursor"/> (a new ownership): nothing delayed, nothing behind the cursor read again,
-    /// and only the <paramref name="ringing"/> rows the previous owner handed over followed (already told of their ring;
-    /// their end is told as missed if it is). <paramref name="storedAt"/> is when the cursor was stored; the first pass
-    /// compares it with SQL Server's clock and starts from now when it is more than <see cref="MaxReplay"/> old (P33 b).
-    /// A payload of a build before P33 has no such time and continues, as it did then (an upgrade is a planned hand-over;
-    /// the cursor's own message time says nothing about when it was stored: it moves only when a message is read).
+    /// Starts over from <paramref name="cursor"/> (a new ownership; null: from SQL Server's clock): nothing delayed,
+    /// nothing behind the cursor read again, and only the <paramref name="ringing"/> rows the previous owner handed over
+    /// followed (already told of their ring; their end is told as missed if it is).
     /// </summary>
-    public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null, DateTimeOffset? storedAt = null)
+    public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null)
     {
         Cursor = cursor;
         _settled = cursor;
-        _checkStored = cursor is not null && storedAt is not null;
-        _storedAt = storedAt;
-        StartedFromNow = false;
         _seen.Clear();
         _seenOrder.Clear();
         _delayed.Clear();
@@ -141,21 +130,6 @@ internal sealed class PushRuleEngine(
         {
             Cursor = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
             _settled = Cursor;
-            _checkStored = false;
-        }
-        else if (_checkStored)
-        {
-            // P33 b: SQL Server's clock is the bound's time plus the margin it was read with.
-            Guid now = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
-            _checkStored = false;
-            DateTimeOffset stored = _storedAt!.Value;
-            if (MessageTime(now) + SettleMargin - stored > MaxReplay)
-            {
-                Cursor = now;
-                _settled = now;
-                _ringing.Clear();
-                StartedFromNow = true;
-            }
         }
 
         int total = 0;
@@ -463,6 +437,20 @@ internal sealed class PushRuleEngine(
         Guid[] distinct = [.. users.Distinct()];
         IReadOnlyList<PushTarget> targets = await subscriptions.ReadForUsersAsync(distinct, now.UtcDateTime, cancellationToken);
         return targets.ToLookup(t => t.UserId);
+    }
+
+    /// <summary>
+    /// This node's clock less SQL Server's (P39 a): written into the job with the cursor, so that the next owner can read
+    /// the job's stamps, which this node's clock writes, in SQL Server's time. One read of SQL Server's clock; off by
+    /// the read's own time at most.
+    /// </summary>
+    public Task<TimeSpan> ReadClockOffsetAsync(CancellationToken cancellationToken) => ReadClockOffsetAsync(source, time, cancellationToken);
+
+    /// <inheritdoc cref="ReadClockOffsetAsync(CancellationToken)"/>
+    internal static async Task<TimeSpan> ReadClockOffsetAsync(IPushRuleSource source, TimeProvider time, CancellationToken cancellationToken)
+    {
+        Guid bound = await source.ReadStartCursorAsync(TimeSpan.Zero, cancellationToken);
+        return time.GetUtcNow() - MessageTime(bound);
     }
 
     /// <summary>The write time of a message: its UUIDv7's 48-bit millisecond timestamp.</summary>

@@ -29,3 +29,33 @@ export function loadNotifyPolicy(): Promise<NotifyPolicy> {
     waiting.add(resolve);
   });
 }
+
+/** A notification shown through the service worker's registration, as `getNotifications` gives it. */
+export interface RegisteredNotification {
+  readonly tag?: string;
+  readonly data?: unknown;
+  close(): void;
+}
+
+/** What another feature may do with the service worker's registration (a slice of the browser's). */
+export interface NoticeRegistration {
+  showNotification(title: string, options?: NotificationOptions): Promise<void>;
+  getNotifications(filter?: GetNotificationOptions): Promise<readonly RegisteredNotification[]>;
+}
+
+let registration: () => NoticeRegistration | null = () => null;
+
+/**
+ * `features/settings` registers where web push's registration is (its push part, which loads with
+ * the notifications part): while push is on, a call's notification is shown through it, so that a
+ * push for the same call replaces it instead of standing beside it (docs/m5-plan.md P38 c; the
+ * browser keeps a page's own notifications and a worker's apart).
+ */
+export function registerNoticeRegistration(source: () => NoticeRegistration | null): void {
+  registration = source;
+}
+
+/** The registration to show a notification through now; `null` while web push is not on. */
+export function noticeRegistration(): NoticeRegistration | null {
+  return registration();
+}

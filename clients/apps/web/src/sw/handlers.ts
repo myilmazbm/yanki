@@ -15,7 +15,7 @@ import { plainText, shownName } from '../text/plainText.ts';
 import type workerCatalog from './i18n.tr.ts';
 import { workerMessages } from './messages.ts';
 import type { WorkerLocale, WorkerPrefs } from './prefs.ts';
-import { idOf, OPEN_MESSAGE } from './shared.ts';
+import { closeStaleRings, idOf, OPEN_MESSAGE } from './shared.ts';
 
 export type PushKind = 'message' | 'missed_call' | 'incoming_call';
 
@@ -41,6 +41,10 @@ export interface NotificationData {
   readonly kind: PushKind;
   readonly conversationId: string;
   readonly callId?: string;
+  /** A ring a page showed: the latest moment it can still ring (epoch ms; `closeStaleRings`). */
+  readonly ringEndsAt?: number;
+  /** A ring a page showed: when it was shown (epoch ms; `closeStaleRings`). */
+  readonly shownAt?: number;
 }
 
 export interface ShownNotification {
@@ -66,6 +70,7 @@ export interface WorkerDeps {
     signal: AbortSignal,
   ) => Promise<{ readonly status: number; json(): Promise<unknown> }>;
   readonly show: (title: string, options: NotificationOptions) => Promise<void>;
+  /** The registration's open notifications with this tag (`''`: all of them, as the browser's). */
   readonly notifications: (tag: string) => Promise<readonly ShownNotification[]>;
   readonly windows: () => Promise<readonly WindowClientLike[]>;
   readonly openWindow: (url: string) => Promise<unknown>;
@@ -75,6 +80,8 @@ export interface WorkerDeps {
   readonly sleep: (ms: number) => Promise<void>;
   /** How long the content is waited for. Default 4 s. */
   readonly contentTimeoutMs?: number;
+  /** The time (epoch ms). Default `Date.now`. */
+  readonly now?: () => number;
 }
 
 /** The content request's bound: past it the general sentence is shown. */
@@ -205,8 +212,8 @@ export function compose(
 /**
  * The tag a notification of this push has: the page's tags (conversation; call for a call). The
  * same tag replaces only a notification shown through this worker's registration (Chromium keys a
- * page's own `new Notification` apart): the page's message notifications go through it while push
- * is on; the ring's notices (`features/calls/ring`) do not yet, an open seam for the lead.
+ * page's own `new Notification` apart): the page's message notifications and its call notices
+ * (`features/calls/ring/notices.ts`) go through it while push is on.
  */
 export function tagOf(payload: PushPayload): string {
   return payload.kind === 'message' ? payload.conversationId : (payload.callId ?? '');
@@ -240,6 +247,12 @@ async function readContent(payload: PushPayload, deps: WorkerDeps): Promise<Push
  * JSON-parsed, `undefined` when it was not JSON).
  */
 export async function handlePush(data: unknown, deps: WorkerDeps): Promise<void> {
+  // A ring a page showed whose tab went away before the ring ended goes at the next push (P38 c).
+  try {
+    closeStaleRings(await deps.notifications(''), deps.now?.() ?? Date.now());
+  } catch {
+    // The push's own notification still goes out.
+  }
   const payload = parsePayload(data);
   let prefs: WorkerPrefs | null = null;
   try {

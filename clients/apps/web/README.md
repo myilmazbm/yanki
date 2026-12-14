@@ -241,7 +241,13 @@ yaklaşıktır):
   başladıktan sonra ve sayfa boştayken, etkin özellik düzeyi 5 ise yüklenir; düzey 4'te hiç yüklenmez. Parça ilk yükten
   gerekeni içe aktarmaz, yükleyiciden alır (`CallsContext`: sohbet istemcisi, hizmetler, yönlendirici, yuva kaydı). Kişinin
   bildirim tercihi ayarlar özelliğinindir; zil ona `platform/notifyPolicy.ts` üzerinden ulaşır (ayarların bildirim parçası
-  yüklenince kaydeder).
+  yüklenince kaydeder). Web push açıkken zilin ve cevapsız aramanın bildirimi de hizmet işçisinin kaydı üzerinden gösterilir
+  (aynı aramanın push'u kutunun yerini alsın diye); kayda da aynı dosyadan ulaşır, push parçası kaydeder.
+- **Hizmet işçisi** (`src/sw/`, web push, M5): uygulamanın kökünde kendi dosyasıdır (`/sw.js`), ilk yükün parçası değildir ve
+  sayfanın parçalarıyla kod paylaşmaz: Vite yapılandırmasındaki `serviceWorker` eklentisi onu uygulamadan sonra, ayrı ve tek
+  parça bir betik olarak derler. Yalnız push'u ve bildirime tıklamayı işler (istek yakalamaz, önbellek tutmaz). Bütçesi kendinedir
+  ("web push: service worker", 9 kB gzip; `pnpm size` ölçer). Sayfanın push kodu (`features/settings/push/`) bildirimler
+  parçasıyla boşta yüklenir.
 - **Arama yüzeyleri** (`m5-web-surfaces`, `features/calls/surfaces`): kabuk konuşma ekranına üç yuva koyar (başlıkta
   `conversation-header`, zaman çizelgesinin hemen üstünde `conversation-banner`, arama kartının satırında `call-back`;
   özellikler birbirini içe aktarmadığı için başlık yuvayı `actions` olarak, satır `MessageSlots.CallBack` olarak alır). Parça
