@@ -2434,8 +2434,9 @@ aramanın sonucu bir kez yazılır, değişmez. Yarışlar:
   "Okundu"nun M5 istisnası). Düzey 4 sekme kartı "desteklenmeyen mesaj" olarak gösterir ve kendi kök mesajı sayıp yerel imlecini
   ilerletebilir; bir sonraki `/sync`'ine dek ayrışır (kabul edilen geçiş durumu, "Düzey 5 (T16)").
 - **Cevapsız arama kişinindir.** Bir kişi için cevapsız arama, o kişinin aramadaki satırının `MISSED` bitmesidir: çaldırıldı,
-  yanıtlamadı ve reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan ayrıldı). Reddeden,
-  yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız arama yoktur. Açık istemci bunu
+  yanıtlamadı ve bitişten önce reddetmedi; çalması bitişte doldu ya da arama o çalarken bitti (arayan vazgeçti, son oturan
+  ayrıldı). Bitişten önce reddeden, yanıtlayan ve hiç çaldırılmamış üye (örneğin aramadan sonra konuşmaya katılan) için cevapsız
+  arama yoktur. Bitişte ya da sonra gelen ret satırı değiştirmez ("Ret ile çalma bitişi"). Açık istemci bunu
   kişinin kendi bağlantılarına giden ipucundan (`ownState` `MISSED`) ya da okumadan öğrenir; push kuralının cevapsız araması da bu
   satırdan doğar ("Push kuralı (T15 a)"). Ayrı bir cevapsız arama sayacı yoktur: kart, öteki her mesaj gibi okunmamış bir mesajdır.
   Kartın metni aramayı anlatır (şu kadar sürdü; kimse yanıtlamadı; arayan vazgeçti), okuyanı değil: kart kişiye özgü alan
