@@ -3776,10 +3776,12 @@ interneti olmayan ağda çalışmaz. Masaüstü uygulamasının push'a ihtiyacı
 2. Ayarlar (`docs/configuration.md` "`Yanki:Push`"): `Enabled` `true`; `AllowedHosts` izin verilen push hizmetlerinin ana
    bilgisayar son ekleri (ör. `notify.windows.com`, `fcm.googleapis.com`); dışarıya aktarıcıdan çıkılıyorsa `Relay:Url` ve
    aktarıcının sertifikası (`Relay:AllowedThumbprints` ya da `Relay:AllowedSubjects`; aktarıcının kurulumu kendi bölümündedir),
-   iç düğümler push hizmetlerine kendileri çıkabiliyorsa onun yerine `DirectSend` `true` (kapalı gelir). Ayarlar başlangıçta
-   okunur: düğümler yeniden başlatılır.
-3. `yanki doctor`'ın `push` satırı: push kapalıyken OK; açıkken anahtar yoksa, bu düğüm anahtarı okuyamıyorsa ya da dışarı çıkış
-   yolu yoksa (aktarıcı istemcisi yok ve `DirectSend` kapalı) Error, doğrudan gönderimde Warning (düğümün dışarı HTTPS çıkışı
+   iç düğümler push hizmetlerine kendileri çıkabiliyorsa onun yerine `DirectSend` `true` (kapalı gelir); `Subject`, push
+   hizmetlerine verilecek iletişim adresi (`mailto:push-admin@corp.example` ya da bir `https:` adresi; aşağıda "Push hizmetine
+   giden kimlik"). Ayarlar başlangıçta okunur: düğümler yeniden başlatılır.
+3. `yanki doctor`'ın `push` satırı: push kapalıyken OK; açıkken `Subject` yoksa (satır neyin eksik olduğunu ve nasıl
+   verileceğini söyler), anahtar yoksa, bu düğüm anahtarı okuyamıyorsa ya da dışarı çıkış yolu yoksa (aktarıcı istemcisi yok ve
+   `DirectSend` kapalı) Error, doğrudan gönderimde Warning (düğümün dışarı HTTPS çıkışı
    gerekir), aktarıcıyla OK. Satır yol ile izinli listenin uzunluğunu yazar; anahtar, adres ya da liste girdisi yazmaz. Push
    açık ama işlemez durumdayken web istemcilerine anahtar duyurulmaz, yani abone olmazlar.
 
@@ -3790,7 +3792,7 @@ sessize almaya ve düzeye bakmaz; cevapsız arama bakar. Bağlantısı o düğü
 kümenin herhangi bir `api` düğümünde bağlıyken öteki cihazlar on saniye bekler ve mesaj o arada okunduysa push gitmez. Push
 içeriksizdir: yalnız tür ve kimlikler, abonelik anahtarlarıyla şifrelenmiş (RFC 8291) ve sunucunun anahtarıyla imzalı (RFC 8292).
 TTL mesajda ve cevapsız aramada bir gün, gelen aramada çalmanın kalan süresidir; gelen arama `Urgency: high`, ötekiler
-`normal`; aynı konuşmanın (gelen aramada aynı aramanın) teslim edilmemiş eski push'unun yerini yenisi alır. Push hizmetinin
+`normal`; aynı cihazda aynı konuşmanın (gelen aramada aynı aramanın) teslim edilmemiş eski push'unun yerini yenisi alır. Push hizmetinin
 yanıtı: 2xx tamam; 404 ve 410 aboneliği siler; 429 ve 5xx en çok üç denemeyle sonra yeniden denenir; başka her yanıt sayılır ve
 bırakılır. Gelen arama push'u her denemeden (ilki ve her yeniden deneme) hemen önce kişinin satırını yeniden okur: satır artık
 çalmıyorsa (başka cihazda yanıtlandı, reddedildi, iptal edildi) gitmez ve `not_ringing` sayılır. Mesajın yazılmasından isteğin
@@ -3817,21 +3819,38 @@ almaz.
 anahtarı yalnız `--replace` ile değiştirir; değiştirince bütün abonelikleri siler (5508 yazılır) ve tarayıcılar yeni anahtar
 duyurulunca yeniden abone olur.
 
-**Push hizmetine giden kimlik.** İmzalı `Authorization` değerinin `sub` alanı, `Yanki:Server:PublicUrl` `https` ise onun
-kökenidir (ör. `https://chat.corp.example`), değilse yoktur: kökenin adı her push isteğiyle tarayıcı üreticisinin hizmetine
-gider. Apple'ın hizmetinin (`web.push.apple.com`, Safari) `sub` taşımayan değeri reddettiği bildirilmiştir; o durumda Safari'ye
-push gitmez ve yalnız `rejected` sayılır. Ayrı bir iletişim adresi ayarı henüz yoktur (karar bekliyor).
+**Push hizmetine giden kimlik** (`docs/m5-plan.md` P23, P24). Push hizmeti üçüncü taraftır (Google, Microsoft, Mozilla, Apple);
+bir push isteğinde gördüğü her şey şudur: kendi adresi (tarayıcının aboneliği; adresi tarayıcı ve hizmet seçer), `TTL`,
+`Urgency`, `Topic`, `Content-Encoding: aes128gcm`, imzalı `Authorization` ve şifreli gövde. Bizden giden kimlik yoktur:
+
+- İmzanın iletişim alanı (`sub`) `Yanki:Push:Subject` ayarıdır; kurum seçer ve bir paylaşılan posta kutusu ya da genel bir
+  sayfa olması önerilir. Sunucunun kendi adresi hiçbir zaman kullanılmaz (iç sunucu adı her istekle dışarı giderdi). Ayar
+  yokken push açık olsa da çalışmaz: hiçbir şey gönderilmez, anahtar duyurulmaz, `doctor` Error der. İmzanın öteki alanları
+  isteğin gittiği hizmetin kökeni (`aud`), bitiş zamanı ve sunucunun açık anahtarıdır (`k`); açık anahtar bu sunucunun bütün
+  aboneliklerinde aynıdır, çünkü tarayıcı aboneliği o anahtara bağlar (RFC 8292'nin amacı budur).
+- `Topic` konuşmanın ya da aramanın kimliği değildir: aboneliğe özgü, sunucunun push anahtarından türetilen anahtarla
+  hesaplanmış bir özettir. Hizmet aynı konuşmadaki iki kişinin cihazlarını konu başlığından eşleştiremez; anahtar değişince
+  bütün konu değerleri de değişir.
+- Gövde her türde aynı uzunluktadır (358 bayt): mesaj, cevapsız arama ve gelen arama uzunluktan ayırt edilmez. `Urgency` ve
+  `TTL` gelen aramayı yine belli eder (çalan bir telefonun hemen uyanması için gereklidir).
+
+Safari: Apple'ın belgesi ("Sending web push notifications in web apps and browsers") ağ çıkışı kısıtlıysa
+`https://*.push.apple.com`'a izin verilmesini söyler; izinli listeye `push.apple.com` eklenir (belgeden, görülmedi). Aynı
+belge iletişim alanı bir URL ya da `mailto:` değilse isteği reddeder; alanın hiç olmadığı isteği reddettiği belgede yazmıyor,
+bildirilmiştir. `Subject` her hizmet için zorunludur.
 
 **Kapatmak.** `Enabled` `false` ve düğümlerin yeniden başlatılması: kural durur, dışarıya istek gitmez, web istemcileri
 duyurulan anahtarı görmeyince tarayıcıdaki aboneliği bırakır. Sunucudaki abonelik satırları kalır ve kullanılmaz.
 
 **Oturumun sonu.** Çıkış, bir oturumun ya da kişinin bütün oturumlarının iptali ve dizinin hesabı kapatması o oturumların
-aboneliklerini siler (ortak bilgisayarda sonraki kişiye bildirim gitmez); süresi dolan oturumun aboneliği kurala hiç okunmaz ve
-oturum süpürücüsünün silmesiyle gider. Silme başarısız olursa 5507 yazılır; iptal yine geçerlidir.
+aboneliklerini iptalin kendi SQL işleminde siler (`docs/m5-plan.md` P25): iptal commit edildiyse abonelikler de gitmiştir,
+edilmediyse ikisi de yerindedir (ortak bilgisayarda sonraki kişiye bildirim gitmez). Aynı anda gelen bir abonelik kaydı iptali
+bekletir ya da oturumu bitmiş bulur; satır geride kalmaz. Süresi dolan oturumun aboneliği kurala hiç okunmaz ve oturum
+süpürücüsünün silmesiyle gider.
 
 **Günlük ve ölçüler.** Olaylar 5500–5508: kuralın düğüme geçmesi (5500) ve bırakılması (5501), başarısız tur (5502), push'un
 işlemez olması (5503, dakikada en çok bir), bırakılan push (5504, Debug), silinen abonelik (5505, Debug), dolan kuyruk (5506),
-oturum sonunda silinemeyen abonelik (5507), değişen anahtar (5508). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
+değişen anahtar (5508); 5507 kullanılmıyor (oturum sonundaki silme iptalin işlemine girdi, ayrıca başarısız olamaz). Hiçbir satır, ölçü ya da hata metni abonelik adresi,
 anahtar, başlık değeri ya da kişi taşımaz. Ölçüler (`Yanki.Push` ölçeri): `yanki.push.attempts` (`kind`, `outcome`:
 `accepted`, `gone`, `retry`, `retry_exhausted`, `rejected`, `refused`, `expired`, `overflow`, `not_operable`,
 `bad_subscription`, `not_ringing`), `yanki.push.delay` (ms, `kind`), `yanki.push.rule.decisions` (`kind`, `decision`: `now`,

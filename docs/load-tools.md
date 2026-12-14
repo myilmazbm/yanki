@@ -1153,6 +1153,16 @@ sağlayıcısı) kanıtlandı. Beş koşu yapıldı:
 kipi yalnız bekler ve her okumayı zaman aşımıyla sayar). Rapor `reconnect.callsMs` ve `reconnect.callsReadFailures`'ı taşır; yargılanmaz.
 200 dönmeyen okuma `reconnectCalls:<durum>` hata kodu olarak sayılır. Varsayılan `off`'tur ve öteki her kipin davranışı değişmez.
 
+**`yanki-cluster load --push off|measure`** (`m5-push-finish`: push'un gönderim yolunda görünüp görünmediği). İki kipte de
+düğüm 0 test düğümü (`yanki-testnode`) olarak koşar; iki kip aynı programı karşılaştırır. `measure`: push açık, web push anahtarı
+düğümün belleğinde koşu için üretilir (saklanmaz), aktarım her isteği `201` ile kabul edip süreç içinde bırakır (süreç dışına hiçbir
+istek çıkmaz, hiçbir adres aranmaz); koşudan önce yaşayan her oturuma bir abonelik yazılır (koşu için üretilen tek anahtar ve sır,
+adres `push.invalid` altında), böylece kuralın verdiği her push şifrelenir, imzalanır ve aktarıma verilir. Abonelikler her koşudan
+önce ve `measure` koşusundan sonra silinir (başarısız koşuda da). Test düğümü durunca `node-push.json`'u yazar: aktarımın aldığı
+istekler, gövde uzunlukları, biçimi doğru istekler, her ayrı imzanın doğrulanması, her yüz gövdeden birinin abonelerin anahtarıyla
+açılması; `Yanki.Push` ölçerinin toplamları; saniyede bir sürecin işlemci zamanı. Rapor `push.steady` altında üretecin kararlı
+penceresindeki düğüm işlemcisini (çekirdek) ve saniyedeki gönderilen push'u verir. `--files` ile birlikte verilemez.
+
 ### Küçük ölçekli doğrulama (2026-11-29, LocalDB, geliştirme makinesi)
 
 - `yanki-seed run` 1M mesaj, 1.000 kullanıcı, varsayılan plan: 8.680 konuşma, 21.340 üyelik, toplu yükleme ~134.000 satır/sn,

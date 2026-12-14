@@ -8,7 +8,8 @@ namespace Yanki.Cluster;
 /// <summary>
 /// §1.3 item 3 as one command on a cluster that is up: node 0 alone (mesh off) restarted with a fresh dump, the item's
 /// traffic from <c>yanki-wsload</c>, a graceful stop for the dump, one verdict and one report. Exit 0 passed, 1 a
-/// criterion failed, 3 the run is invalid. With <c>--files</c>, M4 line 8 on top of it (<see cref="FilesLoad"/>).
+/// criterion failed, 3 the run is invalid. With <c>--files</c>, M4 line 8 on top of it (<see cref="FilesLoad"/>). With
+/// <c>--push off|measure</c>, M5's push comparison (<see cref="PushLoad"/>).
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal static class LoadCommand
@@ -24,7 +25,12 @@ internal static class LoadCommand
         bool search = arguments.Has("--search");
         string folder = Path.Combine(cluster.Root, "runs", runId);
         FilesLoad? files = FilesLoad.From(arguments, folder, cluster.Root, runId, traffic.Duration);
+        PushLoad? pushOption = PushLoad.From(arguments, folder);
         ClusterCommands.Unused(arguments);
+        if (files is not null && pushOption is not null)
+        {
+            throw new UsageException("--files and --push cannot be combined: each runs node 0 as the test node with its own options.");
+        }
         if (users > cluster.Users.Count)
         {
             throw new UsageException($"--users {users} is more than the {cluster.Users.Count} seeded users.");
@@ -37,6 +43,24 @@ internal static class LoadCommand
 
         await ClusterCommands.StopAllAsync(cluster, cancellationToken);
         await RunSupport.WaitPastSeedAsync(cluster, cancellationToken);
+        if (pushOption is not null)
+        {
+            // The folder is final now: the test node's record and the run's key are made there.
+            PushLoad push = PushLoad.From(arguments, folder)!;
+            string connection = SqlSide.ConnectionString(cluster.Database);
+            await push.PrepareAsync(connection, cancellationToken);
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  M5 push {push.Mode}: node 0 as yanki-testnode; {push.Subscriptions} subscriptions seeded."));
+            try
+            {
+                return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken, push);
+            }
+            finally
+            {
+                await ClusterCommands.StopAllAsync(cluster, CancellationToken.None);
+                await push.CleanUpAsync(connection, CancellationToken.None);
+            }
+        }
+
         if (files is null)
         {
             return await RunAsync(cluster, traffic, runId, folder, reportPath, extra, search, files, secret, cancellationToken);
@@ -71,11 +95,12 @@ internal static class LoadCommand
         bool search,
         FilesLoad? files,
         byte[] secret,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        PushLoad? push = null)
     {
         NodeInfo node = cluster.Nodes[0];
         string? nodeMask = CoreLayout.Union(cluster.Nodes);
-        await ClusterCommands.StartNodesAsync(cluster, [node], secret, mesh: false, runId, nodeMask, cancellationToken, files?.Launch());
+        await ClusterCommands.StartNodesAsync(cluster, [node], secret, mesh: false, runId, nodeMask, cancellationToken, files?.Launch() ?? push?.Launch(node));
         string connection = SqlSide.ConnectionString(cluster.Database);
         using var sampling = new CancellationTokenSource();
         Task sampler = files?.SampleAsync(node, connection, sampling.Token) ?? Task.CompletedTask;
@@ -224,12 +249,38 @@ internal static class LoadCommand
                 files.Write(json, wsReport, node.DumpPath, new FilesWriteInput(groups, drained, drainSeconds, provider, providerVersion, blobBytes, blobsRemoved, wsEndedUtc));
             }
 
+            if (push is not null)
+            {
+                (DateTime from, DateTime to) = SteadyWindow(wsReport, traffic);
+                push.Write(json, from, to);
+            }
+
             RunSupport.CopyFrom(json, wsReport, "generator");
             json.WriteEndObject();
+        }
+
+        if (push is not null)
+        {
+            Console.WriteLine(push.Summary(reportPath));
         }
 
         Console.WriteLine($"Load run {runId}: {summary}{string.Concat(invalid.Concat(failures).Select(r => Environment.NewLine + "  - " + r))}");
         Console.WriteLine($"Report: {reportPath}");
         return verdict switch { "passed" => 0, "failed" => 1, _ => 3 };
+    }
+
+    /// <summary>The generator's steady window: its traffic start plus the warm-up, for the duration.</summary>
+    private static (DateTime From, DateTime To) SteadyWindow(string wsReport, RunSupport.Traffic traffic)
+    {
+        if (!File.Exists(wsReport))
+        {
+            return (DateTime.MaxValue, DateTime.MaxValue);
+        }
+
+        using FileStream stream = File.OpenRead(wsReport);
+        using JsonDocument document = JsonDocument.Parse(stream);
+        DateTime start = document.RootElement.GetProperty("trafficStartUtc").GetDateTime().ToUniversalTime();
+        DateTime from = start + traffic.Warmup;
+        return (from, from + traffic.Duration);
     }
 }

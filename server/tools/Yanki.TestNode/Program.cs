@@ -16,7 +16,10 @@ namespace Yanki.TestNode;
 /// after the node stopped; <see cref="FilesInstrumentDump"/>) and <c>--scan-hold-file &lt;path&gt;</c>, the file whose
 /// presence holds the fake scanner's verdicts (<see cref="FakeScanning"/>; the web flows use it to see a file "scanning"
 /// before its verdict). The hold belongs to the fake scanner only: with <c>amsi-measure</c> it is refused, so a
-/// measurement can never be held and a hold can never silently replace the measurement scanner.
+/// measurement can never be held and a hold can never silently replace the measurement scanner. M5 (m5-push-finish):
+/// <c>--testnode-push off|measure</c> with <c>--testnode-push-dump &lt;file&gt;</c> and, for <c>measure</c>,
+/// <c>--testnode-push-subscriber &lt;file&gt;</c> (<see cref="PushMeasurement"/>: push's load measurement, an in-memory key
+/// and a transport that drops every request inside the process).
 /// </remarks>
 internal static class Program
 {
@@ -32,11 +35,14 @@ internal static class Program
         string scanner = "fake";
         string? filesDump = null;
         string? holdFile = null;
+        string? push = null;
+        string? pushDump = null;
+        string? pushSubscriber = null;
         var rest = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             string name = args[i];
-            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption))
+            if (name is not ("--testnode-scanner" or "--testnode-files-dump" or HoldFileOption or "--testnode-push" or "--testnode-push-dump" or "--testnode-push-subscriber"))
             {
                 rest.Add(name);
                 continue;
@@ -57,6 +63,15 @@ internal static class Program
                 case "--testnode-files-dump":
                     filesDump = value;
                     break;
+                case "--testnode-push":
+                    push = value;
+                    break;
+                case "--testnode-push-dump":
+                    pushDump = value;
+                    break;
+                case "--testnode-push-subscriber":
+                    pushSubscriber = value;
+                    break;
                 default:
                     holdFile = value;
                     break;
@@ -75,12 +90,20 @@ internal static class Program
             return 2;
         }
 
+        if (push is not (null or "off" or "measure") || (push is null) != (pushDump is null) || (pushSubscriber is not null && push != "measure"))
+        {
+            await Console.Error.WriteLineAsync("--testnode-push must be off or measure and comes with --testnode-push-dump; --testnode-push-subscriber needs measure.").ConfigureAwait(false);
+            return 2;
+        }
+
         using FilesInstrumentDump? files = filesDump is null ? null : new FilesInstrumentDump();
+        using PushMeasurement? pushMeasurement = push is null ? null : new PushMeasurement(push, pushSubscriber);
         int code;
         using (HostBuildingHook.Install(services =>
         {
             Server.Hosting.LoopbackGuardService.AddFirst(services, static _ => true);
             files?.Share.Register(services);
+            pushMeasurement?.Register(services);
             if (scanner == "amsi-measure")
             {
                 MeasureScanning.Register(services);
@@ -95,6 +118,7 @@ internal static class Program
         }
 
         files?.Write(filesDump!);
+        pushMeasurement?.Write(pushDump!);
         return code;
     }
 }
