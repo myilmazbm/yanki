@@ -1382,6 +1382,23 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   kararları:* P41; push açıkken aktarıcı ayarlarını her rolde isteyen ayar kuralı kalır (yapılandırma belgesi söyler).
   *`m5-level5`'e:* düzeyi okuyan kapılar ve dondurulacak on üç akış paketin raporundadır. *`m5-e2e-rig`'e:* gerçek
   medyalı düğümün ayarları paketin raporundadır.
+- **`m5-push-notices` birleşti (2026-12-14); P38 c ve P39 a kuruldu.** Web push açıkken zilin ve cevapsız aramanın
+  bildirimi hizmet işçisinin kaydı üzerinden, aramanın kimliğiyle etiketli gösterilir: aynı aramanın push'u sayfanın
+  kutusunun yerine geçer, zilin bitişi doğru kutuyu kapatır; böyle gösterilen zil kutusu zilin bitiş anını taşır ve o
+  an geçince sayfa ya da işçi onu kapatır (kaydın bildirimi sekmesinden uzun yaşar); cevapsız aramanın bildirimi
+  konuşmasını taşır, tıklanınca konuşma açılır. Push kapalıyken, kayıt yokken ve kabukta hiçbir şey değişmez.
+  Sunucuda işin sahiplenilmesi, satırın ne kadar süredir sahipsiz kaldığını söyler (kaybedilen sahipliğin son
+  yenilemesinden beri, SQL saatiyle; bayatlamış sahipliği bırakan adım o damgayı artık silmez); push kuralının işinin
+  her sahibi kendi saatinin SQL saatinden farkını yüke yazar; kural ancak iş gerçekten bir dakikadan uzun sahipsiz
+  kaldıysa şimdiden başlar: yenilemeden hemen önce ölen sahibin yerine ~25. saniyede geçilir ve kural imlecinden
+  sürer, düğümlerin saatleri ne derse desin. Öteki işler için sahiplenme ifadesinin planı ve okuması önce ve sonra
+  aynıdır. Dalında bütün .NET takımları (sözleşme 159, bütünleştirme 1.028, arama 103, birim 977, yük araçları 84),
+  istemci denetimleri ve 45 web akışı geçti; birleşik ağaçta derleme uyarısız, push, iş ve arama testleri (108 ve 88)
+  ile web'in 444 testi geçti; ilk yük 249,83 / 250 kB, boşta yüklenen parça 24,79 / 25 kB, hizmet işçisi 7,62 / 9 kB.
+  Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin kararı:* iş kuyruğunun sahiplenme kaydına eklenen alan
+  (`Idle`) ve bırakma adımının son yenilemeyi saklaması kabul edildi: ikisi de eklemedir, başka okuyanı yoktur.
+  *Bilinen:* iş kuyruğunun bayatlama kuralı düğüm saatleriyle çalışmaya devam eder; düğümlerin saatleri birbirinden
+  ~15 saniyeden az sapmalıdır (etki alanı saat eşitlemesi yeter); işletim belgesi söyler.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
