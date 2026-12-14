@@ -1533,7 +1533,11 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
         public byte[] CreateBytes() => (byte[])Marker.Clone();
     }
 
-    /// <summary>"Detects" the harmless marker; records what it was given.</summary>
+    /// <summary>
+    /// "Detects" the harmless marker; records what it was given. Calls run at once (two scan slots): each answers from its
+    /// own buffer only, never from what another call recorded (<see cref="LastLength"/>, <see cref="LastMarkerOffset"/> are
+    /// for a test that makes one call at a time).
+    /// </summary>
     private sealed class FakeScanner : IMalwareScanner
     {
         public ScannerProvider? Provider { get; set; } = FileCheckTests.Provider;
@@ -1619,14 +1623,15 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 return new ScanResult(ScanVerdict.Error, unchecked((int)0x80004005), 0);
             }
 
+            long markerOffset = Find(buffer);
             LastLength = buffer.Length;
-            LastMarkerOffset = Find(buffer);
+            LastMarkerOffset = markerOffset;
             if (ProviderAfterScan is not null)
             {
                 Provider = ProviderAfterScan;
             }
 
-            return LastMarkerOffset >= 0 && !IgnoreMarker
+            return markerOffset >= 0 && !IgnoreMarker
                 ? new ScanResult(ScanVerdict.Malware, 0, AmsiResults.Detected)
                 : new ScanResult(ScanVerdict.NoDetection, 0, AmsiResults.NotDetected);
         }
@@ -1652,15 +1657,35 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
     /// <summary>
     /// Records the verdict and writes the state to the row as m4-files-message's writer does, and the publication job of
-    /// the revision it returns (the real writer commits it in its transaction; here it follows the update).
+    /// the revision it returns (the real writer commits it in its transaction; here it follows the update). The worker's
+    /// runs and its maintenance call it at the same moment: every call is recorded (none lost to a race), and
+    /// <see cref="Verdicts"/> is a copy taken under the lock.
     /// </summary>
     private sealed class FakeWriter(YankiDatabaseFixture fixture) : IAttachmentVerdictWriter
     {
-        public List<AttachmentVerdict> Verdicts { get; } = [];
+        private readonly Lock _gate = new();
+        private readonly List<AttachmentVerdict> _verdicts = [];
+
+        public IReadOnlyList<AttachmentVerdict> Verdicts
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _verdicts];
+                }
+            }
+        }
 
         public async Task<VerdictPublication?> WriteAsync(AttachmentVerdict verdict, CancellationToken cancellationToken)
         {
-            Verdicts.Add(verdict);
+            long revision;
+            lock (_gate)
+            {
+                _verdicts.Add(verdict);
+                revision = _verdicts.Count;
+            }
+
             await using SqlConnection connection = await fixture.OpenAsync(cancellationToken);
             await using var command = new SqlCommand(
                 """
@@ -1682,7 +1707,7 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
                 return null;
             }
 
-            var publication = new VerdictPublication(c, verdict.AttachmentId, Verdicts.Count);
+            var publication = new VerdictPublication(c, verdict.AttachmentId, revision);
             await FileJobs.EnqueueVerdictPublishAsync(fixture.Resolve<IJobQueue>(), publication, cancellationToken);
             return publication;
         }
@@ -1690,11 +1715,11 @@ public sealed class FileCheckTests(YankiDatabaseFixture fixture) : IClassFixture
 
     private sealed class FakePublisher : IAttachmentVerdictPublisher
     {
-        public List<VerdictPublication> Published { get; } = [];
+        public System.Collections.Concurrent.ConcurrentQueue<VerdictPublication> Published { get; } = new();
 
         public Task PublishAsync(VerdictPublication publication, CancellationToken cancellationToken)
         {
-            Published.Add(publication);
+            Published.Enqueue(publication);
             return Task.CompletedTask;
         }
     }
