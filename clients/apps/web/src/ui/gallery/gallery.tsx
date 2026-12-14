@@ -31,6 +31,7 @@ import {
   useLocalePreference,
   useThemePreference,
 } from '../index.ts';
+import { CallShowcase } from '../call/Showcase.tsx';
 import { RadioGroup } from '../RadioGroup.tsx';
 import { Switch } from '../Switch.tsx';
 
@@ -213,6 +214,7 @@ function Showcase() {
         {format.dateTime(now)} · {format.relativeTime(now - 180_000, now)} ·{' '}
         {format.list(['Ali', 'Ayşe', 'Can'])} · {format.number(1234567.5)}
       </section>
+      <CallShowcase />
     </div>
   );
 }
