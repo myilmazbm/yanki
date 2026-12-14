@@ -330,6 +330,13 @@ function classify(frame: ServerFrameJson): FrameClass {
     return scoped('ownReactionsUpdated', frame.ownReactionsUpdated.conversationId, true);
   if (frame.conversationUpdated !== undefined)
     return scoped('conversationUpdated', frame.conversationUpdated.conversationId, true);
+  // M5 ("Arama ipucu (T1)", Sınıf): a call hint crosses the mesh like every hint; bound to a
+  // conversation it is durable (an overflow turns it into that conversation's resync), a link
+  // meeting's is ephemeral.
+  if (frame.callHint !== undefined) {
+    const c = frame.callHint.conversationId;
+    return scoped('callHint', c, c !== undefined);
+  }
   if (frame.teamUpdated !== undefined) return scoped('teamUpdated', undefined, false);
   if (frame.typingIndicator !== undefined) return scoped('typingIndicator', undefined, false);
   const subject = Object.keys(frame).find((key) => key !== 'id') ?? 'empty';

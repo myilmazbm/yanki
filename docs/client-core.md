@@ -1,4 +1,4 @@
-# `@yanki/core` — istemci çekirdeği (M2, M3, M4)
+# `@yanki/core` — istemci çekirdeği (M2, M3, M4, M5)
 
 `@yanki/core`, Yankı istemcilerinin ortak çekirdeğidir: React web, Tauri masaüstü ve React Native
 uygulamalarının **tamamı** aynı paketi değiştirmeden kullanır. İçeriği: gerçek zamanlı WebSocket
@@ -952,6 +952,59 @@ yok sayılır, `200`; RFC 9110), başlıklar), grup adı, kanal adı çakışmas
 gövde, iptal işareti) ve `cutUpload` kesinti kancasını (`before`: istek sunucuya ulaşmaz; `after`: uygulanır, yanıt kaybolur)
 taşır; `uploads` gördüğü her isteği yazar. Bilinçli farklar: sunucunun tamamlamadan sonraki içerik işi yoktur (parçalar
 alınırken doğrulanır, "taranamadı"ya parça uyuşmazlığından düşülmez); hız ve pay G/Ç'si modellenmez.
+
+## Aramalar (M5)
+
+`docs/m5-plan.md` T1, T2, T6, T12, P10–P13; normatif metin `docs/protocol.md` "M5: aramalar, toplantılar, push". Arama
+modülü ayrı bir giriştir (`@yanki/core/calls`, `createCallsClient(options)`), kendi boyut satırını taşır ve
+`createChatClient` girişine hiçbir şey taşımaz; tarayıcıyı da medya kitaplığını da bilmez (M6'nın telefonu aynısını
+kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnded`'ı), `baseUrl`, `fetch`, `getToken`,
+`credentials`, isteğe bağlı `timers`, `clock` (monoton saat; varsayılan `performance.now()`), `random`, `logger`.
+
+- **Tek resim.** `getState()` / `subscribe()`: `available` (sohbet istemcisinin etkin düzeyi, `ChatState.featureLevel`,
+  yani `min(duyurulan, desteklenen)`, en az 5 ve son `Welcome`'da `callsEnabled`: motorun P12 kuralıyla aynı tek kapı;
+  değilse hiçbir istek gitmez, hiçbir şey çalmaz), `limits`, `calls` (kişinin canlı aramaları ve üyesi olduğu
+  konuşmalardaki canlı aramalar: T11'in bandı), `ringing` (şu an çalanlar, eskiden yeniye), `current` (bu cihazın içinde
+  olduğu arama; `out` dolunca cihaz dışarıdadır: `ended`, `elsewhere`, `removed`, `signed-out`; `dismiss()` siler).
+  Her `CallView` çizmek için gerekeni hazır taşır: `ringing`, `silent` (K8), `here`, `elsewhere`, `canJoin`,
+  `canCancel`, `canEnd`, `me` (kişinin kendi satırı). `missed` olayı kişinin satırı `MISSED` bitince bir kez gelir (P13).
+- **İstemci kuralları.** Eski sürümlü ipucu yok sayılır, aynısı zararsızdır, biten arama bir mezar taşıyla hatırlanır
+  (geç gelen eski ipucu onu geri getiremez). Kişiye ait alanlar yalnız onları taşıyan ipucundan alınır. Zil kişinindir
+  (P10) ve sunucunun verdiği süre, ipucunun geldiği andan monoton saatle sayılarak kendiliğinden biter; aynı sürüm bitişi
+  öne alabilir, ileri alamaz; okumadan gelen bitiş `ringDeadline − serverTime`'dır. Koltuğu başka bir isteğin tuttuğunu
+  söyleyen ipucu zili susturur ya da cihazı aramadan çıkarır (`elsewhere`). Her `Welcome`'dan sonra hemen, her
+  `ResyncRequired`'dan sonra `[0, 1 sn]` içinde liste okunur (`refresh`, tek fonksiyon: ayrılmış `callList` seçimi
+  buradan değişir); okuma gönderilmeden tutulan ve listede olmayan arama kişi için bitmiştir
+  (kişinin çalan satırıysa sonucu bir kez `GET /api/v1/calls/{id}` ile okunur: cevapsız arama bu cihazda da bildirilir).
+  Çalma bitişini geçip onu kapatan ipucu beş saniye içinde gelmeyen arama (arayanınki dahil) bir kez okunur; bitmiş
+  arama listeden düşer. Tanınmayan tür ya da durum
+  çalmaz, arama bir kez okunur.
+- **İstekler** (`start`, `createMeeting`, `accept`, `decline`, `cancel`, `leave`, `end`, `join`, `read`, `mute`,
+  `remove`, `setCohost`) hiç atmaz: `CallResult` döner; ret `CallProblem`'dır (`answered-elsewhere`, `ended`,
+  `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,
+  `unavailable`, `failed`). Koltuk isteği kimliği koltuk başına bir kez üretilir; yanıtı kaybolan istek aynı kimlikle
+  yinelenir (yanıt yok ya da `5xx`: iki kez, 0,5 ve 1 sn sonra; `network` dönerse kullanıcının sonraki denemesi de aynı
+  kimliği kullanır). Cihaz aynı anda tek aramadadır: önceki arama ancak başka bir aramada koltuk
+  verildikten sonra bırakılır (reddedilen ya da yanıtı kaybolan istek bir şey kaybettirmez; yanıt aynı aramayı gösterirse
+  ayrılış gönderilmez).
+- **Medya kapısı** (`attachMedia(port)`; `CallMediaPort`: `connect({url, token})`, `disconnect()`). Kitaplığın bildirdiği
+  `mediaSignal('lost' | 'back' | 'reconnecting' | 'closed')`'dur. T6'nın düzeltilmiş kuralı: sinyal iki saniye kopuk
+  kalırsa ya da kitaplık yeniden bağlandığını söylerse `locate` sorulur ve durum sürdükçe üç saniyede bir yinelenir;
+  aynı adres beklemektir, başka adres yeni çiftle `connect`'tir (yeni bağlantı için `back` beklenmez: çiftin verilmesi
+  aramayı bitirir, kural yeni bağlantının kendi sinyalleriyle yeniden başlar); `closed` aramayı okutur. Belirteç
+  saklanmaz ve günlüğe yazılmaz; kapı bağlanmadan gelen çift en çok 20 sn tutulur, sonra belleğden atılır; kapı sonradan
+  bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa üç saniyede bir) sorulur.
+- **Oturum biterse arama biter** (T12): `sessionEnded` ya da bağlantının kalıcı kapanışı zili ve medyayı durdurur,
+  istek göndermez (koltuğu sunucu çıkarır, P1). Çıkışta ve sekme devrinde uygulama `dispose({ leave: true })` çağırır:
+  önce aramadan ayrılır (en çok 3 sn bekler), sonra durur.
+- **Motorun tek değişikliği** (P12): düzey 5'ten, kişinin kendi `MESSAGE_KIND_CALL` mesajı okuma imlecini ilerletmez
+  ve mention sayacını sıfırlamaz (yine kendi mesajıdır, okunmamış sayılmaz).
+
+**Başvuru sunucusu ve sahte.** `REFERENCE_FEATURE_LEVEL` 5'tir. Aramalar `reference-calls.ts`'tedir: durum makinesi,
+yarışlar, iki ipucu, koltuk, `locate` ve oda taşıma (`setMediaNodeHealthy`), bağlantılı toplantı, sahip denetimleri,
+kart, `ring-expire`, `media-event`, yeniden duyuru (`reannounceCalls`) ve iptal edilen oturumun koltuğu. LiveKit, arama
+istek kovası ve mutabakat modellenmez. Arayüz testleri için `@yanki/core/testing/calls` (`FakeCallsClient`): zil,
+biten zil, konuşmada süren arama, kaybedilen koltuk ve her ret sahnelenir; istekler kaydedilir.
 
 ## `@yanki/hooks`: bellekte tutulan zaman çizelgesi pencereleri
 

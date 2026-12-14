@@ -27,6 +27,7 @@ import type {
   FlowSeedUserInfo,
 } from './flow.js';
 import { createIdSource } from './frames.js';
+import { CallHttpError, ReferenceCalls } from './reference-calls.js';
 
 /**
  * The minimal reference server of docs/protocol.md (M2 and M3, feature level 3).
@@ -91,6 +92,8 @@ export interface ReferenceLimits {
   userCallStartPerMinute: number;
   /** M5 (T15 e): 1 = web push on (the node announces a public key); 0 = off, the default. */
   webPushEnabled: number;
+  /** M5 (T3): the ring's length in seconds (`ringSeconds`, announced). */
+  ringSeconds: number;
   /**
    * `Yanki:Realtime:MaxFrameBytes`: an event a write would produce must fit one frame (M2 send
    * step 2, M3 edit step 11, reaction step 8). UTF-8 bytes of the frame's JSON text.
@@ -137,6 +140,11 @@ export interface ReferenceServerOptions {
    * digest route answers either way, as on a node.
    */
   lossAuditEnabled?: boolean;
+  /**
+   * M5: the media nodes the node is configured with (default `media-1` and `media-2`, all healthy);
+   * `[]` is a node without media (`callsEnabled` not announced, every start `503 media_unavailable`).
+   */
+  mediaNodes?: readonly string[];
 }
 
 export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
@@ -167,6 +175,7 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
   userCallStartBurst: 5,
   userCallStartPerMinute: 10,
   webPushEnabled: 0,
+  ringSeconds: 30,
   maxFrameBytes: 65_536,
 };
 
@@ -175,12 +184,17 @@ export const DEFAULT_REFERENCE_LIMITS: Readonly<ReferenceLimits> = {
  * (docs/protocol.md "Duyuru ve sürüm uyumu (T8)"). Raising it does not change what a node at a
  * lower level does: each behaviour compares with its own milestone's fixed level.
  */
-export const REFERENCE_FEATURE_LEVEL = 4;
+export const REFERENCE_FEATURE_LEVEL = 5;
 
 /** The fixed level from which a node speaks M3 (core's `FEATURE_LEVEL_M3`). */
 const FEATURE_LEVEL_M3 = 3;
 /** The fixed level from which a node speaks M4: files, the group rename, `joinedAt`. */
 const FEATURE_LEVEL_M4 = 4;
+/** The fixed level from which a node speaks M5: calls, meetings (docs/protocol.md "Düzey 5 (T16)"). */
+const FEATURE_LEVEL_M5 = 5;
+/** A stand-in VAPID public key, announced when a flow turns web push on (`webPushEnabled`). */
+const REFERENCE_WEB_PUSH_KEY =
+  'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM';
 
 /** M4: the file policy (docs/protocol.md "Dosya yönetimi (M4)"). */
 export interface ReferenceFilePolicy {
@@ -435,6 +449,8 @@ interface RefMessage {
   kind?: string;
   /** M4: the ids of the uploads this file message carries, in the send's order. */
   attachments?: string[];
+  /** M5: the card of a `MESSAGE_KIND_CALL` message (`CallCard` JSON); removed by a delete. */
+  call?: Record<string, unknown>;
   /** M3: thread summary of a root. */
   replyCount: number;
   lastReplySeq: number;
@@ -911,6 +927,10 @@ export class ReferenceServer {
   private readonly createTeamsRestrictedToAdmins: boolean;
   private readonly liveThread: () => boolean;
   private readonly lossAuditEnabled: boolean;
+  /** M5: the calls (docs/protocol.md "M5: aramalar, toplantılar, push"). */
+  readonly calls: ReferenceCalls;
+  /** The session token of the HTTP request being routed (a call's seat remembers it, P1). */
+  private httpToken = '';
 
   constructor(limits: Partial<ReferenceLimits> = {}, options: ReferenceServerOptions = {}) {
     this.limits = { ...DEFAULT_REFERENCE_LIMITS, ...limits };
@@ -921,6 +941,40 @@ export class ReferenceServer {
     this.createTeamsRestrictedToAdmins = options.createTeamsRestrictedToAdmins ?? false;
     this.liveThread = options.liveThread ?? ((): boolean => false);
     this.lossAuditEnabled = options.lossAuditEnabled ?? false;
+    this.calls = new ReferenceCalls(
+      {
+        now: () => this.now(),
+        newId: () => this.newId(),
+        limits: this.limits,
+        conversationOf: (conversationId, userId) => {
+          const conversation = this.conversations.get(conversationId);
+          if (conversation?.members.has(userId) !== true) return undefined;
+          return {
+            type: conversation.type,
+            archived: conversation.archived,
+            memberIds: [...conversation.members.keys()],
+          };
+        },
+        memberIds: (conversationId) => [
+          ...(this.conversations.get(conversationId)?.members.keys() ?? []),
+        ],
+        hint: (frame, userIds) => {
+          this.publishHint(frame, userIds);
+        },
+        writeCard: (conversationId, senderId, card) => {
+          this.writeCallCard(conversationId, senderId, card);
+        },
+        takeStartToken: (userId) => {
+          this.takeToken(
+            `callStart|${userId}`,
+            this.limits.userCallStartBurst,
+            this.limits.userCallStartPerMinute / 60,
+            'Call start rate exceeded.',
+          );
+        },
+      },
+      options.mediaNodes,
+    );
     this.filePolicy = {
       maxFileBytes: 100 * 1024 * 1024,
       blockedExtensions: DEFAULT_BLOCKED_EXTENSIONS,
@@ -930,6 +984,11 @@ export class ReferenceServer {
   }
 
   /** The node speaks M4 (feature level ≥ 4). */
+  /** The node speaks M5 (feature level ≥ 5): calls and meetings. */
+  private get m5(): boolean {
+    return this.featureLevel >= FEATURE_LEVEL_M5;
+  }
+
   private get m4(): boolean {
     return this.featureLevel >= FEATURE_LEVEL_M4;
   }
@@ -1288,6 +1347,8 @@ export class ReferenceServer {
     message.reactors = new Map();
     delete message.editedAt;
     message.deletedAt = this.now();
+    // M5: a deleted call card keeps its kind and loses its card ("Arama kartı", Mesaj işlemleri).
+    delete message.call;
     if (byModerator) message.deletedByModerator = true;
   }
 
@@ -1570,6 +1631,8 @@ export class ReferenceServer {
     if (connection.token !== undefined) {
       const session = this.sessions.get(connection.token);
       if (session !== undefined) session.revoked = true;
+      // M5 (P1): the server takes the session's seats out of their calls.
+      if (this.m5) this.calls.sessionEnded(connection.token);
     }
     for (const other of this.openConnections().filter((c) => c.token === connection.token)) {
       this.emit(other, {
@@ -1764,6 +1827,14 @@ export class ReferenceServer {
       // "Düzey 4 (T14)": the policy's file limit; `unscannedDownloadAllowed` only when true.
       limits.maxFileBytes = this.filePolicy.maxFileBytes;
       if (this.filePolicy.unscannedDownloadAllowed) limits.unscannedDownloadAllowed = true;
+    }
+    if (this.m5) {
+      // "Düzey 5 (T16)", "Sınırlar (M5)": every M5 limit, and the two announcements when true.
+      limits.ringSeconds = this.limits.ringSeconds;
+      limits.ringMaxMembers = this.limits.ringMaxMembers;
+      limits.maxCallParticipants = this.limits.maxCallParticipants;
+      if (this.calls.configured) limits.callsEnabled = true;
+      if (this.limits.webPushEnabled === 1) limits.webPushPublicKey = REFERENCE_WEB_PUSH_KEY;
     }
     if (this.limits.maxBodyLength > 0) limits.maxBodyLength = this.limits.maxBodyLength;
     const welcome: Json = {
@@ -2024,6 +2095,8 @@ export class ReferenceServer {
     if (this.m4 && message.attachments !== undefined && message.deletedAt === undefined) {
       json.attachments = message.attachments.map((id) => this.attachmentJson(this.upload(id)));
     }
+    // M5: the card of a call message ("Arama kartı"); a delete empties it.
+    if (message.call !== undefined && message.deletedAt === undefined) json.call = message.call;
     if (withThread && message.parentId === undefined) {
       json.thread =
         message.replyCount === 0 || message.lastReplyAt === undefined
@@ -2399,6 +2472,8 @@ export class ReferenceServer {
     if (body === '' && message.kind !== 'MESSAGE_KIND_FILE')
       throw badRequest('body must not be empty.');
     if (message.senderId !== userId) throw forbidden('Only the sender may edit a message.');
+    // M5: a call card is never edited ("Arama kartı", Mesaj işlemleri).
+    if (message.kind === 'MESSAGE_KIND_CALL') throw forbidden('A call card cannot be edited.');
     // 7. No change: same body and the same mention list (ids as a set, everyone).
     const stored = new Set(message.mentions.userIds);
     const sameMentions =
@@ -2591,6 +2666,7 @@ export class ReferenceServer {
       const session = this.resolveToken(token);
       if (session === null)
         throw new RequestError('ERROR_CODE_UNAUTHENTICATED', 'Unauthenticated.');
+      this.httpToken = token ?? '';
       return this.route(session.userId, request, probe);
     } catch (caught) {
       if (!(caught instanceof RequestError)) throw caught;
@@ -2694,6 +2770,23 @@ export class ReferenceServer {
         return ok(200, this.searchUsers(params));
       default:
         break;
+    }
+    // M5 ("Arama uçları", "Toplantılar"): the call routes, on a level-5 node only.
+    if (
+      resource === 'calls' ||
+      resource === 'meetings' ||
+      (resource === 'conversations' && rest[1] === 'calls')
+    ) {
+      if (!this.m5) throw notFound('No such endpoint.');
+      try {
+        const answer = this.calls.route(userId, this.httpToken, method, [resource, ...rest], body);
+        if (answer !== undefined) return ok(answer.status, answer.json);
+      } catch (caught) {
+        if (caught instanceof CallHttpError)
+          throw httpError(caught.status, caught.code, caught.message);
+        throw caught;
+      }
+      throw notFound('No such endpoint.');
     }
     if (resource !== 'conversations') throw notFound('No such endpoint.');
     if (rest.length === 1 && a === 'dm' && method === 'POST')
@@ -3059,23 +3152,68 @@ export class ReferenceServer {
 
   /**
    * M5 test hook (`ring-expire`, "M5 ekleri"): the ring of `callId` (every ringing call when absent)
-   * reaches its deadline now. The reference server implements level 4: m5-client-core-calls fills
-   * this with its calls, and raises {@link REFERENCE_FEATURE_LEVEL} to 5.
+   * reaches its deadline now: rows still ringing become missed, a call nobody answered ends missed,
+   * an answered group call goes on; hints and the card follow.
    */
-  ringExpire(_callId?: string): void {
-    throw new Error(
-      'ring-expire is not implemented by the reference server yet (m5-client-core-calls)',
-    );
+  ringExpire(callId?: string): void {
+    this.calls.ringExpire(callId);
   }
 
   /**
    * M5 test hook (`media-event`, "M5 ekleri"): the call's media node reports `event` (for `userId`'s
-   * current seat, or the room's end). m5-client-core-calls fills it.
+   * current seat, or the room's end).
    */
-  mediaEvent(_event: FlowMediaEvent, _callId: string, _userId?: string): void {
-    throw new Error(
-      'media-event is not implemented by the reference server yet (m5-client-core-calls)',
-    );
+  mediaEvent(event: FlowMediaEvent, callId: string, userId?: string): void {
+    this.calls.mediaEvent(event, callId, userId);
+  }
+
+  /** M5 test hook: the server's re-announcement of every ringing row (T1 d (i)), same version. */
+  reannounceCalls(): void {
+    this.calls.reannounce();
+  }
+
+  /** M5 test hook: a media node's health, as the node's probe sees it (T6). */
+  setMediaNodeHealthy(node: string, healthy: boolean): void {
+    this.calls.setNodeHealthy(node, healthy);
+  }
+
+  /**
+   * M5 ("Arama kartı", T10, P12): the card of an ended call, written in its conversation by the
+   * call's starter without a membership check, as one `MESSAGE_KIND_CALL` message. It takes the
+   * next seq and flows like every message, but moves nobody's read cursor, mention counter or
+   * `lastEveryoneSeq`.
+   */
+  private writeCallCard(
+    conversationId: string,
+    senderId: string,
+    card: Record<string, unknown>,
+  ): void {
+    const conversation = this.conversations.get(conversationId);
+    if (conversation === undefined) return;
+    conversation.lastSeq += 1;
+    const now = this.now();
+    const message: RefMessage = {
+      id: this.newId(),
+      conversationId,
+      seq: conversation.lastSeq,
+      rev: 0,
+      senderId,
+      clientMsgId: String(card.callId),
+      body: '',
+      metadata: '',
+      createdAt: now,
+      mentions: { userIds: [], everyone: false },
+      reactions: [],
+      reactors: new Map(),
+      deletedByModerator: false,
+      replyCount: 0,
+      lastReplySeq: 0,
+      kind: 'MESSAGE_KIND_CALL',
+      call: card,
+    };
+    conversation.messages.push(message);
+    conversation.lastMessageAt = now;
+    this.publishMessage(conversation, message, 'appended');
   }
 
   /**
