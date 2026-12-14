@@ -1,0 +1,25 @@
+namespace Yanki.Server.Endpoints.Meetings;
+
+/// <summary>
+/// Log lines of the meeting routes and of the membership step (P19), event ids 5200–5299 (docs/m5-plan.md P6). Call ids,
+/// conversation ids, counts and exception type names only: never a link secret, a title, a token, or a person together
+/// with a call or a conversation.
+/// </summary>
+internal static partial class MeetingLog
+{
+    [LoggerMessage(EventId = 5200, Level = LogLevel.Warning,
+        Message = "Call {CallId}: a host's mute did not reach the media node ({Error}); answered 503 media_unavailable.")]
+    public static partial void MuteFailed(ILogger logger, Guid callId, string error);
+
+    [LoggerMessage(EventId = 5201, Level = LogLevel.Warning,
+        Message = "Conversation {ConversationId}: the membership step's queue is full; {Count} people who left are not taken out of its live call by this node.")]
+    public static partial void LeaveQueueFull(ILogger logger, Guid conversationId, int count);
+
+    [LoggerMessage(EventId = 5202, Level = LogLevel.Information,
+        Message = "Call {CallId}: {Count} people who stopped being members of its conversation were taken out of the call.")]
+    public static partial void LeaversRemoved(ILogger logger, Guid callId, int count);
+
+    [LoggerMessage(EventId = 5203, Level = LogLevel.Warning,
+        Message = "Conversation {ConversationId}: taking people who left out of its live call failed ({Error}) after {Attempts} attempts.")]
+    public static partial void LeaversFailed(ILogger logger, Guid conversationId, string error, int attempts);
+}

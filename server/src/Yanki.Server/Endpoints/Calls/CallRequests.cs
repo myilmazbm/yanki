@@ -26,7 +26,7 @@ namespace Yanki.Server.Endpoints.Calls;
 /// transient failures (no ids of people). The rate buckets (<c>Yanki:Media:CallStartsPerMinute</c> and the others) are
 /// per user and node.
 /// </remarks>
-internal sealed class CallRequests
+internal sealed partial class CallRequests
 {
     private readonly ICallAccessStore _access;
     private readonly ICallStore _store;

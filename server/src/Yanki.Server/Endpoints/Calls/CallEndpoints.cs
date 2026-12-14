@@ -196,13 +196,21 @@ public static class CallEndpoints
     }
 
     /// <summary>Opens a meeting by link.</summary>
-    // M5 (T9, K9, P4): 201 new; 200 a repeated requestId. The body is m5-meetings'.
-    internal static Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> CreateMeetingAsync(
+    // M5 (T9, K9, P4): 201 new; 200 a repeated requestId. The body is m5-meetings' (CallRequests.Meetings.cs).
+    internal static async Task<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>> CreateMeetingAsync(
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<Results<Created<CallJoinResponse>, Ok<CallJoinResponse>, ProblemHttpResult>>(
-            context.GetSessionPrincipal() is null ? ChatProblems.Unauthenticated() : ChatProblems.NotImplemented());
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.CreateMeetingAsync(principal, context, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
 
     /// <summary>The caller's ringing and live calls.</summary>
     // M5 (T1 a, T11): the read after every Welcome and every ResyncRequired; measured before the level freezes
@@ -289,13 +297,20 @@ public static class CallEndpoints
         ActAsync(id, context, services, CallAction.End, cancellationToken);
 
     /// <summary>Joins a live call or meeting.</summary>
-    // M5 (T5, T9, K9): the body is m5-meetings'.
-    internal static Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> JoinCallAsync(
+    // M5 (T5, T9, K9): the body is m5-meetings' (CallRequests.Meetings.cs).
+    internal static async Task<Results<Ok<CallJoinResponse>, ProblemHttpResult>> JoinCallAsync(
         string id,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallJoinResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests ? await requests.JoinAsync(id, principal, context, cancellationToken) : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Hands the seat of this request a fresh media pair.</summary>
     // M5 (T5, T6): the body is m5-calls' (the move to another node through m5-livekit's seam).
@@ -315,33 +330,60 @@ public static class CallEndpoints
 
     /// <summary>Mutes a participant's microphone.</summary>
     // M5 (T5, T9): the body is m5-meetings'.
-    internal static Task<Results<Ok<CallResponse>, ProblemHttpResult>> MuteParticipantAsync(
+    internal static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> MuteParticipantAsync(
         string id,
         string userId,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.MuteAsync(id, userId, principal, context, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Removes a participant from a meeting.</summary>
     // M5 (T5, T9): the body is m5-meetings'.
-    internal static Task<Results<Ok<CallResponse>, ProblemHttpResult>> RemoveParticipantAsync(
+    internal static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> RemoveParticipantAsync(
         string id,
         string userId,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.RemoveAsync(id, userId, principal, context, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Makes a participant a cohost, or takes it back.</summary>
     // M5 (T9): the body is m5-meetings'.
-    internal static Task<Results<Ok<CallResponse>, ProblemHttpResult>> SetCohostAsync(
+    internal static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> SetCohostAsync(
         string id,
         string userId,
         HttpContext context,
         [FromServices] CallEndpointServices services,
-        CancellationToken cancellationToken) =>
-        Pending<Ok<CallResponse>>(context);
+        CancellationToken cancellationToken)
+    {
+        if (context.GetSessionPrincipal() is not { } principal)
+        {
+            return ChatProblems.Unauthenticated();
+        }
+
+        return services.Requests is { } requests
+            ? await requests.SetCohostAsync(id, userId, principal, context, cancellationToken)
+            : ChatProblems.NotImplemented();
+    }
 
     /// <summary>Decline, cancel, leave and end: the present state is the answer.</summary>
     private static async Task<Results<Ok<CallResponse>, ProblemHttpResult>> ActAsync(
@@ -360,12 +402,6 @@ public static class CallEndpoints
             ? await requests.ActAsync(id, principal, context, action, cancellationToken)
             : ChatProblems.NotImplemented();
     }
-
-    /// <summary>The wave-0 answer of a body its package has not written yet (401 without a session, as every body will).</summary>
-    private static Task<Results<TOk, ProblemHttpResult>> Pending<TOk>(HttpContext context)
-        where TOk : IResult =>
-        Task.FromResult<Results<TOk, ProblemHttpResult>>(
-            context.GetSessionPrincipal() is null ? ChatProblems.Unauthenticated() : ChatProblems.NotImplemented());
 }
 
 /// <summary>
@@ -381,7 +417,7 @@ public static class CallEndpoints
 public sealed class CallEndpointServices(IServiceProvider services)
 {
     private readonly Lazy<CallRequests?> _requests = new(() =>
-        services.GetService<Yanki.Data.Calls.CallTransitions>() is null ? null : ActivatorUtilities.CreateInstance<CallRequests>(services));
+        services.GetService<Yanki.Data.Calls.CallTransitions>() is null ? null : ActivatorUtilities.CreateInstance<CallRequests>(services).WithMeetings(services));
 
     /// <summary>The call routes' bodies; null when the call module is not registered on this node.</summary>
     internal CallRequests? Requests => _requests.Value;
