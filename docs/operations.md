@@ -3536,3 +3536,60 @@ oturumdan); 1618; imza anahtarının gerçek bir donanım modülünde durması (
 deposundaydı); kişi gerektirenler: gerçek bildirimler, sistem tarayıcısı, tepsiye tıklamada öne gelme, Yeniden Başlatma
 Yöneticisi'nin kişinin yükseltilmemiş oturumundaki yeniden başlatması. Koşucunun Windows sürümü ve WebView2 çalışma zamanı GitHub'ın görüntüsününkidir
 (adımın günlüğünde yazılır). Haftalık koşu, depoda 60 gün hiçbir etkinlik olmazsa GitHub tarafından kapatılır.
+
+## 18. Medya sinyal vekili (M5)
+
+Tarayıcı, masaüstü uygulaması ve telefon LiveKit'in sinyal bağlantısını medya düğümüne doğrudan değil, yanki.exe'nin kendi
+adresi üzerinden kurar (`docs/m5-plan.md` T7): istemciye verilen adres `wss://<PublicUrl'nin adı>/media/<düğüm adı>`'dır ve
+`api` düğümü onu, adı `Yanki:Media:Nodes` altında yazılı medya düğümünün `Url`'ine iletir. Tek ad, tek sertifika; web
+uygulamasının içerik güvenlik politikası değişmez. Medyanın kendisi (UDP, TURN/TLS) vekilden geçmez, doğrudan medya
+düğümüne gider.
+
+**Ne iletilir.** Yalnız LiveKit'in dört sinyal yolu: `/media/<düğüm>/rtc` ve `/media/<düğüm>/rtc/v1` (WebSocket) ile
+ikisinin doğrulama isteği `.../rtc/validate` ve `.../rtc/v1/validate` (düz `GET`). `/media/<düğüm>`'e gelen `HEAD`'i
+(kitaplığın erişilebilirlik denetimi) vekil kendisi 200 ile yanıtlar. Başka her şey yerinde reddedilir ve medya düğümüne
+hiçbir bağlantı açılmaz: yazılı olmayan düğüm adı ya da yol 404, beklenmeyen yöntem 405, gövdeli istek 400. Medya
+düğümünün yönetim uçları (RoomService), ölçüleri ve başka yolları vekilden erişilemez. `/media` altındaki hiçbir istek web
+uygulamasının sayfasını ya da `PublicUrl` yönlendirmesini almaz. Üst akış adresi yalnız yapılandırmadan gelir.
+
+**Belirteç denetimi.** Vekil, iletmeden önce adresteki `access_token`'ın imzasını (HS256, düğümün API sırrıyla), düzenleyenini
+(düğümün API anahtarı) ve süresini (LiveKit'in kendi altmış saniyelik payıyla) denetler; tutmayan istek 401 alır. Düğümün
+anahtarı okunamıyorsa (anahtar girilmemiş, bu düğümde sır koruması yok, veritabanı yok) istekler 503 alır ve 5403 yazılır.
+İzinlerin anlamına medya düğümü karar verir.
+
+**Başlıklar.** Medya düğümüne yalnız WebSocket el sıkışmasının başlıkları, `User-Agent` ve `Accept` gider; çerez,
+`Authorization` ve istemcinin bütün iletim başlıkları (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP`)
+atılır ve vekil tek bir `X-Forwarded-For` yazar: istemcinin adresi, yük dengeleyici `Yanki:Server:KnownProxies`'te
+yazılıysa onun ilettiği adres. LiveKit bunu katılımcının istemci bilgisine ve kendi günlüğüne yazar. Medya düğümünün
+yanıtından yalnız el sıkışma başlıkları ve içeriğin türü, uzunluğu ve önbellek kuralı geçer; çerez, CORS, çerçeve, HSTS ve
+içerik güvenlik politikası başlıkları ile yönlendirme atılır.
+
+**Ağ.** Medya düğümünün HTTP kapısı (LiveKit `port`, varsayılan 7880) yalnız `api` düğümlerinden erişilebilir olmalıdır;
+istemcilerin ona yolu gerekmez. Vekil sistem proxy'sini kullanmaz, yönlendirme izlemez; bağlantı kurma süresi 5 sn'dir.
+Medya düğümü bağlantıyı reddederse ya da yanıt vermezse istemci 502 ya da 504 alır ve kitaplık yeniden dener; çalışan bir
+bağlantının medya düğümü tarafı koparsa istemcinin bağlantısı da hemen kapanır. Bir sinyal bağlantısı arama boyunca açık
+kalır ve `api` düğümünde iş parçacığı tutmaz.
+
+**Durdurma.** Düğüm boşaltmaya başlar başlamaz vekilden geçen bütün bağlantılar kapatılır ve boşaltma sürerken gelen
+istekler 503 alır: kitaplık başka bir `api` düğümü üzerinden sürdürür, durdurma kapanış süresini beklemez.
+
+**Günlükte ne görülür.** Belirteç adresin sorgusundadır; o yüzden vekilin hiçbir satırı sorguyu yazmaz. YARP'ın kendi
+günlük kategorileri (`Yarp.*`) her düzeyde kapalıdır (iletme satırı adresi sorgusuyla yazardı); çerçevenin istek başlangıcı
+satırı (`Microsoft.AspNetCore.Hosting.Diagnostics`) Warning'in altında yazılmaz. İstek günlüğü yolu sorgusuz yazar. Vekilin
+kendi satırları (`Yanki.Media.Proxy.MediaSignalProxy`):
+
+| Olay | Düzey | Ne zaman | Alanlar |
+|---|---|---|---|
+| 5400 | Debug | İstek yerinde reddedildi | düğüm (yalnız yazılı bir adsa; değilse `-`), yol, neden, durum kodu |
+| 5401 | Information | Vekilli bir sinyal bağlantısı bitti | düğüm, yol, sonuç (`completed`, `client_closed`, `closed_by_drain`, `upstream_*`), süre |
+| 5402 | Warning | Medya düğümü bir isteği karşılayamadı (dakikada en çok bir satır, düğüm başına) | düğüm, yol, hata, istisnanın türü, soket hata kodu, durum, süre, yazılmayanların sayısı |
+| 5403 | Warning | Düğümün anahtarı okunamıyor (dakikada en çok bir satır, düğüm başına) | düğüm, neden |
+| 5404 | Debug | Bir doğrulama isteği iletildi | düğüm, yol, durum, sonuç, süre |
+| 5405 | Information | Boşaltma vekilli bağlantıları kapatıyor | sayı |
+
+"İstemciler medya düğümüne ulaşamıyor" şikâyetinde önce 5402'ye bakılır: `connect` ve `ConnectionRefused` düğümün kapalı
+olduğunu, `timed_out` ağın ya da güvenlik duvarının yolu kestiğini söyler. Medya yollarındaki 502 ve 504'ün istek satırları
+Warning'dir ve Uygulama günlüğüne gitmez (5402 gider). Ölçüler (`Yanki.Media` ölçeri): `yanki.media.proxy.connections_open`,
+`yanki.media.proxy.connections_opened` (`route`), `yanki.media.proxy.refused` (`reason`: `unknown_node`, `unknown_path`,
+`method`, `body`, `token_missing`, `token_invalid`, `token_expired`, `key_unavailable`, `draining`),
+`yanki.media.proxy.upstream_failures` (`error`: `connect`, `timed_out`, `response`, `upgrade`, `other`).
