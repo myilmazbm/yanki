@@ -14,7 +14,9 @@ using Yanki.Core.Configuration;
 using Yanki.Core.Diagnostics;
 using Yanki.Core.Push;
 using Yanki.IntegrationTests.Host;
+using Yanki.Push;
 using Yanki.Push.Relay;
+using Yanki.Push.Sender;
 using Yanki.Realtime.Cluster;
 using Yanki.Server.Diagnostics;
 using Yanki.Server.Hosting;
@@ -345,15 +347,21 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
                     $"Yanki:Cluster:Certificate:PfxPath={innerPfx}",
                     $"Yanki:Cluster:Certificate:PfxPasswordEnvVar={innerVariable}");
 
+                // What the sender really sends with is the resolver's choice.
+                PushTransportResolver resolver = app.Services.GetRequiredService<PushTransportResolver>();
                 IPushTransport? transport = app.Services.GetService<IPushTransport>();
                 if (directSend)
                 {
-                    Assert.IsNotType<PushRelayClient>(transport);
+                    Assert.Null(transport);
+                    Assert.Equal(PushRoute.Direct, resolver.Route);
+                    Assert.IsType<DirectPushTransport>(resolver.Resolve());
                 }
                 else
                 {
                     Assert.IsType<PushRelayClient>(transport);
                     Assert.Single(app.Services.GetServices<IPushTransport>());
+                    Assert.Equal(PushRoute.Relay, resolver.Route);
+                    Assert.Same(transport, resolver.Resolve());
                 }
             }
         }
@@ -393,6 +401,16 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
 
         YankiStartupException refused = Assert.Throws<YankiStartupException>(() => RoleHost.Build("api", _dataDirectory, settings));
         Assert.Contains("Yanki:Push:Enabled sends through the push relay, which knows this node by Yanki:Cluster:Certificate", refused.Message, StringComparison.Ordinal);
+
+        // A transport built around the relay's client (a decorator) still dials the relay: the same refusal.
+        YankiStartupException decorated = Assert.Throws<YankiStartupException>(() => RoleHost.Build(
+            "api",
+            _dataDirectory,
+            services: null,
+            servicesAfterModules: services => services.AddSingleton<IPushTransport>(
+                static sp => new Decorator(sp.GetRequiredService<PushRelayClient>())),
+            settings));
+        Assert.Contains("Yanki:Push:Enabled sends through the push relay, which knows this node by Yanki:Cluster:Certificate", decorated.Message, StringComparison.Ordinal);
     }
 
     private WebApplication BuildRelay(int port, params string[] extra) =>
@@ -494,5 +512,12 @@ public sealed class PushRelayNodeTests : IAsyncLifetime
     private sealed class FixedCertificate(X509Certificate2 certificate) : IMeshCertificateProvider
     {
         public X509Certificate2 GetCertificate() => certificate;
+    }
+
+    /// <summary>A transport around the relay's client, as a later metrics or retry layer would be.</summary>
+    private sealed class Decorator(IPushTransport inner) : IPushTransport
+    {
+        public Task<PushDelivery> SendAsync(PushRequest request, CancellationToken cancellationToken) =>
+            inner.SendAsync(request, cancellationToken);
     }
 }

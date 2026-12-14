@@ -31,14 +31,20 @@ public static class PushRelayClusterRegistration
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<PushRelayPeerPolicies>();
+        services.TryAddSingleton<PushRelayClientUse>();
         // A factory: the certificate provider is the host's (IMeshCertificateProvider); a host without it (the realtime
         // module's own test hosts) never resolves the client, and the container's validation does not ask for it.
-        services.TryAddSingleton(static sp => new PushRelayClient(
-            sp.GetRequiredService<IOptions<PushOptions>>(),
-            sp.GetRequiredService<IMeshCertificateProvider>(),
-            sp.GetRequiredService<PushRelayPeerPolicies>(),
-            sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PushRelayClient>>()));
+        services.TryAddSingleton(static sp =>
+        {
+            var client = new PushRelayClient(
+                sp.GetRequiredService<IOptions<PushOptions>>(),
+                sp.GetRequiredService<IMeshCertificateProvider>(),
+                sp.GetRequiredService<PushRelayPeerPolicies>(),
+                sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PushRelayClient>>());
+            sp.GetRequiredService<PushRelayClientUse>().MarkBuilt();
+            return client;
+        });
         bool directSend = configuration.GetValue<bool>($"{PushOptions.SectionName}:{nameof(PushOptions.DirectSend)}");
         if (!directSend)
         {
@@ -87,4 +93,20 @@ public static class PushRelayClusterRegistration
         ArgumentNullException.ThrowIfNull(endpoints);
         return endpoints.MapGrpcService<PushRelayGrpcService>();
     }
+}
+
+/// <summary>
+/// Whether this node's container has built the relay's client (<see cref="PushRelayClient"/>). The host asks it after it
+/// resolved the node's <see cref="IPushTransport"/>: a transport that is the relay's client, or that wraps it (a decorator
+/// for metrics, logging or retries resolving the client while it is built), dials the relay, and the node then needs what
+/// the relay knows it by. A host that put a transport of its own in place of the client never builds it.
+/// </summary>
+public sealed class PushRelayClientUse
+{
+    private int _built;
+
+    /// <summary>The container built the relay's client.</summary>
+    public bool Built => Volatile.Read(ref _built) == 1;
+
+    internal void MarkBuilt() => Volatile.Write(ref _built, 1);
 }

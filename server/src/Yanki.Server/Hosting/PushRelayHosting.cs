@@ -137,10 +137,13 @@ internal static class PushRelayHosting
 
     /// <summary>
     /// The one place that says whether this node will dial a relay: the api role, push on, <c>DirectSend</c> off, and the
-    /// node's push transport (the <see cref="IPushTransport"/> the push sender resolves) is the relay's client. Only then
-    /// does the node need what the relay knows it by (<c>Yanki:Cluster:Certificate</c>) and what it knows the relay by;
-    /// a host that put a transport of its own in place of the relay's client (a test, a flow) dials no relay, and nothing
-    /// is asked of it here. Constructs the transport (the relay's client opens nothing until its first push).
+    /// node's push transport (the <see cref="IPushTransport"/> the push sender resolves) is the relay's client or was built
+    /// around it (<see cref="PushRelayClientUse"/>: a decorator keeps the answer). Only then does the start ask for what the
+    /// relay knows the node by (<c>Yanki:Cluster:Certificate</c>); a host that put a transport of its own in place of the
+    /// relay's client (a test, a flow) dials no relay, and the certificate is not asked of it. (The relay's address and
+    /// pinned identity are still demanded by <see cref="ValidatePushOptions"/> whenever push is on and <c>DirectSend</c> is
+    /// off: moving them here changes a Core file and is the lead's to decide.) Constructs the transport (the relay's
+    /// client opens nothing until its first push).
     /// </summary>
     /// <param name="services">The built node's services.</param>
     /// <param name="plan">The hosting plan.</param>
@@ -150,7 +153,14 @@ internal static class PushRelayHosting
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(push);
-        return plan.ServesClients && push.Enabled && !push.DirectSend && services.GetService<IPushTransport>() is PushRelayClient;
+        if (!plan.ServesClients || !push.Enabled || push.DirectSend)
+        {
+            return false;
+        }
+
+        // Resolve first: building the node's transport builds the relay's client when the transport is it or wraps it.
+        IPushTransport? transport = services.GetService<IPushTransport>();
+        return transport is PushRelayClient || services.GetService<PushRelayClientUse>()?.Built == true;
     }
 
     /// <summary>What this configuration makes of the node as far as the relay goes, one line (config validate, doctor, start).</summary>
