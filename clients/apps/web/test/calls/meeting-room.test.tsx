@@ -184,6 +184,24 @@ describe('many people on screen', () => {
   });
 });
 
+describe('the speaker view', () => {
+  test('switched to, it shows another person large, never this device', async () => {
+    await openMeeting();
+    act(() => {
+      library.room.addRemote(OTHER, true);
+    });
+    await screen.findByRole('group', { name: 'Ayşe Yılmaz' });
+    await userEvent.click(screen.getByRole('button', { name: 'Speaker view' }));
+    // At once, before the speaker rule's first look.
+    expect(document.querySelector(`[data-call-tile="${OTHER}"]`)?.className).toContain(
+      'yc:size-full',
+    );
+    expect(document.querySelector('[data-call-tile="self"]')?.className ?? '').not.toContain(
+      'yc:size-full',
+    );
+  });
+});
+
 describe('the host’s controls', () => {
   test('the host: mute (said as such), make co-host, remove (asked once)', async () => {
     calls.setParticipants(CALL, [
@@ -293,18 +311,41 @@ describe('a webinar', () => {
     expect(await screen.findByText(/You can speak now/)).toBeTruthy();
   });
 
-  test('demoted twice and promoted between: "you are now watching", never "ended"', async () => {
+  test('demoted twice and promoted between, by the server\'s drop (P28): "Reconnecting", then back as a viewer by itself; never "ended"', async () => {
     await openMeeting({ webinar: true, role: 'cohost', startedBy: OTHER, canEnd: true });
-    for (const [role, text] of [
-      ['viewer', /You are now watching/],
-      ['cohost', /You can speak now/],
-      ['viewer', /You are now watching/],
-    ] as const) {
+    const demote = async (): Promise<void> => {
+      // The server drops the connection (the seat stays); the window waits for the entry.
       act(() => {
-        calls.enter(CALL, { role }, { via: 'meeting' });
+        library.room.emit('disconnected', 4);
       });
-      expect(await screen.findByText(text)).toBeTruthy();
-    }
+      expect(await screen.findByText('Reconnecting…')).toBeTruthy();
+      expect(calls.signals.at(-1)).toBe('gone');
+      expect(document.querySelector('[data-meeting]')).not.toBeNull();
+      // The entry reads the call (the role) and places the viewer's pair.
+      act(() => {
+        calls.enter(CALL, { role: 'viewer' }, { via: 'meeting' });
+        calls.port?.connect({ url: 'wss://yanki.corp.example/media/n1', token: 'viewer-token' });
+        library.room.localParticipant.permissions = { canPublish: false, canSubscribe: true };
+        library.room.joined();
+      });
+      expect(await screen.findByText(/You are now watching/)).toBeTruthy();
+      await waitFor(() => {
+        expect(screen.queryByText('Reconnecting…')).toBeNull();
+      });
+      for (const name of ['Microphone', 'Camera', 'Screen sharing'])
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(library.room.localParticipant.published).toEqual([]);
+    };
+    await demote();
+    // Promoted on the live connection: the controls come back, the role follows with a read.
+    act(() => {
+      library.room.localParticipant.permissions = { canPublish: true, canSubscribe: true };
+      library.room.emit('participantPermissionsChanged');
+      calls.enter(CALL, { role: 'cohost' }, { via: 'meeting' });
+    });
+    expect(await screen.findByText(/You can speak now/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Microphone' })).toBeTruthy();
+    await demote();
     expect(screen.queryByText(/ended/)).toBeNull();
   });
 });

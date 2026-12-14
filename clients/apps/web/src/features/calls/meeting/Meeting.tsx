@@ -320,7 +320,15 @@ export function MeetingRoom({
       clearInterval(timer);
     };
   }, [following]);
-  const main = large ?? speaking.main ?? keys.at(0);
+  // This device's own person is never the large tile while someone else is there (`speaker.ts`):
+  // before the rule's first look, and when the one it chose has left, the first other person is.
+  const followed = speaking.main !== undefined && present.includes(speaking.main);
+  const main =
+    large ??
+    (followed ? speaking.main : undefined) ??
+    present.at(0) ??
+    keys.find((key) => key !== 'self') ??
+    keys.at(0);
 
   // Only what is on screen is subscribed; nothing once the views go (minimised, or left).
   const onVisible = useCallback(
