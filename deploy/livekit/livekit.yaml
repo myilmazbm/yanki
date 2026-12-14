@@ -74,8 +74,12 @@ turn:
   # relaying to this host stays limited to its own media ports.
   allow_restricted_peer_cidrs: ["<10.20.30.41/32>"]
 
-# API credentials. The same pair goes into Yanki:Media:LiveKit:ApiKey / ApiSecret (planned, M5) on every
-# Yanki node; yanki.exe mints the room tokens. Rotate with `lk` or by editing both sides.
+# API credentials. Every media node has its own key name and secret; give no two nodes the
+# same name (Yanki tells which node sent a webhook by its key). Yanki does not read them from
+# a setting: they are stored once for the cluster with yanki's media-node key command (M5),
+# in the protected key ring, and every api node mints this node's tokens with them. LiveKit
+# reads this file only at start-up. Rotation (two pairs side by side, then the old one
+# removed) is described in docs/operations.md (media node, keys and their rotation).
 keys:
   "<yanki>": "<api-secret-at-least-32-chars>"
 
@@ -84,7 +88,8 @@ keys:
 # retried a few times within seconds and then dropped, so the backend also reconciles
 # with the room service and never relies on a webhook arriving.
 webhook:
-  # Must be one of the keys above; LiveKit signs every request with its secret.
+  # This node's key name from the block above; LiveKit signs every request with its secret,
+  # and Yanki checks the signature with the key it holds for this node.
   api_key: "<yanki>"
   urls:
     # The Yanki address every api node answers on (the load balancer's name).

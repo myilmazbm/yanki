@@ -566,18 +566,32 @@ açıkça istenir ve önce bir laboratuvar VM'inde kabul testinden geçirilmelid
 `turn.domain` (bu adrese çözülen ad; sertifikanın adı, bölüm 3), `turn.cert_file` ve `turn.key_file`,
 `turn.allow_restricted_peer_cidrs` (yalnız `node_ip`, `/32` ile: gömülü TURN özel adreslere aktarmayı
 varsayılan olarak reddeder; bu satır olmadan TURN üzerinden gelen hiçbir istemci medya alamaz, laboratuvarda
-görüldü), `keys` (API anahtarı ve en az 32 karakterlik sır) ve `webhook` (`api_key` anahtarlardan biri, `urls`
-Yankı'nın `/internal/livekit/webhook` adresi). Şablon ayrıca `token_revocation.enabled: true` taşır (aşağıda).
+görüldü), `keys` (bu düğümün API anahtar adı ve en az 32 karakterlik sırrı) ve `webhook` (`api_key` bu düğümün
+anahtar adı, `urls` Yankı'nın `/internal/livekit/webhook` adresi). Şablon ayrıca `token_revocation.enabled: true` taşır (aşağıda).
 
 **Medya düğümü Yankı ile aynı sunucudaysa.** TURN/TLS 443'te dinler; `yanki.exe` (ya da IIS) aynı sunucuda 443'ü
 tutuyorsa medya düğümüne ikinci bir adres verin, `rtc.node_ip` ve `turn.domain` o adresi göstersin ve
 `turn.bind_addresses` yalnız o adresi listelesin. Ayrı bir medya sunucusunda gerekmez.
 
-**Anahtarlar ve değişimi.** `keys` altındaki çift, Yankı'nın `Yanki:Media` ayarındaki anahtarla aynıdır; LiveKit
-`livekit.yaml`'ı yalnız başlarken okur. Değiştirmek için: yeni çifti her medya düğümünün `keys` bölümüne eskisinin
-yanına ekleyin ve düğümleri sırayla yeniden başlatın; Yankı'yı yeni anahtara geçirin; süren aramaların belirteçleri
-(en çok on dakika) dolduktan sonra eski çifti ve gerekiyorsa `webhook.api_key`'i değiştirip bir kez daha yeniden
-başlatın. Webhook istekleri `webhook.api_key`'in sırrıyla imzalanır: Yankı o anahtarın sırrını bilmelidir.
+**Anahtarlar ve değişimi.** Her medya düğümünün kendi anahtar adı ve sırrı vardır; iki düğüm aynı adı taşımaz
+(Yankı bir webhook'un hangi düğümden geldiğini anahtarından anlar). Yankı bu çifti bir ayardan okumaz: çift küme için
+bir kez, `yanki` komut satırının medya düğümü anahtarı komutuyla (M5; adı ve kullanımı o komutla bu bölüme yazılır)
+korumalı anahtar halkasına konur ve her `api` düğümü bu düğümün belirteçlerini onunla üretir. `webhook.api_key` bu
+düğümün anahtar adıdır; istekler onun sırrıyla imzalanır ve Yankı imzayı bu düğüm için tuttuğu anahtarla denetler.
+LiveKit `livekit.yaml`'ı yalnız başlarken okur. Bir düğümün anahtarını değiştirmek için, sırayla:
+1. Yeni çifti o düğümün `keys` bölümüne eskisinin yanına ekleyin ve servisi yeniden başlatın (LiveKit iki anahtarla
+   imzalanmış belirteci de kabul eder).
+2. Yeni çifti Yankı'da o düğüm için ayarlayın ve **bir dakika** bekleyin (her `api` düğümü anahtarı en çok 60 sn
+   bellekte tutar; bu sürede bazı düğümler eskiyle, bazıları yeniyle belirteç üretir, ikisi de kabul edilir).
+3. `webhook.api_key`'i yeni anahtar adına çevirip servisi yeniden başlatın.
+4. Eski çifti `keys`'ten silip servisi yeniden başlatın.
+İkinci adımdan üçüncü adımın yeniden başlatmasına kadar düğüm webhook'ları hâlâ eski anahtarla imzalar ve Yankı onları
+reddeder; reddedilen olay yaklaşık 15 sn denenip kaybolur (aşağıda "Webhook"). Her yeniden başlatma da o düğümdeki
+aramaları keser (aşağıda "Dolu bir düğümü durdurmak") ve bellekteki belirteç iptal listesini siler. Değişimi bu yüzden
+düğümde arama yokken yapın; o zaman 2. ve 3. adım arasında gönderilecek olay da yoktur. Arama sürerken yapılırsa
+kaybolan olayları Yankı yalnız oda hizmetiyle mutabakatında görür. Bağlı bir istemcinin belirtecini LiveKit kendisi
+yeniler ve yenisini katılımın anahtarıyla imzalar (LiveKit #5088; laboratuvarda 300 sn'de bir yeniledi): süren bir arama eski anahtarı kendiliğinden bırakmaz, eski
+çift ancak 4. adımın yeniden başlatmasıyla, o düğümdeki bağlantılarla birlikte biter.
 
 **Çıkarılan katılımcı (LiveKit 1.14.0).** `token_revocation.enabled: true` iken oda hizmetinin
 `RemoveParticipant` çağrısı o kişinin o odadaki eski belirteçlerini geçersiz kılar (`401 invalid token: revoked`).
