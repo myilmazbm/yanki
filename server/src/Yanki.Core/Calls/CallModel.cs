@@ -147,7 +147,16 @@ public sealed record CallRingTimeoutEvent : CallEvent;
 public abstract record CallMediaEvent(CallPlacement Source) : CallEvent;
 
 /// <summary>LiveKit: the participant connected with this LiveKit session id.</summary>
-public sealed record CallMediaJoinedEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source);
+public sealed record CallMediaJoinedEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source)
+{
+    /// <summary>
+    /// The person holds no seat and is no longer a member of the call's conversation (the reporter read it: one key seek,
+    /// made only for a connection without a seat in a call bound to a conversation). Such a connection is dropped with the
+    /// revocation each time it is reported, so a revocation lost when the membership ended is written again (P36, the
+    /// lead's rule of m5-calls-shields); without it a connection that holds no seat is only disconnected (P30).
+    /// </summary>
+    public bool OutsideConversation { get; init; }
+}
 
 /// <summary>LiveKit: the connection with this LiveKit session id ended.</summary>
 public sealed record CallMediaLeftEvent(CallPlacement Source, Guid UserId, string MediaSessionId) : CallMediaEvent(Source);
@@ -188,8 +197,10 @@ public sealed record CallSeatSessionEndedEvent(Guid UserId, Guid SessionId) : Ca
 /// <summary>
 /// P19 (m5-meetings, corrected by the lead): the person stopped being a member of the call's conversation (removed, or
 /// left). The server takes them out the way they would leave: a seated row is left (and dropped from the room with the
-/// revocation written once, so a token they still hold opens nothing if the media node answered), a ringing row ends the way a hang-up ends it
-/// (declined: no missed call for someone no longer in the conversation). The row is not removed: nothing but the
+/// revocation; if that drop does not reach the media node, every later report of their connection, by the webhook or the
+/// reconciliation, drops it with the revocation again: <see cref="CallMediaJoinedEvent.OutsideConversation"/>), a ringing
+/// row ends the way a hang-up ends it (declined: no missed call for someone no longer in the conversation; a ringing call
+/// left with nobody to ring ends as after the last decline). The row is not removed: nothing but the
 /// membership keeps them out, so a person added back while the call lives may join it again. Any call bound to a
 /// conversation; a link meeting has no conversation and ignores it. Raised by the membership step's queue (the fast
 /// path) and by the call jobs' reconciliation (the backstop).
@@ -268,7 +279,8 @@ public sealed record CallSeatChange(
 /// Every person dropped from the room is in exactly one of the two lists, and the list is the state machine's word on
 /// why (P28, P30): the caller carries it out as it stands and never reads the cause from the row. With the revocation
 /// (<paramref name="RemoveFromRoom"/>): a host's removal, a webinar demotion (the seat stays), the end of membership in the
-/// call's conversation, a connection of a person whose row is removed. Without (<paramref name="DisconnectFromRoom"/>): a
+/// call's conversation, a connection of a person whose row is removed or who is no longer a member of the call's
+/// conversation. Without (<paramref name="DisconnectFromRoom"/>): a
 /// seat whose session ended, a connection that holds no seat. A leave and a seat moved to another device drop nobody
 /// (the client hangs up; LiveKit drops the older connection of the same identity).
 /// </remarks>

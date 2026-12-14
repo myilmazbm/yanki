@@ -144,7 +144,7 @@ internal sealed class CallTestKit
             .AddSingleton<ICallEndedObserver>(Ended)
             .BuildServiceProvider();
         Transitions = new CallTransitions(Store, Store, Hints, Options.Create(new MediaOptions()), services, fixture.Clock, NullLogger<CallTransitions>.Instance);
-        Events = new CallMediaEvents(Transitions, Store, NullLogger<CallMediaEvents>.Instance);
+        Events = new CallMediaEvents(Transitions, Store, new SqlMeetingStore(fixture.Resolve<SqlConnectionSource>()), NullLogger<CallMediaEvents>.Instance);
     }
 
     public YankiDatabaseFixture Fixture { get; }

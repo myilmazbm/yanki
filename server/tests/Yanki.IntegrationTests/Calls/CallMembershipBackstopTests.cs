@@ -67,7 +67,7 @@ public sealed class CallMembershipBackstopTests(YankiDatabaseFixture fixture) : 
         Assert.Equal(CallParticipantState.Joined, (await kit.Store.ReadAsync(meeting.CallId, Ct))!.SeatOf(bob)!.State);
 
         // A ringing group call: a rung person who left stops ringing as if they hung up (no missed call for them); when
-        // nobody is left to ring, the call ends unanswered and no row is missed.
+        // nobody is left to ring, the call ends as after the last decline and no row is missed.
         (Guid group, Guid[] members, Guid[] memberSessions) = await kit.ConversationAsync(3, Ct);
         CallSnapshot ringing = await kit.RingAsync(group, CallKind.Group, members, memberSessions, Ct);
         await kit.ExecAsync("DELETE FROM dbo.conversation_members WHERE conversation_id = @c AND user_id = @u;", Ct, ("@c", group), ("@u", members[2]));
@@ -78,9 +78,87 @@ public sealed class CallMembershipBackstopTests(YankiDatabaseFixture fixture) : 
         await kit.ExecAsync("DELETE FROM dbo.conversation_members WHERE conversation_id = @c AND user_id = @u;", Ct, ("@c", group), ("@u", members[1]));
         await kit.Reconcile.PassAsync(NoGhosts, Ct);
         CallSnapshot over = (await kit.Store.ReadAsync(ringing.CallId, Ct))!;
-        Assert.Equal((CallState.Ended, CallOutcome.Missed), (over.State, over.Outcome));
+        Assert.Equal((CallState.Ended, CallOutcome.Declined), (over.State, over.Outcome));
         Assert.DoesNotContain(over.Participants, p => p.State == CallParticipantState.Missed);
         Assert.DoesNotContain(kit.Hints.Published, h => h.Call.CallId == ringing.CallId && h.Changes.Any(c => c.To == CallParticipantState.Missed));
+    }
+
+    /// <summary>
+    /// The end of membership revokes until it has (m5-calls-shields, the lead's rule for m5-meetings-merge's F1): when the
+    /// drop with the revocation does not reach the media node, the person's row is already LEFT; every later report of
+    /// their connection (here the reconciliation's) drops it with the revocation again, because they are no longer a
+    /// member. A member who only left the call is still only disconnected (P30), and a former member added back joins
+    /// with a new token: nothing of the old revocation keeps them out.
+    /// </summary>
+    [RequiresSqlServerFact]
+    public async Task A_lost_revocation_at_the_end_of_membership_is_written_again_and_a_member_who_left_is_only_disconnected()
+    {
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(3, Ct);
+        (Guid host, Guid bob, Guid carol) = (people[0], people[1], people[2]);
+        CallSnapshot meeting = await kit.MeetingAsync(conversation, host, sessions[0], Ct);
+        await kit.ActAsync(meeting, bob, new CallJoinEvent(bob, Guid.NewGuid(), sessions[1]), Ct);
+        await kit.ActAsync(meeting, carol, new CallJoinEvent(carol, Guid.NewGuid(), sessions[2]), Ct);
+        var room = new MediaRoomRef(meeting.MediaNode!, meeting.MediaRoomId!, meeting.CallId);
+        string roomName = MediaNames.RoomName(meeting.CallId);
+        FakeLiveKitNode node = meeting.MediaNode == kit.A!.Name ? kit.A : kit.B!;
+        MediaSeat bobSeat = await kit.Rooms.IssueSeatAsync(room, bob, MediaGrants.For(CallParticipantRole.Participant), Ct);
+        MediaSeat carolSeat = await kit.Rooms.IssueSeatAsync(room, carol, MediaGrants.For(CallParticipantRole.Participant), Ct);
+        Assert.True((await node.JoinAsync(bobSeat.Token)).Joined);
+        Assert.True((await node.JoinAsync(carolSeat.Token)).Joined);
+
+        // bob leaves the conversation while the media node does not answer: he is taken out of the call, the drop with the
+        // revocation is lost. Back on the node, his old token opens the room again.
+        await kit.ExecAsync("DELETE FROM dbo.conversation_members WHERE conversation_id = @c AND user_id = @u;", Ct, ("@c", conversation), ("@u", bob));
+        node.Die();
+        Assert.True(await CallMembershipEnd.TakeOutAsync(kit.Store, kit.Get<SqlMeetingStore>(), kit.Transitions, meeting.CallId, bob, Ct));
+        node.Revive(keepState: true);
+        Assert.Equal(CallParticipantState.Left, (await kit.Store.ReadAsync(meeting.CallId, Ct))!.SeatOf(bob)!.State);
+        FakeJoin again = await node.JoinAsync(bobSeat.Token);
+        Assert.True(again.Joined);
+
+        // carol, still a member, leaves the call; her client stays connected.
+        await kit.ActAsync(meeting, carol, new CallLeaveEvent(carol), Ct);
+
+        // The next pass revokes bob: neither the old token nor the one LiveKit refreshed at his reconnect opens the room.
+        // carol is only disconnected: her token still opens it (she may come back at once).
+        await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        Assert.DoesNotContain(node.Participants(roomName), p => p.Identity == bob.ToString("D") || p.Identity == carol.ToString("D"));
+        Assert.Equal("invalid token: revoked", (await node.JoinAsync(bobSeat.Token)).Error);
+        Assert.Equal("invalid token: revoked", (await node.JoinAsync(again.RefreshedToken!)).Error);
+        Assert.True((await node.JoinAsync(carolSeat.Token)).Joined);
+
+        // bob is added back and joins: a token issued for his new seat opens the room once the revocation's window has
+        // passed, and a pass leaves him there. The loop stands in for a retry; docs/protocol.md's retry sentence names only
+        // a client dropped while its seat stayed JOINED (P28), not a fresh join refused within a revocation's window: that
+        // client rule is the lead's (m5-calls-shields review F3).
+        await kit.ExecAsync(
+            """
+            INSERT INTO dbo.conversation_members (conversation_id, user_id, role, last_read_seq, visible_from_seq, mention_count, muted, notify_level, joined_at)
+            VALUES (@c, @u, 0, 0, 1, 0, 0, 0, SYSUTCDATETIME());
+            """,
+            Ct,
+            ("@c", conversation),
+            ("@u", bob));
+        CallTransitionResult back = await kit.ActAsync(meeting, bob, new CallJoinEvent(bob, Guid.NewGuid(), sessions[1]), Ct);
+        Assert.Equal((CallAnswer.Ok, CallParticipantState.Joined), (back.Answer, back.Call!.SeatOf(bob)!.State));
+        FakeJoin rejoined = FakeJoin.Refused("not tried");
+        for (int attempt = 0; attempt < 20 && !rejoined.Joined; attempt++)
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), Ct);
+            }
+
+            MediaSeat fresh = await kit.Rooms.IssueSeatAsync(room, bob, MediaGrants.For(CallParticipantRole.Participant), Ct);
+            rejoined = await node.JoinAsync(fresh.Token);
+        }
+
+        Assert.True(rejoined.Joined, rejoined.Error);
+        await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        Assert.Contains(node.Participants(roomName), p => p.Identity == bob.ToString("D"));
+        Assert.Equal(CallParticipantState.Joined, (await kit.Store.ReadAsync(meeting.CallId, Ct))!.SeatOf(bob)!.State);
     }
 
     /// <summary>

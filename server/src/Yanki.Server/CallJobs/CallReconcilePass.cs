@@ -33,8 +33,10 @@ namespace Yanki.Server.CallJobs;
 /// following passes. "Where is my call" does the same when a client asks first (<see cref="CallRoomCheck"/>, P29's other
 /// half); both take the same guarded path, so whichever comes first places the room and the other finds it. Otherwise, per participant listed: a seat that has not reported this LiveKit session gets it
 /// (<see cref="IMediaEvents.ParticipantJoinedAsync"/>: a lost <c>participant_joined</c>); a person on the call's removed list
-/// is removed again with the revocation moment written (the same event: the state machine removes whoever is connected
-/// without a seat, and only a removed row revokes, P30); anyone else connected without a seat is dropped. Per seat not
+/// is removed again with the revocation moment written (the same event: the state machine drops whoever is connected
+/// without a seat); so is a person no longer a member of the call's conversation (the event reads the membership for a
+/// connection without a seat: a revocation lost at the end of membership is written again, P36); anyone else connected
+/// without a seat (a member who left the call) is only dropped and may come back at once (P30). Per seat not
 /// listed: <see cref="IMediaEvents.ParticipantAbsentAsync"/> (a lost <c>participant_left</c>), matched by the session id our
 /// row holds so an old connection's absence never closes a new seat. A seat taken less than
 /// <see cref="CallRules.SeatConnectGrace"/> ago (30 s) that has reported no session yet is neither reported absent (the
@@ -381,8 +383,8 @@ internal sealed class CallReconcilePass(
                     continue;
                 }
 
-                // A lost join (the seat gets this session), a removed person back in the room (removed again, revoked), or
-                // a connection without a seat (dropped).
+                // A lost join (the seat gets this session), a removed person or a former member of the conversation back
+                // in the room (dropped, revoked), or another connection without a seat (dropped).
                 if (await events.ParticipantJoinedAsync(source, user, participant.MediaSessionId, cancellationToken) == MediaEventOutcome.Applied ||
                     seat is null || seat.State != CallParticipantState.Joined)
                 {

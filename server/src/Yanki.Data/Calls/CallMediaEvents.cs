@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Yanki.Core.Calls;
+using Yanki.Core.Domain;
 using Yanki.Core.Media;
 
 namespace Yanki.Data.Calls;
@@ -11,7 +12,14 @@ namespace Yanki.Data.Calls;
 /// another node or room than the call's placement is ignored by the state machine on every snapshot it is decided on,
 /// and the store's guard makes a decision taken before a move lose (T6).
 /// </summary>
-public sealed class CallMediaEvents(CallTransitions transitions, ICallStore store, ILogger<CallMediaEvents> logger) : IMediaEvents
+/// <remarks>
+/// A connection reported for a person who holds no seat in a call bound to a conversation (webhook or reconciliation, the
+/// same path) costs one more read: whether the person is still a member of that conversation (a primary key seek,
+/// <see cref="SqlMeetingStore.IsMemberAsync"/>). A former member's connection is dropped with the revocation each time it is
+/// found (<see cref="CallMediaJoinedEvent.OutsideConversation"/>), so a revocation lost at the end of membership is written
+/// again by the next report; anyone else's connection without a seat is only disconnected (P30).
+/// </remarks>
+public sealed class CallMediaEvents(CallTransitions transitions, ICallStore store, SqlMeetingStore meetings, ILogger<CallMediaEvents> logger) : IMediaEvents
 {
     /// <inheritdoc />
     public Task<MediaEventOutcome> ParticipantJoinedAsync(MediaEventSource source, Guid userId, string mediaSessionId, CancellationToken cancellationToken)
@@ -58,6 +66,15 @@ public sealed class CallMediaEvents(CallTransitions transitions, ICallStore stor
         if (call is null)
         {
             return MediaEventOutcome.UnknownCall;
+        }
+
+        if (mediaEvent is CallMediaJoinedEvent joined &&
+            call.ConversationId is { } conversation &&
+            call.SeatOf(joined.UserId)?.State is not (CallParticipantState.Joined or CallParticipantState.Removed) &&
+            !await meetings.IsMemberAsync(conversation, joined.UserId, cancellationToken))
+        {
+            // P36 with the lead's rule for a lost revocation: no seat and no longer a member of the call's conversation.
+            mediaEvent = joined with { OutsideConversation = true };
         }
 
         CallTransitionResult result = await transitions.RunAsync(call, _ => mediaEvent, actor: null, veto: null, cancellationToken);
