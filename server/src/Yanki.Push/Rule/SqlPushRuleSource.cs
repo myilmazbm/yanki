@@ -41,15 +41,28 @@ internal interface IPushRuleSource
 
     /// <summary>
     /// New messages after <paramref name="after"/> (and no older than <paramref name="maxAge"/>) up to SQL Server's clock
-    /// less <paramref name="margin"/>, in id (time) order, at most <paramref name="limit"/>, each with the members it may
-    /// reach: not the sender, not muted, not at <c>none</c>, the message visible to them, and with at least one web push
-    /// subscription. Call cards, system notices, deleted messages and a channel message that mentions nobody have no
-    /// candidate. When nobody at all has a subscription, no member is read.
+    /// less <paramref name="margin"/> (and up to <paramref name="upTo"/> when given), in id (time) order, at most
+    /// <paramref name="limit"/>, each with the members it may reach: not the sender, not muted, not at <c>none</c>, the
+    /// message visible to them, and with at least one web push subscription. Call cards, system notices, deleted messages
+    /// and a channel message that mentions nobody have no candidate; in a channel only the mentioned members are read
+    /// (and, when everyone is called, those at <c>all</c>). When nobody at all has a subscription, no member is read.
     /// </summary>
-    Task<MessagePage> ReadMessagesAsync(Guid? after, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken);
+    Task<MessagePage> ReadMessagesAsync(Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The ids alone of the messages <see cref="ReadMessagesAsync"/> would read up to <paramref name="upTo"/> (the late read).</summary>
+    Task<IReadOnlyList<Guid>> ReadMessageIdsAsync(Guid after, Guid upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The candidates of these messages, as <see cref="ReadMessagesAsync"/> gives them.</summary>
+    Task<MessagePage> ReadMessagesByIdAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken);
 
     /// <summary>Rows that ring now (calls in a conversation, before their deadline), of people with a subscription.</summary>
     Task<IReadOnlyList<RingingRow>> ReadRingingAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the row of <paramref name="userId"/> in <paramref name="callId"/> rings now (one seek on the participants'
+    /// key): the sender asks right before every attempt of an incoming call push (docs/protocol.md "Push kuralı", rule 3).
+    /// </summary>
+    Task<bool> IsRingingAsync(Guid callId, Guid userId, CancellationToken cancellationToken);
 
     /// <summary>The present state of these participant rows.</summary>
     Task<IReadOnlyList<ParticipantNow>> ReadParticipantsAsync(IReadOnlyCollection<(Guid CallId, Guid UserId)> rows, CancellationToken cancellationToken);
@@ -78,36 +91,98 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
         SELECT @bound;
         """;
 
-    // The page is a range seek on the time-ordered unique index of messages.id (the search feed's pattern); the members
-    // are read only when a subscription exists anywhere (a start-up filter: with none, no member row is touched), only for
-    // messages that can reach anybody, and then one seek on the subscriptions' user index per member left.
-    private const string MessagesSql = $"""
-        SET NOCOUNT ON;
-        {DeclareBounds}
+    // The oldest id a read still takes (MaxReplay) and where it starts.
+    private const string DeclareFrom = """
         DECLARE @floor binary(16) = CAST(
             SUBSTRING(CAST(DATEDIFF_BIG(millisecond, CONVERT(datetime2(3), '1970-01-01'), DATEADD(millisecond, -@max_age_ms, @now)) AS binary(8)), 3, 6)
             + 0x00000000000000000000 AS binary(16));
         DECLARE @from binary(16) = CASE WHEN @after > @floor THEN @after ELSE @floor END;
+        """;
+
+    // A member a new message may reach: not the sender, not muted, not at "none", the message visible to them, with a
+    // subscription (one seek on the subscriptions' user index).
+    private const string MemberFilter = """
+        cm.user_id <> m.sender_id
+                      AND cm.muted = 0 AND cm.notify_level <> 2
+                      AND cm.visible_from_seq <= k.seq
+                      AND EXISTS (SELECT 1 FROM dbo.web_push_subscriptions AS w WHERE w.user_id = cm.user_id)
+        """;
+
+    // The members of the messages in k (id, conversation_id, seq). They are read only when a subscription exists anywhere
+    // (a start-up filter: with none, no member row is touched) and only for messages that can reach anybody. A DM or a
+    // group reads its members (a group is bounded by Yanki:Chat:MaxGroupMembers). A channel never reads all its members
+    // for a mention: it seeks the mentioned ids (at most 20) on the members' key; only a call to everyone reads the members,
+    // those at "all" (a mentioned member at "all" then comes from that branch, not twice).
+    private const string CandidatesFromKeys = $"""
         DECLARE @any bit = CASE WHEN EXISTS (SELECT 1 FROM dbo.web_push_subscriptions) THEN 1 ELSE 0 END;
         SELECT k.id, k.conversation_id, k.seq, m.sender_id, c.type, m.mentions, r.user_id, r.notify_level
-        FROM (SELECT TOP (@limit) i.id, i.conversation_id, i.seq
-              FROM dbo.messages AS i WITH (FORCESEEK (IX_messages_id (id)))
-              WHERE i.id > @from AND i.id <= @bound
-              ORDER BY i.id) AS k
+        FROM {KeysPlaceholder} AS k
         JOIN dbo.messages AS m ON m.conversation_id = k.conversation_id AND m.seq = k.seq
         JOIN dbo.conversations AS c ON c.id = k.conversation_id
         OUTER APPLY (
             SELECT cm.user_id, cm.notify_level
             FROM dbo.conversation_members AS cm
-            WHERE @any = 1
-              AND m.kind IN (0, 2) AND m.deleted_at IS NULL
-              AND (c.type <> 2 OR m.mentions IS NOT NULL)
+            WHERE @any = 1 AND m.kind IN (0, 2) AND m.deleted_at IS NULL AND c.type <> 2
               AND cm.conversation_id = k.conversation_id
-              AND cm.user_id <> m.sender_id
-              AND cm.muted = 0 AND cm.notify_level <> 2
-              AND cm.visible_from_seq <= k.seq
-              AND EXISTS (SELECT 1 FROM dbo.web_push_subscriptions AS w WHERE w.user_id = cm.user_id)) AS r
+              AND {MemberFilter}
+            UNION ALL
+            SELECT cm.user_id, cm.notify_level
+            FROM dbo.conversation_members AS cm
+            WHERE @any = 1 AND m.kind IN (0, 2) AND m.deleted_at IS NULL AND c.type = 2
+              AND m.mentions IS NOT NULL AND (CAST(SUBSTRING(m.mentions, 1, 1) AS tinyint) & 1) = 1
+              AND cm.conversation_id = k.conversation_id AND cm.notify_level = 0
+              AND {MemberFilter}
+            UNION ALL
+            SELECT cm.user_id, cm.notify_level
+            FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9),
+                         (10), (11), (12), (13), (14), (15), (16), (17), (18), (19)) AS n (i)
+            JOIN dbo.conversation_members AS cm
+              ON cm.conversation_id = k.conversation_id
+             AND cm.user_id = CAST(SUBSTRING(m.mentions, 2 + 16 * n.i, 16) AS uniqueidentifier)
+            WHERE @any = 1 AND m.kind IN (0, 2) AND m.deleted_at IS NULL AND c.type = 2
+              AND m.mentions IS NOT NULL AND DATALENGTH(m.mentions) >= 17 + 16 * n.i
+              AND NOT ((CAST(SUBSTRING(m.mentions, 1, 1) AS tinyint) & 1) = 1 AND cm.notify_level = 0)
+              AND {MemberFilter}) AS r
         ORDER BY k.id;
+        """;
+
+    private const string KeysPlaceholder = "{keys}";
+
+    // The page is a range seek on the time-ordered unique index of messages.id (the search feed's pattern), bounded above
+    // by SQL Server's clock less the margin and, for the late read, by the eager read's cursor.
+    private const string RangeKeys = """
+        (SELECT TOP (@limit) i.id, i.conversation_id, i.seq
+              FROM dbo.messages AS i WITH (FORCESEEK (IX_messages_id (id)))
+              WHERE i.id > @from AND i.id <= @bound AND i.id <= @upto
+              ORDER BY i.id)
+        """;
+
+    private static readonly string MessagesSql = $"""
+        SET NOCOUNT ON;
+        {DeclareBounds}
+        {DeclareFrom}
+        {CandidatesFromKeys.Replace(KeysPlaceholder, RangeKeys, StringComparison.Ordinal)}
+        """;
+
+    // The late read's keys only (no member is read): the engine picks the ids its eager read never saw.
+    private const string IdsSql = $"""
+        SET NOCOUNT ON;
+        {DeclareBounds}
+        {DeclareFrom}
+        SELECT TOP (@limit) i.id
+        FROM dbo.messages AS i WITH (FORCESEEK (IX_messages_id (id)))
+        WHERE i.id > @from AND i.id <= @bound AND i.id <= @upto
+        ORDER BY i.id;
+        """;
+
+    // The candidates of a few named messages (the late read's finds), one seek each on the id index.
+    private static readonly string ByIdSql = $"""
+        SET NOCOUNT ON;
+        {CandidatesFromKeys.Replace(KeysPlaceholder, """
+            (SELECT i.id, i.conversation_id, i.seq
+                  FROM OPENJSON(@ids) WITH (h char(32) '$') AS j
+                  JOIN dbo.messages AS i WITH (FORCESEEK (IX_messages_id (id))) ON i.id = CONVERT(binary(16), j.h, 2))
+            """, StringComparison.Ordinal)}
         """;
 
     // IX_calls_ringing holds exactly the calls with a ringing row (state < 2 AND ring_deadline IS NOT NULL).
@@ -120,6 +195,13 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
           AND c.kind IN (0, 1) AND c.conversation_id IS NOT NULL
           AND p.state = 1
           AND EXISTS (SELECT 1 FROM dbo.web_push_subscriptions AS w WHERE w.user_id = p.user_id);
+        """;
+
+    private const string IsRingingSql = """
+        SET NOCOUNT ON;
+        SELECT CASE WHEN EXISTS (
+            SELECT 1 FROM dbo.call_participants AS p
+            WHERE p.call_id = @call_id AND p.user_id = @user_id AND p.state = 1) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END;
         """;
 
     private const string ParticipantsSql = """
@@ -148,15 +230,55 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
         return MessageIdStorage.FromBytes((byte[])bound!);
     }
 
-    public async Task<MessagePage> ReadMessagesAsync(Guid? after, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
+    public async Task<MessagePage> ReadMessagesAsync(Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
     {
         await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
         await using SqlCommand command = Command(MessagesSql, connection);
+        AddRange(command, after, upTo, margin, maxAge, limit);
+        return await ReadCandidatesAsync(command, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Guid>> ReadMessageIdsAsync(Guid after, Guid upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        await using SqlCommand command = Command(IdsSql, connection);
+        AddRange(command, after, upTo, margin, maxAge, limit);
+        var ids = new List<Guid>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            ids.Add(MessageIdStorage.FromBytes((byte[])reader[0]));
+        }
+
+        return ids;
+    }
+
+    public async Task<MessagePage> ReadMessagesByIdAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messageIds);
+        if (messageIds.Count == 0)
+        {
+            return new MessagePage([], null, 0);
+        }
+
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        await using SqlCommand command = Command(ByIdSql, connection);
+        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value =
+            JsonSerializer.Serialize(messageIds.Select(id => Convert.ToHexString(MessageIdStorage.ToBytes(id))));
+        return await ReadCandidatesAsync(command, cancellationToken);
+    }
+
+    private static void AddRange(SqlCommand command, Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit)
+    {
         command.Parameters.Add("@after", SqlDbType.Binary, 16).Value = after is { } id ? MessageIdStorage.ToBytes(id) : new byte[16];
+        command.Parameters.Add("@upto", SqlDbType.Binary, 16).Value = upTo is { } bound ? MessageIdStorage.ToBytes(bound) : Enumerable.Repeat((byte)0xFF, 16).ToArray();
         AddMilliseconds(command, "@margin_ms", margin);
         AddMilliseconds(command, "@max_age_ms", maxAge);
         command.Parameters.Add("@limit", SqlDbType.Int).Value = Math.Max(1, limit);
+    }
 
+    private static async Task<MessagePage> ReadCandidatesAsync(SqlCommand command, CancellationToken cancellationToken)
+    {
         var rows = new List<MessageCandidate>();
         Guid? last = null;
         int count = 0;
@@ -201,6 +323,15 @@ internal sealed class SqlPushRuleSource(SqlConnectionSource connections) : IPush
         }
 
         return rows;
+    }
+
+    public async Task<bool> IsRingingAsync(Guid callId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using SqlConnection connection = await connections.OpenAsync(cancellationToken);
+        await using SqlCommand command = Command(IsRingingSql, connection);
+        command.Parameters.Add("@call_id", SqlDbType.UniqueIdentifier).Value = callId;
+        command.Parameters.Add("@user_id", SqlDbType.UniqueIdentifier).Value = userId;
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }
 
     public async Task<IReadOnlyList<ParticipantNow>> ReadParticipantsAsync(IReadOnlyCollection<(Guid CallId, Guid UserId)> rows, CancellationToken cancellationToken)

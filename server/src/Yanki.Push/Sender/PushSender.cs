@@ -27,11 +27,12 @@ public sealed record PushWork(PushTarget Target, WebPushPayload Payload, DateTim
 /// RFC 8291; the <c>Authorization</c> signed with the server's key, RFC 8292; TTL, urgency and topic per kind) and hands
 /// it to the one transport the settings name. What the push service answers decides what follows: 2xx is done; 404 and
 /// 410 remove the subscription; 429 and 5xx are retried later, at most <see cref="MaxAttempts"/> attempts in all and never
-/// past the push's expiry; anything else is counted and dropped. Runs on the api node that owns the rule, off the send
+/// past the push's expiry; anything else is counted and dropped. An incoming call is sent only while the person's row
+/// still rings, read again before every attempt. Runs on the api node that owns the rule, off the send
 /// path: the rule queues, <see cref="RunAsync"/>'s workers send. Nothing of a subscription reaches a log, a tag or an
 /// error text.
 /// </summary>
-public sealed class PushSender : Rule.IPushQueue
+internal sealed class PushSender : Rule.IPushQueue
 {
     /// <summary>Attempts per push, the first included.</summary>
     public const int MaxAttempts = 3;
@@ -51,6 +52,7 @@ public sealed class PushSender : Rule.IPushQueue
     private readonly PushTransportResolver _transports;
     private readonly IWebPushKeyStore _keys;
     private readonly IPushSubscriptionStore _subscriptions;
+    private readonly Rule.IPushRuleSource _rows;
     private readonly PushMetrics _metrics;
     private readonly TimeProvider _time;
     private readonly ILogger<PushSender> _logger;
@@ -75,6 +77,7 @@ public sealed class PushSender : Rule.IPushQueue
         PushTransportResolver transports,
         IWebPushKeyStore keys,
         IPushSubscriptionStore subscriptions,
+        Rule.IPushRuleSource rows,
         IOptions<ServerOptions> server,
         IOptions<PushOptions> push,
         PushMetrics metrics,
@@ -87,7 +90,13 @@ public sealed class PushSender : Rule.IPushQueue
         _transports = transports;
         _keys = keys;
         _subscriptions = subscriptions;
+        _rows = rows;
         _metrics = metrics;
+
+        // The VAPID "sub" contact (RFC 8292 §2.1): the public URL's origin when it is https, else none. Open for the lead:
+        // the origin then reaches every push service in each Authorization header, and Apple's service (web.push.apple.com)
+        // is reported to refuse a token without "sub" (a 403, counted as rejected). A configured contact needs a setting
+        // PushOptions does not have.
         _time = time;
         _logger = logger;
         _subject = Uri.TryCreate(server.Value.PublicUrl, UriKind.Absolute, out Uri? url) && url.Scheme == Uri.UriSchemeHttps
@@ -230,6 +239,14 @@ public sealed class PushSender : Rule.IPushQueue
             return;
         }
 
+        // docs/protocol.md "Push kuralı", rule 3: a ring is not pushed if the person's row no longer rings when it is sent
+        // (answered on another device, declined, cancelled). Asked before every attempt, the first and each retry.
+        if (kind == PushPayloadKind.IncomingCall && !await StillRingingAsync(work, cancellationToken))
+        {
+            _metrics.Attempt(kind, PushMetrics.Outcomes.NotRinging);
+            return;
+        }
+
         byte[] body;
         try
         {
@@ -341,6 +358,29 @@ public sealed class PushSender : Rule.IPushQueue
         string value = VapidToken.CreateAuthorization(pair, audience, now + VapidToken.Lifetime, _subject);
         _tokens[audience] = new CachedToken(value, now + TokenRenewal, pair.PublicKey);
         return value;
+    }
+
+    /// <summary>
+    /// Whether the ring's row still rings. A failed read sends the push (the rule saw the row ringing moments ago and the
+    /// push lives no longer than the ring; the service worker asks the server what to show in any case).
+    /// </summary>
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types",
+        Justification = "A failed state read must not stop the sender; the push then goes as the rule decided it.")]
+    private async Task<bool> StillRingingAsync(PushWork work, CancellationToken cancellationToken)
+    {
+        if (work.Payload.CallId is not { } callId)
+        {
+            return false;
+        }
+
+        try
+        {
+            return await _rows.IsRingingAsync(callId, work.Target.UserId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return true;
+        }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",

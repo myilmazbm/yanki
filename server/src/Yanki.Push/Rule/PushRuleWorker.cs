@@ -153,7 +153,8 @@ internal sealed class PushRuleWorker(
         }
 
         _claim = claimed[0];
-        engine.Reset(ReadCursor(_claim.Payload));
+        RuleState state = ReadState(_claim.Payload);
+        engine.Reset(state.After, state.Ringing);
         PushLog.RuleOwned(logger, transports.Route.ToString());
         return true;
     }
@@ -168,7 +169,7 @@ internal sealed class PushRuleWorker(
             return;
         }
 
-        await jobs.EnqueueAsync(JobType, WriteCursor(engine.Cursor), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: cancellationToken);
+        await jobs.EnqueueAsync(JobType, WriteState(engine), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: cancellationToken);
         IReadOnlyList<ClaimedJob> claimed = await jobs.ClaimAsync(node.NodeId, JobTypes, 1, cancellationToken);
         if (claimed.Count == 0)
         {
@@ -195,7 +196,7 @@ internal sealed class PushRuleWorker(
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if (await jobs.CompleteAsync(claim, limit.Token))
             {
-                await jobs.EnqueueAsync(JobType, WriteCursor(engine.Cursor), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: limit.Token);
+                await jobs.EnqueueAsync(JobType, WriteState(engine), dedupeKey: JobType, maxAttempts: JobAttempts, cancellationToken: limit.Token);
             }
         }
         catch (Exception)
@@ -213,25 +214,38 @@ internal sealed class PushRuleWorker(
         PushLog.RuleReleased(logger);
     }
 
-    internal static string WriteCursor(Guid? cursor) =>
-        cursor is { } value ? JsonSerializer.Serialize(new CursorPayload(value)) : "{}";
+    /// <summary>The ringing rows handed to the next owner at most (a ring past it may be pushed again by the next owner).</summary>
+    internal const int MaxHandedRinging = 5_000;
 
-    internal static Guid? ReadCursor(string? payload)
+    /// <summary>The job's payload: the rule's cursor and the ringing rows already told (their end is told as missed).</summary>
+    internal static string WriteState(PushRuleEngine engine) => WriteState(engine.Cursor, engine.RingingSnapshot(MaxHandedRinging));
+
+    internal static string WriteState(Guid? cursor, IReadOnlyList<(Guid CallId, Guid UserId)> ringing) =>
+        cursor is null && ringing.Count == 0
+            ? "{}"
+            : JsonSerializer.Serialize(new StatePayload(cursor, ringing.Count == 0 ? null : [.. ringing.Select(r => new RingKey(r.CallId, r.UserId))]));
+
+    internal static RuleState ReadState(string? payload)
     {
         if (string.IsNullOrEmpty(payload))
         {
-            return null;
+            return new RuleState(null, []);
         }
 
         try
         {
-            return JsonSerializer.Deserialize<CursorPayload>(payload)?.After;
+            StatePayload? state = JsonSerializer.Deserialize<StatePayload>(payload);
+            return new RuleState(state?.After, [.. (state?.Ringing ?? []).Select(r => (r.C, r.U))]);
         }
         catch (JsonException)
         {
-            return null;
+            return new RuleState(null, []);
         }
     }
 
-    private sealed record CursorPayload(Guid? After);
+    internal sealed record RuleState(Guid? After, IReadOnlyList<(Guid CallId, Guid UserId)> Ringing);
+
+    private sealed record StatePayload(Guid? After, RingKey[]? Ringing);
+
+    private sealed record RingKey(Guid C, Guid U);
 }

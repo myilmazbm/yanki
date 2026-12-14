@@ -118,6 +118,59 @@ public sealed class PushRuleTests
         Assert.Equal(message, engine.Cursor);
     }
 
+    [Fact]
+    public async Task A_message_that_commits_after_a_later_one_was_read_is_pushed_by_the_late_read_once()
+    {
+        var time = new FakeTimeProvider();
+        Guid bob = Guid.NewGuid();
+        var phone = new PushTarget(bob, Guid.NewGuid(), null, "https://notify.example.net/1", new byte[65], new byte[16]);
+        var queue = new ListQueue();
+        var source = new ScriptedSource();
+        var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
+        engine.Reset(Guid.Empty);
+
+        // The older id (made on a node whose clock is behind) commits after the newer one was read.
+        Guid older = Guid.CreateVersion7(time.GetUtcNow());
+        Guid newer = Guid.CreateVersion7(time.GetUtcNow().AddMilliseconds(5));
+        Guid conversation = Guid.NewGuid();
+        source.Next = new MessagePage([Row(newer, conversation, 2, bob)], newer, 1);
+        source.LateIds.AddRange([older, newer]);
+        source.ById[older] = Row(older, conversation, 1, bob);
+
+        await engine.RunPassAsync(CancellationToken.None);
+        await engine.RunPassAsync(CancellationToken.None);
+
+        Assert.Equal([newer, older], queue.Work.Select(w => w.Payload.MessageId!.Value));
+        Assert.Equal(1, engine.LateFound);
+    }
+
+    [Fact]
+    public async Task A_ring_handed_over_with_the_job_is_not_rung_again_and_its_miss_is_told()
+    {
+        var time = new FakeTimeProvider();
+        Guid bob = Guid.NewGuid();
+        Guid call = Guid.NewGuid();
+        Guid conversation = Guid.NewGuid();
+        var phone = new PushTarget(bob, Guid.NewGuid(), null, "https://notify.example.net/1", new byte[65], new byte[16]);
+        var queue = new ListQueue();
+        var source = new ScriptedSource();
+        source.Ringing.Add(new RingingRow(call, conversation, bob, time.GetUtcNow().UtcDateTime.AddSeconds(20), time.GetUtcNow().UtcDateTime));
+        var engine = new PushRuleEngine(source, new ListSubscriptions([phone]), new SetPresence(), queue, new PushMetrics(), time, NullLogger<PushRuleEngine>.Instance);
+
+        // The previous owner told the ring and handed the row over with its cursor.
+        PushRuleWorker.RuleState handed = PushRuleWorker.ReadState(PushRuleWorker.WriteState(Guid.Empty, [(call, bob)]));
+        engine.Reset(handed.After, handed.Ringing);
+        await engine.RunPassAsync(CancellationToken.None);
+        Assert.Empty(queue.Work);
+
+        source.Ringing.Clear();
+        source.Participants.Add(new ParticipantNow(call, bob, CallParticipantState.Missed, conversation, true, false, NotifyLevel.All));
+        await engine.RunPassAsync(CancellationToken.None);
+
+        PushWork work = Assert.Single(queue.Work);
+        Assert.Equal(PushPayloadKind.MissedCall, work.Payload.Kind);
+    }
+
     private static MessageCandidate Row(Guid message, Guid conversation, long seq, Guid recipient) =>
         new(message, conversation, seq, Guid.NewGuid(), ConversationType.Group, null, recipient, NotifyLevel.All);
 
@@ -129,17 +182,39 @@ public sealed class PushRuleTests
 
         public Task<Guid> ReadStartCursorAsync(TimeSpan margin, CancellationToken cancellationToken) => Task.FromResult(Guid.Empty);
 
-        public Task<MessagePage> ReadMessagesAsync(Guid? after, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
+        public List<Guid> LateIds { get; } = [];
+
+        public Dictionary<Guid, MessageCandidate> ById { get; } = [];
+
+        public List<RingingRow> Ringing { get; } = [];
+
+        public List<ParticipantNow> Participants { get; } = [];
+
+        public Task<MessagePage> ReadMessagesAsync(Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
         {
             MessagePage page = Next ?? new MessagePage([], null, 0);
             Next = null;
             return Task.FromResult(page);
         }
 
-        public Task<IReadOnlyList<RingingRow>> ReadRingingAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<RingingRow>>([]);
+        public Task<IReadOnlyList<Guid>> ReadMessageIdsAsync(Guid after, Guid upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken)
+        {
+            IReadOnlyList<Guid> ids = [.. LateIds.Where(id => PushRuleEngine.CompareIds(id, after) > 0 && PushRuleEngine.CompareIds(id, upTo) <= 0)];
+            return Task.FromResult(ids);
+        }
+
+        public Task<MessagePage> ReadMessagesByIdAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken)
+        {
+            List<MessageCandidate> rows = [.. messageIds.Select(id => ById[id])];
+            return Task.FromResult(new MessagePage(rows, rows.LastOrDefault()?.MessageId, rows.Count));
+        }
+
+        public Task<bool> IsRingingAsync(Guid callId, Guid userId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<RingingRow>> ReadRingingAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<RingingRow>>([.. Ringing]);
 
         public Task<IReadOnlyList<ParticipantNow>> ReadParticipantsAsync(IReadOnlyCollection<(Guid CallId, Guid UserId)> rows, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<ParticipantNow>>([]);
+            Task.FromResult<IReadOnlyList<ParticipantNow>>([.. Participants.Where(p => rows.Contains((p.CallId, p.UserId)))]);
 
         public Task<IReadOnlyDictionary<(Guid ConversationId, Guid UserId), long>> ReadLastReadAsync(
             IReadOnlyCollection<(Guid ConversationId, Guid UserId)> memberships, CancellationToken cancellationToken) =>

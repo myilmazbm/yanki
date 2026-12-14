@@ -17,7 +17,7 @@ internal interface IPushQueue
 /// Candidates come from a time-ordered read of new messages (the search feed's pattern; the send path is not touched)
 /// and from the call rows (a row that rings; a person's own row that ended missed, P13). Per device
 /// (docs/protocol.md "Push kuralı (T15 a)"): a subscription of an ended session is never read; a session with an open
-/// connection here gets nothing; while another device of the person is connected anywhere (<see cref="IPushPresence"/>),
+/// connection here gets nothing (one connected to another api node is not known as such: see <see cref="IPushPresence"/>); while another device of the person is connected anywhere (<see cref="IPushPresence"/>),
 /// a message waits <see cref="PushContract.OtherDeviceDelay"/> and is not pushed if read meanwhile; a ring is not delayed
 /// and ignores mute and level; a missed call honours them. Not thread-safe: one pass at a time.
 /// </summary>
@@ -32,6 +32,17 @@ internal sealed class PushRuleEngine(
 {
     /// <summary>A message newer than SQL Server's clock less this is left for the next pass (ids are made before the commit).</summary>
     public static readonly TimeSpan SettleMargin = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The late read's margin on SQL Server's clock (the search feed's two margins): a message that commits after a later
+    /// id was read (an api node's clock behind SQL Server's or another node's, a commit that took longer than
+    /// <see cref="SettleMargin"/>) is found by a second read of the ids behind the cursor once they are this old, and
+    /// pushed then, within the five-second line. A row later still is not pushed.
+    /// </summary>
+    public static readonly TimeSpan LateMargin = TimeSpan.FromSeconds(3);
+
+    /// <summary>Message ids the eager read passed and the late read has not yet; beyond it the late read skips the window.</summary>
+    public const int MaxSeen = 200_000;
 
     /// <summary>The oldest message a new owner still pushes (a cursor older than this starts here instead).</summary>
     public static readonly TimeSpan MaxReplay = TimeSpan.FromMinutes(1);
@@ -53,6 +64,9 @@ internal sealed class PushRuleEngine(
 
     private readonly PriorityQueue<DelayedPush, DateTimeOffset> _delayed = new();
     private readonly Dictionary<(Guid CallId, Guid UserId), TrackedRing> _ringing = [];
+    private readonly HashSet<Guid> _seen = [];
+    private readonly Queue<Guid> _seenOrder = new();
+    private Guid? _settled;
     private long _delayOverflow;
 
     /// <summary>The message id the next read starts after; null before the first pass.</summary>
@@ -61,18 +75,43 @@ internal sealed class PushRuleEngine(
     /// <summary>Pushes waiting for the other-device delay (diagnostic, tests).</summary>
     public int DelayedCount => _delayed.Count;
 
-    /// <summary>Starts over from <paramref name="cursor"/>: nothing delayed, no ringing row followed (a new ownership).</summary>
-    public void Reset(Guid? cursor)
+    /// <summary>Messages the late read found that the eager read had passed, since the last reset (diagnostic, tests).</summary>
+    public long LateFound { get; private set; }
+
+    /// <summary>
+    /// Starts over from <paramref name="cursor"/> (a new ownership): nothing delayed, nothing behind the cursor read again,
+    /// and only the <paramref name="ringing"/> rows the previous owner handed over followed (already told of their ring;
+    /// their end is told as missed if it is).
+    /// </summary>
+    public void Reset(Guid? cursor, IReadOnlyCollection<(Guid CallId, Guid UserId)>? ringing = null)
     {
         Cursor = cursor;
+        _settled = cursor;
+        _seen.Clear();
+        _seenOrder.Clear();
         _delayed.Clear();
         _ringing.Clear();
+        LateFound = 0;
+        DateTimeOffset now = time.GetUtcNow();
+        foreach ((Guid CallId, Guid UserId) key in ringing ?? [])
+        {
+            if (_ringing.Count >= MaxTracked)
+            {
+                break;
+            }
+
+            _ringing[key] = new TrackedRing(now);
+        }
     }
+
+    /// <summary>The ringing rows followed now, at most <paramref name="max"/> (handed to the next owner with the cursor).</summary>
+    public IReadOnlyList<(Guid CallId, Guid UserId)> RingingSnapshot(int max) => [.. _ringing.Keys.Take(max)];
 
     /// <summary>One pass: new messages, the delayed pushes that are due, the call rows. Returns the messages read.</summary>
     public async Task<int> RunPassAsync(CancellationToken cancellationToken)
     {
         int read = await MessagesAsync(cancellationToken);
+        await LateAsync(cancellationToken);
         await DueAsync(cancellationToken);
         await CallsAsync(cancellationToken);
         return read;
@@ -80,34 +119,27 @@ internal sealed class PushRuleEngine(
 
     private async Task<int> MessagesAsync(CancellationToken cancellationToken)
     {
-        Cursor ??= await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
+        if (Cursor is null)
+        {
+            Cursor = await source.ReadStartCursorAsync(SettleMargin, cancellationToken);
+            _settled = Cursor;
+        }
+
         int total = 0;
         for (int page = 0; page < MaxPagesPerPass; page++)
         {
-            MessagePage read = await source.ReadMessagesAsync(Cursor, SettleMargin, MaxReplay, PageSize, cancellationToken);
+            MessagePage read = await source.ReadMessagesAsync(Cursor, null, SettleMargin, MaxReplay, PageSize, cancellationToken);
             if (read.LastMessageId is not { } last)
             {
                 break;
             }
 
             total += read.MessageCount;
-            var reached = new List<MessageCandidate>();
-            foreach (MessageCandidate row in read.Rows)
-            {
-                if (row.RecipientId is { } recipient
-                    && PushRule.MessageReaches(row.Type, row.Level, muted: false, PushRule.Mentions(row.Mentions, recipient, out bool everyone), everyone))
-                {
-                    reached.Add(row);
-                }
-            }
-
-            if (reached.Count > 0)
-            {
-                await DecideMessagesAsync(reached, cancellationToken);
-            }
+            await DecideRowsAsync(read.Rows, cancellationToken);
 
             // The cursor moves only once the page's pushes are decided: a failed pass reads the page again.
             Cursor = last;
+            Remember(read.Rows);
             if (read.MessageCount < PageSize)
             {
                 break;
@@ -115,6 +147,99 @@ internal sealed class PushRuleEngine(
         }
 
         return total;
+    }
+
+    /// <summary>Notes the ids the eager read passed, for the late read; past <see cref="MaxSeen"/> the late read skips them.</summary>
+    private void Remember(IReadOnlyList<MessageCandidate> rows)
+    {
+        foreach (MessageCandidate row in rows)
+        {
+            if (_seen.Add(row.MessageId))
+            {
+                _seenOrder.Enqueue(row.MessageId);
+            }
+        }
+
+        if (_seen.Count > MaxSeen)
+        {
+            _seen.Clear();
+            _seenOrder.Clear();
+            _settled = Cursor;
+        }
+    }
+
+    /// <summary>
+    /// The late read: the ids between the late cursor and the eager cursor that are <see cref="LateMargin"/> old, keys only;
+    /// a message among them the eager read never saw committed late and is decided now (and counted as late).
+    /// </summary>
+    private async Task LateAsync(CancellationToken cancellationToken)
+    {
+        for (int page = 0; page < MaxPagesPerPass; page++)
+        {
+            if (_settled is not { } settled || Cursor is not { } upTo || settled == upTo)
+            {
+                return;
+            }
+
+            IReadOnlyList<Guid> ids = await source.ReadMessageIdsAsync(settled, upTo, LateMargin, MaxReplay, PageSize, cancellationToken);
+            if (ids.Count == 0)
+            {
+                return;
+            }
+
+            List<Guid> late = [.. ids.Where(id => !_seen.Contains(id))];
+            if (late.Count > 0)
+            {
+                MessagePage found = await source.ReadMessagesByIdAsync(late, cancellationToken);
+                await DecideRowsAsync(found.Rows, cancellationToken);
+                LateFound += late.Count;
+                foreach (Guid _ in late)
+                {
+                    metrics.Decision(PushPayloadKind.Message, PushMetrics.Decisions.Late);
+                }
+            }
+
+            _settled = ids[^1];
+            while (_seenOrder.TryPeek(out Guid oldest) && CompareIds(oldest, ids[^1]) <= 0)
+            {
+                _seen.Remove(_seenOrder.Dequeue());
+            }
+
+            if (ids.Count < PageSize)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task DecideRowsAsync(IReadOnlyList<MessageCandidate> rows, CancellationToken cancellationToken)
+    {
+        var reached = new List<MessageCandidate>();
+        var once = new HashSet<(Guid, Guid)>();
+        foreach (MessageCandidate row in rows)
+        {
+            if (row.RecipientId is { } recipient
+                && once.Add((row.MessageId, recipient))
+                && PushRule.MessageReaches(row.Type, row.Level, muted: false, PushRule.Mentions(row.Mentions, recipient, out bool everyone), everyone))
+            {
+                reached.Add(row);
+            }
+        }
+
+        if (reached.Count > 0)
+        {
+            await DecideMessagesAsync(reached, cancellationToken);
+        }
+    }
+
+    /// <summary>The stored (time) order of message ids, which <see cref="Guid.CompareTo(Guid)"/> is not.</summary>
+    internal static int CompareIds(Guid a, Guid b)
+    {
+        Span<byte> x = stackalloc byte[16];
+        Span<byte> y = stackalloc byte[16];
+        a.TryWriteBytes(x, bigEndian: true, out _);
+        b.TryWriteBytes(y, bigEndian: true, out _);
+        return x.SequenceCompareTo(y);
     }
 
     private async Task DecideMessagesAsync(List<MessageCandidate> reached, CancellationToken cancellationToken)
@@ -218,7 +343,7 @@ internal sealed class PushRuleEngine(
             current.Add(key);
             if (!_ringing.ContainsKey(key) && _ringing.Count < MaxTracked)
             {
-                _ringing[key] = new TrackedRing(row.ConversationId, now);
+                _ringing[key] = new TrackedRing(now);
                 fresh.Add(row);
             }
         }
@@ -318,5 +443,5 @@ internal sealed class PushRuleEngine(
 
     private sealed record DelayedPush(Guid UserId, Guid SessionId, Guid ConversationId, Guid MessageId, long Seq, DateTimeOffset Origin);
 
-    private sealed record TrackedRing(Guid ConversationId, DateTimeOffset Since);
+    private sealed record TrackedRing(DateTimeOffset Since);
 }

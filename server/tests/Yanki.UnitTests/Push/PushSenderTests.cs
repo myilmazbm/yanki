@@ -7,6 +7,7 @@ using Microsoft.Extensions.Time.Testing;
 using Yanki.Core.Configuration;
 using Yanki.Core.Push;
 using Yanki.Push;
+using Yanki.Push.Rule;
 using Yanki.Push.Sender;
 
 namespace Yanki.UnitTests.Push;
@@ -23,6 +24,7 @@ public sealed class PushSenderTests
     private readonly FakePushService _service = new();
     private readonly RecordingSubscriptions _subscriptions = new();
     private readonly FakeWebPushKeyStore _keys = new();
+    private readonly RingRows _rows = new();
     private readonly ECDiffieHellman _browser = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
     private readonly byte[] _auth = RandomNumberGenerator.GetBytes(16);
 
@@ -61,6 +63,7 @@ public sealed class PushSenderTests
         PushSender sender = Sender();
         Guid call = Guid.CreateVersion7();
         PushWork work = Work(WebPushPayload.ForIncomingCall(Guid.CreateVersion7(), call)) with { Expires = _time.GetUtcNow().AddSeconds(27.4) };
+        _rows.Ringing.Add((call, work.Target.UserId));
 
         await sender.SendAsync(work, CancellationToken.None);
 
@@ -112,6 +115,27 @@ public sealed class PushSenderTests
         await sender.SendAsync(Work(Message()) with { Attempt = 2 }, CancellationToken.None);
         Assert.Equal(1, sender.RetriesWaiting);
         Assert.Empty(_subscriptions.Gone);
+    }
+
+    [Fact]
+    public async Task A_ring_whose_row_no_longer_rings_is_not_sent_on_its_retry()
+    {
+        _service.AnswerWith(_ => PushDelivery.Answered(503));
+        PushSender sender = Sender();
+        Guid call = Guid.CreateVersion7();
+        PushWork work = Work(WebPushPayload.ForIncomingCall(Guid.CreateVersion7(), call)) with { Expires = _time.GetUtcNow().AddSeconds(30) };
+        _rows.Ringing.Add((call, work.Target.UserId));
+
+        await sender.SendAsync(work, CancellationToken.None);
+        Assert.Single(_service.Records);
+        Assert.Equal(1, sender.RetriesWaiting);
+
+        // Answered on another device before the retry is due: the retry reads the row again and sends nothing.
+        _rows.Ringing.Clear();
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await sender.SendAsync(work with { Attempt = 1 }, CancellationToken.None);
+        Assert.Single(_service.Records);
+        Assert.Equal(2, _rows.Asked);
     }
 
     [Theory]
@@ -200,11 +224,41 @@ public sealed class PushSenderTests
             new PushTransportResolver(options, services.BuildServiceProvider()),
             _keys,
             _subscriptions,
+            _rows,
             Microsoft.Extensions.Options.Options.Create(new ServerOptions { PublicUrl = "https://chat.corp.example" }),
             options,
             new PushMetrics(),
             _time,
             NullLogger<PushSender>.Instance);
+    }
+
+    /// <summary>The ring state the sender reads before each attempt of an incoming call.</summary>
+    private sealed class RingRows : IPushRuleSource
+    {
+        public HashSet<(Guid CallId, Guid UserId)> Ringing { get; } = [];
+
+        public int Asked { get; private set; }
+
+        public Task<bool> IsRingingAsync(Guid callId, Guid userId, CancellationToken cancellationToken)
+        {
+            Asked++;
+            return Task.FromResult(Ringing.Contains((callId, userId)));
+        }
+
+        public Task<Guid> ReadStartCursorAsync(TimeSpan margin, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<MessagePage> ReadMessagesAsync(Guid? after, Guid? upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<Guid>> ReadMessageIdsAsync(Guid after, Guid upTo, TimeSpan margin, TimeSpan maxAge, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<MessagePage> ReadMessagesByIdAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<RingingRow>> ReadRingingAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<ParticipantNow>> ReadParticipantsAsync(IReadOnlyCollection<(Guid CallId, Guid UserId)> rows, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<(Guid ConversationId, Guid UserId), long>> ReadLastReadAsync(
+            IReadOnlyCollection<(Guid ConversationId, Guid UserId)> memberships, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class RecordingSubscriptions : IPushSubscriptionStore

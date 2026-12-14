@@ -69,6 +69,10 @@ public sealed class PushHostTests(YankiDatabaseFixture fixture, ITestOutputHelpe
         Assert.False(phone.Got(service, "message", "messageId", inMuted) || tab.Got(service, "message", "messageId", inMuted));
         Assert.False(phone.Got(service, "message", "messageId", unmentioned));
 
+        // A call to everyone in the channel reaches a member at "all" (the read's other channel branch).
+        Guid everyone = await PushTestNode.SendAsync(aliceWs, channel, ct, new Mentions { Everyone = true });
+        await UntilAsync(() => phone.Got(service, "message", "messageId", everyone), ct);
+
         // A session connected to the node is not pushed to; bob is online now, so the phone waits (ten seconds, unit suite).
         await using (RealtimeTestClient bobTab = await api.ConnectAsync(tabSession.Token, ct))
         {

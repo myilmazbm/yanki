@@ -48,6 +48,7 @@ public sealed class PushMetrics : IDisposable
         public const string Overflow = "overflow";
         public const string NotOperable = "not_operable";
         public const string BadSubscription = "bad_subscription";
+        public const string NotRinging = "not_ringing";
     }
 
     /// <summary>The decisions of <see cref="DecisionsName"/>.</summary>
@@ -58,6 +59,9 @@ public sealed class PushMetrics : IDisposable
         public const string Connected = "connected";
         public const string ReadMeanwhile = "read_meanwhile";
         public const string SessionEnded = "session_ended";
+
+        /// <summary>Counts messages, not devices: one the late read found after the eager read had passed it.</summary>
+        public const string Late = "late";
     }
 
     internal void Attempt(PushPayloadKind kind, string outcome) =>

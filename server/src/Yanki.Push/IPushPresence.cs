@@ -13,6 +13,11 @@ namespace Yanki.Push;
 /// the rule (its connection registry); the mesh carries no session ids. A subscription whose session is connected to
 /// another node is therefore treated like any other device of a connected person: it waits
 /// <c>PushContract.OtherDeviceDelay</c> and gets nothing if the message was read meanwhile.</para>
+/// <para><b>Known gap (open for the lead; docs/protocol.md "Push kuralı", rule 2).</b> The rule says no push goes to a
+/// device with an authenticated connection on <i>any</i> api node. With more than one api node this holds only for
+/// sessions connected to the rule's node: a session connected elsewhere gets a ring and a missed call pushed at once
+/// (they are not delayed), and a message still unread after the ten seconds. Closing it needs either the online session
+/// ids in the mesh's <c>NodePresence</c> (a frozen proto) or a per-session connected marker the rule can read.</para>
 /// <para><b>Stale answers.</b> When the node that holds a person's connections restarts, its peers drop its users at
 /// once (the link closes) and the person counts as offline until their clients reconnect elsewhere and that node's
 /// presence delta arrives (the clients' reconnect backoff, a few seconds): a message in that window is pushed without the
