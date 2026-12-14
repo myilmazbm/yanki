@@ -611,8 +611,9 @@ başlatma, `livekit-server.exe` yüksek öncelikte. Betik idempotent'tir; ikinci
 servisi yeniden oluşturur ve kuralları günceller.
 
 **Durdurma.** WinSW LiveKit'e Ctrl+C gönderir; LiveKit kendi logunda
-`exit requested, shutting down` yazar, oturumları boşaltır ve 0 koduyla çıkar; WinSW onu ancak
-30 sn sonra öldürür. Bunun için `livekit.xml`'de `stopparentprocessfirst` **true** olmalıdır
+`exit requested, shutting down` yazar. Boş bir düğümde hemen 0 koduyla çıkar; bağlı katılımcı varken
+`stoptimeout`'a (30 sn) kadar onların ayrılmasını bekler ve WinSW onu öldürür (aşağıda "Dolu bir düğümü
+durdurmak"). Bunun için `livekit.xml`'de `stopparentprocessfirst` **true** olmalıdır
 (WinSW'nin varsayılanı). Sıra önemlidir: `livekit-server.exe`'nin bir alt süreci vardır,
 konsolunun `conhost.exe`'si. false iken WinSW önce onu öldürür, Ctrl+C artık LiveKit'e
 ulaşamaz ("Failed to attach to console") ve LiveKit boşaltma olmadan hemen öldürülür (çıkış

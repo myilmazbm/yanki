@@ -44,10 +44,11 @@
   </log>
 
   <!-- Must be true (WinSW's default). On stop WinSW then sends LiveKit Ctrl+C: LiveKit logs
-       "exit requested, shutting down" in livekit-service.err.log, drains and exits 0, and
-       WinSW kills it only after stoptimeout. "Drains" means LiveKit waits for connected
-       participants to leave on their own: with one still connected (1.14.0, lab) the stop
-       took the full 30 s and ended in the kill, without room_finished webhooks. The order matters: livekit-server.exe has a
+       "exit requested, shutting down" in livekit-service.err.log. On an empty node it exits
+       0 at once; with participants connected it waits for them to leave on their own until
+       stoptimeout and is then killed: with one still connected (1.14.0, lab) the stop took
+       the full 30 s, the participant was told nothing and no participant_left or
+       room_finished webhook was sent (docs/operations.md, stopping a busy node). The order matters: livekit-server.exe has a
        child, the conhost.exe of its console. With false WinSW stops that child first,
        killing conhost; Ctrl+C can then no longer reach LiveKit ("Failed to attach to
        console") and LiveKit is killed at once, exit -1, no drain (measured on a lab VM
