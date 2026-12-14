@@ -147,11 +147,10 @@
 
 .PARAMETER RelayClientThumbprints
     Push relay only: thumbprints of the inner nodes' certificates (their Yanki:Cluster:Certificate)
-    the relay accepts. Pins work without a reachable CA, the usual case in a DMZ.
-
-.PARAMETER RelayClientSubjects
-    Push relay only: exact subjects of the inner nodes' certificates the relay accepts; counts only
-    with a chain (and its revocation lists) that validates on the relay.
+    the relay accepts. The script accepts pins only: a subject counts only with a known revocation
+    status, and the relay's firewall (below) lets yanki.exe out on TCP 443 only, so it cannot fetch
+    a revocation list (usually http://, port 80). Subjects are set by hand, with a revocation path
+    opened by hand (docs/operations.md section 19.1).
 
 .PARAMETER RelayPort
     Push relay only: the relay port (Yanki:Push:Relay:Port). Default 9445.
@@ -172,7 +171,9 @@
     Do not touch the firewall.
 
 .PARAMETER SkipDoctor
-    Do not run `yanki doctor` at the end.
+    Do not run `yanki doctor` at the end. On a push relay doctor's push-relay row reaches the
+    internet (a name lookup and a TLS handshake on TCP 443 with each allowed push host, nothing
+    sent): give -SkipDoctor where that egress is not granted yet.
 
 .PARAMETER SkipMigrate
     Do not run `yanki migrate`. For sites where a DBA applies the schema.
@@ -274,7 +275,6 @@ param(
     [string[]] $MeshRemoteAddress = @('LocalSubnet'),
     [string] $RelayCertificateThumbprint = '',
     [string[]] $RelayClientThumbprints = @(),
-    [string[]] $RelayClientSubjects = @(),
     [ValidateRange(1, 65535)][int] $RelayPort = 9445,
     [string] $RelayListenAddress = '',
     [string[]] $RelayRemoteAddress = @(),
@@ -758,7 +758,6 @@ function Write-YankiConfig {
     $rendered = $rendered.Replace('__RELAY_LISTEN_ADDRESS__', $(if ($RelayListenAddress) { '"' + (ConvertTo-JsonScalar $RelayListenAddress) + '"' } else { 'null' }))
     $rendered = $rendered.Replace('__RELAY_CERT_THUMBPRINT__', (ConvertTo-JsonScalar $RelayCertificateThumbprint))
     $rendered = $rendered.Replace('__RELAY_CLIENT_THUMBPRINTS__', (ConvertTo-JsonArrayList $RelayClientThumbprints))
-    $rendered = $rendered.Replace('__RELAY_CLIENT_SUBJECTS__', (ConvertTo-JsonArrayList $RelayClientSubjects))
     if ($FileShare) {
         $rendered = $rendered -replace '"ShareUnc":\s*""', ('"ShareUnc": "' + (ConvertTo-JsonScalar $FileShare) + '"')
     }
@@ -864,7 +863,6 @@ if ($EnableMesh) {
 $relayOnly = ($Roles.Count -eq 1 -and $Roles[0] -eq 'push-relay')
 $RelayClientThumbprints = @(Split-List -Value $RelayClientThumbprints -Separators ',;' |
     ForEach-Object { ($_ -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() })
-$RelayClientSubjects = @(Split-List -Value $RelayClientSubjects -Separators ';')
 $RelayCertificateThumbprint = ($RelayCertificateThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
 $RelayRemoteAddress = @(Split-List -Value $RelayRemoteAddress -Separators ',;')
 $PushAllowedHosts = @(Split-List -Value $PushAllowedHosts -Separators ',;' | ForEach-Object { $_.ToLowerInvariant() })
@@ -886,7 +884,7 @@ if ($relayOnly) {
         throw '-Roles push-relay needs -RelayRemoteAddress (the inner nodes allowed to reach the relay port), or -SkipFirewall.'
     }
 }
-elseif ($PSBoundParameters.ContainsKey('RelayCertificateThumbprint') -or $RelayClientThumbprints.Count -gt 0 -or $RelayClientSubjects.Count -gt 0) {
+elseif ($PSBoundParameters.ContainsKey('RelayCertificateThumbprint') -or $RelayClientThumbprints.Count -gt 0) {
     Write-Warning ('The -Relay* parameters render a push relay only with -Roles push-relay; on a combined node set Yanki:Push:Relay ' +
         'in appsettings.json by hand (docs/operations.md section 19).')
 }
@@ -931,8 +929,8 @@ if ($renderConfig) {
         if ($RelayCertificateThumbprint.Length -ne 40) {
             throw '-Roles push-relay needs -RelayCertificateThumbprint (40 hex digits): a LocalMachine\My certificate for TLS server authentication.'
         }
-        if ($RelayClientThumbprints.Count -eq 0 -and $RelayClientSubjects.Count -eq 0) {
-            throw '-Roles push-relay needs -RelayClientThumbprints or -RelayClientSubjects: the inner nodes it serves.'
+        if ($RelayClientThumbprints.Count -eq 0) {
+            throw '-Roles push-relay needs -RelayClientThumbprints: the inner nodes it serves (pins: the relay cannot fetch revocation lists, docs/operations.md section 19.1).'
         }
         foreach ($thumb in $RelayClientThumbprints) {
             if ($thumb.Length -ne 40) { throw "-RelayClientThumbprints entry '$thumb' is not a 40-hex-digit SHA-1 thumbprint." }
@@ -971,7 +969,7 @@ if ($renderConfig) {
         Write-Host "  Mesh            port $MeshPort, cluster $ClusterId, $($MeshPeerThumbprints.Count) pinned peer(s), $($MeshPeerSubjects.Count) peer subject(s)"
     }
     if ($relayOnly) {
-        Write-Host "  Push relay      port $RelayPort on $(if ($RelayListenAddress) { $RelayListenAddress } else { 'every address' }), $($RelayClientThumbprints.Count) pinned inner node(s), $($RelayClientSubjects.Count) subject(s); push hosts $($PushAllowedHosts -join ', ')"
+        Write-Host "  Push relay      port $RelayPort on $(if ($RelayListenAddress) { $RelayListenAddress } else { 'every address' }), $($RelayClientThumbprints.Count) pinned inner node(s); push hosts $($PushAllowedHosts -join ', ')"
     }
 }
 Write-Host ''
@@ -1115,7 +1113,7 @@ else {
     $bound = $PSBoundParameters
     $notApplied = @('Urls', 'PublicUrl', 'SqlConnectionString', 'CertificateThumbprint', 'Roles', 'NodeId', 'FileShare',
         'EnableMesh', 'ClusterId', 'MeshPort', 'MeshCertificateThumbprint', 'MeshPeerThumbprints', 'MeshPeerSubjects',
-        'RelayCertificateThumbprint', 'RelayClientThumbprints', 'RelayClientSubjects', 'RelayPort', 'RelayListenAddress', 'PushAllowedHosts' |
+        'RelayCertificateThumbprint', 'RelayClientThumbprints', 'RelayPort', 'RelayListenAddress', 'PushAllowedHosts' |
         Where-Object { $bound.ContainsKey($_) })
     if ($notApplied.Count -gt 0) {
         Write-Warning ("Not applied, because the existing $ConfigPath was kept: " +
@@ -1285,6 +1283,10 @@ if ($SkipDoctor) {
 elseif ($PSCmdlet.ShouldProcess($exePath, 'Run yanki doctor')) {
     Write-Host ''
     Write-Host "--- yanki doctor ---"
+    if ($relayOnly) {
+        Write-Host ('doctor   the push-relay row reaches the internet: a name lookup and a TLS handshake on TCP 443 with each ' +
+            'allowed push host, nothing sent (-SkipDoctor where that egress is not granted).')
+    }
     & $exePath doctor --data-dir $DataDir
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "yanki doctor exited with $LASTEXITCODE. The node is installed but not healthy; see $LogsDir."

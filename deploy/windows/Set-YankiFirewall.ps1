@@ -25,6 +25,12 @@
     host name: limiting the destinations to the push services' names is the DMZ firewall's
     or proxy's work (docs/operations.md section 19).
 
+    Windows builds certificate chains inside the calling process: revocation list and AIA
+    fetches and the automatic download of a missing root certificate (usually http://, port
+    80) come from yanki.exe and meet the block rule. So the relay recognises inner nodes by
+    pinned thumbprints only, and the push services' root certificates must already be in
+    LocalMachine\Root (docs/operations.md sections 19.1 and 19.2).
+
     Every rule is named "Yanki - <purpose>" and grouped under "Yanki", so
     `Get-NetFirewallRule -Group Yanki` shows the complete footprint and
     -Remove cleans it up without touching anything else. This script is the only
