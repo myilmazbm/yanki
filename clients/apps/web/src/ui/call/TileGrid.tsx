@@ -22,8 +22,10 @@ import type { Area } from './tileLayout.ts';
 
 /**
  * The narrowest a tile gets before a page holds fewer tiles, in rem (so it follows the person's
- * font size): enough for a face and a name. A layout bound, not a theme value; the strip's small
- * tiles have this width.
+ * font size): enough for a face and a name; the strip's small tiles have this width. It decides
+ * how many videos a page holds (T9). A literal size, which the kit's rule keeps in the tokens:
+ * not yet reviewed as an exception. A token (`--yk-size-tile-min` in the tokens package, read
+ * here with the box's other measures) or an entry among the reviewed exceptions is the lead's call.
  */
 const MIN_TILE_REM = 10;
 
