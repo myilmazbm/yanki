@@ -34,12 +34,38 @@ public static class MeetingsRegistration
         services.TryAddSingleton<SqlMeetingStore>();
         services.TryAddSingleton<CallMembershipWatch>();
         services.AddHostedServiceForRole<CallMembershipService>(NodeRole.Api);
+        Wrap(services, sink);
+        return services;
+    }
+
+    /// <summary>
+    /// Puts <paramref name="sink"/> in place of the node's own event sink behind the membership step's wrapper, for a host
+    /// that replaces the node's sink after the modules registered (a test host with an in-memory store, m5-integration):
+    /// the wrapper is kept, so the membership step stays wired and <see cref="CallMembershipService"/> starts.
+    /// </summary>
+    internal static void ReplaceNodeSink(IServiceCollection services, IChatEventSink sink)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(sink);
+        services.RemoveAll<IChatEventSink>();
+        var descriptor = ServiceDescriptor.Singleton(sink);
+        if (services.Any(static d => d.ServiceType == typeof(MeetingsMarker)))
+        {
+            Wrap(services, descriptor);
+        }
+        else
+        {
+            services.Add(descriptor);
+        }
+    }
+
+    private static void Wrap(IServiceCollection services, ServiceDescriptor sink)
+    {
         services.Remove(sink);
         services.Add(ServiceDescriptor.Describe(
             typeof(IChatEventSink),
             sp => new CallMembershipSink(Inner(sp, sink), sp.GetRequiredService<CallMembershipWatch>()),
             sink.Lifetime));
-        return services;
     }
 
     private static IChatEventSink Inner(IServiceProvider services, ServiceDescriptor sink) =>

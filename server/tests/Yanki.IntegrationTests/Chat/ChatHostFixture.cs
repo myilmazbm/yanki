@@ -58,7 +58,10 @@ public sealed class ChatHostFixture : IDisposable
         Replace<IChatMessageWriter>(services, store);
         Replace<IReadCursorWriter>(services, store);
         Replace<IConversationMembership>(services, store);
-        Replace<IChatEventSink>(services, store);
+
+        // M5 (m5-integration): the product's call module wraps the node's sink (P19's membership step); the store takes
+        // the node sink's place behind that wrapper.
+        Yanki.Server.Endpoints.Meetings.MeetingsRegistration.ReplaceNodeSink(services, store);
     }
 
     /// <summary>Authenticates from <see cref="AdminHostFixture.SessionHeader"/> instead of a session token.</summary>

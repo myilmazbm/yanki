@@ -9,7 +9,7 @@ namespace Yanki.Push;
 /// </summary>
 public sealed class PushMetrics : IDisposable
 {
-    /// <summary>The meter's name (m5-integration adds it to the shared list of instruments).</summary>
+    /// <summary>The meter's name (in the shared list: <c>YankiInstruments.Meters.Push</c>).</summary>
     public const string MeterName = Core.Diagnostics.YankiInstruments.Meters.Push;
 
     /// <summary><c>yanki.push.attempts</c>: one per request handed to the transport, or dropped before it, by outcome.</summary>
