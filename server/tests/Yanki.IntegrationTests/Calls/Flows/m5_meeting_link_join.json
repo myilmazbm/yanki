@@ -1,0 +1,84 @@
+{
+  "format": 2,
+  "featureLevel": 5,
+  "description": "M5 (T9, K9, P4; \"Toplantılar (T9, K9)\"). A signed-in person opens a meeting by link: 201, the creator is its host and is handed the link's secret. Somebody of the organisation without the secret learns nothing: a wrong secret and a read are the 404 of a call that does not exist. The right secret takes a participant's seat, and the secret is given back to the person now inside. Written by m5-meetings (kept next to its tests until m5-integration moves it to api/fixtures/chat).",
+  "actors": {
+    "alice": { "user": "alice" },
+    "bob": { "user": "bob" },
+    "carol": { "user": "carol" }
+  },
+  "seed": {
+    "users": ["alice", "bob", "carol"]
+  },
+  "steps": [
+    {
+      "actor": "alice",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/meetings",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052001", "title": "Planning" }
+      },
+      "response": {
+        "status": 201,
+        "json": {
+          "call": {
+            "id": "{{bind:meeting}}",
+            "kind": "CALL_KIND_MEETING",
+            "state": "CALL_STATE_ACTIVE",
+            "version": "…",
+            "startedBy": "{{user:alice}}",
+            "startedAt": "…",
+            "answeredAt": "…",
+            "conversationId": "{{absent}}",
+            "title": "Planning",
+            "secret": "{{bind:secret}}",
+            "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "host", "requestId": "0190f0a1-0000-7000-8000-700000052001" }
+          },
+          "media": { "url": "…", "token": "…" },
+          "serverTime": "…"
+        }
+      }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:meeting}}/join",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052002", "secret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+      },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "carol",
+      "dir": "http",
+      "request": { "method": "GET", "path": "/api/v1/calls/{{ref:meeting}}" },
+      "response": { "status": 404, "json": { "title": "…", "status": 404, "code": "not_found" } }
+    },
+    {
+      "actor": "bob",
+      "dir": "http",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/calls/{{ref:meeting}}/join",
+        "json": { "requestId": "0190f0a1-0000-7000-8000-700000052003", "secret": "{{ref:secret}}" }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "call": {
+            "id": "{{ref:meeting}}",
+            "kind": "CALL_KIND_MEETING",
+            "state": "CALL_STATE_ACTIVE",
+            "title": "Planning",
+            "secret": "{{ref:secret}}",
+            "seat": { "state": "CALL_PARTICIPANT_STATE_JOINED", "role": "participant", "requestId": "0190f0a1-0000-7000-8000-700000052003" }
+          },
+          "media": { "url": "…", "token": "…" },
+          "serverTime": "…"
+        }
+      }
+    }
+  ]
+}
