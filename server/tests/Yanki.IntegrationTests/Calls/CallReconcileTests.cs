@@ -213,6 +213,55 @@ public sealed class CallReconcileTests(YankiDatabaseFixture fixture) : IClassFix
         Assert.Equal(0, (await kit.Reconcile.PassAsync(NoGhosts, Ct)).Differences);
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_viewer_promoted_while_the_pass_runs_keeps_publishing()
+    {
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        (Guid conversation, Guid[] people, Guid[] sessions) = await kit.ConversationAsync(3, Ct);
+        DateTime now = kit.Transitions.Now();
+        CallSnapshot webinar = await kit.PlaceAsync((await kit.Store.CreateAsync(
+            new NewCall(CallKind.Meeting, conversation, people[0], Guid.NewGuid(), sessions[0], null, true, null, null, [], now), Ct)).Call, Ct);
+        await kit.ActAsync(webinar, people[1], new CallJoinEvent(people[1], Guid.NewGuid(), sessions[1]), Ct);
+        await kit.ActAsync(webinar, people[2], new CallJoinEvent(people[2], Guid.NewGuid(), sessions[2]), Ct);
+        (MediaRoomRef room, FakeLiveKitNode node) = Room(kit, webinar);
+        string roomName = MediaNames.RoomName(webinar.CallId);
+        foreach (Guid person in people)
+        {
+            await JoinAsync(kit, node, room, person);
+        }
+
+        // people[1] is promoted after the pass's SQL read and before its listing; people[2] after the guard's own read
+        // and before its switch reaches the node. Neither promotion is undone.
+        int stage = 0;
+        node.BeforeAnswer = async method =>
+        {
+            if (stage == 0 && method == "ListRooms")
+            {
+                stage = 1;
+                await kit.ActAsync(webinar, people[0], new CallSetCohostEvent(people[0], people[1], Cohost: true), Ct);
+                stage = 2;
+            }
+            else if (stage == 2 && method == "UpdateParticipant")
+            {
+                stage = 3;
+                await kit.ActAsync(webinar, people[0], new CallSetCohostEvent(people[0], people[2], Cohost: true), Ct);
+            }
+        };
+
+        ReconcileResult result = await kit.Reconcile.PassAsync(NoGhosts, Ct);
+        node.BeforeAnswer = null;
+        Assert.Equal(3, stage);
+        Assert.Equal(0, result.Differences);
+        Assert.All(node.Participants(roomName), p => Assert.True(p.CanPublish, p.Identity));
+        CallSnapshot after = (await kit.Store.ReadAsync(webinar.CallId, Ct))!;
+        Assert.Equal((CallParticipantRole.Cohost, CallParticipantRole.Cohost), (after.SeatOf(people[1])!.Role, after.SeatOf(people[2])!.Role));
+
+        // The class shares one database and every kit names its nodes alike: a live call left behind would be "missing" on
+        // the next test's node and made again there.
+        await kit.ActAsync(webinar, people[0], new CallEndEvent(people[0]), Ct);
+    }
+
     private static (MediaRoomRef Room, FakeLiveKitNode Node) Room(CallJobsKit kit, CallSnapshot call)
     {
         var room = new MediaRoomRef(call.MediaNode!, call.MediaRoomId!, call.CallId);

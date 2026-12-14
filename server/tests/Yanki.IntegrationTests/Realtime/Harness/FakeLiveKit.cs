@@ -209,6 +209,12 @@ public sealed class FakeLiveKitNode
     /// <summary>Refuses every connection.</summary>
     public bool IsDead { get; private set; }
 
+    /// <summary>
+    /// Run with the method's name before a room service call is answered (a test's way to commit something between a
+    /// reader's SQL read and its listing).
+    /// </summary>
+    public Func<string, Task>? BeforeAnswer { get; set; }
+
     /// <summary>Every room service call seen, by method name.</summary>
     public ConcurrentQueue<string> Calls { get; } = new();
 
@@ -391,6 +397,11 @@ public sealed class FakeLiveKitNode
 
         string method = path[prefix.Length..];
         Calls.Enqueue(method);
+        if (BeforeAnswer is { } before)
+        {
+            await before(method);
+        }
+
         string? auth = request.Headers.Authorization is { Scheme: "Bearer" } header ? header.Parameter : null;
         JsonObject? claims = auth is null ? null : FakeLiveKit.Verify(auth, Key, _owner.Time.GetUtcNow(), out _);
         if (claims is null)

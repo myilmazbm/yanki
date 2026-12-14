@@ -51,8 +51,9 @@ namespace Yanki.Server.CallJobs;
 /// (P20, below).</para>
 /// <para><b>P28's second guard.</b> A webinar viewer's seat whose listed connection may publish
 /// (<see cref="MediaParticipantListing.CanPublish"/>) has publishing switched off (<see cref="IMediaRooms.SetCanPublishAsync"/>),
-/// counted and logged (5113). It should never happen once a demotion drops the person and re-admits them with a viewer's
-/// token; if it does, somebody got in with an old publisher's token.</para>
+/// counted and logged (5113), after the seat is read again (a promotion that committed since step 1 is not undone). It
+/// should never happen once a demotion drops the person and re-admits them with a viewer's token; if it does, somebody got
+/// in with an old publisher's token.</para>
 /// <para><b>P20.</b> A live call never placed and with no ring deadline (a meeting whose start died before its placement)
 /// is ended as failed once older than <see cref="UnplacedLimit"/>; a ringing one is the ring pass's (its deadline).</para>
 /// </remarks>
@@ -370,11 +371,7 @@ internal sealed class CallReconcilePass(
                     // second guard: a viewer's seat whose connection may publish has publishing switched off again.
                     if (seat.Role == CallParticipantRole.Viewer && participant.CanPublish)
                     {
-                        await rooms.SetCanPublishAsync(new MediaRoomRef(node, room.RoomId, call.CallId), user, canPublish: false, cancellationToken);
-                        result.Differences++;
-                        metrics.Action("viewer_publish_off");
-                        Guid callId = call.CallId;
-                        CallJobsLog.ViewerCouldPublish(logger, callId, node);
+                        await GuardViewerAsync(rooms, call.CallId, node, room.RoomId, user, participant.MediaSessionId, now, result, cancellationToken);
                     }
 
                     continue;
@@ -406,6 +403,51 @@ internal sealed class CallReconcilePass(
             string error = ex.GetType().Name;
             CallJobsLog.DifferenceFailed(logger, callId, node, error);
         }
+    }
+
+    /// <summary>
+    /// P28's second guard for one listed connection. Step 1's snapshot is older than the listing: a viewer promoted to co-host
+    /// meanwhile (role written first, publishing switched on after) would otherwise lose publishing for good, since nothing
+    /// switches it on again. So the seat is read again before the switch, and once more after it: a promotion that committed
+    /// between the two reads may have switched publishing on before ours switched it off, and gets it back.
+    /// </summary>
+    private async Task GuardViewerAsync(
+        IMediaRooms rooms, Guid callId, string node, string roomId, Guid user, string mediaSessionId, DateTime now, ReconcileResult result,
+        CancellationToken cancellationToken)
+    {
+        if (await ReadSeatAsync(callId, node, roomId, user, mediaSessionId, now, cancellationToken) is not { Role: CallParticipantRole.Viewer })
+        {
+            return;
+        }
+
+        var roomRef = new MediaRoomRef(node, roomId, callId);
+        await rooms.SetCanPublishAsync(roomRef, user, canPublish: false, cancellationToken);
+        if (await ReadSeatAsync(callId, node, roomId, user, mediaSessionId, now, cancellationToken) is { Role: CallParticipantRole.Cohost or CallParticipantRole.Host })
+        {
+            await rooms.SetCanPublishAsync(roomRef, user, canPublish: true, cancellationToken);
+            return;
+        }
+
+        result.Differences++;
+        metrics.Action("viewer_publish_off");
+        CallJobsLog.ViewerCouldPublish(logger, callId, node);
+    }
+
+    /// <summary>The person's seat as SQL holds it now, if it is still joined in this room with this listed connection.</summary>
+    private async Task<CallSeat?> ReadSeatAsync(
+        Guid callId, string node, string roomId, Guid user, string mediaSessionId, DateTime now, CancellationToken cancellationToken)
+    {
+        if (await store.ReadAsync(callId, cancellationToken) is not { IsLive: true } call ||
+            !string.Equals(call.MediaNode, node, StringComparison.Ordinal) ||
+            !string.Equals(call.MediaRoomId, roomId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return call.SeatOf(user) is { State: CallParticipantState.Joined } seat &&
+            (string.Equals(seat.MediaSessionId, mediaSessionId, StringComparison.Ordinal) || IsConnecting(seat, now))
+            ? seat
+            : null;
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
