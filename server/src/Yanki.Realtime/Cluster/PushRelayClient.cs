@@ -113,7 +113,8 @@ public sealed class PushRelayClient : IPushTransport, IDisposable
             }
 
             long elapsed = ElapsedMs(started);
-            PushRelayClientLog.Delivered(_logger, suffix, delivery.StatusCode, elapsed);
+            int status = delivery.StatusCode;
+            PushRelayClientLog.Delivered(_logger, suffix, status, elapsed);
             return delivery;
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.Cancelled && cancellationToken.IsCancellationRequested)
