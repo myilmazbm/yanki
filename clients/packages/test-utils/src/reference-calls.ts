@@ -622,6 +622,8 @@ export class ReferenceCalls {
   /** P1: the session behind seats ended (sign-out, revocation): the server takes them out. */
   sessionEnded(token: string): void {
     for (const call of [...this.calls.values()]) {
+      if (![...call.rows.values()].some((r) => r.state === 'joined' && r.session === token))
+        continue;
       this.expireIfDue(call);
       if (call.state === 'ended') continue;
       for (const row of [...call.rows.values()])
