@@ -1250,6 +1250,25 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   eklediği ifadeyle birlikte; (3) vekil testinin düşmesi kendi küçük paketine verilir (`m5-proxy-flake`: test mi ürün
   mü yarışıyor). *Birleştirmede:* iki düğüm arasında çaldıran push testi yerleşmiş arama ekler (kural artık başkasını
   görmez); testi bir önce birleşen paket yazmıştı.
+- **`m5-web-surfaces` birleşti (2026-12-14).** Konuşma başlığında "ara" (birebirde ve zil sınırı içindeki grupta)
+  ve "toplantı başlat" (her grup ve kanalda); arama sürerken "dön", "yanıtla", "buraya al" ya da "katıl"; zaman
+  çizelgesinin üstünde süren aramanın bandı (ne olduğu, ne zamandan beri sürdüğü, bu cihazda mı başka cihazda mı;
+  buraya almak basmadan önce söylenir); okunabilen kartta "geri ara". Bant gelip giderken ekrandaki satırlar yerinden
+  oynamaz (listenin sonunda da; yalnız jsdom'da sınandı, gerçek tarayıcıda `m5-e2e-media` bakar). Konuşma başına aynı
+  anda tek başlatma ya da katılma; "çaldırma izinli değil" yanıtı toplantı teklifine döner; öteki her ret iki dilde bir
+  cümledir. Parça yüklenmeden, düzey 5'in altında ve arama duyurulmamışken hiçbir şey çizilmez. Zil paketinin üç
+  maddesi kuruldu (kabukta sayfa bildirimi yok; "arıyor" ve "gelen arama"; zil bildirim anahtarına bağlı değil).
+  İstemci denetimlerinin tamamı ve 45 web akışı paketin ucunda geçti; birleşik ağaçta biçim, tür, lint ve web'in 385
+  testi geçti. Okuyucunun beş bulgusundan dördü düzeltildi. *Liderin kararları:* (1) **ilk yük 249,77 / 250 kB; kalan
+  0,23 kB'dir.** Devralma sorusunun taşınması 0,8 değil 0,06 kB açtı: liderin zil paketi için yaptığı ayrım yanlıştı,
+  payın gerisi sekmelerin "arama sürüyor" yanıtıdır ve ilk yükte kalmak zorundadır. Kapı yükseltilmez. M5'in kalan
+  hiçbir paketi ilk yüke bir şey koymaz (arama penceresi, toplantı görünümü ve push'un kalanı boşta yüklenen ya da
+  kendi parçalarındadır); M5 kapanmadan ilk yükte yer açan bir paket koşar (`m5-web-diet`: hedef en az 3 kB; M6'nın
+  da yere ihtiyacı olacak). (2) Boşta yüklenen arama parçasının bütçesi 25 kB'dir (ölçülen 23,32). (3) Grubun
+  çaldırılıp çaldırılamayacağı üye sayısına bağlıdır ve konuşma görünümü sayıyı taşımaz: istemci, açılan her grup
+  için oturumda bir kez üye listesini okur (başarısız ilk okumayı bir kez yineler, bilinen sayıyı korur). Sayının
+  eşitleme satırına eklenmesi sıcak yola ve sözleşmeye dokunur: M5'te yapılmaz, M7'nin izleme listesine yazıldı.
+  (4) Türkçede başlık düğmesinin adı "Arama başlat (çaldır)"dır ("Ara" aramanın da adıdır).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
