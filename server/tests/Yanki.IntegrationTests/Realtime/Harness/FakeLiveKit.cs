@@ -150,7 +150,7 @@ public sealed class FakeLiveKit : IDisposable
             }
 
             await Task.Yield();
-            return await node.AnswerAsync(request, request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken));
+            return await node.AnswerAsync(request, request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken), cancellationToken);
         }
     }
 }
@@ -210,10 +210,10 @@ public sealed class FakeLiveKitNode
     public bool IsDead { get; private set; }
 
     /// <summary>
-    /// Run with the method's name before a room service call is answered (a test's way to commit something between a
-    /// reader's SQL read and its listing).
+    /// Run with the method's name and the request's cancellation before a room service call is answered (a test's way to
+    /// commit something between a reader's SQL read and its listing, or to make the node slow).
     /// </summary>
-    public Func<string, Task>? BeforeAnswer { get; set; }
+    public Func<string, CancellationToken, Task>? BeforeAnswer { get; set; }
 
     /// <summary>Every room service call seen, by method name.</summary>
     public ConcurrentQueue<string> Calls { get; } = new();
@@ -386,7 +386,7 @@ public sealed class FakeLiveKitNode
         return Event(eventName, fakeRoom, participant, null);
     }
 
-    internal async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, byte[] body)
+    internal async Task<HttpResponseMessage> AnswerAsync(HttpRequestMessage request, byte[] body, CancellationToken cancellationToken)
     {
         const string prefix = "/twirp/livekit.RoomService/";
         string path = request.RequestUri!.AbsolutePath;
@@ -399,7 +399,7 @@ public sealed class FakeLiveKitNode
         Calls.Enqueue(method);
         if (BeforeAnswer is { } before)
         {
-            await before(method);
+            await before(method, cancellationToken);
         }
 
         string? auth = request.Headers.Authorization is { Scheme: "Bearer" } header ? header.Parameter : null;

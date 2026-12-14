@@ -101,6 +101,37 @@ public sealed class CallLocateTests(YankiDatabaseFixture fixture) : IClassFixtur
         Assert.DoesNotContain(OtherOf(kit, node).Rooms, r => r.Name == MediaNames.RoomName(meeting.CallId));
     }
 
+    [RequiresSqlServerFact]
+    public async Task A_slow_node_holds_a_locate_no_longer_than_the_query_limit_and_its_answer_is_remembered_from_the_end()
+    {
+        await using var kit = new CallJobsKit(fixture, liveKit: true);
+        await kit.ProbeAsync();
+        (CallSnapshot meeting, Guid[] people, Guid[] requests, Guid[] sessions) = await MeetingOfAsync(kit, 2);
+        FakeLiveKitNode node = NodeOf(kit, meeting);
+        CallRequests calls = Requests(kit);
+        int queries = Queries(node);
+
+        // The node takes as long as the whole remembered window to answer the room's query: past the query limit the
+        // locate gives up waiting (no verdict) and answers with the recorded place, without the room service's retry.
+        node.BeforeAnswer = async (method, token) =>
+        {
+            if (method == "ListRooms")
+            {
+                fixture.Clock.Advance(CallRoomCheck.Remember);
+                await Task.Delay(Timeout.Infinite, token);
+            }
+        };
+        Results<Ok<CallJoinResponse>, ProblemHttpResult> answer = await LocateAsync(calls, meeting.CallId, people[1], sessions[1], requests[1]);
+        node.BeforeAnswer = null;
+        Assert.EndsWith("/" + meeting.MediaNode, Assert.IsType<Ok<CallJoinResponse>>(answer.Result).Value!.Media.Url, StringComparison.Ordinal);
+        Assert.Equal(queries + 1, Queries(node));
+
+        // The window counts from the run's end, not its start: the next locate is answered without a query.
+        Assert.IsType<Ok<CallJoinResponse>>((await LocateAsync(calls, meeting.CallId, people[0], sessions[0], requests[0])).Result);
+        Assert.Equal(queries + 1, Queries(node));
+        Assert.Equal((meeting.MediaNode, meeting.MediaRoomId), Placement((await kit.Store.ReadAsync(meeting.CallId, Ct))!));
+    }
+
     [RequiresSqlServerTheory]
     [InlineData(true)]
     [InlineData(false)]

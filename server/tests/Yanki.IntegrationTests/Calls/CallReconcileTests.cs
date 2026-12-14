@@ -234,7 +234,7 @@ public sealed class CallReconcileTests(YankiDatabaseFixture fixture) : IClassFix
         // people[1] is promoted after the pass's SQL read and before its listing; people[2] after the guard's own read
         // and before its switch reaches the node. Neither promotion is undone.
         int stage = 0;
-        node.BeforeAnswer = async method =>
+        node.BeforeAnswer = async (method, _) =>
         {
             if (stage == 0 && method == "ListRooms")
             {

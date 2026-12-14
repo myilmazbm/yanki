@@ -442,13 +442,22 @@ internal sealed class CallRequests
         }
 
         string? found;
-        try
+        using (var limit = new CancellationTokenSource(CallRoomCheck.QueryLimit, _time))
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token))
         {
-            found = await rooms.RoomIdAsync(basis.NodeName, callId, cancellationToken);
-        }
-        catch (MediaNodeUnavailableException)
-        {
-            return new CallRoomVerdict(CallRoomState.Unknown, basis);
+            try
+            {
+                found = await rooms.RoomIdAsync(basis.NodeName, callId, linked.Token);
+            }
+            catch (MediaNodeUnavailableException)
+            {
+                return new CallRoomVerdict(CallRoomState.Unknown, basis);
+            }
+            catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // A node slow to answer one query: no verdict, and locate does not wait for the room service's retry.
+                return new CallRoomVerdict(CallRoomState.Unknown, basis);
+            }
         }
 
         if (string.Equals(found, basis.RoomId, StringComparison.Ordinal))

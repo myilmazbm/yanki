@@ -12,17 +12,24 @@ namespace Yanki.Server.CallJobs;
 /// clients costs the node one query and everyone is sent to the same place.
 /// </summary>
 /// <remarks>
-/// <para>An entry is reused while it is younger than <see cref="Remember"/> and answers the placement the request read:
+/// <para>An entry is reused while its run is still going, or finished less than <see cref="Remember"/> ago, and answers
+/// the placement the request read:
 /// the placement it was run for, or the placement its run put in force (a client that read the call after the repair).
 /// A request that read another placement runs its own check. The run is not the request's: it is bounded by
 /// <see cref="RunLimit"/>, and a request that is cancelled stops waiting without stopping it.</para>
+/// <para>The query is the request's latency: a node that is slow but still marked healthy must not hold every locate for
+/// the room service's two attempts. The query has <see cref="QueryLimit"/>; past it the verdict is unknown and locate
+/// answers as it did before P29 (the health probe decides about the node).</para>
 /// <para>Memory: one entry per call asked about in the last <see cref="Remember"/>; older entries are swept when the table
 /// grows past <see cref="SweepAbove"/>.</para>
 /// </remarks>
 internal sealed class CallRoomCheck(TimeProvider time)
 {
-    /// <summary>How long one call's answer is reused.</summary>
+    /// <summary>How long one call's answer is reused after its run finished.</summary>
     public static readonly TimeSpan Remember = TimeSpan.FromSeconds(3);
+
+    /// <summary>The longest the single-room query may take before the verdict is unknown.</summary>
+    public static readonly TimeSpan QueryLimit = TimeSpan.FromSeconds(1);
 
     /// <summary>The longest one run may take (the room service's own attempts are shorter).</summary>
     public static readonly TimeSpan RunLimit = TimeSpan.FromSeconds(15);
@@ -57,7 +64,7 @@ internal sealed class CallRoomCheck(TimeProvider time)
                 break;
             }
 
-            var mine = new Entry(basis, now, new Lazy<Task<CallRoomVerdict>>(() => RunAsync(verify, basis), LazyThreadSafetyMode.ExecutionAndPublication));
+            var mine = new Entry(basis, entry => RunAsync(entry, verify));
             if (found is null ? _entries.TryAdd(callId, mine) : _entries.TryUpdate(callId, mine, found))
             {
                 entry = mine;
@@ -69,21 +76,26 @@ internal sealed class CallRoomCheck(TimeProvider time)
         return await entry.Verdict.Value.WaitAsync(cancellationToken);
     }
 
-    private async Task<CallRoomVerdict> RunAsync(Func<CallPlacement, CancellationToken, Task<CallRoomVerdict>> verify, CallPlacement basis)
+    private async Task<CallRoomVerdict> RunAsync(Entry entry, Func<CallPlacement, CancellationToken, Task<CallRoomVerdict>> verify)
     {
         await Task.Yield();
         using var limit = new CancellationTokenSource(RunLimit, time);
         try
         {
-            return await verify(basis, limit.Token);
+            return await verify(entry.Basis, limit.Token);
         }
         catch (OperationCanceledException) when (limit.IsCancellationRequested)
         {
-            return new CallRoomVerdict(CallRoomState.Unknown, basis);
+            return new CallRoomVerdict(CallRoomState.Unknown, entry.Basis);
+        }
+        finally
+        {
+            entry.Finish(time.GetTimestamp());
         }
     }
 
-    private bool IsFresh(Entry entry, long now) => time.GetElapsedTime(entry.At, now) < Remember;
+    /// <summary>Running (also not started yet), or finished less than <see cref="Remember"/> ago.</summary>
+    private bool IsFresh(Entry entry, long now) => entry.FinishedAt is not { } finished || time.GetElapsedTime(finished, now) < Remember;
 
     private void Sweep(long now)
     {
@@ -101,8 +113,32 @@ internal sealed class CallRoomCheck(TimeProvider time)
         }
     }
 
-    private sealed record Entry(CallPlacement Basis, long At, Lazy<Task<CallRoomVerdict>> Verdict)
+    private sealed class Entry
     {
+        private long _finishedAt;
+        private int _finished;
+
+        public Entry(CallPlacement basis, Func<Entry, Task<CallRoomVerdict>> run)
+        {
+            Basis = basis;
+            Verdict = new Lazy<Task<CallRoomVerdict>>(() => run(this), LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        /// <summary>The placement the run checks.</summary>
+        public CallPlacement Basis { get; }
+
+        /// <summary>The run, started by the first request that awaits it.</summary>
+        public Lazy<Task<CallRoomVerdict>> Verdict { get; }
+
+        /// <summary>When the run finished, or null while it runs.</summary>
+        public long? FinishedAt => Volatile.Read(ref _finished) == 1 ? Volatile.Read(ref _finishedAt) : null;
+
+        public void Finish(long at)
+        {
+            Volatile.Write(ref _finishedAt, at);
+            Volatile.Write(ref _finished, 1);
+        }
+
         /// <summary>Run for this placement, or its run put this placement in force.</summary>
         public bool Answers(CallPlacement placement) =>
             Basis == placement ||
