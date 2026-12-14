@@ -20,10 +20,9 @@ mod presence;
 mod registry;
 mod resolver;
 mod restart;
+mod ring;
 mod seams;
 mod shell;
-#[cfg(feature = "test-run")]
-mod test_ring;
 mod ui;
 mod update;
 mod webview;
@@ -123,18 +122,10 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         if let Some(what) = other.test_presence.as_deref() {
             test_presence(app, what);
         }
-        // The CI probe's ring, raised and withdrawn without a page command (test_ring.rs).
+        // The ring without a page (the CI probe) and what Windows would say about a recorded one (ring.rs).
         #[cfg(feature = "test-run")]
-        {
-            if let Some(id) = other.test_media.ring.as_deref() {
-                test_ring::ring(app, id);
-            }
-            if let Some(id) = other.test_media.ring_end.as_deref() {
-                test_ring::ring_end(app, id);
-            }
-            if other.test_media.ring.is_some() || other.test_media.ring_end.is_some() {
-                return;
-            }
+        if test_call(app, &other) {
+            return;
         }
         if other.test_bounds.is_some()
             || other.test_show
@@ -153,6 +144,78 @@ fn second_instance(app: &AppHandle, argv: Vec<String>) {
         Some(Err(reason)) => shell.log.event("link.refused", json!({ "reason": reason })),
         _ => ui::show_window(app, ui::ShowCause::PersonAct),
     }
+}
+
+/// A second test launch's ring commands (test build only): the CI probe's ring raised and ended without a page
+/// (`--test-ring`, `--test-ring-end`), Windows' press, dismissal or failure for a recorded ring (`--test-toast-*`), and
+/// the tray question's recorded answer (`--test-quit-answer`). True: the launch was one of these.
+#[cfg(feature = "test-run")]
+fn test_call(app: &AppHandle, other: &Config) -> bool {
+    use std::sync::atomic::Ordering;
+    let shell = app.state::<Shell>();
+    let (media, call) = (&other.test_media, &other.test_call);
+    if let Some(answer) = call.quit_answer {
+        ring::TEST_QUIT_ANSWER.store(answer, Ordering::Relaxed);
+        shell.log.event("test.quit-answer", json!({ "answer": answer }));
+    }
+    if let Some(id) = media.ring.as_deref() {
+        ring::test_ring(app, id);
+    }
+    if let Some(id) = media.ring_end.as_deref() {
+        if ring::valid_call_id(id) {
+            ring::end(app, id, "test");
+        } else {
+            shell.log.event("ring.refused", json!({ "reason": "callId" }));
+        }
+    }
+    let recorded = RECORDED_RINGER.get();
+    let simulate = |id: &str, event: ring::ToastEvent| match recorded {
+        Some(r) => {
+            r.simulate(id, event);
+        }
+        None => shell.log.event("test.toast-ignored", json!({ "reason": "real-toast" })),
+    };
+    if let Some(arguments) = call.toast_activate.as_deref() {
+        let id = arguments.split('&').find_map(|p| p.strip_prefix("call=")).unwrap_or_default();
+        simulate(id, ring::ToastEvent::Activated(arguments.to_string()));
+    }
+    if let Some((id, reason)) = call.toast_dismiss.as_deref().and_then(|v| v.split_once(':')) {
+        let reason = match reason {
+            "user" => "user",
+            "timeout" => "timeout",
+            "hidden" => "hidden",
+            _ => "other",
+        };
+        simulate(id, ring::ToastEvent::Dismissed(reason));
+    }
+    if let Some(id) = call.toast_not_shown.as_deref() {
+        simulate(id, ring::ToastEvent::NotShown("0x80070490".into()));
+    }
+    media.ring.is_some()
+        || media.ring_end.is_some()
+        || call.quit_answer.is_some()
+        || call.toast_activate.is_some()
+        || call.toast_dismiss.is_some()
+        || call.toast_not_shown.is_some()
+}
+
+/// The recorded ring of a test run, for the second launch's `--test-toast-*` (test build only).
+#[cfg(feature = "test-run")]
+static RECORDED_RINGER: std::sync::OnceLock<Arc<seams::RecordedRinger>> = std::sync::OnceLock::new();
+
+/// The ring's seam: Windows' notification, or (a test run that does not ask for the real one) its record.
+fn ringer(config: &Config, log: &Arc<log::Log>) -> Arc<dyn seams::Ringer> {
+    #[cfg(feature = "test-run")]
+    if config.test && !config.test_media.real_toast {
+        ring::TEST_QUIT_ANSWER
+            .store(config.test_call.quit_answer.unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
+        let recorded = Arc::new(seams::RecordedRinger::new(log.clone(), config.test_call.toast_fail));
+        let _ = RECORDED_RINGER.set(recorded.clone());
+        return recorded;
+    }
+    #[cfg(not(feature = "test-run"))]
+    let _ = config;
+    Arc::new(seams::DesktopRinger::new(log.clone()))
 }
 
 /// A test run's word about the window and the session (`--test-presence`): the window of a test run never takes the
@@ -428,6 +491,7 @@ fn main() {
                 Arc::new(seams::Desktop::new(log.clone())),
             )
         };
+    let ringer = ringer(&config, &log);
     let shell = Shell {
         exe: std::env::current_exe().unwrap_or_default(),
         language,
@@ -437,6 +501,8 @@ fn main() {
         notifier,
         opener,
         prompter,
+        ringer,
+        calls: ring::Calls::default(),
         nav: Mutex::new(NavPolicy::new([])),
         address: Mutex::new(AddressState::Missing),
         retry: Mutex::new(Retry::default()),
@@ -470,6 +536,9 @@ fn main() {
             bridge::desktop_update_status,
             bridge::desktop_update_check,
             bridge::desktop_set_pending,
+            bridge::desktop_ring,
+            bridge::desktop_ring_end,
+            bridge::desktop_set_in_call,
             bridge::local_state,
             bridge::local_set_address,
             bridge::local_retry_now,

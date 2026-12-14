@@ -9,10 +9,16 @@ import { FRAME_PAGE, PROBE_JS, mainPage, nestPage } from './page.ts';
 
 export interface Origin {
   readonly origin: string;
+  /** The page's beacons (`/beacon/<name>`), as they arrived: the ring scenarios' proof that the page acted in time. */
+  readonly beacons: { readonly name: string; readonly at: number }[];
+  /** More answers by path (the ring scenarios' update manifest and package). */
+  readonly routes: Map<string, { readonly type: string; readonly body: Buffer }>;
   close(): Promise<void>;
 }
 
 async function startOrigin(page: (self: string) => string, nest: string): Promise<Origin> {
+  const beacons: { name: string; at: number }[] = [];
+  const routes = new Map<string, { type: string; body: Buffer }>();
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
   const sockets = new Set<Socket>();
@@ -27,6 +33,18 @@ async function startOrigin(page: (self: string) => string, nest: string): Promis
       res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...extra });
       res.end(body);
     };
+    const route = routes.get(path);
+    if (route !== undefined) {
+      res.writeHead(200, { 'content-type': route.type, 'cache-control': 'no-store' });
+      res.end(route.body);
+      return;
+    }
+    if (path.startsWith('/beacon/')) {
+      beacons.push({ name: path.slice('/beacon/'.length), at: Date.now() });
+      req.resume();
+      send(204, 'text/plain', '');
+      return;
+    }
     switch (path) {
       case '/':
         send(200, 'text/html; charset=utf-8', page(origin));
@@ -68,6 +86,8 @@ async function startOrigin(page: (self: string) => string, nest: string): Promis
   await new Promise<void>((ok) => server.listen(port, '127.0.0.1', ok));
   return {
     origin,
+    beacons,
+    routes,
     close: () =>
       new Promise<void>((done) => {
         for (const s of sockets) s.destroy();

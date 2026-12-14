@@ -77,6 +77,9 @@ pub struct Config {
     /// The media switches (m5-shell-media).
     #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
     pub test_media: TestMedia,
+    /// The ring's and the tray question's switches (m5-shell-call).
+    #[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+    pub test_call: TestCall,
 }
 
 /// The test build's switches for camera, microphone, screen capture and the CI probe's ring (README, "Kamera, mikrofon
@@ -94,12 +97,29 @@ pub struct TestMedia {
     pub capture_picker: bool,
     /// The window's title in place of the application's name (the probe picks the shell's window by it).
     pub title: Option<String>,
-    /// The ring toast is shown by Windows instead of being recorded (the CI probe only).
+    /// The ring's notification is shown by Windows instead of being recorded (the CI probe only).
     pub real_toast: bool,
-    /// A second launch: raise the ring toast for this call id (`test_ring.rs`).
+    /// A second launch: raise the ring for this call id without a page, with the probe's texts (`ring::test_ring`).
     pub ring: Option<String>,
-    /// A second launch: withdraw the ring toast of this call id.
+    /// A second launch: end the ring of this call id, as the page's `desktop_ring_end` does.
     pub ring_end: Option<String>,
+}
+
+/// The test build's switches for the ring and the tray's question during a call (ring.rs; README, "Arama"). Read only in
+/// a test build.
+#[cfg_attr(not(feature = "test-run"), allow(dead_code))]
+#[derive(Debug, Default, Clone)]
+pub struct TestCall {
+    /// Every raise of a recorded ring fails, as `Show` does without the notification platform.
+    pub toast_fail: bool,
+    /// A second launch: a press on a recorded ring (its arguments, `call=<id>&action=<answer|decline|open>`).
+    pub toast_activate: Option<String>,
+    /// A second launch: a recorded ring dismissed (`<call id>:<user|timeout|hidden>`).
+    pub toast_dismiss: Option<String>,
+    /// A second launch: a recorded ring Windows did not show (its call id).
+    pub toast_not_shown: Option<String>,
+    /// The tray question's recorded answer (first or second launch).
+    pub quit_answer: Option<bool>,
 }
 
 /// Chromium's fake media dialog switch: it grants camera and microphone without ever asking the shell's permission
@@ -230,6 +250,11 @@ fn test_switch(c: &mut Config, a: &str, value: &mut impl FnMut() -> String) {
         "--test-real-toast" => c.test_media.real_toast = true,
         "--test-ring" => c.test_media.ring = Some(value()),
         "--test-ring-end" => c.test_media.ring_end = Some(value()),
+        "--test-toast-fail" => c.test_call.toast_fail = true,
+        "--test-toast-activate" => c.test_call.toast_activate = Some(value()),
+        "--test-toast-dismiss" => c.test_call.toast_dismiss = Some(value()),
+        "--test-toast-not-shown" => c.test_call.toast_not_shown = Some(value()),
+        "--test-quit-answer" => c.test_call.quit_answer = Some(value() == "yes"),
         "--test-own-proxy-resolver" => c.test_args.own_proxy_resolver = true,
         "--test-stuck-pac" => c.test_args.stuck_pac = Some(value()),
         "--test-proxy-resolver-policy" => c.test_proxy_resolver_policy = value().parse().ok(),

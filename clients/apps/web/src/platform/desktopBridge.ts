@@ -29,6 +29,22 @@ let looked: boolean | undefined;
 /** The number of the word applied last: the event and a command's answer can overtake each other. */
 let lookedSeq = -1;
 let reported: boolean | undefined;
+/** What the shell said it can do in its hello (bridge version; 1 is an M4 shell, 2 has the ring). */
+let version = 0;
+let screenShare = false;
+/** This device is in a call (desktopCall.ts): work in hand for the updater, like an upload. */
+let inCall = false;
+/**
+ * How long a lazy part waits for the hello inside the shell before it treats the page as having no shell (desktopCall.ts):
+ * the shell grants the bridge after the page loaded, and a ring asked for before that must not be rung by a hidden page
+ * when the shell could ring it. Bounded, because a page on an origin the shell did not pin is never granted.
+ */
+const READY_WAIT_MS = 5_000;
+let readyNow: () => void = () => undefined;
+const helloDone = new Promise<void>((resolve) => {
+  readyNow = resolve;
+});
+let readyBounded: Promise<void> | undefined;
 
 /** Applies the shell's word `{ active, seq }` unless an older one than the last applied. */
 function setPresence(word: unknown): void {
@@ -43,7 +59,7 @@ function setPresence(word: unknown): void {
 /** Tells the shell whether the page has work in hand (`force`: also when unchanged); its answer is the presence. */
 function reportPending(force = false): void {
   if (!active) return;
-  const now = pendingOf();
+  const now = pendingOf() || inCall;
   if (!force && now === reported) return;
   reported = now;
   bridge()
@@ -86,6 +102,10 @@ async function hello(): Promise<void> {
     return;
   }
   active = true;
+  const said = (hello ?? {}) as { version?: unknown; screenShare?: unknown };
+  version = typeof said.version === 'number' ? said.version : 1;
+  screenShare = said.screenShare === true;
+  readyNow();
   setPresence(hello);
   const handler = shell.transformCallback((event) => {
     const path = (event.payload as { path?: unknown } | undefined)?.path;
@@ -223,4 +243,52 @@ export function clearNotifications(): void {
 export function setUnread(count: number): void {
   unread = count;
   call('desktop_set_unread', { count });
+}
+
+/** What the shell can do, once its bridge answered (`undefined` before, or outside the shell). */
+export function shellInfo(): { version: number; screenShare: boolean } | undefined {
+  return active ? { version, screenShare } : undefined;
+}
+
+/**
+ * Resolves once the bridge answered its hello, at once outside the shell (no Tauri internals), and at the latest
+ * `READY_WAIT_MS` after the first wait inside a shell that never grants the bridge (`shellInfo` stays `undefined` then).
+ */
+export function whenReady(): Promise<void> {
+  if (active || bridge() === undefined) return Promise.resolve();
+  readyBounded ??= Promise.race([
+    helloDone,
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, READY_WAIT_MS);
+    }),
+  ]);
+  return readyBounded;
+}
+
+/** A command of the bridge's; refused before the grant (and outside the shell). */
+export function invokeShell(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
+  const shell = bridge();
+  if (!active || shell === undefined) return Promise.reject(new Error('no desktop bridge'));
+  return shell.invoke(cmd, args);
+}
+
+/** Listens to one of the shell's events; resolves once the listener is in place. */
+export function listenShell(event: string, listener: (payload: unknown) => void): Promise<void> {
+  const shell = bridge();
+  if (!active || shell === undefined) return Promise.reject(new Error('no desktop bridge'));
+  const handler = shell.transformCallback((e) => {
+    listener(e.payload);
+  });
+  return shell
+    .invoke('plugin:event|listen', { event, target: { kind: 'Any' }, handler })
+    .then(() => undefined);
+}
+
+/**
+ * The call counts as work in hand (the updater's restart waits, also in an M4 shell): told at once, or with the first
+ * report after the hello when the bridge has not answered yet.
+ */
+export function setInCall(value: boolean): void {
+  inCall = value;
+  pendingChanged();
 }

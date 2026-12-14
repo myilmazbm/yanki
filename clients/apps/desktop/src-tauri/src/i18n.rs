@@ -1,4 +1,4 @@
-//! The few texts the shell itself shows (tray, download prompt and notices). Turkish is the source, English follows;
+//! The few texts the shell itself shows (tray, download prompt, notices and the tray's question during a call). Turkish is the source, English follows;
 //! the language is Windows' display language. The local pages carry their own two catalogs (local/i18n.js).
 
 pub struct Strings {
@@ -15,6 +15,9 @@ pub struct Strings {
     pub download_done_body: &'static str,
     pub download_failed_title: &'static str,
     pub download_held_body: &'static str,
+    /// The tray's Quit while this device is in a call (K7).
+    pub quit_in_call_title: &'static str,
+    pub quit_in_call_body: &'static str,
 }
 
 pub static TR: Strings = Strings {
@@ -31,6 +34,8 @@ pub static TR: Strings = Strings {
     download_done_body: "{name} İndirilenler klasörüne kaydedildi.",
     download_failed_title: "İndirme tamamlanamadı",
     download_held_body: "{name} kaydedilemedi: Windows'un dosya denetimi indirmeyi tamamlamadı.",
+    quit_in_call_title: "Yankı",
+    quit_in_call_body: "Aramadasınız; ayrılıp çıkılsın mı?",
 };
 
 pub static EN: Strings = Strings {
@@ -47,6 +52,8 @@ pub static EN: Strings = Strings {
     download_done_body: "{name} was saved to your Downloads folder.",
     download_failed_title: "Download failed",
     download_held_body: "{name} was not saved: the Windows file check did not let the download finish.",
+    quit_in_call_title: "Yankı",
+    quit_in_call_body: "You are in a call. Leave it and quit?",
 };
 
 /// `tr` when Windows' display language is Turkish, `en` otherwise.

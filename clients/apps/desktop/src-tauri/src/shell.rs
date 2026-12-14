@@ -15,7 +15,7 @@ use crate::log::Log;
 use crate::origin::NavPolicy;
 use crate::presence::Presence;
 use crate::registry::{Hive, Registry};
-use crate::seams::{Notifier, Opener, Prompter};
+use crate::seams::{Notifier, Opener, Prompter, Ringer};
 
 /// What the configured address is, as the shell sees it now.
 #[derive(Debug, Clone)]
@@ -142,6 +142,7 @@ pub struct Shell {
     pub notifier: Box<dyn Notifier>,
     pub opener: Box<dyn Opener>,
     pub prompter: Arc<dyn Prompter>,
+    pub ringer: Arc<dyn Ringer>,
     pub exe: PathBuf,
 
     pub nav: Mutex<NavPolicy>,
@@ -163,6 +164,8 @@ pub struct Shell {
     /// The page on the pinned origin said it has work in hand (an upload, a set of files waiting, an unsent message):
     /// the updater's restart waits (update.rs). Cleared when another document starts loading (it reports its own).
     pub page_pending: AtomicBool,
+    /// The rings of incoming calls and the call this device is in (ring.rs).
+    pub calls: crate::ring::Calls,
     /// The system proxy resolver switch in this run and its fall-back (resolver.rs).
     pub resolver: crate::resolver::Run,
     /// The WebView2 runtime version read at the start (resolver.rs; `None`: not read or not known).

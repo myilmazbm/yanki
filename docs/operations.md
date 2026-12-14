@@ -3231,6 +3231,24 @@ kameranıza erişmesine izin verin" ve mikrofon için aynısı) uygulamaya da uy
 açılmaz. Kullanıcı o zaman uygulamada kameranın ya da mikrofonun açılamadığını ve Windows'un gizlilik ayarına bakması
 gerektiğini okur.
 
+**Gelen arama (M5).** Uygulama açıkken (tepside de) gelen bir birebir ya da küçük grup araması masaüstünde şöyle çalar.
+Pencere önde ve kullanılıyorsa arama uygulamanın kendi penceresinde çalar (gelen arama kutusu ve sesi), Windows bildirimi
+çıkmaz. Pencere küçültülmüş, tepside ya da başka bir pencerenin arkasındaysa Windows'un **gelen arama bildirimi** çıkar:
+arayanın adı ve aramanın türü, **Yanıtla** ve **Reddet** düğmeleri, Windows'un kendi yinelenen arama sesi; pencere kendiliğinden
+öne gelmez. Yanıtla'ya (ya da bildirimin kendisine) basmak pencereyi açar ve aramayı bağlar; Reddet pencereyi açmaz. Arama başka
+bir cihazda yanıtlanınca, iptal edilince ya da süresi dolunca bildirim kalkar; uygulama kapanınca da. Bildirimin metinleri
+uygulamanın logunda yoktur (logda çağrının kimliği ve kararlar: `ring.decided`, `ring.action`, `ring.ended`). İkisi asla
+birlikte çalmaz. Kişi Windows'ta Yankı'nın bildirimlerini kapattıysa ya da bir ilke kapattıysa uygulama bildirim kurmaz, arama
+pencerede çalar (pencere öne gelmeden; görev çubuğu ve tepsi); Windows bildirimi gösteremezse de öyle (logda `ring.failed` ya da
+`ring.not-shown`). *Microsoft'un belgesinden, henüz görülmedi:* Windows 11'de "Rahatsız etmeyin" açıkken bildirimler ekrana
+gelmeden bildirim merkezine gider; Ayarlar > Sistem > Bildirimler'deki öncelik ayarlarında "Aramalar ve anımsatıcılar"
+seçiliyse arama bildirimi yine görünür (Microsoft destek, "Notifications and Do Not Disturb in Windows"). Uygulama "Rahatsız
+etmeyin"in açık olduğunu bilemez; bu ayar altında bildirim gösterilmezse arama yalnız pencerede ve sessiz kalabilir. Kurum
+aramaların her zaman duyulmasını istiyorsa bu seçeneği ilkeyle açık tutar. Gerçek bildirim, düğmeleri ve "Rahatsız etmeyin"
+altındaki davranışı laboratuvarda ya da pilotta bir kişi görür (masaüstü README'si, "Kişinin ekranında beş dakika"). Arama
+sürerken pencere küçültülür ya da tepsiye kapatılırsa **ses sürer**, görüntü çizilmez (pencere geri gelince yeniden çizilir).
+Başka bir aramadaki kişiye gelen ikinci arama zil çalmaz (K8).
+
 **Pencere görülüyor mu.** Uygulama bir mesajı ancak kişi pencereyi görüp kullanabiliyorsa okundu sayar: pencere açık,
 küçültülmemiş ve öndeki pencere, oturum kilitli değil ve bağlı (uzak masaüstü oturumu koptuysa değil). Pencere tepside,
 küçültülmüş ya da başka bir pencerenin arkasındayken gelen mesaj okunmamış kalır, tepsi sayacı artar ve bildirim çıkar;
@@ -3239,16 +3257,22 @@ tutulur (zamanlayıcıları seyrekleşir); gerçek zamanlı bağlantı açık ka
 `presence` satırıdır (öndeki pencere, kilit, bağlantı, görünürlük; kişi ya da pencere başlığı yazılmaz).
 
 **Çıkış ve güncelleme.** "Çık", uygulamanın ikinci açılışının `--quit`'i ve güncellemeden önceki kapanış aynı yoldan
-biter: pencere kapanır, sayfa kendini gizli bulur ve yazılmakta olan taslağı kaydeder, uygulama en çok 300 ms sonra biter;
-soru sorulmaz. `yanki-desktop.exe --quit` komutunun çıkış kodu bir betiğe ne olduğunu söyler: **0** uygulama kapandı ya da
+biter: sürmekte olan bir aramadan önce ayrılınır, pencere kapanır, sayfa kendini gizli bulur ve yazılmakta olan taslağı
+kaydeder, uygulama en çok 300 ms sonra biter. Soru yalnız bir durumda sorulur: cihaz bir aramadayken tepsideki "Çık" bir kez
+"Aramadasınız; ayrılıp çıkılsın mı?" diye sorar (Windows'un dilinde) ve yalnız "Evet"te çıkar; aramasız hiçbir şey
+sorulmaz. `--quit` ve kurulum soru soramaz (bir betik ya da kurulum yanıt bekleyemez): aramadan ayrılıp hemen kapanır. `yanki-desktop.exe --quit` komutunun çıkış kodu bir betiğe ne olduğunu söyler: **0** uygulama kapandı ya da
 zaten çalışmıyordu (o zaman hemen döner); **4** çalışan uygulama sekiz saniyede yanıt vermedi; **5** uygulama başka bir
 yetki düzeyinde çalışıyor (örneğin yönetici olarak başlatılmış) ve bu komut ona ulaşamadı: aynı yetkiyle yeniden verilir.
 Windows'ta oturum kapatma ve bilgisayarı kapatmada pencere Windows'un sorusuyla gizlenir ve sayfa taslağı
 Windows'un soru ile kapanış arasında bıraktığı sürede kaydeder; çıkıştan farklı olarak uygulama kendi beklemesini eklemez
 ve bunları geciktirmez, bu yüzden o anda meşgul bir sayfa taslağı kaybedebilir (masaüstü README'sindeki `sessionend`
 satırı). İptal edilen kapanıştan sonra pencere eskisi gibi çalışır. Süren bir yükleme çıkışla yarıda kalır: sonraki açılış dosyayı adıyla yeniden eklemeyi ister. Güncelleme ise
-sayfanın elinde iş varken (süren yükleme, gönderilmeyi bekleyen dosya ya da mesaj) uygulamayı kapatmaz: dakikada bir yeniden
-bakar, en çok dört saat bekler, sonra yine kurar (log: `update.postponed`, `update.postpone-ended`). Tepsideki "Güncellemeyi
+sayfanın elinde iş varken (süren yükleme, gönderilmeyi bekleyen dosya ya da mesaj, **sürmekte olan bir arama**) uygulamayı
+kapatmaz: dakikada bir yeniden bakar, en çok dört saat bekler, sonra yine kurar (log: `update.postponed`,
+`update.postpone-ended`); dört saati aşan kesintisiz bir aramada güncelleme daha fazla beklemez ve aramadan ayrılarak kurar.
+Arama bu bekletmeye M4'ten kalma kurulu uygulamalarda da girer. **BT'nin uzaktan ittiği bir kurulum** (dağıtım aracı,
+`msiexec` ile) ise uygulamayı sormadan kapatır ve sürmekte olan aramayı keser; bu yüzden masaüstü uygulamasının dağıtımı mesai
+dışında yapılır. Tepsideki "Güncellemeyi
 yeniden dene" de aynı beklemeye uyar.
 
 **Pencere, tepsi, indirme.** Pencereyi kapatmak uygulamayı tepside bırakır; tepsi menüsündeki "Çık" uygulamayı bitirir.

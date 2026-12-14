@@ -240,6 +240,19 @@ jobs:
           DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
         run: node harness/main.ts media-grant media-saved media-frames media-capture
 
+      # The shell around a call (M5, bridge 2): who rings is decided once per ring (the shell's notification, recorded
+      # by a seam, or the page), a notification that cannot be raised hands the ring to the page, the tray's Quit asks
+      # once during a call, and an update waits for a call. They need no node; ring-front needs a real foreground and
+      # runs only here. First runs on a runner: the step may fail without failing the job until it has been seen green
+      # here (the lead reads its outcome in the log and then removes continue-on-error).
+      - name: The shell around a call
+        if: ${{ !cancelled() && steps.scenarios.conclusion != 'skipped' }}
+        continue-on-error: true
+        working-directory: clients/apps/desktop
+        env:
+          DESKTOP_OUT: ${{ runner.temp }}/desktop-scenarios
+        run: node harness/main.ts ring ring-fail ring-front quit-call ring-update
+
       # The product binary (no test feature), packaged unsigned, then checked without installing: the database read
       # only, ICE validation, the payload (the binary is the product build, the Rust standard library's notices are in
       # it) and the policy templates. Test-DesktopMsi.ps1 ends with exit 1 on any failed check: its own step.

@@ -10,6 +10,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::log::Log;
+use crate::ring::{OnToastEvent, RaiseFailure, RingToast};
 
 /// The application user model id: the process sets it, and the Start menu shortcut the MSI writes must carry the
 /// same one, or Windows shows no toast for an unpackaged application.
@@ -60,6 +61,15 @@ pub trait Prompter: Send + Sync {
     fn ask(&self, owner: Option<isize>, title: &str, body: &str) -> bool;
 }
 
+/// The ring of an incoming call (ring.rs): Windows' incoming-call notification, or a test run's record of it.
+pub trait Ringer: Send + Sync {
+    /// Raises the ring's notification; what Windows says about it later goes to `on_event` (on a thread of Windows').
+    /// An error: Windows will not or could not show it, and the page rings instead.
+    fn raise(&self, toast: &RingToast, on_event: OnToastEvent) -> Result<(), RaiseFailure>;
+    /// Takes the ring's notification away (tag and group, `History.RemoveGroupedTagWithId`).
+    fn withdraw(&self, call_id: &str);
+}
+
 /// Whether the shell may hand `url` to the system: http, https or mailto, nothing else.
 pub fn is_external_address(url: &Url) -> bool {
     match url.scheme() {
@@ -106,7 +116,216 @@ impl Prompter for Recorded {
     }
 }
 
+/// A test run's ring (test build only): the notification is recorded in the log, with its XML (the page's texts: a test
+/// run's log is the harness's, in its scratch folder); a second launch stands for Windows: a press
+/// (`--test-toast-activate <arguments>`), a dismissal (`--test-toast-dismiss <call id>:<user|timeout|hidden>`) or a
+/// notification Windows did not show (`--test-toast-not-shown <call id>`). `--test-toast-fail` makes every raise fail,
+/// as Windows' `Show` does in a session without the notification platform (the CI probe, 2026-12-14).
+#[cfg(feature = "test-run")]
+pub struct RecordedRinger {
+    pub log: Arc<Log>,
+    pub fail: bool,
+    /// Each ring's handler, and whether it was withdrawn: a withdrawn notification's handler is kept, as Windows may
+    /// still send its last word (`ApplicationHidden`) after the withdrawal.
+    rings: Mutex<HashMap<String, (OnToastEvent, bool)>>,
+}
+
+#[cfg(feature = "test-run")]
+impl RecordedRinger {
+    pub fn new(log: Arc<Log>, fail: bool) -> Self {
+        RecordedRinger { log, fail, rings: Mutex::new(HashMap::new()) }
+    }
+
+    /// What Windows would send for the recorded ring of `call_id`; false when it never had one.
+    pub fn simulate(&self, call_id: &str, event: crate::ring::ToastEvent) -> bool {
+        let handler = self.rings.lock().ok().and_then(|m| m.get(call_id).cloned());
+        self.log.event(
+            "seam.ring-simulated",
+            json!({ "tag": call_id, "present": handler.is_some(), "withdrawn": handler.as_ref().map(|h| h.1) }),
+        );
+        match handler {
+            Some((h, _)) => {
+                h(event);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+#[cfg(feature = "test-run")]
+impl Ringer for RecordedRinger {
+    fn raise(&self, toast: &RingToast, on_event: OnToastEvent) -> Result<(), RaiseFailure> {
+        if self.fail {
+            self.log.event("seam.ring-failed", json!({ "tag": toast.call_id }));
+            return Err(RaiseFailure { reason: "failed", hresult: Some("test".into()) });
+        }
+        let xml = crate::ring::ring_xml(toast);
+        self.log.event_with(
+            "seam.ring",
+            json!({ "tag": toast.call_id, "group": crate::ring::CALLS_GROUP, "buttons": xml.matches("<action ").count(),
+                    "expiresInMs": (toast.expires_at_ms - crate::log::now_ms()).round() }),
+            || json!({ "xml": xml }),
+        );
+        if let Ok(mut m) = self.rings.lock() {
+            m.insert(toast.call_id.clone(), (on_event, false));
+        }
+        Ok(())
+    }
+
+    fn withdraw(&self, call_id: &str) {
+        let present = self
+            .rings
+            .lock()
+            .map(|mut m| m.get_mut(call_id).map(|r| !std::mem::replace(&mut r.1, true)).unwrap_or(false))
+            .unwrap_or(false);
+        self.log.event("seam.ring-withdraw", json!({ "tag": call_id, "present": present }));
+    }
+}
+
 // ---- the real desktop ----------------------------------------------------------------------------------------------
+
+/// Windows' incoming-call notification (docs/spike-shell-media.md, 7): `ToastNotifier.Setting` first (a notification
+/// the application, the person or a policy turned off is not raised: the page rings), then `Show`; `Activated`,
+/// `Dismissed` and `Failed` go to the ring. The notifications are kept while they may ring, so their handlers live.
+pub struct DesktopRinger {
+    pub log: Arc<Log>,
+    toasts: Mutex<HashMap<String, windows::UI::Notifications::ToastNotification>>,
+}
+
+impl DesktopRinger {
+    pub fn new(log: Arc<Log>) -> Self {
+        DesktopRinger { log, toasts: Mutex::new(HashMap::new()) }
+    }
+}
+
+/// The notifier's own word on whether Windows will show a notification at all.
+fn setting_name(notifier: &windows::UI::Notifications::ToastNotifier) -> &'static str {
+    use windows::UI::Notifications::NotificationSetting;
+    match notifier.Setting() {
+        Ok(NotificationSetting::Enabled) => "enabled",
+        Ok(NotificationSetting::DisabledForApplication) => "disabled-for-application",
+        Ok(NotificationSetting::DisabledForUser) => "disabled-for-user",
+        Ok(NotificationSetting::DisabledByGroupPolicy) => "disabled-by-group-policy",
+        Ok(NotificationSetting::DisabledByManifest) => "disabled-by-manifest",
+        Ok(_) | Err(_) => "unknown",
+    }
+}
+
+fn hresult(e: &windows::core::Error) -> String {
+    format!("{:#x}", e.code().0)
+}
+
+/// Builds and shows the notification; `Err` with the reason when Windows will not or could not.
+fn raise_ring(
+    toast: &RingToast,
+    on_event: OnToastEvent,
+    log: &Log,
+) -> Result<windows::UI::Notifications::ToastNotification, RaiseFailure> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::Foundation::{DateTime, IReference, PropertyValue, TypedEventHandler};
+    use windows::UI::Notifications::{
+        ToastActivatedEventArgs, ToastDismissalReason, ToastDismissedEventArgs, ToastFailedEventArgs,
+        ToastNotification, ToastNotificationManager,
+    };
+    let failed = |e: windows::core::Error| RaiseFailure { reason: "failed", hresult: Some(hresult(&e)) };
+
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID)).map_err(failed)?;
+    let setting = setting_name(&notifier);
+    log.event("ring.setting", json!({ "setting": setting }));
+    if setting != "enabled" {
+        return Err(RaiseFailure { reason: setting, hresult: None });
+    }
+    let doc = XmlDocument::new().map_err(failed)?;
+    doc.LoadXml(&HSTRING::from(crate::ring::ring_xml(toast))).map_err(failed)?;
+    let notification = ToastNotification::CreateToastNotification(&doc).map_err(failed)?;
+    notification.SetTag(&HSTRING::from(toast.call_id.as_str())).map_err(failed)?;
+    notification.SetGroup(&HSTRING::from(crate::ring::CALLS_GROUP)).map_err(failed)?;
+    // Windows removes it by itself after the ring's end (a shell that died leaves no ringing notification).
+    let ticks = (toast.expires_at_ms as i64) * 10_000 + 116_444_736_000_000_000;
+    let expiry: IReference<DateTime> =
+        PropertyValue::CreateDateTime(DateTime { UniversalTime: ticks }).and_then(|v| v.cast()).map_err(failed)?;
+    notification.SetExpirationTime(&expiry).map_err(failed)?;
+
+    let on = on_event.clone();
+    notification
+        .Activated(&TypedEventHandler::new(move |_, args: windows::core::Ref<windows::core::IInspectable>| {
+            let arguments = args
+                .as_ref()
+                .and_then(|a| a.cast::<ToastActivatedEventArgs>().ok())
+                .and_then(|a| a.Arguments().ok())
+                .map(|h| h.to_string())
+                .unwrap_or_default();
+            on(crate::ring::ToastEvent::Activated(arguments));
+            Ok(())
+        }))
+        .map_err(failed)?;
+    let on = on_event.clone();
+    notification
+        .Dismissed(&TypedEventHandler::new(move |_, args: windows::core::Ref<ToastDismissedEventArgs>| {
+            let reason = match args.as_ref().and_then(|a| a.Reason().ok()) {
+                Some(ToastDismissalReason::UserCanceled) => "user",
+                Some(ToastDismissalReason::TimedOut) => "timeout",
+                Some(ToastDismissalReason::ApplicationHidden) => "hidden",
+                _ => "other",
+            };
+            on(crate::ring::ToastEvent::Dismissed(reason));
+            Ok(())
+        }))
+        .map_err(failed)?;
+    let on = on_event;
+    notification
+        .Failed(&TypedEventHandler::new(move |_, args: windows::core::Ref<ToastFailedEventArgs>| {
+            let code =
+                args.as_ref().and_then(|a| a.ErrorCode().ok()).map(|e| format!("{:#x}", e.0)).unwrap_or_default();
+            on(crate::ring::ToastEvent::NotShown(code));
+            Ok(())
+        }))
+        .map_err(failed)?;
+    notifier.Show(&notification).map_err(failed)?;
+    Ok(notification)
+}
+
+impl Ringer for DesktopRinger {
+    fn raise(&self, toast: &RingToast, on_event: OnToastEvent) -> Result<(), RaiseFailure> {
+        match raise_ring(toast, on_event, &self.log) {
+            Ok(notification) => {
+                self.log.event("ring.shown", json!({ "tag": toast.call_id }));
+                if let Ok(mut map) = self.toasts.lock() {
+                    // Rings end and are withdrawn; this bounds a page that never ends them.
+                    if map.len() > 32 {
+                        map.clear();
+                    }
+                    map.insert(toast.call_id.clone(), notification);
+                }
+                Ok(())
+            }
+            Err(f) => {
+                self.log.event("ring.failed", json!({ "reason": f.reason, "hresult": f.hresult }));
+                Err(f)
+            }
+        }
+    }
+
+    fn withdraw(&self, call_id: &str) {
+        use windows::core::HSTRING;
+        use windows::UI::Notifications::ToastNotificationManager;
+        let present = self.toasts.lock().map(|mut m| m.remove(call_id).is_some()).unwrap_or(false);
+        // Not `ToastNotifier.Hide`: reported to hang for minutes (docs/spike-shell-media.md, "Gerçeğini yazacak").
+        let result = ToastNotificationManager::History().and_then(|h| {
+            h.RemoveGroupedTagWithId(
+                &HSTRING::from(call_id),
+                &HSTRING::from(crate::ring::CALLS_GROUP),
+                &HSTRING::from(AUMID),
+            )
+        });
+        self.log.event(
+            "ring.withdrawn",
+            json!({ "tag": call_id, "present": present, "ok": result.is_ok(), "hresult": result.err().map(|e| hresult(&e)) }),
+        );
+    }
+}
 
 pub struct Desktop {
     pub log: Arc<Log>,
