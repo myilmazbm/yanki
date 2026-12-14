@@ -461,5 +461,37 @@ describe('calls: the view', () => {
     expect(stub.calls.getState().ringing).toMatchObject([
       { id: other, ringing: true, silent: true },
     ]);
+    // Answering it as the caller cancels: refused, and the call the person is in is kept.
+    stub.answer(`POST /api/v1/calls/${other}/accept`, {
+      status: 409,
+      json: { status: 409, code: 'call_ended' },
+    });
+    expect(await stub.calls.accept(other)).toEqual({ ok: false, problem: 'ended' });
+    await stub.settle();
+    expect(stub.calls.getState().current).toMatchObject({ call: { id: CALL, here: true } });
+    expect(stub.port.disconnects).toBe(0);
+    expect(stub.requests.some((r) => r.path.endsWith('/leave'))).toBe(false);
+    // A granted seat elsewhere: only then is the first call left, after the answer.
+    stub.answer(`POST /api/v1/calls/${other}/accept`, (request) => ({
+      status: 200,
+      json: {
+        call: {
+          ...ringingDto(2, '2026-12-14T10:00:30.000Z', { id: other, kind: 'CALL_KIND_GROUP' }),
+          state: 'CALL_STATE_ACTIVE',
+          seat: { state: 'CALL_PARTICIPANT_STATE_JOINED', requestId: request.body?.requestId },
+        },
+        media: { url: 'wss://n1.corp.example/media/c/rtc', token: 'media-token' },
+        serverTime: stub.serverTime,
+      },
+    }));
+    expect(await stub.calls.accept(other)).toMatchObject({ ok: true, call: { here: true } });
+    await stub.settle();
+    const order = stub.requests.map((r) => r.path).filter((p) => /accept|leave/.test(p));
+    expect(order.slice(-2)).toEqual([
+      `/api/v1/calls/${other}/accept`,
+      `/api/v1/calls/${CALL}/leave`,
+    ]);
+    expect(stub.port.disconnects).toBe(1);
+    expect(stub.calls.getState().current?.call.id).toBe(other);
   });
 });

@@ -981,7 +981,9 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
   `removed`, `full`, `media-unavailable`, `rate-limited`, `ring-not-allowed`, `not-found`, `forbidden`, `network`,
   `unavailable`, `failed`). Koltuk isteği kimliği koltuk başına bir kez üretilir; yanıtı kaybolan istek aynı kimlikle
   yinelenir (yanıt yok ya da `5xx`: iki kez, 0,5 ve 1 sn sonra; `network` dönerse kullanıcının sonraki denemesi de aynı
-  kimliği kullanır). Cihaz aynı anda tek aramadadır: başka bir koltuk almak öncekini bırakır.
+  kimliği kullanır). Cihaz aynı anda tek aramadadır: önceki arama ancak başka bir aramada koltuk
+  verildikten sonra bırakılır (reddedilen ya da yanıtı kaybolan istek bir şey kaybettirmez; yanıt aynı aramayı gösterirse
+  ayrılış gönderilmez).
 - **Medya kapısı** (`attachMedia(port)`; `CallMediaPort`: `connect({url, token})`, `disconnect()`). Kitaplığın bildirdiği
   `mediaSignal('lost' | 'back' | 'reconnecting' | 'closed')`'dur. T6'nın düzeltilmiş kuralı: sinyal iki saniye kopuk
   kalırsa ya da kitaplık yeniden bağlandığını söylerse `locate` sorulur ve durum sürdükçe üç saniyede bir yinelenir;

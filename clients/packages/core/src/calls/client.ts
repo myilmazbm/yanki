@@ -489,7 +489,13 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
     if (current?.id === h.id && current.out === undefined) {
       if (h.state === S_ENDED) out('ended');
       else if (h.own === P_REMOVED) out('removed');
-      else if (h.own === P_JOINED && h.seat !== undefined && h.seat !== current.mine)
+      else if (
+        h.own === P_JOINED &&
+        h.seat !== undefined &&
+        h.seat !== current.mine &&
+        // A seat request of this device in flight (a start that finds this call) is not another.
+        ![...pendingSeats.values()].includes(h.seat)
+      )
         out('elsewhere'); // rule 5
       else if (h.own !== P_JOINED && h.own !== 0) out('ended');
     }
@@ -802,10 +808,9 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       const h = held.get(callId);
       if (h !== undefined) return { ok: true, call: view(h, clock()) };
     }
-    // The device is in one call at a time: taking a seat elsewhere leaves the current one.
-    if (current !== null && current.out === undefined && current.id !== callId) {
-      await leave(current.id);
-    }
+    // The device is in one call at a time, but it leaves the current one only once the new seat
+    // is granted: a refused or lost request costs nothing.
+    const previous = current !== null && current.out === undefined ? current : null;
     const slot = attemptOf();
     const requestId = slot.get() ?? newId();
     slot.set(requestId);
@@ -815,6 +820,12 @@ export function createCallsClient(options: CallsClientOptions): CallsClient {
       slot.set(undefined);
       const next = fromDto(answer.body?.call, answer.body?.serverTime, clock());
       if (next === undefined) return refused('failed');
+      if (previous !== null && current === previous && !gone(previous) && previous.id !== next.id) {
+        // Another call: the previous one's media goes now, its leave is sent behind.
+        release();
+        current = null;
+        void act('POST', callPath(previous.id, 'leave'));
+      }
       current = { id: next.id, mine: requestId };
       const result = settle(answer);
       const media = answer.body?.media;
