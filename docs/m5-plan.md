@@ -1399,6 +1399,24 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   (`Idle`) ve bırakma adımının son yenilemeyi saklaması kabul edildi: ikisi de eklemedir, başka okuyanı yoktur.
   *Bilinen:* iş kuyruğunun bayatlama kuralı düğüm saatleriyle çalışmaya devam eder; düğümlerin saatleri birbirinden
   ~15 saniyeden az sapmalıdır (etki alanı saat eşitlemesi yeter); işletim belgesi söyler.
+- **`m5-call-relocate` birleşti (2026-12-14); P40 a, b ve c kuruldu.** Çekirdeğin arama girişinde medya kapısının
+  beşinci sinyali vardır: "bağlantım gitti" ("kopuk, deniyorum"dan ayrı). Giriş o andan sonra aramasının yerini sorar
+  ve dönen ilk çifti adresi yerindekiyle aynı olsa da yerleştirir: rapor başına tek çift; belirteçlerin reddedildiği
+  iki saniye boyunca saniyede bir, sonra üç saniyede bir; 503 ve 429 aramanın sonu değildir ve onlardan sonra bekleme
+  büyür (30 saniyeye dek, sapmayla). Başka bir arama için verilen koltuğun çifti önceki aramanın kapısına gitmez;
+  çift başka kapıya gittikten sonra bağlanan kapı yenisini alır. Sarmalayıcı, koltuğun akıbetini açık bırakan her
+  kopuşu ve reddedilen ya da zaman aşımına uğrayan katılmayı "gitti" diye bildirir (başarısız katılma başına bir kez).
+  Geçerli arama nasıl girildiğini ve girişin tekdüze saatinde ne zaman başladığını taşır (sunucu saatinden
+  hesaplanır): pencere süreyi ondan sayar. Çalan arama ("ara" ile başlatılan ya da yanıtlanan) mikrofon açık ve
+  kamera kapalı hemen bağlanır; aygıt sorunu söylenir, katılmayı durdurmaz; katılmadan önceki denetim toplantıda ve
+  banttan katılmada gösterilir. Pencerenin yer tutucusu kaldırıldı. İstemci denetimlerinin tamamı ve 45 web akışı
+  paketin ucunda geçti; birleşik ağaçta bütçeler içinde (ilk yük 249,82 / 250 kB, boşta yüklenen parça 24,72 / 25 kB,
+  arama girişi 6,45 / 7 kB, pencere 18,22 / 20 kB), biçim, tür, lint ve testler geçti. Okuyucunun dört bulgusundan
+  üçü düzeltildi; biri tutmadı (gösterildi). *`m5-e2e-media`'ya:* gerçek sunucuyla gösterilecek durumlar paketin
+  raporundadır (webinar'da geri alınanın izleyici olarak dönmesi, aynı düğümde yeniden başlama, reddedilen katılma,
+  kitaplığın vazgeçmesi ve toparlanma; RED). *`m5-web-meeting`'e:* geri almada sarmalayıcı "gitti" der ve pencere
+  "yeniden bağlanıyor" gösterir; rol ipucunda değil okumadadır. Düzey 5'in üç ön koşulundan biri tamam; ötekiler
+  `m5-integration-merge` ve ondan sonra `m5-push-names`.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
