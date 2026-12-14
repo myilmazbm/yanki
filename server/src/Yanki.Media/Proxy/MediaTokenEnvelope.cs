@@ -16,9 +16,17 @@ namespace Yanki.Media.Proxy;
 /// <remarks>
 /// Mirrors LiveKit 1.14.0's own check (<c>livekit/protocol</c> <c>auth/verifier.go</c> at the commit 1.14.0's
 /// <c>go.mod</c> pins: HS256 only for a version 1 key, issuer equal to the API key, <c>exp</c> required, a leeway of one
-/// minute for <c>exp</c> and <c>nbf</c>), so a token the node would accept is never refused here. The signature is
-/// compared in constant time and is checked before the claims are parsed: an unsigned payload is never read as JSON.
-/// Nothing of the token, the key or the secret leaves this class; the result is one value of a closed set.
+/// minute for <c>exp</c> and <c>nbf</c>), so a token signed with the key the store holds is refused here only when the
+/// node would refuse it too. The signature is compared in constant time and is checked before the claims are parsed:
+/// an unsigned payload is never read as JSON. Nothing of the token, the key or the secret leaves this class; the result
+/// is one value of a closed set.
+/// <para><b>One key per node; open during a key change.</b> The check knows only the key
+/// <see cref="IMediaNodeKeyStore"/> returns now, while LiveKit's key file may hold several. During a rotation (the store
+/// first, LiveKit's file a minute later) a token signed with the previous key, including the refresh token LiveKit hands
+/// a participant already in a call, is refused here with 401 although the node would accept it, and the library does
+/// not retry a 401. Whether the store keeps the previous key for an overlap or the rotation is done with no call in
+/// progress is not decided yet; until then a key change ends the signalling of calls in
+/// progress at their next reconnect.</para>
 /// </remarks>
 internal static class MediaTokenEnvelope
 {

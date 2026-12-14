@@ -3557,6 +3557,13 @@ uygulamasının sayfasını ya da `PublicUrl` yönlendirmesini almaz. Üst akı�
 anahtarı okunamıyorsa (anahtar girilmemiş, bu düğümde sır koruması yok, veritabanı yok) istekler 503 alır ve 5403 yazılır.
 Belirteç biçiminde olmayan bir değer anahtar hiç okunmadan 401 alır. İzinlerin anlamına medya düğümü karar verir.
 
+**Anahtar değişimi (açık konu).** Vekil her düğüm için yalnız anahtar deposunun o anda verdiği anahtarı tanır; LiveKit'in
+anahtar dosyası ise birkaç anahtar tutabilir. Anahtar önce depoda değiştirildiği için, değişimden sonra eski anahtarla
+imzalanmış her belirteç (görüşmedeki katılımcıya LiveKit'in verdiği yenileme belirteci de) vekilden 401 alır ve kitaplık
+bunu yeniden denemez: görüşmedeki bir istemcinin sinyal bağlantısı bir sonraki yeniden bağlanmada kurulamaz. Değişimin
+nasıl yapılacağı (eski anahtarın bir süre kabul edilmesi ya da değişimin görüşme yokken yapılması) henüz kararlaştırılmadı;
+o zamana kadar anahtar görüşme sürerken değiştirilmez.
+
 **Başlıklar.** Medya düğümüne yalnız WebSocket el sıkışmasının başlıkları, `User-Agent` ve `Accept` gider; çerez,
 `Authorization` ve istemcinin bütün iletim başlıkları (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `CF-Connecting-IP`)
 atılır ve vekil tek bir `X-Forwarded-For` yazar: istemcinin adresi, yük dengeleyici `Yanki:Server:KnownProxies`'te
