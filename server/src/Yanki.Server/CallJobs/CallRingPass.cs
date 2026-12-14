@@ -38,7 +38,8 @@ namespace Yanki.Server.CallJobs;
 /// <see cref="BudgetSeconds"/> s.</para>
 /// <para><b>Cost.</b> An idle pass is one read of the empty filtered index (<c>IX_calls_ringing</c>, an ordered scan of
 /// the filtered rows only); with the chain's own statements an idle cluster of one api node pays about 250 statements,
-/// 1,500 logical reads and 9 ms of SQL processor time a minute for both chains together (two nodes: 414, 2,200, 15 ms). A
+/// 1,500 logical reads and 9 ms of SQL processor time a minute for both chains together (two nodes: 414, 2,200, 15 ms),
+/// measured before P36's membership statement joined each reconciliation pass (not measured; it adds to these). A
 /// ringing call costs one read per pass for its announcement.</para>
 /// </remarks>
 internal sealed class CallRingPass(

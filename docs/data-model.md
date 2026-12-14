@@ -660,7 +660,9 @@ LocalDB; her tur kendi `yanki_test_` veritabanında, testlerin şema aracıyla k
 kaydedilir, ağa gitmez; dört tur, sıra sonra–önce–sonra–önce, "önce" düzenleme partisinin kartı reddeden tek satırı olmadan):
 boş çalma geçişi 1 ifade, 0 okuma, 8–13 µs CPU, p50 0,14–0,18 ms; boş mutabakat geçişi 2 ifade, 0 okuma, 19–30 µs, p50 0,31–0,39
 ms. Boş kümenin dakikası iki zincir için (geçişler, talepler, bayat talep bırakma ve zinciri önerme): tek `api` düğümünde 252
-ifade, ~1.480 okuma, 8,4–9,2 ms CPU; iki düğümde 414 ifade, ~2.170 okuma, 14,5–15,3 ms. 300 çalan aramada yeniden duyuru geçişi
+ifade, ~1.480 okuma, 8,4–9,2 ms CPU; iki düğümde 414 ifade, ~2.170 okuma, 14,5–15,3 ms. Bu boş küme bedeli P36'dan öncedir:
+`m5-meetings`'in her mutabakat geçişine eklediği küme tabanlı üyelik ifadesi (`CallMembershipBackstop`, dakikada iki kez)
+ölçülmedi ve bu sayılara eklenir. 300 çalan aramada yeniden duyuru geçişi
 274 ifade, 1.226 okuma, 6,7–7,0 ms CPU, süre p50 8,8–9,1 ms, en kötü 25–29 ms (20 geçiş); 300 çalmanın süresi dolan geçişi
 (300 bitiş ve 300 kart) 127–136 ms, 3.301 ifade, ~14.950 okuma, ~110 ms CPU (dördüncü turda planlar önbellekten düştü, bedeli
 okunamadı). Kart yazımı sıradan gönderimin yanında, aynı nüfusta sırayla: kart 6 ifade, 20,8 okuma, 89–107 µs CPU, p50

@@ -20,7 +20,8 @@ namespace Yanki.Server.CallJobs;
 /// seat whose session ended is taken out (<see cref="CallSeatSessionEndedEvent"/>, P1; the seat's connection is dropped
 /// without a revocation, P30); a call whose seat cannot be ended now is logged (5112) and the pass goes on. (2) The cards
 /// that are still missing (<see cref="CallCards.RecoverAsync"/>), before any media node, so a slow node that uses up the
-/// pass's budget cannot keep them waiting. (3) For each media node whose last probe found it healthy, its rooms and their
+/// pass's budget cannot keep them waiting; then P19's backstop (<see cref="CallMembershipBackstop"/>, one set-based statement
+/// and its own share of the budget). (3) For each media node whose last probe found it healthy, its rooms and their
 /// participants (<see cref="IMediaRooms.ListRoomsAsync"/>; a room that vanished between LiveKit's two listings is not in
 /// it), read after step 1's SQL, so a call placed meanwhile is not in our view and is left alone. A node that does not
 /// answer is skipped: a slow or dead node never ends a call here; that is the placement's and the health probe's
