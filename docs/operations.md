@@ -3998,6 +3998,18 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
   Kaybolan odayı istemcinin "aramam nerede" isteği de fark eder: arama başına üç saniyede bir medya düğümüne tek bir oda sorgusu,
   oda yoksa aynı korumalı yoldan yeniden kurulur (hangisi önce gelirse; 5115).
 
+Her zincir `jobs`'ta **tek bir satırdır** (türü `call-ring` ya da `call-reconcile`): geçiş bitince satır tamamlanmaz, bir
+sonraki geçişe ertelenir. Yöneticinin iş listesinde (yeniden eskiye, kimliğe göre) aramaları kullanan kurulumda bu iki satır
+görünür: durumu bekleyen ya da koşan, `attempts` satırın o güne dek koştuğu geçiş sayısı, `run_at` sonraki geçiş, oluşturulma
+zamanı zincirin başladığı an; tamamlanmış geçiş satırı birikmez. **Medya düğümü yapılandırılmamış `api` düğümünde zincirler
+dinlenir**: geçiş koşmaz, satır tutulmaz (dizin eşitleme gibi öteki işler listede yalnız kalır); düğüm dakikada bir çalan ya da
+canlı arama arar. Yapılandırma değişmeden önceden kalmış çalan ya da canlı bir arama varsa zincirler o arama bitene kadar koşar
+(5118): çalan arama süresi dolunca cevapsız biter; hiç yerleşmemiş, çalma süresi olmayan arama bir dakikada başarısız biter; artık yapılandırılmamış bir
+düğümdeki canlı aramayı mutabakat listeleyemez, o arama katılımcıların ayrılması ya da oturumlarının bitmesiyle biter. Sonra
+zincirler yine dinlenir ve satırları silinir (5117). `Yanki:Media:Nodes` her `Yanki:Media` ayarı gibi düğüm başlarken okunur:
+**medya düğümü eklemek ya da çıkarmak düğümün yeniden başlatılmasını ister**; aramalar, `Welcome`'daki duyuru ve bu zincirler
+yeni ayarı ancak o zaman görür. Kümedeki bütün `api` düğümlerinin `Yanki:Media:Nodes`'u aynı olmalıdır.
+
 | Olay | Düzey | Ne zaman |
 |---|---|---|
 | 5100 | Warning | Bir geçiş başarısız oldu; zincir sonraki geçişle sürer |
@@ -4017,6 +4029,8 @@ kuyruğunda (`jobs`) iki zincir olarak koşar; her `api` düğümü katılır, b
 | 5114 | Information | Hiç yerleşmemiş, çalma süresi olmayan arama bir dakikadan sonra "başarısız" bitirildi (kimseye duyurulmamıştı) |
 | 5115 | Information | "Aramam nerede" isteği aramanın odasını düğümünde bulamadı; oda yeniden kuruldu (nereye kurulduğu yazılır) |
 | 5116 | Warning | Mutabakat hiç yerleşmemiş bir aramayı şimdi bitiremedi; sonraki geçiş yeniden dener |
+| 5117 | Information | Arama işleri bu düğümde dinleniyor: medya düğümü yapılandırılmamış, çalan ya da canlı arama yok (dakikada bir yeniden bakılır) |
+| 5118 | Information | Medya düğümü yapılandırılmamış düğümde çalan ya da canlı bir arama var; arama işleri o arama bitene kadar koşuyor |
 
 **Ölçüler** (`Yanki.CallJobs` ölçeri): `yanki.calls.jobs.passes` (`job`: `ring`, `reconcile`; `result`: `ok`, `failed`,
 `overrun`), `yanki.calls.jobs.actions` (`action`: `ring_expired`, `reannounced`, `ring_failed`, `joined`, `absent`, `session_ended`,

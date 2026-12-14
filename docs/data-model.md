@@ -644,12 +644,22 @@ istenmez; `conversation_members`'a dokunulmaz (kimsenin okuma imleci ve anma say
 kaydıdır ve arşivleme geçmişi değiştirmez (`docs/m5-plan.md` P31 (a)). Düzenleme partisi türü 3 olan mesajı gönderenin koduyla
 reddeder (`NotSender` → `FORBIDDEN`).
 
-**Arama işleri** (`m5-calls-jobs`). `jobs` tablosunda yinelenen iş yoktur: iki zincir (`call-ring` ve `call-reconcile`) her
-geçişini bir iş olarak koşar; geçişi koşan düğüm işi tamamlar ve ardılını aynı türle, türü tekilleştirme anahtarı olarak, bir
-aralık sonrasına ekler. Kümede zincir başına tek iş, bekleyen ya da koşan işin `UQ (dedupe_key)`'iyle sağlanır; her `api` düğümü
-iki saniyede bir (mutabakatta on) bayat talebi bırakır ve zinciri "önerir" (anahtarla ekleme: iş varken hiçbir şey eklemez).
-Çalma zinciri üç saniyede bir geçiş, günde ~28.800 tamamlanmış satır; mutabakat otuz saniyede bir, ~2.880; ikisi de
-`jobs`'un saklama süpürmesiyle silinir. Yeni sütun ve indeks yoktur.
+**Arama işleri** (`m5-calls-jobs`; satır düzeni `m5-integration-merge`). `jobs` tablosunda yinelenen iş yoktur: iki zincir
+(`call-ring` ve `call-reconcile`) her biri **tek bir satırdır**, türü tekilleştirme anahtarıdır. Zamanı gelen satırı bir düğüm
+talep eder (kuyruğun kendi talep ifadesi) ve geçişi koşar; geçiş bitince aynı düğüm satırı geri koyar: bekleyen, bir aralık
+sonrasına, sonraki geçişin durumunu taşıyan (`IJobQueue.RescheduleAsync`; talebin `attempts` değeriyle çitlenmiş, birincil
+anahtarda tek `UPDATE`). Geçiş arkasında satır bırakmaz: zincir ne kadar koşarsa koşsun tabloda zincir başına bir satır
+vardır (önce her geçiş işini tamamlayıp ardılını ekliyordu: günde ~31.700 tamamlanmış satır, saklama süresi olan yedi günde
+~220.000, her kurulumda, aramalar açık olsun olmasın). `attempts` çit olarak kalır ve her geçişte bir artar (satırın
+yaşadığı geçiş sayısı); `max_attempts` her biten geçişte `attempts + 100` olur, böylece yalnız art arda yüz kaybedilen talep
+satırı ölü kutusuna atar (sonraki öneri zinciri yeniden başlatır). Kümede zincir başına tek satır, bekleyen ya da koşan işin
+`UQ (dedupe_key)`'iyle sağlanır; her `api` düğümü iki saniyede bir (mutabakatta on) bayat talebi bırakır ve zinciri "önerir"
+(anahtarla ekleme: satır varken hiçbir şey eklemez). **Medya düğümü yapılandırılmamış düğümde** (`Yanki:Media:Nodes` boş)
+zincirler dinlenir: geçiş, talep, öneri yoktur; düğüm dakikada bir çalan ya da canlı arama olup olmadığına bakar
+(`IX_calls_state`'te tek aramalık bir okuma) ve varsa zincirler o arama bitene kadar eskisi gibi koşar; yoksa her bakışta
+zincirin bayat talebini bırakır ve bekleyen satırını siler (`IJobQueue.RemovePendingAsync`, `UQ (dedupe_key)`'de tek arama):
+dinlenen kümede `jobs`'ta zincir satırı yoktur. Kuyruğa eklenen iki üye ekleme niteliğindedir; talep, tamamlama ve öteki
+işlerin ifadeleri değişmedi. Yeni sütun ve indeks yoktur.
 
 Çalma geçişinin okuması (`SELECT TOP (@max) id, ring_deadline, version FROM calls WHERE state < 2 AND ring_deadline IS NOT
 NULL ORDER BY ring_deadline`) süzgeçli `IX_calls_ringing`'in sıralı taramasıdır (`Top` → `Index Scan IX_calls_ringing`, önbellekteki
