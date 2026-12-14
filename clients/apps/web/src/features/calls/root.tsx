@@ -12,6 +12,12 @@ import type { RingEnvironment } from './ring/RingLayer.tsx';
 import { useCallsSession } from './session.ts';
 import type { CallsSession } from './session.ts';
 
+/**
+ * `MEETING_LINK_KEY` of `platform/meetingLink.ts`, written out: the first load exports nothing more
+ * for this chunk (a test pins the copies).
+ */
+export const LINK_KEY = 'yanki.meet';
+
 export function CallsRoot({ environment }: { readonly environment?: RingEnvironment }) {
   const session = useCallsSession();
   const [browser] = useState(() => environment ?? browserEnvironment());
@@ -31,18 +37,30 @@ function SessionCalls({
   const read = useCallback(() => calls.getState(), [calls]);
   const state: CallsState = useSyncExternalStore(subscribe, read);
   const [link, setLink] = useState<ReactNode>(null);
+  const [attempt, setAttempt] = useState(0);
   const { available } = state;
   // The links' chunk (`meeting/link/`), once calls are available: it opens a link waiting in the tab
-  // and every one left later. One that cannot be loaded is tried again with the next session.
+  // and every one left later. One that cannot be loaded is tried again when the next link is left
+  // (the chunk then opens that one).
   useEffect(() => {
-    if (available)
-      void import('./meeting/link/link.tsx').then(
-        ({ MeetingLinks }) => {
-          setLink(<MeetingLinks calls={calls} />);
-        },
-        () => undefined,
-      );
-  }, [calls, available]);
+    if (!available) return undefined;
+    let live = true;
+    const again = (): void => {
+      setAttempt((n) => n + 1);
+    };
+    void import('./meeting/link/link.tsx').then(
+      ({ MeetingLinks }) => {
+        if (live) setLink(<MeetingLinks calls={calls} />);
+      },
+      () => {
+        if (live) addEventListener(LINK_KEY, again, { once: true });
+      },
+    );
+    return () => {
+      live = false;
+      removeEventListener(LINK_KEY, again);
+    };
+  }, [calls, available, attempt]);
   if (!state.available && state.current === null) return link;
   return (
     <>
