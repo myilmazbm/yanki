@@ -308,7 +308,13 @@ public static class PushEndpoints
             return ChatProblems.NotFound();
         }
 
-        return TypedResults.Ok(new PushNotificationDto(content.Type, content.Title, content.SenderName, content.Text, content.AttachmentCount));
+        return TypedResults.Ok(new PushNotificationDto(
+            content.Type,
+            content.Title,
+            content.SenderName,
+            content.Text,
+            content.AttachmentCount,
+            content.MentionNames?.Select(static name => new PushMentionNameDto(name.UserId, name.DisplayName)).ToArray()));
     }
 
     private const string Conflict = "Conflict";

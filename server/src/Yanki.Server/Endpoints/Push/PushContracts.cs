@@ -76,15 +76,26 @@ public sealed record PushNotificationRequest(
 /// <param name="SenderName">The display name of the message's sender, or of the caller.</param>
 /// <param name="Text">The message's text, at most 200 UTF-16 units (cut, never inside a pair); omitted for a call, a deleted message and a file without caption.</param>
 /// <param name="AttachmentCount">How many files the message carries (a JSON number); omitted when none.</param>
+/// <param name="MentionNames">M5 (P38 b): the display names of the people the returned text mentions (a listed id whose token is in the text and whom the directory resolves), in the message's list order, at most 20; omitted when none, and whenever the text is omitted.</param>
 public sealed record PushNotificationDto(
     [property: JsonConverter(typeof(ChatEnumConverter<ConversationType>))] ConversationType ConversationType,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConversationTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SenderName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text = null,
-    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int AttachmentCount = 0)
+    [property: JsonNumberHandling(JsonNumberHandling.Strict), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int AttachmentCount = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PushMentionNameDto>? MentionNames = null)
 {
     /// <summary>Never the title, the name or the text.</summary>
     public override string ToString() => $"PushNotificationDto {{ ConversationType = {ConversationType} }}";
+}
+
+/// <summary>M5 (P38 b): a person the notification's text mentions.</summary>
+/// <param name="Id">The person's id, as the mention token in the text carries it.</param>
+/// <param name="DisplayName">Their display name, as the directory resolves it.</param>
+public sealed record PushMentionNameDto(Guid Id, string DisplayName)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"PushMentionNameDto {{ Id = {Id} }}";
 }
 
 /// <summary>

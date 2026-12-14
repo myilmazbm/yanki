@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Yanki.Core.Domain;
 using Yanki.Core.Push;
@@ -14,10 +15,30 @@ namespace Yanki.Push.Notification;
 /// <param name="SenderName">The message's sender or the caller.</param>
 /// <param name="Text">The message's text, cut to <see cref="PushContract.MaxNotificationTextLength"/>; null for a call, a deleted message and a file without caption.</param>
 /// <param name="AttachmentCount">The message's files.</param>
-public sealed record PushNotificationContent(ConversationType Type, string? Title, string? SenderName, string? Text, int AttachmentCount)
+/// <param name="MentionNames">
+/// M5 (P38 b): the display names of the people <paramref name="Text"/> mentions, in the message's list order: an id of the
+/// stored mention list whose canonical token is in the returned text and that the directory knows; null when there is
+/// none (and always when there is no text).
+/// </param>
+public sealed record PushNotificationContent(
+    ConversationType Type,
+    string? Title,
+    string? SenderName,
+    string? Text,
+    int AttachmentCount,
+    IReadOnlyList<PushMentionName>? MentionNames = null)
 {
     /// <summary>The type only: the rest is personal data.</summary>
     public override string ToString() => $"PushNotificationContent {{ Type = {Type} }}";
+}
+
+/// <summary>M5 (P38 b): a mentioned person's id and display name, as the directory resolves it.</summary>
+/// <param name="UserId">The person.</param>
+/// <param name="DisplayName">Their display name.</param>
+public sealed record PushMentionName(Guid UserId, string DisplayName)
+{
+    /// <summary>Never the name.</summary>
+    public override string ToString() => $"PushMentionName {{ UserId = {UserId} }}";
 }
 
 /// <summary>
@@ -35,12 +56,25 @@ public sealed class PushNotificationReader(SqlConnectionSource connections)
              ELSE c.title END
         """;
 
+    // The mentioned names (P38 b) in the same statement as the text, under the same condition: one clustered seek on users
+    // per id of the stored list (at most 20, docs/data-model.md "Mention listesi"), in the list's order. The directory's
+    // rule (docs/protocol.md "Kullanıcı dizini"): every signed-in person resolves every existing user row (inactive users,
+    // bots and tombstones alike), so the join on users is the whole visibility check; an id without a row has no name.
+    // The caller keeps only the ids whose token is in the text it returns.
     private const string MessageSql = $"""
         SET NOCOUNT ON;
         SELECT {ConversationColumns}, u.display_name,
                CASE WHEN m.deleted_at IS NULL AND m.kind IN (0, 2) THEN m.body END,
                CASE WHEN m.deleted_at IS NULL AND m.kind = 2
-                    THEN (SELECT COUNT(*) FROM dbo.attachments AS a WHERE a.message_id IS NOT NULL AND a.message_id = m.id) ELSE 0 END
+                    THEN (SELECT COUNT(*) FROM dbo.attachments AS a WHERE a.message_id IS NOT NULL AND a.message_id = m.id) ELSE 0 END,
+               CASE WHEN m.deleted_at IS NULL AND m.kind IN (0, 2) AND DATALENGTH(m.mentions) >= 17
+                    THEN (SELECT mu.id AS i, mu.display_name AS n
+                          FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9),
+                                       (10), (11), (12), (13), (14), (15), (16), (17), (18), (19)) AS p (i)
+                          JOIN dbo.users AS mu ON mu.id = CAST(SUBSTRING(m.mentions, 2 + 16 * p.i, 16) AS uniqueidentifier)
+                          WHERE DATALENGTH(m.mentions) >= 17 + 16 * p.i
+                          ORDER BY p.i
+                          FOR JSON PATH) END
         FROM dbo.conversations AS c
         JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user
         JOIN dbo.messages AS m ON m.id = @message AND m.conversation_id = c.id AND m.seq >= cm.visible_from_seq
@@ -50,7 +84,7 @@ public sealed class PushNotificationReader(SqlConnectionSource connections)
 
     private const string CallSql = $"""
         SET NOCOUNT ON;
-        SELECT {ConversationColumns}, u.display_name, CAST(NULL AS nvarchar(1)), 0
+        SELECT {ConversationColumns}, u.display_name, CAST(NULL AS nvarchar(1)), 0, CAST(NULL AS nvarchar(1))
         FROM dbo.conversations AS c
         JOIN dbo.conversation_members AS cm ON cm.conversation_id = c.id AND cm.user_id = @user
         JOIN dbo.calls AS k ON k.id = @call AND k.conversation_id = c.id
@@ -88,12 +122,37 @@ public sealed class PushNotificationReader(SqlConnectionSource connections)
         }
 
         string? text = await reader.IsDBNullAsync(3, cancellationToken) ? null : Cut(reader.GetString(3));
+        text = string.IsNullOrEmpty(text) ? null : text;
+        string? names = !isCall && text is not null && !await reader.IsDBNullAsync(5, cancellationToken) ? reader.GetString(5) : null;
         return new PushNotificationContent(
             (ConversationType)reader.GetByte(0),
             await reader.IsDBNullAsync(1, cancellationToken) ? null : reader.GetString(1),
             await reader.IsDBNullAsync(2, cancellationToken) ? null : reader.GetString(2),
-            string.IsNullOrEmpty(text) ? null : text,
-            reader.GetInt32(4));
+            text,
+            reader.GetInt32(4),
+            names is null ? null : MentionedIn(text!, names));
+    }
+
+    /// <summary>
+    /// The names of <paramref name="json"/> (the statement's <c>[{"i": id, "n": name}]</c>, list order) whose canonical
+    /// token <c>&lt;@id&gt;</c> is in <paramref name="text"/>, the text the answer returns; null when none is.
+    /// </summary>
+    internal static IReadOnlyList<PushMentionName>? MentionedIn(string text, string json)
+    {
+        List<PushMentionName>? names = null;
+        using JsonDocument document = JsonDocument.Parse(json);
+        foreach (JsonElement row in document.RootElement.EnumerateArray())
+        {
+            Guid id = row.GetProperty("i").GetGuid();
+            if (row.TryGetProperty("n", out JsonElement name)
+                && name.GetString() is { } displayName
+                && text.Contains($"<@{id:D}>", StringComparison.Ordinal))
+            {
+                (names ??= []).Add(new PushMentionName(id, displayName));
+            }
+        }
+
+        return names;
     }
 
     /// <summary>At most <see cref="PushContract.MaxNotificationTextLength"/> UTF-16 units, never cut inside a surrogate pair.</summary>

@@ -7,6 +7,7 @@ using Yanki.Core.Data;
 using Yanki.Core.Push;
 using Yanki.Core.Sessions;
 using Yanki.IntegrationTests.Data;
+using Yanki.Protocol.V1;
 using Yanki.Push.Sender;
 using Yanki.Testing.Realtime;
 
@@ -113,6 +114,61 @@ public sealed class PushEndpointTests(YankiDatabaseFixture fixture) : IClassFixt
 
         using HttpClient carol = node.Http((await node.IssueAsync(users[2], ct)).Token);
         await ExpectAsync(carol.PostAsJsonAsync("/api/v1/push/notification", request, ct), 404, "not_found");
+    }
+
+    [RequiresSqlServerFact]
+    public async Task The_answer_names_the_people_its_text_mentions_and_no_one_else()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        CancellationToken ct = cts.Token;
+        await using PushTestNode node = await PushTestNode.StartAsync(fixture, "api", pushOn: true, new FakePushService(), new FakeWebPushKeyStore());
+        Guid[] users = await fixture.CreateUsersAsync(5, "push-names-", ct);
+        (Guid alice, Guid bob, Guid carol, Guid dave, Guid erin) = (users[0], users[1], users[2], users[3], users[4]);
+        Guid unknown = Guid.NewGuid(); // no user row: the directory resolves nobody for it
+        Guid dm = (await fixture.Resolve<IConversationWriter>().CreateDmAsync(alice, bob, ct)).Conversation!.Id;
+        await using RealtimeTestClient sender = await node.ConnectAsync((await node.IssueAsync(alice, ct)).Token, ct);
+        using HttpClient http = node.Http((await node.IssueAsync(bob, ct)).Token);
+
+        async Task<JsonElement> ReadAsync(Guid message)
+        {
+            using HttpResponseMessage answer = await http.PostAsJsonAsync(
+                "/api/v1/push/notification", new { kind = "message", conversationId = dm.ToString("D"), messageId = message.ToString("D") }, ct);
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            using JsonDocument body = JsonDocument.Parse(await answer.Content.ReadAsStringAsync(ct));
+            return body.RootElement.Clone();
+        }
+
+        static string[] Names(JsonElement answer) => answer.TryGetProperty("mentionNames", out JsonElement names)
+            ? names.EnumerateArray().Select(n => $"{n.GetProperty("id").GetString()}={n.GetProperty("displayName").GetString()}").ToArray()
+            : [];
+
+        string Named(Guid user, int index) => $"{user:D}=push-names- {index}";
+
+        // None: no field.
+        Assert.Empty(Names(await ReadAsync(await PushTestNode.SendAsync(sender, dm, ct))));
+
+        // One.
+        Guid one = await PushTestNode.SendAsync(sender, dm, ct, new Mentions { UserIds = { carol.ToString("D") } }, $"hi <@{carol:D}>");
+        Assert.Equal([Named(carol, 2)], Names(await ReadAsync(one)));
+
+        // Several, in the list's order; a listed id the directory does not know, a listed id without a token in the text,
+        // a token of an id that is not listed and the everyone token get no name.
+        Guid several = await PushTestNode.SendAsync(
+            sender,
+            dm,
+            ct,
+            new Mentions { UserIds = { dave.ToString("D"), unknown.ToString("D"), carol.ToString("D"), erin.ToString("D") } },
+            $"<@{carol:D}> <@{unknown:D}> <@{dave:D}> <@everyone> <@{alice:D}>");
+        Assert.Equal([Named(dave, 3), Named(carol, 2)], Names(await ReadAsync(several)));
+
+        // Edited after the push: the names follow the text as it is now; deleted: neither text nor names.
+        byte[] key = Yanki.Data.Modeling.MessageIdStorage.ToBytes(several);
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET body = @b WHERE id = @id;", ct, new SqlParameter("@b", $"only <@{dave:D}>"), new SqlParameter("@id", key));
+        Assert.Equal([Named(dave, 3)], Names(await ReadAsync(several)));
+        await PushTestNode.ExecuteAsync(fixture, "UPDATE messages SET deleted_at = SYSUTCDATETIME() WHERE id = @id;", ct, new SqlParameter("@id", key));
+        JsonElement deleted = await ReadAsync(several);
+        Assert.False(deleted.TryGetProperty("text", out _));
+        Assert.Empty(Names(deleted));
     }
 
     private static object WithEndpoint(TestBrowser browser, string endpoint) => new
