@@ -1,0 +1,149 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Yanki.Cluster.V1;
+using Yanki.Core.Calls;
+using Yanki.Core.Ids;
+using Yanki.Protocol.V1;
+using Yanki.Realtime.Connections;
+using Yanki.Realtime.Contracts;
+using Yanki.Realtime.Hub.Delivery;
+using Yanki.Realtime.Protocol;
+using DomainKind = Yanki.Core.Domain.CallKind;
+using DomainOutcome = Yanki.Core.Domain.CallOutcome;
+using DomainRole = Yanki.Core.Domain.CallParticipantRole;
+using DomainSeatState = Yanki.Core.Domain.CallParticipantState;
+using DomainState = Yanki.Core.Domain.CallState;
+
+namespace Yanki.UnitTests.Realtime.Delivery;
+
+/// <summary>
+/// M5 (m5-calls; docs/protocol.md "Arama ipucu (T1)"): who gets a call hint and with which person's fields, and what a
+/// full outbound queue makes of one (the queue's existing rule, unchanged: a resync of the call's conversation).
+/// </summary>
+[Collection(DeliveryInstruments.Collection)]
+public sealed class CallHintTests
+{
+    private static readonly Guid Conversation = UuidV7.Shared.Next();
+
+    [Fact]
+    public async Task A_new_call_tells_each_person_their_own_state_and_nobody_else_the_seats_request()
+    {
+        await using var kit = new DeliveryTestKit();
+        (Guid alice, Guid bob, Guid carol) = (UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next());
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice, bob, carol));
+        var aliceSocket = new RecordingSocket();
+        var bobSocket = new RecordingSocket();
+        var carolSocket = new RecordingSocket();
+        kit.ConnectLive(alice, aliceSocket);
+        kit.ConnectLive(bob, bobSocket);
+        kit.ConnectLive(carol, carolSocket);
+        Guid seatRequest = Guid.NewGuid();
+        CallSnapshot call = Call(DomainState.Ringing, alice, seatRequest, (bob, DomainSeatState.Ringing), (carol, DomainSeatState.Ringing));
+
+        await Publisher(kit).PublishAsync(call, Created(call), CancellationToken.None);
+
+        // Each person: their own hint; every member: the conversation's hint (no person's field).
+        await DeliveryTestKit.WaitUntilAsync(() => new[] { aliceSocket, bobSocket, carolSocket }.All(s => s.Count("callHint") == 2), "two hints each");
+        CallHint[] alices = Hints(aliceSocket);
+        CallHint[] bobs = Hints(bobSocket);
+        Assert.Contains(alices, h => h.OwnState == CallParticipantState.Joined && h.SeatRequestId == seatRequest.ToString("D"));
+        Assert.Contains(bobs, h => h.OwnState == CallParticipantState.Ringing && h.RingRemainingMs > 0);
+        Assert.Contains(bobs, h => h.OwnState == CallParticipantState.Unspecified);
+        foreach (RecordingSocket other in new[] { bobSocket, carolSocket })
+        {
+            Assert.DoesNotContain(seatRequest.ToString("D"), string.Concat(other.Sent), StringComparison.Ordinal);
+        }
+
+        // On the mesh: one user hint per person (that person only), one conversation hint; persistent (the call has a conversation).
+        ClusterEvent[] published = [.. kit.Bus.Published];
+        Assert.Equal(3, published.Count(e => e.Kind == EventKind.UserHint));
+        Assert.All(published.Where(e => e.Kind == EventKind.UserHint), e => Assert.Single(e.UserIds));
+        ClusterEvent toConversation = Assert.Single(published, e => e.Kind == EventKind.ConversationHint);
+        Assert.DoesNotContain(seatRequest.ToString("D"), System.Text.Encoding.UTF8.GetString(toConversation.Frame.Utf8.Span), StringComparison.Ordinal);
+        Assert.All(published, e => Assert.False(e.Ephemeral));
+        Assert.All(published, e => Assert.Equal(CallFrames.HintTypeTag, ChatFrames.HintTypeTag(e.Frame.Utf8.Span)));
+    }
+
+    [Fact]
+    public async Task A_write_that_does_not_change_the_calls_state_tells_only_the_people_whose_row_changed()
+    {
+        await using var kit = new DeliveryTestKit();
+        (Guid alice, Guid bob, Guid carol) = (UuidV7.Shared.Next(), UuidV7.Shared.Next(), UuidV7.Shared.Next());
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice, bob, carol));
+        var sockets = new[] { new RecordingSocket(), new RecordingSocket(), new RecordingSocket() };
+        kit.ConnectLive(alice, sockets[0]);
+        kit.ConnectLive(bob, sockets[1]);
+        kit.ConnectLive(carol, sockets[2]);
+
+        // A group call bob answered first (the state changed: everybody, carol still ringing) ...
+        Guid bobsRequest = Guid.NewGuid();
+        DateTime answered = DateTime.UtcNow;
+        CallSnapshot active = Call(DomainState.Active, alice, Guid.NewGuid(), (bob, DomainSeatState.Joined), (carol, DomainSeatState.Ringing)) with
+        {
+            AnsweredAt = answered,
+            Participants = [Seat(alice, DomainSeatState.Joined, Guid.NewGuid(), answered.AddSeconds(-5)), Seat(bob, DomainSeatState.Joined, bobsRequest, answered), Seat(carol, DomainSeatState.Ringing, null, null)],
+        };
+        CallSeatChange accepted = new(bob, DomainSeatState.Ringing, DomainSeatState.Joined, DomainRole.Participant, bobsRequest, Guid.NewGuid(), null, SeatTaken: true, null);
+        await Publisher(kit).PublishAsync(active, [accepted], CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => sockets.All(s => s.Count("callHint") == 2), "the state change to everybody");
+        CallHint carols = Assert.Single(Hints(sockets[2]), h => h.OwnState != CallParticipantState.Unspecified);
+        Assert.Equal((CallState.Active, CallParticipantState.Ringing), (carols.State, carols.OwnState));
+        Assert.Equal(string.Empty, carols.SeatRequestId);
+
+        // ... then carol declines: only carol's row changed.
+        CallSnapshot declined = active with { Version = active.Version + 1, Participants = [.. active.Participants.Select(p => p.UserId == carol ? p with { State = DomainSeatState.Declined } : p)] };
+        CallSeatChange decline = new(carol, DomainSeatState.Ringing, DomainSeatState.Declined, DomainRole.Participant, null, null, null, SeatTaken: false, null);
+        await Publisher(kit).PublishAsync(declined, [decline], CancellationToken.None);
+        await DeliveryTestKit.WaitUntilAsync(() => sockets[2].Count("callHint") == 3, "carol's own row");
+        await Task.Delay(50);
+        Assert.Equal(2, sockets[0].Count("callHint"));
+        Assert.Equal(2, sockets[1].Count("callHint"));
+    }
+
+    [Fact]
+    public async Task A_call_hint_on_a_full_queue_becomes_a_resync_of_its_conversation()
+    {
+        await using var kit = new DeliveryTestKit(o => o.OutboundQueueCapacity = 8);
+        Guid alice = UuidV7.Shared.Next();
+        Guid bob = UuidV7.Shared.Next();
+        kit.Conversations.Set(DeliveryTestKit.Members(Conversation, 1, alice, bob));
+        var socket = new RecordingSocket();
+        ClientConnection connection = kit.Connect(bob, socket, startWriter: false);
+        kit.Delivery.ActivateLive(connection, []);
+        for (int i = 0; i < 8; i++)
+        {
+            Assert.True(connection.EnqueueShared(EncodedFrame.Encode(ChatFrames.MessageAppended(DeliveryTestKit.Message(Conversation, i + 1))), Conversation));
+        }
+
+        // The queue is full: bob's own hint of a new call does not fit and collapses the conversation (OutboundQueue's rule).
+        CallSnapshot call = Call(DomainState.Ringing, alice, Guid.NewGuid(), (bob, DomainSeatState.Ringing));
+        await Publisher(kit).AnnounceAsync(call, CancellationToken.None);
+        Assert.Equal(1, connection.QueuedFrames);
+
+        Task writer = connection.RunOutboundAsync(CancellationToken.None);
+        connection.RequestClose(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "done");
+        await writer.WaitAsync(TimeSpan.FromSeconds(10));
+        ResyncRequired resync = FrameCodec.ParseServerFrame(Assert.Single(socket.Sent)).ResyncRequired;
+        Assert.Equal([Conversation.ToString("D")], resync.ConversationIds);
+    }
+
+    private static CallHintPublisher Publisher(DeliveryTestKit kit) => new(kit.Delivery, kit.TimeProvider, NullLogger<CallHintPublisher>.Instance);
+
+    private static CallHint[] Hints(RecordingSocket socket) =>
+        [.. socket.Sent.Where(s => s.Contains("callHint", StringComparison.Ordinal)).Select(s => FrameCodec.ParseServerFrame(s).CallHint)];
+
+    private static CallSeat Seat(Guid user, DomainSeatState state, Guid? request, DateTime? joinedAt) =>
+        new(user, state, DomainRole.Participant, request, request is null ? null : Guid.NewGuid(), null, joinedAt, null);
+
+    private static CallSnapshot Call(DomainState state, Guid caller, Guid callerRequest, params (Guid User, DomainSeatState State)[] others)
+    {
+        DateTime now = DateTime.UtcNow;
+        var seats = new List<CallSeat> { Seat(caller, DomainSeatState.Joined, callerRequest, now) };
+        seats.AddRange(others.Select(o => Seat(o.User, o.State, o.State == DomainSeatState.Joined ? Guid.NewGuid() : null, null)));
+        return new CallSnapshot(
+            Guid.NewGuid(), Conversation, DomainKind.Group, state, DomainOutcome.None, 1, caller, now, null, null,
+            now.AddSeconds(30), false, null, null, "media-1", "RM_test", null, seats);
+    }
+
+    private static List<CallSeatChange> Created(CallSnapshot call) =>
+        [.. call.Participants.Select(p => new CallSeatChange(p.UserId, null, p.State, p.Role, p.SeatRequestId, p.SeatSessionId, null, p.State == DomainSeatState.Joined, null))];
+}

@@ -47,16 +47,25 @@ internal sealed class SeamCluster : IAsyncDisposable
     /// Node ids sort by index, so a lower index dials a higher one. Every node's log lines (warnings and above) go to the
     /// test's output if the test fails (NodeTrail, for every test); <paramref name="output"/> receives the retry warnings.
     /// </summary>
+    /// <param name="connectionString">The migrated database.</param>
+    /// <param name="count">The number of api nodes.</param>
+    /// <param name="pins">Which node pins which (default: every node).</param>
+    /// <param name="output">The test's output.</param>
+    /// <param name="services">M5 (m5-calls): called for node <c>i</c> after the modules registered theirs (a module the lead
+    /// has not wired into <c>Modules.cs</c> yet, a test double, the feature level).</param>
+    /// <param name="settings">M5 (m5-calls): settings every node gets after the cluster's own.</param>
     public static async Task<SeamCluster> StartAsync(
         string connectionString,
         int count,
         Func<int, int, bool>? pins = null,
-        ITestOutputHelper? output = null)
+        ITestOutputHelper? output = null,
+        Action<int, IServiceCollection>? services = null,
+        string[]? settings = null)
     {
         var cluster = new SeamCluster(output);
         try
         {
-            await cluster.StartNodesAsync(connectionString, count, pins ?? (static (_, _) => true));
+            await cluster.StartNodesAsync(connectionString, count, pins ?? (static (_, _) => true), services, settings ?? []);
             return cluster;
         }
         catch
@@ -66,7 +75,7 @@ internal sealed class SeamCluster : IAsyncDisposable
         }
     }
 
-    private async Task StartNodesAsync(string connectionString, int count, Func<int, int, bool> pins)
+    private async Task StartNodesAsync(string connectionString, int count, Func<int, int, bool> pins, Action<int, IServiceCollection>? services, string[] extra)
     {
         Directory.CreateDirectory(_directory);
 
@@ -131,7 +140,13 @@ internal sealed class SeamCluster : IAsyncDisposable
         {
             string data = Path.Combine(_directory, "node" + i.ToString(CultureInfo.InvariantCulture));
             Directory.CreateDirectory(data);
-            WebApplication app = RoleHost.Build("api", data, [.. settings[i]]);
+            int index = i;
+            WebApplication app = RoleHost.Build(
+                "api",
+                data,
+                services: null,
+                servicesAfterModules: services is null ? null : collection => services(index, collection),
+                [.. settings[i], .. extra]);
             _nodes.Add(app);
             _nodeIds.Add(NodeId(i, suffix));
             await app.StartAsync();
