@@ -298,6 +298,10 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kapatılmadan vekil açılmaz; `/media` altındaki hiçbir istek web uygulamasının geri dönüş sayfasına ya da `PublicUrl`
   yönlendirmesine düşmez (yönlendirme belirteci dışarı taşırdı); çerez ve istemcinin iletim başlıkları üst akışa
   geçmez; düğüm düzgün dururken vekilli bağlantılar boşaltma başlarken kapatılır (kapatılmazsa duruşu sonuna dek tutar).
+  *TURN'ün adı (2026-12-14, `m5-lab-turn`):* TURN dinleyicisine **`.local` ile biten bir ad verilmez**. Chromium, WebRTC
+  için böyle bir adı yalnız çok noktaya yayın DNS'iyle arar ve üç saniye sonra vazgeçer; TURN/TLS ile her katılım o kadar
+  gecikir. Dizin alanı `.local` ile biten kurum medya düğümüne başka bir bölgeden ad verir ya da adres ve adresi taşıyan
+  bir sertifika kullanır. Kurulum betiği böyle bir adı görünce uyarır (`m5-spike-a` getirir); işletim belgesi yazar.
 - **T8. LiveKit 1.14.0 ve Spike A.** Kurulum betiklerinin sabit sürümü, tam kabul koşusundan sonra 1.14.0 olur (güvenlik
   sürümü); belirteç ve webhook kodu ona karşı yazılır. Spike A, K1'in profiliyle ve kabul edilmiş kurulumla koşar: tek UDP
   kapısıyla ve çekirdek sayısı kadar kapıyla (üretici ikincisini önerir; plan-v1 tek kapı der), kayıp ve işlemci belgenin
@@ -525,6 +529,10 @@ Sonra:
 |---|---|
 | `m5-measure` | Ölçüm düzeneğinin yeniden tohumlanması; 2., 3., 5., 6. ve 9. satırlar; 4. satırın tatbikat koşusu; kayıt |
 | `m5-lab` | Laboratuvar: 7. satır, iki makineyle arama (2. satırın laboratuvar ayağı), gerçek WebView2 istemcisi (8. satır), aktarıcının kurulumu ve web push (10. satır b); kayıt |
+
+`m5-lab` için (2026-12-14): laboratuvarın dizin alanı `.local` ile bittiği ve orada DNS kaydı açılmadığı için TURN'ün adı
+medya düğümünün adresidir ve sertifika o adresi taşır (T7); gerçek WebView2 istemcisi aynı beklemenin kabukta da olup
+olmadığını bir kez `.local` adla dener.
 | `m5-pilot-guide` | `docs/pilot.md`'nin arama bölümü: pilot sunucusuna LiveKit, TURN adresi ve sertifikası, katılımcılara söylenecekler |
 | pilot | Gerçek kişilerle, aramalarla (K10) |
 | kapanış denetimi | On dört satır bağımsız okuyuculara, depodaki kanıta karşı |
@@ -617,6 +625,28 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   geçti. Okuyucunun sekiz bulgusundan ikisi düzeltildi, beşi liderin kararıydı: P10–P14 ve P16. Şema ile aynı sözlükten
   paralel yazıldığı için iki paketin ayrıştığı yerleri `m5-wave0-unify` tek metne indirir (protokol, durum makinesi,
   sabitler, ayarlar) ve kartın satırdaki biçimini getirir (P15); dalga 1'in kalanı ondan sonra kesilir.
+- **`m5-shell-media` birleşti (2026-12-14, `1d98feab`).** Kamera ve mikrofon sabitlenen kökenin ana çerçevesine sorusuz
+  verilir ve kaydedilmez; çerçeve düzeyindeki her istek reddedilir; profilde kalmış yanıtlar her açılışta silinir ve ilk
+  gezinme bunu bekler; koruma, silme ya da "kaydetme" sağlanamıyorsa yanıt rettir. Ekran yakalama ana çerçeve dışında
+  iptal edilir. Yeni ilke değeri otomatik izni kapatır (şablonlarda, iki dilde). Sınama derlemesinin iki kusuru giderildi
+  (boşluklu tarayıcı bağımsız değişkeni; ilk başlatmada pencere yeri) ve düzenek, bir kişinin masaüstünde ekranda
+  görünecek pencereyi açmayı reddeder. Düğümsüz dört senaryo Desktop iş akışına eklendi (koşucuda yeşil görülene dek işi
+  düşürmeyen adım olarak). CI yoklaması `main`'dedir: üç kayıt biçimiyle gerçek zil bildirimi (Yanıtla ve Reddet'e
+  basılır), seçicinin listesi, kabuğun kendi penceresinin seçimi, ilke kapalıyken kişinin yanıtının oturum boyunca
+  tutulup tutulmadığı. Okuyucunun altı bulgusundan dördü düzeltildi. *Liderin kararları:* (1) medya kurallarının
+  gerektirdiği en düşük WebView2 çalışma zamanı 130.0.2903.40'tır; daha eskisinde kabuk ekran paylaşımını koruyamaz, o
+  yüzden köprü bunu bildirir ve web uygulaması orada ekran paylaşımı sunmaz (`m5-shell-call` ve `m5-web-call`);
+  (2) görünür pencere isteyen `basics` senaryosu yalnız koşucuda koşar ve başka yerde kendini notla atlar
+  (`m5-shell-call` getirir); (3) ilke önce makineden, sonra kullanıcıdan okunur; (4) ilke kapalıyken WebView2'nin kendi
+  sorusuna verilen yanıtın oturum içinde tutulup tutulmadığı yoklamanın sonucuna bağlıdır: tutuluyorsa azaltma
+  `m5-shell-call`'a girer.
+- **`m5-lab-turn` birleşti (2026-12-14); kayıt `docs/livekit-windows-spike.md` 1.10.** TURN/TLS katılımındaki üç saniyenin
+  nedeni bulundu ve kaldırılarak kanıtlandı (risk 6 ve T7'ye yazıldı). İnternetsiz düğümde hizmet sarmalayıcısının
+  klasörden kurulumu ilk kez gerçekten koştu ve belgedeki gibi çalıştı. Laboratuvarda ayrıca, M4'ün ilk paylaşım
+  denemelerinin neden olduğu ve öncesi kayıtlı olan altı "dosya sunucusu uzaktan yönetimi" kuralı kaldırıldı; kalan
+  paylaşım kuralı değişiklikleri kayıtla eşleştirilemedi (Windows o kuralları sonradan yeniden adlandırmış) ve olduğu
+  gibi bırakıldı: sahibe bildirilir. Okuyucunun altı bulgusundan dördü düzeltildi; ikisi planın sonucu taşımasıydı
+  (yukarıda).
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
@@ -680,6 +710,13 @@ tarayıcı izinleri, DMZ'de bir rol.
    çözümlemesi ölçülen farkla uyuşmuyor). Değişmeyen bir süre bir zaman aşımını düşündürür. Karşı önlem: `m5-lab-turn`
    süreyi adımlarına ayırır ve nedeni bulur; neden istemcinin ya da ağın ayarıysa işletim belgesine, LiveKit'in ya da
    tarayıcının davranışıysa sahibe gider (7. satırın sınırı plan-v1'in sayısıdır).
+   *Neden bulundu (2026-12-14, `m5-lab-turn`):* üç saniyenin tamamı TURN adının aranmasıdır: laboratuvarın dizin alanı
+   `.local` ile biter ve Chromium böyle bir adı WebRTC için önce yalnız çok noktaya yayın DNS'iyle arar (üç saniyelik
+   zaman aşımı). Ad yerine adres (ve adresi taşıyan sertifika) kullanılınca on katılımın onunda bekleme kalktı: teşhis
+   koşusunda TURN/TLS ile bağlanma ortanca 166 ms, en kötü 260 ms (yalnız bağlanma; sinyalleşme doğrudan). Bu tarayıcının
+   davranışıdır, o yüzden sahibe bildirilir; karşı önlemi bir kuraldır (T7). Edge'de ölçüldü; Chrome ve WebView2 aynı
+   kodu taşır, denenmedi. **7. satırın kendi ölçümü (vekil üzerinden, ilk kareye kadar) `m5-lab`'ındır**; orada TURN adı
+   düğümün adresidir.
 7. **WebView2'nin ekran seçicisi ya da ses paylaşımı yetersiz kalır; eylemli bildirim kurulmamış uygulamada çalışmaz ya da
    CI'da görünmez.** Karşı önlem: `m5-shell-spike` ilk iştir; seçici değiştirilemediği için sonuç kullanıcıya yazılır;
    8. satırın sapma biçimi yazılıdır.
