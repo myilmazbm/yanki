@@ -1015,6 +1015,8 @@ kullanır). Seçenekler: `chat` (sohbet istemcisi: bağlantısı ve `sessionEnde
     odanın bırakılması hiçbir sinyal üretmez.
 
   Bir çift başka bir kapıya verilmişken bağlanan kapı (aynı arama için yeniden açılan pencere) yeni bir çift alır.
+  Başka bir aramada koltuk verildiğinde bağlı kapı önceki aramanındır (penceresi açık ya da neden dışarıda olduğunu
+  söylüyor): yeni aramanın çifti ona verilmez, yeni pencerenin kapısını bekler (tek koltuğa tek çift).
   Belirteç saklanmaz ve günlüğe yazılmaz: kapıya hemen verilir; kapı bağlanmadan gelen çift en çok 20 sn tutulur,
   sonra belleğden atılır; kapı sonradan bağlanınca, bir çift kapıya verilene dek `locate` (başarısızsa yukarıdaki
   geri çekilmeyle) sorulur.
