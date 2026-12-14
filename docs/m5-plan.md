@@ -255,6 +255,12 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   kendi süresi kadar açık tutar). Webhook isteğinin denetimi imzası ve gövde özetidir; kaynak adresi koşul değildir (yük
   dengeleyicinin ardında adres medya düğümününki olmaz). LiveKit anahtarı var olan korumalı anahtar halkasında durur
   (yapılandırmada düz metin sır yoktur), günlüğe ve tanılama çıktısına yazılmaz; belirteç günlüğe yazılmaz.
+  *Ön çalışmanın düzelttikleri (2026-12-14, `docs/spike-media.md`):* 1.14.0'ın belirteç iptali kendi kurulumumuzda
+  çalışır: açılır ve **her çıkarma isteği iptal anını yazar** (yazılmazsa son bir dakikada üretilen ya da yenilenen
+  belirteç yine girer); iptal kaydı LiveKit'in belleğindedir ve yeniden başlayınca kaybolur, o yüzden sunucunun
+  çıkarılanlar listesi ve yeniden çıkarma ikinci kalkan olarak kalır. "Yazılmayan izin verilmiş sayılır" yayın, abonelik
+  ve veri için doğrudur; gizli katılımcı ve kaydedici izinleri yazılmazsa verilmez (belirteç yine her izni yazar).
+  Belirtecin süresi ilk bağlantıda altmış saniyelik payla denetlenir: "kısa süre" bu kadar uzar.
 - **T6. Düğüm seçimi Redis'siz, oda tek düğümde.** Medya düğümleri yapılandırmada listelenir; ikili sağlıklarını yoklar ve
   odayı katılımcısı en az olana kurar (Windows'ta LiveKit işlemci yükünü vermez; sayım bizim kayıtlarımızdan ve mutabakattan
   gelir). Seçilen düğüm ve LiveKit'in verdiği oda kimliği arama satırına yazılır; **başka düğümden ya da başka oda
@@ -265,6 +271,15 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   düğüm dahil); iki gerçek düğümle tatbikat M7'dir. **Hazır olma:** sağlıklı medya düğümü yokken `api` düğümü hazır kalır
   (bozulmuş, 200) ve aramalar 503 verir; plan-v1 §5'in "hazır olmak için en az bir LiveKit" cümlesi, M4'ün dosya payı için
   verdiği kararla aynı nedenle uygulanmaz.
+  *İstemci kuralının düzeltilmiş yazımı (2026-12-14, ön çalışmanın ölçümüyle):* kitaplığın "yeniden bağlanıyor" olayı tek
+  başına tetik olamaz: ölü kalan medya düğümünde kitaplık önce yalnız sinyalin koptuğunu söyler (~0,1 sn), "yeniden
+  bağlanıyor"u ancak ~16 sn'de, vazgeçtiğini ~86 sn'de bildirir; `api` düğümünün ya da vekilin yeniden başlaması da yalnız
+  sinyalin koptuğunu söyler, ama medya akmaya devam eder. Kural: sinyal bağlantısı **iki saniyeden uzun** kopuk kalırsa
+  ya da kitaplık "yeniden bağlanıyor" derse arama modülü arka uca yerini sorar ve durum sürdükçe birkaç saniyede bir
+  yeniden sorar. Yanıt aynı yerse bekler (kitaplık kendiliğinden sürdürür); başka yerse yeni adres ve belirteçle oraya
+  bağlanır. Düğümün ölümüne arka uç kendi yoklamasıyla karar verir; yoklama aralığı bu kuralın birkaç saniyede sonuç
+  vermesine göre seçilir. Yeni yere bağlanınca kameranın yeniden yayınlanması ön çalışmada üç koşunun ikisinde gelmedi:
+  `m5-web-call` yayını kendisi yeniden kurar ve bunu sınar.
 - **T7. Sinyalleşme ikilinin kendi adresinden geçer; medya doğrudan medya düğümüne gider.** Tarayıcı LiveKit'in sinyal
   bağlantısını `yanki.exe`'nin adresinden, ikilinin içindeki ters vekil üzerinden kurar (plan-v1 §3.9; YARP bir kitaplıktır,
   ayrı ürün değildir): tek ad ve tek sertifika, içerik güvenlik politikası değişmez, LiveKit'in yönetim kapısı istemcilere
@@ -277,6 +292,12 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sunucuda çalışan medya düğümü bunun için ikinci bir adres ister. Vekilin bedeli (her arama boyunca `api` düğümünde bir
   bağlantı; katılım süresine eki) ön çalışmada ölçülür; 2. satırı tehdit ederse yedek yol sinyal adresinin politikaya
   adıyla yazılmasıdır.
+  *Ön çalışma (2026-12-14): T7 durur.* Yollar dörttür (bağlantı yolu, yeni sürümünün yolu ve ikisinin doğrulama isteği)
+  ve önekin `HEAD`'i; hepsi belirteci sorguda taşır. Vekilli katılım doğrudan katılımdan ayırt edilemedi (p95 218'e 222 ms,
+  loopback): 2. satırı tehdit etmez. Eklenen kurallar: vekil kitaplığının kendi iletme günlüğü adresi belirteçle yazar,
+  kapatılmadan vekil açılmaz; `/media` altındaki hiçbir istek web uygulamasının geri dönüş sayfasına ya da `PublicUrl`
+  yönlendirmesine düşmez (yönlendirme belirteci dışarı taşırdı); çerez ve istemcinin iletim başlıkları üst akışa
+  geçmez; düğüm düzgün dururken vekilli bağlantılar boşaltma başlarken kapatılır (kapatılmazsa duruşu sonuna dek tutar).
 - **T8. LiveKit 1.14.0 ve Spike A.** Kurulum betiklerinin sabit sürümü, tam kabul koşusundan sonra 1.14.0 olur (güvenlik
   sürümü); belirteç ve webhook kodu ona karşı yazılır. Spike A, K1'in profiliyle ve kabul edilmiş kurulumla koşar: tek UDP
   kapısıyla ve çekirdek sayısı kadar kapıyla (üretici ikincisini önerir; plan-v1 tek kapı der), kayıp ve işlemci belgenin
@@ -311,6 +332,12 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   sürerken yanıt bekler ve onay ister (sekmeler arası yeni bir yanıt iletisi; eski sürüm sekme soramaz ve bekler). Zil sesi
   tarayıcının kendiliğinden çalma kuralına takılırsa bildirim ve görsel zil kalır (ön çalışma ölçer). Aygıt seçimi,
   katılmadan önce denetim ve izin hatalarının anlaşılır iletileri (Windows gizlilik ayarı dahil) kapsamdadır.
+  *Ön çalışma (2026-12-14):* medya parçası 145,59 kB'dir (gzip) ve ilk yüke girmez; **bütçesi 150 kB**'dir. Zil sesi:
+  sayfa yüklendiğinden beri hiç tıklanmamış bir sekmede Edge sesi her yoldan reddeder (öndeki sekmede de; ilk
+  tıklamada başlatıp tutmak ve Web Audio bunu değiştirmez); görsel zil ve bildirim her zaman kalır. Kişi sekmeye bir kez
+  tıkladıysa ses çalar. BT, Yankı'nın adresi için Edge'in kendiliğinden çalma ilkesiyle sese her zaman izin verebilir;
+  işletim belgesi bunu yazar, laboratuvarda ya da pilotta doğrulanır. Kullanılmış gerçek bir profil, arka sekme ve
+  uyuyan sekme geliştirme makinesinde ölçülemedi (sürücü sayfayı hep önde gösterir): pilota kalır.
 - **T14. Masaüstü.** (a) Kamera ve mikrofon sabitlenen kökene K6'daki gibi verilir, başka her kökene reddedilir. Yanıt
   profile kaydedilmez (kaydedilirse sonraki verilişler günlüğe düşmez ve sonradan kapatılan ilke etkisiz kalır).
   *Ön çalışmanın düzelttikleri (2026-12-14, `docs/spike-shell-media.md`):* WebView2 yanıtı kendiliğinden kaydeder ve
@@ -363,6 +390,8 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   taslak sözleşmeye karşı kuru koşusundan sonra açılır; akışları lider dondurur; kilit ayrı commit'tir.
 - **T17. Medya kalitesi** plan-v1 §3.9'daki gibidir: VP8, eşzamanlı üç katman, görünmeyene abone olmama ve uyarlanır akış
   açıkça açılır, konuşma için Opus (DTX ve RED), ekran için ayrıntı öncelikli kodlama. Uçtan uca şifreleme kapalıdır.
+  *Ön çalışma (2026-12-14):* üç katman, uyarlanır akış, görünmeyene abone olmama ve DTX açık ve etkili görüldü; **RED
+  istendi ama istatistikte görülmedi**: `m5-web-call` gerçekten seçildiğini doğrular, seçtirilemezse cümle "RED istenir" olur.
 - **T18. Sınama.** Birim ve bütünleştirme testleri sahte bir LiveKit'e karşı koşar (oda hizmeti, webhook, düğüm ölümü).
   Uçtan uca akışlar gerçek LiveKit'e ve tarayıcının sahte aygıtlarına karşı koşar (K3). CI yalnız doğruluğu ölçer (arama
   kuruldu, iki yanda kare çözüldü; cömert bir bekleme sınırıyla): plan-v1 §7'nin CI'daki süre kapısı ("≤ 5 sn") süre
@@ -398,6 +427,10 @@ Her biri ön çalışmayla ya da bağımsız incelemeyle çürütülebilir; çü
   yakalanmaz (ekran paylaşımı sınaması kendi sekmesini ya da penceresini paylaşır), ses kapalıdır, bildirim gösterilmez.
   `m5-livekit-qualify` laboratuvara ürünü kurmaz; ilk işi M4'ten kalan dosya paylaşımı kurallarını kayıttaki listelere göre
   geri almaktır (K2).
+- **P9. Geçerli belirteci olmayan istek medya düğümüne dokunmaz (2026-12-14, T7'ye ek).** Vekil, üst akışa bir şey
+  açmadan önce belirtecin imzasını ve süresini o düğümün anahtarıyla denetler; tutmayan istek hemen yanıtlanır ve
+  sayılır. İmzasız bir istek ikiliye medya düğümüne bağlantı açtıramaz. Her isteğin asıl kararını yine medya düğümü
+  verir; vekil izinlerin anlamına bakmaz.
 
 ## 4. İş paketleri
 
@@ -500,6 +533,30 @@ sitelerine giden istekler proje ya da sahibi hakkında bir şey taşımaz.
   bağımsız değişkeni boşluk içeren değeri taşır ve ilk başlatmada pencere yeri uygulanır: ikisi de `m5-shell-media`'nın
   işidir; (4) sahte aygıt arayüzü anahtarı (`--use-fake-ui-for-media-stream`) izin işleyicisini atladığı için kabuk
   düzeneklerinde kullanılmaz; (5) T14 (c) yoklama koşana dek geçicidir.
+- **`m5-schema` birleşti (2026-12-14, `f0daac23`).** M5'in tek göçü (`M5Calls`, yalnız ekler), Core'daki dikişler
+  (arama deposu, saf durum makinesi, ipuçları, aramalar ile medya arasındaki iki yön, anahtar depoları, cihaz kaydı,
+  abonelik deposu, push taşıyıcısı), `Yanki:Media` ve `Yanki:Push` ayarları, günlük numaraları. Konuşma başına tek canlı
+  aramayı süzülmüş tekil dizin zorlar. "Canlı aramalarım" okuması dal başına iki dizin aramasıdır (tanı: 243 üyeliği olan
+  kişi için ~600 mantıksal okuma, 0,3 ms işlemci; tohumlanmış LocalDB, paylaşılan makine). Okuyucunun yedi bulgusundan
+  altısı düzeltildi (geçiş aramanın yerine de bakar; yokluk olayı listenin gördüğü medya oturumunu taşır; ayar aralıkları
+  protokolünkilerdir; biten odanın sonucu koltuklardan çıkar; canlı aramalar okuması sayfalıdır; susturma "satır yok"
+  ile "katılmamış"ı ayırır). *Liderin kararları:* (1) grup aramasında arayan aramayı herkes için bitiremez: çalarken
+  iptal eder, sürerken ayrılır, arama kalanlarla sürer; "herkes için bitir" birebirde arayanın ve toplantıda sahiplerin
+  işidir (sözlüğün yazımı; sözleşme birleşince protokolün cümlesi buna çekilir); (2) şemanın ve sözleşmenin sınır
+  sabitleri sözleşme birleşince tekleştirilir; (3) ayarların bağlandığı yeri `m5-integration` modüllere taşır;
+  (4) aktarıcı yanındaki ayar anahtarları `m5-push-relay`'in onayına kadar taslaktır.
+- **`m5-media-spike` bitti (2026-12-14); belgesi `docs/spike-media.md`.** *K3:* LiveKit 1.14.0 (özeti doğrulanmış resmî
+  ikili) geliştirme makinesinde yalnız loopback'te çalışır; on altı başlatmanın hepsinde dinleyen yalnız iki loopback
+  kapısıydı ve çalışmanın klasörlerini adlandıran güvenlik duvarı kuralı oluşmadı. Koşulu: TCP üzerinden medya kapısı
+  kapatılır (o kapı adres almaz, her arayüzde dinler); akış düzeneği LiveKit'i bu yapılandırmayla başlatır. *Hükümler:*
+  T5, T6, T7, T13 ve T17'ye yukarıda işlendi. *Sayılar (tanı; loopback, sahte aygıt):* vekilli ve doğrudan katılım p95
+  218 ve 222 ms; vekildeki bağlantı başına 150–190 kB, iş parçacığı yok; `api` düğümü öldürülünce medya akmaya devam
+  etti, sinyal 7–9 sn'de geri geldi; webhook alıcısı 65 sn kapalıyken dört olay kalıcı olarak kayboldu (dört deneme,
+  otuz saniyeyi aşan kuyruk atılır): T4'ün mutabakatı zorunludur. *Görülemeyenler:* arka ve uyuyan sekmede zamanlayıcı
+  ve bağlantı, kullanılmış profilde zil sesi, düğümün düzgün duruşu. *Liderin kararları:* (1) T6'nın istemci kuralı
+  yukarıdaki yazımdır; (2) zil sesi için T13'ün yeni cümlesi; (3) `m5-media-proxy` başlayabilir; (4) çalışmanın okuyucusu
+  geliştirme makinesinde M0'ın LiveKit denemesinden kalmış altı gelen-izin kuralı buldu (bu çalışmanın değil): sahibe
+  bildirilir, kuralı sahip kaldırır ya da kaldırmamızı söyler.
 
 ## 5. İncelemecinin bakacağı noktalar
 - **Sözleşme**: dondurulmuş akışlar bayt bayt aynı mı; düzey 4 istemci düzey 5 sunucuyla bozulmadan çalışıyor mu; arama
