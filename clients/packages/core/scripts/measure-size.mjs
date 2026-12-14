@@ -19,7 +19,7 @@
 //   * the calls entry (`@yanki/core/calls`, `createCallsClient`): 7 kB (M5, docs/m5-plan.md T12: a
 //     separate entry with its own budget, like the uploads entry; nothing of it reaches the chat client
 //     entry, and the chat client entry grew only by the call card's read-cursor rule, P12, 27 bytes; 5.87 kB when it
-//     was written, a proposal for the lead);
+//     was written, 6.02 kB after its review's fixes, a proposal for the lead);
 //   * the WebSocket-only entry (`createWsClient`): 15 kB, the M0 budget it was set for. It is
 //     measured in the same run at no extra cost and also checks tree-shaking: an app that only
 //     imports `createWsClient` must not drag in the sync engine or `MemoryStorage`.
