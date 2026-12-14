@@ -33,6 +33,11 @@ public sealed class MediaNodeProber(MediaNodeRegistry nodes, LiveKitRoomService 
             {
                 return;
             }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Whatever else a probe meets counts against the node; it never ends the loop (a fault would stop the host).
+                failure = MediaNodeFailure.Unreachable;
+            }
 
             nodes.RecordProbe(node, failure);
         }));

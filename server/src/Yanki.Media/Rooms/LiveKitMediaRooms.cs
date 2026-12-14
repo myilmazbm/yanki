@@ -259,7 +259,8 @@ public sealed class LiveKitMediaRooms : IMediaRooms
         _metrics.Placement("none");
         if (_logger.IsEnabled(LogLevel.Warning) && _noNodeGate.TryEnter(out long suppressed))
         {
-            LiveKitLog.NoHealthyNode(_logger, _nodes.Names.Count, suppressed);
+            int configured = _nodes.Names.Count;
+            LiveKitLog.NoHealthyNode(_logger, configured, suppressed);
         }
     }
 }

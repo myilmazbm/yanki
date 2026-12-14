@@ -65,7 +65,9 @@ public sealed class MediaPlacements(
         if (current is not null && !string.Equals(current.NodeName, mine.NodeName, StringComparison.Ordinal))
         {
             metrics.Placement("moved");
-            LiveKitLog.RoomMoved(logger, callId, current.NodeName, mine.NodeName);
+            string from = current.NodeName;
+            string to = mine.NodeName;
+            LiveKitLog.RoomMoved(logger, callId, from, to);
             if (nodes.IsConfigured(current.NodeName))
             {
                 await DeleteQuietlyAsync(new MediaRoomRef(current.NodeName, current.RoomId, callId), cancellationToken).ConfigureAwait(false);
