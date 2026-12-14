@@ -41,6 +41,7 @@ import {
 } from '../../../data/index.ts';
 import { desktopShell } from '../../../platform/desktopCall.ts';
 import { lazyPart } from '../../../shell/lazyPart.ts';
+import { PartBoundary } from '../../../shell/PartBoundary.tsx';
 import {
   announce,
   Button,
@@ -185,7 +186,10 @@ export function CallRoom({ calls, current, opened }: CallWindowProps) {
   const callId = current.call.id;
 
   // One media session per call, attached to the entry as its port; released with the window.
+  // The meeting's views are fetched now, with the window: a call that outgrows the small layout
+  // later does not import them in the middle of the call.
   useEffect(() => {
+    void meetingPart.preload();
     const held = holdMedia(calls, callId);
     let live = true;
     queueMicrotask(() => {
@@ -520,18 +524,29 @@ function InCall({
           ) : null}
           <Problems media={media} snapshot={snapshot} />
           {large ? (
-            // The meeting's views (m5-web-meeting); while their chunk loads, the controls alone.
-            <Suspense fallback={controls(null)}>
-              <Meeting
-                calls={calls}
-                current={current}
-                media={media}
-                snapshot={snapshot}
-                viewer={viewer}
-                Toggle={CallToggle}
-                controls={controls}
-              />
-            </Suspense>
+            // The meeting's views (m5-web-meeting); while their chunk loads, the controls alone. A
+            // chunk that cannot be loaded leaves the small call's tiles and the controls with the
+            // boundary's note: the call and its media stay (the window is not unmounted).
+            <PartBoundary
+              keep={
+                <>
+                  <CallStage media={media} snapshot={snapshot} />
+                  {controls(null)}
+                </>
+              }
+            >
+              <Suspense fallback={controls(null)}>
+                <Meeting
+                  calls={calls}
+                  current={current}
+                  media={media}
+                  snapshot={snapshot}
+                  viewer={viewer}
+                  Toggle={CallToggle}
+                  controls={controls}
+                />
+              </Suspense>
+            </PartBoundary>
           ) : (
             controls(null)
           )}
