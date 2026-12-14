@@ -1,6 +1,7 @@
 # M5 Aramalar + Toplantılar + Push — iş paketi planı
 
-Durum: **taslak (2026-12-14); sahibin §2'deki kararlarını bekliyor. Karar gelmeden hiçbir M5 paketi başlamaz.** Lider yazdı;
+Durum: **onaylandı (2026-12-14).** Sahip §2'deki on kararı önerildiği gibi kabul etti ("Öneriler kabul"); yanıtın okunuşu
+§2'nin sonundadır ve dalga 0 bu yanıtla başlar. Lider yazdı;
 altı okuyucunun bugünkü kod, belgeler ve üreticilerin kendi sayfaları üzerine çıkardığı haritaya dayanır. Taslağı beş okuyucu
 koda, ürün planına ve üreticilerin belgelerine karşı inceledi: 68 bulgu (dokuzu yüksek önemde); kanıtıyla gösterilenler bu
 metne işlendi, belgelerin karara bağlamadığı olgular ön çalışmaların sınama listesine girdi (§4, dalga 0). M4 kapandı
@@ -185,6 +186,28 @@ UDP kapalı istemci TURN/TLS ile <3 s katılır". Ölçülebilir yazımı (her s
   kişileri sizindir. M4'ün iki adlı sapması (yönetici olmayan kullanıcının kurulumu, kişinin oturumundaki masaüstü
   davranışları) ve aramanın insan kulağıyla ve gözüyle kalitesi orada görülür. Pilot sunucusu tek makineyse kısıtlı ağdan
   katılım için ikinci bir adres ve sertifika ister; yoksa pilot yalnız açık ağda yapılır.
+
+### Sahibin yanıtı (2026-12-14): "Öneriler kabul"
+On kararın her biri yukarıda önerildiği gibi geçerlidir. Yanıtın okunuşu (liderin; yanıtın kapsamadığı yerler adıyla):
+
+- **K1**: Spike A şimdi, laboratuvarda koşar; M5'in kodu onu beklemez. "Windows'ta kal" kararı geçicidir, gerçek sunucu
+  donanımındaki ölçüm M7'den önce yapılır ve M5 bu konuda adlı sapmayla kapanır. Ölçülecek makineyi ve ona verilecek işlemci
+  ile belleği sahip söyler (kendi işlemidir): `m5-livekit-qualify` sınama düğümünün bugünkü boyutuyla koşar, `m5-spike-a`
+  sahibin ayıracağı boyutu bekler.
+- **K2**: (a)–(f) evet. Adres vermek sahibin işlemidir; o yüzden önce sınama düğümünde 443'ün boş olup olmadığına bakılır
+  (laboratuvarda ikili 8443'te dinler): boşsa ikinci adres istenmez, doluysa sahibe gidilir. Windows'un iki makineye eklediği
+  dosya paylaşımı kuralları ilk laboratuvar girişinde, önce ve sonra alınan listelerle kaldırılır. Windows Installer ilkesi
+  gevşetilmez: yönetici olmayan kullanıcının kurulumu pilotta, gerçek bir istemci bilgisayarında gösterilir.
+- **K3**: evet, yazılan koşullarla (sabit sürüm, doğrulanmış özet, hizmet yok, yalnız loopback, güvenlik duvarı ve sistem
+  ayarı değişmez); ses ve görüntü kapıları yalnız loopback'e bağlanamıyorsa LiveKit bu makinede çalıştırılmaz.
+- **K4**: aktarıcı, kural, kayıt ve web push yazılır ve kurulumda kapalı gelir; hesap M6'dan önce açılmaz; açıldığında
+  dışarıya yalnız aktarıcı çıkar. **Laboratuvardan push hizmetlerine çıkış bu yanıtla verilmiş sayılmaz** (öneri onu
+  istememiş, gereğini söylemişti): `m5-lab` gününde ayrıca sorulur; izin yoksa 10. satırın (b) ayağı adlı sapmadır.
+- **K5**: itiraz gelmedi; yazıldığı gibi.
+- **K6, K7, K8**: önerildiği gibi.
+- **K9**: önerildiği gibi; lobi, misafir, kayıt, takvim ve Outlook eklentisi M5'te yok. Eklentinin M5'ten sonra ayrı bir iş
+  olup olmayacağı bir soruydu, öneri değildi: yanıtsızdır ve M5'in kapanışında yeniden sorulur.
+- **K10**: pilot M5'in sonunda, aramalarla, bir hafta; yerini ve kişilerini sahip söyler.
 
 ## 3. Liderin verdiği tasarım kararları
 
